@@ -311,6 +311,11 @@ export interface WalkMoreDeps {
   /** Check it lines up is on offer: a lined-up walk, watching. */
   checkOffered(): boolean
   check(): void
+  /**
+   * Share live, only in a build with the live stream on (VITE_ENABLE_WEBRTC_LIVE): whether the walk streams to the
+   * editor's Live view and the way to start or stop it. Left out of every other build, so More has no such row there.
+   */
+  live?: { on(): boolean; set(on: boolean): void }
   tips(): void
   discard(): void
 }
@@ -341,6 +346,8 @@ export function mountWalkMore(doc: Document, deps: WalkMoreDeps, stack: BackStac
   holder.append(streamSwitch, streamCount)
   let sheet: SheetHandle | null = null
   let line: HTMLElement | null = null
+  /** Share live's switch while the sheet is open: it follows the stream, which can stop without it (the camera's LIVE badge). */
+  let liveSwitch: HTMLButtonElement | null = null
 
   const refresh = (): void => {
     const on = deps.sending()
@@ -349,6 +356,7 @@ export function mountWalkMore(doc: Document, deps: WalkMoreDeps, stack: BackStac
     // The headset panel reads the stream's state from this class.
     streamSwitch.classList.toggle('active', on)
     if (line) line.textContent = on ? sendingTo(deps.server()) : WALK_COPY.offForWalk
+    if (liveSwitch && deps.live) setSwitchOn(liveSwitch, deps.live.on())
   }
 
   const rows = (): HTMLElement[] => {
@@ -416,6 +424,15 @@ export function mountWalkMore(doc: Document, deps: WalkMoreDeps, stack: BackStac
       check.id = 'check-lines-up-btn'
       list.push(check)
     }
+    const live = deps.live
+    if (live) {
+      liveSwitch = fpSwitch(doc, { label: WALK_COPY.shareLive, on: live.on(), onChange: (on) => live.set(on) })
+      liveSwitch.id = 'share-live-btn'
+      const row = fpRow(doc, { title: WALK_COPY.shareLive, secondary: WALK_COPY.shareLiveLine, icon: 'video', trailing: { kind: 'control', element: liveSwitch } })
+      // The editor is reached through the Scan server's relay, so a phone app with no server has no row (html.scan-no-server).
+      row.classList.add('needs-server')
+      list.push(row)
+    }
     list.push(fpRow(doc, { title: WALK_COPY.tips, icon: 'circle-help', trailing: { kind: 'chevron' }, onClick: go(deps.tips) }))
     return list
   }
@@ -435,6 +452,7 @@ export function mountWalkMore(doc: Document, deps: WalkMoreDeps, stack: BackStac
       onClose: () => {
         sheet = null
         line = null
+        liveSwitch = null
       },
       // Back to its holder once the sheet has gone, so the headset panel still finds it.
       onRemoved: () => holder.append(streamSwitch, streamCount),

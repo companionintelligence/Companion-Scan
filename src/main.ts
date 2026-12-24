@@ -196,6 +196,7 @@ import { scanLocationMarker, type ScanLocationEntry } from './geo/scan-location-
 import { bearingConventionFromSearch, compassSpinTerms, formatCompassSpin } from './world/geo'
 import type { RtcBroadcaster } from './rtc/broadcaster'
 import { WEBRTC_LIVE_ENABLED } from './rtc/feature'
+import { walkLiveRoom } from './rtc/live-room.ts'
 import { registerPWA } from './pwa'
 import { installPageUploadQueue, RETRY_HELD_EVENT } from './page-upload-queue.ts'
 import { startDestination, destinationCurrent, type ScanDestination } from './shared/scan-destination.ts'
@@ -2723,6 +2724,8 @@ async function main() {
   // the camera permission prompt is up would otherwise hit the const's temporal
   // dead zone and abort the whole teardown — losing the keyframe-session finalize.
   let rtc: RtcBroadcaster | null = null
+  /** Starts or stops the live stream: More's Share live and the side panel's button. Set where the broadcaster is made. */
+  let setLiveStream: ((on: boolean) => void) | null = null
 
   // Finish, on the camera's well (A10): the way back to Home once a scan runs, which the native shells otherwise
   // lack (no reload, no back). It opens the Finish sheet (A15, ticket 0009), whose Save room saves the scan the way a
@@ -3510,6 +3513,8 @@ async function main() {
     room: toggleRoomModel,
     checkOffered: () => reanchor.checkOffered,
     check: () => reanchor.startCheck(),
+    // Read by the row on a tap, once the broadcaster below exists.
+    live: WEBRTC_LIVE_ENABLED ? { on: () => rtc?.isRunning === true, set: (on) => setLiveStream?.(on) } : undefined,
     tips: () => openHelp('scanner'),
     discard: () => { void askDiscard() },
   })
@@ -4044,19 +4049,25 @@ async function main() {
   // a point the frame was built from.
   // ── WebRTC live-feed broadcaster (experimental, opt-in) ──────────────────
   // The live-feed room is a rendezvous key, and both halves have to name it
-  // the same way or they never meet. The editor uses the world it is viewing
-  // (viewer.ts: `query.get('world') || 'default'`) while this side was
-  // hardcoded to 'default', so opening any share link for a non-default world
-  // left the editor on "Waiting for phone…" forever with no error.
+  // the same way or they never meet (src/rtc/live-room.ts). The editor waits
+  // in the world it shows, which for a Place is `project-<projectId>`, so the
+  // phone streams into the world of the Place the walk files into, read at
+  // each connect: the Place can be chosen on Home after this page loaded.
+  // Streaming to `?world=` or 'default' alone left the editor of a Place on
+  // "Waiting for phone…" with no error.
   //
-  // Not the same thing as where scans land: uploads are parked in the default
-  // world on purpose (ADR 0003, "these have no world association"), which is
-  // why the "View in 3D" links still point there.
+  // Not the same thing as where scans land: the room only names where the two
+  // meet.
   if (WEBRTC_LIVE_ENABLED) {
     const { RtcBroadcaster } = await import('./rtc/broadcaster')
-    const liveFeedRoom = searchParams.get('world') || 'default'
-    const broadcaster = new RtcBroadcaster(liveFeedRoom)
+    const broadcaster = new RtcBroadcaster(() => walkLiveRoom(location.search, selectedProject?.projectId))
     rtc = broadcaster   // hand it to the pagehide teardown armed above
+    /** The side panel's button and More's Share live say whether it streams, whatever started or stopped it. */
+    const showLiveStream = (): void => {
+      const button = panel.streamButton
+      if (button) button.innerHTML = iconLabel('broadcast', broadcaster.isRunning ? 'Stop Stream' : 'Start Live Stream', { size: '15px' })
+      walkMore?.refresh()
+    }
     broadcaster.onStatus = ({ state, message }) => {
       const btn = document.getElementById('rtc-stream-btn') as HTMLButtonElement | null
       if (btn) {
@@ -4064,6 +4075,7 @@ async function main() {
         btn.classList.toggle('is-visible', state === 'streaming')
       }
       if (state === 'error') overlay.setStatus(`✕ Live sharing error\n• ${message}`)
+      showLiveStream()
     }
     const streamBtn = document.getElementById('rtc-stream-btn') as HTMLButtonElement | null
     streamBtn?.addEventListener('click', () => {
@@ -4071,16 +4083,14 @@ async function main() {
       broadcaster.stop()
     })
 
+    setLiveStream = (on) => {
+      if (on === broadcaster.isRunning) return
+      if (on) void broadcaster.start(canvas)
+      else broadcaster.stop()
+      showLiveStream()
+    }
     // Wire the panel "Start Live Stream" button.
-    panel.streamButton?.addEventListener('click', () => {
-      if (broadcaster.isRunning) {
-        broadcaster.stop()
-        panel.streamButton!.innerHTML = iconLabel('broadcast', 'Start Live Stream', { size: '15px' })
-      } else {
-        void broadcaster.start(canvas)
-        panel.streamButton!.innerHTML = iconLabel('broadcast', 'Stop Stream', { size: '15px' })
-      }
-    })
+    panel.streamButton?.addEventListener('click', () => setLiveStream?.(!broadcaster.isRunning))
 
     // Mirror detection updates to the desktop viewer over the RTC data channel.
     // Snapshots are small (<= 50 objects), so a throttled full sync is simpler

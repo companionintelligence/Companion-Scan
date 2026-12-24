@@ -226,6 +226,7 @@ import { enterCodeLink, pairingEnabled, pairLink } from '../ui/pair-entry.ts'
 import { qrCodeSvg } from '../ui/qr-code'
 import { EVENT, type EventPayload, type LegacyJobUpdateJob } from '../shared/events'
 import { WEBRTC_LIVE_ENABLED } from '../rtc/feature'
+import { editorLiveRoom } from '../rtc/live-room.ts'
 import type {
   EditPatch,
   FloorPlanManifest,
@@ -1248,9 +1249,14 @@ function initRenderer(): void {
   })
 }
 
+/** The live feed room this page waits in: the world it shows, named as a phone walking that Place names it (../rtc/live-room.ts). */
+function liveFeedRoom(): string {
+  return editorLiveRoom(location.search, world?.shareSlug)
+}
+
 async function initializeLiveFeed(): Promise<void> {
   const { LiveFeed } = await import('./livefeed')
-  const feed = new LiveFeed(initialWorldSlug)
+  const feed = new LiveFeed(liveFeedRoom())
   liveFeed = feed
   feed.mount(document.getElementById('main-area')!)
   feed.onStatus = ({ state }) => {
@@ -8588,7 +8594,10 @@ document.getElementById('btn-livefeed')?.addEventListener('click', () => {
   document.getElementById('add-room')?.hidePopover()
   if (!liveFeed) return
   liveFeed.toggle()
-  if (liveFeed.isOpen) liveFeed.connect()
+  if (!liveFeed.isOpen) return
+  // The Place shown now, which may not be the one the page opened on.
+  liveFeed.setRoom(liveFeedRoom())
+  liveFeed.connect()
 })
 
 // ─── Plan (./plan-view.ts) ───────────────────────────────────────────────────
