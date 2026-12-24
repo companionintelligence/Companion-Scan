@@ -70,18 +70,40 @@ class SceneOverlayTest {
         assertNull(of(card))
     }
 
-    @Test fun aKeptCardDoesNotShowThroughTheWallsOfARoomTheWearerLeft() {
+    /** A wall across the plane [x]. The camera stands at x = 2 and looks towards +x, where the object is. */
+    private fun wallAt(x: Double) = RoomPlane(-2L, "Wall", listOf(
+        Vec3(x, 2.4, -2.0), Vec3(x, 2.4, 0.0), Vec3(x, 0.0, 0.0), Vec3(x, 0.0, -2.0),
+    ))
+
+    private val outside = Vec3(0.0, 1.2, -1.0)
+
+    @Test fun aKeptCardDoesNotShowThroughTheWallsOfItsRoomOrOfTheRoomTheWearerIsIn() {
         val box = overlayMarks(snapshot.copy(anchors = listOf(anchor)), anchor.id, emptyList()).single()
         val card = ObjectCard(anchor.id, "Identifying…")
         val place = CardPlace()
-        // A wall behind the wearer, between the object and where they go next.
-        val behind = RoomPlane(-2L, "Wall", listOf(Vec3(1.0, 2.4, -2.0), Vec3(1.0, 2.4, 0.0), Vec3(1.0, 0.0, 0.0),
-            Vec3(1.0, 0.0, -2.0)))
-        val outside = Vec3(0.0, 1.2, -1.0)
-        assertEquals(box, place.of(card, listOf(box), camera.position, listOf(behind)))
-        // Outside the mapped room there are no planes and no box.
-        assertNull(place.of(card, emptyList(), outside, emptyList()))
-        assertEquals("back inside", box, place.of(card, emptyList(), camera.position, emptyList()))
+        fun of(eye: Vec3, planes: List<RoomPlane>, vararg marks: OverlayMark) =
+            place.of(card, marks.toList(), eye, planes)
+        // The object's room has a wall behind the wearer. The next room's wall is beyond the object.
+        val own = listOf(wallAt(1.0))
+        assertEquals(box, of(camera.position, own, box))
+        assertNull("outside every room there are no planes and no box", of(outside, emptyList()))
+        assertEquals("back inside", box, of(camera.position, emptyList()))
+        assertEquals("another room's walls are not in the way", box, of(camera.position, listOf(wallAt(6.0))))
+        assertNull("but the object's own still are", of(outside, emptyList()))
+        assertNull("as is a wall of the room the wearer is in", of(camera.position, listOf(wallAt(3.0))))
+        assertEquals("a drawn box has passed the wall test already", box, of(outside, own, box))
+    }
+
+    @Test fun aNewCardForgetsTheWallsAndNoneShowsWhileTheHeadIsNotTracked() {
+        val box = overlayMarks(snapshot.copy(anchors = listOf(anchor)), anchor.id, emptyList()).single()
+        val card = ObjectCard(anchor.id, "Identifying…")
+        val place = CardPlace()
+        place.of(card, listOf(box), camera.position, listOf(wallAt(1.0)))
+        place.of(null, emptyList(), camera.position, emptyList())
+        place.of(card, listOf(box), outside, emptyList())
+        assertEquals("the walls went with the card", box, place.of(card, emptyList(), outside, emptyList()))
+        assertNull(place.of(card, listOf(box), outside, emptyList(), tracked = false))
+        assertEquals("its place is kept meanwhile", box, place.of(card, emptyList(), outside, emptyList()))
     }
 
     @Test fun revealFollowsTracksAcrossSelectionAndShortTrackingGaps() {

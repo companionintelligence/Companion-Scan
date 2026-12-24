@@ -172,20 +172,26 @@ private fun Vec3.vector() = Vector3(x.toFloat(), y.toFloat(), z.toFloat())
 
 /**
  * Where a card goes: by its object's caption while that is drawn as selected, and where it last was once the tracker
- * lets the box go, as it may before the walk's server has answered. A kept place is not shown through a wall of the
- * last room mapped, which a wearer who walks out of it leaves behind.
+ * lets the box go, as it may before the walk's server has answered. A kept place is not shown through the walls of
+ * the room its box was last drawn in, or of the room the wearer is in. While the head is not tracked there is no
+ * card, and the place is kept.
  */
 internal class CardPlace {
     private var last: OverlayMark? = null
     private var walls: List<RoomPlane> = emptyList()
 
-    fun of(card: ObjectCard?, marks: List<OverlayMark>, eye: Vec3, planes: List<RoomPlane>): OverlayMark? {
+    fun of(
+        card: ObjectCard?, marks: List<OverlayMark>, eye: Vec3, planes: List<RoomPlane>, tracked: Boolean = true,
+    ): OverlayMark? {
         val id = card?.objectId
         val drawn = marks.firstOrNull { it.selected && it.id == id }
+        if (last?.id != id) walls = emptyList()
         last = drawn ?: last?.takeIf { it.id == id }
-        if (planes.isNotEmpty()) walls = planes else if (last == null) walls = emptyList()
+        // A doorway preview can draw the box with no walls of its own.
+        if (drawn != null && planes.isNotEmpty()) walls = planes
+        if (!tracked) return null
         // A drawn mark has already passed the wall test.
-        return drawn ?: last?.takeUnless { walls.blocks(eye, it.center) }
+        return drawn ?: last?.takeUnless { walls.blocks(eye, it.center) || planes.blocks(eye, it.center) }
     }
 }
 
@@ -337,9 +343,8 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
             if (sync == null) hide(slots.lastIndex - 1, now)
             if (cursor == null) hide(slots.lastIndex - 2, now)
             if (!selected) hide(slots.lastIndex, now)
-            // The card sits by the caption of the object it is about while that is selected. It hides, keeping its
-            // place, while the head is not tracked.
-            val anchor = cardPlace.of(objectCard, marks, eye, planes).takeIf { tracked }
+            // The card sits by the caption of the object it is about while that is selected.
+            val anchor = cardPlace.of(objectCard, marks, eye, planes, tracked)
             recovery.draw(CARD_INDEX, now) {
                 if (objectCard == null || anchor == null) card?.hide()
                 else (card ?: CardSlot(scene).also { card = it }).show(objectCard, anchor, eye)
