@@ -21,6 +21,7 @@ import {
   EDIT_IN_VR,
   emptyPlanLabel,
   HOME_COPY,
+  HOME_NOTICE_COPY,
   MOVE_COPY,
   moveTitle,
   NEW_PLACE_COPY,
@@ -40,6 +41,7 @@ import { openMoveOlder, openNewPlace, openPlaceSwitcher, type PlacesView } from 
 import { QUEUED_OFFLINE_HEADER } from '../../../src/shared/offline-queue.ts'
 import { PLACE_KINDS, type Project, type ScanManifest, type WorldJob, type WorldProject } from '../../../src/world/types.ts'
 import { asDocument, fake, FakeDocument, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
+import { sayWhereSeen, storageNotice } from '../../../src/ui/seen-notice.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
@@ -1044,4 +1046,83 @@ test('Move N older scans picks the place Home shows first and moves them there',
   await settle()
   assert.deepEqual(into, ['workshop'])
   assert.equal(sheet.open, false)
+})
+
+// ── Notices (CI-Engineering#614): what the phone kept or couldn't send, which `#status-text` alone never showed ──────
+
+test('a notice is a card under the server\'s card with its action and Not now: the action runs and closes it', () => {
+  const ran: string[] = []
+  const { home, byId, shown, text } = drawHome()
+  home.update(state({ noServer: true, problem: { kind: 'no-server' } }))
+  const notices = byId('home-notices')
+  assert.equal(shown(notices), false, 'nothing to say: no cards')
+  home.notice({
+    id: 'kept-walk',
+    message: 'Earlier scan kept in Past scans',
+    note: '3 objects, not shown or exported',
+    tone: 'neutral',
+    action: { label: HOME_NOTICE_COPY.pastScans, run: () => { ran.push('past scans') } },
+  })
+  assert.ok(shown(notices))
+  const parts = byId('home-body').children
+  const banner = parts.findIndex((part) => part.classList.contains('fp-home-banner'))
+  assert.equal(parts[banner + 1], notices, 'right under the server\'s card')
+  const card = byId('home-notice-kept-walk')
+  assert.equal(text(card.querySelector('.fp-error-msg')), 'Earlier scan kept in Past scans')
+  assert.equal(text(card.querySelector('.fp-error-note')), '3 objects, not shown or exported')
+  assert.ok(card.classList.contains('is-neutral'))
+  assert.equal(card.getAttribute('role'), 'status')
+  assert.deepEqual(card.querySelectorAll('button').map((button) => text(button)), ['Past scans', 'Not now'])
+  fake(byId('home-notice-kept-walk-action')).click()
+  assert.deepEqual(ran, ['past scans'])
+  assert.equal(doc(card), null, 'the action closes it')
+  assert.equal(shown(notices), false)
+})
+
+test('Not now closes a card alone, a newer notice of the same id takes its place on top and Home\'s redraws keep them', () => {
+  const { home, byId, shown, text } = drawHome()
+  home.update(state())
+  const refused = (message: string) => ({ id: 'scan-refused', message, tone: 'error' as const, action: { label: 'Scans on this phone', run: () => {} } })
+  home.notice({ id: 'storage', message: 'Storage nearly full', note: 'Old sessions may not save', tone: 'warn' })
+  home.notice(refused('The server refused a scan (500).'))
+  const notices = byId('home-notices')
+  assert.deepEqual(notices.children.map((card) => card.id), ['home-notice-scan-refused', 'home-notice-storage'], 'newest first')
+  assert.ok(byId('home-notice-storage').classList.contains('is-warn'))
+  assert.deepEqual(byId('home-notice-storage').querySelectorAll('button').map((button) => text(button)), ['Not now'], 'no action: Not now alone')
+  assert.equal(byId('home-notice-scan-refused').getAttribute('role'), 'alert', 'a scan the server refused is an error')
+
+  home.notice(refused('A scan is too large for the server.'))
+  assert.deepEqual(notices.children.map((card) => card.id), ['home-notice-scan-refused', 'home-notice-storage'], 'one card for one thing')
+  assert.equal(text(byId('home-notice-scan-refused').querySelector('.fp-error-msg')), 'A scan is too large for the server.')
+
+  home.update(state({ problem: { kind: 'offline' }, offline: true }))
+  home.update(state())
+  assert.equal(notices.children.length, 2, 'Home\'s redraws leave the cards alone')
+
+  fake(byId('home-notice-storage-close')).click()
+  assert.deepEqual(notices.children.map((card) => card.id), ['home-notice-scan-refused'])
+  assert.ok(shown(notices))
+  fake(byId('home-notice-scan-refused-close')).click()
+  assert.equal(shown(notices), false, 'the last card gone: the slot goes too')
+})
+
+test('a warning said while no walk shows the camera is a card on Home; over a shown camera it is a toast and no card', () => {
+  const { home, byId, shown, text } = drawHome()
+  home.update(state())
+  const said: Array<[string, string | undefined]> = []
+  const camera = { element: { hidden: true }, say: (words: string, kind?: string) => { said.push([words, kind]) } }
+  const settings: string[] = []
+  assert.equal(sayWhereSeen(storageNotice(true, () => { settings.push('open') }), { camera, home }), 'home')
+  assert.deepEqual(said, [], 'no camera: no toast')
+  const card = byId('home-notice-storage')
+  assert.equal(text(card.querySelector('.fp-error-msg')), 'Storage nearly full')
+  assert.equal(text(card.querySelector('.fp-error-note')), 'Remove the AI model in Settings to free space')
+  assert.deepEqual(card.querySelectorAll('button').map((button) => text(button)), ['Open Settings', 'Not now'])
+  fake(byId('home-notice-storage-action')).click()
+  assert.deepEqual(settings, ['open'])
+
+  camera.element.hidden = false
+  assert.equal(sayWhereSeen(storageNotice(false, () => {}), { camera, home }), 'camera')
+  assert.deepEqual(said, [['Storage nearly full. Old sessions may not save', 'warn']])
+  assert.equal(shown(byId('home-notices')), false, 'the walk is under way: Home has no card for it')
 })
