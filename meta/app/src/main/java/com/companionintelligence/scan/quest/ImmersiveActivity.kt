@@ -589,7 +589,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             val highlight = if (boxEditor.active) boxEditor.selectedId else selection
             overlay?.update(if (eye != null) frame else null, highlight, room.planes,
                 syncTool.mark()?.takeIf { room.planes.isNotEmpty() }, cursor, if (eye != null) liveEditor() else null,
-                roomNorth, identify.names, identify.card(highlight?.takeUnless(::editedByHand)))
+                roomNorth, identify.names, identify.card(highlight?.takeUnless(::editedByHand)), tracked = eye != null)
             if (eye == null || !capture.isCapturing) trailOverlay?.hide()
             else trailOverlay?.update(capture.trail, epochs.current(), room.planes, eye.position)
             if (frame != null && now - lastOverlayLogMs >= 2000L) {

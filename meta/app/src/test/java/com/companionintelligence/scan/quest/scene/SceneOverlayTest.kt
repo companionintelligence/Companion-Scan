@@ -58,14 +58,30 @@ class SceneOverlayTest {
         val box = overlayMarks(snapshot.copy(anchors = listOf(anchor)), anchor.id, emptyList()).single()
         val card = ObjectCard(anchor.id, "Identifying…")
         val place = CardPlace()
-        assertNull("not drawn yet", place.of(card, emptyList()))
-        assertEquals(box, place.of(card, listOf(box)))
-        assertEquals("the box is gone and the card stays", box, place.of(card, emptyList()))
-        assertNull("another object's card has no place until it is drawn", place.of(card.copy(objectId = 99L), emptyList()))
-        assertNull("and the first one's is forgotten", place.of(card, emptyList()))
-        place.of(card, listOf(box))
-        assertNull(place.of(null, listOf(box)))
-        assertNull(place.of(card, emptyList()))
+        fun of(wanted: ObjectCard?, vararg marks: OverlayMark) =
+            place.of(wanted, marks.toList(), camera.position, emptyList())
+        assertNull("not drawn yet", of(card))
+        assertEquals(box, of(card, box))
+        assertEquals("the box is gone and the card stays", box, of(card))
+        assertNull("another object's card has no place until it is drawn", of(card.copy(objectId = 99L)))
+        assertNull("and the first one's is forgotten", of(card))
+        of(card, box)
+        assertNull(of(null, box))
+        assertNull(of(card))
+    }
+
+    @Test fun aKeptCardDoesNotShowThroughTheWallsOfARoomTheWearerLeft() {
+        val box = overlayMarks(snapshot.copy(anchors = listOf(anchor)), anchor.id, emptyList()).single()
+        val card = ObjectCard(anchor.id, "Identifying…")
+        val place = CardPlace()
+        // A wall behind the wearer, between the object and where they go next.
+        val behind = RoomPlane(-2L, "Wall", listOf(Vec3(1.0, 2.4, -2.0), Vec3(1.0, 2.4, 0.0), Vec3(1.0, 0.0, 0.0),
+            Vec3(1.0, 0.0, -2.0)))
+        val outside = Vec3(0.0, 1.2, -1.0)
+        assertEquals(box, place.of(card, listOf(box), camera.position, listOf(behind)))
+        // Outside the mapped room there are no planes and no box.
+        assertNull(place.of(card, emptyList(), outside, emptyList()))
+        assertEquals("back inside", box, place.of(card, emptyList(), camera.position, emptyList()))
     }
 
     @Test fun revealFollowsTracksAcrossSelectionAndShortTrackingGaps() {
