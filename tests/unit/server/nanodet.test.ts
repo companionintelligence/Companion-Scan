@@ -90,6 +90,21 @@ test('a mismatched model fails closed and concurrent loads recover after it is r
   }
 })
 
+// NanoDet reads OpenCV's blue, green, red planes. A drawn banana is known by little but its yellow,
+// so the packaged model finds it only when red and blue reach it the right way round.
+test('preview gives the model red and blue in the order it was trained on', async () => {
+  const { default: sharp } = await import('sharp')
+  const bananas = (fill: string) => sharp(Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="416" height="416"><rect width="416" height="416" fill="#e6e6e6"/>'
+    + [211.6, 250, 288.4].map(y => `<path d="M88 ${y - 60}Q208 ${y + 90} 328 ${y - 72}Q220 ${y + 30} 88 ${y - 60}Z"`
+      + ` fill="${fill}" stroke="#555" stroke-width="2"/>`).join('')
+    + '</svg>',
+  )).png().toBuffer()
+  const labels = async (fill: string) => (await previewDetections(await bananas(fill))).map(tag => tag.label)
+  assert.ok((await labels('#f4d312')).includes('banana'), 'the yellow drawing reads as a banana')
+  assert.ok(!(await labels('#12d3f4')).includes('banana'), 'with red and blue exchanged it does not')
+})
+
 test('CPU preview smoke benchmark uses only checked-in simulation photos and logs aggregate counts and timing', async t => {
   const dir = new URL('../../fixtures/simulation/', import.meta.url)
   const names = (await readdir(dir)).filter(name => name.endsWith('.jpg')).sort()
