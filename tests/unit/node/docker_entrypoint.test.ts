@@ -53,6 +53,13 @@ function entrypoint({ uid = 0, env = {}, findFails = false, before }: {
   mkdirSync(cwd, { recursive: true })
   before?.(cwd)
   script(join(bin, 'id'), `echo ${uid}`)
+  if (process.platform === 'darwin') {
+    // Debian's realpath -ms normalizes paths without requiring the target to
+    // exist or following symlinks. macOS realpath lacks those options.
+    symlinkSync(process.execPath, join(bin, 'node'))
+    script(join(bin, 'realpath'), `[ "$#" -eq 3 ] && [ "$1" = -ms ] && [ "$2" = -- ] || exit 1
+exec node -e 'console.log(require("node:path").resolve(process.argv[1]))' -- "$3"`)
+  }
   script(join(bin, 'find'), `echo "find $*" >> '${calls}'\n${findFails ? 'echo "chown: changing ownership of $1: Read-only file system" >&2; exit 1' : 'exit 0'}`)
   script(join(bin, 'setpriv'), `echo "setpriv $*" >> '${calls}'\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"`)
   const run = spawnSync('/bin/sh', [SCRIPT, 'sh', '-c', 'echo "command ran: HOME=$HOME USER=$USER"'], {
