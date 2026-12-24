@@ -206,6 +206,11 @@ export function ownerOnly(place: string): string {
   return `Only ${place}'s owner can turn keys off. Each key stops on its end date.`
 }
 
+/** In place of {@link ownerOnly} where sign-in is off: nothing there gives anyone the owner's link (src/shared/sign-in-status.ts). */
+export function keysNeedSignIn(server: string): string {
+  return `Turning keys off needs sign-in, which is off on ${server}. Each key stops on its end date.`
+}
+
 export function accessOff(server: string): string {
   return `AI access is off on ${server}. Whoever set up ${server} can turn it on.`
 }

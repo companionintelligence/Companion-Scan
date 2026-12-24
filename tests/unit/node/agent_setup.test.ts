@@ -194,9 +194,10 @@ async function until(done: () => boolean): Promise<void> {
 
 /**
  * agents-page.ts loaded into a stand-in DOM that has agents.html's elements, opened from the editor of the one Place on
- * a Scan server, at an address with no clipboard. `copy` names this test's own instance of the module.
+ * a Scan server, at an address with no clipboard. `copy` names this test's own instance of the module. `signIn` is what
+ * the server's `GET /authenticate/status` says, if it answers.
  */
-async function agentsPage(t: TestContext, copy: string) {
+async function agentsPage(t: TestContext, copy: string, signIn?: boolean) {
   const doc = new FakeWindow().document
   Object.assign(doc, { defaultView: { navigator: {} } })
   const add = (id: string, tag = 'div', parent: FakeElement = doc.body): FakeElement => {
@@ -223,6 +224,7 @@ async function agentsPage(t: TestContext, copy: string) {
     asked.push({ url: String(input), init })
     const path = new URL(String(input), ORIGIN).pathname
     if (path === '/worlds') return Response.json([{ shareSlug: 'home', name: 'Home', scanCount: 1 }])
+    if (path === '/authenticate/status' && signIn !== undefined) return Response.json({ enabled: signIn })
     if (path === '/worlds/home/members') {
       if (init?.method === 'POST') return Response.json({ token: PLACE_KEY, member: { agentScope: 'facts', expiresAt: '2099-01-01' } })
       return Response.json({ enabled: true, assigned: true, scans: 1, members: [] })
@@ -271,6 +273,28 @@ test('the page keeps the key off the screen until it is shown, in the steps and 
 
   byId('reveal-snippet').click()
   assert.equal(steps.textContent.includes(PLACE_KEY), false, 'and hidden again')
+})
+
+// The editor link this page was opened with is no owner's, so nobody here may revoke (canRevoke is not in the answer).
+const PREVIEW = 'Home · 1 scans · '
+
+test('with sign-in off, revoking is said to need sign-in: nothing there hands out the owner\'s link', async (t) => {
+  const { byId, asked } = await agentsPage(t, 'sign-in-off', false)
+  await until(() => byId('place-preview').textContent.startsWith(PREVIEW))
+  assert.equal(byId('place-preview').textContent, PREVIEW + 'Revoking a connection needs sign-in, which is off on this server. Each one ends on its date.')
+  const status = asked.map((request) => new URL(request.url, ORIGIN)).find((url) => url.pathname === '/authenticate/status')
+  assert.ok(status, 'the server is asked whether sign-in is on')
+  assert.equal(status.search, '', 'with no Place token')
+})
+
+test('with sign-in on, or no answer about it, the page still names the Place owner', async (t) => {
+  for (const [copy, signIn] of [['sign-in-on', true], ['sign-in-unknown', undefined]] as const) {
+    await t.test(copy, async (t) => {
+      const { byId } = await agentsPage(t, copy, signIn)
+      await until(() => byId('place-preview').textContent.startsWith(PREVIEW))
+      assert.equal(byId('place-preview').textContent, PREVIEW + 'The Place owner can revoke connections.')
+    })
+  }
 })
 
 test('the access check sends no cookies, so a sign-in in front of the server is not passed as an agent cannot', async (t) => {
