@@ -3,7 +3,12 @@
  * a Companion session. Six routes used to offer these reads to a caller with neither, so a person with no account and no
  * link read a Place's location, its scans' notes and its comments: `GET /worlds/:slug`, its `/patches`, `/comments` and
  * `/jobs`, plus a scan's `/geo-pose` and `/details`. Such a caller now gets the session guard's 401 (`NEEDS_SESSION`).
- * With sign-in off they read as before, `WORLD_STRICT_AUTH=1` included.
+ * `SCAN_REQUIRE_AUTH=1`, the same session gate with sign-in off, closes them too: they stayed open to anyone there. A link
+ * still reads. With sign-in off and neither flag, or `WORLD_STRICT_AUTH=1` alone, they read as before.
+ *
+ * Wherever the gate is on, a caller with no credential gets that one 401 on every route of a world. One with a token that
+ * is no member's gets one 403. Both get it whether a world of that name exists or not, so neither can tell which Places
+ * exist (main.ts `worldRouteGate`). They used to get a 404 for a Place that does not exist.
  *
  * The first test holds the rule in `worldRoleDenial` (server/world/world_access.ts); the rest hold it over HTTP against the
  * real server (server_core_harness.ts), with a scan whose notes and a comment say something no stranger should read.
@@ -87,17 +92,25 @@ async function seedPlace(dirs: { scansDir: string; projectsFile: string }): Prom
 
 /**
  * The seeded Place's world with the scan's notes set to {@link NOTE} and one comment, {@link COMMENT}. `opts` first reads
- * the world, which builds it (a session with sign-in on, nothing on an install without it); the writes use the world's
- * editor token, which every install takes.
+ * the world, which builds it (a session with sign-in on, nothing on an install without it). With `SCAN_REQUIRE_AUTH=1` and
+ * sign-in off that read is refused (`opts` is `'refused'`) but builds the world all the same: what it lists is then read
+ * from the world's file. The writes use the world's editor token, which every install takes.
  */
-async function placeWithPrivateNotes(server: RunningServer, opts: RequestOptions): Promise<{ slug: string; scanId: string; members: PlaceMember[] }> {
+async function placeWithPrivateNotes(
+  server: RunningServer,
+  opts: RequestOptions | 'refused',
+): Promise<{ slug: string; scanId: string; members: PlaceMember[] }> {
   const why = (what: string) => `${what}\n${server.log()}`
   const slug = SLUG
-  const built = await server.get(`/worlds/${slug}`, opts)
-  assertEquals(built.status, 200, why('the Place\'s world is built on its first read'))
-  const scanId = built.json<{ scans: Array<{ scanId: string }> }>().scans[0]?.scanId
+  const built = await server.get(`/worlds/${slug}`, opts === 'refused' ? {} : opts)
+  assertEquals(built.status, opts === 'refused' ? 401 : 200, why('the Place\'s world is built on its first read'))
+  const file = JSON.parse(await fs.readFile(`${server.worldsDir}/${slug}.json`, 'utf8')) as {
+    members: PlaceMember[]
+    scans: Array<{ scanId: string }>
+  }
+  const scanId = (opts === 'refused' ? file : built.json<{ scans: Array<{ scanId: string }> }>()).scans[0]?.scanId
   assert(scanId, why('the world lists the scan'))
-  const { members } = JSON.parse(await fs.readFile(`${server.worldsDir}/${slug}.json`, 'utf8')) as { members: PlaceMember[] }
+  const { members } = file
   const editor = members.find((member) => member.role === 'editor')!.token
   const noted = await server.request('PUT', `/worlds/${slug}/scans/${encodeURIComponent(scanId)}/details`, {
     token: editor,
@@ -187,3 +200,95 @@ for (const [mode, env] of [
     }
   })
 }
+
+/** A Place no registry lists and no world file holds. */
+const NOWHERE = 'project-p-nowhere'
+const MADE_UP = 'a-token-nobody-was-given'
+
+/** One request of each kind a world answers: reads, writes, a scan's file, the scene agent and a path no route serves. */
+function oneOfEachRoute(slug: string, scanId: string): Array<{ method: string; path: string; json?: unknown }> {
+  return [
+    { method: 'GET', path: `/worlds/${slug}` },
+    { method: 'GET', path: `/worlds/${slug}/comments` },
+    { method: 'GET', path: `/worlds/${slug}/share` },
+    { method: 'POST', path: `/worlds/${slug}/patches`, json: {} },
+    { method: 'POST', path: `/worlds/${slug}/jobs`, json: { type: 'semantic-pass' } },
+    { method: 'GET', path: `/worlds/${slug}/scans/${encodeURIComponent(scanId)}/details` },
+    { method: 'GET', path: `/worlds/${slug}/scans/${SCAN_FILE}` },
+    { method: 'POST', path: `/worlds/${slug}/ask`, json: {} },
+    { method: 'GET', path: `/worlds/${slug}/no-such-route` },
+  ]
+}
+
+/** What `server` answers `route` with `opts`: its status and body, to compare one Place's answer with another's. */
+async function answerTo(server: RunningServer, route: { method: string; path: string; json?: unknown }, opts: RequestOptions) {
+  const reply = await server.request(route.method, route.path, { ...opts, ...(route.json === undefined ? {} : { json: route.json }) })
+  return { status: reply.status, body: reply.text }
+}
+
+/**
+ * For every kind of route, a Place that exists and one that does not get the same answer: a caller with no credential the
+ * session guard's 401, one with a made-up token or another Place's link one 403. The route paths differ only in the slug.
+ */
+async function sameAnswerForAPlaceThatIsNot(server: RunningServer, slug: string, scanId: string, link: string): Promise<void> {
+  const why = (what: string) => `${what}\n${server.log()}`
+  const here = oneOfEachRoute(slug, scanId)
+  const nowhere = oneOfEachRoute(NOWHERE, scanId)
+  for (const [i, route] of here.entries()) {
+    const name = `${route.method} ${route.path}`
+    const none = await answerTo(server, route, {})
+    assertEquals(none, { status: 401, body: JSON.stringify(NEEDS_SESSION) }, why(`${name}, no credential`))
+    assertEquals(await answerTo(server, nowhere[i]!, {}), none, why(`${name}: no credential, a Place that does not exist`))
+    for (const [what, opts] of [['a made-up ?token=', { token: MADE_UP }], ['a made-up Bearer', { bearer: MADE_UP }]] as const) {
+      const made = await answerTo(server, route, opts)
+      assertEquals(made, { status: 403, body: JSON.stringify({ error: 'Invalid or expired world token' }) }, why(`${name}, ${what}`))
+      assertEquals(await answerTo(server, nowhere[i]!, opts), made, why(`${name}: ${what}, a Place that does not exist`))
+    }
+    assertEquals(
+      await answerTo(server, nowhere[i]!, { token: link }),
+      { status: 403, body: JSON.stringify({ error: 'Invalid or expired world token' }) },
+      why(`${name}: another Place's link on a Place that does not exist`),
+    )
+  }
+}
+
+test('sign-in on: a Place that does not exist is answered as one that does, unless the caller is signed in', async () => {
+  const server = await startServer(SIGN_IN_ON, seedPlace)
+  const why = (what: string) => `${what}\n${server.log()}`
+  try {
+    const session = await companionSession()
+    const { slug, scanId, members } = await placeWithPrivateNotes(server, { bearer: session })
+    await sameAnswerForAPlaceThatIsNot(server, slug, scanId, tokenOf(members, 'viewer'))
+    // A signed-in account may learn that a Place is gone, as it may list the Places there are.
+    assertEquals((await server.get(`/worlds/${NOWHERE}`, { bearer: session })).status, 404, why('a session, a Place that does not exist'))
+    assertEquals((await server.get(`/worlds/${slug}`, { bearer: session })).status, 200, why('a session, the Place'))
+    // The Place's own link still opens its routes.
+    assertEquals((await server.get(`/worlds/${slug}/share`, { token: tokenOf(members, 'editor') })).status, 200, why('the edit link shares'))
+  } finally {
+    await server.stop()
+  }
+})
+
+test('SCAN_REQUIRE_AUTH=1 with sign-in off: a Place\'s record, notes and comments need its link', async () => {
+  const server = await startServer({ SCAN_REQUIRE_AUTH: '1' }, seedPlace)
+  const why = (what: string) => `${what}\n${server.log()}`
+  try {
+    assertEquals((await server.get('/authenticate/status')).json<{ enabled: boolean }>().enabled, false, 'sign-in is off')
+    const { slug, scanId, members } = await placeWithPrivateNotes(server, 'refused')
+    for (const path of openReadRoutes(slug, scanId)) {
+      const reply = await server.get(path)
+      assertEquals(reply.status, 401, why(`${path}, no credential`))
+      assertEquals(reply.json(), { ...NEEDS_SESSION }, `${path} answers as the session gate does`)
+      assertFalse(reply.text.includes(NOTE) || reply.text.includes(COMMENT), `${path} gives nothing away`)
+      for (const role of ['viewer', 'commenter', 'editor', 'owner']) {
+        assertEquals((await server.get(path, { token: tokenOf(members, role) })).status, 200, why(`${path}, ${role} link`))
+      }
+    }
+    assert((await server.get(`/worlds/${slug}`, { token: tokenOf(members, 'viewer') })).text.includes(NOTE), 'the view link reads the notes')
+    assert((await server.get(`/worlds/${slug}/comments`, { bearer: tokenOf(members, 'viewer') })).text.includes(COMMENT), 'and the comments')
+    assertEquals((await server.get('/worlds/default')).status, 401, why('the default world'))
+    await sameAnswerForAPlaceThatIsNot(server, slug, scanId, tokenOf(members, 'viewer'))
+  } finally {
+    await server.stop()
+  }
+})

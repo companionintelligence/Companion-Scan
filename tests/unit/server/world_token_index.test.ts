@@ -126,3 +126,30 @@ test('a world file that could not be read is read again by the next request, not
     await fs.rm(dir, { recursive: true, force: true })
   }
 })
+
+// The gate in front of one world's routes asks about the world a request names (server/main.ts worldRouteGate): every
+// request with a link asks, so a world that has not changed is not read again.
+test('holds: one world file, read once until it changes, and no file holds nothing', async () => {
+  const dir = await makeTempDir({ prefix: 'world-token-index-' })
+  try {
+    await fs.writeFile(`${dir}/a.json`, worldWith('a', ['viewer-a']))
+    await fs.writeFile(`${dir}/b.json`, worldWith('b', ['viewer-b']))
+    const { index, reads } = await counted(dir)
+    assertEquals(await index.holds('a', ['viewer-a']), true, 'a token of the world')
+    assertEquals(await index.holds('a', ['made-up', 'viewer-a']), true, 'one of the tokens is enough')
+    assertEquals(await index.holds('a', ['viewer-b']), false, 'another world\'s token')
+    assertEquals(await index.holds('a', []), false, 'no token')
+    assertEquals(await index.holds('nowhere', ['viewer-a']), false, 'a world with no file')
+    assertEquals(reads, ['a.json'], 'only the named world is read, and once')
+    for (let i = 0; i < 20; i++) await index.holds('a', [`made-up-${i}`])
+    assertEquals(reads, ['a.json'], 'made-up tokens read it no more')
+    await fs.writeFile(`${dir}/a.json.tmp`, worldWith('a', ['viewer-a', 'viewer-new']))
+    await fs.rename(`${dir}/a.json.tmp`, `${dir}/a.json`)
+    assertEquals(await index.holds('a', ['viewer-new']), true, 'a member added since is found')
+    assertEquals(reads, ['a.json', 'a.json'], 'read again once it changed')
+    await fs.writeFile(`${dir}/broken.json`, '{ not json')
+    assertEquals(await index.holds('broken', ['viewer-a']), false, 'a file that is no world holds nothing')
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
