@@ -115,6 +115,11 @@ class AppSettings(
         get() = prefs.getBoolean(KEY_DATASET, false)
         set(value) = prefs.edit().putBoolean(KEY_DATASET, value).apply()
 
+    /** Settings' "Identify pinched objects". On, the first pinch of a walk still asks ([identifyConsent]). */
+    var identifyOnPinch: Boolean
+        get() = prefs.getBoolean(KEY_IDENTIFY, true)
+        set(value) = prefs.edit().putBoolean(KEY_IDENTIFY, value).apply()
+
     var mirrorSplat: Boolean
         get() = prefs.getBoolean(KEY_MIRROR, true)
         set(value) = prefs.edit().putBoolean(KEY_MIRROR, value).apply()
@@ -274,6 +279,17 @@ class AppSettings(
         set(value) {
             prefs.edit().apply { if (value == null) remove(KEY_CONSENT) else putString(KEY_CONSENT, value) }.commit()
         }
+
+    /** The answers to [ScanConsent.IDENTIFY_WORDS], kept apart from the walk's. */
+    val identifyConsent: ScanConsent.Store = object : ScanConsent.Store {
+        override var consentRecords: String?
+            get() = prefs.getString(KEY_IDENTIFY_CONSENT, null)
+            set(value) {
+                prefs.edit().apply {
+                    if (value == null) remove(KEY_IDENTIFY_CONSENT) else putString(KEY_IDENTIFY_CONSENT, value)
+                }.commit()
+            }
+    }
 
     // ── Sealing ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -460,6 +476,8 @@ class AppSettings(
         const val KEY_CODES = "signInCodesSeen"
         const val KEY_DELETES = "withdrawalDeletes"
         const val KEY_CONSENT = "scanConsent"
+        const val KEY_IDENTIFY = "identifyOnPinch"
+        const val KEY_IDENTIFY_CONSENT = "identifyConsent"
 
         /** How long a key whose Keystore failed reads as nothing before it is tried again: the first wait. */
         const val RETRY_OPEN_MS = 5_000L

@@ -17,7 +17,12 @@ import kotlinx.serialization.json.put
  * Withdrawing (the main page's Withdraw) records "withdrawn", so the next scan asks again. Recording only a local dataset
  * sends nothing and asks nothing.
  */
-class ScanConsent(private val store: Store, private val clockMs: () -> Long = { System.currentTimeMillis() }) {
+class ScanConsent(
+    private val store: Store,
+    /** The version of the words this yes is to: [VERSION] for the walk's, [IDENTIFY_VERSION] for pinched objects. */
+    private val version: Int = VERSION,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+) {
     /** Where the answers are kept: AppSettings, as one JSON text; the tests keep it in memory. */
     interface Store {
         var consentRecords: String?
@@ -29,12 +34,17 @@ class ScanConsent(private val store: Store, private val clockMs: () -> Long = { 
     /** True when the person said yes to these words for [server] (its base address) and [account] (an email, or null). */
     fun isGranted(server: String, account: String?): Boolean {
         val record = records()[key(server, account)] as? JsonObject ?: return false
-        return text(record, "state") == GRANTED && (record["version"] as? JsonPrimitive)?.content == VERSION.toString()
+        return text(record, "state") == GRANTED && (record["version"] as? JsonPrimitive)?.content == version.toString()
     }
 
     fun grant(server: String, account: String?) = keep(server, account, GRANTED)
 
     fun withdraw(server: String, account: String?) = keep(server, account, WITHDRAWN)
+
+    /** Every server's and account's answer is forgotten, so each is asked again. */
+    fun forgetAll() {
+        store.consentRecords = null
+    }
 
     private fun keep(server: String, account: String?, state: String) {
         val now = clockMs()
@@ -43,7 +53,7 @@ class ScanConsent(private val store: Store, private val clockMs: () -> Long = { 
         all[key(server, account)] = buildJsonObject {
             put("state", state)
             put("at", now)
-            put("version", VERSION)
+            put("version", version)
         }
         // The latest answers only: a headset is pointed at a few servers, not hundreds.
         val kept = all.entries.toList().takeLast(MAX_RECORDS)
@@ -81,6 +91,23 @@ class ScanConsent(private val store: Store, private val clockMs: () -> Long = { 
                 "The headset suggests object labels. Saved photos include these labels, image boxes, capture time and camera calibration.",
                 "It all goes only to your Scan server. Withdrawing stops sending at once and deletes this scan's frames and model there.",
                 "Earlier scans stay on your server until deleted.",
+            ),
+        )
+
+        /**
+         * Asked the first time an object is pinched during a walk, apart from [WORDS]: the walk's yes covers its photos,
+         * not a second use of them by a vision model. Bump [IDENTIFY_VERSION] when the words change.
+         */
+        const val IDENTIFY_VERSION = 1
+
+        val IDENTIFY_WORDS = Words(
+            title = "Identify objects?",
+            line = "When you pinch or click an object during a scan, sends a picture of it and what is around it to " +
+                "your Scan server, which asks its vision model to name it and say one thing about it.",
+            details = listOf(
+                "Nothing is sent when a person or your hand is detected in the picture, but the check can miss one.",
+                "The object keeps its box label if your server cannot be reached.",
+                "Turn this off in Settings at any time.",
             ),
         )
 

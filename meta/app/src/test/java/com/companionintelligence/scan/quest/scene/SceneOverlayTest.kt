@@ -46,6 +46,13 @@ class SceneOverlayTest {
         assertEquals(listOf(0), recovered)
     }
 
+    @Test fun aNamedObjectIsCaptionedByItsNameAndOthersByTheirKind() {
+        val named = overlayMarks(snapshot.copy(anchors = listOf(anchor)), null, emptyList(), names = mapOf(anchor.id to "Blue mug"))
+        assertTrue(named.single().text, named.single().text.endsWith("Blue mug"))
+        val other = overlayMarks(snapshot.copy(anchors = listOf(anchor)), null, emptyList(), names = mapOf(99L to "Blue mug"))
+        assertTrue(other.single().text, other.single().text.endsWith("chair"))
+    }
+
     @Test fun revealFollowsTracksAcrossSelectionAndShortTrackingGaps() {
         val box = overlayMarks(snapshot.copy(anchors = listOf(anchor)), null, emptyList()).single()
         val fresh = box.copy(id = 11L)

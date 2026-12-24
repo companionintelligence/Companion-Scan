@@ -121,8 +121,11 @@ class ControlPanel(
         fun onPanelInput(event: String) {}
         fun onRoomDecision(add: Boolean, includeMesh: Boolean = false) {}
 
-        /** The consent page's answer: Allow (true) continues to room review, Not now (false) does not. */
+        /** The consent page's answer. For the walk: Allow (true) continues to room review, Not now (false) does not. */
         fun onConsent(allowed: Boolean)
+
+        /** Settings' "Identify pinched objects". */
+        fun onIdentifyOnPinchChanged(on: Boolean) {}
 
         /** Withdraw, pressed again to confirm: nothing more is sent, and what this headset sent for the scan is deleted. */
         fun onWithdraw()
@@ -151,7 +154,12 @@ class ControlPanel(
     data class SceneItem(
         val id: String, val label: String, val detail: String,
         val bbox: List<Float>? = null, val uncertain: Boolean = false,
-    )
+        /** What it was detected as, when [label] is the name the walk's server gave it. */
+        val detectedAs: String? = null,
+    ) {
+        /** What finds and counts go by. */
+        val kind: String get() = detectedAs ?: label
+    }
     data class SceneFrame(
         val index: Int,
         val objects: List<SceneItem>,
@@ -1070,7 +1078,7 @@ class ControlPanel(
         }
         private val ideas = ui.button("Ideas", PanelIcon.COMPANION) {
             val tags = liveFrame()?.objects.orEmpty().filterNot { it.uncertain }
-                .mapNotNull { NanoDet.knownKind(it.label) }.toSet()
+                .mapNotNull { NanoDet.knownKind(it.kind) }.toSet()
             val suggestion = WalkIdeas.next(tags, if (tags == ideaTags) draft.text.toString() else "")
             ideaTags = tags
             draft.setText(suggestion.question)
@@ -1235,7 +1243,7 @@ class ControlPanel(
         /** Prefer the wearer's selection, then uncertain or repeated sightings worth reviewing. */
         private fun countTag() {
             val items = liveFrame()?.objects ?: return
-            val names = items.groupBy { NanoDet.knownKind(it.label) }.entries.sortedBy { (_, tags) ->
+            val names = items.groupBy { NanoDet.knownKind(it.kind) }.entries.sortedBy { (_, tags) ->
                 when {
                     !planeSelected && tags.any { it.id == sceneSelection } -> 0
                     tags.any { it.uncertain } -> 1
@@ -1258,7 +1266,7 @@ class ControlPanel(
             val kind = find
             if (kind != null) {
                 val current = liveFrame()
-                val matches = current?.objects?.filter { NanoDet.knownKind(it.label) == kind }.orEmpty()
+                val matches = current?.objects?.filter { NanoDet.knownKind(it.kind) == kind }.orEmpty()
                 val chosen = matches.firstOrNull { !planeSelected && it.id == sceneSelection }
                 val weak = chosen?.takeIf { it.uncertain } ?: matches.firstOrNull { it.uncertain }
                 // Guide asks the wearer to verify the weak tag, even if a different
@@ -1307,9 +1315,9 @@ class ControlPanel(
             if (waiting) send.set("Cancel", PanelIcon.CLOSE, ButtonFill.NORMAL)
             else send.set("Send", PanelIcon.UPLOAD, if (find != null || suggestedGuide) ButtonFill.NORMAL else ButtonFill.PRIMARY)
             val items = liveFrame()?.objects.orEmpty()
-            val hasTags = items.any { NanoDet.knownKind(it.label) != null }
+            val hasTags = items.any { NanoDet.knownKind(it.kind) != null }
             count.isEnabled = free && hasTags
-            val matches = find?.let { kind -> items.filter { NanoDet.knownKind(it.label) == kind } }.orEmpty()
+            val matches = find?.let { kind -> items.filter { NanoDet.knownKind(it.kind) == kind } }.orEmpty()
             val uncertain = matches.count { it.uncertain }
             val needsView = uncertain > 0 || (matches.isEmpty() && (find != null || suggestedGuide)) ||
                 (!scene.canAsk && !hasTags)
@@ -1658,9 +1666,9 @@ class ControlPanel(
                 } else "Start a scan, then pause at the floor and ceiling seams. Keep part of each view in the next."
                 item == null -> "Go back and choose an object or a mapped plane first."
                 else -> SceneFocus(
-                    item.label, item.detail, target.count { it.label == item.label },
+                    item.label, item.detail, target.count { it.kind == item.kind },
                     if (planes) null else frame?.index, item.bbox,
-                    includesHeld = !planes && frame?.objects?.any { it.bbox == null } == true,
+                    includesHeld = !planes && frame?.objects?.any { it.bbox == null } == true, detectedAs = item.detectedAs,
                 ).answer(kind)
             })
             updateVoice()
@@ -2379,6 +2387,11 @@ class ControlPanel(
                 actions.onRecordDatasetChanged(it)
             },
         )
+        column.addView(
+            ui.check(IDENTIFY_SETTING, settings.identifyOnPinch) { actions.onIdentifyOnPinchChanged(it) },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = ui.px(Dimen.GAP) },
+        )
+        column.addView(ui.text(IDENTIFY_HINT, Type.SMALL, Theme.BODY))
         column.addView(ui.section(STYLUS_TITLE))
         column.addView(ui.text(STYLUS_ROW, Type.SMALL, Theme.BODY))
         stylusButtons = Stylus.entries.map { option ->
@@ -3157,6 +3170,12 @@ class ControlPanel(
                 else -> "$line."
             }
         }
+
+        /** Settings' Capture row for pinch-identify. */
+        const val IDENTIFY_SETTING = "Identify pinched objects"
+        const val IDENTIFY_HINT = "During a scan, sends a picture of an object you pinch or click, and what is around " +
+            "it, to your Scan server, which names it. It asks first. Nothing is sent when a person is detected; the " +
+            "check can miss one."
 
         /**
          * Settings' Stylus row: its heading, what it is for, and its buttons. Its words hold with the MX Ink layer and

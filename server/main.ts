@@ -1,7 +1,8 @@
 /**
  * Companion Scan's API server — Hono on Node 26 (@hono/node-server), on :8000
  *
- * POST /infer              multipart { image: File, profile?: string }   → RawDetection[]
+ * POST /infer              multipart { image: File, mode?, label?, profile? } → RawDetection[]
+ * POST /infer/describe-local  multipart { image: File, label? } → RawDetection[] — describe, never by an Ollama cloud or remote model
  * POST /upload-scan        multipart { file: File(.glb), metadata?: JSON } → { filename, job }; a repeat with the same Idempotency-Key and bytes gets the first reply
  * GET  /scans              → [{ filename, size, uploadedAt, optimized, job, owner }]; owner is { sub, email } or null
  *                            (server/scan_owner.ts). ?mine=1: the signed-in caller's own only
@@ -1370,7 +1371,14 @@ app.get('/capabilities', async (c) => {
   return c.json({ ...report, basemap: BASEMAP, ...recognition.capabilities(), mapAnything: mapEnabled() })
 })
 
-app.post('/infer', async (c) => {
+app.post('/infer', (c) => answerInfer(c, false))
+
+// What a headset sends a pinched object's picture to: describe, never by an Ollama cloud or remote model
+// (engine.usesCloudModel). A route of its own, not a field of /infer, so that a server without it answers 404 and its
+// model never sees the picture.
+app.post('/infer/describe-local', (c) => answerInfer(c, true))
+
+async function answerInfer(c: Context, localOnly: boolean): Promise<Response> {
   // Reject oversized uploads before buffering them: a declared length over the cap is refused
   // up front, and a chunked body is cut off at the same cap as its bytes arrive.
   const form = await readFormDataCapped(c.req.raw, INFER_MAX_IMAGE_BYTES)
@@ -1384,9 +1392,10 @@ app.post('/infer', async (c) => {
   // `mode` detect (the default: objects in a frame) or describe (one object filling the image), and describe's `label`.
   // Preview is opt-in, local and independent of the slower vision model. Older clients
   // keep the original detect/describe contract, including validation and status codes.
-  const preview = form.get('mode') === 'preview' && recognition.previewEnabled
-  const asked = inferRequestFrom(preview ? 'detect' : form.get('mode'), form.get('label'), form.get('profile'))
+  const preview = !localOnly && form.get('mode') === 'preview' && recognition.previewEnabled
+  const asked = inferRequestFrom(localOnly ? 'describe' : preview ? 'detect' : form.get('mode'), form.get('label'), form.get('profile'))
   if (!asked.ok) return c.json({ error: asked.error, code: 'bad-request' }, 400)
+  if (localOnly) asked.request.localOnly = true
   const mode = preview ? 'preview' : asked.request.mode ?? 'detect'
 
   // Bounded wait for model load — never park phone requests indefinitely. A load that failed is tried again here.
@@ -1395,6 +1404,10 @@ app.post('/infer', async (c) => {
     return engineLoading
       ? c.json({ error: `Model still loading after ${ENGINE_LOAD_WAIT_MS / 1000}s — retry shortly.`, code: 'model-loading' }, 503)
       : c.json({ error: HUB_LINK_ADVICE ? HUB_POOL_NOT_LOADED : 'Model failed to load on server — install local models or use WebGPU fallback.', code: 'model-failed' }, 503)
+  }
+  // Checked once the model is loaded: load may put another tag in place of the one configured.
+  if (localOnly && engine.usesCloudModel) {
+    return c.json({ error: "This server's vision model runs in the cloud, so this picture was not given to it.", code: 'cloud-model' }, 501)
   }
 
   try {
@@ -1468,7 +1481,7 @@ app.post('/infer', async (c) => {
     console.error('[infer error]', err)
     return c.json({ error: 'Internal server error' }, 500)
   }
-})
+}
 
 /** Container sniff — JPEG (SOI), PNG, WebP (RIFF….WEBP). */
 function looksLikeImage(bytes: Uint8Array): boolean {
@@ -2755,7 +2768,7 @@ const questEnrichment = process.env.SCAN_QUEST_ENRICH === '1' && engine.mode ===
         return modelLoaded ? recognition.backgroundAvailable : 0
       },
       infer(bytes) {
-        if (/(?:^|[-:])cloud$/i.test(engine.modelId)) throw new Error('Quest frames require a local vision model')
+        if (engine.usesCloudModel) throw new Error('Quest frames require a local vision model')
         return recognition.inferBackground(bytes)
       },
     }, process.env.SCAN_QUEST_ENRICH_MAX_FRAMES)

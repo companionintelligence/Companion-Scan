@@ -10,6 +10,9 @@ internal object NanoDet {
     const val SIDE = 416
     const val LIMIT = 8
     private const val MIN_SCORE = 0.38f
+    /** Lower than a tag's: a person who may be there counts as there ([people]). */
+    private const val PERSON_SCORE = 0.25f
+    private const val MAX_PEOPLE = 256
     private val labels = (
         "person,bicycle,car,motorcycle,airplane,bus,train,truck,boat,traffic light,fire hydrant,stop sign," +
         "parking meter,bench,bird,cat,dog,horse,sheep,cow,elephant,bear,zebra,giraffe,backpack,umbrella," +
@@ -33,14 +36,14 @@ internal object NanoDet {
         val y = (SIDE - h) / 2
     }
 
-    fun input(frame: YuvFrame, out: FloatArray = FloatArray(3 * SIDE * SIDE)): FloatArray {
+    fun input(frame: YuvFrame, out: FloatArray = FloatArray(3 * SIDE * SIDE), region: PixelRegion? = null): FloatArray {
         require(out.size == 3 * SIDE * SIDE)
-        val grid = Grid(frame.width, frame.height)
+        val grid = Grid(region?.width ?: frame.width, region?.height ?: frame.height)
         for (c in 0..2) {
             val start = c * SIDE * SIDE
             out.fill(-mean[c] / std[c], start, start + SIDE * SIDE)
         }
-        sampleRgb(frame, grid.w, grid.h) { x, y, r, g, b ->
+        sampleRgb(frame, grid.w, grid.h, region) { x, y, r, g, b ->
             val i = (y + grid.y) * SIDE + grid.x + x
             out[i] = (r * 255f - mean[0]) / std[0]
             out[i + SIDE * SIDE] = (g * 255f - mean[1]) / std[1]
@@ -79,14 +82,8 @@ internal object NanoDet {
                 }
                 // Avoid tagging bystanders.
                 if (best <= 0) continue
-                val x = (i % side) * stride + (stride - 1) / 2f - grid.x
-                val y = (i / side) * stride + (stride - 1) / 2f - grid.y
-                val left = ((x - edge(distances, 32*i, stride)) / grid.w).coerceIn(0f, 1f)
-                val top = ((y - edge(distances, 32*i+8, stride)) / grid.h).coerceIn(0f, 1f)
-                val right = ((x + edge(distances, 32*i+16, stride)) / grid.w).coerceIn(0f, 1f)
-                val bottom = ((y + edge(distances, 32*i+24, stride)) / grid.h).coerceIn(0f, 1f)
-                if (left < right && top < bottom)
-                    candidates += FrameTag(labels[best], score, listOf(left, top, right, bottom))
+                val box = box(grid, distances, i, side, stride) ?: continue
+                candidates += FrameTag(labels[best], score, box)
             }
         }
         val kept = mutableListOf<FrameTag>()
@@ -97,6 +94,42 @@ internal object NanoDet {
             if (kept.size == LIMIT) break
         }
         return kept
+    }
+
+    /**
+     * Where a person may be, whether or not another class scores higher there: every box, unmerged, for
+     * overlap tests only. Never a tag, never drawn and never sent; a pinched object's picture is kept back over these.
+     */
+    fun people(grid: Grid, layers: Map<Int, FloatArray>): List<List<Float>> {
+        val found = mutableListOf<List<Float>>()
+        for (stride in listOf(8, 16, 32)) {
+            val side = SIDE / stride
+            val n = side * side
+            val scores = layers.getValue(n * 80)
+            val distances = layers.getValue(n * 32)
+            for (i in 0 until n) {
+                val score = scores[i * 80]
+                // A score or a box that is no number cannot clear anyone: it counts as a person, anywhere.
+                if (score < PERSON_SCORE) continue
+                found += box(grid, distances, i, side, stride)
+                    ?: if ((32 * i until 32 * i + 32).all { distances[it].isFinite() }) continue
+                    else listOf(0f, 0f, 1f, 1f)
+                // Too many to list: anywhere, so that a list cut short never clears anyone.
+                if (found.size == MAX_PEOPLE) return listOf(listOf(0f, 0f, 1f, 1f))
+            }
+        }
+        return found
+    }
+
+    /** The box anchor [i] points to, normalized to the picture behind [grid]; null when it lies in the padding. */
+    private fun box(grid: Grid, distances: FloatArray, i: Int, side: Int, stride: Int): List<Float>? {
+        val x = (i % side) * stride + (stride - 1) / 2f - grid.x
+        val y = (i / side) * stride + (stride - 1) / 2f - grid.y
+        val left = ((x - edge(distances, 32*i, stride)) / grid.w).coerceIn(0f, 1f)
+        val top = ((y - edge(distances, 32*i+8, stride)) / grid.h).coerceIn(0f, 1f)
+        val right = ((x + edge(distances, 32*i+16, stride)) / grid.w).coerceIn(0f, 1f)
+        val bottom = ((y + edge(distances, 32*i+24, stride)) / grid.h).coerceIn(0f, 1f)
+        return if (left < right && top < bottom) listOf(left, top, right, bottom) else null
     }
 
     private fun overlaps(a: List<Float>, b: List<Float>, threshold: Float): Boolean {

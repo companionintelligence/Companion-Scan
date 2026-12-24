@@ -119,6 +119,9 @@ class ControlPanelScreensTest {
             "MX Ink found in your left hand. Turn Stylus on to move the panel to your right wrist.",
             ControlPanel.Page.SETTINGS,
         ) { scrollTo(it, ControlPanel.STYLUS_TITLE) }
+        shows("06i-settings-identify", PanelFixtures.ready(), ControlPanel.IDENTIFY_HINT, ControlPanel.Page.SETTINGS) {
+            scrollTo(it, "Capture")
+        }
         shows("07-sign-in-code", PanelFixtures.signInCode(), "WDJB-MJHT", ControlPanel.Page.ACCOUNT)
         shows("07a-sign-in-expired", PanelFixtures.signInExpired(), "The code expired", ControlPanel.Page.ACCOUNT)
         shows("07b-sign-in-denied", PanelFixtures.signInDenied(), "Sign-in declined", ControlPanel.Page.ACCOUNT)
@@ -126,6 +129,12 @@ class ControlPanelScreensTest {
         shows("07d-sign-in-code-and-browser", PanelFixtures.signInCodeWithBrowser(), ControlPanel.USE_BROWSER, ControlPanel.Page.ACCOUNT)
         shows("07e-account-while-scanning", PanelFixtures.accountWhileScanning(), PanelStatus.WAIT_FOR_SCAN, ControlPanel.Page.ACCOUNT)
         shows("08-consent", PanelFixtures.ready(), ScanConsent.WORDS.details.first(), ControlPanel.Page.CONSENT)
+        shows(
+            "08a-consent-identify",
+            PanelFixtures.recording().copy(identifyServer = PanelFixtures.SERVER),
+            ScanConsent.IDENTIFY_WORDS.line,
+            ControlPanel.Page.CONSENT,
+        )
         shows("09-withdraw-armed", PanelFixtures.recording(), ControlPanel.CONFIRM_WITHDRAW, ControlPanel.Page.DETAILS) { root -> press(root, ControlPanel.WITHDRAW) }
         shows("09a-withdrawing", PanelFixtures.withdrawing(), "WITHDRAWING")
     }
@@ -981,7 +990,7 @@ class ControlPanelScreensTest {
                 "save https://scan.example.org:5174", "save ", "open account", "new code", "cancel sign-in",
                 "stylus left", "stylus right", "stylus off",
                 "load kitchen.splat.ply", "show local", "hide",
-                "dataset true", "mirror false",
+                "dataset true", "identify false", "mirror false",
                 "browser sign-in", "sign out",
                 "consent true", "consent false",
                 "withdraw",
@@ -2296,6 +2305,24 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun aNamedObjectIsStillFoundByWhatItWasDetectedAs() {
+        val c = context()
+        val panel = ControlPanel(Recorder(mutableListOf()))
+        val root = panel.build(c, settings(c))
+        val mug = ControlPanel.SceneItem("1", "Blue mug", "A blue ceramic mug", detectedAs = "cup")
+        val scene = ControlPanel.Scene(
+            frames = listOf(ControlPanel.SceneFrame(7, listOf(mug))), viewer = RigidPose.IDENTITY, sessionId = "capture-a",
+            voiceAvailable = true, voicePermitted = true, canAsk = true,
+        )
+        panel.render(PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene))
+        press(root, "Ask")
+        press(root, "Inventory")
+        press(root, "Count tag")
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Count cup") })
+        assertTrue(button(root, "Find cup").isEnabled)
+    }
+
+    @Test
     fun companionDraftRequiresSendAndFindUsesTheLatestFrameOnly() {
         val c = context()
         val calls = mutableListOf<String>()
@@ -2994,6 +3021,10 @@ class ControlPanelScreensTest {
 
         override fun onRecordDatasetChanged(on: Boolean) {
             calls += "dataset $on"
+        }
+
+        override fun onIdentifyOnPinchChanged(on: Boolean) {
+            calls += "identify $on"
         }
 
         override fun onLoadSplat(input: String) {

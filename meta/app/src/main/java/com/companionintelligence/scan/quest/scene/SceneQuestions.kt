@@ -27,7 +27,11 @@ internal data class SceneFocus(
     val frame: Int?,
     val box: List<Float>?,
     val includesHeld: Boolean = frame != null && box == null,
+    /** What [count] counts, when [label] is the name the walk's server gave this one object. */
+    val detectedAs: String? = null,
 ) {
+    private val kind: String get() = detectedAs ?: label
+
     fun answer(question: SceneQuestion): String {
         val mapped = frame == null
         return when (question) {
@@ -49,13 +53,13 @@ internal data class SceneFocus(
                 }
             SceneQuestion.COUNT -> if (mapped) {
                 val noun = if (count == 1) "outline" else "outlines"
-                "The room map has $count $noun labeled “$label”. A surface may have several parts."
+                "The room map has $count $noun labeled “$kind”. A surface may have several parts."
             } else if (includesHeld) {
                 val noun = if (count == 1) "marker" else "markers"
-                "This list has $count $noun labeled “$label”. It includes earlier views."
+                "This list has $count $noun labeled “$kind”. It includes earlier views."
             } else {
                 val noun = if (count == 1) "box" else "boxes"
-                "Frame $frame has $count $noun labeled “$label”. Other views may repeat the same object."
+                "Frame $frame has $count $noun labeled “$kind”. Other views may repeat the same object."
             }
             SceneQuestion.GUIDE -> error("Guidance comes from current capture state")
         }

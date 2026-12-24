@@ -14,6 +14,7 @@ import com.companionintelligence.scan.quest.pose.PinholeIntrinsics
 import com.companionintelligence.scan.quest.pose.PoseRingBuffer
 import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.UnixMsMapper
+import com.companionintelligence.scan.quest.pose.Vec3
 import com.companionintelligence.scan.quest.scene.CaptureTrail
 import com.companionintelligence.scan.quest.scene.SceneGraph
 import com.companionintelligence.scan.quest.scene.SceneSnapshot
@@ -34,6 +35,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Joins camera frames to head poses and hands them on: JPEG keyframes to the uploader, raw frames to the local
@@ -119,6 +121,19 @@ class CaptureController(
     private val datasetGate = RateGate(DATASET_PERIOD_NS)
     private val visionGate = RateGate(VISION_PERIOD_NS)
     private val visionIdle = AtomicBoolean(true)
+
+    /** The one picture a pinch asked for, served from the vision thread; null when none is wanted. */
+    private val cropRequest = AtomicReference<CropRequest?>(null)
+
+    /** Takes the pinched object's picture from coming frames ([CropRequest]); replaces any request still waiting. */
+    internal fun requestCrop(request: CropRequest) = cropRequest.set(request)
+
+    internal fun cancelCrop() = cropRequest.set(null)
+
+    private val hands = HandTrace()
+
+    /** Where the wearer's hands are now, in the scene: a pinched object's picture is kept back while one shows in it. */
+    internal fun handsSeen(epoch: Int, timeNs: Long, left: Vec3?, right: Vec3?) = hands.add(epoch, timeNs, left, right)
 
     private val framesSeen = AtomicInteger()
     private val keyframesTaken = AtomicInteger()
@@ -297,6 +312,8 @@ class CaptureController(
         if (!capturing) return
         capturing = false
         uploading = false
+        cancelCrop()
+        hands.clear()
         sceneGraph.stop()
         trail.stop()
         datasetThread.execute(::closeDataset)
@@ -572,6 +589,7 @@ class CaptureController(
                     preview = Preview(generation, epoch, frame.realtimeNs, quality,
                         if (repeated) quality?.tip else null)
                 }
+                serveCrop(frame, result.people)
             }
             Log.i(TAG, "vision: ${tags.size} suggestions in ${result.elapsedMs} ms")
             return tags
@@ -583,6 +601,19 @@ class CaptureController(
             Log.w(TAG, "vision model failed")
             return emptyList()
         }
+    }
+
+    /** Only the detection made on this very frame says where in it the object is. */
+    private fun serveCrop(frame: YuvFrame, people: List<List<Float>>?) {
+        val request = cropRequest.get() ?: return
+        val seen = sceneGraph.snapshot(frame.realtimeNs)?.takeIf { it.timestampNs == frame.realtimeNs }
+        val box = seen?.nodes?.firstOrNull { it.id == request.objectId }?.bbox
+        val result = request.step(frame, box, people, vision, ObjectCrop::encode, ObjectCrop::faceIn) { region ->
+            // Unknown without the frame's camera pose or without the hands of its moment.
+            seen?.let { hands.shows(frame.realtimeNs, it.cameraPose, it.intrinsics, region) }
+        } ?: return
+        // Cancelled or replaced meanwhile: the picture goes nowhere.
+        if (cropRequest.compareAndSet(request, null)) request.finish(result)
     }
 
     private fun encodeJpeg(frame: YuvFrame): ByteArray? = encodeJpegBytes { out ->
@@ -638,7 +669,7 @@ class CaptureController(
         private const val POSE_ROWS_BEFORE_START = 30L
 
         /** The web client sends quality 0.8 (src/capture/keyframes.ts). */
-        private const val JPEG_QUALITY = 80
+        internal const val JPEG_QUALITY = 80
 
         /** Under server/main.ts UPLOAD_MAX_FRAME_BYTES (12 MB by default) with room for the multipart envelope. */
         private const val MAX_JPEG_BYTES = 11_000_000

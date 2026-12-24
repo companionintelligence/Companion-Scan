@@ -45,6 +45,8 @@ internal data class PanelInputs(
     val withdrawal: Withdrawals.View = Withdrawals.View.NONE,
     /** The server the consent page asks about (ScanStarts.asking): Allow grants it, so the page names it. */
     val consentServer: String? = null,
+    /** The server the consent page asks about for a pinched object's picture, during a walk; it is then worded for that. */
+    val identifyServer: String? = null,
     /** A browser sign-in's return is being traded for a session (QuestSignIn.exchanging). */
     val signInExchanging: Boolean = false,
     /** A browser sign-in finished while a scan ran or was saved, and waits for it to be saved (QuestSignIn.holding). */
@@ -148,7 +150,8 @@ internal object PanelStatus {
             ),
             // The account the scan is sent as must not change under it: New code and Sign out wait for it to be saved.
             account = account(i, sign, canChange = !c.capturing && !sending),
-            consent = consent(i.consentServer ?: server?.toString()),
+            consent = i.identifyServer?.let { consent(ScanConsent.IDENTIFY_WORDS, it) }
+                ?: consent(ScanConsent.WORDS, i.consentServer ?: server?.toString()),
             canWithdraw = !withdrawing && canWithdraw(u),
             withdrawing = withdrawing,
             stylus = i.stylus,
@@ -527,8 +530,7 @@ internal object PanelStatus {
      * The consent page: ScanConsent's words, then the server the frames would go to, as Unity's RefreshConsent ends: the one
      * the page asks about, which Allow grants, while it asks.
      */
-    private fun consent(server: String?): ControlPanel.Consent {
-        val words = ScanConsent.WORDS
+    private fun consent(words: ScanConsent.Words, server: String?): ControlPanel.Consent {
         val body = (listOf(words.line) + words.details + "Server: ${server ?: "not usable (Settings says why)"}").joinToString("\n")
         return ControlPanel.Consent(words.title, body)
     }
