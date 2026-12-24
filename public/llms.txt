@@ -1,6 +1,6 @@
 # Companion Scan
 
-> Try a sample room in your browser or scan with a compatible phone camera. Revisit tags and floor plans with a Companion-hosted or self-hosted Scan server.
+> Try a sample room in your browser or scan with a compatible phone camera. Revisit tags and floor plans with a self-hosted Scan server.
 
 Companion Scan is part of the Companion Intelligence platform (https://ci.computer/). You can install Scan Web from a supported browser. Room capture depends on camera access and motion tracking. The 3D viewer and server can run on a computer. The docs cover installing it from the Companion Hub App Store, setup and where scans are stored.
 

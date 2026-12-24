@@ -6,7 +6,7 @@ Use the [store fields](store-copy.json) for the five store records and the Scan 
 
 ## Prepare the review kit
 
-From the repository root, choose a new output directory. The [offline exporter](../../scripts/release/store-copy.mjs) checks the field set, internal UTF-8 byte budgets, both hosting choices and common signs of private review material. It writes one plain text file per field, a JSON copy and a draft receipt. It makes no store requests.
+From the repository root, choose a new output directory. The [offline exporter](../../scripts/release/store-copy.mjs) checks the field set, internal UTF-8 byte budgets and common signs of private review material. It also checks that every listing asks for a self-hosted Scan server and that none offers a hosted one. It writes one plain text file per field, a JSON copy and a draft receipt. It makes no store requests.
 
 ```sh
 node scripts/release/store-copy.mjs --check

@@ -25,6 +25,10 @@ const channels = {
   browser: { appName: 30, description: 160 },
 }
 
+// No Scan server is hosted for customers. scan.ci.computer is a static page with nothing behind it
+// (docs/operations/DEPLOY.md). So "self-hosted" is the only hosting word a listing may use.
+export const HOSTED_OFFER = /(?<!\bself-)\bhost(?:s|ed|ing)?\b|\b(?:our|managed|cloud) (?:Scan )?servers?\b/i
+
 export function reviewFields(listings) {
   assert.deepEqual(Object.keys(listings).sort(), Object.keys(channels).sort(), 'Unexpected listing set')
   const checks = []
@@ -36,6 +40,7 @@ export function reviewFields(listings) {
       const path = channel + '/' + field + '.txt'
       assert(typeof text === 'string' && text.trim() && text.trim() === text, path)
       assert.doesNotMatch(text, /@|https?:\/\/|demo-[12]|\.ts\.net|localhost|\b(?:password|draft)\b|\r|\t/i, path)
+      assert.doesNotMatch(text, HOSTED_OFFER, path + ' offers a hosted server')
       if (!['description', 'releaseNotes'].includes(field)) assert.doesNotMatch(text, /\n/, path)
       if (channel === 'apple_app_store' && field === 'keywords') {
         // Apple requires each keyword to exceed two characters. Count graphemes,
@@ -54,7 +59,7 @@ export function reviewFields(listings) {
       assert(bytes <= budget, path + ' exceeds the review budget')
       checks.push({ channel, field, path, bytes, budget })
     }
-    assert.match(fields.description, /Companion-hosted or self-hosted/i, channel)
+    assert.match(fields.description, /\bself-hosted Scan server\b/i, channel + ' must ask for a self-hosted server')
   }
   return checks
 }
