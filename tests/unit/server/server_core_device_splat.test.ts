@@ -11,7 +11,7 @@
  *     account's alone, another's being a 403 `not-owner`.
  *
  * Each mode's 401 is put through the apps' own words for it (src/viewer/device-splat-send.ts sendRefusalText), which must
- * ask only for what can work in that mode.
+ * ask only for what can work: with sign-in off, where nothing hands out the owner's link, that is sign-in.
  *
  * And what an upload leaves: the layer listed by GET /scans/:filename/layers and served no-store, replaced by the next.
  * The PLY conversion itself is tests/unit/server/device_splat.test.ts.
@@ -59,15 +59,16 @@ test('device splat upload, sign-in off: an owner token of the scan\'s own world,
     const ply = splatKitPly(arkitGaussians(4))
 
     await t.test('no token, a lower role, a token that is no member\'s, or another world\'s owner, is refused, and no layer is made', async () => {
-      // worldAccess's refusal, as the visual map routes give it, naming what is missing: there is no signing in here.
+      // worldAccess's refusal, as the visual map routes give it, naming what is missing. Nothing here gives anyone the
+      // owner's link (Share hands out none with sign-in off), so the apps say the send needs sign-in, not that link.
       const none = await send(server, 'trained=scan-session', ply)
       assertEquals([none.status, none.json<{ code: string }>().code], [401, 'needs-owner-token'], why(none))
       const words = sendRefusalText(none.status, none.json())
-      assert(/owner's link/.test(words) && !/[Ss]ign in/.test(words), words)
+      assert(/needs sign-in, which is off on this server/.test(words) && !/owner's link/.test(words), words)
       for (const role of ['editor', 'viewer', 'commenter', 'scanner']) {
         const lower = await send(server, 'trained=scan-session', ply, { token: tokens[role]! })
         assertEquals(lower.status, 403, `${role}: ${why(lower)}`)
-        assertEquals(sendRefusalText(lower.status, lower.json()), 'Only the scan\'s owner can send it a splat, and this link is not the owner\'s.')
+        assertEquals(sendRefusalText(lower.status, lower.json()), `This link isn't the scan owner's. ${words}`)
       }
       const stranger = await send(server, 'trained=scan-session', ply, { token: 'not-a-member-token' })
       assertEquals(stranger.status, 403, why(stranger))

@@ -269,7 +269,7 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
   const root = h(doc, 'div', 'room-view is-opening', { id: 'room-view' })
 
   // ── Top bar ────────────────────────────────────────────────────────────────
-  const backLabel = h(doc, 'span', 'fp-bar-label', { id: 'room-view-back-label' }, [host.roomName()])
+  const backLabel = h(doc, 'span', 'fp-bar-label', { id: 'room-view-back-label' }, [host.roomName() || VIEW_COPY.back])
   const backButton = h(doc, 'button', 'fp-bar-btn is-back', { type: 'button', id: 'room-view-back' }, [iconEl(doc, 'chevron-left'), backLabel])
   backButton.addEventListener('click', () => host.back())
   const modeLabel = h(doc, 'span', 'fp-pill-label', {}, [MODE_WORD[mode]])
@@ -860,7 +860,7 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
     roomsLayer,
     named() {
       const name = host.roomName()
-      backLabel.textContent = name
+      backLabel.textContent = name || VIEW_COPY.back
       title.textContent = placeIn3d(name)
       openingWords.textContent = openingText()
       failedTitle.textContent = roomDidntOpen(name)

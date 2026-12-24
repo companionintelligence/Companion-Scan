@@ -55,6 +55,9 @@ which never ends.
   code holds the role's key, as the link does.
 - "You can't switch a link off from this phone yet. Send it only to people you trust." is replaced by "Send it only to
   people you trust." for the owner, who can.
+- When the share answer has `openInstall: true` (sign-in off and no strict flag, so the world routes take a request with
+  no token), a second line says so: "Sign-in is off on beta-red, so anyone who can open it can change Home, with or
+  without a link."
 - **Links in use** (the owner only, `role: 'owner'` in the share answer; decision 10): Can look, Can comment, Can edit,
   each with Turn off. Turn off asks first, then revokes that role's link member. The server makes a new link for the
   role in the same write, and the sheet reads the links again.
@@ -73,9 +76,9 @@ which never ends.
 - **Ask an AI about Home** opens A30. Its Back, "Share", opens the sheet again.
 - **Send to Companion Memory**: "Sends Home's rooms and things to your Memory." Queues `memory-push` for each scan of
   the place with the editor link's key, which the server asks for on an install with no sign-in, waits for the jobs
-  and toasts "Sent to your Memory." with Open in Memory. Not set up (`GET /memory/status`): "Set up Companion Memory in
-  Settings first." with Open Settings, in the row itself. From the 3D view, which has no Settings, that goes to
-  `/?settings=1`, which opens them once.
+  and toasts "Sent to your Memory." Not connected (`GET /memory/status`): the row says where Memory gets connected, with
+  no button, because nothing in the app connects it. On a Hub (`hub: true`): "Connect Memory on Companion Scan's page in
+  Companion Hub first." Elsewhere: "Whoever set up beta-red can connect it with CI_SERVER_URL and CI_SERVER_TOKEN."
 - **Download**: 3D file of this room (.glb) (from a room with a built scan), 3D file of the whole place (.glb), Summary
   and Floor plan (from a room whose scan has one). The whole place's file is made when it is asked for, so it holds the
   place as it is now: the row reads Building until the export is ready.
@@ -87,7 +90,7 @@ which never ends.
 
 - A page over Home with Back "Share". On opening it asks `/api/mcp` whether agents are let in (`readAgentAccess`).
   Off: the card "AI access is off on beta-red. Whoever set up beta-red can turn it on." with Details, "The setting is
-  AGENT_MCP=1." and no steps.
+  AGENT_MCP_PRIVATE=1." (the mode docs/operations/AGENT_MCP.md starts from) and no steps.
 - **1 Make a key**: Name (placeholder Laptop) and Lasts (7 days, 30 days, 90 days, 1 year; 30 days at first). Make key
   posts `{ label, days }`; then the step reads "Key made for Laptop. It ends 11 Jan." The key is held by the page alone
   and never stored: the server shows it once. 409: "Home has 20 keys in use, the most it can hold. A place frees up
@@ -128,8 +131,8 @@ which never ends.
   access to Home. You can copy a new one." and "Turn off Laptop?" / "The assistant set up with this key can't read Home
   any more." OPEN: the words.
 - Q: Things report in Download. A: Left out. Nothing on the server makes one yet (0011).
-- Q: Open in Memory. A: Shown when `/memory/status` names an address a phone can open (not a loopback, a container name
-  or a local-network one), and opens that address. The push doesn't say which page the scan has in Memory.
+- Q: Open in Memory. A: Left out. `/memory/status` names only Memory's API address (`CI_SERVER_URL`), not a page a person
+  can open. The push doesn't say which page the scan has in Memory either.
 - Q: A key that failed the test. A: The design says to make a new one but leaves step 1 showing the old key. The name
   and Make key come back under it.
 - Q: A server that asks for a sign-in before it reads an agent's key, and one that doesn't answer. A: The design has no

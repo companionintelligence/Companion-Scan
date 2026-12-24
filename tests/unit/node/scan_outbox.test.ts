@@ -261,6 +261,17 @@ test('waiting for a connection is not a failed try: the count stays, and the row
   assert.equal(waiting.nextAttemptAt, 0)
 })
 
+test('a scan waits for the server from before a try too, and never once it is on the server or failed', () => {
+  for (const state of ['local', 'queued'] as const) {
+    const waiting = nextRecord(row({ state, attempts: 1, reason: DESTINATION_WAIT }), { type: 'waiting', at: T0 })
+    assert.equal(waiting.state, 'queued')
+    assert.equal(waiting.attempts, 1)
+    assert.equal(waiting.reason, 'waiting for a connection')
+  }
+  assert.throws(() => nextRecord(row({ state: 'synced' }), { type: 'waiting', at: T0 }), /not a change from synced/)
+  assert.throws(() => nextRecord(row({ state: 'failed' }), { type: 'waiting', at: T0 }), /not a change from failed/)
+})
+
 test('an interrupted send is due again, with its count and its key kept', () => {
   const back = nextRecord(row({ state: 'uploading', attempts: 1 }), { type: 'interrupted', at: T0 })
   assert.equal(back.state, 'queued')
@@ -1245,4 +1256,42 @@ test('a browser account change while checking health blocks the model before dis
   await h.outbox.capture(scan())
   assert.equal(h.sent.length, 0)
   assert.equal((await h.outbox.list())[0]!.reason, DESTINATION_WAIT)
+})
+
+test('a scan saved or retried while its server does not answer waits for the server, not for another server or account', async () => {
+  for (const kind of ['scan', 'room'] as const) {
+    const h = harness({ online: true })
+    // The page's check asks the server who this is, so with the server away it gets no answer and fails.
+    let there = false
+    h.setServerThere(false)
+    h.env.verifyDestination = async () => there
+    const result = await h.outbox.capture(kind === 'room' ? roomScan() : scan())
+    assert.deepEqual(result, { outcome: 'queued', localId: (await h.outbox.list())[0]!.localId }, 'not held for a sign-in or an account')
+    const [saved] = await h.outbox.list()
+    assert.equal(saved!.reason, 'waiting for a connection')
+    assert.equal(scanOutboxStateText(saved!), 'Saved on this phone. It is sent when the phone is online.')
+    await h.outbox.retry(saved!.localId)
+    await settle()
+    assert.equal((await h.outbox.list())[0]!.reason, 'waiting for a connection', 'Try again with the server still away')
+    assert.equal(h.sent.length + h.asked.length, 0)
+    there = true
+    h.setServerThere(true)
+    await h.outbox.flush('timer')
+    assert.equal(h.sent.length, 1)
+    assert.equal((await h.outbox.list())[0]!.state, 'synced')
+  }
+})
+
+test('a scan the server answers for with another account, or one for another server, is still held for its own', async () => {
+  const answered = harness({ online: true })
+  answered.env.verifyDestination = async () => false
+  await answered.outbox.capture(scan())
+  assert.equal((await answered.outbox.list())[0]!.reason, DESTINATION_WAIT)
+  const moved = harness({ online: true })
+  moved.env.verifyDestination = async () => false
+  moved.env.server = () => 'https://office.example'
+  moved.setServerThere(false)
+  await moved.outbox.capture(scan())
+  assert.equal((await moved.outbox.list())[0]!.reason, DESTINATION_WAIT, 'whatever the server the app uses now answers')
+  assert.equal(answered.sent.length + moved.sent.length, 0)
 })

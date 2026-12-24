@@ -62,6 +62,14 @@ test('configFromEnv: whitespace-only values do not enable the integration', () =
   assertEquals(cfg.enabled, false)
 })
 
+test('configFromEnv: onHub is set by any name a Companion Hub gives its apps', () => {
+  assertEquals(configFromEnv(() => undefined).onHub, false, 'no Hub names = not on a Hub')
+  for (const name of ['APP_LOCAL_DOMAIN', 'APP_DOMAIN', 'APP_BASE_HOST', 'HUB_GATEWAY_ALLOWED_HOSTS']) {
+    assertEquals(configFromEnv((k) => (k === name ? 'scan.hub.ci.lan' : undefined)).onHub, true, name)
+  }
+  assertEquals(configFromEnv((k) => (k === 'APP_LOCAL_DOMAIN' ? '  ' : undefined)).onHub, false, 'a blank name does not count')
+})
+
 // ── Stub CI-Server ────────────────────────────────────────────────────────────
 
 interface Seen {
@@ -1861,7 +1869,17 @@ test('GET /memory/status: reports disabled with actionable guidance', async () =
   assertEquals(res.status, 200)
   const body = await res.json()
   assertEquals(body.enabled, false)
+  assertEquals(body.hub, false, 'not on a Hub, so the settings are where Memory gets connected')
   assert(String(body.reason).includes('CI_SERVER_URL'), 'names the env var to set')
+})
+
+test('GET /memory/status: says when the app runs on a Hub, which connects Memory', async () => {
+  const app = new Hono()
+  registerMemoryPush(app, { ...cfgFor('http://x/api'), enabled: false, onHub: true })
+  const body = await (await app.request('http://local/memory/status')).json()
+  assertEquals(body.enabled, false)
+  assertEquals(body.hub, true)
+  assert(String(body.reason).includes('Hub'), 'names the Hub')
 })
 
 test('GET /memory/status: reports enabled without ever exposing the token', async () => {

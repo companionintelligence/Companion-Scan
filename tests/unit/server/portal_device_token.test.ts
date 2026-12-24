@@ -6,8 +6,9 @@
  * the server with usePortalKeys, except in the last test, which serves them from a stub Portal on a loopback port, so
  * nothing leaves the machine.
  */
+import { generateKeyPairSync, type KeyObject, sign } from 'node:crypto'
 import { Hono } from 'hono'
-import { createLocalJWKSet, exportJWK, generateKeyPair, type JWTPayload, type JWTVerifyGetKey, type KeyLike, SignJWT } from 'jose'
+import { createLocalJWKSet, exportJWK, generateKeyPair, type JWK, type JWTPayload, type JWTVerifyGetKey, type KeyLike, SignJWT } from 'jose'
 import { test } from 'node:test'
 import {
   applianceAudienceFrom,
@@ -25,6 +26,7 @@ import {
   type PortalAuthConfig,
 } from '../../../server/portal_auth.ts'
 import { forgetSessionRevocations, isSessionRevoked, revokeSession } from '../../../server/session_revocations.ts'
+import { ML_DSA_65 } from '../../../server/portal_ml_dsa.ts'
 import { assert, assertEquals } from './assert.ts'
 import { serveFetch } from './http_server.ts'
 
@@ -65,7 +67,13 @@ function config(overrides: Partial<PortalAuthConfig> = {}): PortalAuthConfig {
   }
 }
 
-usePortalKeys(config(), countingKeys)
+// The Portal's post-quantum key, published beside the other (ML-DSA-65, RFC 9964).
+const mlDsaKeys = generateKeyPairSync('ml-dsa-65')
+const otherMlDsaKeys = generateKeyPairSync('ml-dsa-65')
+const ML_DSA_KID = 'test-ml-dsa-1'
+const mlDsaJwk = { ...mlDsaKeys.publicKey.export({ format: 'jwk' }), kid: ML_DSA_KID, alg: ML_DSA_65, use: 'sig' } as JWK
+
+usePortalKeys(config(), countingKeys, [mlDsaJwk])
 
 interface TokenOptions {
   aud?: string | string[]
@@ -105,6 +113,13 @@ async function portalToken(options: TokenOptions = {}): Promise<string> {
   if (options.exp !== null) jwt.setExpirationTime(options.exp ?? now + 3600)
   if (options.jti !== null) jwt.setJti(options.jti ?? crypto.randomUUID())
   return await jwt.sign(options.signer ?? portalKeys.privateKey)
+}
+
+/** `token`'s claims signed ML-DSA-65, as the Portal does it: the same payload under another header (mlDsaTokens.ts). */
+function mlDsaToken(token: string, key: KeyObject = mlDsaKeys.privateKey, header: Record<string, unknown> = {}): string {
+  const head = Buffer.from(JSON.stringify({ alg: ML_DSA_65, kid: ML_DSA_KID, ...header })).toString('base64url')
+  const input = `${head}.${token.split('.')[1]}`
+  return `${input}.${sign(null, Buffer.from(input), key).toString('base64url')}`
 }
 
 // ── Configuration ───────────────────────────────────────────────────────────
@@ -175,6 +190,50 @@ test('not a token for this server: no appliance named, another appliance, expire
   for (const junk of ['', 'not-a-jwt', 'a.b', 'a.b.c', await signSession({ sub: 's', email: EMAIL, exp: 9e9 }, SECRET)]) {
     assertEquals(await portalDeviceVerdict(junk, cfg), null, `junk ${junk.slice(0, 12)}`)
   }
+})
+
+test('an ML-DSA-65 token is taken as an Ed25519 one is, with the same checks on its claims', async () => {
+  const exp = Math.floor(Date.now() / 1000) + 1800
+  const verdict = await portalDeviceVerdict(mlDsaToken(await portalToken({ exp, jti: 'jti-pq' })), config())
+  assert(verdict !== null && 'claims' in verdict, JSON.stringify(verdict))
+  assertEquals(verdict.claims, { sub: 'portal-user-1', email: EMAIL, name: 'Test Owner', exp, sid: 'portal:jti-pq', via: 'portal-device' })
+
+  const good = mlDsaToken(await portalToken())
+  const [head, , signature] = good.split('.')
+  const cases: Array<[string, string]> = [
+    ['expired', mlDsaToken(await portalToken({ exp: Math.floor(Date.now() / 1000) - 60 }))],
+    ['no expiry', mlDsaToken(await portalToken({ exp: null }))],
+    ['another issuer', mlDsaToken(await portalToken({ iss: 'https://evil.example' }))],
+    ['another appliance', mlDsaToken(await portalToken({ aud: [CLIENT, 'urn:ci:device:hub-other'] }))],
+    ['another key', mlDsaToken(await portalToken(), otherMlDsaKeys.privateKey)],
+    ['a key id the Portal does not publish', mlDsaToken(await portalToken(), mlDsaKeys.privateKey, { kid: 'unknown' })],
+    ['a critical header', mlDsaToken(await portalToken(), mlDsaKeys.privateKey, { crit: ['b64'], b64: false })],
+    ['other claims under a good signature', `${head}.${(await portalToken({ sub: 'someone-else' })).split('.')[1]}.${signature}`],
+    ['a signature cut short', good.slice(0, -8)],
+    ['no signature', `${good.split('.').slice(0, 2).join('.')}.`],
+    ['an Ed25519 signature under its header', `${good.split('.').slice(0, 2).join('.')}.${(await portalToken()).split('.')[2]}`],
+  ]
+  for (const [what, token] of cases) assertEquals(await portalDeviceVerdict(token, config()), null, what)
+  const refused = await portalDeviceVerdict(mlDsaToken(await portalToken({ claims: { email_verified: false } })), config())
+  assert(refused !== null && 'refused' in refused, 'an unverified email')
+})
+
+test('PORTAL_ML_DSA_REQUIRED=on takes no Ed25519 token, and says why once', async () => {
+  const setting = (value?: string) => configFromEnv((k) => k === 'PORTAL_ML_DSA_REQUIRED' ? value : undefined).requireMlDsa
+  assertEquals([undefined, '', 'off', ' ON '].map(setting), [false, false, false, true])
+  const cfg = config({ requireMlDsa: true })
+  const lines: string[] = []
+  const warn = console.warn
+  console.warn = (line: string) => { lines.push(line) }
+  try {
+    for (let i = 0; i < 3; i++) assertEquals(await portalDeviceVerdict(await portalToken(), cfg), null)
+  } finally {
+    console.warn = warn
+  }
+  assertEquals(lines.length, 1)
+  assert(lines[0].includes('PORTAL_ML_DSA_REQUIRED'), lines[0])
+  const taken = await portalDeviceVerdict(mlDsaToken(await portalToken()), cfg)
+  assert(taken !== null && 'claims' in taken, 'an ML-DSA-65 one')
 })
 
 test('a token for this appliance is refused for its client, an unverified email, or an email off the allowlist', async () => {
@@ -364,7 +423,7 @@ test('the keys come from the JWKS the Portal publishes, found through its metada
     }
     if (u.pathname === '/api/auth/jwks') {
       jwksReads += 1
-      return Response.json({ keys: [publicJwk] })
+      return Response.json({ keys: [publicJwk, mlDsaJwk] })
     }
     return new Response('not found', { status: 404 })
   })
@@ -373,18 +432,35 @@ test('the keys come from the JWKS the Portal publishes, found through its metada
     const good = await portalDeviceVerdict(await portalToken({ iss: portal.url }), cfg)
     assert(good !== null && 'claims' in good, JSON.stringify(good))
     assertEquals(await portalDeviceVerdict(await portalToken({ iss: portal.url, signer: strangerKeys.privateKey }), cfg), null, 'not its key')
+    // A second server that has read no key yet: an ML-DSA-65 token makes it fetch them, once.
+    const fresh = config({ issuerUrl: portal.url, jwksUri: `${portal.url}/api/auth/jwks` })
+    const readsBefore = jwksReads
+    for (let i = 0; i < 2; i++) {
+      const postQuantum = await portalDeviceVerdict(mlDsaToken(await portalToken({ iss: portal.url })), fresh)
+      assert(postQuantum !== null && 'claims' in postQuantum, JSON.stringify(postQuantum))
+    }
+    assertEquals(jwksReads, readsBefore + 1)
+    // whoami's own check, of a token for this app rather than its appliance.
+    const app = new Hono()
+    registerPortalAuth(app, fresh, {})
+    const asApp = await portalToken({ iss: portal.url, aud: 'ci-web-xr-scan' })
+    const whoami = async (token: string) => (await app.request(`${BASE}/authenticate/whoami`, { headers: { Authorization: `Bearer ${token}` } })).status
+    assertEquals([await whoami(asApp), await whoami(mlDsaToken(asApp))], [200, 200])
+    fresh.requireMlDsa = true
+    assertEquals([await whoami(asApp), await whoami(mlDsaToken(asApp))], [401, 200])
     assert(jwksReads >= 1, 'read from the published JWKS')
   } finally {
     await portal.close()
   }
 })
 
-test('Portal browser device approval is audience-bound, single use, and cannot approve a second session', async () => {
-  const cfg = config()
+for (const alg of ['EdDSA', ML_DSA_65]) test(`Portal browser device approval (${alg}) is audience-bound, single use, and cannot approve a second session`, async () => {
+  const cfg = config({ requireMlDsa: alg === ML_DSA_65 })
   let time = Date.now()
   let polls = 0
   let revoked = false
-  const grant = await portalToken()
+  const ed25519 = await portalToken()
+  const grant = alg === ML_DSA_65 ? mlDsaToken(ed25519) : ed25519
   const app = new Hono()
   registerPortalAuth(app, cfg, {
     now: () => time,
@@ -434,6 +510,10 @@ test('Portal browser device approval is audience-bound, single use, and cannot a
   assertEquals(await res.json(), { ok: true })
   const cookie = res.headers.get('set-cookie')!.split(';')[0]
   assert(!cookie.includes('should-never-reach-the-browser'), 'no refresh secret in the cookie')
+  // Browsers drop a cookie over 4,096 bytes, and an ML-DSA-65 token alone is longer than that.
+  assert(cookie.length < 2000, `the cookie is ${cookie.length} bytes`)
+  const sealed = Buffer.from(decodeURIComponent(cookie).split('device:')[1].split('.')[0], 'base64url').toString()
+  assert(!sealed.includes(grant.split('.')[2]), 'the token itself stays at the server')
   assertEquals((await post('token', { deviceCode })).status, 410)
   const auth = (path: string, method = 'GET') => app.request(BASE + path, { method, headers: { Cookie: cookie } })
   assertEquals((await auth('/private')).status, 200)
@@ -442,6 +522,19 @@ test('Portal browser device approval is audience-bound, single use, and cannot a
   cfg.applianceAudience = 'urn:ci:device:other'
   assertEquals((await auth('/private')).status, 401)
   cfg.applianceAudience = APPLIANCE
+  // Each check a token gets, the cookie's claims get again, and the server's switch reaches it too.
+  cfg.allowedEmails = []
+  assertEquals((await auth('/private')).status, 401)
+  cfg.allowedEmails = [EMAIL]
+  cfg.issuerUrl = 'https://other-portal.example'
+  assertEquals((await auth('/private')).status, 401)
+  cfg.issuerUrl = ISSUER
+  cfg.requireMlDsa = true
+  assertEquals((await auth('/private')).status, alg === ML_DSA_65 ? 200 : 401)
+  cfg.requireMlDsa = alg === ML_DSA_65
+  const [name, value] = [cookie.slice(0, cookie.indexOf('=')), cookie.slice(cookie.indexOf('=') + 1)]
+  const altered = await app.request(BASE + '/private', { headers: { Cookie: `${name}=${value.slice(0, -4)}AAAA` } })
+  assertEquals(altered.status, 401)
   assertEquals((await auth('/authenticate/logout', 'POST')).status, 200)
   assert(revoked, 'revoked at Portal')
   assertEquals((await auth('/private')).status, 401)

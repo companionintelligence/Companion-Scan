@@ -98,6 +98,7 @@ import { multiplyQuat, tagMotion } from '../src/shared/object-move.ts'
 import { transformPoint } from '../src/world/geo.ts'
 import { readScanTagFrames, type ScanTagFrames } from './world/scan_tag_frames.ts'
 import { memoryLabelSummary } from './memory_summary.ts'
+import { HUB_ALLOWED_HOSTS_VARIABLE, HUB_APP_HOST_VARIABLES } from './host_check.ts'
 import type { QuestFrameTags } from '../src/shared/quest-frame-tags.ts'
 import { memoryGeoPose, type ScanGeoPoseInput } from './memory_geo_pose.ts'
 
@@ -120,6 +121,11 @@ export interface MemoryPushConfig {
    * filename and size of whatever was too big to send.
    */
   maxUploadBytes: number
+  /**
+   * The app runs on a Companion Hub: one of the names a Hub sets for every app is there (server/host_check.ts). There
+   * the Hub connects Memory (its Connect Memory button), so GET /memory/status says so to a phone with none.
+   */
+  onHub?: boolean
 }
 
 export function configFromEnv(env: (k: string) => string | undefined = (k) => process.env[k]): MemoryPushConfig {
@@ -136,6 +142,7 @@ export function configFromEnv(env: (k: string) => string | undefined = (k) => pr
     // CI-Server accepts up to 10 GiB; cap far lower by default — a room scan is
     // megabytes, and a runaway file would otherwise stall the job for minutes.
     maxUploadBytes: Number.isFinite(maxRaw) && maxRaw > 0 ? maxRaw : 512 * 1024 * 1024,
+    onHub: [HUB_ALLOWED_HOSTS_VARIABLE, ...HUB_APP_HOST_VARIABLES].some((name) => (env(name) ?? '').trim() !== ''),
   }
 }
 
@@ -1513,7 +1520,8 @@ export interface MemoryPushDeps {
 /**
  * Registers `GET /memory/status` so the editor (and a human debugging an
  * install) can tell whether Companion Memory is wired up, without exposing the
- * token. Always registered — a disabled install must be able to say so.
+ * token. Always registered — a disabled install must be able to say so. Its
+ * `hub` says where Memory is connected there: in the Hub, or with the two settings.
  */
 export function registerMemoryPush(app: Hono, cfg: MemoryPushConfig, deps: MemoryPushDeps = {}) {
   if (cfg.enabled) {
@@ -1524,6 +1532,7 @@ export function registerMemoryPush(app: Hono, cfg: MemoryPushConfig, deps: Memor
     if (!cfg.enabled) {
       return c.json({
         enabled: false,
+        hub: cfg.onHub === true,
         reason: 'Set CI_SERVER_URL and CI_SERVER_TOKEN, or connect Companion Memory from the Hub.',
       })
     }

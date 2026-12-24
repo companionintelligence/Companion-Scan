@@ -29,6 +29,17 @@ function button(text: string, action: () => void) {
   return el
 }
 
+/**
+ * The line under a scan's Gaussian splat. Its PLY and the Unsplat Blender package are links in the scan's Download fold
+ * (viewer.html `#scan-download`), not in Splat tools, which trains, shows and detects. A page that can't read the scan's
+ * own files is told what a photoreal view can't do instead.
+ */
+export function splatNote(ready: boolean, privateView: boolean): string {
+  return ready && privateView
+    ? 'The PLY and the Unsplat Blender package are under Download on the scan\'s page. The package contains private scene imagery.'
+    : 'A photoreal view alone cannot verify scale.'
+}
+
 /** Leads to what only somebody who can edit the place has (`data-edit`, public/styles/app.css). */
 function forEditing(el: HTMLElement) {
   el.dataset['edit'] = ''
@@ -252,14 +263,7 @@ export function showScanResults(opts: Options): () => void {
             ),
           )
       }
-      pipeline.append(
-        element(
-          'p',
-          state === 'ok' && opts.privateView()
-            ? 'Open Splat tools for PLY and the Unsplat Blender package. The package contains private scene imagery.'
-            : 'A photoreal view alone cannot verify scale.',
-        ),
-      )
+      pipeline.append(element('p', splatNote(state === 'ok', opts.privateView())))
       pipeline.append(
         forEditing(button('Splat tools', () => show('splat'))),
         forEditing(button('Studio jobs', () => show('studio'))),

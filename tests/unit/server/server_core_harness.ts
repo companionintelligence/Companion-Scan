@@ -287,10 +287,15 @@ export async function worldTokens(server: RunningServer, slug: string): Promise<
 /**
  * Makes a world exist and returns its tokens: a read builds the default world and a known Place's `project-<id>`, on every
  * install. The read is anonymous. With sign-in on, which refuses a world's record to a caller with neither its token nor a
- * session, it is made with the test account's session.
+ * session, it is made with the test account's session. SCAN_REQUIRE_AUTH=1 with sign-in off refuses it too and has no
+ * session to make it with: the refused read builds the world all the same, and its tokens are read from its file, where a
+ * person running such a server finds them.
  */
 export async function builtWorldTokens(server: RunningServer, slug: string): Promise<Record<string, string>> {
   let read = await server.get(`/worlds/${slug}`)
+  if (read.status === 401 && !(await server.get('/authenticate/status')).json<{ enabled?: boolean }>().enabled) {
+    return await worldTokens(server, slug)
+  }
   if (read.status === 401) read = await server.get(`/worlds/${slug}`, { bearer: await companionSession() })
   if (read.status !== 200) throw new Error(`GET /worlds/${slug} answered ${read.status}: ${read.text}\n${server.log()}`)
   return await worldTokens(server, slug)

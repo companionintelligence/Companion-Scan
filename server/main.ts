@@ -264,6 +264,7 @@ import {
   creatorFor,
   effectiveRole,
   heldRole,
+  INVALID_WORLD_TOKEN,
   PRIVATE_KEYS_ONLY,
   redactWorldForCaller,
   ROLE_RANK,
@@ -352,6 +353,7 @@ import {
   isAllowedEmail,
   isOwnerEmail,
   isPersonClipFetch,
+  NEEDS_SESSION,
   portalConfigProblem,
   refuseCrossOriginCookieWrites,
   registerPortalAuth,
@@ -1124,9 +1126,12 @@ if (SESSION_GUARD_ON) {
     app.use(path, sessionGuard)
     app.use(`${path}/*`, sessionGuard)
   }
-  // The world list and creation need a session. A single world's routes are not behind this guard:
-  // each asks worldAccess, which wants that world's token or a session, for its reads too once sign-in is on.
+  // The world list and creation need a session.
   app.use('/worlds', sessionGuard)
+  // One world's routes take that world's token in place of a session, so a link works with no account. Their own gate
+  // answers a request that brings neither before any route looks for the world (worldRouteGate). Hono's
+  // `/worlds/:slug/*` matches `/worlds/<slug>` itself too.
+  app.use('/worlds/:slug/*', worldRouteGate)
 }
 // SCAN_REQUIRE_AUTH=public, with sign-in off: the same routes, and every /worlds/<slug> route, answer this machine and
 // private networks only, and a request from the internet gets 403 (LOGIN-10, server/public_gate.ts says why it is not the
@@ -1269,9 +1274,9 @@ app.get('/health', (c) => c.json({
  * is on, or SCAN_REQUIRE_AUTH=1, it is behind the Companion session guard like
  * the data routes (it is the first of SESSION_GUARDED_PATHS, above): an anonymous
  * request is answered 401. /health is not behind the guard. Nor is a single world
- * (`/worlds/:slug`): it answers by the world's own token rules, and some of its reads,
- * `GET /worlds/:slug` among them, answer a request that carries no token (the comment
- * on the guard says so). This route names absolute install paths and versions, the
+ * (`/worlds/:slug`): it answers by the world's own token rules (worldRouteGate), and on
+ * an install open by design some of its reads, `GET /worlds/:slug` among them, answer a
+ * request that carries no token. This route names absolute install paths and versions, the
  * same class of host detail /health returns (model id, mode, uptime); an install that
  * is open by design is one whose reachable surface is Tailscale/LAN (see
  * `isAllowedOrigin`).
@@ -2256,6 +2261,10 @@ app.post('/scans/:filename/optimize', async (c) => {
     await fs.stat(`${SCANS_DIR}/${filename}`)
   } catch {
     return c.json({ error: 'Scan not found' }, 404)
+  }
+  // It writes the scan's optimized copies: the scan's owner's to ask for, as a job on it is (POST /worlds/:slug/jobs).
+  if (await madeByAnotherAccount(c, () => scanOwnershipRecord(filename))) {
+    return c.json({ error: 'Only the owner of this scan can start a job on it.' }, 403)
   }
   const job = await enqueueOptimizeScanJob(filename)
   return c.json(job, 202)
@@ -4560,6 +4569,13 @@ app.post('/takes/:takeId/sync', async (c) => {
   // A member whose frames are being deleted is neither counted nor written to, as GET /takes/:takeId does not list it.
   const memberIds = (index.byTakeId.get(takeId) ?? []).filter((id) => !sessionIsBeingDeleted(id))
   if (memberIds.length === 0) return c.json({ error: 'Take has no member sessions' }, 404)
+  // A member reports its own offset: the walk it is written to is its owner's to time, as its frames and readings are. With
+  // sign-in on, a report for another account's walk is refused before anything is written (madeByAnotherAccount). The
+  // walk asked about is the one the loop below writes the report to: the last member with the reporting clientId.
+  const reporter = memberIds.findLast((id) => asString(index.bySessionId.get(id)?.['clientId']) === body.clientId)
+  if (reporter && await madeByAnotherAccount(c, () => sessionRecordOf(reporter))) {
+    return c.json({ error: 'Only the owner of this walk can report its clock offset.' }, 403)
+  }
 
   const measuredAt = new Date().toISOString()
 
@@ -5933,6 +5949,38 @@ function shareLinks(
 function companionSessionIn(authorization: string | undefined): (token: string) => Promise<boolean> {
   const bearer = worldRequestTokens(null, authorization)[0]
   return async (token) => token === bearer && (await bearerClaimsFor(token, scanAuthCfg)) !== null
+}
+
+/**
+ * The world routes that read a credential of their own before anything else, and answer a Place that does not exist as
+ * they answer one the caller may not open: the assist reads (server/assist/assist_routes.ts) and the compute grants
+ * (server/world/reconstruction_grants.ts). The gate below passes them on as they are.
+ */
+const OWN_CREDENTIAL_WORLD_ROUTE = /^\/worlds\/[^/]+\/(?:assist(?:\/|$)|compute\/)/
+
+/**
+ * The gate in front of one world's routes while the session guard is on (sign-in, or SCAN_REQUIRE_AUTH=1). They take that
+ * world's token in place of a session, so a link works with no account. A request with neither is answered here, before
+ * the route looks for the world, so the answer is the same whether a world of that name exists or not:
+ *   - a Companion session, or a URL token the guard takes, goes on to the route, which gives the account its role;
+ *   - a request with no token gets the guard's 401 (`NEEDS_SESSION`), on every route;
+ *   - a token that is none of the world's members gets the 403 the routes give such a token, on every route;
+ *   - a token of one of its members goes on to the route, which checks its role and whether it was revoked.
+ * A request with no token still makes the lookup the routes make first, so the server's own worlds (`default`, a Place's
+ * `project-<id>`) are built on their first read as before. With SCAN_REQUIRE_AUTH=1 and sign-in off no session can be made,
+ * and their links are read from the world's file.
+ */
+async function worldRouteGate(c: Context, next: () => Promise<void>): Promise<Response | void> {
+  if (OWN_CREDENTIAL_WORLD_ROUTE.test(c.req.path) || await scanSessionFor(c, scanAuthCfg)) return await next()
+  const slug = safeSlug(c.req.param('slug'))
+  const tokens = worldRequestTokens(c.req.query('token'), c.req.header('authorization'))
+  if (tokens.length === 0) {
+    // Whatever the lookup finds, or fails on, the answer is the same.
+    await findWorld(slug).catch(() => null)
+    return c.json(NEEDS_SESSION, 401)
+  }
+  if (await worldTokenIndex.holds(slug, tokens)) return await next()
+  return c.json(INVALID_WORLD_TOKEN, 403)
 }
 
 type WorldRequest = {
@@ -9882,7 +9930,8 @@ app.get('/worlds/:slug', async (c) => {
 })
 
 // The links carry tokens, so a caller gets those at or below its own role (F-02): an editor never gets the owner's.
-// `role` says which role the links were cut for.
+// `role` says which role the links were cut for. `openInstall` says the world routes take a caller with no token at all
+// (sign-in off and no strict flag), so Share can say a link is not what keeps the Place from being changed.
 app.get('/worlds/:slug/share', async (c) => {
   const world = await findWorld(c.req.param('slug'))
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
@@ -9894,6 +9943,7 @@ app.get('/worlds/:slug/share', async (c) => {
     role: effectiveRole(caller, WORLD_STRICT_AUTH),
     agentUrlKeys: AGENT_MCP_URL_KEYS,
     agentPrivate: PRIVATE_AGENT_MCP,
+    openInstall: !WORLD_STRICT_AUTH,
     links: shareLinks(c, world, shareableRoles(caller, WORLD_STRICT_AUTH)),
   })
 })
@@ -10381,8 +10431,16 @@ app.post('/worlds/:slug/jobs', async (c) => {
   // A job that works on one scan names a scan of this world, found as its runner finds it (scanForJob). One that names
   // none is refused before it is stored, where it would have waited only to fail. A whole-world job ignores the scan the
   // editor sends with it (FN-148), so that one is not checked.
-  if (scanId !== undefined && scanIdIsTarget(type) && !scanForJob({ scanId }, world)) {
+  const target = scanId !== undefined && scanIdIsTarget(type) ? scanForJob({ scanId }, world) : null
+  if (scanId !== undefined && scanIdIsTarget(type) && !target) {
     return c.json({ error: 'Scan not found' }, 404)
+  }
+  // A job on one scan works on that scan's data: a Memory push sends it off this server, and most jobs write its layers.
+  // So with sign-in on it is the scan's owner's to start, as deleting the scan is (madeByAnotherAccount), whatever role a
+  // link or the account holds on the Place. A link with no session names no account, so it starts none on a scan that
+  // records one. Asked before anything is stored.
+  if (target && await madeByAnotherAccount(c, () => scanOwnershipRecord(target.filename))) {
+    return c.json({ error: 'Only the owner of this scan can start a job on it.' }, 403)
   }
   const { value: queued } = await updateWorld(slug, (world) => {
     // Counted under the world's lock, so requests sent together cannot all pass. A request that a waiting job already
@@ -10597,6 +10655,9 @@ async function loadSceneInput(world: WorldProject, readers = graphReaders) {
   } finally { giveBack() }
 }
 
+/** What a request that is not the owner's is told on a server with sign-in off, where nobody is given the owner's link. */
+const PUBLISH_NEEDS_SIGN_IN = 'Publishing needs sign-in, which is off on this server.'
+
 app.post('/worlds/:slug/scene-graph/publish', async c => {
   c.header('Cache-Control','private, no-store')
   const world = await findWorld(c.req.param('slug'))
@@ -10606,6 +10667,13 @@ app.post('/worlds/:slug/scene-graph/publish', async c => {
     return await withWorldLock(world.shareSlug,async () => {
       const current = await readWorldUnlocked(world.shareSlug,false)
       const {caller,denied} = await worldAccess(c,current,'owner')
+      // With sign-in off nothing hands out a Place's owner link (shareableRoles). So a request that is not the owner's
+      // gets the same 403 saying that publishing needs sign-in, instead of being sent to an owner nobody can be. An owner
+      // token still publishes. A request with no token on a strict install, or with a token no member holds, is refused
+      // as before.
+      if (!signInEnabled(scanAuthCfg) && heldRole(caller) !== 'owner' && !caller.invalid && denied?.status !== 401) {
+        return c.json({error:PUBLISH_NEEDS_SIGN_IN},403)
+      }
       if (denied) return denied
       if (heldRole(caller) !== 'owner') return c.json({error:'Open this Place as its owner to publish.'},403)
       if (!memoryPushCfg.enabled) return c.json({error:'Connect Companion Memory on the Hub first.'},503)

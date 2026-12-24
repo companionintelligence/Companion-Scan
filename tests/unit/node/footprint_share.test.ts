@@ -64,6 +64,25 @@ test('A30: the page\'s words are the design\'s', () => {
   assert.equal(words.accessOff('beta-red'), 'AI access is off on beta-red. Whoever set up beta-red can turn it on.')
   assert.equal(words.keysFull('Home'), 'Home has 20 keys in use, the most it can hold. A place frees up when a key ends.')
   assert.equal(words.ownerOnly('Home'), 'Only Home\'s owner can turn keys off. Each key stops on its end date.')
+  // Where sign-in is off, nothing gives anyone the owner's link, so the line names sign-in instead of an owner.
+  assert.equal(words.keysNeedSignIn('beta-red'), 'Turning keys off needs sign-in, which is off on beta-red. Each key stops on its end date.')
+})
+
+test('Memory not connected says where it gets connected: the Hub, the server\'s two settings, or who set the server up', () => {
+  assert.equal(words.memoryNotConnected('beta-red', true), 'Connect Memory on Companion Scan\'s page in Companion Hub first.')
+  assert.equal(words.memoryNotConnected('beta-red', false), 'Whoever set up beta-red can connect it with CI_SERVER_URL and CI_SERVER_TOKEN.')
+  assert.equal(words.memoryNotConnected('beta-red', null), 'Whoever set up beta-red can connect it.')
+  // Nothing in the app connects Memory, so no line sends the person to Settings for it.
+  for (const hub of [true, false, null]) assert.doesNotMatch(words.memoryNotConnected('beta-red', hub), /Settings/)
+})
+
+test('a server open to requests with no token says a link is not what keeps the place unchanged', () => {
+  assert.equal(words.openInstallLine('beta-red', 'Home'), 'Sign-in is off on beta-red, so anyone who can open it can change Home, with or without a link.')
+})
+
+test('AI access off names private mode, the setting the agent docs start from, not the older compatibility mode', () => {
+  assert.equal(words.ASK_COPY.setting, 'AGENT_MCP_PRIVATE=1')
+  assert.match(readFileSync(new URL('../../../docs/operations/AGENT_MCP.md', import.meta.url), 'utf8'), /^1\. Set `AGENT_MCP_PRIVATE=1` or `true` on the Scan \*\*server\*\*/m)
 })
 
 test('a key\'s end is a day and a month, with the year on one about a year away', () => {

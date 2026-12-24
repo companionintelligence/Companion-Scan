@@ -4,7 +4,7 @@ import { readFile, unlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { companionSession, SIGN_IN_ON, startServer } from './server_core_harness.ts'
+import { companionSession, defaultWorldTokens, SIGN_IN_ON, startServer, TEST_EMAIL } from './server_core_harness.ts'
 
 test('photo-only Quest sessions publish retained evidence, never a guessed object', async () => {
   const sent: { objects:unknown[]; sightings: {frame:number;label:string}[] }[] = []
@@ -60,6 +60,50 @@ test('photo-only Quest sessions publish retained evidence, never a guessed objec
       assert.equal(sent.length, 2)
     }finally{await server.stop()}
   }finally{receiver.close()}
+})
+
+const PUBLISH = '/worlds/default/scene-graph/publish'
+
+test('sign-in off: a request that is not the owner\'s is told that publishing needs sign-in, since nothing hands out the owner\'s link', async () => {
+  const server = await startServer({})
+  try {
+    const tokens = await defaultWorldTokens(server)
+    const view = (await server.get('/worlds/default/scene-graph')).json<{revision:number;version:string}>()
+    const body = { expectedRevision: view.revision, expectedVersion: view.version }
+    const needsSignIn = { error: 'Publishing needs sign-in, which is off on this server.' }
+    const none = await server.post(PUBLISH, body)
+    assert.deepEqual([none.status, none.json()], [403, needsSignIn], none.text)
+    for (const role of ['editor', 'commenter', 'viewer', 'scanner']) {
+      const lower = await server.post(PUBLISH, body, { token: tokens[role]! })
+      assert.deepEqual([lower.status, lower.json()], [403, needsSignIn], `${role}: ${lower.text}`)
+    }
+    // A token no member holds is refused as before.
+    const stranger = await server.post(PUBLISH, body, { token: 'not-a-member-token' })
+    assert.deepEqual([stranger.status, stranger.json()], [403, { error: 'Invalid or expired world token' }])
+    // The owner token gets past the owner's check, to the Memory connection this server does not have.
+    const owner = await server.post(PUBLISH, body, { token: tokens['owner']! })
+    assert.deepEqual([owner.status, owner.json()], [503, { error: 'Connect Companion Memory on the Hub first.' }])
+  } finally { await server.stop() }
+})
+
+test('sign-in off and WORLD_STRICT_AUTH=1: a request with no token is refused as before', async () => {
+  const server = await startServer({ WORLD_STRICT_AUTH: '1' })
+  try {
+    await defaultWorldTokens(server)
+    const none = await server.post(PUBLISH, {})
+    assert.equal(none.status, 401, none.text)
+    assert.doesNotMatch(none.text, /sign-in/)
+  } finally { await server.stop() }
+})
+
+test('sign-in on: an account that is not the owner is refused as before, with no word of sign-in being off', async () => {
+  const other = 'second@example.com'
+  const server = await startServer({ ...SIGN_IN_ON, PORTAL_OIDC_ALLOWED_EMAILS: `${TEST_EMAIL},${other}` })
+  try {
+    await defaultWorldTokens(server)
+    const editor = await server.post(PUBLISH, {}, { bearer: await companionSession(other) })
+    assert.deepEqual([editor.status, editor.json()], [403, { error: 'owner capability required', role: 'editor' }], editor.text)
+  } finally { await server.stop() }
 })
 
 test('a Memory with no route for Places yet answers 404, and the owner is told to update it, not to check the connection', async () => {

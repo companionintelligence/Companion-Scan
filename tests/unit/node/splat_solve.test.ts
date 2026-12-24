@@ -278,12 +278,15 @@ test('the PLY\'s header goes first, alone, then the whole PLY; success says what
 
 test('each refusal is said in words, and a refusal of the header sends nothing more', async () => {
   const cases: Array<[number, unknown, RegExp]> = [
-    // A 401 asks for what the server says is missing: the session with sign-in on, the owner's link with it off.
+    // A 401 asks for what the server says is missing: the session with sign-in on. With it off, the owner token of the
+    // scan's world, whose link nothing there gives anyone, so it says the send needs sign-in.
     [401, { error: 'Sign in with your Companion Account to use this Scan.', code: 'needs-session' }, /^Only the scan's owner can send it a splat\. Sign in with your Companion Account, then send it again\.$/],
-    [401, { error: 'Only the scan\'s owner may send it a splat', code: 'needs-owner-token' }, /^Only the scan's owner can send it a splat\. Open the scan with its owner's link, then send it again\.$/],
+    [401, { error: 'Only the scan\'s owner may send it a splat', code: 'needs-owner-token' }, /^Sending a scan its splat needs sign-in, which is off on this server\. Once it is on, sign in with your Companion Account, then send it again\.$/],
     // One that names neither asks for nothing that might not work.
     [401, { error: 'A owner token is required' }, /^Only the scan's owner can send it a splat, and the server did not take this send as the owner's\.$/],
     [403, { error: 'owner capability required' }, /this link is not the owner's/],
+    // The world's refusal of a lower link names its role. The owner gate asks the world only with sign-in off.
+    [403, { error: 'owner capability required', role: 'editor' }, /^This link isn't the scan owner's\. Sending a scan its splat needs sign-in, which is off on this server\. /],
     [404, { error: 'Scan not found' }, /no longer has this scan/],
     [408, { error: 'stopped' }, /upload stopped/],
     // A pause may pass on another try; a rate the server will not wait for needs a faster connection, not the same one.

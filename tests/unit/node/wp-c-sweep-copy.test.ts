@@ -7,7 +7,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CAMERA_ON_LABEL, cameraRefusal } from '../../../src/capture/sweep-cadence.ts'
+import { cameraRefusal } from '../../../src/capture/sweep-cadence.ts'
 
 function setCapacitor(value: unknown): void {
   const g = globalThis as { Capacitor?: unknown }
@@ -17,7 +17,7 @@ function setCapacitor(value: unknown): void {
 
 test('F50: in a browser, a denied camera points at the site setting', () => {
   setCapacitor(undefined)
-  assert.match(cameraRefusal('denied'), /Allow the camera for this site, then press Photograph this sweep\./)
+  assert.match(cameraRefusal('denied'), /Allow the camera for this site, then press Spot done and then Turn again\./)
 })
 
 test('F50 and CAR-8: in a native shell, a denied camera points at the app in Settings, not a site setting', () => {
@@ -27,8 +27,8 @@ test('F50 and CAR-8: in a native shell, a denied camera points at the app in Set
     assert.equal(
       copy,
       'Camera access was refused, so the sweep cannot photograph anything. '
-        + "Turn on Camera in this app's permissions in Settings, then come back and press Photograph this sweep. "
-        + 'Photos taken another way can still be added below.',
+        + "Turn on Camera in this app's permissions in Settings, then come back, press Spot done and then Turn again. "
+        + 'To use photos taken another way, press Add photos from the gallery.',
     )
     assert.doesNotMatch(copy, /this site/)
     assert.doesNotMatch(copy, /Companion Scan/, 'the installed app name differs by platform, so the copy must not use it')
@@ -38,8 +38,8 @@ test('F50 and CAR-8: in a native shell, a denied camera points at the app in Set
 })
 
 test('F50: the other refusals read the same in a native shell', () => {
-  const expectedBusy = 'Something else on the phone is holding the camera. Close it, or reload this page, '
-    + `then press ${CAMERA_ON_LABEL}. Photos taken another way can still be added below.`
+  const expectedBusy = 'Something else on the phone is holding the camera. Close it, then press Spot done and then Turn again. '
+    + 'To use photos taken another way, press Add photos from the gallery.'
   setCapacitor(undefined)
   const inBrowser = cameraRefusal('busy')
   setCapacitor({ isNativePlatform: () => true })
