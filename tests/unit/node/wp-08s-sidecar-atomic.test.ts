@@ -29,9 +29,9 @@ test('the atomic writer writes a temporary file beside the target and renames it
 })
 
 test('every place that rewrites a scan sidecar goes through it', () => {
-  // The five scan writers cover ingest, calibration, reassignment, merging and the consented Quest room.
-  assert.equal(main.split('writeJsonAtomic(').length - 1, 13,
-    'the definition, five scan writers, four Quest session or frame writers, one mask receipt and two walk records')
+  // The six scan writers cover ingest, calibration, reassignment, merging, the consented Quest room and the street address.
+  assert.equal(main.split('writeJsonAtomic(').length - 1, 14,
+    'the definition, six scan writers, four Quest session or frame writers, one mask receipt and two walk records')
   assert.match(main, /await writeJsonAtomic\(dir \+ '\/session\.json', \{ \.\.\.record, maskJobId: value\.jobId \}\)/,
     'pinning the mask job preserves the saved session and atomically adds its receipt')
   // A walk's record names its owner, so a read that lands in a write in place would find none (main.ts madeByAnotherAccount).
@@ -48,6 +48,9 @@ test('every place that rewrites a scan sidecar goes through it', () => {
   assert.match(main, /writeJsonAtomic\(metaPath, withReplacedCalibration/)
   assert.match(main, /writeJsonAtomic\(recordPath, value\)/)
   assert.match(main, /writeJsonAtomic\(scanMetaPath\(filename\), value\)/)
+  assert.match(main,
+    /writeJsonAtomic\(scanMetaPath\(scan\.filename\), \{\s*\.\.\.previous,\s*geoAddress: found\.address,\s*geoDisplayAddress: found\.displayAddress,\s*geoAddressSource: source,\s*\}\)/,
+    'naming a scan keeps the rest of its sidecar and writes the address atomically')
   assert.doesNotMatch(main, /fs\.writeFile\(scanMetaPath\(/, 'no sidecar is written in place through scanMetaPath')
   assert.doesNotMatch(main, /fs\.writeFile\((metaPath|path), JSON\.stringify\(meta/, 'nor through a path read from the scan directory')
 })

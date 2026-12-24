@@ -36,6 +36,7 @@ export const SCAN_REQUIRED_JOB_TYPES: readonly WorldJobType[] = [
   'object-mesh',
   'panoptic-lift',
   'floor-plan',
+  'scan-address',
 ]
 
 /** Whether a job of `type` needs a scan to run. */

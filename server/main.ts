@@ -115,6 +115,9 @@ import { type CapabilityReport, formatCapabilityReport, probeCapabilities, witho
 import { hubLinkAtBoot } from './hub_link.ts'
 import { BASEMAP_ENV_VAR, basemapFromEnv, basemapProblemText, tileProxyFromEnv } from '../src/geo/tile-source.ts'
 import { registerTileProxyRoutes } from './gis/tile_proxy.ts'
+import {
+  addressLookupCapability, addressLookupFrom, type AddressSource, type AddressWrite, type FoundAddress, runScanAddressJob,
+} from './gis/scan_address.ts'
 import { fileTileCacheStore } from './gis/tile_cache_store.ts'
 import type { Job, JobStatus, OptimizeScanManifest } from './jobs.ts'
 import { optimizeScanOnWorker } from './glb_worker.ts'
@@ -1310,6 +1313,11 @@ const BASEMAP = basemapFromEnv((name) => process.env[name])
 if (BASEMAP.problem) {
   console.warn(`[server] ${BASEMAP_ENV_VAR} is set but not used, so the maps show no basemap. ${basemapProblemText(BASEMAP.problem)}`)
 }
+/**
+ * Where a scan's address lookup goes (server/gis/scan_address.ts): through the Hub this server runs on (HUB_URL, HUB_APP_KEY
+ * and CI_APP_URN, which a Hub sets), to OpenCage with OPENCAGE_API_KEY, or nowhere. /capabilities says which.
+ */
+const ADDRESS_LOOKUP = addressLookupFrom((name) => process.env[name])
 // With `"proxy": true` in the setting, the pages ask this server for their tiles (GET /map-tiles/:z/:x/:y, behind the session
 // guard once sign-in is on) and it asks the provider, keeping a small cache in TILE_CACHE_DIR: server/gis/tile_proxy.ts.
 // BASEMAP above is then this server's own tile path, and the provider's address, which may hold a key, stays here.
@@ -1367,7 +1375,8 @@ app.get('/capabilities', async (c) => {
   // The text rendering is the same one the CLI prints, so a curl from a phone
   // and a shell on the box read identically.
   if (c.req.query('format') === 'text') return c.text(formatCapabilityReport(report))
-  return c.json({ ...report, basemap: BASEMAP, ...recognition.capabilities(), mapAnything: mapEnabled() })
+  // addressLookup: where a scan's address lookup goes, or null. The phone words its question from it (server/gis/scan_address.ts).
+  return c.json({ ...report, basemap: BASEMAP, ...recognition.capabilities(), mapAnything: mapEnabled(), addressLookup: addressLookupCapability(ADDRESS_LOOKUP) })
 })
 
 app.post('/infer', async (c) => {
@@ -1793,6 +1802,8 @@ app.post('/upload-scan', async (c) => {
       // A scan that brings the AR runtime's floor or wall planes gets its floor plan drawn from them (FLOORPLAN_AUTO=0 stops
       // it). Not awaited either, for the same reason.
       void queueFloorPlanOnUpload(filename, sanitised?.metadata ?? null)
+      // A scan from a phone that said yes to address lookups, with a position and no address, gets named (wave 32).
+      void queueScanAddressOnUpload(filename, sanitised?.metadata ?? null)
     }
     const addedTo = storedSidecar ? scanProjectIdOfText(storedSidecar) : null
     broadcast(
@@ -6404,6 +6415,38 @@ async function queueFloorPlanOnUpload(filename: string, metaText: string | null)
 }
 
 /**
+ * A scan has just been uploaded by a phone that said yes to address lookups (`geoAddressLookup: true` in its sidecar),
+ * with a GPS position and no address: queue its scan-address job (server/gis/scan_address.ts). Filed in the scan's own
+ * world, as queueFloorPlanOnUpload files its job. A failure is logged and nothing more: the jobs API queues the same job.
+ */
+async function queueScanAddressOnUpload(filename: string, metaText: string | null): Promise<void> {
+  if (metaText === null || metaText.length > MAX_CHECKED_METADATA_CHARS) return
+  let meta: Record<string, unknown>
+  try {
+    const parsed: unknown = JSON.parse(metaText)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+    meta = parsed as Record<string, unknown>
+  } catch {
+    return
+  }
+  if (meta['geoAddressLookup'] !== true || asString(meta['geoAddress']) !== null) return
+  if (asNumber(meta['geoLat']) === null || asNumber(meta['geoLng']) === null) return
+  try {
+    const place = await worldOfStoredScan(filename)
+    // The refresh inside loadProjectWorld is what adds the new scan to its Place's world (as queuePlaceRegisterOnJoin does).
+    if (place.projectId) await loadProjectWorld(place.projectId)
+    const { world, value: job } = await updateWorld(place.slug, (world) => {
+      const scan = world.scans.find((candidate) => candidate.filename === filename)
+      return scan ? createWorldJob(world, 'scan-address', scan.scanId, { source: 'upload' }) : null
+    })
+    if (job) await completeJobSoon(world.shareSlug, job.jobId)
+    else console.warn(`[scan-address] ${filename} is in no world yet, so its address was not queued`)
+  } catch (err) {
+    console.warn(`[scan-address] could not queue the address of ${filename}:`, err)
+  }
+}
+
+/**
  * A session has been finalized with its scan on disk and with depth maps the lidar layer can place among its frames:
  * queue the depth-reconstruct job that fuses them into the scan's lidar layer (server/layers/lidar_layer.ts), unless
  * LIDAR_LAYER_AUTO=0. Filed in the scan's own world, as queueFloorPlanOnUpload files its job. A failure is logged and
@@ -6550,6 +6593,8 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
                 ? 'sensenova-vision'
               : job.type === 'memory-push'
                 ? 'companion-memory'
+              : job.type === 'scan-address'
+                ? 'address-lookup'
                 : job.type === 'place-register'
                   ? 'scan-match'
                   : job.type === 'floor-plan'
@@ -6694,6 +6739,11 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
 
     if (job.type === 'place-register') {
       await _runPlaceRegisterJob(slug, jobId)
+      return
+    }
+
+    if (job.type === 'scan-address') {
+      await _runScanAddressJob(slug, jobId, signal)
       return
     }
 
@@ -8703,6 +8753,52 @@ function _runPlaceRegisterJob(slug: string, jobId: string): Promise<void> {
 }
 
 /**
+ * scan-address: name a scan with its street address (server/gis/scan_address.ts says from what, in which order). This
+ * hands it this file's world, sidecar and job plumbing.
+ */
+function _runScanAddressJob(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
+  return runScanAddressJob({
+    claim: claimJobScan,
+    loadWorld,
+    placeAddress: async (projectId) => {
+      const typed = (await loadProjects()).find((project) => project.projectId === projectId)?.address
+      return typeof typed === 'string' && typed.trim() ? typed.trim() : null
+    },
+    lookupAllowed: async (filename) => (await readScanSidecar(filename))?.['geoAddressLookup'] === true,
+    write: writeScanAddress,
+    lookup: ADDRESS_LOOKUP,
+    fetch: (input, init) => fetch(input, init),
+    commit: commitWorldJob,
+    fail: failWorldJob,
+  }, slug, jobId, signal)
+}
+
+/**
+ * Write a found address into the scan's sidecar and its row, under the world's lock so that no other write of the world
+ * lands in between, and only when the sidecar still asks for one: the scan is not being deleted, has no address by now
+ * and still says yes. The row is updated as well so the world reads the address at once; its next refresh reads the same
+ * from the sidecar.
+ */
+async function writeScanAddress(slug: string, scan: ScanManifest, found: FoundAddress, source: AddressSource): Promise<AddressWrite> {
+  const { value } = await updateWorld(slug, async (world): Promise<AddressWrite> => {
+    const previous = await readScanSidecar(scan.filename)
+    if (!previous || scanIsBeingDeleted(scan.filename)) return 'gone'
+    if (asString(previous['geoAddress']) !== null) return 'named-already'
+    if (previous['geoAddressLookup'] !== true) return 'not-asked'
+    await writeJsonAtomic(scanMetaPath(scan.filename), {
+      ...previous,
+      geoAddress: found.address,
+      geoDisplayAddress: found.displayAddress,
+      geoAddressSource: source,
+    })
+    const row = world.scans.find((candidate) => candidate.scanId === scan.scanId)
+    if (row) row.geoPose = { ...row.geoPose, address: found.address, displayAddress: found.displayAddress }
+    return 'written'
+  }, { create: false })
+  return value
+}
+
+/**
  * align-scan — queue a place-register check for every scan of the Place that nothing has placed yet
  * (server/register/align_scan.ts says which, and why the rest are left out). It compares nothing itself, and nothing
  * here moves a scan or sets its status: each check proposes, and a person applies.
@@ -9455,6 +9551,10 @@ function jobResultFor(job: WorldJob): string {
       return 'PhysAg3D made an interactive asset of a Thing from one keyframe. The GLB and the delivery report are on the job.'
     case 'memory-push':
       return 'Scan pushed to Companion Memory as a capture.scan event with the GLB attached.'
+    case 'scan-address':
+      // Dead branch at runtime: runScanAddressJob (server/gis/scan_address.ts) writes the result itself, naming which step
+      // gave the address. Present only so this switch stays exhaustive under `npm run typecheck:server`.
+      return 'The scan was named with its street address.'
     case 'export-world':
       // Dead branch at runtime: _runExportWorldJob always sets currentJob.result
       // itself (it names any scan left out), and never calls jobResultFor.

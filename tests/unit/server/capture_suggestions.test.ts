@@ -53,7 +53,7 @@ test('the table speaks for every job type', () => {
 test('the table names every job that sends data off the server, person-4d-reconstruct among them', () => {
   assertEquals(
     ALL_TYPES.filter((type) => WORLD_JOB_ASSIST[type].sendsDataOffServer !== 'no').sort(),
-    ['memory-push', 'person-4d-reconstruct', 'thing-interactive-asset'],
+    ['memory-push', 'person-4d-reconstruct', 'scan-address', 'thing-interactive-asset'],
   )
   // jobNeedsCredential is not an off-box test: it does not name the person clip. What it names that sends data is here.
   assertEquals(jobNeedsCredential('person-4d-reconstruct', undefined), false)

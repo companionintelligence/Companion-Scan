@@ -96,6 +96,9 @@ export const WORLD_JOB_RULES: Record<WorldJobType, JobRule> = {
   // Sends the scan to Companion Memory. Request-only, and needs a credential on an open install.
   'memory-push': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: false },
   'place-register': { needsScan: true, startedBy: ['jobs-api', 'upload'], dedupe: 'target', readsSession: true },
+  // An upload from a phone that said yes to address lookups queues it. The jobs API queues it again after a failed
+  // lookup. It can send the scan's 11 m square off this server, so it needs a credential on an open install.
+  'scan-address': { needsScan: true, startedBy: ['jobs-api', 'upload'], dedupe: 'target', readsSession: false },
   // The whole server's camera frames, queued in the default world. A real one needs a credential on an open install.
   'keyframe-purge': { needsScan: false, startedBy: ['jobs-api', 'timer'], dedupe: 'world', readsSession: false },
   // Not requestable through the jobs API: an upload queues it, and POST /scans/:filename/optimize queues it again.
@@ -453,12 +456,13 @@ export function jobQueueIsFull<J extends Pick<WorldJob, 'status'>>(
 
 /**
  * Whether a request for this job sends data off this server or deletes it: a PhysAg3D asset (a keyframe goes to the
- * agent service), a memory push (the scan goes to Companion Memory), and a keyframe purge that is not a dry run (only an
+ * agent service), a memory push (the scan goes to Companion Memory), an address lookup (the scan's 11 m square goes to
+ * OpenCage, through the Hub or directly) and a keyframe purge that is not a dry run (only an
  * explicit `dryRun: false` deletes, server/keyframe_retention.ts). On an install without strict world auth these need
  * an editor-or-better member token or a Companion session; every other type keeps the open default.
  */
 export function jobNeedsCredential(type: WorldJobType, payload: Record<string, unknown> | undefined): boolean {
-  if (type === 'thing-interactive-asset' || type === 'memory-push') return true
+  if (type === 'thing-interactive-asset' || type === 'memory-push' || type === 'scan-address') return true
   return type === 'keyframe-purge' && payload?.['dryRun'] === false
 }
 
@@ -468,6 +472,8 @@ export function credentialRequiredMessage(type: WorldJobType): string {
     ? 'deletes camera frames'
     : type === 'memory-push'
     ? 'sends this scan to Companion Memory, off this server'
+    : type === 'scan-address'
+    ? 'can send this scan\'s position, rounded to about 11 m, to an address lookup off this server'
     : 'sends a keyframe to the PhysAg3D service, off this server'
   return `${type} ${what}, so it needs an editor token (open the editor from its share link) or a Companion sign-in.`
 }

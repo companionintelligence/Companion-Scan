@@ -111,6 +111,12 @@ export type WorldJobType =
    */
   | 'floor-plan'
   | 'memory-push'
+  /**
+   * Name an uploaded scan with its street address, when the phone that made it said yes: from its Place's typed
+   * address, from a scan of the same Place within 25 m, or with one lookup of its 11 m square through the Hub and
+   * Companion Portal (OpenCage). See server/gis/scan_address.ts.
+   */
+  | 'scan-address'
   | 'export-world'
   | 'optimize-scan'
   /**
