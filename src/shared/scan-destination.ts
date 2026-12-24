@@ -84,8 +84,11 @@ export function destinationGuard(env: Runtime) {
     return !!answer && current(expected)
   }
   // Another browser tab can change an HttpOnly session without notifying us.
-  // Always ask at walk start. Only an unchanged, verified native credential
-  // can identify a walk started while the server is unreachable.
+  // Always ask at walk start. With no answer, the last answer since the app
+  // opened names the walk only where nothing can have changed it: an
+  // unchanged, verified native credential, or this server saying sign-in is
+  // off, which leaves no account to change. Each send asks the server again,
+  // so a server that turned sign-in on since holds the scan.
   async function start(): Promise<ScanDestination | null> {
     const ticket = generation
     const server = env.origin()
@@ -93,21 +96,26 @@ export function destinationGuard(env: Runtime) {
     if (ticket !== generation || server !== env.origin()) return null
     const result = await prime()
     if (ticket !== generation || server !== env.origin()) return null
-    return result ?? (env.session().signed ? capture() : null)
+    if (result) return result
+    const known = capture()
+    return known && (env.session().signed || known.subject === null) ? known : null
   }
   return { prime, start, capture, verify, current, forget }
 }
 
+/** The origin of the Scan server the app uses now, or null with none. */
+export function destinationServer(): string | null {
+  if (appHasNoServer()) return null
+  try {
+    const url = new URL(apiBase() || globalThis.location.origin)
+    return /^https?:$/.test(url.protocol) ? url.origin : null
+  } catch {
+    return null
+  }
+}
+
 const guard = destinationGuard({
-  origin() {
-    if (appHasNoServer()) return null
-    try {
-      const url = new URL(apiBase() || globalThis.location.origin)
-      return /^https?:$/.test(url.protocol) ? url.origin : null
-    } catch {
-      return null
-    }
-  },
+  origin: destinationServer,
   ready: shellSessionReady,
   session: captureSession,
   read: (path) =>
