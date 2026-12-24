@@ -2665,10 +2665,11 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-share .fp-btn-pair { margin-top: 16px; }
 .page-scan .fp-share .fp-btn-pair + .copy-fallback { margin-top: 12px; }
 .page-scan .fp-share .fp-caution { margin-top: 12px; }
+/* The open server's line, until the server says it takes a request with no token: `display` above beats `[hidden]`. */
+.page-scan .fp-share-open[hidden] { display: none; }
 .page-scan .fp-share-in-use:not(:empty) { margin-top: 24px; }
 .page-scan .fp-share-link:not([hidden]) ~ .fp-share-rows > .fp-list { margin-top: 16px; border-top: 1px solid var(--border); }
 .page-scan .fp-share-rows .fp-row.is-top .fp-row-trail { align-self: center; }
-.page-scan .fp-share-open-settings { align-self: flex-start; margin: 10px 0 6px; }
 
 /* A code on its white plate, the mark in its middle. The plate stays white in both themes: cameras read dark on light. */
 .page-scan .fp-code-plate { display: flex; justify-content: center; padding: 8px 0 20px; line-height: 0; }

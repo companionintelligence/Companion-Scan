@@ -9883,7 +9883,8 @@ app.get('/worlds/:slug', async (c) => {
 })
 
 // The links carry tokens, so a caller gets those at or below its own role (F-02): an editor never gets the owner's.
-// `role` says which role the links were cut for.
+// `role` says which role the links were cut for. `openInstall` says the world routes take a caller with no token at all
+// (sign-in off and no strict flag), so Share can say a link is not what keeps the Place from being changed.
 app.get('/worlds/:slug/share', async (c) => {
   const world = await findWorld(c.req.param('slug'))
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
@@ -9895,6 +9896,7 @@ app.get('/worlds/:slug/share', async (c) => {
     role: effectiveRole(caller, WORLD_STRICT_AUTH),
     agentUrlKeys: AGENT_MCP_URL_KEYS,
     agentPrivate: PRIVATE_AGENT_MCP,
+    openInstall: !WORLD_STRICT_AUTH,
     links: shareLinks(c, world, shareableRoles(caller, WORLD_STRICT_AUTH)),
   })
 })
