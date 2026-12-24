@@ -25,6 +25,8 @@ test.use({
 interface ServerOptions {
   /** /health: answering with the model ready or failed, or not answering at all. */
   health?: 'ready' | 'failed' | 'none'
+  /** /capabilities: the report with three stages ready, or not answering at all. */
+  capabilities?: 'ready' | 'none'
   memory?: { enabled: boolean, reachable?: boolean }
   /** Each DELETE /sessions/:id it was sent. */
   deleted?: string[]
@@ -32,7 +34,7 @@ interface ServerOptions {
 
 /** The Scan server: an empty place, its health, Memory, sign-in off and a report with three stages ready. */
 async function scanServer(page: Page, options: ServerOptions = {}): Promise<ServerOptions> {
-  const state: ServerOptions = { health: 'ready', memory: { enabled: true, reachable: true }, deleted: [], ...options }
+  const state: ServerOptions = { health: 'ready', capabilities: 'ready', memory: { enabled: true, reachable: true }, deleted: [], ...options }
   await page.route('**/projects', (route: Route) => route.fulfill({
     json: [{ projectId: 'home', name: 'Home', floors: [], areas: [], createdAt: 1, updatedAt: 1 }],
   }))
@@ -45,17 +47,20 @@ async function scanServer(page: Page, options: ServerOptions = {}): Promise<Serv
   await page.route('**/memory/status', (route: Route) => route.fulfill({ json: state.memory }))
   await page.route('**/authenticate/status', (route: Route) => route.fulfill({ json: { enabled: false } }))
   await page.route('**/authenticate/whoami', (route: Route) => route.fulfill({ status: 404, json: {} }))
-  await page.route('**/capabilities?versions=0', (route: Route) => route.fulfill({
-    json: {
-      pipelines: [
-        { id: 'capture-inference', status: 'ready' },
-        { id: 'lingbot-map-reconstruct', status: 'ready' },
-        { id: 'floor-plan', status: 'ready' },
-        { id: 'splat-train', status: 'missing' },
-        { id: 'splat-detect', status: 'missing' },
-      ],
-    },
-  }))
+  await page.route('**/capabilities?versions=0', (route: Route) => {
+    if (state.capabilities === 'none') return route.abort('connectionrefused')
+    return route.fulfill({
+      json: {
+        pipelines: [
+          { id: 'capture-inference', status: 'ready' },
+          { id: 'lingbot-map-reconstruct', status: 'ready' },
+          { id: 'floor-plan', status: 'ready' },
+          { id: 'splat-train', status: 'missing' },
+          { id: 'splat-detect', status: 'missing' },
+        ],
+      },
+    })
+  })
   await page.route(/\/sessions\/sess-[a-z0-9-]+/, (route: Route) => {
     if (route.request().method() !== 'DELETE') return route.fallback()
     state.deleted!.push(new URL(route.request().url()).pathname.split('/')[2]! + new URL(route.request().url()).search)
@@ -221,6 +226,20 @@ test.describe('Settings', () => {
     await expect(settings(page).getByRole('button', { name: 'Try again' })).toHaveCount(0)
   })
 
+  test('A server that was down when the page opened says what it makes once it answers', async ({ page }) => {
+    const state = await scanServer(page, { health: 'none', capabilities: 'none' })
+    await openHome(page)
+    await openSettings(page)
+    const server = settings(page).locator('.fp-set-server')
+    await expect(server.locator('.fp-pill')).toHaveText('Not answering')
+    state.health = 'ready'
+    state.capabilities = 'ready'
+    await settings(page).getByRole('button', { name: 'Try again' }).click()
+    await expect(server.locator('.fp-pill')).toHaveText('Connected')
+    await server.click()
+    await expect(settings(page)).toContainText('Makes things with photos, rough plans, 3D models and floor plans. Not on localhost: photo-real 3D and deeper analysis.')
+  })
+
   test('Photos for 3D records the yes and the no. Focus stays on the switch', async ({ page }) => {
     await scanServer(page)
     await openHome(page)
@@ -263,8 +282,8 @@ test.describe('Settings', () => {
     await expect(location.getByRole('heading', { level: 1 })).toHaveText('Location')
     const suggest = location.getByRole('switch', { name: 'Suggest the nearest place' })
     const lookUp = location.getByRole('switch', { name: 'Look up street addresses' })
-    await expect(location).toContainText('Uses this phone\'s location when you add or switch places.')
-    await expect(location).toContainText('Sends an address you type to OpenStreetMap to find it on the map.')
+    await expect(location).toContainText('When Scan knows where this phone is, a new place is saved there.')
+    await expect(location).toContainText('Sends this phone\'s position to OpenStreetMap during a scan, to name the street.')
     await expect(suggest).toHaveAttribute('aria-checked', 'false')
     await expect(lookUp).toHaveAttribute('aria-checked', 'false')
     await suggest.click()
@@ -311,6 +330,22 @@ test.describe('Appearance', () => {
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
     await openSettings(page)
     await expect(row(page, 'Appearance')).toContainText('Light')
+  })
+
+  test('The arrow keys move the choice and the focus stays on it', async ({ page }) => {
+    await scanServer(page)
+    await openHome(page)
+    await openSettings(page)
+    await row(page, 'Appearance').click()
+    await settings(page).getByRole('radio', { name: 'Match phone' }).focus()
+    await page.keyboard.press('ArrowRight')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    await expect(settings(page).getByRole('radio', { name: 'Light' })).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await expect(settings(page).getByRole('radio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'true')
+    await expect(settings(page).getByRole('radio', { name: 'Dark' })).toBeFocused()
+    expect(await page.evaluate((key) => localStorage.getItem(key), THEME_KEY)).toBe('dark')
   })
 })
 

@@ -4,8 +4,9 @@
  * the person will get from this answer.
  *
  * The server builds 3D when one of the report's reconstruction stages is ready, can't when the report lists none ready
- * and the answer is unknown when the request fails or the report is missing. It is read once per server and kept for
- * the page's life (the session): the report does not change while someone reads one screen.
+ * and the answer is unknown when the request fails or the report is missing. A report the server gave is read once per
+ * server and kept for the page's life (the session): the report does not change while someone reads one screen. A failed
+ * request is not kept, so a server that was down when the page opened is read by the next screen that asks.
  */
 import { apiBase, apiCredentials, resolveApiUrl } from './api-base.ts'
 
@@ -76,7 +77,10 @@ export function readServerStages(report: unknown): ServerStages | null {
 
 const reports = new Map<string, Promise<unknown>>()
 
-/** The report from the server at `base`, once for the page's life; null when the request failed. */
+/**
+ * The report from the server at `base`, once for the page's life; null when the request failed. Callers that ask while
+ * a request is out share it. A failed one is forgotten once it ends, so the next caller asks again.
+ */
 export function serverReport(base: string, fetchFn: typeof fetch = (...args) => fetch(...args)): Promise<unknown> {
   const kept = reports.get(base)
   if (kept) return kept
@@ -95,12 +99,15 @@ export function serverReport(base: string, fetchFn: typeof fetch = (...args) => 
     }
   })()
   reports.set(base, report)
+  void report.then((answer) => {
+    if (answer === null && reports.get(base) === report) reports.delete(base)
+  })
   return report
 }
 
 /**
  * Asks the server at `origin` (the one in use when empty) whether it builds 3D, once for the page's life. A failed
- * request answers `unknown` and is kept too: the screen it is for reads it once.
+ * request answers `unknown` and the next call asks again.
  */
 export async function serverBuilds3d(origin = '', fetchFn: typeof fetch = (...args) => fetch(...args)): Promise<Builds3d> {
   const report = await serverReport(origin || apiBase(), fetchFn)

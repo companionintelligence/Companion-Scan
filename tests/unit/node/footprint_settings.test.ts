@@ -23,7 +23,7 @@ import {
   waitingToSend,
 } from '../../../src/ui/fp/settings-copy.ts'
 import { memoryState, namingState, readSuggestNearest, saveSuggestNearest } from '../../../src/ui/fp/settings-screen.ts'
-import { asDocument, fake, FakeDocument, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
+import { asDocument, fake, FakeDocument, FakeEvent, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
 
 // ── The words ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -307,6 +307,49 @@ test('Photos for 3D\'s switch says what it does and keeps focus when the page is
   assert.equal(doc.activeElement, toggle, 'the new switch has focus')
 })
 
+test('the arrow keys on Appearance and Where things get named keep the focus on the choice as the page is drawn again', () => {
+  const doc = pageWithHistory()
+  const { calls, handlers: h } = handlers()
+  let view: SettingsView = { ...VIEW, naming: { where: 'server', device: true } }
+  // As the screen does (settings-screen.ts): each choice is saved and the page drawn again at once.
+  const settings = openSettings(asDocument(doc), view, {
+    ...h,
+    setTheme: (theme) => { h.setTheme(theme); view = { ...view, theme }; settings.update(view) },
+    setNaming: (where) => { h.setNaming(where); view = { ...view, naming: { ...view.naming!, where } }; settings.update(view) },
+  })
+  const press = (key: string) => {
+    ;(doc.activeElement as FakeElement).dispatchEvent(new FakeEvent('keydown', { bubbles: true, key }))
+    doc.refocusIfGone()
+  }
+  /** What has the focus: the page itself, a control drawn over and gone, or a radio on the page and whether it is chosen. */
+  const focus = () => {
+    const active = doc.activeElement as FakeElement
+    if (active === doc.body) return 'the page'
+    if (!active.isConnected) return 'a control that is gone'
+    return `${active.getAttribute('role')}: ${text(active)}${active.getAttribute('aria-checked') === 'true' ? ', chosen' : ''}`
+  }
+
+  rowTitled(top(doc), 'Appearance')!.click()
+  top(doc).querySelectorAll('[role="radio"]')[0]!.focus()
+  press('ArrowRight')
+  assert.equal(focus(), 'radio: Light, chosen', 'the page drawn again has Light focused')
+  press('ArrowRight')
+  assert.equal(focus(), 'radio: Dark, chosen', 'a second press goes on to Dark')
+  press('ArrowRight')
+  assert.equal(focus(), 'radio: Match phone, chosen', 'and wraps')
+  top(doc).querySelectorAll('[role="radio"]')[1]!.click()
+  assert.equal(focus(), 'radio: Light, chosen', 'a tap keeps it there too')
+  ;(top(doc).querySelector('.fp-topbar button') as FakeElement).click()
+
+  rowTitled(top(doc), 'Where things get named')!.click()
+  top(doc).querySelectorAll('[role="radio"]')[0]!.focus()
+  press('ArrowRight')
+  assert.equal(focus(), 'radio: On this device, chosen')
+  press('ArrowLeft')
+  assert.equal(focus(), 'radio: On beta-red, chosen')
+  assert.deepEqual(calls, ['setTheme:light', 'setTheme:dark', 'setTheme:system', 'setTheme:light', 'setNaming:device', 'setNaming:server'])
+})
+
 test('Your server: host, state, naming, what it makes, Change server in an app and Details closed', () => {
   const doc = pageWithHistory()
   const { calls, handlers: h } = handlers()
@@ -400,8 +443,8 @@ test('Location, Appearance and Where things get named write what is chosen', () 
     ['Suggest the nearest place', 'false'],
     ['Look up street addresses', 'false'],
   ])
-  assert.match(text(page), /Uses this phone's location when you add or switch places\./)
-  assert.match(text(page), /Sends an address you type to OpenStreetMap to find it on the map\./)
+  assert.match(text(page), /When Scan knows where this phone is, a new place is saved there\./)
+  assert.match(text(page), /Sends this phone's position to OpenStreetMap during a scan, to name the street\./)
   switches[0]!.click()
   switches[1]!.click()
   ;(doc.body.querySelectorAll('.fp-page').at(-1)!.querySelector('.fp-topbar button') as FakeElement).click()

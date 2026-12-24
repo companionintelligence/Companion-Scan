@@ -155,12 +155,20 @@ export function keyed<T extends HTMLElement>(element: T, key: string): T {
   return element
 }
 
-/** Redraws `into` and puts focus back on the control it was on, when there is one with the same key. */
+/**
+ * Redraws `into` and puts focus back on the control it was on, when there is one with the same key. A choice
+ * (./segmented.ts) is keyed as a whole while the focus is on one of its options, which have no key of their own: the
+ * focus goes to the new choice's checked option, the one the arrow keys or a tap just chose.
+ */
 export function redrawKeepingFocus(doc: Document, into: HTMLElement, parts: readonly HTMLElement[]): void {
   const active = doc.activeElement as HTMLElement | null
-  const key = active && into.contains(active) ? active.getAttribute('data-set') : null
+  const inside = active && into.contains(active) ? active : null
+  const key = inside?.getAttribute('data-set') ?? null
+  const choice = key ? null : inside?.closest<HTMLElement>('[role="radiogroup"][data-set]') ?? null
+  const choiceKey = choice && into.contains(choice) ? choice.getAttribute('data-set') : null
   into.replaceChildren(...parts)
   if (key) into.querySelector<HTMLElement>(`[data-set="${key}"]`)?.focus()
+  else if (choiceKey) into.querySelector<HTMLElement>(`[data-set="${choiceKey}"] [role="radio"][aria-checked="true"]`)?.focus()
 }
 
 /** The heading of a page: the title in 26 / 32. */
@@ -491,12 +499,12 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
     openChild(NAMING_COPY.title, 'fp-set-naming', (_body, next) => {
       if (!next.naming) return []
       const server = next.server?.name ?? ''
-      return [fpSegmented(doc, {
+      return [keyed(fpSegmented(doc, {
         label: NAMING_COPY.title,
         options: [{ label: namingOnServer(server) }, { label: NAMING_COPY.device, unavailable: !next.naming.device }],
         selected: next.naming.where === 'device' ? 1 : 0,
         onChange: (index) => handlers.setNaming(index === 1 ? 'device' : 'server'),
-      }), ...(next.naming.model ? modelParts(doc, next.naming.model, handlers) : [])]
+      }), 'naming'), ...(next.naming.model ? modelParts(doc, next.naming.model, handlers) : [])]
     })
   }
 

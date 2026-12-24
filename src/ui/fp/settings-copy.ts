@@ -149,9 +149,13 @@ export function foundOnAccount(server: string | null, memory: boolean): string |
 
 export const LOCATION_COPY = {
   suggest: 'Suggest the nearest place',
-  suggestLine: 'Uses this phone\'s location when you add or switch places.',
+  // Nothing suggests a place yet (Nearby places is a non-goal of 0005). The switch lets a new place be saved where the
+  // phone is (`newPlacePose`, src/main.ts), so its line says that.
+  suggestLine: 'When Scan knows where this phone is, a new place is saved there.',
   lookUp: 'Look up street addresses',
-  lookUpLine: 'Sends an address you type to OpenStreetMap to find it on the map.',
+  // The same yes as the walk's question (src/geo/geocode-consent.ts). With it a scan sends the phone's position to
+  // OpenStreetMap to name its street (src/geo/geo-tracker.ts). Scan has no lookup of a typed address.
+  lookUpLine: 'Sends this phone\'s position to OpenStreetMap during a scan, to name the street.',
 } as const
 
 export const APPEARANCE_COPY = {

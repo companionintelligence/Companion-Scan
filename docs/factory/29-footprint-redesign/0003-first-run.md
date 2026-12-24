@@ -35,7 +35,8 @@ for a phone that hasn't finished onboarding.
   is shown on a sheet with its full host before anything connects. A02b is today's "Sign in at <host> instead".
 - What you'll get (A04): from `GET /capabilities?versions=0` (`server/capabilities.ts`), read once and cached for
   the session. The server builds 3D when a reconstruction stage in the report is ready, can't when none is, and
-  "can't tell" when the request fails or the report is missing.
+  "can't tell" when the request fails or the report is missing. A failed request is not kept: the next screen that
+  asks (Home, Settings) asks the server again.
 - Photos for 3D: the answer is today's consent record (`src/capture/keyframe-consent.ts`) against this server.
   `KEYFRAME_CONSENT_COPY` takes the design's words, which keep every claim of today's and add the host and how to
   stop; `KEYFRAME_CONSENT_COPY_VERSION` stays 1 (decision 11).

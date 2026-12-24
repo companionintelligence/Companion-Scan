@@ -17,7 +17,7 @@ import {
   serverHost,
   type ConsentStorage,
 } from '../../../src/capture/keyframe-consent.ts'
-import { CAPABILITIES_PATH, forgetBuilds3d, readBuilds3d, serverBuilds3d } from '../../../src/shared/server-capabilities.ts'
+import { CAPABILITIES_PATH, forgetBuilds3d, readBuilds3d, serverBuilds3d, serverStages } from '../../../src/shared/server-capabilities.ts'
 import { KEYFRAME_CONSENT_KEY } from '../../../src/shared/storage-keys.ts'
 import { createBackStack } from '../../../src/ui/fp/back-stack.ts'
 import { h } from '../../../src/ui/fp/dom.ts'
@@ -335,6 +335,36 @@ test('the report is asked for once per server for the page\'s life and a failed 
 
   forgetBuilds3d()
   assert.equal(await serverBuilds3d(ORIGIN, answering({ pipelines: [] })), 'no', 'asked again once forgotten')
+  forgetBuilds3d()
+})
+
+test('a failed request is not kept: a server that was down is read by the next screen and then kept', async () => {
+  forgetBuilds3d()
+  const asked: string[] = []
+  const ready = { pipelines: [{ id: 'lingbot-map-reconstruct', status: 'ready' }, { id: 'floor-plan', status: 'ready' }] }
+  let answer: 'offline' | 503 | 200 = 'offline'
+  const send = (async (url: string) => {
+    asked.push(url)
+    if (answer === 'offline') throw new TypeError('offline')
+    return Response.json(answer === 503 ? {} : ready, { status: answer })
+  }) as unknown as typeof fetch
+
+  // Home and Settings asking at once while the server is down share one request.
+  assert.deepEqual(await Promise.all([serverBuilds3d(ORIGIN, send), serverStages(ORIGIN, send)]), ['unknown', null])
+  assert.equal(asked.length, 1)
+  assert.equal(await serverBuilds3d(ORIGIN, send), 'unknown', 'still down')
+  assert.equal(asked.length, 2, 'asked again, not read from the failure')
+  answer = 503
+  assert.equal(await serverStages(ORIGIN, send), null, 'a 503 is a failure too')
+  assert.equal(asked.length, 3)
+
+  answer = 200
+  assert.equal(await serverBuilds3d(ORIGIN, send), 'yes', 'read once the server answers')
+  assert.equal((await serverStages(ORIGIN, send))?.floorPlans, true)
+  answer = 'offline'
+  assert.equal(await serverBuilds3d(ORIGIN, send), 'yes', 'the report it gave is kept for the page\'s life')
+  assert.equal(asked.length, 4)
+  assert.deepEqual(new Set(asked), new Set([`${ORIGIN}${CAPABILITIES_PATH}`]))
   forgetBuilds3d()
 })
 
