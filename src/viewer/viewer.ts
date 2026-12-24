@@ -14,7 +14,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
-import { SceneEditor, SEMANTIC_TAGS, PendingSaves, dragToleranceFor, isDragRelease, isEditConflictError, isPermanentEditError, objectRenderable, unsavedChanges, type EditSaveState, type ViewMode } from './editor'
+import { SceneEditor, SEMANTIC_TAGS, PendingSaves, dragToleranceFor, isDragRelease, isEditConflictError, isLinkRefusalError, isPermanentEditError, objectRenderable, unsavedChanges, type EditSaveState, type ViewMode } from './editor'
 import { cameraOverlayLayer, scanGeometryBounds } from './scan-geometry-bounds.ts'
 import { mountObjectPanel, type ObjectPanel } from './object-panel'
 import {
@@ -219,7 +219,7 @@ import { buildOriginDecal, COMMITTED_ORIGIN_NAME } from '../world/origin-decal'
 import { registerPWA } from '../pwa'
 import { mountKeptFrames } from '../ui/keyframe-consent-ui'
 import { forgetFramesFromBeforeLaunch } from '../capture/held-frames.ts'
-import { sayFramesFromBeforeLaunch } from '../ui/queue-notice.ts'
+import { sayFramesFromBeforeLaunch, type QueueMessage } from '../ui/queue-notice.ts'
 import { leavingToSignIn } from '../shared/app-launch.ts'
 import { icon, type IconName } from '../ui/icons'
 import { enterCodeLink, pairingEnabled, pairLink } from '../ui/pair-entry.ts'
@@ -251,6 +251,7 @@ import './companion-edits.css'
 import './editor-chrome.css'
 import { beginShellSignIn } from '../shared/shell-sign-in.ts'
 import { noQueueHeaders, readCreatedPlace } from '../project/frame-sync.ts'
+import { heldNoteId, NOT_SENT_YET, NotesNotSent, type NoteNotSent } from './notes-not-sent.ts'
 import { askSheet } from '../ui/ask-sheet.ts'
 import { askText } from '../ui/ask-text.ts'
 import { openPortalSignIn } from '../ui/portal-sign-in-dialog.ts'
@@ -281,7 +282,7 @@ import { jobRequiresScan } from '../world/job-types'
 import { isPlaceholderJobType } from '../shared/placeholder-jobs.ts'
 import { OBJECT_MESH_ENGINES, type ObjectMeshEngine } from '../shared/object-mesh'
 import { isServerSessionId } from '../shared/session-id'
-import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalMessage, serverRefusal } from './guided-workflow'
+import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalError, refusalMessage, serverRefusal } from './guided-workflow'
 import { requestRevert } from './patch-revert'
 import { ObjectUndoStack, requestObjectRevert, UNDO_COPY, undoLeavesStack, type UndoEntry } from './object-undo'
 import { createSaveRetry } from './save-retry'
@@ -586,6 +587,8 @@ async function refreshAccountChip(): Promise<void> {
     // menu has wired it already (./shell-menu.ts); a browser's sign-out ends its cookie session and reloads.
     if (!isNativeShell()) {
       chip.addEventListener('click', (event) => {
+        // A sign-in that has ended since (recheckSignIn) leaves the chip the sign-in link it was.
+        if (accountState !== 'signed-in') return
         event.preventDefault()
         let changed = false
         openPortalSignIn({
@@ -598,6 +601,37 @@ async function refreshAccountChip(): Promise<void> {
   } catch {
     // OIDC is optional in local and self-hosted installs; the connect link stays useful.
   }
+}
+
+/** The account menu's link as viewer.html has it, put back when the sign-in turns out to have ended (recheckSignIn). */
+const signInChipWords = document.getElementById('account-chip')?.textContent ?? ''
+/** The question recheckSignIn is waiting on, so saves refused together ask it once. */
+let signInCheck: Promise<void> | null = null
+
+/**
+ * Asks the server again whether this page's person is signed in, after it refused a save with 401. The sign-in can end
+ * after the page asked (refreshAccountChip): Sign out in another tab, or a session that ran out. The server not knowing
+ * the person any more, the page shows what a page that opened signed out shows: Sign in in the top bar and the menu's
+ * sign-in link. The place's share route then says again what it may do here.
+ */
+function recheckSignIn(): Promise<void> {
+  if (accountState !== 'signed-in') return Promise.resolve()
+  signInCheck ??= fetch(apiUrl('/authenticate/whoami'), { credentials: apiCredentials() })
+    .then((response) => {
+      if (response.status !== 401 || accountState !== 'signed-in') return
+      accountState = 'signed-out'
+      const chip = document.getElementById('account-chip')
+      if (chip) {
+        delete chip.dataset['account']
+        chip.textContent = signInChipWords
+      }
+      const signedInAs = document.getElementById('account-say')
+      if (signedInAs) signedInAs.hidden = true
+      drawBarSignIn()
+      void loadShareLinks()
+    }, () => {})
+    .finally(() => { signInCheck = null })
+  return signInCheck
 }
 
 const loader = new GLTFLoader()
@@ -1103,9 +1137,34 @@ const cameraPathMaterial = new THREE.LineBasicMaterial({
 
 // ─── Renderer setup ──────────────────────────────────────────────────────────
 
+/**
+ * A browser that can't make the 3D view: WebGL switched off, or no graphics it will use. The spinner and the grey rows
+ * waiting for the place give way to why, as Explore says it in the same browser (src/explore/index.ts).
+ */
+function showNoWebGl(): void {
+  showLoading(false)
+  setText('toolbar-project-name', 'No Place open')
+  const rooms = document.getElementById('rooms-list')
+  rooms?.replaceChildren()
+  rooms?.removeAttribute('aria-busy')
+  for (const waiting of document.querySelectorAll('.ed-wait')) waiting.remove()
+  showPlaceholder(
+    'This browser can\'t show 3D',
+    'WebGL is off or not supported here. Turn on hardware acceleration in the browser\'s settings, or open the editor in another browser.',
+    undefined,
+    { failed: true },
+  )
+}
+
 function initRenderer(): void {
   const canvas = document.getElementById('viewer-canvas') as HTMLCanvasElement
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false })
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false })
+  } catch (error) {
+    // Nothing else of the editor can start without it, so the start-up still stops here. The page says why first.
+    showNoWebGl()
+    throw error
+  }
   renderer.localClippingEnabled = true
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
   renderer.shadowMap.enabled = true
@@ -2794,6 +2853,8 @@ async function saveThingName({ node, row }: PickedThing, label: string | null, p
       await postEditPatch({ scope: 'object', targetId: row.item.id, scanId: row.item.scanId, label }, previewBase, previewBase !== undefined)
     }
   } catch (error) {
+    // A Thing saved by itself is not in editSaves, so refusalCopy can't say it: a sign-in that has ended is named here too.
+    if (accountState === 'signed-out' && isLinkRefusalError(error)) return 'Not saved. Sign in to save changes.'
     return plainServerError(error, ROOM_COPY.notSaved)
   }
   if (gen !== worldGen) return null
@@ -2929,8 +2990,9 @@ async function removeScanFromServer(
       return
     }
     if (!response.ok && response.status !== 404) {
-      const text = await response.text().catch(() => '')
-      alert(`Could not delete scan (${response.status})${text ? `: ${text}` : ''}`)
+      // The server's own sentence says why, such as a scan only its owner may delete. A proxy's page is no sentence.
+      const refused = await refusalError(response)
+      alert(refused.serverSaid ? refused.message : `Could not delete scan (${response.status}).`)
       return
     }
     if (selectedScanId === scan.scanId) selectedScanId = null
@@ -4686,7 +4748,7 @@ async function queueFloorPlanJob(): Promise<void> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(buildFloorPlanJobRequest(selectedScanId)),
   })
-  if (!response.ok) throw new Error(await response.text())
+  if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   if (!world.jobs.some((existing) => existing.jobId === job.jobId)) world.jobs.unshift(job)
   renderWorldPanel()
@@ -5441,7 +5503,7 @@ async function queueSplatToolboxJob(kind: 'train' | 'detect'): Promise<void> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
   })
-  if (!response.ok) throw new Error(await response.text())
+  if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   world.jobs.unshift(job)
   renderWorldPanel()
@@ -5466,7 +5528,7 @@ async function queueSenseNovaJob(): Promise<void> {
       payload: { task, ...(query ? { query } : {}), source: 'viewer-processing-studio', requestedAt: new Date().toISOString() },
     }),
   })
-  if (!response.ok) throw new Error(await response.text())
+  if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   world.jobs.unshift(job)
   setText('sensenova-status', `Queued SenseNova ${task.replace(/_/g, ' ')}.`)
@@ -6733,7 +6795,11 @@ async function postEditPatch(body: PatchBody, base?: number, immediate = false):
     }
     throw Object.assign(new Error(`409 ${text}`), { status: 409 })
   }
-  if (!response.ok) throw await httpError(response)
+  if (!response.ok) {
+    // A 401 can be a sign-in that ended in another tab. It is asked first, so what is said of this refusal names the sign-in.
+    if (response.status === 401) await recheckSignIn()
+    throw await httpError(response)
+  }
   const payload = await response.json() as PatchResponse
   // The patch is saved either way. Only a Place still on screen takes the returned world.
   if (gen !== worldGen) return
@@ -6911,16 +6977,23 @@ const showFrameTags = createFrameTagPanel(
   },
 )
 
+/** Notes the service worker holds until the server answers, shown as not sent yet (./notes-not-sent.ts). */
+const notesNotSent = new NotesNotSent()
+
 /** The notes on what the view is in: the room's own and its scans', or all of the place's, newest first. */
 function panelNotes(): PanelNote[] {
   const room = homePicked
-  return (world?.comments ?? [])
-    .filter((note) => room === null || note.areaId === room || (note.scanId ? inRoomHere(note.scanId) : false))
+  const here = (note: { areaId?: string | null; scanId?: string | null }): boolean =>
+    room === null || note.areaId === room || (note.scanId ? inRoomHere(note.scanId) : false)
+  // A note the worker still holds was written after the server's were read, so it is the newest.
+  const held = world ? notesNotSent.of(world.shareSlug).filter(here).map((note) => ({ body: note.body, who: NOT_SENT_YET })) : []
+  return [...held, ...(world?.comments ?? [])
+    .filter(here)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .map((note) => {
       const at = Date.parse(note.createdAt)
       return { body: note.body, who: Number.isFinite(at) ? scanWhen(at, Date.now()) : '' }
-    })
+    })]
 }
 
 async function addReviewComment(): Promise<void> {
@@ -6936,20 +7009,28 @@ async function addReviewComment(): Promise<void> {
   }
   if (button) button.disabled = true
   if (status) status.textContent = 'Saving…'
+  // Written with a scan's page open, it is that scan's too: it shows with the scan's room, No room as well.
+  const about = {
+    ...(pickedPage() === 'scan' && selectedScanId ? { scanId: selectedScanId } : {}),
+    ...(homePicked === null || homePicked === NO_ROOM_ID ? {} : { areaId: homePicked }),
+  }
   try {
-    const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/comments`), {
+    const place = world.shareSlug
+    const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(place)}/comments`), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      // Written with a scan's page open, it is that scan's too: it shows with the scan's room, No room as well.
-      body: JSON.stringify({
-        body,
-        ...(pickedPage() === 'scan' && selectedScanId ? { scanId: selectedScanId } : {}),
-        ...(homePicked === null || homePicked === NO_ROOM_ID ? {} : { areaId: homePicked }),
-      }),
+      body: JSON.stringify({ body, ...about }),
     })
-    if (!response.ok) throw new Error(await response.text())
-    const comment = await response.json() as ReviewComment
-    ;(world.comments ??= []).unshift(comment)
+    if (!response.ok) throw await refusalError(response)
+    // The service worker holds a note while the server can't be reached. Its reply is no note. What was written shows
+    // at once, marked as not sent yet, until the worker says the server has it (takeHeldNote).
+    const heldAs = await heldNoteId(response)
+    if (heldAs !== null) {
+      notesNotSent.add({ queueId: heldAs, place, body, ...about })
+    } else {
+      const comment = await response.json() as ReviewComment
+      ;(world.comments ??= []).unshift(comment)
+    }
     if (input) input.value = ''
     if (status) status.textContent = ''
     refreshPanel()
@@ -7005,7 +7086,7 @@ const registerProposalHost = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ type: 'place-register', scanId, payload: { method: 'sfm', source: 'viewer', requestedAt: new Date().toISOString() } }),
     })
-    if (!response.ok) throw new Error(await response.text())
+    if (!response.ok) throw await refusalError(response)
     const job = await response.json() as WorldJob
     if (!world.jobs.some((existing) => existing.jobId === job.jobId)) world.jobs.unshift(job)
     renderWorldPanel()
@@ -8415,6 +8496,32 @@ document.getElementById('review-comment-form')?.addEventListener('submit', (even
   event.preventDefault()
   void addReviewComment()
 })
+
+// A note the service worker held has reached the server, or the server refused it for good (public/sw.js).
+navigator.serviceWorker?.addEventListener('message', (event) => {
+  const message = event.data as QueueMessage | undefined
+  if ((message?.type !== 'offline-flushed' && message?.type !== 'offline-rejected') || !message.queueId) return
+  const note = notesNotSent.take(message.queueId)
+  if (note) void takeHeldNote(note, message.type === 'offline-flushed')
+})
+
+/**
+ * A held note the worker is done with. Sent, the place's notes are read again, so the note shows with its time. Refused,
+ * the line under the box says so. The words go back in the box if it is empty.
+ */
+async function takeHeldNote(note: NoteNotSent, sent: boolean): Promise<void> {
+  if (!sent && world?.shareSlug === note.place) {
+    const input = document.getElementById('review-comment-input') as HTMLTextAreaElement | null
+    if (input && !input.value.trim()) input.value = note.body
+    setText('review-comment-status', 'The note wasn\'t added: the server refused it.')
+  }
+  if (sent) {
+    const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(note.place)}/comments`)).catch(() => null)
+    const notes = response?.ok ? await response.json().catch(() => null) as ReviewComment[] | null : null
+    if (notes && world?.shareSlug === note.place) world.comments = notes
+  }
+  refreshPanel()
+}
 
 document.querySelectorAll<HTMLButtonElement>('[data-workflow]').forEach((button) => {
   button.addEventListener('click', () => {
@@ -11962,7 +12069,8 @@ async function makeMore(row: MakeRow): Promise<void> {
     renderWorldPanel()
     setTimeout(() => void refreshJobs(), 1000)
   } catch (error) {
-    sayIfNot(plainServerError(error, `${cantReach(roomServerName())} ${ROOM_COPY.notSaved}`))
+    // A refusal is thrown as the server's sentence (refusalError, queueJob), with no JSON left for plainServerError to read.
+    sayIfNot(error instanceof JobRequestRefused && error.serverSaid ? error.message : plainServerError(error, `${cantReach(roomServerName())} ${ROOM_COPY.notSaved}`))
   }
   refreshPanel()
 }
