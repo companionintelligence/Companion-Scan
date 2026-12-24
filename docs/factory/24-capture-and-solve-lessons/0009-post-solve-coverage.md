@@ -86,7 +86,7 @@ scans: 20 of 30 tiles it rated weak were broken, against 3 of 30 rated strong.
   answer says the candidate was chosen on the floor the scan saw.
 - **Units.** Every threshold is relative to voxel size and subject distance, so a frame in session units is judged
   the same way. Distances in the answer carry the frame's units.
-- **The editor.** A **Coverage** row under Layers → Splat tools:
+- **The editor.** A **Coverage** row in the selected scan's **Advanced** > **Splat tools**:
   - a button that queues the job;
   - weak and unseen regions drawn as a `THREE.InstancedMesh` of voxel boxes over the splat, in vermillion for weak,
     yellow for fair and blue for strong. A cap of 20,000 instances, weakest first;

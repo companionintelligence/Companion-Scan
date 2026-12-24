@@ -2,7 +2,8 @@ name: Quest Build
 
 # The Quest app (meta/): its release build's dependency lock checked against Gradle, its JVM unit
 # tests, and a debug APK for headset QA, kept for 14 days and signed with the runner's own debug key.
-# It publishes nothing; quest-release.yml makes the release APK. The app has not run on a headset
+# It publishes nothing; quest-release.yml makes the release APK. A Quest 3 test build paired with a
+# Scan server and finished a walk on 2026-12-14, before on-device detection landed
 # (docs/targets/meta-quest.md). No server address, key or secret is built in: the person types their
 # own Scan server's address on the app's panel.
 #
