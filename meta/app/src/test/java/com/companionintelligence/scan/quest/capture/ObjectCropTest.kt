@@ -124,6 +124,25 @@ class ObjectCropTest {
     }
 
     @Test
+    fun theCutIsAWholeNumberOfTheJpegsBlocksHoldingTheBoxInsideTheFrame() {
+        val boxes = listOf(
+            listOf(0f, 0f, 1f, 1f), listOf(0f, 0f, 0.2f, 0.2f), listOf(0.83f, 0.7f, 1f, 1f),
+            listOf(0.1f, 0.1f, 0.333f, 0.777f),
+        )
+        for ((width, height) in listOf(640 to 480, 1281 to 961)) for (box in boxes) {
+            val region = ObjectCrop.region(box, width, height)!!
+            val what = "$box in $width×$height gave $region"
+            assertEquals(what, listOf(0, 0, 0, 0),
+                listOf(region.width % 16, region.height % 16, region.left % 2, region.top % 2))
+            assertTrue(what, region.left >= 0 && region.top >= 0 &&
+                region.left + region.width <= width && region.top + region.height <= height)
+            // The box is in it, to within the odd pixel a frame of odd size leaves at its edge.
+            assertTrue(what, region.left <= box[0] * width && region.left + region.width >= box[2] * width - 1 &&
+                region.top <= box[1] * height && region.top + region.height >= box[3] * height - 1)
+        }
+    }
+
+    @Test
     fun aPersonOnlyTouchingTheEdgeOfTheCutIsOutsideIt() {
         assertEquals(false, ObjectCrop.touches(listOf(0.8f, 0f, 1f, 1f), cut, 640, 480))
         assertEquals(true, ObjectCrop.touches(listOf(0.79f, 0f, 1f, 1f), cut, 640, 480))

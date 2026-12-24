@@ -27,24 +27,25 @@ class ObjectCropDeviceTest {
         Layout(1, false, 0), Layout(1, false, 32), Layout(2, false, 0), Layout(2, false, 64), Layout(2, true, 48),
     )
 
-    /** Neither side is a whole number of the JPEG's 16×16 blocks, as most cuts are not. */
-    private val region = PixelRegion(left = 100, top = 60, width = 100, height = 84)
+    /** A whole number of the JPEG's 16×16 blocks each way, as every cut [ObjectCrop.region] makes is. */
+    private val region = PixelRegion(left = 100, top = 60, width = 96, height = 80)
 
     private val red = Color.rgb(220, 30, 30)
     private val blue = Color.rgb(30, 30, 220)
 
-    /** Red beside blue in [region], which a swap of U and V would trade, and bright yellow everywhere else. */
-    private val scene = picture(320, 240) {
+    /** Red beside blue in [inside], which a swap of U and V would trade, and bright yellow everywhere else. */
+    private fun scene(inside: PixelRegion) = picture(320, 240) {
         drawColor(Color.rgb(255, 240, 0))
-        val middle = region.left + region.width / 2f
-        val right = (region.left + region.width).toFloat()
-        val bottom = (region.top + region.height).toFloat()
-        drawRect(region.left.toFloat(), region.top.toFloat(), middle, bottom, Paint().apply { color = red })
-        drawRect(middle, region.top.toFloat(), right, bottom, Paint().apply { color = blue })
+        val middle = inside.left + inside.width / 2f
+        val right = (inside.left + inside.width).toFloat()
+        val bottom = (inside.top + inside.height).toFloat()
+        drawRect(inside.left.toFloat(), inside.top.toFloat(), middle, bottom, Paint().apply { color = red })
+        drawRect(middle, inside.top.toFloat(), right, bottom, Paint().apply { color = blue })
     }
 
     @Test
     fun theCutIsExactlyTheRegionInItsOwnColoursFromEveryPlaneLayout() {
+        val scene = scene(region)
         for (layout in layouts) {
             val frame = yuvFrame(scene, layout.chromaPixelStride, layout.vFirst, layout.padding)
             val jpeg = requireNotNull(ObjectCrop.encode(frame, region)) { "no JPEG from $layout" }
@@ -58,19 +59,22 @@ class ObjectCropDeviceTest {
     }
 
     /**
-     * A look, with no assertion: whether the file holds pixels from around the cut beyond its stated size. JPEG stores
-     * whole 16×16 blocks, and a decoder draws all of them once the header's size is raised to the next whole block.
+     * JPEG stores whole 16×16 blocks, and a decoder draws all of them once the header's size is raised to the next
+     * whole block: none may hold a pixel from around the cut. A cut that is not whole blocks is trimmed to them.
      */
     @Test
-    fun whatTheFileHoldsBeyondTheCut() {
-        val jpeg = requireNotNull(ObjectCrop.encode(yuvFrame(scene), region))
+    fun theFileHoldsNothingFromAroundTheCut() {
+        val asked = PixelRegion(left = 100, top = 60, width = 100, height = 84)
+        val jpeg = requireNotNull(ObjectCrop.encode(yuvFrame(scene(asked)), asked))
         val wider = withWholeBlocks(jpeg)
         val decoded = requireNotNull(BitmapFactory.decodeByteArray(wider, 0, wider.size))
-        val found = brightPixels(decoded) { x, y -> x >= region.width || y >= region.height }
         report(
-            "the ${region.width}×${region.height} cut's file also decodes at ${decoded.width}×${decoded.height}, " +
-                "with $found pixels of its surroundings beyond the cut",
+            "the file of a ${asked.width}×${asked.height} cut decodes at ${decoded.width}×${decoded.height} at most, " +
+                "with ${brightPixels(decoded) { _, _ -> true }} pixels of its surroundings",
         )
+        assertEquals("pixels of the surroundings", 0, brightPixels(decoded) { _, _ -> true })
+        val cut = requireNotNull(BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size))
+        assertEquals(96 to 80, cut.width to cut.height)
     }
 
     /** How many pixels of [picture] where [counted] holds are as bright as the yellow around [region]. */

@@ -109,7 +109,7 @@ class ScanConsent(
             details = listOf(
                 "Nothing is sent when a person or your hand is detected in the picture, but the check can miss one.",
                 "The object keeps its box label if your server cannot be reached.",
-                "Turn this off in Settings at any time.",
+                "Turn this off in Settings between scans.",
             ),
         )
 

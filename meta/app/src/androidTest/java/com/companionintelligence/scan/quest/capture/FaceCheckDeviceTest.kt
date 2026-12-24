@@ -1,6 +1,7 @@
 package com.companionintelligence.scan.quest.capture
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -35,6 +36,9 @@ class FaceCheckDeviceTest {
         val head = requireNotNull(ObjectCrop.region(listOf(0.25f, 0.03f, 0.65f, 0.43f), frame.width, frame.height))
         val cut = requireNotNull(ObjectCrop.encode(frame, head))
         assertTrue(timed("face check of a ${head.width}×${head.height} cut") { ObjectCrop.faceIn(cut) })
+        // faceIn also says true when it cannot look at all, so the finder itself has to find the face.
+        val decoded = requireNotNull(BitmapFactory.decodeByteArray(cut, 0, cut.size))
+        assertTrue("a face in the cut", faces(decoded).isNotEmpty())
     }
 
     /** No assertion: which drawn faces are taken for one, to tell whether one could show that the finder works. */

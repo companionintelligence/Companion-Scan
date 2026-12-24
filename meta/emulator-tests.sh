@@ -64,11 +64,16 @@ meta=$(cd "$(dirname "$0")" && pwd)
 adb=${ANDROID_HOME:+$ANDROID_HOME/platform-tools/adb}
 [ -x "$adb" ] || adb=$(command -v adb) || { echo 'adb was not found: set ANDROID_HOME.' >&2; exit 2; }
 [ "$("$adb" -s "$serial" get-state 2>/dev/null)" = device ] || { echo "$serial is not running." >&2; exit 2; }
+[ "$("$adb" -s "$serial" shell getprop sys.boot_completed </dev/null | tr -d '\r')" = 1 ] ||
+    { echo "$serial has not finished booting." >&2; exit 2; }
 
 (cd "$meta" && ./gradlew --offline :app:assembleDebug :app:assembleDebugAndroidTest)
 
+# An app that was there before has to survive the run, so a list that cannot be read stops it here.
+packages=$("$adb" -s "$serial" shell pm list packages </dev/null) ||
+    { echo "Cannot list the apps on $serial." >&2; exit 2; }
 installed() {
-    "$adb" -s "$serial" shell pm list packages "$1" </dev/null | tr -d '\r' | grep -qx "package:$1"
+    printf '%s\n' "$packages" | tr -d '\r' | grep -qx "package:$1"
 }
 had_app=false
 had_tests=false

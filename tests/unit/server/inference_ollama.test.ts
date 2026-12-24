@@ -18,7 +18,6 @@ import {
   boxOrderFor,
   DEFAULT_NUM_PREDICT,
   HEADSET_DESCRIBE_PROMPT,
-  HEADSET_NUM_PREDICT,
   headsetDescribePrompt,
   honoursThinkFalse,
   InferenceEngine,
@@ -436,14 +435,8 @@ test('a headset describe asks only for what its card shows and says nothing of a
     assertFalse(headset!.includes(`"${key}"`), key)
   }
   assertFalse(editor!.includes(NO_PEOPLE_RULE))
-  assertEquals(stub.seen.map((call) => call.body.options.num_predict), [HEADSET_NUM_PREDICT, DEFAULT_NUM_PREDICT])
-})
-
-test('OLLAMA_NUM_PREDICT, when set, is a headset describe\'s cap too', async () => {
-  const stub = stubOllama([{ name: 'gemma4:e4b' }], () => ({ response: '{"label":"mug"}' }))
-  const engine = await ollamaEngine('gemma4:e4b', stub, { OLLAMA_NUM_PREDICT: '4096' })
-  await engine.infer(IMAGE, { mode: 'describe', localOnly: true })
-  assertEquals(stub.seen[0]!.body.options.num_predict, 4096)
+  // The same budget for both: a model that reasons all the same still has to reach its answer.
+  assertEquals(stub.seen.map((call) => call.body.options.num_predict), [DEFAULT_NUM_PREDICT, DEFAULT_NUM_PREDICT])
 })
 
 test('the headset prompt\'s example is valid JSON holding what the headset\'s card reads', () => {

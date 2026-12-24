@@ -100,12 +100,6 @@ export function headsetDescribePrompt(label?: string): string {
   return `${HEADSET_DESCRIBE_PROMPT}${describePrompt(label).slice(DESCRIBE_PROMPT.length)}\n${NO_PEOPLE_RULE}`
 }
 
-/**
- * Most tokens a headset's describe takes unless OLLAMA_NUM_PREDICT is set. Its reply is a few short fields, so one that
- * runs on is stopped here, and parseDescription keeps the fields before the cut.
- */
-export const HEADSET_NUM_PREDICT = 512
-
 /** Longest `label` field /infer takes. describePrompt() uses at most 60 characters of it. */
 export const MAX_INFER_LABEL_CHARS = 200
 
@@ -516,8 +510,6 @@ export class InferenceEngine {
   private readonly fetchImpl: typeof fetch
   /** Most tokens one Ollama reply may take (OLLAMA_NUM_PREDICT). */
   readonly numPredict: number
-  /** The same for a headset's describe: OLLAMA_NUM_PREDICT when set, else HEADSET_NUM_PREDICT. */
-  private readonly headsetNumPredict: number
 
   /**
    * `env` is the server's own environment unless a Hub link stands over it (server/hub_link.ts) or a test gives one;
@@ -534,7 +526,6 @@ export class InferenceEngine {
     this.ollamaKey = env('OLLAMA_API_KEY')?.trim() || null
     this.exactModel = options.exactModel ?? this.ollamaKey !== null
     this.numPredict = numPredictFrom(env('OLLAMA_NUM_PREDICT'))
-    this.headsetNumPredict = env('OLLAMA_NUM_PREDICT')?.trim() ? this.numPredict : HEADSET_NUM_PREDICT
     this.noThinkSetting = noThinkSettingFrom(env('OLLAMA_NO_THINK'))
     this._noThinkMethod = this.noThinkSetting !== 'auto'
       ? this.noThinkSetting
@@ -939,7 +930,7 @@ export class InferenceEngine {
 
   private async _describeOllama(imageBytes: Uint8Array, label: string | undefined, headset: boolean): Promise<RawDetection[]> {
     const prompt = headset ? headsetDescribePrompt(label) : describePrompt(label)
-    const reply = await this._ollamaGenerate(prompt, imageBytes, 'describe', headset ? this.headsetNumPredict : this.numPredict)
+    const reply = await this._ollamaGenerate(prompt, imageBytes, 'describe', this.numPredict)
     const described = parseDescription(reply.text, label)
     // Counts and timing only, as for a capture: neither the reply nor the label hint is logged (F-07).
     const attributeCount = described?.attributes ? Object.keys(described.attributes).length : 0

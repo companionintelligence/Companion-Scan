@@ -116,8 +116,14 @@ internal object ObjectCrop {
     const val HAND_RADIUS_M = 0.18
 
     /**
-     * The pixels of [box] (normalized XYXY, y down) with [MARGIN] around it, on even edges for the 4:2:0 chroma;
-     * null when it is too small or no box at all.
+     * The JPEG stores whole blocks of this many pixels a side, and YuvImage's encoder reads them from the whole frame
+     * it is given: a cut of any other size would put pixels from around it, which nothing here checked, in the file.
+     */
+    private const val BLOCK = 16
+
+    /**
+     * The pixels of [box] (normalized XYXY, y down) with [MARGIN] around it, widened to whole [BLOCK]s, on even edges
+     * for the 4:2:0 chroma; null when it is too small or no box at all.
      */
     fun region(box: List<Float>, width: Int, height: Int): PixelRegion? {
         if (box.size != 4 || !box.all { it.isFinite() }) return null
@@ -132,7 +138,18 @@ internal object ObjectCrop {
         val right = evenUp((r + padX) * width, width)
         val bottom = evenUp((b + padY) * height, height)
         if (right - left < MIN_SIDE || bottom - top < MIN_SIDE) return null
-        return PixelRegion(left, top, right - left, bottom - top)
+        val (x, wide) = wholeBlocks(left, right, width)
+        val (y, high) = wholeBlocks(top, bottom, height)
+        return PixelRegion(x, y, wide, high)
+    }
+
+    /**
+     * [start] until [end] widened about its middle, inside [max], to a whole number of [BLOCK]s from an even start, as
+     * (start, size); narrowed only where the frame has no room for the wider one.
+     */
+    private fun wholeBlocks(start: Int, end: Int, max: Int): Pair<Int, Int> {
+        val size = minOf((end - start + BLOCK - 1) / BLOCK, max / BLOCK) * BLOCK
+        return Pair(((start + end - size) / 2).coerceIn(0, max - size) / 2 * 2, size)
     }
 
     /**
@@ -165,12 +182,20 @@ internal object ObjectCrop {
         return tan((angle - half).coerceIn(-edge, edge)) to tan((angle + half).coerceIn(-edge, edge))
     }
 
-    /** [region] of [frame] as a JPEG, and nothing else of it; null when it cannot be made. Its own buffer. */
-    fun encode(frame: YuvFrame, region: PixelRegion): ByteArray? = encodeJpegBytes { out ->
-        YuvImage(frame.toNv21(), ImageFormat.NV21, frame.width, frame.height, null).compressToJpeg(
-            Rect(region.left, region.top, region.left + region.width, region.top + region.height),
-            CaptureController.JPEG_QUALITY, out,
-        )
+    /**
+     * [region] of [frame] as a JPEG, and nothing else of it; null when it cannot be made. Its own buffer. A cut that
+     * is not a whole number of [BLOCK]s is trimmed to one, so the encoder never reads past it.
+     */
+    fun encode(frame: YuvFrame, region: PixelRegion): ByteArray? {
+        val width = region.width / BLOCK * BLOCK
+        val height = region.height / BLOCK * BLOCK
+        if (width == 0 || height == 0) return null
+        return encodeJpegBytes { out ->
+            YuvImage(frame.toNv21(), ImageFormat.NV21, frame.width, frame.height, null).compressToJpeg(
+                Rect(region.left, region.top, region.left + width, region.top + height),
+                CaptureController.JPEG_QUALITY, out,
+            )
+        }
     }
 
     /** True when the person box (normalized XYXY) overlaps [region] of a [width] by [height] frame at all. */
