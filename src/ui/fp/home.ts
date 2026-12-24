@@ -196,7 +196,7 @@ function serverCard(doc: Document, problem: ServerProblem, state: HomeState, han
       : headset ? 'No server yet. Connect to use object labels and 3D reconstruction.' : HOME_COPY.noServer
     return fpErrorCard(doc, { message, actions, icon: 'info', banner: true, tone: 'neutral' })
   }
-  const message = serverProblemText(problem, state.serverName, handlers.picoOptions ? 'headset' : 'phone')
+  const message = serverProblemText(problem, state.serverName, headsetGuidance(doc) ? 'headset' : 'phone')
   switch (problem.kind) {
     case 'site-without-server':
       return fpErrorCard(doc, { message, actions: [action('home-set-up-server', SERVER_PROBLEM_COPY.setUpServer, () => handlers.setUpServer())], icon: 'info', banner: true, tone: 'neutral' })
@@ -652,7 +652,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
       if (off) waysOffList.append(h(doc, 'li', 'fp-list-item', {}, [row]))
     }
     waysOff.hidden = live
-    offReason.textContent = live ? '' : handlers.picoOptions ? 'Live tracking unavailable' : HOME_COPY.noLiveScanning
+    offReason.textContent = live ? '' : headsetGuidance(doc) ? 'Live tracking unavailable' : HOME_COPY.noLiveScanning
     // A server that can't build rooms from Tripod, Video and Photos says so under Photos.
     const rebuildNote = rows.get('photos')?.querySelector<HTMLElement>('.fp-way-rebuild')
     const photos = rows.get('photos')

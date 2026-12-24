@@ -95,8 +95,8 @@ export function sendingStopped(server: string): string {
 }
 
 /** A14c2's body. With no server (''), no photo was sent anywhere, so it says nothing of them. */
-export function discardBody(count: number, server: string): string {
-  const here = `The walk and its ${things(count)} are deleted from this phone.`
+export function discardBody(count: number, server: string, device: 'phone' | 'headset' = 'phone'): string {
+  const here = `The walk and its ${things(count)} are deleted from this ${device}.`
   return server ? `${here} Photos already sent for 3D stay on ${server} until you delete them in Settings.` : here
 }
 

@@ -3539,7 +3539,7 @@ async function main() {
     if (endingScan) return
     const discard = await confirmSheet(document, {
       title: WALK_COPY.discardTitle,
-      body: discardBody(walkDetections().size, walkServerName()),
+      body: discardBody(walkDetections().size, walkServerName(), headsetGuidance() ? 'headset' : 'phone'),
       action: WALK_COPY.discard,
       keep: xrEnded ? 'Back to review' : WALK_COPY.keepScanning,
     })
