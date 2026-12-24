@@ -128,7 +128,9 @@ export function scanPairButton(doc: Document, beforeScan?: () => void, label = S
 
 /** A headset can sign in without camera access, including before it has a saved server.
  * Phones retain their separate QR and saved-server code actions. */
-export function phonePairChoices(doc: Document, expectedServer?: string, beforeOpen?: () => void): HTMLButtonElement[] {
+export function phonePairChoices(
+  doc: Document, expectedServer?: string, beforeOpen?: () => void, onCompanion?: () => void,
+): HTMLButtonElement[] {
   if (!isCapacitorShell() || isGuestLink(doc)) return []
   // A typed address cannot silently replace the chosen server via a QR code.
   if (expectedServer && apiBase() && expectedServer !== apiBase()) return []
@@ -137,23 +139,23 @@ export function phonePairChoices(doc: Document, expectedServer?: string, beforeO
     label: headset ? headsetPairLabel(doc) : SCAN_QR_LABEL, icon: headset ? 'keyboard' : 'qr-code',
     kind: 'secondary', block: true, onClick: () => {
       beforeOpen?.()
-      openScanPairDialog({ scan: !headset, expectedServer })
+      openScanPairDialog({ scan: !headset, expectedServer, onCompanion })
     },
   })
   entry.setAttribute('aria-haspopup', 'dialog')
-  const manual = !headset && phoneCodeButton(doc, beforeOpen)
+  const manual = !headset && phoneCodeButton(doc, beforeOpen, onCompanion)
   return manual ? [entry, manual] : [entry]
 }
 
 /** Headsets can enter a server and code together. A phone with a saved server needs only the code. */
-export function phoneCodeButton(doc: Document, beforeOpen?: () => void): HTMLButtonElement | null {
+export function phoneCodeButton(doc: Document, beforeOpen?: () => void, onCompanion?: () => void): HTMLButtonElement | null {
   const expectedServer = apiBase()
   const headset = headsetGuidance(doc)
   if (!isCapacitorShell() || isGuestLink(doc) || (!expectedServer && !headset)) return null
   const entry = fpButton(doc, { label: headset ? headsetPairLabel(doc) : PHONE_CODE_LABEL, icon: 'keyboard', kind: 'text', block: true, onClick: () => {
     if (apiBase() !== expectedServer) return
     beforeOpen?.()
-    openScanPairDialog({ expectedServer })
+    openScanPairDialog({ expectedServer, onCompanion })
   } })
   entry.setAttribute('aria-haspopup', 'dialog')
   return entry

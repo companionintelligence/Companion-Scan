@@ -525,7 +525,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
           h(doc, 'h2', 'fp-t-heading', {}, [WELCOME_COPY.heading]),
           signIn,
           h(doc, 'p', 'fp-t-secondary', {}, [WELCOME_COPY.signInNote]),
-          ...phonePairChoices(doc),
+          ...phonePairChoices(doc, undefined, undefined, openSignIn),
           type,
           noServer,
           simulationLink(doc, 'onboard-simulation'),

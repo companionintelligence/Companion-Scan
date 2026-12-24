@@ -1,6 +1,6 @@
 /** A phone may switch from Companion Account approval to a QR invitation without signing out. */
 import { expect, test, type Page } from '@playwright/test'
-import { PORTAL_ADDRESS_KEY, PORTAL_SESSION_KEY, PORTAL_SIGN_IN_PENDING_KEY, SCAN_SERVER_KEY } from '../src/shared/storage-keys'
+import { PORTAL_ADDRESS_KEY, PORTAL_SESSION_KEY, PORTAL_SIGN_IN_PENDING_KEY, SCAN_SERVER_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
 
 const PORTAL = 'https://portal.example.invalid'
 const SERVER = 'https://scan.example.invalid'
@@ -111,6 +111,62 @@ for (const target of ['browser', 'headset'] as const) {
     await page.locator('.fp-welcome').getByRole('button', { name: 'Sign in with Companion Account' }).tap()
     await expect(page.locator('.fp-signin-error')).toBeVisible()
     await expect(page.locator('.fp-signin [aria-haspopup="dialog"]')).toHaveCount(0)
+    await expect(page.locator('body')).not.toHaveAttribute('data-camera')
+  })
+}
+
+for (const outcome of ['redirect', 'refused', 'expired'] as const) {
+  test(`Welcome handles invitation failure (${outcome}) without switching accounts or requesting the camera`, async ({ page }) => {
+    await setup(page, 'android', { [SCAN_SERVER_KEY]: SERVER, [SHELL_SESSION_KEY]: 'before' })
+    if (outcome === 'redirect') {
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Linux; Android 14; PICO 4 Ultra; wv)' })
+      })
+    }
+    let requests = 0
+    let redirected = false
+    await page.route(PORTAL + '/redirect', route => { redirected = true; return route.abort() })
+    await page.route(PORTAL + '/api/auth/device/code', route => {
+      requests++
+      return route.fulfill({ json: {
+        device_code: pending.deviceCode, user_code: pending.userCode, expires_in: 300,
+        verification_uri: pending.verificationUri, verification_uri_complete: pending.verificationUriComplete,
+      } })
+    })
+    await page.route(SERVER + '/authenticate/pair/join', route => {
+      if (outcome === 'redirect') return route.fulfill({ status: 302, headers: { Location: PORTAL + '/redirect' } })
+      return route.fulfill({ status: outcome === 'expired' ? 410 : 401, json: {} })
+    })
+    await page.goto(welcome)
+    const manual = outcome === 'redirect' ? 'Enter code or scan QR' : 'Enter code'
+    await page.locator('.fp-welcome').getByRole('button', { name: manual, exact: true }).tap()
+    await page.getByLabel(/8 letters/).fill('abcdefgh')
+    await page.getByRole('button', { name: 'Use code' }).tap()
+    const error = page.locator('dialog [role="alert"]')
+    const fallback = page.locator('dialog').getByRole('button', { name: 'Sign in with Companion Account' })
+    await expect(error).toBeVisible()
+    expect(requests).toBe(0)
+    expect(redirected).toBe(false)
+    if (outcome === 'expired') {
+      await expect(error).toContainText('expired')
+      await expect(fallback).toHaveCount(0)
+      return
+    }
+    await expect(error).not.toContainText('expired')
+    await expect(fallback).toBeInViewport()
+    if (outcome === 'refused') {
+      // Another approval can already be pending by the time the user chooses Portal.
+      await page.evaluate(({ key, code }) => localStorage.setItem(key, JSON.stringify(code)), {
+        key: PORTAL_SIGN_IN_PENDING_KEY, code: { ...pending, expiresAt: Date.now() + 300_000 },
+      })
+    }
+    await fallback.tap()
+    await expect(page.locator('dialog')).toHaveCount(0)
+    await expect(page.locator('.fp-signin-code')).toHaveText('WDJB-MJHT')
+    expect(requests).toBe(outcome === 'refused' ? 0 : 1)
+    expect(JSON.parse((await read(page, PORTAL_SIGN_IN_PENDING_KEY))!).deviceCode).toBe(pending.deviceCode)
+    expect(await read(page, SCAN_SERVER_KEY)).toBe(SERVER)
+    expect(await read(page, SHELL_SESSION_KEY)).toBe('before')
     await expect(page.locator('body')).not.toHaveAttribute('data-camera')
   })
 }

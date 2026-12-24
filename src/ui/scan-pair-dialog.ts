@@ -15,6 +15,8 @@ export interface ScanPairOptions {
   expectedServer?: string
   /** Only an explicit "Scan sign-in QR" button opts into opening the camera. */
   scan?: boolean
+  /** Welcome can offer its usual device-code flow if the server blocks direct pairing. */
+  onCompanion?: () => void
   /** A system browser link needs confirmation in the app before contacting the server. */
   invite?: string
 }
@@ -143,7 +145,19 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
       close()
       document.dispatchEvent(new Event(PHONE_PAIRED_EVENT))
     } else if (result !== 'cancelled') {
-      show(alert(messages[result]), button('Try again', () => choose(), true), cancel())
+      // A protected Hub can redirect or refuse a join even when the invitation is valid.
+      // Never follow that redirect or pass the invitation to Portal. Let the user choose.
+      const { onCompanion } = options
+      const fallback = onCompanion && (result === 'offline' || result === 'refused')
+      const retry = button('Try again', () => choose(), !fallback)
+      if (fallback) {
+        show(alert('Could not connect with this code. Your server may require Companion Account sign-in.'),
+          button('Sign in with Companion Account', () => {
+            if (!dialog.open) return
+            close()
+            onCompanion()
+          }, true), retry, cancel())
+      } else show(alert(messages[result]), retry, cancel())
     }
   }
 
