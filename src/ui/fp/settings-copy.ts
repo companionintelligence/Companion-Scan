@@ -5,7 +5,8 @@
  */
 import type { CaptureProfile } from '../../inference/prompt.ts'
 import type { PlaceDeletionProblem } from '../../project/place-list.ts'
-import type { ServerStages } from '../../shared/server-capabilities.ts'
+import { OPENCAGE_HOST } from '../../geo/geocode-consent.ts'
+import type { AddressLookup, ServerStages } from '../../shared/server-capabilities.ts'
 
 export const PROFILE_COPY = {
   home: { title: 'Home', secondary: 'Furniture, appliances and plants' },
@@ -154,10 +155,18 @@ export const LOCATION_COPY = {
   // phone is (`newPlacePose`, src/main.ts), so its line says that.
   suggestLine: 'When Scan knows where this phone is, a new place is saved there.',
   lookUp: 'Look up street addresses',
-  // The same yes as the walk's question (src/geo/geocode-consent.ts). With it a scan sends the phone's position to
-  // OpenStreetMap to name its street (src/geo/geo-tracker.ts). Scan has no lookup of a typed address.
-  lookUpLine: 'Sends this phone\'s position to OpenStreetMap during a scan, to name the street.',
 } as const
+
+/**
+ * The address switch's line, by where the server's lookups go. The same yes as the walk's question
+ * (src/geo/geocode-consent.ts): with it each scan tells the server it may look up the street (server/gis/scan_address.ts).
+ * The phone itself sends its position to no lookup. Scan has no lookup of a typed address.
+ */
+export function lookUpLine(lookup: AddressLookup): string {
+  return lookup.via === 'companion-hub'
+    ? 'Your Scan server sends a scan\'s position, rounded to about 11 m, to OpenCage through Companion\'s cloud, to name the street.'
+    : `Your Scan server sends a scan's position, rounded to about 11 m, to OpenCage (${OPENCAGE_HOST}), to name the street.`
+}
 
 export const APPEARANCE_COPY = {
   label: 'Appearance',

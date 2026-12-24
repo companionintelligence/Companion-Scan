@@ -11,11 +11,11 @@
 import type { CaptureProfile } from '../../inference/prompt.ts'
 import { serverHost } from '../../capture/keyframe-consent.ts'
 import { browserConsentStorage } from '../../geo/consent.ts'
-import { GEOCODER_HOST, saveGeocodeAnswer, savedGeocodeAnswer } from '../../geo/geocode-consent.ts'
+import { addressLookupHost, saveGeocodeAnswer, savedGeocodeAnswer } from '../../geo/geocode-consent.ts'
 import { apiBase, apiUrl, appHasNoServer, isNativeShell } from '../../shared/api-base.ts'
 import { loadPortalSession, portalSession } from '../../shared/portal-session.ts'
 import { portalAddress } from '../../shared/portal-device-sign-in.ts'
-import { serverStages } from '../../shared/server-capabilities.ts'
+import { serverAddressLookup, serverStages, type AddressLookup } from '../../shared/server-capabilities.ts'
 import { beginShellSignIn, systemBrowser } from '../../shared/shell-sign-in.ts'
 import { signInHref } from '../../shared/sign-in-link.ts'
 import { signOut } from '../../shared/sign-out.ts'
@@ -216,6 +216,15 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     }
   }
 
+  /** The server's address lookup, once its report has been read: none until then, so the switch is not drawn. */
+  let addressLookup: AddressLookup | null = null
+  /** The Location rows: the device's answers, the address one for the route the server's lookup takes. */
+  const locationNow = (): SettingsView['location'] => ({
+    suggestNearest: readSuggestNearest(),
+    lookUp: addressLookup !== null && savedGeocodeAnswer(browserConsentStorage(), addressLookupHost(addressLookup)) === true,
+    lookup: addressLookup,
+  })
+
   const namingNow = (): SettingsView['naming'] => {
     const naming = options.naming
     return naming ? { where: naming.where(), device: naming.device, model: naming.model?.now ?? null } : null
@@ -228,7 +237,7 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     memory: null,
     photos: settingsPhotos().granted,
     waiting: 0,
-    location: { suggestNearest: readSuggestNearest(), lookUp: savedGeocodeAnswer(browserConsentStorage(), GEOCODER_HOST) === true },
+    location: locationNow(),
     theme: readThemeChoice(safeRead(THEME_KEY)),
     version: null,
     naming: namingNow(),
@@ -245,7 +254,7 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
   /** The device's own answers, read again after a change. */
   const local = (): Partial<SettingsView> => ({
     photos: settingsPhotos().granted,
-    location: { suggestNearest: readSuggestNearest(), lookUp: savedGeocodeAnswer(browserConsentStorage(), GEOCODER_HOST) === true },
+    location: locationNow(),
     theme: readThemeChoice(safeRead(THEME_KEY)),
     naming: namingNow(),
     profile: options.profile.get(),
@@ -265,15 +274,17 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     void readAccount().then((account) => { if (current()) show({ account }) })
     if (!origin) return
     void (async () => {
-      const [answer, snapshot, stages] = await Promise.all([
+      const [answer, snapshot, stages, lookup] = await Promise.all([
         checkServer(origin, fetchFn),
         fetchFtueSnapshot(fetchFn),
         serverStages(origin, fetchFn),
+        serverAddressLookup(origin, fetchFn),
       ])
       const siteWithoutServer = answer !== 'ok' && await siteHasNoServer(fetchFn)
       if (!current()) return
+      addressLookup = lookup
       if (siteWithoutServer) {
-        show({ server: null, siteWithoutServer })
+        show({ server: null, siteWithoutServer, location: locationNow() })
         return
       }
       const base = serverNow(answer === 'ok' ? 'connected' : 'not-answering')
@@ -289,6 +300,7 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
           signIn: snapshot.signIn ? snapshot.signIn.enabled : null,
         },
         memory: answer === 'ok' ? memoryState(snapshot.memory) : null,
+        location: locationNow(),
       })
     })()
   }
@@ -363,7 +375,8 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
       show(local())
     },
     setLookUp: (on) => {
-      saveGeocodeAnswer(browserConsentStorage(), GEOCODER_HOST, on)
+      // The switch is drawn only for a server with a lookup, so there is a route to answer for.
+      if (addressLookup) saveGeocodeAnswer(browserConsentStorage(), addressLookupHost(addressLookup), on)
       show(local())
     },
     setTheme: (choice: ThemeChoice) => {

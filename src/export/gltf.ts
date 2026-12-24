@@ -235,6 +235,11 @@ export interface ExportData {
   scanEntry?: ScanEntry   // project/floor/room assignment (optional)
   geoFix?: GeoFix         // GPS/bearing/address: the best fix of the walk's first minute, else the one at export (optional)
   geoSession?: GeoSession | null   // what the walk recorded of where it was and which way it faced (src/world/geo-session.ts); absent or null: not recorded
+  /**
+   * This device's answer to the address question (src/geo/geocode-consent.ts): true lets the Scan server look up the
+   * scan's street (server/gis/scan_address.ts), false says no. Absent when it was not asked, which the server reads as no.
+   */
+  geoAddressLookup?: boolean
   qualitySummary?: ScanQualitySummary
   /**
    * Which stretches of tracking the scan was recorded in, and the discontinuities between
@@ -361,7 +366,7 @@ export function announceScanUploaded(filename: string, objectIds: readonly strin
 export async function exportToGLB(data: ExportData, options: ExportOptions = {}): Promise<ExportResult> {
   const review = data.reviewedSync
   if (review) data = { ...data, sceneGraph: review.scene, frameEpochs: review.frameEpochs }
-  const { store, pointCloud, poseHistory, scanEntry, geoFix, geoSession, qualitySummary, frameEpochs, sceneGraph } = data
+  const { store, pointCloud, poseHistory, scanEntry, geoFix, geoSession, geoAddressLookup, qualitySummary, frameEpochs, sceneGraph } = data
   const {
     download = true,
     upload = true,
@@ -469,6 +474,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     geoBearingReference: bearingReferenceOf(geoFix),
     geoAddress:      geoFix?.address      ?? null,
     geoDisplayAddress: geoFix?.displayAddress ?? null,
+    ...(typeof geoAddressLookup === 'boolean' ? { geoAddressLookup } : {}),
     geoFixedAt:      geoFix?.fixedAt      ?? null,
     // Only when the walk recorded one: a caller with none gets the keys it always had.
     ...(geoSession ? { geoSession } : {}),
@@ -822,7 +828,7 @@ function scanMetadata(
   serverSessionId: string | null,
   lidar: LidarSnapshot | null,
 ): string {
-  const { pointCloud, poseHistory, scanEntry, geoFix, geoSession, qualitySummary, frameEpochs } = data
+  const { pointCloud, poseHistory, scanEntry, geoFix, geoSession, geoAddressLookup, qualitySummary, frameEpochs } = data
   // The generation of the Place's reference the scan was measured against (WP-08), when its calibration names one.
   const calibrationFrameId = calibrationFrameIdOf(scanEntry?.calibration)
   return JSON.stringify({
@@ -897,6 +903,8 @@ function scanMetadata(
     geoBearingReference: bearingReferenceOf(geoFix),
     geoAddress: geoFix?.address      ?? null,
     geoDisplayAddress: geoFix?.displayAddress ?? null,
+    // The address question's answer (wave 32): the server names the scan after upload only on a yes. Absent when not asked.
+    ...(typeof geoAddressLookup === 'boolean' ? { geoAddressLookup } : {}),
     geoFixedAt: geoFix?.fixedAt      ?? null,
     // What the walk recorded: the bearing of the session's +Z (true north) with its spread, the declination, the camera at the fix.
     // Absent when there is none, so a caller that records none sends the keys it always sent.

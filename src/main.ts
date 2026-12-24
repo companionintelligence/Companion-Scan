@@ -172,7 +172,7 @@ import { COACH_COPY, HEADSET_COACH, Coach, SendingWatch, type CoachLine } from '
 import { FootprintTiles, footprintFloorY, gapDirection, toPlan, type FootprintSnapshot, type GapDirection, type GuideTile, type WallSegment } from './capture/footprint-tiles.ts'
 import { LOW_CONFIDENCE } from './viewer/scan-health.ts'
 import { segmentOfOutline } from './viewer/schematic-map.ts'
-import { serverBuilds3d, serverInferenceConcurrency, serverStages } from './shared/server-capabilities.ts'
+import { serverAddressLookup, serverBuilds3d, serverInferenceConcurrency, serverStages } from './shared/server-capabilities.ts'
 import type { WaitingScan } from './project/home-model.ts'
 import { roomForSave, type NewRoom } from './project/new-room.ts'
 import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
@@ -186,7 +186,7 @@ import { newClientId, newTakeId } from './shared/take-id.ts'
 import { acquireScannerRole } from './shared/scanner-lock.ts'
 import { captureCountFor, highestCaptureIndex, isSameCapture, isSameRecord } from './shared/capture-index.ts'
 import { exportSessionSummary } from './export/summary'
-import { GeoTracker, inFixNorth, type GeoFix } from './geo/geo-tracker'
+import { addressAnswer, GeoTracker, inFixNorth, type GeoFix } from './geo/geo-tracker'
 import { walkLocation, type LocationAppState } from './geo/walk-location.ts'
 import { osmCreditElement } from './geo/osm-credit.ts'
 import { GeoSessionSampler } from './geo/session-seed.ts'
@@ -974,6 +974,9 @@ async function main() {
    */
   let lightSampleTick = 0
   const geoTracker = new GeoTracker({ compassRule: compassRuleFromSearch(location.search), positions: nativePositions() })
+  // Whether the Scan server names scans with their street (wave 32) and through whom. The address question names it. It
+  // is not asked on a server without one. The report is read once per server and kept (src/shared/server-capabilities.ts).
+  void serverAddressLookup().then((lookup) => geoTracker.setAddressLookup(lookup))
   newPlaceFix = () => geoTracker.snapshot()
   // What this walk records of where it is and which way it faces (src/geo/session-seed.ts): the best fix of its first minute and the
   // session's true bearing from steady compass samples, written beside the scan in place of the one snapshot an export took.
@@ -1271,7 +1274,7 @@ async function main() {
         throw new SyncReviewChanged()
       }
       const result = await exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry, reviewedSync: review?.sync, omitPhoneSync: endingScan && nativeActive && !review, ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, onUploadProgress: finishUploadProgress, roomPlan: roomForUpload, walkUpload: { destination: walkDestination, send: scanFetch }, ...(store.arRunId ? { walk: { sessionId: store.sessionId, arRunId: store.arRunId } } : {}) },
+        { store, pointCloud, poseHistory, scanEntry, reviewedSync: review?.sync, omitPhoneSync: endingScan && nativeActive && !review, ...geoSession.exportFields(geoTracker.snapshot()), ...addressAnswer(geoTracker), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, onUploadProgress: finishUploadProgress, roomPlan: roomForUpload, walkUpload: { destination: walkDestination, send: scanFetch }, ...(store.arRunId ? { walk: { sessionId: store.sessionId, arRunId: store.arRunId } } : {}) },
         { download: false, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false },
       ).catch((error: unknown) => {
         if (review && error instanceof SyncReviewChanged) review.invalid = true
@@ -2107,7 +2110,7 @@ async function main() {
       const scanEntry = await ensureSessionScanEntry()
       // With no autosave beside it: one still queued would upload the same scan again and write over this status.
       const result = await withoutAutosave(() => exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry, ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, walkUpload: { destination: walkDestination, send: scanFetch } },
+        { store, pointCloud, poseHistory, scanEntry, ...geoSession.exportFields(geoTracker.snapshot()), ...addressAnswer(geoTracker), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, walkUpload: { destination: walkDestination, send: scanFetch } },
         { download: true, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false },
       ))
       if (noServer) {
@@ -2253,7 +2256,7 @@ async function main() {
       const scanEntry = await pendingAutosaveEntry
       if (endingScan) return
       const result = await exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry, ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, walkUpload: { destination: walkDestination, send: scanFetch } },
+        { store, pointCloud, poseHistory, scanEntry, ...geoSession.exportFields(geoTracker.snapshot()), ...addressAnswer(geoTracker), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, walkUpload: { destination: walkDestination, send: scanFetch } },
         { download: false, upload: true, filenamePrefix: 'autosave-room-scan', autoSaved: true },
       )
       const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })

@@ -14,7 +14,6 @@ lookup. The answer goes with each scan so the server can name it (0002).
 
 - Do not show an address in the camera view or on the finish sheet. Neither has shown one since wave 29.
 - Do not look anything up on the phone, from any provider.
-- Do not change the iOS app's location prompt in this ticket's PR. It ships with an app release (`Info.plist`).
 
 ## Pinned conventions
 
@@ -45,10 +44,14 @@ node tests over the tracker (`wp-e-geo-tracker`, `wp-e2-geo-backoff`, `wp-e3-geo
 
 ## Files impacted
 
-Changed: `src/geo/geo-tracker.ts`, `src/geo/geocode-consent.ts`, `src/geo/session-seed.ts`, `src/export/gltf.ts`,
-`src/shared/server-capabilities.ts`, `src/ui/fp/settings-screen.ts`, `src/ui/fp/settings-copy.ts`, `src/main.ts`, the
-tests above, `docs/operations/PRIVACY.md` (sections 7 and 9), `docs/release/location-behavior.md`,
-`mobile/ios/App/App/Info.plist`, `docs/factory/atlas.html`.
+Changed: `src/geo/geo-tracker.ts`, `src/geo/geocode-consent.ts`, `src/export/gltf.ts`,
+`src/shared/server-capabilities.ts`, `src/ui/fp/settings.ts`, `src/ui/fp/settings-screen.ts`,
+`src/ui/fp/settings-copy.ts`, `src/main.ts`, the tests above with `footprint_settings`, `mock-footprint-settings` and
+`mobile_shell_config`, `docs/operations/PRIVACY.md` (sections 7 and 9), `docs/release/location-behavior.md`,
+`mobile/ios/App/App/Info.plist`, `NOTICE.md`, `README.md`, `docs/factory/atlas.html`.
+
+Deleted: `tests/unit/node/wp-e2-geo-backoff.test.ts` and `wp-e3-geo-cache-persist.test.ts`, which tested the lookup's
+retries and its cache. `src/geo/session-seed.ts` needed no change: the answer goes on the export through `addressAnswer`.
 
 ## Schema required
 
@@ -56,16 +59,16 @@ Sidecar: `geoAddressLookup: boolean`, absent when the phone didn't ask.
 
 ## Definition of Done
 
-- [ ] No request from the phone to any geocoder, with any answer.
-- [ ] The card names the server's provider and route. It shows only when the server has a lookup.
-- [ ] Each upload's sidecar carries `geoAddressLookup` when the device has answered.
-- [ ] Settings' Location toggle reads and writes the answer for the current server's provider.
-- [ ] PRIVACY.md, location-behavior.md and the iOS prompt say what happens now.
+- [x] No request from the phone to any geocoder, with any answer.
+- [x] The card names the server's provider and route. It shows only when the server has a lookup.
+- [x] Each upload's sidecar carries `geoAddressLookup` when the device has answered.
+- [x] Settings' Location toggle reads and writes the answer for the current server's provider.
+- [x] PRIVACY.md, location-behavior.md and the iOS prompt say what happens now.
 
 ## Tests
 
-- [ ] The tracker's node tests: no fetch at all; the question once per device and provider; the answer on the export.
-- [ ] Playwright: the specs that pre-answered Nominatim pre-answer the new provider, or none.
+- [x] The tracker's node tests: no fetch at all; the question once per device and provider; the answer on the export.
+- [x] Playwright: the specs that pre-answered Nominatim pre-answer the new provider, or none.
 
 ```
 npx tsc --noEmit && npm run typecheck:tests && npm run test:node && npm run test:server
@@ -81,11 +84,12 @@ npx tsc --noEmit && npm run typecheck:tests && npm run test:node && npm run test
 - **Risk:** a phone on a server without 0002 loses addresses. **Mitigation:** the question shows only when `/capabilities`
   reports `addressLookup`, which only a server with 0002 does.
 - **Risk:** the native apps bundle the web code, so phones keep calling Nominatim until their app updates.
-  **Mitigation:** none. 0002 doesn't depend on it.
+  **Mitigation:** none. 0002 doesn't depend on it. The iOS location prompt changes in this PR and so reaches a phone
+  with the same app release as the new web code.
 
 ## Subtasks
 
-1. [ ] The tracker without lookups. The answer on the export.
-2. [ ] The card's words and the provider from `/capabilities`.
-3. [ ] Settings.
-4. [ ] Tests, docs and the iOS prompt.
+1. [x] The tracker without lookups. The answer on the export.
+2. [x] The card's words and the provider from `/capabilities`.
+3. [x] Settings.
+4. [x] Tests, docs and the iOS prompt.

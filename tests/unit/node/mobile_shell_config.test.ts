@@ -404,7 +404,7 @@ test("the iOS privacy manifest's required-reason APIs are the splat solve's, as 
 test('the iOS prompts explain local QR reading, optional depth, geocoding and sound on upload', () => {
   const info = parsePlist(read('mobile/ios/App/App/Info.plist')) as { [key: string]: PlistValue }
   assert.match(String(info.NSCameraUsageDescription), /QR.*on this device.*LiDAR.*depth points.*server/i)
-  assert.match(String(info.NSLocationWhenInUseUsageDescription), /server.*if you agree.*coordinates.*OpenStreetMap Nominatim/i)
+  assert.match(String(info.NSLocationWhenInUseUsageDescription), /server.*if you agree.*rounded to about 11 m.*OpenCage/i)
   assert.match(String(info.NSMicrophoneUsageDescription), /upload.*sound.*server/i)
 })
 

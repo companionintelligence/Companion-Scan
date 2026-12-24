@@ -1,49 +1,69 @@
 /**
- * The reverse geocoder's question (wave 14, ticket 0004; F-08). GeoTracker (./geo-tracker.ts) turns a GPS fix into a
- * street address by sending the position, to six decimal places, to OpenStreetMap's public address lookup: a third
- * party, not the Scan server. Before this, it sent on every new fix with no question and no disclosure. Now nothing is
- * sent until the person has said yes, once per device, in the basemap's pattern (./basemap-layer.ts): one question,
- * one answer for one host, kept in localStorage (GEOCODE_CONSENT_KEY, through ./consent.ts), and a host that changes is
- * asked about again.
+ * The address question (wave 14, ticket 0004; F-08; wave 32, ticket 0003). A scan's street address is looked up by the
+ * Scan server after upload (server/gis/scan_address.ts): from its Place, from a scan beside it, or with one lookup of
+ * its position rounded to about 11 m, at OpenCage, through the Hub and Companion Portal or with the server's own key.
+ * The phone looks nothing up. It asks the person once whether the server may and sends the answer with each scan
+ * (`geoAddressLookup` in the sidecar). Until wave 32 the phone asked OpenStreetMap's Nominatim itself, with the position
+ * to six decimals.
  *
- * No answer means no request. A no is kept and never asked again on this device; the scan keeps its coordinates and has
- * no address. Blocked storage (a private window) cannot keep an answer, so the tracker holds it for the page.
+ * The question names where the position would go, which the server's capability report says (`addressLookup`,
+ * src/shared/server-capabilities.ts). A server with no lookup is asked nothing about it, so the card does not show. One
+ * answer for one route, kept in localStorage (GEOCODE_CONSENT_KEY, through ./consent.ts) in the basemap's pattern
+ * (./basemap-layer.ts): a route that changes is asked about again. So is a device whose answer was for Nominatim.
  *
- * The question is a small card this module draws itself, with inline styles, as the basemap draws its status box: the
- * pages that start a GeoTracker (src/main.ts) are another session's files. It sits fixed at the top of the window above
- * every layer the scanner draws (their highest is the basemap's 900), so it shows over the start screen as well as over
- * the AR view. The top, because the bottom is where the scanner's own controls are: the Scan cards, the capture button,
- * the calibration card, the re-anchor banner and the drift check. Needs a device run: that the card is readable and
- * reachable there has not been seen on a phone.
+ * No answer means the scan goes without `geoAddressLookup`, which the server reads as a no. A no is kept and never asked
+ * again on this device; the scan keeps its coordinates and has no address. Blocked storage (a private window) cannot
+ * keep an answer, so the tracker holds it for the page.
+ *
+ * The question is a small card this module draws itself, as the basemap draws its status box: the pages that start a
+ * GeoTracker (src/main.ts) are another session's files. It sits fixed at the top of the window above every layer the
+ * scanner draws (their highest is the basemap's 900), so it shows over the start screen as well as over the AR view. The
+ * top, because the bottom is where the scanner's own controls are: the Scan cards, the capture button, the calibration
+ * card, the re-anchor banner and the drift check. Needs a device run: that the card is readable and reachable there has
+ * not been seen on a phone.
  */
+import type { AddressLookup } from '../shared/server-capabilities.ts'
 import { GEOCODE_CONSENT_KEY } from '../shared/storage-keys.ts'
 import { browserConsentStorage, readConsent, writeConsent, type ConsentStorage } from './consent.ts'
 
-/** The host GeoTracker's address lookups go to. */
-export const GEOCODER_HOST = 'nominatim.openstreetmap.org'
+export type { AddressLookup }
+
+/** OpenCage's API host, which a server with its own key asks directly. */
+export const OPENCAGE_HOST = 'api.opencagedata.com'
+
+/**
+ * The name an answer is kept under: the provider and the route. A yes to the Hub's route, through Companion's cloud, is
+ * not a yes to a server that asks OpenCage directly. Neither is a yes given to Nominatim before wave 32.
+ */
+export function addressLookupHost(lookup: AddressLookup): string {
+  return lookup.via === 'companion-hub' ? `${OPENCAGE_HOST} via Companion Hub` : OPENCAGE_HOST
+}
 
 /** The card's element id, so a second ask on the same page finds the card that is already up. */
 export const GEOCODE_CONSENT_CARD_ID = 'geocode-consent'
 
 /** The words on the card. Its question, what the yes sends and to whom, and what a no keeps. */
 export const GEOCODE_CONSENT_TITLE = 'Look up the street address?'
-export function geocodeConsentText(host: string): string {
-  return `To name the street, your position goes to ${host}, OpenStreetMap's address lookup, outside this app. Without it, the scan keeps its coordinates and has no address.`
+export function geocodeConsentText(lookup: AddressLookup): string {
+  const where = lookup.via === 'companion-hub'
+    ? 'to OpenCage\'s address lookup through Companion\'s cloud'
+    : `to OpenCage's address lookup (${OPENCAGE_HOST})`
+  return `To name the street, your Scan server sends your position, rounded to about 11 m, ${where}. Without it, the scan keeps its coordinates and has no address.`
 }
 export const GEOCODE_CONSENT_YES = 'Look it up'
 export const GEOCODE_CONSENT_NO = 'No address'
 export const GEOCODE_CONSENT_NOTE = 'Asked once on this device.'
 
-/** What GeoTracker asks before a lookup. */
+/** What GeoTracker asks before a scan may go with a yes. */
 export interface GeocodeConsent {
-  /** This device's answer for `host`: true for a yes, false for a no, null when it has not been asked. */
-  answer(host: string): boolean | null
+  /** This device's answer for the lookup's route: true for a yes, false for a no, null when it has not been asked. */
+  answer(lookup: AddressLookup): boolean | null
   /** Asks the person, saves the answer, and resolves with it. */
-  ask(host: string): Promise<boolean>
+  ask(lookup: AddressLookup): Promise<boolean>
 }
 
-/** This device's saved answer for `host`, or null when there is none for that host. */
-export function savedGeocodeAnswer(storage: ConsentStorage | null, host: string = GEOCODER_HOST): boolean | null {
+/** This device's saved answer for `host` ({@link addressLookupHost}), or null when there is none for that host. */
+export function savedGeocodeAnswer(storage: ConsentStorage | null, host: string): boolean | null {
   const answer = readConsent(storage, GEOCODE_CONSENT_KEY)
   return answer && answer.host === host ? answer.allowed : null
 }
@@ -64,7 +84,7 @@ export interface CardDocument {
  * Shows the card on `doc` and resolves with the person's answer, removing the card. Resolves false at once where there
  * is no page to ask on. While a card is up, a second ask on the same document waits for the same answer.
  */
-export function askOnPage(doc: CardDocument | null | undefined, host: string): Promise<boolean> {
+export function askOnPage(doc: CardDocument | null | undefined, lookup: AddressLookup): Promise<boolean> {
   if (!doc?.body) return Promise.resolve(false)
   const pending = pendingAsks.get(doc)
   if (pending) return pending
@@ -79,7 +99,7 @@ export function askOnPage(doc: CardDocument | null | undefined, host: string): P
     title.className = 'geo-consent-title'
     title.textContent = GEOCODE_CONSENT_TITLE
     const text = doc.createElement('div')
-    text.textContent = geocodeConsentText(host)
+    text.textContent = geocodeConsentText(lookup)
     const note = doc.createElement('div')
     note.className = 'geo-consent-note'
     note.textContent = GEOCODE_CONSENT_NOTE
@@ -114,11 +134,11 @@ export function pageGeocodeConsent(
   const storage = deps.storage !== undefined ? deps.storage : browserConsentStorage()
   const doc = deps.document !== undefined ? deps.document : (globalThis as { document?: CardDocument }).document ?? null
   return {
-    answer: (host) => savedGeocodeAnswer(storage, host),
-    ask: async (host) => {
-      const allowed = await askOnPage(doc, host)
+    answer: (lookup) => savedGeocodeAnswer(storage, addressLookupHost(lookup)),
+    ask: async (lookup) => {
+      const allowed = await askOnPage(doc, lookup)
       // No page to ask on is no answer, not a no: nothing is saved, and a page that can ask will.
-      if (doc?.body) saveGeocodeAnswer(storage, host, allowed)
+      if (doc?.body) saveGeocodeAnswer(storage, addressLookupHost(lookup), allowed)
       return allowed
     },
   }

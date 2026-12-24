@@ -131,6 +131,27 @@ export async function serverStages(origin = '', fetchFn: typeof fetch = (...args
   return readServerStages(await serverReport(origin || apiBase(), fetchFn))
 }
 
+/**
+ * Where the server's address lookups go (`addressLookup` in its report, server/gis/scan_address.ts): OpenCage through the
+ * Hub it runs on, or OpenCage directly with its own key. The phone's address question names it (src/geo/geocode-consent.ts).
+ */
+export interface AddressLookup {
+  provider: 'opencage'
+  via: 'companion-hub' | 'direct'
+}
+
+/** Reads a report's `addressLookup`: null when the server has none, a report from before wave 32, or no report. */
+export function readAddressLookup(report: unknown): AddressLookup | null {
+  const value = (report as { addressLookup?: unknown } | null)?.addressLookup as { provider?: unknown; via?: unknown } | null | undefined
+  if (value?.provider !== 'opencage') return null
+  return value.via === 'companion-hub' || value.via === 'direct' ? { provider: 'opencage', via: value.via } : null
+}
+
+/** The server's address lookup, or null when it has none or did not answer. */
+export async function serverAddressLookup(origin = '', fetchFn: typeof fetch = (...args) => fetch(...args)): Promise<AddressLookup | null> {
+  return readAddressLookup(await serverReport(origin || apiBase(), fetchFn))
+}
+
 /** Optional per-client limit for photo recognition. Older and unavailable servers keep the serial path. */
 export async function serverInferenceConcurrency(origin = '', fetchFn: typeof fetch = (...args) => fetch(...args)): Promise<number> {
   const report = await serverReport(origin || apiBase(), fetchFn) as { inferenceConcurrency?: unknown } | null

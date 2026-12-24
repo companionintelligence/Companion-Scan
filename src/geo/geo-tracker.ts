@@ -1,6 +1,6 @@
 /**
- * GeoTracker — records GPS location, compass bearing, and resolves a mailing
- * address (via Nominatim reverse-geocoding) for the current scan session.
+ * GeoTracker records GPS location and compass bearing for the current scan session,
+ * and asks once whether the Scan server may look up a scan's street address.
  *
  * Features:
  *   - Watches Geolocation API for continuous position updates
@@ -8,8 +8,8 @@
  *     points on Android, the platform's own heading on iOS (see ./compass-heading.ts). In the iOS shell,
  *     Core Location's heading from true north takes its place while it is valid (noteNativeHeading, G31)
  *   - Caches the most-recent fix in memory and in sessionStorage
- *   - Reverse-geocodes via Nominatim (OSM) — no API key required — once this
- *     device has said yes to it (./geocode-consent.ts): no answer, no request
+ *   - Looks up no address itself: it asks whether the Scan server may (./geocode-consent.ts). The
+ *     answer goes with the upload (`addressAnswer`) and the server names the scan (server/gis/scan_address.ts)
  *   - Exposes `snapshot()` for all consumers to grab the current geo context
  *
  * Usage:
@@ -33,7 +33,7 @@ import {
 } from './compass-heading.ts'
 import type { Quat } from '../world/types.ts'
 import { declinationForGeoPose, trueBearingDeg } from '../world/declination.ts'
-import { GEOCODER_HOST, pageGeocodeConsent, type GeocodeConsent } from './geocode-consent.ts'
+import { pageGeocodeConsent, type AddressLookup, type GeocodeConsent } from './geocode-consent.ts'
 
 export interface GeoFix {
   /** WGS-84 latitude */
@@ -66,9 +66,9 @@ export interface GeoFix {
   bearingReference?: NorthReference | null
   /** ISO timestamp of the position fix */
   fixedAt: string
-  /** Resolved mailing address (null until geocoding completes) */
+  /** A short street address. The phone no longer fills it (wave 32): the Scan server names the scan */
   address: string | null
-  /** Nominatim display_name (full address string) */
+  /** The full address string, also no longer filled on the phone */
   displayAddress: string | null
   /** Component parts of the address */
   addressComponents: AddressComponents | null
@@ -113,19 +113,12 @@ function webPositions(): PositionSource | null {
 }
 
 /**
- * F117, what leaves the device. Each address lookup sends the fix's latitude and longitude, to six
- * decimal places (about 0.1 m), to nominatim.openstreetmap.org: OpenStreetMap's public reverse
- * geocoder, a third party and not the Scan server. The request also sets Accept-Language and
- * User-Agent ('ci-spatial/1.0') headers (see _geocode), and by default the browser sends the page's
- * origin as Referer. No account, token or Scan cookie goes with it. The four-decimal lookup
- * cell is never sent.
- *
- * Nothing is sent until this device has said yes (wave 14, F-08): the first lookup asks once, with a
- * card that names the host and what goes to it (./geocode-consent.ts), and a no is kept and never
- * asked again. Still open, for a product decision: a coarser request in place of six decimal places.
- * The provider is unchanged.
+ * F117, what leaves the device about an address: nothing. Since wave 32 (ticket 0003) the phone looks up no address. It
+ * asks the person once whether the Scan server may look one up (./geocode-consent.ts), only when the server's
+ * capability report names a lookup (`addressLookup`). The answer goes with each scan as `geoAddressLookup`. The
+ * server names the scan after upload (server/gis/scan_address.ts), sending the position rounded to four decimals.
+ * Until then the phone sent its position to six decimals to nominatim.openstreetmap.org itself.
  */
-const NOMINATIM_URL = `https://${GEOCODER_HOST}/reverse`
 const SESSION_KEY   = GEO_FIX_SESSION_KEY
 /**
  * How long a Core Location heading stands in for the page's own compass, ms, after it was handed over
@@ -135,14 +128,7 @@ const SESSION_KEY   = GEO_FIX_SESSION_KEY
  */
 export const NATIVE_HEADING_MAX_AGE_MS = 3_000
 
-/** After a failed lookup a cell waits 5 s, then 10 s, 20 s and so on, up to five minutes. */
-const LOOKUP_RETRY_BASE_MS = 5_000
-const LOOKUP_RETRY_MAX_MS  = 5 * 60_000
-
-/** The address fields a lookup supplies. They belong to one cell, so they travel together. */
-type AddressFields = Pick<GeoFix, 'address' | 'displayAddress' | 'addressComponents'>
-
-/** The lookup cell a position falls in: four decimal places, about 11 m of latitude. */
+/** The cell a position falls in: four decimal places, about 11 m of latitude. An address restored from before wave 32 holds only inside its own. */
 function cellKey(lat: number, lng: number): string {
   return `${lat.toFixed(4)},${lng.toFixed(4)}`
 }
@@ -193,6 +179,15 @@ export function inFixNorth(
   return deg === null ? { deg: magneticDeg, north: 'magnetic' } : { deg, north: 'true' }
 }
 
+/**
+ * The address answer as an export writes it (src/export/gltf.ts `geoAddressLookup`): the field when this device has
+ * answered for the server's lookup, nothing when it has not been asked or the server has no lookup.
+ */
+export function addressAnswer(tracker: Pick<GeoTracker, 'addressLookupAnswer'>): { geoAddressLookup?: boolean } {
+  const answer = tracker.addressLookupAnswer()
+  return answer === null ? {} : { geoAddressLookup: answer }
+}
+
 export class GeoTracker {
   /** Which rule turns an Android event into a heading: the camera's bearing by default, `360 - alpha` under `?compass=alpha`. */
   private readonly _compassRule: CompassRule
@@ -211,28 +206,32 @@ export class GeoTracker {
   private _orientationBound = false
   /** The orientation handler while it is attached to the window, so `stop()` can take it off again (FN-050). */
   private _orientationHandler: EventListener | null = null
-  /** Whether this device lets the lookups go to the geocoder at all (./geocode-consent.ts). */
+  /** Whether this device lets the Scan server look up a scan's address (./geocode-consent.ts). */
   private readonly _geocodeConsent: GeocodeConsent
+  /** Where the server's lookups go, from its capability report. Null when it has none: then nothing is asked. */
+  private _addressLookup: AddressLookup | null
   /** The answer given on this page: storage that cannot keep it (a private window) must not mean asking again. */
   private _geocodeAnswer: boolean | null = null
   /** The question while it is on screen, so the fixes that arrive meanwhile wait for one answer. */
   private _geocodeAsking: Promise<boolean> | null = null
-  /** Address fields per cell, from lookups that answered. */
-  private _geocodeCache = new Map<string, AddressFields>()
-  /** Cells with a lookup on the wire. A cell never has two at once. */
-  private _lookupsInFlight = new Set<string>()
-  /** Cells whose last lookup failed: how many times in a row, and when the next try may start (on the performance.now() clock). */
-  private _lookupFailures = new Map<string, { count: number, retryAt: number }>()
   private _onUpdate: ((fix: GeoFix) => void) | null = null
   private _onPosition: ((fix: GeoFix, takenAtMs: number) => void) | null = null
 
   /**
-   * `geocodeConsent` is what the address lookups ask first: by default this page's (localStorage for the answer, a card
-   * on the document for the question). No answer means no request. `positions` replaces the web's geolocation.
+   * `geocodeConsent` is where the address question is answered: by default this page's (localStorage for the answer, a
+   * card on the document for the question). `addressLookup` is the server's, as its capability report says; the scanner
+   * sets it with {@link setAddressLookup} once the report is read. `positions` replaces the web's geolocation.
    */
-  constructor(options: { compassRule?: CompassRule; geocodeConsent?: GeocodeConsent; positions?: PositionSource; now?: () => number } = {}) {
+  constructor(options: {
+    compassRule?: CompassRule
+    geocodeConsent?: GeocodeConsent
+    addressLookup?: AddressLookup | null
+    positions?: PositionSource
+    now?: () => number
+  } = {}) {
     this._compassRule = options.compassRule ?? 'attitude'
     this._geocodeConsent = options.geocodeConsent ?? pageGeocodeConsent()
+    this._addressLookup = options.addressLookup ?? null
     this._positions = options.positions
     this._now = options.now ?? (() => Date.now())
   }
@@ -391,8 +390,8 @@ export class GeoTracker {
           if (run !== this._watchGeneration || Date.now() >= until) return
           const fix = this._applyPosition(pos)
           answer(fix)
-          // Non-blocking address lookup
-          void this._geocode(fix)
+          // The address question, once, if the server has a lookup to ask about. Not awaited: the fix is already out.
+          void this._askAboutAddresses()
         },
         (err) => {
           if (run !== this._watchGeneration) return
@@ -504,122 +503,53 @@ export class GeoTracker {
     this._onUpdate?.(this._fix)
   }
 
-  /** Whether lookups may go to the geocoder, as far as is known now: this device's saved answer, else this page's. Null: not asked. */
-  private _knownGeocodeAnswer(): boolean | null {
-    const saved = this._geocodeConsent.answer(GEOCODER_HOST)
+  /**
+   * Where the Scan server's address lookups go, from its capability report, or null when it has none. A different route
+   * is a different question: an answer given on this page for the old one is not carried over. With a walk under way the
+   * question is asked now.
+   */
+  setAddressLookup(lookup: AddressLookup | null): void {
+    const same = lookup?.via === this._addressLookup?.via && lookup?.provider === this._addressLookup?.provider
+    this._addressLookup = lookup
+    if (same) return
+    this._geocodeAnswer = null
+    if (this._fix) void this._askAboutAddresses()
+  }
+
+  /**
+   * This device's answer for the server's lookup, for an export to send as `geoAddressLookup`: true or false once it has
+   * been given, null when the server has no lookup or the person has not been asked.
+   */
+  addressLookupAnswer(): boolean | null {
+    return this._addressLookup ? this._knownGeocodeAnswer(this._addressLookup) : null
+  }
+
+  /** This device's saved answer for `lookup`, else this page's. Null: not asked. */
+  private _knownGeocodeAnswer(lookup: AddressLookup): boolean | null {
+    const saved = this._geocodeConsent.answer(lookup)
     return saved !== null ? saved : this._geocodeAnswer
   }
 
   /**
-   * Asks the person whether lookups may go to the geocoder, once: every fix that arrives while the question is up waits
-   * for the same answer. A question that fails is a no for this page.
+   * Asks the person whether the server may look up addresses, once: every fix that arrives while the question is up waits
+   * for the same answer. Nothing is asked when the server has no lookup or the answer is known. A question that fails is a
+   * no for this page.
    */
-  private _askGeocode(): Promise<boolean> {
+  private _askAboutAddresses(): Promise<boolean | null> {
+    const lookup = this._addressLookup
+    if (!lookup) return Promise.resolve(null)
+    const known = this._knownGeocodeAnswer(lookup)
+    if (known !== null) return Promise.resolve(known)
     this._geocodeAsking ??= Promise.resolve()
-      .then(() => this._geocodeConsent.ask(GEOCODER_HOST))
+      .then(() => this._geocodeConsent.ask(lookup))
       .then((yes) => yes === true, () => false)
       .then((yes) => {
-        this._geocodeAnswer = yes
+        // An answer for a route the server has since left belongs to that route, not to this page's next question.
+        if (this._addressLookup === lookup) this._geocodeAnswer = yes
         this._geocodeAsking = null
         return yes
       })
     return this._geocodeAsking
-  }
-
-  private async _geocode(fix: GeoFix): Promise<void> {
-    const key = cellKey(fix.lat, fix.lng)
-    const cached = this._geocodeCache.get(key)
-    if (cached) {
-      if (this._applyAddress(key, cached)) this._persist()
-      return
-    }
-    // One request per cell at a time. A cell whose last try failed waits out its backoff first.
-    if (this._lookupsInFlight.has(key)) return
-    const failed = this._lookupFailures.get(key)
-    if (failed && performance.now() < failed.retryAt) return
-    // Nothing goes to the geocoder without this device's yes (F-08). A no ends here, every time, without a question. A
-    // known yes goes straight on, with no await before the request, so a second fix in the cell sees it in flight. Not
-    // asked yet: ask, and look again once there is an answer, when the cache or another fix may already have this cell.
-    const allowed = this._knownGeocodeAnswer()
-    if (allowed === null) {
-      const run = this._watchGeneration
-      if (await this._askGeocode() && run === this._watchGeneration) return this._geocode(fix)
-      return
-    }
-    if (!allowed) return
-
-    this._lookupsInFlight.add(key)
-    try {
-      // What this request sends, and to whom, is recorded at NOMINATIM_URL (F117).
-      const url = new URL(NOMINATIM_URL)
-      url.searchParams.set('lat', fix.lat.toFixed(6))
-      url.searchParams.set('lon', fix.lng.toFixed(6))
-      url.searchParams.set('format', 'json')
-      url.searchParams.set('addressdetails', '1')
-
-      const resp = await fetch(url.toString(), {
-        headers: { 'Accept-Language': 'en', 'User-Agent': 'ci-spatial/1.0' },
-        signal: AbortSignal.timeout(5000),
-      })
-      if (!resp.ok) throw new Error(`Nominatim answered ${resp.status}`)
-
-      const data = await resp.json() as {
-        display_name: string
-        address: Record<string, string>
-      }
-
-      const a = data.address ?? {}
-      const components: AddressComponents = {
-        houseNumber: a['house_number'],
-        road:        a['road'],
-        suburb:      a['suburb'] ?? a['neighbourhood'],
-        city:        a['city'] ?? a['town'] ?? a['village'],
-        state:       a['state'],
-        postcode:    a['postcode'],
-        country:     a['country'],
-        countryCode: a['country_code']?.toUpperCase(),
-      }
-
-      // Build a short mailing-style address: "123 Main St, Springfield, IL 62701"
-      const parts = [
-        components.houseNumber && components.road
-          ? `${components.houseNumber} ${components.road}`
-          : components.road,
-        components.city,
-        components.state && components.postcode
-          ? `${components.state} ${components.postcode}`
-          : components.state ?? components.postcode,
-      ].filter(Boolean)
-      const address = parts.join(', ') || data.display_name.split(',').slice(0, 3).join(',')
-
-      const found: AddressFields = {
-        address,
-        displayAddress:    data.display_name,
-        addressComponents: components,
-      }
-      // Kept even when the walk has moved on: the answer is still right for its own cell.
-      this._geocodeCache.set(key, found)
-      this._lookupFailures.delete(key)
-      if (this._applyAddress(key, found)) this._persist()
-    } catch (e) {
-      const count = (this._lookupFailures.get(key)?.count ?? 0) + 1
-      const wait = Math.min(LOOKUP_RETRY_MAX_MS, LOOKUP_RETRY_BASE_MS * 2 ** (count - 1))
-      this._lookupFailures.set(key, { count, retryAt: performance.now() + wait })
-      console.warn('[geo] Geocoding failed:', e)
-    } finally {
-      this._lookupsInFlight.delete(key)
-    }
-  }
-
-  /**
-   * Puts a lookup's address on the current fix, but only while that fix is still in the cell the
-   * lookup was for. Returns whether it was applied.
-   */
-  private _applyAddress(key: string, address: AddressFields): boolean {
-    if (!this._fix || cellKey(this._fix.lat, this._fix.lng) !== key) return false
-    Object.assign(this._fix, address)
-    this._onUpdate?.(this._fix)
-    return true
   }
 
   private _persist(): void {
