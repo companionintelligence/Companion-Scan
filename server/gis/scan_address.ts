@@ -68,6 +68,9 @@ const filled = (value: string | undefined): string | null => {
  * key. Else none, and only steps 1 to 3 name scans.
  */
 export function addressLookupFrom(env: Env): AddressLookupConfig | null {
+  // Shared Hub credentials also serve unrelated features. A provider key
+  // alone is not permission to send coordinates outside this installation.
+  if (env('SCAN_EXTERNAL_GEOCODING') !== '1') return null
   const hubUrl = filled(env('HUB_URL'))
   const appKey = filled(env('HUB_APP_KEY'))
   const appUrn = filled(env('CI_APP_URN'))
@@ -342,7 +345,7 @@ const SKIP_WORDS: Record<ScanAddressSkipReason, string> = {
   'not-asked': 'the phone that made this scan did not say yes to address lookups.',
   'named-already': 'the scan has an address already.',
   'no-position': 'the scan has no GPS position.',
-  'no-lookup': 'no Place or nearby scan has an address, and this server has no address lookup (it runs on no Hub and OPENCAGE_API_KEY is not set).',
+  'no-lookup': 'no Place or nearby scan has an address, and this server has no address lookup (check SCAN_EXTERNAL_GEOCODING and the Hub or OPENCAGE_API_KEY settings).',
   'nothing-found': 'the lookup found no street address at this position.',
   'gone': 'the scan was deleted or changed while its address was found.',
 }

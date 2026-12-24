@@ -4,7 +4,7 @@ import { isNotFound } from '../fs_util.ts'
 import { scanIdFor } from '../scan_id.ts'
 import { sessionDirPath } from '../session_id.ts'
 import { roomFile } from './reconstruct.ts'
-import { isAnotherAccountsWalk } from '../scan_owner.ts'
+import { isAnotherAccounts, isOwnedBy, ownerFromRecord, type ScanOwner } from '../scan_owner.ts'
 
 export const ROOM_EXPORTS = {
   'room.obj.zip': { format: 'obj', label: 'OBJ and materials', mime: 'application/zip' },
@@ -24,16 +24,13 @@ export function roomArtifacts(filename: string, mesh: boolean, photos: boolean, 
   })
 }
 
-// Never accept a session path from a scan sidecar. Cross-check the server's
-// forward association and the reverse association. A walk another account made
-// is not this scan's, whatever either record says (isAnotherAccountsWalk). Who
-// may download is the caller check of the walk's photos (main.ts keyframeDenial),
-// made at the route: the archive holds what those reads give one at a time.
+// Only the authenticated recorder can export the entire walk. Generated scan
+// sidecars can omit the owner, but must never override or supply a walk owner.
 export function canExportCapture(filename: string, id: string, session: Record<string, unknown> | undefined,
-  scan: Record<string, unknown>) {
+  scan: Record<string, unknown>, caller: ScanOwner | null) {
   if (!session || session.sessionId !== id || session.glbFilename !== filename || scan.sessionId !== id) return false
   if (session.registeredScanId != null && session.registeredScanId !== scanIdFor(filename)) return false
-  return !isAnotherAccountsWalk(scan, session)
+  return isOwnedBy(ownerFromRecord(session), caller) && !isAnotherAccounts(scan, caller)
 }
 
 // A registered headset walk has a synthetic <sessionId>.glb name. Its actual scan
