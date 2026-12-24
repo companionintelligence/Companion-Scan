@@ -19,6 +19,10 @@ test('each fixture belongs to exactly one group and all inputs exist', () => {
   assert.deepEqual(checkInputs(), [])
   const files = Object.values(suites).flat()
   assert.equal(new Set(files).size, files.length)
+  for (const shell of ['desktop', 'mobile']) {
+    const config = shell + '/tests/native-config.test.mjs'
+    assert.ok(suites.packaging.includes(config), config)
+  }
   for (const fixture of ['rescan_patches', 'continuous_walk', 'wp-keyframe-depth', 'recorded_telemetry',
     'scene_agent_routes', 'library_login', 'account_source', 'account_tools', 'account_reviews',
     'mobile_shell_config', 'native_provider', 'wp-leave-scanner', 'third_party_notices', 'spec_gate']) {

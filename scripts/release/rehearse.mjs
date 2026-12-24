@@ -11,8 +11,11 @@ const node = (...names) => names.map(n => 'tests/unit/node/' + n + '.test.ts')
 const server = (...names) => names.map(n => 'tests/unit/server/' + n + '.test.ts')
 
 export const suites = {
-  packaging: node('native_release', 'native_build', 'wp-docker-server-imports', 'store_builds', 'mobile_shell_config', 'native_art',
-    'scan_release_materials', 'release_rehearsal', 'xr_engine', 'third_party_notices', 'spec_gate'),
+  packaging: [
+    'desktop/tests/native-config.test.mjs', 'mobile/tests/native-config.test.mjs',
+    ...node('native_release', 'native_build', 'wp-docker-server-imports', 'store_builds', 'mobile_shell_config', 'native_art',
+      'scan_release_materials', 'release_rehearsal', 'xr_engine', 'third_party_notices', 'spec_gate'),
+  ],
   privacy: node('wp-walk-location', 'geo_session_seed', 'geo_session_export', 'wp-geo-map-bearing-reference', 'geo_tracker_compass', 'wp-capture-core-geo-privacy', 'probe_log',
     'scan-diagnostics', 'footprint_settings', 'footprint_place_settings'),
   access: [...node('phone_pair', 'browser_pair', 'portal_device_sign_in', 'shell_sign_in', 'account_chip'),
