@@ -132,6 +132,15 @@ and [the APK checks](tests/unit/node/store_builds.test.ts).
   `src/world/declination.ts` lists the steps). A native app's `THIRD-PARTY-NOTICES.txt` carries this
   notice whenever its bundle includes the coefficients.
 
+## Data under the Open Database License
+
+- **OpenStreetMap**: the street addresses a scan is named with are OpenStreetMap data,
+  © OpenStreetMap contributors, available under the Open Database License (ODbL 1.0).
+  They come from OpenStreetMap's own geocoder (`nominatim.openstreetmap.org`, which the phone asks
+  today) or from OpenCage, whose answers are OpenStreetMap data too. The app credits them under an
+  address wherever one is shown and in Legal notices (`src/geo/osm-credit.ts`).
+  Copyright and licence: <https://www.openstreetmap.org/copyright>.
+
 ## First-party code
 
 Except as noted above, the contents of this repository are

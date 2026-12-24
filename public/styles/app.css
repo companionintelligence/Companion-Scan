@@ -398,6 +398,16 @@ html:has(> body.page-scan),
         height: 100%;
       }
 
+/* The OpenStreetMap credit under a scan's address in a pin's popup (src/geo/osm-credit.ts). */
+.page-scan .geo-osm-credit {
+        font-size: 11px;
+        opacity: 0.75;
+      }
+
+.page-scan .geo-osm-credit a {
+        color: inherit;
+      }
+
 .page-scan #geo-map-label {
         position: absolute;
         top: 8px;
@@ -5864,6 +5874,8 @@ html[data-left="open"] .page-viewer #btn-panel .ed-start-rail { display: none; }
 .page-viewer .viewer-geomap-popup-name { font: var(--ed-heading); overflow-wrap: anywhere; }
 .page-viewer .viewer-geomap-popup-coords { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .page-viewer :is(.viewer-geomap-popup-link, .map-plane-credit a) { color: var(--primary); }
+.page-viewer .viewer-geomap-popup-credit { color: var(--muted-foreground); }
+.page-viewer .viewer-geomap-popup-credit a { color: inherit; }
 .page-viewer .geo-placement { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; background: rgb(4 22 32 / 0.72); }
 .page-viewer .geo-placement-card { display: flex; flex-direction: column; width: min(1100px, calc(100vw - 24px)); height: min(760px, calc(100vh - 24px)); border-radius: 14px; background: var(--background); color: var(--foreground); font: var(--ed-body); box-shadow: var(--ed-lift); overflow: hidden; }
 .page-viewer .geo-placement-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--ed-line); }
