@@ -944,6 +944,7 @@ const scanLayers = createScanLayersPanel({
   },
   disposeScene: (root) => disposeDetachedRoot(root),
   downloadHref: (path) => signedHref(path, accessToken),
+  scansRefused: () => scansRefused,
   changed: () => applyLayerVisibility(),
 })
 
@@ -4523,6 +4524,7 @@ function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): voi
     scan,
     lingbotPoints,
     (url) => signedHref(url, accessToken),
+    scansRefused,
   )
 }
 
