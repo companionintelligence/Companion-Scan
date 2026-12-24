@@ -363,6 +363,7 @@ import {
   refuseCrossOriginCookieWrites,
   registerPortalAuth,
   requireScanSession,
+  saysScanAppToken,
   scanSessionFor,
   sessionClaimsFor,
   setFallbackSessionSecret,
@@ -6029,6 +6030,11 @@ type WorldRequest = {
  *
  * `requireToken` asks for a member token on every install, whatever WORLD_STRICT_AUTH says: a caller with none is a 401 on an
  * open install too. Only the owner's routes of a Place's visual maps pass it (server/vps/vps_map_routes.ts, ADR 0018).
+ *
+ * On an open install an app's Companion Account token, as Bearer, counts as no token. The app sends it with every request to
+ * a server its Portal sign-in found, for the login a Companion Hub puts in front of that server
+ * (docs/operations/COMPANION_HUB.md, "How the apps reach Scan on a Hub"). It names no member, and with sign-in off it cannot
+ * be checked. It gives nothing: the request without it would be let in as well.
  */
 async function worldAccess(
   c: WorldRequest,
@@ -6036,7 +6042,9 @@ async function worldAccess(
   minimumRole: MemberRole,
   opts: { allowAnonymous?: boolean; requireToken?: boolean } = {},
 ): Promise<{ caller: WorldCaller; denied: Response | null }> {
-  const authorization = c.req.header('authorization')
+  const strict = opts.requireToken === true || WORLD_STRICT_AUTH
+  const sent = c.req.header('authorization')
+  const authorization = !strict && saysScanAppToken(worldRequestTokens(null, sent)[0], scanAuthCfg) ? undefined : sent
   const seen = await worldCallerFor(world, worldRequestTokens(c.req.query('token'), authorization), companionSessionIn(authorization))
   // A signed-in account holds a role here (SSO-01), and a valid one beside a stale link is not a refusal. The owner's routes
   // of a Place's visual maps ask for a member token and for nothing else, so they read no account.
@@ -6044,7 +6052,6 @@ async function worldAccess(
   const caller: WorldCaller = account
     ? { ...seen, invalid: false, account: account.role, accountId: account.id, accountOwner: account.owner }
     : seen
-  const strict = opts.requireToken === true || WORLD_STRICT_AUTH
   // With sign-in on, a route's open read needs the world's token or an account too: `account` above is how this request's
   // session was read, so one with neither holds no role here.
   const denial = worldRoleDenial(caller, minimumRole, { allowAnonymous: opts.allowAnonymous, strict, signIn: signInEnabled(scanAuthCfg) })
@@ -6253,8 +6260,9 @@ async function storedWorldMembers(slug: string): Promise<WorldProject['members']
  * link) is a 403 with strict world auth on, which sign-in turns on. On an install without it, it counts as no token here, as
  * the request without it would be let in: the editor sends its page's link with every request, so an editor that opened one
  * Place's link and acts on another, a merge or a move between Places, is not refused for the link it holds. The `/worlds/<slug>`
- * routes still refuse such a token (`worldAccess`). A world whose members cannot be read (no file, or one that is not a world)
- * lets in no member token: only an account, or the open install's request, whose roles do not come from the world.
+ * routes still refuse such a token, all but an app's Portal token (`worldAccess`). A world whose members cannot be read (no
+ * file, or one that is not a world) lets in no member token: only an account, or the open install's request, whose roles do
+ * not come from the world.
  */
 async function worldEditorDenial(c: WorldRequest, slug: string | null): Promise<Response | null> {
   const members = slug === null ? [] : await storedWorldMembers(slug)

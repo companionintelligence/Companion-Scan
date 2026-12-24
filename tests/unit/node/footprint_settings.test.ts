@@ -237,6 +237,22 @@ test('A31: Your server with its state, then Account, Memory and Photos for 3D, t
   assert.deepEqual(calls.at(-1), 'accountDeletion')
 })
 
+test('a server behind a login that wants a sign-in says so with Sign in, on Settings and on its own page', () => {
+  const doc = pageWithHistory()
+  const { calls, handlers: h } = handlers()
+  openSettings(asDocument(doc), { ...VIEW, server: { ...SERVER, state: 'sign-in', naming: null }, memory: null }, h)
+  const server = top(doc).querySelector('.fp-set-server')!
+  assert.equal(server.querySelector('.fp-pill'), null)
+  assert.equal(text(server.querySelector('.fp-row-note')), 'beta-red asks you to sign in again.')
+  assert.equal(rowTitled(top(doc), 'Try again'), undefined, 'asking again changes nothing')
+  rowTitled(top(doc), 'Sign in')!.click()
+  assert.deepEqual(calls, ['signIn'])
+  server.click()
+  assert.equal(text(top(doc).querySelector('.fp-set-problem')), 'beta-red asks you to sign in again.')
+  top(doc).querySelectorAll('button').find((button) => text(button) === 'Sign in')!.click()
+  assert.deepEqual(calls, ['signIn', 'signIn'])
+})
+
 test('the server\'s other states: not answering with Try again, Not working and No server yet', () => {
   const doc = pageWithHistory()
   const { calls, handlers: h } = handlers()

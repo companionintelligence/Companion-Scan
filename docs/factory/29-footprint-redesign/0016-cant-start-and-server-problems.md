@@ -71,6 +71,9 @@ if it was never asked for.
   time is kept per server address in `companion-scan-server-answered`.
 - **Wrong server**: `checkServer` says `not-scan`, asked only when the places couldn't be read. Only in the apps: a browser's
   server is the page's own, so there it is Not answering.
+- **Sign-in ended** too when `checkServer` says `redirected`, asked and shown in the same cases: a Companion Hub's login is
+  in front of the server and takes the Companion Account alone, which its Sign in then offers
+  (`tests/unit/node/footprint_hub_login.test.ts`).
 - **Waiting to send**: scans in the outbox while none is being sent. Send now tries them all (`outbox.flush('retry')`).
 - **Job failed** in Make more: the pill "Didn't build", the reason in words and the fix. `jobProblem` reads the message:
   one that says the walk's photos are missing or too few (the server's and SplatKit's own words, held to their sources by

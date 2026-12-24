@@ -12,7 +12,8 @@
  * passes in (`companionSessionIn`) asks about the Bearer value only. A session in a URL is not read as one, and is
  * refused like any other value that is not this world's token (A-03). Each value is asked whether it is a member token
  * of this world, then whether it is a valid session (F-05). A session sent as Bearer is never "an invalid world
- * token".
+ * token". Nor, on an open install, is the Portal token an app sends there with sign-in off: main.ts (`worldAccess`) leaves
+ * it out before it asks.
  *
  * ## Accounts
  *

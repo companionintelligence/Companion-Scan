@@ -5463,10 +5463,10 @@ function mountHomePage(): void {
     connect,
     setUpServer: () => openServerSetUp(),
     // The server's other cards (A33, 0016). A refused or too large scan stays in Scans on this phone, which says why.
-    signIn: () => signInAgain(document, () => {
+    signIn: (redirected) => signInAgain(document, () => {
       void refreshAccountState()
       void homeScreen?.refresh()
-    }),
+    }, redirected),
     tryServer: async () => { await homeScreen?.refresh() },
     sendNow: async () => { await scanOutbox?.flush('retry') },
     // A tap before the stores open is kept, and the switcher opens once they have (section 1).

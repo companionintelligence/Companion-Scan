@@ -119,10 +119,13 @@ function nativeHttp(): NativeHttpPlugin | null {
   return http && typeof http.request === 'function' ? http as NativeHttpPlugin : null
 }
 
-/** How this build reaches the Portal: native HTTP in the phone apps, fetch everywhere else. */
-export function portalTransport({ pinned = false }: { pinned?: boolean } = {}): PortalTransport {
+/**
+ * How this build reaches the Portal: native HTTP in the phone apps, fetch everywhere else. `pinned` never follows a
+ * redirect. The server check (src/ui/server-setting.ts) uses it too, to see a redirect that a phone's page can't.
+ */
+export function portalTransport({ pinned = false, timeoutMs = PORTAL_TIMEOUT_MS }: { pinned?: boolean, timeoutMs?: number } = {}): PortalTransport {
   const http = nativeHttp()
-  return http ? nativeTransport(http, PORTAL_TIMEOUT_MS, pinned) : fetchTransport(undefined, PORTAL_TIMEOUT_MS, pinned)
+  return http ? nativeTransport(http, timeoutMs, pinned) : fetchTransport(undefined, timeoutMs, pinned)
 }
 
 /** `fields` as a form body (application/x-www-form-urlencoded): how OAuth token and revocation requests are sent. */

@@ -981,6 +981,50 @@ test('the scanner says a held scan waits for a sign-in, not for the network', ()
   assert.match(main, /savedScanNeedsSignIn = result\.heldForSignIn === true/)
 })
 
+test('an upload kept for a server with sign-in off goes with the token this phone holds there, and with an empty header when it holds none', async () => {
+  // Such a server reads no token. The login a Companion Hub puts in front of it lets nothing in without one.
+  const saved = new Map([[SCAN_SERVER_KEY, SERVER], [SHELL_SESSION_KEY, 'synthetic-first']])
+  const sent: Array<string | null> = []
+  let offline = false
+  const stand: Record<string, unknown> = {
+    location: new URL('https://localhost/'),
+    Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android' },
+    localStorage: { getItem: (key: string) => saved.get(key) ?? null },
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (offline) throw new TypeError('Offline')
+      const request = new Request(input, init)
+      if (request.url.endsWith('/authenticate/whoami')) return new Response('', { status: 404 })
+      if (request.url.endsWith('/authenticate/status')) return Response.json({ enabled: false })
+      sent.push(request.headers.get('Authorization'))
+      return Response.json({ ok: true })
+    },
+  }
+  const before = Object.keys(stand).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+  for (const [name, value] of Object.entries(stand)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+  try {
+    for (const expected of ['Bearer synthetic-first', '']) {
+      if (!expected) saved.delete(SHELL_SESSION_KEY)
+      forgetDestination()
+      const store = memoryStore()
+      const queue = createPageUploadQueue({ store, fetch: globalThis.fetch, notify: () => {}, server: apiBase, credential: shellSessionToken })
+      assert.deepEqual(await primeDestination(), { server: SERVER, subject: null })
+      offline = true
+      assert.equal((await queue.fetch(SERVER + '/upload-summary', { method: 'POST', body: 'summary' })).status, 202)
+      offline = false
+      await queue.flush()
+      assert.equal(store.rows.size, 0)
+      assert.equal(sent.pop(), expected)
+      assert.deepEqual(sent, [])
+    }
+  } finally {
+    forgetDestination()
+    for (const [name, had] of before) {
+      if (had) Object.defineProperty(globalThis, name, had)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  }
+})
+
 test('switching accounts on the same phone never adopts an earlier account’s queued requests', async () => {
   const saved = new Map([[SCAN_SERVER_KEY, SERVER], [SHELL_SESSION_KEY, 'synthetic-first']])
   const sent: string[] = []

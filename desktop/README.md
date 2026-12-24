@@ -276,10 +276,13 @@ still finishes (`tests/unit/node/shell_sign_in.test.ts`).
 
 CI-Portal redirects only to the Scan server's own `/authenticate/oidc/callback`, so the
 scheme needs no Portal registration. A server with sign-in off needs none of this: the
-editor drops its account control and everything else works. Not verified: a sign-in
-against a real Portal. A copy run straight from the build folder is not registered for
-the scheme (a debug build registers itself for the current user), and on macOS the app
-must be in Applications, or opened once, before the system knows its scheme.
+editor drops its account control and everything else works. On a Companion Hub the Hub's
+own login may still be in front of it, and **Sign in to find it** takes the app through
+([How the apps reach Scan on a Hub](../docs/operations/COMPANION_HUB.md#how-the-apps-reach-scan-on-a-hub)).
+Not verified: a sign-in against a real Portal. A copy run straight from the build folder
+is not registered for the scheme (a debug build registers itself for the current user),
+and on macOS the app must be in Applications, or opened once, before the system knows its
+scheme.
 
 ## Builds and releases
 
