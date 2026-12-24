@@ -547,6 +547,8 @@ export class GeoTracker {
         // An answer for a route the server has since left belongs to that route, not to this page's next question.
         if (this._addressLookup === lookup) this._geocodeAnswer = yes
         this._geocodeAsking = null
+        // A changed destination may be waiting on this card. Recheck the current route while the walk has a fix.
+        if (this._addressLookup !== lookup && this._fix) void this._askAboutAddresses()
         return yes
       })
     return this._geocodeAsking

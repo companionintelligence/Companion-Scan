@@ -82,12 +82,16 @@ export interface CardDocument {
 
 /**
  * Shows the card on `doc` and resolves with the person's answer, removing the card. Resolves false at once where there
- * is no page to ask on. While a card is up, a second ask on the same document waits for the same answer.
+ * is no page to ask on. Requests for the same route share one card. A different route needs its own answer.
  */
 export function askOnPage(doc: CardDocument | null | undefined, lookup: AddressLookup): Promise<boolean> {
   if (!doc?.body) return Promise.resolve(false)
   const pending = pendingAsks.get(doc)
-  if (pending) return pending
+  const host = addressLookupHost(lookup)
+  if (pending) {
+    if (pending.host === host) return pending.answer
+    return pending.answer.then(() => askOnPage(doc, lookup))
+  }
   const asked = new Promise<boolean>((resolve) => {
     const card = doc.createElement('div')
     card.id = GEOCODE_CONSENT_CARD_ID
@@ -121,11 +125,11 @@ export function askOnPage(doc: CardDocument | null | undefined, lookup: AddressL
     card.append(title, text, yes, no, note)
     doc.body!.appendChild(card)
   })
-  pendingAsks.set(doc, asked)
+  pendingAsks.set(doc, { host, answer: asked })
   return asked
 }
 
-const pendingAsks = new WeakMap<object, Promise<boolean>>()
+const pendingAsks = new WeakMap<object, { host: string; answer: Promise<boolean> }>()
 
 /** The page's own: localStorage for the answer and a card on this document for the question. */
 export function pageGeocodeConsent(
