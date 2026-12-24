@@ -161,5 +161,7 @@ test('the phone server is off until asked, speaks only TLS, and adds no sign-in 
   assert.doesNotMatch(mainRs, /phone_server::start\(|phone_server_start\(app/, 'nothing starts it at launch');
   assert.doesNotMatch(phoneRs, /Command::new\(/, 'it runs no program');
   assert.doesNotMatch(phoneRs, /AUTHORIZATION|header::COOKIE/, 'it adds no credential: a phone has only what its link gives it');
-  assert.match(phoneRs, /headers\.remove\(name\);\r?\n    }\r?\n    if websocket/, 'the phone\'s Origin and forwarding claims are dropped');
+  assert.match(phoneRs, /for name in \["origin"\]\.into_iter\(\)\.chain\(CALLER_FORWARDING\) \{\r?\n\s*headers\.remove\(name\);/, 'the phone\'s Origin and forwarding claims are dropped');
+  assert.match(phoneRs, /const CALLER_FORWARDING: \[&str; 5\] =\s*\["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port"\];/, 'every forwarding header a phone can send is among them');
+  assert.match(phoneRs, /set\("x-forwarded-for", &peer\.to_string\(\)\);/, 'the Scan server gets the address that connected here in their place');
 });
