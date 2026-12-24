@@ -1702,6 +1702,18 @@ export interface WorldMember {
    * server's to keep: a world read never carries it (`redactWorldForCaller`).
    */
   createdBy?: { sub: string; email: string } | null
+  /**
+   * The share link an agent key was made through, by its `memberId`, when no Companion account was behind the request:
+   * that link was all the key's maker held, so turning the link off turns the key off in the same write (`revokeMember`,
+   * server/world/world_members.ts). Absent on a key made by a signed-in account, on share links and on every key made
+   * before the field existed. The server's to keep, as `createdBy` is.
+   */
+  madeWith?: string | null
+  /**
+   * Set by a world read, never stored: the account this token answers to is no longer on the allowlist, so it opens
+   * nothing until the account is put back (`creatorLeft`). The key lists show such a key as stopped.
+   */
+  stopped?: true
 }
 
 /**

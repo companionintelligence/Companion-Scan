@@ -186,6 +186,11 @@ export function endsWhen(at: number, now: number): string {
   return `Ends ${keyEnd(at, now)}.`
 }
 
+/** A key's line when the account that made it is no longer let in, so the key opens nothing and has nothing to turn off. */
+export function stoppedKey(server: string): string {
+  return `Stopped. ${server} no longer lets in the account that made it.`
+}
+
 export function chatGptReach(server: string): string {
   return `Use a one-day facts key on a bridge computer that can reach ${server}. ChatGPT sees only object types from this Place. Photos, positions and edits stay private.`
 }

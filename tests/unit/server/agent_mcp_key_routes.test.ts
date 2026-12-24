@@ -4,20 +4,22 @@
  * the request after it is revoked. The agent's side is the SDK's own client over the real Streamable HTTP transport.
  * The rules themselves are tested in agent_mcp_keys.test.ts.
  */
-import { assert, assertEquals } from './assert.ts'
+import { assert, assertEquals, assertFalse } from './assert.ts'
 import { test } from 'node:test'
 import * as fs from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
-import { defaultWorldTokens, worldTokens, type RunningServer, startServer } from './server_core_harness.ts'
+import { companionSession, defaultWorldTokens, SIGN_IN_ON, startServer, TEST_EMAIL, worldTokens, type RunningServer } from './server_core_harness.ts'
 
 const DAY = 24 * 60 * 60 * 1000
 
 type MemberReply = { memberId: string; role: string; label?: string; createdAt: string; expiresAt: string | null; revokedAt: string | null; kind: string }
 type KeyReply = { member: MemberReply; token: string }
-type RevokeReply = { status: string; member: MemberReply; replacement?: MemberReply }
+type RevokeReply = { status: string; member: MemberReply; replacement?: MemberReply; keys?: MemberReply[] }
 type ShareReply = { links: Record<string, string> }
 
 /** The status the agent endpoint answers an MCP `initialize` with, holding `key`. */
@@ -46,9 +48,11 @@ async function listPlaces(server: RunningServer, key: string): Promise<Array<{ p
   }
 }
 
+type StoredMember = { memberId: string; role: string; token: string; expiresAt?: string | null; revokedAt?: string | null; madeWith?: string | null }
+
 /** The default world's members as its file holds them. */
-async function members(server: RunningServer): Promise<Array<{ memberId: string; role: string; token: string; expiresAt?: string | null; revokedAt?: string | null }>> {
-  return (JSON.parse(await fs.readFile(`${server.worldsDir}/default.json`, 'utf8')) as { members: Array<{ memberId: string; role: string; token: string }> }).members
+async function members(server: RunningServer): Promise<StoredMember[]> {
+  return (JSON.parse(await fs.readFile(`${server.worldsDir}/default.json`, 'utf8')) as { members: StoredMember[] }).members
 }
 
 test('an agent key: an editor makes it, it is never the view-only link, and it is refused once the owner revokes it', async () => {
@@ -114,6 +118,86 @@ test("revoking the view-only link's token gives the Place a new link; an owner c
   } finally {
     await server.stop()
   }
+})
+
+test('a key made with the edit link alone is turned off with that link; one made with the owner link is not', async () => {
+  const server = await startServer({ AGENT_MCP: '1' })
+  const why = (what: string) => `${what}\n${server.log()}`
+  try {
+    const tokens = await defaultWorldTokens(server)
+    const editLink = (await members(server)).find((m) => m.role === 'editor' && !m.expiresAt)!
+    const make = async (label: string, bearer: string): Promise<KeyReply> => {
+      const made = await server.post('/worlds/default/members', { days: 7, label, scope: 'facts' }, { bearer })
+      assertEquals(made.status, 201, why(label))
+      return made.json<KeyReply>()
+    }
+    const through = await make('Through the edit link', tokens['editor']!)
+    const other = await make('Through the owner link', tokens['owner']!)
+    assertEquals((await members(server)).find((m) => m.memberId === through.member.memberId)?.madeWith, editLink.memberId,
+      'the key records the link it was made through')
+    assertFalse((await server.get('/worlds/default', { bearer: tokens['owner'] })).text.includes('madeWith'), 'a world read does not say it')
+    assertEquals(await initializeStatus(server, through.token), 200, why('the key works before'))
+
+    const off = await server.post(`/worlds/default/members/${encodeURIComponent(editLink.memberId)}/revoke`, {}, { bearer: tokens['owner'] })
+    assertEquals(off.status, 200, why('the owner turns the edit link off'))
+    assertEquals(off.json<RevokeReply>().keys?.map((key) => [key.memberId, key.revokedAt !== null]), [[through.member.memberId, true]])
+    assertEquals(await initializeStatus(server, through.token), 401, why('the key made through it stops on the next request'))
+    assertEquals(await initializeStatus(server, other.token), 200, why('the key made with the owner link works on'))
+    const listed = (await server.get('/worlds/default/members', { bearer: tokens['owner'] })).json<{ members: MemberReply[] }>().members
+    assertEquals(listed.map((m) => m.memberId), [other.member.memberId], 'the setup page lists only the key in force')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('sign-in on: a key whose account left is listed as stopped until the account is back', async (t) => {
+  const left = 'leaves@example.com'
+  const appDir = await fs.mkdtemp(join(tmpdir(), 'scan-stopped-keys-'))
+  const both = { ...SIGN_IN_ON, AGENT_MCP: '1', PORTAL_OIDC_ALLOWED_EMAILS: `${TEST_EMAIL},${left}` }
+  const ownerOnly = { ...SIGN_IN_ON, AGENT_MCP: '1', PORTAL_OIDC_ALLOWED_EMAILS: TEST_EMAIL }
+  const owner = await companionSession()
+  const leaving = await companionSession(left)
+  let server = await startServer(both, undefined, { appDir })
+  t.after(async () => {
+    await server.stop()
+    await fs.rm(appDir, { recursive: true, force: true })
+  })
+  const why = (what: string) => `${what}\n${server.log()}`
+
+  const made = await server.post('/projects', { name: 'Home' }, { bearer: owner })
+  assertEquals(made.status, 201, why('POST /projects'))
+  const slug = `project-${made.json<{ projectId: string }>().projectId}`
+  assertEquals((await server.get(`/worlds/${slug}`, { bearer: owner })).status, 200, why('the Place\'s world'))
+  const key = async (bearer: string, label: string): Promise<KeyReply> => {
+    const reply = await server.post(`/worlds/${slug}/members`, { days: 30, label, scope: 'facts' }, { bearer })
+    assertEquals(reply.status, 201, why(label))
+    return reply.json<KeyReply>()
+  }
+  const theirs = await key(leaving, 'Their agent')
+  const ours = await key(owner, 'Our agent')
+  const listed = async (): Promise<Array<[string | undefined, boolean]>> => {
+    const list = await server.get(`/worlds/${slug}/members`, { bearer: owner })
+    assertEquals(list.status, 200, why('the setup page\'s list'))
+    return list.json<{ members: Array<MemberReply & { stopped?: boolean }> }>().members.map((m) => [m.label, m.stopped === true])
+  }
+  assertEquals(await listed(), [['Their agent', false], ['Our agent', false]])
+
+  await server.stop()
+  server = await startServer(ownerOnly, undefined, { appDir })
+  assertEquals(await listed(), [['Their agent', true], ['Our agent', false]], 'their key is listed as stopped')
+  const read = await server.get(`/worlds/${slug}`, { bearer: owner })
+  assertEquals(read.status, 200, why('the Place\'s record'))
+  const marks = read.json<{ members: Array<{ memberId: string; stopped?: boolean }> }>().members
+  assertEquals([theirs.member.memberId, ours.member.memberId].map((id) => marks.find((m) => m.memberId === id)?.stopped ?? false), [true, false],
+    'the record marks it too, for the Ask an AI sheet')
+  assertFalse(read.text.includes(left) || read.text.includes('createdBy'), 'and names no account')
+  assertEquals(await initializeStatus(server, theirs.token), 401, why('their key opens nothing'))
+  assertEquals(await initializeStatus(server, ours.token), 200, why('ours does'))
+
+  await server.stop()
+  server = await startServer(both, undefined, { appDir })
+  assertEquals(await listed(), [['Their agent', false], ['Our agent', false]], 'back on the list, it is in force again')
+  assertEquals(await initializeStatus(server, theirs.token), 200, why('and works'))
 })
 
 test('with strict world auth, making a key needs an editor token', async () => {

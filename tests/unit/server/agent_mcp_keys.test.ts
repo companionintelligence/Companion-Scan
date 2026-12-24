@@ -120,6 +120,30 @@ test("revoking a share link's member replaces it, so the old link stops working 
   assertEquals(agentCanRead(world, [agent.token], NOW), true, 'the agent keys are untouched')
 })
 
+test('revoking a share link turns off the keys made through it and no other key', () => {
+  const world = freshWorld()
+  const through = mint(world, 30, 'Made with the edit link')
+  through.madeWith = 'editor-link'
+  const other = mint(world, 30, 'Made by an account')
+  const viaView = mint(world, 30, 'Made with the view link')
+  viaView.madeWith = 'viewer-link'
+  const result = revokeMember(world, 'editor-link', NOW, uuid)
+  assert(result.status === 'revoked' && result.replacement !== undefined, JSON.stringify(result))
+  assertEquals(result.keys.map((key) => key.memberId), [through.memberId])
+  assertEquals(world.members.find((m) => m.memberId === through.memberId)?.revokedAt, new Date(NOW).toISOString())
+  assertEquals(agentCanRead(world, [through.token], NOW + 1000), false, 'the key made through the link stops with it')
+  assertEquals(agentCanRead(world, [other.token], NOW + 1000), true, 'a key made another way does not')
+  assertEquals(agentCanRead(world, [viaView.token], NOW + 1000), true, 'nor one made through another link')
+  assertEquals(revokeMember(world, through.memberId, NOW + 2000, uuid).status, 'already-revoked')
+
+  // Revoking a key leaves the link it was made through alone.
+  const fresh = mint(world, 30, 'Made with the new edit link')
+  fresh.madeWith = result.replacement.memberId
+  const alone = revokeMember(world, fresh.memberId, NOW + 3000, uuid)
+  assert(alone.status === 'revoked' && alone.keys.length === 0 && alone.replacement === undefined, JSON.stringify(alone))
+  assertEquals(isActiveMember(result.replacement, NOW + 3000), true)
+})
+
 test('an owner cannot be revoked, and an unknown member is not found', () => {
   const world = freshWorld()
   assertEquals(revokeMember(world, 'owner-link', NOW, uuid).status, 'owner')

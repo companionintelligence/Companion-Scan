@@ -18,7 +18,7 @@ import {
   type AgentClient,
   type AgentSetup,
 } from '../../agents/agent-setup.ts'
-import { keysInForce, placeWorld, serverBase, type PlaceKey, type PlaceShare } from '../../project/share-model.ts'
+import { keysInForce, placeWorld, serverBase, stoppedKeys, type PlaceKey, type PlaceShare } from '../../project/share-model.ts'
 import { apiBase } from '../../shared/api-base.ts'
 import { shareText } from '../../shared/share-text.ts'
 import { serverSignInOn } from '../../shared/sign-in-status.ts'
@@ -56,6 +56,7 @@ import {
   noAnswer,
   ownerOnly,
   SHARE_COPY,
+  stoppedKey,
   turnedOff,
   turnOffKeyBody,
   turnOffKeyTitle,
@@ -346,15 +347,18 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
       resultLine(doc, result === 'works' ? keyWorks(placeName, serverName) : result === 'refused' ? ASK_COPY.refused : noAnswer(serverName), result === 'works'),
     ]))
     const keys = keysInForce(members, at)
-    keysPart.hidden = keys.length === 0 || steps.hidden
+    // A key whose account is no longer let in opens nothing. Nothing here would turn it off for good, so it is shown as
+    // stopped, with no Turn off.
+    const stopped = stoppedKeys(members, at)
+    keysPart.hidden = keys.length + stopped.length === 0 || steps.hidden
     keysPart.replaceChildren(
       h(doc, 'h2', 'fp-t-heading fp-h-section', {}, [keysFor(placeName)]),
-      fpList(doc, keys.map((held) => {
+      fpList(doc, [...keys.map((held) => {
         if (!isOwner()) return fpRow(doc, { title: held.name, trailing: { kind: 'value', text: endsWhen(held.endsAt, at) } })
         const off = fpButton(doc, { label: ASK_COPY.turnOff, kind: 'text', onClick: () => { void turnOff(held) } })
         off.setAttribute('aria-label', `${ASK_COPY.turnOff} ${held.name}`)
         return fpRow(doc, { title: held.name, secondary: endsWhen(held.endsAt, at), trailing: { kind: 'control', element: off } })
-      }), keysFor(placeName)),
+      }), ...stopped.map((held) => fpRow(doc, { title: held.name, unavailable: stoppedKey(serverName) }))], keysFor(placeName)),
       ...(isOwner() ? [] : [h(doc, 'p', 'fp-t-secondary fp-ask-owner', {}, [signInOn === false ? keysNeedSignIn(serverName) : ownerOnly(placeName)])]),
     )
   }

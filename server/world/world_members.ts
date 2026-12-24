@@ -17,6 +17,8 @@
  *   and the old link stops working.
  * - **Share links** are each role's first member that never expires and is not revoked, nor made by an account that has
  *   left (`linkTokensByRole`): an agent key is never handed out as a share link.
+ * - **Made through a link.** A key made by a request with a share link and no Companion account behind it records that
+ *   link (`madeWith`): the link was all its maker held. Turning the link off turns those keys off in the same write.
  * - **Whose.** A token made by a request with a Companion account behind it records that account (`createdBy`). With
  *   sign-in on, main.ts asks the allowlist about it (`useCreatorCheck`). A token whose account has left the allowlist is
  *   refused as a revoked one is, wherever it is presented (`creatorLeft`). Putting the account back on the list lets
@@ -139,14 +141,15 @@ export function mintAgentKey(
 }
 
 export type RevokeResult =
-  | { status: 'revoked'; member: WorldMember; replacement?: WorldMember }
+  | { status: 'revoked'; member: WorldMember; replacement?: WorldMember; keys: WorldMember[] }
   | { status: 'already-revoked'; member: WorldMember; replacement?: undefined }
   | { status: 'not-found' }
   | { status: 'owner' }
 
 /**
  * Revokes the member `memberId` of `world` (mutating it). An owner cannot be revoked. A share link's member is replaced
- * by a new one of its role. Revoking a member twice changes nothing.
+ * by a new one of its role. The keys made through it (`madeWith`) are revoked with it and come back as `keys`. Revoking
+ * a member twice changes nothing.
  */
 export function revokeMember(
   world: Pick<WorldProject, 'members'>,
@@ -160,9 +163,11 @@ export function revokeMember(
   if (member.revokedAt) return { status: 'already-revoked', member }
   const at = new Date(now).toISOString()
   member.revokedAt = at
-  if (!isLinkMember(member)) return { status: 'revoked', member }
+  if (!isLinkMember(member)) return { status: 'revoked', member, keys: [] }
+  const keys = world.members.filter((key) => key.madeWith === member.memberId && !key.revokedAt)
+  for (const key of keys) key.revokedAt = at
   // Still a link of this role in force (an older world may hold two): nothing to replace.
-  if (linkTokensByRole(world).has(member.role)) return { status: 'revoked', member }
+  if (linkTokensByRole(world).has(member.role)) return { status: 'revoked', member, keys }
   const replacement: WorldMember = {
     memberId: `${member.role}-${uuid()}`,
     role: member.role,
@@ -171,5 +176,5 @@ export function revokeMember(
     expiresAt: null,
   }
   world.members.push(replacement)
-  return { status: 'revoked', member, replacement }
+  return { status: 'revoked', member, replacement, keys }
 }
