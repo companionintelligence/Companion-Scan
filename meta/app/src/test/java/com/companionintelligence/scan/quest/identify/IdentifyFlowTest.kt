@@ -6,7 +6,12 @@ import com.companionintelligence.scan.quest.auth.SentAs
 import com.companionintelligence.scan.quest.capture.CropRefusal
 import com.companionintelligence.scan.quest.capture.CropRequest
 import com.companionintelligence.scan.quest.capture.CropResult
+import com.companionintelligence.scan.quest.capture.YuvFrame
+import com.companionintelligence.scan.quest.capture.YuvPlane
 import com.companionintelligence.scan.quest.upload.Described
+import com.companionintelligence.scan.quest.vision.VisionModel
+import com.companionintelligence.scan.quest.vision.VisionResult
+import com.companionintelligence.scan.quest.vision.VisionStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -201,6 +206,65 @@ class IdentifyFlowTest {
         flow.pinched(3, "cup")
         assertEquals(Page.CONSENT, headset.page)
         assertTrue(headset.crops.isEmpty())
+    }
+
+    @Test
+    fun turningTheSettingOffForgetsEveryYesSoTurningItOnAsksAgain() {
+        allow()
+        consent.grant("https://other.example.test/", walk.account)
+        flow.settingChanged(false)
+        assertFalse(consent.isGranted(walk.server, walk.account))
+        assertFalse(consent.isGranted("https://other.example.test/", walk.account))
+        flow.settingChanged(true)
+        flow.pinched(3, "cup")
+        assertEquals(Page.CONSENT, headset.page)
+        assertTrue(headset.crops.isEmpty())
+    }
+
+    @Test
+    fun theFirstPictureAfterAYesHasLongerThanLaterOnes() {
+        val noModel = object : VisionModel {
+            override val status = VisionStatus.NotInstalled("")
+            override fun load() = Unit
+            override fun analyze(frame: YuvFrame): VisionResult? = null
+            override fun close() = Unit
+        }
+        val plane = YuvPlane(ByteArray(1), 1, 1)
+        // A frame taken now that shows nothing of the object: the request waits for more, until its deadline has passed.
+        fun over(request: CropRequest) = request.step(YuvFrame(640, 480, 0, headset.elapsedRealtimeNs(), plane, plane, plane),
+            null, emptyList(), noModel, { _, _ -> null }, { false }, { false }) != null
+
+        flow.pinched(3, "cup")
+        flow.answered(true)
+        val first = headset.crops.last()
+        headset.ms += 11_000
+        flow.tick()
+        assertEquals("Identifying…", flow.card(3)?.title)
+        assertFalse(over(first))
+        headset.ms += 2_000
+        assertTrue(over(first))
+        headset.ms += 2_000
+        flow.tick()
+        assertEquals(PinchIdentify.message(CropRefusal.NOT_SEEN), flow.card(3)?.body)
+
+        flow.pinched(4, "cup")
+        headset.ms += 6_000
+        assertTrue("a later pinch keeps 5 s", over(headset.crops.last()))
+    }
+
+    @Test
+    fun aFailureTheServerAnsweredSaysItGotThePicture() {
+        allow()
+        fun footerAfter(objectId: Long, reply: Described): String? {
+            flow.pinched(objectId, "cup")
+            headset.picture()
+            headset.sends.last().done(reply)
+            headset.run()
+            return flow.card(objectId)?.footer
+        }
+        assertEquals("Your Scan server, scan.example.test, got the picture.",
+            footerAfter(3, Described.Failed("No", received = true)))
+        assertNull(footerAfter(4, Described.Failed("Could not reach your Scan server.")))
     }
 
     @Test

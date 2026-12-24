@@ -34,7 +34,7 @@ class ObjectCropTest {
     private val vision = Looker()
     private val jpeg = byteArrayOf(1, 2, 3)
     private var encoded: ByteArray? = jpeg
-    private var face = false
+    private var face: Boolean? = false
     private var hand: Boolean? = false
     private val cuts = mutableListOf<PixelRegion>()
     private val request = CropRequest(7, deadlineNs = 5_000_000_000L) {}
@@ -93,6 +93,13 @@ class ObjectCropTest {
     }
 
     @Test
+    fun aFaceFinderThatCannotLookSendsNothing() {
+        face = null
+        assertNull(step(0))
+        assertEquals(CropResult.Refused(CropRefusal.UNCHECKED), step(1))
+    }
+
+    @Test
     fun someoneFoundInTheCutOrAFaceInThePictureMeansWaiting() {
         vision.inside = listOf(listOf(0f, 0f, 1f, 1f))
         assertNull(step(0))
@@ -121,6 +128,25 @@ class ObjectCropTest {
         assertEquals(listOf(0, 0, 0, 0), listOf(odd.left, odd.top, odd.width, odd.height).map { it % 2 })
         assertNull(ObjectCrop.region(listOf(0f, 0f, Float.NaN, 1f), 640, 480))
         assertNull(ObjectCrop.region(listOf(0f, 0f, 1f), 640, 480))
+    }
+
+    @Test
+    fun theCutIsAWholeNumberOfTheJpegsBlocksHoldingTheBoxInsideTheFrame() {
+        val boxes = listOf(
+            listOf(0f, 0f, 1f, 1f), listOf(0f, 0f, 0.2f, 0.2f), listOf(0.83f, 0.7f, 1f, 1f),
+            listOf(0.1f, 0.1f, 0.333f, 0.777f),
+        )
+        for ((width, height) in listOf(640 to 480, 1281 to 961)) for (box in boxes) {
+            val region = ObjectCrop.region(box, width, height)!!
+            val what = "$box in $width×$height gave $region"
+            assertEquals(what, listOf(0, 0, 0, 0),
+                listOf(region.width % 16, region.height % 16, region.left % 2, region.top % 2))
+            assertTrue(what, region.left >= 0 && region.top >= 0 &&
+                region.left + region.width <= width && region.top + region.height <= height)
+            // The box is in it, to within the odd pixel a frame of odd size leaves at its edge.
+            assertTrue(what, region.left <= box[0] * width && region.left + region.width >= box[2] * width - 1 &&
+                region.top <= box[1] * height && region.top + region.height >= box[3] * height - 1)
+        }
     }
 
     @Test

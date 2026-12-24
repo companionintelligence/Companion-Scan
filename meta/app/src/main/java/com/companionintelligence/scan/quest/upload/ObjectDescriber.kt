@@ -20,13 +20,14 @@ import java.util.concurrent.TimeUnit
 /** What the walk's server said of one object's picture. The words are the model's: shown, never acted on. */
 sealed interface Described {
     data class Named(val name: String, val fact: String?) : Described
-    data class Failed(val message: String) : Described
+    /** [received]: the server answered, so it has the picture. */
+    data class Failed(val message: String, val received: Boolean = false) : Described
 }
 
 /**
- * One pinched object's picture, named by the walk's own Scan server (POST /infer/describe-local), which asks its vision
- * model and refuses one that runs elsewhere, as it does for the walk's saved frames. A server older than that route has
- * none, so the picture reaches no model there.
+ * One pinched object's picture, named by the walk's own Scan server (POST /infer/describe-local), which gives it to the
+ * vision model it is set up to use, which may be on another computer, and refuses an Ollama cloud or remote one, as it
+ * does for the walk's saved frames. A server older than that route has none, so the picture reaches no model there.
  */
 internal class ObjectDescriber(authenticated: OkHttpClient) {
     private val client = authenticated.newBuilder()
@@ -51,7 +52,8 @@ internal class ObjectDescriber(authenticated: OkHttpClient) {
             .tag(SentAs::class.java, owner).post(body).build()
         return client.newCall(request).apply {
             enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) = done(if (e is SignInGone) SIGN_IN else UNREACHABLE)
+                override fun onFailure(call: Call, e: IOException) =
+                    done(if (e is SignInGone) SIGN_IN_ENDED else UNREACHABLE)
 
                 override fun onResponse(call: Call, response: Response) {
                     done(runCatching {
@@ -73,33 +75,41 @@ internal class ObjectDescriber(authenticated: OkHttpClient) {
         private const val MAX_NAME_CHARS = 48
         private const val MAX_FACT_CHARS = 120
 
-        val SIGN_IN = Described.Failed("Sign in again, then pinch it again.")
+        // Signing in waits for the walk to end: its account controls are off while it runs.
+        val SIGN_IN_EXPIRED = answered("Sign-in expired. Finish this scan, then sign in again.")
+        val SIGN_IN_ENDED = Described.Failed("Sign-in ended. Finish this scan, then sign in again.")
+        val ACCOUNT_REFUSED = answered("Your server refused this account.")
         val UNREACHABLE = Described.Failed("Could not reach your Scan server.")
-        val UNREADABLE = Described.Failed("Your server's answer could not be read.")
-        val OLD_SERVER = Described.Failed("Update your Scan server to identify objects.")
+        val UNREADABLE = answered("Your server's answer could not be read.")
+        val OLD_SERVER = answered("Update your Scan server to identify objects.")
+
+        /** A failure the server answered with, so it has the picture. */
+        private fun answered(message: String) = Described.Failed(message, received = true)
 
         /** The reply to one describe request: status [code] and body [raw] (null when missing or too long). */
         fun reply(code: Int, raw: String?, kind: String): Described {
             val json = raw?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() }
             return when (code) {
                 in 200..299 -> named(json as? JsonArray ?: return UNREADABLE, kind)
-                401, 403 -> SIGN_IN
+                401 -> SIGN_IN_EXPIRED
+                // The account is known and not allowed: signing in again would not change that (auth/SessionBearer).
+                403 -> ACCOUNT_REFUSED
                 501 -> if ((json as? JsonObject)?.text("code") == "cloud-model") {
-                    Described.Failed("Your server's vision model runs in the cloud, so it was not asked.")
-                } else Described.Failed("Your server cannot describe pictures.")
+                    answered("Your server's vision model runs in the cloud, so it was not asked.")
+                } else answered("Your server cannot describe pictures.")
                 // A server from before /infer/describe-local has no such route.
                 404, 405 -> OLD_SERVER
                 503 -> if ((json as? JsonObject)?.text("code") == "model-failed") {
-                    Described.Failed("Your server's vision model is not available. Check the server.")
-                } else Described.Failed("Your server is busy. Pinch it again shortly.")
-                504 -> Described.Failed("Your server took too long. Pinch it again.")
-                400, 413 -> Described.Failed("Your server would not take the picture.")
-                else -> Described.Failed("Your server could not describe it.")
+                    answered("Your server's vision model is not available. Check the server.")
+                } else answered("Your server is busy. Pinch it again shortly.")
+                504 -> answered("Your server took too long. Pinch it again.")
+                400, 413 -> answered("Your server would not take the picture.")
+                else -> answered("Your server could not describe it.")
             }
         }
 
         private fun named(detections: JsonArray, kind: String): Described {
-            val found = detections.firstOrNull() as? JsonObject ?: return Described.Failed("Your server could not name it.")
+            val found = detections.firstOrNull() as? JsonObject ?: return answered("Your server could not name it.")
             val attributes = found["attributes"] as? JsonObject
             val label = clean(found.text("label"), MAX_NAME_CHARS) ?: kind
             val name = clean(attributes?.text("name"), MAX_NAME_CHARS) ?: label

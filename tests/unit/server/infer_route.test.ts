@@ -12,6 +12,7 @@ import { CORE_LABELS, STREET_LABELS, type RawDetection } from '../../../server/p
 import { type RunningServer, startServer } from './server_core_harness.ts'
 import { serveFetch } from './http_server.ts'
 import * as fs from 'node:fs/promises'
+import * as path from 'node:path'
 import { test } from 'node:test'
 
 const ROOM = await fs.readFile(new URL('public/test-fixtures/room.jpg', REPO_ROOT))
@@ -52,6 +53,17 @@ test('/infer with the mock engine: detect gives attributes, describe one object,
       const reply = await infer(server, { mode: 'detect', label: 'sofa' }, DESCRIBE_LOCAL)
       assertEquals(reply.status, 200, reply.text)
       assertEquals(reply.json<RawDetection[]>().map((d) => [d.label, d.bbox]), [['sofa', [0, 0, 1, 1]]])
+    })
+
+    await t.test('describe-local leaves no copy of the picture in any folder of the server', async () => {
+      assertEquals((await infer(server, { label: 'sofa' }, DESCRIBE_LOCAL)).status, 200)
+      // From the middle of the file: every JPEG starts alike.
+      const part = ROOM.subarray(ROOM.length >> 1, (ROOM.length >> 1) + 256)
+      for (const entry of await fs.readdir(server.root, { recursive: true, withFileTypes: true })) {
+        if (!entry.isFile()) continue
+        const bytes = await fs.readFile(path.join(entry.parentPath, entry.name))
+        assertEquals(bytes.includes(part), false, `${entry.name} holds part of the picture`)
+      }
     })
 
     await t.test('a mode that is not detect or describe, or a label too long, is a 400 that says so', async () => {

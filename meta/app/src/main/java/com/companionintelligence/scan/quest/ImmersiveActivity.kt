@@ -21,6 +21,7 @@ import com.companionintelligence.scan.quest.auth.SignInReturn
 import com.companionintelligence.scan.quest.capture.CaptureController
 import com.companionintelligence.scan.quest.capture.CropRequest
 import com.companionintelligence.scan.quest.identify.IdentifyFlow
+import com.companionintelligence.scan.quest.identify.PickedBy
 import com.companionintelligence.scan.quest.capture.PassthroughCamera
 import com.companionintelligence.scan.quest.pose.CoordinateConversions
 import com.companionintelligence.scan.quest.pose.EpochTracker
@@ -589,7 +590,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             val highlight = if (boxEditor.active) boxEditor.selectedId else selection
             overlay?.update(if (eye != null) frame else null, highlight, room.planes,
                 syncTool.mark()?.takeIf { room.planes.isNotEmpty() }, cursor, if (eye != null) liveEditor() else null,
-                roomNorth, identify.names, identify.card(highlight?.takeUnless(::editedByHand)))
+                roomNorth, identify.names, identify.card(highlight?.takeUnless(::editedByHand)), tracked = eye != null)
             if (eye == null || !capture.isCapturing) trailOverlay?.hide()
             else trailOverlay?.update(capture.trail, epochs.current(), room.planes, eye.position)
             if (frame != null && now - lastOverlayLogMs >= 2000L) {
@@ -1703,10 +1704,12 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 selectEditedBox()
                 panel.render(snapshot())
             }
-        } else if (gaze && syncing) syncRay(head)?.let { selectAtRay(it, head) }
-        // A picks what the head points at, to inspect it: only a pinch, trigger or pen on an object sends a picture.
-        else if (gaze) selectAtRay(head, head, mayIdentify = false)
-        else if (press) pointer?.let { selectAtRay(it, head, handPress = activeHand) }
+        } else when (val by = PickedBy.of(aButton = gaze, press = press)) {
+            // In a sync walk A marks along the sync ray; otherwise it takes what the head points at.
+            PickedBy.A_BUTTON -> (if (syncing) syncRay(head) else head)?.let { selectAtRay(it, head, by) }
+            PickedBy.POINTING -> pointer?.let { selectAtRay(it, head, by, handPress = activeHand) }
+            null -> Unit
+        }
         val left = leftHand?.let { trackedPosition(it, leftController) }
         val right = rightHand?.let { trackedPosition(it, rightController) }
         logPanelPosition(now, head, hands.panel, left, right)
@@ -2165,7 +2168,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         return OverlayMark(Long.MIN_VALUE + 1, "", path, center, false)
     }
 
-    private fun selectAtRay(ray: RigidPose, head: RigidPose, handPress: Boolean = false, mayIdentify: Boolean = true) {
+    private fun selectAtRay(ray: RigidPose, head: RigidPose, by: PickedBy, handPress: Boolean = false) {
         if (syncing) {
             if (!capture.isCapturing) return
             val pressedAt = SystemClock.uptimeMillis()
@@ -2192,7 +2195,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         selection = picked?.id
         panel.setSceneSelectionFromGaze(selection?.toString())
         if (picked != null) Log.i(TAG, if (picked.id > 0) "scene: selected box" else "scene: selected plane")
-        if (mayIdentify && picked != null && picked.id > 0) identify.pinched(picked.id, identifyKind(picked.id))
+        if (by.identifies && picked != null && picked.id > 0) identify.pinched(picked.id, identifyKind(picked.id))
     }
 
     /** A box the wearer made or changed, which keeps their words: it is not identified and shows no card. */

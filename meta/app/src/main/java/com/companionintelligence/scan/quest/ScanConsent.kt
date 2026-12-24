@@ -98,16 +98,18 @@ class ScanConsent(
          * Asked the first time an object is pinched during a walk, apart from [WORDS]: the walk's yes covers its photos,
          * not a second use of them by a vision model. Bump [IDENTIFY_VERSION] when the words change.
          */
-        const val IDENTIFY_VERSION = 1
+        // Version 2 says the server passes the picture to its vision model, which may be on another computer.
+        const val IDENTIFY_VERSION = 2
 
         val IDENTIFY_WORDS = Words(
             title = "Identify objects?",
             line = "When you pinch or click an object during a scan, sends a picture of it and what is around it to " +
-                "your Scan server, which asks its vision model to name it and say one thing about it.",
+                "your Scan server. The server gives the picture to the vision model it is set up to use, which may be " +
+                "on another computer, to name the object and say one thing about it.",
             details = listOf(
                 "Nothing is sent when a person or your hand is detected in the picture, but the check can miss one.",
                 "The object keeps its box label if your server cannot be reached.",
-                "Turn this off in Settings at any time.",
+                "Turn this off in Settings between scans.",
             ),
         )
 

@@ -151,12 +151,14 @@ internal fun overlayMarks(
             val right = if (eye == null) Vec3.ZERO else Vec3.Y.cross(top - eye)
             val above = top + Vec3.Y * .115 + right * (.10 / maxOf(.32, right.length()))
             val caption = if (eye != null && (planes.blocks(eye, above) || planes.blocks(eye, top))) anchor.center else above
-            // A name the walk's server gave this object (pinch-identify) reads in place of its kind.
-            val name = names[anchor.id] ?: anchor.label
+            // A name the walk's server gave this object (pinch-identify) reads in place of its kind, and alone: a tag
+            // is short.
+            val named = names[anchor.id]
             val label = when {
                 manual -> anchor.label
-                anchor.estimated -> "≈ $name"
-                else -> "Guide · $name"
+                named != null -> named
+                anchor.estimated -> "≈ ${anchor.label}"
+                else -> "Guide · ${anchor.label}"
             }
             marks += OverlayMark(anchor.id, label, path, caption, anchor.id == selectedId, anchor,
                 pin = if (caption == above) top else null)
@@ -167,6 +169,31 @@ internal fun overlayMarks(
 }
 
 private fun Vec3.vector() = Vector3(x.toFloat(), y.toFloat(), z.toFloat())
+
+/**
+ * Where a card goes: by its object's caption while that is drawn as selected, and where it last was once the tracker
+ * lets the box go, as it may before the walk's server has answered. A kept place is not shown through the walls of
+ * the room its box was last drawn in, or of the room the wearer is in. While the head is not tracked there is no
+ * card, and the place is kept.
+ */
+internal class CardPlace {
+    private var last: OverlayMark? = null
+    private var walls: List<RoomPlane> = emptyList()
+
+    fun of(
+        card: ObjectCard?, marks: List<OverlayMark>, eye: Vec3, planes: List<RoomPlane>, tracked: Boolean = true,
+    ): OverlayMark? {
+        val id = card?.objectId
+        val drawn = marks.firstOrNull { it.selected && it.id == id }
+        if (last?.id != id) walls = emptyList()
+        last = drawn ?: last?.takeIf { it.id == id }
+        // A doorway preview can draw the box with no walls of its own.
+        if (drawn != null && planes.isNotEmpty()) walls = planes
+        if (!tracked) return null
+        // A drawn mark has already passed the wall test.
+        return drawn ?: last?.takeUnless { walls.blocks(eye, it.center) || planes.blocks(eye, it.center) }
+    }
+}
 
 /** Native scene objects can go stale during focus changes. Isolate each failed draw
  * and pause retries rather than allocating a replacement at the display frame rate. */
@@ -242,6 +269,7 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
     private var fill: SelectionFill? = null
     private var fillUnavailable = false
     private var card: CardSlot? = null
+    private val cardPlace = CardPlace()
     private var closed = false
     // The final guard is for the shared viewer pose and layout. A bad line, pin or
     // caption only retires its own native resources. close() is for teardown only.
@@ -271,6 +299,7 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
         snapshot: SceneSnapshot?, selectedId: Long?, planes: List<RoomPlane>,
         sync: OverlayMark? = null, cursor: OverlayMark? = null, editor: BoxEditor? = null,
         north: Vec3 = Vec3.Z, names: Map<Long, String> = emptyMap(), objectCard: ObjectCard? = null,
+        tracked: Boolean = true,
     ) {
         if (closed) return
         val now = SystemClock.uptimeMillis()
@@ -314,10 +343,10 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
             if (sync == null) hide(slots.lastIndex - 1, now)
             if (cursor == null) hide(slots.lastIndex - 2, now)
             if (!selected) hide(slots.lastIndex, now)
-            // The card sits by the caption of the object it is about, while that object is drawn as selected.
-            val anchor = objectCard?.let { wanted -> marks.firstOrNull { it.selected && it.id == wanted.objectId } }
+            // The card sits by the caption of the object it is about while that is selected.
+            val anchor = cardPlace.of(objectCard, marks, eye, planes, tracked)
             recovery.draw(CARD_INDEX, now) {
-                if (anchor == null) card?.hide()
+                if (objectCard == null || anchor == null) card?.hide()
                 else (card ?: CardSlot(scene).also { card = it }).show(objectCard, anchor, eye)
             }
             if (!fillUnavailable) {

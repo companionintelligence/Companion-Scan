@@ -23,8 +23,9 @@ private val FOOT_SIZES = floatArrayOf(16f, 14f, 12f)
 
 /**
  * A pinched object's card: the title, up to three lines under it (four with nothing at the foot), and at the foot where
- * the words come from or the picture goes, on two lines. The foot names a server, so it may break after a dot and takes
- * smaller text until the whole name shows. True when the words under the title were cut short.
+ * the words come from or the picture goes, on two lines, or three where the words above leave room. The foot names a
+ * server, so it may break after a dot and takes smaller text until all of it shows. True when the words under the title
+ * or at the foot were cut short.
  */
 internal fun drawCard(canvas: Canvas, paint: TextPaint, card: ObjectCard): Boolean {
     val width = canvas.width.toFloat()
@@ -70,11 +71,15 @@ internal fun drawCard(canvas: Canvas, paint: TextPaint, card: ObjectCard): Boole
     card.footer?.let { footer ->
         // A zero-width space after each dot lets a long host name wrap there.
         val text = footer.replace(".", ".\u200B")
-        var size = 0
-        var foot = layout(text, FOOT_SIZES[size], Typeface.DEFAULT, Color.rgb(150, 190, 186), 2)
-        while (size + 1 < FOOT_SIZES.size && foot.getEllipsisCount(foot.lineCount - 1) > 0) {
-            foot = layout(text, FOOT_SIZES[++size], Typeface.DEFAULT, Color.rgb(150, 190, 186), 2)
+        fun fit(size: Float): StaticLayout {
+            val three = layout(text, size, Typeface.DEFAULT, Color.rgb(150, 190, 186), 3)
+            return if (three.height <= height - 8f - (y + 2f)) three
+            else layout(text, size, Typeface.DEFAULT, Color.rgb(150, 190, 186), 2)
         }
+        var size = 0
+        var foot = fit(FOOT_SIZES[size])
+        while (size + 1 < FOOT_SIZES.size && foot.getEllipsisCount(foot.lineCount - 1) > 0) foot = fit(FOOT_SIZES[++size])
+        cut = cut || foot.getEllipsisCount(foot.lineCount - 1) > 0
         draw(foot, maxOf(y + 2f, height - 8f - foot.height))
     }
     return cut
