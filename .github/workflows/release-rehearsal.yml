@@ -25,6 +25,7 @@ jobs:
       - run: node scripts/release/rehearse.mjs --check
       - run: npm ci --include=dev --ignore-scripts
       - run: npm ci --prefix mobile --include=dev --ignore-scripts
+      - run: npm ci --prefix spec --include=dev --ignore-scripts
       - run: node scripts/copy-draco.mjs && node scripts/copy-ort-wasm.mjs
       - run: node scripts/release/rehearse.mjs --run "$RUNNER_TEMP/fixture-receipt.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -59,14 +60,17 @@ jobs:
       # Slow-reader checks need Linux /proc. Run once, with no simultaneous server suites.
       - name: Check server access and bounded downloads
         if: matrix.suite == 'companion'
+        shell: bash
         run: |
-          node --test --test-concurrency=1 \
+          node --test --test-concurrency=1 --test-reporter=tap \
             tests/unit/server/http_range.test.ts \
+            tests/unit/server/streamed_clip_and_cloud.test.ts \
             tests/unit/server/streamed_downloads.test.ts \
             tests/unit/server/cross_origin_cookie_writes.test.ts \
             tests/unit/server/place_write_roles.test.ts \
             tests/unit/server/server_world_create_claims.test.ts \
-            tests/unit/server/server_core_world_access.test.ts
+            tests/unit/server/server_core_world_access.test.ts | tee "$RUNNER_TEMP/scan-access.tap"
+          grep -qx '# skipped 0' "$RUNNER_TEMP/scan-access.tap"
       # Use the same browser installer runtime as the native build jobs.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:

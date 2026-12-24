@@ -3,6 +3,8 @@ import { publishVisibleViewport } from '../ui/keyboard.ts'
 import { overArSession } from '../ui/top-layer.ts'
 import { makeOrb, localReader } from './scene-orb.ts'
 import { installedDictation } from './scene-dictation.ts'
+import { companionBack } from './scene-companion-back.ts'
+import type { BackStack } from '../ui/fp/back-stack.ts'
 import { connectConversation } from '../ar/xr-conversation.ts'
 import type { WalkFocus } from '../ar/walk-focus.ts'
 import { askScene, FINISH_QUESTION, GUIDE_QUESTION, PLAN_QUESTION, REVIEW_QUESTION, SceneRequestError,
@@ -42,6 +44,8 @@ export type SceneCompanionOptions = {
   walkLabels?: () => string[]
   onAction?: (id: string) => void
   onSighting?: (citation: SightingCard, view: EvidenceView, signal: AbortSignal) => Promise<boolean>
+  /** The page's back stack, so Back closes the open panel. The walk passes it; the editor has none. */
+  stack?: BackStack
 } & (
   | { surface: 'scanner'; walkTarget: () => WalkTarget; ask?: never }
   | { walkTarget?: never; ask: (question: string, history: readonly SceneTurn[], signal: AbortSignal) => Promise<SceneReply> }
@@ -83,7 +87,7 @@ function control(name: string, icon: LucideName): HTMLButtonElement {
 let nextId = 0
 
 /** A HUD on the live and saved scenes. All text from scans, models and tools stays plain text. */
-export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onAction, onSighting, walkLabels, immersiveHost, focus }: SceneCompanionOptions) {
+export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onAction, onSighting, walkLabels, immersiveHost, focus, stack }: SceneCompanionOptions) {
   const panel = document.createElement('section')
   panel.id = 'scene-companion-' + ++nextId
   panel.className = 'scene-companion'
@@ -146,6 +150,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   host.append(trigger)
   document.body.append(panel)
   publishVisibleViewport()
+  const back = companionBack(stack, hide)
 
   let key: string | undefined
   let walkKey: string | undefined
@@ -589,7 +594,11 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
       }
     }
   }
+  /** The panel's own controls close it here, and so does the walk. Back closes it through `back`, which calls `hide`. */
   function close() {
+    back.close()
+  }
+  function hide() {
     checking?.abort()
     if (panel.hidden) return
     forgetComparison()
@@ -612,6 +621,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
       // WebXR DOM overlays show body content only. The browser's top layer disappears.
       panel.removeAttribute('popover')
       panel.hidden = false
+      back.opened()
       showHold()
       if (!overArSession(document) && typeof panel.showPopover === 'function') {
         panel.popover = 'manual'
@@ -674,7 +684,9 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     }
   }
   for (const el of [trigger, panel]) el.addEventListener('beforexrselect', event => event.preventDefault())
-  window.addEventListener('pagehide', () => { close(); reset() }, { signal: lifetime.signal })
+  // Only hides, and leaves the panel's entry: a step back in the history now could get in the way of the page leaving.
+  // A page that loads onto that entry counts its layers from there (src/ui/fp/back-stack.ts).
+  window.addEventListener('pagehide', () => { hide(); reset() }, { signal: lifetime.signal })
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { checking?.abort(); xr?.close(); forgetComparison(); cancel(); cancelDictation(); reader.stop() }
   }, { signal: lifetime.signal })

@@ -309,10 +309,12 @@ export function madeState(kind: MakeKind, jobs: readonly WorldJob[], scanId: str
 function makeRow(kind: MakeKind, stages: ServerStages, jobs: readonly WorldJob[], lead: RoomScan | null, modelReady: boolean, noPhotos: boolean): MakeRow {
   const available = kind === 'model' ? stages.models : kind === 'photoReal' ? stages.photoReal : kind === 'floorPlan' ? stages.floorPlans : stages.deeper
   const job = MAKE_JOBS[kind][0]!
+  // What the scan has, or is making, is said first: the stages say only what can be asked for. An upload with the phone's
+  // planes is drawn its floor plan without the floor-plan stage (queueFloorPlanOnUpload in server/main.ts).
+  const now = lead ? madeState(kind, jobs, lead.scanId) : null
+  if (now?.state === 'building' || now?.state === 'ready') return { kind, state: now.state, job }
   if (!available) return { kind, state: 'not-here', job }
   if (!lead) return { kind, state: 'no-scan', job }
-  const now = madeState(kind, jobs, lead.scanId)
-  if (now?.state === 'building' || now?.state === 'ready') return { kind, state: now.state, job }
   if (kind === 'floorPlan' && !modelReady) return { kind, state: 'needs-model', job }
   if (now?.state === 'failed') return { kind, state: 'failed', job, problem: jobProblem(now.job.error) }
   if (noPhotos && FROM_PHOTOS.includes(kind)) return { kind, state: 'needs-photos', job }

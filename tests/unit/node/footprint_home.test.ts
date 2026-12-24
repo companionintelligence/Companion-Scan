@@ -19,8 +19,10 @@ import { mountHome, type HomeHandlers, type HomeState } from '../../../src/ui/fp
 import { probeVerdict } from '../../../src/ar/preflight.ts'
 import {
   cantRebuildLine,
+  EDIT_IN_VR,
   emptyPlanLabel,
   HOME_COPY,
+  HOME_NOTICE_COPY,
   MOVE_COPY,
   moveTitle,
   NEW_PLACE_COPY,
@@ -40,6 +42,7 @@ import { openMoveOlder, openNewPlace, openPlaceSwitcher, type PlacesView } from 
 import { QUEUED_OFFLINE_HEADER } from '../../../src/shared/offline-queue.ts'
 import { PLACE_KINDS, type Project, type ScanManifest, type WorldJob, type WorldProject } from '../../../src/world/types.ts'
 import { asDocument, fake, FakeDocument, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
+import { sayWhereSeen, storageNotice } from '../../../src/ui/seen-notice.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
@@ -620,6 +623,29 @@ test('A06b1: a phone that can\'t scan as you walk puts Tripod first and sets Who
   assert.equal(shown(byId('start-ar-btn')), true)
 })
 
+test('on any headset Scan knows, Home says headset where it would say phone, and only a PICO gets Other ways to scan', () => {
+  for (const [name, userAgent, headset] of [
+    ['PICO Browser', 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) PicoBrowser/4.0.6 Chrome/147.0.7727.15 VR Safari/537.36', true],
+    ['Quest Browser', 'Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/41.0 Chrome/147.0.7727.15 VR Safari/537.36', true],
+    ['XREAL Aura', 'Mozilla/5.0 (Linux; Android 14; XREAL Aura) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.7727.15 Mobile Safari/537.36', true],
+    ['an Android phone', 'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.7727.15 Mobile Safari/537.36', false],
+  ] as const) {
+    // As src/main.ts does: the PICO action is for PICO Browser alone.
+    const pico = name === 'PICO Browser'
+    const { doc, home, byId, text, container } = drawHome(pico ? { picoOptions: ignore } : {})
+    Object.assign(doc.defaultView!, { navigator: { userAgent } })
+    home.update(state({ offline: true, problem: { kind: 'offline' } }))
+    const device = headset ? 'headset' : 'phone'
+    assert.equal(text(container.querySelector('.fp-home-banner')), `You're offline. Scans save on this ${device} and send when you're back online.`, name)
+    home.update(state({ problem: { kind: 'site-without-server' } }))
+    assert.ok(text(container.querySelector('.fp-home-banner')).startsWith(`No server here. Scans stay on this ${device} and nothing gets named.`), name)
+    home.update(state({ live: false }))
+    assert.equal(text(byId('home-ways-off-why')), headset ? 'Live tracking unavailable' : HOME_COPY.noLiveScanning, name)
+    assert.equal(!!doc.getElementById('home-pico-options'), pico, name)
+    assert.equal(!!doc.getElementById('home-use-tripod'), !pico, name)
+  }
+})
+
 test('over a plain http link Home says the link is why, in the start screen\'s words, not that the phone can\'t scan', (t) => {
   const { doc, home, byId, shown, text } = drawHome()
   const page = doc.defaultView as unknown as { isSecureContext?: boolean }
@@ -809,6 +835,36 @@ test('one room has no tray, and Look around in 3D stays hidden offline or with n
   assert.equal(shown(byId('home-look-around')), false)
   home.update(state({ model: one, noServer: true, problem: { kind: 'no-server' } }))
   assert.equal(shown(byId('home-look-around')), false)
+})
+
+test('on a headset\'s browser, Edit this place in VR opens the place\'s headset editor, under Look around in 3D', () => {
+  const { home, byId, shown, text } = drawHome()
+  const one = { projectId: 'home', rooms: [room({ id: 'bedroom', linedUp: false })], things: 0, tray: [] }
+  home.update(state({ model: one }))
+  assert.equal(shown(byId('home-vr-editor')), false, 'off a headset there is no link')
+  home.update(state({ model: one, vrEditor: '/xr-world.html?world=project-home' }))
+  const vr = byId('home-vr-editor')
+  assert.ok(shown(vr))
+  assert.equal(vr.tagName.toLowerCase(), 'a')
+  assert.equal(vr.getAttribute('href'), '/xr-world.html?world=project-home')
+  assert.equal(EDIT_IN_VR, 'Edit this place in VR')
+  assert.equal(text(vr), EDIT_IN_VR)
+  const siblings = vr.parentElement!.children
+  assert.equal(siblings[siblings.indexOf(vr) - 1], byId('home-look-around'), 'it sits under Look around in 3D')
+  home.update(state({ model: one, vrEditor: '/xr-world.html?world=project-home', offline: true }))
+  assert.equal(shown(byId('home-vr-editor')), false, 'offline, as Look around in 3D')
+  home.update(state({ model: { ...one, rooms: [] }, vrEditor: '/xr-world.html?world=project-home' }))
+  assert.equal(shown(byId('home-vr-editor')), false, 'with no rooms there is nothing to edit')
+  home.update(state({ model: one, vrEditor: null }))
+  assert.equal(shown(byId('home-vr-editor')), false)
+  assert.equal(byId('home-vr-editor').getAttribute('href'), null)
+})
+
+test('Home asks once whether it runs in a headset\'s browser, then gives Home the place\'s headset editor', () => {
+  const screen = read('src/ui/fp/home-screen.ts')
+  assert.match(screen, /const onHeadset = \(options\.headset \?\? headsetBrowser\)\(\)\.catch\(\(\) => false\)/)
+  assert.match(screen, /vrEditor: placeVrEditor\(place, headset\),/)
+  assert.match(screen, /headset = vr\n/)
 })
 
 test('while the place is read, Home says nothing about it', () => {
@@ -1024,4 +1080,83 @@ test('Move N older scans picks the place Home shows first and moves them there',
   await settle()
   assert.deepEqual(into, ['workshop'])
   assert.equal(sheet.open, false)
+})
+
+// ── Notices (CI-Engineering#614): what the phone kept or couldn't send, which `#status-text` alone never showed ──────
+
+test('a notice is a card under the server\'s card with its action and Not now: the action runs and closes it', () => {
+  const ran: string[] = []
+  const { home, byId, shown, text } = drawHome()
+  home.update(state({ noServer: true, problem: { kind: 'no-server' } }))
+  const notices = byId('home-notices')
+  assert.equal(shown(notices), false, 'nothing to say: no cards')
+  home.notice({
+    id: 'kept-walk',
+    message: 'Earlier scan kept in Past scans',
+    note: '3 objects, not shown or exported',
+    tone: 'neutral',
+    action: { label: HOME_NOTICE_COPY.pastScans, run: () => { ran.push('past scans') } },
+  })
+  assert.ok(shown(notices))
+  const parts = byId('home-body').children
+  const banner = parts.findIndex((part) => part.classList.contains('fp-home-banner'))
+  assert.equal(parts[banner + 1], notices, 'right under the server\'s card')
+  const card = byId('home-notice-kept-walk')
+  assert.equal(text(card.querySelector('.fp-error-msg')), 'Earlier scan kept in Past scans')
+  assert.equal(text(card.querySelector('.fp-error-note')), '3 objects, not shown or exported')
+  assert.ok(card.classList.contains('is-neutral'))
+  assert.equal(card.getAttribute('role'), 'status')
+  assert.deepEqual(card.querySelectorAll('button').map((button) => text(button)), ['Past scans', 'Not now'])
+  fake(byId('home-notice-kept-walk-action')).click()
+  assert.deepEqual(ran, ['past scans'])
+  assert.equal(doc(card), null, 'the action closes it')
+  assert.equal(shown(notices), false)
+})
+
+test('Not now closes a card alone, a newer notice of the same id takes its place on top and Home\'s redraws keep them', () => {
+  const { home, byId, shown, text } = drawHome()
+  home.update(state())
+  const refused = (message: string) => ({ id: 'scan-refused', message, tone: 'error' as const, action: { label: 'Scans on this phone', run: () => {} } })
+  home.notice({ id: 'storage', message: 'Storage nearly full', note: 'Old sessions may not save', tone: 'warn' })
+  home.notice(refused('The server refused a scan (500).'))
+  const notices = byId('home-notices')
+  assert.deepEqual(notices.children.map((card) => card.id), ['home-notice-scan-refused', 'home-notice-storage'], 'newest first')
+  assert.ok(byId('home-notice-storage').classList.contains('is-warn'))
+  assert.deepEqual(byId('home-notice-storage').querySelectorAll('button').map((button) => text(button)), ['Not now'], 'no action: Not now alone')
+  assert.equal(byId('home-notice-scan-refused').getAttribute('role'), 'alert', 'a scan the server refused is an error')
+
+  home.notice(refused('A scan is too large for the server.'))
+  assert.deepEqual(notices.children.map((card) => card.id), ['home-notice-scan-refused', 'home-notice-storage'], 'one card for one thing')
+  assert.equal(text(byId('home-notice-scan-refused').querySelector('.fp-error-msg')), 'A scan is too large for the server.')
+
+  home.update(state({ problem: { kind: 'offline' }, offline: true }))
+  home.update(state())
+  assert.equal(notices.children.length, 2, 'Home\'s redraws leave the cards alone')
+
+  fake(byId('home-notice-storage-close')).click()
+  assert.deepEqual(notices.children.map((card) => card.id), ['home-notice-scan-refused'])
+  assert.ok(shown(notices))
+  fake(byId('home-notice-scan-refused-close')).click()
+  assert.equal(shown(notices), false, 'the last card gone: the slot goes too')
+})
+
+test('a warning said while no walk shows the camera is a card on Home; over a shown camera it is a toast and no card', () => {
+  const { home, byId, shown, text } = drawHome()
+  home.update(state())
+  const said: Array<[string, string | undefined]> = []
+  const camera = { element: { hidden: true }, say: (words: string, kind?: string) => { said.push([words, kind]) } }
+  const settings: string[] = []
+  assert.equal(sayWhereSeen(storageNotice(true, () => { settings.push('open') }), { camera, home }), 'home')
+  assert.deepEqual(said, [], 'no camera: no toast')
+  const card = byId('home-notice-storage')
+  assert.equal(text(card.querySelector('.fp-error-msg')), 'Storage nearly full')
+  assert.equal(text(card.querySelector('.fp-error-note')), 'Remove the AI model in Settings to free space')
+  assert.deepEqual(card.querySelectorAll('button').map((button) => text(button)), ['Open Settings', 'Not now'])
+  fake(byId('home-notice-storage-action')).click()
+  assert.deepEqual(settings, ['open'])
+
+  camera.element.hidden = false
+  assert.equal(sayWhereSeen(storageNotice(false, () => {}), { camera, home }), 'camera')
+  assert.deepEqual(said, [['Storage nearly full. Old sessions may not save', 'warn']])
+  assert.equal(shown(byId('home-notices')), false, 'the walk is under way: Home has no card for it')
 })

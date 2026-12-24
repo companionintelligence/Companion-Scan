@@ -9,7 +9,7 @@ import { peerConnectionConfig } from './ice-servers.ts'
  * through the server's /rtc-signal WebSocket endpoint.
  *
  * Usage:
- *   const bc = new RtcBroadcaster('room-abc')
+ *   const bc = new RtcBroadcaster(() => walkLiveRoom(location.search, placeId))   // or a fixed room: 'room-abc'
  *   bc.start(canvas)        // pass the AR canvas element
  *   bc.stop()
  */
@@ -31,7 +31,8 @@ const RECONNECT_BASE_MS = 1000
 const RECONNECT_MAX_MS = 15 * 1000
 
 export class RtcBroadcaster {
-  private _roomId: string
+  /** The room, read at each signal connect: the walk's Place can be chosen after the page loaded (./live-room.ts). */
+  private _room: () => string
   private _ws: WebSocket | null = null
   private _pc: RTCPeerConnection | null = null
   private _dataChannel: RTCDataChannel | null = null
@@ -46,8 +47,8 @@ export class RtcBroadcaster {
   /** Counts the signal sockets asked for, so one whose URL was still being signed when a newer one was asked for is never opened. */
   private _signalAsks = 0
 
-  constructor(roomId: string) {
-    this._roomId = roomId
+  constructor(room: string | (() => string)) {
+    this._room = typeof room === 'string' ? () => room : room
   }
 
   set onStatus(fn: StatusCallback) { this._onStatus = fn }
@@ -318,7 +319,7 @@ export class RtcBroadcaster {
 
   /** The signal socket's URL. A socket sends no header, so in a shell it carries a URL token for it (src/shared/url-token.ts). */
   private _signalUrl(): Promise<string> {
-    return signedWsUrl(`/rtc-signal?role=phone&room=${encodeURIComponent(this._roomId)}`)
+    return signedWsUrl(`/rtc-signal?role=phone&room=${encodeURIComponent(this._room())}`)
   }
 
   private _status(state: BroadcasterStatus['state'], message: string): void {

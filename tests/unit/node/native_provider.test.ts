@@ -1407,12 +1407,14 @@ test('a points event carries up to 2,999 points: both plugins thin a cloud by a 
   assert.ok(events.includes(says), `mobile/README.md says "${says}": ${events}`)
 })
 
-// Skipped while the shells are main's (ADR 0009, the ScanAR plugin): they register no ArSessionPlugin. The goal-integration
-// plugin's sources and this provider stay in the tree, unregistered, until the owner decides whether the two native designs both
-// stay. If they do, the shells register both and this test is the check that they do (it runs the same checks the ScanAR test
-// above runs, for the other plugin). If not, it goes with the plugin.
-test('the ArSession plugin is registered on its bridge and compiled into the app', { skip: "the shells carry main's ScanAR plugin only (ADR 0009); this one is for goal-integration's ArSession plugin, which is not registered until the owner decides" }, () => {
-  assert.deepEqual(registrationProblems('ArSessionPlugin'), [])
+// ADRs 0009 and 0012 use ScanAR. ArSessionPlugin.java compiles with the app, but neither
+// shell should expose it. If a later decision enables it, run registrationProblems on it too.
+test('the unselected ArSession plugin stays off both bridges and out of the iOS target', () => {
+  const android = swiftCode(read('mobile/android/app/src/main/java/com/companionintelligence/scan/MainActivity.java'))
+  const ios = swiftCode(read('mobile/ios/App/App/ScanBridgeViewController.swift'))
+  assert.doesNotMatch(android, /\bArSessionPlugin\b/, 'Android must not expose a second session')
+  assert.doesNotMatch(ios, /\bArSessionPlugin\b/, 'iOS must not expose a second session')
+  assert.doesNotMatch(read('mobile/ios/App/App.xcodeproj/project.pbxproj'), /\bArSessionPlugin\.swift in Sources\b/)
 })
 
 test('the Android build takes ARCore from its pinned version, and the manifest keeps AR optional', () => {

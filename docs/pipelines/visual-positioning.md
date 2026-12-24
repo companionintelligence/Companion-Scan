@@ -147,21 +147,31 @@ printed sheet, run a detector or establish the registration. See
 
 ## Reproduce the CPU check
 
-Use the [Grounded SAM 2 evaluation](grounded-sam2.md) timing report and the
-[scan tag replay](scan-tags.md) folder containing `positions`, `colors` and `sess-desk/`.
-Use the same RGB-D archive. The generated case file contains images and belongs in private temporary storage.
+Set `ARCHIVE` to the [TUM Freiburg 1 Desk archive](scan-tags.md#real-scan-test) and export
+`VPS_RGBD_PYTHON` pointing to a Python 3.11+ interpreter with
+[the CPU dependencies](../../scripts/requirements-vps-cpu.txt). The
+[fixture preparer](../../scripts/eval-grounded-sam2.py) writes the reference times, depth,
+poses and point cloud without downloading or running a detector. The generated query file
+contains images. Keep the replay directory private.
 
 ```sh
-"$VPS_RGBD_PYTHON" scripts/eval-vps-rgbd.py "$ARCHIVE" "$REPORT" "$TMPDIR/desk-cases.json"
-VPS_RGBD_CASES="$TMPDIR/desk-cases.json" SCAN_TAG_TEST_DIR="$REPLAY" \
-  node --test --test-name-pattern='RGB-D localization' tests/unit/server/scan_tags.test.ts
+SCAN_TAG_TEST_DIR=$(mktemp -d) || exit 1
+export SCAN_TAG_TEST_DIR
+export VPS_RGBD_CASES="$SCAN_TAG_TEST_DIR/desk-cases.json"
+"$VPS_RGBD_PYTHON" scripts/eval-grounded-sam2.py "$ARCHIVE" "$SCAN_TAG_TEST_DIR" --prepare-tags
+"$VPS_RGBD_PYTHON" scripts/eval-vps-rgbd.py "$ARCHIVE" "$SCAN_TAG_TEST_DIR/timing.json" "$VPS_RGBD_CASES"
+node --test --test-name-pattern='RGB-D localization' tests/unit/server/scan_tags.test.ts
 "$VPS_RGBD_PYTHON" tests/unit/python/test_vps_rgbd.py
-VPS_RGBD_CASES="$TMPDIR/desk-cases.json" SCAN_TAG_TEST_DIR="$REPLAY" \
-  node --test tests/unit/server/vps_rgbd.test.ts
+node --test tests/unit/server/vps_rgbd.test.ts
 ```
 
-Optionally set `VPS_RGBD_MASKS` to the matching Grounded SAM 2 result and `SCAN_TAG_RESULTS`
-to an existing output directory. The test copies the evidence with temporary scan and session
+To replay the scene graph, set `VPS_RGBD_MASKS` to `masks.json` from the
+[scan tag queue test](scan-tags.md#real-scan-test) and keep `masks.json.keyframes.jsonl`
+beside it. The queue stamps each upload with its receipt time. [The replay test](../../tests/unit/server/scan_tags.test.ts)
+checks the original record, photo and depth digests. Regenerate older queue results missing the
+paired log. Direct worker results can use the original fixture log if their digests match.
+Set `SCENE_GRAPH_REPLAY=1` and `SCAN_TAG_RESULTS` to a fresh output directory.
+The test copies the evidence with temporary scan and session
 IDs and sets an **invented** map anchor at 1° N, 1° E for GLB/GeoJSON agreement. Reference and
 query images are disjoint but come from one walk. Ground truth supplies reference poses, simulated
 device motion and error scoring. A production pilot still needs independent visits, realistic tracking

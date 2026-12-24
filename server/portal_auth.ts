@@ -101,11 +101,12 @@
  * code sign-in (device_sign_in.ts) and its HMAC sessions keep working beside it.
  */
 import type { Context, Hono } from 'hono'
-import { createRemoteJWKSet, decodeJwt, type JWTPayload, jwtVerify, type JWTVerifyGetKey } from 'jose'
+import { createRemoteJWKSet, decodeJwt, type JSONWebKeySet, type JWTPayload, type JWTVerifyGetKey } from 'jose'
 import { SCAN_DEVICE_CLIENT } from './browser_device_grant.ts'
 import { registerQrSignIn } from './qr_sign_in.ts'
 import { registerDeviceSignIn } from './device_sign_in.ts'
 import { defaultForwardedView, type ForwardedView } from './forwarded.ts'
+import { checkClaims, ML_DSA_65, MlDsaRequiredError, type PortalKeys, saysMlDsa, verifyPortalToken } from './portal_ml_dsa.ts'
 import { pairedAudienceFor, PORTAL_PAIRING_PATH, registerPortalPairing } from './portal_pairing.ts'
 import { budgetKey } from './public_gate.ts'
 import { configuredSessionSecret } from './session_secret.ts'
@@ -143,6 +144,11 @@ export interface PortalAuthConfig {
   onHub?: boolean
   /** The OAuth clients whose Portal tokens the data routes accept, matched against `azp`. Left out: companion-unity-scan. */
   deviceClients?: string[]
+  /**
+   * Take only Portal tokens signed ML-DSA-65 (post-quantum), and refuse Ed25519 ones (PORTAL_ML_DSA_REQUIRED). Off until
+   * CI-Portal signs every companion-unity-scan token that way: the headset and phone apps do not ask for it themselves.
+   */
+  requireMlDsa?: boolean
 }
 
 /** How CI-Portal names an appliance in a token's `aud` (CI-Portal applianceAudience.ts, Companion-Memory's copy). */
@@ -210,6 +216,7 @@ export function configFromEnv(env: (k: string) => string | undefined = (k) => pr
     applianceSetting: applianceSettingFrom(env('PORTAL_APPLIANCE_AUDIENCE'), env('HUB_DEVICE_ID')),
     onHub: (env('HUB_DEVICE_ID')?.trim() ?? '') !== '',
     deviceClients: listOf(env('PORTAL_DEVICE_CLIENTS')) ?? [...DEFAULT_DEVICE_CLIENTS],
+    requireMlDsa: env('PORTAL_ML_DSA_REQUIRED')?.trim().toLowerCase() === 'on',
   }
 }
 
@@ -660,24 +667,25 @@ export const PORTAL_SESSION_ID_PREFIX = 'portal:'
  * whoami's and main.ts's world routes'. jose caches the keys it fetches inside a set, and fetches again for a key id it
  * does not know, no more often than its cooldown.
  */
-const portalKeySets = new Map<string, JWTVerifyGetKey>()
+const portalKeySets = new Map<string, PortalKeys>()
 
 function portalKeySetId(cfg: Pick<PortalAuthConfig, 'issuerUrl' | 'jwksUri'>): string {
   return `${cfg.issuerUrl}|${cfg.jwksUri}`
 }
 
 /** The Portal's published keys: PORTAL_OIDC_JWKS_URI, else the jwks_uri its metadata names (discoverPortal). */
-function remotePortalKeys(issuerUrl: string, jwksUri: string): JWTVerifyGetKey {
+function remotePortalKeys(issuerUrl: string, jwksUri: string): PortalKeys {
   const metadata = jwksUri ? null : createMetadataCache(issuerUrl, fetch)
   let remote: { url: string; keys: ReturnType<typeof createRemoteJWKSet> } | null = null
-  return async (header, token) => {
+  const published = async () => {
     const url = jwksUri || (await metadata!()).jwksUri
     if (remote === null || remote.url !== url) remote = { url, keys: createRemoteJWKSet(new URL(url)) }
-    return await remote.keys(header, token)
+    return remote.keys
   }
+  return { ed25519: async (header, token) => await (await published())(header, token), mlDsa: published }
 }
 
-function portalKeysFor(cfg: PortalAuthConfig): JWTVerifyGetKey {
+function portalKeysFor(cfg: PortalAuthConfig): PortalKeys {
   const id = portalKeySetId(cfg)
   let keys = portalKeySets.get(id)
   if (!keys) {
@@ -689,11 +697,28 @@ function portalKeysFor(cfg: PortalAuthConfig): JWTVerifyGetKey {
 
 /**
  * Tests: check this Portal's tokens against `keys` (jose's createLocalJWKSet of keys the test made) instead of fetching
- * its JWKS. Null goes back to fetching.
+ * its JWKS. `mlDsaKeys` are the ML-DSA-65 ones, which jose 5 cannot hold. Null goes back to fetching.
  */
-export function usePortalKeys(cfg: Pick<PortalAuthConfig, 'issuerUrl' | 'jwksUri'>, keys: JWTVerifyGetKey | null): void {
-  if (keys) portalKeySets.set(portalKeySetId(cfg), keys)
+export function usePortalKeys(
+  cfg: Pick<PortalAuthConfig, 'issuerUrl' | 'jwksUri'>,
+  keys: JWTVerifyGetKey | null,
+  mlDsaKeys: JSONWebKeySet['keys'] = [],
+): void {
+  if (keys) {
+    portalKeySets.set(portalKeySetId(cfg), {
+      ed25519: keys,
+      mlDsa: async () => ({ jwks: () => ({ keys: mlDsaKeys }), reload: async () => {}, fresh: true, coolingDown: true }),
+    })
+  }
   else portalKeySets.delete(portalKeySetId(cfg))
+}
+
+/** Said once: anyone can send a token with the older signature, so a line for each would let them fill the log. */
+let saidMlDsaRequired = false
+function warnMlDsaRequired(e: MlDsaRequiredError): void {
+  if (saidMlDsaRequired) return
+  saidMlDsaRequired = true
+  console.warn(`[portal-auth] refused a Portal token: ${e.message}`)
 }
 
 /** What one Bearer value is as a Portal device token: the person it speaks for, a token this server refuses, or not one. */
@@ -702,9 +727,9 @@ export type PortalDeviceVerdict = { claims: SessionClaims } | { refused: string 
 /**
  * Reads a Bearer value as a Portal access token for this server's appliance. Null when it is not one this server can
  * take: no appliance audience (or sign-in off), not a JWT, an `aud` that does not name this appliance, a signature that
- * is not the Portal's, another issuer, an expired token, or one signed out here (session_revocations.ts). `refused` when
- * it is one, but its client, its email's verification or the allowlist say no. Otherwise the person, with `exp` the
- * token's own, so nothing made from it (a URL token) outlives it.
+ * is not the Portal's or not of the kind `requireMlDsa` asks for, another issuer, an expired token, or one signed out here
+ * (session_revocations.ts). `refused` when it is one, but its client, its email's verification or the allowlist say no.
+ * Otherwise the person, with `exp` the token's own, so nothing made from it (a URL token) outlives it.
  */
 export async function portalDeviceVerdict(token: string, cfg: PortalAuthConfig): Promise<PortalDeviceVerdict> {
   const audience = portalDeviceAudience(cfg)
@@ -721,17 +746,25 @@ export async function portalDeviceVerdict(token: string, cfg: PortalAuthConfig):
   if (!named.includes(audience)) return null
   let payload: JWTPayload
   try {
-    // The metadata names the bare origin as issuer, and the Better-Auth jwt plugin puts `${origin}/api/auth` in iss, so
-    // both name this Portal, as in whoami. `exp` is required: a token without one would never end.
-    const verified = await jwtVerify(token, portalKeysFor(cfg), {
-      issuer: [cfg.issuerUrl, `${cfg.issuerUrl}/api/auth`],
-      audience,
-      requiredClaims: ['exp', 'sub'],
-    })
-    payload = verified.payload
-  } catch {
+    payload = await verifyPortalToken(token, portalKeysFor(cfg), deviceClaimRules(cfg, audience), cfg.requireMlDsa === true)
+  } catch (e) {
+    if (e instanceof MlDsaRequiredError) warnMlDsaRequired(e)
     return null
   }
+  return deviceClaimsVerdict(payload, cfg)
+}
+
+/**
+ * What a Portal device token's claims must say. The metadata names the bare origin as issuer, and the Better-Auth jwt
+ * plugin puts `${origin}/api/auth` in iss, so both name this Portal, as in whoami. `exp` is required: a token without one
+ * would never end.
+ */
+function deviceClaimRules(cfg: PortalAuthConfig, audience: string) {
+  return { issuer: [cfg.issuerUrl, `${cfg.issuerUrl}/api/auth`], audience, requiredClaims: ['exp', 'sub'] }
+}
+
+/** The person a Portal device token speaks for, once its signature and {@link deviceClaimRules} have been checked. */
+function deviceClaimsVerdict(payload: JWTPayload, cfg: PortalAuthConfig): PortalDeviceVerdict {
   if (typeof payload.sub !== 'string' || payload.sub === '' || typeof payload.exp !== 'number') return null
   const jti = typeof payload.jti === 'string' && payload.jti !== '' ? payload.jti : null
   const sid = jti === null ? null : `${PORTAL_SESSION_ID_PREFIX}${jti}`
@@ -803,14 +836,17 @@ export function portalDeviceTokensLine(cfg: PortalAuthConfig): string {
 }
 
 /**
- * A browser device grant carries the original Portal token sealed by this Scan
- * server. Recheck issuer, audience, revocation and expiry on every use. A raw
- * JWT cookie is never accepted. Neither this envelope nor the token inside it
- * can approve another sign-in or become a seven-day Scan session.
+ * A browser device grant carries the claims of the Portal token it came from,
+ * sealed by this Scan server once it has checked the token. The token itself
+ * stays out: signed ML-DSA-65 it is about 5 KB, and a browser drops a cookie
+ * over 4 KB. Recheck issuer, audience, client, email, allowlist, revocation and
+ * expiry on every use. A raw JWT cookie is never accepted. This envelope cannot
+ * approve another sign-in or become a seven-day Scan session.
  */
 const PORTAL_COOKIE_PREFIX = 'device:'
 async function portalBrowserCookie(token: string, cfg: PortalAuthConfig) {
-  const payload = b64url(new TextEncoder().encode(JSON.stringify({ grant: token })))
+  const alg = saysMlDsa(token) ? ML_DSA_65 : 'EdDSA'
+  const payload = b64url(new TextEncoder().encode(JSON.stringify({ grant: decodeJwt(token), alg })))
   const signature = await crypto.subtle.sign('HMAC', await hmacKey(cfg.sessionSecret), new TextEncoder().encode(payload))
   return PORTAL_COOKIE_PREFIX + payload + '.' + b64url(new Uint8Array(signature))
 }
@@ -818,9 +854,15 @@ async function portalBrowserCookie(token: string, cfg: PortalAuthConfig) {
 async function portalBrowserGrant(value: string, cfg: PortalAuthConfig) {
   if (!value.startsWith(PORTAL_COOKIE_PREFIX)) return null
   const sealed = await signedPayload(value.slice(PORTAL_COOKIE_PREFIX.length), await hmacKey(cfg.sessionSecret))
-  if (typeof sealed?.grant !== 'string') return null
-  const claims = await portalDeviceClaimsFor(sealed.grant, cfg)
-  return claims ? { claims, token: sealed.grant } : null
+  const audience = portalDeviceAudience(cfg)
+  if (!sealed?.grant || typeof sealed.grant !== 'object' || audience === null) return null
+  if (cfg.requireMlDsa === true && sealed.alg !== ML_DSA_65) return null
+  try {
+    const verdict = deviceClaimsVerdict(checkClaims(sealed.grant as JWTPayload, deviceClaimRules(cfg, audience)), cfg)
+    return verdict !== null && 'claims' in verdict ? verdict.claims : null
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -832,7 +874,7 @@ async function portalBrowserGrant(value: string, cfg: PortalAuthConfig) {
 export async function headerSessionFor(c: HeaderReader, cfg: PortalAuthConfig): Promise<SessionClaims | null> {
   const sess = cookie(c, SESSION_COOKIE)
   if (sess) {
-    const claims = sess.startsWith(PORTAL_COOKIE_PREFIX) ? (await portalBrowserGrant(sess, cfg))?.claims : await sessionClaimsFor(sess, cfg)
+    const claims = sess.startsWith(PORTAL_COOKIE_PREFIX) ? await portalBrowserGrant(sess, cfg) : await sessionClaimsFor(sess, cfg)
     if (claims) return claims
   }
   const auth = c.req.header('authorization')
@@ -1180,6 +1222,11 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     for (const [code, entry] of shellCodes) if (entry.expiresAt < now) shellCodes.delete(code)
   }
 
+  // The Portal tokens browsers signed in with, by session id, to revoke at the Portal on sign-out: the cookie holds only
+  // their claims (portalBrowserCookie). In memory on purpose. After a restart, signing out ends the session here and the
+  // Portal is not told; the token, which no browser ever had, lapses within the hour. Each took an approval at the Portal.
+  const browserTokens = new Map<string, { token: string; expiresAt: number }>()
+
   // Sign in with a code (device_sign_in.ts). The approving browser uses the web sign-in below; the device collects the
   // same signed session a shell exchange hands out. The approval page reads the session cookie only, never a Bearer
   // header or `?token=`, so a link cannot carry someone's session into it, and a Portal token of an hour never becomes a
@@ -1203,7 +1250,11 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
       const claims = await portalDeviceClaimsFor(token, cfg)
       if (!claims?.sid || decodeJwt(token).azp !== SCAN_DEVICE_CLIENT) return null
       const value = await portalBrowserCookie(token, cfg)
-      return value.length < 3800 ? { cookie: value, exp: claims.exp } : null
+      if (value.length >= 3800) return null
+      const now = Date.now()
+      for (const [sid, kept] of browserTokens) if (kept.expiresAt < now) browserTokens.delete(sid)
+      browserTokens.set(claims.sid, { token, expiresAt: claims.exp * 1000 })
+      return { cookie: value, exp: claims.exp }
     },
     baseUrl: (c) => resolveBaseUrl(c, cfg, forwarded),
     clientAddress: (c) => forwarded.clientAddress(c),
@@ -1473,7 +1524,7 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     if (sess?.startsWith(PORTAL_COOKIE_PREFIX)) {
       const grant = await portalBrowserGrant(sess, cfg)
       if (grant) {
-        const { sub, email, name } = grant.claims
+        const { sub, email, name } = grant
         return c.json({ sub, email, name: name ?? null, via: 'portal-device' })
       }
     } else if (sess) {
@@ -1511,10 +1562,11 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
         const meta = await metadata()
         // The metadata names the bare origin as issuer. The Better-Auth jwt plugin has always put
         // `${origin}/api/auth` in iss, so both name this Portal and both are accepted.
-        const { payload } = await jwtVerify(auth.slice(7), jwksFor(cfg.jwksUri || meta.jwksUri), {
+        const keys = jwksFor(cfg.jwksUri || meta.jwksUri)
+        const payload = await verifyPortalToken(auth.slice(7), { ed25519: keys, mlDsa: async () => keys }, {
           issuer: [meta.issuer, `${cfg.issuerUrl}/api/auth`],
           audience: cfg.audience,
-        })
+        }, cfg.requireMlDsa === true)
         // A valid Portal token proves *who* the caller is, not that they are
         // authorized here — apply the same allowlist + verified-email gate as
         // the interactive path, or this route becomes a bypass of it.
@@ -1570,12 +1622,14 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     const sess = cookie(c, SESSION_COOKIE)
     if (sess?.startsWith(PORTAL_COOKIE_PREFIX)) {
       const grant = await portalBrowserGrant(sess, cfg)
-      if (grant) {
-        ended.push(grant.claims)
+      if (grant) ended.push(grant)
+      const kept = grant?.sid === undefined ? undefined : browserTokens.get(grant.sid)
+      if (grant?.sid !== undefined && kept) {
+        browserTokens.delete(grant.sid)
         await portalFetch(cfg.issuerUrl + '/api/auth/oauth2/revoke', {
           method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ token: grant.token, client_id: SCAN_DEVICE_CLIENT }),
+          body: new URLSearchParams({ token: kept.token, client_id: SCAN_DEVICE_CLIENT }),
         }).catch(() => undefined)
       }
     } else if (sess) {

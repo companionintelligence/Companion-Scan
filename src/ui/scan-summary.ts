@@ -3,7 +3,7 @@
  * over it (A17c and A17d). It crosses the reload in sessionStorage, with no photo in it and is read once.
  */
 import { LAST_SAVED_SCAN_KEY } from '../shared/storage-keys.ts'
-import { heldPhotosLine, savedToast } from './fp/finish-copy.ts'
+import { heldPhotosLine, NOT_KEPT_LINE, savedToast } from './fp/finish-copy.ts'
 
 export interface ScanTally {
   photos: number
@@ -27,6 +27,8 @@ export interface SavedScan {
   syncPointStatus?: 'saved' | 'rejected' | 'unconfirmed'
   /** Finish explicitly saved this native walk without a sync point. */
   standalone?: boolean
+  /** The phone had no room to keep a copy before it sent the scan (the outbox's 'offline-queue-failed'). */
+  notKept?: boolean
 }
 
 const count = (n: number, word: string): string => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`
@@ -51,6 +53,8 @@ export function savedNews(saved: SavedScan): { message: string, kind: 'ok' | 'wa
   const warnings: string[] = []
   if (uploaded && saved.syncPointStatus === 'rejected') warnings.push('The server could not use the sync point. This walk needs alignment.')
   if (uploaded && saved.syncPointStatus === 'unconfirmed') warnings.push('The server did not confirm the sync point.')
+  // Said here, on the page the save goes to. The outbox said it as the save began and the reload took that away.
+  if (uploaded && saved.notKept) warnings.push(NOT_KEPT_LINE)
   if (saved.held > 0) warnings.push(heldPhotosLine(saved.held))
   if (typeof saved.unlabelled === 'number' && saved.unlabelled > 0) {
     warnings.push(`Couldn’t identify objects in ${count(saved.unlabelled, 'photo')}.`)

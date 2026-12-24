@@ -37,6 +37,9 @@ export const HOME_COPY = {
   noRoom: 'No room set',
 } as const
 
+/** On a headset's browser, under Look around in 3D: the place's headset editor. Ours: the design draws no headset. */
+export const EDIT_IN_VR = 'Edit this place in VR'
+
 /** One of Home's Ways to scan. */
 export type WayId = 'whole-home' | 'object' | 'person' | 'tripod' | 'video' | 'photos' | 'iphone'
 
@@ -113,6 +116,16 @@ export function roomMeta(things: number | null, when: string | null, linedUp: bo
   else if (when) parts.push(when)
   return parts.join(' ')
 }
+
+/**
+ * The buttons of Home's notice cards (./home.ts `notice`, src/ui/seen-notice.ts). The design has no words for them:
+ * Past scans is the history drawer's own title (index.html `#history-title`) and Not now closes a card, as it closes
+ * the queue's banner on Home (src/ui/queue-notice.ts).
+ */
+export const HOME_NOTICE_COPY = {
+  pastScans: 'Past scans',
+  notNow: 'Not now',
+} as const
 
 /** Things in Home (A23, 0013): the search and the place's things by room. */
 export const THINGS_COPY = {

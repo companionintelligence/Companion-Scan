@@ -10,6 +10,8 @@ export const VIEW_COPY = {
   model: '3D model',
   photoReal: 'Photo-real',
   share: 'Share',
+  /** The back button's label while the room has no name to show. */
+  back: 'Back',
   stillOpening: 'Still opening. Big rooms take longer on this phone.',
   failedHint: 'Try again, or open it on a computer.',
   tryAgain: 'Try again',
@@ -84,14 +86,14 @@ export const VIEW_COPY = {
   add: 'Add',
 } as const
 
-/** A19b1: "Opening Living room in 3D." */
+/** A19b1: "Opening Living room in 3D." A room whose name isn't known, as when its place didn't load, is "this room". */
 export function openingRoom(room: string): string {
-  return `Opening ${room} in 3D.`
+  return `Opening ${room || 'this room'} in 3D.`
 }
 
-/** A19b2: "Living room didn't open in 3D." */
+/** A19b2: "Living room didn't open in 3D." A room whose name isn't known: "This room didn't open in 3D." */
 export function roomDidntOpen(room: string): string {
-  return `${room} didn't open in 3D.`
+  return `${room || 'This room'} didn't open in 3D.`
 }
 
 /** Rooms that didn't open, named together: "Kitchen and Office didn't open in 3D." */

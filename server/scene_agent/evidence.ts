@@ -688,8 +688,14 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
   if (!match) {
     if ('dimensions' in facts.context && facts.context.inventory.photoCluesOnly.includes(kind))
       return answer('“' + kind + '” appears only as a photo clue. I cannot count it as a positioned object. Review the photos.')
+    // A headset sends no tags while tracking is lost, so an empty list then
+    // says nothing about the room. A list kept from before the loss can still
+    // answer, but a new angle only helps once tracking is back.
+    const lost = live && !live.coverage.tracking
+    if (lost && !index.length) return answer('Tracking is lost, so I have no live tags to count. ' + live.coverage.next)
     const partial = live?.inventory.truncated ? ' The live list is partial.' : ''
-    return answer('There is no “' + kind + '” match in the current list.' + partial + ' It may have been missed. Try another angle.')
+    return answer('There is no “' + kind + '” match in the current list.' + partial + ' It may have been missed. ' +
+      (lost ? 'Recover tracking first, then try another angle.' : 'Try another angle.'))
   }
   if (live && subset) {
     const scope = live.inventory.truncated ? 'Partial list. ' : ''

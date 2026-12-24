@@ -370,11 +370,14 @@ for (const mode of GUARD_MODES) {
       const server = await startServer(mode.env, { seed: [olderPlace('proj-guarded', { georeference: G0, georefVersion: 1 })] })
       try {
         // The world tokens are the roles of the share links: a viewer and an editor of the Place's world. Reading a world makes the
-        // server write the world file, so the tokens come from there. With sign-in on that read needs a session.
+        // server write the world file, so the tokens come from there. With sign-in on that read needs a session. With
+        // SCAN_REQUIRE_AUTH=1 and sign-in off it is refused, as a world's record is to a request with no token there, and
+        // makes the world all the same.
         const expiry = Math.floor(Date.now() / 1000) + 3600
         const reader = mode.sessions ? { bearer: await signSession({ sub: 'user-1', email: OWNER_EMAIL, exp: expiry }, SESSION_SECRET) } : undefined
         const read = await server.send('GET', '/worlds/project-proj-guarded', undefined, reader)
-        assertEquals(read.status, 200, `GET /worlds/project-proj-guarded should create the world: ${read.text}`)
+        const refused = mode.env['SCAN_REQUIRE_AUTH'] === '1'
+        assertEquals(read.status, refused ? 401 : 200, `GET /worlds/project-proj-guarded should create the world: ${read.text}`)
         const world = await server.worldFile('project-proj-guarded')
         const tokens = Object.fromEntries(world.members.map((member) => [member.role, member.token]))
 

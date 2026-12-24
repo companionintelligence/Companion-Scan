@@ -2425,6 +2425,9 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan #start-ar-btn[aria-busy="true"]:disabled { cursor: progress; animation: fp-preparing 1.7s ease-in-out infinite; }
 @keyframes fp-preparing { 0%, 100% { opacity: 0.55; } 50% { opacity: 0.85; } }
 .page-scan .fp-home-banner { margin: 8px 0 4px; }
+/* What the phone kept or couldn't send (src/ui/seen-notice.ts): cards under the server's, newest first. */
+.page-scan .fp-home-notices { display: grid; gap: 8px; margin: 8px 0 4px; }
+.page-scan .fp-home-notices[hidden] { display: none; }
 .page-scan .fp-place-head { display: flex; align-items: center; gap: 4px; min-height: 48px; margin-top: 4px; }
 .page-scan .fp-place-title { min-width: 0; margin: 0; font: inherit; }
 .page-scan .fp-place-switch {
@@ -2665,10 +2668,11 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-share .fp-btn-pair { margin-top: 16px; }
 .page-scan .fp-share .fp-btn-pair + .copy-fallback { margin-top: 12px; }
 .page-scan .fp-share .fp-caution { margin-top: 12px; }
+/* The open server's line, until the server says it takes a request with no token: `display` above beats `[hidden]`. */
+.page-scan .fp-share-open[hidden] { display: none; }
 .page-scan .fp-share-in-use:not(:empty) { margin-top: 24px; }
 .page-scan .fp-share-link:not([hidden]) ~ .fp-share-rows > .fp-list { margin-top: 16px; border-top: 1px solid var(--border); }
 .page-scan .fp-share-rows .fp-row.is-top .fp-row-trail { align-self: center; }
-.page-scan .fp-share-open-settings { align-self: flex-start; margin: 10px 0 6px; }
 
 /* A code on its white plate, the mark in its middle. The plate stays white in both themes: cameras read dark on light. */
 .page-scan .fp-code-plate { display: flex; justify-content: center; padding: 8px 0 20px; line-height: 0; }
@@ -5915,7 +5919,8 @@ html[data-left="open"] .page-viewer #btn-panel .ed-start-rail { display: none; }
 .page-viewer #livefeed-video { display: block; width: 100%; height: 170px; object-fit: cover; }
 .page-viewer #livefeed-placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted-foreground); pointer-events: none; }
 .page-viewer #livefeed-room-row { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
-.page-viewer #livefeed-room-label { padding: 0; }
+.page-viewer #livefeed-room-label { flex: none; padding: 0; white-space: nowrap; }
+.page-viewer #livefeed-room-input { flex: 1; min-width: 0; }
 
 /* ---- Spatial authoring under a thing's Advanced and what it draws over the view (src/viewer/scene-authoring.ts) */
 #scene-authoring { min-width: 0; padding-top: 12px; border-top: 1px solid var(--ed-line); font: var(--ed-second); overflow-wrap: anywhere; }

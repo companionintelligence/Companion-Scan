@@ -55,6 +55,8 @@ export const ROOM_COPY = {
   add: 'Add',
   note: 'Note',
   noName: 'Give the room a name.',
+  // A thing's Rename on the room page (thing-rows.ts) asks for the thing's name, not the room's.
+  noThingName: 'Give the thing a name.',
   noNote: 'Write the note first.',
   notSaved: 'Could not save this. Try again.',
   deleteScanTitle: 'Delete this scan?',

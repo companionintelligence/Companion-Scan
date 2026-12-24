@@ -127,7 +127,7 @@ type FileRoute = () => Response | Promise<Response>
 function fakeHost(answer: () => Response, files: Record<string, FileRoute> = {}, parse?: (bytes: ArrayBuffer) => Promise<THREE.Object3D>) {
   const calls = { fetched: [] as string[], glbs: [] as string[], parsed: 0, splats: [] as string[], disposedScenes: 0, disposedSplats: 0, changed: 0 }
   const root = new THREE.Group()
-  const state = { generation: 0, selected: true as boolean }
+  const state = { generation: 0, selected: true as boolean, scansRefused: false }
   let made = 0
   const host: ScanLayersHost = {
     selectedScan: () => (state.selected ? SCAN : null),
@@ -158,6 +158,7 @@ function fakeHost(answer: () => Response, files: Record<string, FileRoute> = {},
       calls.disposedScenes += 1
     },
     downloadHref: (path) => `https://scan.example.org:5173${path}`,
+    scansRefused: () => state.scansRefused,
     changed: () => {
       calls.changed += 1
     },
@@ -235,6 +236,22 @@ function layerFiles(): Record<string, FileRoute> {
 }
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
+
+test('a page the scan routes refused lists the layers but offers no layered GLB', async () => {
+  // A link's visitor with no session reads the list through the Place. The bundle comes only from /scans, which said 401.
+  const page = fakePage()
+  const { host, state } = fakeHost(json(LIST), layerFiles())
+  state.scansRefused = true
+  const panel = createScanLayersPanel(host)
+  panel.render()
+  await settle()
+  assertEquals(rows(page).map((row) => row.name), ['LiDAR points', 'Gaussian splat'])
+  assertEquals(page.get('scan-layers-download')!.hidden, true)
+  state.scansRefused = false
+  panel.render()
+  await settle()
+  assertEquals(page.get('scan-layers-download')!.hidden, false, 'with a session the same list offers it')
+})
 
 test('the scan\'s layers are listed once, and a row\'s file loads when it is switched on, under the scan\'s root', async () => {
   const page = fakePage()

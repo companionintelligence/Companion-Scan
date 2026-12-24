@@ -16,6 +16,7 @@ import {
   formatDay,
   headsetBrowser,
   placeLine,
+  placeVrEditor,
   problemCopy,
   processingState,
   readPlaces,
@@ -92,6 +93,16 @@ test('the headset editor is offered to a browser with VR only, never to an app',
   } finally {
     delete g['Capacitor']
   }
+})
+
+test('Home\'s Edit this place in VR: the place\'s headset editor on a headset, for a place this person can change', () => {
+  assert.equal(placeVrEditor({ projectId: 'p 1' }, true), '/xr-world.html?world=project-p%201', 'with sign-in off a place has no access to read')
+  assert.equal(placeVrEditor({ projectId: 'p1', access: { owned: false, role: 'editor' } }, true), '/xr-world.html?world=project-p1')
+  assert.equal(placeVrEditor({ projectId: 'p1', access: { owned: true, role: 'viewer' } }, true), '/xr-world.html?world=project-p1', 'its owner')
+  assert.equal(placeVrEditor({ projectId: 'p1', access: { owned: false, role: 'viewer' } }, true), null, 'shared to look at')
+  assert.equal(placeVrEditor({ projectId: 'p1', access: { owned: false, role: 'commenter' } }, true), null)
+  assert.equal(placeVrEditor({ projectId: 'p1' }, false), null, 'not a headset\'s browser')
+  assert.equal(placeVrEditor(null, true), null, 'the Home a first save makes is not on the server yet')
 })
 
 test('Places: the larger of the two counts, empty ones left out, newest first', () => {

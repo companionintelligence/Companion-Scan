@@ -8,8 +8,9 @@ is [mobile/README.md](../../mobile/README.md).
 
 - The shell bundles the web app and talks to the person's own Scan server, whose https address is
   set in the app ([README.md](../../README.md#the-scan-server-in-the-android-ios-and-desktop-apps)).
-- `ScanBridgeViewController` registers two plugins: `ScanAR` (`ScanARPlugin.swift`), and `ScanKeychain`
-  (`ScanKeychainPlugin.swift`), where the web app keeps its Companion session (below). ScanAR runs an ARKit
+- `ScanBridgeViewController` registers three plugins: `ScanAR` (`ScanARPlugin.swift`), `ScanExport` (in
+  `ScanBridgeViewController.swift`, which hands the share sheet a local file for a simulation download) and
+  `ScanKeychain` (`ScanKeychainPlugin.swift`), where the web app keeps its Companion session (below). ScanAR runs an ARKit
   world-tracking session and shows the camera in RealityKit's `ARView` beneath the web view,
   which is transparent while the session runs. The camera image is fitted whole inside the web view
   ("contain"), and the scanner draws its Three.js scene over it from the native pose and
@@ -115,10 +116,12 @@ is [mobile/README.md](../../mobile/README.md).
   otherwise, so its call is always answered, and the geo-view page offers it again once that is
   closed (`tests/unit/node/wp-leave-scanner.test.ts`; Checklist D row 18). Compiled; not run on a
   device.
-- **Room (RoomPlan), a prototype** (R-18 of the 2026-12-02 iOS review; `ScanARPlugin+RoomPlan.swift`), off by default.
-  On an iPhone with LiDAR, where the plugin reports `capabilities().roomPlan` (`RoomCaptureSession.isSupported`), the
-  scanner's More sheet has a **Room** button; on the web, on Android and on an iPhone without LiDAR there is none. With
-  Room on, Stop opens Apple's RoomPlan screen on the scan's own ARKit session before the save. The person walks the
+- **Room outline (RoomPlan), a prototype** (R-18 of the 2026-12-02 iOS review; `ScanARPlugin+RoomPlan.swift`), off by
+  default. On an iPhone with LiDAR, where the plugin reports `capabilities().roomPlan` (`RoomCaptureSession.isSupported`),
+  the scanner's More sheet has a **Room outline** row for a room or whole-home walk (`src/ui/fp/walk-sheets.ts`); on the
+  web, on Android and on an iPhone without LiDAR there is none. Turning it on says "Room outline on. Scan the walls with
+  RoomPlan when you save." With it on, **Save room** on the finish sheet first opens Apple's RoomPlan screen on the
+  scan's own ARKit session (`captureRoomForScan` in `src/main.ts`). The person walks the
   walls, taps Done and then Keep room, and the room goes up with the scan as the upload's `roomPlan` part: its walls,
   doors, windows, openings and floors, each with RoomPlan's dimensions, transform and confidence, and RoomPlan's data
   version, without furniture. When RoomPlan takes the session the scan's events stop and a named Place's map is saved
