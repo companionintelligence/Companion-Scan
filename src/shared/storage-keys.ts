@@ -110,12 +110,12 @@ export const SCAN_SERVER_KEY = 'companion-scan-server'
 export const BASEMAP_CONSENT_KEY = 'companion-scan-basemap-consent'
 
 /**
- * localStorage key: this device's answer to "look up the street address at <host>?", the reverse
- * geocoder GeoTracker would send the position to, as JSON `{ "host": string, "allowed": boolean }`
- * (the same shape as BASEMAP_CONSENT_KEY's, through src/geo/consent.ts). Read/written by
- * src/geo/geocode-consent.ts, once per device. No answer means no request (wave 14, F-08). Brand
- * new; treat it as frozen from here on, because renaming it would ask every device again, and a
- * declined answer would be forgotten.
+ * localStorage key: this device's answer to "may the Scan server look up the street address?", for
+ * the route the server's lookup takes (`addressLookupHost`, src/geo/geocode-consent.ts), as JSON
+ * `{ "host": string, "allowed": boolean }` (the same shape as BASEMAP_CONSENT_KEY's, through
+ * src/geo/consent.ts). Read/written by src/geo/geocode-consent.ts, once per device and route. No
+ * answer means the scan goes without `geoAddressLookup` (wave 14, F-08; wave 32). Treat it as
+ * frozen, because renaming it would ask every device again and a declined answer would be forgotten.
  */
 export const GEOCODE_CONSENT_KEY = 'companion-scan-geocode-consent'
 

@@ -24,7 +24,8 @@ import type { GpsReceivedEvent, WebcamStartedEvent } from 'locar'
 import { apiBase, apiUrl, isAndroidShell, isCapacitorShell, isNativeShell } from '../shared/api-base.ts'
 import { compassReadingFromEvent } from '../geo/compass-heading.ts'
 import { trueBearingDeg } from '../world/declination.ts'
-import { openLegalNotices } from '../ui/legal-notices.ts'
+import { openInAppSheet, openLegalNotices } from '../ui/legal-notices.ts'
+import { osmCreditElement } from '../geo/osm-credit.ts'
 import { openShellDialog } from '../ui/shell-dialog.ts'
 import type { ProjectLocationEntry } from '../viewer/geomap.ts'
 import { changeServer } from '../viewer/shell-menu.ts'
@@ -162,7 +163,11 @@ function openPlaceCard(place: PinnedPlace): void {
     row('Distance', formatDistance(distanceM))
     row('Direction', `${bearing.toFixed(0)} deg true (${compassPoint(bearing)})`)
   }
-  if (place.address) row('Address', place.address)
+  if (place.address) {
+    row('Address', place.address)
+    // The address is OpenStreetMap data, credited where it is shown (src/geo/osm-credit.ts).
+    rows.push(osmCreditElement(document, 'viewer-card-row', openInAppSheet))
+  }
   row('Pin', `${place.lat.toFixed(5)}°, ${place.lng.toFixed(5)}°`)
   row('Scans', typeof place.scanCount === 'number' ? String(place.scanCount) : 'unknown')
   if (place.capturedAt) row('Last capture', formatCaptured(place.capturedAt))

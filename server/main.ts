@@ -117,7 +117,7 @@ import { hubLinkAtBoot } from './hub_link.ts'
 import { BASEMAP_ENV_VAR, basemapFromEnv, basemapProblemText, tileProxyFromEnv } from '../src/geo/tile-source.ts'
 import { registerTileProxyRoutes } from './gis/tile_proxy.ts'
 import {
-  addressLookupCapability, addressLookupFrom, type AddressSource, type AddressWrite, type FoundAddress, runScanAddressJob,
+  addressLookupCapability, addressLookupFrom, type AddressSource, type AddressWrite, type FoundAddress, queueWhenListed, runScanAddressJob,
 } from './gis/scan_address.ts'
 import { fileTileCacheStore } from './gis/tile_cache_store.ts'
 import type { Job, JobStatus, OptimizeScanManifest } from './jobs.ts'
@@ -6438,7 +6438,8 @@ async function queueFloorPlanOnUpload(filename: string, metaText: string | null)
 /**
  * A scan has just been uploaded by a phone that said yes to address lookups (`geoAddressLookup: true` in its sidecar),
  * with a GPS position and no address: queue its scan-address job (server/gis/scan_address.ts). Filed in the scan's own
- * world, as queueFloorPlanOnUpload files its job. A failure is logged and nothing more: the jobs API queues the same job.
+ * world, as queueFloorPlanOnUpload files its job. A scan not in its world yet is looked for again (queueWhenListed). A
+ * failure is logged and nothing more: the jobs API queues the same job.
  */
 async function queueScanAddressOnUpload(filename: string, metaText: string | null): Promise<void> {
   if (metaText === null || metaText.length > MAX_CHECKED_METADATA_CHARS) return
@@ -6453,15 +6454,20 @@ async function queueScanAddressOnUpload(filename: string, metaText: string | nul
   if (meta['geoAddressLookup'] !== true || asString(meta['geoAddress']) !== null) return
   if (asNumber(meta['geoLat']) === null || asNumber(meta['geoLng']) === null) return
   try {
-    const place = await worldOfStoredScan(filename)
-    // The refresh inside loadProjectWorld is what adds the new scan to its Place's world (as queuePlaceRegisterOnJoin does).
-    if (place.projectId) await loadProjectWorld(place.projectId)
-    const { world, value: job } = await updateWorld(place.slug, (world) => {
-      const scan = world.scans.find((candidate) => candidate.filename === filename)
-      return scan ? createWorldJob(world, 'scan-address', scan.scanId, { source: 'upload' }) : null
+    const result = await queueWhenListed(async () => {
+      if (scanIsBeingDeleted(filename)) return 'gone'
+      const place = await worldOfStoredScan(filename)
+      // The refresh inside loadProjectWorld is what adds the new scan to its Place's world (as queuePlaceRegisterOnJoin does).
+      if (place.projectId) await loadProjectWorld(place.projectId)
+      const { world, value: job } = await updateWorld(place.slug, (world) => {
+        const scan = world.scans.find((candidate) => candidate.filename === filename)
+        return scan ? createWorldJob(world, 'scan-address', scan.scanId, { source: 'upload' }) : null
+      })
+      if (!job) return 'not-listed'
+      await completeJobSoon(world.shareSlug, job.jobId)
+      return 'queued'
     })
-    if (job) await completeJobSoon(world.shareSlug, job.jobId)
-    else console.warn(`[scan-address] ${filename} is in no world yet, so its address was not queued`)
+    if (result === 'not-listed') console.warn(`[scan-address] ${filename} is in no world yet, so its address was not queued`)
   } catch (err) {
     console.warn(`[scan-address] could not queue the address of ${filename}:`, err)
   }

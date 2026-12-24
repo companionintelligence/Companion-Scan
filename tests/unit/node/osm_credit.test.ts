@@ -39,7 +39,30 @@ test("the editor map's popup credits OpenStreetMap under an address, and shows n
 
 test("the phone's history map credits OpenStreetMap under a scan's address, and only when there is one", () => {
   const main = read('src/main.ts')
-  assert.match(main, /popupText\.textContent = loc\.address \?\? loc\.filename\n\s+popup\.append\(popupText\)\n(?:\s*\/\/.*\n)*\s+if \(loc\.address\) popup\.append\(osmCreditElement\(document, 'geo-osm-credit'\)\)/)
+  assert.match(main, /popupText\.textContent = loc\.address \?\? loc\.filename\n\s+popup\.append\(popupText\)\n(?:\s*\/\/.*\n)*\s+if \(loc\.address\) popup\.append\(osmCreditElement\(document, 'geo-osm-credit', openInAppSheet\)\)/)
+})
+
+test("the LocAR viewer's Place card credits OpenStreetMap under its address, and only when there is one", () => {
+  const viewer = read('src/ar/locar-viewer.ts')
+  assert.match(viewer, /if \(place\.address\) \{\n\s+row\('Address', place\.address\)\n[^\n]*\n\s+rows\.push\(osmCreditElement\(document, 'viewer-card-row', openInAppSheet\)\)/)
+})
+
+test('in the phone apps the credit opens in the in-app browser sheet, as other outside links do', async () => {
+  assert.match(read('src/main.ts'), /osmCreditElement\(document, 'geo-osm-credit', openInAppSheet\)/)
+  const { osmCreditElement } = await import('../../../src/geo/osm-credit.ts')
+  const made: Array<Record<string, unknown> & { children: unknown[] }> = []
+  const doc = {
+    createElement: () => {
+      const el = { children: [] as unknown[], append(...kids: unknown[]) { this.children.push(...kids) } }
+      made.push(el as never)
+      return el
+    },
+  } as unknown as Document
+  const wired: unknown[] = []
+  const line = osmCreditElement(doc, 'x', (link) => wired.push(link)) as unknown as { children: unknown[] }
+  assert.equal(wired.length, 1, 'the link is handed to wire once')
+  assert.equal(line.children[0], wired[0], 'and it is the link the line holds')
+  assert.equal((wired[0] as { href?: string }).href, 'https://www.openstreetmap.org/copyright')
 })
 
 test('the downloaded summary puts the credit under its address lines', () => {
