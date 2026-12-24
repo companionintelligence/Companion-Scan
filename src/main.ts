@@ -124,7 +124,7 @@ import { SessionHistory } from './ui/history'
 import { previousRunNotice } from './ui/previous-run'
 import { renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-status'
 import { followServerState } from './ui/no-server.ts'
-import { mountStartPrivacyLink } from './ui/legal-notices.ts'
+import { mountStartPrivacyLink, openInAppSheet } from './ui/legal-notices.ts'
 import { canKeepModels, keepModel, mountKeptModels, shareKeptModel } from './ui/kept-models.ts'
 import { mountScanOutbox } from './ui/scan-outbox-ui.ts'
 import { deviceModelSource } from './ui/fp/device-model.ts'
@@ -6130,7 +6130,7 @@ async function initDrawerGeoMap(fix: GeoFix | null): Promise<void> {
         popupText.textContent = loc.address ?? loc.filename
         popup.append(popupText)
         // The address is OpenStreetMap data, credited where it is shown (src/geo/osm-credit.ts).
-        if (loc.address) popup.append(osmCreditElement(document, 'geo-osm-credit'))
+        if (loc.address) popup.append(osmCreditElement(document, 'geo-osm-credit', openInAppSheet))
         for (const line of look.lines) {
           const el = document.createElement('div')
           el.textContent = line
