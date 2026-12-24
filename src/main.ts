@@ -975,8 +975,26 @@ async function main() {
   let lightSampleTick = 0
   const geoTracker = new GeoTracker({ compassRule: compassRuleFromSearch(location.search), positions: nativePositions() })
   // Whether the Scan server names scans with their street (wave 32) and through whom. The address question names it. It
-  // is not asked on a server without one. The report is read once per server and kept (src/shared/server-capabilities.ts).
-  void serverAddressLookup().then((lookup) => geoTracker.setAddressLookup(lookup))
+  // is not asked on a server without one. A report the server gave is kept for the page and a failed read is not
+  // (src/shared/server-capabilities.ts), so the report is read again when the phone is back online, after a sign-in and as
+  // a walk begins: with sign-in on, /capabilities needs a session, so a page that opened signed out read nothing. A new
+  // server may take another route or none: the old route is dropped at once, so no scan carries an answer given for it,
+  // and the new server's report is read. The last read wins.
+  let addressLookupRead = 0
+  const readAddressLookup = (): void => {
+    const round = ++addressLookupRead
+    void serverAddressLookup().then((lookup) => {
+      if (round === addressLookupRead) geoTracker.setAddressLookup(lookup)
+    })
+  }
+  readAddressLookup()
+  globalThis.addEventListener('online', readAddressLookup)
+  // A shell sign-in finishing in this page sends this (wireOnboarding).
+  globalThis.addEventListener(RETRY_HELD_EVENT, readAddressLookup)
+  globalThis.addEventListener(SCAN_SERVER_CHANGE_EVENT, () => {
+    geoTracker.setAddressLookup(null)
+    readAddressLookup()
+  })
   newPlaceFix = () => geoTracker.snapshot()
   // What this walk records of where it is and which way it faces (src/geo/session-seed.ts): the best fix of its first minute and the
   // session's true bearing from steady compass samples, written beside the scan in place of the one snapshot an export took.
@@ -4018,6 +4036,9 @@ async function main() {
     const firstPose = geoSession.startedAt === null
     geoSession.onFrame(frame.pose, trackingUsable && !held)
     if (firstPose && geoSession.startedAt !== null && !readOnlyScanner && !endingScan && !arStopped) locationWatch.begin(geoSession.startedAt)
+    // The address lookup is read again as the walk begins, for a page whose earlier read had no session (a code sign-in
+    // on the same server sends no event) or no answer. A report already read is kept, so this asks the server nothing.
+    if (firstPose && geoSession.startedAt !== null && !readOnlyScanner) readAddressLookup()
 
     // Live geometry is available only when the experimental flag is enabled.
     rtc?.sendPoints(inserted)

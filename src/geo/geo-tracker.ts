@@ -509,9 +509,9 @@ export class GeoTracker {
    * question is asked now.
    */
   setAddressLookup(lookup: AddressLookup | null): void {
-    const same = lookup?.via === this._addressLookup?.via && lookup?.provider === this._addressLookup?.provider
+    // The same route read again keeps the one held, so a question that is up still keeps its answer for it.
+    if (lookup?.via === this._addressLookup?.via && lookup?.provider === this._addressLookup?.provider) return
     this._addressLookup = lookup
-    if (same) return
     this._geocodeAnswer = null
     if (this._fix) void this._askAboutAddresses()
   }
