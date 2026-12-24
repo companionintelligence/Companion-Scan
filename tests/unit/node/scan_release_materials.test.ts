@@ -3,13 +3,13 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { drafts, exportDrafts, reviewFields } from '../../../scripts/release/store-copy.mjs'
+import { drafts, exportDrafts, HOSTED_OFFER, reviewFields } from '../../../scripts/release/store-copy.mjs'
 
 const docs = new URL('../../../docs/', import.meta.url)
 const read = (name: string) => readFileSync(new URL(name, docs), 'utf8')
 const listings: Record<string, Record<string, string>> = JSON.parse(read('release/store-copy.json'))
 
-test('store drafts include a server choice and fit the release kit field budgets', () => {
+test('store drafts ask for a self-hosted server and fit the release kit field budgets', () => {
   assert.deepEqual(Object.keys(listings).sort(), [
     'apple_app_store', 'google_play', 'meta_horizon', 'microsoft_store_and_desktop', 'pico',
   ])
@@ -23,7 +23,8 @@ test('store drafts include a server choice and fit the release kit field budgets
       const value = listing[key]
       assert.ok(value?.trim() && Buffer.byteLength(value) <= limit, name + '.' + key)
     }
-    assert.match(listing.description, /Companion-hosted or self-hosted/i)
+    assert.match(listing.description, /\bself-hosted Scan server\b/i, name)
+    for (const value of Object.values(listing)) assert.doesNotMatch(value, HOSTED_OFFER, name)
     assert.doesNotMatch(JSON.stringify(listing), /@|https?:\/\/|demo-[12]|\.ts\.net|localhost/i)
   }
 })
@@ -50,9 +51,27 @@ test('listing drafts separate preview, capture and conditional processing claims
   assert.match(listings.microsoft_store_and_desktop.description, /when a compatible server.*Gaussian splat/i)
 })
 
+test('no listing, page, reply or release note offers a hosted Scan server', () => {
+  const review = (channel: string, changes: Record<string, string>) =>
+    reviewFields({ ...drafts, [channel]: { ...drafts[channel], ...changes } })
+  for (const channel of Object.keys(drafts)) {
+    for (const offer of ['Companion-hosted or self-hosted Scan server', 'hosted Scan server', 'Scan server we host', 'managed server']) {
+      const description = `Connect to a self-hosted Scan server or a ${offer}.`
+      assert.throws(() => review(channel, { description }), /offers a hosted server/, `${channel}: ${offer}`)
+    }
+    assert.throws(() => review(channel, { description: 'Connect to a Scan server.' }), /must ask for a self-hosted server/, channel)
+  }
+  assert.throws(() => review('google_play', { releaseNotes: 'Now you can use our Scan server.' }), /offers a hosted server/)
+  // The exporter doesn't read these files, so the test does.
+  for (const path of ['release/marketing.md', '../.github/native-release-notes.md', '../index.html', '../public/llms.txt']) {
+    assert.match(read(path), /\bself-hosted Scan server\b/, path)
+    assert.doesNotMatch(read(path), HOSTED_OFFER, path)
+  }
+})
+
 test('Quest listing checks the tighter long description budget', () => {
   const input = structuredClone(drafts)
-  const lead = 'Companion-hosted or self-hosted '
+  const lead = 'Self-hosted Scan server '
   input.meta_horizon.description = lead.padEnd(1500, 'a')
   reviewFields(input)
   input.meta_horizon.description += 'b'
