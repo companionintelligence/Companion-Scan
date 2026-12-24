@@ -239,6 +239,36 @@ export async function lookUpAddress(
   return { ok: true, found: found(shortAddress(fromOpenCageComponents(first.components)), first.formatted) }
 }
 
+// ── Queueing on upload ───────────────────────────────────────────────────────
+
+/**
+ * How long to wait before each further look for an uploaded scan's row. A read of a world adds at most 12 new scans,
+ * newest first, and none while the Place registry cannot be read, so a scan a burst of uploads pushed past the first
+ * read is added by a later one. Once the phone looks nothing up itself (ticket 0003), a scan whose job is never queued
+ * keeps no address.
+ */
+export const SCAN_ADDRESS_QUEUE_RETRY_MS: readonly number[] = [1_000, 5_000, 30_000]
+
+/** What one try at queueing found: the job is queued, the scan's row is not in its world yet, or the scan is going. */
+export type QueueTry = 'queued' | 'not-listed' | 'gone'
+
+/**
+ * Tries to queue an uploaded scan's job, and while its row is not listed tries again after each wait in `retryMs`.
+ * Resolves with the last try's answer: `not-listed` once the waits are spent.
+ */
+export async function queueWhenListed(
+  tryQueue: () => Promise<QueueTry>,
+  retryMs: readonly number[] = SCAN_ADDRESS_QUEUE_RETRY_MS,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<QueueTry> {
+  for (let attempt = 0; ; attempt++) {
+    const result = await tryQueue()
+    const wait = retryMs[attempt]
+    if (result !== 'not-listed' || wait === undefined) return result
+    await sleep(wait)
+  }
+}
+
 // ── The naming order ─────────────────────────────────────────────────────────
 
 export type ScanAddressPlan =

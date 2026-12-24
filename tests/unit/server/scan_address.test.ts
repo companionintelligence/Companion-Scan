@@ -16,7 +16,9 @@ import {
   NEARBY_ADDRESS_RADIUS_M,
   OPENCAGE_URL,
   planScanAddress,
+  queueWhenListed,
   runScanAddressJob,
+  SCAN_ADDRESS_QUEUE_RETRY_MS,
   SCAN_ADDRESS_ARTIFACT,
   SCAN_ADDRESS_SKIP_ARTIFACT,
   type ScanAddressHost,
@@ -442,3 +444,25 @@ test('on the server: an upload from a phone that said yes is named through the H
     await hub.close()
   }
 })
+
+test('an upload whose scan is not in its world yet is looked for again, and given up on once the waits are spent', async () => {
+  const slept: number[] = []
+  const sleep = async (ms: number): Promise<void> => { slept.push(ms) }
+  const answers: Array<'queued' | 'not-listed' | 'gone'> = ['not-listed', 'not-listed', 'queued']
+  let tries = 0
+  assertEquals(await queueWhenListed(async () => answers[tries++]!, [1, 2, 3], sleep), 'queued')
+  assertEquals(tries, 3)
+  assertEquals(slept, [1, 2], 'one wait before each further try')
+
+  slept.length = 0
+  tries = 0
+  assertEquals(await queueWhenListed(async () => { tries++; return 'not-listed' }, [1, 2], sleep), 'not-listed')
+  assertEquals(tries, 3, 'the first try and one after each wait')
+  assertEquals(slept, [1, 2])
+
+  slept.length = 0
+  assertEquals(await queueWhenListed(async () => 'gone', [1, 2], sleep), 'gone')
+  assertEquals(slept, [], 'a scan that is going is not waited for')
+  assert(SCAN_ADDRESS_QUEUE_RETRY_MS.reduce((sum, ms) => sum + ms, 0) <= 60_000, 'the waits stay within a minute')
+})
+
