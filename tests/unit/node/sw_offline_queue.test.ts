@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER } from '../../../src/shared/offline-queue.ts'
 import { redactTokens, TOKEN_PARAMETERS } from '../../../server/wp-a-log.ts'
+import { rewriteEditorPath } from '../../../server/wp-a-static.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
@@ -275,14 +276,45 @@ test('a page opened from a share link is kept under its address without the toke
 test('offline, a share link opens the page an earlier load kept whatever token it carries, as does the address without one', async () => {
   const worker = loadFetchHandler()
   worker.keep('/index.html', 'scanner home', HTML)
+  worker.keep('/viewer.html', 'editor shell', HTML)
   worker.setNetwork(page('editor page'))
   assert.equal(await worker.answer(SHARE_LINK, { navigate: true }), 'editor page')
   worker.setNetwork(unreachable)
   assert.equal(await worker.answer(SHARE_LINK, { navigate: true }), 'editor page', 'the same link')
   assert.equal(await worker.answer('/editor?world=home&token=editor-8d2e4b1c', { navigate: true }), 'editor page', 'another token')
   assert.equal(await worker.answer('/editor?world=home', { navigate: true }), 'editor page', 'no token')
-  assert.equal(await worker.answer('/editor?world=garden&token=editor-8d2e4b1c', { navigate: true }), 'scanner home',
-    'another world is another page, never loaded: the fallback, as before')
+  assert.equal(await worker.answer('/editor?world=garden&token=editor-8d2e4b1c', { navigate: true }), 'editor shell',
+    'another world is another page, never loaded: the editor\'s precached copy, as the server answers /editor with it')
+})
+
+test('offline, the editor\'s address opens the editor\'s precached page, as the server answers it, and no other page does', async () => {
+  const worker = loadFetchHandler()
+  worker.keep('/index.html', 'scanner home', HTML)
+  worker.keep('/viewer.html', 'editor shell', HTML)
+  worker.keep('/webxr.html', 'webxr shell', HTML)
+  worker.setNetwork(unreachable)
+  const opened: Record<string, string | null> = {}
+  for (const path of ['/editor?world=default', '/editor/?world=default&check=1', '/editor', '/viewer.html?world=default', '/webxr.html',
+    '/editorial', '/editor/room', '/x/editor', '/?world=default']) {
+    opened[path] = await worker.answer(path, { navigate: true })
+  }
+  assert.deepEqual(opened, {
+    '/editor?world=default': 'editor shell',
+    '/editor/?world=default&check=1': 'editor shell',
+    '/editor': 'editor shell',
+    '/viewer.html?world=default': 'editor shell',
+    '/webxr.html': 'webxr shell',
+    '/editorial': 'scanner home',
+    '/editor/room': 'scanner home',
+    '/x/editor': 'scanner home',
+    '/?world=default': 'scanner home',
+  })
+  // The same addresses the server sends to viewer.html: the worker's rule is the server's.
+  for (const path of Object.keys(opened).filter((path) => !/\.html/.test(path))) {
+    const query = path.indexOf('?')
+    const pathname = query === -1 ? path : path.slice(0, query)
+    assert.equal(rewriteEditorPath(pathname) !== null, opened[path] === 'editor shell', path)
+  }
 })
 
 test('a page whose query carries no credential is kept under its address exactly as written', async () => {

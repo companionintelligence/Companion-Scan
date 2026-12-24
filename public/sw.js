@@ -240,10 +240,7 @@ self.addEventListener('fetch', (event) => {
   if (isServerPath(url)) return
 
   if (request.mode === 'navigate') {
-    const fallback = url.pathname.endsWith('/viewer.html') ? '/viewer.html'
-      : url.pathname.endsWith('/webxr.html') ? '/webxr.html'
-      : '/index.html'
-    event.respondWith(networkFirst(request, fallback))
+    event.respondWith(networkFirst(request, pageFallback(url.pathname)))
     return
   }
 
@@ -282,6 +279,17 @@ self.addEventListener('message', (event) => {
     ))
   }
 })
+
+/**
+ * The precached page a page load gets offline when no copy of its own address is kept. `/editor` is the editor's address:
+ * the server answers it, and `/editor/`, with viewer.html (rewriteEditorPath in server/wp-a-static.ts), so offline it is
+ * the editor's copy too. Any other page is the scanner's.
+ */
+function pageFallback(pathname) {
+  if (pathname.endsWith('/viewer.html') || pathname === '/editor' || pathname === '/editor/') return '/viewer.html'
+  if (pathname.endsWith('/webxr.html')) return '/webxr.html'
+  return '/index.html'
+}
 
 async function networkFirst(request, fallbackPath) {
   const cache = await caches.open(CACHE_VERSION)
