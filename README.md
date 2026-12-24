@@ -125,8 +125,8 @@ holds each row this repository sets to its file.
 | This repository | Companion-Scan | GitHub, which still redirects links that use the repository's earlier name |
 
 What the editor's tab should say is the owners' decision
-(X-02 of the 2026-12-02 iOS review). The package names, the glTF `generator` tag, the geocoder's
-`User-Agent` and the public site's Cloudflare project still say `ci-spatial`, after the repository's
+(X-02 of the 2026-12-02 iOS review). The package names, the glTF `generator` tag and the public site's
+Cloudflare project still say `ci-spatial`, after the repository's
 earlier name, and the gimbal subsystem's backend still reads `CI_SPATIAL_URL`;
 [foundation-updates/0011](docs/factory/foundation-updates/0011-name-ci-spatial.md) records that
 choice for the web package, the tag and the `User-Agent`. They are identifiers rather than names the

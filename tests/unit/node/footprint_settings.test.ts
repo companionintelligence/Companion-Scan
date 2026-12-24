@@ -153,7 +153,7 @@ const VIEW: SettingsView = {
   memory: 'connected',
   photos: true,
   waiting: 0,
-  location: { suggestNearest: false, lookUp: false },
+  location: { suggestNearest: false, lookUp: false, lookup: null },
   theme: 'system',
   version: '0.2.2',
   naming: null,
@@ -443,7 +443,11 @@ test('Scan environment shows on the phone server path, reflects the selection an
 test('Location, Appearance and Where things get named write what is chosen', () => {
   const doc = pageWithHistory()
   const { calls, handlers: h } = handlers()
-  openSettings(asDocument(doc), { ...VIEW, naming: { where: 'server', device: false } }, h)
+  openSettings(asDocument(doc), {
+    ...VIEW,
+    naming: { where: 'server', device: false },
+    location: { suggestNearest: false, lookUp: false, lookup: { provider: 'opencage', via: 'companion-hub' } },
+  }, h)
   assert.equal(text(rowTitled(top(doc), 'Where things get named')?.querySelector('.fp-row-value')), 'On beta-red')
   rowTitled(top(doc), 'Location')!.click()
   let page = top(doc)
@@ -453,7 +457,7 @@ test('Location, Appearance and Where things get named write what is chosen', () 
     ['Look up street addresses', 'false'],
   ])
   assert.match(text(page), /When Scan knows where this phone is, a new place is saved there\./)
-  assert.match(text(page), /Sends this phone's position to OpenStreetMap during a scan, to name the street\./)
+  assert.match(text(page), /Your Scan server sends a scan's position, rounded to about 11 m, to OpenCage through Companion's cloud, to name the street\./)
   switches[0]!.click()
   switches[1]!.click()
   ;(doc.body.querySelectorAll('.fp-page').at(-1)!.querySelector('.fp-topbar button') as FakeElement).click()
@@ -471,6 +475,16 @@ test('Location, Appearance and Where things get named write what is chosen', () 
   assert.deepEqual(where.map(text), ['On beta-red', 'On this device'])
   assert.equal(where[1]!.getAttribute('aria-disabled'), 'true', 'no on-device naming on this browser')
   assert.deepEqual(calls, ['setSuggestNearest:true', 'setLookUp:true', 'setTheme:light'])
+})
+
+test('Location has no address switch when the Scan server has no address lookup', () => {
+  const doc = pageWithHistory()
+  const { handlers: h } = handlers()
+  openSettings(asDocument(doc), { ...VIEW, location: { suggestNearest: true, lookUp: true, lookup: null } }, h)
+  rowTitled(top(doc), 'Location')!.click()
+  const page = top(doc)
+  assert.deepEqual(page.querySelectorAll('[role="switch"]').map((element) => element.getAttribute('aria-label')), ['Suggest the nearest place'])
+  assert.doesNotMatch(text(page), /street/)
 })
 
 const GB = 1024 ** 3

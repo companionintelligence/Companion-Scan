@@ -7,6 +7,7 @@
  * group for this device and one for help and privacy follow. Opening account management takes the person to Companion Hub.
  */
 import type { CaptureProfile } from '../../inference/prompt.ts'
+import type { AddressLookup } from '../../shared/server-capabilities.ts'
 import { apiBase, isCapacitorShell, isNativeShell } from '../../shared/api-base.ts'
 import { headsetGuidance, offersGimbalLink } from '../platform-advice.ts'
 import { enterCodeLink, isGuestLink, pairLink, phonePairChoices } from '../pair-entry.ts'
@@ -29,6 +30,7 @@ import {
   APPEARANCE_COPY,
   foundOnAccount,
   LOCATION_COPY,
+  lookUpLine,
   memoryNotReachableText,
   MODEL_FAILED_LINE,
   NAMING_COPY,
@@ -89,7 +91,11 @@ export interface SettingsView {
   photos: boolean
   /** Scans this phone keeps and hasn't sent. */
   waiting: number
-  location: { suggestNearest: boolean, lookUp: boolean }
+  /**
+   * `lookUp` is this device's yes to the server's address lookup. `lookup` is the route it names, null when the server
+   * has none (or has not answered yet). Then the switch is not drawn.
+   */
+  location: { suggestNearest: boolean, lookUp: boolean, lookup: AddressLookup | null }
   theme: ThemeChoice
   /** The app's version, where the app knows one. */
   version: string | null
@@ -471,7 +477,9 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
   const openLocation = (): void => {
     openChild(SETTINGS_COPY.location, 'fp-set-location', (_body, next) => [fpList(doc, [
       switchRow(doc, LOCATION_COPY.suggest, LOCATION_COPY.suggestLine, next.location.suggestNearest, (on) => handlers.setSuggestNearest(on)),
-      switchRow(doc, LOCATION_COPY.lookUp, LOCATION_COPY.lookUpLine, next.location.lookUp, (on) => handlers.setLookUp(on)),
+      ...(next.location.lookup
+        ? [switchRow(doc, LOCATION_COPY.lookUp, lookUpLine(next.location.lookup), next.location.lookUp, (on) => handlers.setLookUp(on))]
+        : []),
     ])])
   }
 

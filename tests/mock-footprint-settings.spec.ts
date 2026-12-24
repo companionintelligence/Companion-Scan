@@ -27,6 +27,8 @@ interface ServerOptions {
   health?: 'ready' | 'failed' | 'none'
   /** /capabilities: the report with three stages ready, or not answering at all. */
   capabilities?: 'ready' | 'none'
+  /** /capabilities' `addressLookup`: none, as a server with no Hub and no OpenCage key reports it, unless a test sets one. */
+  addressLookup?: { provider: 'opencage', via: 'companion-hub' | 'direct' } | null
   memory?: { enabled: boolean, reachable?: boolean }
   /** Each DELETE /sessions/:id it was sent. */
   deleted?: string[]
@@ -58,6 +60,7 @@ async function scanServer(page: Page, options: ServerOptions = {}): Promise<Serv
           { id: 'splat-train', status: 'missing' },
           { id: 'splat-detect', status: 'missing' },
         ],
+        addressLookup: state.addressLookup ?? null,
       },
     })
   })
@@ -274,7 +277,7 @@ test.describe('Settings', () => {
   })
 
   test('Location: both switches start off and write their answers', async ({ page }) => {
-    await scanServer(page)
+    await scanServer(page, { addressLookup: { provider: 'opencage', via: 'companion-hub' } })
     await openHome(page)
     await openSettings(page)
     await row(page, 'Location').click()
@@ -283,7 +286,7 @@ test.describe('Settings', () => {
     const suggest = location.getByRole('switch', { name: 'Suggest the nearest place' })
     const lookUp = location.getByRole('switch', { name: 'Look up street addresses' })
     await expect(location).toContainText('When Scan knows where this phone is, a new place is saved there.')
-    await expect(location).toContainText('Sends this phone\'s position to OpenStreetMap during a scan, to name the street.')
+    await expect(location).toContainText('Your Scan server sends a scan\'s position, rounded to about 11 m, to OpenCage through Companion\'s cloud, to name the street.')
     await expect(suggest).toHaveAttribute('aria-checked', 'false')
     await expect(lookUp).toHaveAttribute('aria-checked', 'false')
     await suggest.click()
@@ -291,6 +294,16 @@ test.describe('Settings', () => {
     expect(await page.evaluate((key) => localStorage.getItem(key), SUGGEST_NEAREST_KEY)).toBe('1')
     await lookUp.click()
     await expect(lookUp).toHaveAttribute('aria-checked', 'true')
+  })
+
+  test('Location: a server with no address lookup has no address switch', async ({ page }) => {
+    await scanServer(page)
+    await openHome(page)
+    await openSettings(page)
+    await row(page, 'Location').click()
+    const location = settings(page)
+    await expect(location.getByRole('switch', { name: 'Suggest the nearest place' })).toBeVisible()
+    await expect(location.getByRole('switch', { name: 'Look up street addresses' })).toHaveCount(0)
   })
 
   test('Other devices and About\'s Developer tools in a phone browser', async ({ page }) => {

@@ -165,14 +165,15 @@ test('denied, unknown and late permissions start neither location nor true headi
   assert.deepEqual(f.watches, [])
 })
 
-test('an address lookup accepted after Finish cannot send the retired watch’s location', async (t) => {
+test('an address answer given after Finish is kept while no fix of the walk is sent anywhere', async (t) => {
   const reply = Promise.withResolvers<boolean>()
   let questions = 0
   const f = fixture(t, { consent: {
     answer: () => null,
     ask: () => { questions++; return reply.promise },
   } })
-  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ display_name: 'Test', address: {} }))
+  f.tracker.setAddressLookup({ provider: 'opencage', via: 'companion-hub' })
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}))
   f.walk.begin(Date.now())
   await settle()
   f.watches[0](f.position(19, 3))
@@ -181,13 +182,13 @@ test('an address lookup accepted after Finish cannot send the retired watch’s 
   f.walk.review(true)
   reply.resolve(true)
   await settle()
-  assert.equal(fetch.mock.callCount(), 0)
+  assert.equal(f.tracker.addressLookupAnswer(), true, 'the answer goes with the scan')
   f.walk.review(false)
   await settle()
   f.watches[1](f.position(21, 4))
   await settle()
-  assert.equal(fetch.mock.callCount(), 1, 'the new fix can use the consent given')
-  assert.equal(new URL(fetch.mock.calls[0].arguments[0]).searchParams.get('lat'), '21.000000')
+  assert.equal(questions, 1, 'asked once')
+  assert.equal(fetch.mock.callCount(), 0, 'the server looks the address up after upload, not the phone')
 })
 
 test('iOS background stops both Core Location managers, ignores retired listeners and releases the restarted pair at expiry', async (t) => {

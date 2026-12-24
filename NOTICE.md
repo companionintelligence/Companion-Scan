@@ -136,9 +136,9 @@ and [the APK checks](tests/unit/node/store_builds.test.ts).
 
 - **OpenStreetMap**: the street addresses a scan is named with are OpenStreetMap data,
   © OpenStreetMap contributors, available under the Open Database License (ODbL 1.0).
-  They come from OpenStreetMap's own geocoder (`nominatim.openstreetmap.org`, which the phone asks
-  today) or from OpenCage, whose answers are OpenStreetMap data too. The app credits them under an
-  address wherever one is shown and in Legal notices (`src/geo/osm-credit.ts`).
+  The Scan server gets them from OpenCage, whose answers are OpenStreetMap data. A scan named
+  before wave 32 has one the phone got from OpenStreetMap's own geocoder. The app credits them under
+  an address wherever one is shown and in Legal notices (`src/geo/osm-credit.ts`).
   Copyright and licence: <https://www.openstreetmap.org/copyright>.
 
 ## First-party code

@@ -73,7 +73,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Scan connects to the Scan server you select on your local network to save and open scans.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Scan can save your location with a walkthrough or Place on your Scan server. If you agree to look up an address, Scan sends coordinates to OpenStreetMap Nominatim.</string>
+	<string>Scan can save your location with a walkthrough or Place on your Scan server. If you agree to look up an address, your Scan server sends a position rounded to about 11 m to OpenCage.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Walkthrough videos you record can include sound. Uploading a video sends its sound to your Scan server.</string>
 	<key>NSMotionUsageDescription</key>
