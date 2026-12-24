@@ -74,13 +74,15 @@ test('the Python workers this repo ships are started in a group of their own, wi
 })
 
 test('at its deadline a worker in a group of its own is killed with its child, and the run ends with their output', { skip }, async () => {
+  // The deadline leaves the worker time to start, start its child and print on a busy machine. Killed before it prints,
+  // it leaves no output, which is also what a child left holding the pipe looks like.
   const out = await runWithDeadline(
     process.execPath,
     { args: ['-e', WORKER_WITH_CHILD], processGroup: true, stdin: 'null', stdout: 'piped', stderr: 'piped' },
-    500,
+    10_000,
     5_000,
   )
-  assertStringIncludes(out.timeoutReason ?? '', 'timed out after 500 ms')
+  assertStringIncludes(out.timeoutReason ?? '', 'timed out after 10 s')
   // The child shares the worker's stdout. Output comes back only once the pipe has closed, which is once the child is
   // gone too: without the group, the child would hold it open and the run would return empty after the grace period
   // (wp-j-run-with-deadline.test.ts).
