@@ -74,7 +74,8 @@ change in `meta/` that breaks the probe shows there. The probe's tests test what
 - the Jetpack XR pose conversion, pinned to Jetpack XR's own math classes and to the server's `poseToMatrix` fixture
   (`meta/app/src/test/resources/pose-to-matrix.fixture.json`);
 - the tracking gate;
-- the recording's names and lines, against the server's own source (`server/wp-a-keyframes.ts`);
+- the recording's names and lines against a [shared fixture](../meta/app/src/test/resources/android-xr-keyframe.json).
+  The [server queue test](../tests/unit/server/wp-s-keyframe_queue.test.ts) checks the initial write and retry against the same record.
 - the camera choice, the intrinsics estimate, the pairing (live and after the run) and the statistics.
 
 The Camera2 code is the probe's own. The Quest's `PassthroughCamera` finds its camera by Meta's vendor keys.

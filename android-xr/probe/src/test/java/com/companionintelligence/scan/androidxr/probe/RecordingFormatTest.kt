@@ -15,12 +15,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 class RecordingFormatTest {
 
-    /** The server's keyframe writer, read from the repository (the probe's tests run in android-xr/probe). */
-    private val serverKeyframes: String by lazy { File("../../server/wp-a-keyframes.ts").readText() }
+    // The server suite writes and retries this same depth-free line (wp-s-keyframe_queue.test.ts).
+    private val expectedLine by lazy {
+        val file = requireNotNull(javaClass.getResource("/android-xr-keyframe.json"))
+        Json.parseToJsonElement(file.readText()).jsonObject
+    }
 
     @Test
     fun keyframeFilesAreNamedAsTheServerNamesThem() {
@@ -29,10 +31,7 @@ class RecordingFormatTest {
         assertEquals("kf-01999.jpg", RecordingFormat.keyframeFileName(KeyframeMeta.MAX_INDEX))
         for (i in listOf(0, 7, 1999)) assertTrue(RecordingFormat.KEYFRAME_FILE.matches(RecordingFormat.keyframeFileName(i)))
         assertFalse(RecordingFormat.KEYFRAME_FILE.matches("kf-0001.jpg"))
-        assertTrue(
-            "server/wp-a-keyframes.ts still names its files /^kf-\\d{5}\\.jpg$/",
-            serverKeyframes.contains("export const KEYFRAME_FILE_RE = /^kf-\\d{5}\\.jpg\$/"),
-        )
+        assertTrue(RecordingFormat.KEYFRAME_FILE.matches(expectedLine.getValue("file").jsonPrimitive.content))
     }
 
     @Test(expected = IllegalArgumentException::class)
@@ -42,37 +41,20 @@ class RecordingFormatTest {
 
     @Test
     fun aKeyframesLineIsTheQuestMetaThenWhatTheServerAppends() {
-        // The probe has no depth map. For such a keyframe the server's line is the meta, less the two depth
-        // fields that only the server writes, then file, bytes and receivedAt.
-        assertTrue(
-            "server/wp-a-keyframes.ts still keeps all of the meta but depth and depthDropped",
-            serverKeyframes.contains("const { depth: _depth, depthDropped: _dropped, ...meta } = frame.meta"),
-        )
-        assertTrue(
-            "server/wp-a-keyframes.ts still adds no depth field to a keyframe sent without depth",
-            Regex("""const depthFields: Record<string, unknown> = depth === null\s*\? \{\}\s*:""").containsMatchIn(serverKeyframes),
-        )
-        assertTrue(
-            "server/wp-a-keyframes.ts still appends file, bytes and receivedAt to the meta",
-            // The same record is now serialized on append and passed to the retry writer.
-            // wp-s-keyframe_queue.test.ts verifies its serialized keys on both paths, including
-            // omission of the optional image and depth hashes when the probe sends only a JPEG.
-            serverKeyframes.contains("...meta, ...depthFields, file: frame.name, bytes: frame.bytes.byteLength, receivedAt: Date.now()") &&
-                serverKeyframes.contains("fs.appendFile(jsonl, JSON.stringify(record)") &&
-                serverKeyframes.contains("rewriteFrameRecord(jsonl, frame.name, record)"),
-        )
         val meta = KeyframeMeta(
             index = 3,
             timestampMs = 123_456.789,
             capturedAtUnixMs = 1_763_900_000_123L,
-            pose = RigidPose(Vec3(0.1, 1.6, -0.4), Quat.fromAxisAngle(Vec3.Y, 0.3)),
+            pose = RigidPose(Vec3(0.1, 1.6, -0.4), Quat(0.0, 0.6, 0.0, 0.8)),
             epoch = 1,
-            intrinsics = PinholeIntrinsics(1440.0, 1440.0, 960.0, 540.0, 1920, 1080),
+            intrinsics = PinholeIntrinsics(540.0, 540.0, 960.0, 540.0, 1920, 1080),
             sourceWidth = 1920,
             sourceHeight = 1080,
         ).toJson()
         val line = RecordingFormat.keyframeLine(meta, "kf-00003.jpg", 204_800, 1_763_900_000_456L)
         val parsed = Json.parseToJsonElement(line).jsonObject
+        assertEquals(expectedLine, parsed)
+        assertEquals(expectedLine.keys.toList(), parsed.keys.toList())
         val metaKeys = Json.parseToJsonElement(meta).jsonObject.keys.toList()
         assertEquals(listOf("index", "timestamp", "capturedAt", "pose", "epoch", "scaleMode", "intrinsics"), metaKeys)
         assertEquals(metaKeys + listOf("file", "bytes", "receivedAt"), parsed.keys.toList())
