@@ -1,5 +1,5 @@
 import type { MeasureUnit } from '../viewer/measure-area.ts'
-import type { FloorPlanUnits } from '../world/manifests.ts'
+import type { FloorPlanOpening, FloorPlanUnits } from '../world/manifests.ts'
 import type { ScaleKind } from '../world/scale-mode.ts'
 import { apiUrl, apiCredentials } from '../shared/api-base.ts'
 import { roomSource, type RoomJob, type RoomSource } from './room-job.ts'
@@ -16,6 +16,9 @@ export type Anchor = {
   corners?: number[][]
 }
 export type Plan = {
+  frame?: 'scan' | 'cloud'
+  upAxis?: 'x' | 'y' | 'z'
+  openings?: FloorPlanOpening[]
   units?: FloorPlanUnits
   floorZ: number
   ceilingZ?: number
@@ -154,6 +157,24 @@ export async function listScans() {
           ],
         })
       }
+      // Opening lines are in (x, -z). Only use an explicit scan frame.
+      if (plan?.frame === 'scan' && plan.upAxis === 'y' && plan.units !== 'cloud'
+          && Array.isArray(plan.openings) && plan.openings.length <= 256) {
+        for (const [i, o] of plan.openings.entries()) {
+          if (!o || (o.kind !== 'door' && o.kind !== 'window')) continue
+          if (![o.x1, o.y1, o.x2, o.y2, o.bottomZ, o.topZ].every(Number.isFinite)) continue
+          const width = Math.hypot(o.x2 - o.x1, o.y2 - o.y1)
+          if (width < .01 || o.topZ <= o.bottomZ) continue
+          anchors.push({
+            id: 'opening-' + i, role: 'surface', tag: o.kind.toUpperCase(),
+            nodeName: (o.kind === 'door' ? 'Door ' : 'Window ') + (i + 1),
+            center: [(o.x1 + o.x2) / 2, (o.bottomZ + o.topZ) / 2, -(o.y1 + o.y2) / 2],
+            size: [width, o.topZ - o.bottomZ], rotation: [], boundary: 'extent',
+            corners: [[o.x1, o.bottomZ, -o.y1], [o.x2, o.bottomZ, -o.y2],
+              [o.x2, o.topZ, -o.y2], [o.x1, o.topZ, -o.y1]],
+          })
+        }
+      }
       result.push({
         scaleKind: scan.scaleKind,
         source: roomSource(slug, scan.scanId, scan.filename, entry.jobs),
@@ -162,7 +183,7 @@ export async function listScans() {
         scanId: scan.scanId,
         name: world.name + (entry.scans.length > 1 ? ' · ' + scan.name : ''),
         objects: plan?.objects?.length ?? 0,
-        surfaces: plan?.walls?.length ?? 0,
+        surfaces: anchors.filter(a => a.role === 'surface').length,
         height: plan?.ceilingHeightM ?? 0,
         area: plan?.areaM2 ?? 0,
         plan: plan ?? { floorZ: 0, walls: [], rooms: [] },

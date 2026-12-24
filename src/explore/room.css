@@ -183,3 +183,39 @@
 .page-explore #mask-priorities summary { cursor:pointer; color:var(--mint); padding:8px 0; }
 .page-explore #mask-priorities[open] {flex-basis:100%;}
 .page-explore #mask-priorities p {line-height:1.5; margin:0 0 5px;}
+
+.page-explore #tour {
+  color: var(--fg);
+  background: #081c24;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: clamp(12px, 2vw, 24px);
+  margin: auto;
+  width: min(790px, 96vw);
+  max-height: 94dvh;
+  overflow: auto;
+}
+.page-explore #tour::backdrop { background: #031219e0 }
+#tour canvas { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line) }
+#tour .tour-row:not([hidden]), #tour li { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:10px 0 }
+#tour .tour-row:first-child { margin-top: 0 }
+#tour h2 { margin:0 auto 0 0; font-size:20px }
+#tour fieldset { border:0; border-block:1px solid var(--line); padding:0; min-width:0; margin:0 }
+#tour input, #tour textarea, #tour select { background:#102e38; border:1px solid var(--line); color:inherit; padding:8px; border-radius:8px; max-width:100%; font:inherit; accent-color:var(--mint) }
+#tour input[type=range], #tour-pick, #tour li button:first-child { flex:1; min-width:60px }
+#tour li button:first-child { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; text-align:left }
+#tour ol { margin:0; padding:0 }
+#tour textarea { width:100%; min-height:80px; margin:8px 0; resize:vertical }
+#tour output { font-variant-numeric:tabular-nums; font-size:13px }
+#tour summary { cursor:pointer; color:var(--mint); padding:12px 0 }
+#tour p { margin:0; color:#bed6db; font-size:14px }
+#tour button { min-height:44px; background:#173942; color:#e2f2ee; border-radius:10px; border:1px solid var(--line); padding:8px 12px }
+#tour button:disabled { opacity:.5 }
+#tour button:enabled:hover, #tour li.active button:first-child { border-color:var(--mint) }
+#tour #tour-video:enabled { background:var(--mint); color:#05191f; margin-left:auto }
+
+#tour label { display:inline-flex; align-items:center; min-height:44px; gap:6px }
+#tour input[type=number], #tour select { height:44px }
+#tour input[type=checkbox] { width:18px; height:18px; margin:0 }
+#tour #tour-note { font-size:13px; margin-top:6px }
+#tour p[role=status] { color:var(--mint) }

@@ -19,6 +19,7 @@ import {
 import { planMap, locateCamera } from './map'
 import type { Scene, Section, Shading } from './scene'
 import { timeline, type TimelineState } from './timeline'
+import { openTour } from './tour'
 import { formats } from './exports'
 import type { FieldPosition } from './field'
 
@@ -204,7 +205,10 @@ function updateUrl() {
   } else query.set('view', directory)
   history.replaceState(null, '', '?' + query)
 }
+let closeTour: (() => void) | undefined
 function clear() {
+  closeTour?.()
+  closeTour = undefined
   epoch++
   pending?.abort()
   pending = undefined
@@ -448,6 +452,15 @@ function toggleWalk() {
   )
   viewControls()
 }
+const motionPanel = el('timeline') as HTMLDetailsElement
+function canTour() {
+  return !!scene && !scene.walk.pose && !motionPanel.open && section !== 'ceiling'
+}
+function syncTour() {
+  const tour = controls.querySelector<HTMLButtonElement>('#open-tour')
+  if (tour) tour.hidden = !canTour()
+}
+motionPanel.addEventListener('toggle', syncTour)
 function viewControls() {
   controls.replaceChildren()
   const s = room
@@ -477,6 +490,14 @@ function viewControls() {
         )
         return
       }
+    }
+    if (scene) {
+      const tour = button('Tour', () => {
+        if (scene && canTour()) closeTour = openTour(scene, s)
+      })
+      tour.id = 'open-tour'
+      tour.hidden = !canTour()
+      controls.append(tour)
     }
     const reset = button('Reset', () => {
       if (selected) return choose()
@@ -538,6 +559,7 @@ function viewControls() {
       select.value = section
       select.onchange = () => {
         section = select.value as Section
+        syncTour()
         scene?.section(section)
         scene?.reset(section === 'ceiling' || section === 'full')
       }

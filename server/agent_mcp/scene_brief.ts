@@ -14,19 +14,31 @@ import { practiceInput, practiceOutput } from './scene_practice.ts'
 import { readiness } from './sightings.ts'
 import { describePlaceOutput } from './tool_schemas.ts'
 import { captureSchema, savedCapture } from './capture_diagnostics.ts'
+import { spatialMap } from './spatial_map.ts'
 
 export { briefKind, SCENE_TASKS, type SceneTask }
+
+const tourSeconds = z.number().int().min(8).max(60)
+const tourKinds = z.array(z.string().min(1).max(64)).min(1).max(6)
+const tourInput = z.strictObject({
+  kinds: tourKinds.optional().describe('Distinct categories from this walk’s brief or mapped wall, door and window boundaries, in playback order. Omit to use task order.'),
+  seconds: tourSeconds.optional().describe('Total tour duration in seconds. Defaults to 24.'),
+}).describe('Pass {} with one scan and a spatial key to draft an editor tour. No video is saved or published.')
 
 export const sceneBriefInput = z.strictObject({
   place: z.string().trim().min(1).max(256).optional().describe('Exact Place key from list_places. Omit if only one Place is shared.'),
   scan: z.string().trim().min(1).max(256).optional().describe('Limit evidence to one saved walk by id from describe_place.'),
   practice: practiceInput.optional(),
+  tour: tourInput.optional(),
   task: z.enum(SCENE_TASKS).optional().describe('Choose evidence for a garden poem, pillow fort, workshop review, office inventory, remodel, party layout or recipes. The default is overview.'),
 })
 
 export const sceneBriefOutput = {
   capture: captureSchema.optional().describe('Available for one walk only. Historical diagnostics, never a live feed.'),
   practice: practiceOutput.optional(),
+  tour: z.strictObject({
+    version: z.literal(1), scan: z.string(), place: z.string(), kinds: tourKinds, seconds: tourSeconds,
+  }).optional().describe('Copy just this JSON object to Tour in the editor for this walk. The editor checks the 3D anchors.'),
   notice: z.string(), place: z.string(), scan: z.string().optional(), task: z.enum(SCENE_TASKS),
   readiness: describePlaceOutput.readiness,
   objectCount: figureSchema,
@@ -40,6 +52,24 @@ export const sceneBriefOutput = {
     .describe('Unverified 2D labels only. No link to inventory or a specific 3D object.'),
   floorArea: figureSchema.nullable(), floorCombined: z.enum(['one-scan', 'sum', 'largest', 'none']),
   seats: figureSchema, guidance: z.array(z.string()), notes: z.array(z.string()), nextTools: z.array(z.string()),
+}
+
+/** Only one walk's inventory and valid plan boundaries qualify. No free text or photo-only clues. */
+export function tourForBrief(world: WorldProject, input: ScanInput, brief: ReturnType<typeof sceneBrief>, request: z.infer<typeof tourInput>) {
+  const scan = input.scan.scanId
+  const observed = brief.objects.filter(item => item.scanId === scan && item.kind !== 'object' && briefKind(item.kind) === item.kind)
+  const available = new Set(observed.map(item => item.kind))
+  for (const frame of spatialMap(world, [input], []).frames) {
+    for (const boundary of frame.boundaries) {
+      if (boundary.scan !== scan) continue
+      // A plan segment without vertical extent cannot position an opening in the editor.
+      if (boundary.kind !== 'wall' && boundary.height === null) continue
+      available.add(boundary.kind)
+    }
+  }
+  const kinds = request.kinds ?? [...available].slice(0, 6)
+  if (!kinds.length || new Set(kinds).size !== kinds.length || !kinds.every(kind => available.has(kind))) return null
+  return { version: 1, scan, place: world.shareSlug, kinds, seconds: request.seconds ?? 24 }
 }
 
 // These guide the order of examples. A label match never adds an observation.

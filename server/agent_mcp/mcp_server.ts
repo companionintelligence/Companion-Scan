@@ -24,7 +24,7 @@
  */
 import { registerCompareVisits } from './compare_visits.ts'
 import { practiceForBrief } from './scene_practice.ts'
-import { sceneBrief, sceneBriefInput, sceneBriefOutput } from './scene_brief.ts'
+import { sceneBrief, sceneBriefInput, sceneBriefOutput, tourForBrief } from './scene_brief.ts'
 import { registerSpatialTools } from './spatial_tools.ts'
 import { photoSummary, readiness, searchSightings, searchSightingsInput } from './sightings.ts'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -130,7 +130,9 @@ export interface PlaceSource {
    */
   scans(world: WorldProject): Promise<ScanInput[]>
   /** Revalidate file-backed sightings before a tool releases them. */
-  observationsCurrent?(world: WorldProject, inputs: readonly ScanInput[]): Promise<boolean>
+  observationsCurrent?(world: WorldProject, inputs: readonly ScanInput[], requireSpatialGrant?: boolean): Promise<boolean>
+  /** A spatial key for this exact Place, independent of any other presented keys. */
+  hasSpatialGrant?(world: WorldProject): boolean
   /** The Place's Areas, as people set them up (none for a world that is no Place's). */
   areas(world: WorldProject): Promise<PlaceArea[]>
   /**
@@ -317,9 +319,9 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     const { position: _, ...fields } = entry
     return fields
   }
-  const observedAnswer = async (world: WorldProject, inputs: ScanInput[], value: Record<string, unknown>) => {
+  const observedAnswer = async (world: WorldProject, inputs: ScanInput[], value: Record<string, unknown>, requireSpatialGrant = false) => {
     const result = await answer(source, [world], value)
-    if (source.observationsCurrent && !await source.observationsCurrent(world, inputs)) {
+    if (source.observationsCurrent && !await source.observationsCurrent(world, inputs, requireSpatialGrant)) {
       return refusal('The available photo evidence changed. Start a new query.')
     }
     return result
@@ -386,25 +388,39 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
 
   server.registerTool('scene_brief', {
     title: 'Gather scene evidence for a task',
-    description: 'A compact briefing for one walk or the whole Place. Select one scan for retained photo receipts, tracking changes and rescan guidance. Separates photo clues from counts and flags what to verify. Use for a garden poem, pillow fort, workshop check, inventory, remodel, party or recipe ideas. With a scan id, optional practice rehearses a handoff with hints and retries. No scores or proof of physical readiness.',
+    description: 'A compact briefing for one walk or the whole Place. Select one scan for retained photo receipts, tracking changes and rescan guidance. Separates photo clues from counts and flags what to verify. Use for a garden poem, pillow fort, workshop check, inventory, remodel, party or recipe ideas. With a scan id, optional practice rehearses a handoff with hints and retries. No scores or proof of physical readiness. With a spatial key and one scan, tour drafts a read-only editor plan from inventory and room boundaries.',
     inputSchema: sceneBriefInput,
     outputSchema: sceneBriefOutput,
     annotations: { title: 'Gather scene evidence for a task', ...READ_ONLY },
-  }, async ({ place, scan, task, practice }) => {
+  }, async ({ place, scan, task, practice, tour }) => {
+    if (tour && (!scan || factsOnly || !options.scoped || !source.observationsCurrent)) {
+      return refusal('Choose one saved walk and use a spatial key for its Place to draft a tour.')
+    }
     if (practice && !scan) return refusal('Choose one saved walk for practice using its scan id from describe_place.')
     const world = await resolvePlace(source, place)
     if (place && (typeof world === 'string' || world.shareSlug !== place)) return refusal('Choose the exact Place key from list_places.')
     if (typeof world === 'string') return refusal(world)
+    if (tour && !source.hasSpatialGrant?.(world)) return refusal('Use a spatial key for this Place to draft a tour.')
     const inputs = await source.scans(world)
     const selected = scan ? inputs.filter(input => input.scan.scanId === scan) : inputs
     if (scan && selected.length !== 1) return refusal('Choose a scan id from describe_place for this Place.')
     const brief = sceneBrief(world, selected, task, !factsOnly)
+    const plan = scan && tour ? tourForBrief(world, selected[0]!, brief, tour) : undefined
+    if (plan === null) return refusal('Choose distinct object categories or mapped boundaries recorded in this walk.')
     const exercise = scan && practice ? practiceForBrief(world.shareSlug, scan, brief, practice) : undefined
     if (exercise === null) return refusal('Choose a named category from kinds for this exercise.')
     if (scan) brief.notes.push('Check the scope of follow-up tools. Some cover the entire Place.')
-    return observedAnswer(world, selected, {
+    const result = await observedAnswer(world, selected, {
       place: world.shareSlug, ...(scan ? { scan } : {}), ...brief, ...(exercise ? { practice: exercise } : {}),
-    })
+      ...(plan ? { tour: plan } : {}),
+    }, !!plan)
+    if (plan && !result.isError) {
+      // A redacted id would not resolve in the editor. Never append unredacted JSON as a fallback.
+      const copy = JSON.stringify(result.structuredContent?.tour)
+      if (copy !== JSON.stringify(plan)) return refusal('This walk cannot be identified safely in a tour.')
+      result.content.push({ type: 'text', text: copy })
+    }
+    return result
   })
 
   server.registerTool('search_sightings', {
