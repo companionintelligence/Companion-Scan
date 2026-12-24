@@ -1,8 +1,8 @@
 /**
  * A device's answer to "may this app send something of yours to that host?", kept in localStorage as JSON
  * `{ "host": string, "allowed": boolean }`: one answer for one host under one key. The basemap's question
- * ("show map tiles from this host?", ./basemap-layer.ts) was the first; the reverse geocoder's ("look up the street
- * address there?", ./geocode-consent.ts) is the second, under its own key (wave 14, ticket 0004; F-08). An answer
+ * ("show map tiles from this host?", ./basemap-layer.ts) was the first; the address question ("may the Scan server
+ * look up the street address?", ./geocode-consent.ts) is the second, under its own key (wave 14, ticket 0004; F-08). An answer
  * belongs to the host it named: a different host is asked again.
  *
  * Nothing here throws: unreadable or blocked storage reads as no answer, and a save that storage refuses is lost
