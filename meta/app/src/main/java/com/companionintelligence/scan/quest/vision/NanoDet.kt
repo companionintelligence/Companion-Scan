@@ -23,6 +23,7 @@ internal object NanoDet {
     private val nouns = labels.drop(1).map { it.lowercase() }.toSet()
     fun knownKind(label: String): String? = label.trim().lowercase().takeIf { it in nouns }
 
+    // NanoDet trains on OpenCV images, so the model's planes are blue, green, red, and so are these statistics.
     private val mean = floatArrayOf(103.53f, 116.28f, 123.675f)
     private val std = floatArrayOf(57.375f, 57.12f, 58.395f)
 
@@ -42,9 +43,9 @@ internal object NanoDet {
         }
         sampleRgb(frame, grid.w, grid.h) { x, y, r, g, b ->
             val i = (y + grid.y) * SIDE + grid.x + x
-            out[i] = (r * 255f - mean[0]) / std[0]
+            out[i] = (b * 255f - mean[0]) / std[0]
             out[i + SIDE * SIDE] = (g * 255f - mean[1]) / std[1]
-            out[i + 2 * SIDE * SIDE] = (b * 255f - mean[2]) / std[2]
+            out[i + 2 * SIDE * SIDE] = (r * 255f - mean[2]) / std[2]
         }
         return out
     }

@@ -153,7 +153,7 @@ test('extra Hub accepts only its own private credentials, exact model and HTTPS 
 
 test('/infer preview is opt-in and works while the detailed model is offline', async (t) => {
   // The bundled model sees both strong and marginal boxes in this panorama.
-  const bytes = await readFile(new URL('../../fixtures/simulation/church_meeting_room_4k.jpg', import.meta.url))
+  const bytes = await readFile(new URL('../../fixtures/simulation/glasshouse_interior_4k.jpg', import.meta.url))
   const form = new FormData()
   form.append('image', new Blob([new Uint8Array(bytes)]), 'frame.jpg')
   form.append('mode', 'preview')

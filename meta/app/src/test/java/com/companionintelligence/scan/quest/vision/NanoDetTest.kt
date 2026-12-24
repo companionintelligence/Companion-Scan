@@ -27,7 +27,8 @@ class NanoDetTest {
                 val c = i / (side * side)
                 val y = i / side % side - grid.y
                 val x = i % side - grid.x
-                val v = if (x in 0 until grid.w && y in 0 until grid.h) rgb[(c * grid.h + y) * grid.w + x] else 0f
+                // The model's planes are blue, green, red; the statistics are listed in that order.
+                val v = if (x in 0 until grid.w && y in 0 until grid.h) rgb[((2 - c) * grid.h + y) * grid.w + x] else 0f
                 (v * 255f - mean[c]) / std[c]
             }
             assertSame(storage, NanoDet.input(frame, storage))
