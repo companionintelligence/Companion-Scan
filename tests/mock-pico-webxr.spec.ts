@@ -37,6 +37,71 @@ async function openScanner(page: Page, shell: boolean, server = '', advertised =
   await expect(page.locator('#cant-start-tripod')).toHaveCount(0)
 }
 
+// A PICO 4 Ultra can grant CAMERA without exposing a phone camera to the WebView.
+async function noRegularCamera(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    Object.assign(window, { cameraRequests: 0 })
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => {
+      (window as Window & { cameraRequests?: number }).cameraRequests = 1
+      throw new DOMException('Camera unavailable', 'NotReadableError')
+    } })
+  })
+}
+
+async function importMedia(page: Page, kind: 'video' | 'photos') {
+  const video = kind === 'video'
+  await expect(page.locator('#upload-film')).toHaveCount(0)
+  await expect(page.locator('#upload-intro')).not.toContainText(/Film/i)
+  await expect(page.locator('#upload-gives')).toContainText('no file picker')
+  const choose = async () => {
+    const ready = page.waitForEvent('filechooser')
+    await page.locator('#upload-choose').click()
+    return ready
+  }
+  const cancel = await choose()
+  expect(cancel.isMultiple()).toBe(!video)
+  expect(await cancel.element().getAttribute('capture')).toBeNull()
+  await cancel.element().dispatchEvent('cancel')
+  await expect(page.locator('#upload-none')).toBeVisible()
+  const picker = await choose()
+  const count = video ? 1 : 20
+  await picker.setFiles(Array.from({ length: count }, (_, i) => ({
+    name: video ? 'room.mp4' : 'angle-' + i + '.jpg',
+    mimeType: video ? 'video/mp4' : 'image/jpeg', buffer: Buffer.from('test file'),
+  })))
+  await expect(page.locator('#upload')).toContainText(video ? 'room.mp4' : '20 photos chosen.')
+  await expect(page.locator('#upload-send')).toBeEnabled()
+  expect(await page.evaluate(() => Reflect.get(window, 'cameraRequests'))).toBe(0)
+}
+
+test('PICO Browser keeps media imports available after an AR rejection without reopening the camera', async ({ page }) => {
+  await noRegularCamera(page)
+  await openScanner(page, false)
+  await expect(page.locator('#home-way-tripod')).toHaveCount(0)
+  await page.locator('#cant-start-video').click()
+  await importMedia(page, 'video')
+})
+
+for (const [failure, problem] of [['NotReadableError', 'didnt-start'], ['NotAllowedError', 'camera']] as const) {
+  test(`PICO headset recovery after ${failure} offers imports and practice without retrying a camera`, async ({ page }) => {
+    await noRegularCamera(page)
+    await page.addInitScript(failure => {
+      Object.defineProperty(navigator, 'xr', { value: {
+        isSessionSupported: async () => true,
+        requestSession: async () => { throw new DOMException('Session failed', failure) },
+      } })
+    }, failure)
+    await page.goto('/?ar=webxr&onboarding=0')
+    await page.locator('#start-ar-btn').click()
+    await expect(page.locator('#cant-start')).toHaveAttribute('data-problem', problem)
+    await expect(page.locator('#cant-start-tripod')).toHaveCount(0)
+    await expect(page.locator('#cant-start-simulation')).toBeVisible()
+    await expect(page.locator('#cant-start-photos')).toBeVisible()
+    await expect(page.locator('#cant-start-again')).toBeVisible()
+    expect(await page.evaluate(() => Reflect.get(window, 'cameraRequests'))).toBe(0)
+  })
+}
+
 test('an explicit browser attempt uses only the configured origin and the headset entry point', async ({ page }) => {
   await openScanner(page, true, 'https://scan.example')
   const opened = () => page.evaluate(() => (window as Window & { opened?: string[] }).opened)
@@ -120,6 +185,42 @@ test('the headset first-room screen keeps the photo decision and explains tracki
 
 test.describe('generic Android WebView', () => {
   test.use({ userAgent: 'Mozilla/5.0 (Linux; Android 14; wv) Mobile Safari/537.36 CompanionScan' })
+
+  for (const kind of ['video', 'photos'] as const) {
+    test(`WebXR-only APK imports ${kind} through the system picker after sign-in, with no camera`, async ({ page }) => {
+      await noRegularCamera(page)
+      await page.addInitScript(({ key }) => {
+        localStorage.setItem(key, 'https://scan.example')
+        Object.assign(window, { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android', Plugins: {} } })
+        Object.defineProperty(navigator, 'xr', { value: { isSessionSupported: async () => false } })
+      }, { key: SCAN_SERVER_KEY })
+      await page.route('https://scan.example/**', route => route.abort())
+      await page.route('**/?ar=webxr&firstrun=1', async route => {
+        const response = await route.fetch()
+        const body = (await response.text()).replace('<head>', '<head><meta name="scan-ar-runtime" content="webxr">')
+        await route.fulfill({ response, body })
+      })
+      await page.goto('/?ar=webxr&firstrun=1')
+      await page.locator('.fp-first-room').getByRole('button', { name: 'Other ways to scan' }).click()
+      await expect(page.locator('#home-pico-options')).toBeVisible()
+      await expect(page.locator('#home-way-tripod, #home-use-tripod')).toHaveCount(0)
+      await expect(page.locator('#home-tripod-kept')).toBeHidden()
+      const way = page.locator('#home-way-' + kind)
+      await expect(way).toContainText('Import ' + kind)
+      await way.click()
+      await importMedia(page, kind)
+    })
+  }
+
+  test('phone WebXR query still allows Tripod and Film now', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'xr', { value: { isSessionSupported: async () => false } })
+    })
+    await page.goto('/?ar=webxr&onboarding=0')
+    await expect(page.locator('#home-way-tripod')).toBeVisible()
+    await page.locator('#home-way-video').click()
+    await expect(page.locator('#upload-film')).toBeVisible()
+  })
 
   for (const headset of [false, true]) {
     test(`the WebXR query alone keeps phone guidance, dedicated headset bundle = ${headset}`, async ({ page }) => {

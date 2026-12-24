@@ -68,7 +68,7 @@ import {
   type PendingCapture,
 } from './provider-plumbing.ts'
 import { CameraFrameFeed, unsupportedCameraFeed, type CameraFrame, type CameraFrameOptions, type CameraFrameSubscription } from './camera-frame-feed.ts'
-import { isPicoHeadset } from '../shared/pico.ts'
+import { headsetImportsOnly, isPicoHeadset } from '../shared/pico.ts'
 import { CameraImageReader } from './webxr-camera-image.ts'
 import { intrinsicsFromProjection, intrinsicsProblem } from './fiducial/tag-pose.ts'
 import { XrSessionPanel, shouldShowSessionPanel } from './xr-session-panel.ts'
@@ -326,9 +326,9 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     // contend for the camera.
     const granted = this.liveSession()
     const ownPicture = cameraImageGranted(granted)
-    // PICO Browser can leave a second getUserMedia prompt behind the immersive display indefinitely.
-    // Render the session immediately. Keep its own camera when granted and any scene features it supplies.
-    this._trackingOnly = !ownPicture && granted.interactionMode === 'world-space' && isPicoHeadset(navigator.userAgent)
+    // A second camera prompt can hang behind the immersive display. The dedicated headset APK
+    // may hide its brand. Preserve any XR images granted by the session, otherwise preview poses.
+    this._trackingOnly = !ownPicture && granted.interactionMode === 'world-space' && headsetImportsOnly()
     if (!ownPicture && !this._trackingOnly) {
       const camera = await this.openCompanionCamera(granted)
       this.liveSession(granted)
