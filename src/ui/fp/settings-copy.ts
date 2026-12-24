@@ -63,9 +63,10 @@ export function namingNotWorkingText(name: string): string {
   return `${name} can't name things right now. Scans still save. Things get named once it works again.`
 }
 
-/** Under Companion Memory when the server can't reach it. */
+/** Under Companion Memory when the server can't reach it. A send made then fails and is not tried again
+ * (server/memory_push.ts), so the words send people back to Share. */
 export function memoryNotReachableText(name: string): string {
-  return `${name} can't reach your Memory right now. Sending to Memory waits until it can.`
+  return `${name} can't reach your Memory right now. Sending won't work until it can. Send again from Share once Memory is back.`
 }
 
 /** Under Photos for 3D. The switch carries A04's words when it asks. */
@@ -149,9 +150,13 @@ export function foundOnAccount(server: string | null, memory: boolean): string |
 
 export const LOCATION_COPY = {
   suggest: 'Suggest the nearest place',
-  suggestLine: 'Uses this phone\'s location when you add or switch places.',
+  // Nothing suggests a place yet (Nearby places is a non-goal of 0005). The switch lets a new place be saved where the
+  // phone is (`newPlacePose`, src/main.ts), so its line says that.
+  suggestLine: 'When Scan knows where this phone is, a new place is saved there.',
   lookUp: 'Look up street addresses',
-  lookUpLine: 'Sends an address you type to OpenStreetMap to find it on the map.',
+  // The same yes as the walk's question (src/geo/geocode-consent.ts). With it a scan sends the phone's position to
+  // OpenStreetMap to name its street (src/geo/geo-tracker.ts). Scan has no lookup of a typed address.
+  lookUpLine: 'Sends this phone\'s position to OpenStreetMap during a scan, to name the street.',
 } as const
 
 export const APPEARANCE_COPY = {

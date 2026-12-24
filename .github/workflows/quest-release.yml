@@ -14,8 +14,9 @@ name: Quest Release
 #   certificate is another one, or when the variable is empty: it then prints the key's digest, to set the variable to.
 # Without the keystore secrets nothing is signed, and the sign job says so; with only some it stops.
 #
-# Nothing is uploaded to Meta. Upload the signed APK in the Meta Horizon Developer Dashboard, which is the owner's. The
-# app has not run on a headset (docs/targets/meta-quest.md).
+# Nothing is uploaded to Meta. Upload the signed APK in the Meta Horizon Developer Dashboard, which is the owner's. A
+# Quest 3 test build paired with a Scan server and finished a walk on 2026-12-14, before on-device detection landed
+# (docs/targets/meta-quest.md).
 #
 # Only the sign job sees the secrets. Create the environment (Settings, Environments) with a required reviewer and main
 # as its only deployment branch before adding them: GitHub creates a missing environment on first use, with no

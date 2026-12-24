@@ -53,6 +53,13 @@ function entrypoint({ uid = 0, env = {}, findFails = false, before }: {
   mkdirSync(cwd, { recursive: true })
   before?.(cwd)
   script(join(bin, 'id'), `echo ${uid}`)
+  if (process.platform === 'darwin') {
+    // Debian's realpath -ms normalizes paths without requiring the target to
+    // exist or following symlinks. macOS realpath lacks those options.
+    symlinkSync(process.execPath, join(bin, 'node'))
+    script(join(bin, 'realpath'), `[ "$#" -eq 3 ] && [ "$1" = -ms ] && [ "$2" = -- ] || exit 1
+exec node -e 'console.log(require("node:path").resolve(process.argv[1]))' -- "$3"`)
+  }
   script(join(bin, 'find'), `echo "find $*" >> '${calls}'\n${findFails ? 'echo "chown: changing ownership of $1: Read-only file system" >&2; exit 1' : 'exit 0'}`)
   script(join(bin, 'setpriv'), `echo "setpriv $*" >> '${calls}'\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"`)
   const run = spawnSync('/bin/sh', [SCRIPT, 'sh', '-c', 'echo "command ran: HOME=$HOME USER=$USER"'], {
@@ -242,10 +249,29 @@ test('the Docker image starts the server through the entrypoint, with no USER li
   const stages = dockerfile.split(/^FROM\b.*$/m)
   const server = stages[stages.length - 1] ?? ''
   assert.match(server, /^COPY scripts\/docker-entrypoint\.sh \.\/scripts\/docker-entrypoint\.sh$/m)
-  assert.match(server, /^ENTRYPOINT \["\/bin\/sh", "\/app\/scripts\/docker-entrypoint\.sh"\]$/m)
+  assert.match(server, /^ENTRYPOINT \["\/usr\/bin\/tini", "-s", "--", "\/bin\/sh", "\/app\/scripts\/docker-entrypoint\.sh"\]$/m)
   assert.match(server, /^CMD \["node", "server\/main\.ts"\]$/m)
   assert.match(server, /^WORKDIR \/app$/m, 'the entrypoint reads the default folders from /app, the working folder')
   assert.doesNotMatch(server, /^USER\b/m)
+})
+
+test('the server is not the container\'s first process, so a stop ends it at once and its job runs again after a restart', () => {
+  // As PID 1 the server ignored the SIGTERM it sends itself once its tools are stopped (stopProcessGroupsOnExit), lived
+  // on until Docker killed it 10 s later and recorded the stopped tool's exit (143) as the job's failure in between.
+  const dockerfile = readFileSync(join(ROOT, 'Dockerfile'), 'utf8')
+  const stages = dockerfile.split(/^FROM\b.*$/m)
+  const server = stages[stages.length - 1] ?? ''
+  const entrypoint = /^ENTRYPOINT (\[.*\])$/m.exec(server)?.[1]
+  assert.ok(entrypoint, 'the image has no ENTRYPOINT in the shape this test reads')
+  const argv = JSON.parse(entrypoint) as string[]
+  assert.equal(argv[0], '/usr/bin/tini', 'an init runs first, as PID 1')
+  assert.deepEqual(argv.slice(argv.indexOf('--') + 1), ['/bin/sh', '/app/scripts/docker-entrypoint.sh'], 'then the entrypoint, after the init\'s own options')
+  const installs = /apt-get install[^\n]*/.exec(server)?.[0] ?? ''
+  assert.match(installs, /\btini\b/, 'the init comes from the Debian package installed with ffmpeg and openssl')
+  // The entrypoint still ends in exec, so the init's one child is the server itself and the stop reaches it.
+  const entry = readFileSync(SCRIPT, 'utf8')
+  assert.equal(entry.match(/^\s*exec /gm)?.length, entry.match(/^\s*exec [^\n]*"\$@"/gm)?.length)
+  assert.match(entry, /^exec setpriv --reuid=node --regid=node --init-groups -- "\$@"$/m)
 })
 
 /** A Places registry with one Place, as an earlier image saved it. */
@@ -331,6 +357,20 @@ test('with PROJECTS_FILE set, a projects.json in the app folder is no Places fil
     const run = entrypoint({ env: { PROJECTS_FILE: projects }, before: (cwd) => writeFileSync(join(cwd, 'projects.json'), REGISTRY) })
     assert.equal(run.status, 0, run.out)
     assert.doesNotMatch(run.out, /projects\.json/, `${projects}: ${run.out}`)
+  }
+})
+
+test('the documented docker run keeps every folder of data the server writes on a volume, summaries included', () => {
+  // DEPLOY.md's run kept scans, worlds and the certificate. The walk summaries went with the container when it was replaced.
+  const deploy = readFileSync(join(ROOT, 'docs', 'operations', 'DEPLOY.md'), 'utf8')
+  const run = /```bash\n(docker run -p 8000:8000 -p 8443:8443[\s\S]*?)```/.exec(deploy)?.[1]
+  assert.ok(run, 'DEPLOY.md no longer has the HTTPS docker run in the shape this test reads')
+  const dockerfile = readFileSync(join(ROOT, 'Dockerfile'), 'utf8')
+  const persist = /^# Persist scans[\s\S]*?^#\s+docker run ([^\n]*)$/m.exec(dockerfile)?.[1]
+  assert.ok(persist, 'the Dockerfile no longer says which folders to keep in the shape this test reads')
+  for (const folder of ['/app/scans', '/app/worlds', '/app/summaries']) {
+    assert.match(run, new RegExp(`-v cscan-[a-z]+:${folder}\\b`), `DEPLOY.md keeps ${folder}`)
+    assert.match(persist, new RegExp(`-v [a-z]+:${folder}\\b`), `the Dockerfile names ${folder}`)
   }
 })
 

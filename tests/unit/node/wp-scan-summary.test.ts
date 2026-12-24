@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { rememberSavedScan, savedNews, takeSavedScan, tallyLine, type SavedScan } from '../../../src/ui/scan-summary.ts'
 import { LAST_SAVED_SCAN_KEY } from '../../../src/shared/storage-keys.ts'
+import { NOT_KEPT_LINE } from '../../../src/ui/fp/finish-copy.ts'
 
 const saved = (over: Partial<SavedScan> = {}): SavedScan => ({
   where: 'uploaded', projectId: 'home', areaId: 'living', name: 'Living room', held: 0, ...over,
@@ -84,4 +85,25 @@ test('a room upload does not imply a confirmed sync point', () => {
   assert.match(savedNews(saved({ syncPointStatus: 'rejected' }))!.message, /Living room saved.*could not use the sync point/)
   assert.match(savedNews(saved({ syncPointStatus: 'unconfirmed' }))!.message, /Living room saved.*did not confirm/)
   assert.equal(savedNews(saved({ where: 'queued', syncPointStatus: 'saved' })), null)
+})
+
+// CI-Engineering#614: the outbox said it had no room to keep the scan as Finish's save began, in the status line the
+// phone hides. The save's reload took it away. The toast on the page the save goes to says it.
+test('a scan the server took that the phone had no room to keep says so and asks for space before the next scan', () => {
+  assert.deepEqual(savedNews(saved({ notKept: true })), {
+    message: 'Living room saved. This phone had no room to keep a copy. Free some space before the next scan.',
+    kind: 'warn',
+  })
+  assert.equal(NOT_KEPT_LINE, 'This phone had no room to keep a copy. Free some space before the next scan.')
+  // A scan the phone kept had room for its copy. A save that wasn't sent ends on Finish's sheet.
+  assert.equal(savedNews(saved({ where: 'queued', notKept: true })), null)
+  assert.deepEqual(savedNews(saved({ notKept: true, held: 2 }))?.message,
+    'Living room saved. This phone had no room to keep a copy. Free some space before the next scan. 2 photos for 3D are waiting to send. They\'re deleted if you close the app first.')
+})
+
+test('Finish\'s save takes the outbox\'s not-kept word while it sends and only an upload carries it to the toast', () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  assert.match(main, /const sending = \{ notKept: false \}\n\s*finishSending = sending\n\s*let outcome: FinishOutcome\n\s*try \{\n\s*outcome = await sendWalk\(sheet, \(\) => \{ void leaveSending\(ended\) \}, review\)\n\s*\} finally \{\n\s*finishSending = null\n\s*\}\n\s*ended\.notKept = sending\.notKept\n/)
+  assert.match(main, /\.\.\.\(end\.notKept && where === 'uploaded' \? \{ notKept: true \} : \{\}\),/)
+  assert.match(main, /if \(finishSending && notice\.type === 'offline-queue-failed'\) finishSending\.notKept = true\n\s*else sayOutboxNews\(notice\)/)
 })

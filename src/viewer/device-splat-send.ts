@@ -63,14 +63,22 @@ function short(value: unknown): string {
 }
 
 /**
+ * Where sign-in is off: the owner token of the scan's world would let the send in, but nothing there gives anyone the
+ * owner's link. Share gives a caller only the links at or below its own role, which on an open install is an editor's
+ * (server/world/world_access.ts). With sign-in on, any allowlisted account may send a scan that records no owner its
+ * splat.
+ */
+const SPLAT_NEEDS_SIGN_IN = 'Sending a scan its splat needs sign-in, which is off on this server. Once it is on, sign in with your Companion Account, then send it again.'
+
+/**
  * What a 401 says, by the credential the server says is missing (server/main.ts deviceSplatOwnerGate, and the session
  * guard in front of it), so that what it asks for can work in the mode the server is in. With sign-in on, the session:
  * an owner's link cannot help there, as a URL token never counts for a POST. With sign-in off, the owner token of the
- * scan's world, which the owner's link carries: there is no signing in.
+ * scan's world, which nothing there hands out: {@link SPLAT_NEEDS_SIGN_IN}.
  */
 function missingCredentialText(code: unknown): string {
   if (code === 'needs-session') return 'Only the scan\'s owner can send it a splat. Sign in with your Companion Account, then send it again.'
-  if (code === 'needs-owner-token') return 'Only the scan\'s owner can send it a splat. Open the scan with its owner\'s link, then send it again.'
+  if (code === 'needs-owner-token') return SPLAT_NEEDS_SIGN_IN
   return 'Only the scan\'s owner can send it a splat, and the server did not take this send as the owner\'s.'
 }
 
@@ -94,6 +102,9 @@ export function sendRefusalText(status: number, body: unknown): string {
   if (status === 403 && (body as { code?: unknown } | null)?.code === 'not-owner') {
     return 'Only the Companion Account that made this scan can send it a splat. Sign in with that account, then send it again.'
   }
+  // A `role` comes with the world's refusal of a lower link (server/world/world_access.ts worldRoleDenial). The owner
+  // gate asks the world only with sign-in off.
+  if (status === 403 && typeof (body as { role?: unknown } | null)?.role === 'string') return `This link isn't the scan owner's. ${SPLAT_NEEDS_SIGN_IN}`
   if (status === 403) return 'Only the scan\'s owner can send it a splat, and this link is not the owner\'s.'
   if (status === 404) return 'The server no longer has this scan.'
   if (status === 408) return stoppedUploadText((body as { code?: unknown } | null)?.code)

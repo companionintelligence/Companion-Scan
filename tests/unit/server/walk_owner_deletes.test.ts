@@ -9,6 +9,10 @@
  *     first allowlisted account) is no exception. A record that names no owner is every allowlisted account's.
  *   - ?withScans=1 by the walk's owner leaves a scan another account made that names the walk.
  *   - DELETE /scans?confirm=delete-all, which clears every account's scans, is the server's owner's alone.
+ *   - A job on one scan (POST /worlds/:slug/jobs with a `scanId` it works on) is the scan's owner's to start, as deleting
+ *     it is, whatever role the Place gives the account or a link: a link with no session names no account. A whole-world
+ *     job is not asked. So is POST /scans/:filename/optimize. POST /takes/:takeId/sync is the walk's owner's, for the
+ *     walk it writes the report to.
  *   - So is DELETE /projects/:id. A Place records no account that made it: the server's owner owns every Place, as
  *     GET /projects tells the apps (Project.access). The others edit them. Another account is refused before anything
  *     is counted, also for a Place it made itself and with the Place's owner link beside its session. The Place keeps
@@ -86,6 +90,25 @@ function uploadSummary(server: RunningServer, sessionId: string, bearer?: string
 }
 
 const summariesOf = (server: RunningServer, id: string) => fs.readdir(`${server.summariesDir}/${id}`).catch(() => [])
+
+/** A scan of the default world that records `owner` (or none): big enough to be listed there. Its row's scanId. */
+async function listedScan(server: RunningServer, name: string, owner: typeof ownerA | null, bearer: string): Promise<string> {
+  await fs.writeFile(`${server.scansDir}/${name}.glb`, new Uint8Array(600))
+  await fs.writeFile(`${server.scansDir}/${name}.json`, JSON.stringify(owner ? { name, owner } : { name }))
+  const read = await server.get('/worlds/default', { bearer })
+  const row = read.json<{ scans: Array<{ scanId: string; filename: string }> }>().scans.find((scan) => scan.filename === `${name}.glb`)
+  assert(row, `${name} is a scan of the default world: ${read.status} ${read.text}`)
+  return row.scanId
+}
+
+/** A walk opened by `bearer` (or with no session) as member `clientId` of take `takeId`. Its id. */
+async function openTakeWalk(server: RunningServer, takeId: string, clientId: string, bearer?: string): Promise<string> {
+  const opened = await server.post('/sessions', { takeId, clientId }, bearer ? { bearer } : {})
+  assertEquals(opened.status, 201, opened.text)
+  return opened.json<{ sessionId: string }>().sessionId
+}
+
+const syncOffsetOf = async (server: RunningServer, id: string) => (await record(server, id))['syncOffset']
 
 const glbsIn = async (server: RunningServer) => (await fs.readdir(server.scansDir)).filter((name) => name.endsWith('.glb')).sort()
 
@@ -266,6 +289,86 @@ test('sign-in on: delete-all is the server\'s owner\'s alone', async () => {
     assertEquals(cleared.status, 200, why(cleared))
     assertEquals(await exists(`${server.scansDir}/uploaded-b.glb`), false, 'the server\'s owner cleared it')
     assertEquals(await exists(`${server.sessionsDir}/${id}`), false)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('sign-in on: a job on a scan is its owner\'s to start, whatever the Place lets the account or a link do', async () => {
+  const server = await startServer(SIGN_IN_TWO_ACCOUNTS)
+  const why = (reply: Reply) => `${reply.status} ${reply.text}\n${server.log()}`
+  try {
+    const a = await companionSession()
+    const b = await companionSession(OTHER)
+    const scanA = await listedScan(server, 'scan-a', ownerA, b)
+    const scanB = await listedScan(server, 'scan-b', ownerB, b)
+    const unowned = await listedScan(server, 'unowned', null, b)
+    const { editor } = await defaultWorldTokens(server)
+    const jobs = async () => (await server.get('/worlds/default/jobs', { bearer: a })).json<Array<{ type: string; scanId?: string }>>()
+    const before = (await jobs()).length
+
+    // B is an editor of every Place, and the Place's editor link is anyone's who holds it. Neither starts work on A's scan.
+    // Nor does A, the server's owner, on B's: no account reaches past a scan's owner, as for deleting it.
+    for (const [scanId, opts, who] of [
+      [scanA, { bearer: b }, 'B'],
+      [scanA, { token: editor }, 'the editor link'],
+      [scanB, { bearer: a }, 'A, the server\'s owner'],
+    ] as const) {
+      for (const type of ['memory-push', 'semantic-pass', 'extract-layers']) {
+        const refused = await server.post('/worlds/default/jobs', { type, scanId }, opts)
+        assertEquals([refused.status, refused.json<{ error: string }>().error], [403, 'Only the owner of this scan can start a job on it.'], `${who}, ${type}: ${why(refused)}`)
+        assert(!refused.text.includes('@'), 'the refusal does not say whose it is')
+      }
+    }
+    assertEquals((await jobs()).length, before, 'no job was stored')
+    const optimized = await server.post('/scans/scan-a.glb/optimize', {}, { bearer: b })
+    assertEquals([optimized.status, optimized.json<{ error: string }>().error], [403, 'Only the owner of this scan can start a job on it.'], why(optimized))
+    assertEquals((await server.post('/scans/scan-a.glb/optimize', {}, { bearer: a })).status, 202)
+
+    // Each owner starts work on its own scan, and every account on a scan that records no owner. A whole-world job sent
+    // with another account's scan selected is not work on that scan.
+    for (const [scanId, bearer, type] of [
+      [scanA, a, 'semantic-pass'],
+      [scanB, b, 'extract-layers'],
+      [unowned, b, 'semantic-pass'],
+      [scanA, b, 'export-world'],
+    ] as const) {
+      const queued = await server.post('/worlds/default/jobs', { type, scanId }, { bearer })
+      assertEquals(queued.status, 202, `${type} on ${scanId}: ${why(queued)}`)
+    }
+  } finally {
+    await server.stop()
+  }
+})
+
+test('sign-in on: a walk\'s clock offset in a take is reported by the walk\'s owner alone', async () => {
+  const server = await startServer(SIGN_IN_TWO_ACCOUNTS)
+  const why = (reply: Reply) => `${reply.status} ${reply.text}\n${server.log()}`
+  try {
+    const a = await companionSession()
+    const b = await companionSession(OTHER)
+    const take = 'take-owners'
+    const walkA = await openTakeWalk(server, take, 'client-a', a)
+    const walkB = await openTakeWalk(server, take, 'client-b', b)
+    const sync = (clientId: string, offsetMs: number, sampleCount: number, bearer: string) =>
+      server.post(`/takes/${take}/sync`, { clientId, offsetMs, sampleCount }, { bearer })
+
+    const own = await sync('client-a', 10, 8, a)
+    assertEquals(own.status, 200, why(own))
+    // Each member of the take sees the others' phone ids, as GET /takes/:takeId lists them. That names no walk of B's.
+    const roster = await server.get(`/takes/${take}`, { bearer: b })
+    assertEquals(roster.json<{ sessions: Array<{ clientId: string }> }>().sessions.map((s) => s.clientId).sort(), ['client-a', 'client-b'])
+
+    for (const [clientId, bearer, who] of [['client-a', b, 'B'], ['client-b', a, 'A, the server\'s owner']] as const) {
+      const refused = await sync(clientId, 5000, 1, bearer)
+      assertEquals([refused.status, refused.json<{ error: string }>().error], [403, 'Only the owner of this walk can report its clock offset.'], `${who}: ${why(refused)}`)
+    }
+    assertEquals(await syncOffsetOf(server, walkA), { offsetMs: 10, sampleCount: 8 }, 'A\'s walk keeps its own offset')
+    assertEquals(await syncOffsetOf(server, walkB), undefined, 'and B\'s has none from A')
+
+    const theirs = await sync('client-b', 12, 6, b)
+    assertEquals([theirs.status, theirs.json<{ reportedCount: number }>().reportedCount], [200, 2], why(theirs))
+    assertEquals(await syncOffsetOf(server, walkB), { offsetMs: 12, sampleCount: 6 })
   } finally {
     await server.stop()
   }
@@ -638,6 +741,20 @@ for (const [mode, env] of [['sign-in off', {}], ['WORLD_STRICT_AUTH=1 alone', { 
       const finalized = await server.post(`/sessions/${mine}/finalize`, { glbFilename: 'scan-b.glb' })
       assertEquals(finalized.status, 200, why(finalized))
       assertEquals((await record(server, mine))['glbFilename'], 'scan-b.glb')
+      // A job on a scan and a take's clock report, for records that name an owner, by a request that names no account.
+      // Last, as a job it starts would hold up the delete-all above.
+      await fs.writeFile(`${server.scansDir}/listed-a.glb`, new Uint8Array(600))
+      await fs.writeFile(`${server.scansDir}/listed-a.json`, JSON.stringify({ owner: ownerA }))
+      const row = (await server.get('/worlds/default', editor)).json<{ scans: Array<{ scanId: string; filename: string }> }>()
+        .scans.find((scan) => scan.filename === 'listed-a.glb')
+      assert(row, 'listed-a is a scan of the default world')
+      const queued = await server.post('/worlds/default/jobs', { type: 'semantic-pass', scanId: row.scanId }, editor)
+      assertEquals(queued.status, 202, why(queued))
+      const timed = await openTakeWalk(server, 'take-open', 'client-open')
+      await fs.writeFile(`${server.sessionsDir}/${timed}/session.json`, JSON.stringify({ ...await record(server, timed), owner: ownerA }))
+      const reported = await server.post('/takes/take-open/sync', { clientId: 'client-open', offsetMs: 4, sampleCount: 3 })
+      assertEquals(reported.status, 200, why(reported))
+      assertEquals(await syncOffsetOf(server, timed), { offsetMs: 4, sampleCount: 3 })
     } finally {
       await server.stop()
     }

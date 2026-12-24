@@ -13,7 +13,7 @@
  * with every directory it writes in a temp folder and the mock inference engine, and talks to it
  * over HTTP. That is the route as wired: the middleware, the guard and the handler together.
  */
-import { assert, assertEquals, assertNotEquals } from './assert.ts'
+import { assert, assertEquals, assertFalse, assertNotEquals } from './assert.ts'
 import { signSession } from '../../../server/portal_auth.ts'
 import { REPO_ROOT } from '../../../server/repo-root.ts'
 import * as fs from 'node:fs/promises'
@@ -187,12 +187,18 @@ async function startServer(env: Record<string, string>): Promise<RunningServer> 
  */
 async function worldTokens(server: RunningServer, slug: string): Promise<Record<string, string>> {
   let read = await server.get('/worlds/default')
-  if (read.status === 401) read = await server.get('/worlds/default', { bearer: await signedInSession() })
-  assertEquals(read.status, 200, `GET /worlds/default should create the default world: ${read.text}`)
+  const signIn = (JSON.parse((await server.get('/authenticate/status')).text) as { enabled: boolean }).enabled
+  if (read.status === 401 && signIn) read = await server.get('/worlds/default', { bearer: await signedInSession() })
+  // SCAN_REQUIRE_AUTH=1 with sign-in off refuses the read too and has no session to make it with. The read makes the world
+  // all the same: its file is what this needs.
+  if (signIn || read.status !== 401) assertEquals(read.status, 200, `GET /worlds/default should create the default world: ${read.text}`)
   type Members = { members: Array<{ role: string; token: string; memberId: string }> }
   const world = JSON.parse(await fs.readFile(`${server.worldsDir}/default.json`, 'utf8')) as Members & Record<string, unknown>
   if (slug !== 'default') {
-    assertEquals((await server.get(`/worlds/${slug}`)).status, 404, `a read does not make ${slug}`)
+    // Where the session guard is on, a request with no credential gets its 401 before any world is looked for, so it is the
+    // file that says the read made nothing.
+    assert([401, 404].includes((await server.get(`/worlds/${slug}`)).status), `a read of ${slug} finds no world`)
+    assertFalse(await fs.access(`${server.worldsDir}/${slug}.json`).then(() => true, () => false), `a read does not make ${slug}`)
     world.worldId = `world-${slug}`
     world.shareSlug = slug
     world.jobs = []

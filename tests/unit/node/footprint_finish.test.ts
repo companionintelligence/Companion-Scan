@@ -32,7 +32,7 @@ import {
 } from '../../../src/ui/fp/finish-copy.ts'
 import { openFinishSheet, type FinishDeps, type FinishFacts } from '../../../src/ui/fp/finish-sheet.ts'
 import { roomChips, roomNamed, startingName, suggestRoomName } from '../../../src/ui/fp/room-name.ts'
-import { openScansOnPhone, outboxRowState, rowRefused, rowTooLarge, waitingRows } from '../../../src/ui/fp/scans-on-phone.ts'
+import { openScansOnPhone, outboxRowState, rowGoesLater, rowRefused, rowTooLarge, waitingRows } from '../../../src/ui/fp/scans-on-phone.ts'
 import { asDocument, FakeDocument, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
 
 function page() {
@@ -434,6 +434,16 @@ test("a waiting scan's state is said in the design's words", () => {
   }
   assert.equal(outboxRowState(row({ state: 'uploading' }), 'beta-red'), 'Sending.')
   assert.deepEqual(waitingRows([row({ localId: 'a', createdAt: 1 }), row({ localId: 'b', createdAt: 2 }), row({ localId: 'c', state: 'synced' })]).map((r) => r.localId), ['b', 'a'])
+})
+
+test('Home counts a scan with no server and account as staying on this phone, never as waiting to send', () => {
+  const home = { server: 'https://home.example', subject: null }
+  for (const state of ['local', 'queued', 'uploading', 'failed'] as const) {
+    assert.equal(rowGoesLater(row({ state, destination: home })), true, state)
+    assert.equal(rowGoesLater(row({ state, reason: 'Original server or account unknown. This scan stays on this device.' })), false, state)
+  }
+  assert.equal(rowGoesLater(row({ state: 'synced', destination: home })), false)
+  assert.deepEqual(waitingRows([row({ localId: 'kept' }), row({ localId: 'bound', destination: home })]).map((r) => r.localId).sort(), ['bound', 'kept'], 'this page still lists both')
 })
 
 test('a save the server answered and refused ends on A17e; one waiting for a connection, a sign-in or an answer on A17d', () => {

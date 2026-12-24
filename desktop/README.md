@@ -135,9 +135,9 @@ then, and is unit-tested only ([the run](../docs/testing/DEVICE_TESTING.md#simul
 ## Solve on this Mac
 
 On a Mac with Apple silicon and macOS 15 or later, the editor can train a 3D Gaussian splat
-from a scan's captured session on the Mac's GPU: **Layers → Splat tools → On this Mac →
-Solve on this Mac**. The scan's camera frames must be on the server (a capture with the
-camera stream on), posed by the capture.
+from a scan's captured session on the Mac's GPU: on the selected scan's page, **Advanced** >
+**Splat tools** > **On this Mac** > **Solve on this Mac**. The scan's camera frames must be on
+the server (a capture with the camera stream on), posed by the capture.
 
 1. The editor reads the scan's frame list (`GET /worlds/:slug/frames/:scanId?limit=2000`),
    takes one tracking epoch and at most 600 frames spread evenly

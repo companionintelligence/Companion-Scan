@@ -434,7 +434,7 @@ test('every native and subsystem test suite has a workflow job, and every such w
   assert.match(quest, /working-directory: meta\n {8}run: \.\/gradlew :app:assembleDebug --no-daemon/, 'and its build')
   // The Android XR probe compiles eight of the Quest app's files from meta/ (android-xr/quest-shared), so a change there
   // must keep its build passing too: its tests and its APK run in the same workflow, in a job of their own.
-  assert.match(quest, /\n {2}android-xr:\n[\s\S]*?working-directory: android-xr\n {8}run: \.\/gradlew :probe:testDebugUnitTest --no-daemon/, "the Android XR probe's JVM tests")
+  assert.match(quest, /\n {2}android-xr:\n[\s\S]*?run: node --test tests\/unit\/server\/wp-s-keyframe_queue\.test\.ts\n[\s\S]*?working-directory: android-xr\n {8}run: \.\/gradlew :probe:testDebugUnitTest --no-daemon/, 'the server writer and Android XR probe both check the recording')
   assert.match(quest, /working-directory: android-xr\n {8}run: \.\/gradlew :probe:assembleDebug --no-daemon[\s\S]*?name: scan-androidxr-probe-debug-apk/, 'and its APK, kept')
   // In the developer build only. The release job gets them once a desktop-build run has passed them: until then a step that
   // has never run would sit between the installers and the release.
@@ -611,6 +611,9 @@ test('Server CI runs the pipeline smoke test after the server suite, and every f
   const suite = job.indexOf('\n        run: npm run test:server\n')
   const smoke = job.indexOf('\n      - name: Pipeline smoke test\n        run: npm run smoke:pipeline\n')
   assert.ok(suite > 0, 'the job runs the server suite')
+  const workers = stepNamed(job.slice(0, suite), 'Prepare floor plans and video ingest')
+  assert.doesNotMatch(workers, /continue-on-error|\n {8}if:/)
+  assert.match(workers, /python3 -c 'import numpy;[\s\S]*\n +ffmpeg -version\n +ffprobe -version/)
   assert.ok(smoke > suite, 'and the pipeline smoke test after it')
   assert.doesNotMatch(stepNamed(job, 'Pipeline smoke test'), /continue-on-error|\n {8}if:/, 'whose failure fails the job')
 

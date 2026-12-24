@@ -7,6 +7,8 @@ import {
   dimensions,
   footprint,
   matches,
+  libraryNote,
+  directoryNote,
   label,
   type Space,
   type Anchor,
@@ -82,6 +84,17 @@ test('search works across spaces, object names and original native categories', 
   assert.deepEqual(matches(data, 'unidentified').hits, [item])
   assert.equal(label(item), 'Unidentified object 1')
   assert.equal(matches(data, 'counter').visible, false)
+})
+test('"No matches" waits for a search: an empty list with nothing typed says nothing was saved instead', () => {
+  assert.equal(libraryNote(0, ''), null, 'a server with no spaces, before anything is typed')
+  assert.equal(libraryNote(0, '   '), null, 'spaces typed into the box are not a search')
+  assert.equal(libraryNote(0, 'sofa'), 'No matches. Try a room name, wall or table.')
+  assert.equal(libraryNote(2, 'kitchen'), null, 'a search that found spaces')
+  assert.equal(libraryNote(2, ''), null)
+  assert.equal(directoryNote('objects', 0, ''), 'No saved spaces found.')
+  assert.equal(directoryNote('surfaces', 3, ''), 'No surfaces in these spaces.')
+  assert.equal(directoryNote('objects', 3, ' sofa '), 'No matches. Try another search or choose a space.')
+  assert.equal(directoryNote('objects', 0, 'sofa'), 'No matches. Try another search or choose a space.')
 })
 test('dimensions preserve original axes and a point is not assigned a size', () => {
   assert.equal(dimensions(chair), '0.90 × 0.60 × 0.50 m')

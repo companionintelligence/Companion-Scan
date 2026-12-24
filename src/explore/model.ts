@@ -69,6 +69,17 @@ export function matches(space: Space, q: string) {
   const hits = space.anchors.filter((a) => match(label(a), q) || match(a.tag, q))
   return { whole, hits, visible: whole || hits.length > 0 }
 }
+/** The line under the search list, or none. An empty list before anything is typed means nothing is saved yet, which
+ *  the main column already says, so the "No matches" line waits for a search that found nothing. */
+export const libraryNote = (shown: number, q: string) =>
+  shown || !q.trim() ? null : 'No matches. Try a room name, wall or table.'
+/** What an empty All objects or All surfaces list says: "No matches" only after a search. */
+export const directoryNote = (kind: 'objects' | 'surfaces', spaces: number, q: string) =>
+  q.trim()
+    ? 'No matches. Try another search or choose a space.'
+    : spaces
+      ? 'No ' + kind + ' in these spaces.'
+      : 'No saved spaces found.'
 
 async function json<T>(url: string, server = false): Promise<T> {
   const res = await fetch(server ? apiUrl(url) : url, {

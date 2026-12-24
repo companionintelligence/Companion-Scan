@@ -50,6 +50,26 @@ test('room questions separate live plane fragments, missing tracking and whole a
   assert.match((await ask(fx, 'How many of those now?', live, [user('How many walls?')])).answer, /4 wall planes/)
 })
 
+test('a count while tracking is lost asks for tracking back instead of calling the item missed', async t => {
+  const fx = await startSceneFixture()
+  t.after(fx.stop)
+  // Scan for Quest sends no tags at all while tracking is lost.
+  const lost = { observations: [], tracking: false, photos: 0, planes: null, truncated: false }
+  const chairs = await ask(fx, 'How many chairs are there?', lost)
+  assert.equal(chairs.mode, 'evidence')
+  assert.equal(chairs.answer, 'Tracking is lost, so I have no live tags to count. Recover tracking first.')
+  assert.equal((await ask(fx, 'How many walls are there?', lost)).answer, 'I don’t have live plane counts. Recover tracking first.')
+  // A list kept from before the loss still counts, but tracking comes first.
+  const kept = { ...walk([row('table')]), tracking: false, planes: null }
+  assert.equal((await ask(fx, 'How many chairs are there?', kept)).answer,
+    'There is no “chair” match in the current list. It may have been missed. Recover tracking first, then try another angle.')
+  assert.match((await ask(fx, 'How many tables are there?', kept)).answer, /^I found 1 match for “table”/)
+  // While tracking, a chair the camera hasn't tagged keeps the usual answer.
+  assert.equal((await ask(fx, 'How many chairs are there?', walk([row('table')]))).answer,
+    'There is no “chair” match in the current list. It may have been missed. Try another angle.')
+  assert.equal(fx.requests.length, 0)
+})
+
 test('workshop questions offer the actual detected subtype without assuming one from a generic tag', async t => {
   const fx = await startSceneFixture()
   t.after(fx.stop)

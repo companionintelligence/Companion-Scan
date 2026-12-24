@@ -1,7 +1,8 @@
 /**
  * Tripod (A27, docs/factory/29-footprint-redesign/0014): the words against the design, the page's steps, the stepper,
  * the distance field, the sender's answers and its body, and the page itself over a fake camera, store and server:
- * three spots with a distance, Discard, Continue later, Send, refused, not answering, a kept capture and a read-only page.
+ * three spots with a distance, Discard, Continue later, Send, refused, too big, busy, not answering, a kept capture and a
+ * read-only page.
  */
 import test, { afterEach } from 'node:test'
 import assert from 'node:assert/strict'
@@ -15,6 +16,7 @@ import {
   type IngestRequest,
   type IngestXhr,
 } from '../../../src/capture/ingest-send.ts'
+import { cameraRefusal, sweepEndNotice } from '../../../src/capture/sweep-cadence.ts'
 import { newSpotKey, tripodMetaOf } from '../../../src/capture/tripod-persistence.ts'
 import { readServerStages } from '../../../src/shared/server-capabilities.ts'
 import { TRIPOD_SEEN_KEY } from '../../../src/shared/storage-keys.ts'
@@ -52,6 +54,7 @@ import {
   TRIPOD_COPY,
   tripodRow,
 } from '../../../src/ui/fp/tripod-copy.ts'
+import { busyServer, tooBig } from '../../../src/ui/fp/upload-copy.ts'
 import type { Project } from '../../../src/world/types.ts'
 import { asDocument, FakeDocument, FakeEvent, FakeHistory } from '../../support/fake-dom.ts'
 
@@ -261,6 +264,8 @@ interface Rig {
   history: FakeHistory
   host: TripodHost
   frame(count?: number): void
+  /** The camera stopping by itself, with the line the sweep says for it. */
+  end(notice: string | null): void
   saves: Array<{ meta: Record<string, unknown>, spot?: { id: string, files: File[] } }>
   deleted: string[]
   cleared: number
@@ -274,7 +279,7 @@ interface Rig {
   camera: string[]
 }
 
-function rig(options: { aimRefused?: string, canBuild?: boolean | null, readOnly?: boolean, kept?: { meta: unknown, banks: Array<{ id: string, files: File[] }> } | null, seen?: boolean } = {}): Rig {
+function rig(options: { aimRefused?: string, startRefused?: string, canBuild?: boolean | null, readOnly?: boolean, kept?: { meta: unknown, banks: Array<{ id: string, files: File[] }> } | null, seen?: boolean } = {}): Rig {
   const fakeDoc = new FakeDocument()
   const history = new FakeHistory()
   let events: TripodCameraEvents | null = null
@@ -295,6 +300,10 @@ function rig(options: { aimRefused?: string, canBuild?: boolean | null, readOnly
     camera: [],
     frame(count = 1) {
       for (let i = 0; i < count; i += 1) events?.onFrame(new File([`photo ${photo++}`], `p${photo}.jpg`, { type: 'image/jpeg' }))
+    },
+    end(notice) {
+      running = false
+      events?.onEnded(notice)
     },
     host: null as unknown as TripodHost,
   }
@@ -317,8 +326,9 @@ function rig(options: { aimRefused?: string, canBuild?: boolean | null, readOnly
           return options.aimRefused ?? null
         },
         start: async (_preview, spot) => {
-          running = true
           r.camera.push(`start ${spot}`)
+          if (options.startRefused) return options.startRefused
+          running = true
           return null
         },
         stop: () => {
@@ -527,6 +537,48 @@ test('a camera that was refused leaves the preview out and is asked for again on
   assert.equal(ui.el.querySelector('#tripod-frame') === null, false, 'it opened this time')
 })
 
+test("a camera refused at Start turning: its line names buttons the page shows, and Spot done then Turn again asks again", async () => {
+  const refusal = cameraRefusal('denied')
+  const r = rig({ startRefused: refusal })
+  const ui = open(r)
+  await ui.page.restored
+  ui.tap('tripod-start')
+  await settle()
+  const labels = () => ui.el.querySelectorAll('.fp-btn-label').map((label) => label.textContent)
+  assert.equal(ui.text('tripod-say'), TRIPOD_COPY.turningHead)
+  for (const label of [TRIPOD_COPY.gallery, TRIPOD_COPY.spotDone]) {
+    assert.ok(refusal.includes(label), `the line names ${label}`)
+    assert.ok(labels().includes(label), `${label} is on the page: ${labels().join(', ')}`)
+  }
+  ui.tap('tripod-spot-done')
+  await settle()
+  assert.equal(ui.text('tripod-say'), TRIPOD_COPY.nothingHead)
+  assert.ok(refusal.includes(TRIPOD_COPY.turnAgain), 'the line names Turn again')
+  assert.deepEqual(ui.pins(), [TRIPOD_COPY.turnAgain, TRIPOD_COPY.later])
+  ui.tap('tripod-start')
+  await settle()
+  assert.deepEqual(r.camera.filter((step) => step.startsWith('start')), ['start 1', 'start 1'], 'Turn again asks for the camera again')
+})
+
+test('a camera that stops by itself leaves the turn going, with the Spot done its line names', async () => {
+  const r = rig()
+  const ui = open(r)
+  await ui.page.restored
+  ui.tap('tripod-start')
+  await settle()
+  r.frame(64)
+  const line = sweepEndNotice('full', 64)!
+  r.end(line)
+  await settle()
+  assert.equal(ui.text('tripod-say'), TRIPOD_COPY.turningHead, 'the camera stopping is not someone saying the spot is done')
+  assert.ok(line.includes(TRIPOD_COPY.spotDone), line)
+  assert.deepEqual(ui.pins(), [TRIPOD_COPY.spotDone, TRIPOD_COPY.later])
+  ui.tap('tripod-spot-done')
+  await settle()
+  assert.equal(ui.text('tripod-say'), spotDoneMove(1))
+  assert.equal(r.saves.at(-1)?.spot?.files.length, 64, 'the spot keeps what the camera took')
+})
+
 test('aiming closes the camera while the app is in the background and opens it again after', async () => {
   const r = rig()
   const ui = open(r)
@@ -654,6 +706,55 @@ test('a refused send keeps the spots and says to add one; no answer shows Try ag
   r.online[0]!()
   await settle()
   assert.equal(r.sends.length, 3, 'back online: sent again by itself')
+  r.sends[2]!.answer({ kind: 'sent', scanId: 'c', sessionId: 's', frameCount: 12, droppedBlurry: 0 })
+  await settle()
+  assert.equal(ui.page.open, false)
+})
+
+test('too big says to choose fewer, not to add a spot, until a spot is discarded; busy shows Try again and waits for it', async () => {
+  const r = rig()
+  const ui = open(r)
+  await ui.page.restored
+  for (let n = 1; n <= 4; n += 1) {
+    await spot(r, ui, 4)
+    if (n === 2) {
+      r.fakeDoc.getElementById('tripod-skip-distance')!.click()
+      r.history.flush()
+      await settle()
+    }
+    if (n < 4) ui.tap(n < 3 ? 'tripod-next' : 'tripod-add-spot')
+  }
+  typeInto(r, 'tripod-room-name', 'Lounge')
+  ui.tap('tripod-send')
+  await settle()
+  r.sends[0]!.answer({ kind: 'too-big', maxBytes: 5_000_000 })
+  await settle()
+  assert.equal(ui.text('tripod-too-big'), tooBig('photos', 'beta-red'))
+  assert.equal(ui.text('tripod-refused'), null, 'not the refused line, which says to add a spot')
+  assert.equal(ui.el.querySelector('#tripod-too-big')?.getAttribute('role'), 'alert')
+  assert.deepEqual(ui.pins(), ['Send to beta-red', 'Add another spot'], 'Send stays with the spots')
+
+  ui.el.querySelectorAll('.fp-tripod-spot .fp-btn')[3]!.click()
+  r.fakeDoc.body.querySelector('dialog.fp-confirm')!.querySelectorAll('.fp-sheet-actions button')[0]!.click()
+  r.history.flush()
+  await settle()
+  await settle()
+  assert.equal(ui.text('tripod-say'), '3 spots ready to send')
+  assert.equal(ui.text('tripod-too-big'), null, 'fewer photos now: the line was about the send before')
+
+  ui.tap('tripod-send')
+  await settle()
+  r.sends[1]!.answer({ kind: 'busy' })
+  await settle()
+  assert.equal(ui.el.querySelector('#tripod-busy .fp-error-msg')?.textContent, busyServer('beta-red'))
+  assert.equal(ui.el.querySelector('#tripod-not-answering'), null, 'busy is an answer: the server is up')
+  assert.equal(ui.text('tripod-details-text'), 'HTTP 503')
+  assert.deepEqual(ui.pins(), ['Try again', 'Details'], 'the busy card takes the pinned block')
+  assert.equal(r.online.length, 0, 'nothing waits for the phone to come back online')
+  ui.tap('tripod-try-again')
+  await settle()
+  assert.equal(r.sends.length, 3, 'Try again sends the three spots again')
+  assert.equal(r.sends[2]!.request.files.length, 12)
   r.sends[2]!.answer({ kind: 'sent', scanId: 'c', sessionId: 's', frameCount: 12, droppedBlurry: 0 })
   await settle()
   assert.equal(ui.page.open, false)

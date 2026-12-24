@@ -617,7 +617,7 @@ theirs**.
 | **Move** | Puts an arrow, a ring and the thing's shape on the floor. Drag it, turn the ring, type one of five numbers or press an arrow key for 10 cm. **Done** saves it, **Cancel** and Escape put it back. | `src/viewer/floor-handles.ts`, `src/viewer/move-numbers.ts` |
 | **More numbers** | Position (m), rotation (Euler XYZ, degrees) and scale on each axis. Where the scan has a location, the thing's latitude and longitude too. A zero scale is refused. | `src/viewer/object-panel.ts`, `src/viewer/object-transform.ts` |
 | **Rename** | Saves a name, at once. **Use the AI's name** takes a person's name back. | `viewer.ts` (`renameThing`) |
-| **Remove** | Takes the thing out of the view, saved as a patch. It is then under **Removed things** in the Things list, with **Show it**. | `viewer.ts` (`removeThing`, `renderHiddenObjects`) |
+| **Remove** | Takes the thing out of the view, saved as a patch. It is then under **Removed** in the Things list, with **Show it**. | `viewer.ts` (`removeThing`, `renderHiddenObjects`) |
 | **Note** | Free text kept on the thing. **Done** closes it. | `viewer.ts` (`openNoteForm`) |
 | **More details** | The tag menu, the fields Companion Memory keeps and a person's own fields. What **Fill with AI** proposes is marked, with **Keep them** and **Drop them**. | `src/viewer/tag-menu.ts`, `src/viewer/object-details-panel.ts`, `src/viewer/object-fields-panel.ts` |
 | **What the scan tagged it** | One-active chip set (sofa/table/door/...), under **Advanced**; it recolours in semantic mode. | `viewer.ts` (`#tag-grid`) |

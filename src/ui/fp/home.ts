@@ -21,6 +21,9 @@
  * The ways to scan are built once, so a row another module wires keeps its listener: Photo-real on this iPhone is
  * `#start-splat-card`, which src/ar/splat-solve.ts shows and wires on an iPhone that can. Each other row calls
  * `handlers.way`, and `update()` only orders them and marks the ones that can't run here.
+ *
+ * Under the server's card, `notice()` puts a card for each warning the phone has for Home (src/ui/seen-notice.ts): the
+ * storage nearly full, a walk kept after the app closed, a waiting scan the server refused or the phone gave up on.
  */
 import { simulationLink } from './simulation-link.ts'
 import { phoneCodeButton } from '../pair-entry.ts'
@@ -40,9 +43,11 @@ import { h, iconEl } from './dom.ts'
 import {
   cantRebuildLine,
   checkTheseCount,
+  EDIT_IN_VR,
   emptyPlanLabel,
   findThingIn,
   HOME_COPY,
+  HOME_NOTICE_COPY,
   nothingCalled,
   placeMeta,
   roomMeta,
@@ -57,7 +62,7 @@ import {
 } from './home-copy.ts'
 import { openMenu, type MenuHandle } from './menu.ts'
 import { PlanZoom } from './plan-zoom.ts'
-import { fpDetailsCard, fpErrorCard } from './notices.ts'
+import { fpDetailsCard, fpErrorCard, type ErrorTone } from './notices.ts'
 import { fpPill } from './pill.ts'
 import { notAnsweringDetails, SERVER_PROBLEM_COPY, serverProblemText } from './problem-copy.ts'
 import { fpList, fpRow } from './row.ts'
@@ -131,6 +136,8 @@ export interface HomeState {
   placeActions?: boolean
   /** Share is offered: the place can be changed, or has something to download. */
   canShare?: boolean
+  /** On a headset's browser, the address of the place's headset editor (Edit this place in VR); null or absent elsewhere. */
+  vrEditor?: string | null
   /** Delete place is in More: the place isn't shared with this account by someone else. */
   canDelete?: boolean
   /** The place's things; null or absent while neither the server nor the phone's copy has them. */
@@ -142,6 +149,20 @@ export interface HomeState {
   now?: number
 }
 
+/**
+ * A warning for Home (src/ui/seen-notice.ts): what the phone kept or couldn't send, which `#status-text` alone never
+ * showed (CI-Engineering#614).
+ */
+export interface HomeNotice {
+  /** What it is about: a newer notice with the same id takes the place of its card. */
+  id: string
+  message: string
+  note?: string
+  tone: ErrorTone
+  /** Its one action, which closes the card as it runs. */
+  action?: { label: string, run: () => void }
+}
+
 export interface Home {
   readonly element: HTMLElement
   /** Where the start screen's controls that have no place on Home yet are kept, under the ways to scan. */
@@ -149,6 +170,8 @@ export interface Home {
   update(state: HomeState): void
   /** The rooms' floors as they are read: the plan and the footprints alone, with the rows left as they are. */
   drawFloors(floors: HomeFloors | null): void
+  /** A card under the server's, until its action or Not now closes it. */
+  notice(notice: HomeNotice): void
 }
 
 /** The ways that need a phone that scans as you walk. */
@@ -196,7 +219,7 @@ function serverCard(doc: Document, problem: ServerProblem, state: HomeState, han
       : headset ? 'No server yet. Connect to use object labels and 3D reconstruction.' : HOME_COPY.noServer
     return fpErrorCard(doc, { message, actions, icon: 'info', banner: true, tone: 'neutral' })
   }
-  const message = serverProblemText(problem, state.serverName, handlers.picoOptions ? 'headset' : 'phone')
+  const message = serverProblemText(problem, state.serverName, headsetGuidance(doc) ? 'headset' : 'phone')
   switch (problem.kind) {
     case 'site-without-server':
       return fpErrorCard(doc, { message, actions: [action('home-set-up-server', SERVER_PROBLEM_COPY.setUpServer, () => handlers.setUpServer())], icon: 'info', banner: true, tone: 'neutral' })
@@ -225,6 +248,24 @@ function serverCard(doc: Document, problem: ServerProblem, state: HomeState, han
   }
 }
 
+/**
+ * A notice's card: the warning, then its action and Not now. Its own slot under the server's card, because what it says
+ * happened once and the server's card says how things are (A33's one card at a time is about the server).
+ */
+function noticeCard(doc: Document, notice: HomeNotice, close: () => void): HTMLElement {
+  const button = (part: string, label: string, kind: 'secondary' | 'text', run: () => void): HTMLButtonElement => {
+    const made = fpButton(doc, { label, kind, onClick: () => { close(); run() } })
+    made.id = `home-notice-${notice.id}-${part}`
+    return made
+  }
+  const actions = notice.action ? [button('action', notice.action.label, 'secondary', notice.action.run)] : []
+  actions.push(button('close', HOME_NOTICE_COPY.notNow, 'text', () => {}))
+  const card = fpErrorCard(doc, { message: notice.message, ...(notice.note ? { note: notice.note } : {}), actions, tone: notice.tone })
+  card.id = `home-notice-${notice.id}`
+  card.dataset.notice = notice.id
+  return card
+}
+
 /** Shows a button as busy for as long as `run` takes. */
 async function busyWhile(doc: Document, button: HTMLButtonElement, label: string, run: () => Promise<void>): Promise<void> {
   setButtonBusy(doc, button, label)
@@ -245,6 +286,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
 
   // ── The place ──
   const banner = h(doc, 'div', 'fp-home-banner')
+  const notices = h(doc, 'div', 'fp-home-notices', { id: 'home-notices', hidden: '' })
   const switchButton = h(doc, 'button', 'fp-place-switch', { type: 'button', 'aria-haspopup': 'dialog' })
   const placeName = h(doc, 'span', 'fp-place-name', { id: 'home-place-name' })
   switchButton.append(placeName, iconEl(doc, 'chevron-down'))
@@ -366,6 +408,11 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   const look = fpButton(doc, { label: HOME_COPY.lookAround, icon: 'orbit', kind: 'secondary', block: true, onClick: () => handlers.lookAround() })
   look.id = 'home-look-around'
   look.classList.add('fp-home-look')
+  // On a headset's browser, the place's headset editor under it. A link: the editor is a page of its own.
+  const vr = h(doc, 'a', 'fp-btn is-secondary is-block fp-home-look', { id: 'home-vr-editor', hidden: '' }, [
+    iconEl(doc, 'rectangle-goggles'),
+    h(doc, 'span', 'fp-btn-label', {}, [EDIT_IN_VR]),
+  ])
 
   // A tripod capture kept on this phone (A27f): one row under Look around in 3D, Carry on opening Tripod.
   const paused = h(doc, 'div', 'fp-list fp-home-paused', { id: 'home-tripod-kept', hidden: '' })
@@ -436,6 +483,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
 
   const body = h(doc, 'div', 'fp-page-body', { id: 'home-body' }, [
     banner,
+    notices,
     placeHead,
     meta,
     handlers.sharedRoom ? fpRow(doc, {
@@ -444,6 +492,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     }) : null,
     plan,
     look,
+    vr,
     paused,
     tray,
     search,
@@ -652,7 +701,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
       if (off) waysOffList.append(h(doc, 'li', 'fp-list-item', {}, [row]))
     }
     waysOff.hidden = live
-    offReason.textContent = live ? '' : handlers.picoOptions ? 'Live tracking unavailable' : HOME_COPY.noLiveScanning
+    offReason.textContent = live ? '' : headsetGuidance(doc) ? 'Live tracking unavailable' : HOME_COPY.noLiveScanning
     // A server that can't build rooms from Tripod, Video and Photos says so under Photos.
     const rebuildNote = rows.get('photos')?.querySelector<HTMLElement>('.fp-way-rebuild')
     const photos = rows.get('photos')
@@ -700,6 +749,9 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     lastState = state
     drawPlan(state)
     look.hidden = rooms === 0 || state.offline || state.noServer
+    vr.hidden = look.hidden || !state.vrEditor
+    if (state.vrEditor) vr.setAttribute('href', state.vrEditor)
+    else vr.removeAttribute('href')
     drawPaused(state.noServer ? 0 : state.tripodKept ?? 0)
 
     drawRooms(state)
@@ -717,5 +769,18 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     drawThumbs(floors)
   }
 
-  return { element: container, extras, update, drawFloors }
+  // Newest first, under the server's card. Home's redraws leave them alone: only a card's own buttons close it.
+  const notice = (next: HomeNotice): void => {
+    const card = noticeCard(doc, next, () => {
+      card.remove()
+      notices.hidden = notices.children.length === 0
+    })
+    for (const older of [...notices.children]) {
+      if ((older as HTMLElement).dataset.notice === next.id) older.remove()
+    }
+    notices.prepend(card)
+    notices.hidden = false
+  }
+
+  return { element: container, extras, update, drawFloors, notice }
 }

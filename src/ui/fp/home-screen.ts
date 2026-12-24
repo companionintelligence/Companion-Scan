@@ -22,7 +22,7 @@ import { PLACE_NEEDS_CONNECTION, readCreatedPlace } from '../../project/frame-sy
 import type { ProjectStore } from '../../project/project-store.ts'
 import { type NewRoom, withRoom } from '../../project/new-room.ts'
 import { putPlaceChange, type PlaceSend } from '../../project/place-write.ts'
-import { readPlaceScans, readPlaceWorld } from '../server-library.ts'
+import { headsetBrowser, placeVrEditor, readPlaceScans, readPlaceWorld } from '../server-library.ts'
 import { confirmSheet } from './confirm.ts'
 import type { Home, HomeState, HomeThingsState } from './home.ts'
 import { HOME_COPY, placeMeta, SHARED_ROLE_WORDS, THINGS_COPY } from './home-copy.ts'
@@ -127,6 +127,8 @@ export interface HomeScreenOptions {
   roomTiles?(filename: string, placement?: readonly number[] | null): Promise<RoomTiles | null>
   /** The spots of a tripod capture kept on this phone (A27f, 0014): 0 for none. */
   tripodKept?(): Promise<number>
+  /** Whether this is a headset's browser, for Edit this place in VR. `headsetBrowser` when absent; tests pass their own. */
+  headset?(): Promise<boolean>
 }
 
 /** What Line up by hand's Done or Accept left on the address (A26, 0013). */
@@ -226,6 +228,9 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   let thingsLoading = false
   let stages: ServerStages | null = null
   let tripodSpots = 0
+  /** Asked once: whether this browser can start a VR session (Edit this place in VR). */
+  const onHeadset = (options.headset ?? headsetBrowser)().catch(() => false)
+  let headset = false
 
   /** What Home knows of a place. One whose world is still being read has none yet; offline or unreadable, its rooms by name. */
   const modelOf = (place: Project | null): HomeModel | null => {
@@ -297,6 +302,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       placeActions: place !== null && !options.noServer(),
       canShare: place !== null && options.share !== undefined && (canEditPlace(place) || (model?.rooms.length ?? 0) > 0),
       canDelete: place !== null && canDeletePlace(place),
+      vrEditor: placeVrEditor(place, headset),
       things: place ? things.get(place.projectId) ?? null : null,
       floors: floorsNow(),
       tripodKept: tripodSpots,
@@ -411,18 +417,20 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     const current = options.selected()
     const fresh = current ? places.find((place) => place.projectId === current.projectId) : undefined
     if (fresh && fresh !== current) options.select(fresh)
-    const [found, , unsent, older, builds, kept] = await Promise.all([
+    const [found, , unsent, older, builds, kept, vr] = await Promise.all([
       checked,
       current && !offline ? readWorld(current.projectId) : Promise.resolve(),
       options.waiting().catch(() => [] as WaitingScan[]),
       offline ? Promise.resolve(null) : readPlaceScans(UNASSIGNED_PLACE_ID),
       options.rebuilds().catch(() => 'unknown' as const),
       options.tripodKept ? options.tripodKept().catch(() => 0) : Promise.resolve(0),
+      onHeadset,
     ])
     if (run !== reading) return
     check = found
     waiting = unsent
     tripodSpots = kept
+    headset = vr
     if (older) olderIds = older.ok ? older.value.scans.map((scan) => scan.scanId) : olderIds
     rebuilds = builds
     render()

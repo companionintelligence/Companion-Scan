@@ -163,6 +163,9 @@ export async function worldCallerFor(
   return { member: null, session, invalid: tokens.length > 0 && !session }
 }
 
+/** What a world route answers a token that is none of the world's members and no Companion session. */
+export const INVALID_WORLD_TOKEN = { error: 'Invalid or expired world token' } as const
+
 /** A refusal a route sends as it is. */
 export interface WorldDenial {
   status: 401 | 403
@@ -181,7 +184,7 @@ export function worldRoleDenial(
   minimumRole: MemberRole,
   opts: { allowAnonymous?: boolean; strict: boolean; signIn?: boolean },
 ): WorldDenial | null {
-  if (caller.invalid) return { status: 403, body: { error: 'Invalid or expired world token' } }
+  if (caller.invalid) return { status: 403, body: { ...INVALID_WORLD_TOKEN } }
   const role = heldRole(caller)
   if (!role) {
     if (opts.allowAnonymous && opts.signIn) return { status: 401, body: { ...NEEDS_SESSION } }

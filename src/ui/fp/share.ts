@@ -7,7 +7,6 @@
  * whether Memory is set up. Someone who can't change the place gets Download alone, because the server gives links, keys
  * and jobs to editors. Ticket: docs/factory/29-footprint-redesign/0015-share-and-ask-an-ai.md.
  */
-import { addressReach } from '../../agents/agent-setup.ts'
 import {
   downloadFiles, helperLink, jobWatcher, linkMember, linkToken, placeWorld, queueFullWaitMs, roleLink, type DownloadFile, type JobWatch,
   type PlaceShare,
@@ -35,6 +34,8 @@ import {
   linkReach,
   memoryFailed,
   memoryLine,
+  memoryNotConnected,
+  openInstallLine,
   roleLine,
   SHARE_COPY,
   shareTitle,
@@ -63,7 +64,6 @@ export interface ShareHost {
   token: string
   /** One request with the page's own credential, never queued. Null when it couldn't be sent. */
   request(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Response | null>
-  openSettings(): void
   /** On a computer, the page that sets up an assistant. A phone shows that itself (./ask-ai.ts). */
   askHref?: string
 }
@@ -72,7 +72,8 @@ export interface ShareHost {
 interface Reads {
   share: PlaceShare | null
   world: WorldProject | null
-  memory: { enabled: boolean, address: string | null } | null
+  /** `hub` is where Memory gets connected when it isn't: in the Hub, or null from a server too old to say. */
+  memory: { enabled: boolean, hub: boolean | null } | null
 }
 
 type LinksState = 'reading' | 'ready' | 'refused' | 'unreachable'
@@ -113,7 +114,7 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     const response = await host.request('GET', `/worlds/${world}/share`)
     const answer = await readJson<PlaceShare>(response)
     if (answer) {
-      reads.share = { role: answer.role ?? null, links: answer.links ?? {} }
+      reads.share = { role: answer.role ?? null, links: answer.links ?? {}, openInstall: answer.openInstall === true }
       links = 'ready'
     } else {
       links = response && (response.status === 401 || response.status === 403) ? 'refused' : 'unreachable'
@@ -123,9 +124,9 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     reads.world = await readJson<WorldProject>(await host.request('GET', `/worlds/${world}`))
   }
   const readMemory = async (): Promise<void> => {
-    const answer = await readJson<{ enabled?: boolean, baseUrl?: string }>(await host.request('GET', '/memory/status'))
+    const answer = await readJson<{ enabled?: boolean, hub?: boolean }>(await host.request('GET', '/memory/status'))
     if (answer && typeof answer.enabled === 'boolean') {
-      reads.memory = { enabled: answer.enabled, address: typeof answer.baseUrl === 'string' ? answer.baseUrl : null }
+      reads.memory = { enabled: answer.enabled, hub: typeof answer.hub === 'boolean' ? answer.hub : null }
     }
   }
   let reading: Promise<void> = Promise.resolve()
@@ -154,6 +155,10 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
   const pair = h(doc, 'div', 'fp-btn-pair', {}, [copyButton, codeButton])
   const cantSwitchOff = host.askHref ? SHARE_COPY.cantSwitchOffHere : SHARE_COPY.cantSwitchOff
   const trustLine = fpCaution(doc, cantSwitchOff)
+  // Shown once the server says it takes a request with no token: then anyone who can open it can change the place.
+  const openLine = fpCaution(doc, openInstallLine(serverName, placeName))
+  openLine.classList.add('fp-share-open')
+  openLine.hidden = true
   const segmented = fpSegmented(doc, {
     label: SHARE_COPY.sendLink,
     options: LINK_ROLES.map((key) => ({ label: SHARE_COPY.roles[key] })),
@@ -170,6 +175,7 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     h(doc, 'p', 'fp-sheet-note fp-share-reach', {}, [linkReach(placeName)]),
     pair,
     trustLine,
+    openLine,
   )
 
   const unreachable = fpErrorCard(doc, {
@@ -224,16 +230,9 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
       return jobId !== null && await watcher.watch(jobId)
     }))
     sending = false
-    const address = reads.memory?.address ?? null
-    const reach = address ? reachOf(address) : null
+    // No button to open Memory: the server knows only Memory's API address (CI_SERVER_URL), not a page to show the scan on.
     if (sent.every(Boolean)) {
-      showToast(doc, {
-        message: SHARE_COPY.memorySent,
-        kind: 'ok',
-        ...(address && (reach === 'tailnet' || reach === 'public')
-          ? { action: { label: SHARE_COPY.openInMemory, run: () => { doc.defaultView?.open(address, '_blank', 'noopener') } } }
-          : {}),
-      })
+      showToast(doc, { message: SHARE_COPY.memorySent, kind: 'ok' })
     } else {
       showToast(doc, { message: memoryFailed(placeName, serverName), kind: 'err' })
     }
@@ -288,16 +287,9 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
 
   const memoryRow = (): HTMLElement => {
     if (reads.memory?.enabled === false) {
-      // Not `unavailable`: that would make the button in it unavailable too, for a screen reader.
-      const row = fpRow(doc, { title: SHARE_COPY.memory, secondary: SHARE_COPY.memoryNotSetUp, icon: 'send' })
+      // Where it gets connected, with no button: nothing in the app connects Memory (Settings only shows whether it is).
+      const row = fpRow(doc, { title: SHARE_COPY.memory, secondary: memoryNotConnected(serverName, reads.memory.hub), icon: 'send' })
       row.id = 'share-memory'
-      const settings = fpButton(doc, { label: SHARE_COPY.openSettings, onClick: () => {
-        sheet.close()
-        host.openSettings()
-      } })
-      settings.classList.add('is-small', 'fp-share-open-settings')
-      row.classList.add('is-top')
-      row.querySelector('.fp-row-main')?.append(settings)
       return row
     }
     const row = fpRow(doc, {
@@ -318,6 +310,7 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     unreachable.hidden = links !== 'unreachable'
     const words = trustLine.querySelector('span')
     if (words) words.textContent = isOwner() ? SHARE_COPY.trust : cantSwitchOff
+    openLine.hidden = reads.share?.openInstall !== true
     const members = reads.world?.members ?? []
     const inUse = isOwner() ? LINK_ROLES.filter((key) => linkMember(members, key)) : []
     if (inUse.length > 0) {
@@ -343,14 +336,6 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
 /** A spinner and an -ing word, in a row's trailing place. */
 export function busyWord(doc: Document, word: string): HTMLElement {
   return h(doc, 'span', 'fp-row-busy', { role: 'status' }, [h(doc, 'span', 'fp-spin', { 'aria-hidden': 'true' }), word])
-}
-
-function reachOf(address: string): ReturnType<typeof addressReach> | null {
-  try {
-    return addressReach(address)
-  } catch {
-    return null
-  }
 }
 
 /** The wait a refusal for a full queue asks for (queueFullWaitMs), or null for any other answer. */
