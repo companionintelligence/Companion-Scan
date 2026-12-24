@@ -43,7 +43,7 @@ OpenStreetMap data its addresses come from, so the wave starts by adding one.
 | # | Ticket | Needs | Status |
 |---|---|---|---|
 | 0001 | [Credit OpenStreetMap for addresses](0001-openstreetmap-credit.md) | none | draft PR |
-| 0002 | [The server names a scan after upload](0002-server-names-scans.md) | Companion-Hub#2834 for Hubs | planned |
+| 0002 | [The server names a scan after upload](0002-server-names-scans.md) | Companion-Hub#2834 for Hubs | draft PR |
 | 0003 | [The phone stops asking Nominatim](0003-phone-stops-geocoding.md) | 0002 | planned |
 
 0002 can merge before 0003. It names only scans whose sidecar says `geoAddressLookup: true`. No phone sends that until

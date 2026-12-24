@@ -91,6 +91,14 @@ export const WORLD_JOB_ASSIST: Record<WorldJobType, JobAssistFacts> = {
     dataDestination: 'Companion Memory is sent the scan\'s GLB and splat, its detected objects and their positions, the scan name and ids, notes, edited labels, custom fields and values, the capture time, the GPS position, accuracy and compass heading, the street address and display address, and the Place\'s georeference. The original GLB can still include hidden labels. Choose Send summary in the editor for label counts without files or location.',
     needs: [],
   },
+  // Queued by an upload whose phone said yes, never proposed: the phone's answer is the consent, not an approval here.
+  'scan-address': {
+    proposable: false,
+    sendsDataOffServer: 'yes',
+    // What lookUpAddress (server/gis/scan_address.ts) sends.
+    dataDestination: 'When neither its Place nor a scan beside it has an address, the scan\'s GPS position rounded to four decimals (about 11 m) is sent to OpenCage, through Companion Hub and Companion Portal on a Hub, or directly with this server\'s OPENCAGE_API_KEY.',
+    needs: [],
+  },
   'export-world': local(),
   'optimize-scan': local(),
   'place-register': local(),

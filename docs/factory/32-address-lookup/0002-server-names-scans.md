@@ -62,8 +62,9 @@ Companion-Hub#2834 for the route's answers.
 ## Files impacted
 
 New: `server/gis/scan_address.ts`, `tests/unit/server/scan_address.test.ts`.
-Changed: `server/main.ts`, `server/world/job_request.ts`, `src/world/types.ts`, `src/shared/capture-suggestions.ts`,
-`docs/operations/PRIVACY.md`, `docs/factory/atlas.html` and the other job tables `typecheck:server` points at.
+Changed: `server/main.ts`, `server/world/job_request.ts`, `src/world/types.ts`, `src/world/job-types.ts`,
+`src/shared/capture-suggestions.ts`, `.env.example`, `docs/operations/PRIVACY.md`, `docs/factory/atlas.html`. Also the job
+lists in `tests/unit/server/capture_suggestions.test.ts` and `tests/unit/server/server_core_requests.test.ts`.
 
 ## Schema required
 
@@ -76,18 +77,18 @@ Sidecar (`<scan>.json`), all optional:
 
 ## Definition of Done
 
-- [ ] An upload whose sidecar has a position, no address and `geoAddressLookup: true` queues one `scan-address` job.
-- [ ] The job names the scan from its Place, then a scan within 25 m, then a lookup. Its result says which.
-- [ ] A lookup sends the four-decimal cell and nothing else about the scan.
-- [ ] A refused or failed lookup fails the job with a reason and leaves the sidecar as it was.
-- [ ] A scan deleted while its job waits or runs is not written back.
-- [ ] `/capabilities` reports `addressLookup`.
+- [x] An upload whose sidecar has a position, no address and `geoAddressLookup: true` queues one `scan-address` job.
+- [x] The job names the scan from its Place, then a scan within 25 m, then a lookup. Its result says which.
+- [x] A lookup sends the four-decimal cell and nothing else about the scan.
+- [x] A refused or failed lookup fails the job with a reason and leaves the sidecar as it was.
+- [x] A scan deleted while its job waits or runs is not written back.
+- [x] `/capabilities` reports `addressLookup`.
 
 ## Tests
 
-- [ ] `tests/unit/server/scan_address.test.ts`: provider choice from env, each naming step, the request the Hub and
+- [x] `tests/unit/server/scan_address.test.ts`: provider choice from env, each naming step, the request the Hub and
   OpenCage get, the short address built from the answer, a zero result, each refusal.
-- [ ] A server test: an upload with `geoAddressLookup: true` and a stand-in Hub ends with `geoAddress` in the sidecar.
+- [x] A server test: an upload with `geoAddressLookup: true` and a stand-in Hub ends with `geoAddress` in the sidecar.
 
 ```
 npm run typecheck:server && npm run test:server
@@ -107,7 +108,7 @@ npm run typecheck:server && npm run test:server
 
 ## Subtasks
 
-1. [ ] `server/gis/scan_address.ts`: provider choice, the lookup, the naming order.
-2. [ ] The job type, its rules and every switch over job types.
-3. [ ] The upload hook and `/capabilities`.
-4. [ ] Tests, PRIVACY.md and the atlas.
+1. [x] `server/gis/scan_address.ts`: provider choice, the lookup, the naming order.
+2. [x] The job type, its rules and every switch over job types.
+3. [x] The upload hook and `/capabilities`.
+4. [x] Tests, PRIVACY.md and the atlas.
