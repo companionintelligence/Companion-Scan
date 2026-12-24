@@ -44,7 +44,7 @@ The default device is `cpu`. Choose `mps` on a supported Mac or `cuda` for a com
 
 Explore always sends an explicit choice, including when the capability request fails. API clients can set a boolean `payload.mapAnything` on a `room-reconstruct` request. An omitted choice preserves the server default for existing clients. Disabling an estimate for a rebuild skips prediction. It does not delete an existing verified estimate from the session. Explore offers an estimate only with the most recent successful room build. See the [browser regression tests](../../tests/mock-explore-room-model.spec.ts).
 
-The [server and download tests](../../tests/unit/server/mapanything.test.ts) cover view selection, scan ownership, source checks and the link from a completed job. The private `GET /scans/:filename/estimate.glb` route uses the calibrated capture access checks. It rechecks the source images and calibration before serving the GLB. The server discards temporary depth and hint arrays. Unset `SCAN_MAPANYTHING` and restart to disable both new estimates and downloads. This leaves already stored estimates in their sessions.
+The [server and download tests](../../tests/unit/server/mapanything.test.ts) cover view selection, scan ownership, source checks and the link from a completed job. The private `GET /scans/:filename/estimate.glb` route requires the signed-in account that recorded the walk. It rechecks the source images and calibration before serving the GLB. The server discards temporary depth and hint arrays. Unset `SCAN_MAPANYTHING` and restart to disable both new estimates and downloads. This leaves already stored estimates in their sessions.
 
 ## Run on selected images
 

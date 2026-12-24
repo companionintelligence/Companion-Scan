@@ -82,7 +82,8 @@ test('download requires the same completed room job and exact first-party URL', 
 
 const digest = (b: Buffer | string) => createHash('sha256').update(b).digest('hex')
 test('experimental points require an owner, current source bytes, reviewed model and matching room', async (t) => {
-  const s = await startServer({ ...SIGN_IN_ON, SCAN_MAPANYTHING: '1' })
+  const guest = 'other@test.invalid'
+  const s = await startServer({ ...SIGN_IN_ON, PORTAL_OIDC_ALLOWED_EMAILS: TEST_EMAIL + ',' + guest, SCAN_MAPANYTHING: '1' })
   t.after(() => s.stop())
   const sessionId = 'sess-38a6a54f-ff8b-4481-aba3-b51486778e10'
   const dir = join(s.sessionsDir, sessionId)
@@ -146,6 +147,7 @@ test('experimental points require an owner, current source bytes, reviewed model
   }
   await save()
   assert.equal((await s.get(url)).status, 401)
+  assert.equal((await s.get(url, { bearer: await companionSession(guest) })).status, 404)
   const res = await s.get(url, auth)
   assert.equal(res.status, 200, res.text.slice(0, 80))
   assert.equal(res.headers.get('content-type'), 'model/gltf-binary')

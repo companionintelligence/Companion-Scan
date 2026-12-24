@@ -123,6 +123,7 @@ test('reconstruction waits for the right job, opens its saved file and keeps it 
   await page.locator('#formats').click()
   const capture = page.locator('#choices button')
   await expect(capture).toContainText('Calibrated capture · ZIP')
+  await expect(capture).toContainText('Recorder only')
   await expect(capture).toContainText('Private JPEG copies and camera poses')
   let disclosure = ''
   page.once('dialog', (d) => {

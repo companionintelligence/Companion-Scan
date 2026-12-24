@@ -57,7 +57,11 @@ export function formats(items: RoomDownload[] = []) {
         window.setTimeout(() => URL.revokeObjectURL(link.href), 60000)
         status.textContent = 'Download requested.'
       } catch {
-        if (active === request) status.textContent = 'File unavailable. Check your session and try again.'
+        if (active === request) {
+          status.textContent = item.type === 'room-capture' || item.type === 'room-estimate'
+            ? 'File unavailable. Sign in with the account that recorded this walk and check the original photos.'
+            : 'File unavailable. Check your session and try again.'
+        }
       } finally {
         if (active === request) {
           active = undefined

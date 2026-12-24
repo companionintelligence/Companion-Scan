@@ -626,6 +626,22 @@ test('Server CI runs the pipeline smoke test after the server suite, and every f
   assert.ok(imports.length > 0, 'the imports were read: the smoke test imports the pipeline by path')
 })
 
+test('Server CI enables the IFC export and dense magnetic grid comparisons with their actual workers', () => {
+  const job = workflowJobs(read('.github/workflows/server-ci.yml').replace(/\r\n/g, '\n'))['server-test']!
+  const suite = stepNamed(job, 'Run the server suite')
+  const before = job.slice(0, job.indexOf(suite))
+  const workers = stepNamed(before, 'Prepare floor plans and video ingest')
+  const grid = stepNamed(before, 'Generate the independent magnetic reference grid')
+  for (const step of [workers, grid, suite]) assert.doesNotMatch(step, /continue-on-error|\n {8}if:/)
+  const pin = read('scripts/requirements-scan-tags.txt').match(/^ifcopenshell==\S+/m)?.[0]
+  assert.ok(pin && workers.includes(pin), 'use the same IfcOpenShell release as Scan')
+  assert.match(before, /actions\/setup-python@\S+[^\n]*\n +id: python\n/)
+  assert.ok(grid.includes('python3 -I -B tests/unit/server/wmm_reference.py grid > "$RUNNER_TEMP/wmm-grid.json"'))
+  assert.ok(suite.includes('SCAN_TAGS_PYTHON: ${{ steps.python.outputs.python-path }}'))
+  assert.ok(suite.includes("SCAN_PLAN_REVIEW_E2E: '1'"))
+  assert.ok(suite.includes('WMM_GRID_JSON: ${{ runner.temp }}/wmm-grid.json'))
+})
+
 test('one mandatory simulation precedes every release build, including every matrix leg', () => {
   const scripts = JSON.parse(read('package.json')).scripts
   assert.equal(scripts['test:simulation'], 'node scripts/check-simulation.mjs && python3 -B scripts/check-simulation-poses.py && node scripts/test-simulation.mjs --server')

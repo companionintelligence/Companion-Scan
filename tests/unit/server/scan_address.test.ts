@@ -87,8 +87,18 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 // ── Where a lookup goes ──────────────────────────────────────────────────────
 
-test('a server on a Hub looks up through it, else with its own OpenCage key, else nowhere', () => {
-  const env = (vars: Record<string, string>) => (name: string) => vars[name]
+test('Hub and direct keys alone never enable an external address lookup', () => {
+  const hub = { HUB_URL: 'http://hub:5002', HUB_APP_KEY: 'k', CI_APP_URN: 'urn:x' }
+  for (const settings of [hub, { OPENCAGE_API_KEY: 'oc' }]) {
+    for (const value of [undefined, '', '0', 'true']) {
+      const vars: Record<string, string | undefined> = { ...settings, SCAN_EXTERNAL_GEOCODING: value }
+      assertEquals(addressLookupFrom(name => vars[name]), null)
+    }
+  }
+})
+
+test('with external lookups enabled a server uses its Hub, else its OpenCage key, else neither', () => {
+  const env = (vars: Record<string, string>) => (name: string) => name === 'SCAN_EXTERNAL_GEOCODING' ? '1' : vars[name]
   assertEquals(addressLookupFrom(env({ HUB_URL: 'http://hub:5002/', HUB_APP_KEY: 'k', CI_APP_URN: 'urn:x' })),
     { via: 'companion-hub', hubUrl: 'http://hub:5002', appKey: 'k', appUrn: 'urn:x' })
   // A Hub's three are all needed: two of them are no Hub, and the operator's key is used.
@@ -403,9 +413,27 @@ async function settledJobs(server: RunningServer, until: (jobs: WorldJob[]) => b
   throw new Error(`the jobs did not settle\n${server.log()}`)
 }
 
-test('on the server: an upload from a phone that said yes is named through the Hub, one that did not is left alone', async () => {
+test('a Hub install with no operator opt-in does not send an opted-in phone location', async () => {
   const hub = await standInHub()
   const server = await startServer({ HUB_URL: hub.url, HUB_APP_KEY: 'app-key-1', CI_APP_URN: 'urn:ci:app:scan', FLOORPLAN_AUTO: '0' })
+  try {
+    const capabilities = (await server.get('/capabilities?versions=0')).json<{ addressLookup: unknown }>()
+    assertEquals(capabilities.addressLookup, null)
+    await upload(server, 'private.glb', {
+      sessionId: 'sess-private', geoLat: 48.8694567, geoLng: 2.3312349, geoAccuracy: 6,
+      geoFixedAt: '2026-12-24T11:59:00.000Z', geoAddress: null, geoAddressLookup: true,
+    })
+    await settledJobs(server, all => all.some(job => job.type === 'scan-address'))
+    assertEquals(hub.requests.length, 0)
+  } finally {
+    await server.stop()
+    await hub.close()
+  }
+})
+
+test('on the server: an upload from a phone that said yes is named through the Hub, one that did not is left alone', async () => {
+  const hub = await standInHub()
+  const server = await startServer({ SCAN_EXTERNAL_GEOCODING: '1', HUB_URL: hub.url, HUB_APP_KEY: 'app-key-1', CI_APP_URN: 'urn:ci:app:scan', FLOORPLAN_AUTO: '0' })
   try {
     const capabilities = (await server.get('/capabilities?versions=0')).json<{ addressLookup: unknown }>()
     assertEquals(capabilities.addressLookup, { provider: 'opencage', via: 'companion-hub' })

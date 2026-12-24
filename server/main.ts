@@ -1315,7 +1315,7 @@ if (BASEMAP.problem) {
   console.warn(`[server] ${BASEMAP_ENV_VAR} is set but not used, so the maps show no basemap. ${basemapProblemText(BASEMAP.problem)}`)
 }
 /**
- * Where a scan's address lookup goes (server/gis/scan_address.ts): through the Hub this server runs on (HUB_URL, HUB_APP_KEY
+ * With SCAN_EXTERNAL_GEOCODING=1 the server can look up an address through the Hub this server runs on (HUB_URL, HUB_APP_KEY
  * and CI_APP_URN, which a Hub sets), to OpenCage with OPENCAGE_API_KEY, or nowhere. /capabilities says which.
  */
 const ADDRESS_LOOKUP = addressLookupFrom((name) => process.env[name])
@@ -2126,6 +2126,11 @@ for (const file of Object.keys(ROOM_EXPORTS) as RoomExport[]) {
       if (format === 'capture' || format === 'estimate') {
         if (format === 'estimate' && !mapEnabled()) return gone()
         const authorized = async () => {
+          // A link to a photo or even a URL lease for this exact path is not
+          // consent to export the whole walk. Recheck before returning bytes.
+          if (!SESSION_GUARD_ON) return null
+          const caller = ownerOf(await headerSessionFor(c, scanAuthCfg))
+          if (!caller) return null
           const index = await loadSessionIndex(SESSIONS_DIR)
           const record = index.byGlb.get(filename)
           const id = record?.sessionId
@@ -2134,12 +2139,7 @@ for (const file of Object.keys(ROOM_EXPORTS) as RoomExport[]) {
           if (!dir || !(await fs.lstat(dir)).isDirectory()) return null
           // readScanMeta merges the session into the sidecar, hiding a missing reverse link.
           const scan = await readScanSidecar(filename)
-          if (!scan || !canExportCapture(filename, id, record, scan)) return null
-          // The archive holds the walk's photos, poses and lenses, so it goes to whoever reads those one at a time: the
-          // photo route's check. A route under the session guard sees a Companion session or nothing, so on a signed-in
-          // server any allowed account; on an open server anyone. A Place's link stops at the guard, as it does for the
-          // pose track and the session record.
-          return await keyframeDenial(c, id) ? null : dir
+          return scan && canExportCapture(filename, id, record, scan, caller) ? dir : null
         }
         const dir = await authorized()
         if (!dir) return gone()

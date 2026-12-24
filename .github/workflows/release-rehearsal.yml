@@ -63,6 +63,9 @@ jobs:
         shell: bash
         run: |
           node --test --test-concurrency=1 --test-reporter=tap \
+            tests/unit/server/room_export_access.test.ts \
+            tests/unit/server/mapanything.test.ts \
+            tests/unit/server/scan_address.test.ts \
             tests/unit/server/http_range.test.ts \
             tests/unit/server/streamed_clip_and_cloud.test.ts \
             tests/unit/server/streamed_downloads.test.ts \
