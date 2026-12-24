@@ -51,6 +51,17 @@ export function refusalMessage(status: number, body: string): string {
   return serverRefusal(body) ?? (body.trim() || `HTTP ${status}`)
 }
 
+/**
+ * The error to throw for a request the server refused, where its message goes on screen: the Scan server's own sentence
+ * (`serverRefusal`), else the status alone. The reply as it came would show its braces and quotes. A proxy in front of a
+ * server that is down answers with a page of its own.
+ */
+export async function refusalError(response: Response): Promise<JobRequestRefused> {
+  const body = await response.text().catch(() => '')
+  const said = serverRefusal(body)
+  return new JobRequestRefused(response.status, said ?? `the server answered ${response.status}`, said !== null)
+}
+
 export interface GuidedQueueResult {
   /** The jobs the server accepted, in the step's order. */
   queued: WorldJobType[]

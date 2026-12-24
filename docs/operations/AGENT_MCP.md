@@ -37,7 +37,7 @@ Keep the public login in place. Route the private listener to the same Scan proc
 
 ## Connect a private Place
 
-1. Set `AGENT_MCP_PRIVATE=1` or `true` on the Scan **server** and restart Scan. Both access switches default to off. A Hub installation needs a server image that includes this code. An existing app may require a new image even if its settings show a switch.
+1. Set `AGENT_MCP_PRIVATE=1` or `true` on the Scan **server** and restart Scan. Both access switches default to off. On a Hub, turn on **Private agent access** in Scan's settings: the Hub's form has that switch and none of the others in the table below (`form_fields` in CI-Marketplace's `apps/ci-web-xr-scan/config.json`). A Hub installation needs a server image that includes this code. An existing app may require a new image even if its settings show a switch.
 2. From the agent's own host, verify that the private address reaches Scan. A request with no credentials at `/api/mcp` should return HTTP 401 and a JSON-RPC error. A sign-in page, a redirect or an HTML error means the agent has yet to reach Scan. Check the private VPN address and certificate. Keep the public login in place.
 3. Open **Share > Ask an AI** in the editor or use the action after saving a web scan. Sign in with editor or owner access. For an unassigned scan, choose the capture, name a new Place and move it. Wait for active processing to finish. Check the preview, including retained tagged photos. Granting a Place includes **future scans** filed there.
 4. Choose a client and a duration. Start with **Facts and sightings**. If you want coordinates, room boundaries or model downloads, choose **Also share layout and 3D models**. Create one key, copy the setup and any required environment value before leaving, and run **Test the connection**.
@@ -129,7 +129,7 @@ trusted publishing). Releases from 0.16 on come from a different repository and 
 
 For a solved capture with several translated views, choose **Check for 3D matches** in the editor. Inspect the highlighted box in each view, edit the name and choose **Confirm one object** only for a convincing match. This creates a user tag at an estimated centre. A changed source or position requires a fresh review. The agent cannot approve anything. A head turn alone cannot provide a depth baseline.
 
-`facts` exposes 11 tools, including search. `spatial` adds the redacted model tool, seven [spatial queries](SPATIAL_MCP.md), `object_history` and `compare_visits`. Compare two dated, aligned scans of the same Area in a verified metric frame. Only stable correspondences support a change in position. Unseen objects may be outside coverage. Neither visibility nor a clearance estimate establishes that a path is safe. Summary sharing with Companion Memory is a [separate editor action](COMPANION_HUB.md).
+`facts` exposes 12 tools, including search. `spatial` adds 12: the redacted model tool, `get_object_tracks`, `query_scene_graph`, seven [spatial queries](SPATIAL_MCP.md), `object_history` and `compare_visits`. Compare two dated, aligned scans of the same Area in a verified metric frame. Only stable correspondences support a change in position. Unseen objects may be outside coverage. Neither visibility nor a clearance estimate establishes that a path is safe. Summary sharing with Companion Memory is a [separate editor action](COMPANION_HUB.md).
 
 See `tests/unit/server/agent_mcp_server.test.ts`, `agent_mcp_spatial.test.ts`, `agent_mcp_spatial_candidates.test.ts`, `photo_candidate_review.test.ts` and `tests/mock-editor-frame-tags.spec.ts`.
 

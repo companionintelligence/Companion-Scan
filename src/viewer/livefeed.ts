@@ -95,10 +95,22 @@ export class LiveFeed {
 
   toggle(): void { this._open ? this.hide() : this.show() }
 
+  /**
+   * The room to wait in, shown in the panel's Room field. A live connection keeps its room: a change waits until it is
+   * disconnected, so the field never names a room the panel is not in.
+   */
+  setRoom(roomId: string): void {
+    if (this._connected) return
+    this._roomId = roomId
+    const input = this._container?.querySelector<HTMLInputElement>('#livefeed-room-input')
+    if (input) input.value = roomId
+  }
+
   /** Begin WebRTC handshake — connects to signaling WS as 'viewer' */
   connect(): void {
     if (this._connected) return
     this._connected = true
+    this._showConnected()
     this._status('connecting', 'Connecting…')
     void this._openSignal()
   }
@@ -120,7 +132,17 @@ export class LiveFeed {
     this._pc = null
     this._ws = null
     this._setVideoSrc(null)
+    this._showConnected()
     this._status('disconnected', 'Disconnected')
+  }
+
+  /**
+   * The Connect button says what a press does now. It follows the connection, whoever made it: Watch a scan live connects
+   * without a press. A button left on Connect made the first press disconnect.
+   */
+  private _showConnected(): void {
+    const button = document.getElementById('livefeed-connect-btn')
+    if (button) button.textContent = this._connected ? 'Disconnect' : 'Connect'
   }
 
   // ── Signaling ──────────────────────────────────────────────────────────────
@@ -141,6 +163,7 @@ export class LiveFeed {
       ws = new WebSocket(url)
     } catch (e) {
       this._connected = false
+      this._showConnected()
       this._status('error', `Signal WS failed: ${e instanceof Error ? e.message : String(e)}`)
       return
     }
@@ -353,12 +376,10 @@ export class LiveFeed {
     connectBtn.addEventListener('click', () => {
       if (this._connected) {
         this.disconnect()
-        connectBtn.textContent = 'Connect'
       } else {
         const roomInput = el.querySelector<HTMLInputElement>('#livefeed-room-input')!
         this._roomId = roomInput.value.trim() || 'default'
         this.connect()
-        connectBtn.textContent = 'Disconnect'
       }
     })
 

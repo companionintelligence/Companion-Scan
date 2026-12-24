@@ -11,7 +11,7 @@ import { isIPv4 } from 'node:net'
 import { ONBOARDING_KEY } from '../src/shared/storage-keys'
 import {
   accessOff, askIntro, ASK_COPY, askTitle, chatGptReach, endsWhen, helperTitle, keyMade, keysFull, keyWorks, letAnotherPhone, linkReach, memoryLine,
-  noAnswer, ownerOnly, roleLine, scanInto, scanIntoBody, SHARE_COPY, shareTitle, turnedOff, turnOffLinkTitle,
+  memoryNotConnected, noAnswer, openInstallLine, ownerOnly, roleLine, scanInto, scanIntoBody, SHARE_COPY, shareTitle, turnedOff, turnOffLinkTitle,
 } from '../src/ui/fp/share-copy'
 
 test.use({
@@ -43,6 +43,8 @@ interface ServerState {
   memory: Record<string, unknown>
   agentUrlKeys?: boolean
   agentPrivate?: boolean
+  /** The share answer's `openInstall`: the server takes a request with no token. */
+  openInstall?: boolean
   agents: 'on' | 'off'
   mcp: 'works' | 'refused' | 'gone'
   keysFull: boolean
@@ -85,7 +87,7 @@ async function scanServer(page: Page): Promise<ServerState> {
   await page.route(/\/worlds\/project-home$/, (route: Route) => route.fulfill({ json: state.world }))
   await page.route('**/worlds/project-home/share', (route: Route) => (state.role === 'viewer'
     ? route.fulfill({ status: 403, json: { error: 'no' } })
-    : route.fulfill({ json: { worldId: 'w', shareSlug: 'project-home', role: state.role, links: state.links, agentUrlKeys: state.agentUrlKeys, agentPrivate: state.agentPrivate } })))
+    : route.fulfill({ json: { worldId: 'w', shareSlug: 'project-home', role: state.role, links: state.links, agentUrlKeys: state.agentUrlKeys, agentPrivate: state.agentPrivate, openInstall: state.openInstall } })))
   await page.route('**/memory/status', (route: Route) => route.fulfill({ json: state.memory }))
   await page.route(/\/worlds\/project-home\/jobs(\?.*)?$/, (route: Route) => {
     if (route.request().method() === 'GET') {
@@ -193,7 +195,8 @@ test.describe('Share Home', () => {
     await expect(sheet.locator('.fp-sheet-title')).toHaveText(shareTitle('Home'))
     await expect(sheet.locator('.fp-share-role')).toHaveText(roleLine('viewer', 'Home'))
     await expect(sheet.locator('.fp-share-reach')).toHaveText(linkReach('Home'))
-    await expect(sheet.locator('.fp-caution')).toHaveText(SHARE_COPY.cantSwitchOff)
+    await expect(sheet.locator('.fp-caution:not(.fp-share-open)')).toHaveText(SHARE_COPY.cantSwitchOff)
+    await expect(sheet.locator('.fp-share-open')).toBeHidden()
     await expect(sheet.locator('.fp-share-in-use')).toBeEmpty()
     await expect(sheet.locator('.fp-share-rows .fp-row-title')).toHaveText([letAnotherPhone('Home'), askTitle('Home'), SHARE_COPY.memory, SHARE_COPY.download])
     await expect(page.locator('#share-memory .fp-row-meta')).toHaveText(memoryLine('Home'))
@@ -259,7 +262,7 @@ test.describe('Share Home', () => {
     state.role = 'owner'
     await openShare(page)
     const sheet = page.locator('#share-sheet')
-    await expect(sheet.locator('.fp-caution')).toHaveText(SHARE_COPY.trust)
+    await expect(sheet.locator('.fp-caution:not(.fp-share-open)')).toHaveText(SHARE_COPY.trust)
     const rows = sheet.locator('.fp-share-in-use .fp-row')
     await expect(rows.locator('.fp-row-title')).toHaveText([SHARE_COPY.roles.viewer, SHARE_COPY.roles.commenter, SHARE_COPY.roles.editor])
     await page.waitForTimeout(400)
@@ -295,7 +298,8 @@ test.describe('Share Home', () => {
     await page.locator('#share-memory').click()
     await expect(page.locator('#share-memory .fp-row-busy')).toHaveText(SHARE_COPY.memorySending)
     await expect(toastText(page)).toHaveText(SHARE_COPY.memorySent, { timeout: 10_000 })
-    await expect(page.locator('.fp-toast').getByRole('button', { name: SHARE_COPY.openInMemory })).toBeVisible()
+    // The server knows Memory's API address only, so the toast has no button that would open it.
+    await expect(page.locator('.fp-toast').getByRole('button')).toHaveCount(0)
     await shot(page, 'memory')
     expect(state.queued).toEqual(['s-living', 's-living-old', 's-kitchen'].map((scanId) => ({ type: 'memory-push', scanId, token: 'tok-editor' })))
   })
@@ -318,15 +322,32 @@ test.describe('Share Home', () => {
     expect(state.polls).toBeLessThanOrEqual(3)
   })
 
-  test('A29: Memory not set up says where to set it up', async ({ page }) => {
+  test('A29: Memory not connected says where it gets connected, with no button', async ({ page }) => {
     const state = await scanServer(page)
-    state.memory = { enabled: false, reason: 'x' }
+    state.memory = { enabled: false, hub: false, reason: 'x' }
     await openShare(page)
-    await expect(page.locator('#share-memory .fp-row-meta')).toHaveText(SHARE_COPY.memoryNotSetUp)
+    await expect(page.locator('#share-memory .fp-row-meta')).toHaveText(memoryNotConnected(hostLabel(page), false))
+    await expect(page.locator('#share-memory').getByRole('button')).toHaveCount(0)
     await page.waitForTimeout(400)
     await shot(page, 'memory-off')
-    await page.locator('#share-memory').getByRole('button', { name: SHARE_COPY.openSettings }).click()
-    await expect(page.locator('.fp-settings')).toBeVisible()
+  })
+
+  test('A29: on a Hub, Memory not connected points to the Hub', async ({ page }) => {
+    const state = await scanServer(page)
+    state.memory = { enabled: false, hub: true, reason: 'x' }
+    await openShare(page)
+    await expect(page.locator('#share-memory .fp-row-meta')).toHaveText(memoryNotConnected(hostLabel(page), true))
+    await expect(page.locator('#share-memory').getByRole('button')).toHaveCount(0)
+  })
+
+  test('A31: a server that takes a request with no token says a link is not what keeps the place safe', async ({ page }) => {
+    const state = await scanServer(page)
+    state.openInstall = true
+    await openShare(page)
+    await expect(page.locator('.fp-share-open')).toBeVisible()
+    await expect(page.locator('.fp-share-open')).toHaveText(openInstallLine(hostLabel(page), 'Home'))
+    await page.waitForTimeout(400)
+    await shot(page, 'open-install')
   })
 
   test('A29: someone who can look gets Download alone', async ({ page }) => {
@@ -563,7 +584,7 @@ test.describe('Ask an AI about Home', () => {
     await expect(card.locator('.fp-error-msg')).toHaveText(accessOff(hostLabel(page)))
     await expect(page.locator('.fp-ask-steps')).toBeHidden()
     await card.getByRole('button', { name: ASK_COPY.details }).click()
-    await expect(card.locator('.fp-error-note')).toHaveText('The setting is AGENT_MCP=1.')
+    await expect(card.locator('.fp-error-note')).toHaveText('The setting is AGENT_MCP_PRIVATE=1.')
     await shot(page, 'ask-off')
   })
 

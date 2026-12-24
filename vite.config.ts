@@ -1,4 +1,5 @@
 import { defineConfig, normalizePath } from 'vite'
+import { appLicence } from './scripts/lib/app-licence.mjs'
 import { checkRuntimeAssets } from './scripts/lib/check-runtime-assets.mjs'
 import basicSsl from '@vitejs/plugin-basic-ssl'
 import { execFileSync } from 'node:child_process'
@@ -641,6 +642,8 @@ export default defineConfig({
     },
     ...(!desktopPreview ? [tailscaleCertificate()] : []),
     ...(!desktopPreview && !tsCert ? [basicSsl()] : []),
+    // Companion Scan's licence at /LICENSE.txt, for Legal notices (src/ui/legal-notices.ts).
+    appLicence(),
     rewriteEditorRoute(), pageFrameHeaders(), pwaSwitch(), openPageWarning(),
     forcedRuntimeMeta(),
     ...(BUNDLE_REPORT ? [bundleReport(BUNDLE_REPORT)] : []),

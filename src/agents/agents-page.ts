@@ -14,6 +14,7 @@ import { noQueueHeaders } from '../project/frame-sync.ts'
 import { apiBase, apiCredentials, apiUrl, editorPath } from '../shared/api-base.ts'
 import { forgetFramesFromBeforeLaunch } from '../capture/held-frames.ts'
 import { sayFramesFromBeforeLaunch } from '../ui/queue-notice.ts'
+import { serverSignInOn } from '../shared/sign-in-status.ts'
 import '../shared/shell-sign-in.ts'
 import { clearCopyFallback, copyText } from '../ui/copy-text.ts'
 import { mcpCall, probeAgentAccess, readsPlace } from './agent-check.ts'
@@ -217,14 +218,18 @@ async function refreshGrants() {
   render()
   if (!place) return
   try {
-    const state = await getJson<GrantList>(memberPath(place))
+    // With sign-in off nothing hands out a Place's owner link: unless this page holds it (canRevoke), revoking needs
+    // sign-in (src/shared/sign-in-status.ts).
+    const [state, signIn] = await Promise.all([getJson<GrantList>(memberPath(place)), serverSignInOn()])
     if (selectedPlace() !== place) return
     if (!Array.isArray(state.members)) throw new Error('Unsupported')
     grantState = state
     renderInventory(state)
     preview.textContent = !state.enabled ? 'Enable agent access on the Scan server first.'
       : !state.assigned ? 'Choose one scan to file in a named Place first.'
-      : place.name + ' · ' + state.scans + ' scans · ' + (state.canRevoke ? 'You can revoke connections below.' : 'The Place owner can revoke connections.')
+      : place.name + ' · ' + state.scans + ' scans · ' + (state.canRevoke ? 'You can revoke connections below.'
+        : signIn === false ? 'Revoking a connection needs sign-in, which is off on this server. Each one ends on its date.'
+        : 'The Place owner can revoke connections.')
     for (const member of state.members) {
       const row = document.createElement('div')
       row.className = 'row'

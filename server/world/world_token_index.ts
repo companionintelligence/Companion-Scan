@@ -10,6 +10,9 @@
  * never on what is kept here: a token that was revoked or has expired is still in the set. The caller's member check
  * refuses it as before.
  *
+ * The gate in front of one world's routes while the session guard is on (server/main.ts `worldRouteGate`) asks `holds`
+ * about the one world a request names, so a token of no member is refused there before the route looks for the world.
+ *
  * Node-API only (no Hono, no main.ts), so a test can import it; `read` is the one seam, so a test can count the reads.
  */
 import { promises as fs } from 'node:fs'
@@ -25,6 +28,12 @@ export interface WorldTokenIndexDeps {
 export interface WorldTokenIndex {
   /** The worlds whose file lists one of `tokens` among its members' tokens, each as its file holds it now. */
   worldsHolding(tokens: readonly string[]): Promise<WorldProject[]>
+  /**
+   * Whether the file of the world `slug` (a safe slug) lists one of `tokens` among its members' tokens: a stat of that one
+   * file, and a read only when it changed since it was last read. False when there is no such file. A token that was
+   * revoked or has expired still counts, as in `worldsHolding`: the route's own member check refuses it.
+   */
+  holds(slug: string, tokens: readonly string[]): Promise<boolean>
 }
 
 export function createWorldTokenIndex(deps: WorldTokenIndexDeps): WorldTokenIndex {
@@ -87,5 +96,23 @@ export function createWorldTokenIndex(deps: WorldTokenIndexDeps): WorldTokenInde
     return worlds
   }
 
-  return { worldsHolding }
+  async function holds(slug: string, tokens: readonly string[]): Promise<boolean> {
+    if (tokens.length === 0) return false
+    const name = `${slug}.json`
+    const path = join(deps.worldsDir, name)
+    const stat = await fs.stat(path).catch(() => null)
+    if (!stat?.isFile()) return false
+    const stamp = `${stat.ino}:${stat.size}:${stat.mtimeMs}`
+    let kept = byFile.get(name)
+    if (kept?.stamp !== stamp) {
+      const read = await readWorld(path)
+      kept = { stamp, tokens: new Set(read.world ? read.world.members.map((member) => member.token) : []) }
+      if (read.settled) byFile.set(name, kept)
+      else byFile.delete(name)
+    }
+    const held = kept.tokens
+    return tokens.some((token) => held.has(token))
+  }
+
+  return { worldsHolding, holds }
 }

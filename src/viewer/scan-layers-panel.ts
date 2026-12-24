@@ -80,6 +80,11 @@ export interface ScanLayersHost {
   disposeScene(root: THREE.Object3D): void
   /** The href of a link to a server path that a person follows. */
   downloadHref(path: string): string
+  /**
+   * True once the gated scan routes have refused this page: a link's visitor with no session, whose layers load through
+   * the Place. The layered GLB comes only from those routes, so it isn't offered then.
+   */
+  scansRefused(): boolean
   /** What is drawn changed: every visibility switch is applied again. */
   changed(): void
 }
@@ -592,7 +597,7 @@ export function createScanLayersPanel(host: ScanLayersHost): ScanLayersPanel {
 
     if (style) style.hidden = !layers.some((layer) => layer.type === 'lidar-points')
     if (download) {
-      const bundled = listState.state === 'ready' && listState.list.layers.length > 0
+      const bundled = listState.state === 'ready' && listState.list.layers.length > 0 && !host.scansRefused()
       download.hidden = !bundled
       if (bundled) {
         download.href = host.downloadHref(scanBundlePath(scan.filename))

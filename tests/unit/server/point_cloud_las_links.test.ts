@@ -43,26 +43,37 @@ test('each download asks the gated route for its scan\'s file, and which cloud',
 
 test('a scan is offered the clouds it has, and what was offered for the last scan does not stay behind', () => {
   const els = elements()
-  showPointCloudLasLinks(els, scan(), 5000, withToken)
+  showPointCloudLasLinks(els, scan(), 5000, withToken, false)
   assertEquals([els.lingbot.hidden, els.live.hidden, els.note.hidden], [false, false, false])
   assertEquals(els.lingbot.attributes['href'], `${pointCloudLasUrl(scan(), 'lingbot-map')}&token=t`)
   assertEquals(els.live.attributes['href'], `${pointCloudLasUrl(scan(), 'live')}&token=t`)
 
   // No reconstruction loaded yet: only the live cloud.
-  showPointCloudLasLinks(els, scan(), 0, withToken)
+  showPointCloudLasLinks(els, scan(), 0, withToken, false)
   assertEquals([els.lingbot.hidden, els.live.hidden, els.note.hidden], [true, false, false])
   assertEquals(els.lingbot.attributes['href'], undefined)
 
   // A video ingest has no cloud from the scanner.
-  showPointCloudLasLinks(els, scan({ pointCount: null }), 10, withToken)
+  showPointCloudLasLinks(els, scan({ pointCount: null }), 10, withToken, false)
   assertEquals([els.lingbot.hidden, els.live.hidden, els.note.hidden], [false, true, false])
   assertEquals(els.live.attributes['href'], undefined)
 
-  showPointCloudLasLinks(els, scan({ pointCount: 0 }), 0, withToken)
+  showPointCloudLasLinks(els, scan({ pointCount: 0 }), 0, withToken, false)
   assertEquals([els.lingbot.hidden, els.live.hidden, els.note.hidden], [true, true, true])
 
-  showPointCloudLasLinks(els, null, 10, withToken)
+  showPointCloudLasLinks(els, null, 10, withToken, false)
   assertEquals([els.lingbot.hidden, els.live.hidden, els.note.hidden], [true, true, true])
+})
+
+test('a page the scan routes refused is offered neither file nor a link to one', () => {
+  // A Can look link's visitor with sign-in on: /scans answers 401, so its scans load through the Place. The LAS files
+  // come only from /scans, so a link would get "Sign in with your Companion Account to use this Scan." instead.
+  const els = elements()
+  showPointCloudLasLinks(els, scan(), 5000, withToken, false)
+  assertEquals([els.lingbot.hidden, els.live.hidden, els.note.hidden], [false, false, false])
+  showPointCloudLasLinks(els, scan(), 5000, withToken, true)
+  assertEquals([els.lingbot.hidden, els.live.hidden, els.note.hidden], [true, true, true])
+  assertEquals([els.lingbot.attributes['href'], els.live.attributes['href']], [undefined, undefined])
 })
 
 test('the downloads are with the scan\'s other files, hidden until viewer.ts offers them', async () => {

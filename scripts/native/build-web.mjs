@@ -40,7 +40,8 @@
  *      (vite.config.ts, NATIVE_NO_HEADSET_PAGES). The WebXR-only variant is a headset's APK and keeps them.
  *   6. The bundle gets THIRD-PARTY-NOTICES.txt, generated from the lockfiles for exactly what it
  *      contains (scripts/native/third-party-notices.mjs; the desktop app's also name what it serves to
- *      phones), and LICENSE.txt. The mobile bundle also gets
+ *      phones), and LICENSE.txt. The vite step is told so (VITE_THIRD_PARTY_NOTICES), so Legal notices offers the
+ *      list; Scan Web's own build has none and leaves it out. The mobile bundle also gets
  *      THIRD-PARTY-NOTICES-IOS.txt, for what only the iOS app compiles in (mobile/ios/SplatKit). The app's Legal notices
  *      view shows both. The same notices go to <shell>/build/third-party-notices.json, which the
  *      release workflow merges into the release asset. The mobile bundle's THIRD-PARTY-NOTICES.txt is the
@@ -308,6 +309,8 @@ export function buildShellWeb(shell, { arRuntime = null } = {}) {
   node('node_modules/vite/bin/vite.js', ['build', '--outDir', outRel, '--emptyOutDir'], {
     VITE_DISABLE_PWA: '1',
     NATIVE_BUNDLE_REPORT: report,
+    // Every bundle made here gets THIRD-PARTY-NOTICES.txt (below), so its Legal notices offer the list (src/ui/legal-notices.ts).
+    VITE_THIRD_PARTY_NOTICES: '1',
     ...(arRuntime ? { VITE_AR_RUNTIME: arRuntime } : {}),
     ...(leavesOutHeadsetPages(shell, runtime) ? { NATIVE_NO_HEADSET_PAGES: '1' } : {}),
     // The served scanner asks the desktop app that served it, whatever server the app itself was built for.

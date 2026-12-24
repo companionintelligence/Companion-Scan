@@ -133,7 +133,7 @@ import { createPhotoPreview } from './inference/preview.ts'
 import { finishAfterPhotos } from './capture/photo-finish.ts'
 import { finishTitle, openFinishSheet, type FinishAnswer, type FinishSheet } from './ui/fp/finish-sheet.ts'
 import type { WalkKind } from './ui/fp/room-name.ts'
-import { destinationHold, openScansOnPhone, rowRefused, rowTooLarge } from './ui/fp/scans-on-phone.ts'
+import { destinationHold, openScansOnPhone, rowGoesLater, rowRefused, rowTooLarge } from './ui/fp/scans-on-phone.ts'
 import { fpFootprint, type FootprintRoom } from './ui/fp/footprint.ts'
 import { SETTINGS_COPY } from './ui/fp/settings-copy.ts'
 import { cantReach } from './ui/fp/share-copy.ts'
@@ -196,12 +196,14 @@ import { scanLocationMarker, type ScanLocationEntry } from './geo/scan-location-
 import { bearingConventionFromSearch, compassSpinTerms, formatCompassSpin } from './world/geo'
 import type { RtcBroadcaster } from './rtc/broadcaster'
 import { WEBRTC_LIVE_ENABLED } from './rtc/feature'
+import { walkLiveRoom } from './rtc/live-room.ts'
 import { registerPWA } from './pwa'
-import { installPageUploadQueue, RETRY_HELD_EVENT } from './page-upload-queue.ts'
+import { installPageUploadQueue, RETRY_HELD_EVENT, type QueueNotice } from './page-upload-queue.ts'
 import { startDestination, destinationCurrent, type ScanDestination } from './shared/scan-destination.ts'
 import { addBoundRoom, openScanOutbox } from './capture/scan-outbox-page.ts'
 import { forgetWalks, type ForgetOptions } from './capture/walk-records.ts'
 import { sayFramesFromBeforeLaunch, showQueueNotice } from './ui/queue-notice.ts'
+import { keptWalkNotice, outboxNews, sayWhereSeen, storageNotice, type NoticePlaces } from './ui/seen-notice.ts'
 import { forgetFramesFromBeforeLaunch } from './capture/held-frames.ts'
 import { startFailedNotice, startRefusedNotice } from './ui/stream-status.ts'
 import { isQueuedOffline } from './shared/offline-queue.ts'
@@ -484,12 +486,23 @@ async function main() {
   let outboxOpening = false
   /** Settles once the outbox is open, or after 3 s without it: Home's first read asks it for the scans and rooms it holds. */
   let outboxOpened: Promise<unknown> = Promise.resolve()
+  /**
+   * Finish's save while it sends (saveWalk): the outbox's word that it had no room to keep the scan waits for the toast
+   * after the save's reload.
+   */
+  let finishSending: { notKept: boolean } | null = null
   const openOutbox = (): void => {
     if (outboxOpening || readOnlyScanner || appHasNoServer()) return
     outboxOpening = true
     const opening = openScanOutbox({
       fetch: scanFetch,
-      notify: showQueueNotice,
+      // The status line as before, then where the person is (CI-Engineering#614): over the camera or on Home. A scan
+      // Finish's save couldn't keep is said by the toast after its reload, which would take a toast now away.
+      notify: (notice) => {
+        showQueueNotice(notice)
+        if (finishSending && notice.type === 'offline-queue-failed') finishSending.notKept = true
+        else sayOutboxNews(notice)
+      },
       synced: (filename, objectIds, sync) => {
         announceScanUploaded(filename, objectIds)
         if (sync) showToast(document, syncNews(sync))
@@ -744,9 +757,14 @@ async function main() {
   // than silent, so a resumed scan is never mistaken for a fresh one; "Clear
   // session" in the panel is the way to start over.
   const resumed = await store.resumeLatestSession(readScanEndedAt())
+  /** Opens Past scans, the history drawer, once it is mounted below: the kept walk's card can be tapped before that. */
+  let pastScansMounted: (open: () => void) => void = () => {}
+  const pastScans = new Promise<() => void>((resolve) => { pastScansMounted = resolve })
   if (resumed > 0) {
     // The record is back, the objects in it are not in this page's frame. See DetectionStore.currentRunDetections.
     overlay.setStatus(previousRunNotice(store.previousRunCount()))
+    // The phone hides the status line and has no other way to the drawer (CI-Engineering#614).
+    sayWhereSeen(keptWalkNotice(store.previousRunCount(), () => { void pastScans.then((open) => open()) }), noticePlaces())
   }
   // After the resume above, so a walk being gone on with is this page's own and stays. A walk sent straight to the server
   // goes here, on the reload that ends it.
@@ -1383,6 +1401,10 @@ async function main() {
   const history = new SessionHistory(store, resetScanner)
   if (readOnlyScanner) history.setReadOnly()
   history.mount()
+  pastScansMounted(() => {
+    void initDrawerGeoMap(geoTracker.snapshot())
+    void history.open()
+  })
 
   // Deliberately no saveSnapshot() here. Persisting at boot wrote an empty
   // record on every page load, so the history drawer filled with "0 objects"
@@ -2723,6 +2745,8 @@ async function main() {
   // the camera permission prompt is up would otherwise hit the const's temporal
   // dead zone and abort the whole teardown — losing the keyframe-session finalize.
   let rtc: RtcBroadcaster | null = null
+  /** Starts or stops the live stream: More's Share live and the side panel's button. Set where the broadcaster is made. */
+  let setLiveStream: ((on: boolean) => void) | null = null
 
   // Finish, on the camera's well (A10): the way back to Home once a scan runs, which the native shells otherwise
   // lack (no reload, no back). It opens the Finish sheet (A15, ticket 0009), whose Save room saves the scan the way a
@@ -2983,7 +3007,15 @@ async function main() {
       return
     }
     if (!sameWalk() || (review && !review.current())) return recheck()
-    const outcome = await sendWalk(sheet, () => { void leaveSending(ended) }, review)
+    const sending = { notKept: false }
+    finishSending = sending
+    let outcome: FinishOutcome
+    try {
+      outcome = await sendWalk(sheet, () => { void leaveSending(ended) }, review)
+    } finally {
+      finishSending = null
+    }
+    ended.notKept = sending.notKept
     if (review?.invalid || (review && outcome === 'empty')) return recheck()
     if (review?.receipt) ended.syncPointStatus = review.receipt
     await showOutcome(ended, outcome)
@@ -3002,6 +3034,8 @@ async function main() {
     setPlace: (place: Project) => void
     /** The walk's teardown, once started: the stream finalized, AR stopped. */
     closing: Promise<void> | null
+    /** The phone had no room to keep a copy before sending it: the toast after the reload says so. */
+    notKept?: boolean
   }
 
   /** The place a save goes into: the one shown or picked, or Home, made now on a first save (decision 2). */
@@ -3135,6 +3169,7 @@ async function main() {
       where,
       ...(nativeActive && walkKind !== 'object' && !end.includeSync && where === 'uploaded' ? { standalone: true } : {}),
       ...(end.includeSync && where === 'uploaded' ? { syncPointStatus: end.syncPointStatus ?? 'unconfirmed' } : {}),
+      ...(end.notKept && where === 'uploaded' ? { notKept: true } : {}),
       projectId: sessionScanEntry?.projectId ?? null,
       areaId: opens ? end.areaId : null,
       name: end.name,
@@ -3510,6 +3545,8 @@ async function main() {
     room: toggleRoomModel,
     checkOffered: () => reanchor.checkOffered,
     check: () => reanchor.startCheck(),
+    // Read by the row on a tap, once the broadcaster below exists.
+    live: WEBRTC_LIVE_ENABLED ? { on: () => rtc?.isRunning === true, set: (on) => setLiveStream?.(on) } : undefined,
     tips: () => openHelp('scanner'),
     discard: () => { void askDiscard() },
   })
@@ -3534,7 +3571,7 @@ async function main() {
     if (endingScan) return
     const discard = await confirmSheet(document, {
       title: WALK_COPY.discardTitle,
-      body: discardBody(walkDetections().size, walkServerName()),
+      body: discardBody(walkDetections().size, walkServerName(), headsetGuidance() ? 'headset' : 'phone'),
       action: WALK_COPY.discard,
       keep: xrEnded ? 'Back to review' : WALK_COPY.keepScanning,
     })
@@ -3846,7 +3883,7 @@ async function main() {
       event.preventDefault()
     })
     walkCompanion = mountSceneCompanion({
-      host, surface: 'scanner',
+      host, surface: 'scanner', stack: backStack(),
       immersiveHost: cameraHud!.element, focus,
       walkLabels,
       scope: () => {
@@ -4044,19 +4081,25 @@ async function main() {
   // a point the frame was built from.
   // ── WebRTC live-feed broadcaster (experimental, opt-in) ──────────────────
   // The live-feed room is a rendezvous key, and both halves have to name it
-  // the same way or they never meet. The editor uses the world it is viewing
-  // (viewer.ts: `query.get('world') || 'default'`) while this side was
-  // hardcoded to 'default', so opening any share link for a non-default world
-  // left the editor on "Waiting for phone…" forever with no error.
+  // the same way or they never meet (src/rtc/live-room.ts). The editor waits
+  // in the world it shows, which for a Place is `project-<projectId>`, so the
+  // phone streams into the world of the Place the walk files into, read at
+  // each connect: the Place can be chosen on Home after this page loaded.
+  // Streaming to `?world=` or 'default' alone left the editor of a Place on
+  // "Waiting for phone…" with no error.
   //
-  // Not the same thing as where scans land: uploads are parked in the default
-  // world on purpose (ADR 0003, "these have no world association"), which is
-  // why the "View in 3D" links still point there.
+  // Not the same thing as where scans land: the room only names where the two
+  // meet.
   if (WEBRTC_LIVE_ENABLED) {
     const { RtcBroadcaster } = await import('./rtc/broadcaster')
-    const liveFeedRoom = searchParams.get('world') || 'default'
-    const broadcaster = new RtcBroadcaster(liveFeedRoom)
+    const broadcaster = new RtcBroadcaster(() => walkLiveRoom(location.search, selectedProject?.projectId))
     rtc = broadcaster   // hand it to the pagehide teardown armed above
+    /** The side panel's button and More's Share live say whether it streams, whatever started or stopped it. */
+    const showLiveStream = (): void => {
+      const button = panel.streamButton
+      if (button) button.innerHTML = iconLabel('broadcast', broadcaster.isRunning ? 'Stop Stream' : 'Start Live Stream', { size: '15px' })
+      walkMore?.refresh()
+    }
     broadcaster.onStatus = ({ state, message }) => {
       const btn = document.getElementById('rtc-stream-btn') as HTMLButtonElement | null
       if (btn) {
@@ -4064,6 +4107,7 @@ async function main() {
         btn.classList.toggle('is-visible', state === 'streaming')
       }
       if (state === 'error') overlay.setStatus(`✕ Live sharing error\n• ${message}`)
+      showLiveStream()
     }
     const streamBtn = document.getElementById('rtc-stream-btn') as HTMLButtonElement | null
     streamBtn?.addEventListener('click', () => {
@@ -4071,16 +4115,14 @@ async function main() {
       broadcaster.stop()
     })
 
+    setLiveStream = (on) => {
+      if (on === broadcaster.isRunning) return
+      if (on) void broadcaster.start(canvas)
+      else broadcaster.stop()
+      showLiveStream()
+    }
     // Wire the panel "Start Live Stream" button.
-    panel.streamButton?.addEventListener('click', () => {
-      if (broadcaster.isRunning) {
-        broadcaster.stop()
-        panel.streamButton!.innerHTML = iconLabel('broadcast', 'Start Live Stream', { size: '15px' })
-      } else {
-        void broadcaster.start(canvas)
-        panel.streamButton!.innerHTML = iconLabel('broadcast', 'Stop Stream', { size: '15px' })
-      }
-    })
+    panel.streamButton?.addEventListener('click', () => setLiveStream?.(!broadcaster.isRunning))
 
     // Mirror detection updates to the desktop viewer over the RTC data channel.
     // Snapshots are small (<= 50 objects), so a throttled full sync is simpler
@@ -4652,6 +4694,17 @@ function setupStatusOverlay() {
   }
 }
 
+/** Where a warning is seen (src/ui/seen-notice.ts): the walk's camera while it shows, else Home. */
+function noticePlaces(): NoticePlaces {
+  return { camera: cameraHud, home }
+}
+
+/** What the scan outbox says of a scan it couldn't send or keep, where it is seen, with Scans on this phone on Home. */
+function sayOutboxNews(notice: QueueNotice): void {
+  const news = outboxNews(notice, () => openOutboxPage())
+  if (news) sayWhereSeen(news, noticePlaces())
+}
+
 /** The autosave line after an upload: it names what happened, so a scan that never reached the server does not read as saved. */
 function autosaveOutcomeText(result: { uploadedFilename?: string; upload: UploadOutcome; heldForSignIn?: boolean }, time: string): string {
   if (result.uploadedFilename) return `Autosaved ${shortName(result.uploadedFilename)} · ${time}`
@@ -4790,11 +4843,10 @@ async function checkStorageQuota(store: DetectionStore, overlay: ReturnType<type
   quotaWarningShown = true
 
   const modelBytes = await estimateModelCacheBytes().catch(() => 0)
-  overlay.setStatus(
-    modelBytes > 0 && modelBytes / q.usage > 0.3
-      ? 'Storage nearly full\n• Remove the AI model in Settings to free space'
-      : 'Storage nearly full — old sessions may not save',
-  )
+  const notice = storageNotice(modelBytes > 0 && modelBytes / q.usage > 0.3, () => openHomeSettings())
+  overlay.setStatus(notice.text)
+  // The phone hides the status line: the camera says it during a walk and Home anywhere else (CI-Engineering#614).
+  sayWhereSeen(notice, noticePlaces())
 }
 
 /**
@@ -5138,7 +5190,7 @@ async function waitingRooms(): Promise<NewRoom[]> {
 /** The place and room of each scan this phone keeps and hasn't sent, from its scan entry and what its place answered. */
 async function unsentScans(projectStore: ProjectStore): Promise<WaitingScan[]> {
   if (!scanOutbox) return []
-  const rows = (await scanOutbox.list()).filter((row) => row.state !== 'synced')
+  const rows = (await scanOutbox.list()).filter(rowGoesLater)
   return Promise.all(rows.map(async (row): Promise<WaitingScan> => {
     const entry = row.scanKey ? await projectStore.getScan(row.scanKey).catch(() => null) : null
     const room = rowRoom(row)
@@ -5286,12 +5338,14 @@ function openShareSheet(place: Project, scanId: string | null, canEdit: boolean)
         headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...noQueueHeaders() },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }).catch(() => null),
-      openSettings: openHomeSettings,
     })
   }).catch(() => showToast(document, { message: cantReach(serverName(serverUrl)), kind: 'err' }))
 }
 
-/** `/?settings=1`, as the 3D view's Share asks for Settings (0015): taken off the address, and Settings opens once. */
+/**
+ * `/?settings=1`, an address that opens Settings over Home (0015). Share no longer sends anyone here, but a 3D view still
+ * open from an older version can. It is taken off the address and Settings opens once.
+ */
 function takeSettingsFirst(): boolean {
   const url = new URL(location.href)
   if (url.searchParams.get('settings') !== '1') return false

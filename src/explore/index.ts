@@ -6,6 +6,8 @@ import { processingPanel } from './processing.ts'
 import {
   datedScans,
   matches,
+  libraryNote,
+  directoryNote,
   label,
   dimensions,
   spaceUnit,
@@ -184,7 +186,8 @@ function library() {
   }
   el('stats').textContent =
     count + ' ' + (count === 1 ? 'space' : 'spaces') + '  ·  ' + n + (n === 1 ? ' object' : ' objects')
-  if (!count) list.append(element('p', 'No matches. Try a room name, wall or table.'))
+  const note = libraryNote(count, search.value)
+  if (note) list.append(element('p', note))
   el('all').setAttribute('aria-pressed', String(!room && directory === 'all'))
   el('index').setAttribute('aria-pressed', String(!room && directory !== 'all'))
 }
@@ -268,7 +271,7 @@ function showAll(kind: typeof directory = 'all') {
       media.append(group)
     }
     el('subtitle').textContent = count + ' ' + kind + '. Select one to see where it is.'
-    if (!count) media.append(element('p', 'No matches. Try another search or choose a space.'))
+    if (!count) media.append(element('p', directoryNote(kind, data.length, search.value)))
     return
   }
   stage.className = 'grid'

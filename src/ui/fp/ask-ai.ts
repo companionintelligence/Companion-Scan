@@ -21,6 +21,7 @@ import {
 import { keysInForce, placeWorld, serverBase, stoppedKeys, type PlaceKey, type PlaceShare } from '../../project/share-model.ts'
 import { apiBase } from '../../shared/api-base.ts'
 import { shareText } from '../../shared/share-text.ts'
+import { serverSignInOn } from '../../shared/sign-in-status.ts'
 import { clearCopyFallback } from '../copy-text.ts'
 import type { WorldMember, WorldProject } from '../../world/types.ts'
 import { backStack, type BackStack } from './back-stack.ts'
@@ -50,6 +51,7 @@ import {
   keyNotMade,
   keysFor,
   keysFull,
+  keysNeedSignIn,
   keyWorks,
   noAnswer,
   ownerOnly,
@@ -87,6 +89,8 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
   const testEndpoint = agentEndpoint(apiBase(), host.serverUrl)
 
   let share: PlaceShare | null = null
+  /** Whether the server has sign-in on, null until it says. With it off, nobody here is given the owner's link. */
+  let signInOn: boolean | null = null
   let members: readonly WorldMember[] = []
   let key: MadeKey | null = null
   // Never reuse a regular or spatial key for the bridge, or send the bridge key to a different client.
@@ -355,7 +359,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
         off.setAttribute('aria-label', `${ASK_COPY.turnOff} ${held.name}`)
         return fpRow(doc, { title: held.name, secondary: endsWhen(held.endsAt, at), trailing: { kind: 'control', element: off } })
       }), ...stopped.map((held) => fpRow(doc, { title: held.name, unavailable: stoppedKey(serverName) }))], keysFor(placeName)),
-      ...(isOwner() ? [] : [h(doc, 'p', 'fp-t-secondary fp-ask-owner', {}, [ownerOnly(placeName)])]),
+      ...(isOwner() ? [] : [h(doc, 'p', 'fp-t-secondary fp-ask-owner', {}, [signInOn === false ? keysNeedSignIn(serverName) : ownerOnly(placeName)])]),
     )
   }
 
@@ -388,10 +392,12 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
   }
 
   const readPlace = async (): Promise<void> => {
-    const [links, at] = await Promise.all([
+    const [links, at, signIn] = await Promise.all([
       host.request('GET', `/worlds/${world}/share`),
       host.request('GET', `/worlds/${world}`),
+      serverSignInOn(),
     ])
+    signInOn = signIn
     if (links?.ok) share = await links.json().catch(() => null) as PlaceShare | null
     const read = at?.ok ? await at.json().catch(() => null) as WorldProject | null : null
     // A key made while this was on its way is kept.

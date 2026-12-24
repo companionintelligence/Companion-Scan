@@ -138,6 +138,12 @@ export function heldPhotosLine(held: number): string {
     : `${held.toLocaleString('en-US')} photos for 3D are waiting to send. They're deleted if you close the app first.`
 }
 
+/**
+ * A save the server took that the phone had no room to keep a copy of first (src/capture/scan-outbox.ts): the scan is
+ * safe, but the next one can't wait on this phone for the server. The design has no words for it.
+ */
+export const NOT_KEPT_LINE = 'This phone had no room to keep a copy. Free some space before the next scan.'
+
 /** A17d's button. */
 export function openRoom(name: string): string {
   return name.trim() ? `Open ${name.trim()}` : 'Open Home'

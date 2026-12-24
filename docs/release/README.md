@@ -25,7 +25,8 @@ The full fixture run requires macOS with Xcode, Bash and jq for the Apple packag
 
 ```sh
 npm ci
-npm ci --prefix mobile --ignore-scripts
+npm ci --prefix mobile --include=dev --ignore-scripts
+npm ci --prefix spec --include=dev --ignore-scripts
 node scripts/native/check-versions.mjs --tag v0.2.5
 node scripts/release/rehearse.mjs --check
 node scripts/release/store-copy.mjs --export ../scan-35-listing-drafts
@@ -37,6 +38,8 @@ npm run build
 node scripts/release/check-web.mjs dist
 node scripts/release/check-pwa.mjs dist
 ```
+
+The [fixture inventory](../../tests/unit/node/release_rehearsal.test.ts) includes the pinned spec tool versions, Capacitor bridge lifecycle and mobile notices. The [native provider tests](../../tests/unit/node/native_provider.test.ts) check that both shells register ScanAR and keep the alternate ArSession plugin off the bridge.
 
 The [manual workflow](../../.github/workflows/release-rehearsal.yml) uses Node 24 for the browser download. It runs the browser jobs separately, uses local test accounts and saves only an aggregate fixture receipt. A missing group, skipped case, timeout, malformed summary or failed test blocks the fixture run. A dirty checkout is recorded. Reproduce on a clean commit before handing off. The browser jobs report separately in Actions. Quest SDK notice checks run after the Gradle build has resolved the actual AARs in [Quest release](../../.github/workflows/quest-release.yml). A receipt covers just the [listed fixtures](../../scripts/release/rehearse.mjs).
 

@@ -109,3 +109,53 @@ test('only a previously verified native session can start a bound walk offline',
   active.session = 'new'
   assert.equal(await guard.start(), null)
 })
+
+test('a walk started with no answer keeps a server that said sign-in is off, as long as nothing changed since', async () => {
+  const { active, guard } = context()
+  active.session = ''
+  active.status = 404
+  active.enabled = false
+  const open = await guard.prime()
+  assert.deepEqual(open, { server: active.origin, subject: null })
+  assert.ok(open)
+  active.offline = true
+  assert.deepEqual(await guard.start(), open)
+  // Another server since, or a sign-out: the walk has no destination.
+  active.origin = 'https://two.example.org'
+  assert.equal(await guard.start(), null)
+  active.origin = open.server
+  assert.deepEqual(await guard.start(), open)
+  guard.forget()
+  assert.equal(await guard.start(), null)
+})
+
+test('an answer since that names no open server replaces it, so a later offline walk has no destination', async () => {
+  for (const answer of [401, 500]) {
+    const { active, guard } = context()
+    active.session = ''
+    active.status = 404
+    active.enabled = false
+    await guard.prime()
+    active.status = answer
+    assert.equal(await guard.prime(), null)
+    active.offline = true
+    assert.equal(await guard.start(), null, `after a ${answer}`)
+  }
+})
+
+test('the open server a walk took offline is checked again before the scan goes', async () => {
+  const { active, guard } = context()
+  active.session = ''
+  active.status = 404
+  active.enabled = false
+  await guard.prime()
+  active.offline = true
+  const taken = await guard.start()
+  assert.ok(taken)
+  assert.equal(await guard.verify(taken), false, 'no answer is not a yes')
+  active.offline = false
+  assert.equal(await guard.verify(taken), true)
+  // The server turned sign-in on: the scan is not sent as the account now signed in.
+  active.status = 200
+  assert.equal(await guard.verify(taken), false)
+})

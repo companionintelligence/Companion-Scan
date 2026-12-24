@@ -169,6 +169,27 @@ class Staging(unittest.TestCase):
             self.stage()
         self.assertEqual(json.loads((self.slot / "manifest.json").read_text()), info)
 
+    def test_all_three_slots_keep_their_provenance_and_reject_cross_slot_manifests(self):
+        engines = ("yolo26-seg", "yolo11-seg", "yolov8-seg")
+        for i, engine in enumerate(engines):
+            with self.subTest(engine=engine):
+                self.engine = engine
+                self.graph.write_bytes(("offline export " + engine).encode())
+                self.digest = hashlib.sha256(self.graph.read_bytes()).hexdigest()
+                self.stage()
+                run, _, provenance = self.load()
+                self.assertEqual(provenance, {engine: self.digest,
+                                             engine + "/labels": yolo.labels_hash(["pine cone", "fern"])})
+                self.assertEqual(run(photo(32, 32))[2][0]["label"], "fern")
+                path = yolo.ROOT / engine / "manifest.json"
+                info = json.loads(path.read_text())
+                info["engine"] = engines[i - 1]
+                path.write_text(json.dumps(info))
+                self.ort.InferenceSession.reset_mock()
+                with self.assertRaisesRegex(ValueError, "Wrong model slot"):
+                    self.load()
+                self.ort.InferenceSession.assert_not_called()
+
     def test_explicit_labels_required_when_metadata_is_absent(self):
         del self.session.get_modelmeta.return_value.custom_metadata_map["names"]
         with self.assertRaises(SystemExit):

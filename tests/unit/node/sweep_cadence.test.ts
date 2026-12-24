@@ -22,7 +22,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  CAMERA_ON_LABEL,
   FRAME_LONG_EDGE,
   GIMBAL_MIN_DWELL_MS,
   SWEEP_FORCE_BANK_MS,
@@ -48,6 +47,7 @@ import {
   type CadenceState,
   type CameraTick,
 } from '../../../src/capture/sweep-cadence.ts'
+import { TRIPOD_COPY } from '../../../src/ui/fp/tripod-copy.ts'
 
 /**
  * Run the loop over a scripted camera, the way the page does.
@@ -248,7 +248,6 @@ test('every sentence this module puts on screen is in the register the sheet use
     'slam', 'sfm', 'pose', 'panoptic', 'splat', 'keyframe', 'ingest', 'gaussian',
   ]
   const lines = [
-    CAMERA_ON_LABEL,
     sweepCountLine(0),
     sweepCountLine(1),
     sweepCountLine(12),
@@ -279,7 +278,26 @@ test('every camera refusal leaves the import path standing', () => {
   // camera must not dead-end the capture: photos taken some other way still
   // finish it, and that is also how a half-finished capture is recovered.
   for (const cause of ['unsupported', 'denied', 'busy', 'failed'] as const) {
-    assert.match(cameraRefusal(cause), /added below/, `${cause} does not point anywhere`)
+    assert.ok(cameraRefusal(cause).includes(`press ${TRIPOD_COPY.gallery}.`), `${cause} does not point anywhere`)
+  }
+})
+
+test("the camera's lines name Tripod's buttons, not ones the page has never had", () => {
+  // Tripod's turning step shows the gallery button, Spot done and Continue
+  // later. A camera that was refused is asked for again by Turn again, which
+  // Spot done leads to when the turn took no photos.
+  for (const reason of ['stalled', 'full', 'timeout'] as const) {
+    assert.ok(sweepEndNotice(reason, 9)!.includes(`Press ${TRIPOD_COPY.spotDone}`), reason)
+  }
+  for (const cause of ['denied', 'busy'] as const) {
+    assert.ok(cameraRefusal(cause).includes(`press ${TRIPOD_COPY.spotDone} and then ${TRIPOD_COPY.turnAgain}.`), cause)
+  }
+  const lines = [
+    ...(['stalled', 'full', 'timeout'] as const).map(r => sweepEndNotice(r, 9)!),
+    ...(['unsupported', 'denied', 'busy', 'failed'] as const).map(cameraRefusal),
+  ]
+  for (const line of lines) {
+    assert.doesNotMatch(line, /Photograph this sweep|sweep finished|below/i, line)
   }
 })
 

@@ -64,7 +64,10 @@ export function fpSegmented(doc: Document, options: SegmentedOptions): HTMLEleme
     if (next === undefined) return
     event.preventDefault()
     choose(next)
-    items[next]?.focus()
+    // Choosing may have drawn the page again (Settings does), with a new copy of the choice that took the focus. These
+    // options are then off the page and keep no focus.
+    const item = items[next]
+    if (item?.isConnected) item.focus()
   })
   select(selected)
   group.append(...items)

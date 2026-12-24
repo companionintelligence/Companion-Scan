@@ -68,6 +68,7 @@ import {
   startSpot,
   TRIPOD_COPY,
 } from './tripod-copy.ts'
+import { busyServer, tooBig } from './upload-copy.ts'
 
 /** The camera a turn takes its photos with: sweep-camera.ts's `SweepCamera`, or a fake in a test. */
 export interface TripodCamera {
@@ -176,6 +177,9 @@ function stepper(doc: Document, done: number, current: number | null): HTMLEleme
   return row
 }
 
+/** How a send that did not go ended: what the server answered, or that it did not answer. */
+type SendEnding = Exclude<IngestAnswer['kind'], 'sent' | 'cancelled'>
+
 export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack = backStack()): TripodPage {
   const server = host.serverName()
   let state: StationCaptureState = createStationCapture()
@@ -186,7 +190,7 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
   let place: Project | null = host.place()
   let roomName = ''
   let sending: IngestSend | null = null
-  let ending: 'refused' | 'not-answering' | null = null
+  let ending: SendEnding | null = null
   let endingDetails = ''
   let distanceSheet: SheetHandle | null = null
   let sentOff = false
@@ -377,6 +381,8 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
     if (key && !host.readOnly) void host.store.deleteSpot(key)
     if (state.spots.length === 0) forget()
     else persist()
+    // Too big asks for fewer photos. A discarded spot is fewer, so the line no longer fits what Send would send.
+    if (ending === 'too-big') ending = null
     render()
   }
 
@@ -486,13 +492,15 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
       render()
       return
     }
-    const details = answer.kind === 'refused' || answer.kind === 'not-answering' ? (answer.error ?? `HTTP ${answer.status}`) : answer.kind
-    showEnding(answer.kind === 'refused' || answer.kind === 'too-big' ? 'refused' : 'not-answering', details)
+    // A 413 and a 503 are answers of their own, said as the Photos page says them (upload-page.ts).
+    const details = answer.kind === 'refused' || answer.kind === 'not-answering' ? (answer.error ?? `HTTP ${answer.status}`) : answer.kind === 'busy' ? 'HTTP 503' : 'HTTP 413'
+    showEnding(answer.kind, details)
   }
-  const showEnding = (kind: 'refused' | 'not-answering', details: string): void => {
+  const showEnding = (kind: SendEnding, details: string): void => {
     ending = kind
     endingDetails = details
-    // Not answering: it sends again by itself when the phone comes back online while the page is open.
+    // Not answering: it sends again by itself when the phone comes back online while the page is open. Busy is an
+    // answer from a server that is up, so nothing waits for the phone: Try again is the way back.
     if (kind === 'not-answering' && host.online && !unlisten) {
       unlisten = host.online.on(() => {
         if (ending === 'not-answering' && !sending) void send()
@@ -686,11 +694,13 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
         parts.push(placeRow)
         if (spots >= STATION_MAX) parts.push(h(doc, 'p', 'fp-tripod-note', { id: 'tripod-at-most' }, [TRIPOD_COPY.atMost(STATION_MAX)]))
         if (ending === 'refused') parts.push(h(doc, 'p', 'fp-tripod-note is-warn', { id: 'tripod-refused', role: 'alert' }, [refusedSpots(server)]))
+        if (ending === 'too-big') parts.push(h(doc, 'p', 'fp-tripod-note is-warn', { id: 'tripod-too-big', role: 'alert' }, [tooBig('photos', server)]))
         let errorCard: HTMLElement | null = null
-        if (ending === 'not-answering') {
+        if (ending === 'not-answering' || ending === 'busy') {
+          const message = ending === 'busy' ? busyServer(server) : notAnswering(server)
           const card = fpDetailsCard(doc, {
-            message: notAnswering(server),
-            details: endingDetails || notAnswering(server),
+            message,
+            details: endingDetails || message,
             words: TRIPOD_COPY,
             tryAgain: () => { void send() },
           })
@@ -699,7 +709,7 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
           card.text.id = 'tripod-details-text'
           card.details.setAttribute('aria-controls', card.text.id)
           errorCard = card.element
-          errorCard.id = 'tripod-not-answering'
+          errorCard.id = `tripod-${ending}`
         }
         const sendButton = button('tripod-send', sendTo(server), 'primary', () => { void send() })
         const sync = (): void => {

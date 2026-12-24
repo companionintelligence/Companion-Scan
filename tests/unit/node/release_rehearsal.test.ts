@@ -20,7 +20,8 @@ test('each fixture belongs to exactly one group and all inputs exist', () => {
   const files = Object.values(suites).flat()
   assert.equal(new Set(files).size, files.length)
   for (const fixture of ['rescan_patches', 'continuous_walk', 'wp-keyframe-depth', 'recorded_telemetry',
-    'scene_agent_routes', 'library_login', 'account_source', 'account_tools', 'account_reviews']) {
+    'scene_agent_routes', 'library_login', 'account_source', 'account_tools', 'account_reviews',
+    'mobile_shell_config', 'native_provider', 'wp-leave-scanner', 'third_party_notices', 'spec_gate']) {
     assert.ok(files.some(path => path.endsWith('/' + fixture + '.test.ts')), fixture)
   }
   assert.deepEqual(Object.keys(suites).sort(), ['access', 'evidence', 'immersive', 'packaging', 'privacy', 'review', 'solve', 'walk'])
@@ -31,15 +32,24 @@ test('release rehearsal uses read-only access, no signing or upload credentials 
   const plan = workflow('release-rehearsal')
   assert.match(plan, /on:\n  workflow_dispatch:\n\npermissions:\n  contents: read\n/)
   assert.doesNotMatch(plan, /secrets\.|write-all|: write\b|persist-credentials: true/)
-  assert.match(plan, /fixtures:\n[\s\S]*runs-on: macos-latest[\s\S]*npm ci --prefix mobile/)
+  const fixtures = plan.slice(plan.indexOf('  fixtures:'), plan.indexOf('  browser:'))
+  assert.match(fixtures, /runs-on: macos-latest/)
+  const run = fixtures.indexOf('node scripts/release/rehearse.mjs --run')
+  assert.ok(run > 0)
+  for (const prefix of ['mobile', 'spec']) {
+    assert.ok(fixtures.slice(0, run).includes('- run: npm ci --prefix ' + prefix + ' --include=dev --ignore-scripts'), prefix)
+  }
   const quest = workflow('quest-release')
   assert.match(quest, /:app:assembleRelease[\s\S]*quest_notices\.test\.ts[\s\S]*# skipped 0/)
   assert.match(plan, /suite: \[companion, webxr\]/)
   assert.match(plan, /\n  browser:\n    runs-on: ubuntu-24\.04\n/, 'Lock the browser runner to a distribution supported by the pinned Playwright binaries')
-  for (const suite of ['streamed_downloads', 'http_range', 'cross_origin_cookie_writes',
+  const access = plan.slice(plan.indexOf('- name: Check server access')).split('\n      - ', 1)[0]!
+  assert.match(access, /shell: bash\s+run: \|\s+node --test --test-concurrency=1 --test-reporter=tap/)
+  assert.match(access, /tee "\$RUNNER_TEMP\/scan-access.tap"\s+grep -qx '# skipped 0' "\$RUNNER_TEMP\/scan-access.tap"/)
+  for (const suite of ['streamed_downloads', 'streamed_clip_and_cloud', 'http_range', 'cross_origin_cookie_writes',
     'place_write_roles', 'server_world_create_claims', 'server_core_world_access']) {
     const path = 'tests/unit/server/' + suite + '.test.ts'
-    assert.ok(plan.slice(plan.indexOf('  browser:')).includes(path), path)
+    assert.ok(access.includes(path), path)
   }
   assert.match(plan, /--run "\$RUNNER_TEMP\/fixture-receipt.json"/)
   for (const name of ['ios-release', 'android-release', 'quest-release', 'desktop-build', 'native-release', 'docker-publish']) {

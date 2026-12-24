@@ -276,6 +276,10 @@ test('A33c: the reason is read from the message the server writes, which its own
     ['mobile/ios/SplatKit/Sources/SplatSolve/Core/CaptureSummary.swift', 'Aim for \\(Self.minimumViews) different positions.', 'Aim for 10 different positions. If clear, step sideways and keep the subject centered.', 'no-baseline'],
     ['server/main.ts', 'could not record how this job ended', 'The server could not record how this job ended, so it is shown as failed. Queue it again.', 'stopped'],
     ['server/main.ts', 'ran past its time limit', 'Stopped after it ran past its time limit.', 'stopped'],
+    // The job deadline, as the photo-real finish and LingBot-Map record it once it stopped their tool.
+    ['server/world/world_job_pump.ts', 'exceeded its ${describeBudget(deadlineMs)} deadline', 'splat-transform (sog) aborted by its job (WorldJob job-1798047388820-7b4eab49 exceeded its 30 s deadline) and was stopped', 'stopped'],
+    ['server/run_with_deadline.ts', 'aborted by its job (${text})', 'worker aborted by its job (WorldJob job-1 exceeded its 1 min deadline) and was stopped', 'stopped'],
+    ['server/world/world_job_pump.ts', 'The server stopped ${MAX_INTERRUPTED_RUNS} times while this job was running', 'The server stopped 3 times while this job was running, so it was not run again.', 'stopped'],
   ]
   for (const [file, source, message, reason] of written) {
     assert.ok(read(file).includes(source), `${file} still writes "${source}"`)

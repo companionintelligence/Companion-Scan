@@ -27,9 +27,6 @@ export const SHARE_COPY = {
   memory: 'Send to Companion Memory',
   memorySending: 'Sending',
   memorySent: 'Sent to your Memory.',
-  openInMemory: 'Open in Memory',
-  memoryNotSetUp: 'Set up Companion Memory in Settings first.',
-  openSettings: 'Open Settings',
   download: 'Download',
   roomFile: '3D file of this room',
   placeFile: '3D file of the whole place',
@@ -85,6 +82,22 @@ export function memoryFailed(place: string, server: string): string {
   return `${server} couldn't send ${place} to your Memory. Try again.`
 }
 
+/**
+ * Where Companion Memory gets connected, for the row with none. Nothing in the app connects it: on a Companion Hub the
+ * Hub does, with its Connect Memory button on the app's page. Elsewhere the server reads CI_SERVER_URL and
+ * CI_SERVER_TOKEN (server/memory_push.ts). `hub` is null from a server too old to say which.
+ */
+export function memoryNotConnected(server: string, hub: boolean | null): string {
+  if (hub === true) return 'Connect Memory on Companion Scan\'s page in Companion Hub first.'
+  if (hub === false) return `Whoever set up ${server} can connect it with CI_SERVER_URL and CI_SERVER_TOKEN.`
+  return `Whoever set up ${server} can connect it.`
+}
+
+/** On a server whose world routes take a request with no token (sign-in off), a link is not what keeps a place unchanged. */
+export function openInstallLine(server: string, place: string): string {
+  return `Sign-in is off on ${server}, so anyone who can open it can change ${place}, with or without a link.`
+}
+
 export function turnOffLinkTitle(role: LinkRole): string {
   return `Turn off ${SHARE_COPY.roles[role]}?`
 }
@@ -134,7 +147,9 @@ export const ASK_COPY = {
   refused: 'That key didn\'t work. Make a new one and set it up again.',
   turnOff: 'Turn off',
   details: 'Details',
-  setting: 'AGENT_MCP=1',
+  // Private mode, which the agent setup docs (docs/operations/AGENT_MCP.md) start from. AGENT_MCP=1 alone is the older
+  // compatibility mode, in which a view link's token also works as an agent key.
+  setting: 'AGENT_MCP_PRIVATE=1',
 } as const
 
 /** How long a key lasts, in the order the field lists them. 30 days is the one it starts on. */
@@ -194,6 +209,11 @@ export function keysFor(place: string): string {
 
 export function ownerOnly(place: string): string {
   return `Only ${place}'s owner can turn keys off. Each key stops on its end date.`
+}
+
+/** In place of {@link ownerOnly} where sign-in is off: nothing there gives anyone the owner's link (src/shared/sign-in-status.ts). */
+export function keysNeedSignIn(server: string): string {
+  return `Turning keys off needs sign-in, which is off on ${server}. Each key stops on its end date.`
 }
 
 export function accessOff(server: string): string {
