@@ -20,11 +20,16 @@ import {
   isOwnHttpsPage,
   lanAddresses,
   RENEW_WITHIN_MS,
+  type RunOpenssl,
+  runOpenssl,
   SELF_SIGNED_DAYS,
 } from '../../../server/https_listen.ts'
 
 const env = (values: Record<string, string>) => (name: string) => values[name]
 const tempDir = () => fs.mkdtemp(path.join(os.tmpdir(), 'https-listen-'))
+/** The DER of the prime256v1 OID. A certificate that names its curve carries it; one that writes the curve out does not. */
+const PRIME256V1_OID = Buffer.from('06082a8648ce3d030107', 'hex')
+const namesItsCurve = (cert: string) => new X509Certificate(cert).raw.includes(PRIME256V1_OID)
 
 test('off unless HTTPS_PORT says, and a setting that cannot be used says why', () => {
   assert.deepEqual(httpsSettings(env({})), { settings: null, problem: null })
@@ -79,6 +84,34 @@ test('a made certificate is a server certificate for those names, kept, and made
 
   const late = await httpsCredentials(settings, { names: ['localhost'], now: Date.parse(new X509Certificate(named.cert).validTo) - RENEW_WITHIN_MS + 1000 })
   assert.equal(late.source, 'self-signed (new)', 'near its end')
+})
+
+test('the made certificate names its curve, also with an openssl that writes it out unless told not to', async (t) => {
+  const dir = await tempDir()
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  // LibreSSL's default, on whichever openssl this machine has: put in after the curve, so that the server's own option,
+  // which comes later, is the one that holds.
+  const explicitByDefault: RunOpenssl = (args) =>
+    runOpenssl(args.toSpliced(args.indexOf('ec_paramgen_curve:prime256v1') + 1, 0, '-pkeyopt', 'ec_param_enc:explicit'))
+  const made = await httpsCredentials({ port: 1, files: null, dir, hosts: [] }, { openssl: explicitByDefault, names: ['localhost'] })
+  assert.ok(namesItsCurve(made.cert))
+})
+
+test('a kept certificate that writes its curve out is made again', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const dir = await tempDir()
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const settings: HttpsSettings = { port: 1, files: null, dir, hosts: [] }
+  // As LibreSSL made one before the server asked for the curve by name. The last -pkeyopt holds.
+  const explicit: RunOpenssl = (args) => runOpenssl([...args, '-pkeyopt', 'ec_param_enc:explicit'])
+  const old = await httpsCredentials(settings, { openssl: explicit, names: ['localhost'] })
+  assert.ok(!namesItsCurve(old.cert), 'the one to replace writes its curve out')
+
+  const again = await httpsCredentials(settings, { names: ['localhost'] })
+  assert.equal(again.source, 'self-signed (new)')
+  assert.match(String(warn.mock.calls[0]?.arguments[0]), /instead of naming it/)
+  assert.ok(namesItsCurve(again.cert))
+  assert.equal((await httpsCredentials(settings, { names: ['localhost'] })).source, 'self-signed (kept)')
 })
 
 test('a certificate of the operator\'s own is read as it is', async (t) => {
