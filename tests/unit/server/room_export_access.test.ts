@@ -6,7 +6,7 @@ import { unzipSync } from 'fflate'
 import { reconstructRoom } from '../../../server/room/reconstruct.ts'
 import { join } from 'node:path'
 import sharp from 'sharp'
-import { companionSession, SIGN_IN_ON, startServer, TEST_EMAIL } from './server_core_harness.ts'
+import { companionSession, defaultWorldTokens, type RunningServer, SIGN_IN_ON, startServer, TEST_EMAIL } from './server_core_harness.ts'
 
 const filename = 'room with space.glb', id = 'sess-one'
 const owner = { sub: 'a', email: 'a@example.test' }
@@ -14,21 +14,19 @@ const other = { sub: 'b', email: 'b@example.test' }
 const record = { sessionId: id, glbFilename: filename }
 const scan = { sessionId: id }
 
-test('raw photos require a matching recorded session, scan and owner', () => {
-  const ok = (s: Record<string,unknown>, m: Record<string,unknown>, who = owner) =>
-    canExportCapture(filename, id, s, m, who, true)
+test('raw photos require a matching recorded session and scan, never another account\'s walk', () => {
+  const ok = (s: Record<string,unknown>, m: Record<string,unknown>) => canExportCapture(filename, id, s, m)
+  assert.equal(ok(record, scan), true)
   assert.equal(ok(record, { ...scan, owner }), true)
   assert.equal(ok({ ...record, owner }, scan), true)
-  assert.equal(ok(record, scan), false)
-  assert.equal(ok({ ...record, owner }, { ...scan, owner: {} }), false)
-  assert.equal(ok({ ...record, owner: {} }, { ...scan, owner }), false)
+  assert.equal(ok({ ...record, owner }, { ...scan, owner }), true)
   assert.equal(ok({ ...record, registeredScanId: 'other' }, { ...scan, owner }), false)
+  // A walk another account made is not this scan's, whatever the sidecar says (scan_owner.ts isAnotherAccountsWalk).
   assert.equal(ok({ ...record, owner }, { ...scan, owner: other }), false)
-  assert.equal(ok({ ...record, owner }, scan, other), false)
+  assert.equal(ok({ ...record, owner: {} }, { ...scan, owner }), false)
   assert.equal(ok({ ...record, owner, glbFilename: 'different.glb' }, scan), false)
   assert.equal(ok({ ...record, owner }, { sessionId: 'sess-other' }), false)
-  assert.equal(canExportCapture(filename, id, record, scan, null, false), true)
-  assert.equal(canExportCapture(filename, id, { ...record, owner }, scan, null, false), false)
+  assert.equal(canExportCapture(filename, id, undefined, scan), false)
 })
 
 test('room formats require the corresponding input and server capability', () => {
@@ -39,16 +37,14 @@ test('room formats require the corresponding input and server capability', () =>
 })
 
 
-test('capture ZIP is private over HTTP and ownership is checked on every download', async (t) => {
-  const s = await startServer(SIGN_IN_ON)
-  t.after(() => s.stop())
+const user = { sub: 'sub-' + TEST_EMAIL, email: TEST_EMAIL }
+
+/** A calibrated walk of one photo recorded by TEST_EMAIL, with its scan, as a phone leaves it. */
+async function calibratedWalk(s: RunningServer) {
   const name = '1234_LivingRoom.glb'
-  const url = '/scans/' + name + '/capture.zip'
   const sessionId = 'sess-38a6a54f-ff8b-4481-aba3-b51486778e10'
   const dir = join(s.sessionsDir, sessionId)
   await mkdir(dir)
-  const user = { sub: 'sub-' + TEST_EMAIL, email: TEST_EMAIL }
-  const auth = { bearer: await companionSession() }
   const cfg = { sessionId, glbFilename: name, keyframeCount: 1, owner: user }
   await writeFile(join(s.scansDir, name), 'scan')
   const sidecar = join(s.scansDir, '1234_LivingRoom.json')
@@ -61,8 +57,17 @@ test('capture ZIP is private over HTTP and ownership is checked on every downloa
     intrinsics: { width: 640, height: 480, fx: 500, fy: 500, cx: 320, cy: 240 },
   }
   await writeFile(join(dir, 'keyframes.jsonl'), JSON.stringify(frame) + '\n')
+  await writeFile(join(dir, 'pose-track.json'), JSON.stringify({ sessionId, poses: [] }))
   await sharp({ create: { width: 640, height: 480, channels: 3, background: 'blue' } })
     .jpeg().toFile(join(dir, frame.file))
+  return { url: '/scans/' + name + '/capture.zip', sessionId, dir, cfg, sidecar, frame }
+}
+
+test('capture ZIP is private over HTTP and its walk is checked on every download', async (t) => {
+  const s = await startServer(SIGN_IN_ON)
+  t.after(() => s.stop())
+  const { url, sessionId, dir, cfg, sidecar, frame } = await calibratedWalk(s)
+  const auth = { bearer: await companionSession() }
   assert.equal((await s.get(url)).status, 401)
   const archive = await s.get(url, auth)
   assert.equal(archive.status, 200, archive.status === 200 ? '' : archive.text.slice(0, 150))
@@ -77,11 +82,41 @@ test('capture ZIP is private over HTTP and ownership is checked on every downloa
   await writeFile(join(dir, 'keyframes.jsonl'), JSON.stringify(frame) + '\n')
   await unlink(sidecar)
   assert.equal((await s.get(url, auth)).status, 404)
+  // A scan whose sidecar records another account than the walk does is not that walk's.
   await writeFile(sidecar, JSON.stringify({ sessionId, owner: other }))
   assert.equal((await s.get(url, auth)).status, 404)
   await writeFile(sidecar, JSON.stringify({ sessionId, owner: user }))
   await writeFile(join(dir, 'session.json'), JSON.stringify({ ...cfg, glbFilename: 'another.glb' }))
   assert.equal((await s.get(url, auth)).status, 404)
+})
+
+// The archive holds the walk's photos, poses and lenses. A signed-in account reads those one at a time: the photos
+// (GET /sessions/:id/keyframes/:file), the pose track and the session record with its frame list. So the archive goes to
+// the same callers, any allowed account and not only the one that recorded the walk. A Place's link opens the photos
+// of a walk filed there, but the pose track, the session record and the archive sit behind the session guard. On an open
+// server all of them are open, so the archive is too, owned walk or not.
+test('the capture ZIP goes to whoever reads the walk one photo at a time: another account, not a Place link', async (t) => {
+  const s = await startServer({ ...SIGN_IN_ON, PORTAL_OIDC_ALLOWED_EMAILS: TEST_EMAIL + ',' + other.email })
+  t.after(() => s.stop())
+  const { url, sessionId } = await calibratedWalk(s)
+  const visitor = { bearer: await companionSession(other.email) }
+  const photo = '/sessions/' + sessionId + '/keyframes/kf-00000.jpg'
+  for (const path of [photo, '/sessions/' + sessionId + '/pose-track.json', '/sessions/' + sessionId]) {
+    assert.equal((await s.get(path, visitor)).status, 200, 'another account reads ' + path)
+  }
+  const archive = await s.get(url, visitor)
+  assert.equal(archive.status, 200, 'another account downloads the archive: ' + archive.text.slice(0, 150))
+  assert.ok(unzipSync(archive.body)['images/Image_000001.jpg'])
+
+  const link = (await defaultWorldTokens(s))['viewer']!
+  assert.equal((await s.get(photo, { token: link })).status, 200, 'the link opens the photo of a walk its Place lists')
+  assert.equal((await s.get('/sessions/' + sessionId + '/pose-track.json', { token: link })).status, 401)
+  assert.equal((await s.get(url, { token: link })).status, 401, 'nor the archive')
+
+  const open = await startServer()
+  t.after(() => open.stop())
+  const owned = await calibratedWalk(open)
+  assert.equal((await open.get(owned.url)).status, 200, 'an open server gives an owned walk\'s archive as it gives its photos')
 })
 
 test('a registered Quest walk exports the calibrated photos and mesh without an uploaded GLB', async t => {
@@ -115,7 +150,8 @@ test('a registered Quest walk exports the calibrated photos and mesh without an 
   const base = '/scans/' + name + '/'
   const url = base + 'capture.zip'
   assert.equal((await s.get(url)).status, 401)
-  assert.equal((await s.get(url, visitor)).status, 404)
+  // Another allowed account reads this walk's photos one at a time, so its archive too.
+  assert.equal((await s.get(url, visitor)).status, 200)
   const capture = await s.get(url, auth)
   assert.equal(capture.status, 200)
   assert.ok(unzipSync(capture.body)['cameras/camera_trajectory.json'])

@@ -3,8 +3,11 @@ import { checkRuntimeAssets } from './scripts/lib/check-runtime-assets.mjs'
 import basicSsl from '@vitejs/plugin-basic-ssl'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import { request as httpRequest, type IncomingMessage } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import path from 'node:path'
 import { describePair, refusal, renewCommandFor, selectCertificate, watchCertificate } from './scripts/lib/tailscale-cert.mjs'
+import { isLoopbackAddress, openListenWarning } from './server/listen_host.ts'
 
 // The name used when nothing says what this machine is called: reachable from this machine only. A neutral name,
 // never a real machine's (the repository is public). server/origin.ts FALLBACK_HOSTNAME is the same value.
@@ -162,16 +165,40 @@ const PROXIED_ROUTES = [
   '/api/portal-registration', // CI-Portal's return after pairing, to APP_BASE_URL (server/portal_pairing.ts)
 ]
 
-// Who the client was, for the API (C-02 of the 2026-12-02 iOS review). With `xfwd` the proxy adds X-Forwarded-For (the
-// client's address), X-Forwarded-Proto (`https`) and X-Forwarded-Host (the name the page was opened at). The API
-// believes them from a proxy on this machine (server/forwarded.ts) and uses them for the address it sends a sign-in
-// back to, for its per-address budgets and the address the approval page names, for a cookie's Secure flag, and for the
-// base of share links. Vite would pass on an X-Forwarded-Host the client sent in place of its own, and add its entries
-// after the client's own X-Forwarded-For and -Proto, so the client's copies are dropped first: `bypass` runs before the
-// proxy, for requests and WebSocket upgrades alike, and returning nothing lets the request through. `vite preview`
-// takes this proxy too. tests/unit/server/sign_in_vite_server.test.ts runs both in front of the real API server.
+// Who the client was, for the API (C-02 of the 2026-12-02 iOS review). With `xfwd` the proxy writes X-Forwarded-For
+// (the address its caller connected from), X-Forwarded-Proto (`https`) and X-Forwarded-Host (the name the page was
+// opened at). The API believes them from a proxy on this machine (server/forwarded.ts) and uses them for the address it
+// sends a sign-in back to, for its per-address budgets and the address the approval page names, for a cookie's Secure
+// flag and for the base of share links. Vite would pass on an X-Forwarded-Host the caller sent in place of its own, and
+// add its entries after the caller's own X-Forwarded-For and -Proto, so the caller's copies are dropped first: `bypass`
+// runs before the proxy, for requests and WebSocket upgrades alike, and returning nothing lets the request through. The
+// caller's X-Forwarded-For is not lost: it goes to the API in CALLER_FORWARDED_FOR, the name server/forwarded.ts gives
+// it, in place of any copy of that header the caller sent. A caller on this machine may be a tunnel that names its
+// client (Tailscale Funnel, ngrok, Caddy) or a relay that names none, whose client wrote the list itself. So the API
+// reads on into that list only past a caller listed in HUB_TRUSTED_PROXY_CIDRS. A copy the caller sent is not dropped
+// either: it goes on in RELAYED_FORWARDED_FOR (server/forwarded.ts), after whatever the caller sent in that one. The
+// desktop app's phone server in front of Vite moves its own caller's list into CALLER_FORWARDED_FOR, so that is where a
+// tunnel in front of the phone server names its client. The API never reads RELAYED_FORWARDED_FOR for an address. The
+// public gate (SCAN_REQUIRE_AUTH=public, server/public_gate.ts) reads both lists only to refuse an internet client they
+// name. The preview server (`vite preview`) takes this proxy too. tests/unit/server/sign_in_vite_server.test.ts runs
+// both in front of the real API.
+const CALLER_FORWARDED_FOR = 'x-scan-caller-forwarded-for'
+const RELAYED_FORWARDED_FOR = 'x-scan-relayed-forwarded-for'
 const CLIENT_FORWARDING_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port', 'forwarded']
-function dropClientForwarding(req: { headers: Record<string, unknown> }): undefined {
+/** One header as a list. Node joins a repeated header with ", " itself. This joins what it left as an array. */
+function listOf(value: unknown): string {
+  return Array.isArray(value) ? value.join(', ') : typeof value === 'string' ? value : ''
+}
+function moveClientForwarding(req: { headers: Record<string, unknown> }): undefined {
+  const sent = listOf(req.headers['x-forwarded-for'])
+  const relayed = [req.headers[RELAYED_FORWARDED_FOR], req.headers[CALLER_FORWARDED_FOR]]
+    .map(listOf)
+    .filter((list) => list.trim() !== '')
+    .join(', ')
+  delete req.headers[RELAYED_FORWARDED_FOR]
+  delete req.headers[CALLER_FORWARDED_FOR]
+  if (relayed !== '') req.headers[RELAYED_FORWARDED_FOR] = relayed
+  if (sent.trim() !== '') req.headers[CALLER_FORWARDED_FOR] = sent
   for (const name of CLIENT_FORWARDING_HEADERS) delete req.headers[name]
   return undefined
 }
@@ -183,7 +210,7 @@ for (const route of PROXIED_ROUTES) {
     changeOrigin: true,
     secure: false,
     xfwd: true,
-    bypass: dropClientForwarding,
+    bypass: moveClientForwarding,
     configure: (p: { on: (ev: string, cb: (err: Error) => void) => void }) => {
       p.on('error', (err) => console.error(`[vite-proxy-error ${route}]`, err))
     },
@@ -196,9 +223,114 @@ for (const route of ['/rtc-signal', '/events']) {
     changeOrigin: true,
     secure: false,
     xfwd: true,
-    bypass: dropClientForwarding,
+    bypass: moveClientForwarding,
     configure: (p: { on: (ev: string, cb: (err: Error) => void) => void }) => {
       p.on('error', (err) => console.error(`[vite-proxy-error ${route} ws]`, err))
+    },
+  }
+}
+
+/**
+ * GET `url` of the API the proxy forwards to: the status it answers with and its body as JSON (null when it is not
+ * JSON). Like the proxy (`secure: false`, above), it takes the self-signed certificate of an API_TARGET on https, which
+ * fetch would refuse. Rejects when the API cannot be reached or gives no answer within 5 s.
+ */
+function askApi(url: URL): Promise<{ status: number; body: unknown }> {
+  return new Promise((resolve, reject) => {
+    const answered = (response: IncomingMessage) => {
+      const chunks: Buffer[] = []
+      response.on('data', (chunk: Buffer) => chunks.push(chunk))
+      response.on('error', reject)
+      response.on('close', () => {
+        if (!response.complete) reject(new Error('the answer was cut short'))
+      })
+      response.on('end', () => {
+        let body: unknown = null
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+        } catch { /* not JSON */ }
+        resolve({ status: response.statusCode ?? 0, body })
+      })
+    }
+    const signal = AbortSignal.timeout(5_000)
+    const request = url.protocol === 'https:'
+      ? httpsRequest(url, { signal, rejectUnauthorized: false }, answered)
+      : httpRequest(url, { signal }, answered)
+    request.on('error', reject)
+    request.end()
+  })
+}
+
+/**
+ * Whether the API the proxy forwards to lets anyone at the scan and Place routes with no account, or null when it gives
+ * no clear answer. Asked of the API rather than read from this process's environment: under npm start the API reads
+ * .env and Vite does not. API_TARGET can also name a server with settings of its own. It asks GET /authenticate/status
+ * (the route the app asks too) whether sign-in is on. With sign-in off it asks GET /project-locations, a route the
+ * session guard covers, as src/ui/server-library.ts does: a 401 there is SCAN_REQUIRE_AUTH=1, which keeps every caller
+ * out with sign-in off, so the routes are not open (main.ts SESSION_GUARD_ON, the rule the API's own warning follows).
+ * An API that cannot be reached yet is asked again every 2 s until `stopped()`, since npm start runs both at once. An
+ * API_TARGET that is no URL (127.0.0.1:8000, with no scheme) gives null at once. The proxy cannot reach that API either.
+ * A throw here would stop Vite, which runs on with such a target.
+ */
+async function apiOpenToAnyone(stopped: () => boolean): Promise<boolean | null> {
+  let status: URL
+  let guarded: URL
+  try {
+    status = new URL('/authenticate/status', API_TARGET)
+    guarded = new URL('/project-locations', API_TARGET)
+  } catch {
+    return null
+  }
+  const ok = (code: number) => code >= 200 && code < 300
+  while (!stopped()) {
+    try {
+      const signIn = await askApi(status)
+      const enabled = ok(signIn.status) ? (signIn.body as { enabled?: unknown } | null)?.enabled : undefined
+      if (typeof enabled !== 'boolean') return null
+      if (enabled || stopped()) return false
+      const probe = await askApi(guarded)
+      return probe.status === 401 ? false : ok(probe.status) ? true : null
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 2_000).unref())
+    }
+  }
+  return null
+}
+
+/**
+ * The start-up warning the API server gives for its own port (server/listen_host.ts openListenWarning), given by Vite for
+ * the page port. `vite --host` (npm start) and `vite preview --host` (cscan-web) listen on every interface and forward
+ * the scan and Place routes, so with sign-in off anyone who reaches this port can read and delete every scan, while the
+ * API on 127.0.0.1 sees nothing to warn about at its own port. Off the loopback address, Vite asks the API whether those
+ * routes are open (sign-in off and no SCAN_REQUIRE_AUTH=1) and warns once if they are.
+ * tests/unit/server/page_listen_warning_vite_server.test.ts runs both servers.
+ */
+function openPageWarning() {
+  type Logger = { warn: (message: string) => void }
+  type HttpServer = {
+    address: () => { address: string; port: number } | string | null
+    once: (event: 'listening' | 'close', listener: () => void) => unknown
+  }
+  const watch = (httpServer: HttpServer | null, logger: Logger) => {
+    if (!httpServer) return
+    let closed = false
+    httpServer.once('close', () => { closed = true })
+    httpServer.once('listening', () => {
+      const address = httpServer.address()
+      if (address === null || typeof address === 'string' || isLoopbackAddress(address.address)) return
+      void apiOpenToAnyone(() => closed).then((open) => {
+        const warning = open === true ? openListenWarning(address.address, address.port, false, 'page') : null
+        if (warning && !closed) logger.warn(`[vite] ${warning}`)
+      })
+    })
+  }
+  return {
+    name: 'open-page-warning',
+    configureServer(server: { httpServer: HttpServer | null; config: { logger: Logger } }) {
+      watch(server.httpServer, server.config.logger)
+    },
+    configurePreviewServer(server: { httpServer: HttpServer; config: { logger: Logger } }) {
+      watch(server.httpServer, server.config.logger)
     },
   }
 }
@@ -296,7 +428,8 @@ const FILE_SERVER_DENY = [
 /**
  * `/editor`, `/editor/`, either with a query: viewer.html with that query; null for any other path. The same rule as
  * rewriteEditorPath in server/wp-a-static.ts, which main.ts's static handler uses. This is a copy, not an import, because
- * the Docker image builds the bundle in a stage that has no server/ (Dockerfile, stage `web`), as with resolveHostname.
+ * the Docker image builds the bundle in a stage that has none of server/ but listen_host.ts (Dockerfile, stage `web`), as
+ * with resolveHostname.
  * tests/unit/server/server_core_editor_route.test.ts holds the two bodies equal.
  */
 function rewriteEditorPath(pathWithQuery: string): string | null {
@@ -321,6 +454,114 @@ function rewriteEditorRoute() {
     name: 'rewrite-editor-route',
     configureServer(server: Server) { server.middlewares.use(rewrite) },
     configurePreviewServer(server: Server) { server.middlewares.use(rewrite) },
+  }
+}
+
+// main.ts's static handler sends every page with two headers that let only this server's own pages show it in a frame
+// (staticFrameHeaders in server/wp-a-static.ts). Another app under the same Hub domain is same-site, so a hidden frame of
+// Home or the editor would carry the owner's session. Clicks steered onto it could copy an editor link or delete a
+// scan. `vite preview` serves every page under the systemd and launchd installs. The dev server (`npm start`) serves
+// every page on a developer's machine. Both send the same two on each answer that is a page: a file of the bundle or the
+// repo, /editor and the page fallback alike. A script, a picture or a stylesheet carries neither, as on the static
+// handler. A page the API answers through the proxy that has a framing rule of its own keeps it (the code sign-in's pages
+// refuse every frame). The dev server for 8th Wall Desktop (SCAN_XR_DESKTOP=1, scripts/serve-8thwall.mjs) sends none: the
+// desktop app shows it in a frame of its own. A copy of the server's two values, as rewriteEditorPath is above.
+// tests/unit/server/static_page_framing.test.ts holds them equal.
+const PAGE_FRAME_HEADERS: Readonly<Record<string, string>> = {
+  'Content-Security-Policy': "frame-ancestors 'self'",
+  'X-Frame-Options': 'SAMEORIGIN',
+}
+// Vite serves the pairing page itself, from the bundle or the repo, so the rule qr_sign_in.ts sets over the static
+// handler's answer for it never reaches it through the proxy. This is a copy of that rule, which refuses every frame: a
+// hidden frame of it could steer the owner's click onto Approve. The same test holds it equal to the API's answer for
+// /pair.html.
+const PAIRING_PAGE_HEADERS: Readonly<Record<string, string>> = {
+  'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'same-origin',
+}
+
+/**
+ * The files an address can name under `dir`, as Vite opens them. Its file server (sirv) decodes the address with decodeURI,
+ * drops a trailing slash and joins it to the folder; its page handler decodes with decodeURIComponent. So `//pair.html`,
+ * /pair%2Ehtml, /pair.html/ and /x/../pair.html all name pair.html. By the time a head goes out, /editor and the page
+ * fallback have made the address the page's own file.
+ */
+function servedFiles(dir: string, url: string): string[] {
+  const raw = url.split('?')[0] ?? ''
+  const names = [decodeURI, decodeURIComponent].map((decode) => {
+    try { return decode(raw) } catch { return raw }
+  })
+  return [...new Set(names.map((name) => path.join(dir, name.replace(/\/$/, ''))))]
+}
+
+/**
+ * Whether `file` opens `page`. The page's own path always does. For any other, the filesystem says whether the two are one
+ * file (device and inode), so a disk that ignores case, a link and any spelling Vite resolves count with no list of
+ * spellings kept here.
+ */
+function sameFile(file: string, page: string): boolean {
+  try {
+    const [opened, wanted] = [fs.statSync(file, { bigint: true }), fs.statSync(page, { bigint: true })]
+    if (!opened.isFile()) return false
+    // Opened by its own path, it is the page even on a filesystem with no inode numbers.
+    if (path.resolve(file) === path.resolve(page)) return true
+    // A filesystem with no inode numbers reports 0 for every file, which would make any two files one.
+    return opened.ino !== 0n && opened.dev === wanted.dev && opened.ino === wanted.ino
+  } catch {
+    return false
+  }
+}
+
+function pageFrameHeaders() {
+  type Reply = {
+    statusCode: number
+    getHeader(name: string): unknown
+    setHeader(name: string, value: string): void
+    writeHead(...args: unknown[]): unknown
+  }
+  type Middleware = (req: { url?: string }, res: Reply, next: () => void) => void
+  type Server = { middlewares: { use: (fn: Middleware) => void } }
+  let root = ''
+  let outDir = ''
+  // `pages` is the folder the server reads pages from: the repo for the dev server, the bundle for `vite preview`. `raw` is
+  // the folder the dev server's /@fs/ route reads from, the filesystem's root. That route has taken /@fs off the address
+  // by the time a head goes out, so /@fs/<repo>/pair.html reaches writeHead as the file's absolute path.
+  const frameRule = (pages: () => string, raw?: () => string): Middleware => (req, res, next) => {
+    const writeHead = res.writeHead
+    // Every answer's head goes out through writeHead: sirv's with its headers in the call, the others' set before it
+    // (an answer that only calls end() reaches it too). Whether it is a page is known only then.
+    res.writeHead = function (this: Reply, ...args: unknown[]) {
+      const given = args.slice(1).find((arg) => typeof arg === 'object' && arg !== null && !Array.isArray(arg)) as
+        Record<string, unknown> | undefined
+      const header = (name: string) => res.getHeader(name)
+        ?? Object.entries(given ?? {}).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1]
+      const files = [pages(), ...(raw ? [raw()] : [])].flatMap((folder) => servedFiles(folder, req.url ?? ''))
+      // A 304 names no type. The browser keeps the headers of the copy it holds, so a page's 304 carries the rule too,
+      // or a copy from before it stays frameable: Home's ETag is a hash of its content, the same after a rebuild.
+      const status = typeof args[0] === 'number' ? args[0] : res.statusCode
+      const page = /^text\/html\b/i.test(String(header('Content-Type') ?? ''))
+        || (status === 304 && files.some((file) => file.toLowerCase().endsWith('.html')))
+      if (page && Object.keys(PAGE_FRAME_HEADERS).every((name) => header(name) === undefined)) {
+        const pairing = path.join(pages(), 'pair.html')
+        const rule = files.some((file) => sameFile(file, pairing)) ? PAIRING_PAGE_HEADERS : PAGE_FRAME_HEADERS
+        for (const [name, value] of Object.entries(rule)) res.setHeader(name, value)
+      }
+      return writeHead.apply(this, args)
+    }
+    next()
+  }
+  // Ahead of the proxy and Vite's own static files, page fallback and index.html, so it sees every answer they send.
+  return {
+    name: 'page-frame-headers',
+    configResolved(config: { root: string; build: { outDir: string } }) {
+      root = config.root
+      outDir = path.resolve(config.root, config.build.outDir)
+    },
+    configureServer(server: Server) {
+      if (!desktopPreview) server.middlewares.use(frameRule(() => root, () => path.parse(root).root))
+    },
+    configurePreviewServer(server: Server) { server.middlewares.use(frameRule(() => outDir)) },
   }
 }
 
@@ -400,7 +641,7 @@ export default defineConfig({
     },
     ...(!desktopPreview ? [tailscaleCertificate()] : []),
     ...(!desktopPreview && !tsCert ? [basicSsl()] : []),
-    rewriteEditorRoute(), pwaSwitch(),
+    rewriteEditorRoute(), pageFrameHeaders(), pwaSwitch(), openPageWarning(),
     forcedRuntimeMeta(),
     ...(BUNDLE_REPORT ? [bundleReport(BUNDLE_REPORT)] : []),
   ],

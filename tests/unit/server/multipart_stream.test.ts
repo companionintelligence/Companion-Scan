@@ -585,3 +585,72 @@ test('the route\'s answer: 408 with code timeout, 413 in its own words past maxB
   assertEquals(logged[0]?.[0], '[ingest-video] could not buffer the upload:')
   assert(logged[0]?.[1] === failure, 'the error itself is logged')
 })
+
+// ── What POST /upload-scan asks of it (server/scan_upload_form.ts) ──────────────
+
+test('firstPart says whether the first part sent under a field asked for was text or a file, as FormData.get gives it', async () => {
+  const form = new FormData()
+  form.append('file', 'sent as text first')
+  form.append('file', new Blob([encoder.encode('glb')]), 'scan.glb')
+  form.append('metadata', new Blob([encoder.encode('{}')]), 'meta.json')
+  form.append('metadata', '{"a":1}')
+  form.append('roomPlan', '{}')
+  const { bytes, contentType } = await encoded(form)
+  const fetched = await new Response(bytes as Uint8Array<ArrayBuffer>, { headers: { 'content-type': contentType } }).formData()
+  await withDir(async (dir) => {
+    const read = await streamFormToDisk(post(chunkedBody(split(bytes, 5)).body, { 'content-type': contentType }), {
+      ...BASE,
+      fields: ['file', 'metadata', 'roomPlan', 'notSent'],
+      ...intoDir(dir),
+    })
+    for (const name of ['file', 'metadata', 'roomPlan', 'notSent']) {
+      const value = fetched.get(name)
+      assertEquals(read.firstPart(name), value === null ? null : typeof value === 'string' ? 'text' : 'file', name)
+    }
+    assertEquals(read.get('file'), 'sent as text first')
+    assertEquals(read.get('metadata'), '{"a":1}', 'the text is still kept, though a file came first')
+  })
+})
+
+test('memoryTarget keeps a file part in memory up to its cap, in the order sent, and only counts one past it', async () => {
+  const small = randomBytes(300)
+  const large = randomBytes(5000)
+  const form = new FormData()
+  form.append('crop:a', new Blob([small]), 'a.jpg')
+  form.append('file', new Blob([large]), 'scan.glb')
+  form.append('crop:b', new Blob([large]), 'b.jpg')
+  form.append('crop:c', new Blob([]), 'c.jpg')
+  const { bytes, contentType } = await encoded(form)
+  await withDir(async (dir) => {
+    const target = intoDir(dir)
+    const read = await streamFormToDisk(post(chunkedBody(split(bytes, 64)).body, { 'content-type': contentType }), {
+      ...BASE,
+      ...target,
+      memoryTarget: (part) => (part.field.startsWith('crop:') ? 1000 : null),
+    })
+    assertEquals(read.inMemory.map((part) => [part.field, part.filename, part.size]), [['crop:a', 'a.jpg', 300], ['crop:b', 'b.jpg', 5000], ['crop:c', 'c.jpg', 0]])
+    assertEquals(read.inMemory[0]!.bytes, new Uint8Array(small))
+    assertEquals(read.inMemory[1]!.bytes, null, 'past its cap nothing of it is kept')
+    assertEquals(read.inMemory[2]!.bytes, new Uint8Array(0))
+    assertEquals(target.asked.map((part) => part.field), ['file'], 'a part kept in memory is not offered to fileTarget')
+    assertEquals(await fs.readdir(dir), ['file-1'])
+    assertEquals(read.tally('crop:b'), { count: 1, largest: 5000 }, 'it is counted with the rest')
+  })
+})
+
+test('idleMs Infinity sets no idle limit', async () => {
+  const form = new FormData()
+  form.set('name', 'slow')
+  const { bytes, contentType } = await encoded(form)
+  await withDir(async (dir) => {
+    const { body } = chunkedBody(split(bytes, 16), () => new Promise((resolve) => setTimeout(resolve, 20)))
+    const read = await streamFormToDisk(post(body, { 'content-type': contentType }), {
+      ...BASE,
+      fields: ['name'],
+      idleMs: Number.POSITIVE_INFINITY,
+      minBytesPerSecond: 0,
+      ...intoDir(dir),
+    })
+    assertEquals(read.get('name'), 'slow')
+  })
+})

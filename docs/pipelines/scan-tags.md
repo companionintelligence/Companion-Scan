@@ -208,7 +208,8 @@ For a current metric, scan-frame, Y-up floor plan use **Download IFC4** or
 `GET /scans/<filename>.glb/floor-plan.ifc` with a signed-in session.
 The [route test](../../tests/unit/server/floor_plan_scene.test.ts) checks
 wall, space, door and window entities, openings, quantities and refusal of
-unitless plans. The [converter](../../scripts/floor_plan_ifc.py) assumes
+unitless plans. An IFC still being made when its scan is deleted is not sent:
+that request is answered `404` (same test). The [converter](../../scripts/floor_plan_ifc.py) assumes
 100 mm thick walls with unjoined ends and 40 mm panels. Verify every opening,
 height and quantity on site. This is a review model. It has no native Revit
 authoring, MEP inference or survey accuracy certification.

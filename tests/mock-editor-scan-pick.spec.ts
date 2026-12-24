@@ -9,7 +9,7 @@
  *   VITE_URL=https://127.0.0.1:5199 npx playwright test --project=chromium-mock mock-editor-scan-pick
  */
 import { test, expect, type Page } from '@playwright/test'
-import { mockTinyPlace, openTinyPlace, tinyPlaceLoaded } from './support/tiny-place'
+import { mockTinyPlace, openTinyPlace, TINY_SLUG, tinyPlaceLoaded } from './support/tiny-place'
 import { openEditorTab, openScanPanel } from './support/editor-page'
 
 test.use({ serviceWorkers: 'block' })
@@ -137,4 +137,28 @@ test('Send summary explicitly queues counts for the selected scan and never asks
   await expect(page.locator('#processing-flow-status')).toContainText('Summary queued')
   expect(place.jobs).toHaveLength(1)
   expect(place.jobs[0]).toMatchObject({ type: 'memory-summary', scanId: 'kitchen' })
+})
+
+test('Send summary says why the server refused it: a scan gone since it was picked, or a full queue', async ({ page }) => {
+  await mockTinyPlace(page, [KITCHEN, HALLWAY])
+  // What POST /worlds/:slug/jobs answers when the picked scan was deleted from another device, then when the world
+  // already has as many jobs waiting as it takes (server/main.ts).
+  const full = '200 jobs are already waiting in this world. Try again when some have finished.'
+  const answers = [
+    { status: 404, json: { error: 'Scan not found' } },
+    { status: 503, headers: { 'Retry-After': '60' }, json: { error: full, code: 'queue-full' } },
+  ]
+  await page.route(new RegExp(`/worlds/${TINY_SLUG}/jobs(\\?.*)?$`), (route) => {
+    const answer = route.request().method() === 'POST' ? answers.shift() : undefined
+    return answer ? route.fulfill(answer) : route.fallback()
+  })
+  await openTinyPlace(page, 2)
+  await tinyPlaceLoaded(page)
+  await openEditorTab(page, 'scans')
+  await row(page, 'Kitchen').click()
+  await openScanPanel(page)
+  await page.click('#btn-memory-summary')
+  await expect(page.locator('#processing-flow-status')).toHaveText('Scan not found')
+  await page.click('#btn-memory-summary')
+  await expect(page.locator('#processing-flow-status')).toHaveText(full)
 })

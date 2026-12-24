@@ -25,7 +25,7 @@ dev — no HMR, faster loads.
 ## One-time setup
 
 ```bash
-# 0. Prereqs: node ≥26.13 (nvm install 26.13.1), tailscale up, and lingering so
+# 0. Prereqs: node ≥26.13 (nvm install 26.15.1), tailscale up, and lingering so
 #    user services run without a login session:
 sudo loginctl enable-linger $USER
 
@@ -52,9 +52,14 @@ The installer:
 
 **A box installed before wave 18** (when the server ran on Deno) still has a `cscan-server` unit
 that starts the `deno` binary, and that unit fails on its next restart. Re-run the installer under
-Node 26 (`nvm use 26.13.1`, then `scripts/install-services.sh`), after `npm ci`. It rewrites the
+Node 26 (`nvm install 26.15.1`, then `scripts/install-services.sh`), after `npm ci`. It rewrites the
 units in `~/.config/systemd/user/`, reloads systemd and keeps the existing `~/.config/cscan/env`. A unit
 that is already running is not restarted by it: `systemctl --user restart cscan-server`.
+
+**When you change the Node version**, also change the Node folder in the `PATH=` line of
+`~/.config/cscan/env`, which the installer keeps, then restart both services:
+`systemctl --user restart cscan-server cscan-web`. The web service and the Node scripts the server
+starts find Node through that line.
 
 ## Configuration
 
@@ -93,25 +98,47 @@ docker run -p 8000:8000 -p 8443:8443 -e TLS_HOSTS=192.168.1.20 \
   -v cscan-scans:/app/scans -v cscan-worlds:/app/worlds -v cscan-tls:/app/.runtime/tls <image>
 ```
 
+The server runs as the image's `node` user (uid 1000), not root. At each start the image's entrypoint
+(`scripts/docker-entrypoint.sh`) first gives `node` every file in the data folders it does not own yet,
+such as those the server wrote as root under earlier images. Every start walks those folders. Only
+the first one after the update changes anything: some seconds for a scans folder of hundreds of
+thousands of files. A volume that refuses `chown` (read-only, or NFS with `root_squash`) leaves the
+server running as root, as before, with a line in the log that says so. So does a folder `node` still
+cannot write after the change, as on an SMB mount that takes `chown` without changing anything. So does
+a `TLS_CERT_FILE`, `TLS_KEY_FILE` or `SCAN_BURST_KEY_FILE` that `node` cannot read, or the `pool.json`
+or `tls/peer.key` of a `SCAN_COMPUTE_DIR`, such as a key at mode 600 that root owns: the image reads
+these files where they are and never changes their owner. Started with `--user`, the image runs as that
+user and changes nothing (`tests/unit/node/docker_entrypoint.test.ts`).
+
 A container keeps only what is on a volume. The Places (names, addresses, map positions, areas and floors) are
 `places/projects.json` in the worlds folder, so the worlds volume above holds them. `PROJECTS_FILE` names another file;
 its folder must exist and be on a volume, and a mount of the file alone does not work, since a save replaces the file.
 
 **Coming from an image that kept Places in the app folder.** Its Places are in `/app/projects.json`, which no volume
-holds, so removing that container loses them. Copy the file out first, and into the new container before you add a
-Place there:
+holds, so removing that container loses them. Copy the file out first, then into the new container's worlds volume as
+`places/projects.json`, where the server reads it (`server/places_file.ts`):
 
 ```bash
-docker cp <old container>:/app/projects.json ./projects.json
-docker cp ./projects.json <new container>:/app/projects.json   # after starting the new container
+mkdir places
+docker cp <old container>:/app/projects.json places/projects.json
+docker cp places <new container>:/app/worlds/   # after starting the new container
 docker restart <new container>
 ```
 
-The server moves it into the worlds volume as it starts (`server/places_file.ts`). A new container that already has
-saved Places, or has `PROJECTS_FILE` set, does not read it: put the file at the new location by hand, which replaces
-what is there. On a Companion Hub, copy the file out before updating the app, and afterwards put it in the app's data
-folder as `data/places/projects.json`. An install without Docker needs nothing: `./projects.json` is moved at the next
-start. One whose `WORLDS_DIR` is another folder, or whose `projects.json` is a link, goes on using it where it is.
+With `WORLDS_DIR` set, copy `places` into that folder instead of `/app/worlds`. With `PROJECTS_FILE` set, copy the file
+to the path it names. `docker cp` reads a container path from `/`, not from the working folder, so put `/app/` before a
+relative one: `WORLDS_DIR=data/worlds` is `/app/data/worlds`. `docker cp` makes no missing folder above a file, so the
+step copies the whole `places` folder. The copy replaces any Places the new container has saved. The copy keeps the
+owner it had on the host (root's when it comes from a tar stream). The restart gives it to the server's `node` user. A
+container started with `--user` changes no owner at the restart, so when that owner is not the `--user` one, give the
+folder to that user yourself, or every Place save fails:
+`docker exec -u 0 <new container> chown -R <uid>:<gid> /app/worlds/places`. Do not copy it into `/app`, as this page
+once said: `node` cannot write there, so with `WORLDS_DIR` off `/app/worlds` every Place save fails. A
+`/app/projects.json` the server does not move makes the entrypoint log, at each start, where the file belongs
+(`tests/unit/node/docker_entrypoint.test.ts`). On a Companion Hub, copy the file out before updating the app. Then put
+it in the app's data folder as `data/places/projects.json`. An install without Docker needs nothing: `./projects.json`
+is moved at the next start. One whose `WORLDS_DIR` is another folder, or whose `projects.json` is a link, goes on using
+it where it is.
 
 Then open `https://<this machine's address>:8443/` on the phone and accept the warning the first time.
 The certificate is self-signed and lasts a year; the volume keeps it, so the phone's exception holds
@@ -154,8 +181,13 @@ can still read, change and delete every scan and Place, `DELETE /scans?confirm=d
 without one (`tests/unit/server/listen_host_server.test.ts`). Or firewall `:5173` so only the
 tailnet reaches it. With `LISTEN_HOST` off the loopback address and sign-in off, the server prints
 `WARNING: LISTEN_HOST is …` at start and serves anyway: refusing to start would break the boxes that
-open the port on purpose. In Docker the published port is the only way in, so publishing it on
-`127.0.0.1` or a private network (`docker run -p 127.0.0.1:8000:8000`) keeps other machines out.
+open the port on purpose. Vite does the same for `:5173`: once it listens off the loopback address,
+it asks the API whether sign-in is on. With sign-in off it asks whether `SCAN_REQUIRE_AUTH=1` keeps
+every caller out. If neither does, `cscan-web` (or `npm start`) prints
+`[vite] WARNING: Vite listens on every interface …` once, whatever `LISTEN_HOST` is
+(`tests/unit/server/page_listen_warning_vite_server.test.ts`). In Docker the
+published port is the only way in, so publishing it on `127.0.0.1` or a private network
+(`docker run -p 127.0.0.1:8000:8000`) keeps other machines out.
 
 **Signed-in phones stay signed in.** A session lasts seven days, and every restart used to end it: with
 `SESSION_SECRET` unset, each start signed sessions with a key of its own (S-05 of the 2026-12-02 iOS review). Now,
@@ -260,7 +292,7 @@ server is back once you log in, not before. Until S-05 of the 2026-12-02 iOS rev
 only, and on a Mac nothing started the server again or renewed its certificate.
 
 ```bash
-# 0. Prereqs: Node from nvm (nvm install 26.13.1, the version in .node-version), npm ci in the repo, and the
+# 0. Prereqs: Node from nvm (nvm install 26.15.1, the version in .node-version), npm ci in the repo, and the
 #    Tailscale app logged in, with HTTPS certificates on for the tailnet. Keep the repo out of ~/Documents,
 #    ~/Desktop, ~/Downloads and iCloud Drive: macOS keeps a process launchd starts out of those folders.
 ollama list                                               # the models this Mac has pulled

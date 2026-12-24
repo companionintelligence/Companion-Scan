@@ -12,6 +12,10 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 MODEL_ID = "LiquidAI/LFM2.5-VL-1.6B-ONNX"
+# Every file comes from this commit of the model repo, not from whatever its main
+# branch holds on the day: a change upstream reaches this repo only when someone
+# moves the pin. It was main on 2026-12-21 (Hugging Face's API, revision/main).
+REVISION = "d0e00ca26cc42892d9f3c4380faa631927218209"
 BASE = os.path.dirname(os.path.abspath(__file__))
 MODEL_DIR = f"{BASE}/public/models/{MODEL_ID}"
 
@@ -39,7 +43,7 @@ ONNX_FILES = [
 def dl(filename, local_dir):
     os.makedirs(local_dir, exist_ok=True)
     print(f"  -> {filename}", flush=True)
-    hf_hub_download(repo_id=MODEL_ID, filename=filename, local_dir=local_dir)
+    hf_hub_download(repo_id=MODEL_ID, filename=filename, revision=REVISION, local_dir=local_dir)
 
 print("=== Downloading model files ===")
 for f in META + ONNX_FILES:

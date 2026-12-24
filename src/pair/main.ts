@@ -8,7 +8,7 @@ const qr = get('qr')
 const zoom = get('qr-zoom')
 const code = get('code') as HTMLInputElement
 const quest = /OculusBrowser|Quest/i.test(navigator.userAgent)
-// Some headsets only identify themselves as Android. Offer both app links there.
+// Some headsets only identify themselves as Android. Name both apps there.
 const webXrHeadset = /PICO|XREAL|Android[ -]?XR|Galaxy[ -]?XR/i.test(navigator.userAgent)
 const invite = location.hash.slice(1)
 const params = new URLSearchParams(location.search)
@@ -98,7 +98,7 @@ function failure(status: unknown) {
     ? 'Check the eight letters under the current QR on your computer. Leaving that page or getting a new code cancels the previous one. Keep the QR page open and try again here.'
     : 'This code expired or was cancelled. If you opened a new code in another tab, use that one. Otherwise, get a new QR here and keep this tab open.')
   else if (status === 409) show('Someone already scanned this code', 'Get a new code for each device. Decline any request you don’t recognize.')
-  else if (status === 429) show('Too many requests', 'Wait a minute, then try again.')
+  else if (status === 429) show('Too many requests', 'Wait a few minutes, then try again.')
   else if (status === 426) show('Update Companion Scan', 'Install the latest app for device login, or use Quick approval.')
   else if (status === 403) show('Sign-in unavailable', 'Open the Scan server directly and check that your account and the selected Hub have access.')
   else if (status === 502) show('Could not request a device code', 'Check your connection to the Scan server and CI-Portal.')
@@ -302,15 +302,15 @@ if (window.top !== window.self) failure(403)
 else if (invite) {
   if (!/^[a-zA-Z0-9_-]{43}$/.test(invite)) failure(410)
   else {
-    show('Sign in on this device', 'Open the app to sign in there, or continue in this browser. Check the matching code on your computer.')
-    const app = 'com.companionintelligence.scan'
-    const suffix = '://pair#' + invite
-    if (quest) action('Open in Scan for Quest', app + '.quest' + suffix, true)
-    else if (webXrHeadset) action('Open in Scan WebXR', app + '.webxr' + suffix, true)
-    else {
-      action('Open in Companion Scan', app + suffix, true)
-      if (/Android/i.test(navigator.userAgent)) action('Open in Scan WebXR', app + '.webxr' + suffix)
-    }
+    // The invitation stays on this page. Any app can register the Scan apps' URL schemes. A link
+    // that carried it there would hand the sign-in to whichever app answered. The app reads the QR
+    // on the computer with its own camera instead.
+    const app = quest ? 'Open Scan for Quest and choose Scan QR to read the code on your computer.'
+      : webXrHeadset ? 'Open Scan WebXR and choose Enter code or scan QR. Use the server address and the eight letters on your computer.'
+      // Scan WebXR always draws the headset button (headsetGuidance), never Scan sign-in QR.
+      : /Android/i.test(navigator.userAgent) ? 'Open Companion Scan and choose Scan sign-in QR to read the code on your computer. In Scan WebXR choose Enter code or scan QR.'
+      : 'Open Companion Scan and choose Scan sign-in QR to read the code on your computer.'
+    show('Sign in on this device', app + ' Or continue in this browser.')
     action('Use this browser', () => { void join(invite).catch(failure) })
     get('enter').hidden = false
   }

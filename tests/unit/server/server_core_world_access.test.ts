@@ -19,6 +19,7 @@ import {
   companionSession,
   defaultWorldTokens,
   filesUnder,
+  type RequestOptions,
   type RunningServer,
   SIGN_IN_ON,
   startServer,
@@ -28,6 +29,7 @@ import {
   writeWorldLike,
 } from './server_core_harness.ts'
 import { serveFetch } from './http_server.ts'
+import { writeScan } from './georef_server_support.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 
@@ -35,6 +37,19 @@ type ShareReply = { role: string | null; links: Record<string, string> }
 
 async function worldFiles(server: RunningServer): Promise<string[]> {
   return (await filesUnder(server.worldsDir)).filter((name) => name.endsWith('.json'))
+}
+
+/**
+ * The id of a scan in the default world, for a job that works on one: such a request naming no scan of the world is
+ * refused before its credential matters to the test. Written beside the others. The world's next read takes it in, read
+ * with `opts`: with sign-in on the world's record needs a token or a session.
+ */
+async function defaultWorldScanId(server: RunningServer, opts: RequestOptions = {}): Promise<string> {
+  await writeScan(server.scansDir, '1700000000009_pushed', { name: 'Pushed', pointCount: 10 }, Date.now())
+  const rows = (await server.get('/worlds/default', opts)).json<{ scans: Array<{ scanId: string; filename: string }> }>().scans
+  const scan = rows.find((row) => row.filename === '1700000000009_pushed.glb')
+  assert(scan, `the scan is a row of the default world: ${JSON.stringify(rows)}`)
+  return scan.scanId
 }
 
 /**
@@ -175,7 +190,7 @@ test('world access, an install open by design', async (t) => {
         assertMatch(refused.json<{ error: string }>().error, /editor token .* or a Companion sign-in/)
         assertEquals((await server.post('/worlds/default/jobs', body, { token: tokens.viewer })).status, 403, `${body.type}, viewer token`)
       }
-      const withEditor = await server.post('/worlds/default/jobs', { type: 'memory-push', scanId: 'scan-not-there' }, { token: tokens.editor })
+      const withEditor = await server.post('/worlds/default/jobs', { type: 'memory-push', scanId: await defaultWorldScanId(server) }, { token: tokens.editor })
       assertEquals(withEditor.status, 202, why('memory-push with an editor token'))
       const withSession = await server.post('/worlds/default/jobs', { type: 'keyframe-purge', payload: { dryRun: false } }, { bearer: session })
       assertEquals(withSession.status, 202, why('a real purge with a Companion session'))
@@ -282,9 +297,10 @@ test('world access, sign-in on (strict world auth)', async (t) => {
 
     await t.test('F-04: strict mode already asks every job for an editor, which a token or an account is', async () => {
       assertEquals((await server.post('/worlds/default/jobs', { type: 'export-world' })).status, 401)
-      assertEquals((await server.post('/worlds/default/jobs', { type: 'memory-push', scanId: 'x' })).status, 401, 'no credential')
-      assertEquals((await server.post('/worlds/default/jobs', { type: 'memory-push', scanId: 'x' }, { token: tokens.viewer })).status, 403, 'a viewer')
-      assertEquals((await server.post('/worlds/default/jobs', { type: 'memory-push', scanId: 'x' }, { bearer: session })).status, MEMORY_PUSH_QUEUED, 'an account is an editor, which a job that sends data off the box asks for')
+      const push = { type: 'memory-push', scanId: await defaultWorldScanId(server, { token: tokens.viewer }) }
+      assertEquals((await server.post('/worlds/default/jobs', push)).status, 401, 'no credential')
+      assertEquals((await server.post('/worlds/default/jobs', push, { token: tokens.viewer })).status, 403, 'a viewer')
+      assertEquals((await server.post('/worlds/default/jobs', push, { bearer: session })).status, MEMORY_PUSH_QUEUED, 'an account is an editor, which a job that sends data off the box asks for')
       assertEquals((await server.post('/worlds/default/jobs', { type: 'export-world' }, { token: tokens.editor })).status, 202)
       assertEquals((await server.post('/worlds/default/jobs', { type: 'export-world' }, { bearer: session })).status, 202)
     })
