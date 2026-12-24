@@ -37,10 +37,11 @@ Plan: [wave 13](../factory/13-device-targets/README.md), tickets 0005 and 0006.
 - **Identify** (pinching a detected object during a walk) sends one crop of one camera frame to
   `POST /infer/describe-local`, with the walk's sign-in, after its own consent, which says the server's model may be on
   another computer. Turning **Identify pinched objects** off in Settings, or choosing **Withdraw**, forgets that consent. Only a
-  pinch, a trigger or the pen sends one, not A (`selectAtRay` in
-  [`ImmersiveActivity.kt`](../../meta/app/src/main/java/com/companionintelligence/scan/quest/ImmersiveActivity.kt)). After **Allow** the app looks for a clear picture for up to 12 seconds, and after a later
+  pinch, a trigger or the pen sends one, not A
+  ([input test](../../meta/app/src/test/java/com/companionintelligence/scan/quest/identify/PickedByTest.kt)). After **Allow** the app looks for a clear picture for up to 12 seconds, and after a later
   pinch for up to 5. Nothing is cut while the detector sees a person, or a tracked hand shows, in or near the box, and a
-  cut in which the detector or Android's face finder sees one is not sent; these checks can miss a person. A hand that
+  cut in which the detector or Android's face finder sees one is not sent; these checks can miss a person. A device whose
+  face finder finds no face in a drawn one sends nothing. A hand that
   tracking loses is taken to be where it was last seen, for up to 30 seconds: with that in the picture, nothing is cut. The
   server answers `501` with `code: cloud-model` rather than give the picture to an Ollama cloud or remote model, or to
   `OLLAMA_HOST` on ollama.com; any other model host it is set to (`OLLAMA_HOST` or a linked Hub) gets it. A server older
@@ -48,6 +49,8 @@ Plan: [wave 13](../factory/13-device-targets/README.md), tickets 0005 and 0006.
   says the server got the picture. Nothing is kept from it on the server; the name and fact stay on the headset until the
   walk ends. See [what is sent](../operations/PRIVACY.md), the
   [crop checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/capture/ObjectCropTest.kt), the
+  [face finder test](../../meta/app/src/test/java/com/companionintelligence/scan/quest/capture/FaceFinderAbsentTest.kt), the
+  [capture tests on an emulator](../../meta/app/src/androidTest/java/com/companionintelligence/scan/quest/capture/CaptureControllerDeviceTest.kt), the
   [hand checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/capture/HandTraceTest.kt), the
   [consent tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ScanConsentTest.kt), the
   [flow tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/identify/IdentifyFlowTest.kt), the

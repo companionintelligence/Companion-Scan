@@ -15,9 +15,12 @@ import com.companionintelligence.scan.quest.report
 import com.companionintelligence.scan.quest.requireOrSkip
 import com.companionintelligence.scan.quest.vision.PixelRegion
 import com.companionintelligence.scan.quest.yuvFrame
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.IOException
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
 import java.util.concurrent.ArrayBlockingQueue
@@ -82,6 +85,11 @@ class ObjectDescriberDeviceTest {
         val trust = factory.trustManagers.filterIsInstance<X509TrustManager>().single()
         val tls = SSLContext.getInstance("TLS")
         tls.init(null, arrayOf<TrustManager>(trust), null)
-        return ScanServerClient.httpsOnlyClientBuilder().sslSocketFactory(tls.socketFactory, trust).build()
+        return ScanServerClient.httpsOnlyClientBuilder().sslSocketFactory(tls.socketFactory, trust)
+            // The app says only that it could not reach the server; the run says why.
+            .eventListener(object : EventListener() {
+                override fun callFailed(call: Call, ioe: IOException) = report("the request failed: $ioe")
+            })
+            .build()
     }
 }

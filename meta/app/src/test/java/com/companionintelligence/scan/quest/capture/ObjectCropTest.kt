@@ -34,7 +34,7 @@ class ObjectCropTest {
     private val vision = Looker()
     private val jpeg = byteArrayOf(1, 2, 3)
     private var encoded: ByteArray? = jpeg
-    private var face = false
+    private var face: Boolean? = false
     private var hand: Boolean? = false
     private val cuts = mutableListOf<PixelRegion>()
     private val request = CropRequest(7, deadlineNs = 5_000_000_000L) {}
@@ -90,6 +90,13 @@ class ObjectCropTest {
         vision.inside = null
         assertNull(step(1))
         assertEquals(CropResult.Refused(CropRefusal.UNCHECKED), step(2))
+    }
+
+    @Test
+    fun aFaceFinderThatCannotLookSendsNothing() {
+        face = null
+        assertNull(step(0))
+        assertEquals(CropResult.Refused(CropRefusal.UNCHECKED), step(1))
     }
 
     @Test

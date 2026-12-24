@@ -2,7 +2,10 @@ package com.companionintelligence.scan.quest.capture
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.ImageFormat
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.YuvImage
 import android.media.FaceDetector
@@ -55,7 +58,7 @@ class CropRequest(
      */
     internal fun step(
         frame: YuvFrame, box: List<Float>?, people: List<List<Float>>?, vision: VisionModel,
-        encode: (YuvFrame, PixelRegion) -> ByteArray?, faceIn: (ByteArray) -> Boolean,
+        encode: (YuvFrame, PixelRegion) -> ByteArray?, faceIn: (ByteArray) -> Boolean?,
         handIn: (PixelRegion) -> Boolean?,
     ): CropResult? {
         if (frame.realtimeNs > deadlineNs) return refused(if (personSeen) CropRefusal.PERSON else CropRefusal.NOT_SEEN)
@@ -83,8 +86,11 @@ class CropRequest(
         val inside = vision.peopleIn(frame, region) ?: return refused(CropRefusal.UNCHECKED)
         if (inside.isNotEmpty()) return someoneThere()
         val jpeg = encode(frame, region) ?: return refused(CropRefusal.FAILED)
-        if (faceIn(jpeg)) return someoneThere()
-        return CropResult.Picture(jpeg)
+        return when (faceIn(jpeg)) {
+            null -> refused(CropRefusal.UNCHECKED)
+            true -> someoneThere()
+            false -> CropResult.Picture(jpeg)
+        }
     }
 
     internal fun finish(result: CropResult) = done(result)
@@ -204,17 +210,45 @@ internal object ObjectCrop {
             person[1] * height < region.top + region.height && person[3] * height > region.top
 
     /**
-     * Android's own face finder on the picture about to be sent: a last check after the detector, for a face on a
-     * screen or a poster. True when it finds one, or when the picture cannot be read.
+     * Without its library Android's face finder finds nothing, in any picture, and says nothing about it. So it is
+     * first tried on a drawn face it is known to find: two eyes and a mouth on a white oval.
      */
-    fun faceIn(jpeg: ByteArray): Boolean = try {
+    private val faceFinderWorks by lazy {
+        val drawn = Bitmap.createBitmap(320, 320, Bitmap.Config.RGB_565)
+        Canvas(drawn).apply {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+            drawColor(Color.BLACK)
+            drawOval(80f, 50f, 240f, 280f, paint)
+            paint.color = Color.BLACK
+            drawOval(110f, 125f, 145f, 150f, paint)
+            drawOval(175f, 125f, 210f, 150f, paint)
+            drawRect(125f, 215f, 195f, 232f, paint)
+        }
+        try {
+            findsFace(drawn)
+        } catch (e: RuntimeException) {
+            false
+        } finally {
+            drawn.recycle()
+        }
+    }
+
+    /** [bitmap] is RGB_565 and of an even width, as FaceDetector takes it. */
+    private fun findsFace(bitmap: Bitmap): Boolean =
+        FaceDetector(bitmap.width, bitmap.height, 1).findFaces(bitmap, arrayOfNulls(1)) > 0
+
+    /**
+     * Android's own face finder on the picture about to be sent: a last check after the detector, for a face on a
+     * screen or a poster. True when it finds one, or when the picture cannot be read; null when the finder does not
+     * work here, so that nothing is sent.
+     */
+    fun faceIn(jpeg: ByteArray): Boolean? = if (!faceFinderWorks) null else try {
         val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
         val decoded = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, options)
         val bitmap = if (decoded == null || decoded.config == Bitmap.Config.RGB_565) decoded
             else decoded.copy(Bitmap.Config.RGB_565, false).also { decoded.recycle() }
         if (bitmap == null) true else try {
-            // FaceDetector takes RGB_565 of an even width; [region] cuts on even edges.
-            FaceDetector(bitmap.width, bitmap.height, 1).findFaces(bitmap, arrayOfNulls(1)) > 0
+            findsFace(bitmap)
         } finally {
             bitmap.recycle()
         }

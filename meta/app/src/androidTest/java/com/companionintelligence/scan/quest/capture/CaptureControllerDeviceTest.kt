@@ -77,6 +77,18 @@ class CaptureControllerDeviceTest {
         }
     }
 
+    @Test
+    fun aHandByTheCupKeepsThePictureBack() {
+        val cup = yuvFrame(cover(photo("coffee.png")))
+        Walk().use { walk ->
+            val node = walk.findCup(cup)
+            walk.reachFor(node)
+            // No one is in the picture: only the tracked hand can keep it back.
+            val result = walk.pinch(node.id, cup, seconds = 8)
+            assertEquals(CropResult.Refused(CropRefusal.PERSON), result)
+        }
+    }
+
     /** [photo] scaled to cover a camera frame, losing as much from one side as from the other. */
     private fun cover(photo: Bitmap): Bitmap = picture(WIDTH, HEIGHT) {
         val scale = maxOf(WIDTH.toFloat() / photo.width, HEIGHT.toFloat() / photo.height)
@@ -99,7 +111,7 @@ class CaptureControllerDeviceTest {
     }
 
     /**
-     * A capture with no upload, with the head held still and the hands never tracked, fed frames through an
+     * A capture with no upload, with the head held still and no hand tracked until [reachFor], fed frames through an
      * ImageWriter and ImageReader as Camera2 would.
      */
     private class Walk : Closeable {
@@ -114,13 +126,15 @@ class CaptureControllerDeviceTest {
         /** When the latest frames were taken, newest last. */
         private val sent = ArrayDeque<Long>()
         private val running = AtomicBoolean(true)
-        /** What the app's render loop records: head poses, and hands, here never seen. */
+        /** Where the right hand is tracked, in the scene; null while it is not. */
+        @Volatile private var hand: Vec3? = null
+        /** What the app's render loop records: head poses and hands. */
         private val tracking = thread(name = "tracking") {
             val head = RigidPose(Vec3(0.0, 1.5, 0.0), Quat.IDENTITY)
             while (running.get()) {
                 val now = SystemClock.elapsedRealtimeNanos()
                 poses.add(now, head, null, PoseTimeSource.READ_TIME)
-                capture.handsSeen(epochs.current(), now, null, null)
+                capture.handsSeen(epochs.current(), now, null, hand)
                 Thread.sleep(10)
             }
         }
@@ -136,6 +150,17 @@ class CaptureControllerDeviceTest {
             }
             capture.onCameraOpened(calibration(), clock)
             assertNull(capture.start(upload = false, datasetDir = null))
+        }
+
+        /** Holds the right hand half a metre from the camera, over the middle of [node]'s box. */
+        fun reachFor(node: SceneNode) {
+            val seen = requireNotNull(detected())
+            val (left, top, right, bottom) = node.bbox
+            val lens = seen.intrinsics
+            // In the camera's own frame: +X right, +Y up, +Z forward.
+            val x = ((left + right) / 2 * lens.width - lens.cx) / lens.fx * REACH_M
+            val y = (lens.cy - (top + bottom) / 2 * lens.height) / lens.fy * REACH_M
+            hand = seen.cameraPose.transformPoint(Vec3(x, y, REACH_M))
         }
 
         /** Sends [scene] as one camera frame taken now. */
@@ -259,6 +284,7 @@ class CaptureControllerDeviceTest {
     }
 
     private companion object {
+        const val REACH_M = 0.5
         /** The size the app asks its passthrough camera for. */
         const val WIDTH = 1280
         const val HEIGHT = 960

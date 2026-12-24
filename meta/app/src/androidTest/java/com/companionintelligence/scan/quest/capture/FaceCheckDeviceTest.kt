@@ -16,7 +16,7 @@ import com.companionintelligence.scan.quest.picture
 import com.companionintelligence.scan.quest.report
 import com.companionintelligence.scan.quest.timed
 import com.companionintelligence.scan.quest.yuvFrame
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,7 +27,8 @@ import java.io.ByteArrayOutputStream
 class FaceCheckDeviceTest {
     @Test
     fun noFaceIsFoundInPlainPatterns() {
-        for ((name, pattern) in patterns(320, 240)) assertFalse(name, ObjectCrop.faceIn(jpeg(pattern)))
+        // False, not null: the finder passed the app's own check on this device.
+        for ((name, pattern) in patterns(320, 240)) assertEquals(name, false, ObjectCrop.faceIn(jpeg(pattern)))
     }
 
     @Test
@@ -35,7 +36,7 @@ class FaceCheckDeviceTest {
         val frame = yuvFrame(photo("astronaut.png"))
         val head = requireNotNull(ObjectCrop.region(listOf(0.25f, 0.03f, 0.65f, 0.43f), frame.width, frame.height))
         val cut = requireNotNull(ObjectCrop.encode(frame, head))
-        assertTrue(timed("face check of a ${head.width}×${head.height} cut") { ObjectCrop.faceIn(cut) })
+        assertEquals(true, timed("face check of a ${head.width}×${head.height} cut") { ObjectCrop.faceIn(cut) })
         // faceIn also says true when it cannot look at all, so the finder itself has to find the face.
         val decoded = requireNotNull(BitmapFactory.decodeByteArray(cut, 0, cut.size))
         assertTrue("a face in the cut", faces(decoded).isNotEmpty())
