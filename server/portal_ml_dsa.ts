@@ -32,7 +32,7 @@ export interface PortalKeys {
 /** A token this server refuses for its signature alone, while it takes only ML-DSA-65. */
 export class MlDsaRequiredError extends Error {
   constructor() {
-    super('it is not signed ML-DSA-65; sign in again to get one that is (PORTAL_ML_DSA_REQUIRED)')
+    super('it is not signed ML-DSA-65. Sign in again to get one that is. If your CI-Portal has no ML-DSA-65 key, set PORTAL_ML_DSA_REQUIRED=off')
     this.name = 'MlDsaRequiredError'
   }
 }
