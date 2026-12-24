@@ -188,6 +188,7 @@ import { captureCountFor, highestCaptureIndex, isSameCapture, isSameRecord } fro
 import { exportSessionSummary } from './export/summary'
 import { GeoTracker, inFixNorth, type GeoFix } from './geo/geo-tracker'
 import { walkLocation, type LocationAppState } from './geo/walk-location.ts'
+import { osmCreditElement } from './geo/osm-credit.ts'
 import { GeoSessionSampler } from './geo/session-seed.ts'
 import { compassRuleFromSearch } from './geo/compass-heading'
 import { bearingReferenceOf, bearingWithNorth, type NorthReference } from './geo/compass-heading.ts'
@@ -6125,6 +6126,8 @@ async function initDrawerGeoMap(fix: GeoFix | null): Promise<void> {
         const popupText = document.createElement('b')
         popupText.textContent = loc.address ?? loc.filename
         popup.append(popupText)
+        // The address is OpenStreetMap data, credited where it is shown (src/geo/osm-credit.ts).
+        if (loc.address) popup.append(osmCreditElement(document, 'geo-osm-credit'))
         for (const line of look.lines) {
           const el = document.createElement('div')
           el.textContent = line

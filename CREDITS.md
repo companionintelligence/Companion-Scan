@@ -38,6 +38,7 @@ The frameworks and libraries that define how this repository is built.
 |  | [Capacitor](https://capacitorjs.com) | MIT | The Android and iOS apps' shell |
 |  | [Splatelier](https://github.com/shuta-ochiai/Splatelier) | Apache-2.0 | The capture and 3D Gaussian splat trainer the iOS app runs on the phone and the macOS app on the Mac, vendored in `mobile/ios/SplatKit` |
 |  | [MLX Swift](https://github.com/ml-explore/mlx-swift) | MIT | The array library that trains the splats on the iPhone's or Mac's GPU |
+|  | [OpenStreetMap](https://www.openstreetmap.org/copyright) data | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/) | The street addresses scans are named with, © OpenStreetMap contributors |
 |  | [spz-swift](https://github.com/scier/spz-swift) | MIT | Writes the splats as SPZ on the iPhone and the Mac |
 
 ## 3. Build and tooling

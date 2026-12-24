@@ -1,7 +1,8 @@
 /**
  * Legal notices: Companion Scan's own licence, the notice the
  * Niantic Spatial XR Engine licence asks for, the disclosure Google asks of an app that
- * uses ARCore (the Android app only) and, where the build carries them, the licences of the other software in the bundle.
+ * uses ARCore (the Android app only), the credit for the OpenStreetMap data street addresses come from and, where the
+ * build carries them, the licences of the other software in the bundle.
  *
  * The XR Engine (public/xr.js, xr-slam.js, xr-face.js and public/resources/) ships in
  * the Android and iOS apps, unmodified, and in the desktop app, inside the scanner it
@@ -30,6 +31,7 @@
  * ARCore notice to the one THIRD-PARTY-NOTICES.txt carries.
  */
 import { engineShipped } from '../ar/engine-state.ts'
+import { OSM_CREDIT } from '../geo/osm-credit.ts'
 import { buildForcedRuntime } from '../ar/runtime-select.ts'
 import { isAndroidShell, isCapacitorShell, isNativeShell } from '../shared/api-base.ts'
 import { systemBrowser } from '../shared/shell-sign-in.ts'
@@ -82,6 +84,17 @@ export const APP_NOTICE = {
   licenceUrl: 'https://polyformproject.org/licenses/noncommercial/1.0.0',
 } as const
 
+/**
+ * The credit for the OpenStreetMap data street addresses come from (src/geo/osm-credit.ts). Every build can show an
+ * address, so every build shows it.
+ */
+export const OSM_NOTICE = {
+  name: 'OpenStreetMap',
+  credit: `Street addresses come from OpenStreetMap data, ${OSM_CREDIT.text}.`,
+  licence: 'The data is available under the Open Database License.',
+  link: { text: 'OpenStreetMap copyright and licence', href: OSM_CREDIT.href },
+} as const
+
 /** Where a build keeps its notices files: LICENSE.txt in every build, THIRD-PARTY-NOTICES.txt in the apps' bundles. */
 export const NOTICES_FILE = '/THIRD-PARTY-NOTICES.txt'
 export const LICENSE_FILE = '/LICENSE.txt'
@@ -128,6 +141,11 @@ export function legalSections(engineBundled: boolean, arcoreBundled = false, not
       links: [{ text: 'XR Engine License Agreement', href: XR_ENGINE_NOTICE.licenceUrl }],
     })
   }
+  sections.push({
+    heading: OSM_NOTICE.name,
+    paragraphs: [OSM_NOTICE.credit, OSM_NOTICE.licence],
+    links: [{ ...OSM_NOTICE.link }],
+  })
   if (noticesBundled) {
     sections.push({
       heading: 'Third-party software',

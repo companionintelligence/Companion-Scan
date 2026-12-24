@@ -20,6 +20,7 @@ import type { PointCloud } from '../scene/pointcloud'
 import type { Pose } from '../ar/provider'
 import type { GeoFix } from '../geo/geo-tracker'
 import { bearingReferenceOf, bearingWithNorth } from '../geo/compass-heading.ts'
+import { osmCreditMarkdown } from '../geo/osm-credit.ts'
 import { apiUrl } from '../shared/api-base.ts'
 import { pathLengthM as walkedM } from '../shared/pose-math.ts'
 import { isServerSessionId } from '../shared/session-id.ts'
@@ -92,6 +93,10 @@ function buildMarkdown(data: SummaryData): string {
     }
     if (geoFix.displayAddress) {
       lines.push(`**Full address:** ${geoFix.displayAddress}`)
+      lines.push(``)
+    }
+    if (geoFix.address || geoFix.displayAddress) {
+      lines.push(osmCreditMarkdown())
       lines.push(``)
     }
     lines.push(`| Field | Value |`)
