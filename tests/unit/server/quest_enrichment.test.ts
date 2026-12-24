@@ -27,7 +27,7 @@ async function until(test: () => Promise<boolean> | boolean, server: RunningServ
   assert.fail(server.log())
 }
 
-async function fixture(t: TestContext, enabled = true, appDir?: string, slots = '4') {
+async function fixture(t: TestContext, enabled = true, appDir?: string, slots = '4', listing: { remote_host?: string } = {}) {
   const images: Buffer[] = []
   const replies: Response[] = []
   const gate = Promise.withResolvers<void>()
@@ -39,7 +39,7 @@ async function fixture(t: TestContext, enabled = true, appDir?: string, slots = 
     return done.resolve
   }
   const hub = await serveFetch(async req => {
-    if (req.url.endsWith('/api/tags')) return Response.json({ models: [{ name: 'gemma4:e4b' }] })
+    if (req.url.endsWith('/api/tags')) return Response.json({ models: [{ name: 'gemma4:e4b', ...listing }] })
     const { images: sent } = await req.json() as { images: string[] }
     const attempt = images.push(Buffer.from(sent[0], 'base64'))
     await gate.promise
@@ -233,6 +233,21 @@ test('only an explicit Save retries a failed Hub request and preserves empty and
     { index: 1, detections: [native, { ...extra, label: 'bottle' }] },
     { index: 2, detections: [native, extra] },
   ])
+})
+
+test('a model that runs elsewhere gets no saved frame, and the server says why once', async t => {
+  const f = await fixture(t, true, undefined, '4', { remote_host: 'https://ollama.com:443' })
+  const second = await f.newWalk()
+  await f.upload(await image('red'), 0)
+  await f.upload(await image('blue'), 1)
+  await second.upload(await image(), 0)
+  await f.finalize()
+  await second.finalize()
+  await until(async () => (await f.saved()).questEnrichment?.status === 'partial', f.server)
+  await until(async () => (await second.saved()).questEnrichment?.status === 'partial', f.server)
+  assert.equal((await f.saved()).questEnrichment.failed, 2)
+  assert.equal(f.images.length, 0)
+  assert.equal(f.server.log().split('[quest] Saved frames are not recognised').length - 1, 1, f.server.log())
 })
 
 test('malformed JPEG stays local and leaves all native tags, with a partial status', async t => {

@@ -2727,6 +2727,31 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun aFrameFrozenDuringAWalkLosesItsIdentifiedNamesWhenAPauseEndsTheWalk() {
+        val context = context()
+        val panel = ControlPanel(Recorder(mutableListOf()))
+        val root = panel.build(context, settings(context))
+        val named = ControlPanel.SceneItem("7", "Blue mug", "A ceramic mug", detectedAs = "cup")
+        val scene = ControlPanel.Scene(frames = listOf(ControlPanel.SceneFrame(1, listOf(named))), sessionId = "walk")
+        fun said() = shown<View>(root).flatMap {
+            listOfNotNull((it as? android.widget.TextView)?.text?.toString(), it.contentDescription?.toString())
+        }
+        panel.render(PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene))
+        press(root, "Scene")
+        lay(root)
+        press(root, "Freeze")
+        press(root, "1 · Blue mug")
+        assertTrue("${said()}", said().any { it.contains("A ceramic mug") })
+
+        // The pause ends the walk and leaves the page up; the walk's history keeps only the detected label.
+        val history = ControlPanel.SceneFrame(1, listOf(ControlPanel.SceneItem("7", "cup", "91% · 2D camera box")))
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()).copy(scene = scene.copy(frames = listOf(history))))
+        assertEquals(ControlPanel.Page.SCENE, panel.shownPage)
+        assertTrue("${said()}", said().none { it.contains("Blue mug") || it.contains("A ceramic mug") })
+        button(root, "1 · cup")
+    }
+
+    @Test
     fun sceneAllowsRoomSetupWithoutFramesAndHidesItDuringCapture() {
         val c = context()
         val calls = mutableListOf<String>()

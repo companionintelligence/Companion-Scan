@@ -17,6 +17,9 @@ import { assert, assertEquals, assertFalse, assertRejects } from './assert.ts'
 import {
   boxOrderFor,
   DEFAULT_NUM_PREDICT,
+  HEADSET_DESCRIBE_PROMPT,
+  HEADSET_NUM_PREDICT,
+  headsetDescribePrompt,
   honoursThinkFalse,
   InferenceEngine,
   InvalidDetectionReply,
@@ -33,7 +36,7 @@ import {
   QWEN3_NO_THINK_PREFILL,
   sendsKeyInClear,
 } from '../../../server/inference.ts'
-import { DESCRIBE_PROMPT, SPATIAL_DETECTION_PROMPT } from '../../../server/prompt.ts'
+import { DESCRIBE_PROMPT, describePrompt, parseDescription, SPATIAL_DETECTION_PROMPT } from '../../../server/prompt.ts'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
@@ -419,14 +422,35 @@ test('usesCloudModel: a model that runs elsewhere, by its tag, by /api/tags, or 
   assertFalse(mock.usesCloudModel)
 })
 
-test('a headset describe tells the model to say nothing of a person, and the editor\'s describe is as before', async () => {
+test('a headset describe asks only for what its card shows and says nothing of a person, and the editor\'s is as before', async () => {
   const stub = stubOllama([{ name: 'qwen3-vl:4b', family: 'qwen3vl' }], () => ({ message: { content: '{"label":"mug"}' } }))
   const engine = await ollamaEngine('qwen3-vl:4b', stub)
   await engine.infer(IMAGE, { mode: 'describe', label: 'cup', localOnly: true })
   await engine.infer(IMAGE, { mode: 'describe', label: 'cup' })
   const [headset, editor] = stub.seen.map((call) => call.body.messages[0].content as string)
-  assertEquals(headset, `${editor}\n${NO_PEOPLE_RULE}`)
+  assertEquals(headset, headsetDescribePrompt('cup'))
+  assertEquals(editor, describePrompt('cup'))
+  assert(headset!.startsWith(HEADSET_DESCRIBE_PROMPT))
+  assert(headset!.endsWith(`It has been called "cup": use that unless the image clearly shows something else.\n${NO_PEOPLE_RULE}`))
+  for (const key of ['confidence', 'category', 'model', 'condition', 'colors', 'dimensions', 'mass', 'estimatedValue']) {
+    assertFalse(headset!.includes(`"${key}"`), key)
+  }
   assertFalse(editor!.includes(NO_PEOPLE_RULE))
+  assertEquals(stub.seen.map((call) => call.body.options.num_predict), [HEADSET_NUM_PREDICT, DEFAULT_NUM_PREDICT])
+})
+
+test('OLLAMA_NUM_PREDICT, when set, is a headset describe\'s cap too', async () => {
+  const stub = stubOllama([{ name: 'gemma4:e4b' }], () => ({ response: '{"label":"mug"}' }))
+  const engine = await ollamaEngine('gemma4:e4b', stub, { OLLAMA_NUM_PREDICT: '4096' })
+  await engine.infer(IMAGE, { mode: 'describe', localOnly: true })
+  assertEquals(stub.seen[0]!.body.options.num_predict, 4096)
+})
+
+test('the headset prompt\'s example is valid JSON holding what the headset\'s card reads', () => {
+  const line = HEADSET_DESCRIBE_PROMPT.split('\n').find((l) => l.startsWith('EXAMPLE'))!
+  const described = parseDescription(line.slice(line.indexOf('{')))!
+  assertEquals([described.label, described.description], ['chair', 'Mesh back on five castors'])
+  assertEquals(described.attributes, { name: 'black office chair', materials: ['mesh', 'plastic'] })
 })
 
 test('isCloudModel: a model Ollama runs in its cloud, by its tag', () => {

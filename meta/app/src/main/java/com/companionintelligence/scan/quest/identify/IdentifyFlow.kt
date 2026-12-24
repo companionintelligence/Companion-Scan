@@ -78,7 +78,8 @@ internal class IdentifyFlow(private val headset: Headset, private val consent: S
             return true
         }
         consent.grant(ask.owner.server, ask.owner.account)
-        begin(ask.owner, ask.objectId, ask.kind)
+        // The wearer is still at the wrist menu, hands up, so this first picture has longer.
+        begin(ask.owner, ask.objectId, ask.kind, PinchIdentify.CONSENT_CROP_WAIT_NS)
         return true
     }
 
@@ -104,8 +105,9 @@ internal class IdentifyFlow(private val headset: Headset, private val consent: S
         if (headset.page == ControlPanel.Page.CONSENT) headset.show(ControlPanel.Page.MAIN)
     }
 
+    /** Off forgets every yes, as Withdraw does, so turning it on again asks again. */
     fun settingChanged(on: Boolean) {
-        if (on) declined = false else reset()
+        if (on) declined = false else withdrawn()
     }
 
     /** Withdraw: every yes to sending pictures is forgotten, and anything under way stops. */
@@ -114,10 +116,10 @@ internal class IdentifyFlow(private val headset: Headset, private val consent: S
         reset()
     }
 
-    private fun begin(owner: SentAs, objectId: Long, kind: String) {
+    private fun begin(owner: SentAs, objectId: Long, kind: String, waitNs: Long = PinchIdentify.CROP_WAIT_NS) {
         val host = owner.server.toHttpUrl().host
-        val ticket = objects.start(objectId, host, headset.uptimeMs()) ?: return
-        val deadline = headset.elapsedRealtimeNs() + PinchIdentify.CROP_WAIT_NS
+        val ticket = objects.start(objectId, host, headset.uptimeMs(), waitNs) ?: return
+        val deadline = headset.elapsedRealtimeNs() + waitNs
         headset.requestCrop(CropRequest(objectId, deadline) { result ->
             headset.post { taken(owner, ticket, host, kind, result) }
         })
@@ -143,7 +145,7 @@ internal class IdentifyFlow(private val headset: Headset, private val consent: S
         cancelSend = null
         when (reply) {
             is Described.Named -> objects.named(ticket, reply.name, reply.fact, host)
-            is Described.Failed -> objects.failed(ticket, reply.message)
+            is Described.Failed -> objects.failed(ticket, reply.message, host.takeIf { reply.received })
         }
     }
 }

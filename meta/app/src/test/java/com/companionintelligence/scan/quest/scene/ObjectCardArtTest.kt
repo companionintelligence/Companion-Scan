@@ -6,6 +6,7 @@ import android.text.TextPaint
 import com.companionintelligence.scan.quest.identify.ObjectCard
 import com.companionintelligence.scan.quest.identify.PinchIdentify
 import com.companionintelligence.scan.quest.capture.CropRefusal
+import com.companionintelligence.scan.quest.upload.Described
 import com.companionintelligence.scan.quest.upload.ObjectDescriber
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,8 +43,11 @@ class ObjectCardArtTest {
         draw("card-named", ObjectCard(1, "Stainless steel pour-over kettle wit…",
             "A matte black gooseneck kettle with a wooden handle and a thermometer set into the lid for brewing coffee",
             "From your Scan server, $host"))
-        draw("card-asking", ObjectCard(1, "Identifying…", "Keep looking at it, with your hands off to the side.", "A picture of it goes to $host"))
+        draw("card-asking", ObjectCard(1, "Identifying…", "Keep looking at it, with your hands off to the side.",
+            "A picture of it goes to $host; its vision model may be on another computer"))
         draw("card-refused", ObjectCard(1, "Not identified", PinchIdentify.message(CropRefusal.PERSON)))
+        draw("card-failed", ObjectCard(1, "Not identified", ObjectDescriber.OLD_SERVER.message,
+            "Your Scan server, $host, got the picture."))
     }
 
     @Test
@@ -51,9 +55,33 @@ class ObjectCardArtTest {
         val bitmap = Bitmap.createBitmap(CARD_PIXELS_WIDE, CARD_PIXELS_HIGH, Bitmap.Config.ARGB_8888)
         fun cut(body: String) = drawCard(Canvas(bitmap), TextPaint(TextPaint.ANTI_ALIAS_FLAG), ObjectCard(1, "Not identified", body))
         val words = CropRefusal.entries.map { PinchIdentify.message(it) } + PinchIdentify.BUSY +
-            listOf(ObjectDescriber.SIGN_IN, ObjectDescriber.UNREACHABLE, ObjectDescriber.UNREADABLE, ObjectDescriber.OLD_SERVER).map { it.message }
+            listOf(ObjectDescriber.SIGN_IN_ENDED, ObjectDescriber.UNREACHABLE).map { it.message }
         for (body in words) assertFalse(body, cut(body))
         assertTrue("the check itself sees a cut", cut("Too long to show. ".repeat(20)))
+    }
+
+    /** The cards that name the server, with a long host and each thing a server's answer can put above the name. */
+    @Test
+    fun noCardThatNamesTheServerIsCutShort() {
+        val host = "companion-scan-server.example-tailnet.example.org"
+        val bitmap = Bitmap.createBitmap(CARD_PIXELS_WIDE, CARD_PIXELS_HIGH, Bitmap.Config.ARGB_8888)
+        fun cut(card: ObjectCard) = drawCard(Canvas(bitmap), TextPaint(TextPaint.ANTI_ALIAS_FLAG), card)
+        val identify = PinchIdentify()
+        var ticket = identify.start(0, host, 0)!!
+        val looking = identify.card(0)!!
+        identify.sending(ticket)
+        for (card in listOf(looking, identify.card(0)!!)) assertFalse("$card", cut(card))
+        identify.clear()
+        val replies = listOf(200 to "[]", 200 to "{}", 400 to "{}", 401 to "{}", 403 to "{}", 404 to "{}", 500 to "{}",
+            501 to """{"code":"cloud-model"}""", 501 to "{}", 503 to """{"code":"model-failed"}""", 503 to "{}", 504 to "{}")
+        replies.forEachIndexed { index, (code, raw) ->
+            val failed = ObjectDescriber.reply(code, raw, "cup") as Described.Failed
+            ticket = identify.start(index.toLong(), host, 0)!!
+            identify.failed(ticket, failed.message, host)
+            val card = identify.card(index.toLong())!!
+            assertFalse("$card", cut(card))
+        }
+        assertTrue("the check sees a cut foot", cut(ObjectCard(1, "Blue mug", null, "From your Scan server. ".repeat(20))))
     }
 
     @Test

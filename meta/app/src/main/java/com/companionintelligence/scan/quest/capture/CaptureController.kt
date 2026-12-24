@@ -203,9 +203,7 @@ class CaptureController(
         val frame = image.toYuvFrame(realtime)
         if (plan.dataset && writer != null) handToDataset(writer, frame)
         val previewTask = if (plan.vision && visionIdle.compareAndSet(true, false)) {
-            val task = FutureTask { runVision(frame, generation, cal) }
-            if (submit(visionThread) { try { task.run() } finally { visionIdle.set(true) } }) task
-            else { visionIdle.set(true); null }
+            handToVision(frame, generation, cal) { visionIdle.set(true) }.also { if (it == null) visionIdle.set(true) }
         } else null
         if (plan.keyframe && !submit(processing) { processKeyframe(frame, generation, previewTask, cal) }) framesDropped.incrementAndGet()
     }
@@ -232,6 +230,31 @@ class CaptureController(
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) {
             datasetBacklog.decrementAndGet() // shutting down
+        }
+    }
+
+    /**
+     * Hands one frame to the vision thread, which finishes its tags before it takes the pinched object's picture from it
+     * ([serveCrop]): that takes a second look, a JPEG and a face check, which a keyframe waiting for the tags must not
+     * wait for. [done] runs there after both. Null when the thread has no room.
+     */
+    internal fun handToVision(
+        frame: YuvFrame, generation: Int, cal: CameraCalibration, done: () -> Unit = {},
+    ): FutureTask<List<FrameTag>>? {
+        var crop: (() -> Unit)? = null
+        val tags = FutureTask { runVision(frame, generation, cal) { people -> crop = { serveCrop(frame, people) } } }
+        return tags.takeIf {
+            submit(visionThread) {
+                try {
+                    tags.run()
+                    crop?.invoke()
+                } catch (_: Exception) {
+                    // The task keeps its own failures, so this is the crop's: its request waits for a later frame.
+                    Log.w(TAG, "pinched object's picture failed")
+                } finally {
+                    done()
+                }
+            }
         }
     }
 
@@ -441,9 +464,7 @@ class CaptureController(
         val intrinsics = cal.intrinsicsAt(frame) ?: return
         if (!selector.take(frame.realtimeNs, cameraInScene, KeyframeSelector.denseForRoom(keyframesTaken.get()))) return
         // Reuse a preview only if it is the exact camera frame. Never wait on the camera or UI thread.
-        val task = if (vision.tagsFrames) previewTask ?: FutureTask { runVision(frame, generation, cal) }.takeIf {
-            submit(visionThread) { it.run() }
-        } else null
+        val task = if (vision.tagsFrames) previewTask ?: handToVision(frame, generation, cal) else null
         val jpeg = encodeJpeg(frame)
         jpegFailed = jpeg == null
         if (jpeg == null || jpeg.size > MAX_JPEG_BYTES) {
@@ -566,7 +587,10 @@ class CaptureController(
         sceneGraph.observe(generation, timestamp, epoch, head, cal.headFromCamera, intrinsics, tags)
     }
 
-    private fun runVision(frame: YuvFrame, generation: Int, cal: CameraCalibration): List<FrameTag> {
+    /** [crop] is given where a person may be in a frame a pinched object's picture can be taken from. */
+    private fun runVision(
+        frame: YuvFrame, generation: Int, cal: CameraCalibration, crop: (List<List<Float>>?) -> Unit,
+    ): List<FrameTag> {
         if (!capturing || generation != captureGeneration || calibration !== cal) return emptyList()
         try {
             val result = vision.analyze(frame) ?: return emptyList()
@@ -589,7 +613,7 @@ class CaptureController(
                     preview = Preview(generation, epoch, frame.realtimeNs, quality,
                         if (repeated) quality?.tip else null)
                 }
-                serveCrop(frame, result.people)
+                crop(result.people)
             }
             Log.i(TAG, "vision: ${tags.size} suggestions in ${result.elapsedMs} ms")
             return tags

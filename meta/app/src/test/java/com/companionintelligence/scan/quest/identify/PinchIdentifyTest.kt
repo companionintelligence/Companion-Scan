@@ -16,9 +16,10 @@ class PinchIdentifyTest {
     @Test
     fun aNamedObjectKeepsItsNameAndIsNotAskedAgain() {
         val ticket = identify.start(3, host, 0)!!
-        assertEquals(ObjectCard(3, "Identifying…", "Keep looking at it, with your hands off to the side.", "A picture of it goes to $host"), identify.card(3))
+        assertEquals(ObjectCard(3, "Identifying…", "Keep looking at it, with your hands off to the side.",
+            "A picture of it goes to $host; its vision model may be on another computer"), identify.card(3))
         assertTrue(identify.sending(ticket))
-        assertEquals("To $host", identify.card(3)!!.footer)
+        assertEquals("To $host; its vision model may be on another computer", identify.card(3)!!.footer)
         identify.named(ticket, "Blue mug", "A ceramic mug", host)
         assertEquals(ObjectCard(3, "Blue mug", "A ceramic mug", "From your Scan server, $host"), identify.card(3))
         assertEquals(mapOf(3L to "Blue mug"), identify.names)
@@ -64,6 +65,22 @@ class PinchIdentifyTest {
         identify.sending(ticket)
         assertFalse(identify.expire(60_000))
         assertTrue(identify.current(ticket))
+    }
+
+    @Test
+    fun aLongerCropWaitHoldsTheTimeoutBackAsFar() {
+        identify.start(3, host, 1_000, PinchIdentify.CONSENT_CROP_WAIT_NS)
+        assertFalse(identify.expire(15_999))
+        assertTrue(identify.expire(16_000))
+    }
+
+    @Test
+    fun onlyAFailureWithAServerAnswerNamesTheServerThatGotThePicture() {
+        val ticket = identify.start(3, host, 0)!!
+        identify.failed(ticket, "No", host)
+        assertEquals(ObjectCard(3, "Not identified", "No", "Your Scan server, $host, got the picture."), identify.card(3))
+        identify.failed(identify.start(3, host, 10)!!, "No")
+        assertNull(identify.card(3)!!.footer)
     }
 
     @Test

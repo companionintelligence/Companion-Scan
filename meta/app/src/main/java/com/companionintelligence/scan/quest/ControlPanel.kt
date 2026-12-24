@@ -615,6 +615,9 @@ class ControlPanel(
             scenePage?.reset()
             clearSceneSelection()
         }
+        // Identified names go with their walk (IdentifyFlow.reset), so a frame held from it goes too: a pause ends a walk
+        // and leaves this page up.
+        if (last?.scanning == true && !s.scanning) scenePage?.unfreeze()
         last = s
         if (page == Page.SAVE_SYNC) {
             if (!s.scanning || s.scene.sessionId != previous?.sessionId) show(Page.MAIN)
@@ -1796,9 +1799,14 @@ class ControlPanel(
         fun showMap() = tab(true)
 
         fun followSelection() {
+            unfreeze()
+            tab(planeSelected)
+        }
+
+        /** Drops the held frame and what was asked about it: both carry the names its objects had. */
+        fun unfreeze() {
             leaveQuestions()
             held = null
-            tab(planeSelected)
         }
 
         fun reset() {
@@ -3174,8 +3182,8 @@ class ControlPanel(
         /** Settings' Capture row for pinch-identify. */
         const val IDENTIFY_SETTING = "Identify pinched objects"
         const val IDENTIFY_HINT = "During a scan, sends a picture of an object you pinch or click, and what is around " +
-            "it, to your Scan server, which names it. It asks first. Nothing is sent when a person is detected; the " +
-            "check can miss one."
+            "it, to your Scan server, which has its vision model name it. That model may be on another computer. You " +
+            "are asked first. Nothing is sent when a person is detected; the check can miss one."
 
         /**
          * Settings' Stylus row: its heading, what it is for, and its buttons. Its words hold with the MX Ink layer and

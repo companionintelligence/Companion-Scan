@@ -28,7 +28,7 @@
  */
 import { questTagPrompt, parseQuestTags } from './quest_detection.ts'
 import { detectionReplies } from './stage_metrics.ts'
-import { filteredOnly, detectionLabels, isDetectionProfile, spatialDetectionPrompt, copiesExampleBox, describePrompt, parseDescription, parseDetections } from './prompt.ts'
+import { filteredOnly, detectionLabels, isDetectionProfile, spatialDetectionPrompt, copiesExampleBox, describePrompt, parseDescription, parseDetections, CORE_LABELS, DESCRIBE_PROMPT } from './prompt.ts'
 import type { DetectionProfile, BoxOrder, RawDetection, RawObjectFacts } from './prompt.ts'
 import { CV_PALETTE, classifyPixel, paletteColorNameFor } from '../src/shared/cv-palette.ts'
 import { defaultCategoryForTag } from '../src/shared/scene-labels.ts'
@@ -63,7 +63,8 @@ export interface InferRequest {
   profile?: DetectionProfile
   /**
    * Set by POST /infer/describe-local, which a headset sends a pinched object's picture to: it is refused a model that
-   * runs elsewhere (usesCloudModel), and the model is told to say nothing of a person.
+   * runs elsewhere (usesCloudModel), and the model is asked only what the headset shows (headsetDescribePrompt) and is
+   * told to say nothing of a person.
    */
   localOnly?: boolean
 }
@@ -82,8 +83,28 @@ function isOllamaService(url: string): boolean {
   }
 }
 
-/** Added to the describe prompt for a headset's picture, on top of never sending one with a person in it. */
+/** Ends the describe prompt for a headset's picture, on top of never sending one with a person in it. */
 export const NO_PEOPLE_RULE = 'Never describe or identify a person or a face in the image.'
+
+/**
+ * The prompt for a headset's picture of one object. Its card shows a name and one fact, else the brand or materials
+ * (ObjectDescriber.kt under meta/), so the rest of the editor's record is not asked for and the reply comes sooner.
+ */
+export const HEADSET_DESCRIBE_PROMPT = `This image shows one object. Name it and give one fact about it, as one JSON object. Output ONLY the JSON object, no other text.
+Keys: "label", "name", "description", "brand", "materials".
+EXAMPLE, for a different object (never copy its values): {"label": "chair", "name": "black office chair", "description": "Mesh back on five castors", "brand": null, "materials": ["mesh", "plastic"]}
+"label" is a general category noun such as ${CORE_LABELS.slice(0, 8).join(', ')}. "name" is a short specific name. "description" is one short sentence giving one fact you can see that the name does not say. Describe only what you can see in this image. Use null for anything you cannot tell, such as a brand you cannot read.`
+
+/** HEADSET_DESCRIBE_PROMPT, then describePrompt's own line for a label hint, then NO_PEOPLE_RULE. */
+export function headsetDescribePrompt(label?: string): string {
+  return `${HEADSET_DESCRIBE_PROMPT}${describePrompt(label).slice(DESCRIBE_PROMPT.length)}\n${NO_PEOPLE_RULE}`
+}
+
+/**
+ * Most tokens a headset's describe takes unless OLLAMA_NUM_PREDICT is set. Its reply is a few short fields, so one that
+ * runs on is stopped here, and parseDescription keeps the fields before the cut.
+ */
+export const HEADSET_NUM_PREDICT = 512
 
 /** Longest `label` field /infer takes. describePrompt() uses at most 60 characters of it. */
 export const MAX_INFER_LABEL_CHARS = 200
@@ -495,6 +516,8 @@ export class InferenceEngine {
   private readonly fetchImpl: typeof fetch
   /** Most tokens one Ollama reply may take (OLLAMA_NUM_PREDICT). */
   readonly numPredict: number
+  /** The same for a headset's describe: OLLAMA_NUM_PREDICT when set, else HEADSET_NUM_PREDICT. */
+  private readonly headsetNumPredict: number
 
   /**
    * `env` is the server's own environment unless a Hub link stands over it (server/hub_link.ts) or a test gives one;
@@ -511,6 +534,7 @@ export class InferenceEngine {
     this.ollamaKey = env('OLLAMA_API_KEY')?.trim() || null
     this.exactModel = options.exactModel ?? this.ollamaKey !== null
     this.numPredict = numPredictFrom(env('OLLAMA_NUM_PREDICT'))
+    this.headsetNumPredict = env('OLLAMA_NUM_PREDICT')?.trim() ? this.numPredict : HEADSET_NUM_PREDICT
     this.noThinkSetting = noThinkSettingFrom(env('OLLAMA_NO_THINK'))
     this._noThinkMethod = this.noThinkSetting !== 'auto'
       ? this.noThinkSetting
@@ -702,8 +726,8 @@ export class InferenceEngine {
 
   /**
    * Detections for one image. `request.mode` `describe` answers one detection covering the whole image, with its full
-   * attributes (or none when the reply held nothing usable), and throws DescribeUnsupportedError on an engine that
-   * cannot describe.
+   * attributes, or for a headset the few its card shows (or none when the reply held nothing usable), and throws
+   * DescribeUnsupportedError on an engine that cannot describe.
    */
   async infer(imageBytes: Uint8Array, request: InferRequest = {}): Promise<RawDetection[]> {
     if (this.compact && this.active) throw new InferenceBusyError('Recognition is busy')
@@ -914,8 +938,8 @@ export class InferenceEngine {
   }
 
   private async _describeOllama(imageBytes: Uint8Array, label: string | undefined, headset: boolean): Promise<RawDetection[]> {
-    const prompt = headset ? `${describePrompt(label)}\n${NO_PEOPLE_RULE}` : describePrompt(label)
-    const reply = await this._ollamaGenerate(prompt, imageBytes, 'describe')
+    const prompt = headset ? headsetDescribePrompt(label) : describePrompt(label)
+    const reply = await this._ollamaGenerate(prompt, imageBytes, 'describe', headset ? this.headsetNumPredict : this.numPredict)
     const described = parseDescription(reply.text, label)
     // Counts and timing only, as for a capture: neither the reply nor the label hint is logged (F-07).
     const attributeCount = described?.attributes ? Object.keys(described.attributes).length : 0
@@ -977,9 +1001,10 @@ export class InferenceEngine {
     prompt: string,
     imageBytes: Uint8Array,
     what: 'inference' | 'describe',
+    cap = this.numPredict,
   ): Promise<{ text: string; seconds: string; tokens: number | null; incomplete: boolean }> {
     const image = arrayBufferToBase64(imageBytes)
-    const budget = this.compact && what === 'inference' ? Math.min(this.numPredict, 256) : this.numPredict
+    const budget = this.compact && what === 'inference' ? Math.min(cap, 256) : cap
     const options = { temperature: 0.1, num_ctx: OLLAMA_NUM_CTX, num_predict: budget }
     const closeReasoning = this._noThinkMethod === 'prefill'
     const route = closeReasoning ? '/api/chat' : '/api/generate'

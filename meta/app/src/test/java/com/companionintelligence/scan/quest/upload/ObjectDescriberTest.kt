@@ -50,8 +50,9 @@ class ObjectDescriberTest {
         assertEquals("Your server could not name it.", said(200, "[]"))
         assertEquals(ObjectDescriber.UNREADABLE, ObjectDescriber.reply(200, "{}", "cup"))
         assertEquals(ObjectDescriber.UNREADABLE, ObjectDescriber.reply(200, null, "cup"))
-        assertEquals(ObjectDescriber.SIGN_IN, ObjectDescriber.reply(401, null, "cup"))
-        assertEquals(ObjectDescriber.SIGN_IN, ObjectDescriber.reply(403, null, "cup"))
+        // Neither asks for a sign-in during the walk, when the account controls are off.
+        assertEquals("Sign-in expired. Finish this scan, then sign in again.", said(401, null))
+        assertEquals("Your server refused this account.", said(403, null))
         assertEquals("Your server's vision model runs in the cloud, so it was not asked.", said(501, """{"code":"cloud-model"}"""))
         assertEquals("Your server cannot describe pictures.", said(501, """{"code":"describe-unsupported"}"""))
         assertEquals("Your server is busy. Pinch it again shortly.", said(503, """{"code":"busy"}"""))
@@ -63,6 +64,15 @@ class ObjectDescriberTest {
         assertEquals(ObjectDescriber.OLD_SERVER, ObjectDescriber.reply(404, "404 Not Found", "cup"))
         assertEquals(ObjectDescriber.OLD_SERVER, ObjectDescriber.reply(405, null, "cup"))
         assertEquals("Your server could not describe it.", said(500, "<html>"))
+    }
+
+    @Test
+    fun everyFailureTheServerAnsweredWithSaysItHasThePicture() {
+        for (code in listOf(200, 307, 400, 401, 403, 404, 405, 413, 500, 501, 503, 504)) {
+            val failed = ObjectDescriber.reply(code, "{}", "cup") as Described.Failed
+            assertTrue("$code: ${failed.message}", failed.received)
+        }
+        assertTrue((ObjectDescriber.reply(200, "[]", "cup") as Described.Failed).received)
     }
 
     @Test
@@ -94,13 +104,13 @@ class ObjectDescriberTest {
             for (value in listOf("JPEG", "\r\ncup\r\n")) assertTrue(value, body.contains(value))
 
             https.server.enqueue(MockResponse().setResponseCode(307).setHeader("Location", https.server.url("/elsewhere")))
-            assertEquals(Described.Failed("Your server could not describe it."), ask())
+            assertEquals(Described.Failed("Your server could not describe it.", received = true), ask())
             https.server.enqueue(MockResponse().setBody("x".repeat(70_000)))
             assertEquals(ObjectDescriber.UNREADABLE, ask())
 
             // The walk's account signed out: nothing is sent, not even without its sign-in.
             store.session = ShellSession("other", owner.server, "someone@example.org")
-            assertEquals(ObjectDescriber.SIGN_IN, ask())
+            assertEquals(Described.Failed("Sign-in ended. Finish this scan, then sign in again.", received = false), ask())
             assertEquals(3, https.server.requestCount)
 
             // A server with sign-in off: the walk has no account, and no header goes.
@@ -117,7 +127,7 @@ class ObjectDescriberTest {
             // A server that drops the connection: said, and asked once.
             val before = https.server.requestCount
             https.server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
-            assertEquals(ObjectDescriber.UNREACHABLE, ask(SentAs(owner.server, null)))
+            assertEquals(Described.Failed("Could not reach your Scan server.", received = false), ask(SentAs(owner.server, null)))
             assertEquals(before + 1, https.server.requestCount)
         } finally {
             https.close()

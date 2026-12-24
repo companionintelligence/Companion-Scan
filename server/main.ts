@@ -2756,6 +2756,8 @@ async function sessionUnread(
   return c.json({ error: 'The server cannot read this session at the moment. Try again later.' }, 503)
 }
 
+/** The queue records a refused frame as failed without a word, so why is logged here, once. */
+let questCloudRefusalLogged = false
 // Only enable on servers whose configured recognition Hubs may process Quest photographs.
 // This client identifies itself at finalize; no photo leaves the server before registration.
 const questEnrichment = process.env.SCAN_QUEST_ENRICH === '1' && engine.mode === 'ollama'
@@ -2768,7 +2770,13 @@ const questEnrichment = process.env.SCAN_QUEST_ENRICH === '1' && engine.mode ===
         return modelLoaded ? recognition.backgroundAvailable : 0
       },
       infer(bytes) {
-        if (engine.usesCloudModel) throw new Error('Quest frames require a local vision model')
+        if (engine.usesCloudModel) {
+          if (!questCloudRefusalLogged) {
+            console.warn("[quest] Saved frames are not recognised: this server's vision model is an Ollama cloud or remote one, or OLLAMA_HOST is ollama.com")
+            questCloudRefusalLogged = true
+          }
+          throw new Error('Quest frames require a local vision model')
+        }
         return recognition.inferBackground(bytes)
       },
     }, process.env.SCAN_QUEST_ENRICH_MAX_FRAMES)

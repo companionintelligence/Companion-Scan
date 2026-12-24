@@ -49,7 +49,7 @@ Only to your Scan server unless section 7 says otherwise. "When" is what the per
 | **Each object's facts**: its name, description, category, brand, model, condition, colours, materials, dimensions, mass, capacity and estimated value, as far as they are known, and for each whether the vision model estimated it, the AR runtime measured it (a furniture box) or a person typed it. Objects a person added by hand, with where they put them | With the scan, when the person exports; the editor's edits each time the person saves one | `POST /upload-scan`, `POST /worlds/:slug/patches` | `src/export/gltf.ts`, `src/viewer/` |
 | One photo per capture, for object detection; the model's answer now includes each object's estimated name, colours, materials, size and weight | When the person captures, in server detection mode (the default). Not sent in on-device mode | `POST /infer` | `src/inference/server.ts`, `src/inference/router.ts` |
 | One object's picture (its crop from a capture, or a render of it), for the model to describe it | When the person asks the editor to fill in an object's details with AI | `POST /infer` with `mode=describe` | `src/viewer/` |
-| **A pinched object's picture**, from the native Scan for Quest app: the part of one camera frame around an object its on-device detector found, as a JPEG, with the detector's word for its kind. The Scan server passes it to its vision model and writes no copy | During a walk, when the person picks a detected object with a pinch, a trigger or the pen (not the A button), after its own **Identify objects?** yes for that server and account. Nothing is cut while the detector sees a person, or a tracked hand shows, in or near the box, and a cut in which the detector or Android's face finder sees one is not sent; these checks are not certain to see everyone. **Settings → Identify pinched objects** turns it off | `POST /infer/describe-local`: the server refuses it an Ollama cloud or remote model, or `OLLAMA_HOST` on ollama.com, and an older server has no such route | `meta/app/src/main/java/com/companionintelligence/scan/quest/capture/ObjectCrop.kt`, `meta/app/src/test/java/com/companionintelligence/scan/quest/capture/ObjectCropTest.kt`, `meta/app/src/test/java/com/companionintelligence/scan/quest/capture/HandTraceTest.kt`, `meta/app/src/test/java/com/companionintelligence/scan/quest/identify/IdentifyFlowTest.kt`, `tests/unit/server/infer_route.test.ts` |
+| **A pinched object's picture**, from the native Scan for Quest app: the part of one camera frame around an object its on-device detector found, as a JPEG, with the detector's word for its kind. The Scan server passes it to its vision model and writes no copy | During a walk, when the person picks a detected object with a pinch, a trigger or the pen (not the A button), after its own **Identify objects?** yes for that server and account, on a page that says the server's model may be on another computer. Nothing is cut while the detector sees a person, or a tracked hand shows, in or near the box, and a cut in which the detector or Android's face finder sees one is not sent; these checks are not certain to see everyone. Turning **Settings → Identify pinched objects** off forgets every such yes | `POST /infer/describe-local`: the server refuses it an Ollama cloud or remote model, or `OLLAMA_HOST` on ollama.com; any other model host it is set to gets it (section 7). An older server has no such route | `meta/app/src/main/java/com/companionintelligence/scan/quest/capture/ObjectCrop.kt`, `meta/app/src/test/java/com/companionintelligence/scan/quest/capture/ObjectCropTest.kt`, `meta/app/src/test/java/com/companionintelligence/scan/quest/capture/HandTraceTest.kt`, `meta/app/src/test/java/com/companionintelligence/scan/quest/identify/IdentifyFlowTest.kt`, `meta/app/src/test/java/com/companionintelligence/scan/quest/ScanConsentTest.kt`, `tests/unit/server/infer_route.test.ts` |
 | A Place: its name, address, notes, floors and areas, the frame a calibration made, and two **reference photos** (the landmark and the heading marker) | When the person creates or calibrates a Place. A photo the server cannot take yet (no network, or it wants a sign-in) stays on the phone and is sent only by a page of the run of the app that took it (below) | `POST /projects`, `PUT /projects/:id`, `POST /projects/:id/reference-photos` | `src/main.ts`, `src/project/frame-sync.ts`, `server/project_media.ts` |
 | Photos or a video the person chose to upload, and a person clip with its camera track | When the person chooses them | `POST /ingest-photos`, `POST /ingest-video` | `src/capture/clip-upload.ts`, `src/main.ts` |
 | A written summary of a session, with its address | When the person exports it | `POST /upload-summary` | `src/export/summary.ts` |
@@ -355,9 +355,16 @@ in the photos. People with access to the saved session can review [photo tags](.
 in the editor and choose to display the matching photos. Optional local recording keeps a separate copy on the headset.
 
 Pinching a detected object during a walk can also send a picture of that object and what is around it to the same
-server, which asks its vision model to name it. The app asks first, separately from the scan's consent, and sends nothing when its checks
-see a person there, though they can miss one. The answer stays on the headset and is dropped when the walk ends
-([request tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/upload/ObjectDescriberTest.kt),
+server, which asks its vision model to name it. The app asks first, separately from the scan's consent, and the question says
+that the model may be on another computer
+([consent tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ScanConsentTest.kt)). Turning
+**Identify pinched objects** off in Settings forgets the yes, so the app asks again. After **Allow** it looks for a clear
+picture for up to 12 seconds, as the wearer may still be at the wrist menu; a later pinch gets 5. It sends nothing when its
+checks see a person there, though they can miss one. When the server answered but the object was not named, the card says
+the server got the picture. With no answer it does not say, and the picture may still have arrived. The answer stays on the
+headset and is dropped when the walk ends
+([flow tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/identify/IdentifyFlowTest.kt),
+[request tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/upload/ObjectDescriberTest.kt),
 [state tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/identify/PinchIdentifyTest.kt)).
 
 [**Scene → Load room**](../targets/meta-quest.md#use-scene-on-quest) asks Quest separately for access to
@@ -642,8 +649,9 @@ Optional, and only if the owner turns them on:
   `OLLAMA_HOST` in the default `ollama` mode, which defaults to the same machine. Frames sent to a model host the owner points
   at a hosted API would be a 5.1.2(i) disclosure; nothing in the code does so by default.
 - Describing an object: the editor, when asked, and the native Quest app, for a pinched object, send that object's
-  picture to the model host in `OLLAMA_HOST`. The Quest app's is refused when the model runs elsewhere: an Ollama cloud
-  or remote model, or `OLLAMA_HOST` on ollama.com.
+  picture to the model host in `OLLAMA_HOST`. The server refuses the Quest app's only for an Ollama cloud or remote model,
+  or `OLLAMA_HOST` on ollama.com (`tests/unit/server/infer_route.test.ts`, `tests/unit/server/inference_ollama.test.ts`).
+  Any other host it is set to, on another computer or a linked Hub (below) included, gets the picture.
 - A Companion Hub of the owner's organization (`npm run hub -- connect`, `server/hub_link.ts`,
   [HUB_POOL.md](HUB_POOL.md)). Each capture photo, and an object's picture when asked, then goes to that Hub instead of
   `OLLAMA_HOST`, over the tailnet or over the internet (the command says which), and the Hub may run the request on

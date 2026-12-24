@@ -25,6 +25,9 @@ android {
         }
         buildConfigField("String", "SENTRY_DSN", "\"$dsn\"")
 
+        // The instrumented tests (src/androidTest) run on a plain Android emulator: meta/emulator-tests.sh.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
         // Quest 3 and 3S run arm64 only. Without this filter ONNX Runtime would add its armeabi-v7a, x86 and
         // x86_64 libraries to the APK as well. Filtering needs no NDK.
         ndk {
@@ -131,4 +134,12 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.9.1")
     testImplementation("com.squareup.okhttp3:okhttp-tls:4.9.1")
+
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("junit:junit:4.13.2")
+    // Newer than androidx.test 1.7 asks for.
+    androidTestImplementation("androidx.annotation:annotation:1.8.1")
+    androidTestImplementation("androidx.tracing:tracing:1.2.0")
+    androidTestImplementation("androidx.lifecycle:lifecycle-common:2.6.2")
 }

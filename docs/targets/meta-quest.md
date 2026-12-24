@@ -35,17 +35,22 @@ Plan: [wave 13](../factory/13-device-targets/README.md), tickets 0005 and 0006.
     the last one (`KeyframeSelector`).
   - HTTPS only; plain http is refused.
 - **Identify** (pinching a detected object during a walk) sends one crop of one camera frame to
-  `POST /infer/describe-local`, with the walk's sign-in, after its own consent. Only a pinch, a trigger or the pen does it,
-  not A. Nothing is cut while the detector sees a person, or a tracked hand shows, in or near the box, and a cut in which
-  the detector or Android's face finder sees one is not sent; these checks can miss a person. A hand that tracking loses is
-  taken to be where it was last seen, for up to 30 seconds: with that in the picture, nothing is cut. The server answers `501` with
-  `code: cloud-model` rather than give the picture to an Ollama cloud or remote model, or to `OLLAMA_HOST` on
-  ollama.com; any other model host it is set to (`OLLAMA_HOST` or a linked Hub) gets it. A server older than the route
-  has none, and the app says to update it. Nothing is kept from it on the server; the name and fact stay on the headset
-  until the walk ends. See [what is sent](../operations/PRIVACY.md), the
+  `POST /infer/describe-local`, with the walk's sign-in, after its own consent, which says the server's model may be on
+  another computer. Turning **Identify pinched objects** off in Settings forgets that consent. Only a pinch, a trigger or
+  the pen sends one, not A. After **Allow** the app looks for a clear picture for up to 12 seconds, and after a later
+  pinch for up to 5. Nothing is cut while the detector sees a person, or a tracked hand shows, in or near the box, and a
+  cut in which the detector or Android's face finder sees one is not sent; these checks can miss a person. A hand that
+  tracking loses is taken to be where it was last seen, for up to 30 seconds: with that in the picture, nothing is cut. The
+  server answers `501` with `code: cloud-model` rather than give the picture to an Ollama cloud or remote model, or to
+  `OLLAMA_HOST` on ollama.com; any other model host it is set to (`OLLAMA_HOST` or a linked Hub) gets it. A server older
+  than the route has none, and the app says to update it. When the server answered but the object was not named, the card
+  says the server got the picture. Nothing is kept from it on the server; the name and fact stay on the headset until the
+  walk ends. See [what is sent](../operations/PRIVACY.md), the
   [crop checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/capture/ObjectCropTest.kt), the
   [hand checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/capture/HandTraceTest.kt), the
-  [flow tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/identify/IdentifyFlowTest.kt) and the
+  [consent tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ScanConsentTest.kt), the
+  [flow tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/identify/IdentifyFlowTest.kt), the
+  [state tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/identify/PinchIdentifyTest.kt) and the
   [request tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/upload/ObjectDescriberTest.kt).
   Not tried on a headset.
 - **Sign-in** supports a QR displayed by your Scan server, manual entry of the eight letters beneath

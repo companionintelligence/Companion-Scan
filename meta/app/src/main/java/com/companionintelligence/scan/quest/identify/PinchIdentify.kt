@@ -18,10 +18,11 @@ internal class PinchIdentify {
         data class Looking(val host: String) : Entry
         data class Asking(val host: String) : Entry
         data class Named(val name: String, val fact: String?, val host: String) : Entry
-        data class Failed(val message: String) : Entry
+        /** [receivedBy]: the host that answered, so it has the picture; null when none did. */
+        data class Failed(val message: String, val receivedBy: String? = null) : Entry
     }
 
-    private class Active(val objectId: Long, val ticket: Int, val startedMs: Long) {
+    private class Active(val objectId: Long, val ticket: Int, val startedMs: Long, val waitMs: Long) {
         var sent = false
     }
 
@@ -47,9 +48,10 @@ internal class PinchIdentify {
 
     /**
      * The ticket of a new request to name [objectId] with the server at [host], or null when none starts: it is named
-     * already, or a request is in flight (another object's pinch then says to wait).
+     * already, or a request is in flight (another object's pinch then says to wait). [cropWaitNs] is how long its crop
+     * request looks for a clear picture.
      */
-    fun start(objectId: Long, host: String, nowMs: Long): Int? {
+    fun start(objectId: Long, host: String, nowMs: Long, cropWaitNs: Long = CROP_WAIT_NS): Int? {
         if (entries[objectId] is Entry.Named) return null
         val busy = active
         if (busy != null) {
@@ -57,7 +59,7 @@ internal class PinchIdentify {
             return null
         }
         entries[objectId] = Entry.Looking(host)
-        active = Active(objectId, ++tickets, nowMs)
+        active = Active(objectId, ++tickets, nowMs, cropWaitNs / 1_000_000 + PICTURE_GRACE_MS)
         return tickets
     }
 
@@ -74,14 +76,15 @@ internal class PinchIdentify {
 
     fun refused(ticket: Int, reason: CropRefusal) = failed(ticket, message(reason))
 
-    fun failed(ticket: Int, message: String) = finish(ticket) { Entry.Failed(message) }
+    fun failed(ticket: Int, message: String, receivedBy: String? = null) =
+        finish(ticket) { Entry.Failed(message, receivedBy) }
 
     fun named(ticket: Int, name: String, fact: String?, host: String) = finish(ticket) { Entry.Named(name, fact, host) }
 
     /** A picture that was never taken, because no frame came to take it from. */
     fun expire(nowMs: Long): Boolean {
         val request = active ?: return false
-        if (request.sent || nowMs - request.startedMs < PICTURE_WAIT_MS) return false
+        if (request.sent || nowMs - request.startedMs < request.waitMs) return false
         refused(request.ticket, CropRefusal.NOT_SEEN)
         return true
     }
@@ -98,10 +101,12 @@ internal class PinchIdentify {
         return when (val entry = entries[id] ?: return null) {
             Entry.OnMenu -> ObjectCard(id, "Identify it?", "Answer on your wrist menu.")
             is Entry.Looking -> ObjectCard(id, "Identifying…", "Keep looking at it, with your hands off to the side.",
-                "A picture of it goes to ${entry.host}")
-            is Entry.Asking -> ObjectCard(id, "Identifying…", "A picture of it was sent.", "To ${entry.host}")
+                "A picture of it goes to ${entry.host}; its vision model may be on another computer")
+            is Entry.Asking -> ObjectCard(id, "Identifying…", "A picture of it was sent.",
+                "To ${entry.host}; its vision model may be on another computer")
             is Entry.Named -> ObjectCard(id, entry.name, entry.fact, "From your Scan server, ${entry.host}")
-            is Entry.Failed -> ObjectCard(id, "Not identified", entry.message)
+            is Entry.Failed -> ObjectCard(id, "Not identified", entry.message,
+                entry.receivedBy?.let { "Your Scan server, $it, got the picture." })
         }
     }
 
@@ -113,11 +118,14 @@ internal class PinchIdentify {
     }
 
     companion object {
-        /** Longer than the crop request's own wait ([CROP_WAIT_NS]), so that one speaks first. */
-        private const val PICTURE_WAIT_MS = 8_000L
+        /** How much longer than its crop request's wait a request with no picture ends, so that the crop speaks first. */
+        private const val PICTURE_GRACE_MS = 3_000L
 
         /** How long a crop request looks for a clear picture. */
         const val CROP_WAIT_NS = 5_000_000_000L
+
+        /** The same for the first picture after a yes, while the wearer is still looking at the wrist menu, hands up. */
+        const val CONSENT_CROP_WAIT_NS = 12_000_000_000L
 
         const val BUSY = "Still asking about another object. Pinch this one again shortly."
 
