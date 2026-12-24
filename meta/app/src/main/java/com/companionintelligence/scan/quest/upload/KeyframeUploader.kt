@@ -1,5 +1,6 @@
 package com.companionintelligence.scan.quest.upload
 
+import com.companionintelligence.scan.quest.auth.SentAs
 import com.companionintelligence.scan.quest.scene.ApprovedRoom
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -305,6 +306,9 @@ class KeyframeUploader(
     internal fun questionOwner() = synchronized(lock) {
         if (state == State.ACTIVE) client?.sentAs?.takeIf { it.signedIn() } else null
     }
+
+    /** Where the walk's photos go now, signed in or not: a pinched object's picture goes only there. */
+    internal fun walkOwner(): SentAs? = synchronized(lock) { if (state == State.ACTIVE) client?.sentAs else null }
 
     fun status(): Status = synchronized(lock) {
         Status(

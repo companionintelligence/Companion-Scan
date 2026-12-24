@@ -104,6 +104,54 @@ class NanoDetTest {
     }
 
     @Test
+    fun peopleAreFoundAtALowScoreBehindAnotherClassAndWithABoxThatCannotBeRead() {
+        score(25, 25, 56, 0.9f) // A chair...
+        score(25, 25, 0, 0.3f) // ...that may be a person too.
+        score(10, 10, 0, 0.2f) // Below the person threshold.
+        score(40, 40, 0, Float.NaN) // No probability: it cannot clear anyone.
+        score(5, 5, 0, 0.5f, side = 13)
+        layers.getValue(13 * 13 * 32)[(5 * 13 + 5) * 32] = Float.NaN
+        val people = NanoDet.people(NanoDet.Grid(416, 416), layers)
+        assertEquals(3, people.size)
+        val expected = listOf(175.5f / 416, 175.5f / 416, 231.5f / 416, 231.5f / 416)
+        expected.indices.forEach { assertEquals(expected[it], people[0][it], 0.00001f) }
+        assertEquals(listOf(0f, 0f, 1f, 1f), people.last())
+        // The labels are as before: no person is tagged.
+        assertEquals(listOf("chair"), NanoDet.decode(NanoDet.Grid(416, 416), layers).map { it.label })
+    }
+
+    @Test
+    fun aRegionOfTheFrameIsReadOnItsOwn() {
+        // 8x4 with a dark left half and a light right half.
+        val frame = YuvFrame(8, 4, 0, 0,
+            YuvPlane(ByteArray(32) { (if (it % 8 < 4) 16 else 200).toByte() }, 8, 1),
+            YuvPlane(ByteArray(8) { 128.toByte() }, 4, 1),
+            YuvPlane(ByteArray(8) { 128.toByte() }, 4, 1))
+        val right = NanoDet.input(frame, region = PixelRegion(4, 0, 4, 4))
+        val light = (200f - 103.53f) / 57.375f
+        assertTrue(right.take(NanoDet.SIDE * NanoDet.SIDE).all { kotlin.math.abs(it - light) < 1e-3f })
+    }
+
+    @Test
+    fun aRegionIsReadFromItsOwnRowsAsWellAsItsColumns() {
+        // 8x8 with a different shade in each quarter; only the bottom right one is read.
+        val frame = YuvFrame(8, 8, 0, 0,
+            YuvPlane(ByteArray(64) { i -> (16 + 50 * (i % 8 / 4) + 100 * (i / 8 / 4)).toByte() }, 8, 1),
+            YuvPlane(ByteArray(16) { 128.toByte() }, 4, 1),
+            YuvPlane(ByteArray(16) { 128.toByte() }, 4, 1))
+        val quarter = NanoDet.input(frame, region = PixelRegion(4, 4, 4, 4))
+        val bottomRight = (166f - 103.53f) / 57.375f
+        assertTrue(quarter.take(NanoDet.SIDE * NanoDet.SIDE).all { kotlin.math.abs(it - bottomRight) < 1e-3f })
+    }
+
+    @Test
+    fun tooManyPeopleToListCountsAsSomeoneAnywhere() {
+        for (y in 0 until 5) for (x in 0 until 52) score(x, y, 0, 0.5f)
+        score(10, 45, 0, 0.5f)
+        assertEquals(listOf(listOf(0f, 0f, 1f, 1f)), NanoDet.people(NanoDet.Grid(416, 416), layers))
+    }
+
+    @Test
     fun rejectsInvalidTagsBeforeUpload() {
         val tag = FrameTag("chair", 0.8f, listOf(0f, 0f, 1f, 1f))
         assertThrows(IllegalArgumentException::class.java) { tag.copy(label = " ") }

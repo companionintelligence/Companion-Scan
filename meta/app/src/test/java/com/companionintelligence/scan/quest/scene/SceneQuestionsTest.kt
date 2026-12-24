@@ -28,6 +28,13 @@ class SceneQuestionsTest {
     }
 
     @Test
+    fun aNamedObjectIsCountedByWhatItWasDetectedAs() {
+        val mug = SceneFocus("Blue mug", "A blue ceramic mug", 3, 8, listOf(.1f, .7f, .2f, .8f), detectedAs = "cup")
+        assertTrue(mug.answer(SceneQuestion.COUNT), mug.answer(SceneQuestion.COUNT).contains("3 boxes labeled “cup”"))
+        assertTrue(mug.answer(SceneQuestion.WHAT).contains("Blue mug"))
+    }
+
+    @Test
     fun heldMarkersAreNeverReportedAsEvidenceFromThisPhoto() {
         val held = SceneFocus("Cup", "Placement guide", 2, 13, null)
         assertTrue(held.answer(SceneQuestion.WHAT).contains("earlier view"))

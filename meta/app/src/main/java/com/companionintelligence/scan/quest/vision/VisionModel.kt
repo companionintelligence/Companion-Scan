@@ -15,6 +15,12 @@ interface VisionModel : Closeable {
 
     /** Runs the model on one frame, or returns null when no model is loaded. Blocking; call off the render thread. */
     fun analyze(frame: YuvFrame): VisionResult?
+
+    /**
+     * Where a person may be inside [region] of [frame], normalized to the region; empty when none is found. Null when
+     * this model cannot tell, so that nothing is taken to be free of people. Blocking; call off the render thread.
+     */
+    fun peopleIn(frame: YuvFrame, region: PixelRegion): List<List<Float>>? = null
 }
 
 sealed interface VisionStatus {
@@ -26,7 +32,14 @@ sealed interface VisionStatus {
     data class Failed(val reason: String) : VisionStatus
 }
 
-data class VisionResult(val summary: String, val elapsedMs: Long, val tags: List<FrameTag> = emptyList())
+/** A part of a camera frame, in its pixels. */
+data class PixelRegion(val left: Int, val top: Int, val width: Int, val height: Int)
+
+/** [people] as [VisionModel.peopleIn], for the whole frame. */
+data class VisionResult(
+    val summary: String, val elapsedMs: Long, val tags: List<FrameTag> = emptyList(),
+    val people: List<List<Float>>? = null,
+)
 
 /**
  * Converts a YUV_420_888 frame to a planar float RGB tensor (channel-first, values 0…1) of [outWidth] ×
@@ -46,14 +59,19 @@ fun yuvToPlanarRgb(frame: YuvFrame, outWidth: Int, outHeight: Int): FloatArray {
     return out
 }
 
-/** Sample directly into either input layout without a Triple and boxed values per pixel. */
+/** Sample directly into either input layout without a Triple and boxed values per pixel. [region] null: all of it. */
 internal inline fun sampleRgb(
-    frame: YuvFrame, outWidth: Int, outHeight: Int, write: (Int, Int, Float, Float, Float) -> Unit,
+    frame: YuvFrame, outWidth: Int, outHeight: Int, region: PixelRegion? = null,
+    write: (Int, Int, Float, Float, Float) -> Unit,
 ) {
+    val left = region?.left ?: 0
+    val top = region?.top ?: 0
+    val width = region?.width ?: frame.width
+    val height = region?.height ?: frame.height
     for (row in 0 until outHeight) {
-        val sy = minOf(frame.height - 1, (row * frame.height) / outHeight)
+        val sy = top + minOf(height - 1, (row * height) / outHeight)
         for (col in 0 until outWidth) {
-            val sx = minOf(frame.width - 1, (col * frame.width) / outWidth)
+            val sx = left + minOf(width - 1, (col * width) / outWidth)
             val yy = frame.lumaAt(sx, sy)
             val d = frame.u.sample(sx / 2, sy / 2) - 128
             val e = frame.v.sample(sx / 2, sy / 2) - 128

@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.text.TextPaint
 import android.util.Log
 import com.companionintelligence.scan.quest.Hand
+import com.companionintelligence.scan.quest.identify.ObjectCard
 import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.Quat
 import com.companionintelligence.scan.quest.pose.Vec3
@@ -30,6 +31,10 @@ private const val DISPLAY_DISTANCE = 1.5
 private const val MAX_BOXES = SceneGraph.MAX_ANCHORS + 32
 private const val MAX_PLANES = 16
 private const val SLOT_COUNT = MAX_BOXES + MAX_PLANES + 3
+/** Recovery indexes after the slots: the viewer's pose and layout, then the pinched object's card. */
+private const val CARD_INDEX = SLOT_COUNT + 1
+/** Between a caption and its card, in metres at unit scale. */
+private const val CARD_GAP = .006
 
 internal data class OverlayMark(
     val id: Long,
@@ -126,6 +131,7 @@ internal class SurfaceLayout {
 internal fun overlayMarks(
     snapshot: SceneSnapshot?, selectedId: Long?, planes: List<RoomPlane>, eye: Vec3? = null,
     editor: BoxEditor? = null, north: Vec3 = Vec3.Z, layout: SurfaceLayout = SurfaceLayout(),
+    names: Map<Long, String> = emptyMap(),
 ): List<OverlayMark> {
     val marks = ArrayList<OverlayMark>(MAX_BOXES + MAX_PLANES)
     if (snapshot != null || editor != null) {
@@ -145,10 +151,12 @@ internal fun overlayMarks(
             val right = if (eye == null) Vec3.ZERO else Vec3.Y.cross(top - eye)
             val above = top + Vec3.Y * .115 + right * (.10 / maxOf(.32, right.length()))
             val caption = if (eye != null && (planes.blocks(eye, above) || planes.blocks(eye, top))) anchor.center else above
+            // A name the walk's server gave this object (pinch-identify) reads in place of its kind.
+            val name = names[anchor.id] ?: anchor.label
             val label = when {
                 manual -> anchor.label
-                anchor.estimated -> "≈ ${anchor.label}"
-                else -> "Guide · ${anchor.label}"
+                anchor.estimated -> "≈ $name"
+                else -> "Guide · $name"
             }
             marks += OverlayMark(anchor.id, label, path, caption, anchor.id == selectedId, anchor,
                 pin = if (caption == above) top else null)
@@ -233,15 +241,20 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
     private var ditherUnavailable = false
     private var fill: SelectionFill? = null
     private var fillUnavailable = false
+    private var card: CardSlot? = null
     private var closed = false
     // The final guard is for the shared viewer pose and layout. A bad line, pin or
     // caption only retires its own native resources. close() is for teardown only.
-    private val recovery = OverlayRecovery(SLOT_COUNT + 1, failed = { index, failure ->
+    private val recovery = OverlayRecovery(SLOT_COUNT + 2, failed = { index, failure ->
         if (index == SLOT_COUNT) {
             animating = false
             for (slot in slots) runCatching { slot?.hide() }
             runCatching { fill?.hide() }
+            runCatching { card?.hide() }
             runCatching { dither?.update(emptyList()) }
+        } else if (index == CARD_INDEX) {
+            runCatching { card?.close() }
+            card = null
         } else {
             runCatching { slots[index]?.close() }
             slots[index] = null
@@ -257,14 +270,15 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
     fun update(
         snapshot: SceneSnapshot?, selectedId: Long?, planes: List<RoomPlane>,
         sync: OverlayMark? = null, cursor: OverlayMark? = null, editor: BoxEditor? = null,
-        north: Vec3 = Vec3.Z,
+        north: Vec3 = Vec3.Z, names: Map<Long, String> = emptyMap(), objectCard: ObjectCard? = null,
     ) {
         if (closed) return
         val now = SystemClock.uptimeMillis()
         recovery.draw(SLOT_COUNT, now) {
             val viewer = scene.getViewerPose()
             val eye = Vec3(viewer.t.x.toDouble(), viewer.t.y.toDouble(), viewer.t.z.toDouble())
-            val marks = overlayMarks(snapshot, selectedId, planes, eye, editor, north, layout) + listOfNotNull(sync, cursor)
+            val marks = overlayMarks(snapshot, selectedId, planes, eye, editor, north, layout, names) +
+                listOfNotNull(sync, cursor)
             arrivals.update(now, marks)
             animating = false
             if (!ditherUnavailable && (planes.isNotEmpty() || dither != null)) {
@@ -300,6 +314,12 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
             if (sync == null) hide(slots.lastIndex - 1, now)
             if (cursor == null) hide(slots.lastIndex - 2, now)
             if (!selected) hide(slots.lastIndex, now)
+            // The card sits by the caption of the object it is about, while that object is drawn as selected.
+            val anchor = objectCard?.let { wanted -> marks.firstOrNull { it.selected && it.id == wanted.objectId } }
+            recovery.draw(CARD_INDEX, now) {
+                if (anchor == null) card?.hide()
+                else (card ?: CardSlot(scene).also { card = it }).show(objectCard, anchor, eye)
+            }
             if (!fillUnavailable) {
                 try {
                     val bounds = marks.firstOrNull { it.fill != null }?.fill
@@ -337,6 +357,57 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
         dither = null
         fill?.close()
         fill = null
+        card?.close()
+        card = null
+    }
+
+    /** One card, redrawn only when its words change. */
+    private class CardSlot(scene: Scene) : AutoCloseable {
+        private val bitmap = Bitmap.createBitmap(CARD_PIXELS_WIDE, CARD_PIXELS_HIGH, Bitmap.Config.ARGB_8888)
+        private val canvas = Canvas(bitmap)
+        private val pixels = ByteBuffer.allocateDirect(bitmap.byteCount)
+        private val paint = TextPaint(TextPaint.ANTI_ALIAS_FLAG)
+        private val texture = SceneTexture(bitmap)
+        private val material = SceneMaterial(texture, AlphaMode.TRANSLUCENT).apply {
+            setUnlit(true)
+            setSidedness(MaterialSidedness.DOUBLE_SIDED)
+        }
+        private val quad = SceneMesh.singleSidedQuad(CARD_WIDTH / 2, CARD_HEIGHT / 2, material)
+        private val sign = SceneObject(scene, quad, "scan_object_card", null)
+        private var drawn: ObjectCard? = null
+        private var shown = false
+
+        fun show(card: ObjectCard, mark: OverlayMark, eye: Vec3) {
+            if (drawn != card) {
+                drawCard(canvas, paint, card)
+                pixels.clear()
+                bitmap.copyPixelsToBuffer(pixels)
+                pixels.rewind()
+                texture.update(pixels, bitmap.width, bitmap.height, bitmap.rowBytes)
+                drawn = card
+            }
+            val q = mark.captionRotation(eye)
+            val scale = mark.scale(eye)
+            val center = mark.caption + Vec3.Y * (((TAG_HEIGHT + CARD_HEIGHT) / 2 + CARD_GAP) * scale)
+            sign.setRotationQuat(Quaternion(q.w.toFloat(), q.x.toFloat(), q.y.toFloat(), q.z.toFloat()))
+            sign.setScale(Vector3(scale.toFloat(), scale.toFloat(), scale.toFloat()))
+            sign.setPosition(center.vector())
+            if (!shown) sign.setIsVisible(true)
+            shown = true
+        }
+
+        fun hide() {
+            if (shown) sign.setIsVisible(false)
+            shown = false
+        }
+
+        override fun close() {
+            runCatching { sign.destroy() }
+            runCatching { quad.destroy() }
+            runCatching { material.destroy() }
+            runCatching { texture.destroy() }
+            bitmap.recycle()
+        }
     }
 
     /** Reuse one translucent unit cube through selection changes and during a live two-hand fit. */

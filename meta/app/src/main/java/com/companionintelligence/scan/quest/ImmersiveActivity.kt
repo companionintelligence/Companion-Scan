@@ -19,6 +19,8 @@ import com.companionintelligence.scan.quest.auth.SentAs
 import com.companionintelligence.scan.quest.auth.SessionBearer
 import com.companionintelligence.scan.quest.auth.SignInReturn
 import com.companionintelligence.scan.quest.capture.CaptureController
+import com.companionintelligence.scan.quest.capture.CropRequest
+import com.companionintelligence.scan.quest.identify.IdentifyFlow
 import com.companionintelligence.scan.quest.capture.PassthroughCamera
 import com.companionintelligence.scan.quest.pose.CoordinateConversions
 import com.companionintelligence.scan.quest.pose.EpochTracker
@@ -31,6 +33,8 @@ import com.companionintelligence.scan.quest.pose.Vec3
 import com.companionintelligence.scan.quest.splat.SplatSource
 import com.companionintelligence.scan.quest.splat.SplatViewer
 import com.companionintelligence.scan.quest.upload.CompanionReply
+import com.companionintelligence.scan.quest.upload.Described
+import com.companionintelligence.scan.quest.upload.ObjectDescriber
 import com.companionintelligence.scan.quest.upload.LiveCompanion
 import com.companionintelligence.scan.quest.scene.viewQuestion
 import com.companionintelligence.scan.quest.upload.CompanionHistory
@@ -42,6 +46,7 @@ import com.companionintelligence.scan.quest.upload.signedIn
 import com.companionintelligence.scan.quest.upload.ScanServerClient
 import com.companionintelligence.scan.quest.upload.ServerAddress
 import com.companionintelligence.scan.quest.upload.Withdrawals
+import com.companionintelligence.scan.quest.vision.NanoDet
 import com.companionintelligence.scan.quest.vision.OnnxVisionModel
 import com.companionintelligence.scan.quest.scene.RoomMapper
 import com.companionintelligence.scan.quest.scene.RoomPlane
@@ -356,6 +361,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private var sceneGeneration = 0L
     private val companion by lazy { LiveCompanion(http) }
     private val conversation = CompanionHistory()
+    /** Pinch-identify: the walk's server names pinched objects (identify/IdentifyFlow). */
+    private val identify by lazy { identifyFlow() }
+    private val describer by lazy { ObjectDescriber(http) }
     private val readback by lazy { SceneReadback(this) }
     private var questionCall: okhttp3.Call? = null
     private var questionRevision = 0L
@@ -552,10 +560,12 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         ticks++
         readMxInk()
         if (::capture.isInitialized && capture.isCapturing && boxEpoch != epochs.current()) {
+            identify.reset()
             resetBoxes(epochs.current())
             editHint = "Tracking reset. Recheck the room before adding boxes."
         }
         updatePanel()
+        identify.tick()
         val now = SystemClock.uptimeMillis()
         if (::capture.isInitialized && now - lastOverlayMs >= (if (boxEditor.active || syncTool.placing) 33L else 100L)) {
             lastOverlayMs = now
@@ -579,7 +589,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             val highlight = if (boxEditor.active) boxEditor.selectedId else selection
             overlay?.update(if (eye != null) frame else null, highlight, room.planes,
                 syncTool.mark()?.takeIf { room.planes.isNotEmpty() }, cursor, if (eye != null) liveEditor() else null,
-                roomNorth)
+                roomNorth, identify.names, identify.card(highlight?.takeUnless(::editedByHand)))
             if (eye == null || !capture.isCapturing) trailOverlay?.hide()
             else trailOverlay?.update(capture.trail, epochs.current(), room.planes, eye.position)
             if (frame != null && now - lastOverlayLogMs >= 2000L) {
@@ -740,6 +750,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         trailOverlay?.hide()
         room.invalidate()
         selection = null
+        identify.reset()
         Log.i(TAG, "recenter (user=$isUserInitiated); epoch is now ${epochs.current()}")
     }
 
@@ -1204,6 +1215,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     /** Send exactly the pre-approved payload once, on either Stop or loss of focus. */
     private fun finishCapture() {
+        identify.reset()
         onClearCompanion()
         if (panel.shownPage == ControlPanel.Page.COMPANION) panel.show(ControlPanel.Page.MAIN)
         onCancelCompanion()
@@ -1263,6 +1275,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     /** The consent page's answer. Allow grants the server and account the page showed, then starts: Start asks again if either changed. */
     override fun onConsent(allowed: Boolean) {
+        if (identify.answered(allowed)) return
         starts.answer(allowed) ?: return
         if (!allowed) {
             message = "Not started: nothing was sent"
@@ -1288,6 +1301,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         captureRoom = null
         capture.stop()
         forgetScene()
+        identify.withdrawn()
         // First, so a session the uploader hands over (now, or from the worker once it opens) is this withdrawal's.
         withdrawals.begin()
         val withdrawn = starts.withdraw()
@@ -1300,6 +1314,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     override fun onRecordDatasetChanged(on: Boolean) {
         settings.recordLocalDataset = on
+    }
+
+    override fun onIdentifyOnPinchChanged(on: Boolean) {
+        settings.identifyOnPinch = on
+        identify.settingChanged(on)
     }
 
     override fun onLoadSplat(input: String) {
@@ -1510,6 +1529,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val rightHand = body?.rightHand
         val leftController = leftHand?.tryGetComponent<Controller>()
         val rightController = rightHand?.tryGetComponent<Controller>()
+        // Where the hands are, so that no hand goes into a pinched object's picture (capture/HandTrace).
+        if (::capture.isInitialized && capture.isCapturing) capture.handsSeen(epochs.current(), SystemClock.elapsedRealtimeNanos(),
+            leftHand?.let { trackedPosition(it, leftController) }, rightHand?.let { trackedPosition(it, rightController) })
         // B remains usable even with the hand panel out of reach. Only stop recording,
         // never make the subsequent room-sharing choice or approve a sign-in.
         val physical = rightController?.isActive == true && rightController.type == ControllerType.CONTROLLER &&
@@ -1682,7 +1704,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 panel.render(snapshot())
             }
         } else if (gaze && syncing) syncRay(head)?.let { selectAtRay(it, head) }
-        else if (gaze) selectAtRay(head, head)
+        // A picks what the head points at, to inspect it: only a pinch, trigger or pen on an object sends a picture.
+        else if (gaze) selectAtRay(head, head, mayIdentify = false)
         else if (press) pointer?.let { selectAtRay(it, head, handPress = activeHand) }
         val left = leftHand?.let { trackedPosition(it, leftController) }
         val right = rightHand?.let { trackedPosition(it, rightController) }
@@ -1855,6 +1878,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     private fun forgetScene() {
+        identify.reset()
         onClearCompanion()
         onCancelCompanion()
         speech.cancel()
@@ -2141,7 +2165,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         return OverlayMark(Long.MIN_VALUE + 1, "", path, center, false)
     }
 
-    private fun selectAtRay(ray: RigidPose, head: RigidPose, handPress: Boolean = false) {
+    private fun selectAtRay(ray: RigidPose, head: RigidPose, handPress: Boolean = false, mayIdentify: Boolean = true) {
         if (syncing) {
             if (!capture.isCapturing) return
             val pressedAt = SystemClock.uptimeMillis()
@@ -2168,7 +2192,49 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         selection = picked?.id
         panel.setSceneSelectionFromGaze(selection?.toString())
         if (picked != null) Log.i(TAG, if (picked.id > 0) "scene: selected box" else "scene: selected plane")
+        if (mayIdentify && picked != null && picked.id > 0) identify.pinched(picked.id, identifyKind(picked.id))
     }
+
+    /** A box the wearer made or changed, which keeps their words: it is not identified and shows no card. */
+    private fun editedByHand(objectId: Long) = liveEditor()?.edits?.any { it.id == objectId } == true
+
+    /** What a picked object was detected as; null for a box made or changed by hand. */
+    private fun identifyKind(objectId: Long): String? {
+        if (objectId >= BoxEditor.FIRST_ID || editedByHand(objectId)) return null
+        return capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())?.anchors
+            ?.firstOrNull { it.id == objectId }?.let { NanoDet.knownKind(it.label) }
+    }
+
+    /** Pinch-identify on this headset: its setting, panel, walk, camera and HTTP client. */
+    private fun identifyFlow() = IdentifyFlow(object : IdentifyFlow.Headset {
+        override val identifyOn get() = settings.identifyOnPinch
+        override val capturing get() = ::capture.isInitialized && capture.isCapturing
+        override val page get() = panel.shownPage
+
+        override fun show(page: ControlPanel.Page) {
+            // Rendered first, so that the consent page never shows the walk's words under these buttons.
+            if (page == ControlPanel.Page.CONSENT) panel.render(snapshot())
+            panel.show(page)
+        }
+
+        override fun walkOwner() = uploader.walkOwner()
+        override fun requestCrop(request: CropRequest) = capture.requestCrop(request)
+        override fun cancelCrop() {
+            if (::capture.isInitialized) capture.cancelCrop()
+        }
+
+        override fun send(owner: SentAs, kind: String, jpeg: ByteArray, done: (Described) -> Unit): () -> Unit {
+            val call = describer.describe(owner, kind, jpeg, done)
+            return { call.cancel() }
+        }
+
+        override fun post(task: () -> Unit) {
+            main.post(task)
+        }
+
+        override fun uptimeMs() = SystemClock.uptimeMillis()
+        override fun elapsedRealtimeNs() = SystemClock.elapsedRealtimeNanos()
+    }, ScanConsent(settings.identifyConsent, version = ScanConsent.IDENTIFY_VERSION))
 
     private fun sceneForPanel(scanning: Boolean, uploading: Boolean, current: SceneSnapshot?): ControlPanel.Scene {
         val history = capture.sceneGraph.history().asReversed()
@@ -2183,9 +2249,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                         return@map ControlPanel.SceneItem(anchor.id.toString(), anchor.label, "Edited 3D box",
                             uncertain = anchor.uncertain)
                     val placement = if (anchor.estimated) "Estimated 3D box" else "Placement guide"
-                    ControlPanel.SceneItem(anchor.id.toString(), anchor.label,
-                        "${(anchor.confidence * 100).toInt()}% · $placement", sample.nodes.firstOrNull { it.id == anchor.id }?.bbox,
-                        uncertain = anchor.uncertain)
+                    val named = identify.named(anchor.id)
+                    ControlPanel.SceneItem(anchor.id.toString(), named?.first ?: anchor.label,
+                        listOfNotNull(named?.second, "${(anchor.confidence * 100).toInt()}% · $placement").joinToString("\n"),
+                        sample.nodes.firstOrNull { it.id == anchor.id }?.bbox, uncertain = anchor.uncertain,
+                        detectedAs = anchor.label)
                 } else sample.nodes.map { node ->
                     ControlPanel.SceneItem(node.id.toString(), node.label,
                         "${(node.confidence * 100).toInt()}% · 2D camera box", node.bbox)
@@ -2326,6 +2394,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 portalRefused = found != null && portal.refuses(found),
                 withdrawal = withdrawal,
                 consentServer = starts.asking?.server,
+                identifyServer = identify.askingServer,
                 signInExchanging = signIn.exchanging(),
                 signInHeld = signIn.holding(),
                 signInKeeping = keepingHeld.get(),

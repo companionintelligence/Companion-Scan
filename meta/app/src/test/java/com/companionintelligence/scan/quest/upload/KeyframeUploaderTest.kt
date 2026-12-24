@@ -85,6 +85,24 @@ class KeyframeUploaderTest {
     }
 
     @Test
+    fun aPinchedObjectsPictureGoesOnlyToTheActiveWalksServer() {
+        holdingServer()
+        val u = newUploader()
+        assertEquals(null, u.walkOwner())
+        val signedOut = https.scanClient().scanAs(null)
+        assertTrue(u.start(signedOut))
+        awaitState(u, KeyframeUploader.State.ACTIVE)
+        assertEquals("a server with sign-in off still takes it", signedOut.sentAs, u.walkOwner())
+        u.finish()
+        assertEquals(null, u.walkOwner())
+        awaitState(u, KeyframeUploader.State.FINISHED)
+        assertTrue(u.start(https.scanClient().scanAs("me@example.org")))
+        awaitState(u, KeyframeUploader.State.ACTIVE)
+        u.withdraw()
+        assertEquals(null, u.walkOwner())
+    }
+
+    @Test
     fun finishCannotPassTheLastReservedFrameOfAReviewedRoom() {
         val planes = listOf(RoomPlane(-1, "Floor", listOf(Vec3.ZERO, Vec3.X, Vec3.X + Vec3.Z, Vec3.Z)))
         val approved = RoomCapture.begin(7, planes)!!.snapshot(7, planes)!!.approve(true, 7, true)!!

@@ -409,11 +409,12 @@ internal class BoxEditor {
         return true
     }
 
-    private companion object {
+    internal companion object {
+        /** Ids of boxes made by hand start here, above any detected object's. */
         const val FIRST_ID = 1_000_000_000L
-        const val MAX_ID = 9_007_199_254_740_991L
-        const val MAX_EDITS = 32
-        const val MIN_SIDE = .02
-        const val MAX_SIDE = 20.0
+        private const val MAX_ID = 9_007_199_254_740_991L
+        private const val MAX_EDITS = 32
+        private const val MIN_SIDE = .02
+        private const val MAX_SIDE = 20.0
     }
 }

@@ -203,6 +203,16 @@ class PanelStatusTest {
     }
 
     @Test
+    fun aPinchedObjectIsItsOwnQuestionOnTheConsentPageAndNamesItsServer() {
+        val walk = PanelStatus.snapshot(PanelFixtures.ready()).consent
+        assertEquals(ScanConsent.WORDS.title, walk.title)
+        val pinched = PanelStatus.snapshot(PanelFixtures.recording().copy(identifyServer = PanelFixtures.SERVER)).consent
+        assertEquals(ScanConsent.IDENTIFY_WORDS.title, pinched.title)
+        assertTrue(pinched.body, pinched.body.startsWith(ScanConsent.IDENTIFY_WORDS.line))
+        assertTrue(pinched.body, pinched.body.endsWith("Server: ${PanelFixtures.SERVER}"))
+    }
+
+    @Test
     fun qrRequiresAnIdleSignedOutHeadset() {
         val clean = PanelFixtures.noServer()
         assertTrue(PanelStatus.snapshot(clean).canOpenPairing)

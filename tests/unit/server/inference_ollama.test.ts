@@ -21,9 +21,11 @@ import {
   InferenceEngine,
   InvalidDetectionReply,
   inferRequestFrom,
+  isCloudModel,
   isQwen3Model,
   isQwen4Model,
   MAX_INFER_LABEL_CHARS,
+  NO_PEOPLE_RULE,
   ModelServerError,
   NO_THINK_PROBE_PROMPT,
   noThinkSettingFrom,
@@ -57,7 +59,7 @@ const PROBE_ANSWERS = { response: 'OK', eval_count: 2, done_reason: 'stop' }
  * answers `answer(url, body)` and is kept in `seen`.
  */
 function stubOllama(
-  models: Array<{ name: string; family?: string }>,
+  models: Array<{ name: string; family?: string; remote_model?: string; remote_host?: string }>,
   answer: (url: string, body: Record<string, any>) => Record<string, unknown>,
   probe: Record<string, unknown> | 'unreachable' | 'http-500' = PROBE_REASONS,
 ): { fetch: typeof fetch; seen: Seen[]; probes: Seen[] } {
@@ -66,7 +68,7 @@ function stubOllama(
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input)
     if (url.endsWith('/api/tags')) {
-      return Response.json({ models: models.map((m) => ({ name: m.name, details: m.family ? { family: m.family } : {} })) })
+      return Response.json({ models: models.map(({ family, ...m }) => ({ ...m, details: family ? { family } : {} })) })
     }
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, any>
     if (url.endsWith('/api/generate') && body.prompt === NO_THINK_PROBE_PROMPT && !('images' in body)) {
@@ -401,6 +403,35 @@ test('inferRequestFrom: the /infer form\'s mode and label', () => {
   assertEquals(inferRequestFrom(new File(['x'], 'mode.txt'), null).ok, false)
   assertEquals(inferRequestFrom('describe', new File(['x'], 'label.txt')), { ok: false, error: 'label must be text' })
   assertEquals(inferRequestFrom('describe', 'x'.repeat(MAX_INFER_LABEL_CHARS + 1)).ok, false)
+})
+
+test('usesCloudModel: a model that runs elsewhere, by its tag, by /api/tags, or because OLLAMA_HOST is ollama.com', async () => {
+  const uses = async (name: string, more: { remote_model?: string; remote_host?: string } = {}, env: Record<string, string> = {}) =>
+    (await ollamaEngine(name, stubOllama([{ name, ...more }], () => ({})), env)).usesCloudModel
+  assertFalse(await uses('qwen3-vl:4b'))
+  assert(await uses('gpt-oss:cloud'))
+  assert(await uses('house-model:latest', { remote_model: 'gemma4:31b' }))
+  assert(await uses('gemma4:31b', { remote_host: 'https://ollama.com:443' }))
+  assert(await uses('gemma4:31b', {}, { OLLAMA_HOST: 'https://ollama.com' }))
+  assert(await uses('gemma4:31b', {}, { OLLAMA_HOST: 'https://api.ollama.com.' }))
+  assertFalse(await uses('qwen3-vl:4b', {}, { OLLAMA_HOST: 'http://notollama.com:11434' }))
+  const mock = new InferenceEngine({ env: (name) => name === 'INFERENCE_MODE' ? 'mock' : undefined })
+  assertFalse(mock.usesCloudModel)
+})
+
+test('a headset describe tells the model to say nothing of a person, and the editor\'s describe is as before', async () => {
+  const stub = stubOllama([{ name: 'qwen3-vl:4b', family: 'qwen3vl' }], () => ({ message: { content: '{"label":"mug"}' } }))
+  const engine = await ollamaEngine('qwen3-vl:4b', stub)
+  await engine.infer(IMAGE, { mode: 'describe', label: 'cup', localOnly: true })
+  await engine.infer(IMAGE, { mode: 'describe', label: 'cup' })
+  const [headset, editor] = stub.seen.map((call) => call.body.messages[0].content as string)
+  assertEquals(headset, `${editor}\n${NO_PEOPLE_RULE}`)
+  assertFalse(editor!.includes(NO_PEOPLE_RULE))
+})
+
+test('isCloudModel: a model Ollama runs in its cloud, by its tag', () => {
+  for (const cloud of ['gpt-oss:cloud', 'qwen3-vl:235b-cloud', 'kimi-k2:1T-CLOUD', 'cloud']) assert(isCloudModel(cloud), cloud)
+  for (const local of ['qwen3-vl:4b', 'cloudy:7b', 'llava:cloud-gazer', 'mock/color-blob-v1']) assertFalse(isCloudModel(local), local)
 })
 
 /** A stand-in that only lets callers with the key in, as a Companion Hub's pool does, and keeps every call's header. */

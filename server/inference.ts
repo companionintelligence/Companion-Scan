@@ -61,7 +61,29 @@ export interface InferRequest {
   label?: string
   /** Built-in detection vocabulary. Fixed-vocabulary engines and description requests ignore it. */
   profile?: DetectionProfile
+  /**
+   * Set by POST /infer/describe-local, which a headset sends a pinched object's picture to: it is refused a model that
+   * runs elsewhere (usesCloudModel), and the model is told to say nothing of a person.
+   */
+  localOnly?: boolean
 }
+
+/** True for a model whose tag says Ollama runs it in its cloud (`name:cloud`, `name:tag-cloud`). */
+export function isCloudModel(modelId: string): boolean {
+  return /(?:^|[-:])cloud$/i.test(modelId)
+}
+
+/** True when `url` is Ollama's own service (ollama.com), where model names carry no cloud tag. */
+function isOllamaService(url: string): boolean {
+  try {
+    return /(?:^|\.)ollama\.com\.?$/i.test(new URL(url).hostname)
+  } catch {
+    return false
+  }
+}
+
+/** Added to the describe prompt for a headset's picture, on top of never sending one with a person in it. */
+export const NO_PEOPLE_RULE = 'Never describe or identify a person or a face in the image.'
 
 /** Longest `label` field /infer takes. describePrompt() uses at most 60 characters of it. */
 export const MAX_INFER_LABEL_CHARS = 200
@@ -450,6 +472,8 @@ export class InferenceEngine {
   private readonly exactModel: boolean
   /** The family Ollama reported for the model in use, from /api/tags at load. */
   private ollamaFamily: string | null = null
+  /** Whether /api/tags said at load that the model in use runs on another Ollama host (`remote_model`, `remote_host`). */
+  private ollamaRemote = false
   /** OLLAMA_NO_THINK as read: a fixed method, or `auto` to decide at load. */
   private readonly noThinkSetting: NoThinkMethod | 'auto'
   /** Until load() decides: OLLAMA_NO_THINK, else the prefill for a model named as a Qwen3 one, as before the probe. */
@@ -503,6 +527,15 @@ export class InferenceEngine {
     return this._mode
   }
 
+  /**
+   * Whether the model in use runs on someone else's machines, as far as this server can tell: its tag says cloud,
+   * Ollama marks it in /api/tags (`remote_model`, `remote_host`), or OLLAMA_HOST is ollama.com. Read after load().
+   */
+  get usesCloudModel(): boolean {
+    return this._mode === 'ollama' &&
+      (this.ollamaRemote || isCloudModel(this.ollamaModel) || isOllamaService(this.ollamaUrl))
+  }
+
   /** Wall time of the most recent successful infer() in ms, or null. */
   get lastInferMs(): number | null {
     return this._lastInferMs
@@ -547,15 +580,19 @@ export class InferenceEngine {
       let installed: string[] = []
       let refused: number | null = null
       const families = new Map<string, string | null>()
+      const remote = new Set<string>()
       try {
         const res = await this.ollamaFetch('/api/tags')
         if (res.status === 401 || res.status === 403 || (res.status >= 300 && res.status < 400)) {
           refused = res.status
         } else {
           if (!res.ok) throw new Error(`HTTP ${res.status}`)
-          const data = await res.json() as { models: Array<{ name: string; details?: { family?: unknown } }> }
+          const data = await res.json() as {
+            models: Array<{ name: string; details?: { family?: unknown }; remote_model?: unknown; remote_host?: unknown }>
+          }
           installed = data.models.map(m => m.name)
           for (const m of data.models) families.set(m.name, typeof m.details?.family === 'string' ? m.details.family : null)
+          for (const m of data.models) if (m.remote_model || m.remote_host) remote.add(m.name)
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
@@ -601,6 +638,7 @@ export class InferenceEngine {
       }
       this.ollamaModel = choice.model
       this.ollamaFamily = families.get(choice.model) ?? null
+      this.ollamaRemote = remote.has(choice.model)
       const noThink = await this.chooseNoThinkMethod()
       this._noThinkMethod = noThink.method
       console.log(
@@ -673,7 +711,7 @@ export class InferenceEngine {
     const started = Date.now()
     try {
       const detections = request.mode === 'describe'
-        ? await this._describeDispatch(imageBytes, request.label)
+        ? await this._describeDispatch(imageBytes, request.label, request.localOnly === true)
         : await this._inferDispatch(imageBytes, request.profile, request.questFrame)
       this._lastInferMs = Date.now() - started
       this._lastInferAt = Date.now()
@@ -683,9 +721,9 @@ export class InferenceEngine {
     }
   }
 
-  private _describeDispatch(imageBytes: Uint8Array, label: string | undefined): Promise<RawDetection[]> {
+  private _describeDispatch(imageBytes: Uint8Array, label: string | undefined, headset: boolean): Promise<RawDetection[]> {
     if (this._mode === 'mock') return this._describeMock(imageBytes, label)
-    if (this._mode === 'ollama') return this._describeOllama(imageBytes, label)
+    if (this._mode === 'ollama') return this._describeOllama(imageBytes, label, headset)
     return Promise.reject(new DescribeUnsupportedError(this._mode))
   }
 
@@ -875,8 +913,9 @@ export class InferenceEngine {
     return detections
   }
 
-  private async _describeOllama(imageBytes: Uint8Array, label: string | undefined): Promise<RawDetection[]> {
-    const reply = await this._ollamaGenerate(describePrompt(label), imageBytes, 'describe')
+  private async _describeOllama(imageBytes: Uint8Array, label: string | undefined, headset: boolean): Promise<RawDetection[]> {
+    const prompt = headset ? `${describePrompt(label)}\n${NO_PEOPLE_RULE}` : describePrompt(label)
+    const reply = await this._ollamaGenerate(prompt, imageBytes, 'describe')
     const described = parseDescription(reply.text, label)
     // Counts and timing only, as for a capture: neither the reply nor the label hint is logged (F-07).
     const attributeCount = described?.attributes ? Object.keys(described.attributes).length : 0
