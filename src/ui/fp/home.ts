@@ -84,8 +84,11 @@ export interface HomeHandlers {
   picoOptions?: () => void
   /** How to set one up, on a site without a server: the page that says how to get one. */
   setUpServer(): void
-  /** The server's other cards (A33): Sign in, Try again (which resolves once the server was asked) and Send now. */
-  signIn(): void
+  /**
+   * The server's other cards (A33): Sign in, Try again (which resolves once the server was asked) and Send now.
+   * `redirected` is the problem's own (src/project/server-problem.ts).
+   */
+  signIn(redirected?: boolean): void
   tryServer(): Promise<void>
   sendNow(): Promise<void>
   /** The place's name: the place switcher. */
@@ -225,7 +228,7 @@ function serverCard(doc: Document, problem: ServerProblem, state: HomeState, han
     case 'site-without-server':
       return fpErrorCard(doc, { message, actions: [action('home-set-up-server', SERVER_PROBLEM_COPY.setUpServer, () => handlers.setUpServer())], icon: 'info', banner: true, tone: 'neutral' })
     case 'sign-in':
-      return fpErrorCard(doc, { message, actions: [action('home-sign-in', SERVER_PROBLEM_COPY.signIn, () => handlers.signIn())], banner: true })
+      return fpErrorCard(doc, { message, actions: [action('home-sign-in', SERVER_PROBLEM_COPY.signIn, () => handlers.signIn(problem.redirected))], banner: true })
     case 'wrong-server':
       return fpErrorCard(doc, { message, actions: [action('home-open-settings', SERVER_PROBLEM_COPY.openSettings, () => handlers.settings())], banner: true })
     case 'offline':

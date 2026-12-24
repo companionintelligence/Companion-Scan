@@ -345,10 +345,11 @@ export function openAddressSheet(options: AddressSheetOptions): SheetHandle {
   const doc = options.doc ?? document
 
   // ── A02b ──
-  const openServerSignIn = (server: FoundServer): void => {
+  const openServerSignIn = (server: FoundServer, redirected = false): void => {
     openServerSignInSheet({
       doc,
       server,
+      redirected,
       onCompanion: () => options.onCompanion(),
       onServer: () => {
         const controller = new AbortController()
@@ -433,17 +434,17 @@ export function openAddressSheet(options: AddressSheetOptions): SheetHandle {
     let need = answered === 'ok' ? await serverSignInNeed(address.origin) : 'unknown'
     if (need === 'unknown' && sheet.open && await protectedServer(address.origin)) need = 'asks'
     if (!sheet.open) return
-    if (need === 'unknown') {
+    if (need === 'unknown' && answered !== 'redirected') {
       lock(false)
       showError(answered === 'not-scan' ? ADDRESS_COPY.wrongServer : headsetGuidance(doc) ? HEADSET_WELCOME.noAnswer : ADDRESS_COPY.noAnswer)
       return
     }
     const server: FoundServer = { origin: address.origin, name: serverName(address.origin) }
-    if (need === 'asks') {
+    if (need !== 'open') {
       // The address sheet turns into A02b.
       lock(false)
       sheet.close()
-      openServerSignIn(server)
+      openServerSignIn(server, need === 'unknown')
       return
     }
     if (!saveServerAddress(server.origin)) {

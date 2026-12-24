@@ -18,6 +18,7 @@ import type { DeviceModel } from './device-model.ts'
 import { h, iconEl } from './dom.ts'
 import { openPage, type PageHandle } from './page.ts'
 import { fpPill } from './pill.ts'
+import { SERVER_PROBLEM_COPY, serverProblemText } from './problem-copy.ts'
 import { fpList, fpRow } from './row.ts'
 import { fpSegmented } from './segmented.ts'
 import { openSheet } from './sheet.ts'
@@ -53,7 +54,8 @@ import {
   waitingToSend,
 } from './settings-copy.ts'
 
-export type ServerState = 'checking' | 'connected' | 'not-answering'
+/** `sign-in`: something in front of the server asks for it, as a Companion Hub's login does. */
+export type ServerState = 'checking' | 'connected' | 'not-answering' | 'sign-in'
 
 export interface SettingsServer {
   /** The short name (beta-red). */
@@ -199,15 +201,26 @@ function note(doc: Document, text: string): HTMLElement {
   return h(doc, 'span', 'fp-row-note', {}, [text])
 }
 
+/** What keeps the server from being used, and the one action for it. Null while nothing does. */
+function serverTrouble(server: SettingsServer, handlers: SettingsHandlers) {
+  if (server.state === 'not-answering') {
+    return { words: notAnsweringText(server.name), label: SETTINGS_COPY.tryAgain, icon: 'rotate-ccw', run: () => handlers.retry() } as const
+  }
+  if (server.state === 'sign-in') {
+    return { words: serverProblemText({ kind: 'sign-in' }, server.name), label: SERVER_PROBLEM_COPY.signIn, icon: 'log-in', run: () => handlers.signIn() } as const
+  }
+  return null
+}
+
 /** The server row: its icon, the name with its state in a pill and whether it names things under them. */
-function serverRow(doc: Document, server: SettingsServer, onClick: () => void): HTMLElement {
+function serverRow(doc: Document, server: SettingsServer, trouble: string | null, onClick: () => void): HTMLElement {
   const pill = statusPill(doc, server.state)
   const naming = server.state === 'connected' ? namingWords(server.naming) : null
   const row = h(doc, 'button', 'fp-row fp-set-server', { type: 'button' }, [
     h(doc, 'span', 'fp-row-lead', {}, [iconEl(doc, 'server')]),
     h(doc, 'span', 'fp-row-main', {}, [
       h(doc, 'span', 'fp-row-head', {}, [h(doc, 'span', 'fp-row-title', {}, [server.name]), pill]),
-      server.state === 'not-answering' ? note(doc, notAnsweringText(server.name)) : null,
+      trouble ? note(doc, trouble) : null,
       naming ? h(doc, 'span', 'fp-row-meta', {}, [naming]) : null,
     ]),
     h(doc, 'span', 'fp-row-trail', {}, [iconEl(doc, 'chevron-right')]),
@@ -340,9 +353,10 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
       const parts: HTMLElement[] = [h(doc, 'p', 'fp-page-meta fp-set-host', {}, [s.host])]
       const pill = statusPill(doc, s.state)
       if (pill) parts.push(h(doc, 'p', 'fp-set-status', {}, [pill]))
-      if (s.state === 'not-answering') {
-        parts.push(h(doc, 'p', 'fp-t-body fp-set-problem', {}, [notAnsweringText(s.name)]))
-        parts.push(keyed(fpButton(doc, { label: SETTINGS_COPY.tryAgain, kind: 'secondary', onClick: () => handlers.retry() }), 'retry'))
+      const trouble = serverTrouble(s, handlers)
+      if (trouble) {
+        parts.push(h(doc, 'p', 'fp-t-body fp-set-problem', {}, [trouble.words]))
+        parts.push(keyed(fpButton(doc, { label: trouble.label, kind: 'secondary', onClick: trouble.run }), 'retry'))
       }
       const facts: HTMLElement[] = []
       if (s.state === 'connected' && s.naming === 'ready') {
@@ -559,10 +573,9 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
     const serverName = view.server?.name ?? ''
     const first: HTMLElement[] = []
     if (view.server) {
-      first.push(keyed(serverRow(doc, view.server, openServer), 'server'))
-      if (view.server.state === 'not-answering') {
-        first.push(keyed(fpRow(doc, { title: SETTINGS_COPY.tryAgain, icon: 'rotate-ccw', onClick: () => handlers.retry() }), 'retry'))
-      }
+      const trouble = serverTrouble(view.server, handlers)
+      first.push(keyed(serverRow(doc, view.server, trouble?.words ?? null, openServer), 'server'))
+      if (trouble) first.push(keyed(fpRow(doc, { title: trouble.label, icon: trouble.icon, onClick: trouble.run }), 'retry'))
     }
     else if (view.siteWithoutServer) {
       first.push(fpRow(doc, { title: SETTINGS_COPY.siteWithoutServer, secondary: SETTINGS_COPY.siteWithoutServerLine, icon: 'server' }))

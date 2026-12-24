@@ -3,8 +3,9 @@
 A Scan server installed from the Companion App Store, on a Companion Hub, finds
 three things without anyone typing a URL or a key: the Companion Account it signs
 people in with, the Companion Memory it pushes finished scans to, and the vision
-model it asks to find objects. This page covers where each one comes from and what
-must be true for sign-on to work. The first-run rows and their copy are in the README's
+model it asks to find objects. This page covers where each one comes from, what
+must be true for sign-on to work and how the phone and desktop apps get past the
+Hub's own login. The first-run rows and their copy are in the README's
 [First-run setup status and settings](../../README.md#first-run-setup-status-and-settings), and
 the settings table is in [Settings the server reads](../../README.md#settings-the-server-reads).
 A Scan server that runs outside a Hub can use a Hub's inference pool instead: [HUB_POOL.md](HUB_POOL.md).
@@ -58,6 +59,61 @@ server returns its one-time code to `computer.ci.scan.desktop://auth`
 redirects only to the Scan server's own `/authenticate/oidc/callback`, as for a web
 sign-in, so the apps need nothing new registered for the `ci-web-xr-scan` client. The
 desktop flow is covered by unit tests only: it has not run against a real Portal.
+
+## How the apps reach Scan on a Hub
+
+On **Public web** a Hub puts its own login in front of an app. It covers every path, `/health` included, and
+is on unless someone turned off **Enable authentication** for the app on the Hub. It is not Scan's own
+sign-in, the form field above, which is off by default. A browser goes through the Hub's login page. The
+phone and desktop apps show the Hub the person's Companion Account instead:
+
+1. In the app, choose **Sign in with Companion Account**, and approve it for the Hub that runs Scan.
+2. The Companion Portal names the Scan server on that Hub, and gives the app a token addressed to the Hub.
+3. The app sends the token with its requests to that server, the first check of `/health` included, and
+   the Hub's login lets them through to Scan.
+
+The Hub has to be v0.3.20 or later, and the account has to belong to the organization the Hub is paired
+with (CI-Hub's `admitDeviceAppBearer`, in `packages/backend/src/modules/auth/auth.controller.ts`). An older
+Hub turns the token away. A phone takes that for no answer, so update the Hub first.
+
+| Hub login | Scan's own sign-in | Type the address | Sign in with Companion Account |
+| --- | --- | --- | --- |
+| on (default) | off (default) | leads to the Companion Account, which connects | connects |
+| on | on | leads to the Companion Account, which connects | connects |
+| off | on | asks for a sign-in, then connects | connects |
+| off | off | connects | connects |
+
+A typed address cannot pass the Hub's login by itself. The app asks it for `/health` with no token. When
+the answer is a redirect, something in front of the server wants a sign-in, so the app says **Sign in to
+connect** and offers **Sign in with Companion Account**. It does not follow the redirect, and it sends the
+token only to a server the Portal named. When the sign-in ends later, Home and Settings on a phone say that
+the server asks you to sign in again. The editor still says that the server did not answer.
+
+With Scan's own sign-in off, the server cannot check the token and counts it as no token. The app may then
+do what anyone past the Hub's login may do there
+([Strict world authorisation](../../README.md#strict-world-authorisation)). Update Scan on the Hub together
+with the apps, or before them: an older server keeps and lists a signed-in app's scans, but refuses to open
+their Place (`403`).
+
+`tests/unit/node/footprint_hub_login.test.ts` runs each row of the table in the Android, iOS and desktop
+apps, against a stand-in for the Hub's login and the Portal. Behind that login it then saves a scan on this
+server with sign-in off, lists it and opens its Place.
+`tests/unit/server/server_core_world_access.test.ts` holds what the token opens on the server.
+
+The Hub's login still stops these:
+
+- **Pairing with a QR or a code, and the server's own sign-in, in an app.** Their requests carry no Portal
+  token.
+- **The editor's pictures, file downloads and live connections, in an app.** An address that a page loads
+  by itself carries no header, and the Hub's login reads the token from the `Authorization` header alone.
+  The URL token that Scan takes there (`tests/unit/node/url_token.test.ts`) means nothing to the Hub.
+- **The Quest app** (`meta/`). It asks the server the Portal named for `/health` without the token, so the
+  server never counts as answering (`probe` in `PortalSignIn.kt`).
+
+On **Private VPN**, an app's own port on the Hub's tailnet name goes straight to the container, with no Hub
+login in front, so the last two rows of the table apply. With Tailscale Services set up, each app has a name
+of its own instead. That address has the Hub's login, as on Public web, so the first two rows apply (CI-Hub's
+`docs/private-vpn.md`).
 
 ## The names the API answers to
 
@@ -159,10 +215,15 @@ curl -s https://<server>/authenticate/status # {"enabled": true} or {"enabled": 
 
 ## Not yet
 
-- The native shell's sign-in is verified on the iOS simulator only, against a stand-in
-  Portal, and not on Android (see *Sign-on*).
-- The store listing runs the published image. A Hub install of this build waits on
-  the owner's approval.
+- No phone is on record reaching Scan through a running Hub's login. The tests use a stand-in that
+  answers as CI-Hub's code does (see *How the apps reach Scan on a Hub*).
+- The code sign-in has run on no iPhone, and the browser-sheet sign-in on the iOS simulator alone,
+  against a stand-in Portal (see *Sign-on*).
+- While Scan's own sign-in is off, **Settings** on a phone shows no **Account**, and so no **Sign out**
+  (`tests/unit/node/account_chip.test.ts`). End the sign-in at the Companion Portal, under User settings,
+  Devices.
+- The store listing pins one published image. A change here reaches a Hub once CI-Marketplace pins a newer
+  image and the Hub updates Scan.
 - A name outside the Hub's list, such as a router's `.fritz.box`, cannot be added for Scan:
   its install form has no field for it, and the Hub shows "More names" for Companion Memory
   only (see *The names the API answers to*).

@@ -53,7 +53,7 @@ test('a single credential-free check distinguishes the sync receipt version from
     assert.deepEqual(await probeScanServer(ORIGIN, fetchFn), { check: 'ok', confirmsSync: version === 1 })
     assert.equal(asked.length, 1)
     assert.equal(asked[0]?.init?.credentials, 'omit')
-    assert.equal(asked[0]?.init?.redirect, 'error')
+    assert.equal(asked[0]?.init?.redirect, 'manual', 'a redirect is seen and not followed')
   }
   const legacy = fakeFetch(() => Response.json({ status: 'ok', model: 'ready' }))
   assert.deepEqual(await probeScanServer(ORIGIN, legacy.fetchFn), { check: 'ok', confirmsSync: false })
@@ -77,6 +77,59 @@ test('no answer at all, a timeout, and a refused origin are one answer', async (
   assert.equal(await checkServer(ORIGIN, thrown.fetchFn), 'no-answer')
   const aborted = fakeFetch(() => { throw new DOMException('timed out', 'TimeoutError') })
   assert.equal(await checkServer(ORIGIN, aborted.fetchFn), 'no-answer')
+})
+
+test('a redirect is not silence, and is never followed', async () => {
+  // What a page sees of one with `redirect: 'manual'` where the answer admits it, and the bare status.
+  const opaque = () => Object.defineProperty(Response.error(), 'type', { value: 'opaqueredirect' })
+  for (const answer of [opaque, () => new Response(null, { status: 302, headers: { location: 'https://hub.example.org/login' } })]) {
+    const { fetchFn, asked } = fakeFetch(answer)
+    assert.deepEqual(await probeScanServer(ORIGIN, fetchFn), { check: 'redirected', confirmsSync: false })
+    assert.deepEqual(asked.map((one) => [one.url, one.init?.redirect]), [[`${ORIGIN}/health`, 'manual']])
+  }
+})
+
+test('a phone asks once more with its own HTTP when its page got no answer, and tells a redirect from silence', async (t) => {
+  const calls: Array<{ url: string, method: string, headers: Record<string, string>, disableRedirects?: boolean }> = []
+  let status: number | null = 302
+  Object.defineProperty(globalThis, 'Capacitor', {
+    configurable: true,
+    value: {
+      isNativePlatform: () => true,
+      getPlatform: () => 'ios',
+      Plugins: {
+        CapacitorHttp: {
+          request: async (call: (typeof calls)[number]) => {
+            calls.push(call)
+            if (status === null) throw new Error('A server with the specified hostname could not be found.')
+            return { status, data: '' }
+          },
+        },
+      },
+    },
+  })
+  t.after(() => Reflect.deleteProperty(globalThis, 'Capacitor'))
+  const silent = () => { throw new TypeError('Load failed') }
+
+  assert.equal(await checkServer(ORIGIN, fakeFetch(silent).fetchFn), 'redirected')
+  assert.equal(calls.length, 1)
+  const { url, method, headers, disableRedirects } = calls[0]!
+  assert.deepEqual({ url, method, disableRedirects }, { url: `${ORIGIN}/health`, method: 'GET', disableRedirects: true })
+  assert.equal(Object.keys(headers).some((name) => name.toLowerCase() === 'authorization'), false, 'no token for an address that may be anyone\'s')
+
+  // Nothing there, or a server that answers and doesn't admit this app: no answer, as before.
+  for (const other of [null, 200, 404] as const) {
+    status = other
+    assert.equal(await checkServer(ORIGIN, fakeFetch(silent).fetchFn), 'no-answer', String(other))
+  }
+
+  // What the page could read is not asked again. Nor is an address that had its whole time and said nothing.
+  calls.length = 0
+  status = 302
+  assert.equal(await checkServer(ORIGIN, fakeFetch(() => new Response('', { status: 404 })).fetchFn), 'not-scan')
+  t.mock.method(AbortSignal, 'timeout', () => AbortSignal.abort(new DOMException('timed out', 'TimeoutError')))
+  assert.equal(await checkServer(ORIGIN, fakeFetch(silent).fetchFn), 'no-answer')
+  assert.deepEqual(calls, [])
 })
 
 test('every refusal and every answer has words, and none of them shows a secret', () => {

@@ -14,7 +14,8 @@ export type ServerProblem =
   | { kind: 'no-server' }
   /** The page's own site runs no Scan server (the static public site). A browser has no address to change. */
   | { kind: 'site-without-server' }
-  | { kind: 'sign-in' }
+  /** `redirected`: what asks is in front of the server, as a Companion Hub's login is (`ServerCheck`). */
+  | { kind: 'sign-in', redirected?: true }
   | { kind: 'wrong-server' }
   /** `status` is what the server answered when it did answer and couldn't give the places. */
   | { kind: 'not-answering', status: number | null, lastAnswerAt: number | null }
@@ -47,6 +48,9 @@ export function serverProblem(read: ServerReading): ServerProblem | null {
     // A phone with no connection can't say anything of the server.
     if (!read.online) return { kind: 'offline' }
     if (read.check === null) return null
+    // An app's server on a Companion Hub, once the sign-in that passes the Hub's login is gone. It won't answer again
+    // without one. A browser passes that login by loading the page.
+    if (read.check === 'redirected' && read.addressCanChange) return { kind: 'sign-in', redirected: true }
     if (read.check === 'not-scan' && read.addressCanChange) return { kind: 'wrong-server' }
     // A server that has answered here before is away, whatever its proxy says: a Hub's answers 404 while the app restarts.
     if (read.check === 'not-scan' && read.failure.status === 404 && read.lastAnswerAt === null) return { kind: 'site-without-server' }

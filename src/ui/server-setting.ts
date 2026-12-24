@@ -11,11 +11,13 @@
  */
 import {
   apiBase,
+  isCapacitorShell,
   parseServerAddress,
   saveServerAddress,
   type ServerAddress,
   type ServerAddressProblem,
 } from '../shared/api-base.ts'
+import { portalTransport } from '../shared/portal-http.ts'
 import { ensureShellStyles, openShellDialog } from './shell-dialog.ts'
 
 /** Runs the detector with an explicitly requested synthetic frame. No camera, session photo or queued write. */
@@ -60,29 +62,51 @@ function sampleFrame(doc: Document) {
   return new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/jpeg',.9))
 }
 
-/** What a test found at an address: a Scan server, something else, or nothing. */
-export type ServerCheck = 'ok' | 'not-scan' | 'no-answer'
+/**
+ * What a test found at an address: a Scan server, a redirect to another page, something else, or nothing. A redirect is
+ * how a Companion Hub's login answers a request that brings no sign-in, /health included
+ * (docs/operations/COMPANION_HUB.md, "How the apps reach Scan on a Hub").
+ */
+export type ServerCheck = 'ok' | 'redirected' | 'not-scan' | 'no-answer'
 
 const CHECK_TIMEOUT_MS = 8_000
 let formCount = 0
 
+const isRedirect = (status: number): boolean => status >= 300 && status < 400
+
+/**
+ * Whether an address the phone's page got no answer from does answer, with a redirect. The Hub's login doesn't admit the
+ * phone apps' origins, so the page can't read its redirect, and the request fails as if nothing were there. The app's
+ * own HTTP has no such rule. It doesn't follow the redirect, and the request carries no token: the address may be
+ * anyone's. False outside the phone apps.
+ */
+async function answersWithRedirect(url: string): Promise<boolean> {
+  if (!isCapacitorShell()) return false
+  try {
+    return isRedirect((await portalTransport({ pinned: true, timeoutMs: CHECK_TIMEOUT_MS })({ url, method: 'GET' })).status)
+  } catch {
+    return false
+  }
+}
+
 /**
  * Asks `origin` for /health. A Scan server answers `{ status: 'ok', model }`. A
- * network failure, a timeout, and a server that refuses this app's origin all look
- * the same from the page, so they are one answer: no answer.
+ * redirect is noticed and never followed. A network failure, a timeout, and a
+ * server that refuses this app's origin all look the same from the page, so they
+ * are one answer: no answer.
  */
 export async function probeScanServer(origin: string, fetchFn: typeof fetch = fetch): Promise<{ check: ServerCheck, confirmsSync: boolean }> {
+  const url = `${origin}/health`
+  const signal = AbortSignal.timeout(CHECK_TIMEOUT_MS)
   let res: Response
   try {
-    res = await fetchFn(`${origin}/health`, {
-      credentials: 'omit',
-      redirect: 'error',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
-    })
+    res = await fetchFn(url, { credentials: 'omit', redirect: 'manual', cache: 'no-store', signal })
   } catch {
-    return { check: 'no-answer', confirmsSync: false }
+    // One that ran out of time was silent. There is nothing more to ask it.
+    return { check: !signal.aborted && await answersWithRedirect(url) ? 'redirected' : 'no-answer', confirmsSync: false }
   }
+  // A page sees only that there was a redirect, with no status.
+  if (res.type === 'opaqueredirect' || isRedirect(res.status)) return { check: 'redirected', confirmsSync: false }
   if (!res.ok) return { check: 'not-scan', confirmsSync: false }
   const body = await res.json().catch(() => null) as { status?: unknown, model?: unknown, captureProtocol?: { syncPointReceipt?: unknown } } | null
   if (body?.status !== 'ok' || typeof body.model !== 'string') return { check: 'not-scan', confirmsSync: false }
@@ -117,6 +141,8 @@ export function formAddress(value: string, current: string, ownOrigin?: string):
 /** What a test found, in the form's words. */
 export const CHECK_TEXT: Record<ServerCheck, string> = {
   'ok': 'A Scan server answered.',
+  // A redirect alone doesn't say whose page it is, so neither do the words.
+  'redirected': 'This address sends the app to another page first. A Companion Hub does that until you sign in with your Companion Account.',
   'not-scan': 'Something answered, but not a Scan server.',
   'no-answer': 'No answer. Check the address, the network, and that the server is up to date.',
 }

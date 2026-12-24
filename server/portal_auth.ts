@@ -659,6 +659,19 @@ function deviceClientsOf(cfg: PortalAuthConfig): readonly string[] {
   return cfg.deviceClients && cfg.deviceClients.length > 0 ? cfg.deviceClients : DEFAULT_DEVICE_CLIENTS
 }
 
+/**
+ * Whether a Bearer value says it is a Portal token made for one of the Scan apps. Nothing of it is checked: with sign-in off
+ * there is no Portal here to check it with. So a caller may only read such a token as no credential, never as one.
+ */
+export function saysScanAppToken(token: string | undefined, cfg: PortalAuthConfig): boolean {
+  try {
+    const { azp } = decodeJwt(token ?? '')
+    return typeof azp === 'string' && deviceClientsOf(cfg).includes(azp)
+  } catch {
+    return false
+  }
+}
+
 /** The prefix of a Portal device token's session id: `portal:<jti>`. */
 export const PORTAL_SESSION_ID_PREFIX = 'portal:'
 

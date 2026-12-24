@@ -15,6 +15,7 @@ import {
   completeSignIn,
   DeviceGrant,
   formatUserCode,
+  foundServerFetch,
   pendingCode,
   pollDeviceToken,
   portalAddress,
@@ -625,6 +626,51 @@ test('a deferred server belongs to the sign-in that discovered it, even after an
     assert.equal(portalSession()?.scan, null)
     assert.equal(apiBase(), TYPED)
     assert.equal(shellSessionToken(), 'typed-server-session')
+  } finally {
+    phone.restore()
+  }
+})
+
+test('until Connect, only the server found is asked with the token it was found with, and only while that sign-in lasts', async (t) => {
+  const phone = installPhone({ web: { [SCAN_SERVER_KEY]: TYPED, [SHELL_SESSION_KEY]: 'typed-server-session' } })
+  t.after(phone.restore)
+  const asked: Array<{ url: string, init: RequestInit | undefined }> = []
+  const send = (async (input: string | URL | Request, init?: RequestInit) => {
+    asked.push({ url: String(input), init })
+    return new Response(null)
+  }) as typeof fetch
+  const tokenSentTo = async (request: typeof fetch, url: string) => {
+    await request(url, { redirect: 'manual' })
+    return new Headers(asked.at(-1)!.init?.headers).get('authorization')
+  }
+  const found = await completeSignIn(PORTAL, TOKENS, { transport: appList(LISTED_SCAN).transport, check: async () => 'open', defer: true })
+  const request = foundServerFetch(found, send)
+  assert.equal(await tokenSentTo(request, `${SCAN}/health`), `Bearer ${ACCESS}`)
+  assert.equal(asked.at(-1)!.init?.redirect, 'error', 'and it goes nowhere from there')
+  assert.equal(asked.at(-1)!.init?.credentials, 'omit')
+  for (const other of [TYPED, `${SCAN}:8443`, SCAN.replace('https:', 'http:'), 'https://elsewhere.example.org']) {
+    assert.equal(await tokenSentTo(request, `${other}/health`), null, other)
+  }
+  // One found with no sign-in kept to bind it to, as when none is approved.
+  assert.equal(await tokenSentTo(foundServerFetch({ ...found, scan: { ...found.scan! } }, send), `${SCAN}/health`), null)
+
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + TOKENS.expiresIn * 1000 })
+  assert.equal(await tokenSentTo(request, `${SCAN}/health`), null, 'the token has run out')
+  t.mock.timers.reset()
+  assert.equal(await tokenSentTo(request, `${SCAN}/health`), `Bearer ${ACCESS}`)
+  assert.ok(await keepPortalSession(session({ accessToken: 'access-two', refreshToken: 'refresh-two', scan: null })))
+  assert.equal(await tokenSentTo(request, `${SCAN}/health`), null, 'another sign-in has taken its place')
+})
+
+test('a server found with sign-in off gets the Portal token from then on, not a session from before', async () => {
+  // Kept from when that server had its own sign-in on. A Companion Hub's login in front of it takes only the Portal's token.
+  const phone = installPhone({ web: { [SCAN_SERVER_KEY]: SCAN, [SHELL_SESSION_KEY]: 'server-session' } })
+  try {
+    const found = await completeSignIn(PORTAL, TOKENS, { transport: appList(LISTED_SCAN).transport, check: async () => 'open', defer: true })
+    assert.equal(shellSessionToken(), 'server-session', 'nothing changes before Connect')
+    assert.equal((await takeFoundServers(found)).scan?.origin, SCAN)
+    assert.equal(phone.web.has(SHELL_SESSION_KEY), false)
+    assert.equal(shellSessionToken(), ACCESS)
   } finally {
     phone.restore()
   }

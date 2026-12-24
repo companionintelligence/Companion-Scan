@@ -167,9 +167,9 @@ function serverSignIn(doc: Document, changed: () => void): { signInWithAccount()
 
 /**
  * Sign in again at the server in use (A33b, Home's card). An app asks which sign-in first, as a typed server that wants one
- * does (A02b). A browser goes to its server's own sign-in, which comes back here.
+ * does (A02b). A browser goes to its server's own sign-in, which comes back here. `redirected` is ServerSignInOptions's.
  */
-export function signInAgain(doc: Document, changed: () => void): void {
+export function signInAgain(doc: Document, changed: () => void, redirected = false): void {
   const origin = apiBase()
   if (!isNativeShell() || !origin) {
     doc.defaultView?.location.assign(apiUrl(signInHref()))
@@ -178,6 +178,7 @@ export function signInAgain(doc: Document, changed: () => void): void {
   openServerSignInSheet({
     doc,
     server: { origin, name: serverName(origin) },
+    redirected,
     onCompanion: () => serverSignIn(doc, changed).signInWithAccount(),
     // The sign-in opens in the phone's browser and its return is finished by the page (initShellSignIn).
     onServer: () => {
@@ -287,7 +288,8 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
         show({ server: null, siteWithoutServer, location: locationNow() })
         return
       }
-      const base = serverNow(answer === 'ok' ? 'connected' : 'not-answering')
+      // A browser's page came through the login of a Hub, and asks here without its cookie.
+      const base = serverNow(answer === 'ok' ? 'connected' : answer === 'redirected' && isNativeShell() ? 'sign-in' : 'not-answering')
       if (!base) return
       show({
         siteWithoutServer,
@@ -337,7 +339,7 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     setUpServer: () => openExternal(doc, portalAddress()),
     signIn: () => {
       // A phone app signs in at the Portal with a code (A02). A browser signs in at its own server, which comes back here.
-      if (isNativeShell() && apiBase()) signInAgain(doc, () => { options.changed(); read() })
+      if (isNativeShell() && apiBase()) signInAgain(doc, () => { options.changed(); read() }, view.server?.state === 'sign-in')
       else if (isNativeShell()) signInWithAccount()
       else doc.defaultView?.location.assign(apiUrl(signInHref()))
     },

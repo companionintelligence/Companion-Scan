@@ -262,10 +262,11 @@ export function sendNativeQueueRequest(
   if (!isNativeShell() || !base || appHasNoServer() || new URL(base).origin !== new URL(url).origin) return null
   const token = shellSessionToken()
   if (signed && !token) return null
-  // An explicit header also keeps the native wrapper from adding a later
-  // account's token to a request for a server with sign-in disabled.
+  // The caller has just checked the server with this very token. It goes along where sign-in is disabled
+  // too: a Companion Hub's login in front of the server lets nothing in without it. With no token the
+  // header is empty, which keeps the native wrapper from adding a later account's.
   const headers = new Headers(init.headers)
-  headers.set('Authorization', signed ? 'Bearer ' + token : '')
+  headers.set('Authorization', token ? 'Bearer ' + token : '')
   return send(url, { ...init, headers, credentials: 'omit', redirect: 'error' })
 }
 
