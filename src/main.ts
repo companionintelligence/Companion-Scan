@@ -3851,7 +3851,7 @@ async function main() {
       event.preventDefault()
     })
     walkCompanion = mountSceneCompanion({
-      host, surface: 'scanner',
+      host, surface: 'scanner', stack: backStack(),
       immersiveHost: cameraHud!.element, focus,
       walkLabels,
       scope: () => {
