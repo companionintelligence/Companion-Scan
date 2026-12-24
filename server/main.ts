@@ -130,6 +130,7 @@ import {
 } from './world/world_job_pump.ts'
 import { stampJobOutcome } from './world/job_outcome.ts'
 import { publishSpace, spaceSnapshot } from './space_publish.ts'
+import { attachmentDisposition, scanDownloadName } from './download_name.ts'
 import { retainedFrameTags } from '../src/shared/quest-frame-tags.ts'
 import { tryWithWorldLock, withWorldLock } from './world/world_lock.ts'
 import { legacyScanId, safeSlug, scanIdFor } from './scan_id.ts'
@@ -147,7 +148,7 @@ import { isClientId, isTakeId } from './take_id.ts'
 import { buildTakeSync, exchangeFailed } from './world/take_sync.ts'
 import { type FileBody, fileBody, notModified, rangedResponse, readFileRange } from './http_range.ts'
 import { isJsonContentType, photoUploadRefusal, readFormDataCapped, readTextCapped } from './wp-a-body.ts'
-import { HUB_APP_HOST_VARIABLES, hostAllowlist, hostGuard, hubAllowedHosts } from './host_check.ts'
+import { HUB_APP_HOST_VARIABLES, hostAllowlist, hostGuard, hubAllowedHosts, hubAppNames, onCompanionHub } from './host_check.ts'
 import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './multipart_stream.ts'
 import { createIngestSlots, INGEST_MAX_CONCURRENT_ENV, ingestSlotGuard, ingestSlotLimit } from './ingest_slots.ts'
 import { API_SERVER_OPTIONS } from './http_server_options.ts'
@@ -390,6 +391,7 @@ import {
 import {
   configFromEnv as memoryPushConfig,
   pushScanToMemory,
+  probeMemory,
   pushMemorySummary,
   registerMemoryPush,
 } from './memory_push.ts'
@@ -610,8 +612,14 @@ const { hostname: TAILSCALE_HOSTNAME, source: HOSTNAME_SOURCE } = await resolveH
 })
 /** False when nothing named this machine and TAILSCALE_HOSTNAME is the neutral fallback, which no other device can reach. */
 const HOSTNAME_FOUND = HOSTNAME_SOURCE !== 'default'
+/**
+ * On a Companion Hub (server/host_check.ts) the Hub gives phones this app's address, and Scan's install form has no host name
+ * field, so the warning that tells a server of its own to set one is left out there, and the start log names the Hub's names.
+ */
+const ON_HUB = onCompanionHub(process.env)
 console.log(`[server] Hostname: ${TAILSCALE_HOSTNAME} (via ${HOSTNAME_SOURCE})`)
-if (!HOSTNAME_FOUND) console.warn(`[server] ${HOSTNAME_FALLBACK_WARNING}`)
+if (!HOSTNAME_FOUND && !ON_HUB) console.warn(`[server] ${HOSTNAME_FALLBACK_WARNING}`)
+if (ON_HUB) console.log(`[server] On a Companion Hub: phones reach Scan through the Hub, which routes to it by ${hubAppNames(process.env).join(', ')}.`)
 const ALLOWED_ORIGIN_PREFIX = process.env.ALLOWED_ORIGIN_PREFIX ?? `https://${TAILSCALE_HOSTNAME}`
 
 const SCANS_DIR    = process.env.SCANS_DIR    ?? './scans'
@@ -9761,6 +9769,8 @@ if (AGENT_MCP) {
       ? (filename: string) => readObjectTracks(SCANS_DIR, filename) : undefined,
     photos: !restrictions.get(source)?.scoped && AGENT_MCP_PHOTOS,
     values: !restrictions.get(source)?.scoped && AGENT_MCP_VALUES,
+    // So that inventory says a scoped key's scope is why it has no values, not AGENT_MCP_VALUES.
+    scoped: restrictions.get(source)?.scoped === true,
     version: PACKAGE_VERSION,
     sceneGraph: async (world: WorldProject) => {
       const result = await loadSceneInput(world, agentGraphReaders)
@@ -10709,6 +10719,7 @@ app.post('/worlds/:slug/scene-graph/publish', async c => {
       }
       const receipt = await publishSpace(memoryPushCfg,current.memorySpace,snapshot).catch(()=>null)
       if (receipt === 'conflict') return c.json({error:'Memory has a different revision or the Place was removed. Check Memory.'},409)
+      if (receipt === 'unsupported') return c.json({error:'The connected Memory can\'t take Places yet. Update Companion Memory, then publish again.'},502)
       if (!receipt || receipt === 'rejected') return c.json({error:'Publication unconfirmed. Check the Memory connection and capture permission, then retry.'},502)
       current.memorySpace = {...current.memorySpace,...receipt}
       await writeWorldUnlocked(current)
@@ -10855,7 +10866,7 @@ async function taggedDownload(c: Context) {
       if (!features.length) return c.json({error:'No located tags. Place this scan on the map and check its tags.'},409)
       return new Response(JSON.stringify({type:'FeatureCollection',features}),{headers:{
         'Content-Type':'application/geo+json','Cache-Control':'private, no-store',
-        'Content-Disposition':'attachment; filename="objects.geojson"',
+        'Content-Disposition':attachmentDisposition(scanDownloadName(scan,'geojson')),
       }})
     }
     const result = await composeWorldExport(world,inputs,options)
@@ -10864,7 +10875,8 @@ async function taggedDownload(c: Context) {
     }
     return new Response(new Uint8Array(result.bytes), { headers: {
       'Content-Type': 'model/gltf-binary', 'Cache-Control': 'private, no-store',
-      'Content-Disposition': includeGeoPose ? 'attachment; filename="located.glb"' : 'attachment; filename="tagged.glb"',
+      // Named after the scan, as the editor's link names it: a browser saves under this name (server/download_name.ts).
+      'Content-Disposition': attachmentDisposition(scanDownloadName(scan, includeGeoPose ? 'located.glb' : 'tagged.glb')),
     } })
   })
 }
@@ -12210,23 +12222,8 @@ registerPortalAuth(app, portalAuthConfig(), {
 // Exposes GET /memory/status. The push itself runs as the 'memory-push' world
 // job; inert until the Hub connects Companion Memory (or CI_SERVER_URL +
 // CI_SERVER_TOKEN are set by hand). See memory_push.ts.
-registerMemoryPush(app, memoryPushCfg, {
-  probe: async (cfg) => {
-    try {
-      const resp = await fetch(`${cfg.baseUrl}/v1/events`, {
-        method: 'POST',
-        headers: { 'x-api-key': cfg.token, 'Content-Type': 'application/json' },
-        // An empty batch is rejected by the schema (min 1) without writing
-        // anything — a 4xx that is not 401/403 proves creds reach the API.
-        body: JSON.stringify({ events: [] }),
-        signal: AbortSignal.timeout(5_000),
-      })
-      return resp.status !== 401 && resp.status !== 403 && resp.status < 500
-    } catch {
-      return false
-    }
-  },
-})
+// The probe counts only an answer Memory's API gives, so a mistyped address is not shown as Connected.
+registerMemoryPush(app, memoryPushCfg, { probe: probeMemory })
 
 // ── Static viewer bundle (production) ────────────────────────────────────────
 // In dev, the viewer is served by Vite. In production (Docker / Hub install)
@@ -12509,7 +12506,7 @@ if (HTTPS.settings) {
       serverOptions: { ...API_SERVER_OPTIONS, cert, key },
     }, (info) => {
       const open = openListenWarning(LISTEN_HOST, info.port, SESSION_GUARD_ON) !== null
-      for (const line of httpsListeningLines(LISTEN_HOST, info.port, source, open)) console.log(line)
+      for (const line of httpsListeningLines(LISTEN_HOST, info.port, source, open, ON_HUB)) console.log(line)
     })
     secure.on('error', (err) => console.error(`[server] HTTPS listener: ${err.message}`))
     injectWebSocket(secure)

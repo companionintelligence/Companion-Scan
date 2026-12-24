@@ -11,6 +11,7 @@ import { Hono } from 'hono'
 import {
   configFromEnv,
   memorySourceId,
+  probeMemory,
   pushScanToMemory,
   registerMemoryPush,
   type MemoryPushConfig,
@@ -1891,6 +1892,41 @@ test('GET /memory/status: reports enabled without ever exposing the token', asyn
   assertEquals(body.enabled, true)
   assertEquals(body.baseUrl, 'http://gateway:8642/api')
   assertEquals(body.reachable, true)
+})
+
+test('the Memory probe: only an answer Memory\'s API gives counts, so a wrong address is not Connected', async () => {
+  const answers: Record<string, () => Response> = {
+    // Memory: the schema refuses an empty batch (at least one event) once the key is taken.
+    memory: () => Response.json({ message: 'Validation failed', errors: [{ code: 'too_small', path: ['events'] }] }, { status: 400 }),
+    // A web server at the address: its page for every path.
+    page: () => new Response('<!doctype html><title>Not found</title><h1>Page not found</h1>', { status: 404, headers: { 'Content-Type': 'text/html' } }),
+    // A JSON API without the route, such as Memory's own address without /api.
+    route: () => Response.json({ message: 'Cannot POST /v1/events', error: 'Not Found', statusCode: 404 }, { status: 404 }),
+    // A site that answers every path with its start page.
+    start: () => new Response('<!doctype html><title>App</title>', { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }),
+    key: () => Response.json({ message: 'Unauthorized' }, { status: 401 }),
+    broken: () => Response.json({ message: 'Internal server error' }, { status: 500 }),
+  }
+  const seen: string[] = []
+  const stub = await serveFetch(async (req) => {
+    const url = new URL(req.url)
+    seen.push(`${req.method} ${url.pathname} ${await req.text()}`)
+    return answers[url.pathname.split('/')[1]!]!()
+  })
+  try {
+    const probe = (name: string) => probeMemory({ baseUrl: `${stub.url}/${name}`, token: 'secret-key' })
+    assertEquals(await probe('memory'), true)
+    for (const name of ['page', 'route', 'start', 'key', 'broken']) assertEquals(await probe(name), false, name)
+    assertEquals(seen[0], 'POST /memory/v1/events {"events":[]}')
+  } finally {
+    await stub.close()
+  }
+  assertEquals(await probeMemory({ baseUrl: stub.url, token: 'secret-key' }), false, 'nothing listens there now')
+})
+
+test('main.ts probes Memory with probeMemory', async () => {
+  const main = await fs.readFile(new URL('../../../server/main.ts', import.meta.url), 'utf8')
+  assert(main.includes('registerMemoryPush(app, memoryPushCfg, { probe: probeMemory })'), 'the status route uses the probe tested above')
 })
 
 // ── What people did in the editor (TAM-2) ────────────────────────────────────

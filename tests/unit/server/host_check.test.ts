@@ -15,7 +15,9 @@ import {
   hostGuard,
   hostOfHeader,
   hubAllowedHosts,
+  hubAppNames,
   isAllowedHost,
+  onCompanionHub,
   MAX_LOGGED_REFUSALS,
   MISDIRECTED_BODY,
   refusedHostLine,
@@ -176,6 +178,15 @@ test('which entries the app takes: the Hub\'s list when it wrote one, the fixed 
   for (const header of ['hub.tail1234.ts.net:18878', 'host.docker.internal:18878', 'hub.local:18878']) {
     assertEquals(isAllowedHost(header, unset), false, header)
   }
+})
+
+test('on a Hub: one of the app\'s own names is set, each name once as the Hub wrote it; a blank value is no Hub', () => {
+  assertEquals(onCompanionHub({}), false)
+  assertEquals(onCompanionHub({ APP_LOCAL_DOMAIN: ' ', TAILSCALE_HOSTNAME: 'box.example.ts.net', [HUB_ALLOWED_HOSTS_VARIABLE]: '' }), false)
+  for (const name of HUB_APP_HOST_VARIABLES) assertEquals(onCompanionHub({ [name]: 'ci-web-xr-scan.ci.lan' }), true, name)
+  assertEquals(hubAppNames({ APP_LOCAL_DOMAIN: 'ci-web-xr-scan.ci.lan', APP_DOMAIN: '192.168.1.20:18878', APP_BASE_HOST: ' ci-web-xr-scan.ci.lan ' }),
+    ['ci-web-xr-scan.ci.lan', '192.168.1.20:18878'])
+  assertEquals(hubAppNames({ TAILSCALE_HOSTNAME: 'box.example.ts.net' }), [])
 })
 
 test('the fixed entries, answered on a Hub that writes no list, are CI-Hub\'s DOCKER_HOST_ALIAS, TAILNET_HOST_SUFFIX and LAN_HOST_SUFFIXES', () => {

@@ -161,7 +161,19 @@ export interface AgentMcpOptions {
   photos: boolean
   /** Whether inventory gives objects' values (AGENT_MCP_VALUES=1): a list of what is worth taking. */
   values?: boolean
+  /** A scoped key (AGENT_MCP_PRIVATE=1): it never gets photos or values, whatever the server allows. */
+  scoped?: boolean
   version: string
+}
+
+/**
+ * The inventory's note on values: why it has them, or why not. A scoped key never gets them, whatever AGENT_MCP_VALUES says
+ * (server/main.ts), so its note names the key's scope, as a facts key's does, and not a setting that may well be on.
+ */
+export function inventoryValuesNote(values: boolean, factsOnly: boolean, scoped: boolean): string {
+  if (values) return 'Values are the vision model\'s estimates unless their basis says a person entered them: not an appraisal.'
+  if (factsOnly || scoped) return 'Monetary values are outside this connection’s scope.'
+  return 'Values are not shared by this server (AGENT_MCP_VALUES is off): an inventory with values is a list of what is worth taking.'
 }
 
 const INSTRUCTIONS = [
@@ -733,10 +745,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       ...(more > 0 ? { truncated: more } : {}),
       notes: [
         ...moreNote(more, from + shown.length, 'objects'),
-        values
-          ? 'Values are the vision model\'s estimates unless their basis says a person entered them: not an appraisal.'
-          : factsOnly ? 'Monetary values are outside this connection’s scope.'
-          : 'Values are not shared by this server (AGENT_MCP_VALUES is off): an inventory with values is a list of what is worth taking.',
+        inventoryValuesNote(values, factsOnly, options.scoped === true),
         'Facts are the vision model\'s unless their basis says otherwise. Use find_object to check the Area where each object was last seen.',
         AREA_NOTE,
         ...notes,

@@ -106,3 +106,27 @@ test('sign-in on: an account that is not the owner is refused as before, with no
   } finally { await server.stop() }
 })
 
+test('a Memory with no route for Places yet answers 404, and the owner is told to update it, not to check the connection', async () => {
+  const seen: string[] = []
+  // What a NestJS API without the route answers, as Companion Memory 2026.12.22 (the one the store installs) is.
+  const receiver = createServer((req,res) => {
+    seen.push(req.method+' '+req.url)
+    res.writeHead(404,{'Content-Type':'application/json'}).end(JSON.stringify({message:'Cannot POST '+req.url,error:'Not Found',statusCode:404}))
+  })
+  receiver.listen(0,'127.0.0.1')
+  await once(receiver,'listening')
+  try {
+    const address = receiver.address()
+    assert.ok(address && typeof address !== 'string')
+    const server = await startServer({...SIGN_IN_ON,CI_SERVER_URL:'http://127.0.0.1:'+address.port+'/api',CI_SERVER_TOKEN:'fixture-only'})
+    try {
+      const owner = { bearer:await companionSession() }
+      const route='/worlds/default/scene-graph'
+      const view=(await server.get(route,owner)).json<{revision:number;version:string}>()
+      const result=await server.post(route+'/publish',{expectedRevision:view.revision,expectedVersion:view.version},owner)
+      assert.equal(result.status,502,result.text)
+      assert.equal(result.json<{error:string}>().error,'The connected Memory can\'t take Places yet. Update Companion Memory, then publish again.')
+      assert.deepEqual(seen.filter(line=>line.includes('/spaces/')),['POST /api/spaces/publish'])
+    }finally{await server.stop()}
+  }finally{receiver.close()}
+})
