@@ -32,6 +32,9 @@ COPY scripts/lib/check-runtime-assets.mjs ./scripts/lib/check-runtime-assets.mjs
 COPY scripts/lib/tailscale-cert.mjs ./scripts/lib/tailscale-cert.mjs
 # And the start-up warning for an open page port, which Vite shares with the API server. It imports only node:net.
 COPY server/listen_host.ts ./server/listen_host.ts
+# Companion Scan's licence, which the build writes to /LICENSE.txt for Legal notices (scripts/lib/app-licence.mjs).
+COPY LICENSE ./LICENSE
+COPY scripts/lib/app-licence.mjs ./scripts/lib/app-licence.mjs
 RUN node scripts/copy-draco.mjs && node scripts/copy-ort-wasm.mjs && npx vite build
 
 # Stage 2 — the API server, on Node 26 (the version .node-version names; see ADR 0016)

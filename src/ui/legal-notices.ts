@@ -1,7 +1,7 @@
 /**
- * Legal notices, inside the native apps: Companion Scan's own licence, the notice the
+ * Legal notices: Companion Scan's own licence, the notice the
  * Niantic Spatial XR Engine licence asks for, the disclosure Google asks of an app that
- * uses ARCore (the Android app only), and the licences of the other software in the bundle.
+ * uses ARCore (the Android app only) and, where the build carries them, the licences of the other software in the bundle.
  *
  * The XR Engine (public/xr.js, xr-slam.js, xr-face.js and public/resources/) ships in
  * the Android and iOS apps, unmodified, and in the desktop app, inside the scanner it
@@ -20,14 +20,18 @@
  * with links to Google Play Services for AR and the Google Privacy Policy. This view is that
  * notice screen. iOS runs ARKit and the desktop app has no AR, so neither shows it.
  *
- * The first-run Legal notices row (src/ui/ftue-status.ts) and the editor's Navigate
- * menu (src/viewer/shell-menu.ts) open this. The hosted web app never shows it.
+ * Settings > Legal notices (src/ui/fp/settings-screen.ts) opens this in every build, Scan Web included. The first-run
+ * Legal notices row (src/ui/ftue-status.ts) and the editor's Navigate menu (src/viewer/shell-menu.ts) open it too.
+ * Every build carries LICENSE.txt: scripts/lib/app-licence.mjs writes it into any `vite build` and serves it on the dev
+ * server. Only the bundles scripts/native/build-web.mjs makes carry THIRD-PARTY-NOTICES.txt (the phone apps, the
+ * desktop app and the scanner it serves to phones), so Scan Web leaves out that list and its button
+ * (`carriesThirdPartyNotices`).
  * tests/unit/node/legal_notices.test.ts holds the notice to the engine's own header, and the
  * ARCore notice to the one THIRD-PARTY-NOTICES.txt carries.
  */
 import { engineShipped } from '../ar/engine-state.ts'
 import { buildForcedRuntime } from '../ar/runtime-select.ts'
-import { isAndroidShell, isCapacitorShell } from '../shared/api-base.ts'
+import { isAndroidShell, isCapacitorShell, isNativeShell } from '../shared/api-base.ts'
 import { systemBrowser } from '../shared/shell-sign-in.ts'
 import { openShellDialog } from './shell-dialog.ts'
 
@@ -78,7 +82,7 @@ export const APP_NOTICE = {
   licenceUrl: 'https://polyformproject.org/licenses/noncommercial/1.0.0',
 } as const
 
-/** Where each bundle keeps its notices files (written by scripts/native/build-web.mjs). */
+/** Where a build keeps its notices files: LICENSE.txt in every build, THIRD-PARTY-NOTICES.txt in the apps' bundles. */
 export const NOTICES_FILE = '/THIRD-PARTY-NOTICES.txt'
 export const LICENSE_FILE = '/LICENSE.txt'
 /** What only the iOS app compiles in, for its on-device splat solve (mobile/ios/SplatKit). */
@@ -94,9 +98,9 @@ export interface LegalSection {
 /**
  * The sections a build shows. `engineBundled` is false for the Android app's WebXR-only build,
  * which ships no XR Engine. `arcoreBundled` is true for the Android app alone, the one that
- * carries ARCore.
+ * carries ARCore. `noticesBundled` is false for Scan Web, whose build has no THIRD-PARTY-NOTICES.txt to list.
  */
-export function legalSections(engineBundled: boolean, arcoreBundled = false): LegalSection[] {
+export function legalSections(engineBundled: boolean, arcoreBundled = false, noticesBundled = true): LegalSection[] {
   const sections: LegalSection[] = [{
     heading: APP_NOTICE.name,
     paragraphs: [APP_NOTICE.copyright, APP_NOTICE.licence],
@@ -124,12 +128,22 @@ export function legalSections(engineBundled: boolean, arcoreBundled = false): Le
       links: [{ text: 'XR Engine License Agreement', href: XR_ENGINE_NOTICE.licenceUrl }],
     })
   }
-  sections.push({
-    heading: 'Third-party software',
-    paragraphs: ['This app includes third-party software. Each piece keeps its own licence, listed below.'],
-    links: [],
-  })
+  if (noticesBundled) {
+    sections.push({
+      heading: 'Third-party software',
+      paragraphs: ['This app includes third-party software. Each piece keeps its own licence, listed below.'],
+      links: [],
+    })
+  }
   return sections
+}
+
+/**
+ * True in a build that carries THIRD-PARTY-NOTICES.txt: a phone or desktop app, or the scanner the desktop app serves to
+ * phones. scripts/native/build-web.mjs makes each of them and sets VITE_THIRD_PARTY_NOTICES. Scan Web's build has none.
+ */
+export function carriesThirdPartyNotices(flag = import.meta.env?.VITE_THIRD_PARTY_NOTICES as string | undefined): boolean {
+  return flag === '1' || isNativeShell()
 }
 
 /**
@@ -222,10 +236,11 @@ export function openLegalNotices(
   engineBundled = engineShipped(buildForcedRuntime(import.meta.env?.VITE_AR_RUNTIME as string | undefined)),
   arcoreBundled = isAndroidShell(),
   splatSolveBundled = isCapacitorShell() && !isAndroidShell(),
+  thirdPartyBundled = carriesThirdPartyNotices(),
 ): HTMLDialogElement {
   const doc = document
   const body: Node[] = []
-  for (const section of legalSections(engineBundled, arcoreBundled)) {
+  for (const section of legalSections(engineBundled, arcoreBundled, thirdPartyBundled)) {
     const block = doc.createElement('section')
     block.className = 'cs-notice'
     const heading = doc.createElement('h3')
@@ -250,7 +265,7 @@ export function openLegalNotices(
     body.push(block)
   }
   body.push(
-    fileDisclosure(doc, 'Show third-party licences', NOTICES_FILE),
+    ...(thirdPartyBundled ? [fileDisclosure(doc, 'Show third-party licences', NOTICES_FILE)] : []),
     ...(splatSolveBundled ? [fileDisclosure(doc, 'Show the licences of the splat solve', IOS_NOTICES_FILE)] : []),
     fileDisclosure(doc, 'Show the Companion Scan licence', LICENSE_FILE),
   )

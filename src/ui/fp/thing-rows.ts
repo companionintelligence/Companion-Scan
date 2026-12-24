@@ -116,7 +116,7 @@ export function thingRows(doc: Document, deps: ThingRowsDeps): ThingRows {
         label: ROOM_COPY.name,
         value: thingTitle(thing.label),
         action: ROOM_COPY.save,
-        missing: ROOM_COPY.noName,
+        missing: ROOM_COPY.noThingName,
         id: 'room-page-thing-name',
         save: async (label) => {
           deps.busy.add(key)
