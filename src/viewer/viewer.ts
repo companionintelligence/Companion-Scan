@@ -70,7 +70,7 @@ import { mountRoomView, type HomeViewHost, type HomeViewRoom, type MeasureView, 
 import { madeAt, madeState, makeRows, PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, walkWithoutPhotos, type InventoryThing, type MakeKind, type MakeRow } from '../project/room-model.ts'
 import { canDeletePlace, deletePlace, PLACE_KIND_BY_WORD, typeWord } from '../project/place-list.ts'
 import { ProjectStore } from '../project/project-store.ts'
-import { readServerStages, serverReport, type ServerStages } from '../shared/server-capabilities.ts'
+import { readIfcExport, readServerStages, serverReport, type ServerStages } from '../shared/server-capabilities.ts'
 import { putPlaceChange, type PlaceUpdate } from '../project/place-write.ts'
 import { newRoomArea, withRoom } from '../project/new-room.ts'
 import { homeModel, NO_ROOM_ID, placeMarks, scanBuilt, scanLinedUp, suggestedFixes, type HomeRoom } from '../project/home-model.ts'
@@ -818,6 +818,8 @@ let pickedPanel: PickedPanel | null = null
 let tagMenu: TagMenu | null = null
 /** What the server can make from a scan, once it has said. */
 let stages: ServerStages | null = null
+/** Whether the server can write a floor plan as IFC4, once it has said (readIfcExport). */
+let ifcExport: boolean | null = null
 /** Moves on their way to the server, so the banner doesn't call them unsaved. */
 let movesSaving = 0
 /** Whether a drag may move things, and the banner that says what is moved (./move-mode.ts). */
@@ -4643,8 +4645,10 @@ function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; svgSrc:
   showFloorPlanDxfLink(dxfLink, plan, authorize)
   const ifc = document.getElementById('floor-plan-download-ifc') as HTMLAnchorElement | null
   if (ifc) {
-    ifc.hidden = plan?.manifest.units !== 'm' || scansRefused
-    if (plan?.manifest.units === 'm' && !scansRefused) ifc.href = signedHref(`/scans/${encodeURIComponent(plan.scan.filename)}/floor-plan.ifc`, '')
+    // A server without the scan-tags interpreter can't write IFC, and the browser would save nothing.
+    const offered = plan?.manifest.units === 'm' && !scansRefused && ifcExport !== false
+    ifc.hidden = !offered
+    if (offered) ifc.href = signedHref(`/scans/${encodeURIComponent(plan.scan.filename)}/floor-plan.ifc`, '')
     else ifc.removeAttribute('href')
   }
   if (preview) preview.hidden = !plan
@@ -12248,8 +12252,10 @@ function mountPickedPanel(): void {
   transformControls?.addEventListener('dragging-changed', (event) => { if (!event.value) readMatch() })
   void serverReport(apiBase(), (input, init) => fetch(withAccessToken(String(input)), init)).then((report) => {
     stages = readServerStages(report)
+    ifcExport = readIfcExport(report)
     showMaskAvailability(document.getElementById('grounded-sam2-options')!, report)
     refreshPanel()
+    if (ifcExport === false && floorPlanPanelScanId) void refreshFloorPlanPanel(floorPlanPanelScanId)
   }, () => { /* With no answer there is nothing to offer. */ })
 }
 

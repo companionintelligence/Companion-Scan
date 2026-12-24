@@ -202,7 +202,7 @@ test.describe('Settings', () => {
     await expect(settings(page).locator('.fp-set-server .fp-row-meta')).toHaveText('Naming things: Not working')
     const memory = settings(page).locator('.fp-set-memory')
     await expect(memory.locator('.fp-pill')).toHaveText('Not reachable')
-    await expect(memory).toContainText('localhost can\'t reach your Memory right now. Sending to Memory waits until it can.')
+    await expect(memory).toContainText('localhost can\'t reach your Memory right now. Sending won\'t work until it can. Send again from Share once Memory is back.')
     await settings(page).locator('.fp-set-server').click()
     await expect(settings(page)).toContainText('localhost can\'t name things right now. Scans still save. Things get named once it works again.')
   })

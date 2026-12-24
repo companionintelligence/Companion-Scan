@@ -63,9 +63,10 @@ export function namingNotWorkingText(name: string): string {
   return `${name} can't name things right now. Scans still save. Things get named once it works again.`
 }
 
-/** Under Companion Memory when the server can't reach it. */
+/** Under Companion Memory when the server can't reach it. A send made then fails and is not tried again
+ * (server/memory_push.ts), so the words send people back to Share. */
 export function memoryNotReachableText(name: string): string {
-  return `${name} can't reach your Memory right now. Sending to Memory waits until it can.`
+  return `${name} can't reach your Memory right now. Sending won't work until it can. Send again from Share once Memory is back.`
 }
 
 /** Under Photos for 3D. The switch carries A04's words when it asks. */
