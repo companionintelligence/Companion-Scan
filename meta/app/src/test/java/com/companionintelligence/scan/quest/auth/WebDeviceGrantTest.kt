@@ -163,6 +163,18 @@ class WebDeviceGrantTest {
         take("/health", bearer = access)
     }
 
+    /** The Portal did not name the address in a QR. So a login in front of it gets no token, not even a kept account's. */
+    @Test fun aLoginInFrontOfTheServerGetsNoTokenAndLeavesTheKeptAccount() {
+        val kept = PortalAccount(PortalSignIn.originOf(portalBase), access, "refresh-kept", Long.MAX_VALUE, email, null, null)
+        store.portalAccount = kept
+        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "$hub/api/auth/edge-sso"))
+        connect()
+        assertEquals(WebPairing.View(WebPairing.Step.ENTRY, WebPairing.LOGIN_IN_FRONT), views.last())
+        assertEquals("The redirect is not followed", 1, server.requestCount)
+        assertEquals(kept, store.portalAccount)
+        assertNull(session)
+    }
+
     @Test fun unsupportedModeAndUntrustedPortalCannotRequestAGrant() {
         for (invalid in listOf(join("invalid"), join("portal", "$hub/path"), join("portal", origin), join("portal", resource = "unknown"))) {
             reply(200, invalid)
