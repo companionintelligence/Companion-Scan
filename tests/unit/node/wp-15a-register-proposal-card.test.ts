@@ -72,7 +72,7 @@ const list = new FakeElement('div')
 page.set('register-proposals-section', section)
 page.set('register-proposals', list)
 
-const { mountRegisterProposals } = await import('../../../src/viewer/register-proposal.ts')
+const { mountRegisterProposals, UNDONE_TEXT } = await import('../../../src/viewer/register-proposal.ts')
 
 // ── A world with a finished check in it ─────────────────────────────────────
 
@@ -273,6 +273,26 @@ test('Apply writes the patch through the editor, moves the scan, clears the prev
   const card = list.children[0]!
   assert.equal(card.buttons().length, 0)
   assert.match(card.text(), /Applied/)
+})
+
+test('Apply taken back with Undo last save reads "Undone" and says to run the check again, with no Apply', async () => {
+  const { world, log, card } = editor()
+  list.children[0]!.button('Apply')!.click()
+  await settle()
+  assert.equal(log.posts.length, 1)
+  // Undo last save, as the server records it: a patch that reverts the Apply's, with the scan back where it was.
+  world.editPatches.push({
+    patchId: 'patch-undo', worldId: world.worldId, scanId: 'scan-b', targetId: 'scan-b.glb', scope: 'scan',
+    transform: { matrix: MOVING_PLACEMENT }, revertsPatchId: 'patch-1', createdAt: '2026-11-16T10:06:00.000Z',
+  })
+  world.scans.find((candidate) => candidate.scanId === 'scan-b')!.localToWorld = MOVING_PLACEMENT
+  card.render()
+  const undone = list.children[0]!
+  assert.equal(undone.buttons().length, 0, 'the server takes one patch per check, so there is no Apply')
+  assert.match(undone.text(), /Undone/)
+  assert.doesNotMatch(undone.text(), /Applied to this scan/)
+  assert.match(undone.text(), new RegExp(UNDONE_TEXT.replace(/[.]/g, '\\.')))
+  assert.equal(UNDONE_TEXT, 'Applied, then undone. Run the check again to have it suggest this fix again.')
 })
 
 test('Apply pressed twice while the first is still travelling writes one patch', async () => {

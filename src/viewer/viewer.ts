@@ -7077,7 +7077,11 @@ const registerProposalHost = {
   scanPoints: (scanId: string) => loadedScans.get(scanId)?.points ?? [],
   moveScan: (scanId: string, matrix: number[]) => {
     const loaded = loadedScans.get(scanId)
-    if (loaded) applyMatrix(loaded.root, matrix)
+    if (loaded) {
+      applyMatrix(loaded.root, matrix)
+      // Apply saved it: the scan is where the server has it, with no move of the editor's to save or discard.
+      stitch?.markSaved(loaded.root, matrix)
+    }
     updateTransformReadout()
   },
   // "Check with photos": the same alignment check, asked to use the scan's camera photos as well (server/register/place_register_sfm.ts).

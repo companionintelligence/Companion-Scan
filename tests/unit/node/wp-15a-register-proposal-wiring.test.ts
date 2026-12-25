@@ -47,6 +47,8 @@ test('source shape: the editor draws the cards with the job list, and hands them
   assert.match(render.slice(0, render.indexOf('\n}\n')), /registerProposals \?\?= mountRegisterProposals\(registerProposalHost\)\n\s+registerProposals\.render\(\)/)
   assert.match(viewer, /postPatch: \(body: Parameters<typeof postEditPatch>\[0\]\) => postEditPatch\(body\)/, 'Apply writes through the same save as the Edit gizmo')
   assert.match(viewer, /moveScan: \(scanId: string, matrix: number\[\]\) => \{[\s\S]*?applyMatrix\(loaded\.root, matrix\)/)
+  // Apply saved the move: the editor counts the scan as saved there, so no strip says it is not and Discard has nothing to take back.
+  assert.match(viewer, /moveScan: \(scanId: string, matrix: number\[\]\) => \{\s*const loaded = loadedScans\.get\(scanId\)\s*if \(loaded\) \{\s*applyMatrix\(loaded\.root, matrix\)\s*\/\/[^\n]*\n\s*stitch\?\.markSaved\(loaded\.root, matrix\)/)
 })
 
 test('source shape: the Advanced queue can queue the job, and Prepare still does not queue it for the person', () => {

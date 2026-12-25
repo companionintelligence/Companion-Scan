@@ -59,7 +59,10 @@ export interface RegisterProposalHost {
   worldGroup(): THREE.Group | null
   /** The point clouds of a scan that is loaded in the scene; empty when it is not. */
   scanPoints(scanId: string): THREE.Points[]
-  /** Puts a loaded scan's root at `matrix`, column-major, as the editor does when it loads a scan with patches. */
+  /**
+   * Puts a loaded scan's root at `matrix`, column-major, as the editor does when it loads a scan with patches. Apply has saved
+   * it there, so the editor counts it as saved: no move to save or discard.
+   */
   moveScan(scanId: string, matrix: number[]): void
   /**
    * Asks the server for another check of the scan that also uses its camera photos (a `place-register` job with `payload.method`
@@ -94,6 +97,12 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: stri
   if (text !== undefined) node.textContent = text
   return node
 }
+
+/**
+ * What a card says once its move was applied and then taken back with Undo last save. The server applies a check's move once,
+ * so it is not offered again: a new check proposes it again.
+ */
+export const UNDONE_TEXT = 'Applied, then undone. Run the check again to have it suggest this fix again.'
 
 /**
  * What went wrong, in the server's own words when it gave some. `postEditPatch` reports a refusal as
@@ -241,6 +250,8 @@ export function mountRegisterProposals(host: RegisterProposalHost): RegisterProp
     const states = new Map(
       (['scan-match', 'sfm'] as const).map((method) => [method, registerApplyState(result, jobId, scans, patches, method)] as const),
     )
+    // Applied, then taken back with Undo last save: the job's one patch is spent.
+    const undone = applied !== null && [...states.values()].includes('undone')
     const wall = describeRegisterResult(result)
     const photo = describeSfmResult(result)
     // The photo method gets a section of its own when it ran or has something to say. A skip because the wall match proposed and nobody
@@ -254,12 +265,13 @@ export function mountRegisterProposals(host: RegisterProposalHost): RegisterProp
 
     if (!photoShown) {
       // The card as it was before the photo method: one headline, its lines, Show and Apply.
-      root.append(element('div', 'register-headline', states.get('scan-match') === 'applied' ? 'Applied' : wall.headline))
+      const state = states.get('scan-match')
+      root.append(element('div', 'register-headline', state === 'applied' ? 'Applied' : state === 'undone' ? 'Undone' : wall.headline))
       // The caveat ends with the line that nothing moves until Apply, so the card says it once.
       for (const line of wall.lines.filter((line) => line !== NOTHING_MOVES_LINE)) root.append(element('div', 'ed-say', line))
       root.append(element('div', 'ed-say register-caveat', notCheckedText(result)))
     } else {
-      if (applied) root.append(element('div', 'register-headline', 'Applied'))
+      if (applied) root.append(element('div', 'register-headline', undone ? 'Undone' : 'Applied'))
       const ready = (method: RegistrationMethod) => states.get(method) === 'ready'
       root.append(methodBlock(
         'Wall match',
@@ -282,7 +294,9 @@ export function mountRegisterProposals(host: RegisterProposalHost): RegisterProp
     const note = element('div', 'ed-say register-note')
     note.setAttribute('role', 'status')
     const remembered = notes.get(jobId)
-    if (applied) {
+    if (undone) {
+      note.textContent = UNDONE_TEXT
+    } else if (applied) {
       // Whatever the card said while it was applying is over: the patch is in the world, which is what "applied" means.
       const by = photoShown ? ` by the ${applied.provenance?.method === 'sfm' ? METHOD_WORDS.sfm : METHOD_WORDS['scan-match']}` : ''
       note.textContent = `Applied to this scan${by}${applied ? ` at ${new Date(applied.createdAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}` : ''}.`
