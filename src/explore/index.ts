@@ -20,6 +20,7 @@ import { planMap, locateCamera } from './map'
 import type { Scene, Section, Shading } from './scene'
 import { timeline, type TimelineState } from './timeline'
 import { formats } from './exports'
+import { loadingNotice, sceneFailureNotice } from './view-notice.ts'
 import type { FieldPosition } from './field'
 
 const el = (id: string) => document.getElementById(id)!
@@ -776,9 +777,11 @@ async function view(keepPose = false, planFallback = false) {
       hint.textContent += ' Test images scored ' + quality.toFixed(1) + ' dB before the final fit.'
     return
   }
-  showNotice('Loading ' + layers[mode].toLowerCase() + '…')
+  showNotice(loadingNotice(mode))
+  let codeLoaded = false
   try {
     const { Scene } = await import('./scene')
+    codeLoaded = true
     if (job !== epoch) return
     const stageScene = new Scene(media, s, choose, (position) => {
       lastCamera = position
@@ -867,8 +870,9 @@ async function view(keepPose = false, planFallback = false) {
     console.warn(err)
     scene?.dispose()
     scene = undefined
-    showNotice('3D could not load. Try the floor plan.')
+    showNotice(sceneFailureNotice(codeLoaded, !!s.file))
     controls.replaceChildren(button('Floor plan', () => openSpace(s, 'plan')))
+    if (!codeLoaded) controls.prepend(button('Reload page', () => location.reload()))
     if (s.hasVideo) controls.append(button('NeRF tour', () => openSpace(s, 'video')))
   }
 }
