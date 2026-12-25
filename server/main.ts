@@ -8550,7 +8550,8 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
         currentJob.artifacts = [{
           type: 'splat-skip',
           label: 'Splat training skipped',
-          url: `/scans/${encodeURIComponent(`${base}.splat-train.manifest.json`)}`,
+          // A skipped retrain leaves the previous fit's manifest beside the scan (stagedTrain), so there is no file of this run's to link.
+          ...(result.keptPrevious ? {} : { url: `/scans/${encodeURIComponent(`${base}.splat-train.manifest.json`)}` }),
           metadata: {
             sessionId,
             skippedReason: result.manifest.skippedReason ?? null,

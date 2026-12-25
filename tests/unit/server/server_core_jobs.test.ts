@@ -387,6 +387,8 @@ test('a retrain on a server with no trainer is a skip that says why and the prev
     const job = await waitForJob(server, 'default', (await queue(server, 'default', { type: 'splat-train', scanId: frames.scanId })).jobId)
     assertEquals(job.status, 'completed', server.log())
     assertMatch(job.result ?? '', /^Splat train skipped: SplatKit solver \(scan-splat-solve\) not found/)
+    // The skip links no manifest: the one beside the scan is the earlier training's.
+    assertEquals(job.artifacts?.map((artifact) => [artifact.type, artifact.url]), [['splat-skip', undefined]])
     assertEquals(await fs.readFile(`${server.scansDir}/${base}.splat.ply`, 'utf8'), 'trained')
     assertEquals(await fs.readFile(`${server.scansDir}/${base}.splat-train.manifest.json`, 'utf8'), previous)
   } finally {

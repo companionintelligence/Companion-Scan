@@ -65,7 +65,7 @@ test('a skipped retrain is returned as a skip and publishes nothing over the pri
     await writeFile(stem+'.splat-train.log','no trainer')
     return {status:'skipped',manifest:skipped}
   },async () => { published++ },async () => { published++ })
-  assert.deepEqual(result,{status:'skipped',manifest:skipped})
+  assert.deepEqual(result,{status:'skipped',manifest:skipped,keptPrevious:true})
   assert.equal(published,0)
   assert.equal(await readFile(ply,'utf8'),'old')
   assert.deepEqual(JSON.parse(await readFile(manifest,'utf8')),fit)
