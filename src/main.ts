@@ -5346,6 +5346,9 @@ function markPlaceSettingsBack(projectId: string): void {
   url.searchParams.set('project', projectId)
   url.searchParams.set('placeSettings', '1')
   history.replaceState(history.state, '', url)
+  // A browser that keeps Home in its back-forward cache shows it again as it was left (Place settings open) without
+  // loading it. The mark comes off here then. Left on, the next reload would open this place's Place settings again.
+  addEventListener('pageshow', (event) => { if (event.persisted) takePlaceSettingsFirst() }, { once: true })
 }
 
 /**

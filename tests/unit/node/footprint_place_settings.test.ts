@@ -442,7 +442,14 @@ test('Back from the editor that Place settings opened shows Place settings again
     get state() { return page.state },
     replaceState(state: unknown, _unused: string, url: URL) { page.state = state; page.href = String(url); page.replaced += 1 },
   }
-  const run = new Function('location', 'history', `${fn('markPlaceSettingsBack')}\n${fn('takePlaceSettingsFirst')}\nreturn { markPlaceSettingsBack, takePlaceSettingsFirst }`)(location, history) as {
+  // The page's pageshow listeners: a page that comes back from the back-forward cache runs them and nothing else.
+  const shown: Array<(event: { persisted: boolean }) => void> = []
+  const addEventListener = (type: string, listener: (event: { persisted: boolean }) => void, options?: { once?: boolean }) => {
+    assert.equal(type, 'pageshow')
+    assert.equal(options?.once, true)
+    shown.push(listener)
+  }
+  const run = new Function('location', 'history', 'addEventListener', `${fn('markPlaceSettingsBack')}\n${fn('takePlaceSettingsFirst')}\nreturn { markPlaceSettingsBack, takePlaceSettingsFirst }`)(location, history, addEventListener) as {
     markPlaceSettingsBack(projectId: string): void
     takePlaceSettingsFirst(): { projectId: string } | null
   }
@@ -458,6 +465,13 @@ test('Back from the editor that Place settings opened shows Place settings again
   // `project=` goes too: left on, a later reload (a walk's Finish, Try again) would open this place over the one chosen since.
   assert.equal(page.href, 'https://scan.example/?mock=xr8', 'a reload shows Home')
   assert.equal(run.takePlaceSettingsFirst(), null)
+  // A browser that keeps Home in its back-forward cache shows it again as it was left and loads nothing. The mark comes
+  // off on that pageshow, so a reload after a switch opens the place switched to.
+  shown.length = 0
+  run.markPlaceSettingsBack('proj-flat')
+  assert.equal(shown.length, 1, 'the mark waits for the page to be shown again')
+  shown[0]?.({ persisted: true })
+  assert.equal(page.href, 'https://scan.example/?mock=xr8', 'Home back from the cache takes the mark off')
 
   // main.ts marks the entry for every row of Place settings that opens the editor and hands Home what it took off.
   assert.match(main, /openEditor: \(projectId\) => \{\n\s+markPlaceSettingsBack\(projectId\)\n\s+openEditorOn\(projectId\)\n\s+\}/)
