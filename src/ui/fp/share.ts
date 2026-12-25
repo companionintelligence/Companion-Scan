@@ -376,17 +376,20 @@ async function queueJob(host: ShareHost, type: WorldJobType, scanId: string | nu
   const path = `/worlds/${encodeURIComponent(worldOf(host))}/jobs`
   // The editor link's key: an install with no sign-in asks for one before it sends a scan anywhere.
   let key = token
+  let renewed = false
   const post = (): Promise<Response | null> => host.request('POST', `${path}${key ? `?token=${encodeURIComponent(key)}` : ''}`, { type, ...(scanId ? { scanId } : {}) })
-  let response = await post()
-  // The owner turned that link off while this page was open: the server refuses the old key. The place is read again
-  // and the job asked for once more with the link in force now.
-  if (key && response?.status === 403 && renew && !stopped()) {
+  // The owner turned that link off while this page was open, perhaps while the job waited for room: the server refuses
+  // the old key. The place is read again and the job asked for once more with the link in force now.
+  const ask = async (): Promise<Response | null> => {
+    const response = await post()
+    if (renewed || !key || response?.status !== 403 || !renew || stopped()) return response
+    renewed = true
     const current = await renew()
-    if (current !== key && !stopped()) {
-      key = current
-      response = await post()
-    }
+    if (current === key || stopped()) return response
+    key = current
+    return await post()
   }
+  let response = await ask()
   // A world with as many jobs waiting as it takes refuses another for now. The job would have waited in that queue, so
   // this waits for room and asks again, until `stopped` says to leave it.
   let wait = await roomWait(response)
@@ -394,7 +397,7 @@ async function queueJob(host: ShareHost, type: WorldJobType, scanId: string | nu
     const ms = wait
     await new Promise((resolve) => setTimeout(resolve, ms))
     if (stopped()) return null
-    response = await post()
+    response = await ask()
     wait = await roomWait(response)
   }
   return (await readJson<WorldJob>(response))?.jobId ?? null

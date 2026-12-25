@@ -292,6 +292,23 @@ test.describe('Share Home', () => {
     expect(state.queued).toEqual([{ type: 'export-world', token: 'tok-editor-2' }])
   })
 
+  test('A29b2: the whole place is still made when the editor link is turned off while the job waits for room', async ({ page }) => {
+    const state = await scanServer(page)
+    state.full = 1
+    let posts = 0
+    await page.route(/\/worlds\/project-home\/jobs(\?.*)?$/, async (route: Route) => {
+      // The owner turned the editor link off somewhere else while the queue was full.
+      if (route.request().method() === 'POST' && ++posts === 2) state.links['editor'] = `${BASE}/editor?world=project-home&token=tok-editor-2`
+      await route.fallback()
+    })
+    await openShare(page)
+    await page.locator('#share-download').click()
+    await page.locator('#share-file-place').click()
+    await expect.poll(() => fetched(page), { timeout: 10_000 }).toEqual(['/worlds/project-home/export.glb?token=tok-editor-2'])
+    expect(state.jobTokens).toEqual(['tok-editor', 'tok-editor', 'tok-editor-2'])
+    expect(state.queued).toEqual([{ type: 'export-world', token: 'tok-editor-2' }])
+  })
+
   test('A29: the owner sees the links in use and turns one off', async ({ page }) => {
     const state = await scanServer(page)
     state.role = 'owner'
