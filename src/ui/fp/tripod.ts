@@ -459,9 +459,9 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
       route: '/ingest-photos',
       files: files.map((file) => ({ field: 'files' as const, file, name: file.name || 'photo.jpg' })),
       fields: {
-        name,
+        // The room's name, not the scan's: a scan sent into a room goes by when it was made (as the upload page).
         ...(projectId ? { projectId } : {}),
-        ...(areaId ? { areaId } : {}),
+        ...(areaId ? { areaId } : { name }),
         stations: JSON.stringify(stationsFor(frames)),
         ...(state.measurement?.kind === 'measured' ? { knownDistances: JSON.stringify(knownDistancesFor(state.measurement, spotFiles.length)) } : {}),
       },

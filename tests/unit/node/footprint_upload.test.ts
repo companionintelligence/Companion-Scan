@@ -314,7 +314,7 @@ test('Saves as names the room and the place and Send asks for the room when none
   const { request } = r.sends[0]!
   assert.equal(request.route, '/ingest-video')
   assert.deepEqual(request.files.map((one) => [one.field, one.name]), [['video', 'living-room.mp4']])
-  assert.deepEqual(request.fields, { name: 'Living room', projectId: 'p-work', areaId: 'room-1' })
+  assert.deepEqual(request.fields, { projectId: 'p-work', areaId: 'room-1' }, "the room's name stays the room's: the scan goes by when it was made")
 })
 
 test('sending says the bytes; sent, the page closes and the room opens', async () => {
@@ -486,7 +486,7 @@ test('where there are no places to save into it sends without one', async () => 
   await ready(r, ui)
   ui.tap('upload-send')
   await settle()
-  assert.deepEqual(r.sends[0]!.request.fields, { name: 'Living room' })
+  assert.deepEqual(r.sends[0]!.request.fields, { name: 'Living room' }, 'with no room to go in, the name is all that says which room it was')
   r.sends[0]!.answer(sentAnswer)
   await settle()
   assert.deepEqual(r.sent.map((one) => [one.place, one.areaId]), [[null, null]])

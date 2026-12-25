@@ -325,7 +325,9 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
     const request = (areaId: string | null, projectId: string | null): IngestRequest => ({
       route: kind === 'video' ? '/ingest-video' : '/ingest-photos',
       files: files.map((file) => ({ field: kind === 'video' ? 'video' as const : 'files' as const, file, name: file.name || (kind === 'video' ? 'video.mp4' : 'photo.jpg') })),
-      fields: { name, ...(projectId ? { projectId } : {}), ...(areaId ? { areaId } : {}) },
+      // The name is the room's, not the scan's: sent into a room, the room has it, so the scan goes by when it was made.
+      // Only one with no room to go in keeps it as its name.
+      fields: { ...(projectId ? { projectId } : {}), ...(areaId ? { areaId } : { name }) },
     })
     const total = ingestBytes(request(null, null))
     sendingBar(0, total)

@@ -486,7 +486,7 @@ test('three spots with a distance, then Send: the photos, their spots and the di
   const sending = r.sends[0]!
   assert.equal(sending.request.route, '/ingest-photos')
   assert.equal(sending.request.files.length, 17)
-  assert.equal(sending.request.fields['name'], 'Living room')
+  assert.equal(sending.request.fields['name'], undefined, "the room's name stays the room's: the scan goes by when it was made")
   assert.equal(sending.request.fields['projectId'], 'p-home')
   assert.equal(sending.request.fields['areaId'], 'room-1')
   assert.deepEqual(JSON.parse(sending.request.fields['stations']!), [...Array(5).fill(0), ...Array(6).fill(1), ...Array(6).fill(2)])
@@ -710,6 +710,32 @@ test('a refused send keeps the spots and says to add one; no answer shows Try ag
   r.sends[2]!.answer({ kind: 'sent', scanId: 'c', sessionId: 's', frameCount: 12, droppedBlurry: 0 })
   await settle()
   assert.equal(ui.page.open, false)
+})
+
+test("with no room to go in, the room's name is sent as the scan's", async () => {
+  const r = rig()
+  r.host.target = async (place, name) => {
+    r.targets.push({ place, name })
+    return { place: null, areaId: null }
+  }
+  const ui = open(r)
+  await ui.page.restored
+  await spot(r, ui, 4)
+  ui.tap('tripod-next')
+  await spot(r, ui, 4)
+  r.fakeDoc.getElementById('tripod-skip-distance')!.click()
+  r.history.flush()
+  await settle()
+  ui.tap('tripod-next')
+  await spot(r, ui, 4)
+  typeInto(r, 'tripod-room-name', 'Hall')
+  ui.tap('tripod-send')
+  await settle()
+  const { fields } = r.sends[0]!.request
+  assert.equal(fields['name'], 'Hall')
+  assert.equal(fields['areaId'], undefined)
+  assert.equal(fields['projectId'], undefined)
+  ui.page.close()
 })
 
 test('too big says to choose fewer, not to add a spot, until a spot is discarded; busy shows Try again and waits for it', async () => {
