@@ -38,6 +38,7 @@ import {
   describeRegisterResult,
   describeSfmResult,
   findAppliedRegisterPatch,
+  matricesAgree,
   methodProposal,
   notCheckedText,
   NOTHING_MOVES_LINE,
@@ -212,7 +213,12 @@ export function mountRegisterProposals(host: RegisterProposalHost): RegisterProp
       }, method).then((outcome) => {
         if (outcome === 'applied') {
           const body = buildRegisterPatch(result, jobId, method)
-          if (body) host.moveScan(result.moving.scanId, body.transform.matrix)
+          // Moved only when the server's answer has the scan at this job's move. A job another tab applied first is answered
+          // with that patch and nothing is written (`guardRegistrationPatch`). The scan may have been moved or undone since. The
+          // answer's world drew it where the server has it, so putting it at this job's move would count a place the server does
+          // not hold as saved.
+          const row = host.world()?.scans.find((scan) => scan.scanId === result.moving.scanId)
+          if (body && row && matricesAgree(row.localToWorld, body.transform.matrix)) host.moveScan(result.moving.scanId, body.transform.matrix)
           clearGhost()
           notes.delete(jobId)
         } else if (outcome === 'already-applied') {
