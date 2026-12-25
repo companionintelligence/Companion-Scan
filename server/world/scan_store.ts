@@ -82,10 +82,18 @@ export interface ByteSink {
   write(bytes: Uint8Array): Promise<{ bytesWritten: number }>
 }
 
-/** Every byte of `bytes`: a single `write` may take fewer than it is given. */
+/**
+ * How much of a scan one `write` is given. FileHandle#write refuses more than 2147483647 bytes at once
+ * (ERR_OUT_OF_RANGE), which a scan does not reach at the default UPLOAD_MAX_SCAN_BYTES but can under a raised one.
+ */
+const WRITE_PIECE = 16 * 1024 * 1024
+
+/** Every byte of `bytes`, a piece at a time: a single `write` may take fewer than it is given. */
 export async function writeAll(handle: ByteSink, bytes: Uint8Array): Promise<void> {
   let offset = 0
-  while (offset < bytes.byteLength) offset += (await handle.write(bytes.subarray(offset))).bytesWritten
+  while (offset < bytes.byteLength) {
+    offset += (await handle.write(bytes.subarray(offset, Math.min(bytes.byteLength, offset + WRITE_PIECE)))).bytesWritten
+  }
 }
 
 /** Writes a scan's crops into `cropsDir`, each as `<objectId>.jpg`: an upload's, and a replacement's (scan_replace.ts). */
