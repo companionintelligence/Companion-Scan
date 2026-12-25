@@ -97,6 +97,8 @@ interface GrantList {
   inventory?: ScanPreview[]
   canFile?: boolean
   enabled: boolean
+  /** Only private keys open `/api/mcp` (AGENT_MCP_PRIVATE=1). A server from before this field leaves it out. */
+  agentPrivate?: boolean
   canRevoke: boolean
   assigned: boolean
   scans: number
@@ -118,16 +120,14 @@ let issued: { token: string; member: GrantRecord } | null = null
 let busy = false
 let generation = 0
 let regularOptions = { scope: scopeField.value, days: daysField.value }
-/** What the last check of `/api/mcp` found, if one has answered. */
-let serverAccess: AgentAccess | undefined
 
 /**
- * Private keys work wherever agent access is on, AGENT_MCP=1 alone included, so the note on turning them on is hidden
- * once that is known: from the check, or from a Place's members answer when a sign-in in front of the address keeps the
- * check from reading the server.
+ * The note on AGENT_MCP_PRIVATE=1 goes once a Place's members answer says the server runs with it. With AGENT_MCP=1
+ * alone a view-only link still opens `/api/mcp`, so the note still applies. Until a Place answers, or when its server
+ * doesn't say, the note stays. The access check can't tell: it asks with no key and no cookie.
  */
 function renderPrivateKeysNote(): void {
-  if (privateKeysNote) privateKeysNote.hidden = serverAccess === 'on' || grantState?.enabled === true
+  if (privateKeysNote) privateKeysNote.hidden = grantState?.agentPrivate === true
 }
 
 function selectedPlace() { return places.find(p => chosen.has(p.slug)) }
@@ -449,9 +449,6 @@ const ACCESS_TEXT: Readonly<Record<AgentAccess, { tone: 'ok' | 'check' | 'proble
 
 function renderAccess(access: AgentAccess): void {
   const view = ACCESS_TEXT[access]
-  // When access is off, `off` says how to turn it on.
-  serverAccess = access
-  renderPrivateKeysNote()
   statusEl.dataset['tone'] = view.tone
   const title = document.createElement('strong')
   title.textContent = view.title

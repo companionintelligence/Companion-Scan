@@ -10115,6 +10115,8 @@ app.get('/worlds/:slug/members', async (c) => {
   const inventory = await previewAgentScans(world)
   c.header('Cache-Control', 'no-store')
   return c.json({ canRevoke: heldRole(caller) === 'owner', enabled: AGENT_MCP,
+    // Only private keys open /api/mcp (AGENT_MCP_PRIVATE=1), as GET /worlds/:slug/share tells the same editor.
+    agentPrivate: PRIVATE_AGENT_MCP,
     scans: inventory.length, inventory, canFile: !!caller.account,
     assigned: !!world.projectId && world.projectId !== 'proj-default',
     // A key whose account has left is refused wherever it is presented (creatorLeft) and comes back with the account:

@@ -202,6 +202,10 @@ interface PageOptions {
    * Companion Hub's does for a request with no cookie, while agent access is on.
    */
   mcp?: 'on' | 'off' | 'sign-in'
+  /** What the Place's members answer says of AGENT_MCP_PRIVATE=1: left out, as a server from before the field does. */
+  agentPrivate?: boolean
+  /** `refused`: the members answer is a 403, so the page never learns how the server runs. */
+  members?: 'refused'
   /** When the page has done what the test looks at. */
   ready?: (byId: (id: string) => FakeElement) => boolean
 }
@@ -242,7 +246,9 @@ async function agentsPage(t: TestContext, copy: string, signIn?: boolean, option
     if (path === '/authenticate/status' && signIn !== undefined) return Response.json({ enabled: signIn })
     if (path === '/worlds/home/members') {
       if (init?.method === 'POST') return Response.json({ token: PLACE_KEY, member: { agentScope: 'facts', expiresAt: '2099-01-01' } })
-      return Response.json({ enabled: options.mcp !== 'off', assigned: true, scans: 1, members: [] })
+      if (options.members === 'refused') return Response.json({ error: 'Forbidden' }, { status: 403 })
+      return Response.json({ enabled: options.mcp !== 'off', assigned: true, scans: 1, members: [],
+        ...(options.agentPrivate === undefined ? {} : { agentPrivate: options.agentPrivate }) })
     }
     if (options.mcp === 'off') return Response.json({ error: 'Not found' }, { status: 404 })
     if (options.mcp === 'sign-in' && path === '/api/mcp') return new Response('<html>Sign in</html>', { headers: { 'Content-Type': 'text/html' } })
@@ -323,17 +329,22 @@ test('the access check sends no cookies, so a sign-in in front of the server is 
   assert.equal(byId('server-status').children[0]!.textContent, 'Agent access is on')
 })
 
-test('the note on turning private keys on is shown only while agent access is off', async (t) => {
-  // AGENT_MCP=1 alone makes private keys too, so with access on in either mode there is nothing to turn on.
+test('the note on AGENT_MCP_PRIVATE=1 goes only when the server says it runs with it', async (t) => {
+  // With AGENT_MCP=1 alone a view-only link still opens /api/mcp, so the note still applies.
   const previewed = (byId: (id: string) => FakeElement) => byId('server-status').children.length > 0 && byId('place-preview').textContent.length > 0
-  for (const [copy, mcp, title, hidden] of [
-    ['note-on', 'on', 'Agent access is on', true],
-    ['note-off', 'off', 'Agent access is off', false],
-    // The check cannot see past a sign-in, but the Place's members answer says agent access is on.
-    ['note-sign-in', 'sign-in', 'A sign-in stands in front of this address', true],
+  for (const [copy, options, title, hidden] of [
+    ['note-off', { mcp: 'off', agentPrivate: false }, 'Agent access is off', false],
+    ['note-agent-mcp', { mcp: 'on', agentPrivate: false }, 'Agent access is on', false],
+    ['note-private', { mcp: 'on', agentPrivate: true }, 'Agent access is on', true],
+    // The check can't see past a sign-in. The Place's members answer, read with the page's own sign-in, still says.
+    ['note-private-sign-in', { mcp: 'sign-in', agentPrivate: true }, 'A sign-in stands in front of this address', true],
+    ['note-agent-mcp-sign-in', { mcp: 'sign-in', agentPrivate: false }, 'A sign-in stands in front of this address', false],
+    // When the page can't learn how the server runs, the note stays, as it always did.
+    ['note-older-server', { mcp: 'on' }, 'Agent access is on', false],
+    ['note-members-refused', { mcp: 'on', members: 'refused' }, 'Agent access is on', false],
   ] as const) {
     await t.test(copy, async (t) => {
-      const { byId } = await agentsPage(t, copy, undefined, { mcp, ready: previewed })
+      const { byId } = await agentsPage(t, copy, undefined, { ...options, ready: previewed })
       assert.equal(byId('server-status').children[0]!.textContent, title)
       assert.equal(byId('private-keys-note').hidden, hidden)
     })
