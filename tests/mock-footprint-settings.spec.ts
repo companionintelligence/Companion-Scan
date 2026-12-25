@@ -3,7 +3,8 @@
  * and Back to Home, Your server with Details, the server's warning states, Photos for 3D and Delete photos this phone
  * sent, Location, Appearance (Light at once and after a reload), Other devices and About's Developer tools and the AI
  * model a browser downloads to name things itself. Then Home's
- * More and Place settings: each row's value, Name and Type saved, Delete place asked and done. Settings, Your server,
+ * More and Place settings: each row's value, Place settings again on Back from the editor (not over what a tap opened
+ * first), Name and Type saved, Delete place asked and done. Settings, Your server,
  * More and Place settings are drawn in the dark and the light theme. The words and each row's state are unit-tested in
  * tests/unit/node/footprint_settings.test.ts and tests/unit/node/footprint_place_settings.test.ts.
  *
@@ -558,6 +559,51 @@ test.describe('Place settings', () => {
     await placeSettings(page).locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
     await expect(placeSettings(page)).toHaveCount(0)
     await expect(page.locator('#home-place-name')).toHaveText('Home')
+  })
+
+  test('Back from the editor opens Place settings again. A reload after a switch opens the place switched to', async ({ page }) => {
+    await placeServer(page)
+    // The editor isn't under test here: a page in its place, for Back to leave.
+    await page.route(/\/editor\?/, (route: Route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Editor</title>' }))
+    await openPlace(page)
+    await openPlaceSettings(page)
+    await placeRow(page, 'Address').click()
+    await page.waitForURL(/\/editor\?/)
+    await page.goBack()
+    await expect(page.getByRole('heading', { level: 1, name: 'Place settings' })).toBeVisible({ timeout: 30_000 })
+    // Both are taken off as Home reads them: `project=` left on would open Home on every later reload.
+    const query = new URL(page.url()).searchParams
+    expect.soft(query.has('placeSettings')).toBe(false)
+    expect.soft(query.has('project')).toBe(false)
+    await placeSettings(page).locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
+    await expect(placeSettings(page)).toHaveCount(0)
+    await page.locator('#home-place-name').click()
+    await page.getByRole('dialog', { name: 'Your places' }).locator('.fp-place', { hasText: 'Workshop' }).click()
+    await expect(page.locator('#home-place-name')).toHaveText('Workshop')
+    await page.reload()
+    await expect(page.locator('#home-place-name')).toHaveText('Workshop', { timeout: 30_000 })
+    await expect(placeSettings(page)).toHaveCount(0)
+  })
+
+  test('A tap while Home still reads its place keeps Place settings from opening over what the tap opened', async ({ page }) => {
+    await placeServer(page)
+    // The place's world comes 3 s late, so Home is drawn and still reading when the tap lands.
+    await page.route(/\/projects\/home\/world$/, async (route: Route) => {
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+      return route.fallback()
+    })
+    // The address Back from the editor loads (markPlaceSettingsBack).
+    await page.goto('/?mock=xr8&project=home&placeSettings=1')
+    await expect(page.locator('#home-place-name')).toHaveText('Home', { timeout: 30_000 })
+    expect(await page.locator('#home-place-meta').textContent()).not.toBe('4 rooms. 44 things.')
+    await page.locator('#home-place-name').tap()
+    const places = page.getByRole('dialog', { name: 'Your places' })
+    await expect(places).toBeVisible()
+    // The read lands. Place settings would have opened by now, over Your places.
+    await expect(page.locator('#home-place-meta')).toHaveText('4 rooms. 44 things.', { timeout: 30_000 })
+    await page.waitForTimeout(1000)
+    await expect(placeSettings(page)).toHaveCount(0)
+    await expect(places).toBeVisible()
   })
 
   test('Name saves the new name on the version it read. Home shows it', async ({ page }) => {
