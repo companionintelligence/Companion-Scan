@@ -1637,6 +1637,8 @@ async function main() {
       // nothing of the phone, so Scan a room stays and a tap on it says what happened with Try again (A32).
       const noLoad = xr8Load === 'timeout' || xr8Load === 'failed'
       if (!desktopApp && !noLoad) showArHelp(reason, buildRuntime)
+      // A computer whose engine did not load gets no walk from a reload either, so Home says to scan on a phone, as below.
+      if (noLoad && isComputerBrowser(document)) showPhoneAdvice()
       // Arms the section-0 gate to report this instead of dead-ending — see
       // arRuntimeError. Must be set BEFORE the return, because a tap can still come.
       arRuntimeError = reason
@@ -1652,8 +1654,9 @@ async function main() {
     provider = webRuntime
     // A computer's browser can load an engine and still give no walk: Home says to scan on a phone. Scan a room stays
     // for a second try, as the device is not marked. The page that says a walk didn't start goes back to Home by loading
-    // the page again, so the line is written as the page loads, not when that page opens.
-    if (isComputerBrowser(document)) showPhoneAdvice()
+    // the page again, so the line is written as the page loads, not when that page opens. A browser that offers an
+    // immersive-ar session is a phone or tablet whose desktop-site user agent reads as a computer. It can walk.
+    if (!immersiveArAdvertised && isComputerBrowser(document)) showPhoneAdvice()
   }
 
   // ── The LiDAR layer's switch ────────────────────────────────────────────────
@@ -5638,12 +5641,14 @@ function applyPreflightVerdict(
 
 /**
  * Home's line on a computer: showArHelp()'s desktop line, which that writes only when no AR engine loads at all. It
- * leaves the Start button alone. A line already there (a preflight caveat) is the more specific one and stays.
+ * leaves the Start button alone. A line already there (a preflight caveat) is the more specific one and stays. A page
+ * on this computer's own loopback address (http://localhost:8000) names none: a phone cannot open it.
  */
 function showPhoneAdvice(): void {
   const el = document.getElementById('ar-help')
   if (!el || !el.hidden) return
-  el.textContent = `To capture live, open this on a phone: ${location.origin}`
+  const loopback = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$|\.localhost$/i.test(location.hostname)
+  el.textContent = loopback ? 'To capture live, open this on a phone.' : `To capture live, open this on a phone: ${location.origin}`
   el.hidden = false
 }
 

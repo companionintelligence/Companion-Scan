@@ -110,6 +110,8 @@ interface Boot {
   forced?: string | null
   /** Scan a room was tapped before the boot gave up. */
   tapped?: boolean
+  /** The page is a computer's browser (isComputerBrowser). */
+  computer?: boolean
 }
 
 /** Stands in for FallbackARProvider: what it was built from. */
@@ -125,6 +127,7 @@ class StandInFallback {
 async function runFallback(b: Boot) {
   const help: string[] = []
   const statuses: string[] = []
+  let phoneAdvice = 0
   // The block returns from main() on a double failure, so it is run as the body of a function of its own.
   const block = stripTypeScriptTypes(`const block = async () => {\n${FALLBACK}\n}`)
   let preloads = 0
@@ -135,7 +138,7 @@ async function runFallback(b: Boot) {
     'xr8Available', 'createEighthWallProvider', 'createWebXRProvider', 'overlay', 'nativeChoice', 'forcedMode', 'xr8Load',
     'desktopApp', 'showArHelp', 'console', 'buildRuntime', 'immersiveArAdvertised', 'webRuntimeOrder', 'engineExpected',
     'isDesktopShell', 'FallbackARProvider', 'eighthWallLoaded', 'createEighthWallRuntime', 'preloadSlamChunk',
-    'showCantStart', 'startTried',
+    'showCantStart', 'startTried', 'isComputerBrowser', 'showPhoneAdvice', 'document',
     `let use8thWall = false
      let arRuntimeError = null
      let arRuntimeProblem = 'no-live'
@@ -157,8 +160,9 @@ async function runFallback(b: Boot) {
     () => b.desktopApp ?? false, StandInFallback, eighthWallLoaded, next, () => { preloads++ },
     (problem: string) => { said.push(problem) },
     { native: null, browser: false },
+    () => b.computer ?? false, () => { phoneAdvice++ }, {},
   )
-  return { ...out, help, statuses, asked, preloads, next, eighthWallLoaded, said }
+  return { ...out, help, statuses, asked, preloads, next, eighthWallLoaded, said, phoneAdvice }
 }
 
 const fails = () => Promise.reject(new Error('no'))
@@ -242,6 +246,12 @@ test('F-16: no engine and no WebXR: the ladder\'s reason, as before', async () =
   // An engine that did not load says nothing of the phone: Scan a room stays and a tap on it offers Try again (0016).
   assert.deepEqual(r.help, [])
   assert.equal(r.arRuntimeProblem, 'didnt-start')
+  assert.equal(r.phoneAdvice, 0, 'a phone is not told to open this on a phone')
+  for (const xr8Load of ['timeout', 'failed']) {
+    const computer = await runFallback({ xr8Available: false, xr8Load, eighthWall: fails, webxr: fails, computer: true })
+    assert.deepEqual(computer.help, [], `${xr8Load}: Scan a room stays on a computer too`)
+    assert.equal(computer.phoneAdvice, 1, `${xr8Load}: a computer is still told to scan on a phone`)
+  }
 })
 
 test('FN-019: the desktop app keeps its own start-screen line when the runtime checks fail', async () => {
@@ -316,11 +326,11 @@ test("the Android app's WebXR-only build sends the reader to the browser, not to
 
 // ── A computer whose browser could not scan as you walk ──────────────────────────────────────────
 
-/** showPhoneAdvice() of main.ts on a page whose #ar-help starts as `help`. */
-function showPhoneAdvice(help = { textContent: '', hidden: true }) {
+/** showPhoneAdvice() of main.ts on a page at `origin` whose #ar-help starts as `help`. */
+function showPhoneAdvice(help = { textContent: '', hidden: true }, origin = 'https://scanner.invalid') {
   new Function('document', 'location', `${stripTypeScriptTypes(topLevelFunction('showPhoneAdvice'))}\nshowPhoneAdvice()`)(
     { getElementById: (id: string) => (id === 'ar-help' ? help : null) },
-    { origin: 'https://scanner.invalid' },
+    { origin, hostname: new URL(origin).hostname },
   )
   return help
 }
@@ -342,10 +352,15 @@ test('a computer is a desktop browser with no app around it; a phone, a tablet a
 test('on a computer, Home says to open Scan on a phone as the page loads and Scan a room stays', () => {
   assert.deepEqual(showPhoneAdvice(), { textContent: 'To capture live, open this on a phone: https://scanner.invalid', hidden: false })
   assert.deepEqual(showPhoneAdvice({ textContent: 'Reload the page to try again', hidden: false }), { textContent: 'Reload the page to try again', hidden: false }, 'a line already there stays')
+  for (const origin of ['http://localhost:8000', 'https://127.0.0.1:5173', 'http://[::1]:8000', 'http://scan.localhost']) {
+    assert.deepEqual(showPhoneAdvice(undefined, origin), { textContent: 'To capture live, open this on a phone.', hidden: false }, `${origin}: a phone cannot open this computer's loopback address`)
+  }
   assert.doesNotMatch(topLevelFunction('showPhoneAdvice'), /setStartButtonState|setCaptureDevice/, 'the device is not marked: a slow start can work next time')
   // Once a browser engine is chosen. "Live scanning isn't available here" goes back to Home by loading the page again,
   // so a line written only when that page opened would be gone by then.
-  assert.match(mainBody, /    provider = webRuntime\n(?:    \/\/[^\n]*\n)+    if \(isComputerBrowser\(document\)\) showPhoneAdvice\(\)\n  \}/)
+  assert.match(mainBody, /    provider = webRuntime\n(?:    \/\/[^\n]*\n)+    if \(!immersiveArAdvertised && isComputerBrowser\(document\)\) showPhoneAdvice\(\)\n  \}/, 'not where the browser offers an immersive-ar session: a tablet on its desktop site can walk')
+  // An engine that did not load gives a computer no walk on a reload either.
+  assert.match(mainBody, /if \(!desktopApp && !noLoad\) showArHelp\(reason, buildRuntime\)\n(?:      \/\/[^\n]*\n)*      if \(noLoad && isComputerBrowser\(document\)\) showPhoneAdvice\(\)\n/)
   assert.doesNotMatch(topLevelFunction('applyPreflightVerdict'), /showPhoneAdvice/, 'the first-frame watchdog still leaves the start screen alone')
   assert.ok(SHOW_AR_HELP_LINES.some(({ anchor }) => topLevelFunction('showPhoneAdvice').includes(anchor)), 'the line is the one the start screen budget counts')
   // Home keeps the line among its extras, in its own colours: the start screen's light text was white on Home's white.
