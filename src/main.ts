@@ -71,7 +71,7 @@ import { logLaunchTiming } from './shared/launch-timing'
  * start and keep a dead page lit.
  */
 const screenWakeLock = createScreenWakeLock()
-import { ScanQualityMonitor, isFrameUnusable } from './capture/quality-monitor'
+import { ScanQualityMonitor, isFrameUnusable, uniformFrameStatus } from './capture/quality-monitor'
 import type { FrameQuality, LightingLevel, QualitySnapshot } from './capture/quality-monitor'
 import { cameraAllowed } from './ar/camera-access.ts'
 import { probeVerdict, startFailureVerdict, type PreflightVerdict, type StartProblem } from './ar/preflight'
@@ -1830,8 +1830,9 @@ async function main() {
       const quality = await frameQuality
       updateCamera(qualityMonitor.tick(provider, pointCloud))
       if (quality.uniformFrame) {
-        overlay.setStatus('✕ Camera unavailable\n• Reopen the app, then retry', 'sticky')
-        throw new Error('Camera frame is uniform; the live camera feed is not available')
+        const said = uniformFrameStatus(quality)
+        overlay.setStatus(said.text, 'sticky', { toast: said.toast })
+        throw new Error('Camera frame is uniform; the photo was not sent to be named')
       }
       // No toast for these two: the coach line says them, once, for as long as they last (src/ui/fp/coach.ts).
       if (quality.lowLight)   overlay.setStatus('⚠ Low light\n• Add lighting', 'sticky', { toast: false })
@@ -2043,9 +2044,8 @@ async function main() {
         if (name === 'NotAllowedError' || message.includes('NotAllowedError')) {
           overlay.setStatus(cameraDeniedStatus(), 'sticky')
         } else if (message.includes('Camera frame is uniform')) {
-          // Keep the recovery instruction from the frame-validity guard visible;
-          // this is a camera lifecycle problem, not an inference failure.
-          overlay.setStatus('✕ Camera unavailable\n• Reopen the app, then retry', 'sticky')
+          // The frame-validity guard has said what this photo was (uniformFrameStatus). Frames are arriving, so this is
+          // not a camera that is gone: that is "Camera frozen" or a timed-out frame below.
         } else if (message.includes('Camera stream stalled')) {
           // WebXRProvider detected the companion getUserMedia stream had frozen
           // (see docs/factory/04-capture-path-truthfulness/0005) and refused to
