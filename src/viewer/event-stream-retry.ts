@@ -33,8 +33,9 @@ export interface StreamPage {
   /** A /scans request of the page was refused: it has no session. */
   scansRefused: boolean
   /**
-   * The page is the server's own, at a plain http address. Not a native shell's page: the Windows desktop app's is at
-   * http://tauri.localhost, an origin the server always takes the socket from, so its refusal is a sign-in's.
+   * The page is at a plain http address. Not the Windows desktop app's page at http://tauri.localhost: the server always
+   * takes the socket from that origin, so its refusal is a sign-in's. The app's dev window at http://localhost:5199 is
+   * one, which the server refuses without ALLOW_DEV_ORIGINS=1.
    */
   plainHttp: boolean
 }
