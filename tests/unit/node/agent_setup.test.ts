@@ -13,7 +13,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { addressReach, AGENT_CLIENTS, agentEndpoint, agentSetup, maskKey, MCP_REMOTE_PACKAGE } from '../../../src/agents/agent-setup.ts'
 import { agentsPageHref } from '../../../src/viewer/agents-link.ts'
-import { FakeWindow, type FakeElement } from './support/fake-event-dom.ts'
+import { FakeEvent, FakeWindow, type FakeElement } from './support/fake-event-dom.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const URL_ = 'https://scan-host.example.ts.net:5173/api/mcp'
@@ -351,6 +351,21 @@ test('the note on AGENT_MCP_PRIVATE=1 goes only when the server says it runs wit
   }
 })
 
+test('the note stays gone once the server has said it runs with AGENT_MCP_PRIVATE=1, also on a Place that is refused', async (t) => {
+  const worlds = [{ shareSlug: 'home', name: 'Home', projectId: 'proj-home', scanCount: 1 }, { shareSlug: 'attic', name: 'Attic', projectId: 'proj-attic', scanCount: 1 }]
+  const previewed = (byId: (id: string) => FakeElement) => byId('server-status').children.length > 0 && byId('place-preview').textContent.length > 0
+  const { byId } = await agentsPage(t, 'note-latched', undefined, { worlds, agentPrivate: true, ready: previewed })
+  assert.equal(byId('private-keys-note').hidden, true)
+  // The editor link opens Home only: the members answer of Attic is refused.
+  const attic = byId('places').byClass('place')[1]!.children[0]!
+  Object.assign(attic, { checked: true })
+  attic.dispatchEvent(new FakeEvent('change'))
+  const refused = () => byId('place-preview').textContent.startsWith('Open this Place as its owner or editor')
+  await until(refused)
+  assert.equal(refused(), true)
+  assert.equal(byId('private-keys-note').hidden, true)
+})
+
 test('until a named Place is listed, step 1 says to open one in the editor and a world with nothing in it is not listed', async (t) => {
   const DEFAULT_EMPTY = { shareSlug: 'default', name: 'Default World Scan', projectId: null, scanCount: 0 }
   const HINT = 'Open a Place in the editor and choose Share > Ask an AI.'
@@ -371,6 +386,9 @@ test('until a named Place is listed, step 1 says to open one in the editor and a
     ['places-not-taken-in', [{ ...DEFAULT_EMPTY, scanCountTotal: 2 }], '', { hint: [HINT], places: ['Default World Scan2 scans'] }],
     // Opened from the editor's Share > Ask an AI on the scans to file: the next step is the move, not the editor.
     ['places-from-editor', [{ ...DEFAULT_EMPTY, scanCount: 1 }], '?world=default', { hint: [], places: ['Default World Scan1 scan'] }],
+    // Opened on a world with nothing to file: another world's scans are not this one's next step.
+    ['places-from-editor-empty', [{ ...DEFAULT_EMPTY, scanCount: 1 }, { shareSlug: 'project-proj-default', name: 'Unassigned', projectId: 'proj-default', scanCount: 0 }],
+      '?world=project-proj-default', { hint: [HINT], places: ['Default World Scan1 scan', 'Unassigned0 scans'] }],
   ] as const) {
     await t.test(copy, async (t) => {
       const { byId } = await agentsPage(t, copy, undefined, { worlds: [...worlds], search, ready: loaded })

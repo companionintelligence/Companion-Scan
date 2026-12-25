@@ -122,12 +122,18 @@ let generation = 0
 let regularOptions = { scope: scopeField.value, days: daysField.value }
 
 /**
+ * What a members answer last said of AGENT_MCP_PRIVATE=1. It is the server's setting, not the Place's, so it stays when
+ * another Place is chosen, while its answer loads or when it is refused.
+ */
+let agentPrivate: boolean | undefined
+
+/**
  * The note on AGENT_MCP_PRIVATE=1 goes once a Place's members answer says the server runs with it. With AGENT_MCP=1
  * alone a view-only link still opens `/api/mcp`, so the note still applies. Until a Place answers, or when its server
  * doesn't say, the note stays. The access check can't tell: it asks with no key and no cookie.
  */
 function renderPrivateKeysNote(): void {
-  if (privateKeysNote) privateKeysNote.hidden = grantState?.agentPrivate === true
+  if (privateKeysNote) privateKeysNote.hidden = agentPrivate === true
 }
 
 function selectedPlace() { return places.find(p => chosen.has(p.slug)) }
@@ -238,6 +244,7 @@ async function refreshGrants() {
     if (selectedPlace() !== place) return
     if (!Array.isArray(state.members)) throw new Error('Unsupported')
     grantState = state
+    if (typeof state.agentPrivate === 'boolean') agentPrivate = state.agentPrivate
     renderInventory(state)
     preview.textContent = !state.enabled ? 'Enable agent access on the Scan server first.'
       : !state.assigned ? 'Choose one scan to file in a named Place first.'
@@ -336,8 +343,8 @@ function renderPlaces() {
   placesEl.replaceChildren()
   // A Place's world is made when the editor first opens it, so until then only scans to file are listed here, if any.
   // Opened from the editor's Share > Ask an AI on a world with scans to file, the user has done that already: the next
-  // step is the move below.
-  const openedHere = places.some(place => place.slug === pageWorld) && places.some(place => place.scans > 0)
+  // step is the move below. That is the Place chosen from the address (loadPlaces), not any other listed one.
+  const openedHere = (selectedPlace()?.scans ?? 0) > 0
   if (!places.some(place => place.named) && !openedHere) {
     const hint = document.createElement('p')
     hint.className = 'hint'
