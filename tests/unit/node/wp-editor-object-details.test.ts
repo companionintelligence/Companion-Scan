@@ -318,10 +318,13 @@ test('a point cloud, a mesh with the capture\'s colours or a drawn splat around 
   assert.equal(withHidden(hide(), () => scannedInView(scene, shot, [splat])), false, 'a hidden splat is not')
 })
 
+/** The words of the module itself. The editor hands in the ones that ask a login first (editor_hub_login.test.ts). */
+const asSaid = async (_status: number, words: string): Promise<string> => words
+
 test('the describe call posts the picture with mode=describe and the label, and reads the answer', async () => {
   let posted: FormData | null = null
   let postedUrl = ''
-  const outcome = await describeObject(new Blob(['jpeg'], { type: 'image/jpeg' }), ' sofa ', '/infer?token=t', async (url, init) => {
+  const outcome = await describeObject(new Blob(['jpeg'], { type: 'image/jpeg' }), ' sofa ', '/infer?token=t', asSaid, async (url, init) => {
     postedUrl = url
     posted = init.body as FormData
     return new Response(JSON.stringify(DESCRIBE_REPLY), { status: 200, headers: { 'Content-Type': 'application/json' } })
@@ -337,16 +340,16 @@ test('the describe call posts the picture with mode=describe and the label, and 
 test('the describe call says why it has nothing: model loading, a timeout, no server, an empty reply', async () => {
   const image = new Blob(['jpeg'])
   const answer = (status: number, body: unknown) => async () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
-  const loading = await describeObject(image, 'lamp', '/infer', answer(503, { error: 'loading', code: 'model-loading' }))
+  const loading = await describeObject(image, 'lamp', '/infer', asSaid, answer(503, { error: 'loading', code: 'model-loading' }))
   assert.equal(loading.ok, false)
   if (!loading.ok) assert.match(loading.message, /still loading/)
-  const slow = await describeObject(image, 'lamp', '/infer', answer(504, { error: 'timeout', code: 'timeout' }))
+  const slow = await describeObject(image, 'lamp', '/infer', asSaid, answer(504, { error: 'timeout', code: 'timeout' }))
   if (!slow.ok) assert.match(slow.message, /took too long/)
-  const offline = await describeObject(image, 'lamp', '/infer', async () => { throw new TypeError('Failed to fetch') })
+  const offline = await describeObject(image, 'lamp', '/infer', asSaid, async () => { throw new TypeError('Failed to fetch') })
   if (!offline.ok) assert.match(offline.message, /Could not reach the server/)
-  const empty = await describeObject(image, 'lamp', '/infer', answer(200, []))
+  const empty = await describeObject(image, 'lamp', '/infer', asSaid, answer(200, []))
   assert.equal(empty.ok, false)
   if (!empty.ok) assert.match(empty.message, /no object/)
-  const old = await describeObject(image, 'lamp', '/infer', answer(400, { error: 'Unknown mode' }))
+  const old = await describeObject(image, 'lamp', '/infer', asSaid, answer(400, { error: 'Unknown mode' }))
   if (!old.ok) assert.match(old.message, /400: Unknown mode/)
 })

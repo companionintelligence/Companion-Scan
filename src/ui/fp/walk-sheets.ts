@@ -38,8 +38,8 @@ export interface ThingsSheetDeps {
   groups(only?: ReadonlySet<string>): WalkThingGroups
   /** Photos taken and not yet named. */
   waiting(): number
-  /** The Scan server can't be reached. */
-  offline(): boolean
+  /** The Scan server can't be reached. `sign-in`: because it wants one first. */
+  offline(): boolean | 'sign-in'
   /** The server's name, as the coach says it. */
   server(): string
   /** Called when the walk's things change; returns the unsubscribe. */
@@ -88,7 +88,8 @@ const rowMenu = (doc: Document, row: WalkThingRow, deps: ThingsSheetDeps): HTMLE
 function thingsBody(doc: Document, deps: ThingsSheetDeps, groups: WalkThingGroups, addThing: () => void): HTMLElement[] {
   const parts: HTMLElement[] = []
   const waiting = deps.waiting()
-  if (deps.offline()) parts.push(fpSheetNote(doc, thingsOffline(deps.server())))
+  const offline = deps.offline()
+  if (offline) parts.push(fpSheetNote(doc, thingsOffline(deps.server(), offline === 'sign-in')))
   else if (waiting > 0) parts.push(fpSheetNote(doc, photosWaiting(waiting)))
   parts.push(h(doc, 'div', 'fp-walk-add', {}, [
     fpSheetNote(doc, WALK_COPY.missing),

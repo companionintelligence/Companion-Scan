@@ -314,12 +314,20 @@ export class FakeElement extends FakeNode {
     this.childNodes.unshift(...adopted)
   }
 
+  before(...nodes: (FakeNode | string)[]): void {
+    this.beside(0, nodes)
+  }
+
   after(...nodes: (FakeNode | string)[]): void {
+    this.beside(1, nodes)
+  }
+
+  private beside(past: 0 | 1, nodes: (FakeNode | string)[]): void {
     const parent = this.parentNode
     if (!parent) return
     const adopted = this.adopt(nodes)
     for (const node of adopted) node.parentNode = parent
-    parent.childNodes.splice(parent.childNodes.indexOf(this) + 1, 0, ...adopted)
+    parent.childNodes.splice(parent.childNodes.indexOf(this) + past, 0, ...adopted)
   }
 
   contains(node: FakeNode | null): boolean {

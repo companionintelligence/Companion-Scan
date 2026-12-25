@@ -10,10 +10,12 @@
 import { ingestBytes, type IngestAnswer, type IngestProgress, type IngestRequest, type IngestSend, type SaveTarget } from '../../capture/ingest-send.ts'
 import type { Project } from '../../world/types.ts'
 import type { LucideName } from '../icons.ts'
+import { loginAsks } from '../server-setting.ts'
 import { backStack, type BackStack } from './back-stack.ts'
 import { fpButton, setButtonUnavailable } from './button.ts'
 import { confirmSheet } from './confirm.ts'
 import { h, iconEl } from './dom.ts'
+import { signInCard } from './failure-text.ts'
 import { openFilmStage, type FilmCamera, type FilmedVideo } from './film-stage.ts'
 import { sendingLine } from './finish-copy.ts'
 import { openMenu } from './menu.ts'
@@ -61,6 +63,8 @@ export interface UploadHost {
   /** The room of that name in that place, made now if it has none (0009's save). Null when it couldn't be written. */
   target(place: Project | null, roomName: string): Promise<SaveTarget | null>
   send(request: IngestRequest, onProgress: IngestProgress): IngestSend
+  /** Signs an app in again where a login in front of the server asks for it (`loginAsks`). `done` runs once it has. */
+  signIn(done: () => void): void
   /** Sent: the room's page opens. */
   sent(result: UploadSent): void
   /** Film now's camera. Left out where this phone can't record a video. */
@@ -107,6 +111,7 @@ interface Chosen {
 
 type Ending =
   | { kind: 'too-big' }
+  | { kind: 'sign-in' }
   | { kind: 'refused', details: string }
   | { kind: 'no-answer' | 'busy', details: string }
 
@@ -323,13 +328,22 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
     const target = await host.target(place, name)
     if (run !== sendRun) return
     if (!target) {
-      finish({ kind: 'no-answer', details: noAnswer(server) })
+      const signIn = await loginAsks(0)
+      if (run === sendRun) finish(signIn ? { kind: 'sign-in' } : { kind: 'no-answer', details: noAnswer(server) })
       return
     }
     place = target.place
     sending = host.send(request(target.areaId, target.place?.projectId ?? null), sendingBar)
     const answer = await sending.answer
     sending = null
+    if (answer.kind === 'refused' || answer.kind === 'not-answering') {
+      const signIn = await loginAsks(answer.status)
+      if (run !== sendRun) return
+      if (signIn) {
+        finish({ kind: 'sign-in' })
+        return
+      }
+    }
     switch (answer.kind) {
       case 'sent':
         busy = false
@@ -486,7 +500,14 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
     } else if (waiting) {
       pins.push(h(doc, 'div', 'fp-upload-bar', {}, [h(doc, 'p', 'fp-progress-meta', { id: 'upload-waiting', role: 'status' }, [UPLOAD_COPY.waiting]), cancelButton]))
     } else if (chosen && ending?.kind !== 'too-big') {
-      if (ending) {
+      if (ending?.kind === 'sign-in') {
+        const card = signInCard(doc, () => host.signIn(() => {
+          ending = null
+          if (page.open) render()
+        }))
+        card.id = 'upload-sign-in'
+        pins.push(card)
+      } else if (ending) {
         const again = ending.kind !== 'refused'
         const card = fpDetailsCard(doc, {
           message: ending.kind === 'refused' ? refusedUpload(kind, server) : ending.kind === 'busy' ? busyServer(server) : noAnswer(server),

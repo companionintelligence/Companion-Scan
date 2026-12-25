@@ -65,6 +65,7 @@ test('the coach\'s sentences are the design\'s, each ending with a period', () =
   assert.equal(COACH_COPY.loading, 'Getting the camera ready. The first time can take a minute.')
   assert.equal(COACH_COPY.complete, 'Looks complete. Finish when you\'re ready.')
   assert.equal(notReachingText('beta-red'), 'Photos for 3D aren\'t reaching beta-red. Check the connection.')
+  assert.equal(notReachingText('beta-red', true), 'Photos for 3D aren\'t reaching beta-red. Sign in after the walk.')
   assert.equal(gapText('left'), 'The floor to your left isn\'t covered yet.')
   assert.equal(gapText('right'), 'The floor to your right isn\'t covered yet.')
   assert.equal(gapText('ahead'), 'The floor ahead isn\'t covered yet.')
@@ -111,6 +112,7 @@ test('section 5\'s order, highest first', () => {
   assert.equal(said({ driftRisk: 'high', catchingUp: true }), COACH_COPY.slowDown)
   assert.equal(said({ catchingUp: true, notReaching: true }), COACH_COPY.catchingUp)
   assert.equal(said({ notReaching: true, walkMs: COACH_LONG_WALK_MS }), notReachingText('beta-red'))
+  assert.equal(said({ notReaching: 'sign-in', walkMs: COACH_LONG_WALK_MS }), notReachingText('beta-red', true))
   assert.equal(said({ walkMs: COACH_LONG_WALK_MS, reflective: true }), COACH_COPY.longWalk)
   assert.equal(said({ verdict: 'needs-review', gap: 'left', reflective: true }), gapText('left'))
   assert.equal(said({ reflective: true, lighting: 'dim' }), COACH_COPY.mirrors)
@@ -317,6 +319,40 @@ test('a frame sent while the back-off of an earlier failure lasts does not start
   watch.observe(streamer({ sent: 4, failed: 1, offline: true }), 2_000)
   assert.equal(watch.state(2_000 + SENDING_STALL_MS, true), 'sending')
   assert.equal(watch.away(true), false, 'the server took a frame')
+})
+
+test('a login in front of the server is told from a server that is away: it is asked once each time the server goes quiet', async () => {
+  const asked: Array<(asks: boolean) => void> = []
+  const watch = new SendingWatch(() => new Promise((answer) => { asked.push(answer) }))
+  const now = () => [watch.away(true), watch.signIn]
+  const answer = async (index: number, asks: boolean): Promise<void> => {
+    asked[index]!(asks)
+    await new Promise((done) => { setImmediate(done) })
+  }
+  watch.observe(streamer({ sent: 3 }), 0)
+  assert.equal(asked.length, 0, 'nothing to ask about while photos go')
+  watch.observe(streamer({ sent: 3, offline: true }), 1_000)
+  watch.observe(streamer({ sent: 3, offline: true }), 9_000)
+  assert.equal(asked.length, 1)
+  assert.deepEqual(now(), [true, false], 'until the login has answered')
+  await answer(0, true)
+  assert.deepEqual(now(), ['sign-in', true])
+  assert.equal(watch.state(1_000 + SENDING_STALL_MS, true), 'not-sending')
+  assert.equal(watch.away(false), true, 'with no connection there is none to sign in over')
+  watch.observe(streamer({ sent: 4 }), 20_000)
+  assert.deepEqual(now(), [false, false], 'after a sign-in photos go again')
+
+  // What it answers about one silence says nothing of the next.
+  watch.observe(streamer({ sent: 4, offline: true }), 30_000)
+  watch.observe(streamer({ sent: 5 }), 31_000)
+  watch.observe(streamer({ sent: 5, offline: true }), 40_000)
+  await answer(1, true)
+  assert.deepEqual(now(), [true, false])
+  await answer(2, false)
+  assert.deepEqual(now(), [true, false])
+  watch.serverChanged()
+  watch.observe(streamer({ sent: 5, signInNeeded: true }), 50_000)
+  assert.deepEqual([watch.state(50_000, true), watch.away(true), watch.signIn], ['not-sending', 'sign-in', true], 'the server\'s own refusal')
 })
 
 test('time the phone spends offline is not counted against the server', () => {

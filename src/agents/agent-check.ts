@@ -5,16 +5,21 @@
  * Every call leaves out cookies, so a sign-in that this page's own session would pass shows up, and goes over the same
  * Streamable HTTP transport an agent uses.
  */
+import { answersWithRedirect } from '../ui/server-setting.ts'
 import { type AgentAccess, readAgentAccess } from './agent-setup.ts'
 import { type McpAnswer, McpCallError, mcpCall } from './mcp-call.ts'
 export { type McpAnswer, McpCallError, mcpCall } from './mcp-call.ts'
 
-/** Asked without cookies, as an agent asks: a sign-in a browser would pass with its own session shows up here. */
+/**
+ * Asked without cookies, as an agent asks: a sign-in a browser would pass with its own session shows up here. A Companion
+ * Hub's login redirects such a request (docs/operations/COMPANION_HUB.md), which is not followed. A phone app's page gets no
+ * answer from it, so the app's own HTTP asks once more.
+ */
 export async function probeAgentAccess(endpoint: string, fetchFn: typeof fetch = fetch): Promise<AgentAccess> {
   try {
-    return await readAgentAccess(await fetchFn(endpoint, { method: 'GET', headers: { Accept: 'text/event-stream' }, credentials: 'omit' }))
+    return await readAgentAccess(await fetchFn(endpoint, { method: 'GET', headers: { Accept: 'text/event-stream' }, credentials: 'omit', redirect: 'manual' }))
   } catch {
-    return 'unreachable'
+    return await answersWithRedirect(endpoint) ? 'sign-in' : 'unreachable'
   }
 }
 

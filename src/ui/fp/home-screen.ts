@@ -15,7 +15,7 @@ import type { RoomTiles } from '../../project/room-plan.ts'
 import { homeThings, thingToCheck, type HomeThing } from '../../project/home-things.ts'
 import type { ServerStages } from '../../shared/server-capabilities.ts'
 import type { PlaceListFailure } from '../../project/frame-sync.ts'
-import { noteServerAnswered, serverAnswered, serverAnsweredAt, serverProblem } from '../../project/server-problem.ts'
+import { noteServerAnswered, serverAnswered, serverAnsweredAt, serverProblem, type ServerProblem } from '../../project/server-problem.ts'
 import type { ServerCheck } from '../server-setting.ts'
 import { canDeletePlace, canEditPlace, createPlace, deletePlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, typeWord, UNASSIGNED_PLACE_ID } from '../../project/place-list.ts'
 import { PLACE_NEEDS_CONNECTION, readCreatedPlace } from '../../project/frame-sync.ts'
@@ -62,6 +62,8 @@ export interface HomeScreenOptions {
    */
   server(): { online: boolean, addressCanChange: boolean, address: string }
   checkServer(): Promise<ServerCheck>
+  /** Signs in again at that server, as Home's card does. `redirected` is `ServerProblem`'s. */
+  signIn?(redirected?: boolean): void
   /** Whether this phone can scan as you walk. */
   live(): boolean
   /** Whether the server builds rooms from Tripod, Video and Photos. */
@@ -203,6 +205,8 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   let check: ServerCheck | null = null
   /** Each place's world, once read; null when it couldn't be read. Absent while unread. */
   const worlds = new Map<string, WorldProject | null>()
+  /** The places whose world was asked for last and met a sign-in. */
+  const signedOutOf = new Set<string>()
   let waiting: WaitingScan[] = []
   let olderIds: string[] = []
   let rebuilds: 'yes' | 'no' | 'unknown' = 'unknown'
@@ -277,9 +281,21 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     return homeFloors(walks, (walk) => floors.of(walk), things.get(place.projectId)?.things ?? [], reading && !planned.has(place.projectId))
   }
 
+  const problemNow = (): ServerProblem | null => {
+    const server = options.server()
+    return serverProblem({
+      noServer: options.noServer(),
+      failure,
+      check,
+      online: server.online,
+      addressCanChange: server.addressCanChange,
+      lastAnswerAt: serverAnsweredAt(server.address),
+      waiting: waiting.some((scan) => scan.sending) ? 0 : waiting.filter((scan) => scan.waits).length,
+    })
+  }
+
   const state = (): HomeState => {
     const place = options.selected()
-    const server = options.server()
     // With places to open and none chosen, Home asks for one: No rooms yet would be said of a place nobody has.
     const choose = place === null && places.length > 0
     const model = choose ? null : modelOf(place)
@@ -288,16 +304,8 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       model,
       offline,
       noServer: options.noServer(),
-      problem: serverProblem({
-        noServer: options.noServer(),
-        failure,
-        check,
-        online: server.online,
-        addressCanChange: server.addressCanChange,
-        lastAnswerAt: serverAnsweredAt(server.address),
-        waiting: waiting.some((scan) => scan.sending) ? 0 : waiting.filter((scan) => scan.waits).length,
-      }),
-      serverAddress: server.address,
+      problem: problemNow(),
+      serverAddress: options.server().address,
       live: options.live(),
       rebuilds,
       serverName: options.serverName(),
@@ -339,11 +347,12 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     const rows = inventory?.projectId === place.projectId ? inventory.rows : null
     const model = roomModel({ place, world: world ?? null, roomId, waiting, inventory: rows, filed: filed(place), stages })
     if (!model) return null
+    const signedOut = problemNow()?.kind === 'sign-in' || signedOutOf.has(place.projectId)
     return {
       model,
       placeName: place.name,
       serverName: options.serverName(),
-      offline: offline || world === null,
+      offline: (offline || world === null) && (signedOut ? 'sign-in' : true),
       thingsLoading,
       canEdit: canEditPlace(place),
       photosOn: options.photosFor3d?.on() ?? false,
@@ -386,6 +395,8 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   const readWorld = async (projectId: string): Promise<void> => {
     const read = await readPlaceWorld(projectId)
     worlds.set(projectId, read.ok ? read.value : null)
+    if (!read.ok && read.problem === 'sign-in') signedOutOf.add(projectId)
+    else signedOutOf.delete(projectId)
   }
 
   const refresh = async (): Promise<void> => {
@@ -802,6 +813,10 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       render()
     }
     return {
+      signIn: () => {
+        const problem = problemNow()
+        options.signIn?.(problem?.kind === 'sign-in' && problem.redirected)
+      },
       lookAround: () => options.openScan?.(place.projectId, lead()),
       share: () => options.share?.(place, lead(), canEditPlace(place)),
       scanAgain: () => {

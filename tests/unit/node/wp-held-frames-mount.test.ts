@@ -388,6 +388,8 @@ test('the words for the stream: a refused start and a start that failed', () => 
   assert.equal(startRefusedNotice({}), null, 'a stop after refused frames')
   assert.equal(startFailedNotice(new SignInRequiredError(401)), null, 'not a server that is down')
   assert.equal(startFailedNotice(new Error('POST /sessions → 500')), '✕ Streaming failed\n• Is the server up?')
+  // A login in front of the server, whose answer a phone's page can't read.
+  assert.equal(startFailedNotice(new TypeError('Failed to fetch'), true), startRefusedNotice({ startRefused: true }))
 })
 
 const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8')
@@ -411,7 +413,7 @@ test('source shape: the scanner says what is not sent, and what waits', () => {
   assert.match(handler, /const refused = startRefusedNotice\(s\)\n +if \(refused\) overlay\.setStatus\(refused, 'sticky'\)/)
   // More's Photos for 3D row says the rest: its line, redrawn on each status.
   assert.match(handler, /walkMore\?\.refresh\(\)/)
-  assert.match(main, /const failed = startFailedNotice\(e\)\n +if \(failed\) overlay\.setStatus\(failed\)/)
+  assert.match(main, /const failed = startFailedNotice\(e, await loginAsks\(0\)\)\n +if \(failed\) overlay\.setStatus\(failed\)/)
   // What the page says after a save is written again once the stream has stopped: the stop keeps frames the first writing missed.
   const remember = main.slice(main.indexOf('function rememberSave('), main.indexOf('function closeWalk('))
   assert.match(remember, /held: keyframes\?\.waiting \?\? 0,/)

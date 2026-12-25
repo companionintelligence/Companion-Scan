@@ -113,6 +113,7 @@ import { foundIn, howSure, LINE_UP_COPY, linedUpWith, lineUpTitle, measureWords,
 import { askThingName } from '../ui/fp/walk-sheets'
 import { EDITOR_HINT_KEY, ROOM_VIEW_HINT_KEY } from '../shared/storage-keys'
 import { SERVER_PROBLEM_COPY, serverProblemText } from '../ui/fp/problem-copy'
+import { failureText } from '../ui/fp/failure-text'
 import { serverName } from '../ui/fp/sign-in-page'
 import { innerBackStack, type BackStack } from '../ui/fp/back-stack.ts'
 import type { ShareHost } from '../ui/fp/share.ts'
@@ -289,7 +290,7 @@ import { jobRequiresScan } from '../world/job-types'
 import { isPlaceholderJobType } from '../shared/placeholder-jobs.ts'
 import { OBJECT_MESH_ENGINES, type ObjectMeshEngine } from '../shared/object-mesh'
 import { isServerSessionId } from '../shared/session-id'
-import { JobRequestRefused, JobRequestUnsent, guidedStatusLine, queueGuidedJobs, refusalError, refusalMessage, serverRefusal, summaryNotQueuedLine, unsentLine } from './guided-workflow'
+import { JobRequestRefused, JobRequestUnsent, guidedStatusLine, queueGuidedJobs, reached, refusalError, refusalMessage, serverRefusal, summaryNotQueuedLine, unsentLine } from './guided-workflow'
 import { requestRevert } from './patch-revert'
 import { ObjectUndoStack, requestObjectRevert, UNDO_COPY, undoLeavesStack, type UndoEntry } from './object-undo'
 import { createSaveRetry } from './save-retry'
@@ -1031,7 +1032,7 @@ const detailsPanel: DetailsPanel = mountDetailsPanel({
   selected: () => selectedTransformTarget ?? editor.selectedObject,
   save: (obj, fields) => saveObjectFields(obj, fields),
   picture: (obj) => objectPicture(obj),
-  describe: (image, label) => describeObject(image, label, withAccessToken('/infer')),
+  describe: (image, label) => describeObject(image, label, withAccessToken('/infer'), failureText),
 })
 /** Its own fields, also under More details: the object's own fields (TAM-6), each edited as its type (./object-fields-panel.ts). */
 const fieldsPanel: OwnFieldsPanel = mountOwnFieldsPanel({
@@ -4828,7 +4829,8 @@ function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; drawing
  * job finishes. Any other line is the panel's own and stays.
  */
 function redrawIfUnsent(statusId: string, redraw: (scanId: string) => Promise<void>, scanId: string): void {
-  if (document.getElementById(statusId)?.textContent === unsentLine(roomServerName())) void redraw(scanId)
+  const shown = document.getElementById(statusId)?.textContent
+  if ([false, true].some((signIn) => shown === unsentLine(roomServerName(), { queued: [], signIn }))) void redraw(scanId)
 }
 
 async function queueFloorPlanJob(): Promise<void> {
@@ -4838,11 +4840,11 @@ async function queueFloorPlanJob(): Promise<void> {
     return
   }
   // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
-  const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
+  const response = await reached(fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify(buildFloorPlanJobRequest(selectedScanId)),
-  }).catch(() => { throw new JobRequestUnsent() })
+  }))
   if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   if (!world.jobs.some((existing) => existing.jobId === job.jobId)) world.jobs.unshift(job)
@@ -5595,11 +5597,11 @@ async function queueSplatToolboxJob(kind: 'train' | 'detect'): Promise<void> {
     ? buildTrainJobRequest(selectedScanId, document.querySelector<HTMLInputElement>('#splat-check-views')?.checked)
     : buildDetectJobRequest(selectedScanId, prompt)
   // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
-  const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
+  const response = await reached(fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify(request),
-  }).catch(() => { throw new JobRequestUnsent() })
+  }))
   if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   world.jobs.unshift(job)
@@ -5621,7 +5623,7 @@ async function queueSenseNovaJob(): Promise<void> {
   const task = (document.getElementById('sensenova-task') as HTMLSelectElement | null)?.value ?? 'recon3d'
   const query = (document.getElementById('sensenova-query') as HTMLInputElement | null)?.value.trim() ?? ''
   // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
-  const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
+  const response = await reached(fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify({
@@ -5629,7 +5631,7 @@ async function queueSenseNovaJob(): Promise<void> {
       scanId: selectedScanId,
       payload: { task, ...(query ? { query } : {}), source: 'viewer-processing-studio', requestedAt: new Date().toISOString() },
     }),
-  }).catch(() => { throw new JobRequestUnsent() })
+  }))
   if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   world.jobs.unshift(job)
@@ -7184,11 +7186,11 @@ const registerProposalHost = {
   queuePhotoCheck: async (scanId: string) => {
     if (!world) return
     // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
-    const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
+    const response = await reached(fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
       body: JSON.stringify({ type: 'place-register', scanId, payload: { method: 'sfm', source: 'viewer', requestedAt: new Date().toISOString() } }),
-    }).catch(() => { throw new JobRequestUnsent() })
+    }))
     if (!response.ok) throw await refusalError(response)
     const job = await response.json() as WorldJob
     if (!world.jobs.some((existing) => existing.jobId === job.jobId)) world.jobs.unshift(job)
@@ -7490,7 +7492,7 @@ async function queueJob(type: WorldJobType | 'memory-summary'): Promise<void> {
   } : type === 'grounded-sam2' ? maskPayload() : {}
   // Asked of the server itself, never kept by the service worker: a job is queued now or not at all. Kept, it would be
   // answered 202, which is no job, then sent only when a page loads again (JobRequestUnsent).
-  const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
+  const response = await reached(fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify({
@@ -7498,7 +7500,7 @@ async function queueJob(type: WorldJobType | 'memory-summary'): Promise<void> {
       scanId: selectedScanId ?? undefined,
       payload: { source: 'viewer', requestedAt: new Date().toISOString(), ...options },
     }),
-  }).catch(() => { throw new JobRequestUnsent() })
+  }))
   // The status rides along, so a guided step can tell a job that needs a credential (401) from a fault. So does whether
   // the sentence is the server's own, which a proxy's error page is not.
   if (!response.ok) {
@@ -8588,7 +8590,7 @@ document.getElementById('btn-queue-job')?.addEventListener('click', () => {
     // The server's sentence says why, such as a scan gone since it was selected or a full queue, under the job select.
     // A proxy's error page while the server is down is no sentence: the button's "Failed" says that much.
     if (error instanceof JobRequestRefused && error.serverSaid) showJobRefusal(error.message)
-    else if (error instanceof JobRequestUnsent) showJobRefusal(unsentLine(roomServerName()))
+    else if (error instanceof JobRequestUnsent) showJobRefusal(unsentLine(roomServerName(), error))
   })
 })
 
@@ -8629,7 +8631,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-workflow]').forEach((button)
     void queueGuidedWorkflow(button.dataset['workflow'] ?? '', button).catch((error) => {
       console.error('[viewer] guided workflow queue failed:', error)
       if (error instanceof JobRequestRefused && error.serverSaid) setGuidedStatus(error.message)
-      else if (error instanceof JobRequestUnsent) setGuidedStatus(unsentLine(roomServerName(), error.queued))
+      else if (error instanceof JobRequestUnsent) setGuidedStatus(unsentLine(roomServerName(), error))
       button.textContent = 'Failed'
       // Back to the button's own word ("Publish"), as queueGuidedWorkflow puts it back after it queued.
       const name = button.dataset['workflow'] ?? ''
@@ -8659,7 +8661,7 @@ document.getElementById('splat-detect-toggle')?.addEventListener('change', (e) =
 document.getElementById('btn-splat-train')?.addEventListener('click', () => {
   void queueSplatToolboxJob('train').catch(error => {
     console.error('[viewer] splat-train queue failed:', error)
-    if (error instanceof JobRequestUnsent) setText('splat-layer-status', unsentLine(roomServerName()))
+    if (error instanceof JobRequestUnsent) setText('splat-layer-status', unsentLine(roomServerName(), error))
     flashButton('btn-splat-train', 'Failed')
   })
 })
@@ -8670,20 +8672,20 @@ document.getElementById('panoptic-objects-toggle')?.addEventListener('change', (
 document.getElementById('btn-splat-detect')?.addEventListener('click', () => {
   void queueSplatToolboxJob('detect').catch(error => {
     console.error('[viewer] splat-detect queue failed:', error)
-    if (error instanceof JobRequestUnsent) setText('splat-detect-status', unsentLine(roomServerName()))
+    if (error instanceof JobRequestUnsent) setText('splat-detect-status', unsentLine(roomServerName(), error))
     flashButton('btn-splat-detect', 'Failed')
   })
 })
 document.getElementById('btn-floor-plan')?.addEventListener('click', () => {
   void queueFloorPlanJob().catch((error) => {
     console.error('[viewer] floor-plan queue failed:', error)
-    setText('floor-plan-status', error instanceof JobRequestUnsent ? unsentLine(roomServerName()) : `Could not queue the floor plan: ${errorMessage(error)}`)
+    setText('floor-plan-status', error instanceof JobRequestUnsent ? unsentLine(roomServerName(), error) : `Could not queue the floor plan: ${errorMessage(error)}`)
     flashButton('btn-floor-plan', 'Failed', 'error')
   })
 })
 document.getElementById('btn-sensenova-run')?.addEventListener('click', () => {
   void queueSenseNovaJob().catch((error) => {
-    setText('sensenova-status', error instanceof JobRequestUnsent ? unsentLine(roomServerName()) : `Could not queue SenseNova: ${errorMessage(error)}`)
+    setText('sensenova-status', error instanceof JobRequestUnsent ? unsentLine(roomServerName(), error) : `Could not queue SenseNova: ${errorMessage(error)}`)
     flashButton('btn-sensenova-run', 'Failed')
   })
 })
@@ -8765,12 +8767,7 @@ const strips = mountToolStrips({
   },
   closeShape: () => void areaMeasure.close(),
   again: () => void askServer(),
-  // The page stays: it holds the edits that wait, which go once there is a sign-in.
-  signIn: () => signInToServer(() => {
-    void askServer()
-    saveRetry.now()
-    settingRetry.now()
-  }),
+  signIn: signInHere,
 })
 
 /** How to look around is said on a first visit, until the view is first moved. */
@@ -9021,7 +9018,7 @@ async function setLook(look: Look): Promise<void> {
       if (look === 'model') await loadModelDots(scan)
       else standSplat(scan, await loadTrainedSplat(scan))
     } catch (error) {
-      say({ message: plainServerError(error, cantReach(roomServerName())), kind: 'err' })
+      void failureText(0, cantReach(roomServerName())).then((why) => say({ message: plainServerError(error, why), kind: 'err' }))
       break
     }
     if (gen !== worldGen || lookAsked !== look) return
@@ -9701,6 +9698,15 @@ async function askServer(): Promise<boolean> {
   return answers
 }
 
+/** Signs in again with the page open: it holds the edits that wait, which go once there is a sign-in. */
+function signInHere(): void {
+  signInToServer(() => {
+    void askServer()
+    saveRetry.now()
+    settingRetry.now()
+  })
+}
+
 function scheduleWorldRefresh(): void {
   if (worldRefreshTimer) return
   worldRefreshTimer = setTimeout(() => {
@@ -10028,7 +10034,7 @@ function mountMacSplatPanel(): void {
       }
     },
     serverFetch: (path, signal) => fetch(withAccessToken(path), { signal }),
-    sendSplat: (upload, ply) => sendDeviceSplat({ upload, ply, url: withAccessToken }),
+    sendSplat: (upload, ply) => sendDeviceSplat({ upload, ply, url: withAccessToken, failed: failureText }),
     showSplat: showMacSplat,
     setSplatVisible: (scanId, visible) => {
       const loaded = macSplats.get(scanId)
@@ -10109,6 +10115,7 @@ async function offerSolvedSplatSend(splat: NativeSplat, status: HTMLElement): Pr
         upload: { scanFile: select.value, trained: 'own-session', background: splat.backgroundSplatCount },
         ply: await readSolvedSplatPly(splat),
         url: apiUrl,
+        failed: failureText,
         fetcher: (input, init) => fetch(input, { ...init, credentials: apiCredentials() }),
       })
       status.textContent = outcome.text
@@ -12214,7 +12221,8 @@ async function makeMore(row: MakeRow): Promise<void> {
     setTimeout(() => void refreshJobs(), 1000)
   } catch (error) {
     // A refusal is thrown as the server's sentence (refusalError, queueJob), with no JSON left for plainServerError to read.
-    sayIfNot(error instanceof JobRequestRefused && error.serverSaid ? error.message : plainServerError(error, `${cantReach(roomServerName())} ${ROOM_COPY.notSaved}`))
+    sayIfNot(error instanceof JobRequestUnsent && error.signIn ? unsentLine(roomServerName(), error)
+      : error instanceof JobRequestRefused && error.serverSaid ? error.message : plainServerError(error, `${cantReach(roomServerName())} ${ROOM_COPY.notSaved}`))
   }
   refreshPanel()
 }
@@ -12758,6 +12766,7 @@ function openShareSheet(from: Pick<ShareHost, 'scanId' | 'askHref'>, stack?: Bac
         headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...noQueueHeaders() },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }).catch(() => null),
+      signIn: signInHere,
     }, stack)
   }).catch(() => say({ message: cantReach(roomServerName()), kind: 'err' }))
 }

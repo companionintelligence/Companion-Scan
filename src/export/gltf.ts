@@ -47,6 +47,7 @@ import type { Pose, SceneCapability } from '../ar/provider'
 import { isQueuedOffline } from '../shared/offline-queue.ts'
 import { SIGN_IN_STATUSES, holdScanUpload, tagQueuedScan } from '../page-upload-queue.ts'
 import { showQueueNotice } from '../ui/queue-notice.ts'
+import { loginAsks } from '../ui/server-setting.ts'
 import type { ScanProvenance } from '../shared/provenance'
 import type { ScanEntry } from '../project/project-store'
 import type { GeoFix } from '../geo/geo-tracker'
@@ -792,7 +793,8 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     syncPointStatus = result.syncPointStatus
     uploadOutcome = result.outcome
     keptOnDevice = result.keptOnDevice ?? false
-    heldForSignIn = result.heldForSignIn === true
+    // What it waits for can be the login in front of the server, whose answer looks like none.
+    heldForSignIn = result.heldForSignIn === true || (uploadOutcome === 'queued-offline' && await loginAsks(0))
     if (uploadedFilename) tellUploadListeners(uploadedFilename, objectIds)
   }
   return {
