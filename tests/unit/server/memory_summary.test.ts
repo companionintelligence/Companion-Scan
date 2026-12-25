@@ -148,6 +148,9 @@ test('a Memory job reads the name of the room its scan is filed under from the P
     const { readPlace: _unused, ...noPlace } = args
     world.scans = [filed]
     assert.equal((await memorySnapshot(noPlace)).room, null)
+    // Nor does a Places registry that cannot be read: the job goes on with no room, as it did before rooms were read.
+    const unreadable = { ...args, readPlace: async () => { throw new Error('The Places registry could not be read') } }
+    assert.equal((await memorySnapshot(unreadable)).room, null)
   } finally { await fs.rm(scansDir, { recursive: true }) }
 })
 

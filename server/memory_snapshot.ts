@@ -55,9 +55,11 @@ async function readSnapshot(job: MemoryJob) {
   const edits = scanObjectEdits(world, scan)
   const geoPose = scanGeoPoseOf(world, scan)
   // The room it is filed under, by its name in the Place: a walk's own name is its file's (server/memory_push.ts memoryScanName).
-  const area = scan.areaId && world.projectId && job.readPlace
-    ? (await job.readPlace(world.projectId))?.areas?.find(row => row.areaId === scan.areaId) ?? null
+  // A Places registry that cannot be read names no room. The scan then goes as it went before its room was read.
+  const filedIn = scan.areaId && world.projectId && job.readPlace
+    ? await job.readPlace(world.projectId).catch(() => null)
     : null
+  const area = filedIn?.areas?.find(row => row.areaId === scan.areaId) ?? null
   const room = area ? { areaId: area.areaId, name: area.name } : null
   const revision = createHash('sha256').update(text).update(JSON.stringify([
     world.worldId, world.projectId, scan, place, edits.scanRevision, [...edits.byKey], edits.added, geoPose, photos, room,
