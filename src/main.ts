@@ -1168,7 +1168,8 @@ async function main() {
   let photosPaused = false
   // Set while Stop saves: no new capture, tag or autosave joins a scan that is being saved.
   let endingScan = false
-  let finishDraft: { name: string; place: Project | null } | null = null
+  // What a Finish sheet left without a save had: the next Finish of the walk opens with it. A null name is a suggestion.
+  let finishDraft: { name: string | null; place: Project | null } | null = null
   let clearPhoneReview: (() => void) | undefined
   type SaveReview = { sync: ReviewedSync; current(): boolean; invalid: boolean; receipt?: SavedScan['syncPointStatus'] }
   /** The Finish sheet (A15, then A17 while it saves) while it is up. */
@@ -2926,8 +2927,10 @@ async function main() {
       },
       discard: () => { void askDiscard() },
       stop: () => { void endWalk() },
-      closed: () => {
+      closed: (draft) => {
         if (finishSheet === sheet) finishSheet = null
+        // Keep scanning or Back: the next Finish opens with the name typed and the Place picked here.
+        if (!endingScan && draft) finishDraft = { name: draft.name, place }
         // Keep scanning: the walk goes on. With AR stopped there is nothing to capture, so auto-capture stays paused.
         if (!endingScan && !arStopped) locationWatch.review(false)
         if (!endingScan) autoCapture.paused = arStopped
