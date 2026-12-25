@@ -459,10 +459,10 @@ export class GeoTracker {
   /**
    * Where a new place is made: this page's fix, or else the one this tab's last walk kept in sessionStorage, while that
    * walk ended at most {@link PLACE_FIX_MAX_AGE_MS} ago. A walk ends with the page reloaded and nothing watches the
-   * position on Home, so without the kept fix a place made right after a walk had none. `walkEndedAt` is when the last
-   * walk ended, epoch ms (SCAN_ENDED_AT_KEY). An end from before the fix was read, or after now, is not that walk's, and
-   * the limit then counts from the fix itself. The kept fix's bearing is left out, as start() leaves it out: it is where
-   * the phone pointed in an earlier page load.
+   * position on Home, so without the kept fix a place made right after a walk had none. `walkEndedAt` is when this tab's
+   * last walk ended, epoch ms (WALK_ENDED_SESSION_KEY). An end from before the fix was read or after now is not that
+   * walk's. The limit then counts from the fix itself. The kept fix's bearing is left out, as start() leaves it out: it
+   * is where the phone pointed in an earlier page load.
    */
   placeFix(walkEndedAt = 0): GeoFix | null {
     const own = this.snapshot()
@@ -483,10 +483,10 @@ export class GeoTracker {
   }
 
   /**
-   * Called as a walk ends, with when the walk before it ended (epoch ms, SCAN_ENDED_AT_KEY). A fix this tab kept from
-   * before then is an earlier walk's, so this walk found no position. It is dropped: placeFix would otherwise count it
-   * from this walk's end and make a new place where the earlier walk was. A fix this walk read is kept, also one read
-   * before a reload in the middle of the walk.
+   * Called as a walk ends, with when the walk before it in this tab ended (epoch ms, WALK_ENDED_SESSION_KEY). A fix
+   * this tab kept from before then is an earlier walk's, so this walk found no position. It is dropped: placeFix would
+   * otherwise count it from this walk's end and make a new place where the earlier walk was. A fix this walk read is
+   * kept, also one read before a reload in the middle of the walk.
    */
   forgetEarlierWalkFix(previousWalkEndedAt: number): void {
     try {

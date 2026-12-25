@@ -220,7 +220,7 @@ import { signInHref } from './shared/sign-in-link.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
 import { checkServer } from './ui/server-setting.ts'
 import { appShell, headsetGuidance, isPicoHeadset, picoBrowserUrl } from './ui/platform-advice.ts'
-import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, TRIPOD_SEEN_KEY, UPLOADED_TAGS_KEY } from './shared/storage-keys'
+import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, TRIPOD_SEEN_KEY, UPLOADED_TAGS_KEY, WALK_ENDED_SESSION_KEY } from './shared/storage-keys'
 import { foldedTagScans, keptFactsLine, sendTagEdit, tagEditOf, UploadedTags, type TagChange, type TagEditSender } from './scene/uploaded-tags.ts'
 import { hasDebugFlag } from './shared/debug-flags'
 import { formatPoseDelta, poseDelta } from './capture/pose-delta'
@@ -995,11 +995,25 @@ async function main() {
     geoTracker.setAddressLookup(null)
     readAddressLookup()
   })
-  newPlaceFix = () => geoTracker.placeFix(readScanEndedAt())
-  /** Marks the walk ended. A fix this tab kept from before the last walk ended is an earlier walk's, and goes first. */
+  // Whether location is allowed now, as locationAllowed reads it, kept current because New place asks without waiting. A fix
+  // the last walk kept is not used once the person has taken location away. Unknown counts as no.
+  let locationGranted = false
+  void Promise.resolve()
+    .then(() => navigator.permissions?.query({ name: 'geolocation' }))
+    .then((status) => {
+      if (!status) return
+      const read = (): void => { locationGranted = status.state === 'granted' }
+      read()
+      status.addEventListener('change', read)
+    })
+    .catch(() => { locationGranted = false })
+  // Counted from this tab's last walk: the kept fix is this tab's, while SCAN_ENDED_AT_KEY is written by every tab.
+  newPlaceFix = () => (locationGranted ? geoTracker.placeFix(readWalkEndedHere()) : geoTracker.snapshot())
+  /** Marks the walk ended. A fix this tab kept from before its last walk ended is an earlier walk's. It goes first. */
   const markWalkEnded = (): void => {
-    geoTracker.forgetEarlierWalkFix(readScanEndedAt())
+    geoTracker.forgetEarlierWalkFix(readWalkEndedHere())
     markScanEnded()
+    markWalkEndedHere()
   }
   // What this walk records of where it is and which way it faces (src/geo/session-seed.ts): the best fix of its first minute and the
   // session's true bearing from steady compass samples, written beside the scan in place of the one snapshot an export took.
@@ -4784,6 +4798,23 @@ function markScanEnded(): void {
     localStorage.setItem(SCAN_ENDED_AT_KEY, String(Date.now()))
   } catch (e) {
     console.warn('[end scan] could not record the end; the next start may resume this scan', e)
+  }
+}
+
+/** When a walk last ended in this tab (WALK_ENDED_SESSION_KEY), which the fix it kept counts from. 0 when never, or unreadable. */
+function readWalkEndedHere(): number {
+  try {
+    return Number(sessionStorage.getItem(WALK_ENDED_SESSION_KEY)) || 0
+  } catch {
+    return 0
+  }
+}
+
+function markWalkEndedHere(): void {
+  try {
+    sessionStorage.setItem(WALK_ENDED_SESSION_KEY, String(Date.now()))
+  } catch {
+    // The fix this walk kept then counts from when it was read.
   }
 }
 

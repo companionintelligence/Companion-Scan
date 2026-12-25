@@ -130,11 +130,29 @@ test('as a walk ends, a fix it read is kept: in this page, before a reload in th
 
 test('the scanner counts the kept fix from the last walk\'s end, and both walk ends drop an earlier walk\'s fix first', () => {
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
-  assert(main.includes('newPlaceFix = () => geoTracker.placeFix(readScanEndedAt())'))
-  assert(main.includes('  const markWalkEnded = (): void => {\n    geoTracker.forgetEarlierWalkFix(readScanEndedAt())\n    markScanEnded()\n  }\n'))
-  // Keeping a walk (closeWalk) and discarding one both end it here, and nothing else marks a walk ended.
+  assert(main.includes('newPlaceFix = () => (locationGranted ? geoTracker.placeFix(readWalkEndedHere()) : geoTracker.snapshot())'))
+  assert(main.includes('  const markWalkEnded = (): void => {\n    geoTracker.forgetEarlierWalkFix(readWalkEndedHere())\n    markScanEnded()\n    markWalkEndedHere()\n  }\n'))
+  // Keeping a walk (closeWalk) and discarding one both end it here. Nothing else marks a walk ended.
   assert.equal(main.match(/if \(!readOnlyScanner\) markWalkEnded\(\)\n/g)?.length, 2)
   assert.equal(main.match(/\bmarkScanEnded\(\)/g)?.length, 2, 'its definition and markWalkEnded')
+  assert.equal(main.match(/\bmarkWalkEndedHere\(\)/g)?.length, 2, 'its definition and markWalkEnded')
+})
+
+test('the walk end the kept fix counts from is this tab\'s, since the fix is too: a walk ended in another tab does not stretch it', () => {
+  // SCAN_ENDED_AT_KEY is in localStorage, which every tab of the device shares. Read for the kept fix, another tab's walk
+  // ending would put a new place where this tab walked an hour ago, or drop the fix this tab's walk is reading.
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  assert(!/placeFix\(readScanEndedAt\(\)\)|forgetEarlierWalkFix\(readScanEndedAt\(\)\)/.test(main))
+  assert(main.includes('return Number(sessionStorage.getItem(WALK_ENDED_SESSION_KEY)) || 0'))
+  assert(main.includes('sessionStorage.setItem(WALK_ENDED_SESSION_KEY, String(Date.now()))'))
+})
+
+test('the kept fix places a new place only while location is still allowed, the page\'s own fix also when it is not', () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  assert(main.includes(".then(() => navigator.permissions?.query({ name: 'geolocation' }))"))
+  assert(main.includes("const read = (): void => { locationGranted = status.state === 'granted' }"))
+  assert(main.includes("status.addEventListener('change', read)"))
+  assert(main.includes('(locationGranted ? geoTracker.placeFix(readWalkEndedHere()) : geoTracker.snapshot())'))
 })
 
 test('a fix of this page wins over the kept one', async (t) => {
