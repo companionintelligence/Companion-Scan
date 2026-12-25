@@ -122,7 +122,8 @@ test('a stale sighting or revoked read loses its controls before any selection',
   await expect(fold).toContainText('Later only')
   await page.route('**' + path, route => route.fulfill({ status: 403, json: {} }))
   await fold.getByRole('button', { name: 'Later · Table' }).click()
-  await expect(fold).toContainText('editor access')
+  // The sample server has sign-in off (whoami is a 404) and the page opened with no link.
+  await expect(fold).toContainText('Can edit link')
   await expect(fold.locator('article')).toHaveCount(0)
   await expect(page.locator('.label3d.is-picked:visible')).toHaveCount(0)
 })
