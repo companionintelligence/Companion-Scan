@@ -418,7 +418,7 @@ photo method (its `score` is the share of the scan's photographs that found thei
 because that method has no composite score and a made-up one would claim something nothing
 measured). A patch without a method is the wall match's.
 
-There is no Undo button. The check keeps the scan's placement from before
+The card has no Undo button. The check keeps the scan's placement from before
 (`moving.localToWorld` in the artifact), the sidecar keeps the capture's own
 calibration, and the Edit gizmo can move the scan back; running the check again
 afterwards proposes from where the scan now is.
