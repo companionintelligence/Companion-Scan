@@ -191,6 +191,32 @@ class WebPairingTest {
         }
     }
 
+    /** A Companion Hub's login redirects the join. A new QR would end the same way, so then the panel names Use phone instead. */
+    @Test fun onlyALoginInFrontOfTheServerPointsToUsePhone() {
+        fun answered(status: Int): String {
+            pairing.enter()
+            pairing.review(PairInvite.fromQr(link))
+            server.enqueue(MockResponse().setResponseCode(status).setHeader("Location", "$origin/api/auth/edge-sso"))
+            pairing.confirm()
+            assertEquals(WebPairing.Step.ENTRY, pairing.step)
+            val asked = server.takeRequest()
+            assertEquals("/authenticate/pair/join", asked.path)
+            assertNull(asked.getHeader("Authorization"))
+            return views.last().message
+        }
+        val redirects = listOf(302, 303, 307, 308)
+        for (status in redirects) assertEquals("$status", WebPairing.LOGIN_IN_FRONT, answered(status))
+        for (part in listOf("a login in front", "Companion Hub", "Use phone")) assertTrue(part, WebPairing.LOGIN_IN_FRONT.contains(part))
+        val refusals = listOf(400, 401, 403, 404, 500)
+        for (status in refusals) {
+            val message = answered(status)
+            assertTrue("$status: $message", message.contains("new QR"))
+            assertFalse("$status: $message", message.contains("Use phone"))
+        }
+        assertEquals("No redirect is followed", redirects.size + refusals.size, server.requestCount)
+        assertNull(session)
+    }
+
     @Test fun aManualCodeIsNormalizedAndNeitherAJoinNorAPollFollowsRedirects() {
         pairing.review(PairInvite.fromCode(origin, "abcd-efjk"))
         server.enqueue(MockResponse().setResponseCode(307).setHeader("Location", "$origin/unrelated"))

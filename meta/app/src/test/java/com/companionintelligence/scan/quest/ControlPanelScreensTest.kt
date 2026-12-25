@@ -608,6 +608,30 @@ class ControlPanelScreensTest {
         assertEquals(listOf("open account", "cancel sign-in"), calls)
     }
 
+    /** A Companion Hub's login turns a QR and a code away. The page says who Use phone is for, before a try and after one. */
+    @Test
+    fun pairingPointsToUsePhoneForAScanServerOnACompanionHub() {
+        val calls = mutableListOf<String>()
+        val context = context()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(context, settings(context, ""))
+        panel.render(PanelStatus.snapshot(PanelFixtures.noServer()))
+        panel.openPairing("")
+        panel.renderPairing(WebPairing.View(WebPairing.Step.ENTRY, "Open Companion Scan on your computer."))
+        lay(root)
+        val heading = shown<android.widget.TextView>(root).single { it.text.contains("Companion Hub") }
+        assertTrue("The heading over Use phone", heading.parent === button(root, "Use phone").parent)
+        assertEquals("One line, so the page keeps its layout", 1, heading.lineCount)
+        panel.renderPairing(WebPairing.View(WebPairing.Step.ENTRY, WebPairing.LOGIN_IN_FRONT))
+        lay(root)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.toString() == WebPairing.LOGIN_IN_FRONT })
+        val page = shown<ScrollView>(root).single()
+        assertTrue("Use phone stays in view", page.getChildAt(0).height <= page.height)
+        press(root, "Use phone")
+        assertEquals(ControlPanel.Page.ACCOUNT, panel.shownPage)
+        assertEquals(listOf("open account"), calls)
+    }
+
     @Test
     fun webPairingBeforePanelCreationKeepsTheEntryAndAllowsManualSignInWithoutScanning() {
         val context = context()
@@ -717,6 +741,7 @@ class ControlPanelScreensTest {
         val welcome = shown<ScrollView>(root).single()
         assertTrue("Both choices fit", welcome.getChildAt(0).height <= welcome.height)
         assertTrue(shown<EditText>(root).isEmpty())
+        screen("10e-login-in-front", WebPairing.View(WebPairing.Step.ENTRY, WebPairing.LOGIN_IN_FRONT))
         press(root, "Scan QR")
         screen("10a-reading", WebPairing.View(WebPairing.Step.READING, "Look at the QR on your computer. Keep the code in view above this panel. Images stay on this headset and are never saved."))
         assertTrue(shown<EditText>(root).isEmpty())
