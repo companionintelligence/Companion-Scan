@@ -11,6 +11,7 @@ import {
   downloadFiles, helperLink, jobWatcher, linkMember, linkToken, placeWorld, queueFullWaitMs, roleLink, type DownloadFile, type JobWatch,
   type PlaceShare,
 } from '../../project/share-model.ts'
+import { openBundlePage } from '../../shared/api-base.ts'
 import { downloadFile } from '../../shared/download-file.ts'
 import type { WorldJob, WorldJobType, WorldProject } from '../../world/types.ts'
 import { openAskPage } from './ask-ai.ts'
@@ -262,7 +263,8 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
       const ask = fpRow(doc, { title: askTitle(placeName), icon: 'message-circle-question', trailing: { kind: 'chevron' }, onClick: () => {
         sheet.close()
         if (host.askHref) {
-          doc.defaultView?.open(host.askHref, '_blank', 'noopener')
+          // In the app the page opens in the editor's place. Its Back link opens the editor again (agents-page.ts).
+          openBundlePage(doc.defaultView, host.askHref)
           return
         }
         // Opened again once the page's own step back is done: a layer opened inside it would be closed by it.

@@ -20,6 +20,7 @@ import {
   isCapacitorShell,
   isDesktopShell,
   isNativeShell,
+  openBundlePage,
   parseServerAddress,
   resolveApiCredentials,
   resolveApiUrl,
@@ -168,6 +169,22 @@ for (const shell of ['capacitor', 'tauri'] as const) {
     })
   })
 }
+
+test('a page of the bundle opens in a tab of its own in a browser and in place of the page on screen in a shell', () => {
+  for (const shell of ['browser', 'capacitor', 'tauri'] as const) {
+    asPage(shell, () => {
+      const calls: string[] = []
+      const view = {
+        open: (url: string, target: string, features: string) => { calls.push(`open ${url} ${target} ${features}`); return null },
+        location: { assign: (url: string) => { calls.push(`assign ${url}`) } },
+      } as unknown as Pick<Window, 'open' | 'location'>
+      openBundlePage(view, '/agents.html?world=project-home')
+      const opened = shell === 'browser' ? 'open /agents.html?world=project-home _blank noopener' : 'assign /agents.html?world=project-home'
+      assert.deepEqual(calls, [opened], shell)
+    })
+  }
+  asPage('tauri', () => { openBundlePage(null, '/agents.html') })
+})
 
 test('a saved value that no longer parses counts as no server', () => {
   asPage('capacitor', (storage) => {

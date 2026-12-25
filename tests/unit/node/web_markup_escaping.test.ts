@@ -120,5 +120,6 @@ test('only an http or https address has a reach and the Share sheet opens no Mem
   // The server knows only Memory's API address, not a page for the scan, so Share has no button that opens it.
   const share = read('src/ui/fp/share.ts')
   assert.doesNotMatch(share, /addressReach|reachOf|openInMemory/)
-  assert.deepEqual(share.match(/defaultView\?\.open\([^)]*\)/g), ["defaultView?.open(host.askHref, '_blank', 'noopener')"], 'the only window Share opens is Ask an AI')
+  assert.doesNotMatch(share, /\.open\(/, 'Share opens no window itself')
+  assert.deepEqual(share.match(/openBundlePage\([^)]*\)/g), ['openBundlePage(doc.defaultView, host.askHref)'], 'the only page Share opens is Ask an AI')
 })
