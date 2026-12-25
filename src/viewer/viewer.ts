@@ -2236,17 +2236,20 @@ function showNoScans(): void {
 
 /**
  * The server's places for the menu, read again after a place that didn't open: the load reads them with its record.
- * A record that didn't come takes them with it.
+ * A record that didn't come takes them with it. A read that fails keeps what the menu listed before, so a server that
+ * stopped answering during a switch leaves the places it listed.
  */
 async function listPlacesAfter(gen: number): Promise<void> {
   const [locations, projects] = await Promise.all([
     fetchJson<ProjectLocationEntry[]>('/project-locations').catch(() => null),
-    fetchJson<Project[]>('/projects').catch(() => []),
+    fetchJson<Project[]>('/projects').catch(() => null),
   ])
   if (gen !== worldGen) return
-  projectLocations = locations ?? []
-  placesListed = locations !== null
-  knownProjects = projects
+  if (locations !== null) {
+    projectLocations = locations
+    placesListed = true
+  } else if (projectLocations.length === 0) placesListed = false
+  if (projects !== null) knownProjects = projects
   renderPlaceMenu()
 }
 
@@ -3360,6 +3363,8 @@ async function loadScanIntoWorld(scan: ScanManifest, target: THREE.Scene, drawn?
   const tell = (): void => {
     if (told) return
     told = true
+    // Something is in the view now, so how to look around is said if it waited (endHint(false)).
+    hintAgain()
     drawn?.()
   }
   // A queued load can start after the Place it was queued for has been left. Its status line
@@ -8687,14 +8692,30 @@ const strips = mountToolStrips({
 
 /** How to look around is said on a first visit, until the view is first moved. */
 let hinting = DESK_ON && !hintSeen(EDITOR_HINT_KEY)
+/** The hint waits while the view has nothing to look around in (endHint(false)). The next scan drawn says it (hintAgain). */
+let hintWaits = false
 strips.hint(hinting)
 
-/** `seen` is false where there was nothing to look around in: the next visit says it again. */
+/**
+ * `seen` is false where there is nothing to look around in: the hint waits, unseen, for a view with something in it. A
+ * drag of a view the hint isn't over doesn't count as seeing it.
+ */
 function endHint(seen = true): void {
   if (!hinting) return
-  hinting = false
-  if (seen) markHintSeen(EDITOR_HINT_KEY)
+  if (!seen) hintWaits = true
+  else if (hintWaits) return
+  else {
+    hinting = false
+    markHintSeen(EDITOR_HINT_KEY)
+  }
   strips.hint(false)
+}
+
+/** A scan is drawn: a hint that waited for something to look around in is said. */
+function hintAgain(): void {
+  if (!hinting || !hintWaits) return
+  hintWaits = false
+  strips.hint(true)
 }
 
 /** The row of tools as they stand and the strip of the one in use. */
@@ -12625,7 +12646,9 @@ async function placingPhoto(objectId: string): Promise<PlacingPhoto | null> {
  */
 /** Share (A29, ../ui/fp/share.ts). Loaded when it is first asked for. */
 function openShareSheet(from: Pick<ShareHost, 'scanId' | 'askHref'>, stack?: BackStack): void {
-  if (!world) return
+  // While a switch waits for its record (or after it failed) `world` is the Place left, whose links would go out under
+  // the new Place's name. A page that names no Place reads its world with none (placeRead null), so it still shares.
+  if (!world || placeRead !== activeProjectId) return
   const { shareSlug } = world
   const serverUrl = new URL(apiUrl('/'), location.href).href
   void import('../ui/fp/share').then(({ openShare }) => {
