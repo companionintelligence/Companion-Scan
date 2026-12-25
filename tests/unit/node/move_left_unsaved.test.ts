@@ -22,23 +22,29 @@ function viewerFunction(name: string): string {
   return stripTypeScriptTypes(VIEWER.slice(from + 1, VIEWER.indexOf('\n}\n', from) + 3))
 }
 
-/** endMove with a move under way on `target`, unsaved: what the tracker and the view were told. */
-function endWith(how: 'back' | 'leave', kind: 'move' | 'lineup'): string[] {
+/**
+ * endMove with a move under way on `target`, unsaved: what the tracker and the view were told. `start` is where the move
+ * began when the target had a move not saved then (startMove's unsavedAt).
+ */
+function endWith(how: 'back' | 'leave', kind: 'move' | 'lineup', start: number[] | null = null, unsaved = true): string[] {
   const calls: string[] = []
   const target = { name: 'Table' }
   const stitch = {
-    isUnsaved: (node: unknown) => node === target,
+    isUnsaved: (node: unknown) => unsaved && node === target,
     restore: (node: { name: string }) => calls.push(`restore ${node.name}`),
     setSeeThrough: (scanId: string) => calls.push(`see-through ${scanId}`),
+    moveAttached: (matrix: number[]) => calls.push(`attached to ${matrix.join(',')}`) > 0,
+    refresh: () => calls.push('refresh'),
   }
   const end = new Function(
-    'selectedTransformTarget', 'floorHandles', 'moveMode', 'stitch', 'setPlan', 'drawPicked', 'calls',
-    `let doing = ${JSON.stringify({ kind, scanId: 'scan-a', ghost: false, plan: false })}
+    'selectedTransformTarget', 'floorHandles', 'moveMode', 'stitch', 'setPlan', 'drawPicked', 'applyMatrix', 'transformControls', 'calls',
+    `let doing = ${JSON.stringify({ kind, scanId: 'scan-a', ghost: false, plan: false, start })}
     ${viewerFunction('endMove')}
     return endMove`,
   )(
     target, { cancelDrag: () => calls.push('drag cancelled'), hide: () => {} }, { exit: () => calls.push('banner exit') }, stitch,
-    () => {}, () => calls.push('drawn'), calls,
+    () => {}, () => calls.push('drawn'), (node: { name: string }, matrix: number[]) => calls.push(`${node.name} to ${matrix.join(',')}`),
+    { dispatchEvent: (event: { type: string }) => calls.push(event.type) }, calls,
   ) as (how: 'back' | 'leave') => void
   end(how)
   return calls
@@ -48,6 +54,18 @@ test('leaving a move keeps the moved thing where it is, unsaved; going back puts
   assert.deepEqual(endWith('leave', 'move'), ['banner exit', 'drawn'])
   assert.deepEqual(endWith('leave', 'lineup'), ['banner exit', 'see-through scan-a', 'drawn'])
   assert.deepEqual(endWith('back', 'move'), ['drag cancelled', 'banner exit', 'restore Table', 'drawn'])
+})
+
+test('Cancel on a move of something left moved and not saved puts it back where this move began, not where it was saved', () => {
+  assert.deepEqual(endWith('back', 'move', [1, 2]), ['drag cancelled', 'banner exit', 'Table to 1,2', 'objectChange', 'refresh', 'drawn'])
+  assert.deepEqual(endWith('back', 'lineup', [3, 4]), ['drag cancelled', 'banner exit', 'attached to 3,4', 'see-through scan-a', 'drawn'])
+  // Discard changes or Save during this move left nothing unsaved: Cancel does not bring the earlier move back.
+  assert.deepEqual(endWith('back', 'move', [1, 2], false), ['drag cancelled', 'banner exit', 'drawn'])
+  assert.deepEqual(endWith('back', 'lineup', [3, 4], false), ['drag cancelled', 'banner exit', 'see-through scan-a', 'drawn'])
+  assert.deepEqual(endWith('back', 'move', null, false), ['drag cancelled', 'banner exit', 'drawn'], 'nothing to put back')
+  // startMove and startLineUp note where it was when it had such a move.
+  assert.match(viewerFunction('startMove'), /\n {4}start: unsavedAt\(node\),\n/)
+  assert.match(viewerFunction('startLineUp'), /\n {4}start: unsavedAt\(loaded\.root\),\n/)
 })
 
 test('a room, a scan, a thing or Place settings opened from the side panel leaves the move under way, not back', () => {
