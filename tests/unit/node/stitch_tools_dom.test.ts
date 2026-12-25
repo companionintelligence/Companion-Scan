@@ -19,6 +19,7 @@ import { twoPointToProjectTransform, composeYUpTransform } from '../../../src/wo
 import { PLACEMENT_SCALE_MAX, PLACEMENT_SCALE_MIN, buildRevertPatch, checkPlacementMatrix, normaliseZeros, placementTransform, planRevert, stampFirstSightPlacements } from '../../../src/world/scan-placement.ts'
 import { createStitchTools, type NeighbourMatchRefused, type NeighbourProposal, type StitchHost, type StitchTools } from '../../../src/viewer/stitch-tools.ts'
 import { createServerNeighbourMatch } from '../../../src/viewer/neighbour-match.ts'
+import { scanLinedUp } from '../../../src/project/home-model.ts'
 import type { NeighbourMatchAnswer, NeighbourMatchRequest } from '../../../src/world/neighbour-match.ts'
 import { matrixOf, type GizmoLike } from '../../../src/viewer/stitch-session.ts'
 import { PendingSaves, SceneEditor, unsavedChanges, type ViewMode } from '../../../src/viewer/editor.ts'
@@ -1668,9 +1669,10 @@ test('a match that would leave the scan where it is says it already lines up, wi
   sameMatrix(rootMatrix(r), nudged, 'and the scan has not moved')
 })
 
-test('a match whose move is too small to measure says it already lines up and leaves the scan where it is', async () => {
+test('a match whose move is too small to measure says a room that is lined up already lines up and leaves it where it is', async () => {
   const r = rig()
   r.select('scan-a')
+  assert.equal(scanLinedUp(r.world.scans[0]!, r.world), true, 'the rig\'s scan is calibrated, so lined up')
   const here = rootMatrix(r)
   const closeBy = [...here]
   closeBy[12] += 0.0098
@@ -1681,6 +1683,27 @@ test('a match whose move is too small to measure says it already lines up and le
   assert.equal(el(r, 'stitch-proposal').hidden, true, 'nothing to accept')
   assert.equal(r.tools.unsavedCount(), 0, 'and nothing to save')
   sameMatrix(rootMatrix(r), here, 'the scan has not moved')
+})
+
+test('a room not lined up yet is offered the small move all the same: Accept match lines it up', async () => {
+  const r = rig(['scan-a'], { 'scan-a': { calibrationStatus: 'uncalibrated' } })
+  r.select('scan-a')
+  const scan = r.world.scans[0]!
+  assert.equal(scanLinedUp(scan, r.world), false, 'not lined up yet')
+  const closeBy = [...rootMatrix(r)]
+  closeBy[12] += 0.0098
+  r.tools.setNeighbourMatch(provider(async () => ({ matrix: closeBy, label: 'a match to "Kitchen"', move: 'Moves it 1 cm and turns it 0.1°.', fit: KITCHEN_FIT, linedUp: true })).source)
+  el(r, 'stitch-match').click()
+  await settle()
+  assert.equal(el(r, 'stitch-status').textContent, 'Placed by a match to "Kitchen". Not saved yet.')
+  assert.equal(el(r, 'stitch-proposal').hidden, false, 'Accept is offered')
+  sameMatrix(rootMatrix(r), closeBy, 'the match is on the scan')
+  el(r, 'stitch-proposal-accept').click()
+  await settle()
+  assert.equal(r.calls.post.length, 1)
+  assert.deepEqual(r.calls.post[0]!.transform, placementTransform(closeBy), 'saved where the match put it')
+  assert.equal(el(r, 'stitch-status').textContent, 'Match saved.')
+  assert.equal(scanLinedUp(scan, r.world), true, 'and the room is lined up, as Home and the Scans tab say it')
 })
 
 test('a loose fit still offers a move a person can see: its RMS gap counts up to 2 cm, so a 4.5 cm move can be accepted', async () => {

@@ -73,6 +73,7 @@ import {
   type NudgeAxis,
   type SnapMode,
 } from './transform-tools.ts'
+import { scanLinedUp } from '../project/home-model.ts'
 import { matchingTo, matchTo } from '../ui/fp/view-copy.ts'
 import { checkPlacementMatrix, liveScanPlacementPatches, placementTransform } from '../world/scan-placement.ts'
 import type { EditPatch, ScanManifest, WorldProject } from '../world/types.ts'
@@ -88,7 +89,10 @@ export interface NeighbourProposal {
   fit?: string
   /** The scan it was matched to, when there is one: the match is offered only while that scan is drawn where it was then. */
   reference?: NeighbourReference
-  /** The move is too small for the match to measure (src/world/neighbour-match.ts `alreadyLinedUp`): there is nothing to place. */
+  /**
+   * The move is too small for the match to measure (src/world/neighbour-match.ts `alreadyLinedUp`): for a scan that is lined up
+   * already there is nothing to place.
+   */
   linedUp?: boolean
 }
 
@@ -254,6 +258,12 @@ export function createStitchTools(host: StitchHost): StitchTools {
     const scanId = host.scanIdOf(root)
     if (!scanId) return null
     return host.world()?.scans.find((scan) => scan.scanId === scanId) ?? host.loadedScan(scanId)?.manifest ?? null
+  }
+
+  /** Whether the scan is lined up where it is saved, as Home and the Scans tab say it (`scanLinedUp`). */
+  function roomLinedUp(root: THREE.Object3D): boolean {
+    const manifest = manifestOf(root)
+    return manifest !== null && scanLinedUp(manifest, host.world())
   }
 
   function inScene(object: THREE.Object3D): boolean {
@@ -590,9 +600,10 @@ export function createStitchTools(host: StitchHost): StitchTools {
         setNote(`Not placed: "${reference.name}" was moved while the match was found. Match again from here.`)
       } else if (!checkPlacementMatrix(proposal.matrix).ok) {
         setNote('The match was not a placement the server would take.')
-      } else if (proposal.linedUp || matricesClose(proposal.matrix, before, 1e-9)) {
-        // Nothing to place and nothing to accept: the scan is where the match would put it, or closer to it than the match
-        // can measure. Only the fit is news.
+      } else if (matricesClose(proposal.matrix, before, 1e-9) || (proposal.linedUp && roomLinedUp(root))) {
+        // Nothing to place and nothing to accept: the scan is where the match would put it, or it is lined up already and
+        // closer to that than the match can measure. Only the fit is news. A room not lined up yet gets the small move to
+        // accept, since saving it is what lines the room up.
         setNote(`Already lines up: ${proposal.label} leaves it where it is.${proposal.fit ? ` ${proposal.fit}` : ''}`)
       } else {
         session.setMatrix(proposal.matrix)
