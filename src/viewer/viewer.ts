@@ -73,7 +73,8 @@ import { ProjectStore } from '../project/project-store.ts'
 import { readIfcExport, readServerStages, serverReport, type ServerStages } from '../shared/server-capabilities.ts'
 import { putPlaceChange, type PlaceUpdate } from '../project/place-write.ts'
 import { newRoomArea, withRoom } from '../project/new-room.ts'
-import { homeModel, NO_ROOM_ID, placeMarks, scanBuilt, scanLinedUp, suggestedFixes, type HomeRoom } from '../project/home-model.ts'
+import { homeModel, NO_ROOM_ID, placeMarks, scanBuilt, scanLinedUp, suggestedFixes, type HomeModel, type HomeRoom } from '../project/home-model.ts'
+import { homeThings } from '../project/home-things.ts'
 import { HOME_COPY, seenIn, SHARED_ROLE_WORDS } from '../ui/fp/home-copy.ts'
 import { removeRoomBody, removeRoomTitle, ROOM_COPY, roomRemoved, scanWhen } from '../ui/fp/room-copy.ts'
 import { deletePlaceBody, deletePlaceTitle, marksText, PLACE_SETTINGS_COPY, placeDeletedText, placeNotDeletedText, roomsText } from '../ui/fp/settings-copy.ts'
@@ -2632,6 +2633,8 @@ let panelNow: PanelState | null = null
 const roomFloors = new Map<string, { of: string; tiles: RoomTiles | null }>()
 /** The place's things by id as its inventory has them, for their photos and what the AI wrote of them. */
 let thingPhotos = new Map<string, InventoryThing>()
+/** The place's things as its inventory lists them, which Home in 3D counts as Home does. Null until they are read. */
+let placeInventory: InventoryThing[] | null = null
 
 function panelState(): PanelState {
   if (panelNow) return panelNow
@@ -2750,14 +2753,23 @@ function inRoomHere(scanId: string): boolean {
   return scan !== undefined && homePicked !== null && homeRoomOf(scan, new Set(homeRooms().map((room) => room.id))) === homePicked
 }
 
-/** The inventory's photos, read with the place. Without them the rows have the box mark. */
+/**
+ * The inventory, read with the place. The editor's rows take their photos from it and Home in 3D counts its things.
+ * Without it the rows have the box mark and Home in 3D leaves the count out.
+ */
 async function readThingPhotos(): Promise<void> {
-  if (!homePanel || !activeProjectId) return
+  if ((!homePanel && !HOME_VIEW_ON) || !activeProjectId) return
   const gen = worldGen
+  placeInventory = null
   const rows = await readPlaceInventory(activeProjectId, (input, init) => fetch(withAccessToken(String(input)), init)).catch(() => null)
   if (gen !== worldGen) return
   thingPhotos = new Map((rows ?? []).map((row) => [row.id, row]))
+  placeInventory = rows
   refreshPanel()
+  if (HOME_VIEW_ON && roomView) {
+    roomView.named()
+    roomView.picked(homePicked)
+  }
 }
 
 /** Goes to a thing from its row: to its room first, when the view is somewhere else. */
@@ -10829,9 +10841,18 @@ function lineUpReady(): void {
 
 // ─── Home in 3D (A24, 0013) ─────────────────────────────────────────────────
 
+/**
+ * Home's model of the place. Its things are counted as Home counts them, the ones the inventory files in each room
+ * (`homeThings`), once that is read. The world's own come from a matching job most places have never run.
+ */
+function placeModel(): HomeModel {
+  const known = currentProject && world && placeInventory ? homeThings(currentProject, world, placeInventory) : null
+  return homeModel(currentProject, world, [], known)
+}
+
 /** The place's rooms as Home lists them (A06), in Home's order. */
 function homeRooms(): HomeRoom[] {
-  return homeModel(currentProject, world).rooms
+  return placeModel().rooms
 }
 
 /** The room Home files a scan under: its area when that is one of the place's rooms, else No room set. */
@@ -12505,7 +12526,7 @@ function homeViewHost(): HomeViewHost {
       return rooms.reduce((sum, entry) => sum + (entry.room.things ?? 0), 0)
     },
     notLinedUp: () => {
-      const first = homeModel(currentProject, world).tray[0]
+      const first = placeModel().tray[0]
       return first ? homeViewRoom(first) : null
     },
     openRoom: (id) => openHomeRoom(id, false),
