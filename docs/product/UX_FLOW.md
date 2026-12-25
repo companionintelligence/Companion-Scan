@@ -326,7 +326,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
   - Click the corners in order, then click point 1 again, press Enter or use **Close shape**. Backspace takes a point back. Escape clears, then leaves (`tests/unit/node/measure_area_tool.test.ts`).
   - The strip says the area. **All the numbers** has the perimeter, each edge and interior angle, and how far the points are from their best-fit plane (`tests/unit/node/measure_area.test.ts`).
   - An outline that crosses itself, lies on one line or repeats a point gets no area and says why (same test).
-  - "m" appears only when every point is on a scan that records a metre unit. Otherwise it reads "units" with the reason, so it can differ from a distance on the same scan (`tests/unit/node/measure_area_tool.test.ts`).
+  - "m" appears only when every point is on a scan that records a metre unit. On a scan that records none it reads as a distance there does, "About 2 m², unit not checked", with the reason under **All the numbers**. Anything else reads "units" with the reason (`tests/unit/node/measure_area_tool.test.ts`, `tests/unit/node/measure_area.test.ts`).
   - A point on an object moved or resized in the editor, saved or not, reads "units" too (same test).
   - Hidden things, both tools' overlays, the gizmo, the splat renderer's quad, the placed-object markers, the alignment check preview and the RGB frames are not picked; a splat still cannot be (same test).
   - When the scan's floor plan is loaded, its room areas are listed, read only (`tests/mock-measure-area.spec.ts`).
