@@ -5,6 +5,8 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import { placeMarks, suggestedFixes } from '../../../src/project/home-model.ts'
 import { deletePlace } from '../../../src/project/place-list.ts'
 import { mountHome, type HomeHandlers, type HomeState } from '../../../src/ui/fp/home.ts'
@@ -421,4 +423,46 @@ test('A07: More beside the place\'s name opens Place settings and Delete place, 
   home.update({ ...HOME_STATE, placeActions: true, canDelete: false })
   more.click()
   assert.deepEqual(doc.body.querySelectorAll('[role="menuitem"]').map((item) => text(item)), ['Place settings'])
+})
+
+// ── Back from the editor ──────────────────────────────────────────────────────────────────────────────────────────────
+
+test('Back from the editor that Place settings opened shows Place settings again once and only for that place', () => {
+  const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8')
+  const main = read('src/main.ts')
+  const fn = (name: string) => {
+    const from = main.indexOf(`\nfunction ${name}(`)
+    assert.ok(from > 0, `main.ts declares ${name}`)
+    return stripTypeScriptTypes(main.slice(from + 1, main.indexOf('\n}\n', from) + 3))
+  }
+  // The page's address and history: Home with a place settings layer's entry on top.
+  const page = { href: 'https://scan.example/?mock=xr8', state: { layer: 1 } as unknown, replaced: 0 }
+  const location = { get href() { return page.href } }
+  const history = {
+    get state() { return page.state },
+    replaceState(state: unknown, _unused: string, url: URL) { page.state = state; page.href = String(url); page.replaced += 1 },
+  }
+  const run = new Function('location', 'history', `${fn('markPlaceSettingsBack')}\n${fn('takePlaceSettingsFirst')}\nreturn { markPlaceSettingsBack, takePlaceSettingsFirst }`)(location, history) as {
+    markPlaceSettingsBack(projectId: string): void
+    takePlaceSettingsFirst(): { projectId: string } | null
+  }
+  assert.equal(run.takePlaceSettingsFirst(), null, 'Home loaded any other way opens nothing')
+  page.href = 'https://scan.example/?mock=xr8&settings=1'
+  assert.equal(run.takePlaceSettingsFirst(), null, 'nor does Settings\' own address')
+  page.href = 'https://scan.example/?mock=xr8'
+  run.markPlaceSettingsBack('proj-flat')
+  assert.equal(page.href, 'https://scan.example/?mock=xr8&project=proj-flat&placeSettings=1', 'the entry the editor leaves from names the place and the page')
+  assert.deepEqual(page.state, { layer: 1 }, 'and keeps its place in the back stack')
+  // Back from the editor loads that address: Home takes it off once.
+  assert.deepEqual(run.takePlaceSettingsFirst(), { projectId: 'proj-flat' })
+  assert.equal(page.href, 'https://scan.example/?mock=xr8&project=proj-flat', 'a reload shows Home')
+  assert.equal(run.takePlaceSettingsFirst(), null)
+
+  // main.ts marks the entry for every row of Place settings that opens the editor and hands Home what it took off.
+  assert.match(main, /openEditor: \(projectId\) => \{\n\s+markPlaceSettingsBack\(projectId\)\n\s+openEditorOn\(projectId\)\n\s+\}/)
+  assert.match(main, /placeSettingsFirst: takePlaceSettingsFirst\(\),/)
+  // Home opens it after the place's read, beside the room the 3D view's Back names and only for the place it names.
+  const home = read('src/ui/fp/home-screen.ts')
+  assert.match(home, /openRoomFirst\(\)\n\s+openPlaceSettingsFirst\(\)\n/)
+  assert.match(home, /placeSettingsFirst = null\n\s+if \(current\.projectId === owed\.projectId\) openSettings\(\)/)
 })

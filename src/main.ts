@@ -851,7 +851,11 @@ async function main() {
         body: JSON.stringify(update),
       }).catch(() => null),
       remove: (method, path) => fetch(apiUrl(path), { method, headers: noQueueHeaders() }).catch(() => null),
-      openEditor: (projectId) => openEditorOn(projectId),
+      // Back from the editor comes to the entry this marks. Home opens Place settings again there.
+      openEditor: (projectId) => {
+        markPlaceSettingsBack(projectId)
+        openEditorOn(projectId)
+      },
       // The Room page (0011): its jobs, notes and tag edits go as the editor's and the walk's do, never queued.
       post: (path, body) => fetch(apiUrl(path), {
         method: 'POST',
@@ -862,6 +866,7 @@ async function main() {
       stages: () => (appHasNoServer() ? Promise.resolve(null) : serverStages()),
       openScan: (projectId, scanId, edit, view) => openEditorOn(projectId, scanId, edit === true, view),
       roomFirst: takeRoomFirst() ?? (saved?.projectId && saved.areaId ? { projectId: saved.projectId, roomId: saved.areaId } : null),
+      placeSettingsFirst: takePlaceSettingsFirst(),
       savedNews: saved ? savedNews(saved) : null,
       photosFor3d: roomPhotos,
       placedFirst: takePlacedFirst(),
@@ -5328,6 +5333,28 @@ function takeRoomFirst(): { projectId: string, roomId: string } | null {
   url.searchParams.delete('room')
   history.replaceState(history.state, '', url)
   return projectId ? { projectId, roomId } : null
+}
+
+/**
+ * Place settings opens the editor for what it doesn't edit on the phone (0005). The address of the entry the editor
+ * leaves from names the place and Place settings (`&project=<id>&placeSettings=1`), so Back from the editor loads Home
+ * with them and takePlaceSettingsFirst() opens the page again. `settings=1` is Settings' own (takeSettingsFirst()).
+ */
+function markPlaceSettingsBack(projectId: string): void {
+  const url = new URL(location.href)
+  url.searchParams.set('project', projectId)
+  url.searchParams.set('placeSettings', '1')
+  history.replaceState(history.state, '', url)
+}
+
+/** The place markPlaceSettingsBack() named, taken off the address as it is read. A reload shows Home. */
+function takePlaceSettingsFirst(): { projectId: string } | null {
+  const url = new URL(location.href)
+  if (url.searchParams.get('placeSettings') !== '1') return null
+  const projectId = url.searchParams.get('project')
+  url.searchParams.delete('placeSettings')
+  history.replaceState(history.state, '', url)
+  return projectId ? { projectId } : null
 }
 
 /**
