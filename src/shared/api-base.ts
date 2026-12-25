@@ -115,6 +115,9 @@ export function parseServerAddress(input: string, ownOrigin?: string): ServerAdd
   }
   if (url.protocol !== 'https:') return { ok: false, problem: 'not-https' }
   if (!url.hostname) return { ok: false, problem: 'not-a-url' }
+  // A host is letters, digits, dots, hyphens and underscores, or an IPv6 address in brackets. The URL standard refuses
+  // a space in a host, but Chromium's parser escapes it instead: `scan example` reads as the host `scan%20example`.
+  if (!/^(?:[a-z\d._-]+|\[[\da-f:.]+\])$/i.test(url.hostname)) return { ok: false, problem: 'not-a-url' }
   if (url.username || url.password) return { ok: false, problem: 'has-credentials' }
   if (url.pathname !== '/' || url.search || url.hash) return { ok: false, problem: 'has-path' }
   if (ownOrigin && url.origin === ownOrigin) return { ok: false, problem: 'own-origin' }

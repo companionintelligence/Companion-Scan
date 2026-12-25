@@ -396,6 +396,9 @@ export function openAddressSheet(options: AddressSheetOptions): SheetHandle {
     actions: [connect],
     className: 'fp-address',
     initialFocus: field.input,
+    // While it reads Connecting the check's answer decides what comes next, so Back, Escape, the scrim and a drag
+    // leave the sheet up until then.
+    ask: () => !busy,
   })
   const fold = (): void => {
     const folded = foldAddress(field.input.value)
