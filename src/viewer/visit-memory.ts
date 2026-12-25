@@ -236,7 +236,7 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
       if (!current()) return
       if (response.status === 403 || response.status === 401) {
         const signIn = await readWhoAmI()
-        if (current()) reset(compareRefused(signIn))
+        if (current()) reset(compareRefused(signIn, Boolean(scene.token)))
         return
       }
       if (response.status === 409) return reset(changed)
