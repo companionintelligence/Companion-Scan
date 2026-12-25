@@ -71,6 +71,8 @@ test('a thing opened from its scan\'s things to check says what is in doubt abou
   const toy = thing({ name: 'Toy', label: 'toy', confidence: 0.54 })
   assert.deepEqual(said(thingParts(panel({ thing: toy, doubts: [guessed, unsure] }))), [guessed.suggestion])
   assert.deepEqual(said(thingParts(panel({ doubts: [unsure] }))), [unsure.suggestion])
+  // Yes keeps the AI's own name, which the list still counts as unsure: the page doesn't ask again in other words.
+  assert.deepEqual(said(thingParts(panel({ thing: thing({ ...toy, named: true }), doubts: [guessed, unsure] }))), [guessed.suggestion])
   assert.deepEqual(said(thingParts(panel({ doubts: [guessed], canEdit: false }))), [], 'who can only look is told nothing to do')
   assert.deepEqual(said(thingParts(panel())), [])
 })

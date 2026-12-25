@@ -164,8 +164,9 @@ export interface ThingPanel {
 export function thingParts(view: ThingPanel): PanelPart[] {
   const { thing } = view
   const question = view.canEdit ? thingQuestion(thing) : null
-  // The question asks the model's doubt itself.
-  const doubts = view.canEdit ? (view.doubts ?? []).filter((doubt) => !(question && doubt.code === 'object-unsure')) : []
+  // The question asks the model's doubt itself. A name somebody gave or confirmed (Yes keeps the AI's own) has answered it,
+  // though the list still counts one confirmed under the AI's own name as unsure.
+  const doubts = view.canEdit ? (view.doubts ?? []).filter((doubt) => !((question || thing.named) && doubt.code === 'object-unsure')) : []
   const rows: PanelFact[] = thingRows(thing, view.now)
     // The question says so already.
     .filter((row) => !(question && row.key === 'what' && !thing.description?.trim()))

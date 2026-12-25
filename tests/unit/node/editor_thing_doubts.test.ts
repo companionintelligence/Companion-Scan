@@ -26,7 +26,11 @@ const thingDoubts = new Function('guessed', 'unlinked', `
   const inventoryItems = (scanId) => items.filter((item) => item.scanId === scanId)
   const itemTargetId = (item) => item.id
   const stableObjectId = (node) => node.id
-  const objectDoubts = () => [{ key: 'kitchen:sofa', findings: [guessed, unlinked] }, { key: 'kitchen:lamp', findings: [] }]
+  // The checks file a Thing seen in the hall and the kitchen under the kitchen.
+  const filed = [{ key: 'kitchen:sofa', scanId: 'kitchen' }, { key: 'kitchen:lamp', scanId: 'kitchen' }, { key: 'kitchen:thing-tv', scanId: 'kitchen' }]
+  const found = { 'kitchen:sofa': [guessed, unlinked], 'kitchen:lamp': [], 'kitchen:thing-tv': [guessed] }
+  const healthObjects = () => ({ objects: filed })
+  const objectDoubts = (scanId) => filed.filter((one) => one.scanId === scanId).map((one) => ({ key: one.key, findings: found[one.key] }))
   ${viewerFunction('thingDoubts')}
   return thingDoubts`)(guessed, unlinked) as (scan: unknown, node: unknown, row: unknown) => typeof guessed[]
 
@@ -37,6 +41,10 @@ test('a thing picked in 3D or from the list gets its own warnings but not the on
   assert.deepEqual(thingDoubts(scan, { id: 'lamp' }, null), [])
   assert.deepEqual(thingDoubts(null, { id: 'sofa' }, null), [])
   assert.deepEqual(thingDoubts(scan, { id: 'chair' }, null), [], 'one not in the list has none')
+})
+
+test('a Thing whose row or node is in another of its scans gets what the checks found under the scan they file it in', () => {
+  assert.deepEqual(thingDoubts({ scanId: 'hall' }, { id: 'hall-tv' }, { item: { id: 'thing-tv', scanId: 'hall' } }), [guessed])
 })
 
 test('the thing page passes them on', () => {

@@ -11566,7 +11566,11 @@ function thingDoubts(scan: ScanManifest | null, node: THREE.Object3D | null, row
   const id = node ? stableObjectId(node) : null
   const item = row?.item ?? inventoryItems(scan.scanId).find((one) => itemTargetId(one) === id)
   if (!item) return []
-  return objectDoubts(item.scanId).find((doubt) => doubt.key === `${item.scanId}:${item.id}`)?.findings
+  // A Thing seen in several scans is checked once, under the scan the checks file it in. Its row's latest sighting or the
+  // node picked can be in another of them.
+  const filed = healthObjects().objects.find((one) => one.key === `${one.scanId}:${item.id}`)
+  if (!filed) return []
+  return objectDoubts(filed.scanId).find((doubt) => doubt.key === filed.key)?.findings
     .filter((finding) => finding.severity !== 'info') ?? []
 }
 
