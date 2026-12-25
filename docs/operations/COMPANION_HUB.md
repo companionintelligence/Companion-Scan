@@ -4,7 +4,7 @@ A Scan server installed from the Companion App Store, on a Companion Hub, finds
 three things without anyone typing a URL or a key: the Companion Account it signs
 people in with, the Companion Memory it pushes finished scans to, and the vision
 model it asks to find objects. This page covers where each one comes from, what
-must be true for sign-on to work and how the phone and desktop apps get past the
+must be true for sign-on to work and how the phone, desktop and Quest apps get past the
 Hub's own login. The first-run rows and their copy are in the README's
 [First-run setup status and settings](../../README.md#first-run-setup-status-and-settings), and
 the settings table is in [Settings the server reads](../../README.md#settings-the-server-reads).
@@ -65,16 +65,17 @@ desktop flow is covered by unit tests only: it has not run against a real Portal
 On **Public web** a Hub puts its own login in front of an app. It covers every path, `/health` included, and
 is on unless someone turned off **Enable authentication** for the app on the Hub. It is not Scan's own
 sign-in, the form field above, which is off by default. A browser goes through the Hub's login page. The
-phone and desktop apps show the Hub the person's Companion Account instead:
+phone, desktop and Quest apps show the Hub the person's Companion Account instead:
 
-1. In the app, choose **Sign in with Companion Account**, and approve it for the Hub that runs Scan.
+1. In the app, choose **Sign in with Companion Account**, and approve it for the Hub that runs Scan. On the
+   Quest, choose **Use phone**, or **Sign in by phone** under **Settings**.
 2. The Companion Portal names the Scan server on that Hub, and gives the app a token addressed to the Hub.
 3. The app sends the token with its requests to that server, the first check of `/health` included, and
    the Hub's login lets them through to Scan.
 
 The Hub has to be v0.3.20 or later, and the account has to belong to the organization the Hub is paired
 with (CI-Hub's `admitDeviceAppBearer`, in `packages/backend/src/modules/auth/auth.controller.ts`). An older
-Hub turns the token away. A phone takes that for no answer, so update the Hub first.
+Hub turns the token away. A phone or a Quest takes that for no answer, so update the Hub first.
 
 | Hub login | Scan's own sign-in | Type the address | Sign in with Companion Account |
 | --- | --- | --- | --- |
@@ -95,20 +96,26 @@ do what anyone past the Hub's login may do there
 with the apps, or before them: an older server keeps and lists a signed-in app's scans, but refuses to open
 their Place (`403`).
 
+The Quest app does not check a typed address. A scan sent to one behind the Hub's login, with no sign-in for
+it, stops at its first request, and the panel asks for the Companion Account
+(`aRedirectIsNotFollowedAndAsksForASignIn` in `ScanServerClientTest.kt`). **Join room** and **Ask** on the
+Quest need Scan's own sign-in to be on, and say so when it is off. Saving a scan does not need it.
+
 `tests/unit/node/footprint_hub_login.test.ts` runs each row of the table in the Android, iOS and desktop
 apps, against a stand-in for the Hub's login and the Portal. Behind that login it then saves a scan on this
 server with sign-in off, lists it and opens its Place.
 `tests/unit/server/server_core_world_access.test.ts` holds what the token opens on the server.
+For the Quest app, `HubLoginTest.kt` in `meta/app/src/test/` finds a server behind a stand-in for the Hub's
+login, then sends, saves and deletes a scan there. `tests/unit/server/quest_hub_login.test.ts` holds what this
+server answers the same requests.
 
 The Hub's login still stops these:
 
 - **Pairing with a QR or a code, and the server's own sign-in, in an app.** Their requests carry no Portal
-  token.
+  token. **Scan QR** and **Enter code** on the Quest are such a pairing, so choose **Use phone** there.
 - **The editor's pictures, file downloads and live connections, in an app.** An address that a page loads
   by itself carries no header, and the Hub's login reads the token from the `Authorization` header alone.
   The URL token that Scan takes there (`tests/unit/node/url_token.test.ts`) means nothing to the Hub.
-- **The Quest app** (`meta/`). It asks the server the Portal named for `/health` without the token, so the
-  server never counts as answering (`probe` in `PortalSignIn.kt`).
 
 On **Private VPN**, an app's own port on the Hub's tailnet name goes straight to the container, with no Hub
 login in front, so the last two rows of the table apply. With Tailscale Services set up, each app has a name
@@ -215,8 +222,8 @@ curl -s https://<server>/authenticate/status # {"enabled": true} or {"enabled": 
 
 ## Not yet
 
-- No phone is on record reaching Scan through a running Hub's login. The tests use a stand-in that
-  answers as CI-Hub's code does (see *How the apps reach Scan on a Hub*).
+- No phone or headset is on record reaching Scan through a running Hub's login. The tests use a stand-in
+  that answers as CI-Hub's code does (see *How the apps reach Scan on a Hub*).
 - The code sign-in has run on no iPhone, and the browser-sheet sign-in on the iOS simulator alone,
   against a stand-in Portal (see *Sign-on*).
 - While Scan's own sign-in is off, **Settings** on a phone shows no **Account**, and so no **Sign out**

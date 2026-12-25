@@ -98,7 +98,7 @@
 | [operations/PLATFORM_SUPPORT.md](operations/PLATFORM_SUPPORT.md) | What runs on which OS and accelerator, what is untested, and `server/capabilities.ts` — the probe that answers "what can this machine actually do?" for your own box. |
 | [operations/AR_DEVICE_SUPPORT.md](operations/AR_DEVICE_SUPPORT.md) | Which phones have run the live scanner and how we know, and where runtime anchors exist. |
 | [operations/CI.md](operations/CI.md) | What CI runs, and what it deliberately does not. |
-| [operations/COMPANION_HUB.md](operations/COMPANION_HUB.md) | How Scan finds Companion Memory, the vision model and Companion Account sign-in when the Companion Hub installs it, and how the phone and desktop apps reach it there. |
+| [operations/COMPANION_HUB.md](operations/COMPANION_HUB.md) | How Scan finds Companion Memory, the vision model and Companion Account sign-in when the Companion Hub installs it, and how the phone, desktop and Quest apps reach it there. |
 | [operations/HUB_POOL.md](operations/HUB_POOL.md) | A self-hosted Scan server using the inference pool of a Companion Hub of your organization: `npm run hub -- connect`. |
 | [operations/GIMBAL_INTEGRATION.md](operations/GIMBAL_INTEGRATION.md) | DJI Osmo Mobile 6 gimbal control over BLE, the `osmo-gimbal` MCP server, and automated grid capture into the ingest pipeline. |
 | [operations/COLMAP_SETUP.md](operations/COLMAP_SETUP.md) | Installing COLMAP for the `colmap-poses` pose solve — including why the supported install lands somewhere `which` cannot see. |

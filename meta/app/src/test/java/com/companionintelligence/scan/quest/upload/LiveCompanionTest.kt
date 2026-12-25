@@ -125,6 +125,30 @@ class LiveCompanionTest {
     }
 
     @Test
+    fun aRefusalSaysWhetherAnotherSignInWouldHelp() {
+        val https = HttpsTestServer()
+        try {
+            val owner = SentAs(https.server.url("/").toString(), "me@example.org")
+            val signedIn = https.client.newBuilder().addInterceptor {
+                it.proceed(it.request().newBuilder().header("Authorization", "Bearer sample").build())
+            }.build()
+            val refusals = mapOf(
+                401 to "Check your sign-in after saving.",
+                // A server with its sign-in off knows nobody, whatever token comes (server/scene_agent/routes.ts).
+                403 to "Hub answers need a server with sign-in on. The local guide still works.",
+            )
+            for ((status, words) in refusals) {
+                https.server.enqueue(MockResponse().setResponseCode(status).setBody("private detail"))
+                val q = ArrayBlockingQueue<CompanionReply>(1)
+                LiveCompanion(signedIn).ask(owner, "What is here?", emptyList(), true, 1, null) { q.offer(it) }
+                assertEquals(CompanionReply(words, answered = false), q.poll(4, TimeUnit.SECONDS))
+            }
+        } finally {
+            https.close()
+        }
+    }
+
+    @Test
     fun noActionsFromModelProseOrArbitraryNames() {
         val result = LiveCompanion.reply("""
             {"answer":"find:chair, guide","actions":[{"id":"find:Bob's Chair"},{"id":"guide:remote"},{"id":"navigate"}]}
