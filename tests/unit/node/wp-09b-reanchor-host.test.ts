@@ -374,13 +374,14 @@ function bareHost(
     timing?: ScanHostTiming
     beginSession?: () => boolean
     steps?: string[]
+    saveSnapshot?: () => Promise<boolean>
   } = {},
 ) {
   const recorded: string[] = []
   const steps = extra.steps ?? []
   const host = createScanHost({
     store: {
-      saveSnapshot: async () => true,
+      saveSnapshot: extra.saveSnapshot ?? (async () => true),
       beginSession: () => {
         steps.push('beginSession')
         return extra.beginSession ? extra.beginSession() : true
@@ -439,6 +440,25 @@ test('a scan the server refused that the outbox kept is held: it is ended, and n
   const { host, recorded } = bareHost(async () => ({ upload: 'failed', keptOnDevice: true }))
   assert.equal(await host.finishScan(), 'held')
   assert.deepEqual(recorded, [])
+})
+
+test('a snapshot the phone has no room for does not stop the save: the scan is sent from memory', async () => {
+  let exported = 0
+  const { host, recorded } = bareHost(async () => {
+    exported++
+    return { upload: 'uploaded', uploadedFilename: 'kitchen.glb' }
+  }, { saveSnapshot: async () => { throw new DOMException('The transaction was aborted, so the request cannot be fulfilled.', 'AbortError') } })
+  const { warn } = console
+  const warned: unknown[] = []
+  console.warn = (...args: unknown[]) => { warned.push(args[0]) }
+  try {
+    assert.equal(await host.finishScan(), 'uploaded')
+  } finally {
+    console.warn = warn
+  }
+  assert.equal(exported, 1)
+  assert.deepEqual(recorded, ['kitchen.glb'])
+  assert.match(String(warned[0]), /could not be kept on this phone before it is sent/)
 })
 
 test('an export that throws answers failed, so the flow is told and the autosave lock is let go', async () => {

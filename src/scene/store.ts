@@ -562,6 +562,14 @@ export class DetectionStore {
       console.warn('[store] IndexedDB unavailable — session persistence disabled')
       this.db = null
     }
+    // The browser closes the connection itself when the storage under it fails (a full disk is one). A closed
+    // connection refuses every transaction, so the store goes on in memory, as it does when no database opened.
+    const db = this.db
+    if (db) {
+      db.onclose = () => {
+        if (this.db === db) this.db = null
+      }
+    }
     if (this.db) await this.loadCaptures()
   }
 

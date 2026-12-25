@@ -268,6 +268,11 @@ export class ProjectStore {
           db.close()
           if (this.db === db) this.db = null
         }
+        // The browser closes the connection itself when the storage under it fails (a full disk is one). A closed
+        // connection refuses every transaction, so the store goes on without a database until the page is reloaded.
+        db.onclose = () => {
+          if (this.db === db) this.db = null
+        }
         if (settled) this.db = db
         else {
           settled = true
@@ -394,8 +399,12 @@ export class ProjectStore {
     }
     // Without a database (an upgrade another tab is holding up, or a browser that refused one) the entry is
     // not kept, and the scan still goes to the server: this is bookkeeping, and an export that waits on it
-    // would lose the scan to a store that is only a local list.
-    if (this.db) await this._put(SCANS_STORE, scan)
+    // would lose the scan to a store that is only a local list. A write that fails (a full phone) is the same.
+    if (this.db) {
+      await this._put(SCANS_STORE, scan).catch((error: unknown) => {
+        console.warn('[projects] The scan entry could not be kept on this phone:', error)
+      })
+    }
     return scan
   }
 

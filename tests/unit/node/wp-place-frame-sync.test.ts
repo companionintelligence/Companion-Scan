@@ -349,6 +349,36 @@ test('without a database the scan bookkeeping is skipped, so a scan can still be
   await assert.rejects(() => store.updateScan({ ...kept, status: 'ready' }), /QuotaExceededError/)
 })
 
+test('a scan entry the phone has no room for is not kept: the save goes on to send the scan', async () => {
+  const { fake, store } = await opened()
+  const warn = mock.method(console, 'warn', () => {})
+  try {
+    fake.failNext('scans', 'put')
+    const entry = await store.addScan({ projectId: 'proj-1', areaId: null, sessionId: 'sess-9', name: 'x', status: 'draft', capturedAt: 1 } as never)
+    assert.match(entry.scanId, /^scan-/, 'the entry exists for the export to use')
+    assert.equal(fake.rows(DB, 'scans').length, 0, 'and nothing was kept')
+    assert.match(String(warn.mock.calls[0]?.arguments[0]), /could not be kept on this phone/)
+    // Space freed: the next write keeps it.
+    await store.updateScan({ ...entry, status: 'ready' })
+    assert.equal(fake.rows(DB, 'scans').length, 1)
+  } finally {
+    warn.mock.restore()
+  }
+})
+
+test('a connection the browser closed is let go: later scans skip the database instead of failing on a closing one', async () => {
+  const { fake, store } = await opened()
+  const kept = await store.addScan({ projectId: 'proj-1', areaId: null, sessionId: 'sess-1', name: 'one', status: 'draft', capturedAt: 1 } as never)
+  const [connection] = fake.connections.get(DB) ?? []
+  assert.ok(connection)
+  connection.lose()
+  const entry = await store.addScan({ projectId: 'proj-1', areaId: null, sessionId: 'sess-2', name: 'two', status: 'draft', capturedAt: 2 } as never)
+  assert.match(entry.scanId, /^scan-/)
+  await store.updateScan({ ...kept, status: 'ready' })
+  assert.deepEqual(await store.listScans('proj-1'), [], 'no database: nothing to list')
+  assert.equal(fake.rows(DB, 'scans').length, 1, 'what was kept before stays')
+})
+
 test('the store lets a newer build upgrade the database instead of holding it open', async () => {
   const { fake, store } = await opened()
   const request = fake.open(DB, 5)

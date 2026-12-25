@@ -94,6 +94,7 @@ export class FakeTx {
 
 export class FakeConnection {
   onversionchange: ((event: { oldVersion: number; newVersion: number | null }) => void) | null = null
+  onclose: (() => void) | null = null
   closed = false
   readonly fake: FakeIndexedDB
   readonly name: string
@@ -124,6 +125,11 @@ export class FakeConnection {
     if (this.closed) return
     this.closed = true
     this.fake.release(this)
+  }
+  /** As the browser closes a connection itself when the storage under it fails (a full disk): `close` fires. */
+  lose() {
+    this.close()
+    this.onclose?.()
   }
 }
 

@@ -210,6 +210,22 @@ test('with no database the session still moves on: the store is then memory only
   assert.equal(store.detections.size, 0)
 })
 
+test('a connection the browser closed (a full disk) is let go: the store goes on in memory instead of failing on it', async () => {
+  const store = await openStore()
+  store.startArRun('run-a')
+  const [key, sofa] = placed('sofa', 0)
+  await store.upsert(new Map([[key, sofa]]), new Map())
+  assert.equal(await store.saveSnapshot(), true)
+  const kept = sessionRows().length
+  idb.lose()
+  const [lampKey, lamp] = placed('lamp', 1)
+  await store.upsert(new Map([[lampKey, lamp]]), new Map())
+  assert.equal(await store.saveSnapshot(), true, 'nothing to write to, so nothing refused')
+  await store.putCapture({ captureIndex: 2, timestamp: 2, pose: pose(), blob: frame() })
+  assert.equal(store.detections.size, 2, 'the scan is whole in memory')
+  assert.equal(sessionRows().length, kept)
+})
+
 test('a session started after an erase has no live id to save: beginning one still works', async () => {
   const store = await openStore()
   store.startArRun('run-a')
