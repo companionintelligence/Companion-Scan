@@ -178,7 +178,10 @@ export function companionEdits(editor: Editor) {
     if (found.length > 8) return local('I found ' + found.length + ' matches. Select one in Things first. ' + syntax, [{ id: 'things', label: 'Show things' }])
     const first = found[0]!
     // A name is shown with its first letter a capital (thingTitle), so “sofa” for “Sofa” would save a change nobody sees.
-    if (found.length === 1 && to && thingTitle(to) === first.name) return local('That object already has this name.')
+    // When every match already shows it, a list to pick from would only lead to that answer.
+    if (to && found.every(t => thingTitle(to) === t.name)) {
+      return local(found.length === 1 ? 'That object already has this name.' : 'Those objects already have this name.')
+    }
     const where = (t: Match) => t.name + ' · ' + t.room
     const prompt = found.length === 1 ? where(first) + '.' : 'Which object do you mean?'
     return local(prompt + (to ? ' Review the change to “' + to + '” before saving.' : ''), found.map((t, i) =>
