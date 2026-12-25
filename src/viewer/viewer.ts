@@ -12160,7 +12160,8 @@ async function sendScanToRoom(scanId: string, areaId: string | null): Promise<st
 function placePage(): PickedView {
   const place = currentProject
   const set = (id: string, words: string): void => { document.getElementById(id)!.textContent = words }
-  const rooms = homeRooms().filter((room) => room.id !== NO_ROOM_ID).length
+  // The rooms the left panel lists, the ones nobody has scanned yet included. Home on the phone lists only scanned ones.
+  const rooms = panelState().rooms.filter((room) => room.id !== NO_ROOM_ID).length
   const marks = place ? placeMarks(place, world) : null
   const fixes = world ? suggestedFixes(world) : 0
   const parent = place?.parentProjectId ? knownProjects.find((one) => one.projectId === place.parentProjectId)?.name ?? place.buildingName : undefined
