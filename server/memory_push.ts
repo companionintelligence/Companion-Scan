@@ -95,7 +95,7 @@ import { capText, MAX_CATEGORY_CHARS, MAX_LABEL_CHARS, MAX_NOTES_CHARS } from '.
 import { applyFactsPatch, isFactsEmpty } from '../src/shared/object-facts.ts'
 import { applyTagFieldsPatch } from '../src/shared/tag-fields.ts'
 import { multiplyQuat, tagMotion } from '../src/shared/object-move.ts'
-import { transformPoint } from '../src/world/geo.ts'
+import { hasGeoPose, transformPoint } from '../src/world/geo.ts'
 import { readScanTagFrames, type ScanTagFrames } from './world/scan_tag_frames.ts'
 import { memoryLabelSummary } from './memory_summary.ts'
 import { HUB_ALLOWED_HOSTS_VARIABLE, HUB_APP_HOST_VARIABLES } from './host_check.ts'
@@ -1129,10 +1129,13 @@ function scanNotesOf(scan: ScanManifest): string | null {
 /**
  * Whether the capture says where the scan was: a fix, an address or a compass heading. A walk made with no location still has
  * a geoPose, with every field null (server/main.ts geoPoseFromMeta). That is no location to send: as a block of nulls it
- * reads as a located scan to anyone checking `location !== null`, with a "magnetic" north for a heading nobody took.
+ * reads as a located scan to anyone checking `location !== null`, with a "magnetic" north for a heading nobody took. A fix is
+ * what `hasGeoPose` says it is everywhere else: both coordinates, never a literal 0,0. An address of only spaces is none.
  */
 function hasLocation(geo: GeoPose): boolean {
-  return [geo.lat, geo.lng, geo.address, geo.displayAddress, geo.bearing].some((value) => value != null)
+  return hasGeoPose(geo)
+    || [geo.address, geo.displayAddress].some((text) => typeof text === 'string' && text.trim() !== '')
+    || geo.bearing != null
 }
 
 /** Human-readable one-liner for the memory event title. */

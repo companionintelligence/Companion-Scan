@@ -349,6 +349,15 @@ const NOWHERE: NonNullable<ScanManifest['geoPose']> = {
 test('push: a walk with no location sends location: null while one with a fix, an address or a heading sends the block', async () => {
   assertEquals((await pushedFor({ ...SCAN, geoPose: NOWHERE })).location, null, 'a geoPose of nulls is no location')
   assertEquals((await pushedFor({ ...SCAN, geoPose: undefined as never })).location, null, 'no geoPose at all, as before')
+  // What hasGeoPose calls no fix is none here either: a literal 0,0, one coordinate without the other, an address of spaces.
+  const notFixes: Array<[string, Partial<NonNullable<ScanManifest['geoPose']>>]> = [
+    ['0,0', { lat: 0, lng: 0 }],
+    ['a latitude alone', { lat: 51.5007 }],
+    ['an address of spaces', { address: '   ', displayAddress: ' ' }],
+  ]
+  for (const [name, part] of notFixes) {
+    assertEquals((await pushedFor({ ...SCAN, geoPose: { ...NOWHERE, ...part } })).location, null, `${name} is no location`)
+  }
   const parts: Array<[string, Partial<NonNullable<ScanManifest['geoPose']>>]> = [
     ['a fix', { lat: 51.5007, lng: -0.1246 }],
     ['an address', { address: '1 Example Road, Testville' }],
