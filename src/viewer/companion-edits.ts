@@ -75,6 +75,8 @@ export function companionEdits(editor: Editor) {
     if (!editor.things().some(t => same(t, item) && (!item.selected || t.selected))) return editor.notify(stale)
     if (!editor.highlight(item)) return editor.notify('The 3D object is unavailable. Check that its scan finished loading.')
     if (!to) return
+    // One of several matches, picked from the list, may already show this name.
+    if (thingTitle(to) === item.name) return editor.notify('That object already has this name.')
     // Focusing an item at Home can intentionally narrow the scope to its room.
     const version = editor.version()
     if (!version) return editor.notify(stale)

@@ -44,3 +44,19 @@ test('a rename to the name a thing already shows is not offered, whatever the ca
     assert.deepEqual(reply.actions?.map(a => a.label), ['Review rename'], input)
   }
 })
+
+test('a rename picked from several matches is not reviewed when that thing already shows the name', async () => {
+  const sofa = { scanId:'one', id:'1', targetId:'sofa-id', editScan:'one', editTarget:'sofa-id',
+    roomId:'2', name:'Sofa', room:'Living room', linked:false, multi:false, selected:false, metric:true }
+  const things = [sofa, { ...sofa, id:'2', targetId:'sofa-2', editTarget:'sofa-2', roomId:'3', room:'Den' }]
+  const said: string[] = []
+  const blocked = () => assert.fail('no action allowed')
+  const editor = companionEdits({ things:() => things.map(t => ({...t})), busy:() => false, version:() => 'unchanged',
+    highlight:() => true, photos:blocked, apply:blocked, rename:blocked, describe:blocked, notify:text => { said.push(text) } })
+  const reply = editor.command('rename sofa to sofa')!
+  assert.equal(reply.answer, 'Which object do you mean? Review the change to “sofa” before saving.')
+  assert.deepEqual(reply.actions?.map(a => a.label), ['1. Sofa · Living room', '2. Sofa · Den'])
+  editor.act(reply.actions![1]!.id)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(said, ['That object already has this name.'])
+})
