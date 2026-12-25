@@ -69,6 +69,7 @@ import { SCAN_SERVER_KEY } from '../../../src/shared/storage-keys.ts'
 import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER } from '../../../src/shared/offline-queue.ts'
 import { statusIsHeld, writeStatus } from '../../../src/ui/status-line.ts'
 import { DB, install, opened, settle, type StoreSpec } from './support/fake-indexeddb.ts'
+import { deletePlace } from '../../../src/project/place-list.ts'
 import type { Project, ProjectSpatialFrame } from '../../../src/world/types.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -375,8 +376,26 @@ test('a connection the browser closed is let go: later scans skip the database i
   const entry = await store.addScan({ projectId: 'proj-1', areaId: null, sessionId: 'sess-2', name: 'two', status: 'draft', capturedAt: 2 } as never)
   assert.match(entry.scanId, /^scan-/)
   await store.updateScan({ ...kept, status: 'ready' })
-  assert.deepEqual(await store.listScans('proj-1'), [], 'no database: nothing to list')
   assert.equal(fake.rows(DB, 'scans').length, 1, 'what was kept before stays')
+  // The rows are still on the phone and can't be read. A read fails as it did on the closed connection. It is not an
+  // empty list.
+  await assert.rejects(() => store.listScans('proj-1'), /closed by the browser/)
+  await assert.rejects(() => store.getPendingFrame('proj-1'), /closed by the browser/)
+  // So Delete place, which asks what this phone has not sent for the Place, keeps the Place.
+  const sent: string[] = []
+  const outcome = await deletePlace('proj-1', async (_method, path) => {
+    sent.push(path)
+    return new Response(JSON.stringify({ ok: true }), { status: 200 })
+  }, async () => (await store.getPendingFrame('proj-1')) !== null)
+  assert.deepEqual(outcome, { ok: false, reason: 'pending' })
+  assert.deepEqual(sent, [])
+})
+
+test('a store that never opened a database still reads as empty', async () => {
+  install()
+  const store = new ProjectStore()
+  assert.deepEqual(await store.listScans('proj-1'), [])
+  assert.equal(await store.getPendingFrame('proj-1'), null)
 })
 
 test('the store lets a newer build upgrade the database instead of holding it open', async () => {

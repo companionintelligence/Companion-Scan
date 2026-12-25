@@ -230,6 +230,12 @@ function keepNewerFromServer(existing: Project, incoming: Project): Project {
 
 export class ProjectStore {
   private db: IDBDatabase | null = null
+  /**
+   * True once the browser has closed the connection under the store (see `open`). The rows are still on the phone and
+   * can't be read, so a read fails as it did on the closed connection: a check of what the phone holds for a Place
+   * (Delete place's) must not be told it holds nothing. A store that never had a database reads as empty.
+   */
+  private lost = false
 
   async open(): Promise<void> {
     this.db = await new Promise<IDBDatabase | null>((resolve) => {
@@ -269,9 +275,12 @@ export class ProjectStore {
           if (this.db === db) this.db = null
         }
         // The browser closes the connection itself when the storage under it fails (a full disk is one). A closed
-        // connection refuses every transaction, so the store goes on without a database until the page is reloaded.
+        // connection refuses every transaction, so the store goes on without a database until the page is reloaded:
+        // the scan entry is not kept (it is bookkeeping) and reads fail (`lost`).
         db.onclose = () => {
-          if (this.db === db) this.db = null
+          if (this.db !== db) return
+          this.db = null
+          this.lost = true
         }
         if (settled) this.db = db
         else {
@@ -417,7 +426,7 @@ export class ProjectStore {
   }
 
   async listScans(projectId: string | null): Promise<ScanEntry[]> {
-    if (!this.db) return []
+    if (!this.db) return this.unread([])
     // `null` is not a valid IndexedDB key: a scan with projectId: null never
     // gets an entry in the byProject index at all (the spec skips index entries
     // for invalid key-path values), so it can never be found through it, and
@@ -436,7 +445,7 @@ export class ProjectStore {
   }
 
   async getScanBySession(sessionId: string): Promise<ScanEntry | null> {
-    if (!this.db) return null
+    if (!this.db) return this.unread(null)
     return new Promise((resolve, reject) => {
       const tx = this.db!.transaction(SCANS_STORE, 'readonly')
       const req = tx.objectStore(SCANS_STORE).index('bySession').getAll(sessionId)
@@ -466,7 +475,7 @@ export class ProjectStore {
   }
 
   async listReferencePhotos(projectId: string): Promise<ReferencePhotoRecord[]> {
-    if (!this.db) return []
+    if (!this.db) return this.unread([])
     return new Promise((resolve, reject) => {
       const tx = this.db!.transaction(REFERENCE_PHOTOS_STORE, 'readonly')
       const req = tx.objectStore(REFERENCE_PHOTOS_STORE).index('byProject').getAll(projectId)
@@ -532,6 +541,11 @@ export class ProjectStore {
 
   // ── Private IDB helpers ────────────────────────────────────────────────────────
 
+  /** A read with no database: `empty` when the store never had one, refused once the browser closed it (`lost`). */
+  private unread<T>(empty: T): Promise<T> {
+    return this.lost ? Promise.reject(new Error('the Places database was closed by the browser')) : Promise.resolve(empty)
+  }
+
   /**
    * Read, decide, write: one transaction. `decide` sees the record now stored (or null) and answers
    * with the record to write, `{ remove: true }`, or nothing for no change. Resolves with whether it
@@ -573,7 +587,7 @@ export class ProjectStore {
 
   private _get<T>(store: string, key: string): Promise<T | null> {
     return new Promise((resolve, reject) => {
-      if (!this.db) { resolve(null); return }
+      if (!this.db) { this.unread(null).then(resolve, reject); return }
       const tx = this.db.transaction(store, 'readonly')
       const req = tx.objectStore(store).get(key)
       req.onsuccess = () => resolve((req.result ?? null) as T | null)
@@ -583,7 +597,7 @@ export class ProjectStore {
 
   private _getAll<T>(store: string): Promise<T[]> {
     return new Promise((resolve, reject) => {
-      if (!this.db) { resolve([]); return }
+      if (!this.db) { this.unread<T[]>([]).then(resolve, reject); return }
       const tx = this.db.transaction(store, 'readonly')
       const req = tx.objectStore(store).getAll()
       req.onsuccess = () => resolve(req.result as T[])
