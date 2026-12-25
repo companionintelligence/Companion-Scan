@@ -318,7 +318,7 @@ import { readObjectTracks } from './agent_mcp/object_tracks.ts'
 import { captureArchive, CaptureExportError, hasCaptureMetadata } from './room/capture-export.ts'
 import { canExportCapture, readRoomModel, roomArtifacts, roomExportIdentity, ROOM_EXPORTS, type RoomExport } from './room/exports.ts'
 import { mapEnabled, stageMapEstimate, readMapEstimate } from './room/mapanything.ts'
-import { reconstructRoom, roomFile, ROOM_SUFFIX } from './room/reconstruct.ts'
+import { reconstructRoom, roomBuiltNote, roomFile, ROOM_SUFFIX } from './room/reconstruct.ts'
 import { currentReconstructionSource, reconstructionGrants, verifyReconstructionInput } from './world/reconstruction_grants.ts'
 import { createHash } from 'node:crypto'
 import { stagedTrain } from './splat/splat_candidate.ts'
@@ -8419,7 +8419,7 @@ async function _runRoomReconstructJob(slug: string, jobId: string, signal?: Abor
       job.status = 'completed'
       job.progress = 1
       job.updatedAt = new Date().toISOString()
-      job.result = `Room built from ${result.cameras} camera views. ${result.triangles} triangles, ${result.points} points. ${result.fieldNote}`
+      job.result = roomBuiltNote(result)
       job.artifacts = [{
         type: 'room-model', label: '3D room', url: `/scans/${encodeURIComponent(filename)}/room.glb`,
         metadata: { ...result, ...(requestedMap ? { mapAnything: estimate ? 'ready' : 'unavailable' } : {}) },
