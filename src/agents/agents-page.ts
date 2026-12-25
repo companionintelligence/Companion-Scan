@@ -118,6 +118,17 @@ let issued: { token: string; member: GrantRecord } | null = null
 let busy = false
 let generation = 0
 let regularOptions = { scope: scopeField.value, days: daysField.value }
+/** What the last check of `/api/mcp` found, if one has answered. */
+let serverAccess: AgentAccess | undefined
+
+/**
+ * Private keys work wherever agent access is on, AGENT_MCP=1 alone included, so the note on turning them on is hidden
+ * once that is known: from the check, or from a Place's members answer when a sign-in in front of the address keeps the
+ * check from reading the server.
+ */
+function renderPrivateKeysNote(): void {
+  if (privateKeysNote) privateKeysNote.hidden = serverAccess === 'on' || grantState?.enabled === true
+}
 
 function selectedPlace() { return places.find(p => chosen.has(p.slug)) }
 function memberPath(place: PlaceRow) { return '/worlds/' + encodeURIComponent(place.slug) + '/members' }
@@ -296,7 +307,7 @@ createButton.addEventListener('click', async () => {
 for (const field of [scopeField, daysField]) field.addEventListener('change', () => { resetGrant(); render() })
 
 async function loadPlaces(): Promise<void> {
-  let listed: Array<{ shareSlug: string; name: string; projectId?: string | null; scanCount: number }> = []
+  let listed: Array<{ shareSlug: string; name: string; projectId?: string | null; scanCount: number; scanCountTotal?: number }> = []
   try { listed = await getJson('/worlds') } catch { /* An editor link can still name its own Place. */ }
   if (pageWorld && !listed.some(w => w.shareSlug === pageWorld)) {
     try {
@@ -305,10 +316,13 @@ async function loadPlaces(): Promise<void> {
     } catch { /* an inaccessible Place grants nothing */ }
   }
   const named = (projectId: string | null | undefined) => !!projectId && projectId !== 'proj-default'
+  // GET /worlds reads each world as it is stored. A scan the world takes in on its next read (`refreshWorldScans`) is
+  // counted in `scanCountTotal` only, so a world stored with no scans can still hold scans to file.
+  const counted = (w: (typeof listed)[number]) => Math.max(w.scanCount || 0, w.scanCountTotal || 0)
   // A world that is no named Place's and holds no scan offers neither a key nor a scan to file in a Place. GET /worlds
   // answers one on a server with no world saved yet: the legacy default world (server/main.ts, `listWorlds`).
-  places = listed.filter(w => w.shareSlug === pageWorld || named(w.projectId) || w.scanCount > 0)
-    .map(w => ({ slug: w.shareSlug, name: w.name, scans: w.scanCount, named: named(w.projectId) }))
+  places = listed.map(w => ({ slug: w.shareSlug, name: w.name, scans: counted(w), named: named(w.projectId) }))
+    .filter(p => p.slug === pageWorld || p.named || p.scans > 0)
   if (pageWorld) {
     const unassigned = pageWorld === 'default' && !places.some(p => p.slug === 'default' && p.scans) &&
       places.some(p => p.slug === 'project-proj-default' && p.scans)
@@ -321,7 +335,10 @@ async function loadPlaces(): Promise<void> {
 function renderPlaces() {
   placesEl.replaceChildren()
   // A Place's world is made when the editor first opens it, so until then only scans to file are listed here, if any.
-  if (!places.some(place => place.named)) {
+  // Opened from the editor's Share > Ask an AI on a world with scans to file, the user has done that already: the next
+  // step is the move below.
+  const openedHere = places.some(place => place.slug === pageWorld) && places.some(place => place.scans > 0)
+  if (!places.some(place => place.named) && !openedHere) {
     const hint = document.createElement('p')
     hint.className = 'hint'
     hint.textContent = 'Open a Place in the editor and choose Share > Ask an AI.'
@@ -420,6 +437,7 @@ function render(): void {
   copyButton.disabled = !key
   testButton.hidden = bridge
   testButton.disabled = bridge || !key
+  renderPrivateKeysNote()
 }
 
 const ACCESS_TEXT: Readonly<Record<AgentAccess, { tone: 'ok' | 'check' | 'problem'; title: string; detail: string }>> = {
@@ -431,8 +449,9 @@ const ACCESS_TEXT: Readonly<Record<AgentAccess, { tone: 'ok' | 'check' | 'proble
 
 function renderAccess(access: AgentAccess): void {
   const view = ACCESS_TEXT[access]
-  // Private keys work wherever agent access is on, AGENT_MCP=1 alone included. When it is off, `off` says how to turn it on.
-  if (privateKeysNote) privateKeysNote.hidden = access === 'on'
+  // When access is off, `off` says how to turn it on.
+  serverAccess = access
+  renderPrivateKeysNote()
   statusEl.dataset['tone'] = view.tone
   const title = document.createElement('strong')
   title.textContent = view.title

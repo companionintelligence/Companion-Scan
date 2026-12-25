@@ -197,8 +197,11 @@ interface PageOptions {
   worlds?: unknown[]
   /** The page's address after `agents.html`. */
   search?: string
-  /** `off`: `/api/mcp` is not there, as with agent access off. */
-  mcp?: 'on' | 'off'
+  /**
+   * `off`: `/api/mcp` is not there, as with agent access off. `sign-in`: a login page stands in front of `/api/mcp`, as a
+   * Companion Hub's does for a request with no cookie, while agent access is on.
+   */
+  mcp?: 'on' | 'off' | 'sign-in'
   /** When the page has done what the test looks at. */
   ready?: (byId: (id: string) => FakeElement) => boolean
 }
@@ -239,9 +242,10 @@ async function agentsPage(t: TestContext, copy: string, signIn?: boolean, option
     if (path === '/authenticate/status' && signIn !== undefined) return Response.json({ enabled: signIn })
     if (path === '/worlds/home/members') {
       if (init?.method === 'POST') return Response.json({ token: PLACE_KEY, member: { agentScope: 'facts', expiresAt: '2099-01-01' } })
-      return Response.json({ enabled: true, assigned: true, scans: 1, members: [] })
+      return Response.json({ enabled: options.mcp !== 'off', assigned: true, scans: 1, members: [] })
     }
     if (options.mcp === 'off') return Response.json({ error: 'Not found' }, { status: 404 })
+    if (options.mcp === 'sign-in' && path === '/api/mcp') return new Response('<html>Sign in</html>', { headers: { 'Content-Type': 'text/html' } })
     // What /api/mcp says to a request with no key.
     return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Companion Scan needs a key.' } }, { status: 401 })
   })
@@ -321,12 +325,19 @@ test('the access check sends no cookies, so a sign-in in front of the server is 
 
 test('the note on turning private keys on is shown only while agent access is off', async (t) => {
   // AGENT_MCP=1 alone makes private keys too, so with access on in either mode there is nothing to turn on.
-  const on = await agentsPage(t, 'note-on')
-  assert.equal(on.byId('server-status').children[0]!.textContent, 'Agent access is on')
-  assert.equal(on.byId('private-keys-note').hidden, true)
-  const off = await agentsPage(t, 'note-off', undefined, { mcp: 'off' })
-  assert.equal(off.byId('server-status').children[0]!.textContent, 'Agent access is off')
-  assert.equal(off.byId('private-keys-note').hidden, false)
+  const previewed = (byId: (id: string) => FakeElement) => byId('server-status').children.length > 0 && byId('place-preview').textContent.length > 0
+  for (const [copy, mcp, title, hidden] of [
+    ['note-on', 'on', 'Agent access is on', true],
+    ['note-off', 'off', 'Agent access is off', false],
+    // The check cannot see past a sign-in, but the Place's members answer says agent access is on.
+    ['note-sign-in', 'sign-in', 'A sign-in stands in front of this address', true],
+  ] as const) {
+    await t.test(copy, async (t) => {
+      const { byId } = await agentsPage(t, copy, undefined, { mcp, ready: previewed })
+      assert.equal(byId('server-status').children[0]!.textContent, title)
+      assert.equal(byId('private-keys-note').hidden, hidden)
+    })
+  }
 })
 
 test('until a named Place is listed, step 1 says to open one in the editor and a world with nothing in it is not listed', async (t) => {
@@ -337,17 +348,21 @@ test('until a named Place is listed, step 1 says to open one in the editor and a
     places: byId('places').byClass('place').map(place => place.textContent),
   })
   const loaded = (byId: (id: string) => FakeElement) => byId('places').children.length > 0 && byId('server-status').children.length > 0
-  for (const [copy, worlds, want] of [
+  for (const [copy, worlds, search, want] of [
     // A new server: GET /worlds answers the legacy default world it makes for an empty folder.
-    ['places-new', [DEFAULT_EMPTY], { hint: [HINT], places: [] }],
+    ['places-new', [DEFAULT_EMPTY], '', { hint: [HINT], places: [] }],
     // Places in the registry whose worlds are not made yet: only the scans to file in one.
-    ['places-unopened', [{ ...DEFAULT_EMPTY, scanCount: 1 }, { shareSlug: 'project-proj-default', name: 'Unassigned', projectId: 'proj-default', scanCount: 1 }],
+    ['places-unopened', [{ ...DEFAULT_EMPTY, scanCount: 1 }, { shareSlug: 'project-proj-default', name: 'Unassigned', projectId: 'proj-default', scanCount: 1 }], '',
       { hint: [HINT], places: ['Default World Scan1 scan', 'Unassigned1 scan'] }],
-    ['places-named', [{ shareSlug: 'project-proj-1', name: 'Test flat', projectId: 'proj-1', scanCount: 3 }, DEFAULT_EMPTY],
+    ['places-named', [{ shareSlug: 'project-proj-1', name: 'Test flat', projectId: 'proj-1', scanCount: 3 }, DEFAULT_EMPTY], '',
       { hint: [], places: ['Test flat3 scans'] }],
+    // A world stored before its scans came: GET /worlds counts them in scanCountTotal until the world is next read.
+    ['places-not-taken-in', [{ ...DEFAULT_EMPTY, scanCountTotal: 2 }], '', { hint: [HINT], places: ['Default World Scan2 scans'] }],
+    // Opened from the editor's Share > Ask an AI on the scans to file: the next step is the move, not the editor.
+    ['places-from-editor', [{ ...DEFAULT_EMPTY, scanCount: 1 }], '?world=default', { hint: [], places: ['Default World Scan1 scan'] }],
   ] as const) {
     await t.test(copy, async (t) => {
-      const { byId } = await agentsPage(t, copy, undefined, { worlds: [...worlds], search: '', ready: loaded })
+      const { byId } = await agentsPage(t, copy, undefined, { worlds: [...worlds], search, ready: loaded })
       assert.deepEqual(listed(byId), want)
     })
   }
