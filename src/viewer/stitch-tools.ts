@@ -600,10 +600,11 @@ export function createStitchTools(host: StitchHost): StitchTools {
         setNote(`Not placed: "${reference.name}" was moved while the match was found. Match again from here.`)
       } else if (!checkPlacementMatrix(proposal.matrix).ok) {
         setNote('The match was not a placement the server would take.')
-      } else if (matricesClose(proposal.matrix, before, 1e-9) || (proposal.linedUp && roomLinedUp(root))) {
+      } else if (matricesClose(proposal.matrix, before, 1e-9) || (proposal.linedUp && !tracker.isDirty(root) && roomLinedUp(root))) {
         // Nothing to place and nothing to accept: the scan is where the match would put it, or it is lined up already and
         // closer to that than the match can measure. Only the fit is news. A room not lined up yet gets the small move to
-        // accept, since saving it is what lines the room up.
+        // accept, since saving it is what lines the room up. So does a scan with a move not saved: whether it is lined up
+        // where it is saved says nothing of where it is shown, which is where the match started.
         setNote(`Already lines up: ${proposal.label} leaves it where it is.${proposal.fit ? ` ${proposal.fit}` : ''}`)
       } else {
         session.setMatrix(proposal.matrix)

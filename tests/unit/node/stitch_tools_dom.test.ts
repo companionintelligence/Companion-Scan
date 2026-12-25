@@ -1685,6 +1685,21 @@ test('a match whose move is too small to measure says a room that is lined up al
   sameMatrix(rootMatrix(r), here, 'the scan has not moved')
 })
 
+test('a lined-up room moved and not saved yet is offered the small move: where it is saved says nothing of where it is shown', async () => {
+  const r = rig()
+  r.select('scan-a')
+  assert.equal(scanLinedUp(r.world.scans[0]!, r.world), true, 'lined up where it is saved')
+  nudgeButton(r, 'x', 5).click()
+  const closeBy = [...rootMatrix(r)]
+  closeBy[12] += 0.0098
+  r.tools.setNeighbourMatch(provider(async () => ({ matrix: closeBy, label: 'a match to "Kitchen"', move: 'Moves it 1 cm and turns it 0.1°.', fit: KITCHEN_FIT, linedUp: true })).source)
+  el(r, 'stitch-match').click()
+  await settle()
+  assert.equal(el(r, 'stitch-status').textContent, 'Placed by a match to "Kitchen". Not saved yet.')
+  assert.equal(el(r, 'stitch-proposal').hidden, false, 'Accept is offered')
+  sameMatrix(rootMatrix(r), closeBy, 'the match is on the scan')
+})
+
 test('a room not lined up yet is offered the small move all the same: Accept match lines it up', async () => {
   const r = rig(['scan-a'], { 'scan-a': { calibrationStatus: 'uncalibrated' } })
   r.select('scan-a')
