@@ -36,7 +36,7 @@ async function answer(route: Route, seen: Seen[], place = 'kitchen'): Promise<vo
     rpc: rpc?.method ?? null,
   })
   const json = (value: unknown, status = 200) => route.fulfill({ status, headers: { ...cors, 'Content-Type': 'application/json' }, body: JSON.stringify(value) })
-  if (url.pathname === '/worlds') return json([{ shareSlug: 'kitchen', name: 'Kitchen', scanCount: 2 }])
+  if (url.pathname === '/worlds') return json([{ shareSlug: 'kitchen', name: 'Kitchen', projectId: 'proj-kitchen', scanCount: 2 }])
   if (url.pathname === '/worlds/kitchen/members') {
     if (request.method() === 'POST') return json({ token: VIEW_KEY, member: { agentScope: 'facts', expiresAt: new Date(Date.now() + 86_400_000).toISOString() } }, 201)
     return json({ assigned: true, scans: 2, enabled: true, members: [] })

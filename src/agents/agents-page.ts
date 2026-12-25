@@ -43,6 +43,8 @@ interface PlaceRow {
   slug: string
   name: string
   scans: number
+  /** A named Place's world, which a key can be made for (the members answer's `assigned`). */
+  named: boolean
 }
 
 const params = new URLSearchParams(location.search)
@@ -56,6 +58,7 @@ const whereEl = document.getElementById('client-where')!
 const stepsEl = document.getElementById('client-steps')!
 const snippetEl = document.getElementById('client-snippet')!
 const notesEl = document.getElementById('client-notes')!
+const privateKeysNote = document.getElementById('private-keys-note')
 const copyButton = document.getElementById('copy-snippet') as HTMLButtonElement
 const copyKeyButton = document.getElementById('copy-private-key') as HTMLButtonElement
 const revealButton = document.getElementById('reveal-snippet') as HTMLButtonElement
@@ -293,15 +296,19 @@ createButton.addEventListener('click', async () => {
 for (const field of [scopeField, daysField]) field.addEventListener('change', () => { resetGrant(); render() })
 
 async function loadPlaces(): Promise<void> {
-  let listed: Array<{ shareSlug: string; name: string; scanCount: number }> = []
+  let listed: Array<{ shareSlug: string; name: string; projectId?: string | null; scanCount: number }> = []
   try { listed = await getJson('/worlds') } catch { /* An editor link can still name its own Place. */ }
   if (pageWorld && !listed.some(w => w.shareSlug === pageWorld)) {
     try {
-      const w = await getJson<{ shareSlug: string; name: string; scans: unknown[] }>('/worlds/' + encodeURIComponent(pageWorld))
-      listed.unshift({ shareSlug: w.shareSlug, name: w.name, scanCount: w.scans.length })
+      const w = await getJson<{ shareSlug: string; name: string; projectId?: string | null; scans: unknown[] }>('/worlds/' + encodeURIComponent(pageWorld))
+      listed.unshift({ shareSlug: w.shareSlug, name: w.name, projectId: w.projectId, scanCount: w.scans.length })
     } catch { /* an inaccessible Place grants nothing */ }
   }
-  places = listed.map(w => ({ slug: w.shareSlug, name: w.name, scans: w.scanCount }))
+  const named = (projectId: string | null | undefined) => !!projectId && projectId !== 'proj-default'
+  // A world that is no named Place's and holds no scan offers neither a key nor a scan to file in a Place. GET /worlds
+  // answers one on a server with no world saved yet: the legacy default world (server/main.ts, `listWorlds`).
+  places = listed.filter(w => w.shareSlug === pageWorld || named(w.projectId) || w.scanCount > 0)
+    .map(w => ({ slug: w.shareSlug, name: w.name, scans: w.scanCount, named: named(w.projectId) }))
   if (pageWorld) {
     const unassigned = pageWorld === 'default' && !places.some(p => p.slug === 'default' && p.scans) &&
       places.some(p => p.slug === 'project-proj-default' && p.scans)
@@ -313,7 +320,13 @@ async function loadPlaces(): Promise<void> {
 
 function renderPlaces() {
   placesEl.replaceChildren()
-  if (!places.length) placesEl.textContent = 'Open a Place in the editor and choose Share > Ask an AI.'
+  // A Place's world is made when the editor first opens it, so until then only scans to file are listed here, if any.
+  if (!places.some(place => place.named)) {
+    const hint = document.createElement('p')
+    hint.className = 'hint'
+    hint.textContent = 'Open a Place in the editor and choose Share > Ask an AI.'
+    placesEl.append(hint)
+  }
   for (const place of places) {
     const label = document.createElement('label')
     label.className = 'place'
@@ -418,6 +431,8 @@ const ACCESS_TEXT: Readonly<Record<AgentAccess, { tone: 'ok' | 'check' | 'proble
 
 function renderAccess(access: AgentAccess): void {
   const view = ACCESS_TEXT[access]
+  // Private keys work wherever agent access is on, AGENT_MCP=1 alone included. When it is off, `off` says how to turn it on.
+  if (privateKeysNote) privateKeysNote.hidden = access === 'on'
   statusEl.dataset['tone'] = view.tone
   const title = document.createElement('strong')
   title.textContent = view.title
