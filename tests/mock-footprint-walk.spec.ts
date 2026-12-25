@@ -94,6 +94,30 @@ test.describe('Things and More during a walk', () => {
     await expect(lamp.locator('.fp-ar-dot')).toBeVisible()
   })
 
+  test('in the Things sheet, More then Remove takes a thing off and Undo on the toast over the sheet puts it back', async ({ page }) => {
+    await startArScan(page)
+    await place(page, [
+      { label: 'vase', x: -0.6, y: 1.2, z: -8 },
+      { label: 'lamp', x: 0, y: 1.3, z: -8 },
+      { label: 'chair', x: 0.6, y: 1.0, z: -8 },
+    ])
+    await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', 'Things, 3')
+    await page.locator('#things-btn').click()
+    const sheet = thingsSheet(page)
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText('3 things so far')
+    await sheet.getByRole('button', { name: 'More for Lamp' }).click()
+    await page.locator('dialog.fp-menu-layer').getByRole('menuitem', { name: WALK_COPY.remove }).click()
+    await expect(toast(page)).toContainText('Lamp removed.')
+    await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', 'Things, 2')
+    // The sheet is still open and modal under the toast: Undo has to take the tap, not the row beneath it.
+    await expect(sheet).toBeVisible()
+    await toast(page).getByRole('button', { name: WALK_COPY.undo }).click()
+    await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', 'Things, 3')
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText('3 things so far')
+    await expect(sheet.locator('.fp-row-title', { hasText: /^Lamp$/ })).toBeVisible()
+    await expect(page.locator('dialog.fp-menu-layer')).toHaveCount(0)
+  })
+
   test('Rename asks What is it? with Save, and a renamed find is no longer one to check', async ({ page }) => {
     await startArScan(page)
     await place(page, [{ label: 'toy', x: 0.6, y: 1.0, z: -8, confidence: 0.3 }])
