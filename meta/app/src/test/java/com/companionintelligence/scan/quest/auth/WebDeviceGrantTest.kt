@@ -3,6 +3,8 @@ package com.companionintelligence.scan.quest.auth
 import com.companionintelligence.scan.quest.upload.HttpsTestServer
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import okhttp3.Protocol
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
@@ -140,7 +142,7 @@ class WebDeviceGrantTest {
         reply(204)
         poll(ci = true)
         take("/api/users/me/apps?slug=ci-web-xr-scan&include=self-hosted", true, access)
-        take("/health")
+        take("/health", bearer = access)
         take("/authenticate/whoami", bearer = access)
         done()
         assertNull(session)
@@ -148,6 +150,17 @@ class WebDeviceGrantTest {
         assertEquals("refresh-once", store.portalAccount?.refreshToken)
         assertEquals(email, portal.account())
         assertEquals(PortalSignIn.State.SIGNED_IN, portal.view().state)
+    }
+
+    @Test fun theServerIsCheckedWithTheNewAccountsTokenNotTheKeptOnes() {
+        store.portalAccount = PortalAccount(PortalSignIn.originOf(portalBase), jwt("""{"email":"kept@example.org"}"""),
+            "refresh-kept", Long.MAX_VALUE, "kept@example.org", null, null)
+        reply(200, apps)
+        reply(200, """{"status":"ok"}""")
+        val tokens = Json.parseToJsonElement(portalResult) as JsonObject
+        assertEquals(base.toString(), portal.checkPair(tokens, audience, base)?.scan?.url)
+        take("/api/users/me/apps?slug=ci-web-xr-scan&include=self-hosted", true, access)
+        take("/health", bearer = access)
     }
 
     @Test fun unsupportedModeAndUntrustedPortalCannotRequestAGrant() {
@@ -218,7 +231,7 @@ class WebDeviceGrantTest {
         reply(204)
         poll(ci = true)
         take("/api/users/me/apps?slug=ci-web-xr-scan&include=self-hosted", true, access)
-        take("/health")
+        take("/health", bearer = access)
         take("/authenticate/whoami", bearer = access)
         take("/authenticate/pair/finish")
         take("/api/auth/oauth2/revoke", true)

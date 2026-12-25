@@ -328,7 +328,7 @@ internal class WebPairing(
         val account = if (active() && token != null && grant.audience != null)
             portal?.checkPair(result.json, grant.audience, session.server) else null
         val email = if (isPortal) account?.account?.email else result.text("email")
-        // Never send a Portal token to a server that did not pass checkPair above.
+        // The Portal listed the server for this account and its /health answered (checkPair above). No other gets the token.
         val identity = if (active() && token != null && !email.isNullOrBlank() && email.none { it.isISOControl() } &&
             result.text("token_type").equals("Bearer", ignoreCase = true)
         ) request(ServerAddress.route(session.server, "authenticate", "whoami"), bearer = token) else null
