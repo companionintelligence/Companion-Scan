@@ -141,3 +141,22 @@ test('a scan someone picked stays theirs when the Place is read again', async ()
   assert.equal(view.opening(), null)
   assert.match(view.status.textContent, /^Nothing has looked for things in this scan yet\./)
 })
+
+test('Show\'s One layer alone hears that nobody picked the scan the place opened on', () => {
+  const run = new Function(`
+    let selectedScanId = 'kitchen-1140', openingScanId = 'kitchen-1140'
+    const loadedScans = new Map([['kitchen-1140', { root: {}, layerNodes: new Map([['points', [{}]]]) }]])
+    const scanRendered = () => true
+    const hiddenByPatch = () => false
+    const lingbotOverlays = new Map()
+    const scanLayers = { preview: () => null }
+    const scanSplatLayers = new Map()
+    const scanSplat4DLayers = new Map()
+    ${viewerFunction('selectedSpace')}
+    return { space: selectedSpace, pick: () => { openingScanId = null } }`)
+  const view = run() as { space(): { opening?: boolean, choices: Record<string, unknown> } | null, pick(): void }
+  assert.equal(view.space()?.opening, true)
+  assert.deepEqual(Object.keys(view.space()!.choices), ['cloud'])
+  view.pick()
+  assert.equal(view.space()?.opening, false)
+})

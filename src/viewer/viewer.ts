@@ -1032,7 +1032,7 @@ function selectedSpace(): SpaceSelection | null {
     return object ? [object] : []
   } }
   const motion = scanSplat4DLayers.get(id)
-  return { id, root: scan.root, choices, motion: motion?.currentMesh ? motion : undefined }
+  return { id, root: scan.root, choices, motion: motion?.currentMesh ? motion : undefined, opening: id === openingScanId }
 }
 
 const paused4D = new WeakSet<import('./splat4d-layer').Splat4DLayer>()
