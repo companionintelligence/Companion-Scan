@@ -863,6 +863,12 @@ let scanHealthPanel: ScanHealthPanel | null = null
 let closeResults: (() => void) | undefined
 let selectedScanId: string | null = null
 /**
+ * The scan the editor picked itself as the place opened, the newest, so its job buttons have one to run on. Null once
+ * someone picks. Show's Scan layers and Placed objects keep their "Select a scan" line for it: nobody chose it
+ * and the folds wouldn't say which scan they meant.
+ */
+let openingScanId: string | null = null
+/**
  * Why the server refused the job the Advanced queue last asked for, with the job and scan it was asked for
  * (showJobRefusal). Kept here because renderJobTypeHint redraws the hint on every refresh of the job list.
  */
@@ -932,7 +938,7 @@ let externalSplatLoads = 0
 
 // The selected scan's LiDAR points and Gaussian splat, each a row under More layers in Show (./scan-layers-panel.ts).
 const scanLayers = createScanLayersPanel({
-  selectedScan: () => (selectedScanId ? world?.scans.find((scan) => scan.scanId === selectedScanId) ?? null : null),
+  selectedScan: () => (selectedScanId && selectedScanId !== openingScanId ? world?.scans.find((scan) => scan.scanId === selectedScanId) ?? null : null),
   scanRoot: (scanId) => scanLayerRoot(scanId),
   generation: () => worldGen,
   fetchServer: (path) => fetchScanFile(path),
@@ -2047,7 +2053,7 @@ async function loadWorldProject(): Promise<void> {
       // A scan or a thing picked while the scans were loading stays picked: the job buttons run on it.
       const pickedMeanwhile = Boolean(selectedScanId || selectedTransformTarget)
       if (pickedMeanwhile) keepSelection(newest?.scanId)
-      else if (newest) selectScan(newest.scanId, true)
+      else if (newest) selectScan(newest.scanId, true, true)
       else fitCamera(worldGroup)
       roomReady()
       deskReady(kept, asked || pickedMeanwhile)
@@ -4256,7 +4262,8 @@ function refreshLabelFor(target: THREE.Object3D): void {
 // ─── Selection and edit patches ──────────────────────────────────
 
 /** Makes a scan the one the jobs and the layers are about. Its page opens only when somebody picked it (`openScan`). */
-function selectScan(scanId: string, focus: boolean): void {
+/** `byOpening`: the editor picks the newest scan as the place opens, not someone (openingScanId). */
+function selectScan(scanId: string, focus: boolean, byOpening = false): void {
   // Gating the whole selection on the 3D scene having loaded left every
   // freshly-ingested scan permanently unselectable: registerSessionScan()
   // gives video/photo-ingest scans a synthetic filename that never lands on
@@ -4273,6 +4280,7 @@ function selectScan(scanId: string, focus: boolean): void {
   document.querySelectorAll('.scan-item').forEach(el => el.classList.remove('active'))
   scanItems.get(scanId)?.classList.add('active')
   selectedScanId = scanId
+  openingScanId = byOpening ? scanId : null
   renderPhotosIfShown()
 
   if (loaded?.loaded) {
@@ -5420,6 +5428,12 @@ async function refreshPanopticPanel(scanId: string): Promise<void> {
   const reasons = document.getElementById('panoptic-objects-reasons')
   const toggle = document.getElementById('panoptic-objects-toggle') as HTMLInputElement | null
   if (!status) return
+  // Nobody picked the scan the place opened on, so this says what it says with none picked.
+  if (scanId === openingScanId) {
+    status.textContent = scanPanelIdleText.get('panoptic-objects-status') ?? ''
+    if (reasons) reasons.textContent = ''
+    return
+  }
 
   const gen = worldGen
   let layer: ScanPanopticLayer | null = null
@@ -5953,6 +5967,7 @@ function renderSplatList(): void {
 function selectEditableObject(obj: THREE.Object3D, open = true): void {
   const scan = scanForObject(obj)
   selectedScanId = scan?.manifest.scanId ?? null
+  openingScanId = null
   void showFrameTags(scan?.manifest.sessionId ?? null, scan?.manifest.scanId)
   // With the Photos tab open, a thing picked in 3D narrows it to the photos that show that thing.
   if (scan && photosTabOpen()) {
