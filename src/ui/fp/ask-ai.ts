@@ -172,10 +172,18 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     scope.select.disabled = true
     // A phone with sign-in off holds no credential of its own. The server makes a private key only for a caller that
     // holds a role. The editor link's key is that role, as it is for Share's jobs (./share.ts, `queueJob`).
+    const body = { label, days: bridge ? CHATGPT_GRANT.days : Number(lasts.select.value), ...(requested ? { scope: requested } : {}) }
+    const ask = (credential: string): Promise<Response | null> =>
+      host.request('POST', `/worlds/${world}/members${credential ? `?token=${encodeURIComponent(credential)}` : ''}`, body)
     const token = linkToken(share, 'editor')
-    const response = await host.request('POST', `/worlds/${world}/members${token ? `?token=${encodeURIComponent(token)}` : ''}`, {
-      label, days: bridge ? CHATGPT_GRANT.days : Number(lasts.select.value), ...(requested ? { scope: requested } : {}),
-    })
+    let response = await ask(token)
+    // The owner turned that link off while this page was open: the server refuses the old key. The place is read again
+    // and the key asked for once more with the link in force now.
+    if (token && response?.status === 403 && page.open) {
+      await readPlace()
+      const current = linkToken(share, 'editor')
+      if (current !== token) response = await ask(current)
+    }
     const made = response?.ok ? await response.json().catch(() => null) as { member?: WorldMember, token?: string } | null : null
     chips.forEach(chip => { chip.disabled = false })
     scope.select.disabled = bridge

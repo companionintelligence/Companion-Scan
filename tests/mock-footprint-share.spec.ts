@@ -116,6 +116,10 @@ async function scanServer(page: Page): Promise<ServerState> {
     state.keyTokens.push(token)
     // These routes have no session, so a request with no token holds no role, as on a server with sign-in off.
     if (body.scope && !token) return route.fulfill({ status: 401, json: { error: 'Open this Place with an editor or owner credential.' } })
+    // A link turned off is no member of the world any more.
+    if (token && !Object.values(state.links).some((link) => new URL(link).searchParams.get('token') === token)) {
+      return route.fulfill({ status: 403, json: { error: 'Invalid or expired world token' } })
+    }
     state.made.push(body)
     const key = member('viewer', { memberId: `k${state.made.length}`, label: body.label, agentScope: body.scope, expiresAt: new Date(Date.now() + body.days * DAY).toISOString() })
     state.world.members.push(key)
@@ -558,6 +562,18 @@ test.describe('Ask an AI about Home', () => {
     await expect(page.locator('#ask-key-made')).toBeHidden()
     await page.locator('#ask-copy').click()
     await expect(toastText(page)).toHaveText(ASK_COPY.keyFirst)
+  })
+
+  test('A30: a key is still made after the editor link was turned off while the page was open', async ({ page }) => {
+    const state = await scanServer(page)
+    await openAsk(page)
+    // The owner turned the editor link off somewhere else: the page still holds the old one.
+    state.links['editor'] = `${BASE}/editor?world=project-home&token=tok-editor-2`
+    await page.locator('#ask-key-name').fill('Laptop')
+    await page.locator('#ask-make-key').click()
+    await expect(page.locator('#ask-key-made')).toHaveText(keyMade('Laptop', Date.now() + 30 * DAY, Date.now()))
+    expect(state.keyTokens).toEqual(['tok-editor', 'tok-editor-2'])
+    expect(state.made).toEqual([{ label: 'Laptop', days: 30 }])
   })
 
   test('A30c2: the setup is sent through the phone\'s share sheet, after saying that it holds the key', async ({ page }) => {
