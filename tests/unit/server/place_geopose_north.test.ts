@@ -83,7 +83,7 @@ const REFUSED = 'geoPose.bearingReference must be "true", "magnetic", or null'
 test('New place sends the fix\'s pose with its north: true from the shell, magnetic from the page or a fix that names none, none with no bearing', () => {
   // The pose is the fix's own, with nothing laid over it, so its north goes as the fix gave it. With no fix there is no pose: A08
   // asks for no position. Nor is there one while Settings > Location > Suggest the nearest place is off, as it is at first.
-  assert(MAIN.includes('newPlaceFix = () => geoTracker.snapshot()'))
+  assert(MAIN.includes('newPlaceFix = () => geoTracker.placeFix()'))
   assert(MAIN.includes('if (!readSuggestNearest()) return null'))
   assert(MAIN.includes('return fix ? fixToGeoPose(fix) : null'))
   assert(PLACE_LIST.includes('...(geoPose ? { geoPose } : {})'))

@@ -995,7 +995,7 @@ async function main() {
     geoTracker.setAddressLookup(null)
     readAddressLookup()
   })
-  newPlaceFix = () => geoTracker.snapshot()
+  newPlaceFix = () => geoTracker.placeFix()
   // What this walk records of where it is and which way it faces (src/geo/session-seed.ts): the best fix of its first minute and the
   // session's true bearing from steady compass samples, written beside the scan in place of the one snapshot an export took.
   const geoSession = new GeoSessionSampler({ pairedCompass: (rotation) => geoTracker.pairedCompass(rotation), compassReading: () => geoTracker.compassReading })

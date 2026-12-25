@@ -127,6 +127,12 @@ const SESSION_KEY   = GEO_FIX_SESSION_KEY
  * Adopted, not measured (ADR 0005 rule 5).
  */
 export const NATIVE_HEADING_MAX_AGE_MS = 3_000
+/**
+ * How old the fix a walk left in this tab may be and still place a new place, ms (see `GeoTracker.placeFix`). Every walk
+ * ends with the page reloaded, so a place made on Home after a walk has only that fix. Past this the phone may have
+ * moved. The place is then made with no position, as it is with no fix at all.
+ */
+export const PLACE_FIX_MAX_AGE_MS = 10 * 60_000
 
 /** The cell a position falls in: four decimal places, about 11 m of latitude. An address restored from before wave 32 holds only inside its own. */
 function cellKey(lat: number, lng: number): string {
@@ -447,6 +453,27 @@ export class GeoTracker {
     if (!this._orientationBound) return { ...this._fix }
     const heading = this.heading
     return { ...this._fix, bearing: heading?.bearingDeg ?? null, bearingReference: heading?.reference ?? null }
+  }
+
+  /**
+   * Where a new place is made: this page's fix, or else the one this tab's last walk kept in sessionStorage while it is
+   * at most {@link PLACE_FIX_MAX_AGE_MS} old. A walk ends with the page reloaded and nothing watches the position on
+   * Home, so without the kept fix a place made right after a walk had none. The kept fix's bearing is left out, as
+   * start() leaves it out: it is where the phone pointed in an earlier page load.
+   */
+  placeFix(): GeoFix | null {
+    const own = this.snapshot()
+    if (own) return own
+    try {
+      const cached = sessionStorage.getItem(SESSION_KEY)
+      const kept = cached ? JSON.parse(cached) as GeoFix | null : null
+      if (!kept || !Number.isFinite(kept.lat) || !Number.isFinite(kept.lng)) return null
+      const age = this._now() - Date.parse(kept.fixedAt)
+      if (!(age >= 0 && age <= PLACE_FIX_MAX_AGE_MS)) return null
+      return { ...kept, bearing: null, bearingReference: null }
+    } catch {
+      return null
+    }
   }
 
   // ── Private ──────────────────────────────────────────────────────────────────
