@@ -334,7 +334,7 @@ test('the scanner reads the account before the boot can give up, and again after
   const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8')
   const mounted = main.indexOf('watchAccountState()')
   assert.ok(mounted !== -1 && mounted < main.indexOf('if (!window.isSecureContext) {'), 'before the insecure-context return')
-  assert.match(main, /tips: \(\) => openHelp\('scanner'\),/)
+  assert.match(main, /tips: \(\) => openHelp\('scanner', document, backStack\(\)\),/)
   const wire = main.slice(main.indexOf('\nfunction wireOnboarding('), main.indexOf('\nfunction runOnboarding('))
   // Four: the shell sign-in's return, a resumed Portal sign-in, the overlay closing when the boot opened it (a sign-in
   // on its second step) and the first run ending (a sign-in on its own page). Home's Connect and Settings read it again

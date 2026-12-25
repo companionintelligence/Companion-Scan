@@ -3572,7 +3572,7 @@ async function main() {
     check: () => reanchor.startCheck(),
     // Read by the row on a tap, once the broadcaster below exists.
     live: WEBRTC_LIVE_ENABLED ? { on: () => rtc?.isRunning === true, set: (on) => setLiveStream?.(on) } : undefined,
-    tips: () => openHelp('scanner'),
+    tips: () => openHelp('scanner', document, backStack()),
     discard: () => { void askDiscard() },
   })
   walkActions.more = () => { walkMore?.open() }
