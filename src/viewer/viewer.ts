@@ -9611,7 +9611,11 @@ async function connectServerEvents(): Promise<void> {
   })
   ws.addEventListener('close', () => {
     void (async () => {
-      const page = { linkToken: Boolean(accessToken), scansRefused, plainHttp: location.protocol === 'http:' }
+      // The desktop app on Windows is at http://tauri.localhost, an origin the server always takes the socket from, so it is
+      // not the server's http page. Its dev window at http://localhost:5199 still counts as one: the server refuses that
+      // address on every try without ALLOW_DEV_ORIGINS=1 (desktop/README.md).
+      const windowsApp = isNativeShell() && location.origin === 'http://tauri.localhost'
+      const page = { linkToken: Boolean(accessToken), scansRefused, plainHttp: location.protocol === 'http:' && !windowsApp }
       // A page the server refuses on every try is not asked for again every three seconds (./event-stream-retry.ts).
       const next = afterStreamClosed(eventsRefused, { opened, answers: await askServer() }, page)
       eventsRefused = next.refused
