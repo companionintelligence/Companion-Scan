@@ -2850,9 +2850,12 @@ async function saveThingName({ node, row }: PickedThing, label: string | null, p
     } else if (node) {
       const saved = await (label === null ? saveObjectFields(node, { label: null }) : renameSelectedObject(node, label))
       if (!saved) {
-        if (editSaves.refusedCount > 0) return refusalCopy()
+        const key = objectFieldsKey(node)
+        // This name's own refusal, not another edit's: a move refused earlier doesn't make this rename a refused one.
+        if (editSaves.isRefused(key)) return refusalCopy()
         // The server didn't answer: the name is kept and sent again by itself, as the panel's line says, so the box closes.
-        if (!editSaves.has(objectFieldsKey(node))) return ROOM_COPY.notSaved
+        // A name dropped because someone else renamed it first isn't sent again, even when other fields of the object are.
+        if (!editSaves.has(key) || objectFields.get(key)?.label === undefined) return ROOM_COPY.notSaved
       }
     } else if (row) {
       await postEditPatch({ scope: 'object', targetId: row.item.id, scanId: row.item.scanId, label }, previewBase, previewBase !== undefined)

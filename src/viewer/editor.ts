@@ -621,6 +621,11 @@ export class PendingSaves {
     return this._pending.has(key)
   }
 
+  /** Whether the edit under `key` was refused for good: it still counts as unsaved, but nothing sends it again. */
+  isRefused(key: string): boolean {
+    return this._pending.get(key)?.refused === true
+  }
+
   /** Forgets the edit under `key`, which the person took back. A post already on its way still reaches the server. */
   drop(key: string): void {
     this._pending.delete(key)
