@@ -118,6 +118,8 @@ test('the scanner arms the teardown once, stops the AR provider last, and reload
   // Finish keeps its own stop, before its reload: closeWalk stops AR after the stream, and goHome waits for it (wave 29, 0009).
   const close = main.slice(main.indexOf('function closeWalk('), main.indexOf('async function goHome('))
   assert.match(close, /kfStreamer\.stop\([\s\S]*try \{ provider\.stop\(\) \} catch/)
+  // The point sampler stops with AR. Nothing else stops it. Under Saved on this phone the page stays.
+  assert.match(close, /\n\s*scanner\.stop\(\)\n\s*try \{ provider\.stop\(\) \} catch/)
   assert.match(main.slice(main.indexOf('async function goHome('), main.indexOf('async function leaveSending(')), /await closeWalk\(end\)[\s\S]*reopenHome\(\)/)
   // Home is a fresh page. A helper's goes to this phone's own Home, not back to the question (0015).
   const home = main.slice(main.indexOf('function reopenHome('), main.indexOf('\n}\n', main.indexOf('function reopenHome(')))

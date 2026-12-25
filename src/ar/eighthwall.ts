@@ -1335,6 +1335,9 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     this._feedPoseAtMs = null
     this._clearMap()
     this._hasPointMap = false
+    // A stopped engine has no map. Hit tests asked of it grew the engine's memory until the page froze (Chrome on
+    // Android), so featurePoints() asks nothing until a new session's first pose.
+    this._slamReady = false
     this._engineScale.reset()
     this._disarmCameraPromptRuling()
     // A pending ruling outlives the session it was judging otherwise, and would
