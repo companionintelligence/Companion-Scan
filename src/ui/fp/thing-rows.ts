@@ -27,6 +27,8 @@ export interface ThingRowsDeps {
   canEdit(): boolean
   /** Place it can run for this thing: its room has a scan the 3D view opens on. */
   canPlace(thing: RoomThing): boolean
+  /** Place it is left out. It opens the 3D view, which reads the room from the server: the Room page offline. */
+  hidePlace?(): boolean
   /** Runs `work` once at a time per key, drawing the page busy while it runs and saying what it refuses. */
   run(key: string, work: () => Promise<string | null>): Promise<void>
   /** The keys running now. */
@@ -148,6 +150,7 @@ export function thingRows(doc: Document, deps: ThingRowsDeps): ThingRows {
     const row = fpRow(doc, { title: thingTitle(thing.label), secondary: ROOM_COPY.notFound, thumb: thumb(thing) })
     row.classList.add('is-top')
     row.setAttribute('data-thing', thing.id)
+    if (deps.hidePlace?.()) return row
     const place = smallButton(doc, ROOM_COPY.placeIt, () => deps.placeIt(thing))
     if (!thing.objectId || !thing.filename || !deps.canEdit() || !deps.canPlace(thing)) place.disabled = true
     row.querySelector('.fp-row-main')?.append(h(doc, 'span', 'fp-walk-ask fp-room-answers', {}, [place]))

@@ -300,8 +300,9 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     answer: (thing, answer) => handlers.answer(thing, answer),
     placeIt: (thing) => handlers.placeIt(thing),
     canEdit: () => view.canEdit,
-    // Place it opens the 3D view, which reads the room from the server.
-    canPlace: () => view.model.lead !== null && !view.offline,
+    canPlace: () => view.model.lead !== null,
+    // Place it opens the 3D view, which reads the room from the server: offline it is left out, as Add a thing is.
+    hidePlace: () => view.offline,
     run,
     busy,
     redraw: () => draw(),

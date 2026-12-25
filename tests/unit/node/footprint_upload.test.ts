@@ -660,15 +660,21 @@ test('offline, the page that still shows its things from the last visit says so 
 })
 
 test('offline the page has no way into the 3D view, as Home has none; Scan again stays', async () => {
-  const room = model([scan('a', { status: 'ready' })])
+  // A thing whose spot wasn't found: its Place it opens the 3D view to place it.
+  const curtain: InventoryThing = { id: 'a:curtain:lod', label: 'curtain', labelSource: 'person', description: null, confidence: 0.9, position: null, size: 1, scanId: 'a', scanIds: ['a'], photo: null }
+  const room = model([scan('a', { status: 'ready' })], [], [curtain])
+  const placeIt = (page: Awaited<ReturnType<typeof roomPage>>) => page.at('room-page-check')!.querySelectorAll('button').filter((button) => button.textContent === ROOM_COPY.placeIt)
   const online = await roomPage({ model: room })
   assert.ok(online.at('room-page-look'), 'online it looks around')
   assert.ok(online.at('room-page-scans')!.querySelector('.fp-room-scan-acts .fp-btn'), 'online a scan opens')
   assert.ok(online.at('room-page-line-up'), 'online it lines up')
+  assert.equal(placeIt(online).length, 1, 'online the thing can be placed')
   const away = await roomPage({ model: room, offline: true })
   // A boolean, so a failure names no element: printing the fake page's tree would take the run down.
   assert.equal(away.at('room-page-look') === null, true, 'the 3D view reads the room from the server')
   assert.equal(away.at('room-page-scans')!.querySelector('.fp-room-scan-acts .fp-btn') === null, true, "a scan's Open is the 3D view too")
+  assert.ok(away.at('room-page-check'), 'the thing is still listed')
+  assert.equal(placeIt(away).length, 0, 'Place it is the 3D view too')
   assert.ok(away.at('room-page-not-lined-up'), 'the line stays')
   assert.equal(away.at('room-page-line-up') === null, true, "Line up is the 3D view's Edit tab")
   assert.ok(away.at('room-page-scan-again'), 'a walk can be kept on the phone')
