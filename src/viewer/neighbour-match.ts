@@ -93,7 +93,8 @@ export function chooseNeighbour(moving: NeighbourCandidate, others: readonly Nei
 /**
  * What StitchTools shows for an answer: the placement with the move and the fit in words, or the server's reason.
  * `reference` is the neighbour as it was drawn when the request went out, which the proposal carries for StitchTools.
- * A move too small for the match to measure (`alreadyLinedUp`) is marked `linedUp`. StitchTools places nothing for it.
+ * A move too small for the match to measure (`alreadyLinedUp`) is marked `linedUp`. On a room that is lined up already,
+ * StitchTools places nothing for it.
  */
 export function proposalOf(answer: NeighbourMatchAnswer, reference?: NeighbourReference): NeighbourProposal | NeighbourMatchRefused {
   if (answer.status !== 'proposed' || !answer.matrix) return { refused: answer.message || 'No match found.' }
