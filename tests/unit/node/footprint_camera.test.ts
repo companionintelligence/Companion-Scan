@@ -276,9 +276,37 @@ test('the Sending pill: none, Offline, Not sending and Sending', () => {
   assert.equal(watch.state(0, true), 'sending')
   assert.equal(watch.state(0, false), 'offline', 'the browser is offline')
   watch.observe(streamer({ offline: true }), 0)
-  assert.equal(watch.state(0, true), 'offline')
+  assert.equal(watch.state(0, false), 'offline')
+  assert.equal(watch.state(0, true), 'sending', 'the phone is online: the server has only just gone quiet')
   watch.observe(streamer({ signInNeeded: true }), 0)
   assert.equal(watch.state(0, true), 'not-sending')
+})
+
+test('a server that gives no answer while the phone is online reads Not sending after 10 s, never Offline', () => {
+  const watch = new SendingWatch()
+  watch.observe(streamer({ sent: 3 }), 0)
+  // The server stopped: every photo is kept unsent, so nothing counts as failed. The stream says it got no answer.
+  watch.observe(streamer({ sent: 3, offline: true }), 1_000)
+  watch.observe(streamer({ sent: 3, offline: true }), 4_000)
+  // Between tries the stream's back-off ends and its flag drops, with still nothing sent: the server is still silent.
+  watch.observe(streamer({ sent: 3 }), 6_000)
+  watch.observe(streamer({ sent: 3, offline: true }), 8_000)
+  assert.equal(watch.state(1_000 + SENDING_STALL_MS - 1, true), 'sending')
+  assert.equal(watch.state(1_000 + SENDING_STALL_MS, true), 'not-sending')
+  watch.observe(streamer({ sent: 3 }), 20_000)
+  assert.equal(watch.state(30_000, true), 'not-sending', 'for as long as nothing is sent')
+  assert.equal(watch.state(30_000, false), 'offline', 'Offline is the phone\'s own network')
+  assert.equal(watch.away(true), true, 'what the server does waits for it')
+  // It answers again.
+  watch.observe(streamer({ sent: 4 }), 31_000)
+  assert.equal(watch.state(31_000, true), 'sending')
+  assert.equal(watch.away(true), false)
+  assert.equal(watch.away(false), true)
+  watch.observe(streamer({ sent: 4, offline: true }), 40_000)
+  watch.observe(streamer({ sessionId: 's2', offline: true }), 45_000)
+  assert.equal(watch.state(45_000 + SENDING_STALL_MS - 1, true), 'sending', 'a new walk counts from its own start')
+  watch.observe(streamer({ active: false, offline: true }), 60_000)
+  assert.equal(watch.away(false), false, 'no walk, nothing waits')
 })
 
 test('a failure with nothing sent for 10 s reads Not sending; one frame sent clears it', () => {

@@ -1,0 +1,41 @@
+/**
+ * The toast when a photo gets no answer from the Scan server while the phone is online (src/ui/fp/walk-copy.ts,
+ * `serverNotAnswering`, said by the capture path in src/main.ts). It names the server and names Tailscale only for a
+ * tailnet address: a server on this computer or the local network needs no Tailscale.
+ *
+ * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/server_not_answering.test.ts
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { serverNotAnswering } from '../../../src/ui/fp/walk-copy.ts'
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
+const MAIN = readFileSync(join(root, 'src/main.ts'), 'utf8')
+
+test('a tailnet server is named with the advice to check Tailscale', () => {
+  assert.equal(serverNotAnswering('beta-red', 'https://beta-red.capybara-ulmer.ts.net:18443/'), "✕ Can't reach beta-red\n• Check Tailscale is on")
+  assert.equal(serverNotAnswering('100.101.12.7', 'https://100.101.12.7:8443/'), "✕ Can't reach 100.101.12.7\n• Check Tailscale is on")
+})
+
+test('any other server is named without Tailscale', () => {
+  for (const [name, address] of [
+    ['127.0.0.1', 'http://127.0.0.1:21270/'],
+    ['192.168.1.20', 'https://192.168.1.20:8443/'],
+    ['scan', 'https://scan.example.com/'],
+    ['scan', 'not an address'],
+  ]) {
+    const said = serverNotAnswering(name!, address!)
+    assert.equal(said, `✕ Can't reach ${name}\n• Check that it's running`, address)
+    assert.doesNotMatch(said, /Tailscale/)
+  }
+})
+
+test('the walk says it for a photo with no answer while online and no longer blames Tailscale whatever the address', () => {
+  assert.doesNotMatch(MAIN, /Server unreachable\\n• Check Tailscale is on/)
+  assert.match(MAIN, /overlay\.setStatus\(navigator\.onLine \? serverNotAnswering\(serverName\(server\), server\) : '✕ You are offline\\n• Reconnect to continue', 'sticky'\)/)
+  // Things says it is waiting for the server while the server can't be reached, offline or not answering.
+  assert.match(MAIN, /offline: \(\) => sendingWatch\.away\(navigator\.onLine\),/)
+})

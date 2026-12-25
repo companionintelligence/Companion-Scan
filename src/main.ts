@@ -153,7 +153,7 @@ import { createHomeScreen, type HomeScreen, type PlacedFirst } from './ui/fp/hom
 import type { WayId } from './ui/fp/home-copy.ts'
 import { serverName } from './ui/fp/sign-in-page.ts'
 import { mountCamera, eventToast, walkThings, type CameraHandlers, type CameraHud } from './ui/fp/camera.ts'
-import { WALK_COPY, addedToast, discardBody, removedToast, sendingStopped, thingTitle } from './ui/fp/walk-copy.ts'
+import { WALK_COPY, addedToast, discardBody, removedToast, sendingStopped, serverNotAnswering, thingTitle } from './ui/fp/walk-copy.ts'
 import { nameCategory, walkThingGroups } from './ui/fp/walk-things.ts'
 import { askLeaveScan, askThingName, mountWalkMore, openSendingSheet, openThingCard, openThingsSheet, type ThingsSheetDeps, type WalkMore } from './ui/fp/walk-sheets.ts'
 import { showToast } from './ui/fp/toast.ts'
@@ -2006,9 +2006,12 @@ async function main() {
           case 'invalid-reply':
             overlay.setStatus('Couldn’t identify objects in this photo\n• You can keep scanning', 'sticky')
             break
-          case 'network':
-            overlay.setStatus(navigator.onLine ? '✕ Server unreachable\n• Check Tailscale is on' : '✕ You are offline\n• Reconnect to continue', 'sticky')
+          case 'network': {
+            // Online, the server is named and Tailscale only for a tailnet address (serverNotAnswering).
+            const server = new URL(apiUrl('/'), location.href).href
+            overlay.setStatus(navigator.onLine ? serverNotAnswering(serverName(server), server) : '✕ You are offline\n• Reconnect to continue', 'sticky')
             break
+          }
           case 'model-loading':
             overlay.setStatus('⚠ Model warming up\n• Retry in a few seconds', 'sticky')
             break
@@ -3504,7 +3507,7 @@ async function main() {
   const thingsDeps: ThingsSheetDeps = {
     groups: (only) => walkThingGroups(walkDetections(), LOW_CONFIDENCE, only),
     waiting: () => unread,
-    offline: () => sendingWatch.state(performance.now(), navigator.onLine) === 'offline',
+    offline: () => sendingWatch.away(navigator.onLine),
     server: walkServerName,
     subscribe: (listener) => {
       thingsListeners.add(listener)

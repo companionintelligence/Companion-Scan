@@ -4,6 +4,8 @@
  * coach says it (beta-red).
  */
 
+import { addressReach, type AddressReach } from '../../agents/agent-setup.ts'
+
 export const WALK_COPY = {
   // A13, Things
   missing: 'Something missing?',
@@ -77,6 +79,18 @@ export function photosWaiting(count: number): string {
 /** A13, while the server can't be reached. */
 export function thingsOffline(server: string): string {
   return `Things get named when ${server} is back.`
+}
+
+/**
+ * The toast when a photo gets no answer from the Scan server while the phone is online: `name` is the server's name and
+ * `address` its address. Tailscale is named only for a tailnet address, the one kind that needs it to be on.
+ */
+export function serverNotAnswering(name: string, address: string): string {
+  let reach: AddressReach | null = null
+  try {
+    reach = addressReach(address)
+  } catch { /* not an http or https address: nothing to say about how it is reached */ }
+  return reach === 'tailnet' ? `✕ Can't reach ${name}\n• Check Tailscale is on` : `✕ Can't reach ${name}\n• Check that it's running`
 }
 
 /** A14's Photos for 3D while it sends. */

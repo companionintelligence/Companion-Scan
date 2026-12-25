@@ -293,28 +293,46 @@ export type SendingState = 'none' | 'offline' | 'not-sending' | 'sending'
 
 /**
  * Follows `StreamerStatus` over time for the Sending pill: when a frame last went and when one last failed. A failure
- * with nothing sent since for `SENDING_STALL_MS` reads as Not sending, as does a server that wants a sign-in.
+ * with nothing sent since for `SENDING_STALL_MS` reads as Not sending, as does a server that wants a sign-in. Offline is
+ * the phone's own network only: a server that gives no answer while the phone is online (`status.offline`, the
+ * stream's back-off) reads as Not sending once it has lasted `SENDING_STALL_MS`, so the coach can say photos aren't
+ * reaching it.
  */
 export class SendingWatch {
   private failedSince: number | null = null
+  /**
+   * Since when the server has given no answer in this walk, until a frame is sent. The stream's flag (`status.offline`)
+   * drops each time its back-off ends and comes back with the next try, so it alone would set the pill back to Sending
+   * between tries.
+   */
+  private unansweredSince: number | null = null
   private status: StreamerStatus | null = null
 
   observe(status: StreamerStatus, now: number): void {
     const previous = this.status
     this.status = status
-    if (!previous || previous.sessionId !== status.sessionId || status.sent > previous.sent) {
+    const sameWalk = previous !== null && previous.sessionId === status.sessionId
+    if (!sameWalk || status.sent > previous.sent) {
       this.failedSince = null
+      this.unansweredSince = null
     } else if (status.failed > previous.failed && this.failedSince === null) {
       this.failedSince = now
     }
+    if (status.offline && this.unansweredSince === null) this.unansweredSince = now
   }
 
   state(now: number, online: boolean): SendingState {
     const status = this.status
     if (!status?.active) return 'none'
-    if (status.offline || !online) return 'offline'
+    if (!online) return 'offline'
     if (status.signInNeeded) return 'not-sending'
+    if (this.unansweredSince !== null && now - this.unansweredSince >= SENDING_STALL_MS) return 'not-sending'
     if (this.failedSince !== null && now - this.failedSince >= SENDING_STALL_MS) return 'not-sending'
     return 'sending'
+  }
+
+  /** Whether the server can't be reached now: the phone is offline, or the server has given no answer since a frame last went. */
+  away(online: boolean): boolean {
+    return this.status?.active === true && (!online || this.unansweredSince !== null)
   }
 }
