@@ -2056,10 +2056,12 @@ async function loadWorldProject(): Promise<void> {
       // None came: what happened, Try again for all of them and what each room's file got back. Scans still being built
       // aren't counted. When they are all there is, the words below say so.
       const out = opening.out()
+      endHint(false)
       showPlaceholder(roomDidntOpen(homePanelHost.placeName()), noneArrived(out.length),
         { label: 'Try again', icon: 'refresh', run: () => void loadWorldProject() },
         { failed: true, details: out.map(({ room, why }) => [room.name, why] as const) })
     } else {
+      endHint(false)
       showPlaceholder('Nothing could be drawn', 'Open Scans to see what each scan is waiting for, or which one failed.', { label: 'Try again', icon: 'refresh', run: () => void loadWorldProject() })
       roomView?.failed('Nothing could be drawn. Each scan of the room failed to load.')
     }
@@ -2222,13 +2224,30 @@ function noScansHint(): string {
 
 /**
  * A place with no scans says so, in the view, the list of scans and the phone's 3D view. Somebody who may change it has Scan
- * this Place under that.
+ * this Place under that. There is nothing to look around in, so how to is not said (endHint).
  */
 function showNoScans(): void {
+  endHint(false)
   if (canEdit()) showPlaceholder('No scans here yet', noScansHint(), { label: 'Scan this Place', icon: 'camera', run: openScanner })
   else showPlaceholder('No scans here yet', noScansHint())
   setText('scan-list-empty', `No scans here yet. ${noScansHint()}`)
   roomView?.failed(`No scans here yet. ${noScansHint()}`)
+}
+
+/**
+ * The server's places for the menu, read again after a place that didn't open: the load reads them with its record.
+ * A record that didn't come takes them with it.
+ */
+async function listPlacesAfter(gen: number): Promise<void> {
+  const [locations, projects] = await Promise.all([
+    fetchJson<ProjectLocationEntry[]>('/project-locations').catch(() => null),
+    fetchJson<Project[]>('/projects').catch(() => []),
+  ])
+  if (gen !== worldGen) return
+  projectLocations = locations ?? []
+  placesListed = locations !== null
+  knownProjects = projects
+  renderPlaceMenu()
 }
 
 function openScanner(): void {
@@ -2240,13 +2259,16 @@ let worldLoadFailed = false
 
 /** A Place that did not load says why in plain words, never the server's raw answer. */
 function showWorldLoadFailure(status: number | undefined, gen: number): void {
+  // The view says why it is empty, so how to look around is not said (endHint).
+  endHint(false)
   // A place switched to whose record didn't come is not open either: `world` still holds the one left, which the panel
-  // and search no longer show (placeIsRead).
+  // and search no longer show (placeIsRead). The menu lists the server's places, so another can be picked.
   if (!placeIsRead()) {
     setText('toolbar-project-name', 'No Place open')
     worldLoadFailed = true
-    endHint(false)
     homePanel?.refresh()
+    findBox?.refresh()
+    void listPlacesAfter(gen)
   }
   if (roomView) {
     roomView.failed(status === 401 ? 'This server only shows it to people who are signed in.' : status === 403 ? 'This link cannot open this Place.' : status === 404 ? 'This Place is not on this server.' : status ? `The server answered ${status}.` : 'The Scan server did not answer.')
@@ -9030,7 +9052,8 @@ function drawSurfacesAs(mode: ViewMode): void {
 // ─── Find a thing (./find-box.ts) ────────────────────────────────────────────
 
 const findBox: FindBox | null = !DESK_ON ? null : createFindBox({
-  placeName: homePanelHost.placeName,
+  // With no place open it names none: Home is the name of a place nobody named.
+  placeName: () => (worldLoadFailed && !placeIsRead() ? '' : homePanelHost.placeName()),
   // A place's Things are on its record, so search knows those of a room that didn't open (inventoryItems). The rooms it
   // couldn't look in are those with none on record.
   missing: () => (opening.opening ? [] : opening.out()
