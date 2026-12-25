@@ -258,6 +258,15 @@ test('Line up\'s Turn and Nudge have the phone\'s words and steps', () => {
   for (const button of buttons) button.click()
   assert.deepEqual(calls, ['turn by the phone\'s turn left', 'turn by the phone\'s turn right', 'nudge left', 'nudge right', 'nudge up', 'nudge down'])
 
+  // The 15° turns go to the line-up tools, about the pivot Place by numbers names. Then the match note is read again.
+  const turned: unknown[] = []
+  const turnRoomBy = new Function('doing', 'stitch', 'readMatch', `${viewerFunction('turnRoomBy')}return turnRoomBy`)(
+    { kind: 'lineup' }, { turnAttached: (by: number) => { turned.push(by); return true } }, () => turned.push('read'),
+  ) as (yawDeg: number) => void
+  turnRoomBy(15)
+  assert.deepEqual(turned, [15, 'read'])
+  assert.doesNotMatch(viewerFunction('turnRoomBy'), /scansBox/, 'not about the middle of the scan\'s box, which a turn moves')
+
   // A Nudge, or an arrow key, goes the phone's Nudge step.
   const steps: unknown[] = []
   const nudge = new Function(

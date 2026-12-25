@@ -11914,11 +11914,9 @@ function initLineUpButtons(): void {
   }
 }
 
+/** 15° left or right: about the point Place by numbers turns the scan around, as its ring does, so one undoes the other. */
 function turnRoomBy(yawDeg: number): void {
-  const target = selectedTransformTarget
-  const box = doing?.kind === 'lineup' && target ? scansBox([doing.scanId]) : null
-  if (!target || !box) return
-  stitch?.moveAttached(movedBy(matrixOf(target), { yawDeg, about: { x: (box.min[0] + box.max[0]) / 2, z: (box.min[2] + box.max[2]) / 2 } }))
+  if (doing?.kind !== 'lineup' || !stitch?.turnAttached(yawDeg)) return
   readMatch()
 }
 

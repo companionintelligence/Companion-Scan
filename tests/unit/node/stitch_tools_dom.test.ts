@@ -437,6 +437,22 @@ test('a nudge moves the scan, fills the field, marks the scan and arms the leave
   assert.equal(el(r, 'stitch-yaw').value, '2')
 })
 
+test('the line-up page\'s 15° turn goes about the pivot Place by numbers names, so a turn back is back where it was', () => {
+  const r = rig()
+  r.select('scan-a')
+  const start = rootMatrix(r)
+  const before = pivotOf(r)
+  assert.equal(r.tools.turnAttached(15), true)
+  assert.ok(distance(pivotOf(r), before) < 1e-12, 'the pivot stays where it is')
+  assert.deepEqual(['stitch-x', 'stitch-z', 'stitch-y', 'stitch-yaw'].map((id) => el(r, id).value), ['0', '0', '0', '15'])
+  assert.equal(r.tools.unsavedCount(), 1, 'a move not saved, as the ring makes')
+  assert.equal(r.tools.turnAttached(-15), true)
+  sameMatrix(rootMatrix(r), start, 'back where it started')
+  assert.deepEqual(['stitch-x', 'stitch-z', 'stitch-y', 'stitch-yaw'].map((id) => el(r, id).value), ['0', '0', '0', '0'])
+  r.tools.detach()
+  assert.equal(r.tools.turnAttached(15), false, 'no scan attached, nothing turned')
+})
+
 test('typing a number and leaving the field moves the scan to it, and a bad entry is put back', () => {
   const r = rig()
   r.select('scan-a')
