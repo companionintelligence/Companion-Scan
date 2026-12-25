@@ -88,6 +88,8 @@ export interface NeighbourProposal {
   fit?: string
   /** The scan it was matched to, when there is one: the match is offered only while that scan is drawn where it was then. */
   reference?: NeighbourReference
+  /** The move is too small for the match to measure (src/world/neighbour-match.ts `alreadyLinedUp`): there is nothing to place. */
+  linedUp?: boolean
 }
 
 /** The scan a match lines the selected scan up with, as it was when the match was asked for. */
@@ -588,8 +590,9 @@ export function createStitchTools(host: StitchHost): StitchTools {
         setNote(`Not placed: "${reference.name}" was moved while the match was found. Match again from here.`)
       } else if (!checkPlacementMatrix(proposal.matrix).ok) {
         setNote('The match was not a placement the server would take.')
-      } else if (matricesClose(proposal.matrix, before, 1e-9)) {
-        // Nothing to place and nothing to accept: the scan is where the match would put it. Only the fit is news.
+      } else if (proposal.linedUp || matricesClose(proposal.matrix, before, 1e-9)) {
+        // Nothing to place and nothing to accept: the scan is where the match would put it, or closer to it than the match
+        // can measure. Only the fit is news.
         setNote(`Already lines up: ${proposal.label} leaves it where it is.${proposal.fit ? ` ${proposal.fit}` : ''}`)
       } else {
         session.setMatrix(proposal.matrix)

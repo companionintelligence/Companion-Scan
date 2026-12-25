@@ -32,7 +32,7 @@ import {
   type NeighbourMatchDeps,
 } from '../../../src/viewer/neighbour-match.ts'
 import type { NeighbourMatchContext } from '../../../src/viewer/stitch-tools.ts'
-import { describeNeighbourFit, describeNeighbourMove, type NeighbourMatchAnswer, type NeighbourMatchRequest } from '../../../src/world/neighbour-match.ts'
+import { ALREADY_LINED_UP, alreadyLinedUp, describeNeighbourFit, describeNeighbourMove, type NeighbourMatchAnswer, type NeighbourMatchRequest } from '../../../src/world/neighbour-match.ts'
 import type { ScanManifest } from '../../../src/world/types.ts'
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
@@ -119,6 +119,29 @@ test('a proposal becomes a placement with the move and the fit in words; a refus
   assert.deepEqual(kept.reference, reference, 'the neighbour as it was drawn, for StitchTools to hold the match to')
   const reason = 'Too little overlap: 48% of the smaller scan lines up with "Kitchen", and a match needs 60%.'
   assert.deepEqual(proposalOf({ ...PROPOSED, status: 'refused', matrix: null, reason: 'low-overlap', message: reason }), { refused: reason })
+})
+
+test('a move too small for the match to measure is marked lined up: a centimetre or the RMS gap at most, with a quarter degree turn at most', () => {
+  assert.deepEqual(ALREADY_LINED_UP, { moveM: 0.01, turnDeg: 0.25 })
+  const fit = (rmsM: number | null) => ({ inliers: 453, cells: 453, overlapFraction: 1, rmsM, score: 1 })
+  const move = (translationM: number, yawDeg: number, dyM = 0, sizeRatio = 1) => ({ translationM, yawDeg, dyM, sizeRatio })
+  // A second match on a scan the first one placed: 1 cm and 0.1 degrees, with the walls 0.9 cm apart.
+  const second = { ...PROPOSED, move: move(0.0098, 0.1), fit: fit(0.009) }
+  const settled = proposalOf(second)
+  assert.ok(!('refused' in settled))
+  assert.equal(settled.linedUp, true)
+  assert.equal(settled.move, 'Moves it 1 cm and turns it 0.1°.', 'the words are the same')
+  assert.equal((proposalOf(PROPOSED) as { linedUp?: boolean }).linedUp, undefined, '54 cm and 3 degrees is a move')
+
+  assert.equal(alreadyLinedUp(move(0.01, 0.25), fit(0.004)), true, 'a centimetre and a quarter degree, the edge')
+  assert.equal(alreadyLinedUp(move(0.0101, 0), fit(0.004)), false, 'over a centimetre, with a closer fit')
+  assert.equal(alreadyLinedUp(move(0.02, 0), fit(0.025)), true, 'within an RMS gap bigger than a centimetre')
+  assert.equal(alreadyLinedUp(move(0.03, 0), fit(0.025)), false, 'beyond it')
+  assert.equal(alreadyLinedUp(move(0.007, 0, 0.008), fit(null)), false, 'up or down counts with the move across: 1.06 cm')
+  assert.equal(alreadyLinedUp(move(0, 0.26), fit(0.004)), false, 'a turn over a quarter degree')
+  assert.equal(alreadyLinedUp(move(0, -0.2), fit(0.004)), true, 'either way')
+  assert.equal(alreadyLinedUp(move(0, 0, 0, 0.99), fit(0.004)), false, 'a change of size is never nothing')
+  assert.equal(alreadyLinedUp(move(Number.NaN, 0), fit(0.004)), false, 'nor a move that cannot be read')
 })
 
 // ─── The request ─────────────────────────────────────────────────────────────

@@ -1667,3 +1667,18 @@ test('a match that would leave the scan where it is says it already lines up, wi
   assert.equal(r.tools.unsavedCount(), 1, 'the nudge is still not saved')
   sameMatrix(rootMatrix(r), nudged, 'and the scan has not moved')
 })
+
+test('a match whose move is too small to measure says it already lines up and leaves the scan where it is', async () => {
+  const r = rig()
+  r.select('scan-a')
+  const here = rootMatrix(r)
+  const closeBy = [...here]
+  closeBy[12] += 0.0098
+  r.tools.setNeighbourMatch(provider(async () => ({ matrix: closeBy, label: 'a match to "Kitchen"', move: 'Moves it 1 cm and turns it 0.1°.', fit: KITCHEN_FIT, linedUp: true })).source)
+  el(r, 'stitch-match').click()
+  await settle()
+  assert.equal(el(r, 'stitch-status').textContent, `Already lines up: a match to "Kitchen" leaves it where it is. ${KITCHEN_FIT}`)
+  assert.equal(el(r, 'stitch-proposal').hidden, true, 'nothing to accept')
+  assert.equal(r.tools.unsavedCount(), 0, 'and nothing to save')
+  sameMatrix(rootMatrix(r), here, 'the scan has not moved')
+})
