@@ -10799,6 +10799,8 @@ async function loadSceneInput(world: WorldProject, readers = graphReaders) {
 
 /** What a request that is not the owner's is told on a server with sign-in off, where nobody is given the owner's link. */
 const PUBLISH_NEEDS_SIGN_IN = 'Publishing needs sign-in, which is off on this server.'
+/** What a member or account below the owner is told, with sign-in on, in place of the role check's own words. */
+const PUBLISH_NEEDS_OWNER = "Only the Place's owner can publish it to Memory."
 
 app.post('/worlds/:slug/scene-graph/publish', async c => {
   c.header('Cache-Control','private, no-store')
@@ -10816,8 +10818,12 @@ app.post('/worlds/:slug/scene-graph/publish', async c => {
       if (!signInEnabled(scanAuthCfg) && heldRole(caller) !== 'owner' && !caller.invalid && denied?.status !== 401) {
         return c.json({error:PUBLISH_NEEDS_SIGN_IN},403)
       }
+      // A role below the owner's hears that in words ("owner capability required" is the role check's). A token no member
+      // holds, or none on a strict install, is refused as before.
+      const role = heldRole(caller)
+      if (denied?.status === 403 && role && !caller.invalid) return c.json({error:PUBLISH_NEEDS_OWNER,role},403)
       if (denied) return denied
-      if (heldRole(caller) !== 'owner') return c.json({error:'Open this Place as its owner to publish.'},403)
+      if (role !== 'owner') return c.json({error:PUBLISH_NEEDS_OWNER},403)
       if (!memoryPushCfg.enabled) return c.json({error:'Connect Companion Memory on the Hub first.'},503)
       const input = await loadSceneInput(current)
       const graph = projectSceneGraph(input.world,input.tags,true)
