@@ -1,6 +1,7 @@
 import { SW_SYNC_TAG } from './shared/storage-keys'
 import { forgetFramesFromBeforeLaunch } from './capture/held-frames.ts'
 import { whenPageLoaded } from './shared/page-load'
+import { keepFirstVisitFiles } from './shared/first-visit-files.ts'
 import { showQueueNotice, type QueueMessage } from './ui/queue-notice.ts'
 
 export function registerPWA(options: { flushQueue?: boolean, withoutWorker?: () => void } = {}): void {
@@ -20,8 +21,12 @@ export function registerPWA(options: { flushQueue?: boolean, withoutWorker?: () 
   // Not a bare 'load' listener: the scanner awaits its writer-role check before it calls this, so the
   // page may already have loaded, and a listener added after `load` never runs (see shared/page-load.ts).
   whenPageLoaded(window, document, () => {
+    // Read before the worker can take the page over: none served a first visit, so none kept the files it fetched.
+    const unserved = !navigator.serviceWorker.controller
     navigator.serviceWorker.register('/sw.js', { scope: '/' })
       .then((registration) => {
+        // Once the worker is active, it is told those files (src/shared/first-visit-files.ts). Home then opens offline.
+        if (unserved) void navigator.serviceWorker.ready.then((ready) => keepFirstVisitFiles(ready.active)).catch(() => {})
         const flush = () => {
           const syncRegistration = registration as ServiceWorkerRegistration & {
             sync?: { register(tag: string): Promise<void> }

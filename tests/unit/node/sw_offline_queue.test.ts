@@ -178,7 +178,7 @@ function loadFetchHandler(origin = 'https://scan.test') {
       keys: async () => ['companion-scan-v3'],
       delete: async () => true,
     },
-    fetch: (request: Request) => network(request),
+    fetch: (request: Request | string) => network(typeof request === 'string' ? new Request(request) : request),
     Request,
     Response,
     URL,
@@ -205,6 +205,12 @@ function loadFetchHandler(origin = 'https://scan.test') {
     keys: () => [...cached.keys()].sort(),
     /** The response kept under `path`, as the cache would read it back. */
     kept: (path: string) => cached.get(keyOf(path)),
+    /** Runs the worker's message handler to its end with `data`, as a page's postMessage does. */
+    message: async (data: unknown) => {
+      let done: Promise<unknown> = Promise.resolve()
+      listeners.get('message')!({ data, waitUntil: (promise: Promise<unknown>) => { done = promise } })
+      await done
+    },
     /** Runs the worker's activate handler to its end, as a new worker taking over does. */
     activate: async () => {
       let done: Promise<unknown> = Promise.resolve()
@@ -239,6 +245,66 @@ test('a hashed file of the bundle is still answered from the cache first: its ad
   worker.keep('/assets/index-3f9a1c.js', 'kept')
   worker.setNetwork(async () => new Response('from the network'))
   assert.equal(await worker.answer('/assets/index-3f9a1c.js'), 'kept')
+})
+
+test('the bundle files a first visit fetched before the worker served it are kept: offline they are answered', async () => {
+  const worker = loadFetchHandler()
+  worker.keep('/assets/kept-1a2b.js', 'kept before')
+  const asked: string[] = []
+  worker.setNetwork(async (request) => {
+    const url = new URL(request.url)
+    asked.push(`${url.pathname}${url.search}`)
+    if (url.pathname === '/assets/gone-9f9f.js') return new Response('missing', { status: 404 })
+    if (url.pathname === '/assets/broken-0000.js') throw new TypeError('Failed to fetch')
+    // As a Scan server answers a static file.
+    return new Response(`file ${url.pathname}`, { headers: { 'Content-Type': 'text/javascript', Vary: 'Origin' } })
+  })
+  await worker.message({
+    type: 'keepFiles',
+    urls: [
+      'https://scan.test/assets/main-B0nuhtr8.js',
+      '/assets/main-BuEP3vwh.css',
+      'https://scan.test/assets/kept-1a2b.js',
+      'https://scan.test/assets/gone-9f9f.js',
+      'https://scan.test/assets/broken-0000.js',
+      'https://other.test/assets/theirs.js',
+      'https://scan.test/styles/app.css',
+      'https://scan.test/assets/main-B0nuhtr8.js?token=editor-1',
+      'https://scan.test/projects',
+      42,
+      'http://[',
+    ],
+  })
+  assert.deepEqual(asked.sort(), ['/assets/broken-0000.js', '/assets/gone-9f9f.js', '/assets/main-B0nuhtr8.js', '/assets/main-BuEP3vwh.css'],
+    'only the bundle files of this origin with no credential that are not kept yet')
+  assert.deepEqual(worker.keys(), [
+    'https://scan.test/assets/kept-1a2b.js',
+    'https://scan.test/assets/main-B0nuhtr8.js',
+    'https://scan.test/assets/main-BuEP3vwh.css',
+  ], 'a 404 or a failed fetch keeps nothing')
+  // The page asks with an Origin header and this fetch did not: kept with `Vary: Origin`, the copy would never match.
+  const kept = worker.kept('/assets/main-B0nuhtr8.js')!
+  assert.equal(kept.headers.get('Vary'), null)
+  assert.equal(kept.headers.get('Content-Type'), 'text/javascript')
+  worker.setNetwork(async () => {
+    throw new TypeError('Failed to fetch')
+  })
+  assert.equal(await worker.answer('/assets/main-B0nuhtr8.js'), 'file /assets/main-B0nuhtr8.js')
+  // Anything but a list of addresses is ignored.
+  await worker.message({ type: 'keepFiles', urls: 'https://scan.test/assets/x.js' })
+  await worker.message({ type: 'keepFiles' })
+  assert.equal(worker.keys().length, 3)
+})
+
+test('the message and the bundle folder are spelled the same in the worker and in src/shared/first-visit-files.ts', () => {
+  const page = readFileSync(join(ROOT, 'src/shared/first-visit-files.ts'), 'utf8')
+  const worker = readFileSync(join(ROOT, 'public/sw.js'), 'utf8')
+  const message = /KEEP_FILES_MESSAGE = '([A-Za-z]+)'/.exec(page)?.[1]
+  assert.ok(message)
+  assert.match(worker, new RegExp(`event\\.data\\?\\.type === '${message}'`))
+  const prefix = /BUNDLE_PATH_PREFIX = '([^']+)'/.exec(page)?.[1]
+  assert.equal(prefix, '/assets/')
+  assert.match(worker, /const BUNDLE_PATH_PREFIX = '\/assets\/'/)
 })
 
 // ── No credential in the cache ───────────────────────────────────────────────────────────────────

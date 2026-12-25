@@ -26,17 +26,30 @@ test('source shape: MAIN10-3 the scanner passes flushQueue false only when its t
 })
 
 /** registerPWA() itself, with the page's globals given: src/pwa.ts cannot be imported here (it reads import.meta.env). */
-async function registerIn(world: { secure?: boolean, worker?: { register: () => Promise<unknown>, existing?: object } }, forget: () => Promise<number> = async () => 0): Promise<number> {
+async function registerIn(
+  world: { secure?: boolean, worker?: { register: () => Promise<unknown>, existing?: object, controller?: object, ready?: Promise<{ active: object | null }> } },
+  forget: () => Promise<number> = async () => 0,
+  keep: (worker: object | null) => void = () => {},
+): Promise<number> {
   const from = pwa.indexOf('export function registerPWA(')
   const body = stripTypeScriptTypes(pwa.slice(from, pwa.indexOf('\n}\n', from) + 3))
     .replace('export function', 'function')
     .replaceAll('import.meta.env.VITE_DISABLE_PWA', 'false')
   const navigator = world.worker
-    ? { serviceWorker: { register: world.worker.register, getRegistration: async () => world.worker?.existing, addEventListener: () => {} } }
+    ? {
+        serviceWorker: {
+          register: world.worker.register,
+          getRegistration: async () => world.worker?.existing,
+          addEventListener: () => {},
+          controller: world.worker.controller ?? null,
+          ready: world.worker.ready ?? new Promise(() => {}),
+        },
+      }
     : {}
   const window = { isSecureContext: world.secure !== false, addEventListener: () => {} }
   const run = new Function('window', 'navigator', 'document', 'whenPageLoaded', 'showQueueNotice', 'SW_SYNC_TAG', 'console', 'forgetFramesFromBeforeLaunch',
-    `${body}\nreturn registerPWA`)(window, navigator, {}, (_w: object, _d: object, then: () => void) => then(), () => {}, 'sync', { warn: () => {} }, forget) as
+    'keepFirstVisitFiles', `${body}\nreturn registerPWA`)(window, navigator, {}, (_w: object, _d: object, then: () => void) => then(), () => {}, 'sync',
+    { warn: () => {} }, forget, keep) as
     (options: { withoutWorker: () => void }) => void
   let told = 0
   run({ withoutWorker: () => { told++ } })
@@ -76,4 +89,18 @@ test('the camera frames an earlier build queued are deleted by the page before a
   deleted()
   await turns()
   assert.deepEqual(order, ['deleting', 'deleted', 'flushQueue', 'sync'])
+})
+
+test('a page no worker served tells the worker the bundle files it fetched once the worker is active: a served page does not', async () => {
+  const active = { postMessage: () => {} }
+  const ready = Promise.resolve({ active })
+  const registers = async () => ({ active: null })
+  const told: Array<object | null> = []
+  assert.equal(await registerIn({ worker: { register: registers, ready } }, undefined, (worker) => told.push(worker)), 0)
+  assert.deepEqual(told, [active], 'a first visit: the worker that became active is told')
+  told.length = 0
+  await registerIn({ worker: { register: registers, ready, controller: {} } }, undefined, (worker) => told.push(worker))
+  assert.deepEqual(told, [], 'a worker served this page and kept its files as it answered them')
+  // Read before registering: the worker takes the page over once it is active.
+  assert.match(pwa, /const unserved = !navigator\.serviceWorker\.controller\s*navigator\.serviceWorker\.register\('\/sw\.js'/)
 })
