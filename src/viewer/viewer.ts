@@ -10336,10 +10336,12 @@ function tileGroup(tiles: RoomTiles): THREE.Group {
 function decorateRoomChips(): void {
   marksStale = false
   const groups = new Map<string, Array<{ id: string, size: number, confidence?: number, label: Label3D, unsure: boolean }>>()
-  // In the editor a room's five names are of the scans that show where it is (roomStandsOn). A scan that lies beside
-  // its room has its own five names. thingMarked marks those of the room the view is in (roomMarksOn).
+  // In the editor a room's five names are of the scans whose things it marks (roomMarksOn), so two walks of a room with
+  // neither lined up share them. A scan that lies beside its room has its own five names. So does each scan in No room
+  // set but those it stands on (roomStandsOn). thingMarked marks those of the room the view is in.
   const standsOn = DESK_ON
-    ? new Map(viewRooms().flatMap(({ room, scanIds }) => roomStandsOn(scanIds).map((scanId) => [scanId, room.id] as const)))
+    ? new Map(viewRooms().flatMap(({ room, scanIds }) =>
+      (room.id === NO_ROOM_ID ? roomStandsOn(scanIds) : roomMarksOn(scanIds)).map((scanId) => [scanId, room.id] as const)))
     : null
   if (standsOn) markRoomScans(homePicked, viewRooms())
   for (const label of labels) {

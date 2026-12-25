@@ -264,6 +264,17 @@ test('a room walked twice with neither walk lined up marks the things of both', 
   assert.deepEqual(named, ['chair', 'cup', 'fridge', 'stool', 'table'])
 })
 
+test('a room walked twice with neither walk lined up names five things across both, not five of each', () => {
+  // Both walks found a fridge. The room names the five biggest of both walks, so the newer walk's smaller fridge, bin
+  // and jar go unnamed.
+  const chips = [
+    ...['fridge', 'table', 'chair', 'stool', 'cup', 'mug'].map((label, index) => sized('s-old', label, 10 - index)),
+    ...['fridge', 'bin', 'jar'].map((label, index) => sized('s-new', label, 4 - index)),
+  ]
+  const { named } = nameThings(chips, '', null, () => false)
+  assert.deepEqual(named, ['chair', 'cup', 'fridge', 'stool', 'table'])
+})
+
 test('a room qualifier leaves marks only in matching scans', () => {
   const chips = [sized('s-new', 'desk lamp', 2), sized('s-hall', 'floor lamp', 3)]
   assert.deepEqual(nameThings(chips, 'lamp', new Set(['s-hall'])).named, ['floor lamp'])
