@@ -102,8 +102,13 @@ export function turnOffLinkTitle(role: LinkRole): string {
   return `Turn off ${SHARE_COPY.roles[role]}?`
 }
 
-export function turnOffLinkBody(place: string): string {
-  return `Anyone with the link now loses access to ${place}. You can copy a new one.`
+/**
+ * The editor link's words also say that the keys made with it stop: the server turns those off with the link
+ * (server/world/world_members.ts, `revokeMember`). The other links can't make a key.
+ */
+export function turnOffLinkBody(place: string, role: LinkRole): string {
+  const keys = role === 'editor' ? ' Keys made with this link stop working too.' : ''
+  return `Anyone with the link now loses access to ${place}.${keys} You can copy a new one.`
 }
 
 /** Can look turned off. Laptop turned off. */

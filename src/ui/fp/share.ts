@@ -201,7 +201,7 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
   const turnOff = async (key: LinkRole): Promise<void> => {
     const memberId = linkMember(reads.world?.members ?? [], key)
     if (!memberId) return
-    const yes = await confirmSheet(doc, { title: turnOffLinkTitle(key), body: turnOffLinkBody(placeName), action: SHARE_COPY.turnOff, keep: SHARE_COPY.keepOn }, stack)
+    const yes = await confirmSheet(doc, { title: turnOffLinkTitle(key), body: turnOffLinkBody(placeName, key), action: SHARE_COPY.turnOff, keep: SHARE_COPY.keepOn }, stack)
     if (!yes) return
     const response = await host.request('POST', `/worlds/${world}/members/${encodeURIComponent(memberId)}/revoke`)
     if (!response?.ok) {
@@ -222,11 +222,17 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     sending = true
     draw()
     const token = linkToken(reads.share, 'editor')
+    // The place is read again once for all the pushes the server refused that key for.
+    let renewed: Promise<string> | null = null
+    const renew = (): Promise<string> => {
+      renewed ??= readLinks().then(() => linkToken(reads.share, 'editor'))
+      return renewed
+    }
     // Every scan's push is queued at once, so the server holds them all as soon as the tap is answered and sends them
     // even if this page is then closed or the phone locked. One read of the job list at a time follows them all.
     const watcher = watchJobs(host)
     const sent = await Promise.all(scans.map(async (scan) => {
-      const jobId = await queueJob(host, 'memory-push', scan.scanId, token)
+      const jobId = await queueJob(host, 'memory-push', scan.scanId, token, { renew })
       return jobId !== null && await watcher.watch(jobId)
     }))
     sending = false
@@ -277,7 +283,11 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
         const at = reads.world
         if (!at) return
         sheet.close()
-        openDownloads(doc, host, at, links !== 'refused', linkToken(reads.share, 'editor') || host.token, stack)
+        const downloadKey = (): string => linkToken(reads.share, 'editor') || host.token
+        openDownloads(doc, host, at, links !== 'refused', downloadKey(), stack, async () => {
+          await readLinks()
+          return downloadKey()
+        })
       } })
       download.id = 'share-download'
       list.push(download)
@@ -354,13 +364,29 @@ function watchJobs(host: ShareHost, stopped: () => boolean = () => false): JobWa
   )
 }
 
+/** What a job request is also given: when to leave it and how to get the editor link's key again. */
+interface JobAsk {
+  stopped?: () => boolean
+  /** Reads the place again and gives the editor link's key in force now. */
+  renew?: () => Promise<string>
+}
+
 /** Queues a job. Its id, or null when it wasn't taken or `stopped` said to leave it. */
-async function queueJob(host: ShareHost, type: WorldJobType, scanId: string | null, token: string, stopped: () => boolean = () => false): Promise<string | null> {
+async function queueJob(host: ShareHost, type: WorldJobType, scanId: string | null, token: string, { stopped = () => false, renew }: JobAsk = {}): Promise<string | null> {
   const path = `/worlds/${encodeURIComponent(worldOf(host))}/jobs`
   // The editor link's key: an install with no sign-in asks for one before it sends a scan anywhere.
-  const query = token ? `?token=${encodeURIComponent(token)}` : ''
-  const post = (): Promise<Response | null> => host.request('POST', `${path}${query}`, { type, ...(scanId ? { scanId } : {}) })
+  let key = token
+  const post = (): Promise<Response | null> => host.request('POST', `${path}${key ? `?token=${encodeURIComponent(key)}` : ''}`, { type, ...(scanId ? { scanId } : {}) })
   let response = await post()
+  // The owner turned that link off while this page was open: the server refuses the old key. The place is read again
+  // and the job asked for once more with the link in force now.
+  if (key && response?.status === 403 && renew && !stopped()) {
+    const current = await renew()
+    if (current !== key && !stopped()) {
+      key = current
+      response = await post()
+    }
+  }
   // A world with as many jobs waiting as it takes refuses another for now. The job would have waited in that queue, so
   // this waits for room and asks again, until `stopped` says to leave it.
   let wait = await roomWait(response)
@@ -375,9 +401,9 @@ async function queueJob(host: ShareHost, type: WorldJobType, scanId: string | nu
 }
 
 /** Queues a job and waits for it. False when it wasn't taken, failed, was skipped, or `stopped` said to leave it. */
-async function runJob(host: ShareHost, type: WorldJobType, scanId: string | null, token: string, stopped: () => boolean = () => false): Promise<boolean> {
-  const jobId = await queueJob(host, type, scanId, token, stopped)
-  return jobId !== null && await watchJobs(host, stopped).watch(jobId)
+async function runJob(host: ShareHost, type: WorldJobType, scanId: string | null, token: string, ask: JobAsk = {}): Promise<boolean> {
+  const jobId = await queueJob(host, type, scanId, token, ask)
+  return jobId !== null && await watchJobs(host, ask.stopped).watch(jobId)
 }
 
 interface CodeSheet {
@@ -414,7 +440,7 @@ const FILE_WORDS: Readonly<Record<DownloadFile['kind'], { title: string, ext?: s
 }
 
 /** Download (A29b2). The whole place's file is made when it is asked for, so it holds the place as it is now. */
-function openDownloads(doc: Document, host: ShareHost, world: WorldProject, canEdit: boolean, token: string, stack: BackStack): SheetHandle {
+function openDownloads(doc: Document, host: ShareHost, world: WorldProject, canEdit: boolean, token: string, stack: BackStack, renew: () => Promise<string>): SheetHandle {
   const files = downloadFiles(world, host.projectId, host.scanId, canEdit, worldOf(host))
   if (!files.length) {
     return openSheet(doc, { title: SHARE_COPY.download, body: [h(doc, 'p', 'fp-sheet-text', {}, [SHARE_COPY.scanGone])] }, stack)
@@ -423,16 +449,22 @@ function openDownloads(doc: Document, host: ShareHost, world: WorldProject, canE
   const list = h(doc, 'div', 'fp-downloads')
   const sheet = openSheet(doc, { title: SHARE_COPY.download, body: [list] }, stack)
   sheet.element.id = 'share-download-sheet'
+  // The key the files are fetched with. When the server refuses it for a job it is read again, for the files too.
+  let key = token
+  const renewKey = async (): Promise<string> => {
+    key = await renew()
+    return key
+  }
 
   const makePlace = async (): Promise<void> => {
     if (building) return
     building = true
     draw()
-    const made = await runJob(host, 'export-world', null, token, () => !sheet.open)
+    const made = await runJob(host, 'export-world', null, key, { stopped: () => !sheet.open, renew: renewKey })
     building = false
     if (!sheet.open) return
     draw()
-    if (made) await downloadFile(doc, `/worlds/${encodeURIComponent(worldOf(host))}/export.glb`, { token })
+    if (made) await downloadFile(doc, `/worlds/${encodeURIComponent(worldOf(host))}/export.glb`, { token: key })
     else showToast(doc, { message: fileFailed(host.serverName), kind: 'err' })
   }
 
@@ -444,7 +476,7 @@ function openDownloads(doc: Document, host: ShareHost, world: WorldProject, canE
         title: words.title,
         icon: 'download',
         ...(busy ? { trailing: { kind: 'control' as const, element: busyWord(doc, SHARE_COPY.building) } } : {}),
-        onClick: () => { void (file.path === null ? makePlace() : downloadFile(doc, file.path, { token })) },
+        onClick: () => { void (file.path === null ? makePlace() : downloadFile(doc, file.path, { token: key })) },
       })
       row.id = `share-file-${file.kind}`
       if (words.ext) row.querySelector('.fp-row-title')?.append(' ', h(doc, 'span', 'fp-file-ext', {}, [words.ext]))

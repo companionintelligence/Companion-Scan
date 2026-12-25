@@ -68,6 +68,13 @@ test('A30: the page\'s words are the design\'s', () => {
   assert.equal(words.keysNeedSignIn('beta-red'), 'Turning keys off needs sign-in, which is off on beta-red. Each key stops on its end date.')
 })
 
+test('turning off the editor link says the keys made with it stop too; the other links make no keys', () => {
+  for (const role of ['viewer', 'commenter'] as const) {
+    assert.equal(words.turnOffLinkBody('Home', role), 'Anyone with the link now loses access to Home. You can copy a new one.')
+  }
+  assert.equal(words.turnOffLinkBody('Home', 'editor'), 'Anyone with the link now loses access to Home. Keys made with this link stop working too. You can copy a new one.')
+})
+
 test('Memory not connected says where it gets connected: the Hub, the server\'s two settings, or who set the server up', () => {
   assert.equal(words.memoryNotConnected('beta-red', true), 'Connect Memory on Companion Scan\'s page in Companion Hub first.')
   assert.equal(words.memoryNotConnected('beta-red', false), 'Whoever set up beta-red can connect it with CI_SERVER_URL and CI_SERVER_TOKEN.')

@@ -49,6 +49,10 @@ interface ServerState {
   mcp: 'works' | 'refused' | 'gone'
   keysFull: boolean
   queued: { type: string, scanId?: string, token: string | null }[]
+  /** The `?token=` each job request came with, or null, taken or not. */
+  jobTokens: (string | null)[]
+  /** Reads of the share links. */
+  shareReads: number
   /** How many job requests are refused as a full queue before one is taken. */
   full: number
   /** Reads of the job list, and how many jobs had been queued at the first one. */
@@ -74,7 +78,7 @@ async function scanServer(page: Page): Promise<ServerState> {
     agents: 'on',
     mcp: 'works',
     keysFull: false,
-    queued: [], made: [], keyTokens: [], revoked: [], full: 0, polls: 0, queuedAtFirstPoll: null,
+    queued: [], jobTokens: [], shareReads: 0, made: [], keyTokens: [], revoked: [], full: 0, polls: 0, queuedAtFirstPoll: null,
   }
   const home = {
     projectId: 'home', name: 'Home', floors: [], createdAt: 1, updatedAt: 1, revision: 1,
@@ -87,9 +91,12 @@ async function scanServer(page: Page): Promise<ServerState> {
   await page.route('**/worlds/default', (route: Route) => route.fulfill({ status: 404, json: {} }))
   await page.route('**/worlds/project-home/inventory', (route: Route) => route.fulfill({ json: [] }))
   await page.route(/\/worlds\/project-home$/, (route: Route) => route.fulfill({ json: state.world }))
-  await page.route('**/worlds/project-home/share', (route: Route) => (state.role === 'viewer'
-    ? route.fulfill({ status: 403, json: { error: 'no' } })
-    : route.fulfill({ json: { worldId: 'w', shareSlug: 'project-home', role: state.role, links: state.links, agentUrlKeys: state.agentUrlKeys, agentPrivate: state.agentPrivate, openInstall: state.openInstall } })))
+  await page.route('**/worlds/project-home/share', (route: Route) => {
+    state.shareReads += 1
+    return state.role === 'viewer'
+      ? route.fulfill({ status: 403, json: { error: 'no' } })
+      : route.fulfill({ json: { worldId: 'w', shareSlug: 'project-home', role: state.role, links: state.links, agentUrlKeys: state.agentUrlKeys, agentPrivate: state.agentPrivate, openInstall: state.openInstall } })
+  })
   await page.route('**/memory/status', (route: Route) => route.fulfill({ json: state.memory }))
   await page.route(/\/worlds\/project-home\/jobs(\?.*)?$/, (route: Route) => {
     if (route.request().method() === 'GET') {
@@ -99,12 +106,18 @@ async function scanServer(page: Page): Promise<ServerState> {
       state.world.jobs = state.world.jobs.map((job) => ({ ...job, status: 'completed' }))
       return route.fulfill({ json: state.world.jobs })
     }
+    const token = new URL(route.request().url()).searchParams.get('token')
+    state.jobTokens.push(token)
+    // A link turned off is no member of the world any more.
+    if (token && !Object.values(state.links).some((link) => new URL(link).searchParams.get('token') === token)) {
+      return route.fulfill({ status: 403, json: { error: 'Invalid or expired world token' } })
+    }
     if (state.full > 0) {
       state.full -= 1
       return route.fulfill({ status: 503, headers: { 'Retry-After': '1' }, json: { error: '200 jobs are already waiting in this world. Try again when some have finished.', code: 'queue-full' } })
     }
     const body = route.request().postDataJSON() as { type: string, scanId?: string }
-    state.queued.push({ ...body, token: new URL(route.request().url()).searchParams.get('token') })
+    state.queued.push({ ...body, token })
     const job = { jobId: `j${state.queued.length}`, worldId: 'w', type: body.type, scanId: body.scanId ?? null, status: 'queued', capabilities: [], createdAt: '', updatedAt: '' }
     state.world.jobs = [...state.world.jobs, job]
     return route.fulfill({ status: 202, json: job })
@@ -267,6 +280,18 @@ test.describe('Share Home', () => {
     expect(state.queued).toEqual([{ type: 'export-world', token: 'tok-editor' }])
   })
 
+  test('A29b2: the whole place is still made after the editor link was turned off while the sheet was open', async ({ page }) => {
+    const state = await scanServer(page)
+    await openShare(page)
+    // The owner turned the editor link off somewhere else: the sheet still holds the old one.
+    state.links['editor'] = `${BASE}/editor?world=project-home&token=tok-editor-2`
+    await page.locator('#share-download').click()
+    await page.locator('#share-file-place').click()
+    await expect.poll(() => fetched(page)).toEqual(['/worlds/project-home/export.glb?token=tok-editor-2'])
+    expect(state.jobTokens).toEqual(['tok-editor', 'tok-editor-2'])
+    expect(state.queued).toEqual([{ type: 'export-world', token: 'tok-editor-2' }])
+  })
+
   test('A29: the owner sees the links in use and turns one off', async ({ page }) => {
     const state = await scanServer(page)
     state.role = 'owner'
@@ -312,6 +337,21 @@ test.describe('Share Home', () => {
     await expect(page.locator('.fp-toast').getByRole('button')).toHaveCount(0)
     await shot(page, 'memory')
     expect(state.queued).toEqual(['s-living', 's-living-old', 's-kitchen'].map((scanId) => ({ type: 'memory-push', scanId, token: 'tok-editor' })))
+  })
+
+  test('A29: Memory still gets each scan after the editor link was turned off while the sheet was open', async ({ page }) => {
+    const state = await scanServer(page)
+    await openShare(page)
+    // The owner turned the editor link off somewhere else: the sheet still holds the old one.
+    state.links['editor'] = `${BASE}/editor?world=project-home&token=tok-editor-2`
+    const reads = state.shareReads
+    await page.locator('#share-memory').click()
+    await expect(toastText(page)).toHaveText(SHARE_COPY.memorySent, { timeout: 10_000 })
+    expect(state.queued.map((item) => item.token)).toEqual(['tok-editor-2', 'tok-editor-2', 'tok-editor-2'])
+    expect(state.queued.map((item) => item.scanId).sort()).toEqual(['s-kitchen', 's-living', 's-living-old'])
+    expect(state.jobTokens.filter((token) => token === 'tok-editor')).toHaveLength(3)
+    // All three refusals are answered by one read of the place.
+    expect(state.shareReads - reads).toBe(1)
   })
 
   test('A29: Memory queues every scan at once and follows them all with one read at a time', async ({ page }) => {
