@@ -79,6 +79,6 @@ test('the opening picks with byOpening, Scan layers leaves that pick out and a t
 })
 
 test('a Place read again leaves the scan it opened on nobody\'s pick', () => {
-  // initWorldScene lets go of the scan picked, and the reload picks it again from scanToPickAgain.
+  // initWorldScene lets go of the scan picked. The reload picks it again from scanToPickAgain.
   assert.match(VIEWER, /const pick = selectedScanId \?\? scanToPickAgain\n *if \(pick\) selectScan\(pick, false, pick === openingScanId\)\n/)
 })
