@@ -249,7 +249,7 @@ test('a place setting that isn\'t saved waits for Try again, which sends it once
 
 /**
  * renameRoom run with a stand-in dialog, on a place whose rooms the stand-in saveAreas changes. With `clock`, what isn't
- * saved is sent again on that clock (./save-retry.ts), and `settingRetry` is the editor's.
+ * saved is sent again on that clock (./save-retry.ts). `settingRetry` is the editor's.
  */
 function roomRenamer(areas: PlaceArea[], clock?: Clock) {
   const objectUndo = new ObjectUndoStack()
@@ -332,7 +332,7 @@ function clock(): Clock {
   }
 }
 
-test('a room\'s name that isn\'t saved is sent again by itself: after a wait, and at once when the server is back', async () => {
+test('a room\'s name that isn\'t saved is sent again by itself: after a wait and at once when the server is back', async () => {
   const time = clock()
   const den = { areaId: 'a1', name: 'Den' } as PlaceArea
   const rooms = roomRenamer([den], time)
@@ -340,11 +340,11 @@ test('a room\'s name that isn\'t saved is sent again by itself: after a wait, an
   rooms.rename(den)
   assert.equal(await rooms.host.save!('Study'), ROOM_COPY.notSaved)
   assert.equal(time.wait(), SAVE_RETRY_WAITS_MS[0], 'it waits to be sent again')
-  // Still down: sent and kept, and the next wait is longer.
+  // Still down: sent and kept. The next wait is longer.
   time.pass()
   await settled()
   assert.deepEqual([[...rooms.unsavedSettings.keys()], time.wait()], [['room:a1'], SAVE_RETRY_WAITS_MS[1]])
-  // The server is back (the editor's event stream opens): sent at once, saved, and nothing waits.
+  // The server is back (the editor's event stream opens): sent at once and saved. Nothing waits.
   delete rooms.host.problem
   rooms.settingRetry.now()
   await settled()
@@ -389,7 +389,7 @@ test('a setting refused for good is not sent again by itself, one is never sent 
   assert.deepEqual(sent, ['place:form'])
 })
 
-test('viewer.ts sends the settings again when the server is back, and stops when it opens another Place', () => {
+test('viewer.ts sends the settings again when the server is back and stops when it opens another Place', () => {
   const opened = between('ws.addEventListener(\'open\', () => {', 'ws.addEventListener(\'close\'')
   assert.match(opened, /saveRetry\.now\(\)\n\s+settingRetry\.now\(\)/)
   assert.match(between('window.addEventListener(\'online\'', '\n})\n'), /settingRetry\.now\(\)/)

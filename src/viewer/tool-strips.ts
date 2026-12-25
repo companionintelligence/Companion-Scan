@@ -44,7 +44,7 @@ export interface ToolStrips {
   draw(): void
   trouble(on: boolean): void
   hint(on: boolean): void
-  /** Says that the page won't update by itself, and why, until OK is pressed. */
+  /** Says that the page won't update by itself and why, until OK is pressed. */
   noLiveUpdates(words: string): void
 }
 

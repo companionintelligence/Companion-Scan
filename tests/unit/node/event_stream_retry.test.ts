@@ -1,6 +1,6 @@
 /**
  * When the editor stops asking for its event stream (/events) again (src/viewer/event-stream-retry.ts): a page the server
- * refuses on every try, at its plain http address or a link's with no session, stops after two refusals in a row, and the
+ * refuses on every try, at its plain http address or a link's with no session, stops after two refusals in a row. The
  * http page says why. A server that is away is asked again every time.
  *
  * Run: node --no-warnings --test tests/unit/node/event_stream_retry.test.ts
@@ -41,7 +41,7 @@ test('a link\'s page with no session stops after two refusals, with a scan to re
   assert.deepEqual(run({ ...LINK_NO_SESSION, scansRefused: true }, [REFUSED]), ['stop'])
 })
 
-test('a server that is away is asked again every time, and a refusal then counts from one', () => {
+test('a server that is away is asked again every time and a refusal then counts from one', () => {
   assert.deepEqual(run(HTTP_PAGE, [AWAY, AWAY, AWAY, REFUSED, AWAY, REFUSED]), ['again', 'again', 'again', 'again', 'again', 'again'])
   assert.deepEqual(run(LINK_NO_SESSION, [AWAY, REFUSED, AWAY, REFUSED, REFUSED]), ['again', 'again', 'again', 'again', 'stop'])
 })
@@ -54,7 +54,7 @@ test('any other page is asked again as before, refused or not', () => {
   assert.deepEqual(run(HTTPS_PAGE, [REFUSED, REFUSED, REFUSED, AWAY, DROPPED]), ['again', 'again', 'again', 'again', 'again'])
 })
 
-test('viewer.ts asks /health before it decides, and shows the strip the http page says it on', () => {
+test('viewer.ts asks /health before it decides and shows the strip the http page says it on', () => {
   const viewer = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
   const start = viewer.indexOf('\nasync function connectServerEvents(')
   assert.notEqual(start, -1)

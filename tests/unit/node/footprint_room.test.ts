@@ -271,7 +271,7 @@ test('notes: the place\'s comments on this room, newest first', () => {
   assert.deepEqual(model.notes.map((n) => n.body), ['New lamp', 'Paint is chipped'])
 })
 
-test('notes: a note on one of the room\'s walks is the room\'s, as the editor lists it, and only that room\'s', () => {
+test('notes: a note on one of the room\'s walks is the room\'s, as the editor lists it and only that room\'s', () => {
   const note = (commentId: string, body: string, at: { scanId?: string, areaId?: string }) =>
     ({ commentId, worldId: 'w', body, ...at, actorId: 'a', actorRole: 'owner', createdAt: `2026-12-1${commentId.slice(1)}T10:00:00Z` })
   const comments = [
