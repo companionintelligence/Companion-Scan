@@ -300,7 +300,8 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     answer: (thing, answer) => handlers.answer(thing, answer),
     placeIt: (thing) => handlers.placeIt(thing),
     canEdit: () => view.canEdit,
-    canPlace: () => view.model.lead !== null,
+    // Place it opens the 3D view, which reads the room from the server.
+    canPlace: () => view.model.lead !== null && !view.offline,
     run,
     busy,
     redraw: () => draw(),
@@ -333,9 +334,12 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
       parts.push(h(doc, 'p', 'fp-room-news', { id: 'room-page-news', role: 'status' }, [iconEl(doc, 'info'), h(doc, 'span', 'fp-room-news-lines', {}, news)]))
     }
     if (model.lineUpNews && !model.shapeOnly) {
-      const lineUp = keyed(fpButton(doc, { label: ROOM_COPY.lineUp, kind: 'secondary', onClick: () => handlers.lineUp() }), 'line-up')
-      lineUp.classList.add('is-small')
-      lineUp.id = 'room-page-line-up'
+      // Line up is the 3D view's Edit tab: offline the line stays and the button waits for the server.
+      const lineUp = view.offline ? null : keyed(fpButton(doc, { label: ROOM_COPY.lineUp, kind: 'secondary', onClick: () => handlers.lineUp() }), 'line-up')
+      if (lineUp) {
+        lineUp.classList.add('is-small')
+        lineUp.id = 'room-page-line-up'
+      }
       parts.push(h(doc, 'div', 'fp-room-news is-warn', { id: 'room-page-not-lined-up' }, [
         iconEl(doc, 'triangle-alert'),
         h(doc, 'span', 'fp-room-news-lines', {}, [h(doc, 'span', '', {}, [notLinedUpNews(view.placeName)])]),
@@ -377,8 +381,9 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
         h(doc, 'p', 'fp-empty-nudge', {}, [ROOM_COPY.onlyNamedLive]),
       ])]
     }
-    // Add a thing ends the list, so a room with nothing found yet still has the way to add one.
-    const canAdd = view.canEdit && view.model.lead !== null
+    // Add a thing ends the list, so a room with nothing found yet still has the way to add one. It opens the 3D view, so
+    // not offline.
+    const canAdd = view.canEdit && view.model.lead !== null && !view.offline
     if (things.sure.length || canAdd) {
       const shown = showAll ? things.sure : things.sure.slice(0, ROOM_THINGS_SHOWN)
       const rows = shown.map((thing) => fpRow(doc, {
@@ -522,7 +527,8 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
       const row = fpRow(doc, {
         title: scan.capturedAt === null ? ROOM_COPY.scans : scanWhen(scan.capturedAt, view.now),
         ...(lines[0] ? { secondary: lines[0] } : {}),
-        trailing: { kind: 'control', element: h(doc, 'span', 'fp-room-scan-acts', {}, [...(scan.built ? [open] : []), more]) },
+        // Open is the 3D view on the scan, which reads it from the server.
+        trailing: { kind: 'control', element: h(doc, 'span', 'fp-room-scan-acts', {}, [...(scan.built && !view.offline ? [open] : []), more]) },
       })
       for (const line of lines.slice(1)) row.querySelector('.fp-row-main')?.append(h(doc, 'span', 'fp-row-meta', {}, [line]))
       row.setAttribute('data-scan', scan.scanId)

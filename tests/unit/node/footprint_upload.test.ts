@@ -6,7 +6,7 @@
 import test, { afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import type { IngestAnswer, IngestRequest, SaveTarget } from '../../../src/capture/ingest-send.ts'
-import { roomModel, shapeOnly, type RoomModel } from '../../../src/project/room-model.ts'
+import { roomModel, shapeOnly, type InventoryThing, type RoomModel } from '../../../src/project/room-model.ts'
 import { readServerStages } from '../../../src/shared/server-capabilities.ts'
 import { createBackStack } from '../../../src/ui/fp/back-stack.ts'
 import type { FilmCamera, FilmedVideo } from '../../../src/ui/fp/film-stage.ts'
@@ -565,10 +565,10 @@ function scan(scanId: string, extra: Partial<ScanManifest> = {}): ScanManifest {
   return { scanId, filename: `${scanId}.glb`, areaId: 'living', capturedAt: '2026-12-14T21:20:00Z', status: 'processing', ...extra } as unknown as ScanManifest
 }
 
-function model(scans: ScanManifest[], jobs: Array<Partial<WorldJob>> = []): RoomModel {
+function model(scans: ScanManifest[], jobs: Array<Partial<WorldJob>> = [], inventory: InventoryThing[] = []): RoomModel {
   const world = { worldId: 'w', projectId: 'home', scans: [...scans, scan('hall-1', { areaId: 'hall', status: 'ready' })], things: [], jobs, editPatches: [], comments: [] } as unknown as WorldProject
   const stages = readServerStages({ pipelines: [{ id: 'lingbot-map-reconstruct', status: 'ready' }] })
-  return roomModel({ place: ROOMS, world, roomId: 'living', inventory: [], stages })!
+  return roomModel({ place: ROOMS, world, roomId: 'living', inventory, stages })!
 }
 
 test('a room is shape only while every scan in it came from pictures with no distance measured', () => {
@@ -642,12 +642,15 @@ test('the page of a shape-only room shows its photo in place of a plan, names no
 })
 
 test('offline, the page that still shows its things from the last visit says so and one with no copy says they show later', async () => {
-  // The page read the room once: it keeps that copy of its things and Add a thing while the server is away.
-  const copy = model([scan('a', { status: 'ready' })])
-  assert.notEqual(copy.things, null)
+  // The page read the room once: it keeps that copy of its things while the server is away.
+  const sofa: InventoryThing = { id: 'a:sofa:lod', label: 'sofa', labelSource: 'person', description: null, confidence: 0.9, position: { x: 0, y: 0, z: 0 }, size: 2, scanId: 'a', scanIds: ['a'], photo: null }
+  const copy = model([scan('a', { status: 'ready' })], [], [sofa])
+  assert.equal(copy.things?.sure.length, 1)
   const { at } = await roomPage({ model: copy, offline: true })
   assert.equal(at('room-page-news')!.textContent, "Can't reach beta-red now. What you see is from your last visit and may have changed. Notes and what it can make show when it's back.")
   assert.ok(at('room-page-things'), 'the copy is still shown')
+  // Add a thing opens the 3D view, which reads the room from the server.
+  assert.equal(at('room-page-add-thing') === null, true, 'no Add a thing offline')
   // Never read: nothing is shown, so the things are among what shows when the server is back.
   const none = roomModel({ place: ROOMS, world: null, roomId: 'living' })!
   assert.equal(none.things, null)
@@ -656,13 +659,18 @@ test('offline, the page that still shows its things from the last visit says so 
   assert.equal(empty.at('room-page-things'), null)
 })
 
-test('offline the page has no Look around in 3D, as Home has none; Scan again stays', async () => {
+test('offline the page has no way into the 3D view, as Home has none; Scan again stays', async () => {
   const room = model([scan('a', { status: 'ready' })])
   const online = await roomPage({ model: room })
   assert.ok(online.at('room-page-look'), 'online it looks around')
+  assert.ok(online.at('room-page-scans')!.querySelector('.fp-room-scan-acts .fp-btn'), 'online a scan opens')
+  assert.ok(online.at('room-page-line-up'), 'online it lines up')
   const away = await roomPage({ model: room, offline: true })
   // A boolean, so a failure names no element: printing the fake page's tree would take the run down.
   assert.equal(away.at('room-page-look') === null, true, 'the 3D view reads the room from the server')
+  assert.equal(away.at('room-page-scans')!.querySelector('.fp-room-scan-acts .fp-btn') === null, true, "a scan's Open is the 3D view too")
+  assert.ok(away.at('room-page-not-lined-up'), 'the line stays')
+  assert.equal(away.at('room-page-line-up') === null, true, "Line up is the 3D view's Edit tab")
   assert.ok(away.at('room-page-scan-again'), 'a walk can be kept on the phone')
 })
 
