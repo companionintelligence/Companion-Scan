@@ -201,11 +201,6 @@ export interface StitchTools {
    * nudges and match (A26, ./line-up-view.ts). False when no scan is attached.
    */
   moveAttached(matrix: number[]): boolean
-  /**
-   * Turn the attached scan by `yawDeg` about the line-up pivot, the point Place by numbers turns it around, as the ring and
-   * its turn buttons do: the line-up page's 15° buttons. An unsaved move. False when no scan is attached.
-   */
-  turnAttached(yawDeg: number): boolean
   /** Whether a scan is drawn see-through, as "See through it" sets it. */
   seeThrough(scanId: string): boolean
   setSeeThrough(scanId: string, on: boolean): void
@@ -872,14 +867,6 @@ export function createStitchTools(host: StitchHost): StitchTools {
       if (!session.target) return false
       setNote('')
       session.setMatrix(matrix)
-      renderPanel()
-      renderMarkers(true)
-      return true
-    },
-    turnAttached(yawDeg) {
-      if (!session.target) return false
-      setNote('')
-      session.nudge('yaw', yawDeg)
       renderPanel()
       renderMarkers(true)
       return true

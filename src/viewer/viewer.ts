@@ -11394,6 +11394,11 @@ interface Doing {
   neighbour: string | null
   /** Whether Plan was on. */
   plan: boolean
+  /**
+   * Where Line up's 15° turns go about: the middle of the scan's box when Line up opened, in the scan's own coordinates,
+   * so it moves with the scan. Null for a thing's move.
+   */
+  middle: THREE.Vector3 | null
 }
 
 function pickedThing(): PickedThing | null {
@@ -11710,6 +11715,7 @@ function startMove(): void {
   doing = {
     kind: 'move', name: viewThingOf(node).name, scanId: scan.manifest.scanId, scale0: loadedTransforms.get(node)?.scale?.x ?? node.scale.x,
     room: homePicked, ghost: false, from: picked, photo: onPhoto ? { scanId: onPhoto.scanId, frameId: onPhoto.frameId } : null, neighbour: null, plan: planOn,
+    middle: null,
   }
   setMeasuring(null)
   setAddToolActive(false)
@@ -11742,7 +11748,9 @@ function startLineUp(scanId: string): void {
   // The other rooms are what it is lined up with.
   goToRoom(null, false)
   selectScan(scanId, false)
-  doing = { kind: 'lineup', name: lineUpName(loaded.manifest), scanId, scale0: 1, room, ghost: stitch.seeThrough(scanId), from, photo: null, neighbour: null, plan: planOn }
+  const moving = scansBox([scanId])
+  const middle = moving ? loaded.root.worldToLocal(new THREE.Vector3((moving.min[0] + moving.max[0]) / 2, (moving.min[1] + moving.max[1]) / 2, (moving.min[2] + moving.max[2]) / 2)) : null
+  doing = { kind: 'lineup', name: lineUpName(loaded.manifest), scanId, scale0: 1, room, ghost: stitch.seeThrough(scanId), from, photo: null, neighbour: null, plan: planOn, middle }
   setPlan(true, false)
   stitch.setSeeThrough(scanId, true)
   floorHandles.show()
@@ -11751,7 +11759,6 @@ function startLineUp(scanId: string): void {
   readMatch()
   drawPicked()
   const place = placeBox()
-  const moving = scansBox([scanId])
   if (!place || !moving) return
   framed = null
   framedCover = panels.cover()
@@ -11914,9 +11921,17 @@ function initLineUpButtons(): void {
   }
 }
 
-/** 15° left or right: about the point Place by numbers turns the scan around, as its ring does, so one undoes the other. */
+/**
+ * 15° left or right, about the scan's middle as Line up found it, carried with the scan, as the room line-up page turns
+ * about its tiles' middle: the room turns where it lies and one turn undoes the other. Not about the point Place by
+ * numbers names, which can be metres from the room: the session's start, or the Place's landmark.
+ */
 function turnRoomBy(yawDeg: number): void {
-  if (doing?.kind !== 'lineup' || !stitch?.turnAttached(yawDeg)) return
+  const target = selectedTransformTarget
+  const middle = doing?.kind === 'lineup' && target ? doing.middle : null
+  if (!target || !middle) return
+  const at = target.localToWorld(middle.clone())
+  stitch?.moveAttached(movedBy(matrixOf(target), { yawDeg, about: { x: at.x, z: at.z } }))
   readMatch()
 }
 

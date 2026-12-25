@@ -7,13 +7,15 @@
  * lookup cannot slip past unexercised. A separate test checks every id and selector the tools look up
  * against viewer.html, so the markup and the code cannot drift apart. What is left to a real browser is
  * layout, the gizmo's own pointer handling and the look of the page: tests/mock-editor-stitching.spec.ts.
- * Also here: what else takes a move back or counts it as unsaved, in viewer.ts and src/viewer/editor.ts.
+ * Also here: what else takes a move back or counts it as unsaved, in viewer.ts and src/viewer/editor.ts, and Line up's 15°
+ * buttons, viewer.ts's own functions over the real tools.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/stitch_tools_dom.test.ts
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import * as THREE from 'three'
 import { twoPointToProjectTransform, composeYUpTransform } from '../../../src/world/geo.ts'
 import { PLACEMENT_SCALE_MAX, PLACEMENT_SCALE_MIN, buildRevertPatch, checkPlacementMatrix, normaliseZeros, placementTransform, planRevert, stampFirstSightPlacements } from '../../../src/world/scan-placement.ts'
@@ -21,9 +23,10 @@ import { createStitchTools, type NeighbourMatchRefused, type NeighbourProposal, 
 import { createServerNeighbourMatch } from '../../../src/viewer/neighbour-match.ts'
 import type { NeighbourMatchAnswer, NeighbourMatchRequest } from '../../../src/world/neighbour-match.ts'
 import { matrixOf, type GizmoLike } from '../../../src/viewer/stitch-session.ts'
+import { movedBy, turnStep } from '../../../src/viewer/line-up-model.ts'
 import { PendingSaves, SceneEditor, unsavedChanges, type ViewMode } from '../../../src/viewer/editor.ts'
 import { GHOST_OPACITY_FACTOR, TINT_PALETTE, baseMaterial } from '../../../src/viewer/compare-style.ts'
-import { degreesToRadians, matricesClose, NUDGE_COARSE_DEG, NUDGE_COARSE_M, NUDGE_FINE_DEG, NUDGE_FINE_M, pivotWorld, scaleOf, yawMatrix, type Matrix16 } from '../../../src/viewer/transform-tools.ts'
+import { degreesToRadians, matricesClose, NUDGE_COARSE_DEG, NUDGE_COARSE_M, NUDGE_FINE_DEG, NUDGE_FINE_M, pivotWorld, rotateAbout, scaleOf, yawMatrix, type Matrix16 } from '../../../src/viewer/transform-tools.ts'
 import type { EditPatch, ScanManifest, Vec3, WorldProject } from '../../../src/world/types.ts'
 
 // ─── A small DOM ─────────────────────────────────────────────────────────────
@@ -437,20 +440,114 @@ test('a nudge moves the scan, fills the field, marks the scan and arms the leave
   assert.equal(el(r, 'stitch-yaw').value, '2')
 })
 
-test('the line-up page\'s 15° turn goes about the pivot Place by numbers names, so a turn back is back where it was', () => {
+// ─── Line up's 15° buttons (viewer.ts) ───────────────────────────────────────
+
+/** A top-level function of viewer.ts, types stripped. viewer.ts runs its DOM code when imported, so it is read. */
+function viewerFunction(name: string): string {
+  const source = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
+  const from = source.search(new RegExp(`\\n(async )?function ${name}\\(`))
+  assert.notEqual(from, -1, `viewer.ts declares ${name}`)
+  return stripTypeScriptTypes(source.slice(from + 1, source.indexOf('\n}\n', from) + 3))
+}
+
+/**
+ * The rig's scan made a room's walls, 4 m by 3 m with one corner cut off 30 cm across, so its box is a little different
+ * once it is turned. Its middle is 5 m across the floor from the calibrated landmark, the point Place by numbers turns it
+ * about.
+ */
+function farRoom(r: Rig): Vec3[] {
+  const landmark = twoPointLandmark()
+  const middle = { x: landmark.x + 3, z: landmark.z + 4 }
+  const points: Vec3[] = []
+  const wall = (x0: number, z0: number, x1: number, z1: number): void => {
+    const steps = Math.max(1, Math.round(Math.hypot(x1 - x0, z1 - z0) / 0.05))
+    for (let i = 0; i <= steps; i++) {
+      for (const y of [0, 2.4]) points.push({ x: middle.x + x0 + ((x1 - x0) * i) / steps, y, z: middle.z + z0 + ((z1 - z0) * i) / steps })
+    }
+  }
+  wall(-2, -1.5, 2, -1.5)
+  wall(-2, -1.5, -2, 1.5)
+  wall(-2, 1.5, 1.7, 1.5)
+  wall(2, -1.5, 2, 1.2)
+  wall(1.7, 1.5, 2, 1.2)
+  r.clouds.get('scan-a')!.geometry.setAttribute('position', new THREE.Float32BufferAttribute(points.flatMap((p) => [p.x, p.y, p.z]), 3))
+  return points
+}
+
+/** The box of `points` placed by `matrix`, in the Place: what scansBox reads in the editor. */
+function placedBox(points: readonly Vec3[], matrix: readonly number[]): THREE.Box3 {
+  const placed = new THREE.Matrix4().fromArray([...matrix])
+  return new THREE.Box3().setFromPoints(points.map((p) => new THREE.Vector3(p.x, p.y, p.z).applyMatrix4(placed)))
+}
+
+function boxMiddle(points: readonly Vec3[], matrix: readonly number[]): Vec3 {
+  const middle = placedBox(points, matrix).getCenter(new THREE.Vector3())
+  return { x: middle.x, y: middle.y, z: middle.z }
+}
+
+/**
+ * Line up by hand opened on the rig's scan with viewer.ts's own startLineUp and turnRoomBy, over the real line-up tools.
+ * What they call that has no part in a turn stands in. The scan's box is read from its points where they lie now.
+ */
+function openLineUp(r: Rig, points: readonly Vec3[]): { turn(yawDeg: number): void, reads(): number } {
+  const root = r.roots.get('scan-a')!
+  const loadedScans = new Map([['scan-a', { loaded: true, root, manifest: r.world.scans[0]! }]])
+  const scansBox = (): { min: number[], max: number[] } => {
+    const box = placedBox(points, matrixOf(root))
+    return { min: box.min.toArray(), max: box.max.toArray() }
+  }
+  let reads = 0
+  const select = (scanId: string): THREE.Object3D => {
+    r.select(scanId)
+    return r.roots.get(scanId)!
+  }
+  const page = new Function('THREE', 'stitch', 'loadedScans', 'scansBox', 'matrixOf', 'movedBy', 'select', 'readMatch', `
+    let doing = null
+    let selectedTransformTarget = null
+    const canEdit = () => true, scanRendered = () => true, floorHandles = { show() {} }, moveMode = null
+    const say = (said) => { throw new Error(said.message) }, PICKED_COPY = { notBuilt: 'Not built yet.' }
+    const endMove = () => {}, goToRoom = () => {}, setPlan = () => {}, closeSheets = () => {}, drawPicked = () => {}, placeBox = () => null
+    const homePicked = null, picked = 'scan', planOn = false, lineUpName = () => 'Living room'
+    const selectScan = (scanId) => { selectedTransformTarget = select(scanId) }
+    ${viewerFunction('startLineUp')}
+    ${viewerFunction('turnRoomBy')}
+    return { startLineUp, turnRoomBy }
+  `)(THREE, r.tools, loadedScans, scansBox, matrixOf, movedBy, select, () => { reads++ }) as { startLineUp(scanId: string): void, turnRoomBy(yawDeg: number): void }
+  page.startLineUp('scan-a')
+  return { turn: (yawDeg) => page.turnRoomBy(yawDeg), reads: () => reads }
+}
+
+test('Line up\'s 15° right undoes 15° left exactly, on a room whose box changes as it turns', () => {
   const r = rig()
-  r.select('scan-a')
+  const line = openLineUp(r, farRoom(r))
   const start = rootMatrix(r)
-  const before = pivotOf(r)
-  assert.equal(r.tools.turnAttached(15), true)
-  assert.ok(distance(pivotOf(r), before) < 1e-12, 'the pivot stays where it is')
-  assert.deepEqual(['stitch-x', 'stitch-z', 'stitch-y', 'stitch-yaw'].map((id) => el(r, id).value), ['0', '0', '0', '15'])
+  const reads = line.reads()
+  line.turn(turnStep('left'))
+  assert.equal(el(r, 'stitch-yaw').value, '15')
   assert.equal(r.tools.unsavedCount(), 1, 'a move not saved, as the ring makes')
-  assert.equal(r.tools.turnAttached(-15), true)
+  assert.equal(line.reads(), reads + 1, 'the match note is read again')
+  line.turn(turnStep('right'))
   sameMatrix(rootMatrix(r), start, 'back where it started')
   assert.deepEqual(['stitch-x', 'stitch-z', 'stitch-y', 'stitch-yaw'].map((id) => el(r, id).value), ['0', '0', '0', '0'])
-  r.tools.detach()
-  assert.equal(r.tools.turnAttached(15), false, 'no scan attached, nothing turned')
+  assert.equal(r.tools.unsavedCount(), 0)
+})
+
+test('Line up\'s 15° turns the room where it lies, though the point Place by numbers turns it about is 5 m away', () => {
+  const r = rig()
+  const points = farRoom(r)
+  const line = openLineUp(r, points)
+  const start = rootMatrix(r)
+  const before = boxMiddle(points, start)
+  const pivot = pivotOf(r)
+  assert.ok(Math.hypot(pivot.x - before.x, pivot.z - before.z) > 4.9, 'the landmark is 5 m from the room\'s middle')
+  // A turn about the landmark swings the room's middle across the floor: 2 x 5 m x sin 7.5° is 1.3 m.
+  assert.ok(distance(boxMiddle(points, rotateAbout(start, pivot, turnStep('left'))), before) > 1.25)
+  line.turn(turnStep('left'))
+  const moved = distance(boxMiddle(points, rootMatrix(r)), before)
+  // A turn about the middle of the room's box: its middle moves only as far as a turned box's middle moves.
+  const boxTurn = distance(boxMiddle(points, movedBy(start, { yawDeg: turnStep('left'), about: { x: before.x, z: before.z } })), before)
+  assert.ok(moved <= boxTurn + 1e-9, `${moved} m, against ${boxTurn} m for a turn about the box's middle`)
+  assert.ok(moved < 0.1, `${moved} m`)
 })
 
 test('typing a number and leaving the field moves the scan to it, and a bad entry is put back', () => {
