@@ -11,6 +11,7 @@
 import { appHasNoServer, isCapacitorShell, isDesktopShell } from '../shared/api-base.ts'
 import { PERSON_CAPTURE_ENABLED } from '../capture/person-capture-feature.ts'
 import { headsetGuidance } from './platform-advice.ts'
+import type { BackStack } from './fp/back-stack.ts'
 import { openShellDialog } from './shell-dialog.ts'
 
 /** The page Help is opened from. */
@@ -182,8 +183,8 @@ export function signInOffered(
   return doc.body?.dataset?.[SCANNER_ACCOUNT_DATA] !== 'hidden'
 }
 
-/** Opens the help page over `surface`. */
-export function openHelp(surface: HelpSurface, doc: Document = document): HTMLDialogElement {
+/** Opens the help page over `surface`. With the page's back stack, Back closes it (`openShellDialog`). */
+export function openHelp(surface: HelpSurface, doc: Document = document, stack?: BackStack): HTMLDialogElement {
   const nodes: Node[] = []
   for (const section of helpSections(surface, helpPlace(), signInOffered(surface, doc), !appHasNoServer(), headsetGuidance(doc))) {
     const heading = doc.createElement('h3')
@@ -201,5 +202,5 @@ export function openHelp(surface: HelpSurface, doc: Document = document): HTMLDi
       nodes.push(paragraph)
     }
   }
-  return openShellDialog('Help', nodes, doc)
+  return openShellDialog('Help', nodes, doc, stack)
 }
