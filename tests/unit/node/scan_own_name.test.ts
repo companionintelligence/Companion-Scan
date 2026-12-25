@@ -2,8 +2,8 @@
  * A scan with a name a person gave it goes by that name everywhere it is named: the editor's Scans row (scanRowWords), the
  * title of its page, Delete scan's question and Show's list of scans (scanTitle in viewer.ts) and the phone's room page.
  * A walk's file name ("room-scan-2026-12-16T08-44-33") is not a name of its own. Nor is the session id a scan sent with
- * no name is named by, nor the room's name the phone's upload page and tripod send with a scan: those scans go by when
- * they were made.
+ * no name is named by, nor the room's name the phone's upload page and tripod sent with a scan: those scans go by when
+ * they were made. A name saved in Name and notes is the scan's own whatever it reads.
  *
  * viewer.ts runs its DOM code when imported, so node cannot load it. Its functions are taken from the source and run with
  * what they call, as picked_panel_wiring.test.ts does.
@@ -20,7 +20,7 @@ import { createBackStack } from '../../../src/ui/fp/back-stack.ts'
 import { scanWhen } from '../../../src/ui/fp/room-copy.ts'
 import { openRoomPage, type RoomPageHandlers, type RoomPageView } from '../../../src/ui/fp/room-page.ts'
 import { scanRowWords } from '../../../src/viewer/picked-panel-model.ts'
-import type { Project, ScanManifest, WorldProject } from '../../../src/world/types.ts'
+import type { EditPatch, Project, ScanManifest, WorldProject } from '../../../src/world/types.ts'
 import { asDocument, FakeDocument, FakeHistory } from '../../support/fake-dom.ts'
 
 const VIEWER = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
@@ -41,16 +41,27 @@ const PLACE = {
   areas: [{ areaId: 'living', name: 'Living room', kind: 'room' }],
 } as unknown as Project
 
-let roomNameOfScan: ((scan: Partial<ScanManifest>) => string | null) | undefined
-/** viewer.ts's scanRoomName, in the Place above. */
-function scanRoomName(scan: Partial<ScanManifest>): string | null {
-  roomNameOfScan ??= new Function('currentProject', `${viewerFunction('scanRoomName')}\nreturn scanRoomName`)(PLACE) as typeof roomNameOfScan
-  return roomNameOfScan!(scan)
+/** The editor's world: its edit patches, which a test sets and afterEach clears. */
+const WORLD = { editPatches: [] as EditPatch[] }
+
+type NameAbout = { room: string | null, saved: boolean }
+let aboutOfScan: ((scan: Partial<ScanManifest>) => NameAbout) | undefined
+/** viewer.ts's scanNameAbout, in the Place above and the world's patches. */
+function scanNameAbout(scan: Partial<ScanManifest>): NameAbout {
+  aboutOfScan ??= new Function('currentProject', 'world', 'nameSaved', `${viewerFunction('scanNameAbout')}\nreturn scanNameAbout`)(
+    PLACE, WORLD, (roomModels as Record<string, unknown>)['nameSaved'],
+  ) as typeof aboutOfScan
+  return aboutOfScan!(scan)
 }
 
-const scanTitle = new Function('ownScanName', 'scanWhen', 'Date', 'scanRoomName', `${viewerFunction('scanTitle')}\nreturn scanTitle`)(
-  (roomModels as Record<string, unknown>)['ownScanName'], scanWhen, { parse: Date.parse, now: () => NOW }, scanRoomName,
+const scanTitle = new Function('ownScanName', 'scanWhen', 'Date', 'scanNameAbout', `${viewerFunction('scanTitle')}\nreturn scanTitle`)(
+  (roomModels as Record<string, unknown>)['ownScanName'], scanWhen, { parse: Date.parse, now: () => NOW }, scanNameAbout,
 ) as (scan: Partial<ScanManifest>) => string
+
+/** The patch the scan details route stores when a person saves a scan's name or notes (server/world/scan_details.ts). */
+function detailsPatch(scan: ScanManifest, scanDetails: { name?: string, notes?: string | null }): EditPatch {
+  return { patchId: `p-${scan.scanId}`, worldId: 'w', scanId: scan.scanId, targetId: scan.filename, scope: 'scan', actorId: 'a', scanDetails, createdAt: AT } as EditPatch
+}
 
 function scan(scanId: string, extra: Partial<ScanManifest> = {}): ScanManifest {
   return { scanId, filename: `1798163653172_${scanId}.glb`, name: `room-scan-2026-12-25T01-57-10`, areaId: 'living', capturedAt: AT, status: 'ready', ...extra } as unknown as ScanManifest
@@ -77,18 +88,21 @@ test('a scan with no name of its own goes by when it was made, then by its file'
   assert.equal(scanTitle(scan('a', { capturedAt: undefined })), 'room-scan-2026-12-25T01-57-10')
 })
 
-function roomOf(scans: ScanManifest[]) {
-  const world = { worldId: 'w', projectId: 'home', scans, things: [], jobs: [], editPatches: [], comments: [] } as unknown as WorldProject
+function roomOf(scans: ScanManifest[], editPatches: EditPatch[] = []) {
+  const world = { worldId: 'w', projectId: 'home', scans, things: [], jobs: [], editPatches, comments: [] } as unknown as WorldProject
   return roomModels.roomModel({ place: PLACE, world, roomId: 'living', inventory: [], stages: readServerStages({ pipelines: [] }) })!
 }
 
 const opened: Array<{ close(): void }> = []
-afterEach(() => { for (const page of opened.splice(0)) page.close() })
+afterEach(() => {
+  for (const page of opened.splice(0)) page.close()
+  WORLD.editPatches = []
+})
 
-async function scanRows(scans: ScanManifest[]): Promise<Array<{ title: string, line: string }>> {
+async function scanRows(scans: ScanManifest[], editPatches: EditPatch[] = []): Promise<Array<{ title: string, line: string }>> {
   const fakeDoc = new FakeDocument()
   const handlers = new Proxy({} as RoomPageHandlers, { get: (target, key) => key in target ? target[key as keyof RoomPageHandlers] : async () => null })
-  const view: RoomPageView = { placeName: 'Test flat', serverName: '127.0.0.1', offline: false, thingsLoading: false, canEdit: true, photosOn: false, now: NOW, model: roomOf(scans) }
+  const view: RoomPageView = { placeName: 'Test flat', serverName: '127.0.0.1', offline: false, thingsLoading: false, canEdit: true, photosOn: false, now: NOW, model: roomOf(scans, editPatches) }
   const history = new FakeHistory()
   opened.push(openRoomPage(asDocument(fakeDoc), view, handlers, createBackStack(history, history)))
   await new Promise<void>((resolve) => setImmediate(resolve))
@@ -135,7 +149,7 @@ function showRow(sent: ScanManifest): string {
   return row(sent).words
 }
 
-// The upload page and the tripod send the room's name as the scan's, as it was typed: the room it saved into (roomNamed)
+// The upload page and the tripod sent the room's name as the scan's, as it was typed: the room it saved into (roomNamed)
 // may have it in other case.
 const UPLOAD = scan('u', { name: 'Living room', filename: `${SESSION}.glb`, source: 'photo-ingest', keyframeCount: 12, detectionCount: 4 })
 const TRIPOD = scan('t', { name: 'living room', filename: 'sess-photo-20261225-020500-5e6f7a8b.glb', source: 'station-dome', keyframeCount: 24, detectionCount: 4 })
@@ -146,8 +160,8 @@ test('a scan sent from the phone with its room\'s name goes by when it was made 
     const question = await deleteQuestion(sent)
     assert.ok(question.startsWith(`Delete "${WHEN}" from your Companion Server?`), question)
     assert.equal(showRow(sent), `Living room, ${WHEN}`, sent.source)
-    assert.equal(scanRoomName(sent), 'Living room')
-    assert.deepEqual(scanRowWords(sent, 4, false, NOW, scanRoomName(sent)), { title: WHEN, line: '4 things. Not lined up.' }, sent.source)
+    assert.deepEqual(scanNameAbout(sent), { room: 'Living room', saved: false })
+    assert.deepEqual(scanRowWords(sent, 4, false, NOW, scanNameAbout(sent)), { title: WHEN, line: '4 things. Not lined up.' }, sent.source)
   }
   // A name of its own in that room still counts.
   assert.equal(scanTitle({ ...UPLOAD, name: 'Living room, by the window' }), 'Living room, by the window')
@@ -161,4 +175,42 @@ test('the phone\'s room page lists a scan sent with its room\'s name by when it 
   assert.deepEqual(rows, await scanRows([noName(UPLOAD), noName(TRIPOD)]))
   // A name of its own in that room still counts.
   assert.equal(roomOf([{ ...UPLOAD, name: 'Living room, by the window' }]).scans[0]!.name, 'Living room, by the window')
+})
+
+test('a name saved in Name and notes shows whatever it matches, the room\'s name included', async () => {
+  // An upload named after its room, then that same name saved by a person; and a walk given its room's name.
+  const upload = { ...UPLOAD, name: 'Living room' } as ScanManifest
+  const walk = scan('w', { name: 'living room' })
+  WORLD.editPatches = [detailsPatch(upload, { name: 'Living room' }), detailsPatch(walk, { name: 'living room' })]
+  // The phone's room page first, then the editor.
+  assert.deepEqual(roomOf([upload, walk], WORLD.editPatches).scans.map((one) => one.name), ['Living room', 'living room'])
+  const rows = await scanRows([upload], WORLD.editPatches)
+  assert.deepEqual(rows, [{ title: 'Living room', line: rows[0]!.line }])
+  assert.ok(rows[0]!.line.startsWith(`${WHEN}.`), rows[0]!.line)
+  for (const [sent, name] of [[upload, 'Living room'], [walk, 'living room']] as const) {
+    assert.deepEqual(scanNameAbout(sent), { room: 'Living room', saved: true })
+    assert.equal(scanTitle(sent), name)
+    assert.ok((await deleteQuestion(sent)).startsWith(`Delete "${name}" from your Companion Server?`))
+    assert.equal(showRow(sent), `Living room, ${name}`)
+    assert.deepEqual(scanRowWords(sent, 4, false, NOW, scanNameAbout(sent)), { title: name, line: `${WHEN}. 4 things. Not lined up.` })
+  }
+})
+
+test('only a saved name counts as saved: notes alone leave an upload named after its room going by its time', async () => {
+  const notes = [detailsPatch(UPLOAD, { notes: 'By the window' })]
+  WORLD.editPatches = notes
+  assert.equal(roomOf([UPLOAD], notes).scans[0]!.name, null)
+  assert.deepEqual(scanNameAbout(UPLOAD), { room: 'Living room', saved: false })
+  assert.equal(scanTitle(UPLOAD), WHEN)
+  // Another scan's saved name is not this one's.
+  WORLD.editPatches = [detailsPatch(TRIPOD, { name: 'living room' })]
+  assert.equal(scanTitle(UPLOAD), WHEN)
+})
+
+test('a walk with its room\'s name keeps it: only the upload page and the tripod sent the room\'s name', async () => {
+  const walk = scan('w', { name: 'Living room', detectionCount: 4 })
+  assert.equal(roomOf([walk]).scans[0]!.name, 'Living room')
+  assert.deepEqual(await scanRows([walk]), [{ title: 'Living room', line: `${WHEN}. 4 things.` }])
+  assert.equal(scanTitle(walk), 'Living room')
+  assert.equal(scanRowWords(walk, 4, false, NOW, scanNameAbout(walk)).title, 'Living room')
 })

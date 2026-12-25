@@ -68,7 +68,7 @@ import { MeasureTool } from './measure'
 import { describeHit, installAreaMeasure } from './measure-area-tool'
 import { classifyPointScale, formatArea, measureUnitFor } from './measure-area'
 import { mountRoomView, type HomeViewHost, type HomeViewRoom, type MeasureView, type PlacingPhoto, type PlanView, type RoomView, type RoomViewHost, type ShowLayer } from './room-view'
-import { madeAt, madeState, makeRows, ownScanName, PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, walkWithoutPhotos, type InventoryThing, type MakeKind, type MakeRow } from '../project/room-model.ts'
+import { madeAt, madeState, makeRows, nameSaved, ownScanName, PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, walkWithoutPhotos, type InventoryThing, type MakeKind, type MakeRow } from '../project/room-model.ts'
 import { canDeletePlace, deletePlace, PLACE_KIND_BY_WORD, typeWord } from '../project/place-list.ts'
 import { ProjectStore } from '../project/project-store.ts'
 import { destinationCurrent, placeOwnerHeaders, primeDestination } from '../shared/scan-destination.ts'
@@ -3064,7 +3064,7 @@ function buildScanItem(scan: ScanManifest): HTMLElement {
 
 /** A scan's title and line in the list. Its things and whether it is lined up change while the editor is open. */
 function drawScanRow(item: HTMLElement, scan: ScanManifest, edits?: ResolvedEdits): void {
-  const words = scanRowWords(scan, inventoryItems(scan.scanId, edits).length, scanLinedUp(scan, world), Date.now(), scanRoomName(scan))
+  const words = scanRowWords(scan, inventoryItems(scan.scanId, edits).length, scanLinedUp(scan, world), Date.now(), scanNameAbout(scan))
   for (const [part, text] of [['.scan-name', words.title], ['.scan-line', words.line]] as const) {
     const el = item.querySelector<HTMLElement>(part)
     if (el && el.textContent !== text) el.textContent = text
@@ -12263,12 +12263,16 @@ function photoPage(): PickedView | null {
 /** A scan by the name a person gave it, else by when it was made, else by its file's name: the title its Scans row has. */
 function scanTitle(scan: ScanManifest): string {
   const at = Date.parse(scan.capturedAt ?? '')
-  return ownScanName(scan.name, scanRoomName(scan)) ?? (Number.isFinite(at) ? scanWhen(at, Date.now()) : scan.name || scan.filename)
+  return ownScanName(scan, scanNameAbout(scan)) ?? (Number.isFinite(at) ? scanWhen(at, Date.now()) : scan.name || scan.filename)
 }
 
-/** The name of the room a scan is in, as its Place has it: a scan sent from the phone is named after it (ownScanName). */
-function scanRoomName(scan: ScanManifest): string | null {
-  return scan.areaId ? currentProject?.areas?.find((area) => area.areaId === scan.areaId)?.name ?? null : null
+/**
+ * What tells whether a scan's name is its own (ownScanName). One is the name of the room it is in, as its Place has it:
+ * a scan sent from the phone's upload page or tripod is named after it. The other is whether a person saved the name.
+ */
+function scanNameAbout(scan: ScanManifest): { room: string | null, saved: boolean } {
+  const room = scan.areaId ? currentProject?.areas?.find((area) => area.areaId === scan.areaId)?.name ?? null : null
+  return { room, saved: nameSaved(world?.editPatches, scan) }
 }
 
 let closeWalk: (() => void) | undefined
