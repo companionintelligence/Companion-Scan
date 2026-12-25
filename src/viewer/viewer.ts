@@ -4745,11 +4745,12 @@ async function queueFloorPlanJob(): Promise<void> {
     setText('floor-plan-status', 'Select a scan first, then generate its floor plan.')
     return
   }
+  // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify(buildFloorPlanJobRequest(selectedScanId)),
-  })
+  }).catch(() => { throw new JobRequestUnsent() })
   if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   if (!world.jobs.some((existing) => existing.jobId === job.jobId)) world.jobs.unshift(job)
@@ -5500,11 +5501,12 @@ async function queueSplatToolboxJob(kind: 'train' | 'detect'): Promise<void> {
   const request = kind === 'train'
     ? buildTrainJobRequest(selectedScanId, document.querySelector<HTMLInputElement>('#splat-check-views')?.checked)
     : buildDetectJobRequest(selectedScanId, prompt)
+  // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify(request),
-  })
+  }).catch(() => { throw new JobRequestUnsent() })
   if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   world.jobs.unshift(job)
@@ -5521,15 +5523,16 @@ async function queueSenseNovaJob(): Promise<void> {
   }
   const task = (document.getElementById('sensenova-task') as HTMLSelectElement | null)?.value ?? 'recon3d'
   const query = (document.getElementById('sensenova-query') as HTMLInputElement | null)?.value.trim() ?? ''
+  // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify({
       type: 'sensenova-vision',
       scanId: selectedScanId,
       payload: { task, ...(query ? { query } : {}), source: 'viewer-processing-studio', requestedAt: new Date().toISOString() },
     }),
-  })
+  }).catch(() => { throw new JobRequestUnsent() })
   if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   world.jobs.unshift(job)
@@ -7083,11 +7086,12 @@ const registerProposalHost = {
   // "Check with photos": the same alignment check, asked to use the scan's camera photos as well (server/register/place_register_sfm.ts).
   queuePhotoCheck: async (scanId: string) => {
     if (!world) return
+    // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
     const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
       body: JSON.stringify({ type: 'place-register', scanId, payload: { method: 'sfm', source: 'viewer', requestedAt: new Date().toISOString() } }),
-    })
+    }).catch(() => { throw new JobRequestUnsent() })
     if (!response.ok) throw await refusalError(response)
     const job = await response.json() as WorldJob
     if (!world.jobs.some((existing) => existing.jobId === job.jobId)) world.jobs.unshift(job)
@@ -8554,6 +8558,7 @@ document.getElementById('splat-detect-toggle')?.addEventListener('change', (e) =
 document.getElementById('btn-splat-train')?.addEventListener('click', () => {
   void queueSplatToolboxJob('train').catch(error => {
     console.error('[viewer] splat-train queue failed:', error)
+    if (error instanceof JobRequestUnsent) setText('splat-layer-status', unsentLine(roomServerName()))
     flashButton('btn-splat-train', 'Failed')
   })
 })
@@ -8564,19 +8569,20 @@ document.getElementById('panoptic-objects-toggle')?.addEventListener('change', (
 document.getElementById('btn-splat-detect')?.addEventListener('click', () => {
   void queueSplatToolboxJob('detect').catch(error => {
     console.error('[viewer] splat-detect queue failed:', error)
+    if (error instanceof JobRequestUnsent) setText('splat-detect-status', unsentLine(roomServerName()))
     flashButton('btn-splat-detect', 'Failed')
   })
 })
 document.getElementById('btn-floor-plan')?.addEventListener('click', () => {
   void queueFloorPlanJob().catch((error) => {
     console.error('[viewer] floor-plan queue failed:', error)
-    setText('floor-plan-status', `Could not queue the floor plan: ${errorMessage(error)}`)
+    setText('floor-plan-status', error instanceof JobRequestUnsent ? unsentLine(roomServerName()) : `Could not queue the floor plan: ${errorMessage(error)}`)
     flashButton('btn-floor-plan', 'Failed', 'error')
   })
 })
 document.getElementById('btn-sensenova-run')?.addEventListener('click', () => {
   void queueSenseNovaJob().catch((error) => {
-    setText('sensenova-status', `Could not queue SenseNova: ${errorMessage(error)}`)
+    setText('sensenova-status', error instanceof JobRequestUnsent ? unsentLine(roomServerName()) : `Could not queue SenseNova: ${errorMessage(error)}`)
     flashButton('btn-sensenova-run', 'Failed')
   })
 })

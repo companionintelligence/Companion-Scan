@@ -163,3 +163,50 @@ test('a job request that did not reach the server says so under Send summary, Pu
   assert.match(handler("getElementById('btn-queue-job')"), /else if \(error instanceof JobRequestUnsent\) showJobRefusal\(unsentLine\(roomServerName\(\)\)\)/)
   assert.match(handler("querySelectorAll<HTMLButtonElement>('[data-workflow]')"), /else if \(error instanceof JobRequestUnsent\) setGuidedStatus\(unsentLine\(roomServerName\(\)\)\)/)
 })
+
+// The editor's other job buttons (Floor plan, Train and Detect in the splat tools, SenseNova, Check with photos) post the
+// same request. Each went through the offline queue too, took its 202 for a job and said "Queued".
+
+test('every job request viewer.ts posts asks the server itself and is JobRequestUnsent when it does not reach it', () => {
+  const viewer = read('src/viewer/viewer.ts')
+  const posts = [...viewer.matchAll(/fetch\(withAccessToken\(`\/worlds\/\$\{encodeURIComponent\(world\.shareSlug\)\}\/jobs`\), \{\n\s+method: 'POST',/g)]
+  assert.equal(posts.length, 5, 'queueJob, the floor plan, the splat tools, SenseNova and Check with photos')
+  for (const post of posts) {
+    // From the fetch to the line that reads its answer.
+    const request = viewer.slice(post.index, viewer.indexOf('if (!response.ok)', post.index)).trimEnd()
+    assert.match(request, /headers: \{ 'Content-Type': 'application\/json', \.\.\.noQueueHeaders\(\) \}/, request)
+    assert.match(request, /\n\s+\}\)\.catch\(\(\) => \{ throw new JobRequestUnsent\(\) \}\)(\n\s+\/\/[^\n]*)*$/, request)
+  }
+  const handler = (id: string) => viewer.slice(viewer.indexOf(id), viewer.indexOf('\n})', viewer.indexOf(id)))
+  assert.match(handler("getElementById('btn-floor-plan')"), /error instanceof JobRequestUnsent \? unsentLine\(roomServerName\(\)\)/)
+  assert.match(handler("getElementById('btn-sensenova-run')"), /error instanceof JobRequestUnsent \? unsentLine\(roomServerName\(\)\)/)
+  assert.match(handler("getElementById('btn-splat-train')"), /if \(error instanceof JobRequestUnsent\) setText\('splat-layer-status', unsentLine\(roomServerName\(\)\)\)/)
+  assert.match(handler("getElementById('btn-splat-detect')"), /if \(error instanceof JobRequestUnsent\) setText\('splat-detect-status', unsentLine\(roomServerName\(\)\)\)/)
+})
+
+test('the floor plan button with the server down: JobRequestUnsent, nothing in the job list and no "Queued"', async () => {
+  const run = async (fetch: (url: string, init: RequestInit) => Promise<Response>) => {
+    const world = { shareSlug: 'project-p1', jobs: [] as unknown[] }
+    const flashed: string[] = []
+    const queueFloorPlanJob = new Function(
+      'world', 'fetch', 'withAccessToken', 'noQueueHeaders', 'JobRequestUnsent', 'refusalError', 'selectedScanId', 'setText',
+      'buildFloorPlanJobRequest', 'renderWorldPanel', 'flashButton', 'setTimeout',
+      `${viewerFunction('queueFloorPlanJob')}return queueFloorPlanJob`,
+    )(world, fetch, (path: string) => path, () => ({ 'X-Companion-No-Queue': '1' }), JobRequestUnsent, async () => new Error('refused'),
+      'scan-a', () => {}, (scanId: string) => ({ type: 'extract-layers', scanId }), () => {}, (_id: string, text: string) => flashed.push(text),
+      () => 0) as () => Promise<void>
+    return { world, flashed, queueFloorPlanJob }
+  }
+  const asked: RequestInit[] = []
+  const up = await run(async (_url, init) => {
+    asked.push(init)
+    return new Response(JSON.stringify({ jobId: 'job-1', type: 'extract-layers' }), { status: 201, headers: { 'Content-Type': 'application/json' } })
+  })
+  await up.queueFloorPlanJob()
+  assert.equal((asked[0]!.headers as Record<string, string>)['X-Companion-No-Queue'], '1', 'marked not to queue')
+  assert.deepEqual([up.world.jobs, up.flashed], [[{ jobId: 'job-1', type: 'extract-layers' }], ['Queued']])
+
+  const down = await run(async () => { throw new TypeError('Failed to fetch') })
+  await assert.rejects(down.queueFloorPlanJob(), (error) => error instanceof JobRequestUnsent)
+  assert.deepEqual([down.world.jobs, down.flashed], [[], []])
+})
