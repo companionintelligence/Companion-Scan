@@ -77,3 +77,32 @@ test('a rename picked from several matches is not reviewed when that thing alrea
   assert.deepEqual(highlighted, ['1'])
   assert.deepEqual(said, ['That object already has this name.'])
 })
+
+test('a rename to the name an unsure thing shows is still offered, so saving it confirms the thing', async () => {
+  const sofa = { scanId:'one', id:'1', targetId:'sofa-id', editScan:'one', editTarget:'sofa-id',
+    roomId:'2', name:'Sofa', room:'Living room', linked:false, multi:false, selected:true, metric:true, unsure:true }
+  const blocked = () => assert.fail('no action allowed')
+  const editor = companionEdits({ things:() => [{...sofa}], busy:() => false, version:() => 'unchanged',
+    highlight:blocked, photos:blocked, apply:blocked, rename:blocked, describe:blocked, notify:blocked })
+  for (const [input, to] of [['rename this to sofa', 'sofa'], ['rename this to Sofa', 'Sofa']] as const) {
+    const reply = editor.command(input)!
+    assert.equal(reply.answer, `Sofa · Living room. Review the change to “${to}” before saving.`, input)
+    assert.deepEqual(reply.actions?.map(a => a.label), ['Review rename'], input)
+  }
+
+  // With several matches, one of them unsure, the list is offered and a pick of the unsure one goes on to the review.
+  const things = [{ ...sofa, selected:false },
+    { ...sofa, id:'2', targetId:'sofa-2', editTarget:'sofa-2', roomId:'3', room:'Den', selected:false, unsure:false }]
+  const said: string[] = []
+  // The scene changes once the pick is shown, so the review stops at its next check instead of opening the sheet.
+  let changed = false
+  const list = companionEdits({ things:() => things.map(t => ({...t})), busy:() => false, version:() => changed ? null : 'unchanged',
+    highlight:() => { changed = true; return true }, photos:blocked, apply:blocked, rename:blocked, describe:blocked,
+    notify:text => { said.push(text) } })
+  const reply = list.command('rename sofa to sofa')!
+  assert.equal(reply.answer, 'Which object do you mean? Review the change to “sofa” before saving.')
+  assert.deepEqual(reply.actions?.map(a => a.label), ['1. Sofa · Living room', '2. Sofa · Den'])
+  list.act(reply.actions![0]!.id)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(said, ['The selection or scene changed. Ask again to review the current object.'])
+})

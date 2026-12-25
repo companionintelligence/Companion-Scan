@@ -17,6 +17,8 @@ interface Match {
   selected: boolean
   linked: boolean
   confidence?: number | null
+  /** The app isn't sure what it is (its chip says “Sofa?”), and no one has named it yet. */
+  unsure?: boolean
   multi?: boolean
   metric?: boolean
 }
@@ -75,8 +77,8 @@ export function companionEdits(editor: Editor) {
     if (!editor.things().some(t => same(t, item) && (!item.selected || t.selected))) return editor.notify(stale)
     if (!editor.highlight(item)) return editor.notify('The 3D object is unavailable. Check that its scan finished loading.')
     if (!to) return
-    // One of several matches, picked from the list, may already show this name.
-    if (thingTitle(to) === item.name) return editor.notify('That object already has this name.')
+    // One of several matches, picked from the list, may already show this name. Saving it still confirms an unsure one.
+    if (!item.unsure && thingTitle(to) === item.name) return editor.notify('That object already has this name.')
     // Focusing an item at Home can intentionally narrow the scope to its room.
     const version = editor.version()
     if (!version) return editor.notify(stale)
@@ -179,7 +181,8 @@ export function companionEdits(editor: Editor) {
     const first = found[0]!
     // A name is shown with its first letter a capital (thingTitle), so “sofa” for “Sofa” would save a change nobody sees.
     // When every match already shows it, a list to pick from would only lead to that answer.
-    if (to && found.every(t => thingTitle(to) === t.name)) {
+    // A thing the app isn't sure of is still offered: saving the name it shows confirms it, as its sheet's Yes does.
+    if (to && found.every(t => !t.unsure && thingTitle(to) === t.name)) {
       return local(found.length === 1 ? 'That object already has this name.' : 'Those objects already have this name.')
     }
     const where = (t: Match) => t.name + ' · ' + t.room

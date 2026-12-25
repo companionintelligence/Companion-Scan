@@ -12926,7 +12926,7 @@ if (solvedSplatId) {
       if (!scene) return []
       const state = panelState()
       const rooms = roomNamesByFloor(state.rooms, state.floors)
-      return state.things.flatMap(({ id, name, roomId }) => {
+      return state.things.flatMap(({ id, name, roomId, unsure }) => {
         const row = state.rows.get(id)
         if (!row || (scene.scanIds && !scene.scanIds.includes(row.item.scanId))) return []
         const source = row.first.originTargetId ? row.first : row.item
@@ -12934,7 +12934,7 @@ if (solvedSplatId) {
         const manifest = loaded?.manifest
         return [{
           id, name, roomId, room: rooms.get(roomId) ?? HOME_COPY.noRoom, selected: state.picked === id,
-          confidence: row.item.confidence,
+          confidence: row.item.confidence, unsure,
           multi: !!row.first.originTargetId && (world?.thingObservations ?? []).filter(o => o.thingId === row.first.id).length > 1,
           metric: manifest?.calibrationStatus === 'verified' && !manifest.projectTransformRejected &&
             classifyPointScale({ reconstruction:false, scan:manifest,
