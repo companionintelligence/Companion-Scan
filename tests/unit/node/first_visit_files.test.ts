@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { bundleFiles, KEEP_FILES_MESSAGE, keepFirstVisitFiles } from '../../../src/shared/first-visit-files.ts'
+import { bundleFiles, KEEP_FILES_MESSAGE, keepFirstVisitFiles, keepRoomForFirstVisitFiles, RESOURCE_TIMING_ROOM } from '../../../src/shared/first-visit-files.ts'
 
 const ORIGIN = 'https://scan.test'
 const entries = (...names: string[]) => ({ getEntriesByType: (type: string) => (type === 'resource' ? names.map((name) => ({ name })) : []) }) as unknown as Performance
@@ -31,4 +31,13 @@ test('the worker is sent the files in one message: with none to send, or no work
   keepFirstVisitFiles(worker, entries(`${ORIGIN}/index.html`), ORIGIN)
   keepFirstVisitFiles(null, entries(`${ORIGIN}/assets/main-B0nuhtr8.js`), ORIGIN)
   assert.equal(sent.length, 1)
+})
+
+test('the page keeps room for more Resource Timing entries than the 250 a browser keeps by default', () => {
+  const sizes: number[] = []
+  keepRoomForFirstVisitFiles({ setResourceTimingBufferSize: (size: number) => { sizes.push(size) } })
+  assert.deepEqual(sizes, [RESOURCE_TIMING_ROOM])
+  assert.ok(RESOURCE_TIMING_ROOM > 250)
+  // A browser without the call is left as it is.
+  keepRoomForFirstVisitFiles({})
 })

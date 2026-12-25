@@ -296,6 +296,38 @@ test('the bundle files a first visit fetched before the worker served it are kep
   assert.equal(worker.keys().length, 3)
 })
 
+test('a file named again while the worker is still fetching it is fetched once', async () => {
+  const worker = loadFetchHandler()
+  const asked: string[] = []
+  worker.setNetwork(async (request) => {
+    asked.push(new URL(request.url).pathname)
+    await new Promise((resolve) => setImmediate(resolve))
+    return new Response(`file ${request.url}`, { headers: { 'Content-Type': 'text/javascript' } })
+  })
+  await Promise.all([
+    worker.message({ type: 'keepFiles', urls: ['https://scan.test/assets/main-B0nuhtr8.js'] }),
+    worker.message({ type: 'keepFiles', urls: ['https://scan.test/assets/main-B0nuhtr8.js', 'https://scan.test/assets/late-7a7a.js'] }),
+  ])
+  assert.deepEqual(asked.sort(), ['/assets/late-7a7a.js', '/assets/main-B0nuhtr8.js'])
+  assert.deepEqual(worker.keys(), ['https://scan.test/assets/late-7a7a.js', 'https://scan.test/assets/main-B0nuhtr8.js'])
+})
+
+test('a login page answered in place of a bundle file is not kept under its address', async () => {
+  const worker = loadFetchHandler()
+  worker.setNetwork(async (request) => {
+    const url = new URL(request.url)
+    if (url.pathname === '/assets/login-1a2b.js') return new Response('<!doctype html>Sign in', { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
+    const response = new Response('Sign in', { headers: { 'Content-Type': 'text/javascript' } })
+    if (url.pathname === '/assets/moved-3c4d.js') Object.defineProperty(response, 'redirected', { value: true })
+    return response
+  })
+  await worker.message({
+    type: 'keepFiles',
+    urls: ['https://scan.test/assets/login-1a2b.js', 'https://scan.test/assets/moved-3c4d.js', 'https://scan.test/assets/main-5e6f.js'],
+  })
+  assert.deepEqual(worker.keys(), ['https://scan.test/assets/main-5e6f.js'], 'only the file answered as itself')
+})
+
 test('the message and the bundle folder are spelled the same in the worker and in src/shared/first-visit-files.ts', () => {
   const page = readFileSync(join(ROOT, 'src/shared/first-visit-files.ts'), 'utf8')
   const worker = readFileSync(join(ROOT, 'public/sw.js'), 'utf8')

@@ -11,6 +11,18 @@ export const KEEP_FILES_MESSAGE = 'keepFiles'
 /** Where Vite writes the bundle's hashed files: each address holds one version of a file for good. */
 export const BUNDLE_PATH_PREFIX = '/assets/'
 
+/**
+ * The Resource Timing entries a page keeps. A browser keeps 250 by default and drops every later one. A first visit that
+ * draws thumbnails, map tiles or a scan can fetch more than that before the worker is active. A bundle file fetched
+ * after the 250th would never be named to the worker.
+ */
+export const RESOURCE_TIMING_ROOM = 5000
+
+/** Makes room for every file this page fetches in its Resource Timing entries (RESOURCE_TIMING_ROOM). */
+export function keepRoomForFirstVisitFiles(entries: Partial<Pick<Performance, 'setResourceTimingBufferSize'>> = performance): void {
+  entries.setResourceTimingBufferSize?.(RESOURCE_TIMING_ROOM)
+}
+
 /** The bundle's files on `origin` among `addresses` (the page's Resource Timing entries), each once, in order. */
 export function bundleFiles(addresses: Iterable<string>, origin: string): string[] {
   const files = new Set<string>()

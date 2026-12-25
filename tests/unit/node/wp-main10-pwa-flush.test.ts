@@ -27,9 +27,20 @@ test('source shape: MAIN10-3 the scanner passes flushQueue false only when its t
 
 /** registerPWA() itself, with the page's globals given: src/pwa.ts cannot be imported here (it reads import.meta.env). */
 async function registerIn(
-  world: { secure?: boolean, worker?: { register: () => Promise<unknown>, existing?: object, controller?: object, ready?: Promise<{ active: object | null }> } },
+  world: {
+    secure?: boolean,
+    worker?: {
+      register: () => Promise<unknown>,
+      existing?: object,
+      controller?: object,
+      ready?: Promise<{ active: object | null }>,
+      /** Filled with the listeners the page adds to navigator.serviceWorker, by event type. */
+      listeners?: Map<string, () => void>,
+    },
+  },
   forget: () => Promise<number> = async () => 0,
   keep: (worker: object | null) => void = () => {},
+  room: () => void = () => {},
 ): Promise<number> {
   const from = pwa.indexOf('export function registerPWA(')
   const body = stripTypeScriptTypes(pwa.slice(from, pwa.indexOf('\n}\n', from) + 3))
@@ -40,7 +51,7 @@ async function registerIn(
         serviceWorker: {
           register: world.worker.register,
           getRegistration: async () => world.worker?.existing,
-          addEventListener: () => {},
+          addEventListener: (type: string, listener: () => void) => { world.worker?.listeners?.set(type, listener) },
           controller: world.worker.controller ?? null,
           ready: world.worker.ready ?? new Promise(() => {}),
         },
@@ -48,8 +59,8 @@ async function registerIn(
     : {}
   const window = { isSecureContext: world.secure !== false, addEventListener: () => {} }
   const run = new Function('window', 'navigator', 'document', 'whenPageLoaded', 'showQueueNotice', 'SW_SYNC_TAG', 'console', 'forgetFramesFromBeforeLaunch',
-    'keepFirstVisitFiles', `${body}\nreturn registerPWA`)(window, navigator, {}, (_w: object, _d: object, then: () => void) => then(), () => {}, 'sync',
-    { warn: () => {} }, forget, keep) as
+    'keepFirstVisitFiles', 'keepRoomForFirstVisitFiles', `${body}\nreturn registerPWA`)(window, navigator, {},
+    (_w: object, _d: object, then: () => void) => then(), () => {}, 'sync', { warn: () => {} }, forget, keep, room) as
     (options: { withoutWorker: () => void }) => void
   let told = 0
   run({ withoutWorker: () => { told++ } })
@@ -103,4 +114,27 @@ test('a page no worker served tells the worker the bundle files it fetched once 
   assert.deepEqual(told, [], 'a worker served this page and kept its files as it answered them')
   // Read before registering: the worker takes the page over once it is active.
   assert.match(pwa, /const unserved = !navigator\.serviceWorker\.controller\s*navigator\.serviceWorker\.register\('\/sw\.js'/)
+})
+
+test('a page no worker served tells the worker again once it is taken over: a file fetched while the worker activated is named too', async () => {
+  const active = { postMessage: () => {} }
+  const ready = Promise.resolve({ active })
+  const listeners = new Map<string, () => void>()
+  const told: Array<object | null> = []
+  await registerIn({ worker: { register: async () => ({ active: null }), ready, listeners } }, undefined, (worker) => told.push(worker))
+  assert.deepEqual(told, [active], 'told once the worker is active')
+  listeners.get('controllerchange')!()
+  await turns()
+  assert.deepEqual(told, [active, active], 'and again once it is in charge')
+  listeners.clear()
+  await registerIn({ worker: { register: async () => ({ active: null }), ready, listeners, controller: {} } })
+  assert.equal(listeners.has('controllerchange'), false, 'a page a worker served waits for nothing')
+})
+
+test('a page no worker served makes room for all its Resource Timing entries before any file is named: a served page does not', async () => {
+  let made = 0
+  await registerIn({ worker: { register: async () => ({ active: null }) } }, undefined, undefined, () => { made++ })
+  assert.equal(made, 1)
+  await registerIn({ worker: { register: async () => ({ active: null }), controller: {} } }, undefined, undefined, () => { made++ })
+  assert.equal(made, 1)
 })

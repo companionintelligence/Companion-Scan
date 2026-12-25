@@ -1,7 +1,7 @@
 import { SW_SYNC_TAG } from './shared/storage-keys'
 import { forgetFramesFromBeforeLaunch } from './capture/held-frames.ts'
 import { whenPageLoaded } from './shared/page-load'
-import { keepFirstVisitFiles } from './shared/first-visit-files.ts'
+import { keepFirstVisitFiles, keepRoomForFirstVisitFiles } from './shared/first-visit-files.ts'
 import { showQueueNotice, type QueueMessage } from './ui/queue-notice.ts'
 
 export function registerPWA(options: { flushQueue?: boolean, withoutWorker?: () => void } = {}): void {
@@ -18,6 +18,10 @@ export function registerPWA(options: { flushQueue?: boolean, withoutWorker?: () 
     return
   }
 
+  // A page no worker serves names its files to the worker later from its Resource Timing entries, so none may be dropped
+  // before then (src/shared/first-visit-files.ts).
+  if (!navigator.serviceWorker.controller) keepRoomForFirstVisitFiles()
+
   // Not a bare 'load' listener: the scanner awaits its writer-role check before it calls this, so the
   // page may already have loaded, and a listener added after `load` never runs (see shared/page-load.ts).
   whenPageLoaded(window, document, () => {
@@ -26,7 +30,16 @@ export function registerPWA(options: { flushQueue?: boolean, withoutWorker?: () 
     navigator.serviceWorker.register('/sw.js', { scope: '/' })
       .then((registration) => {
         // Once the worker is active, it is told those files (src/shared/first-visit-files.ts). Home then opens offline.
-        if (unserved) void navigator.serviceWorker.ready.then((ready) => keepFirstVisitFiles(ready.active)).catch(() => {})
+        // `ready` settles as the worker starts to activate. It takes the page over only once its activate handler has
+        // run, so a file fetched in between passed through no worker. The page tells it again once it is in charge.
+        // A page it never takes over (a hard reload) has only the first.
+        if (unserved) {
+          const tell = () => {
+            void navigator.serviceWorker.ready.then((ready) => keepFirstVisitFiles(ready.active)).catch(() => {})
+          }
+          tell()
+          navigator.serviceWorker.addEventListener('controllerchange', tell, { once: true })
+        }
         const flush = () => {
           const syncRegistration = registration as ServiceWorkerRegistration & {
             sync?: { register(tag: string): Promise<void> }

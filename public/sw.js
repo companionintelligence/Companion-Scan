@@ -391,16 +391,34 @@ async function keepFiles(urls) {
     }
     if (url.origin !== self.location.origin || !url.pathname.startsWith(BUNDLE_PATH_PREFIX) || carriesCredential(url)) return
     url.hash = ''
-    if (await cache.match(url.href)) return
-    const response = await fetch(url.href).catch(() => null)
-    if (!response?.ok) return
-    // The page asks for a bundle file with an Origin header, which this fetch does not send. A Scan server answers with
-    // `Vary: Origin`, so a copy kept with that header would never match the page's request. The file is the same for both.
-    const headers = new Headers(response.headers)
-    headers.delete('Vary')
-    const body = await response.blob().catch(() => null)
-    if (body) await cache.put(url.href, new Response(body, { status: response.status, statusText: response.statusText, headers })).catch(() => {})
+    // A first visit names its files twice (src/pwa.ts): as the worker activates and once it is in charge. A file the first
+    // message is still fetching is not fetched again for the second.
+    if (filesBeingKept.has(url.href)) return
+    filesBeingKept.add(url.href)
+    try {
+      await keepFile(cache, url.href)
+    } finally {
+      filesBeingKept.delete(url.href)
+    }
   }))
+}
+
+/** The addresses keepFiles is fetching now. */
+const filesBeingKept = new Set()
+
+async function keepFile(cache, href) {
+  if (await cache.match(href)) return
+  const response = await fetch(href).catch(() => null)
+  if (!response?.ok) return
+  // A login in front of the app (a Companion Hub's) can answer with its own page after a redirect. A bundle file is
+  // never a page. One kept under the file's address would be answered from the cache first on every later load.
+  if (response.redirected || response.headers.get('Content-Type')?.startsWith('text/html')) return
+  // The page asks for a bundle file with an Origin header, which this fetch does not send. A Scan server answers with
+  // `Vary: Origin`, so a copy kept with that header would never match the page's request. The file is the same for both.
+  const headers = new Headers(response.headers)
+  headers.delete('Vary')
+  const body = await response.blob().catch(() => null)
+  if (body) await cache.put(href, new Response(body, { status: response.status, statusText: response.statusText, headers })).catch(() => {})
 }
 
 async function staleWhileRevalidate(request) {
