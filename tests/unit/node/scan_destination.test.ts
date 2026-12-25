@@ -2,8 +2,14 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { destinationGuard } from '../../../src/shared/scan-destination.ts'
 
-function context() {
-  const active = {
+/** sessionStorage for one tab: what a reloaded page finds again. */
+function tabStorage() {
+  let value: string | null = null
+  return { get: () => value, set: (server: string | null) => { value = server } }
+}
+
+function server() {
+  return {
     origin: 'https://one.example.org',
     session: 'temporary-secret',
     subject: 'user-a',
@@ -12,6 +18,9 @@ function context() {
     offline: false,
     calls: 0,
   }
+}
+
+function context(tab = tabStorage(), active = server()) {
   const guard = destinationGuard({
     origin: () => active.origin,
     session: () => {
@@ -25,8 +34,14 @@ function context() {
       if (path === '/authenticate/status') return Response.json({ enabled: active.enabled })
       return Response.json({ sub: active.subject, email: 'never-store@example.org' }, { status: active.status })
     },
+    openServer: tab,
   })
-  return { active, guard }
+  return { active, guard, tab }
+}
+
+/** The same tab after a reload: the same server and storage plus a guard that has heard nothing yet. */
+function reloaded(before: { tab: ReturnType<typeof tabStorage>; active: ReturnType<typeof server> }) {
+  return context(before.tab, before.active)
 }
 
 test('scans keep only the original server and subject through a sign-out, switch and reauthentication', async () => {
@@ -158,4 +173,59 @@ test('the open server a walk took offline is checked again before the scan goes'
   // The server turned sign-in on: the scan is not sent as the account now signed in.
   active.status = 200
   assert.equal(await guard.verify(taken), false)
+})
+
+test('a walk started offline after a reload keeps the server that said sign-in is off in this tab', async () => {
+  const first = context()
+  first.active.session = ''
+  first.active.status = 404
+  first.active.enabled = false
+  const open = await first.guard.prime()
+  assert.deepEqual(open, { server: first.active.origin, subject: null })
+  first.active.offline = true
+  assert.deepEqual(await first.guard.start(), open)
+  // Saving the walk reloads the page, still offline: the next walk has the same server.
+  const second = reloaded(first)
+  const taken = await second.guard.start()
+  assert.deepEqual(taken, open)
+  assert.ok(taken)
+  assert.equal(await second.guard.verify(taken), false, 'no answer is not a yes')
+  second.active.offline = false
+  assert.equal(await second.guard.verify(taken), true)
+  // Only the origin is kept, never the session or an address of the person.
+  assert.equal(second.tab.get(), first.active.origin)
+})
+
+test('a reloaded page does not take a server it was not told was open', async () => {
+  // A signed-in account: nothing is kept, so a reload offline has no destination.
+  const signed = context()
+  signed.active.session = ''
+  await signed.guard.prime()
+  signed.active.offline = true
+  assert.equal(await reloaded(signed).guard.start(), null)
+  assert.equal(signed.tab.get(), null)
+  // An answer since that names no open server replaces the kept one.
+  for (const answer of [401, 500]) {
+    const first = context()
+    first.active.session = ''
+    first.active.status = 404
+    first.active.enabled = false
+    await first.guard.prime()
+    first.active.status = answer
+    assert.equal(await first.guard.prime(), null)
+    first.active.offline = true
+    assert.equal(await reloaded(first).guard.start(), null, `after a ${answer}`)
+  }
+  // Another server since, or a sign-out (forget): nothing kept is used.
+  const moved = context()
+  moved.active.session = ''
+  moved.active.status = 404
+  moved.active.enabled = false
+  await moved.guard.prime()
+  moved.active.offline = true
+  moved.active.origin = 'https://two.example.org'
+  assert.equal(await reloaded(moved).guard.start(), null)
+  moved.active.origin = 'https://one.example.org'
+  moved.guard.forget()
+  assert.equal(await reloaded(moved).guard.start(), null)
 })
