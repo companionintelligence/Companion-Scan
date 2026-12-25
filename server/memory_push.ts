@@ -101,6 +101,7 @@ import { memoryLabelSummary } from './memory_summary.ts'
 import { HUB_ALLOWED_HOSTS_VARIABLE, HUB_APP_HOST_VARIABLES } from './host_check.ts'
 import type { QuestFrameTags } from '../src/shared/quest-frame-tags.ts'
 import { memoryGeoPose, type ScanGeoPoseInput } from './memory_geo_pose.ts'
+import { isWalkFileName } from '../src/shared/scan-name.ts'
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
@@ -225,6 +226,12 @@ export interface PushDeps {
    * pose, the event has no `geo_pose`: the capture's own fix still goes as `location`.
    */
   geoPose?: ScanGeoPoseInput | null
+  /**
+   * The room of its Place the scan is filed under (its `areaId`), as ./memory_snapshot.ts reads it from the Place. A walk's
+   * scan is named after its file ("room-scan-<time>"), so the event goes by this name instead. Its payload names the room.
+   * Absent or null for a scan in no room, whose event is what it was.
+   */
+  room?: { areaId: string; name: string } | null
 }
 
 /**
@@ -1126,10 +1133,21 @@ function scanNotesOf(scan: ScanManifest): string | null {
   return typeof notes === 'string' && notes.trim() !== '' ? notes : null
 }
 
+/**
+ * What Memory calls a scan: the name a person gave it, else the room it is filed under, else its own name, file or id. A
+ * walk's scan is named after its file (`isWalkFileName`), which is no name a person gave it, so its room's name comes first.
+ */
+export function memoryScanName(scan: Pick<ScanManifest, 'name' | 'scanId'>, room: { name: string } | null | undefined): string {
+  const own = scan.name?.trim() ?? ''
+  const roomName = room?.name.trim() ?? ''
+  if (own && !isWalkFileName(own)) return own
+  return roomName || own || scan.scanId
+}
+
 /** Human-readable one-liner for the memory event title. */
-function scanTitle(scan: Pick<ScanManifest, 'name' | 'scanId'>, geo: GeoPose | null | undefined): string {
+function scanTitle(scan: Pick<ScanManifest, 'name' | 'scanId'>, geo: GeoPose | null | undefined, room: { name: string } | null | undefined): string {
   const place = geo?.address ?? geo?.displayAddress
-  const base = scan.name?.trim() || scan.scanId
+  const base = memoryScanName(scan, room)
   return place ? `Scanned ${base} — ${place}` : `Scanned ${base}`
 }
 
@@ -1299,7 +1317,7 @@ export async function pushScanToMemory(
     source_id: sourceId,
     kind: 'capture.scan',
     occurred_at: occurredAt,
-    title: scanTitle(scan, geo),
+    title: scanTitle(scan, geo, deps.room),
     description: descriptionParts.join(' ') || 'A 3D room scan.',
     payload: {
       scan_id: scan.scanId,
@@ -1310,6 +1328,8 @@ export async function pushScanToMemory(
       ...(replacements > 0 ? { scan_replacements: replacements } : {}),
       ...(edits.scanRevision ? { edit_revision: edits.scanRevision } : {}),
       ...(scanNotes ? { notes: scanNotes } : {}),
+      // The room of its Place the scan is filed under. Absent for a scan in no room, whose payload stays what it was.
+      ...(deps.room?.name.trim() ? { room: { area_id: deps.room.areaId, name: deps.room.name.trim() } } : {}),
       session_id: scan.sessionId ?? null,
       glb_filename: scan.filename,
       glb_file_id: glbFileId,

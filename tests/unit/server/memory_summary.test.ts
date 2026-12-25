@@ -120,6 +120,37 @@ test('Memory jobs stop if the scan is reassigned, deleted, edited, or the retain
   } finally { await fs.rm(scansDir, { recursive: true }) }
 })
 
+test('a Memory job reads the name of the room its scan is filed under from the Place and stops if the room is renamed', async () => {
+  const scansDir = await makeTempDir({ prefix: 'room-' })
+  try {
+    await fs.writeFile(`${scansDir}/private.json`, JSON.stringify({ ...capture, source: 'web', areaId: 'area-bed' }))
+    const filed = { ...scan, areaId: 'area-bed' } as ScanManifest
+    const world = {
+      worldId: 'w', projectId: 'p1', scans: [filed], things: [], thingObservations: [], editPatches: [],
+      jobs: [{ type: 'memory-push', status: 'processing', jobId: 'push', scanId: scan.scanId }],
+    } as unknown as WorldProject
+    let areas = [{ areaId: 'area-study', name: 'Study', kind: 'room' }, { areaId: 'area-bed', name: 'Bedroom', kind: 'room' }]
+    const asked: string[] = []
+    const args = {
+      scan: filed, scansDir, jobId: 'push', summary: false, readWorld: async () => world,
+      readPlace: async (projectId: string) => { asked.push(projectId); return { areas } as never },
+      sessionDir: async () => null, scanIsBeingDeleted: () => false, sessionIsBeingDeleted: () => false,
+    }
+    const snapshot = await memorySnapshot(args)
+    assert.deepEqual(snapshot.room, { areaId: 'area-bed', name: 'Bedroom' })
+    assert.deepEqual(asked, ['p1'], 'the Place of the scan\'s world')
+    await snapshot.assertCurrent()
+    areas = [{ areaId: 'area-bed', name: 'Main bedroom', kind: 'room' }]
+    await assert.rejects(snapshot.assertCurrent, /changed/)
+    // A scan in no room of its Place, or a job with no way to read the Place, names none.
+    world.scans = [scan]
+    assert.equal((await memorySnapshot({ ...args, scan })).room, null)
+    const { readPlace: _unused, ...noPlace } = args
+    world.scans = [filed]
+    assert.equal((await memorySnapshot(noPlace)).room, null)
+  } finally { await fs.rm(scansDir, { recursive: true }) }
+})
+
 test('an invalid or negative Memory receipt cannot advance a revision, send a promotion or expose a secret', async () => {
   for (const response of [
     new Response('OK'), Response.json({ ingested: 0 }), Response.json({ ingested: 1, duplicate: 1 }),

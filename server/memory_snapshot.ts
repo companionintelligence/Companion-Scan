@@ -1,7 +1,7 @@
 /** Read a single revision for an explicit Memory job and check it before each outbound request. */
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
-import type { ScanManifest, WorldProject } from '../src/world/types.ts'
+import type { PlaceArea, ScanManifest, WorldProject } from '../src/world/types.ts'
 import { scanGeoPoseOf } from '../src/world/scan-geo.ts'
 import { scanObjectEdits } from '../src/shared/scan-object-edits.ts'
 import { retainedFrameTags } from '../src/shared/quest-frame-tags.ts'
@@ -15,6 +15,8 @@ interface MemoryJob {
   summary: boolean
   scansDir: string
   readWorld(): Promise<WorldProject>
+  /** The Place a world belongs to, for the name of the room a scan is filed under. Absent, the push names no room. */
+  readPlace?(projectId: string): Promise<{ areas?: PlaceArea[] } | null>
   sessionDir(id: string): Promise<string | null>
   scanIsBeingDeleted(filename: string): boolean
   sessionIsBeingDeleted(id: string): boolean
@@ -52,10 +54,15 @@ async function readSnapshot(job: MemoryJob) {
   const place = { georeference: world.georeference ?? null, georefVersion: world.georefVersion ?? 0 }
   const edits = scanObjectEdits(world, scan)
   const geoPose = scanGeoPoseOf(world, scan)
+  // The room it is filed under, by its name in the Place: a walk's own name is its file's (server/memory_push.ts memoryScanName).
+  const area = scan.areaId && world.projectId && job.readPlace
+    ? (await job.readPlace(world.projectId))?.areas?.find(row => row.areaId === scan.areaId) ?? null
+    : null
+  const room = area ? { areaId: area.areaId, name: area.name } : null
   const revision = createHash('sha256').update(text).update(JSON.stringify([
-    world.worldId, world.projectId, scan, place, edits.scanRevision, [...edits.byKey], edits.added, geoPose, photos,
+    world.worldId, world.projectId, scan, place, edits.scanRevision, [...edits.byKey], edits.added, geoPose, photos, room,
   ])).digest('hex')
-  return { scan, place, capture, edits, geoPose, photos, revision }
+  return { scan, place, capture, edits, geoPose, photos, room, revision }
 }
 
 export async function memorySnapshot(job: MemoryJob) {
