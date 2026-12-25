@@ -35,6 +35,8 @@ import {
   type NeighbourCandidate,
   type NeighbourMatchDeps,
 } from '../../../src/viewer/neighbour-match.ts'
+import { savedWhen } from '../../../src/ui/fp/finish-copy.ts'
+import { scanWhen } from '../../../src/ui/fp/room-copy.ts'
 import type { NeighbourMatchContext } from '../../../src/viewer/stitch-tools.ts'
 import { describeNeighbourFit, describeNeighbourMove, type NeighbourMatchAnswer, type NeighbourMatchRequest } from '../../../src/world/neighbour-match.ts'
 import type { ScanManifest } from '../../../src/world/types.ts'
@@ -126,8 +128,15 @@ test('a proposal becomes a placement with the move and the fit in words; a refus
   assert.deepEqual(proposalOf({ ...PROPOSED, status: 'refused', matrix: null, reason: 'low-overlap', message: reason }), { refused: reason })
 })
 
-test('the other scan is named as the editor lists it: a scan listed by its time is "the walk from" it, a name is quoted', async () => {
-  assert.equal(scanInSentence('Today at 2:16', 'Today at 2:16'), 'the walk from Today at 2:16')
+test('the other scan is named as the editor lists it: a scan listed by its time is "the scan from" it, a name is quoted', async () => {
+  assert.equal(scanInSentence('Today at 2:16', 'Today at 2:16'), 'the scan from today at 2:16')
+  assert.equal(scanInSentence('Yesterday at 9:05', 'Yesterday at 9:05'), 'the scan from yesterday at 9:05')
+  assert.equal(scanInSentence('9 Dec at 21:20', '9 Dec at 21:20'), 'the scan from 9 Dec at 21:20', 'a date keeps its month')
+  // The Scans tab's title for a time, in the words a sentence uses for when a scan was saved.
+  const now = new Date(2026, 11, 25, 15, 0).getTime()
+  for (const at of [new Date(2026, 11, 25, 3, 44), new Date(2026, 11, 24, 9, 5), new Date(2026, 11, 9, 21, 20), new Date(2025, 2, 1, 8, 0)].map(Number)) {
+    assert.equal(scanInSentence(scanWhen(at, now), scanWhen(at, now)), `the scan from ${savedWhen(at, now)}`)
+  }
   assert.equal(scanInSentence('Kitchen corner', 'Today at 2:16'), '"Kitchen corner"', 'a name someone gave')
   assert.equal(scanInSentence('room-scan-2026-12-25T02-16-48', null), '"room-scan-2026-12-25T02-16-48"', 'nothing says when')
 
@@ -137,24 +146,24 @@ test('the other scan is named as the editor lists it: a scan listed by its time 
   const proposed = deps(() => Response.json({ ...PROPOSED, referenceName: fileName }), { scanName: listed })
   const shown = await createServerNeighbourMatch(proposed.provided).propose('b', context(IDENTITY))
   assert.ok(shown && !('refused' in shown))
-  assert.equal(shown.label, 'a match to the walk from Today at 2:16')
-  assert.equal(shown.reference?.name, 'the walk from Today at 2:16', 'what the toast after Accept match says: "Living room lined up with the walk from Today at 2:16."')
+  assert.equal(shown.label, 'a match to the scan from today at 2:16')
+  assert.equal(shown.reference?.name, 'the scan from today at 2:16', 'what the toast after Accept match says: "Living room lined up with the scan from today at 2:16."')
   const refusal = `Too little overlap: 48% of the smaller scan lines up with "${fileName}", and a match needs 60%.`
   const refused = deps(() => Response.json({ ...PROPOSED, referenceName: fileName, status: 'refused', matrix: null, reason: 'low-overlap', message: refusal }), { scanName: listed })
   assert.deepEqual(await createServerNeighbourMatch(refused.provided).propose('b', context(IDENTITY)),
-    { refused: 'Too little overlap: 48% of the smaller scan lines up with the walk from Today at 2:16, and a match needs 60%.' })
+    { refused: 'Too little overlap: 48% of the smaller scan lines up with the scan from today at 2:16, and a match needs 60%.' })
   const unsaved = deps(() => Response.json(PROPOSED), { scanName: listed })
   assert.deepEqual(await createServerNeighbourMatch(unsaved.provided).propose('b', context([...IDENTITY], new Set([unsaved.scenes.get('a')!.root]))),
-    { refused: unsavedNeighbourMessage('the walk from Today at 2:16') })
+    { refused: unsavedNeighbourMessage('the scan from today at 2:16') })
 
   // A sentence that opens with the scan opens with a capital letter. A quoted name is left as it is.
-  assert.equal(unsavedNeighbourMessage('the walk from Today at 2:16'),
-    'The walk from Today at 2:16 has a move that is not saved. Save it or discard it, then match: a match lines up with where a scan is saved.')
+  assert.equal(unsavedNeighbourMessage('the scan from today at 2:16'),
+    'The scan from today at 2:16 has a move that is not saved. Save it or discard it, then match: a match lines up with where a scan is saved.')
   const opens = deps(() => Response.json({ ...PROPOSED, referenceName: fileName, status: 'refused', matrix: null, reason: 'no-geometry', message: `"${fileName}" has no points to compare.` }), { scanName: listed })
-  assert.deepEqual(await createServerNeighbourMatch(opens.provided).propose('b', context(IDENTITY)), { refused: 'The walk from Today at 2:16 has no points to compare.' })
+  assert.deepEqual(await createServerNeighbourMatch(opens.provided).propose('b', context(IDENTITY)), { refused: 'The scan from today at 2:16 has no points to compare.' })
   const bare = deps(() => Response.json(PROPOSED), { scanName: (scan) => scanInSentence('Today at 2:17', scan.scanId === 'b' ? 'Today at 2:17' : null) })
   bare.scenes.set('b', { root: new THREE.Group(), points: [], loaded: true, visible: true })
-  assert.deepEqual(await createServerNeighbourMatch(bare.provided).propose('b', context(IDENTITY)), { refused: 'The walk from Today at 2:17 has no points on screen to compare.' })
+  assert.deepEqual(await createServerNeighbourMatch(bare.provided).propose('b', context(IDENTITY)), { refused: 'The scan from today at 2:17 has no points on screen to compare.' })
 })
 
 test('the editor names a match\'s scan through scanTitle, the Scans tab\'s title', () => {

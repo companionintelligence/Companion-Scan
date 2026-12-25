@@ -9815,7 +9815,7 @@ function initStitchTools(): void {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
-    // A scan as the Scans tab lists it (scanTitle), which for a scan listed by its time is "the walk from Today at 2:16".
+    // A scan as the Scans tab lists it (scanTitle), which for a scan listed by its time is "the scan from today at 2:16".
     scanName: (scan) => {
       const at = Date.parse(scan.capturedAt ?? '')
       return scanInSentence(scanTitle(scan), Number.isFinite(at) ? scanWhen(at, Date.now()) : null)

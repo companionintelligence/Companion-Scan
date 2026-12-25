@@ -95,7 +95,7 @@ export interface NeighbourReference {
   scanId: string
   /**
    * Its name as a sentence says it, for the sentence that says the match is out of date and for the toast after Accept
-   * match: `"Kitchen"`, or "the walk from Today at 2:16" for a scan the editor lists by its time (./neighbour-match.ts).
+   * match: `"Kitchen"`, or "the scan from today at 2:16" for a scan the editor lists by its time (./neighbour-match.ts).
    */
   name: string
   /** Its root's matrix when the request went out, column-major. */

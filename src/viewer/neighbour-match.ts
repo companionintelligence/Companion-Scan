@@ -91,13 +91,15 @@ export function chooseNeighbour(moving: NeighbourCandidate, others: readonly Nei
 
 /**
  * A scan in one of the editor's sentences, from the title the Scans tab gives it (`title`) and the words for when it was
- * made (`when`, null when nothing says). A title that is that time is "the walk from Today at 2:16". A name is in quotes.
+ * made (`when`, null when nothing says). A title that is that time is "the scan from today at 2:16": the Scans tab's
+ * "Today at 2:16" with its first letter in lower case, as `savedWhen` says it, so "9 Dec at 21:20" keeps its month. A name
+ * is in quotes.
  */
 export function scanInSentence(title: string, when: string | null): string {
-  return when !== null && title === when ? `the walk from ${title}` : `"${title}"`
+  return when !== null && title === when ? `the scan from ${title.charAt(0).toLowerCase()}${title.slice(1)}` : `"${title}"`
 }
 
-/** A scan as `scanInSentence` says it, at the start of a sentence: "The walk from Today at 2:16". A quoted name is as it was. */
+/** A scan as `scanInSentence` says it, at the start of a sentence: "The scan from today at 2:16". A quoted name is as it was. */
 function opening(name: string): string {
   return name.charAt(0).toUpperCase() + name.slice(1)
 }
