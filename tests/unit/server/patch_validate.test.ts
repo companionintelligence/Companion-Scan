@@ -918,6 +918,25 @@ test('patchFieldsProblem: facts are checked as the editor checks them, null clea
   assertEquals(fieldsOf({ facts: {} }), { ok: true, fields: {} }, 'an empty edit adds nothing')
 })
 
+test('patchFieldsProblem: a value of the vision model\'s a person kept is marked "vision"; nothing else can be marked', () => {
+  assertEquals(fieldsOf({ facts: { colors: ['black'], category: 'lamp' }, factSources: { colors: 'vision' }, description: 'A lamp', descriptionSource: 'vision' }), {
+    ok: true,
+    fields: { description: 'A lamp', descriptionSource: 'vision', facts: { colors: ['black'], category: 'lamp' }, factSources: { colors: 'vision' } },
+  })
+  const markOnly = 'factSources may only mark a fact this patch sets as "vision"'
+  assertEquals(fieldsOf({ facts: { colors: ['black'] }, factSources: { colors: 'user' } }), { ok: false, problem: markOnly }, 'a person\'s value needs no mark')
+  assertEquals(fieldsOf({ facts: { colors: ['black'] }, factSources: { colors: 'measured' } }), { ok: false, problem: markOnly })
+  assertEquals(fieldsOf({ facts: { colors: ['black'] }, factSources: { brand: 'vision' } }), { ok: false, problem: markOnly }, 'a fact the patch does not set')
+  assertEquals(fieldsOf({ facts: { brand: null }, factSources: { brand: 'vision' } }), { ok: false, problem: markOnly }, 'a clear has no source')
+  assertEquals(fieldsOf({ facts: { colors: ['black'] }, factSources: { shine: 'vision' } }), { ok: false, problem: markOnly }, 'no such fact')
+  assertEquals(fieldsOf({ factSources: ['vision'] }), { ok: false, problem: 'factSources must be an object' })
+  const descriptionOnly = 'descriptionSource may only mark a description this patch sets as "vision"'
+  assertEquals(fieldsOf({ descriptionSource: 'vision' }), { ok: false, problem: descriptionOnly })
+  assertEquals(fieldsOf({ description: null, descriptionSource: 'vision' }), { ok: false, problem: descriptionOnly })
+  assertEquals(fieldsOf({ description: 'A lamp', descriptionSource: 'user' }), { ok: false, problem: descriptionOnly })
+  assertEquals(fieldsOf({ facts: { colors: ['black'] } }), { ok: true, fields: { facts: { colors: ['black'] } } }, 'unmarked: the person\'s, as before')
+})
+
 const CREATE = { kind: 'object', origin: 'user', placedFrom: 'editor-3d' }
 const createBody = (over: Record<string, unknown> = {}) => ({
   scanId: 'scan-kitchen', label: 'mug', transform: { position: { x: 1, y: 0.8, z: -2 } }, create: CREATE, ...over,

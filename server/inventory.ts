@@ -242,10 +242,13 @@ function resolvedFacts(scan: ObjectFacts | undefined, person: ObjectFacts | unde
   return Object.keys(facts).length > 0 ? facts : null
 }
 
-/** The sources of resolvedFacts' facts: the scan's, with `user` for each fact a person set. */
-function resolvedFactSources(scan: ObjectFactSources | undefined, person: ObjectFacts | undefined): ObjectFactSources | null {
+/**
+ * The sources of resolvedFacts' facts: the scan's, with `user` for each fact a person set, or `vision` for one they kept
+ * from the vision model (`kept`, ResolvedThingTag.factSources).
+ */
+function resolvedFactSources(scan: ObjectFactSources | undefined, person: ObjectFacts | undefined, kept?: ObjectFactSources): ObjectFactSources | null {
   const sources: ObjectFactSources = { ...scan }
-  for (const key of Object.keys(person ?? {}) as ObjectFactKey[]) sources[key] = 'user'
+  for (const key of Object.keys(person ?? {}) as ObjectFactKey[]) sources[key] = kept?.[key] ?? 'user'
   return Object.keys(sources).length > 0 ? sources : null
 }
 
@@ -277,7 +280,7 @@ function objectRow(read: ReadScan, object: ScanObject, edits: ResolvedEdits, pho
     confidence: object.confidence,
     sightings: 1,
     facts: resolvedFacts(object.facts, tag.facts),
-    factSources: resolvedFactSources(object.factSources, tag.facts),
+    factSources: resolvedFactSources(object.factSources, tag.facts, tag.factSources),
     photos: photosOf([{ read, object }], photoLimit),
   }
 }
@@ -319,7 +322,7 @@ function thingRow(resolved: ResolvedThing, reads: Map<string, ReadScan>, photoLi
     confidence: confidences.length > 0 ? Math.max(...confidences) : null,
     sightings: Math.max(1, seen.length),
     facts: resolvedFacts(thing.facts ?? object?.facts, tag.facts),
-    factSources: resolvedFactSources(thing.facts ? thing.factSources : object?.factSources, tag.facts),
+    factSources: resolvedFactSources(thing.facts ? thing.factSources : object?.factSources, tag.facts, tag.factSources),
     photos: photosOf(sightings, photoLimit),
   }
 }

@@ -36,7 +36,7 @@ import { objectKey, resolveEdits, type EditedScan, type ResolvedThingTag } from 
 import { OBJECT_FACT_KEYS } from '../shared/object-facts.ts'
 import type { TagField, TagFieldsPatch } from '../shared/tag-fields.ts'
 import { changedFields } from './patch-revision.ts'
-import type { EditPatch, ObjectFactsPatch, TransformPatch, WorldProject } from './types.ts'
+import type { EditPatch, ObjectFactSources, ObjectFactsPatch, TransformPatch, WorldProject } from './types.ts'
 
 export type ObjectRevertPlan =
   | { ok: true; reverted: EditPatch; patch: Omit<EditPatch, 'patchId' | 'actorId' | 'createdAt'> }
@@ -177,14 +177,20 @@ export function planObjectRevert(
     if (!changed.has(field)) continue
     patch[field] = prior[field] ?? null
   }
+  // A value set back keeps the source it had: the vision model's, when a person had kept it.
+  if (typeof patch.description === 'string' && prior.descriptionSource) patch.descriptionSource = prior.descriptionSource
   if (target.facts && typeof target.facts === 'object') {
     const facts: Record<string, unknown> = {}
+    const sources: ObjectFactSources = {}
     const earlier = (prior.facts ?? {}) as Record<string, unknown>
     for (const key of OBJECT_FACT_KEYS) {
       if (!Object.hasOwn(target.facts, key)) continue
       facts[key] = earlier[key] ?? null
+      const source = prior.factSources?.[key]
+      if (source && earlier[key] !== undefined) sources[key] = source
     }
     if (Object.keys(facts).length > 0) patch.facts = facts as ObjectFactsPatch
+    if (Object.keys(sources).length > 0) patch.factSources = sources
   }
   if (target.fields && typeof target.fields === 'object') {
     const fields: TagFieldsPatch = {}
