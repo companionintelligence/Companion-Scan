@@ -151,6 +151,11 @@ test('a Memory job reads the name of the room its scan is filed under from the P
     // Nor does a Places registry that cannot be read: the job goes on with no room, as it did before rooms were read.
     const unreadable = { ...args, readPlace: async () => { throw new Error('The Places registry could not be read') } }
     assert.equal((await memorySnapshot(unreadable)).room, null)
+    // The Place's site is no room, as the editor counts rooms. An Area stored with no name names none either.
+    areas = [{ areaId: 'area-bed', name: 'Unassigned', kind: 'site' }]
+    assert.equal((await memorySnapshot(args)).room, null)
+    areas = [{ areaId: 'area-bed', kind: 'room' } as unknown as { areaId: string; name: string; kind: string }]
+    assert.equal((await memorySnapshot(args)).room, null)
   } finally { await fs.rm(scansDir, { recursive: true }) }
 })
 

@@ -1143,7 +1143,7 @@ function scanNotesOf(scan: ScanManifest): string | null {
  */
 export function memoryScanName(scan: Pick<ScanManifest, 'name' | 'scanId'>, room: { name: string } | null | undefined): string {
   const own = scan.name?.trim() ?? ''
-  const roomName = room?.name.trim() ?? ''
+  const roomName = typeof room?.name === 'string' ? room.name.trim() : ''
   if (own && !isWalkFileName(own)) return own
   return roomName || own || scan.scanId
 }
@@ -1284,15 +1284,21 @@ export async function pushScanToMemory(
   // row as the notes are (a scan's details patches are folded onto its row).
   const geoPose = memoryGeoPose(deps.geoPose)
   const scanNotes = scanNotesOf(scan)
+  // The room the scan is filed under, as it goes in the payload. Absent for a scan in no room, or a room with no name.
+  const roomName = typeof deps.room?.name === 'string' ? deps.room.name.trim() : ''
+  const room = deps.room && roomName ? { area_id: deps.room.areaId, name: roomName } : null
 
   // The source_id (see `nextSourceId`), and whether the Tags go out. They go out when there are some, and when the
   // last push sent some and now there are none: `mesh_objects: []` is how Memory learns every Tag was removed.
   const recordPath = `${deps.scansDir}/${base}.memory-push.json`
   const previous = recordOf(await readManifest<unknown>(readTextFile, recordPath), scan.scanId)
   const version = memorySourceId(scan.scanId, replacements, edits.scanRevision)
+  // The room goes in only when there is one, so the revision of a scan in no room is what it was: a room renamed, or the
+  // scan filed under another, is a new event instead of a duplicate of the one Memory has.
   const contextRevision = meshRevision([
     deps.place, geoPose, scan.geoPose, objects, alignManifest, trainManifest, finishManifest,
     splatArtifacts.map(({ filename, bytes }) => [filename, bytes]),
+    ...(room ? [room] : []),
   ])
   const sourceId = nextSourceId(scan.scanId, version, previous, meshObjects, contextRevision)
   const sendMesh = meshObjects.length > 0 || previous?.hadTags === true
@@ -1333,7 +1339,7 @@ export async function pushScanToMemory(
       ...(edits.scanRevision ? { edit_revision: edits.scanRevision } : {}),
       ...(scanNotes ? { notes: scanNotes } : {}),
       // The room of its Place the scan is filed under. Absent for a scan in no room, whose payload stays what it was.
-      ...(deps.room?.name.trim() ? { room: { area_id: deps.room.areaId, name: deps.room.name.trim() } } : {}),
+      ...(room ? { room } : {}),
       session_id: scan.sessionId ?? null,
       glb_filename: scan.filename,
       glb_file_id: glbFileId,

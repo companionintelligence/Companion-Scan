@@ -59,8 +59,10 @@ async function readSnapshot(job: MemoryJob) {
   const filedIn = scan.areaId && world.projectId && job.readPlace
     ? await job.readPlace(world.projectId).catch(() => null)
     : null
-  const area = filedIn?.areas?.find(row => row.areaId === scan.areaId) ?? null
-  const room = area ? { areaId: area.areaId, name: area.name } : null
+  // A room as the editor counts one (src/project/home-model.ts roomAreas): the Place's site is no room. An Area stored with
+  // no name (placeBodyError lets one through, withTextNames drops one that is not text) names none either.
+  const area = filedIn?.areas?.find(row => row.areaId === scan.areaId && row.kind !== 'site') ?? null
+  const room = area && typeof area.name === 'string' && area.name.trim() !== '' ? { areaId: area.areaId, name: area.name } : null
   const revision = createHash('sha256').update(text).update(JSON.stringify([
     world.worldId, world.projectId, scan, place, edits.scanRevision, [...edits.byKey], edits.added, geoPose, photos, room,
   ])).digest('hex')

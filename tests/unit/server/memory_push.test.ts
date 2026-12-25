@@ -2270,6 +2270,30 @@ test('push: a walk filed under a room goes by the room\'s name; a name a person 
     assertEquals(unfiled.title, 'Scanned room-scan-2026-12-25T01-59-30')
     assertEquals('room' in unfiled.payload, false)
   }
+  // A room stored with no name is none. The push does not fail on it.
+  const nameless = await sent(walk, { areaId: 'area-x' } as unknown as { areaId: string; name: string })
+  assertEquals(nameless.title, 'Scanned room-scan-2026-12-25T01-59-30')
+  assertEquals('room' in nameless.payload, false)
+  assertEquals(memoryScanName(walk, { areaId: 'area-x' } as unknown as { name: string }), 'room-scan-2026-12-25T01-59-30')
+})
+
+test('push: a walk whose room is renamed, or that is filed under another, is a new event; pushed again as it is, a duplicate', async () => {
+  const walk = { ...SCAN, name: 'room-scan-2026-12-25T01-59-30', geoPose: null } as unknown as ScanManifest
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': FACTS_SIDECAR } })
+  try {
+    const push = async (room: { areaId: string; name: string } | null) =>
+      (await pushScanToMemory(cfgFor(srv.base), walk, { scansDir: dir, room })).sourceId
+    const first = await push({ areaId: 'area-bedroom', name: 'Bedroom' })
+    assertEquals(await push({ areaId: 'area-bedroom', name: 'Bedroom' }), first, 'the same room is a duplicate')
+    const renamed = await push({ areaId: 'area-bedroom', name: 'Main bedroom' })
+    assert(renamed !== first, 'the room\'s new name is not dropped as a duplicate of the first push')
+    assertEquals(await push({ areaId: 'area-bedroom', name: 'Main bedroom' }), renamed)
+    assert(await push({ areaId: 'area-study', name: 'Study' }) !== renamed, 'filed under another room is a new event')
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
 })
 
 test('push G23: a move of the scan, its undo and a place on the map change its version; another scan\'s do not', async () => {
