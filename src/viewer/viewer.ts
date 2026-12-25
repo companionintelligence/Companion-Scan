@@ -6009,7 +6009,8 @@ function keepSelection(newestScanId: string | undefined): void {
     return
   }
   if (selectedScanId && loadedScans.get(selectedScanId)?.loaded) {
-    selectScan(selectedScanId, true)
+    // The scan the place opened on stays nobody's pick (openingScanId).
+    selectScan(selectedScanId, true, selectedScanId === openingScanId)
     return
   }
   // The picked scan has no geometry to frame. Frame the newest one without picking it.

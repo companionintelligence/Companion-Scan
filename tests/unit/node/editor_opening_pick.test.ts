@@ -33,7 +33,7 @@ function editor() {
     let selectedScanId = null, openingScanId = null, selectedTransformTarget = null, panopticVisible = true
     const worldGen = 1
     const world = { scans: [{ scanId: 'kitchen-1140' }] }
-    const loadedScans = new Map()
+    const loadedScans = new Map([['kitchen-1140', { loaded: true, root: { userData: {} } }]])
     const scanItems = new Map()
     const scanPanelIdleText = new Map([['panoptic-objects-status', IDLE]])
     const editor = { selectObject() {}, clearSelection() {} }
@@ -52,8 +52,29 @@ function editor() {
     const errorMessage = String
     ${viewerFunction('refreshPanopticPanel', 'async function')}
     ${viewerFunction('selectScan')}
-    return { pick: (id, byOpening) => { selectScan(id, true, byOpening); return refreshPanopticPanel(id) }, opening: () => openingScanId }`)
-  return { status, ...(run(fake, IDLE) as { pick(id: string, byOpening?: boolean): Promise<void>, opening(): string | null }) }
+    ${viewerFunction('keepSelection')}
+    return {
+      pick: (id, byOpening) => { selectScan(id, true, byOpening); return refreshPanopticPanel(id) },
+      // A Place read again: initWorldScene lets go of the scan and its geometry. The reload picks the scan again before
+      // its geometry is back, which keepSelection keeps once it is.
+      reread: (byOpening) => {
+        const pick = selectedScanId
+        const loaded = loadedScans.get(pick)
+        selectedScanId = null
+        selectedTransformTarget = null
+        loadedScans.clear()
+        selectScan(pick, false, byOpening(pick, openingScanId))
+        loadedScans.set(pick, loaded)
+        keepSelection(undefined)
+        return refreshPanopticPanel(pick)
+      },
+      opening: () => openingScanId,
+    }`)
+  return { status, ...(run(fake, IDLE) as {
+    pick(id: string, byOpening?: boolean): Promise<void>
+    reread(byOpening: (pick: string, opening: string | null) => boolean): Promise<void>
+    opening(): string | null
+  }) }
 }
 
 test('the scan the place opens on leaves Placed objects saying to pick one', async () => {
@@ -78,7 +99,20 @@ test('the opening picks with byOpening, Scan layers leaves that pick out and a t
   assert.match(pickThing, /openingScanId = null/)
 })
 
-test('a Place read again leaves the scan it opened on nobody\'s pick', () => {
+test('a Place read again leaves the scan it opened on nobody\'s pick', async () => {
   // initWorldScene lets go of the scan picked. The reload picks it again from scanToPickAgain.
   assert.match(VIEWER, /const pick = selectedScanId \?\? scanToPickAgain\n *if \(pick\) selectScan\(pick, false, pick === openingScanId\)\n/)
+  const view = editor()
+  await view.pick('kitchen-1140', true)
+  await view.reread((pick, opening) => pick === opening)
+  assert.equal(view.opening(), 'kitchen-1140', 'keepSelection keeps it the opening\'s too')
+  assert.equal(view.status.textContent, IDLE)
+})
+
+test('a scan someone picked stays theirs when the Place is read again', async () => {
+  const view = editor()
+  await view.pick('kitchen-1140')
+  await view.reread((pick, opening) => pick === opening)
+  assert.equal(view.opening(), null)
+  assert.match(view.status.textContent, /^Nothing has looked for things in this scan yet\./)
 })
