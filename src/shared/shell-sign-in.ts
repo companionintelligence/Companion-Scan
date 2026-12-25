@@ -551,13 +551,14 @@ export function installShellSession(server: string | (() => string) = apiBase): 
     // Only a request to the Scan server waits for the session. The Portal renewal that readiness may wait on is itself
     // a fetch in the desktop app (src/shared/portal-session.ts), and must not wait on itself.
     if (!toServer(url)) return nativeFetch(input, init)
-    // Pairing supplies its own grants. The agent setup probe checks anonymous access.
+    // Pairing supplies its own grants, and whether it works here is asked without one. The agent setup probe checks
+    // anonymous access.
     const request = input instanceof Request ? input : undefined
     if ((init?.credentials ?? request?.credentials) === 'omit') {
       const path = new URL(url).pathname
       const method = (init?.method ?? request?.method ?? 'GET').toUpperCase()
       if ((path === '/api/mcp' && method === 'GET')
-        || /^\/authenticate\/(?:pair\/(join|token|cancel|link|finish)|device\/(code|token))$/.test(path)) {
+        || /^\/authenticate\/(?:pair\/(status|join|token|cancel|link|finish)|device\/(code|token))$/.test(path)) {
         return nativeFetch(input, init)
       }
     }

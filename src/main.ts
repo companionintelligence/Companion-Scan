@@ -905,11 +905,11 @@ async function main() {
           choose: () => homeScreen?.openSwitcher({ onChosen: () => homeWays.sharedRoom(mode) }),
           canWalk: liveHere,
           connect: () => homeWays.connect?.(),
-          signIn: () => signInAgain(document, () => {
+          signIn: (redirected, others) => signInAgain(document, () => {
             void refreshAccountState()
             void homeScreen?.refresh()
             homeWays.resumeShared?.()
-          }),
+          }, redirected, others),
           scan: (place, room, photos) => {
             if (!ready()) return
             selectedProject = place

@@ -88,7 +88,7 @@ export interface SettingsView {
   /** The page's own site runs no server (siteHasNoServer, src/ui/ftue-status.ts). A browser has no address to change. */
   siteWithoutServer?: boolean
   account: SettingsAccount
-  /** False where a phone's QR and code can't work at the server (phoneCanPair, src/ui/pair-entry.ts): none is offered. */
+  /** False where a phone's QR and code can't work at the server (otherSignIns, src/ui/scan-pair.ts): none is offered. */
   canPair?: boolean
   memory: SettingsMemory
   /** Photos for 3D's switch. */

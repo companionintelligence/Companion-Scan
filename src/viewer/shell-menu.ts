@@ -102,7 +102,7 @@ export const CHIP_FAILED = 'Sign-in failed. Try again.'
  * server typed in (src/shared/shell-sign-in.ts). Its href would load the server's sign-in page
  * inside the app, where the session cannot follow. A finished sign-in or a sign-out reloads the
  * editor, which then reads everything with the session it has. A server with sign-in off has no
- * chip: viewer.ts removes it when /authenticate/whoami is a 404.
+ * chip: viewer.ts removes it when /authenticate/whoami is a 404, unless the app holds an account for that server.
  */
 function wireAccountChip(doc: Document): void {
   const chip = doc.getElementById('account-chip')

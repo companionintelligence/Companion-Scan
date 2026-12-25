@@ -2,10 +2,10 @@
 import { scanARPlugin } from '../ar/native-bridge.ts'
 import { apiBase, isAndroidShell, isCapacitorShell, parseServerAddress, saveServerAddress, SCAN_SERVER_CHANGE_EVENT } from '../shared/api-base.ts'
 import { keepPhonePairSession, keepPhonePortalSession } from '../shared/shell-sign-in.ts'
-import { manualPairInvite, pairPhone, scannedPairInvite, type PairResult } from './scan-pair.ts'
+import { manualPairInvite, otherSignIns, pairPhone, scannedPairInvite, type PairResult } from './scan-pair.ts'
 import { headsetGuidance } from './platform-advice.ts'
 import { readCamera } from './read-sign-in-qr.ts'
-import { openServerDialog } from './server-setting.ts'
+import { CHECK_TEXT, openServerDialog } from './server-setting.ts'
 import { openShellDialog } from './shell-dialog.ts'
 
 export const PHONE_PAIRED_EVENT = 'companion-scan-phone-paired'
@@ -143,7 +143,10 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
       close()
       document.dispatchEvent(new Event(PHONE_PAIRED_EVENT))
     } else if (result !== 'cancelled') {
-      show(alert(messages[result]), button('Try again', () => choose(), true), cancel())
+      // A login in front of the server, as a Companion Hub's is, turns a code away, which looks like no answer from here.
+      const turnedAway = result === 'offline' && !(await otherSignIns(server)).server
+      if (!dialog.open) return
+      show(alert(turnedAway ? CHECK_TEXT.redirected : messages[result]), button('Try again', () => choose(), true), cancel())
     }
   }
 

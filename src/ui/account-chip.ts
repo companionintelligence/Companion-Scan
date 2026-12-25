@@ -96,8 +96,8 @@ export async function readWhoAmI(fetchFn: typeof fetch = fetch): Promise<WhoAmI>
   }
 }
 
-/** Reads the account: whoami, and in a shell the Portal sign-in it holds. Never rejects. */
-export async function readAccountState(fetchFn?: typeof fetch): Promise<AccountState> {
+/** The account, once whoami has answered `whoami`: a shell may hold a Portal sign-in besides ({@link accountState}). Never rejects. */
+export async function accountAfter(whoami: WhoAmI): Promise<AccountState> {
   const shell = isNativeShell()
   let portal: AccountFacts['portal'] = null
   if (shell) {
@@ -105,7 +105,12 @@ export async function readAccountState(fetchFn?: typeof fetch): Promise<AccountS
     const session = portalSession()
     if (session) portal = { account: session.account ?? null, scan: session.scan }
   }
-  return accountState({ shell, whoami: await readWhoAmI(fetchFn), server: apiBase(), portal })
+  return accountState({ shell, whoami, server: apiBase(), portal })
+}
+
+/** Reads the account: whoami, and in a shell the Portal sign-in it holds. Never rejects. */
+export async function readAccountState(fetchFn?: typeof fetch): Promise<AccountState> {
+  return accountAfter(await readWhoAmI(fetchFn))
 }
 
 /** The part of the page the state is kept on: enough for a test to pass a stand-in. */

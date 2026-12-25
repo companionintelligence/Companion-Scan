@@ -566,6 +566,50 @@ test.describe('the first run', () => {
     await expect(page.locator('.fp-signin').getByRole('button', { name: 'Scan sign-in QR' })).toHaveCount(0)
   })
 
+  test('on a Companion Hub with its defaults, Help and Check capture setup name the account, then ask for it once it is gone, with no QR or code', async ({ page }) => {
+    await androidApp(page, {
+      [SCAN_SERVER_KEY]: ORIGIN,
+      [ONBOARDING_KEY]: '1',
+      [PORTAL_SESSION_KEY]: JSON.stringify({
+        portal: PORTAL, accessToken: accessToken(), refreshToken: 'made-up-refresh', expiresAt: Date.now() + 3_600_000, device: DEVICE,
+        scan: ORIGIN, scanName: 'beta-red', account: 'Ada',
+      }),
+    })
+    await scanServer(page)
+    await hubLogin(page)
+    await portal(page)
+    await page.route(`${PORTAL}/api/auth/oauth2/revoke`, (route) => answer(route, 200, {}))
+    await page.goto('/?mock=xr8')
+    const open = async (row: string) => {
+      await page.locator('#home-topbar').getByRole('button', { name: 'Settings' }).click({ timeout: 30_000 })
+      await page.locator('.fp-page.fp-settings .fp-row').filter({ hasText: row }).click()
+    }
+    const capture = page.locator('.fp-pair-sheet')
+    const account = capture.locator('.fp-pair-facts > div').filter({ has: page.locator('dt', { hasText: /^Account$/ }) }).locator('dd')
+    await open('Check capture setup')
+    await expect(account).toHaveText('Ada')
+    await capture.getByRole('button', { name: 'Close' }).click()
+
+    await open('Help and tips')
+    await page.locator('#onboard-next-btn').click()
+    const help = page.locator('#ftue-status')
+    await expect(help.locator('li').filter({ hasText: 'Sign-in' })).toContainText('Signed in.')
+    await help.getByRole('button', { name: 'Sign out' }).click()
+    await expect(help).toContainText(serverProblemText({ kind: 'sign-in' }, HOST))
+    await expect(help.getByRole('button')).toHaveText(['Change', 'Legal notices'])
+    await help.getByText('Sign in with Companion Account').click()
+    const window = page.locator('.cs-portal')
+    await expect(window.locator('[data-part="code"]')).toHaveText('WDJB-MJHT')
+    await expect(window.getByRole('button')).toHaveText(['Open sign-in page', 'Copy code', 'New code', 'Cancel'])
+    await window.getByRole('button', { name: 'Cancel' }).click()
+    await page.locator('#onboard-next-btn').click()
+
+    await open('Check capture setup')
+    await expect(capture).toContainText(serverProblemText({ kind: 'sign-in' }, 'beta-red'))
+    await capture.getByRole('button', { name: 'Sign in' }).click()
+    await expect(page.locator('.fp-sheet.fp-server-sign-in').getByRole('button')).toHaveText(['Sign in with Companion Account', 'Cancel'])
+  })
+
   for (const [status, explanation] of [
     [401, 'It does not take this sign-in yet'],
     [403, 'It does not let this account in'],

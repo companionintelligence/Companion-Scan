@@ -33,8 +33,8 @@ The ticket lands in two commits: Settings first, then Place settings.
   gives an example and not a rule, the rule is stated there.
 - **ADR 0001.** Nothing new is stored on a place or sent to the server. Settings reads what exists:
   - the server's address (`savedServerAddress`, `serverName`), `GET /health` (`checkServer`, the model and
-    `engineLoadState`), `GET /capabilities?versions=0` (`serverBuilds3d`), `GET /authenticate/status` and, on a
-    phone, `GET /authenticate/pair/status` (`phoneCanPair`);
+    `engineLoadState`), `GET /capabilities?versions=0` (`serverBuilds3d`), `GET /authenticate/status` and, in an
+    app, `GET /authenticate/pair/status` (`otherSignIns`);
   - the Companion Account (`readAccountState`, `src/ui/account-chip.ts` and the Portal session);
   - `GET /memory/status`, as the overlay's Memory row reads it;
   - photos for 3D: `KeyframeConsent`, its ledger of sent walks and `deleteSentFrames` (today's

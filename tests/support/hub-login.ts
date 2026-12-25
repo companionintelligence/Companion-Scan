@@ -74,6 +74,10 @@ class World {
   readonly storage = new Map<string, string>()
   readonly app: App
   offline = false
+  /** Scan's site doesn't answer, and the Portal does. */
+  scanAway = false
+  /** The person approves a code at the Portal as soon as an app shows one. */
+  approves = false
   /** A browser holds the login's cookie for the server's site, from the Hub's login page. False once that session ends. */
   hubSession: boolean
   private readonly login: boolean
@@ -107,7 +111,10 @@ class World {
     const { pathname, searchParams } = new URL(request.url)
     this.portalAsked.push(pathname)
     if (pathname === '/api/auth/device/code') {
-      return Response.json({ device_code: 'made-up-device', user_code: 'WDJBMJHT', verification_uri: `${PORTAL}/device`, expires_in: 900, interval: 5 })
+      return Response.json({ device_code: 'made-up-device', user_code: 'WDJBMJHT', verification_uri: `${PORTAL}/device`, expires_in: 900, interval: this.approves ? 1 : 5 })
+    }
+    if (pathname === '/api/auth/device/token' && this.approves) {
+      return Response.json({ access_token: TOKEN, refresh_token: 'made-up-refresh', token_type: 'Bearer', expires_in: 3_600 })
     }
     const listed = bearer(request.headers) === TOKEN && searchParams.get('slug') === 'ci-web-xr-scan'
     return Response.json({ apps: listed ? [{ url: SCAN, deviceName: 'scan', resource: HUB, reach: 'public' }] : [] })
@@ -137,6 +144,7 @@ class World {
       this.strayed.push(request.url)
       throw failed
     }
+    if (this.scanAway) throw failed
     const page = PAGE[this.app]
     // A page reads its own site's answers, whatever they admit.
     const own = page === origin
@@ -155,7 +163,7 @@ class World {
     const request = new Request(call.url, { method: call.method, headers: call.headers })
     const { origin } = new URL(request.url)
     if (origin === PORTAL) return { status: 200, data: await this.portal(request).json() }
-    if (origin !== SCAN || this.offline) {
+    if (origin !== SCAN || this.offline || this.scanAway) {
       if (origin !== SCAN) this.strayed.push(call.url)
       throw new Error('Unable to resolve host')
     }
@@ -203,10 +211,10 @@ export function open(setting: Setting): FakeDocument {
   return doc
 }
 
-/** A sign-in with Companion Account that the person has approved at the Portal, kept as the app keeps one. */
-export async function approve(): Promise<void> {
+/** A sign-in with Companion Account that the person has approved at the Portal, kept as the app keeps one. `scan`: the server it found, once it has. */
+export async function approve(scan: string | null = null): Promise<void> {
   assert.ok(await keepPortalSession({
-    portal: PORTAL, accessToken: TOKEN, refreshToken: 'made-up-refresh', expiresAt: Date.now() + 3_600_000, device: HUB, scan: null, account: 'Ada',
+    portal: PORTAL, accessToken: TOKEN, refreshToken: 'made-up-refresh', expiresAt: Date.now() + 3_600_000, device: HUB, scan, account: 'Ada',
   }))
 }
 

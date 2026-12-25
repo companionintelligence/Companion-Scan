@@ -20,6 +20,7 @@
  * and the startup word budget (tests/support/startup-budget.ts) read.
  */
 import { phoneCodeButton, phonePairChoices } from '../pair-entry.ts'
+import { otherSignIns } from '../scan-pair.ts'
 import { PHONE_PAIRED_EVENT } from '../scan-pair-dialog.ts'
 import { canKeepModels } from '../kept-models.ts'
 import { simulationLink } from './simulation-link.ts'
@@ -652,8 +653,8 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     const origin = apiBase()
     const manual = phoneCodeButton(doc)
     if (manual) {
-      void serverSignInNeed(origin).then((need) => {
-        if (need === 'asks' && status.isConnected && origin === apiBase()) status.after(manual)
+      void Promise.all([serverSignInNeed(origin), otherSignIns()]).then(([need, { pair }]) => {
+        if (need === 'asks' && pair && status.isConnected && origin === apiBase()) status.after(manual)
       })
     }
     let askHeading: HTMLElement | null = null

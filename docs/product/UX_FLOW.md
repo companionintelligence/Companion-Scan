@@ -138,7 +138,7 @@ The **onboarding overlay** (`#onboarding-overlay`, z-index 25) is no longer part
 | Step | Icon | Title (`.onboard-title`) | Description (`.onboard-desc`) |
 |---|---|---|---|
 | 0 | camera | **Before you scan** | "• Camera sees the room • Motion tracks where you stand • Your phone asks when you start" |
-| 1 | refresh | **Walk slowly** | "Move steadily and keep the camera up. Moving fast loses tracking. Coverage fills in as you go." Below it, three setup rows from `src/ui/ftue-status.ts`: Companion Memory, Model and Sign-in. When none of them answers, one Server row replaces them. See [First-run setup status](../../README.md#first-run-setup-status-and-settings). |
+| 1 | refresh | **Walk slowly** | "Move steadily and keep the camera up. Moving fast loses tracking. Coverage fills in as you go." Below it, three setup rows from `src/ui/ftue-status.ts`: Companion Memory, Model and Sign-in. When none of them answers, one Server row replaces them. It asks for a sign-in when a login in front of the server does. See [First-run setup status](../../README.md#first-run-setup-status-and-settings). |
 
 **Controls:** one button, `#onboard-next-btn` (**`Continue`** on both steps), and two `.onboard-dot` progress dots. There is no Skip: step 0 comes before the system's permission prompts, and App Review 5.1.1(iv) asks for a neutral title and one button there. The overlay is a `role="dialog"`. On finish it writes `localStorage['companion-scan-onboarded'] = '1'` and hides.
 

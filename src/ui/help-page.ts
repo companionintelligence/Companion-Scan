@@ -172,8 +172,8 @@ export const EDITOR_ACCOUNT_ID = 'account-chip'
 
 /**
  * Whether the page Help opens over offers sign-in. The scanner's state is `hidden` where there is nothing to sign in to
- * (./account-chip.ts), and the editor removes its chip when the server has sign-in off (src/viewer/viewer.ts). A state
- * not read yet counts as offered.
+ * (./account-chip.ts), and the editor removes its chip when the server has sign-in off and the app holds no account for it
+ * (src/viewer/viewer.ts). A state not read yet counts as offered.
  */
 export function signInOffered(
   surface: HelpSurface,
