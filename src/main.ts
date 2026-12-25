@@ -861,6 +861,7 @@ async function main() {
       readInventory: (projectId) => readPlaceInventory(projectId),
       stages: () => (appHasNoServer() ? Promise.resolve(null) : serverStages()),
       openScan: (projectId, scanId, edit, view) => openEditorOn(projectId, scanId, edit === true, view),
+      roomInAddress: putRoomInAddress,
       roomFirst: takeRoomFirst() ?? (saved?.projectId && saved.areaId ? { projectId: saved.projectId, roomId: saved.areaId } : null),
       savedNews: saved ? savedNews(saved) : null,
       photosFor3d: roomPhotos,
@@ -5314,6 +5315,17 @@ function openEditorOn(projectId: string | null, scanId: string | null = null, ed
   if (edit) query.set('edit', '1')
   for (const [key, value] of Object.entries(view)) query.set(key, value)
   location.assign(editorPath(`?${query.toString()}`))
+}
+
+/**
+ * A Room page going to the editor names its room in the address (`/?project=<id>&room=<areaId>`), as the 3D view's Back
+ * does, so the browser's Back comes back to it: takeRoomFirst opens the page again.
+ */
+function putRoomInAddress(projectId: string, roomId: string): void {
+  const url = new URL(location.href)
+  url.searchParams.set('project', projectId)
+  url.searchParams.set('room', roomId)
+  history.replaceState(history.state, '', url)
 }
 
 /**
