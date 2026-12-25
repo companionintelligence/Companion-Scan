@@ -65,6 +65,10 @@ never loads the 8th Wall engine, and the window's bundle leaves it out.
   (`external_links` in `src-tauri/src/main.rs`). The editor's "Scan a Place" opens the
   start screen, which offers uploads but no live capture. The WebXR scanner entry is
   removed in the app, which has no WebXR.
+- A file downloaded from the editor is saved by the web view. On macOS that needs a download
+  handler, so `src-tauri/src/main.rs` makes the window from its entry in `tauri.conf.json`
+  (`"create": false`), and the file goes to the Downloads folder
+  (`tests/native-config.test.mjs`). No installed app has saved one yet.
 - The app has no first-run screen of its own: the window opens the editor. The scanner
   page that "Scan a Place" opens wires its onboarding before its AR checks, and says the
   desktop app cannot capture. Open **Account** in the editor to set, test or change the Scan server,
@@ -263,9 +267,11 @@ sign-in already serves it (`tests/unit/node/portal_sign_in_view.test.ts`):
    quits. On macOS the system delivers it to the running app.
 4. The app trades the code and its verifier at `POST /authenticate/shell/exchange` for
    a session token, keeps it in the WebView's storage, and sends it as
-   `Authorization: Bearer`, never in a URL. A picture, a download link or a live socket,
-   which cannot send a header, carries a URL token of five minutes instead, for that path
-   or that scan's files alone (`src/shared/url-token.ts`, `tests/unit/node/url_token.test.ts`).
+   `Authorization: Bearer`, never in a URL. The app reads the editor's pictures and
+   downloads with it too (`tests/unit/node/editor_hub_login.test.ts`). A live socket, which
+   cannot send a header, carries a URL token of five minutes instead, for that path alone
+   (`src/shared/url-token.ts`, `tests/unit/node/url_token.test.ts`). So does a file over
+   512 MiB, which the default browser downloads.
 
 The deep-link plugin hands every page the process's last link again, so the app keeps the
 latest codes it was handed and ignores any it has seen: a return that ended one sign-in

@@ -825,7 +825,7 @@ export async function fetchScanSplatLayer(
   scan: ScanManifest,
   fetcher: (url: string) => Promise<Response> = fetch,
   /**
-   * The URL SparkJS is handed for a served path. SparkJS makes that request itself and cannot take `fetcher`, so a
+   * The URL `loadSplat` (./splat-viewer.ts) is handed for a served path. Neither it nor SparkJS can take `fetcher`, so a
    * credential the fetcher adds has to be in this URL too: the editor passes its token-adding URL builder. Defaults to
    * the server's origin alone (`apiUrl`).
    */

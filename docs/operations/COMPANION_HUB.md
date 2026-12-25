@@ -87,8 +87,14 @@ Hub turns the token away. A phone or a Quest takes that for no answer, so update
 A typed address cannot pass the Hub's login by itself. The app asks it for `/health` with no token. When
 the answer is a redirect, something in front of the server wants a sign-in, so the app says **Sign in to
 connect** and offers **Sign in with Companion Account**. It does not follow the redirect, and it sends the
-token only to a server the Portal named. When the sign-in ends later, Home and Settings on a phone say that
-the server asks you to sign in again. The editor still says that the server did not answer.
+token only to a server the Portal named. When the sign-in ends later, Home and Settings on a phone, and the
+editor, say that the server asks you to sign in again.
+
+An address that a page loads by itself carries no header. So in an app the editor reads its photos, floor
+plans, trained splats and downloads itself, with the token, and then shows or saves them. The desktop app
+saves a file of up to 512 MiB. A phone opens the share sheet with one of up to 32 MiB. A larger file goes to
+the person's browser, where the Hub asks for a sign-in first. A browser still loads all of them by their
+address (`tests/unit/node/editor_hub_login.test.ts`, `tests/mock-editor-hub-login.spec.ts`).
 
 **Settings > Account** in the phone and desktop apps says which account the app uses for that server and has
 **Sign out**, with Scan's own sign-in on or off. A phone offers a QR and a code there only where the server can
@@ -123,9 +129,16 @@ The Hub's login still stops these:
 
 - **Pairing with a QR or a code, and the server's own sign-in, in an app.** Their requests carry no Portal
   token. **Scan QR** and **Enter code** on the Quest are such a pairing, so choose **Use phone** there.
-- **The editor's pictures, file downloads and live connections, in an app.** An address that a page loads
-  by itself carries no header, and the Hub's login reads the token from the `Authorization` header alone.
-  The URL token that Scan takes there (`tests/unit/node/url_token.test.ts`) means nothing to the Hub.
+- **The editor's live connections, in an app.** The editor hears at once of a new scan, a change made on
+  another device and a finished job over a WebSocket (`/events`). A page can't give one an `Authorization`
+  header, so the Hub turns it away (`tests/mock-editor-hub-login.spec.ts`). The URL token that Scan takes
+  there (`tests/unit/node/url_token.test.ts`) means nothing to the Hub. The Place still opens, and changes
+  are still saved. What happens elsewhere shows once the Place is opened again. The live preview of a walk
+  (`/rtc-signal`, off by default) can't connect either. No change to the page gets a WebSocket through. The
+  Hub would have to read the same token from the one header a page can choose, `Sec-WebSocket-Protocol`, and
+  check it as it does now (`admitDeviceAppBearer`), for Companion Scan alone.
+- **Map tiles that Scan fetches, in an app.** The maps load each tile by its address. Scan fetches tiles only
+  with `"proxy": true` in `MAP_TILE_SOURCE`, which is not the default.
 
 On **Private VPN**, an app's own port on the Hub's tailnet name goes straight to the container, with no Hub
 login in front, so the last two rows of the table apply. With Tailscale Services set up, each app has a name
@@ -236,6 +249,8 @@ curl -s https://<server>/authenticate/status # {"enabled": true} or {"enabled": 
   that answers as CI-Hub's code does (see *How the apps reach Scan on a Hub*).
 - The code sign-in has run on no iPhone, and the browser-sheet sign-in on the iOS simulator alone,
   against a stand-in Portal (see *Sign-on*).
+- Saving a file from the editor has run on no phone and in no installed desktop app. The browser tests use a
+  stand-in for the share sheet and the browser's own way to save (see *How the apps reach Scan on a Hub*).
 - The store listing pins one published image. A change here reaches a Hub once CI-Marketplace pins a newer
   image and the Hub updates Scan.
 - A name outside the Hub's list, such as a router's `.fritz.box`, cannot be added for Scan:

@@ -31,9 +31,15 @@ public class ScanExportFilesTest {
         assertTrue(prepare("x".repeat(180) + ".json", "e30=").isFile());
     }
 
+    @Test public void takesEveryKindOfFileTheServerMakes() throws IOException {
+        for (String ending : "glb json geojson las svg ifc dxf ply sog zip md".split(" ")) {
+            assertEquals("Hall-1." + ending, prepare("Hall-1." + ending, "AAAA").getName());
+        }
+    }
+
     @Test public void rejectsPathsExtensionsAndMalformedPayloadsBeforeWriting() {
         for (String name : new String[] {null, "", ".json", "../a.glb", "/a.glb", "a/b.json", "a\\b.json",
-                "a.b.glb", "a.GLB", "a.JSON", "a.zip", "a.glb\n", "x".repeat(181) + ".json"}) {
+                "a.b.glb", "a.GLB", "a.JSON", "a.apk", "a.html", "a.glb\n", "x".repeat(181) + ".json"}) {
             assertThrows(IllegalArgumentException.class, () -> prepare(name, "e30="));
         }
         for (String data : new String[] {null, "", "=", "AA", "A===", "AA=+", "AAA\n", "AA-_", "AAAA====",

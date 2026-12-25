@@ -1,7 +1,9 @@
 /**
  * What is over the row of tools: what to do next while one is on, the hint of a first visit and that the server isn't
- * answering (wave 30, docs/factory/30-editor-redesign/0006). One of them at a time, except the last, which is above the others.
+ * answering, or asks for a sign-in (wave 30, docs/factory/30-editor-redesign/0006). One of them at a time, except the last,
+ * which is above the others.
  */
+import { SERVER_PROBLEM_COPY, serverProblemText } from '../ui/fp/problem-copy.ts'
 import { VIEW_COPY } from '../ui/fp/view-copy.ts'
 import type { MeasureView } from './room-view.ts'
 
@@ -23,6 +25,10 @@ export function measureSays(view: MeasureView, touch: boolean): string {
 export const notAnswering = (server: string): string =>
   `${server} isn't answering. What you change is saved when it's back, so keep this page open.`
 
+/** Said while a login in front of the server asks an app for a sign-in (`loginAsks`, src/ui/server-setting.ts). */
+export const asksForSignIn = (server: string): string =>
+  `${serverProblemText({ kind: 'sign-in' }, server)} What you change isn't saved until you do, so keep this page open.`
+
 export interface StripsHost {
   touch: boolean
   serverName(): string
@@ -38,11 +44,13 @@ export interface StripsHost {
   clearPoints(): void
   closeShape(): void
   again(): void
+  signIn(): void
 }
 
 export interface ToolStrips {
   draw(): void
-  trouble(on: boolean): void
+  /** Why nothing reaches the server: it doesn't answer, or it asks for a sign-in. Null once something does. */
+  trouble(why: 'away' | 'sign-in' | null): void
   hint(on: boolean): void
   /** Says that the page won't update by itself and why, until OK is pressed. */
   noLiveUpdates(words: string): void
@@ -53,8 +61,9 @@ export function mountToolStrips(host: StripsHost, doc: Document = document): Too
   const strip = at('measure-strip')
   const numbers = at<HTMLDetailsElement>('measure-numbers')
   let hinting = false
+  let signInAsked = false
   const press = (id: string, run: () => void): void => at(id).addEventListener('click', run)
-  press('strip-again', () => host.again())
+  press('strip-again', () => (signInAsked ? host.signIn() : host.again()))
   press('strip-live-ok', () => { at('strip-live').hidden = true })
   press('strip-add-cancel', () => host.stopAdding())
   press('measure-distance', () => host.measure('distance'))
@@ -91,9 +100,11 @@ export function mountToolStrips(host: StripsHost, doc: Document = document): Too
   }
   return {
     draw,
-    trouble(on) {
-      at('strip-trouble').hidden = !on
-      at('strip-trouble-say').textContent = on ? notAnswering(host.serverName()) : ''
+    trouble(why) {
+      signInAsked = why === 'sign-in'
+      at('strip-trouble').hidden = why === null
+      at('strip-trouble-say').textContent = why === null ? '' : (signInAsked ? asksForSignIn : notAnswering)(host.serverName())
+      at('strip-again').textContent = signInAsked ? SERVER_PROBLEM_COPY.signIn : SERVER_PROBLEM_COPY.tryAgain
     },
     hint(on) {
       hinting = on

@@ -705,6 +705,23 @@ test('the toast\'s clock stops while it is touched or focused, and runs on with 
   assert.equal(toast.isConnected, false)
 })
 
+test('a toast for something still going on has no clock, and goes when it is taken away or its action is pressed', () => {
+  const p = page()
+  const clock = new FakeClock()
+  let stopped = 0
+  const preparing = { message: 'Preparing file…', stays: true, action: { label: 'Cancel', run: () => { stopped += 1 } } }
+  const first = showToast(p.doc, preparing, toastClock(clock))
+  for (const type of ['pointerdown', 'pointerup', 'focusin', 'focusout']) fake(first.element).dispatchEvent(new FakeEvent(type))
+  clock.tick(60 * 60_000)
+  assert.ok(first.element.isConnected)
+  first.dismiss()
+  assert.equal(first.element.isConnected, false)
+  assert.equal(stopped, 0)
+  const second = fake(showToast(p.doc, preparing, toastClock(clock)).element)
+  second.querySelector('button')!.click()
+  assert.deepEqual([second.isConnected, stopped], [false, 1])
+})
+
 test('one toast at a time: a new one replaces the one showing', () => {
   const p = page()
   const clock = new FakeClock()

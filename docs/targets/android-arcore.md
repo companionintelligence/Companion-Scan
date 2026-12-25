@@ -13,7 +13,7 @@ ARCore session as the AR runtime. It is the scanner and the editor. The full she
   `ScanARRenderer.java`) runs AR; its web side is `NativeARProvider` (`src/ar/native.ts`), behind
   the same `ARProvider` contract as the web runtimes (ADR 0009). `ScanKeystore`
   (`ScanKeystorePlugin.java`) keeps the Companion Portal sign-in and runs no AR. `ScanExport`
-  (`ScanExportPlugin.java`) stages a simulation export for the share sheet. `ScanDictation`
+  (`ScanExportPlugin.java`) stages a simulation export or an editor download for the share sheet. `ScanDictation`
   (`ScanDictationPlugin.java`) transcribes one draft on the phone per tap
   (`tests/unit/node/wp-docs-device-claims.test.ts`).
 - **Which runtime starts.** When the page loads, the scanner asks `ScanAR.capabilities()`. When it

@@ -127,6 +127,22 @@ export async function checkServer(origin: string, fetchFn: typeof fetch = fetch,
   return (await probeScanServer(origin, fetchFn, stop)).check
 }
 
+/**
+ * Whether a request of an app to its server failed because a login in front of the server asks for a sign-in. `status` is
+ * what the request got, 0 for no answer: a Companion Hub's login redirects a request with no sign-in, which the page can't
+ * read, and refuses a sign-in it doesn't take (docs/operations/COMPANION_HUB.md, "How the apps reach Scan on a Hub").
+ *
+ * A Scan server answers /health with or without a sign-in, so if that fails too, the refusal is not the server's own.
+ * False in a browser, which meets that login before the page.
+ */
+export async function loginAsks(status: number): Promise<boolean> {
+  const server = isNativeShell() ? apiBase() : ''
+  const refused = status === 401 || status === 403
+  if (!server || !(refused || status === 0)) return false
+  const check = await checkServer(server)
+  return check === 'redirected' || (refused && check === 'not-scan')
+}
+
 /** Why an address was refused, in the form's words. */
 export const PROBLEM_TEXT: Record<ServerAddressProblem, string> = {
   'empty': 'Enter the address of your Scan server.',

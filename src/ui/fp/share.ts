@@ -11,7 +11,6 @@ import {
   downloadFiles, helperLink, jobWatcher, linkMember, linkToken, placeWorld, queueFullWaitMs, roleLink, type DownloadFile, type JobWatch,
   type PlaceShare,
 } from '../../project/share-model.ts'
-import { downloadFile } from '../../shared/download-file.ts'
 import type { WorldJob, WorldJobType, WorldProject } from '../../world/types.ts'
 import { openAskPage } from './ask-ai.ts'
 import { backStack, type BackStack } from './back-stack.ts'
@@ -20,6 +19,7 @@ import { fpCode } from './code-plate.ts'
 import { confirmSheet } from './confirm.ts'
 import { copyAndSay } from './copy.ts'
 import { h } from './dom.ts'
+import { downloadFile } from './download-file.ts'
 import { fpCaution, fpErrorCard } from './notices.ts'
 import type { PageHandle } from './page.ts'
 import { fpList, fpRow } from './row.ts'

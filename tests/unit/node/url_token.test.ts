@@ -1,6 +1,6 @@
 /**
  * URL tokens in the client (A-03, src/shared/url-token.ts): what a native shell puts in a URL that cannot carry a header
- * (a WebSocket, an image, a download link) in place of its session. The shell asks the server for a token of a few
+ * (a WebSocket, a link that opens in the person's browser) in place of its session. The shell asks the server for a token of a few
  * minutes for one path and one use (POST /authenticate/url-token, tested in tests/unit/server/portal_auth.test.ts), with
  * the session as a Bearer header. The session itself is never put in a URL. Storage, Capacitor, location and fetch are
  * stand-ins, so this runs in Node.
@@ -110,8 +110,6 @@ test("a token covers one scan's files by name, a folder of frames, or a path of 
   assert.equal(urlTokenScope('/scans/my%20room.glb'), '/scans/my%20room.', 'as the URL carries it')
   assert.equal(urlTokenScope('/scans/room'), '/scans/room')
   assert.equal(urlTokenScope('/scans/.hidden'), '/scans/.hidden', 'a name that starts with a dot is its own scope')
-  assert.equal(urlTokenScope('/scans/room/frames/000001.jpg', 'folder'), '/scans/room/frames/')
-  assert.equal(urlTokenScope('/room.glb', 'folder'), null, 'never the whole server')
   assert.equal(urlTokenScope('/worlds/abc/scene.glb'), null, "a world route takes the world's own token")
   assert.equal(urlTokenScope('https://elsewhere.example/scans/room.glb'), null)
   assert.equal(urlTokenScope('//elsewhere.example/scans/room.glb'), null)
@@ -143,18 +141,14 @@ test('in a shell a socket URL carries a URL token for its path, asked for with t
   }
 })
 
-test('in a shell an image carries a URL token for its file or its folder; a world route keeps the world token', async () => {
+test('in a shell a link the page follows carries a URL token for its scan; a world route keeps the world token', async () => {
   const page = installPage('shell', mintsTokens())
   try {
-    assert.equal(await signedMediaUrl('/scans/room/frames/000001.jpg', '', 'folder'), `${page.server}/scans/room/frames/000001.jpg?token=t1`)
-    assert.equal(await signedMediaUrl('/scans/room/frames/000002.jpg', '', 'folder'), `${page.server}/scans/room/frames/000002.jpg?token=t1`, 'one token for the run of frames')
-    assert.equal(await signedMediaUrl('/scans/room.floor-plan.1.svg', 'world-token'), `${page.server}/scans/room.floor-plan.1.svg?token=t2`)
-    assert.deepEqual(page.requests.map((request) => request.body), [
-      { path: '/scans/room/frames/', use: 'get' },
-      { path: '/scans/room.', use: 'get' },
-    ])
+    assert.equal(await signedMediaUrl('/scans/room.glb', ''), `${page.server}/scans/room.glb?token=t1`)
+    assert.equal(await signedMediaUrl('/scans/room.floor-plan.1.svg', 'world-token'), `${page.server}/scans/room.floor-plan.1.svg?token=t1`, 'one token for the files of a scan')
+    assert.deepEqual(page.requests.map((request) => request.body), [{ path: '/scans/room.', use: 'get' }])
     assert.equal(await signedMediaUrl('/worlds/abc/scene.glb', 'world-token'), `${page.server}/worlds/abc/scene.glb?token=world-token`)
-    assert.equal(page.requests.length, 2, 'nothing asked for a world route')
+    assert.equal(page.requests.length, 1, 'nothing asked for a world route')
   } finally {
     page.restore()
   }

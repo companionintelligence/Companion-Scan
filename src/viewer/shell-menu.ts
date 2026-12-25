@@ -64,6 +64,16 @@ function reloadAfter(reload: () => void = () => location.reload()): PortalSignIn
   }
 }
 
+/**
+ * Opens the Companion Account screen because the server asks for a sign-in. The editor reloads after one, as it does from
+ * the account chip. A page with edits to save passes `stay`, which runs in place of that, unless the app has another server
+ * by then: what is on screen came from the one before.
+ */
+export function signInToServer(stay?: () => void): void {
+  const server = apiBase()
+  openPortalSignIn(reloadAfter(() => (stay && apiBase() === server ? stay() : location.reload())))
+}
+
 /** An entry of a top bar menu, which closes with the press. */
 function menuEntry<T extends HTMLElement>(entry: T): T {
   entry.addEventListener('click', () => entry.closest('details')?.removeAttribute('open'))

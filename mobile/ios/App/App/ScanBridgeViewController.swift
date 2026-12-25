@@ -17,7 +17,7 @@ class ScanBridgeViewController: CAPBridgeViewController {
     }
 }
 
-/// Give Capacitor Share a local file URL for a simulation download. The share sheet can read the
+/// Give Capacitor Share a local file URL for a file to share (src/shared/save-file.ts). The share sheet can read the
 /// file after prepare returns. The next export clears directories older than a day.
 @objc(ScanExportPlugin)
 public class ScanExportPlugin: CAPPlugin, CAPBridgedPlugin {
@@ -29,10 +29,10 @@ public class ScanExportPlugin: CAPPlugin, CAPBridgedPlugin {
     private static let maxBytes = 32 * 1024 * 1024
 
     @objc func prepare(_ call: CAPPluginCall) {
-        guard let name = call.getString("name"), name.utf8.count <= 185,
-              name.range(of: #"\A[A-Za-z0-9_-]{1,180}\.(glb|json)\z"#, options: .regularExpression) != nil,
+        guard let name = call.getString("name"), name.utf8.count <= 188,
+              name.range(of: #"\A[A-Za-z0-9_-]{1,180}\.(glb|json|geojson|las|svg|ifc|dxf|ply|sog|zip|md)\z"#, options: .regularExpression) != nil,
               let encoded = call.getString("base64") else {
-            call.reject("Invalid simulation export.")
+            call.reject("Invalid export.")
             return
         }
         queue.async {
@@ -61,7 +61,7 @@ public class ScanExportPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 call.resolve(["uri": file.absoluteString])
             } catch {
-                call.reject("The simulation file could not be prepared for sharing.")
+                call.reject("The file could not be prepared for sharing.")
             }
         }
     }

@@ -205,6 +205,17 @@ export function wsUrl(path: string): string {
   return resolveWsUrl(apiBase(), path, location)
 }
 
+/**
+ * Whether a file at `url` has to be read with the page's own `fetch`: an address on the Scan server, in a native shell.
+ * What loads an address by itself (an image, a link, a worker) sends no header, and the shell's sign-in is one, which
+ * its fetch adds (src/shared/shell-sign-in.ts). The login of a Companion Hub in front of the server takes nothing else
+ * (docs/operations/COMPANION_HUB.md). A browser's cookie goes along by itself.
+ */
+export function needsShellFetch(url: string): boolean {
+  const server = isNativeShell() ? apiBase() : ''
+  return server !== '' && url.startsWith(`${server}/`)
+}
+
 /** The `credentials` a request to `path` needs. Cookies cross to another origin only with `include`. */
 export function resolveApiCredentials(base: string): RequestCredentials {
   return base ? 'include' : 'same-origin'

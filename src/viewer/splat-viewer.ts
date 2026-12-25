@@ -18,6 +18,7 @@
  */
 import * as THREE from 'three'
 import type { SplatEdit, SplatEditSdf, SplatMesh } from '@sparkjsdev/spark'
+import { apiCredentials, needsShellFetch } from '../shared/api-base.ts'
 
 let sparkModule: typeof import('@sparkjsdev/spark') | undefined
 const sparkCuts = new WeakMap<THREE.Scene, { edit: SplatEdit; plane: SplatEditSdf }>()
@@ -77,6 +78,19 @@ export type SplatSource =
 
 let nextSplatId = 0
 
+/**
+ * A splat of the Scan server's in a native shell. Spark asks for an address in a worker of its own, and the shell's
+ * sign-in goes on the page's requests alone (`needsShellFetch`, src/shared/api-base.ts). So the page reads the file, and
+ * Spark takes it as a stream, a piece at a time, as it reads an address. A refusal is worded as Spark words one, which
+ * `isSplatAuthError` (./splat-budget.ts) reads.
+ */
+async function fetchSplat(url: string, address: string): Promise<{ stream: ReadableStream; streamLength: number }> {
+  const response = await fetch(url, { credentials: apiCredentials(), redirect: 'error' })
+  if (!response.ok) throw new Error(`Failed to fetch "${address}": ${response.status} ${response.statusText}`)
+  const file = await response.blob()
+  return { stream: file.stream(), streamLength: file.size }
+}
+
 /** Loads a splat and resolves once it's ready to render (or rejects on failure). */
 export async function loadSplat(source: SplatSource): Promise<LoadedSplat> {
   // Ordinary geometry and measurement can start before Spark's worker bundle is needed.
@@ -84,9 +98,11 @@ export async function loadSplat(source: SplatSource): Promise<LoadedSplat> {
   // The list shows this: an address's query or fragment can hold a signature or a key, so neither is part of the name.
   const address = source.kind === 'url' ? source.url.split(/[?#]/)[0]! : ''
   const label = source.kind === 'url' ? (address.split('/').pop() || address) : source.fileName
-  const mesh = source.kind === 'url'
-    ? new SplatMesh({ url: source.url })
-    : new SplatMesh({ fileBytes: source.fileBytes, fileName: source.fileName })
+  const mesh = new SplatMesh(source.kind === 'file'
+    ? { fileBytes: source.fileBytes, fileName: source.fileName }
+    : needsShellFetch(source.url)
+      ? { ...await fetchSplat(source.url, address), fileName: label }
+      : { url: source.url })
   mesh.name = `splat: ${label}`
   try {
     await mesh.initialized

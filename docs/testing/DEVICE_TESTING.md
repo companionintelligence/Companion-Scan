@@ -448,9 +448,9 @@ own: Checklist E.
 Rows S1 to S4 check on the phone what the tests read in the code and run against stand-ins. The app keeps its session in
 the Keychain, bound to this phone (`ScanKeychainPlugin.swift`, `src/shared/shell-session-store.ts`;
 `tests/unit/node/shell_session_keychain.test.ts`, `tests/unit/node/mobile_shell_config.test.ts`), and moves there a token
-an older build kept in `localStorage`. It signs in with a state of its own (`tests/unit/node/shell_sign_in.test.ts`). A
-picture, a download link or a socket carries a URL token of five minutes, never the session
-(`tests/unit/node/url_token.test.ts`). The rows need a Scan server with sign-in on (`PORTAL_OIDC_ENABLED` on and
+an older build kept in `localStorage`. It signs in with a state of its own (`tests/unit/node/shell_sign_in.test.ts`). It
+reads the editor's pictures and downloads with the session in a header (`tests/unit/node/editor_hub_login.test.ts`). A
+socket carries a URL token of five minutes, never the session (`tests/unit/node/url_token.test.ts`). The rows need a Scan server with sign-in on (`PORTAL_OIDC_ENABLED` on and
 `OIDC_ISSUER_URL` set), updated with this build (`mobile/README.md`, *Companion Account sign-in*), and the Web Inspector
 console as above. None has run on a device.
 
@@ -459,7 +459,7 @@ console as above. None has run on a device.
 | S1 | Tap Sign in with Companion Account and finish the sign-in. Run `localStorage.getItem('companion-scan-shell-session')`, then `await Capacitor.Plugins.ScanKeychain.get({ key: 'companion-scan-shell-session' })`. Quit the app fully, relaunch it, and read the Sign-in row again | The sheet closes by itself and the Sign-in row reads "Signed in." The first command gives `null`. The second gives `{ value }`, and `JSON.parse(value)` holds `server`, the Scan server's address, and `token`. After the relaunch the row still reads "Signed in." |
 | S2 | Install a build from before the Keychain store, which kept the token in `localStorage`, and sign in with it. Install this build over it without deleting the app, launch it, and run row S1's two commands | Still signed in, with no new sign-in: the Sign-in row reads "Signed in." `localStorage` gives `null`, and the Keychain holds the token, with this server |
 | S3 | After row S1, make an encrypted backup of the phone in Finder, or an iCloud backup, and restore it to a second iPhone. Open the app there | The app's Places and its saved Scan server came back with the backup, and the Sign-in row offers sign-in again: the session did not come with them. If the app or its Places did not come back (a restore does not download a development build again), the row shows nothing: record it as blocked |
-| S4 | Open a scan in the editor that has a LAS, floor-plan or splat download. Wait more than 5 minutes, then tap one of its download links | The file opens or downloads in the phone's browser, which the app hands any address outside it to, and the server sends it rather than a `401`: the tap signed the link afresh, since any URL token the link was given has lapsed by then. The Web Inspector's network list shows a `POST /authenticate/url-token` at the tap |
+| S4 | Open a scan in the editor that has a LAS, floor-plan or splat download. Wait more than 5 minutes, then tap one of its download links | "Preparing file…" shows, then the share sheet opens with the file, and Save to Files keeps it whole. For a file over 32 MiB the app says that your browser downloads it, and it does, without a `401`: the app signed its address at the tap. The Web Inspector's network list shows a `POST /authenticate/url-token` for that one alone |
 
 Row S4 applies to the Android app too: run it there after row 11 of Checklist E.
 

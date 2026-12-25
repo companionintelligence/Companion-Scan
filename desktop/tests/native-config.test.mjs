@@ -29,6 +29,16 @@ test('the desktop app opens the editor, from a bundle of its own built without t
   assert.equal(path.resolve(here, '../src-tauri', config.build.frontendDist), path.resolve(here, '../dist'), 'desktop/dist, not the web build in dist/');
 });
 
+test('the window is made by the app, which on macOS lets the editor save a file', async () => {
+  const main = (await readFile(path.join(here, '../src-tauri/src/main.rs'), 'utf8')).replace(/\/\/.*$/gm, '');
+  // Tauri makes a window it finds in the config before the app can give it a download handler, so the two go together:
+  // with one alone there would be no window, or two.
+  assert.equal(config.app.windows[0].create, false);
+  const made = main.slice(main.indexOf('WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?;'));
+  assert.match(made, /^WebviewWindowBuilder[^\n]+\n\s*#\[cfg\(target_os = "macos"\)\]\n\s*let window = window\.on_download\(\|_webview, _event\| true\);\n\s*window\.build\(\)\?;/);
+  assert.match(await readFile(path.join(here, '../src-tauri/Info.plist'), 'utf8'), /<key>NSDownloadsFolderUsageDescription<\/key>\s*<string>[^<]+<\/string>/);
+});
+
 test('the editor\'s style attributes run under the policy, and its font comes from the app', async () => {
   const csp = config.app.security.csp;
   // A nonce in style-src switches 'unsafe-inline' off, and with it every style attribute the pages use.

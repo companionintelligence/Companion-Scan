@@ -178,7 +178,7 @@ test('the desktop editor reads every scan file through the rule, and nothing els
     ['the splat state on selection', /const resp = await fetchScanFile\(splatManifestUrl\(scan\)\)/],
     ['the floor plan manifest, in the panel and on the room map', /readFloorPlanManifest\(scan, \(url\) => fetchScanFile\(url, \{ cache: 'no-cache' \}\)\)/],
     ['the floor plan file', /readArtifact<unknown>\(floorPlanJsonUrl\(scan, manifest\.value\.createdAt \|\| 'ok'\), \(url\) => fetchScanFile\(url\)\)/],
-    ['the drawing', /signedMediaUrl\(scanFilePath\(floorPlanSvgUrl\(scan, view\.planVersion\), scanAccess\(\)\), accessToken\)/],
+    ['the drawing', /pictureUrl\(scanFilePath\(floorPlanSvgUrl\(scan, view\.planVersion\), scanAccess\(\)\), accessToken\)/],
     ['the shared plan download authorization', /const authorize = \(path: string\) => signedHref\(scanFilePath\(path, scanAccess\(\)\), accessToken\)/],
     ['the drawing\'s download', /svgLink\.href = authorize\(floorPlanSvgUrl\(plan\.scan, plan\.version\)\)/],
     ['the plan\'s download', /jsonLink\.href = authorize\(floorPlanJsonUrl\(plan\.scan, plan\.version\)\)/],

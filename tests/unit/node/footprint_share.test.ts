@@ -14,10 +14,10 @@ import {
   downloadFiles, helperLink, jobWatcher, keysInForce, linkMember, linkToken, placeWorld, queueFullWaitMs, roleLink, serverBase, stoppedKeys,
   WATCH_MISSES, type PlaceShare, type WatchedJob,
 } from '../../../src/project/share-model.ts'
-import { downloadFile } from '../../../src/shared/download-file.ts'
 import { helperPlace, placeSearch } from '../../../src/shared/place-link.ts'
 import { shareText, type ShareEnv } from '../../../src/shared/share-text.ts'
 import { contextText } from '../../../src/ui/fp/camera-copy.ts'
+import { downloadFile } from '../../../src/ui/fp/download-file.ts'
 import * as words from '../../../src/ui/fp/share-copy.ts'
 import type { WorldJob, WorldMember, WorldProject } from '../../../src/world/types.ts'
 

@@ -1,8 +1,9 @@
 /**
  * The toast (the design's section 5): bottom centre, 12 px above the pinned button or bar, a 20 px icon by type, the
  * words, and at most one action (Undo, Open). It stays 4 s, or 8 s with an action, and the clock stops while a finger
- * is on it or focus is inside it. One at a time: a new toast replaces the one showing. It is never used for a
- * problem that needs a decision; that is the confirm sheet or an error card.
+ * is on it or focus is inside it. One that names something still going on (`stays`) is taken away by whoever showed it.
+ * One at a time: a new toast replaces the one showing. It is never used for a problem that needs a decision; that is the
+ * confirm sheet or an error card.
  *
  * The words are announced through a polite live region (`role="status"`), so a screen reader hears each toast as it
  * appears: the one that stays on the page, or over a modal dialog one inside it (below).
@@ -28,6 +29,8 @@ export interface ToastOptions {
   action?: { label: string, run: () => void }
   /** The pinned button or bar to sit 12 px above, in place of the one found on the page. */
   above?: Element
+  /** It has no clock: what it names is still going on, and `dismiss` or the next toast ends it. */
+  stays?: boolean
   /** Called once the toast has gone, by any route: `acted` when its action was pressed. */
   onDismiss?: (acted: boolean) => void
 }
@@ -140,6 +143,7 @@ export function showToast(doc: Document, options: ToastOptions, clock: ToastCloc
   let held = 0
   let gone = false
   const start = (): void => {
+    if (options.stays) return
     startedAt = clock.now()
     timer = clock.setTimeout(() => handle.dismiss(), remaining)
   }

@@ -9,7 +9,9 @@
  *   (src/shared/url-token.ts signedWsUrl).
  *
  * Those stop after {@link REFUSED_IN_A_ROW} refusals in a row. The http page says why once. A server that is away is
- * asked again every time as before. So is any other page, which a later sign-in or restart may let in.
+ * asked again every time as before. So is any other page, which a later sign-in or restart may let in. An app behind a
+ * Companion Hub's login is one: that login turns its stream away on every try (docs/operations/COMPANION_HUB.md), and
+ * asking again is how the editor notices that the sign-in has ended.
  */
 
 /** Refusals in a row that stop the asking: one could be a server that was starting. */
@@ -23,7 +25,7 @@ export const LIVE_NEEDS_HTTPS =
 export interface StreamClosed {
   /** The stream opened before it closed. */
   opened: boolean
-  /** The server answered /health once it had closed (a proxy's 502 or more is no answer). */
+  /** The server answered /health once it had closed. A proxy's 502 or more is no answer, nor is a login that asks an app for a sign-in. */
   answers: boolean
 }
 
