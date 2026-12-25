@@ -831,7 +831,7 @@ test.describe('editor inventory fixes with a loaded world', () => {
     await expect(page.locator('#sensenova-section')).not.toContainText('/srv/out')
   })
 
-  test('a video the server hasn\'t built offers no tagged GLB, which comes once a reconstruction has built it', async ({ page }) => {
+  test('a video the server hasn\'t built offers no tagged GLB, which comes once the server has made its GLB', async ({ page }) => {
     const video = { source: 'video-ingest', status: 'processing', sessionId: undefined, layerIndex: [] }
     await openEditor(page, { scan: video })
     await openScanPanel(page)
@@ -839,13 +839,26 @@ test.describe('editor inventory fixes with a loaded world', () => {
     await expect(tagged).toBeHidden()
     await expect(tagged).not.toHaveAttribute('href')
 
-    const built = {
+    // LingBot-Map writes its cloud beside the scan (<name>.lingbot.glb), not the scan's GLB, so the server keeps the
+    // scan 'processing' and still answers the tagged GLB with 404.
+    const cloud = {
       jobId: 'job-lingbot', worldId: 'world-inventory', type: 'lingbot-map-reconstruct', status: 'completed', scanId: 'scan-a',
       capabilities: [], createdAt: NOW, updatedAt: NOW,
     }
     await page.unrouteAll({ behavior: 'ignoreErrors' })
-    await openEditor(page, { scan: video, jobs: [built] })
+    const events: { send?: (event: unknown) => void } = {}
+    await page.routeWebSocket('**/events', (ws) => { events.send = (event) => ws.send(JSON.stringify(event)) })
+    const changes: FixtureChanges = { scan: video, jobs: [cloud] }
+    await openEditor(page, changes)
     await openScanPanel(page)
+    await expect(tagged).toBeHidden()
+
+    // The COLMAP solve writes the scan's GLB and the server calls the scan ready. The open section offers the file then.
+    const solve = { ...cloud, jobId: 'job-colmap', type: 'colmap-poses' }
+    changes.scan = { ...video, status: 'ready' }
+    changes.jobs = [cloud, solve]
+    await expect.poll(() => events.send !== undefined).toBe(true)
+    events.send!({ type: 'world-job-update', job: solve })
     await expect(tagged).toBeVisible()
     await expect(tagged).toHaveAttribute('href', /\/worlds\/inventory-fixture\/scans\/scan-a\/tagged\.glb/)
   })

@@ -32,9 +32,10 @@ A detected interpreter alone cannot establish that weights are ready.
    [signed-in test](../../tests/unit/server/scan_tags.test.ts) exercises both
    paths. Use the session [mask download](grounded-sam2.md#http-and-output)
    for unplaced masks, per-image review and full-resolution silhouettes. A
-   video or photos the server hasn't built yet has no GLB to tag, so the link
-   waits until a reconstruction has made one
-   ([editor test](../../tests/mock-editor-inventory.spec.ts)).
+   video or photos the server hasn't built yet has no GLB to tag. **Download
+   tagged GLB** and the located downloads wait until the server has made the
+   scan's GLB. A LingBot-Map cloud doesn't count, as it is a layer beside the
+   GLB ([editor test](../../tests/mock-editor-inventory.spec.ts)).
 4. For one object, use [Export one object (GLB)](object-mesh.md).
    Match `scene.extras.companionScan.objectId` to `observations3D[].meshInputId`
    even when the parent node was merged with a capture tag.
