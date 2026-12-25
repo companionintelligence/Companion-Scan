@@ -1,6 +1,5 @@
 /** Account pairing is separate from the editor's QR codes for opening or sharing a Place. */
 import { apiBase, apiCredentials, apiUrl, isCapacitorShell, isDesktopShell } from '../shared/api-base.ts'
-import { portalTransport } from '../shared/portal-http.ts'
 import { systemBrowser } from '../shared/shell-sign-in.ts'
 import { fpButton } from './fp/button.ts'
 import { icon, lucideIcon } from './icons.ts'
@@ -45,23 +44,6 @@ export async function pairingEnabled(doc: Document): Promise<boolean> {
   }
 }
 
-/**
- * Whether a phone app can sign in at its server with a QR or a code. Pairing brings no sign-in of the phone's, not even
- * one it holds (installShellSession in ../shared/shell-sign-in.ts), so this asks without one too. A server with its
- * sign-in off has no such route, and a Companion Hub's login answers in its place. No answer says neither, so the choices
- * stay, as they do with no server yet: a QR names its own.
- */
-export async function phoneCanPair(): Promise<boolean> {
-  const server = apiBase()
-  if (!isCapacitorShell() || !server) return true
-  try {
-    const answer = await portalTransport({ pinned: true, timeoutMs: 8000 })({ url: `${server}/authenticate/pair/status`, method: 'GET' })
-    return answer.status === 200 && (answer.body as { enabled?: unknown } | null)?.enabled === true
-  } catch {
-    return true
-  }
-}
-
 /** Only used after a positive sign-in status. The destination never inherits a Place, token or query string. */
 export function pairLink(doc: Document, compact = false): HTMLElement | null {
   const page = pairPage(doc)
@@ -90,7 +72,7 @@ export function pairLink(doc: Document, compact = false): HTMLElement | null {
     entry = link
   }
   entry.className = 'cs-btn cs-pair'
-  entry.title = 'Show a sign-in QR code for a phone or headset'
+  entry.title = 'Sign in a phone, a headset or another browser'
   entry.innerHTML = icon('qr', { size: '22px' })
   if (compact) {
     entry.classList.add('cs-pair-icon')

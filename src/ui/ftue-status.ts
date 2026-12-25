@@ -23,12 +23,15 @@ import { SIGN_IN_HREF, signInHref } from '../shared/sign-in-link.ts'
 import { shellSignedIn } from '../shared/shell-sign-in.ts'
 import { signOut } from '../shared/sign-out.ts'
 import { serverAnsweredAt } from '../project/server-problem.ts'
+import { accountAfter } from './account-chip.ts'
+import { otherSignIns } from './scan-pair.ts'
 import { openScanPairDialog } from './scan-pair-dialog.ts'
 import { headsetGuidance } from './platform-advice.ts'
 import { enterCodeLink, ENTER_CODE_LABEL, isGuestLink, pairLink, SCAN_QR_LABEL, scanPairButton } from './pair-entry.ts'
-import { mountServerForm } from './server-setting.ts'
+import { checkServer, mountServerForm } from './server-setting.ts'
 import { ACCOUNT_MANAGEMENT_URL, openInAppSheet, openLegalNotices } from './legal-notices.ts'
 import { keepRunInNewTab } from '../shared/app-launch.ts'
+import { serverProblemText } from './fp/problem-copy.ts'
 import { openPortalSignIn, openSignOutResult } from './portal-sign-in-dialog.ts'
 import { ensureShellStyles } from './shell-dialog.ts'
 
@@ -48,7 +51,10 @@ export interface EngineStatus {
 
 export interface SignInStatus {
   enabled: boolean
-  /** A session the server accepts: a browser's cookie, or a shell's token (its own sign-in's, or the Portal's). */
+  /**
+   * A session the server accepts: a browser's cookie, or a shell's token (its own sign-in's, or the Portal's). With
+   * sign-in off at the server, a shell's Portal sign-in for that server, which a Companion Hub's login lets it in by.
+   */
   signedIn?: boolean
   /** Set after a shell sign-in that did not finish. The control shows it and still starts another try. */
   problem?: string
@@ -62,6 +68,8 @@ export interface FtueSnapshot {
   memory: MemoryStatus | typeof SIGNED_OUT | null
   engine: EngineStatus | null
   signIn: SignInStatus | null
+  /** The server's host, when a login in front of it asks first, as a Companion Hub's does. None of the three answers then. */
+  behind?: string
 }
 
 export interface FtueRow {
@@ -93,7 +101,7 @@ export interface FtueRow {
  */
 export interface ShellServer {
   origin: string | null
-  /** Phone apps can read a QR code even before a first Scan server has been saved. */
+  /** Phone apps can read a QR code even before a first Scan server has been saved. False where none can work there. */
   phone?: boolean
 }
 
@@ -115,7 +123,9 @@ export function ftueRows(s: FtueSnapshot, shell?: ShellServer, offerCode = false
   if (shell) return shellRows(s, shell)
   // Nothing answered, which is what the static public site always sees. One plain
   // row says more than three that each read "Status unavailable."
-  if (!s.memory && !s.engine && !s.signIn) return [{ label: 'Server', text: NO_SERVER }]
+  if (!s.memory && !s.engine && !s.signIn) {
+    return s.behind ? [asksRow(s.behind), { link: { href: '', text: 'Sign in' } }] : [{ label: 'Server', text: NO_SERVER }]
+  }
   const signIn = signInRow(s.signIn)
   if (offerCode && signIn.link && !s.signIn?.problem) {
     signIn.link.text = 'Sign in'
@@ -151,9 +161,15 @@ function serverRows(s: FtueSnapshot, shell: ShellServer): FtueRow[] {
   const host = new URL(shell.origin).host
   const change = { action: 'server', text: 'Change' } as const
   if (!s.memory && !s.engine && !s.signIn) {
+    if (s.behind) return [{ ...asksRow(s.behind), control: change }, signInRow({ enabled: true })]
     return [{ label: 'Server', text: `${host} did not answer. Sign-in, saved projects and object labels need it.`, control: change }]
   }
   return [{ label: 'Server', text: host, control: change }, memoryRow(s.memory), modelRow(s.engine), shellSignInRow(s.signIn)]
+}
+
+/** Home says the same of the same server (./fp/problem-copy.ts). */
+function asksRow(host: string): FtueRow {
+  return { label: 'Server', text: serverProblemText({ kind: 'sign-in' }, host) }
 }
 
 /** A signed-in app offers account deletion on the row that says so, by the link Legal notices has (App Review 5.1.1(v)). */
@@ -279,8 +295,8 @@ export async function fetchFtueSnapshot(fetchFn: typeof fetch = fetch): Promise<
 }
 
 async function toSignIn(enabled: boolean, fetchFn: typeof fetch): Promise<SignInStatus> {
-  if (!enabled) return { enabled }
-  const signedIn = isNativeShell() ? await shellSignedIn(fetchFn) : await browserSignedIn(fetchFn)
+  const signedIn = !enabled ? (await accountAfter('off')).state === 'signed-in'
+    : isNativeShell() ? await shellSignedIn(fetchFn) : await browserSignedIn(fetchFn)
   return signedIn ? { enabled, signedIn: true } : { enabled }
 }
 
@@ -402,7 +418,13 @@ export async function renderFtueStatus(
   const shell: ShellServer | undefined = isNativeShell()
     ? { origin: apiBase() || null, phone: isCapacitorShell() && !isGuestLink(list.ownerDocument) }
     : undefined
-  const snapshot = shell && !shell.origin ? { ...NOTHING_ANSWERED } : await fetchFtueSnapshot(fetchFn)
+  let snapshot: FtueSnapshot = { ...NOTHING_ANSWERED }
+  const origin = shell ? shell.origin : globalThis.location?.origin
+  if (origin) {
+    const [read, check, { pair }] = await Promise.all([fetchFtueSnapshot(fetchFn), checkServer(origin, fetchFn), otherSignIns()])
+    snapshot = check === 'redirected' ? { ...read, behind: new URL(origin).host } : read
+    if (shell && !pair) shell.phone = false
+  }
   if (problem && snapshot.signIn?.enabled && !snapshot.signIn.signedIn) snapshot.signIn.problem = problem
   drawFtueRows(list, ftueRows(snapshot, shell, !shell && !isGuestLink(list.ownerDocument)))
   if (snapshot.signIn?.enabled) {
@@ -411,7 +433,7 @@ export async function renderFtueStatus(
     if (entry && action) action.after(entry)
   }
   const redraw = () => { void renderFtueStatus(list, fetchFn) }
-  wireShellSignIn(list, redraw)
+  wireSignIn(list, redraw, snapshot.behind !== undefined)
   wireServerControl(list, redraw)
   wireSignOut(list, redraw)
   list.querySelector('button.ftue-control[data-action="legal"]')?.addEventListener('click', () => { openLegalNotices() })
@@ -452,13 +474,16 @@ function wireServerControl(list: HTMLElement, redraw: () => void): void {
  * In a shell the sign-in control opens the Companion Account screen, which signs in at the
  * Portal with a code (src/ui/portal-sign-in-dialog.ts), and offers the server's own sign-in
  * when the Portal cannot be used. Its href would open the server's page inside the shell,
- * where the session cannot follow.
+ * where the session cannot follow. In a browser the href is the server's own sign-in, except
+ * `behind` another login: that one shows itself once the page loads again.
  */
-function wireShellSignIn(list: HTMLElement, redraw: () => void): void {
-  if (!isNativeShell()) return
+function wireSignIn(list: HTMLElement, redraw: () => void, behind: boolean): void {
+  const shell = isNativeShell()
+  if (!shell && !behind) return
   list.querySelector<HTMLAnchorElement>('a.ftue-signin')?.addEventListener('click', (event) => {
     event.preventDefault()
-    openPortalSignIn({ onChange: redraw })
+    if (shell) openPortalSignIn({ onChange: redraw })
+    else list.ownerDocument.defaultView?.location.reload()
   })
 }
 

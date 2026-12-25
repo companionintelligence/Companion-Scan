@@ -215,7 +215,7 @@ function keepServer({ scan, token }: { scan: string, token: string | null }): vo
   if (token === null) return
   localStorage.setItem('companion-scan-portal-session', JSON.stringify({
     portal: 'https://portal.example.test', accessToken: token, refreshToken: 'made-up-refresh', expiresAt: Date.now() + 86_400_000,
-    device: 'urn:ci:device:made-up-hub', scan,
+    device: 'urn:ci:device:made-up-hub', scan, account: 'Ada',
   }))
 }
 

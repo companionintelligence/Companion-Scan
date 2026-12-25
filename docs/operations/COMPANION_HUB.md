@@ -87,8 +87,8 @@ Hub turns the token away. A phone or a Quest takes that for no answer, so update
 A typed address cannot pass the Hub's login by itself. The app asks it for `/health` with no token. When
 the answer is a redirect, something in front of the server wants a sign-in, so the app says **Sign in to
 connect** and offers **Sign in with Companion Account**. It does not follow the redirect, and it sends the
-token only to a server the Portal named. When the sign-in ends later, Home and Settings on a phone, and the
-editor, say that the server asks you to sign in again.
+token only to a server the Portal named. When the sign-in ends later, Home, Settings, **Help and tips** and
+**Check capture setup** on a phone, and the editor, say that the server asks you to sign in again.
 
 An address that a page loads by itself carries no header. So in an app the editor reads its photos, floor
 plans, trained splats and downloads itself, with the token, and then shows or saves them. The desktop app
@@ -97,13 +97,23 @@ the person's browser, where the Hub asks for a sign-in first. A browser still lo
 address (`tests/unit/node/editor_hub_login.test.ts`, `tests/mock-editor-hub-login.spec.ts`).
 
 **Settings > Account** in the phone and desktop apps says which account the app uses for that server and has
-**Sign out**, with Scan's own sign-in on or off. A phone offers a QR and a code there only where the server can
-take one, so not behind the Hub's login. To use another account there, sign out and sign in again.
+**Sign out**, with Scan's own sign-in on or off. So does **Account** in the editor
+(`tests/mock-editor-hub-login.spec.ts`). **Check capture setup** names that account too. **Help and tips** says
+that the app is signed in. To use another account there, sign out and sign in again.
+
+The phone and desktop apps ask the server which other ways to sign in work there, with no token
+(`otherSignIns` in `src/ui/scan-pair.ts`). The Hub's login sends that question to another page. The apps then
+offer no QR, no code and no sign-in of the server's own, in Settings or anywhere else.
 
 A browser gets through the login with a cookie, which the login gave it. The check of `/health` behind Home and
-Settings carries that cookie too. When the browser's session at the Hub ends, both say that the server asks you
-to sign in again. **Sign in** then loads the page again, which leads through the Hub's login. An address that a
-person typed is asked with no cookie and no token (`tests/unit/node/server_setting.test.ts`).
+Settings carries that cookie too. When the browser's session at the Hub ends, Home, Settings, **Help and tips**
+and **Check capture setup** say that the server asks you to sign in again. **Sign in** then loads the page
+again, which leads through the Hub's login. An address that a person typed is asked with no cookie and no token
+(`tests/unit/node/server_setting.test.ts`).
+
+With Scan's own sign-in on, a browser there has **Sign in another device**. Behind the Hub's login that page
+sends a phone or a headset to the Companion Account. Its letters and its QR are for another browser that is
+through the Hub's login too. The QR shows only when you ask for it (`tests/mock-qr-sign-in.spec.ts`).
 
 With Scan's own sign-in off, the server cannot check the token and counts it as no token. The app may then
 do what anyone past the Hub's login may do there
@@ -118,8 +128,9 @@ Quest need Scan's own sign-in to be on, and say so when it is off. Saving a scan
 
 `tests/unit/node/footprint_hub_login.test.ts` runs each row of the table in the Android, iOS and desktop
 apps, against a stand-in for the Hub's login and the Portal. In each row it then opens Settings in those apps,
-and behind the login it opens Settings in a browser too. Behind that login it also saves a scan on this server
-with sign-in off, lists it and opens its Place.
+and behind the login it opens Settings in a browser too. With both defaults it does the same with **Help and
+tips** and **Check capture setup**, signed in and signed out. Behind that login it also saves a scan on this
+server with sign-in off, lists it and opens its Place.
 `tests/unit/server/server_core_world_access.test.ts` holds what the token opens on the server.
 For the Quest app, `HubLoginTest.kt` in `meta/app/src/test/` finds a server behind a stand-in for the Hub's
 login, then sends, saves and deletes a scan there. `tests/unit/server/quest_hub_login.test.ts` holds what this
@@ -128,7 +139,8 @@ server answers the same requests.
 The Hub's login still stops these:
 
 - **Pairing with a QR or a code, and the server's own sign-in, in an app.** Their requests carry no Portal
-  token. **Scan QR** and **Enter code** on the Quest are such a pairing, so choose **Use phone** there.
+  token, so the phone and desktop apps leave them out there. **Scan QR** and **Enter code** on the Quest are such
+  a pairing, so choose **Use phone** there.
 - **The editor's live connections, in an app.** The editor hears at once of a new scan, a change made on
   another device and a finished job over a WebSocket (`/events`). A page can't give one an `Authorization`
   header, so the Hub turns it away (`tests/mock-editor-hub-login.spec.ts`). The URL token that Scan takes

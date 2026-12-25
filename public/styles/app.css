@@ -4890,8 +4890,10 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
   width: min(46vw, 46rem, max(21rem, 100dvh - 16rem), max(12rem, 100dvh - 7rem));
   align-self: start;
 }
+/* Behind another login the letters stand alone until a QR is asked for. */
+.page-pair aside:has(#qr-zoom[hidden]) { width: min(100%, 21rem); align-self: center; }
+.page-pair #qr-zoom:not([hidden]) { display: block; }
 .page-pair #qr-zoom {
-  display: block;
   width: 100%;
   padding: 0;
   border: 0;
@@ -4950,6 +4952,7 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
 @media (max-width: 740px) {
   .page-pair main { grid-template-columns: minmax(0, 1fr); padding-top: 1rem; }
   .page-pair aside { width: min(100%, 32rem, max(12rem, 100dvh - 11rem)); grid-row: 1; margin-bottom: 1.5rem; }
+  .page-pair main:has(#guarded:not([hidden])) aside { grid-row: auto; margin-block: 1.5rem 0; }
   .page-pair ol { margin-top: 1rem; font-size: 1rem; }
   .page-pair li { margin-block: .85rem; }
   .page-pair header { gap: .3rem 1rem; }

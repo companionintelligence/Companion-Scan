@@ -35,6 +35,7 @@ import { loadPortalSession, portalSession, type TokenPair } from '../../shared/p
 import { closeBrowserSheet, systemBrowser } from '../../shared/shell-sign-in.ts'
 import { headsetGuidance } from '../platform-advice.ts'
 import { phonePairChoices } from '../pair-entry.ts'
+import type { OtherSignIns } from '../scan-pair.ts'
 import { CHECK_TEXT, checkServer } from '../server-setting.ts'
 import { approvalAddress, CODE_PROBLEM_TEXT, countdownText, ENDED_TEXT, SCAN_CHECK_TEXT, SCAN_PROBLEM_TEXT } from '../portal-sign-in-dialog.ts'
 import { serverHost } from '../../capture/keyframe-consent.ts'
@@ -166,8 +167,8 @@ export interface SignInPageOptions {
   onTypeAddress: () => void
   /** No server yet?: the sheet that says how to get one. */
   onNoServer: () => void
-  /** ServerSignInOptions's, for the server in use: a sign-in QR for it can't work either, so none is offered. */
-  redirected?: boolean
+  /** A sign-in QR can't work at the server in use (otherSignIns, ../scan-pair.ts), so none is offered. */
+  noQr?: boolean
 }
 
 interface ReturnHandle { remove?: () => unknown }
@@ -230,7 +231,7 @@ export function openSignInPage(options: SignInPageOptions): PageHandle {
 
   // Only the phone has a separate camera action. Close the page first so a poll
   // returning during QR sign-in cannot replace the session the person chooses.
-  const qr = headset || options.redirected ? undefined : phonePairChoices(doc, apiBase() || undefined, () => {
+  const qr = headset || options.noQr ? undefined : phonePairChoices(doc, apiBase() || undefined, () => {
     page.close()
     // A stored account can skip follow() entirely, leaving an old code behind.
     // Forget just that attempt, never the account or a newer sign-in.
@@ -515,6 +516,11 @@ export interface ServerSignInOptions {
    * the account is the one way offered, and the sheet says why.
    */
   redirected?: boolean
+  /**
+   * What else than the account signs in there, all of it unless said. Behind a Companion Hub's login nothing does, also
+   * when that login lets the account through and it is Scan that refuses it.
+   */
+  others?: OtherSignIns
 }
 
 /** A02b: a typed server with sign-in on asks first. Its host under the title, the account first, its own sign-in second. */
@@ -530,7 +536,8 @@ export function openServerSignInSheet(options: ServerSignInOptions): SheetHandle
     chosen = true
     sheet.close()
   }
-  const others = options.redirected ? [] : [...phonePairChoices(doc, options.server.origin, closeForPairing), instead]
+  const works = options.redirected ? { pair: false, server: false } : options.others ?? { pair: true, server: true }
+  const others = [...(works.pair ? phonePairChoices(doc, options.server.origin, closeForPairing) : []), ...(works.server ? [instead] : [])]
   const sheet = openSheet(doc, {
     title: (options.redirected ? SIGN_IN_COPY.signInFirst : SIGN_IN_COPY.serverAsks)(options.server.name),
     body: [host, why],

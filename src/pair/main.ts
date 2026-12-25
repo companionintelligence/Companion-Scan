@@ -24,6 +24,8 @@ let expires = 0
 let timer = 0
 let poll = 0
 let turn = 0
+/** Another login is in front of this server, so a QR can't sign an app in (behindLogin). */
+let guarded = false
 const restart = recipient ? '/pair.html?enter=1' : mode === 'quick' ? '/pair.html' : '/pair.html?mode=' + mode
 
 // Resize the same SVG in place. A second tab or a page navigation would
@@ -86,6 +88,30 @@ async function signInOn(): Promise<boolean> {
   }
 }
 
+/**
+ * Whether another login is in front of this server, as a Companion Hub's is. This page is past it, with a cookie. An app
+ * that has read a QR has nothing for it yet and is sent to its sign-in page instead, so this asks as that app does.
+ */
+async function behindLogin(): Promise<boolean> {
+  try {
+    const response = await fetch('/authenticate/pair/status', {
+      credentials: 'omit', cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(10_000),
+    })
+    return response.type === 'opaqueredirect'
+  } catch {
+    return false
+  }
+}
+
+/** What to do on the other device. Without a `code` on this page, behind another login, only the way into an app is left. */
+function steps(code: boolean) {
+  get('steps').hidden = false
+  for (const id of ['by-qr', 'by-webxr']) get(id).hidden = guarded
+  for (const id of ['guarded', 'by-account']) get(id).hidden = !guarded
+  get('by-letters').hidden = !guarded || !code
+  for (const id of ['keep', 'confirmation']) get(id).hidden = !code
+}
+
 function stop(cancel = false) {
   turn++
   window.clearTimeout(poll)
@@ -100,8 +126,11 @@ function stop(cancel = false) {
 function failure(status: unknown) {
   stop()
   if (status === 401 && !recipient) {
-    show('Sign in on this computer', 'Sign in once to show a QR code. Then you can sign in your phone or headset without typing your password there.')
-    action('Sign in to show QR code', '/authenticate/oidc?redirect=' + encodeURIComponent(restart), true)
+    show('Sign in on this computer', guarded
+      ? 'Sign in once to show a code for another browser. An app needs no code from this computer.'
+      : 'Sign in once to show a QR code. Then you can sign in your phone or headset without typing your password there.')
+    if (guarded) steps(false)
+    action(guarded ? 'Sign in to show a code' : 'Sign in to show QR code', '/authenticate/oidc?redirect=' + encodeURIComponent(restart), true)
     get('enter').hidden = false
     return
   }
@@ -153,7 +182,10 @@ function waiting() {
 
 async function start() {
   const sequence = turn
-  const result = await (await request('start', mode === 'quick' ? {} : { mode })).json()
+  const started = request('start', mode === 'quick' ? {} : { mode })
+  started.catch(() => {})
+  guarded = await behindLogin()
+  const result = await (await started).json()
   if (mode !== 'quick' && result.mode !== mode) return failure(426)
   if (turn !== sequence) return
   const { invite, userCode, expiresIn, email } = result
@@ -170,11 +202,21 @@ async function start() {
   if (mode !== 'quick') get('confirmation').textContent = 'Compare the new letters on both screens, then approve ' + (mode === 'portal' ? 'in CI-Portal.' : 'on the Scan server.')
   // Manual entry belongs on the receiving device. A same-tab link to that
   // form would cancel the very code the user is trying to enter.
-  get('steps').hidden = get('invitation').hidden = false
+  steps(true)
+  get('invitation').hidden = false
+  zoom.hidden = guarded
   qr.innerHTML = qrCodeSvg(location.origin + '/pair.html#' + invite, { size: 640, label: 'One-time sign-in QR code' })
   get('fallback').textContent = userCode
   get('server').textContent = location.host
   action('Get a new code', restart)
+  if (guarded) {
+    get('letters-for').textContent = 'Letters for another browser'
+    // A browser that is past the login too can read the QR as well.
+    const reveal = action('Show a QR code for a browser', () => {
+      zoom.hidden = false
+      reveal.remove()
+    })
+  }
   countdown(expiresIn)
   let state = 'waiting'
   const watch = async () => {

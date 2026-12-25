@@ -754,13 +754,13 @@ server: [docs/targets/server.md](docs/targets/server.md).
 
 ### First-run setup status and settings
 
-On a new phone choose **Sign in with Companion Account** or **Type the address**. In a configured app, open **Settings** and check **Your server**, **Naming things** and **Companion Memory**. Open **Details** under the server for a closer look. **Account** appears when sign-in is enabled. [First run](tests/mock-footprint-first-run.spec.ts) · [Settings](tests/mock-footprint-settings.spec.ts) · [Account](tests/mock-pair-entry.spec.ts)
+On a new phone choose **Sign in with Companion Account** or **Type the address**. In a configured app, open **Settings** and check **Your server**, **Naming things** and **Companion Memory**. Open **Details** under the server for a closer look. **Account** appears when sign-in is enabled, or when the app holds a Companion Account for that server. [First run](tests/mock-footprint-first-run.spec.ts) · [Settings](tests/mock-footprint-settings.spec.ts) · [Account](tests/mock-pair-entry.spec.ts)
 
 | Check | Read from | What to verify |
 |---|---|---|
 | Companion Memory | `GET /memory/status` | Check the connection independently of the Scan server. See [Hub setup](docs/operations/COMPANION_HUB.md). |
 | Model | `GET /health` (`model`, `engineLoadState`) | Check the server model and load state. [Quest photo tags](docs/targets/meta-quest.md#review-photo-tags) run on the headset independently. |
-| Sign-in | `GET /authenticate/status`, then `GET /authenticate/whoami` while sign-in is on | Confirm the current account before sending a scan. See the [sign-in tests](tests/unit/node/portal_device_sign_in.test.ts) and [mobile guide](mobile/README.md#companion-account-sign-in). |
+| Sign-in | `GET /authenticate/status`, then `GET /authenticate/whoami` while sign-in is on. While it is off, the Companion Account an app holds for that server | Confirm the current account before sending a scan. See the [sign-in tests](tests/unit/node/portal_device_sign_in.test.ts) and [mobile guide](mobile/README.md#companion-account-sign-in). |
 
 `engineLoadState: ready` means Ollama answered and a model was resolved. It does not mean a capture has run. The engine loads when the server starts. With `ollama` or `grounding-dino`, a load that failed is tried again when a capture comes, at least 10 s after it failed, so Ollama may start after the server does.
 
@@ -816,7 +816,9 @@ When Companion Hub hosts the scanner, the Hub fills the memory and inference val
 open and choose **Scan sign-in QR** on the phone or **Scan QR** on Quest. For manual entry,
 type the eight letters below the QR on the receiving device. With **Quick approval**, compare
 the six digits and approve on the computer. For **Scan server** or **CI-Portal** approval,
-compare the new letters and use the approval link. Repeat with a fresh QR for each device.
+compare the new letters and use the approval link. Repeat with a fresh QR for each device. On a
+[Companion Hub](docs/operations/COMPANION_HUB.md#how-the-apps-reach-scan-on-a-hub) you need no computer. Choose
+**Sign in with Companion Account** on the phone or **Use phone** on Quest.
 See [Quest sign-in](docs/targets/meta-quest.md#sign-in-and-scan) and [pairing tests](tests/mock-qr-sign-in.spec.ts).
 
 The sign-in endpoints (authorize, token, userinfo and JWKS) are not set by hand. The server reads them from CI-Portal's OpenID metadata, at `${OIDC_ISSUER_URL}/.well-known/openid-configuration` or, where CI-Portal serves it under its auth routes, at `${OIDC_ISSUER_URL}/api/auth/.well-known/openid-configuration`. It accepts the metadata only if its issuer is `OIDC_ISSUER_URL`, every endpoint is on that origin, and PKCE S256 is offered. The boot log says what it found. If neither location can be read, the server uses the usual `/api/auth/` paths and logs a warning. `PORTAL_OIDC_JWKS_URI` overrides the JWKS URL only.

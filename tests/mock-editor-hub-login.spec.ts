@@ -186,6 +186,22 @@ test('a phone app hands a corrected floor plan to the share sheet', async ({ pag
 })
 
 for (const app of ['desktop', 'phone'] as const) {
+  test(`the editor in the ${app} app names the account it holds, with Sign out, and Help says where`, async ({ page }) => {
+    await start({ admitsPage: app === 'desktop' })
+    await (app === 'desktop' ? actAsDesktop : actAsPhone)(page, hub)
+    await openPlace(page)
+    await page.locator('#editor-help-link').evaluate((link: HTMLElement) => link.click())
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toContainText('Open Account in the top bar, then tap your account.')
+    await expect(dialog).not.toContainText('There is no sign-in here now')
+    await dialog.getByRole('button', { name: 'Close' }).click()
+    await page.locator('#account-menu > summary').click()
+    await expect(page.locator('#account-say')).toHaveText('Signed in as Ada.')
+    await page.locator('#account-chip').click()
+    await expect(dialog).toContainText('Ada')
+    await expect(dialog.getByRole('button', { name: 'Sign out' })).toBeVisible()
+  })
+
   test(`once the sign-in has ended, the editor in the ${app} app asks for it`, async ({ page }) => {
     await start({ admitsPage: app === 'desktop' })
     await (app === 'desktop' ? actAsDesktop : actAsPhone)(page, hub, { signedIn: false })
@@ -197,6 +213,22 @@ for (const app of ['desktop', 'phone'] as const) {
     await expect(page.getByRole('dialog')).toContainText('Companion Account')
   })
 }
+
+test('an account that Scan itself refuses is asked for here: the server\'s own sign-in would be turned away', async ({ page }) => {
+  await start()
+  await actAsDesktop(page, hub)
+  // Scan's own sign-in is on, and answers what the Hub's login lets through.
+  for (const [path, status, json] of [[`/worlds/${HUB_SLUG}`, 401, {}], ['/authenticate/status', 200, { enabled: true }]] as const) {
+    await page.route((url) => url.origin === hub.origin && url.pathname === path, (route) =>
+      route.request().headers()['authorization'] === `Bearer ${HUB_TOKEN}` ? route.fulfill({ status, json }) : route.continue())
+  }
+  await page.goto(`/viewer.html?world=${HUB_SLUG}&mock=editor`)
+  const placeholder = page.locator('#viewer-placeholder')
+  await expect(placeholder).toContainText('only shows it to people who are signed in', { timeout: 30_000 })
+  await placeholder.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('dialog')).toContainText('Companion Account')
+  await expect(page.getByRole('dialog').getByRole('button', { name: /instead$/ })).toHaveCount(0)
+})
 
 test('nothing waits for a login that is slow to answer, and its answer still counts', async ({ page }) => {
   await start()

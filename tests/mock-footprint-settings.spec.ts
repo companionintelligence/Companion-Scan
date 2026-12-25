@@ -327,18 +327,24 @@ test.describe('Settings', () => {
 test.describe('Settings behind a Companion Hub\'s login', () => {
   // The page's service worker would send the reload itself, past the login that is stood in for here.
   test.use({ serviceWorkers: 'block' })
+  const LOGIN = 'https://hub.example.invalid/sign-in'
 
-  test('a browser asks with its cookie. Once that session ends, Home and Settings say so and Sign in loads the page through the login', async ({ page, context, baseURL }) => {
+  /** The login is in front of every path of the site. A request with its cookie passes, and any other is sent to its page. */
+  async function openPastLogin(page: Page, baseURL: string): Promise<void> {
     await scanServer(page)
-    const site = new URL(baseURL!).origin
-    const login = 'https://hub.example.invalid/sign-in'
-    // The login is in front of every path of the site. A request with its cookie passes, and any other is sent to its page.
+    const site = new URL(baseURL).origin
     await page.route((url) => url.origin === site, (route) => (
-      route.request().headers()['cookie']?.includes('made-up-hub-session') ? route.fallback() : route.fulfill({ status: 302, headers: { location: login } })
+      route.request().headers()['cookie']?.includes('made-up-hub-session') ? route.fallback() : route.fulfill({ status: 302, headers: { location: LOGIN } })
     ))
-    await context.addCookies([{ name: 'made-up-hub-session', value: '1', url: site }])
+    await page.context().addCookies([{ name: 'made-up-hub-session', value: '1', url: site }])
     await openHome(page)
     await openSettings(page)
+  }
+  /** The page loads again, and the login answers that with its own. */
+  const loadsThroughLogin = (page: Page) => page.waitForRequest((request) => request.url() === LOGIN && request.isNavigationRequest())
+
+  test('a browser asks with its cookie. Once that session ends, Home and Settings say so and Sign in loads the page through the login', async ({ page, context, baseURL }) => {
+    await openPastLogin(page, baseURL!)
     const server = settings(page).locator('.fp-set-server')
     await expect(server.locator('.fp-pill')).toHaveText('Connected')
     await settings(page).locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
@@ -352,8 +358,28 @@ test.describe('Settings behind a Companion Hub\'s login', () => {
     await openSettings(page)
     await expect(server).toContainText('localhost asks you to sign in again.')
     await expect(row(page, 'Try again')).toHaveCount(0)
-    const again = page.waitForRequest((request) => request.url() === login && request.isNavigationRequest())
+    const again = loadsThroughLogin(page)
     await row(page, 'Sign in').click()
+    await again
+  })
+
+  test('Help and tips and Check capture setup say so too', async ({ page, context, baseURL }) => {
+    await openPastLogin(page, baseURL!)
+    await context.clearCookies()
+    await row(page, 'Help and tips').click()
+    const next = page.locator('#onboard-next-btn')
+    await next.click()
+    const help = page.locator('#ftue-status')
+    await expect(help).toContainText('asks you to sign in again.')
+    await expect(help.locator('.ftue-signin')).toHaveText('Sign in')
+    await next.click()
+
+    await openSettings(page)
+    await row(page, 'Check capture setup').click()
+    const setup = page.locator('.fp-pair-sheet')
+    await expect(setup).toContainText('localhost asks you to sign in again.')
+    const again = loadsThroughLogin(page)
+    await setup.getByRole('button', { name: 'Sign in' }).click()
     await again
   })
 })

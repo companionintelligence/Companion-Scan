@@ -76,6 +76,51 @@ test('signed out, sign in here to display a QR, or enter the letters from the ot
   expect(await page.locator(':invalid#code').count()).toBe(1)
 })
 
+test.describe('behind another login, as on a Companion Hub', () => {
+  /** That login lets this page through by its cookie, and sends a request without one to a page of its own. */
+  async function guardedServer(page: Page, start: { status?: number, json?: unknown }, baseURL: string) {
+    await page.context().addCookies([{ name: 'made-up-hub-session', value: '1', url: new URL(baseURL).origin }])
+    await page.route('**/authenticate/pair/*', route => {
+      const request = route.request()
+      if (!request.headers()['cookie']?.includes('made-up-hub-session')) {
+        return route.fulfill({ status: 302, headers: { location: 'https://hub.example.invalid/sign-in' } })
+      }
+      if (request.method() === 'GET') return route.fulfill({ json: { enabled: true } })
+      return route.fulfill(request.url().endsWith('/start') ? start : { json: { state: 'waiting' } })
+    })
+    await page.goto('/pair.html')
+  }
+  const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
+
+  test('an app is sent to its own sign-in, and another browser gets the letters', async ({ page, baseURL }) => {
+    await guardedServer(page, { json: { invite: invitation, userCode: 'ABCD-EFGH', expiresIn: 180, email: 'tester@example.test' } }, baseURL!)
+    const steps = page.locator('#steps')
+    await expect(steps).toContainText('Another login guards this server')
+    await expect(steps.locator('li:visible')).toHaveText([/Sign in with Companion Account.*Use phone/, /Enter sign-in code/, /six digits/])
+    await expect(page.locator('#qr svg')).toBeHidden()
+    await expect(page.locator('#alternative')).toHaveText(/Letters for another browser\s*ABCD-EFGH/)
+
+    // A browser that is past that login can read the QR. On a small screen both stay under the steps that say what they are for.
+    await page.setViewportSize({ width: 320, height: 568 })
+    expect(await fits(page)).toBe(true)
+    const below = async () => (await page.locator('#invitation').boundingBox())!.y > (await steps.boundingBox())!.y
+    expect(await below()).toBe(true)
+    await page.getByRole('button', { name: 'Show a QR code for a browser' }).click()
+    await expect(page.locator('#qr svg')).toBeVisible()
+    expect(await decodeQr(page)).toBe(new URL(page.url()).origin + '/pair.html#' + invitation)
+    expect(await below()).toBe(true)
+    expect(await fits(page)).toBe(true)
+  })
+
+  test('signed out of Scan, the way into an app needs no sign-in here', async ({ page, baseURL }) => {
+    await guardedServer(page, { status: 401 }, baseURL!)
+    await expect(page.getByRole('link', { name: 'Sign in to show a code' })).toHaveAttribute('href', '/authenticate/oidc?redirect=%2Fpair.html')
+    await expect(page.locator('#steps li:visible')).toHaveText([/Sign in with Companion Account.*Use phone/])
+    await expect(page.locator('#message')).not.toContainText('QR')
+    await expect(page.locator('#invitation')).toBeHidden()
+  })
+})
+
 for (const mode of ['quick', 'server', 'portal']) {
   test(mode + ' keeps the same invitation when its active approval method is selected again', async ({ page }) => {
     const requests: string[] = []
@@ -130,6 +175,8 @@ for (const approve of [true, false]) {
     await phone.setViewportSize({ width: 320, height: 568 })
     await context.route('**/authenticate/pair/*', async route => {
       const request = route.request()
+      // Asked by the computer's page, which looks for another login in front of the server.
+      if (request.method() === 'GET') return route.fulfill({ json: { enabled: true } })
       expect(request.method()).toBe('POST')
       expect(request.headers()['x-scan-pair']).toBe('1')
       const data = request.postDataJSON()

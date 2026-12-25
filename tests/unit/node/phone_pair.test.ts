@@ -1,8 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate as turn } from 'node:timers/promises'
-import { phoneCanPair } from '../../../src/ui/pair-entry.ts'
-import { manualPairInvite, pairPhone, scannedPairInvite } from '../../../src/ui/scan-pair.ts'
+import { manualPairInvite, otherSignIns, pairPhone, scannedPairInvite } from '../../../src/ui/scan-pair.ts'
 import { phonePairInvite } from '../../../src/shared/shell-sign-in.ts'
 import { SCAN_SERVER_KEY } from '../../../src/shared/storage-keys.ts'
 
@@ -60,14 +59,18 @@ test('a phone can pair only where its server says so, asked with no sign-in and 
   })
   t.after(() => { Reflect.deleteProperty(globalThis, 'Capacitor'); Reflect.deleteProperty(globalThis, 'localStorage') })
 
-  assert.equal(await phoneCanPair(), true, 'no answer says nothing of the server')
+  const both = { pair: true, server: true }
+  assert.deepEqual(await otherSignIns(), both, 'no answer says nothing of the server')
   reply = { status: 200, data: { enabled: true } }
-  assert.equal(await phoneCanPair(), true)
-  // Sign-in off, a Companion Hub's login in front, a proxy whose server is away, and a page in place of the answer.
-  for (const other of [{ status: 404, data: { error: 'Not Found' } }, { status: 302, data: '' }, { status: 502, data: '' }, { status: 200, data: '<!doctype html>' }]) {
+  assert.deepEqual(await otherSignIns(), both)
+  // Sign-in off or a server from before sign-in codes, a proxy whose server is away, and a page in place of the answer.
+  for (const other of [{ status: 404, data: { error: 'Not Found' } }, { status: 502, data: '' }, { status: 200, data: '<!doctype html>' }]) {
     reply = other
-    assert.equal(await phoneCanPair(), false, String(other.status))
+    assert.deepEqual(await otherSignIns(), { pair: false, server: true }, String(other.status))
   }
+  // A Companion Hub's login in front, which turns away the server's own sign-in too.
+  reply = { status: 302, data: '' }
+  assert.deepEqual(await otherSignIns(), { pair: false, server: false })
   assert.equal(calls.length, 6)
   for (const { url, method, headers, disableRedirects } of calls) {
     assert.deepEqual({ url, method, headers, disableRedirects }, { url: server + '/authenticate/pair/status', method: 'GET', headers: {}, disableRedirects: true })
@@ -76,9 +79,9 @@ test('a phone can pair only where its server says so, asked with no sign-in and 
   // With no server yet a QR names its own. A browser has no such choice.
   calls.length = 0
   saved.clear()
-  assert.equal(await phoneCanPair(), true)
+  assert.deepEqual(await otherSignIns(), both)
   Reflect.deleteProperty(globalThis, 'Capacitor')
-  assert.equal(await phoneCanPair(), true)
+  assert.deepEqual(await otherSignIns(server), both)
   assert.deepEqual(calls, [])
 })
 

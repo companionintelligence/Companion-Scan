@@ -12,27 +12,31 @@
  *
  * Every address, name and token is made up. Run: node --no-warnings --test tests/unit/node/footprint_hub_login.test.ts
  */
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdir } from 'node:fs/promises'
 import { destinationFetch, sendScan } from '../../../src/capture/scan-outbox-page.ts'
-import { createPageUploadQueue, type QueuedRequest } from '../../../src/page-upload-queue.ts'
+import { createPageUploadQueue, RETRY_HELD_EVENT, type QueuedRequest } from '../../../src/page-upload-queue.ts'
 import { serverProblem } from '../../../src/project/server-problem.ts'
 import { apiBase, apiUrl, isNativeShell, saveServerAddress, shellSessionToken } from '../../../src/shared/api-base.ts'
 import { lookAgain, savePortalAddress } from '../../../src/shared/portal-device-sign-in.ts'
-import { portalSession } from '../../../src/shared/portal-session.ts'
+import { dropPortalSession, portalSession } from '../../../src/shared/portal-session.ts'
 import { startDestination } from '../../../src/shared/scan-destination.ts'
 import { refreshAccountState } from '../../../src/ui/account-chip.ts'
-import { ADDRESS_COPY, openAddressSheet } from '../../../src/ui/fp/first-run.ts'
-import { openSettingsScreen } from '../../../src/ui/fp/settings-screen.ts'
+import { ADDRESS_COPY, openAddressSheet, openFirstRun } from '../../../src/ui/fp/first-run.ts'
+import { openSettingsScreen, signInAgain } from '../../../src/ui/fp/settings-screen.ts'
+import { openSharedRoom } from '../../../src/ui/fp/shared-room.ts'
 import { SIGN_IN_COPY } from '../../../src/ui/fp/sign-in-page.ts'
+import { renderFtueStatus } from '../../../src/ui/ftue-status.ts'
 import { signInOffered } from '../../../src/ui/help-page.ts'
 import { PHONE_CODE_LABEL, SCAN_QR_LABEL } from '../../../src/ui/pair-entry.ts'
+import { openPortalSignIn } from '../../../src/ui/portal-sign-in-dialog.ts'
+import { showQueueNotice } from '../../../src/ui/queue-notice.ts'
 import { readPlaceWorld } from '../../../src/ui/server-library.ts'
 import { CHECK_TEXT, checkServer, mountServerForm } from '../../../src/ui/server-setting.ts'
 import { startServer } from '../server/server_core_harness.ts'
 import { asDocument, type FakeDocument, type FakeElement } from '../../support/fake-dom.ts'
-import { approve, connectWithAccount, labels, nodeFetch, open, PORTAL, press, SCAN, settle, TOKEN, world, type Scan } from '../../support/hub-login.ts'
+import { approve, connectWithAccount, labels, nodeFetch, open, PORTAL, press, SCAN, settle, standInScan, TOKEN, world, type Scan, type Setting } from '../../support/hub-login.ts'
 
 /** What a phone or a headset shows once Connect is pressed on a typed address. */
 interface Shown { connected: string | null, title: string, error: string | null, text: string, buttons: string[] }
@@ -279,6 +283,285 @@ test('a browser whose session at the Hub has ended: Home and Settings ask for a 
   // Scan's own sign-in page is a 404 there. Loading the page is what the Hub answers with its login.
   assert.deepEqual(world.went, ['reload'])
   await settings.close()
+})
+
+// ── The other places that offer a sign-in: a refused account's sheet, the shared room, Help, the Companion Account window
+// and Your first room ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Scan's sign-in is on and doesn't take the account that the Hub's login let through. */
+const refusingScan: Scan = (path, init) => {
+  const headers = new Headers(init.headers)
+  if (path === '/authenticate/whoami') headers.delete('authorization')
+  return standInScan(true)(path, { ...init, headers })
+}
+
+/** An app that has connected to SCAN before. Its Companion Account sign-in is still for that server, unless it has `ended`. */
+async function connectedBefore(setting: Setting, ended = false): Promise<FakeDocument> {
+  const doc = open(setting)
+  savePortalAddress(PORTAL)
+  saveServerAddress(SCAN)
+  if (ended) await dropPortalSession()
+  else await approve(SCAN)
+  return doc
+}
+
+/** Everything a person can press in `inside` to sign in with a QR, a code or the server's own sign-in. */
+const OTHERS = [SCAN_QR_LABEL, 'Scan QR', PHONE_CODE_LABEL, 'Switch account', SIGN_IN_COPY.serverInstead('scan'), 'Sign in at scan.example.org instead']
+const others = (inside: FakeElement): string[] => labels(inside).filter((label) => OTHERS.includes(label))
+
+/** Check capture setup or Shared room, as Home and Settings open them, once it has read the server. */
+async function openCapture(doc: FakeDocument, mode: 'setup' | 'room' = 'setup'): Promise<FakeElement> {
+  const nothing = () => undefined
+  openSharedRoom(asDocument(doc), mode, {
+    current: () => null, choose: nothing, canWalk: () => true, scan: nothing, connect: nothing,
+    signIn: (...how) => signInAgain(asDocument(doc), nothing, ...how),
+  })
+  await settle()
+  return doc.body.querySelector('.fp-pair-sheet')!
+}
+
+const fact = (sheet: FakeElement, name: string): string | undefined =>
+  sheet.querySelectorAll('.fp-pair-facts > div').find((pair) => pair.querySelector('dt')!.textContent === name)?.querySelector('dd')!.textContent
+
+/** Help and tips' rows, once they have been read. They are drawn with the page's own document. */
+async function openHelp(t: TestContext, doc: FakeDocument): Promise<FakeElement> {
+  Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: doc })
+  t.after(() => { Reflect.deleteProperty(globalThis, 'document') })
+  const list = doc.createElement('ul')
+  doc.body.append(list)
+  await renderFtueStatus(list as unknown as HTMLElement)
+  return list
+}
+
+/** The Companion Account window, once it shows a code. */
+async function openAccountWindow(doc: FakeDocument): Promise<FakeElement> {
+  openPortalSignIn({ doc: asDocument(doc) })
+  await settle(() => doc.body.querySelector('.cs-portal [data-part="code"]') !== null)
+  await settle()
+  return doc.body.querySelector('.cs-portal')!
+}
+
+for (const { name, ...switches } of ROWS.filter((row) => row.signIn)) {
+  test(`an account that Scan refuses, ${name}: a QR, a code or the server's own sign-in only where one works`, async (t) => {
+    for (const app of ['android', 'ios', 'desktop'] as const) {
+      const reached = !switches.login
+      const pairs = reached && app !== 'desktop'
+      const instead = reached ? [SIGN_IN_COPY.serverInstead('scan')] : []
+      const setting = { ...switches, app, scan: refusingScan }
+
+      // Settings > Account, and Home's card, which has asked nothing of the kind.
+      let doc = await connectedBefore(setting)
+      const settings = await openHomeSettings(doc)
+      rowTitled(top(doc), 'Account')!.click()
+      press(top(doc), SIGN_IN_COPY.title)
+      await settle()
+      let sheet = doc.body.querySelector('.fp-server-sign-in')!
+      assert.equal(sheet.querySelector('.fp-sheet-title')?.textContent, SIGN_IN_COPY.serverAsks('scan'))
+      assert.deepEqual(labels(sheet), [SIGN_IN_COPY.title, ...(pairs ? [SCAN_QR_LABEL, PHONE_CODE_LABEL] : []), ...instead, SIGN_IN_COPY.cancel], app)
+      // The account's page is no dead end: another account can sign in there.
+      press(sheet, SIGN_IN_COPY.title)
+      await settle(() => doc.body.querySelector('.fp-signin-error button') !== null)
+      assert.deepEqual(others(doc.body.querySelector('.fp-signin')!), pairs ? [SCAN_QR_LABEL] : [], app)
+      assert.ok(labels(doc.body.querySelector('.fp-signin')!).includes(SIGN_IN_COPY.newCode))
+      await settings.close()
+
+      doc = await connectedBefore(setting)
+      signInAgain(asDocument(doc), () => undefined)
+      signInAgain(asDocument(doc), () => undefined)
+      await settle()
+      const sheets = doc.body.querySelectorAll('.fp-server-sign-in')
+      assert.equal(sheets.length, 1, 'a second press opens no second sheet')
+      assert.deepEqual(others(sheets[0]!), [...(pairs ? [SCAN_QR_LABEL, PHONE_CODE_LABEL] : []), ...instead], app)
+
+      // The shared room.
+      doc = await connectedBefore(setting)
+      const room = await openCapture(doc, 'room')
+      assert.equal(fact(room, 'Account'), 'Signed out')
+      press(room, 'Sign in to share a room')
+      assert.deepEqual(labels(room).filter((label) => label !== 'Close'), ['Sign in', ...(pairs ? [SCAN_QR_LABEL, PHONE_CODE_LABEL] : []), 'Check again'], app)
+      press(room, 'Sign in')
+      await settle()
+      sheet = doc.body.querySelector('.fp-server-sign-in')!
+      assert.deepEqual(others(sheet), [...(pairs ? [SCAN_QR_LABEL, PHONE_CODE_LABEL] : []), ...instead], app)
+
+      // Help and tips.
+      doc = await connectedBefore(setting)
+      const help = await openHelp(t, doc)
+      assert.deepEqual(others(help), pairs ? ['Scan QR', PHONE_CODE_LABEL] : [], app)
+      assert.equal(help.querySelector('.ftue-signin')?.textContent, pairs ? 'Companion Account' : 'Sign in with Companion Account')
+
+      // Nothing asked whether a QR works with the sign-in that a QR would not bring.
+      assert.deepEqual(world.asked.filter((one) => one.path === '/authenticate/pair/status' && one.token !== null), [])
+      assert.deepEqual(world.strayed, [])
+    }
+  })
+
+  test(`Your first room, ${name}: a code only where one works`, async () => {
+    const doc = await connectedBefore({ ...switches, app: 'android', scan: refusingScan })
+    const run = openFirstRun({ doc: asDocument(doc), welcome: false, startWalk: () => null, onEnd: () => undefined })
+    await settle(() => doc.body.querySelector('.fp-first-room') !== null)
+    await settle()
+    assert.deepEqual(others(doc.body.querySelector('.fp-first-room')!), switches.login ? [] : [PHONE_CODE_LABEL])
+    run.close()
+  })
+}
+
+for (const app of ['android', 'ios', 'desktop'] as const) {
+  test(`${app}, a Hub with both defaults, signed in: Help and Check capture setup say whose sign-in the app holds`, async (t) => {
+    const doc = await connectedBefore({ login: true, signIn: false, app })
+    const help = await openHelp(t, doc)
+    const row = help.querySelectorAll('.ftue-row').find((one) => one.querySelector('.ftue-label')?.textContent === 'Sign-in')!
+    assert.match(row.textContent, /Signed in\./)
+    assert.match(row.textContent, /Delete account/)
+    assert.deepEqual(labels(row), ['Sign out'])
+    assert.deepEqual(others(help), [])
+
+    const setup = await openCapture(doc)
+    assert.equal(fact(setup, 'Account'), 'Ada')
+    assert.ok(setup.textContent.includes('Shared rooms need a server with sign-in enabled.'), 'which is as true as before')
+    assert.deepEqual(world.asked.filter((one) => one.by === 'page' && one.token !== TOKEN && one.path !== '/authenticate/pair/status'), [])
+    assert.deepEqual(world.strayed, [])
+  })
+
+  test(`${app}, a Hub with both defaults, the sign-in gone: every place asks for the account, and offers nothing the Hub would turn away`, async (t) => {
+    const setting = { login: true, signIn: false, app }
+    let doc = await connectedBefore(setting, true)
+    const help = await openHelp(t, doc)
+    assert.ok(help.textContent.includes('scan.example.org asks you to sign in again.'), help.textContent)
+    assert.doesNotMatch(help.textContent, /did not answer/)
+    assert.deepEqual(labels(help), ['Change', 'Legal notices'])
+    assert.equal(help.querySelector('.ftue-signin')?.textContent, 'Sign in with Companion Account')
+    help.querySelector('.ftue-signin')!.click()
+    await settle(() => doc.body.querySelector('.cs-portal [data-part="code"]') !== null)
+    await settle()
+    const window = doc.body.querySelector('.cs-portal')!
+    assert.equal(window.querySelector('[data-part="code"]')?.textContent, 'WDJB-MJHT')
+    assert.deepEqual(others(window), [])
+    doc.body.querySelector('dialog')!.close()
+
+    for (const mode of ['setup', 'room'] as const) {
+      doc = await connectedBefore(setting, true)
+      const sheet = await openCapture(doc, mode)
+      assert.ok(sheet.textContent.includes('scan asks you to sign in again.'), sheet.textContent)
+      assert.doesNotMatch(sheet.textContent, /Could not reach|Sign-in off/)
+      assert.deepEqual(labels(sheet).filter((label) => label !== 'Close'), ['Sign in', 'Check again'])
+      press(sheet, 'Sign in')
+      await settle()
+      const signIn = doc.body.querySelector('.fp-server-sign-in')!
+      assert.ok(signIn.textContent.includes(CHECK_TEXT.redirected))
+      assert.deepEqual(labels(signIn), [SIGN_IN_COPY.title, SIGN_IN_COPY.cancel])
+    }
+    assert.deepEqual(world.asked.filter((one) => one.token !== null), [])
+  })
+}
+
+test('the Companion Account window keeps the QR and the server\'s own sign-in where they work, or where nothing says', async () => {
+  const instead = 'Sign in at scan.example.org instead'
+  const signedOut = { login: false, signIn: true, app: 'android' } as const
+  let doc = await connectedBefore(signedOut, true)
+  assert.deepEqual(others(await openAccountWindow(doc)), [SCAN_QR_LABEL, instead])
+  doc.body.querySelector('dialog')!.close()
+
+  // A server that is older than sign-in codes still has a sign-in of its own.
+  doc = await connectedBefore({ ...signedOut, scan: (path, init) => standInScan(path !== '/authenticate/pair/status')(path, init) }, true)
+  assert.deepEqual(others(await openAccountWindow(doc)), [instead])
+  doc.body.querySelector('dialog')!.close()
+
+  doc = await connectedBefore(signedOut, true)
+  world.scanAway = true
+  assert.deepEqual(others(await openAccountWindow(doc)), [SCAN_QR_LABEL, instead])
+  doc.body.querySelector('dialog')!.close()
+})
+
+for (const { name, ...switches } of ROWS.filter((row) => !row.signIn)) {
+  test(`the Companion Account window of an app that has signed in, ${name}: it calls sign-in off only with no login in front`, async () => {
+    for (const app of ['android', 'ios', 'desktop'] as const) {
+      const doc = open({ ...switches, app })
+      assert.equal(await connectWithAccount(doc), SCAN)
+      const dialog = openPortalSignIn({ doc: asDocument(doc) }) as unknown as FakeElement
+      await settle()
+      const said = dialog.textContent
+      dialog.close()
+      assert.match(said, /Signed in as Ada\./, app)
+      assert.equal(said.includes('It has sign-in off.'), !switches.login, app)
+    }
+  })
+}
+
+/** The notice on uploads that a refused sign-in holds on the device, with its Sign in pressed. */
+async function pressHeldSignIn(t: TestContext, setting: Setting): Promise<{ doc: FakeDocument, notice: FakeElement, tried: string[] }> {
+  const doc = await connectedBefore(setting, true)
+  const tried: string[] = []
+  const page = globalThis as unknown as Record<string, unknown>
+  const stand = {
+    document: Object.assign(doc, { getElementById: (id: string) => doc.body.querySelector(`#${id}`) }),
+    dispatchEvent: (event: Event) => tried.push(event.type) > 0,
+  }
+  for (const [name, value] of Object.entries(stand)) Object.defineProperty(page, name, { configurable: true, writable: true, value })
+  t.after(() => { for (const name of Object.keys(stand)) Reflect.deleteProperty(page, name) })
+  const opens = async (url: string) => { world.went.push(url) }
+  if (setting.app === 'desktop') page['__TAURI__'] = { opener: { openUrl: opens } }
+  else Object.assign((page['Capacitor'] as { Plugins: object }).Plugins, { Browser: { open: ({ url }: { url: string }) => opens(url), close: async () => undefined } })
+  t.after(() => { delete page['__TAURI__'] })
+  const held = { type: 'offline-held', count: 1, scans: 1, what: '1 scan upload', here: 1, elsewhere: [], added: true }
+  t.after(() => { showQueueNotice({ ...held, count: 0 }) })
+  showQueueNotice(held)
+  const notice = doc.body.querySelector('#queue-held-banner')!
+  press(notice, 'Sign in')
+  return { doc, notice, tried }
+}
+
+for (const app of ['android', 'ios', 'desktop'] as const) {
+  test(`${app}, uploads that wait for a sign-in: the notice asks for the account where the server's own sign-in would be turned away`, async (t) => {
+    const own = await pressHeldSignIn(t, { login: false, signIn: true, app })
+    await settle(() => world.went.length > 0)
+    await settle()
+    assert.equal(new URL(world.went[0]!).origin, SCAN)
+    assert.ok(labels(own.notice).includes('Continue in your browser'))
+    assert.equal(own.doc.body.querySelector('.cs-portal'), null)
+
+    const { doc, notice, tried } = await pressHeldSignIn(t, { login: true, signIn: false, app })
+    world.approves = true
+    await settle(() => doc.body.querySelector('.cs-portal [data-part="code"]') !== null)
+    await settle()
+    const window = doc.body.querySelector('.cs-portal')
+    assert.ok(window, 'the Companion Account window is open')
+    assert.deepEqual(others(window), [])
+    assert.deepEqual(world.went, [], 'no page of the server\'s, which is a 404 behind that login')
+    assert.ok(labels(notice).includes('Sign in'), 'it can be pressed again')
+    // Approved on any device, with this page in view all along.
+    await settle(() => tried.length > 0)
+    assert.deepEqual(tried, [RETRY_HELD_EVENT])
+    assert.equal(portalSession()?.scan, SCAN)
+    doc.body.querySelector('dialog')!.close()
+  })
+}
+
+test('a browser past the Hub login: Help and Check capture setup say that Scan\'s own sign-in is off, as it is', async (t) => {
+  const doc = open({ login: true, signIn: false, app: 'browser' })
+  assert.match((await openHelp(t, doc)).textContent, /Sign-inOff on this install\./)
+  assert.equal(fact(await openCapture(doc), 'Account'), 'Sign-in off')
+})
+
+test('a browser whose session at the Hub has ended: Help and Check capture setup ask for a sign-in, and it loads the page again', async (t) => {
+  let doc = open({ login: true, signIn: false, app: 'browser' })
+  world.hubSession = false
+  const help = await openHelp(t, doc)
+  assert.ok(help.textContent.includes('scan.example.org asks you to sign in again.'), help.textContent)
+  assert.doesNotMatch(help.textContent, /None answered/)
+  const link = help.querySelector('.ftue-signin')!
+  assert.equal(link.textContent, 'Sign in')
+  link.click()
+  // Scan's own sign-in page is a 404 there.
+  assert.deepEqual(world.went, ['reload'])
+
+  doc = open({ login: true, signIn: false, app: 'browser' })
+  world.hubSession = false
+  const setup = await openCapture(doc)
+  assert.ok(setup.textContent.includes('scan asks you to sign in again.'), setup.textContent)
+  press(setup, 'Sign in')
+  await settle()
+  assert.deepEqual(world.went, ['reload'])
 })
 
 /** A binary glTF whose scene is empty: enough for a server to hold a scan of. */

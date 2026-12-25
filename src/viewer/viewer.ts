@@ -227,6 +227,7 @@ import { sayFramesFromBeforeLaunch, type QueueMessage } from '../ui/queue-notice
 import { leavingToSignIn } from '../shared/app-launch.ts'
 import { icon, type IconName } from '../ui/icons'
 import { enterCodeLink, pairingEnabled, pairLink } from '../ui/pair-entry.ts'
+import { otherSignIns } from '../ui/scan-pair.ts'
 import { qrCodeSvg } from '../ui/qr-code'
 import { EVENT, type EventPayload, type LegacyJobUpdateJob } from '../shared/events'
 import { WEBRTC_LIVE_ENABLED } from '../rtc/feature'
@@ -537,10 +538,14 @@ function drawBarSignIn(): void {
   if (more) more.hidden = !account || account.hidden
 }
 
-/** An app signs in through the system browser. A web page goes to the server's sign-in and comes back. */
+/**
+ * An app signs in at the server through the system browser, or with the account where a login in front of the server turns
+ * that away. A web page goes to the server's sign-in and comes back.
+ */
 function goSignIn(): void {
   if (isNativeShell()) {
-    void beginShellSignIn().catch((error: unknown) => say({ message: errorMessage(error), kind: 'err' }))
+    void otherSignIns(undefined, 3000).then(({ server }) => (server ? beginShellSignIn() : signInToServer()))
+      .catch((error: unknown) => say({ message: errorMessage(error), kind: 'err' }))
     return
   }
   leavingToSignIn()
@@ -555,11 +560,25 @@ async function refreshAccountChip(): Promise<void> {
   if (!chip) return
   const redirect = `/editor${location.search}`
   chip.href = apiUrl(`/authenticate/oidc?redirect=${encodeURIComponent(redirect)}`)
+  const nameAccount = (name: string | null | undefined): void => {
+    const who = name || 'your Companion Account'
+    chip.dataset['account'] = who
+    chip.textContent = 'Account and sign out'
+    const signedInAs = document.getElementById('account-say')!
+    signedInAs.textContent = `Signed in as ${who}.`
+    signedInAs.hidden = false
+  }
   try {
     const response = await fetch(apiUrl('/authenticate/whoami'), { credentials: apiCredentials() })
     // No such route: sign-in is off on this install, or no server is here at all. The link would open a 404.
     if (response.status === 404) {
       accountState = 'off'
+      if (isNativeShell()) {
+        // An app can hold an account for this server all the same: a Companion Hub's login lets it in by that.
+        const { accountAfter } = await import('../ui/account-chip.ts')
+        const held = await accountAfter('off')
+        if (held.state === 'signed-in') return nameAccount(held.account)
+      }
       chip.remove()
       if (!isNativeShell()) document.getElementById('account-menu')!.remove()
       drawBarSignIn()
@@ -584,12 +603,7 @@ async function refreshAccountChip(): Promise<void> {
     if (!response.ok) return
     accountState = 'signed-in'
     const account = await response.json() as { name?: string | null; email?: string | null }
-    const who = account.name || account.email || 'your Companion Account'
-    chip.dataset['account'] = who
-    chip.textContent = 'Account and sign out'
-    const signedInAs = document.getElementById('account-say')!
-    signedInAs.textContent = `Signed in as ${who}.`
-    signedInAs.hidden = false
+    nameAccount(account.name || account.email)
     // Signed in, the chip opens the account screen, with Sign out (GAP-04), instead of signing in again. In a shell the
     // menu has wired it already (./shell-menu.ts); a browser's sign-out ends its cookie session and reloads.
     if (!isNativeShell()) {
