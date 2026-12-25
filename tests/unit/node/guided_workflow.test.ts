@@ -161,7 +161,39 @@ test('a job request that did not reach the server says so under Send summary, Pu
   const viewer = read('src/viewer/viewer.ts')
   const handler = (id: string) => viewer.slice(viewer.indexOf(id), viewer.indexOf('})', viewer.indexOf(id)))
   assert.match(handler("getElementById('btn-queue-job')"), /else if \(error instanceof JobRequestUnsent\) showJobRefusal\(unsentLine\(roomServerName\(\)\)\)/)
-  assert.match(handler("querySelectorAll<HTMLButtonElement>('[data-workflow]')"), /else if \(error instanceof JobRequestUnsent\) setGuidedStatus\(unsentLine\(roomServerName\(\)\)\)/)
+  assert.match(handler("querySelectorAll<HTMLButtonElement>('[data-workflow]')"), /else if \(error instanceof JobRequestUnsent\) setGuidedStatus\(unsentLine\(roomServerName\(\), error\.queued\)\)/)
+})
+
+test('a guided step whose server goes down part way names the jobs that went, not "Nothing was sent"', async () => {
+  const accepted: WorldJobType[] = []
+  const queue = async (type: WorldJobType) => {
+    if (type === 'export-world') throw new JobRequestUnsent()
+    accepted.push(type)
+  }
+  await assert.rejects(queueGuidedJobs(['memory-push', 'export-world'], queue), (error: unknown) => {
+    assert.ok(error instanceof JobRequestUnsent)
+    assert.deepEqual(error.queued, ['memory-push'])
+    assert.equal(unsentLine('core-10', error.queued), "Queued memory-push. Can't reach core-10. The rest was not sent, so try again once it's back.")
+    return true
+  })
+  assert.deepEqual(accepted, ['memory-push'])
+  // The first job not reaching it: nothing went.
+  await assert.rejects(queueGuidedJobs(['export-world', 'memory-push'], queue), (error: unknown) => {
+    assert.ok(error instanceof JobRequestUnsent)
+    assert.deepEqual(error.queued, [])
+    return true
+  })
+})
+
+test('a job queued once its server is back takes the "not sent" line away', () => {
+  const viewer = read('src/viewer/viewer.ts')
+  const selected = viewer.slice(viewer.indexOf('async function queueSelectedJob('), viewer.indexOf('\n}\n', viewer.indexOf('async function queueSelectedJob(')))
+  assert.match(selected, /await queueJob\(type\)\n(\s+\/\/[^\n]*\n)*\s+jobRefusal = null\n\s+renderWorldPanel\(\)/)
+  assert.match(viewerFunction('redrawIfUnsent'), /textContent === unsentLine\(roomServerName\(\)\)\) void redraw\(scanId\)/)
+  const splat = viewer.slice(viewer.indexOf('async function queueSplatToolboxJob('), viewer.indexOf('\n}\n', viewer.indexOf('async function queueSplatToolboxJob(')))
+  assert.match(splat, /redrawIfUnsent\('splat-layer-status', refreshSplatLayerPanel, selectedScanId\)/)
+  assert.match(splat, /redrawIfUnsent\('splat-detect-status', refreshSplatDetectPanel, selectedScanId\)/)
+  assert.match(viewerFunction('queueFloorPlanJob'), /redrawIfUnsent\('floor-plan-status', refreshFloorPlanPanel, selectedScanId\)/)
 })
 
 // The editor's other job buttons (Floor plan, Train and Detect in the splat tools, SenseNova, Check with photos) post the
@@ -190,11 +222,11 @@ test('the floor plan button with the server down: JobRequestUnsent, nothing in t
     const flashed: string[] = []
     const queueFloorPlanJob = new Function(
       'world', 'fetch', 'withAccessToken', 'noQueueHeaders', 'JobRequestUnsent', 'refusalError', 'selectedScanId', 'setText',
-      'buildFloorPlanJobRequest', 'renderWorldPanel', 'flashButton', 'setTimeout',
+      'buildFloorPlanJobRequest', 'renderWorldPanel', 'flashButton', 'setTimeout', 'redrawIfUnsent', 'refreshFloorPlanPanel',
       `${viewerFunction('queueFloorPlanJob')}return queueFloorPlanJob`,
     )(world, fetch, (path: string) => path, () => ({ 'X-Companion-No-Queue': '1' }), JobRequestUnsent, async () => new Error('refused'),
       'scan-a', () => {}, (scanId: string) => ({ type: 'extract-layers', scanId }), () => {}, (_id: string, text: string) => flashed.push(text),
-      () => 0) as () => Promise<void>
+      () => 0, () => {}, async () => {}) as () => Promise<void>
     return { world, flashed, queueFloorPlanJob }
   }
   const asked: RequestInit[] = []

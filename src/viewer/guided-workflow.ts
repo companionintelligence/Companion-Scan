@@ -37,14 +37,19 @@ export class JobRequestRefused extends Error {
  * The service worker would otherwise keep it and answer 202, which is no job, then send it only when a page loads again.
  */
 export class JobRequestUnsent extends Error {
-  constructor() {
+  /** The jobs of a guided step that the server took before this one did not reach it (queueGuidedJobs). */
+  readonly queued: readonly WorldJobType[]
+
+  constructor(queued: readonly WorldJobType[] = []) {
     super('The job request did not reach the server.')
     this.name = 'JobRequestUnsent'
+    this.queued = queued
   }
 }
 
-/** What the editor says of a job request that never reached the server. */
-export function unsentLine(server: string): string {
+/** What the editor says of a job request that never reached the server, naming the jobs of its step that did. */
+export function unsentLine(server: string, queued: readonly WorldJobType[] = []): string {
+  if (queued.length > 0) return `Queued ${queued.join(', ')}. ${cantReach(server)} The rest was not sent, so try again once it's back.`
   return `${cantReach(server)} Nothing was sent, so try again once it's back.`
 }
 
@@ -116,6 +121,8 @@ export async function queueGuidedJobs(
         result.needsCredential.push({ type, message: error.message })
         continue
       }
+      // The jobs before it did go, which "Nothing was sent" would deny.
+      if (error instanceof JobRequestUnsent && result.queued.length > 0) throw new JobRequestUnsent(result.queued)
       throw error
     }
   }

@@ -4739,6 +4739,14 @@ function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; svgSrc:
   }
 }
 
+/**
+ * A job queued once its server is back: a panel line still saying it was not sent (unsentLine) is drawn again, as when its
+ * job finishes. Any other line is the panel's own and stays.
+ */
+function redrawIfUnsent(statusId: string, redraw: (scanId: string) => Promise<void>, scanId: string): void {
+  if (document.getElementById(statusId)?.textContent === unsentLine(roomServerName())) void redraw(scanId)
+}
+
 async function queueFloorPlanJob(): Promise<void> {
   if (!world) return
   if (!selectedScanId) {
@@ -4755,6 +4763,7 @@ async function queueFloorPlanJob(): Promise<void> {
   const job = await response.json() as WorldJob
   if (!world.jobs.some((existing) => existing.jobId === job.jobId)) world.jobs.unshift(job)
   renderWorldPanel()
+  if (selectedScanId) redrawIfUnsent('floor-plan-status', refreshFloorPlanPanel, selectedScanId)
   flashButton('btn-floor-plan', 'Queued')
   setTimeout(() => { void refreshJobs() }, 1000)
 }
@@ -5511,6 +5520,10 @@ async function queueSplatToolboxJob(kind: 'train' | 'detect'): Promise<void> {
   const job = await response.json() as WorldJob
   world.jobs.unshift(job)
   renderWorldPanel()
+  if (selectedScanId) {
+    if (kind === 'train') redrawIfUnsent('splat-layer-status', refreshSplatLayerPanel, selectedScanId)
+    else redrawIfUnsent('splat-detect-status', refreshSplatDetectPanel, selectedScanId)
+  }
   flashButton(kind === 'train' ? 'btn-splat-train' : 'btn-splat-detect', 'Queued')
   setTimeout(() => { void refreshJobs() }, 1000)
 }
@@ -7427,6 +7440,8 @@ async function queueSelectedJob(): Promise<void> {
     return
   }
   await queueJob(type)
+  // Queued now, so the line under the select no longer says why it was not (showJobRefusal).
+  jobRefusal = null
   renderWorldPanel()
   flashButton('btn-queue-job', 'Queued')
   setTimeout(() => { void refreshJobs() }, 1000)
@@ -8530,7 +8545,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-workflow]').forEach((button)
     void queueGuidedWorkflow(button.dataset['workflow'] ?? '', button).catch((error) => {
       console.error('[viewer] guided workflow queue failed:', error)
       if (error instanceof JobRequestRefused && error.serverSaid) setGuidedStatus(error.message)
-      else if (error instanceof JobRequestUnsent) setGuidedStatus(unsentLine(roomServerName()))
+      else if (error instanceof JobRequestUnsent) setGuidedStatus(unsentLine(roomServerName(), error.queued))
       button.textContent = 'Failed'
       // Back to the button's own word ("Publish"), as queueGuidedWorkflow puts it back after it queued.
       const name = button.dataset['workflow'] ?? ''
