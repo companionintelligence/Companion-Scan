@@ -116,11 +116,13 @@ function sizeChange(ratio: number): string | null {
 
 /**
  * How small a proposed move is that the editor takes as no move at all: one the match can't tell from where the scan is.
- * The move across the floor and up or down together is at most the larger of `moveM` and the match's own RMS gap. The
- * turn is at most `turnDeg`. A choice, not a measurement: a centimetre and a quarter of a degree are below what a person
- * lining scans up by hand sees. A match that fits its walls 0.9 cm apart can't place a scan closer than that.
+ * The move across the floor and up or down together is at most the larger of `moveM` and the match's own RMS gap, where
+ * the gap counts up to `rmsCapM`. The turn is at most `turnDeg`. A choice, not a measurement: a centimetre and a quarter
+ * of a degree are below what a person lining scans up by hand sees. A match that fits its walls 0.9 cm apart can't place
+ * a scan closer than that. The server accepts a fit up to 4.5 cm apart (`MAX_ACCEPT_RMS_M` in
+ * server/register/scan_match.ts). A 4.5 cm move is one a person sees, so a loose fit's gap stops counting at 2 cm.
  */
-export const ALREADY_LINED_UP = { moveM: 0.01, turnDeg: 0.25 }
+export const ALREADY_LINED_UP = { moveM: 0.01, rmsCapM: 0.02, turnDeg: 0.25 }
 
 /**
  * True when the move a match proposes is within ALREADY_LINED_UP of none: the scan already lines up and there is nothing
@@ -128,7 +130,8 @@ export const ALREADY_LINED_UP = { moveM: 0.01, turnDeg: 0.25 }
  */
 export function alreadyLinedUp(move: NeighbourMove, fit: NeighbourFit | null): boolean {
   const gap = fit?.rmsM
-  const within = Math.max(ALREADY_LINED_UP.moveM, typeof gap === 'number' && Number.isFinite(gap) ? gap : 0)
+  const counted = typeof gap === 'number' && Number.isFinite(gap) ? Math.min(gap, ALREADY_LINED_UP.rmsCapM) : 0
+  const within = Math.max(ALREADY_LINED_UP.moveM, counted)
   const moved = Math.hypot(move.translationM, move.dyM)
   if (!Number.isFinite(moved) || !Number.isFinite(move.yawDeg)) return false
   if (Number.isFinite(move.sizeRatio) && Math.abs(move.sizeRatio - 1) >= SIZE_SAID_FROM) return false

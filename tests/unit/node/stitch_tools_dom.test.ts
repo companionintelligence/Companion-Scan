@@ -1682,3 +1682,42 @@ test('a match whose move is too small to measure says it already lines up and le
   assert.equal(r.tools.unsavedCount(), 0, 'and nothing to save')
   sameMatrix(rootMatrix(r), here, 'the scan has not moved')
 })
+
+test('a loose fit still offers a move a person can see: its RMS gap counts up to 2 cm, so a 4.5 cm move can be accepted', async () => {
+  /**
+   * A match of scan-b to scan-a that moves it `movedM` along x, with the walls 4.5 cm apart: the loosest fit the server
+   * accepts (MAX_ACCEPT_RMS_M in server/register/scan_match.ts).
+   */
+  async function looseMatch(movedM: number) {
+    const r = rig(['scan-a', 'scan-b'])
+    r.select('scan-b')
+    const here = rootMatrix(r, 'scan-b')
+    const there = [...here]
+    there[12] += movedM
+    r.tools.setNeighbourMatch(serverMatch(r, (body) => Response.json({
+      status: 'proposed', scanId: body.scanId, referenceScanId: body.referenceScanId,
+      referenceName: r.world.scans.find((scan) => scan.scanId === body.referenceScanId)!.name, from: body.placement ?? [], matrix: there,
+      move: { translationM: movedM, yawDeg: 0.1, dyM: 0, sizeRatio: 1 },
+      fit: { inliers: 300, cells: 520, overlapFraction: 300 / 520, rmsM: 0.045, score: 0.6 }, reason: null, message: '',
+    } satisfies NeighbourMatchAnswer)).source)
+    el(r, 'stitch-match').click()
+    await settle()
+    await settle()
+    return { r, here, there }
+  }
+
+  const far = await looseMatch(0.045)
+  assert.equal(el(far.r, 'stitch-status').textContent, 'Placed by a match to "scan-a". Not saved yet.')
+  assert.equal(el(far.r, 'stitch-proposal').hidden, false, 'Accept is offered')
+  sameMatrix(rootMatrix(far.r, 'scan-b'), far.there, 'the match is on the scan')
+  el(far.r, 'stitch-proposal-accept').click()
+  await settle()
+  assert.equal(far.r.calls.post.length, 1)
+  assert.deepEqual(far.r.calls.post[0]!.transform, placementTransform(normaliseZeros(far.there)), 'saved where the match put it')
+  assert.equal(el(far.r, 'stitch-status').textContent, 'Match saved.')
+
+  const near = await looseMatch(0.02)
+  assert.match(el(near.r, 'stitch-status').textContent ?? '', /^Already lines up: a match to "scan-a" leaves it where it is\. /, '2 cm on that fit')
+  assert.equal(el(near.r, 'stitch-proposal').hidden, true, 'nothing to accept')
+  sameMatrix(rootMatrix(near.r, 'scan-b'), near.here, 'the scan has not moved')
+})
