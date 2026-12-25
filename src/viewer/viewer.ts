@@ -3064,7 +3064,7 @@ function buildScanItem(scan: ScanManifest): HTMLElement {
 
 /** A scan's title and line in the list. Its things and whether it is lined up change while the editor is open. */
 function drawScanRow(item: HTMLElement, scan: ScanManifest, edits?: ResolvedEdits): void {
-  const words = scanRowWords(scan, inventoryItems(scan.scanId, edits).length, scanLinedUp(scan, world), Date.now())
+  const words = scanRowWords(scan, inventoryItems(scan.scanId, edits).length, scanLinedUp(scan, world), Date.now(), scanRoomName(scan))
   for (const [part, text] of [['.scan-name', words.title], ['.scan-line', words.line]] as const) {
     const el = item.querySelector<HTMLElement>(part)
     if (el && el.textContent !== text) el.textContent = text
@@ -12263,7 +12263,12 @@ function photoPage(): PickedView | null {
 /** A scan by the name a person gave it, else by when it was made, else by its file's name: the title its Scans row has. */
 function scanTitle(scan: ScanManifest): string {
   const at = Date.parse(scan.capturedAt ?? '')
-  return ownScanName(scan.name) ?? (Number.isFinite(at) ? scanWhen(at, Date.now()) : scan.name || scan.filename)
+  return ownScanName(scan.name, scanRoomName(scan)) ?? (Number.isFinite(at) ? scanWhen(at, Date.now()) : scan.name || scan.filename)
+}
+
+/** The name of the room a scan is in, as its Place has it: a scan sent from the phone is named after it (ownScanName). */
+function scanRoomName(scan: ScanManifest): string | null {
+  return scan.areaId ? currentProject?.areas?.find((area) => area.areaId === scan.areaId)?.name ?? null : null
 }
 
 let closeWalk: (() => void) | undefined

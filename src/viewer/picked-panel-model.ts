@@ -114,22 +114,23 @@ type ListedScan = { name: string; filename: string; capturedAt: string | null | 
 
 /**
  * A scan's title in a room's Scans: its own name, else when it was made ("15 Jan at 21:19"), else its name or file name.
- * The name a walk's file gets ("room-scan-2026-12-16T08-44-33") is not a name of its own, nor a session's id (ownScanName).
+ * The name a walk's file gets ("room-scan-2026-12-16T08-44-33") is not a name of its own, nor a session's id nor the name
+ * of `room`, the room it is in (ownScanName).
  */
-export function scanListTitle(scan: ListedScan, now: number): string {
+export function scanListTitle(scan: ListedScan, now: number, room: string | null = null): string {
   const at = Date.parse(scan.capturedAt ?? '')
   const when = Number.isFinite(at) ? scanWhen(at, now) : null
-  return ownScanName(scan.name) || when || scan.name || scan.filename
+  return ownScanName(scan.name, room) || when || scan.name || scan.filename
 }
 
 /**
  * A row of a room's Scans: "15 Jan at 21:19" and "8 things. Not lined up." One with a name of its own goes by that, with
  * when it was made in the second line (`scanListTitle`).
  */
-export function scanRowWords(scan: ListedScan, things: number, linedUp: boolean, now: number): { title: string; line: string } {
+export function scanRowWords(scan: ListedScan, things: number, linedUp: boolean, now: number, room: string | null = null): { title: string; line: string } {
   const at = Date.parse(scan.capturedAt ?? '')
   const when = Number.isFinite(at) ? scanWhen(at, now) : null
-  const title = scanListTitle(scan, now)
+  const title = scanListTitle(scan, now, room)
   const state = linedUp ? ROOM_COPY.linedUp : ROOM_COPY.notLinedUp
   return { title, line: [...(when && when !== title ? [`${when}.`] : []), scanLine(things), `${state}.`].join(' ') }
 }

@@ -1,11 +1,12 @@
 /**
  * A scan with a name a person gave it goes by that name everywhere it is named: the editor's Scans row (scanRowWords), the
- * title of its page and Delete scan's question (scanTitle in viewer.ts) and the phone's room page. A walk's file name
- * ("room-scan-2026-12-16T08-44-33") is not a name of its own, nor the session id a scan sent with no name is named by:
- * those scans go by when they were made.
+ * title of its page, Delete scan's question and Show's list of scans (scanTitle in viewer.ts) and the phone's room page.
+ * A walk's file name ("room-scan-2026-12-16T08-44-33") is not a name of its own. Nor is the session id a scan sent with
+ * no name is named by, nor the room's name the phone's upload page and tripod send with a scan: those scans go by when
+ * they were made.
  *
- * viewer.ts runs its DOM code when imported, so node cannot load it. scanTitle is taken from the source and run with what
- * it calls, as picked_panel_wiring.test.ts does.
+ * viewer.ts runs its DOM code when imported, so node cannot load it. Its functions are taken from the source and run with
+ * what they call, as picked_panel_wiring.test.ts does.
  *
  * Run: node --no-warnings --test tests/unit/node/scan_own_name.test.ts
  */
@@ -35,8 +36,20 @@ const NOW = Date.parse('2026-12-25T03:00:00Z')
 const WHEN = scanWhen(Date.parse(AT), NOW)
 const SESSION = 'sess-photo-20261225-015700-1a2b3c4d'
 
-const scanTitle = new Function('ownScanName', 'scanWhen', 'Date', `${viewerFunction('scanTitle')}\nreturn scanTitle`)(
-  (roomModels as Record<string, unknown>)['ownScanName'], scanWhen, { parse: Date.parse, now: () => NOW },
+const PLACE = {
+  projectId: 'home', name: 'Test flat', floors: [], createdAt: 1, updatedAt: 1,
+  areas: [{ areaId: 'living', name: 'Living room', kind: 'room' }],
+} as unknown as Project
+
+let roomNameOfScan: ((scan: Partial<ScanManifest>) => string | null) | undefined
+/** viewer.ts's scanRoomName, in the Place above. */
+function scanRoomName(scan: Partial<ScanManifest>): string | null {
+  roomNameOfScan ??= new Function('currentProject', `${viewerFunction('scanRoomName')}\nreturn scanRoomName`)(PLACE) as typeof roomNameOfScan
+  return roomNameOfScan!(scan)
+}
+
+const scanTitle = new Function('ownScanName', 'scanWhen', 'Date', 'scanRoomName', `${viewerFunction('scanTitle')}\nreturn scanTitle`)(
+  (roomModels as Record<string, unknown>)['ownScanName'], scanWhen, { parse: Date.parse, now: () => NOW }, scanRoomName,
 ) as (scan: Partial<ScanManifest>) => string
 
 function scan(scanId: string, extra: Partial<ScanManifest> = {}): ScanManifest {
@@ -63,11 +76,6 @@ test('a scan with no name of its own goes by when it was made, then by its file'
   assert.equal(scanTitle(scan('a', { name: '', capturedAt: undefined })), '1798163653172_a.glb')
   assert.equal(scanTitle(scan('a', { capturedAt: undefined })), 'room-scan-2026-12-25T01-57-10')
 })
-
-const PLACE = {
-  projectId: 'home', name: 'Test flat', floors: [], createdAt: 1, updatedAt: 1,
-  areas: [{ areaId: 'living', name: 'Living room', kind: 'room' }],
-} as unknown as Project
 
 function roomOf(scans: ScanManifest[]) {
   const world = { worldId: 'w', projectId: 'home', scans, things: [], jobs: [], editPatches: [], comments: [] } as unknown as WorldProject
@@ -104,4 +112,53 @@ test('the phone\'s room page still lists a scan with no name by when it was made
   const sent = scan('b', { name: SESSION, filename: `${SESSION}.glb`, detectionCount: 4 })
   assert.equal(roomOf([sent]).scans[0]!.name, null, 'a session\'s id is not a name of its own')
   assert.deepEqual(await scanRows([sent]), [{ title: WHEN, line: '4 things.' }])
+})
+
+/** The question Delete scan asks, from viewer.ts's removeScanFromServer, with the title the scan's page gives it. */
+async function deleteQuestion(sent: ScanManifest): Promise<string> {
+  const asked: string[] = []
+  const remove = new Function('stitch', 'confirm', `${viewerFunction('removeScanFromServer')}\nreturn removeScanFromServer`)(
+    null, (question: string) => { asked.push(question); return false },
+  ) as (scan: ScanManifest, displayName: string) => Promise<void>
+  await remove(sent, scanTitle(sent))
+  assert.equal(asked.length, 1, 'Delete scan asks first')
+  return asked[0]!
+}
+
+/** A row of Show's list of scans, from the list in viewer.ts. */
+function showRow(sent: ScanManifest): string {
+  const list = VIEWER.match(/\n {4}list: \(world\?\.scans \?\? \[\]\)\.map\((\(scan\) => \(\{[^\n]*\}\))\),\n/)
+  assert.ok(list, 'Show lists the scans')
+  const row = new Function('roomNameOf', 'scanTitle', 'tickedScans', `return ${list[1]}`)(
+    () => 'Living room', scanTitle, new Set<string>(),
+  ) as (scan: ScanManifest) => { words: string }
+  return row(sent).words
+}
+
+// The upload page and the tripod send the room's name as the scan's, as it was typed: the room it saved into (roomNamed)
+// may have it in other case.
+const UPLOAD = scan('u', { name: 'Living room', filename: `${SESSION}.glb`, source: 'photo-ingest', keyframeCount: 12, detectionCount: 4 })
+const TRIPOD = scan('t', { name: 'living room', filename: 'sess-photo-20261225-020500-5e6f7a8b.glb', source: 'station-dome', keyframeCount: 24, detectionCount: 4 })
+
+test('a scan sent from the phone with its room\'s name goes by when it was made in the editor, as one sent with no name does', async () => {
+  for (const sent of [UPLOAD, TRIPOD]) {
+    assert.equal(scanTitle(sent), WHEN, `the page of the ${sent.source} scan`)
+    const question = await deleteQuestion(sent)
+    assert.ok(question.startsWith(`Delete "${WHEN}" from your Companion Server?`), question)
+    assert.equal(showRow(sent), `Living room, ${WHEN}`, sent.source)
+    assert.equal(scanRoomName(sent), 'Living room')
+    assert.deepEqual(scanRowWords(sent, 4, false, NOW, scanRoomName(sent)), { title: WHEN, line: '4 things. Not lined up.' }, sent.source)
+  }
+  // A name of its own in that room still counts.
+  assert.equal(scanTitle({ ...UPLOAD, name: 'Living room, by the window' }), 'Living room, by the window')
+})
+
+test('the phone\'s room page lists a scan sent with its room\'s name by when it was made, as one sent with no name', async () => {
+  assert.deepEqual(roomOf([UPLOAD, TRIPOD]).scans.map((one) => one.name), [null, null], 'the room\'s name is not a name of its own')
+  const rows = await scanRows([UPLOAD, TRIPOD])
+  assert.deepEqual(rows.map((row) => row.title), [WHEN, WHEN])
+  const noName = (sent: ScanManifest): ScanManifest => ({ ...sent, name: sent.filename.replace(/\.glb$/, '') })
+  assert.deepEqual(rows, await scanRows([noName(UPLOAD), noName(TRIPOD)]))
+  // A name of its own in that room still counts.
+  assert.equal(roomOf([{ ...UPLOAD, name: 'Living room, by the window' }]).scans[0]!.name, 'Living room, by the window')
 })

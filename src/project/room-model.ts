@@ -11,6 +11,7 @@
  */
 import type { ServerStages } from '../shared/server-capabilities.ts'
 import { isServerSessionId } from '../shared/session-id.ts'
+import { isRoomName } from '../ui/fp/room-name.ts'
 import { jobProblem, type JobProblem } from './job-problem.ts'
 import { isHandPlaced } from '../world/scan-hand-placement.ts'
 import { invertAffine } from '../world/anchor-placement.ts'
@@ -102,11 +103,13 @@ export interface PlanThing {
  * The name a person gave a scan, or null when it has none of its own. The name a walk's file gets
  * ("room-scan-2026-12-16T08-44-33", or "autosave-room-scan-...") is not one. Nor is the session id the server names a
  * scan from a headset, a video or photos by when it came with no name ("sess-photo-20261225-015700-1a2b3c4d", scanNameFor
- * in server/main.ts). A scan with a name goes by it, with when it was made beside it; one without goes by when it was
- * made.
+ * in server/main.ts). Nor is the name of the room it is in: the phone's upload page and tripod send the room's name as
+ * the scan's (src/ui/fp/upload-page.ts, src/ui/fp/tripod.ts). A scan with a name goes by it, with when it was made beside
+ * it; one without goes by when it was made.
  */
-export function ownScanName(name: string | null | undefined): string | null {
-  return name && !/^(autosave-)?room-scan-\d{4}-\d\d-\d\dT/.test(name) && !isServerSessionId(name) ? name : null
+export function ownScanName(name: string | null | undefined, room?: string | null): string | null {
+  if (!name || /^(autosave-)?room-scan-\d{4}-\d\d-\d\dT/.test(name) || isServerSessionId(name)) return null
+  return room && isRoomName(name, room) ? null : name
 }
 
 export interface RoomScan {
@@ -377,7 +380,7 @@ export function roomModel(input: {
   const scans = own.map((scan): RoomScan => ({
     scanId: scan.scanId,
     filename: scan.filename,
-    name: ownScanName(scan.name),
+    name: ownScanName(scan.name, room.name),
     capturedAt: capturedMs(scan),
     things: scan.detectionCount ?? null,
     upload: uploadOf(scan),
