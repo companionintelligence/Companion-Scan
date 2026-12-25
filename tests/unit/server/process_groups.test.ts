@@ -31,6 +31,7 @@ import {
   hangingWorkerScript,
   isRunning,
   killGroupQuietly,
+  recordWritten,
   WORKER_WITH_CHILD,
 } from './fake_worker.ts'
 import { spawn } from 'node:child_process'
@@ -68,36 +69,20 @@ async function startServer(dir: string, mode?: 'exit'): Promise<{ server: Spawne
   }
 }
 
-/**
- * Waits up to ten seconds for the server's record of group `pid` in `dir`. The server writes it in the background
- * (`spawnCommand`), so on a busy machine the line with the pids can get here first. Read, not listed: the file is there
- * before its contents are, and a server killed in between leaves a record that names nothing. The caller asserts what
- * is there.
- */
-async function recordWritten(dir: string, pid: number): Promise<void> {
-  const until = Date.now() + 10_000
-  while (Date.now() < until) {
-    try {
-      JSON.parse(await fs.readFile(`${dir}/${pid}.json`, 'utf8'))
-      return
-    } catch {
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    }
-  }
-}
-
 test('the Python workers this repo ships are started in a group of their own, with a stdin pipe to watch', () => {
   assertEquals(REPO_WORKER, { processGroup: true, stdin: 'piped' })
 })
 
 test('at its deadline a worker in a group of its own is killed with its child, and the run ends with their output', { skip }, async () => {
+  // The deadline leaves the worker time to start, start its child and print on a busy machine. Killed before it prints,
+  // it leaves no output, which is also what a child left holding the pipe looks like.
   const out = await runWithDeadline(
     process.execPath,
     { args: ['-e', WORKER_WITH_CHILD], processGroup: true, stdin: 'null', stdout: 'piped', stderr: 'piped' },
-    500,
+    10_000,
     5_000,
   )
-  assertStringIncludes(out.timeoutReason ?? '', 'timed out after 500 ms')
+  assertStringIncludes(out.timeoutReason ?? '', 'timed out after 10 s')
   // The child shares the worker's stdout. Output comes back only once the pipe has closed, which is once the child is
   // gone too: without the group, the child would hold it open and the run would return empty after the grace period
   // (wp-j-run-with-deadline.test.ts).

@@ -73,6 +73,24 @@ export async function groupGone(pgid: number, ms = 5_000): Promise<boolean> {
   return true
 }
 
+/**
+ * Waits up to ten seconds for the server's record of group `pid` in `dir`. The server writes it in the background
+ * (server/subprocess.ts `spawnCommand`), so on a busy machine a sign that the worker runs can get here first. Read, not
+ * listed: the file is there before its contents are, and a server killed in between leaves a record that names nothing.
+ * The caller asserts what is there.
+ */
+export async function recordWritten(dir: string, pid: number): Promise<void> {
+  const until = Date.now() + 10_000
+  while (Date.now() < until) {
+    try {
+      JSON.parse(await fs.readFile(`${dir}/${pid}.json`, 'utf8'))
+      return
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+  }
+}
+
 /** SIGKILL to whatever is left of group `pgid`, for a test's clean-up. */
 export function killGroupQuietly(pgid: number): void {
   try {
