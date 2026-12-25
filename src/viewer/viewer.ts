@@ -2762,7 +2762,7 @@ async function readThingPhotos(): Promise<void> {
 
 /** Goes to a thing from its row: to its room first, when the view is somewhere else. */
 function openThingRow(row: CatalogueRow, roomId: string): void {
-  endMove('back')
+  endMove('leave')
   photoInventory.close()
   // Find searches the whole place. The current drawing can omit the result's
   // floor or room, so navigate by the catalogue before inspecting visibility.
@@ -11082,7 +11082,7 @@ function placeBox(): Box | null {
  * step to the browser's history, which Back and a reload leave out.
  */
 function goToRoom(id: string | null, remember = true): void {
-  endMove('back')
+  endMove('leave')
   photoInventory.close()
   const listed = id === null ? null : panelState().rooms.find((room) => room.id === id)
   if (listed === undefined) return
@@ -11421,7 +11421,7 @@ function pickPage(page: Picked, sheet = false): void {
 }
 
 function openScan(scanId: string, focus = true): void {
-  endMove('back')
+  endMove('leave')
   photoInventory.close()
   // A list opened over the view goes once something is picked from it.
   panels.letGo()
@@ -11434,7 +11434,7 @@ function openScan(scanId: string, focus = true): void {
 }
 
 function openPlacePage(): void {
-  endMove('back')
+  endMove('leave')
   photoInventory.close()
   pickPage('place', true)
 }
@@ -11775,7 +11775,11 @@ function readMatch(): void {
   stitch?.refresh()
 }
 
-/** Ends a move: `back` puts the thing where it was and `leave` keeps it where it is, not saved. */
+/**
+ * Ends a move: `back` puts the thing where it was and `leave` keeps it where it is, not saved. Going to another room,
+ * scan, thing or Place settings leaves it, so a move nobody pressed Done or Cancel on stays in the move banner's
+ * "moved · not saved" with its Save and Discard, on a computer as on a phone.
+ */
 function endMove(how: 'back' | 'leave'): void {
   const ended = doing
   if (!ended) return
