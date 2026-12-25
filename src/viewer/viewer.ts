@@ -12667,9 +12667,12 @@ function openShareSheet(from: Pick<ShareHost, 'scanId' | 'askHref'>, stack?: Bac
       serverUrl,
       canEdit: canEdit(),
       token: accessToken,
+      // Never queued (ShareHost): a key or a job the service worker sent later is one nobody holds or follows. Its
+      // address would also keep the link's key in the phone's queue.
       request: (method, path, body) => fetch(withAccessToken(path), {
         method,
-        ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+        headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...noQueueHeaders() },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }).catch(() => null),
     }, stack)
   }).catch(() => say({ message: cantReach(roomServerName()), kind: 'err' }))
