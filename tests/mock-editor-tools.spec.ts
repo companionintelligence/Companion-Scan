@@ -298,6 +298,26 @@ test.describe('the tools and the top bar', () => {
     expect(queued).toBe(0)
   })
 
+  test('after Scan again the new walk\'s 3D model takes the old walk\'s failure off the top bar', async ({ page }) => {
+    const world = homeWorld()
+    const scans = world['scans'] as Array<Record<string, unknown>>
+    const hall = scans.find((scan) => scan['scanId'] === 's-hall')!
+    scans.push({ ...hall, scanId: 's-hall-again', name: 'Hall again', capturedAt: hoursAgo(1) })
+    world['jobs'] = [{
+      jobId: 'j-old', worldId: 'w', scanId: 's-hall', type: 'lingbot-map-reconstruct', status: 'failed', createdAt: hoursAgo(3), updatedAt: hoursAgo(3),
+      error: 'lingbot-map-reconstruct requires RGB keyframe observations, and the server has none for this scan. Scan it again with Camera frames turned on.',
+    }, {
+      jobId: 'j-new', worldId: 'w', scanId: 's-hall-again', type: 'lingbot-map-reconstruct', status: 'completed', createdAt: hoursAgo(0.5), updatedAt: hoursAgo(0.5),
+    }]
+    await sampleHome(page, { world })
+    await page.route('**/worlds/project-home/jobs', (route) => route.fulfill({ json: world['jobs'] }))
+    await openSampleHome(page)
+    // The list has the new walk's row alone, so nothing over it says the old walk didn't build.
+    await expect(page.locator('#jobs-list .ed-row')).toHaveCount(1)
+    await expect(page.locator('#jobs-list .ed-row')).toHaveAttribute('data-job', 'j-new')
+    await expect(page.locator('#jobs-menu')).toBeHidden()
+  })
+
   test('with nothing being made there is no such line and no Save or Undo with nothing changed', async ({ page }) => {
     await sampleHome(page)
     await openSampleHome(page)

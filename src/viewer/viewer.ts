@@ -9068,13 +9068,15 @@ const findBox: FindBox | null = !DESK_ON ? null : createFindBox({
 // ─── The top bar ─────────────────────────────────────────────────────────────
 
 const drawJobsLine = mountJobsLine({
-  lines: () => jobLines(world?.jobs ?? [], (scanId) => {
-    const scan = world?.scans.find((one) => one.scanId === scanId)
-    return scan ? roomOrScan(scan) : null
-  }, roomServerName(), Date.now(), (scanId) => {
-    const scan = world?.scans.find((one) => one.scanId === scanId)
-    return scan ? fromPictures(scan) : false
-  }),
+  lines: () => {
+    const roomIds = new Set(homeRooms().map((room) => room.id))
+    return jobLines(world?.jobs ?? [], (scanId) => {
+      const scan = world?.scans.find((one) => one.scanId === scanId)
+      if (!scan) return null
+      const roomId = homeRoomOf(scan, roomIds)
+      return { roomId: roomId === NO_ROOM_ID ? null : roomId, room: roomOrScan(scan), fromPictures: fromPictures(scan) }
+    }, roomServerName(), Date.now())
+  },
   serverName: roomServerName,
   canEdit,
   again(line) {

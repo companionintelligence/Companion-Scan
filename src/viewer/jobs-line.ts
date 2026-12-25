@@ -31,6 +31,16 @@ export interface JobLine {
   scanAgain: boolean
 }
 
+/** What the list knows of a job's scan. */
+export interface JobScan {
+  /** The room it is filed in, or null when it is in none: two scans in no room aren't the same room. */
+  roomId: string | null
+  /** The room's name, or the scan's own in no room: Kitchen's 3D model. */
+  room: string
+  /** It came from a video, photos or a tripod, whose rows say their photos were too few, not a walk's. */
+  fromPictures: boolean
+}
+
 /** Kitchen's 3D model, Stairs' 3D model. */
 export function madeFor(room: string, kind: MakeKind): string {
   return `${room}${room.endsWith('s') ? '\'' : '\'s'} ${MADE_WORDS[kind]}`
@@ -43,35 +53,36 @@ const time = (stamp: string | undefined): number => Date.parse(stamp ?? '') || 0
 
 /**
  * The list's rows: what is being made, what waits, what didn't build and what is ready. Each scan's jobs of a kind say one
- * thing, as on the scan's own panel (`madeState`): made once, it stays ready when a later try fails. `fromPictures` says
- * which scans came from a video, photos or a tripod, whose rows say their photos were too few, not a walk's.
+ * thing, as on the scan's own panel (`madeState`): made once, it stays ready when a later try fails. A failure leaves the
+ * list once a later try in the same room makes that thing or is making it, as after Scan again. The room has it then, while
+ * the scan's own panel still says it didn't build. `scanOf` is null for a scan that isn't here.
  */
-export function jobLines(
-  jobs: readonly WorldJob[], roomOf: (scanId: string) => string | null, server: string, now: number,
-  fromPictures: (scanId: string) => boolean,
-): JobLine[] {
-  const all: Array<NonNullable<ReturnType<typeof madeState>> & { kind: MakeKind; room: string }> = []
+export function jobLines(jobs: readonly WorldJob[], scanOf: (scanId: string) => JobScan | null, server: string, now: number): JobLine[] {
+  const all: Array<NonNullable<ReturnType<typeof madeState>> & { kind: MakeKind; scan: JobScan }> = []
   const asked = new Set<string>()
   for (const job of jobs) {
     const kind = kindOf(job.type)
-    const room = job.scanId ? roomOf(job.scanId) : null
+    const scan = job.scanId ? scanOf(job.scanId) : null
     const key = `${job.scanId} ${kind}`
-    if (kind === null || room === null || asked.has(key)) continue
+    if (kind === null || scan === null || asked.has(key)) continue
     asked.add(key)
     const said = madeState(kind, jobs, job.scanId!)
-    if (said) all.push({ ...said, kind, room })
+    if (said) all.push({ ...said, kind, scan })
   }
   all.sort((a, b) => time(b.job.createdAt) - time(a.job.createdAt))
-  const line = ({ job, kind, room }: (typeof all)[number], state: JobLine['state'], sub: string): JobLine =>
-    ({ id: job.jobId, kind, scanId: job.scanId!, job: job.type, state, title: madeFor(room, kind), sub, scanAgain: false })
+  const line = ({ job, kind, scan }: (typeof all)[number], state: JobLine['state'], sub: string): JobLine =>
+    ({ id: job.jobId, kind, scanId: job.scanId!, job: job.type, state, title: madeFor(scan.room, kind), sub, scanAgain: false })
+  // A later try in the same room, by its id: two rooms of one name are two rooms.
+  const replaced = (one: (typeof all)[number]): boolean => one.scan.roomId !== null && all.some((other) =>
+    other.state !== 'failed' && other.kind === one.kind && other.scan.roomId === one.scan.roomId && time(other.job.createdAt) > time(one.job.createdAt))
   const lowerWhen = (stamp: string | undefined): string => seenWhen(time(stamp), now).replace(/^./, (first) => first.toLowerCase())
   const building = all.filter(({ state, job }) => state === 'building' && job.status === 'processing')
     .map((one) => line(one, 'building', `Started ${lowerWhen(one.job.updatedAt ?? one.job.createdAt)}.`))
   const waiting = all.filter(({ state, job }) => state === 'building' && job.status !== 'processing').reverse()
     .map((one, index) => line(one, 'waiting', building.length + index > 0 ? 'Waits for the one above.' : 'Starts next.'))
-  const failed = all.filter(({ state }) => state === 'failed').map((one) => {
+  const failed = all.filter((one) => one.state === 'failed' && !replaced(one)).map((one) => {
     const { reason } = jobProblem(one.job.error)
-    return { ...line(one, 'failed', jobProblemText(one.kind, reason, server, fromPictures(one.job.scanId!))), scanAgain: needsNewWalk(reason) }
+    return { ...line(one, 'failed', jobProblemText(one.kind, reason, server, one.scan.fromPictures)), scanAgain: needsNewWalk(reason) }
   })
   const ready = all.filter(({ state }) => state === 'ready').slice(0, DONE_LISTED)
     .map((one) => line(one, 'ready', `${seenWhen(time(one.job.updatedAt ?? one.job.createdAt), now)}.`))
