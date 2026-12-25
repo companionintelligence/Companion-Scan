@@ -1478,7 +1478,7 @@ function initWorldScene(): void {
   const unsavedEdits = unsavedChangeCount()
   if (unsavedEdits > 0) {
     droppedEdits = unsavedEdits
-    say({ message: droppedOnReload(unsavedEdits), kind: 'err' })
+    sayDroppedOnReload(unsavedEdits)
   }
   forgetThingPictures()
   sceneAuthoring.reset()
@@ -2324,7 +2324,22 @@ function unreadableCount(): number {
 
 /** Settings not on the server: saves that didn't go through and a scan's words that wait for Use yours or Keep theirs. */
 function unsavedSettingCount(): number {
-  return unsavedSettings.size + document.querySelectorAll('.scan-details-form [data-whose]:not([hidden])').length
+  return unsavedSettings.size + scanQuestionCount()
+}
+
+/** A scan's words that wait for Use yours or Keep theirs. Its form stays through a reload of the Place. */
+function scanQuestionCount(): number {
+  return document.querySelectorAll('.scan-details-form [data-whose]:not([hidden])').length
+}
+
+/**
+ * The toast for what a reload of the Place dropped, of the `unsaved` changes it found (the panel's line says them all).
+ * A scan's open Use yours / Keep theirs question isn't counted: the reload keeps its form and Use yours still saves. With
+ * a save on its way, which can still reach the server after the reload, the words say it may not have been saved.
+ */
+function sayDroppedOnReload(unsaved: number): void {
+  const dropped = unsaved - scanQuestionCount()
+  if (dropped > 0) say({ message: droppedOnReload(dropped, editSaves.inFlight), kind: 'err' })
 }
 
 /** The question a switch of places asks first: it drops the edits that have not reached the server, a move not saved too. */

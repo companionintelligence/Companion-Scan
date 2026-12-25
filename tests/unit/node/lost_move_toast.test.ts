@@ -1,7 +1,9 @@
 /**
  * A move the editor loses is said where the person is looking, not only in the right panel's line, which has just closed:
  * Done on a move that lost to someone else's says "Not saved. Someone else moved it first. ..." in a toast. A reload of
- * the Place that drops changes says "✕ 1 change was not saved before the Place reloaded." in one.
+ * the Place that drops changes says "✕ 1 change was not saved before the Place reloaded." in one, or that it may not have
+ * been saved when a save was on its way. A scan's open Use yours / Keep theirs question, which the reload keeps, isn't
+ * counted in the toast.
  *
  * viewer.ts runs its DOM code when imported, so node cannot load it. keepMove, finishLineUp and saveMove are taken from
  * the source and run on the editor's own save queue (PendingSaves), with the rest of what they call standing in, as
@@ -13,7 +15,7 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CONFLICT_ADVICE } from '../../../src/viewer/edit-conflict.ts'
+import { CONFLICT_ADVICE, droppedOnReload } from '../../../src/viewer/edit-conflict.ts'
 import { PendingSaves, isEditConflictError } from '../../../src/viewer/editor.ts'
 
 const VIEWER = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
@@ -130,12 +132,56 @@ test('a line-up that lost to someone else\'s says so the same way', async () => 
   assert.deepEqual(await doneWith(async () => { throw offline() }, { kind: 'lineup' }), [])
 })
 
-test('a reload of the Place that drops changes says how many in a toast as well as in the panel\'s line', async () => {
-  const { droppedOnReload } = await import('../../../src/viewer/edit-conflict.ts') as { droppedOnReload?: (count: number) => string }
-  assert.equal(typeof droppedOnReload, 'function')
-  assert.equal(droppedOnReload!(1), '✕ 1 change was not saved before the Place reloaded.')
-  assert.equal(droppedOnReload!(3), '✕ 3 changes were not saved before the Place reloaded.')
+type Toast = { message: string, kind?: string }
+
+/** sayDroppedOnReload from the source, on the editor's own queue, with `questions` scan questions open. */
+function reloadToast(saves: PendingSaves, questions = 0): (unsaved: number) => Toast[] {
+  const said: Toast[] = []
+  const say = (toast: Toast): void => { said.push({ message: toast.message, kind: toast.kind }) }
+  const run = new Function('scanQuestionCount', 'say', 'droppedOnReload', 'editSaves', `${viewerFunction('sayDroppedOnReload')}\nreturn sayDroppedOnReload`)(
+    () => questions, say, droppedOnReload, saves,
+  ) as (unsaved: number) => void
+  return (unsaved) => {
+    said.length = 0
+    run(unsaved)
+    return [...said]
+  }
+}
+
+test('a reload of the Place that drops changes says how many in a toast as well as in the panel\'s line', () => {
+  assert.equal(droppedOnReload(1), '✕ 1 change was not saved before the Place reloaded.')
+  assert.equal(droppedOnReload(3), '✕ 3 changes were not saved before the Place reloaded.')
+  const toast = reloadToast(new PendingSaves(() => {}))
+  assert.deepEqual(toast(1), [{ message: '✕ 1 change was not saved before the Place reloaded.', kind: 'err' }])
+  assert.deepEqual(toast(3), [{ message: '✕ 3 changes were not saved before the Place reloaded.', kind: 'err' }])
+  assert.deepEqual(toast(0), [])
   const init = viewerFunction('initWorldScene')
-  assert.match(init, /if \(unsavedEdits > 0\) \{\n\s+droppedEdits = unsavedEdits\n\s+say\(\{ message: droppedOnReload\(unsavedEdits\), kind: 'err' \}\)\n\s+\}/)
+  assert.match(init, /if \(unsavedEdits > 0\) \{\n\s+droppedEdits = unsavedEdits\n\s+sayDroppedOnReload\(unsavedEdits\)\n\s+\}/)
+  // The panel's line counts every change the reload dropped, as before.
   assert.match(viewerFunction('showEditSaveState'), /line\.textContent = droppedOnReload\(droppedEdits\)/)
+})
+
+test('a move whose save is on its way at the reload may still reach the server, so the toast says it may not have been saved', async () => {
+  assert.equal(droppedOnReload(1, true), '✕ 1 change may not have been saved before the Place reloaded. If it\'s missing, make it again.')
+  assert.equal(droppedOnReload(2, true), '✕ 2 changes may not have been saved before the Place reloaded. If they\'re missing, make them again.')
+  const saves = new PendingSaves(() => {})
+  let land = (): void => {}
+  const posted = saves.save('transform:fridge-1', () => new Promise<void>((resolve) => { land = resolve }))
+  await tick()
+  assert.equal(saves.inFlight, true, 'the move\'s post is on its way')
+  const toast = reloadToast(saves)
+  assert.deepEqual(toast(1), [{ message: '✕ 1 change may not have been saved before the Place reloaded. If it\'s missing, make it again.', kind: 'err' }])
+  assert.deepEqual(toast(2), [{ message: '✕ 2 changes may not have been saved before the Place reloaded. If they\'re missing, make them again.', kind: 'err' }])
+  land()
+  assert.equal(await posted, true)
+  assert.deepEqual(toast(1), [{ message: '✕ 1 change was not saved before the Place reloaded.', kind: 'err' }], 'with nothing on its way, the words are as before')
+})
+
+test('a scan\'s open Use yours / Keep theirs question, which the reload keeps, is left out of the toast but not of the count', () => {
+  const saves = new PendingSaves(() => {})
+  assert.deepEqual(reloadToast(saves, 1)(1), [], 'the question alone gives no toast')
+  assert.deepEqual(reloadToast(saves, 1)(2), [{ message: '✕ 1 change was not saved before the Place reloaded.', kind: 'err' }])
+  // The leave guard and the panel's line still count it (unsavedSettingCount, in unsavedChangeCount).
+  assert.match(VIEWER, /\nfunction unsavedSettingCount\(\): number \{\n\s+return unsavedSettings\.size \+ scanQuestionCount\(\)\n\}/)
+  assert.match(viewerFunction('scanQuestionCount'), /document\.querySelectorAll\('\.scan-details-form \[data-whose\]:not\(\[hidden\]\)'\)\.length/)
 })
