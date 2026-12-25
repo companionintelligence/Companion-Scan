@@ -153,7 +153,7 @@ import { createHomeScreen, type HomeScreen, type PlacedFirst } from './ui/fp/hom
 import type { WayId } from './ui/fp/home-copy.ts'
 import { serverName } from './ui/fp/sign-in-page.ts'
 import { mountCamera, eventToast, walkThings, type CameraHandlers, type CameraHud } from './ui/fp/camera.ts'
-import { WALK_COPY, addedToast, discardBody, removedToast, sendingStopped, thingTitle } from './ui/fp/walk-copy.ts'
+import { WALK_COPY, addedToast, discardBody, removedToast, sendingStopped, serverNotAnswering, thingTitle } from './ui/fp/walk-copy.ts'
 import { nameCategory, walkThingGroups } from './ui/fp/walk-things.ts'
 import { askLeaveScan, askThingName, mountWalkMore, openSendingSheet, openThingCard, openThingsSheet, type ThingsSheetDeps, type WalkMore } from './ui/fp/walk-sheets.ts'
 import { showToast } from './ui/fp/toast.ts'
@@ -695,6 +695,7 @@ async function main() {
   const headset = headsetGuidance()
   const coach = new Coach()
   const sendingWatch = new SendingWatch()
+  globalThis.addEventListener(SCAN_SERVER_CHANGE_EVENT, () => sendingWatch.serverChanged())
   let footprintTiles = new FootprintTiles()
   let footprintEpoch = 0
   let guideTile: GuideTile | undefined
@@ -2016,9 +2017,13 @@ async function main() {
           case 'invalid-reply':
             overlay.setStatus('Couldn’t identify objects in this photo\n• You can keep scanning', 'sticky')
             break
-          case 'network':
-            overlay.setStatus(navigator.onLine ? '✕ Server unreachable\n• Check Tailscale is on' : '✕ You are offline\n• Reconnect to continue', 'sticky')
+          case 'network': {
+            // Online, the server is named and Tailscale only for a tailnet address that gave no answer at all
+            // (serverNotAnswering). An error with a status is a proxy's bare 502: the address answered, so Tailscale is on.
+            const server = new URL(apiUrl('/'), location.href).href
+            overlay.setStatus(navigator.onLine ? serverNotAnswering(serverName(server), server, e.status !== undefined) : '✕ You are offline\n• Reconnect to continue', 'sticky')
             break
+          }
           case 'model-loading':
             overlay.setStatus('⚠ Model warming up\n• Retry in a few seconds', 'sticky')
             break
@@ -2667,7 +2672,7 @@ async function main() {
   kfStreamer.onStatus = (s) => {
     cameraFrames.onStatus(s)
     // The camera's Sending pill and the coach's line 7 follow it (src/capture/coach.ts).
-    sendingWatch.observe(s, performance.now())
+    sendingWatch.observe(s, performance.now(), navigator.onLine)
     const refused = startRefusedNotice(s)
     if (refused) overlay.setStatus(refused, 'sticky')
     if (s.active) keyframeCountClosed = false
@@ -3520,7 +3525,7 @@ async function main() {
   const thingsDeps: ThingsSheetDeps = {
     groups: (only) => walkThingGroups(walkDetections(), LOW_CONFIDENCE, only),
     waiting: () => unread,
-    offline: () => sendingWatch.state(performance.now(), navigator.onLine) === 'offline',
+    offline: () => sendingWatch.away(navigator.onLine),
     server: walkServerName,
     subscribe: (listener) => {
       thingsListeners.add(listener)
@@ -4523,7 +4528,8 @@ async function main() {
       headset,
       trackingOnly,
       cameraTimedOut: timeoutAtLastFrame,
-      photos: !photosPaused && sending === 'sending' ? photos : null,
+      // While the server gives no answer a photo can't count toward the guide, so the coach asks for none.
+      photos: !photosPaused && sending === 'sending' && !sendingWatch.away(navigator.onLine) ? photos : null,
       sweep: photosPaused ? null : sweep,
       loading: walkStartedAt === null,
       walkMs,
