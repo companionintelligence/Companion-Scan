@@ -12073,7 +12073,16 @@ async function rewriteScanProject(
   for (const filename of filenames) {
     const path = scanMetaPath(filename)
     try {
-      const meta = JSON.parse(await fs.readFile(path, 'utf8')) as Record<string, unknown>
+      let meta: Record<string, unknown>
+      try {
+        meta = JSON.parse(await fs.readFile(path, 'utf8')) as Record<string, unknown>
+      } catch (error) {
+        // A scan sent with only its file and no account to own it has no sidecar (the upload route): its Place starts
+        // one. A scan that is going, or gone, gets none.
+        if (!isNotFound(error) || scanIsBeingDeleted(filename)) throw error
+        await fs.lstat(`${SCANS_DIR}/${filename}`)
+        meta = {}
+      }
       meta['projectId'] = projectId
       meta['floorId'] = floorId
       meta['roomId'] = roomId
