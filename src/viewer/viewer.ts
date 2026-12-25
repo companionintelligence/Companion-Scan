@@ -12026,6 +12026,7 @@ function scanPage(): PickedView | null {
   const linedUp = scanLinedUp(scan, current)
   const doubts = objectDoubts(scan.scanId).filter((doubt) => doubt.findings.some((finding) => finding.severity !== 'info')).length
   const here = loadedScans.get(scan.scanId)?.loaded === true
+  const room = roomNameOf(scan)
   // Another scan's name and notes don't stay open under this one.
   const open = document.querySelector<HTMLElement>('#scan-details-form .scan-details-form')
   if (open && open.dataset['scan'] !== scan.scanId) open.remove()
@@ -12038,7 +12039,7 @@ function scanPage(): PickedView | null {
     page: 'scan',
     key: scan.scanId,
     title: scanTitle(scan),
-    where: scanWhereLine(roomNameOf(scan), inventoryItems(scan.scanId).length),
+    where: scanWhereLine(room === HOME_COPY.noRoom ? null : room, inventoryItems(scan.scanId).length),
     top: [
       { kind: 'pills', pills: [
         linedUp ? { word: ROOM_COPY.linedUp, look: 'ok' } : { word: ROOM_COPY.notLinedUp, look: 'warn' },

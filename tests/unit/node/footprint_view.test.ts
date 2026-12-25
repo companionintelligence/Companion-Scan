@@ -106,7 +106,7 @@ test('a thing\'s sheet: where it is, how sure, its facts and its details', () =>
   assert.equal(foundIn(at, at, 214), 'Found in: today\'s scan, photo 214.')
   assert.equal(foundIn(null, at, null), 'Found in: this scan.')
   assert.equal(positionFromStart(1.2, 3.4), 'Position: 1.2 m right and 3.4 m ahead of where the walk started.')
-  assert.equal(positionFromStart(-0.5, -2), 'Position: 0.5 m left and 2 m behind of where the walk started.')
+  assert.equal(positionFromStart(-0.5, -2), 'Position: 0.5 m left and 2 m behind where the walk started.')
   assert.equal(thingId('7640c885-1f2e'), 'Id: 7640c885')
   assert.equal(thingMoved('Cabinet'), 'Cabinet moved.')
   assert.equal(thingRemoved('Cabinet'), 'Cabinet removed.')
