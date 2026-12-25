@@ -455,7 +455,8 @@ test('Back from the editor that Place settings opened shows Place settings again
   assert.deepEqual(page.state, { layer: 1 }, 'and keeps its place in the back stack')
   // Back from the editor loads that address: Home takes it off once.
   assert.deepEqual(run.takePlaceSettingsFirst(), { projectId: 'proj-flat' })
-  assert.equal(page.href, 'https://scan.example/?mock=xr8&project=proj-flat', 'a reload shows Home')
+  // `project=` goes too: left on, a later reload (a walk's Finish, Try again) would open this place over the one chosen since.
+  assert.equal(page.href, 'https://scan.example/?mock=xr8', 'a reload shows Home')
   assert.equal(run.takePlaceSettingsFirst(), null)
 
   // main.ts marks the entry for every row of Place settings that opens the editor and hands Home what it took off.

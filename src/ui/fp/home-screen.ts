@@ -458,7 +458,13 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   }
 
   // Back from the editor that Place settings opened: the page again, once its place has been read. Only in that place.
+  // A touch or key press before that read lands drops it: Scan a room, the switcher or More is the person's own then.
   let placeSettingsFirst = options.placeSettingsFirst ?? null
+  if (placeSettingsFirst) {
+    const movedOn = (): void => { placeSettingsFirst = null }
+    doc.addEventListener('pointerdown', movedOn, { capture: true, once: true })
+    doc.addEventListener('keydown', movedOn, { capture: true, once: true })
+  }
   const openPlaceSettingsFirst = (): void => {
     const owed = placeSettingsFirst
     const current = options.selected()

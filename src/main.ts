@@ -866,10 +866,11 @@ async function main() {
       stages: () => (appHasNoServer() ? Promise.resolve(null) : serverStages()),
       openScan: (projectId, scanId, edit, view) => openEditorOn(projectId, scanId, edit === true, view),
       roomFirst: takeRoomFirst() ?? (saved?.projectId && saved.areaId ? { projectId: saved.projectId, roomId: saved.areaId } : null),
-      placeSettingsFirst: takePlaceSettingsFirst(),
       savedNews: saved ? savedNews(saved) : null,
       photosFor3d: roomPhotos,
       placedFirst: takePlacedFirst(),
+      // After the takes that read `project=`: this one takes it off.
+      placeSettingsFirst: takePlaceSettingsFirst(),
       scanAgain: (name) => {
         walkKind = 'room'
         walkRoomName = name
@@ -5347,12 +5348,17 @@ function markPlaceSettingsBack(projectId: string): void {
   history.replaceState(history.state, '', url)
 }
 
-/** The place markPlaceSettingsBack() named, taken off the address as it is read. A reload shows Home. */
+/**
+ * The place markPlaceSettingsBack() named, taken off the address with Place settings as it is read. Home has opened on
+ * it by then (resolveInitialProject()). Left on, `project=` would open that place again on every later reload (a walk's
+ * Finish, Try again, a sign-in) after the person had switched to another one. A reload shows Home.
+ */
 function takePlaceSettingsFirst(): { projectId: string } | null {
   const url = new URL(location.href)
   if (url.searchParams.get('placeSettings') !== '1') return null
   const projectId = url.searchParams.get('project')
   url.searchParams.delete('placeSettings')
+  url.searchParams.delete('project')
   history.replaceState(history.state, '', url)
   return projectId ? { projectId } : null
 }
