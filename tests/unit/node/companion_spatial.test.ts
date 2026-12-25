@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { companionEdits } from '../../../src/viewer/companion-edits.ts'
+import { unsureInAnySighting, viewThingUnsure } from '../../../src/viewer/room-view-model.ts'
 import { spatialCommand } from '../../../src/viewer/spatial-command.ts'
 
 test('only explicit bounded dimensions are interpreted as transforms', () => {
@@ -119,4 +120,22 @@ test('a thing named since its rename was offered makes the offer stale, so the r
   sofa.unsure = false
   editor.act(reply.actions![0]!.id)
   assert.deepEqual(said, ['The selection or scene changed. Ask again to review the current object.'])
+})
+
+test('a Thing the app is sure of in its newest scan but not in an older one is still offered a rename to the name it shows', () => {
+  // The Things list goes by the newest sighting. The older scan's chip goes by its own and says “Sofa?”.
+  const sightings = [{ scanId:'older', confidence:0.4 }, { scanId:'newer', confidence:0.9 }]
+  assert.equal(viewThingUnsure({ confidence:0.9, named:false, byHand:false }), false, 'the Things list is sure')
+  const unsure = unsureInAnySighting(sightings, { named:false, byHand:false })
+  assert.equal(unsure, true)
+  assert.equal(unsureInAnySighting(sightings, { named:true, byHand:false }), false, 'once named it is sure in every scan')
+  assert.equal(unsureInAnySighting([{ confidence:0.9 }, { confidence:null }], { named:false, byHand:false }), false, 'no score is not unsure')
+  const sofa = { scanId:'newer', id:'1', targetId:'sofa-id', editScan:'older', editTarget:'sofa-old', roomId:'2', name:'Sofa',
+    room:'Living room', linked:true, multi:true, selected:true, metric:true, unsure }
+  const blocked = () => assert.fail('no action allowed')
+  const editor = companionEdits({ things:() => [{...sofa}], busy:() => false, version:() => 'unchanged',
+    highlight:blocked, photos:blocked, apply:blocked, rename:blocked, describe:blocked, notify:blocked })
+  const reply = editor.command('rename this to sofa')!
+  assert.equal(reply.answer, 'Sofa · Living room. Review the change to “sofa” before saving.')
+  assert.deepEqual(reply.actions?.map(a => a.label), ['Review rename'])
 })

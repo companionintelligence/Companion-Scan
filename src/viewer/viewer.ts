@@ -97,6 +97,7 @@ import {
   roomViewIntent,
   roomViewWanted,
   tilesFromPoints,
+  unsureInAnySighting,
   viewHeading,
   viewThingUnsure,
   wallLength,
@@ -2664,7 +2665,7 @@ function panelThing(row: CatalogueRow, roomId: string): PanelThing {
   const node = loaded?.loaded ? findObjectByTargetId(loaded.root, itemTargetId(item)) : null
   const seen = node && node !== loaded?.root ? viewThingOf(node) : null
   const known = thingPhotos.get(item.id) ?? thingPhotos.get(itemTargetId(item))
-  const named = row.catalogue.userLabel !== null || seen?.named === true || known?.labelSource === 'person'
+  const named = rowNamed(row, seen, known)
   return {
     id: item.id,
     roomId,
@@ -2674,6 +2675,25 @@ function panelThing(row: CatalogueRow, roomId: string): PanelThing {
     unsure: viewThingUnsure({ ...(item.confidence === null ? {} : { confidence: item.confidence }), named, byHand: item.origin === 'user' }),
     photo: known?.photo ?? null,
   }
+}
+
+/** A person named the row's thing: in Things, on its 3D object (`seen`) or on its photo (`known`). */
+function rowNamed(row: CatalogueRow, seen: ViewThing | null, known: InventoryThing | undefined): boolean {
+  return row.catalogue.userLabel !== null || seen?.named === true || known?.labelSource === 'person'
+}
+
+/**
+ * Whether the app isn't sure of the row's thing in any scan it was seen in, where the Things list goes by the newest one
+ * (panelThing). A rename to the name it shows confirms it in all of them.
+ */
+function unsureInAnyScan(row: CatalogueRow, edits: ResolvedEdits): boolean {
+  const { item } = row
+  if (item.source !== 'thing') return false
+  const loaded = loadedScans.get(item.scanId)
+  const node = loaded?.loaded ? findObjectByTargetId(loaded.root, itemTargetId(item)) : null
+  const seen = node && node !== loaded?.root ? viewThingOf(node) : null
+  const known = thingPhotos.get(item.id) ?? thingPhotos.get(itemTargetId(item))
+  return unsureInAnySighting(edits.things.get(item.id)?.sightings ?? [], { named: rowNamed(row, seen, known), byHand: item.origin === 'user' })
 }
 
 /** The row opened last when its thing isn't in the view to be picked, because its scan's 3D file didn't load. */
@@ -12926,6 +12946,7 @@ if (solvedSplatId) {
       if (!scene) return []
       const state = panelState()
       const rooms = roomNamesByFloor(state.rooms, state.floors)
+      const edits = resolvedEdits()
       return state.things.flatMap(({ id, name, roomId, unsure }) => {
         const row = state.rows.get(id)
         if (!row || (scene.scanIds && !scene.scanIds.includes(row.item.scanId))) return []
@@ -12934,7 +12955,7 @@ if (solvedSplatId) {
         const manifest = loaded?.manifest
         return [{
           id, name, roomId, room: rooms.get(roomId) ?? HOME_COPY.noRoom, selected: state.picked === id,
-          confidence: row.item.confidence, unsure,
+          confidence: row.item.confidence, unsure: unsure || unsureInAnyScan(row, edits),
           multi: !!row.first.originTargetId && (world?.thingObservations ?? []).filter(o => o.thingId === row.first.id).length > 1,
           metric: manifest?.calibrationStatus === 'verified' && !manifest.projectTransformRejected &&
             classifyPointScale({ reconstruction:false, scan:manifest,

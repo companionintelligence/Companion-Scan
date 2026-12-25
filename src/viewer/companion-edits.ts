@@ -17,7 +17,7 @@ interface Match {
   selected: boolean
   linked: boolean
   confidence?: number | null
-  /** The app isn't sure what it is (its chip says “Sofa?”), and no one has named it yet. */
+  /** No one has named it and the app isn't sure what it is in at least one scan it was seen in (a chip there says “Sofa?”). */
   unsure?: boolean
   multi?: boolean
   metric?: boolean
