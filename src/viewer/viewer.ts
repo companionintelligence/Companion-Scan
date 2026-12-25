@@ -284,7 +284,7 @@ import { jobRequiresScan } from '../world/job-types'
 import { isPlaceholderJobType } from '../shared/placeholder-jobs.ts'
 import { OBJECT_MESH_ENGINES, type ObjectMeshEngine } from '../shared/object-mesh'
 import { isServerSessionId } from '../shared/session-id'
-import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalError, refusalMessage, serverRefusal } from './guided-workflow'
+import { JobRequestRefused, JobRequestUnsent, guidedStatusLine, queueGuidedJobs, refusalError, refusalMessage, serverRefusal, summaryNotQueuedLine, unsentLine } from './guided-workflow'
 import { requestRevert } from './patch-revert'
 import { ObjectUndoStack, requestObjectRevert, UNDO_COPY, undoLeavesStack, type UndoEntry } from './object-undo'
 import { createSaveRetry } from './save-retry'
@@ -4789,21 +4789,31 @@ function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; svgSrc:
   }
 }
 
+/**
+ * A job queued once its server is back: a panel line still saying it was not sent (unsentLine) is drawn again, as when its
+ * job finishes. Any other line is the panel's own and stays.
+ */
+function redrawIfUnsent(statusId: string, redraw: (scanId: string) => Promise<void>, scanId: string): void {
+  if (document.getElementById(statusId)?.textContent === unsentLine(roomServerName())) void redraw(scanId)
+}
+
 async function queueFloorPlanJob(): Promise<void> {
   if (!world) return
   if (!selectedScanId) {
     setText('floor-plan-status', 'Select a scan first, then generate its floor plan.')
     return
   }
+  // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify(buildFloorPlanJobRequest(selectedScanId)),
-  })
+  }).catch(() => { throw new JobRequestUnsent() })
   if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   if (!world.jobs.some((existing) => existing.jobId === job.jobId)) world.jobs.unshift(job)
   renderWorldPanel()
+  if (selectedScanId) redrawIfUnsent('floor-plan-status', refreshFloorPlanPanel, selectedScanId)
   flashButton('btn-floor-plan', 'Queued')
   setTimeout(() => { void refreshJobs() }, 1000)
 }
@@ -5550,15 +5560,20 @@ async function queueSplatToolboxJob(kind: 'train' | 'detect'): Promise<void> {
   const request = kind === 'train'
     ? buildTrainJobRequest(selectedScanId, document.querySelector<HTMLInputElement>('#splat-check-views')?.checked)
     : buildDetectJobRequest(selectedScanId, prompt)
+  // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify(request),
-  })
+  }).catch(() => { throw new JobRequestUnsent() })
   if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   world.jobs.unshift(job)
   renderWorldPanel()
+  if (selectedScanId) {
+    if (kind === 'train') redrawIfUnsent('splat-layer-status', refreshSplatLayerPanel, selectedScanId)
+    else redrawIfUnsent('splat-detect-status', refreshSplatDetectPanel, selectedScanId)
+  }
   flashButton(kind === 'train' ? 'btn-splat-train' : 'btn-splat-detect', 'Queued')
   setTimeout(() => { void refreshJobs() }, 1000)
 }
@@ -5571,15 +5586,16 @@ async function queueSenseNovaJob(): Promise<void> {
   }
   const task = (document.getElementById('sensenova-task') as HTMLSelectElement | null)?.value ?? 'recon3d'
   const query = (document.getElementById('sensenova-query') as HTMLInputElement | null)?.value.trim() ?? ''
+  // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify({
       type: 'sensenova-vision',
       scanId: selectedScanId,
       payload: { task, ...(query ? { query } : {}), source: 'viewer-processing-studio', requestedAt: new Date().toISOString() },
     }),
-  })
+  }).catch(() => { throw new JobRequestUnsent() })
   if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   world.jobs.unshift(job)
@@ -7133,11 +7149,12 @@ const registerProposalHost = {
   // "Check with photos": the same alignment check, asked to use the scan's camera photos as well (server/register/place_register_sfm.ts).
   queuePhotoCheck: async (scanId: string) => {
     if (!world) return
+    // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
     const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
       body: JSON.stringify({ type: 'place-register', scanId, payload: { method: 'sfm', source: 'viewer', requestedAt: new Date().toISOString() } }),
-    })
+    }).catch(() => { throw new JobRequestUnsent() })
     if (!response.ok) throw await refusalError(response)
     const job = await response.json() as WorldJob
     if (!world.jobs.some((existing) => existing.jobId === job.jobId)) world.jobs.unshift(job)
@@ -7437,15 +7454,17 @@ async function queueJob(type: WorldJobType | 'memory-summary'): Promise<void> {
     engine: document.querySelector<HTMLSelectElement>('#object-mesh-engine')?.value,
     objectId: document.querySelector<HTMLSelectElement>('#object-mesh-input')?.value,
   } : type === 'grounded-sam2' ? maskPayload() : {}
+  // Asked of the server itself, never kept by the service worker: a job is queued now or not at all. Kept, it would be
+  // answered 202, which is no job, then sent only when a page loads again (JobRequestUnsent).
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify({
       type,
       scanId: selectedScanId ?? undefined,
       payload: { source: 'viewer', requestedAt: new Date().toISOString(), ...options },
     }),
-  })
+  }).catch(() => { throw new JobRequestUnsent() })
   // The status rides along, so a guided step can tell a job that needs a credential (401) from a fault. So does whether
   // the sentence is the server's own, which a proxy's error page is not.
   if (!response.ok) {
@@ -7471,6 +7490,8 @@ async function queueSelectedJob(): Promise<void> {
     return
   }
   await queueJob(type)
+  // Queued now, so the line under the select no longer says why it was not (showJobRefusal).
+  jobRefusal = null
   renderWorldPanel()
   flashButton('btn-queue-job', 'Queued')
   setTimeout(() => { void refreshJobs() }, 1000)
@@ -8520,14 +8541,7 @@ document.getElementById('btn-memory-summary')?.addEventListener('click', async (
     setGuidedStatus('Summary queued. Check the job list for delivery status.')
     setTimeout(() => { void refreshJobs() }, 1000)
   } catch (error) {
-    const status = error instanceof JobRequestRefused ? error.status : null
-    setGuidedStatus(status === 401 || status === 403
-      ? 'Sign in or open an editor link to share a summary.'
-      // A scan gone since it was selected, or a world with as many jobs waiting as it takes: the server says which. A
-      // proxy's 503 page while the server is down is not the server's sentence. It gets the line below.
-      : (status === 404 || status === 503) && error instanceof JobRequestRefused && error.serverSaid
-      ? error.message
-      : 'Summary could not be queued. Check that your Scan server supports summaries.')
+    setGuidedStatus(summaryNotQueuedLine(error, roomServerName()))
   } finally {
     button.disabled = false
   }
@@ -8540,6 +8554,7 @@ document.getElementById('btn-queue-job')?.addEventListener('click', () => {
     // The server's sentence says why, such as a scan gone since it was selected or a full queue, under the job select.
     // A proxy's error page while the server is down is no sentence: the button's "Failed" says that much.
     if (error instanceof JobRequestRefused && error.serverSaid) showJobRefusal(error.message)
+    else if (error instanceof JobRequestUnsent) showJobRefusal(unsentLine(roomServerName()))
   })
 })
 
@@ -8580,8 +8595,11 @@ document.querySelectorAll<HTMLButtonElement>('[data-workflow]').forEach((button)
     void queueGuidedWorkflow(button.dataset['workflow'] ?? '', button).catch((error) => {
       console.error('[viewer] guided workflow queue failed:', error)
       if (error instanceof JobRequestRefused && error.serverSaid) setGuidedStatus(error.message)
+      else if (error instanceof JobRequestUnsent) setGuidedStatus(unsentLine(roomServerName(), error.queued))
       button.textContent = 'Failed'
-      setTimeout(() => { button.textContent = button.dataset['workflow'] ?? 'Retry' }, 1500)
+      // Back to the button's own word ("Publish"), as queueGuidedWorkflow puts it back after it queued.
+      const name = button.dataset['workflow'] ?? ''
+      setTimeout(() => { button.textContent = name ? name[0].toUpperCase() + name.slice(1) : 'Retry' }, 1500)
     })
   })
 })
@@ -8607,6 +8625,7 @@ document.getElementById('splat-detect-toggle')?.addEventListener('change', (e) =
 document.getElementById('btn-splat-train')?.addEventListener('click', () => {
   void queueSplatToolboxJob('train').catch(error => {
     console.error('[viewer] splat-train queue failed:', error)
+    if (error instanceof JobRequestUnsent) setText('splat-layer-status', unsentLine(roomServerName()))
     flashButton('btn-splat-train', 'Failed')
   })
 })
@@ -8617,19 +8636,20 @@ document.getElementById('panoptic-objects-toggle')?.addEventListener('change', (
 document.getElementById('btn-splat-detect')?.addEventListener('click', () => {
   void queueSplatToolboxJob('detect').catch(error => {
     console.error('[viewer] splat-detect queue failed:', error)
+    if (error instanceof JobRequestUnsent) setText('splat-detect-status', unsentLine(roomServerName()))
     flashButton('btn-splat-detect', 'Failed')
   })
 })
 document.getElementById('btn-floor-plan')?.addEventListener('click', () => {
   void queueFloorPlanJob().catch((error) => {
     console.error('[viewer] floor-plan queue failed:', error)
-    setText('floor-plan-status', `Could not queue the floor plan: ${errorMessage(error)}`)
+    setText('floor-plan-status', error instanceof JobRequestUnsent ? unsentLine(roomServerName()) : `Could not queue the floor plan: ${errorMessage(error)}`)
     flashButton('btn-floor-plan', 'Failed', 'error')
   })
 })
 document.getElementById('btn-sensenova-run')?.addEventListener('click', () => {
   void queueSenseNovaJob().catch((error) => {
-    setText('sensenova-status', `Could not queue SenseNova: ${errorMessage(error)}`)
+    setText('sensenova-status', error instanceof JobRequestUnsent ? unsentLine(roomServerName()) : `Could not queue SenseNova: ${errorMessage(error)}`)
     flashButton('btn-sensenova-run', 'Failed')
   })
 })
