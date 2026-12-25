@@ -9269,7 +9269,7 @@ function initMoveMode(): void {
     viewport: document.getElementById('banner-slot')!,
     targetName: () => selectedTransformTarget ? moveName(selectedTransformTarget) : null,
     unsaved: () => (stitch?.unsaved() ?? []).map(moveName),
-    save: () => Promise.all((stitch?.unsaved() ?? []).map(saveMove)),
+    save: () => Promise.all((stitch?.unsaved() ?? []).map((object) => saveMove(object))),
     discard: () => { for (const object of stitch?.unsaved() ?? []) stitch?.restore(object) },
     saveProblem: () => editSaveState !== 'failed' ? null : editSaves.refusedCount > 0 ? refusalCopy() : RETRY_COPY,
     setMode: (mode) => gizmo.setMode(mode),
@@ -11811,16 +11811,28 @@ function letGoOfMove(): void {
   endMove('leave')
 }
 
-function saveMove(target: THREE.Object3D): Promise<boolean> {
-  return editSaves.save(moveKey(target), () => saveSelectedTransform(target))
+/**
+ * Saves a move. `lost` hears what someone else's change said when this move lost to it. The queue's state can't tell: it
+ * reports only once every save queued has answered. Its conflict may be another edit's too.
+ */
+function saveMove(target: THREE.Object3D, lost: ((note: string) => void) | null = null): Promise<boolean> {
+  return editSaves.save(moveKey(target), async () => {
+    try {
+      await saveSelectedTransform(target)
+    } catch (error) {
+      if (lost && isEditConflictError(error)) lost(error instanceof Error ? error.message : editConflictNote)
+      throw error
+    }
+  })
 }
 
 /**
- * A move Done sent that lost to someone else's change of the same thing or scan. Done closed the panel whose line says so,
- * so a toast says it too. A save that failed for another reason stays in the move banner's "not saved".
+ * A move Done sent that lost to someone else's change of the same thing or scan (`note`, null when it didn't). Done closed
+ * the panel whose line says so, so a toast says it too. A save that failed for another reason stays in the move banner's
+ * "not saved".
  */
-function sayMoveLost(gen: number): void {
-  if (gen === worldGen && editSaveState === 'conflict') say({ message: `Not saved. ${editConflictNote}`, kind: 'err' })
+function sayMoveLost(gen: number, note: string | null): void {
+  if (gen === worldGen && note !== null) say({ message: `Not saved. ${note}`, kind: 'err' })
 }
 
 /** Done: saves the move and closes the panel. */
@@ -11830,7 +11842,7 @@ async function keepMove(): Promise<void> {
   if (!ended || !target) return
   const moved = stitch?.isUnsaved(target) === true
   if (ended.kind === 'lineup') {
-    finishLineUp(null, moved ? () => saveMove(target) : null)
+    finishLineUp(null, moved ? (lost) => saveMove(target, lost) : null)
     return
   }
   const before = objectUndo.newest()
@@ -11840,8 +11852,9 @@ async function keepMove(): Promise<void> {
   dropPicked()
   drawPicked()
   const gen = worldGen
-  if (!await savingMove(saveMove(target)) || gen !== worldGen) {
-    sayMoveLost(gen)
+  const lost: { note: string | null } = { note: null }
+  if (!await savingMove(saveMove(target, (note) => { lost.note = note })) || gen !== worldGen) {
+    sayMoveLost(gen, lost.note)
     return
   }
   // A thing seen in other scans moved with it there, which Undo takes back by moving it again (./object-undo.ts).
@@ -11871,7 +11884,7 @@ async function savingMove(saving: Promise<boolean>): Promise<boolean> {
 }
 
 /** A room is lined up, by hand (`save`) or with the room a match fitted it to, which the match saved: back to the whole place. */
-function finishLineUp(matched: string | null, save: (() => Promise<boolean>) | null = null): void {
+function finishLineUp(matched: string | null, save: ((lost: (note: string) => void) => Promise<boolean>) | null = null): void {
   const ended = doing
   if (ended?.kind !== 'lineup') return
   endMove('leave')
@@ -11879,9 +11892,10 @@ function finishLineUp(matched: string | null, save: (() => Promise<boolean>) | n
   goToRoom(null, false)
   if (!save && matched === null) return
   const gen = worldGen
-  void savingMove(save ? save() : Promise.resolve(true)).then((saved) => {
+  const lost: { note: string | null } = { note: null }
+  void savingMove(save ? save((note) => { lost.note = note }) : Promise.resolve(true)).then((saved) => {
     if (!saved || gen !== worldGen) {
-      sayMoveLost(gen)
+      sayMoveLost(gen, lost.note)
       return
     }
     refreshPanel()

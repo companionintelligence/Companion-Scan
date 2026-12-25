@@ -3,8 +3,9 @@
  * Done on a move that lost to someone else's says "Not saved. Someone else moved it first. ..." in a toast. A reload of
  * the Place that drops changes says "✕ 1 change was not saved before the Place reloaded." in one.
  *
- * viewer.ts runs its DOM code when imported, so node cannot load it. keepMove is taken from the source and run with what
- * it calls standing in, as picked_panel_wiring.test.ts does.
+ * viewer.ts runs its DOM code when imported, so node cannot load it. keepMove, finishLineUp and saveMove are taken from
+ * the source and run on the editor's own save queue (PendingSaves), with the rest of what they call standing in, as
+ * picked_panel_wiring.test.ts does.
  *
  * Run: node --no-warnings --test tests/unit/node/lost_move_toast.test.ts
  */
@@ -13,6 +14,7 @@ import { stripTypeScriptTypes } from 'node:module'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CONFLICT_ADVICE } from '../../../src/viewer/edit-conflict.ts'
+import { PendingSaves, isEditConflictError } from '../../../src/viewer/editor.ts'
 
 const VIEWER = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
 
@@ -23,41 +25,109 @@ function viewerFunction(name: string): string {
 }
 
 const NOTE = `Someone else moved it first. ${CONFLICT_ADVICE}`
+const RENAMED = `Someone else renamed it first. ${CONFLICT_ADVICE}`
 
-/** Done on a Refrigerator moved and not saved, its save answering `saved` with the queue's state then `state`. */
-async function doneWith(saved: boolean, state: 'conflict' | 'failed' | 'saved'): Promise<Array<{ message: string, kind?: string }>> {
-  const said: Array<{ message: string, kind?: string }> = []
-  const fridge = { name: 'Refrigerator' }
-  const names = [
-    'selectedTransformTarget', 'stitch', 'finishLineUp', 'objectUndo', 'endMove', 'dropPicked', 'drawPicked', 'worldGen',
-    'savingMove', 'saveMove', 'matrixOf', 'stableObjectId', 'staleUndo', 'undoObjectEdit', 'scanForObject', 'applyMatrix',
-    'updateTransformReadout', 'say', 'thingMoved', 'VIEW_COPY', 'editSaveState', 'editConflictNote',
-  ]
-  const keepMove = new Function(...names, `let doing = { kind: 'move', name: 'Refrigerator', scanId: 'scan-kitchen' }
+const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+/** What postEditPatch throws when someone else changed the same field first. */
+const lostTo = (note: string): Error => Object.assign(new Error(note), { status: 409, conflict: true })
+const offline = (): Error => new TypeError('Failed to fetch')
+
+type Said = Array<{ message: string, kind?: string }>
+
+interface Done {
+  /** A Refrigerator moved, or the Kitchen lined up by hand. */
+  kind?: 'move' | 'lineup'
+  /** Saves queued before Done. */
+  before?: (saves: PendingSaves) => void
+  /** Saves queued while Done's save is on its way. */
+  meanwhile?: (saves: PendingSaves) => void
+}
+
+/** Done on a move not saved, its save posting with `post`. Gives every toast said until the queue has answered. */
+async function doneWith(post: () => Promise<void>, { kind = 'move', before, meanwhile }: Done = {}): Promise<Said> {
+  const said: Said = []
+  const saves = new PendingSaves(() => {})
+  const doing = kind === 'lineup'
+    ? { kind: 'lineup', name: 'Kitchen', scanId: 'scan-kitchen', room: null }
+    : { kind: 'move', name: 'Refrigerator', scanId: 'scan-kitchen' }
+  const standIns: Record<string, unknown> = {
+    selectedTransformTarget: { name: 'Refrigerator' },
+    stitch: { isUnsaved: () => true, savedMatrix: () => [1] },
+    objectUndo: { newest: () => null, forToast: () => null },
+    endMove: () => {},
+    dropPicked: () => {},
+    drawPicked: () => {},
+    worldGen: 7,
+    savingMove: (saving: Promise<boolean>) => saving,
+    matrixOf: () => [1],
+    stableObjectId: () => 'fridge-1',
+    staleUndo: () => {},
+    undoObjectEdit: async () => {},
+    scanForObject: () => null,
+    applyMatrix: () => {},
+    updateTransformReadout: () => {},
+    say: (options: { message: string, kind?: string }) => said.push({ message: options.message, kind: options.kind }),
+    thingMoved: (name: string) => `${name} moved.`,
+    placedByHand: (name: string) => `${name} placed by hand.`,
+    linedUpWith: (name: string, other: string) => `${name} lined up with ${other}.`,
+    VIEW_COPY: { undo: 'Undo' },
+    placeHistory: { visitRoom: () => {} },
+    goToRoom: () => {},
+    refreshPanel: () => {},
+    sayIfNot: () => {},
+    editSaves: saves,
+    moveKey: () => 'transform:fridge-1',
+    saveSelectedTransform: post,
+    isEditConflictError,
+    // What the queue's last conflict said, which may be another edit's: the toast says the move's own.
+    editConflictNote: 'the last conflict of the queue',
+  }
+  const keepMove = new Function(...Object.keys(standIns), `let doing = ${JSON.stringify(doing)}
+    ${viewerFunction('saveMove')}
     ${viewerFunction('sayMoveLost')}
+    ${viewerFunction('finishLineUp')}
     ${viewerFunction('keepMove')}
-    return keepMove`)(
-    fridge, { isUnsaved: () => true, savedMatrix: () => [1] }, () => {}, { newest: () => null, forToast: () => null }, () => {}, () => {}, () => {}, 7,
-    (saving: Promise<boolean>) => saving, async () => saved, () => [1], () => 'fridge-1', () => {}, async () => {}, () => null, () => {},
-    () => {}, (options: { message: string, kind?: string }) => said.push({ message: options.message, kind: options.kind }), (name: string) => `${name} moved.`,
-    { undo: 'Undo' }, state, NOTE,
-  ) as () => Promise<void>
-  await keepMove()
+    return keepMove`)(...Object.values(standIns)) as () => Promise<void>
+  before?.(saves)
+  const done = keepMove()
+  meanwhile?.(saves)
+  await done
+  // A line-up's save answers after Done has returned.
+  while (saves.inFlight) await tick()
+  await tick()
   return said
 }
 
 test('Done on a move that lost to someone else\'s says so in a toast', async () => {
-  assert.deepEqual(await doneWith(false, 'conflict'), [{ message: `Not saved. ${NOTE}`, kind: 'err' }])
+  assert.deepEqual(await doneWith(async () => { throw lostTo(NOTE) }), [{ message: `Not saved. ${NOTE}`, kind: 'err' }])
 })
 
 test('a move that saved says it moved; one that failed for another reason stays in the banner without a toast', async () => {
-  assert.deepEqual(await doneWith(true, 'saved'), [{ message: 'Refrigerator moved.', kind: 'ok' }])
-  assert.deepEqual(await doneWith(false, 'failed'), [])
+  assert.deepEqual(await doneWith(async () => {}), [{ message: 'Refrigerator moved.', kind: 'ok' }])
+  assert.deepEqual(await doneWith(async () => { throw offline() }), [])
+  assert.deepEqual(await doneWith(async () => { throw Object.assign(new Error('403'), { status: 403 }) }), [])
 })
 
-test('a line-up that lost to someone else\'s says so the same way', () => {
-  const finish = viewerFunction('finishLineUp')
-  assert.match(finish, /if \(!saved \|\| gen !== worldGen\) \{\n\s+sayMoveLost\(gen\)\n\s+return\n\s+\}/)
+test('a move that lost is said while another save is still on its way', async () => {
+  const said = await doneWith(async () => {
+    await tick()
+    throw lostTo(NOTE)
+  }, { meanwhile: (saves) => void saves.save('fields:hob', async () => { await tick(); await tick() }) })
+  assert.deepEqual(said, [{ message: `Not saved. ${NOTE}`, kind: 'err' }])
+})
+
+test('a move that failed offline is not said to have lost because another edit lost in the same run', async () => {
+  const said = await doneWith(async () => {
+    await tick()
+    throw offline()
+  }, { before: (saves) => void saves.save('fields:hob', async () => { await tick(); throw lostTo(RENAMED) }) })
+  assert.deepEqual(said, [])
+})
+
+test('a line-up that lost to someone else\'s says so the same way', async () => {
+  assert.deepEqual(await doneWith(async () => { throw lostTo(NOTE) }, { kind: 'lineup' }), [{ message: `Not saved. ${NOTE}`, kind: 'err' }])
+  assert.deepEqual(await doneWith(async () => {}, { kind: 'lineup' }), [{ message: 'Kitchen placed by hand.', kind: 'ok' }])
+  assert.deepEqual(await doneWith(async () => { throw offline() }, { kind: 'lineup' }), [])
 })
 
 test('a reload of the Place that drops changes says how many in a toast as well as in the panel\'s line', async () => {
