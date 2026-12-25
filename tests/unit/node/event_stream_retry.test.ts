@@ -60,7 +60,8 @@ test('viewer.ts asks /health before it decides, and shows the strip the http pag
   assert.notEqual(start, -1)
   const events = viewer.slice(start, viewer.indexOf('\n}\n', start))
   assert.match(events, /afterStreamClosed\(eventsRefused, \{ opened, answers: await askServer\(\) \}, page\)/)
-  assert.match(events, /plainHttp: location\.protocol === 'http:'/)
+  // The Windows desktop app is at http://tauri.localhost: told to open the server's https:// address, it has none to open.
+  assert.match(events, /plainHttp: location\.protocol === 'http:' && !isNativeShell\(\)/)
   assert.match(events, /if \(next\.then === 'stop-say-https'\) strips\.noLiveUpdates\(LIVE_NEEDS_HTTPS\)/)
   assert.match(events, /if \(next\.then === 'again'\) setTimeout\(\(\) => void connectServerEvents\(\), 3000\)/)
   const html = readFileSync(new URL('../../../viewer.html', import.meta.url), 'utf8')

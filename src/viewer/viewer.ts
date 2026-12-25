@@ -9591,7 +9591,8 @@ async function connectServerEvents(): Promise<void> {
   })
   ws.addEventListener('close', () => {
     void (async () => {
-      const page = { linkToken: Boolean(accessToken), scansRefused, plainHttp: location.protocol === 'http:' }
+      // The desktop app on Windows is at http://tauri.localhost, its own page and not the server's, so it is no http page.
+      const page = { linkToken: Boolean(accessToken), scansRefused, plainHttp: location.protocol === 'http:' && !isNativeShell() }
       // A page the server refuses on every try is not asked for again every three seconds (./event-stream-retry.ts).
       const next = afterStreamClosed(eventsRefused, { opened, answers: await askServer() }, page)
       eventsRefused = next.refused
