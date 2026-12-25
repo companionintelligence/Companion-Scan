@@ -622,8 +622,11 @@ export function serviceProbes(env: EnvReader): ServiceProbe[] {
     })
   } else if (mode === 'ollama') {
     const configured = Boolean(env('OLLAMA_HOST'))
-    const ollama = normalizeOllamaHost(env('OLLAMA_HOST'))
-    const origin = serviceOrigin(ollama)
+    let ollama: string | null = null
+    try {
+      ollama = normalizeOllamaHost(env('OLLAMA_HOST'))
+    } catch { /* no address: the row says so */ }
+    const origin = ollama === null ? null : serviceOrigin(ollama)
     const key = env('OLLAMA_API_KEY')?.trim()
     probes.push({
       row: {
