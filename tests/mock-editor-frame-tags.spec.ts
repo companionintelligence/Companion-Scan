@@ -91,6 +91,15 @@ test('a citation opens its original frame, selects the right box and refuses sta
   await tinyPlaceLoaded(page)
   await expect(page.locator('#frame-tags li[aria-current]')).toContainText('book')
   await expect(page.locator('#frame-tags')).toContainText('Frame #8')
+  // The line that names the cited box starts where the Photo tags heading under it does, not at the window's edge.
+  const textLeft = (locator: ReturnType<typeof page.locator>) => locator.evaluate((element) => {
+    const range = document.createRange()
+    range.selectNodeContents(element)
+    return range.getBoundingClientRect().left
+  })
+  const cited = page.locator('#tab-photos > p[role=status]')
+  await expect(cited).toHaveText('Cited observation · Box 1 on frame #8')
+  expect(Math.abs(await textLeft(cited) - await textLeft(page.locator('#frame-tags .items-eyebrow')))).toBeLessThan(1)
   expect(photos).toBe(0)
   await page.getByRole('button', { name:'Show photo', exact:true }).click()
   await expect(page.locator('.frame-tags-stage span.cited')).toBeVisible()
