@@ -121,35 +121,36 @@ test('a proposal becomes a placement with the move and the fit in words; a refus
   assert.deepEqual(proposalOf({ ...PROPOSED, status: 'refused', matrix: null, reason: 'low-overlap', message: reason }), { refused: reason })
 })
 
-test('a move too small for the match to measure is marked lined up: a centimetre or the RMS gap up to 2 cm at most, with a quarter degree turn at most', () => {
-  assert.deepEqual(ALREADY_LINED_UP, { moveM: 0.01, rmsCapM: 0.02, turnDeg: 0.25 })
+test('a move too small for the match to measure is marked lined up: the scan\'s farthest wall moves 2 cm at most', () => {
+  assert.deepEqual(ALREADY_LINED_UP, { shiftM: 0.02 })
   const fit = (rmsM: number | null) => ({ inliers: 453, cells: 453, overlapFraction: 1, rmsM, score: 1 })
-  const move = (translationM: number, yawDeg: number, dyM = 0, sizeRatio = 1) => ({ translationM, yawDeg, dyM, sizeRatio })
-  // A second match on a scan the first one placed: 1 cm and 0.1 degrees, with the walls 0.9 cm apart.
-  const second = { ...PROPOSED, move: move(0.0098, 0.1), fit: fit(0.009) }
+  const move = (translationM: number, yawDeg: number, maxShiftM?: number, dyM = 0, sizeRatio = 1) =>
+    ({ translationM, yawDeg, dyM, sizeRatio, ...(maxShiftM === undefined ? {} : { maxShiftM }) })
+  // A second match on a scan the first one placed, as the server answered it on a test Place: 0.52 cm at the matcher's
+  // pivot and 0.11 degrees, which move the farthest wall 1.26 cm, with the walls 0.95 cm apart.
+  const second = { ...PROPOSED, move: move(0.0052, -0.111, 0.0126), fit: fit(0.0095) }
   const settled = proposalOf(second)
   assert.ok(!('refused' in settled))
   assert.equal(settled.linedUp, true)
   assert.equal(settled.move, 'Moves it 1 cm and turns it 0.1°.', 'the words are the same')
   assert.equal((proposalOf(PROPOSED) as { linedUp?: boolean }).linedUp, undefined, '54 cm and 3 degrees is a move')
 
-  assert.equal(alreadyLinedUp(move(0.01, 0.25), fit(0.004)), true, 'a centimetre and a quarter degree, the edge')
-  assert.equal(alreadyLinedUp(move(0.0101, 0), fit(0.004)), false, 'over a centimetre, with a closer fit')
-  assert.equal(alreadyLinedUp(move(0.015, 0), fit(0.018)), true, 'within an RMS gap bigger than a centimetre')
-  assert.equal(alreadyLinedUp(move(0.019, 0), fit(0.018)), false, 'beyond it')
-  // A loose fit: 4.5 cm apart, the loosest the server accepts. Its gap counts up to 2 cm, so a 4.5 cm move is a move.
-  assert.equal(alreadyLinedUp(move(0.045, 0), fit(0.045)), false, 'a 4.5 cm move on a 4.5 cm fit')
-  assert.equal(alreadyLinedUp(move(0.02, 0), fit(0.045)), true, '2 cm on that fit, the edge')
-  assert.equal(alreadyLinedUp(move(0.0201, 0), fit(0.045)), false, 'over 2 cm on that fit')
-  assert.equal(alreadyLinedUp(move(0.0201, 0), fit(0.025)), false, 'over 2 cm on a 2.5 cm fit')
-  const loose = proposalOf({ ...PROPOSED, move: move(0.045, 0.1), fit: fit(0.045) })
+  assert.equal(alreadyLinedUp(move(0.01, 0.1, 0.017)), true, '1 cm and 0.1 degrees with the farthest wall 4 m from the pivot: 1.7 cm')
+  assert.equal(alreadyLinedUp(move(0.01, 0, 0.02)), true, '2 cm, the edge')
+  assert.equal(alreadyLinedUp(move(0.01, 0, 0.0201)), false, 'over 2 cm')
+  // An 18 m room: 1.8 cm at the pivot and 0.24 degrees, each small on its own, move the far wall 9 cm.
+  assert.equal(alreadyLinedUp(move(0.018, 0.24, 0.09, 0, 0.996)), false, 'the far wall of an 18 m room, 9 cm')
+  assert.equal(alreadyLinedUp(move(0, 0.6, 0.015)), true, 'a turn counts by how far it moves the walls: 0.6 degrees in a room 3 m across')
+  assert.equal(alreadyLinedUp(move(0.012, 0, 0.012, 0.012)), true, 'up or down counts with the move across: 1.7 cm')
+  assert.equal(alreadyLinedUp(move(0.015, 0, 0.015, 0.015)), false, 'and 2.1 cm is over')
+  // A loose fit, 4.5 cm apart, the loosest the server accepts: its 4.5 cm move is a move.
+  assert.equal(alreadyLinedUp(move(0.045, 0, 0.045)), false, 'a 4.5 cm move')
+  const loose = proposalOf({ ...PROPOSED, move: move(0.045, 0.1, 0.05), fit: fit(0.045) })
   assert.ok(!('refused' in loose))
   assert.equal(loose.linedUp, undefined, 'offered, to accept')
-  assert.equal(alreadyLinedUp(move(0.007, 0, 0.008), fit(null)), false, 'up or down counts with the move across: 1.06 cm')
-  assert.equal(alreadyLinedUp(move(0, 0.26), fit(0.004)), false, 'a turn over a quarter degree')
-  assert.equal(alreadyLinedUp(move(0, -0.2), fit(0.004)), true, 'either way')
-  assert.equal(alreadyLinedUp(move(0, 0, 0, 0.99), fit(0.004)), false, 'a change of size is never nothing')
-  assert.equal(alreadyLinedUp(move(Number.NaN, 0), fit(0.004)), false, 'nor a move that cannot be read')
+  assert.equal(alreadyLinedUp(move(0.001, 0)), false, 'an answer that does not say how far the scan moves')
+  assert.equal(alreadyLinedUp(move(0, 0, 0.001, 0, 0.99)), false, 'a change of size is never nothing')
+  assert.equal(alreadyLinedUp(move(0, 0, Number.NaN)), false, 'nor a move that cannot be read')
 })
 
 // ─── The request ─────────────────────────────────────────────────────────────

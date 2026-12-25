@@ -55,6 +55,13 @@ export interface NeighbourMove {
    * (place_register.ts `unitsDiffer`), when it is the size the walls fit best at, 0.914 for a scan made 1.10 times too big.
    */
   sizeRatio: number
+  /**
+   * How far the scan's farthest wall moves across the floor, metres: scan_match.ts `maxShiftM`, over the wall cells inside
+   * the scan's 99th percentile reach, so a stray point does not set it. `translationM` is how far the matcher's pivot moves.
+   * A turn moves the walls far from the pivot further. So does a change of size. Missing from an answer that does not carry
+   * it.
+   */
+  maxShiftM?: number
 }
 
 export interface NeighbourMatchAnswer {
@@ -115,27 +122,26 @@ function sizeChange(ratio: number): string | null {
 }
 
 /**
- * How small a proposed move is that the editor takes as no move at all: one the match can't tell from where the scan is.
- * The move across the floor and up or down together is at most the larger of `moveM` and the match's own RMS gap, where
- * the gap counts up to `rmsCapM`. The turn is at most `turnDeg`. A choice, not a measurement: a centimetre and a quarter
- * of a degree are below what a person lining scans up by hand sees. A match that fits its walls 0.9 cm apart can't place
- * a scan closer than that. The server accepts a fit up to 4.5 cm apart (`MAX_ACCEPT_RMS_M` in
- * server/register/scan_match.ts). A 4.5 cm move is one a person sees, so a loose fit's gap stops counting at 2 cm.
+ * How small a proposed move is that the editor takes as no move at all: one the match can't tell from where the scan
+ * is. It is judged by how far the scan itself moves: its farthest wall (`maxShiftM`), with any move up or down, at most
+ * `shiftM`. How far the matcher's pivot moves and the turn don't say that on their own: a quarter of a degree moves a
+ * wall 9 m from the pivot 4 cm. The limit is a choice, not a measurement. A second match on a room the first one placed
+ * ("Moves it 1 cm and turns it 0.1°", with the walls 0.9 cm apart) moves the room's farthest wall 1.3 cm. A 1 cm move
+ * with a 0.1° turn moves a wall 4 m out 1.7 cm. The server accepts a fit up to 4.5 cm apart (`MAX_ACCEPT_RMS_M` in
+ * server/register/scan_match.ts). A move that large is one a person sees.
  */
-export const ALREADY_LINED_UP = { moveM: 0.01, rmsCapM: 0.02, turnDeg: 0.25 }
+export const ALREADY_LINED_UP = { shiftM: 0.02 }
 
 /**
- * True when the move a match proposes is within ALREADY_LINED_UP of none: the scan already lines up and there is nothing
- * to place. A move that changes the scan's size is never that, nor one with a number that can't be read.
+ * True when the move a match proposes is within ALREADY_LINED_UP of none: the scan already lines up and there is
+ * nothing to place. A move that changes the scan's size is never that, nor one with a number that can't be read, nor an
+ * answer that doesn't say how far the scan moves.
  */
-export function alreadyLinedUp(move: NeighbourMove, fit: NeighbourFit | null): boolean {
-  const gap = fit?.rmsM
-  const counted = typeof gap === 'number' && Number.isFinite(gap) ? Math.min(gap, ALREADY_LINED_UP.rmsCapM) : 0
-  const within = Math.max(ALREADY_LINED_UP.moveM, counted)
-  const moved = Math.hypot(move.translationM, move.dyM)
-  if (!Number.isFinite(moved) || !Number.isFinite(move.yawDeg)) return false
+export function alreadyLinedUp(move: NeighbourMove): boolean {
+  const shift = typeof move.maxShiftM === 'number' ? Math.hypot(move.maxShiftM, move.dyM) : Number.NaN
+  if (!Number.isFinite(shift)) return false
   if (Number.isFinite(move.sizeRatio) && Math.abs(move.sizeRatio - 1) >= SIZE_SAID_FROM) return false
-  return moved <= within && Math.abs(move.yawDeg) <= ALREADY_LINED_UP.turnDeg
+  return shift <= ALREADY_LINED_UP.shiftM
 }
 
 /**

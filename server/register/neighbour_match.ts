@@ -185,7 +185,7 @@ function moveOf(proposal: RegistrationProposal): NeighbourMove | null {
   // The size the correction itself carries, which is what the answer's matrix applies (`transform × from`); a refusal has
   // no transform, and then the size search's own report says it. 1 when the sessions ran in the same units.
   const sizeRatio = matrixScale(proposal.transform) ?? proposal.details?.scale?.recovered ?? 1
-  return { translationM: move.translationM, yawDeg: move.yawDeg, dyM: move.dyM, sizeRatio }
+  return { translationM: move.translationM, yawDeg: move.yawDeg, dyM: move.dyM, sizeRatio, maxShiftM: move.maxShiftM }
 }
 
 /**

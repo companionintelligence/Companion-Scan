@@ -102,7 +102,7 @@ export function proposalOf(answer: NeighbourMatchAnswer, reference?: NeighbourRe
     label: `a match to "${answer.referenceName}"`,
     ...(answer.move ? { move: describeNeighbourMove(answer.move) } : {}),
     ...(answer.fit ? { fit: describeNeighbourFit(answer.fit) } : {}),
-    ...(answer.move && alreadyLinedUp(answer.move, answer.fit) ? { linedUp: true } : {}),
+    ...(answer.move && alreadyLinedUp(answer.move) ? { linedUp: true } : {}),
     ...(reference ? { reference } : {}),
   }
 }
