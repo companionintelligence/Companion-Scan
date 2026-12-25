@@ -8,6 +8,7 @@
  *
  * DOM-free: tests/unit/node/picked_panel.test.ts reads it.
  */
+import { needsNewWalk, rowReason } from '../project/job-problem.ts'
 import type { MakeKind, MakeRow } from '../project/room-model.ts'
 import { JOB_PROBLEM_COPY, jobProblemText } from '../ui/fp/problem-copy.ts'
 import { notOnServer, ROOM_COPY, scanLine, scanWhen } from '../ui/fp/room-copy.ts'
@@ -238,6 +239,10 @@ export interface MakeRowsView {
   shown(kind: MakeKind): boolean
   make(row: MakeRow): void
   show(kind: MakeKind): void
+  /** The scan came from a video or photos, which have no walk to scan again (`rowReason`). */
+  fromPictures: boolean
+  /** A new walk of the scan's room, for a row whose walk sent too few photos. */
+  scanAgain(): void
 }
 
 /** What can be made from a scan, each by what comes out of it. Someone who can't make any has what's made already. */
@@ -260,10 +265,16 @@ export function makeParts(view: MakeRowsView): PanelPart[] {
             action: { id: `make-${row.kind}`, word: view.shown(row.kind) ? VIEW_COPY.hide : PICKED_COPY.show, look: 'text', run: () => view.show(row.kind) },
           }
         }
-        case 'failed': return {
-          ...base,
-          sub: `${JOB_PROBLEM_COPY.didntBuild}. ${jobProblemText(row.kind, row.problem?.reason ?? 'failed', view.server)}`,
-          action: make(JOB_PROBLEM_COPY.tryAgain),
+        case 'failed': {
+          // The same photos fail the same way, so a walk that sent too few is scanned again, as on the phone's room page.
+          const reason = rowReason(row.problem?.reason, view.fromPictures)
+          return {
+            ...base,
+            sub: `${JOB_PROBLEM_COPY.didntBuild}. ${jobProblemText(row.kind, reason, view.server)}`,
+            action: needsNewWalk(reason)
+              ? { id: `make-${row.kind}`, word: JOB_PROBLEM_COPY.scanAgain, icon: 'footprints', look: 'text', run: () => view.scanAgain() }
+              : make(JOB_PROBLEM_COPY.tryAgain),
+          }
         }
         case 'needs-model': return { ...base, sub: `${ROOM_COPY.needsModel}.` }
         case 'needs-photos': return { ...base, sub: ROOM_COPY.noPhotosButOn }

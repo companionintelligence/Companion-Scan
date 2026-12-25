@@ -244,6 +244,11 @@ export class FakeElement extends FakeNode {
     return this.hasAttribute('open')
   }
 
+  set open(on: boolean) {
+    if (on) this.setAttribute('open', '')
+    else this.removeAttribute('open')
+  }
+
   // ── tree ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   get children(): FakeElement[] {

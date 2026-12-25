@@ -11,13 +11,14 @@ import * as THREE from 'three'
 import { makeRows } from '../../../src/project/room-model.ts'
 import { innerBackStack } from '../../../src/ui/fp/back-stack.ts'
 import { colourByHeight } from '../../../src/viewer/dot-colour.ts'
-import { jobLines, jobsHeadline, madeFor } from '../../../src/viewer/jobs-line.ts'
+import { jobLines, jobsHeadline, madeFor, mountJobsLine, type JobLine } from '../../../src/viewer/jobs-line.ts'
 import { createPlanView, PLAN_CUT_M, stripGeometry, type PlanScan } from '../../../src/viewer/plan-view.ts'
 import type { MeasureView } from '../../../src/viewer/room-view.ts'
 import { lookAcross, MORE_SWITCHES, notBuilt, SHOW_SWITCHES, tooBigToShow, whyNotShown, type LayerFacts } from '../../../src/viewer/show-menu.ts'
 import { measureSays, notAnswering, pressed } from '../../../src/viewer/tool-strips.ts'
 import { aimRay } from '../../../src/viewer/view-ray.ts'
 import type { LayerType, WorldJob } from '../../../src/world/types.ts'
+import { asDocument, FakeDocument } from '../../support/fake-dom.ts'
 
 const NOW = Date.parse('2026-12-17T12:00:00Z')
 
@@ -77,8 +78,9 @@ test('Show: a look that is being built, didn\'t build or is too big says so', ()
 const job = (over: Partial<WorldJob>): WorldJob => ({
   jobId: 'job-1', worldId: 'w', scanId: 'kitchen', type: 'lingbot-map-reconstruct', status: 'queued', createdAt: '2026-12-17T11:00:00Z', ...over,
 } as WorldJob)
-const ROOMS: Record<string, string> = { kitchen: 'Kitchen', stairs: 'Stairs' }
-const lines = (jobs: WorldJob[]) => jobLines(jobs, (id) => ROOMS[id] ?? null, 'desk', NOW)
+const ROOMS: Record<string, string> = { kitchen: 'Kitchen', stairs: 'Stairs', hall: 'Hall' }
+/** Hall came from a video. */
+const lines = (jobs: WorldJob[]) => jobLines(jobs, (id) => ROOMS[id] ?? null, 'desk', NOW, (id) => id === 'hall')
 
 test('a made thing is named after its room', () => {
   assert.equal(madeFor('Kitchen', 'model'), 'Kitchen\'s 3D model')
@@ -128,6 +130,56 @@ test('jobs: a job of no scan here, one that makes nothing a person sees and a sk
     job({ jobId: 'push', type: 'memory-push' }),
     job({ jobId: 'skipped', status: 'completed', outcome: 'skipped' }),
   ]), [])
+})
+
+/** What preflightWorldJob in server/main.ts fails a 3D model with when the walk sent no photos. */
+const NO_PHOTOS = 'lingbot-map-reconstruct requires RGB keyframe observations, and the server has none for this scan. Scan it again with Camera frames turned on.'
+
+test('jobs: a walk that sent too few photos is scanned again and what came from a video is tried again', () => {
+  const rows = lines([
+    job({ jobId: 'kitchen', status: 'failed', error: NO_PHOTOS }),
+    job({ jobId: 'hall', scanId: 'hall', status: 'failed', error: NO_PHOTOS }),
+    job({ jobId: 'stairs', scanId: 'stairs', status: 'failed', error: 'boom' }),
+  ])
+  const said = Object.fromEntries(rows.map(({ id, sub, scanAgain }) => [id, [sub, scanAgain]]))
+  assert.deepEqual(said, {
+    kitchen: ['desk couldn\'t build the 3D model. The walk sent too few photos for 3D. Scan the room again with Photos for 3D on.', true],
+    hall: ['desk couldn\'t build the 3D model.', false],
+    stairs: ['desk couldn\'t build the 3D model.', false],
+  })
+})
+
+test('jobs: the list\'s Scan again opens a new walk and closes the list while Try again builds from the same photos', () => {
+  const doc = new FakeDocument()
+  const menu = doc.createElement('details')
+  menu.id = 'jobs-menu'
+  const summary = doc.createElement('summary')
+  summary.id = 'toolbar-jobs'
+  const list = doc.createElement('div')
+  list.id = 'jobs-list'
+  menu.append(summary, list)
+  doc.body.append(menu)
+  const jobs = [job({ jobId: 'kitchen', status: 'failed', error: NO_PHOTOS }), job({ jobId: 'stairs', scanId: 'stairs', status: 'failed', error: 'boom' })]
+  const asked: string[] = []
+  const draw = mountJobsLine({
+    lines: () => lines(jobs),
+    serverName: () => 'desk',
+    canEdit: () => true,
+    again: (line: JobLine) => { asked.push(`again ${line.id}`) },
+    scanAgain: (line: JobLine) => { asked.push(`scan ${line.id}`) },
+    open: () => {},
+  }, asDocument(doc))
+  draw()
+  menu.setAttribute('open', '')
+  const buttons = list.querySelectorAll('.ed-btn')
+  assert.deepEqual(buttons.map((button) => [button.textContent, button.getAttribute('aria-label')]), [
+    ['Scan again', 'Scan again, Kitchen\'s 3D model'],
+    ['Try again', 'Try again, Stairs\' 3D model'],
+  ])
+  buttons[1]!.click()
+  assert.deepEqual([asked, menu.open], [['again stairs'], true], 'Try again queues it again where the list stays open')
+  buttons[0]!.click()
+  assert.deepEqual([asked, menu.open], [['again stairs', 'scan kitchen'], false])
 })
 
 test('the top bar names what is being made, else what did not build, else nothing', () => {

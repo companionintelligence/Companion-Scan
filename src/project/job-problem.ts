@@ -42,3 +42,11 @@ export function jobProblem(error: string | null | undefined): JobProblem {
 export function needsNewWalk(reason?: JobProblemReason): boolean {
   return reason === 'few-photos' || reason === 'unclear-views' || reason === 'no-baseline'
 }
+
+/**
+ * The reason a row that didn't build gives and acts on, wherever it is drawn: the room page, a scan's panel and the
+ * editor's jobs line. Scan again is for a walk: what came from a video or photos has none to do over, so it tries again.
+ */
+export function rowReason(reason: JobProblemReason | undefined, fromPictures: boolean): JobProblemReason {
+  return needsNewWalk(reason) && fromPictures ? 'failed' : reason ?? 'failed'
+}

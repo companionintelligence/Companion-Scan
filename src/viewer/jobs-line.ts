@@ -3,7 +3,7 @@
  * build and the list it opens (wave 30, docs/factory/30-editor-redesign/0006). A scan's own panel has the same things with
  * what can still be made (`makeParts`, ./picked-panel-model.ts); this is all the rooms' together.
  */
-import { jobProblem } from '../project/job-problem.ts'
+import { jobProblem, needsNewWalk, rowReason } from '../project/job-problem.ts'
 import { MAKE_JOBS, madeState, type MakeKind } from '../project/room-model.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
 import { JOB_PROBLEM_COPY, jobProblemText } from '../ui/fp/problem-copy.ts'
@@ -27,6 +27,8 @@ export interface JobLine {
   /** Kitchen's 3D model */
   title: string
   sub: string
+  /** It didn't build because the walk sent too few photos, so its room is scanned again: the same photos fail the same way. */
+  scanAgain: boolean
 }
 
 /** Kitchen's 3D model, Stairs' 3D model. */
@@ -41,9 +43,13 @@ const time = (stamp: string | undefined): number => Date.parse(stamp ?? '') || 0
 
 /**
  * The list's rows: what is being made, what waits, what didn't build and what is ready. Each scan's jobs of a kind say one
- * thing, as on the scan's own panel (`madeState`): made once, it stays ready when a later try fails.
+ * thing, as on the scan's own panel (`madeState`): made once, it stays ready when a later try fails. `fromPictures` says
+ * which scans came from a video or photos, which have no walk to scan again (`rowReason`).
  */
-export function jobLines(jobs: readonly WorldJob[], roomOf: (scanId: string) => string | null, server: string, now: number): JobLine[] {
+export function jobLines(
+  jobs: readonly WorldJob[], roomOf: (scanId: string) => string | null, server: string, now: number,
+  fromPictures: (scanId: string) => boolean,
+): JobLine[] {
   const all: Array<NonNullable<ReturnType<typeof madeState>> & { kind: MakeKind; room: string }> = []
   const asked = new Set<string>()
   for (const job of jobs) {
@@ -57,13 +63,16 @@ export function jobLines(jobs: readonly WorldJob[], roomOf: (scanId: string) => 
   }
   all.sort((a, b) => time(b.job.createdAt) - time(a.job.createdAt))
   const line = ({ job, kind, room }: (typeof all)[number], state: JobLine['state'], sub: string): JobLine =>
-    ({ id: job.jobId, kind, scanId: job.scanId!, job: job.type, state, title: madeFor(room, kind), sub })
+    ({ id: job.jobId, kind, scanId: job.scanId!, job: job.type, state, title: madeFor(room, kind), sub, scanAgain: false })
   const lowerWhen = (stamp: string | undefined): string => seenWhen(time(stamp), now).replace(/^./, (first) => first.toLowerCase())
   const building = all.filter(({ state, job }) => state === 'building' && job.status === 'processing')
     .map((one) => line(one, 'building', `Started ${lowerWhen(one.job.updatedAt ?? one.job.createdAt)}.`))
   const waiting = all.filter(({ state, job }) => state === 'building' && job.status !== 'processing').reverse()
     .map((one, index) => line(one, 'waiting', building.length + index > 0 ? 'Waits for the one above.' : 'Starts next.'))
-  const failed = all.filter(({ state }) => state === 'failed').map((one) => line(one, 'failed', jobProblemText(one.kind, jobProblem(one.job.error).reason, server)))
+  const failed = all.filter(({ state }) => state === 'failed').map((one) => {
+    const reason = rowReason(jobProblem(one.job.error).reason, fromPictures(one.job.scanId!))
+    return { ...line(one, 'failed', jobProblemText(one.kind, reason, server)), scanAgain: needsNewWalk(reason) }
+  })
   const ready = all.filter(({ state }) => state === 'ready').slice(0, DONE_LISTED)
     .map((one) => line(one, 'ready', `${seenWhen(time(one.job.updatedAt ?? one.job.createdAt), now)}.`))
   return [...building, ...waiting, ...failed, ...ready]
@@ -82,6 +91,8 @@ export interface JobsLineHost {
   serverName(): string
   canEdit(): boolean
   again(line: JobLine): void
+  /** A new walk of the room a row's scan is in, for a row that says to scan again. */
+  scanAgain(line: JobLine): void
   /** Opens the scan a row is about. */
   open(line: JobLine): void
 }
@@ -107,8 +118,15 @@ export function mountJobsLine(host: JobsLineHost, doc: Document = document): () 
         return h(doc, 'span', `ed-pill${line.state === 'building' ? ' is-info' : ''}`, {}, [h(doc, 'span', 'dot'), line.state === 'building' ? ROOM_COPY.building : ROOM_COPY.ready])
       }
       if (line.state === 'waiting' || !host.canEdit()) return null
-      const again = h(doc, 'button', 'ed-btn is-line is-small', { type: 'button', 'aria-label': `${JOB_PROBLEM_COPY.tryAgain}, ${line.title}` }, [JOB_PROBLEM_COPY.tryAgain])
-      again.addEventListener('click', () => host.again(line))
+      const word = line.scanAgain ? JOB_PROBLEM_COPY.scanAgain : JOB_PROBLEM_COPY.tryAgain
+      const again = h(doc, 'button', 'ed-btn is-line is-small', { type: 'button', 'aria-label': `${word}, ${line.title}` }, [word])
+      again.addEventListener('click', () => {
+        if (line.scanAgain) {
+          // The phone's link into the room opens over the editor, as Scan again in a room's More does.
+          menu.open = false
+          host.scanAgain(line)
+        } else host.again(line)
+      })
       return again
     }
     list.replaceChildren(

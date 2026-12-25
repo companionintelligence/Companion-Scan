@@ -73,7 +73,7 @@ import { ProjectStore } from '../project/project-store.ts'
 import { readIfcExport, readServerStages, serverReport, type ServerStages } from '../shared/server-capabilities.ts'
 import { putPlaceChange, type PlaceUpdate } from '../project/place-write.ts'
 import { newRoomArea, withRoom } from '../project/new-room.ts'
-import { homeModel, NO_ROOM_ID, placeMarks, scanBuilt, scanLinedUp, suggestedFixes, type HomeRoom } from '../project/home-model.ts'
+import { fromPictures, homeModel, NO_ROOM_ID, placeMarks, scanBuilt, scanLinedUp, suggestedFixes, type HomeRoom } from '../project/home-model.ts'
 import { HOME_COPY, seenIn, SHARED_ROLE_WORDS } from '../ui/fp/home-copy.ts'
 import { removeRoomBody, removeRoomTitle, ROOM_COPY, roomRemoved, scanWhen } from '../ui/fp/room-copy.ts'
 import { deletePlaceBody, deletePlaceTitle, marksText, PLACE_SETTINGS_COPY, placeDeletedText, placeNotDeletedText, roomsText } from '../ui/fp/settings-copy.ts'
@@ -9071,13 +9071,17 @@ const drawJobsLine = mountJobsLine({
   lines: () => jobLines(world?.jobs ?? [], (scanId) => {
     const scan = world?.scans.find((one) => one.scanId === scanId)
     return scan ? roomOrScan(scan) : null
-  }, roomServerName(), Date.now()),
+  }, roomServerName(), Date.now(), (scanId) => {
+    const scan = world?.scans.find((one) => one.scanId === scanId)
+    return scan ? fromPictures(scan) : false
+  }),
   serverName: roomServerName,
   canEdit,
   again(line) {
     selectScan(line.scanId, false)
     void makeMore({ kind: line.kind, state: 'failed', job: line.job })
   },
+  scanAgain: (line) => scanRoomAgain(line.scanId),
   open: (line) => openScan(line.scanId),
 })
 
@@ -11148,6 +11152,15 @@ document.getElementById('add-room')!.addEventListener('toggle', (event) => {
   if (!open) closeShareQrCodes()
 })
 
+/** Scan again for a scan's walk: the phone's link into the room it is in, as the room's own Scan again (roomMenu). */
+function scanRoomAgain(scanId: string): void {
+  const scan = world?.scans.find((one) => one.scanId === scanId)
+  const ids = new Set(homeRooms().map((room) => room.id))
+  const roomId = scan ? homeRoomOf(scan, ids) : NO_ROOM_ID
+  // A scan in no room has no room to walk into: the link adds one.
+  openAddRoom(roomId === NO_ROOM_ID ? null : panelState().rooms.find((room) => room.id === roomId) ?? null)
+}
+
 /** More, beside the open room's name. */
 function roomMenu(room: PanelRoom): ReturnType<HomePanelHost['more']> {
   const area = currentProject?.areas?.find((one) => one.areaId === room.id)
@@ -12056,6 +12069,8 @@ function scanPage(): PickedView | null {
         shown: (kind) => madeShown(kind, scan.scanId),
         make: (row) => void makeMore(row),
         show: (kind) => showMade(kind, scan.scanId),
+        fromPictures: fromPictures(scan),
+        scanAgain: () => scanRoomAgain(scan.scanId),
       }) : []),
       { kind: 'group', title: PICKED_COPY.thisScan },
     ],
