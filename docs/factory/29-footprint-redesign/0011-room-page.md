@@ -41,7 +41,8 @@ the tap opens the editor on the room's newest scan (`openEditorOn`, `src/main.ts
     room. Line up is Home's (`lineUp`: the editor's Edit tab on the room's newest scan).
 - **The plan**: the room's footprint at the `plan` size (240 px tall), as 0006 draws it. No footprint is saved yet, so
   the plan is the empty plan Home's rooms show, with no caption and no scale bar until one is.
-- **Look around in 3D** (primary) opens the editor on the room's newest scan, as the tap did. **Scan again**
+- **Look around in 3D** (primary) opens the editor on the room's newest scan, as the tap did. It is not there offline,
+  as on Home (`tests/unit/node/footprint_upload.test.ts`). **Scan again**
   (secondary, footprints icon) starts a walk in the place with Finish's Room name filled with this room's name, so the
   scan saves into it (0009).
 - **Things** come from the place's inventory (`GET /worlds/:slug/inventory`, `server/inventory.ts`), the rows one of

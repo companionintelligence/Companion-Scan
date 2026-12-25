@@ -656,6 +656,15 @@ test('offline, the page that still shows its things from the last visit says so 
   assert.equal(empty.at('room-page-things'), null)
 })
 
+test('offline the page has no Look around in 3D, as Home has none; Scan again stays', async () => {
+  const room = model([scan('a', { status: 'ready' })])
+  const online = await roomPage({ model: room })
+  assert.ok(online.at('room-page-look'), 'online it looks around')
+  const away = await roomPage({ model: room, offline: true })
+  assert.equal(away.at('room-page-look'), null, 'the 3D view reads the room from the server')
+  assert.ok(away.at('room-page-scan-again'), 'a walk can be kept on the phone')
+})
+
 test('a tripod room with a distance keeps its plan, says what is being built and names nothing', async () => {
   const job = { jobId: 'j', scanId: 'a', type: 'colmap-poses', status: 'processing' } as const
   const building = model([scan('a', { source: 'station-dome', measured: true, keyframeCount: 24 })], [job])

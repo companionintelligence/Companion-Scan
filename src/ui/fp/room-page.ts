@@ -349,8 +349,9 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     const look = keyed(fpButton(doc, { label: ROOM_COPY.lookAround, icon: 'orbit', kind: 'primary', block: true, onClick: () => handlers.lookAround() }), 'look')
     look.id = 'room-page-look'
     if (!model.lead) look.disabled = true
-    // Scan again is at the foot of a room made from pictures: a walk is what names its things.
-    const acts = [...(hasShape() ? [look] : []), ...(view.canEdit && !model.fromPictures ? [scanAgain('secondary')] : [])]
+    // Scan again is at the foot of a room made from pictures: a walk is what names its things. Offline there is no Look
+    // around in 3D, as on Home: the 3D view reads the room from the server.
+    const acts = [...(hasShape() && !view.offline ? [look] : []), ...(view.canEdit && !model.fromPictures ? [scanAgain('secondary')] : [])]
     if (acts.length) parts.push(h(doc, 'div', 'fp-room-acts', {}, acts))
     return parts
   }
