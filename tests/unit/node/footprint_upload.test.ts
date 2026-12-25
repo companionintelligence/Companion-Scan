@@ -661,7 +661,8 @@ test('offline the page has no Look around in 3D, as Home has none; Scan again st
   const online = await roomPage({ model: room })
   assert.ok(online.at('room-page-look'), 'online it looks around')
   const away = await roomPage({ model: room, offline: true })
-  assert.equal(away.at('room-page-look'), null, 'the 3D view reads the room from the server')
+  // A boolean, so a failure names no element: printing the fake page's tree would take the run down.
+  assert.equal(away.at('room-page-look') === null, true, 'the 3D view reads the room from the server')
   assert.ok(away.at('room-page-scan-again'), 'a walk can be kept on the phone')
 })
 
