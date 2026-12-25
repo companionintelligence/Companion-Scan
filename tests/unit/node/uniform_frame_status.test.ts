@@ -20,6 +20,8 @@ const MAIN = readFileSync(join(root, 'src/main.ts'), 'utf8')
 const COVERED: FrameQuality = { lowLight: true, lighting: 'too-dark', reflective: false, uniformFrame: true, meanLuminance: 0.01, luminanceStddev: 0.002 }
 /** A flat grey frame with light enough: the placeholder a stale tab or web view hands over. */
 const FLAT: FrameQuality = { lowLight: false, lighting: 'ok', reflective: false, uniformFrame: true, meanLuminance: 0.5, luminanceStddev: 0.004 }
+/** A flat frame at the 'dim' tier: lowLight is set, but the coach's "It's a bit dark" line is a low one, not a block. */
+const DIM: FrameQuality = { lowLight: true, lighting: 'dim', reflective: false, uniformFrame: true, meanLuminance: 0.15, luminanceStddev: 0.004 }
 
 test('a covered lens says it is too dark without a toast and never that the camera is unavailable', () => {
   const said = uniformFrameStatus(COVERED)
@@ -34,9 +36,17 @@ test('a flat frame with light enough still says the camera is unavailable, with 
   assert.equal(said.toast, true)
 })
 
+test('a flat frame that is only dim says low light with its toast and never that the camera is unavailable', () => {
+  const said = uniformFrameStatus(DIM)
+  assert.equal(said.text, '⚠ Low light\n• Add lighting')
+  assert.equal(said.toast, true, 'the coach does not block on "dim", so without a toast the dropped photo goes unexplained')
+  assert.doesNotMatch(said.text, /Camera unavailable|Reopen the app/)
+})
+
 test('a uniform photo is still not sent to be named and its image is not kept', () => {
   assert.equal(isFrameUnusable(COVERED), true)
   assert.equal(isFrameUnusable(FLAT), true)
+  assert.equal(isFrameUnusable(DIM), true)
 })
 
 test('the walk says what a uniform photo is only through uniformFrameStatus as it is taken and again as it fails; a stopped camera says it is frozen', () => {
