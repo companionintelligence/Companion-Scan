@@ -1,7 +1,8 @@
 /**
  * A scan with a name a person gave it goes by that name everywhere it is named: the editor's Scans row (scanRowWords), the
  * title of its page and Delete scan's question (scanTitle in viewer.ts) and the phone's room page. A walk's file name
- * ("room-scan-2026-12-16T08-44-33") is not a name of its own: those scans go by when they were made.
+ * ("room-scan-2026-12-16T08-44-33") is not a name of its own, nor the session id a scan sent with no name is named by:
+ * those scans go by when they were made.
  *
  * viewer.ts runs its DOM code when imported, so node cannot load it. scanTitle is taken from the source and run with what
  * it calls, as picked_panel_wiring.test.ts does.
@@ -32,6 +33,7 @@ function viewerFunction(name: string): string {
 const AT = '2026-12-25T01:57:00Z'
 const NOW = Date.parse('2026-12-25T03:00:00Z')
 const WHEN = scanWhen(Date.parse(AT), NOW)
+const SESSION = 'sess-photo-20261225-015700-1a2b3c4d'
 
 const scanTitle = new Function('ownScanName', 'scanWhen', 'Date', `${viewerFunction('scanTitle')}\nreturn scanTitle`)(
   (roomModels as Record<string, unknown>)['ownScanName'], scanWhen, { parse: Date.parse, now: () => NOW },
@@ -52,6 +54,12 @@ test('a scan\'s page and Delete scan name it as its Scans row does', () => {
 test('a scan with no name of its own goes by when it was made, then by its file', () => {
   assert.equal(scanTitle(scan('a')), WHEN)
   assert.equal(scanTitle(scan('a', { name: 'autosave-room-scan-2026-12-25T01-57-10' })), WHEN)
+  // A scan from a headset, a video or photos sent with no name is named by its session (scanNameFor in server/main.ts).
+  for (const session of [SESSION, 'sess-0b6f1c2e-5a4d-4e8f-9c3b-2d7a1e6f4b90']) {
+    const sent = scan('a', { name: session, filename: `${session}.glb` })
+    assert.equal(scanTitle(sent), WHEN, session)
+    assert.equal(scanRowWords(sent, 4, false, NOW).title, WHEN, session)
+  }
   assert.equal(scanTitle(scan('a', { name: '', capturedAt: undefined })), '1798163653172_a.glb')
   assert.equal(scanTitle(scan('a', { capturedAt: undefined })), 'room-scan-2026-12-25T01-57-10')
 })
@@ -93,4 +101,7 @@ test('the phone\'s room page lists a named scan by its name, with when it was ma
 
 test('the phone\'s room page still lists a scan with no name by when it was made', async () => {
   assert.deepEqual(await scanRows([scan('a', { detectionCount: 4 })]), [{ title: WHEN, line: '4 things.' }])
+  const sent = scan('b', { name: SESSION, filename: `${SESSION}.glb`, detectionCount: 4 })
+  assert.equal(roomOf([sent]).scans[0]!.name, null, 'a session\'s id is not a name of its own')
+  assert.deepEqual(await scanRows([sent]), [{ title: WHEN, line: '4 things.' }])
 })

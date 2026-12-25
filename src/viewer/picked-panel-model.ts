@@ -114,7 +114,7 @@ type ListedScan = { name: string; filename: string; capturedAt: string | null | 
 
 /**
  * A scan's title in a room's Scans: its own name, else when it was made ("15 Jan at 21:19"), else its name or file name.
- * The name a walk's file gets ("room-scan-2026-12-16T08-44-33") is not a name of its own.
+ * The name a walk's file gets ("room-scan-2026-12-16T08-44-33") is not a name of its own, nor a session's id (ownScanName).
  */
 export function scanListTitle(scan: ListedScan, now: number): string {
   const at = Date.parse(scan.capturedAt ?? '')
