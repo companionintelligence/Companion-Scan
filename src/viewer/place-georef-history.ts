@@ -220,6 +220,11 @@ export interface PlaceLocationHistoryElements {
   history: HTMLDetailsElement
   list: HTMLElement
   note: HTMLElement
+  /**
+   * History's own line for what a Go back did, where History is a section of its own (Place settings): the host's line is in
+   * another section, which may be closed. Without it, as in the Place on map dialog, that goes to the host's `say` too.
+   */
+  message?: HTMLElement
 }
 
 export interface PlaceLocationHistory {
@@ -233,12 +238,22 @@ export interface PlaceLocationHistory {
 
 /** Wires Clear location and History on elements that are already on the page. */
 export function mountPlaceLocationHistory(host: PlaceLocationHistoryHost, elements: PlaceLocationHistoryElements): PlaceLocationHistory {
-  const { clear, history, list, note } = elements
+  const { clear, history, list, note, message } = elements
   const doc = list.ownerDocument
   const ask = (text: string) => (host.confirm ?? ((question: string) => globalThis.confirm?.(question) ?? false))(text)
   let working = false
   let reads = 0
   let reply: GeoreferenceHistoryReply | null = null
+  /** The Place History's line speaks of: a line about another Place goes when this one is read. */
+  let saidFor: string | null = null
+  /** Says what a Go back did under History, where it was pressed, when History has a line of its own. */
+  const sayHere = (text: string, tone: 'plain' | 'error') => {
+    if (!message) return host.say(text, tone)
+    message.textContent = text
+    message.dataset['tone'] = tone
+    message.hidden = text === ''
+    saidFor = text === '' ? null : host.projectId()
+  }
 
   const render = () => {
     const place = host.place()
@@ -281,6 +296,7 @@ export function mountPlaceLocationHistory(host: PlaceLocationHistoryHost, elemen
     const projectId = host.projectId()
     if (!history.open || !projectId) return
     const mine = ++reads
+    if (saidFor !== null && saidFor !== projectId) sayHere('', 'plain')
     note.textContent = 'Reading…'
     note.hidden = false
     const read = await fetchGeoreferenceHistory(projectId, host.env)
@@ -296,13 +312,13 @@ export function mountPlaceLocationHistory(host: PlaceLocationHistoryHost, elemen
     drawRows()
   }
 
-  const finish = (result: PlaceLocationActionResult) => {
+  const finish = (result: PlaceLocationActionResult, say: (text: string, tone: 'plain' | 'error') => void = host.say) => {
     working = false
     if (result.status === 'declined') {
       render()
       return
     }
-    host.say(result.text, result.status === 'done' ? 'plain' : 'error')
+    say(result.text, result.status === 'done' ? 'plain' : 'error')
     if (result.status === 'done' || result.status === 'conflict') host.changed()
     render()
     void reload()
@@ -311,6 +327,7 @@ export function mountPlaceLocationHistory(host: PlaceLocationHistoryHost, elemen
   const revert = async (row: PlaceLocationHistoryRow) => {
     if (working || host.busy() || !reply) return
     working = true
+    if (message) sayHere('', 'plain')
     render()
     finish(await revertPlaceLocation({
       projectId: host.projectId(),
@@ -320,13 +337,15 @@ export function mountPlaceLocationHistory(host: PlaceLocationHistoryHost, elemen
       confirm: ask,
       save: (projectId, georeference, expectedVersion) => saveGeoreference(projectId, georeference, expectedVersion, host.env),
       draftDiscarded: host.hasDraft?.() === true,
-    }))
+    }), sayHere)
   }
 
   clear.textContent = CLEAR_LOCATION_LABEL
   clear.addEventListener('click', async () => {
     if (working || host.busy()) return
     working = true
+    // Clear says what it did beside it, above: a line under History about an earlier Go back is out of date.
+    if (message) sayHere('', 'plain')
     render()
     finish(await clearPlaceLocation({
       projectId: host.projectId(),

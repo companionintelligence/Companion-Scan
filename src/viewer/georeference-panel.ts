@@ -117,6 +117,7 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
   const historySection = byId<HTMLDetailsElement>('georef-history')
   const historyList = byId('georef-history-list')
   const historyNote = byId('georef-history-note')
+  const historyMessage = byId('georef-history-message')
 
   let place: Project | null = null
   let state: FormState = { values: startingValues(), seed: null }
@@ -277,7 +278,7 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
       },
       say,
       env: host.env,
-    }, { clear: clearButton, history: historySection, list: historyList, note: historyNote })
+    }, { clear: clearButton, history: historySection, list: historyList, note: historyNote, ...(historyMessage ? { message: historyMessage } : {}) })
     : null
   if (placeOnMapButton) {
     placeOnMapButton.textContent = PLACE_ON_MAP_LABEL
