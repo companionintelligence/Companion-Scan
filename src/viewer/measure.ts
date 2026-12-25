@@ -8,7 +8,8 @@
  * **The unit is what the two points' scans say it is**, by the rule the area tool reads them with (./measure-area.ts):
  * "m" when both record metres, "≈ m" when the AR runtime estimated them, "units" for geometry known not to be metres
  * (a LingBot-Map cloud, a scan in the runtime's own unit, one resized or moved in the editor). A scan that records no
- * unit, which is most uncalibrated phone scans, reads "≈ m · unit not confirmed": likely metres, and not shown to be.
+ * unit, which is most uncalibrated phone scans, reads "≈ m · unit not confirmed": likely metres but not shown to be. So
+ * does a distance with a point the tool could not place on a scan.
  *
  * Trained splats are not measurable: SparkJS's `SplatMesh` extends `SplatGenerator extends THREE.Object3D`, so the
  * filter in `handleClick` never returns one, and `attachSparkRenderer` suppresses ray hits against the compositor
@@ -27,13 +28,7 @@ const POINTS_THRESHOLD = 0.06
 /** What the label reads for a distance between two points, given what is known about each. */
 export function distanceLabel(distance: number, sources: readonly (PointSource | null)[]): string {
   const known = sources.filter((source): source is PointSource => source !== null)
-  if (known.length === 2) {
-    const unit = measureUnitFor(known)
-    if (unit !== 'units') return formatLength(distance, unit)
-    const notMetres = known.some((source) => !['metric', 'estimated-metric', 'unrecorded', 'no-scan'].includes(source.scale))
-    if (notMetres) return formatLength(distance, 'units')
-  }
-  return `${formatLength(distance, 'm-estimated')} · unit not confirmed`
+  return formatLength(distance, known.length === 2 ? measureUnitFor(known) : 'm-unconfirmed')
 }
 
 export class MeasureTool {

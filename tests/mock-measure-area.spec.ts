@@ -87,11 +87,11 @@ test.describe('Area and angle measurement in the editor', () => {
     await expect(page.locator('#measure-area-results')).toContainText('Angle at 3:')
     await expect(page.locator('.measure-area-label-total')).toBeVisible()
     await expect(page.locator('.measure-area-label-corner')).toHaveCount(3)
-    // The test homes record no unit, so nothing here may claim metres.
+    // The test homes record no unit, so the numbers are approximate metres and say the unit is not confirmed.
     expect(closed.points.every((p) => p.source.scale === 'unrecorded' && p.source.scanId !== null), JSON.stringify(closed.points)).toBe(true)
-    await expect(page.locator('#measure-area-results')).toContainText('units')
+    await expect(page.locator('#measure-area-results')).toContainText('≈')
     await expect(page.locator('#measure-area-results')).toContainText('does not record its unit')
-    await expect(page.locator('#measure-area-results')).not.toContainText(/\d m\b|m²/)
+    await expect(page.locator('#measure-area-results')).not.toContainText('units')
     await page.screenshot({ path: test.info().outputPath('measure-area-closed.png') })
 
     await page.click('#measure-clear')
