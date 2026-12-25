@@ -106,3 +106,17 @@ test('a rename to the name an unsure thing shows is still offered, so saving it 
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(said, ['The selection or scene changed. Ask again to review the current object.'])
 })
+
+test('a thing named since its rename was offered makes the offer stale, so the review does not open on the name it shows', () => {
+  const sofa = { scanId:'one', id:'1', targetId:'sofa-id', editScan:'one', editTarget:'sofa-id',
+    roomId:'2', name:'Sofa', room:'Living room', linked:false, multi:false, selected:true, metric:true, unsure:true }
+  const said: string[] = []
+  const blocked = () => assert.fail('no action allowed')
+  const editor = companionEdits({ things:() => [{...sofa}], busy:() => false, version:() => 'unchanged',
+    highlight:blocked, photos:blocked, apply:blocked, rename:blocked, describe:blocked, notify:text => { said.push(text) } })
+  const reply = editor.command('rename this to sofa')!
+  assert.deepEqual(reply.actions?.map(a => a.label), ['Review rename'])
+  sofa.unsure = false
+  editor.act(reply.actions![0]!.id)
+  assert.deepEqual(said, ['The selection or scene changed. Ask again to review the current object.'])
+})

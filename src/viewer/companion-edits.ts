@@ -43,7 +43,9 @@ const local = (answer: string, actions?: SceneReply['actions']): SceneReply =>
 const clean = (s: string) => squeezeText(s.trim().replace(/^["“](.*)["”]$/, '$1'))
 const same = (a: Match, b: Match) => a.id === b.id && a.scanId === b.scanId &&
   a.targetId === b.targetId && a.roomId === b.roomId && a.name === b.name && a.linked === b.linked &&
-  a.editScan === b.editScan && a.editTarget === b.editTarget && a.multi === b.multi && a.metric === b.metric
+  a.editScan === b.editScan && a.editTarget === b.editTarget && a.multi === b.multi && a.metric === b.metric &&
+  // A pick reads it to decide whether a rename to the name it shows is offered (choose).
+  a.unsure === b.unsure
 
 /** Only explicit user commands enter this path. A remote find suggestion can focus a node, never propose a write. */
 export function companionEdits(editor: Editor) {
