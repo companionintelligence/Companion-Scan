@@ -9,10 +9,12 @@
 import test, { after, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { ADDRESS_COPY, openAddressSheet, type AddressSheetOptions } from '../../../src/ui/fp/first-run.ts'
-import { asDocument, fake, FakeDocument, FakeEvent, FakeHistory } from '../../support/fake-dom.ts'
+import { asDocument, fake, FakeDocument, FakeEvent, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
 const ADDRESS = 'scan.example.ts.net'
+/** The sheet's controls as the tests read them. The fake DOM keeps `hidden` and `readOnly` as plain properties. */
+type Control = FakeElement & { hidden: boolean, readOnly: boolean }
 
 /** A request that never answers by itself: it fails only when its signal is aborted, as fetch does. */
 function hang(init?: RequestInit): Promise<never> {
@@ -40,8 +42,8 @@ function addressSheet(t: TestContext, fetchFn: typeof fetch, onConnected: Addres
   const sheet = openAddressSheet({ doc: asDocument(fakeDoc), onConnected, onCompanion: () => {} })
   const dialog = fake(sheet.element)
   dialog.rect = { top: 600, left: 0, width: 411, height: 360 }
-  const input = dialog.querySelector('input')!
-  const [connect, cancel] = dialog.querySelectorAll('.fp-sheet-actions button')
+  const input = dialog.querySelector('input')! as Control
+  const [connect, cancel] = dialog.querySelectorAll('.fp-sheet-actions button') as Control[]
   assert.ok(connect)
   const back = async () => {
     history.back()
