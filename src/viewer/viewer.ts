@@ -721,22 +721,50 @@ async function savingSetting<T>(save: () => Promise<T>): Promise<T> {
 }
 /**
  * Settings saves that didn't go through, under what each saves, with what sends it again: null for one the server refused
- * for good, which isn't sent again. Each is a change not saved until that setting is saved, by Try again in the top bar
- * (drawSave) or a later change of it. A Place switch drops them with editSaves' edits.
+ * for good, which isn't sent again. Each is a change not saved until that setting is saved: sent again by itself
+ * (settingRetry), by Try again in the top bar (drawSave) or by a later change of it. A Place switch drops them with
+ * editSaves' edits.
  */
 const unsavedSettings = new Map<string, (() => Promise<unknown>) | null>()
+/**
+ * Sends the settings that wait again by themselves, as saveRetry does the edits: after a wait that grows, or at once when
+ * the server is back, which the strip promises ("What you change is saved when it's back").
+ */
+const settingRetry = createSaveRetry(() => void sendSettingsAgain())
 
 /** How a settings save under `key` went: saved (`problem` null), or kept for Try again, which calls `again`. */
 function settingAnswered(key: string, problem: string | null, again: () => Promise<unknown>): void {
   // Taken out first, so the newest is the last that Try again sends.
   unsavedSettings.delete(key)
   if (problem) unsavedSettings.set(key, problem === REFUSED_COPY ? null : again)
+  settingRetry.ran(settingsWait())
   drawSave()
+}
+
+/** The settings on their way again (sendSettingsAgain), so a retry and Try again never send one twice at once. */
+let settingsSending: Promise<void> | null = null
+/**
+ * Sends each setting that waits again, one after the other, while its Place is on screen. A refused one is not sent again,
+ * nor one that a later change saved or replaced meanwhile: it would put back what the later change said.
+ */
+function sendSettingsAgain(): Promise<void> {
+  settingsSending ??= (async () => {
+    const gen = worldGen
+    try {
+      for (const [key, again] of [...unsavedSettings]) if (again && gen === worldGen && unsavedSettings.get(key) === again) await again()
+    } finally {
+      settingsSending = null
+    }
+  })()
+  return settingsSending
 }
 /** Whether an edit waits that the server may still take: a refused one isn't sent again. */
 const savesWaiting = (): boolean => editSaves.pendingCount > editSaves.refusedCount
 const saveRetry = createSaveRetry(() => { if (savesWaiting()) void editSaves.save(null) })
-window.addEventListener('online', () => saveRetry.now())
+window.addEventListener('online', () => {
+  saveRetry.now()
+  settingRetry.now()
+})
 // Patch saves from the right panel. A failed save stays pending and is sent again by itself (./save-retry.ts).
 // initWorldScene() clears it, because the edits belong to the scene being replaced. Undo waits for the saves, so the
 // edit it takes back is the newest (renderObjectUndo).
@@ -1486,6 +1514,7 @@ function initWorldScene(): void {
   editBases.clear()
   objectUndo.clear()
   unsavedSettings.clear()
+  settingRetry.reset()
   showEditSaveState('idle')
   drawSave()
   for (const layer of scanSplatLayers.values()) disposeScanSplatLayer(layer)
@@ -8448,7 +8477,7 @@ document.getElementById('btn-save-changes')!.addEventListener('click', () => {
   void (async () => {
     const saved = editSaves.pendingCount === 0 || await editSaves.save(null)
     // Then the settings, one after the other, while their Place is on screen. A refused one is not sent again.
-    for (const again of [...unsavedSettings.values()]) if (again && gen === worldGen) await again()
+    await sendSettingsAgain()
     if (gen !== worldGen) return
     // A refused edit is not sent again, so only a pending one can be tried again.
     say(saved && unsavedSettings.size === 0 ? { message: 'Saved.', kind: 'ok' } : { message: unsavedCopy(), kind: 'err' })
@@ -9558,6 +9587,7 @@ async function connectServerEvents(): Promise<void> {
     opened = true
     strips.trouble(false)
     saveRetry.now()
+    settingRetry.now()
   })
   ws.addEventListener('close', () => {
     void (async () => {
