@@ -2008,9 +2008,10 @@ async function loadWorldProject(): Promise<void> {
       scanToPickAgain = requestedScanId
       requestedScanId = null
     }
-    // A reload keeps the picked scan, unless it is the one that went. One picked while it was under way wins.
+    // A reload keeps the picked scan, unless it is the one that went. One picked while it was under way wins. The scan
+    // the editor picked itself as the place opened stays nobody's pick (openingScanId).
     const pick = selectedScanId ?? scanToPickAgain
-    if (pick) selectScan(pick, false)
+    if (pick) selectScan(pick, false, pick === openingScanId)
     // ?scan=…&edit=1 (the scanner's "Edit", src/ui/server-library.ts): open that scan's page, once.
     if (asked && query.has('frame')) {
       // A headset's photo with its tags (./frame-tags.ts).
