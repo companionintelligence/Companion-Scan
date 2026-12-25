@@ -99,7 +99,7 @@ test('Make more has one row for each thing a scan can become, with what can be d
   assert.deepEqual(makeParts(view({ canEdit: false, rows: view().rows.slice(0, 1) })), [])
 })
 
-test('Make more: what had too few photos is scanned again, from a walk or a video, and any other failure is tried again', () => {
+test('Make more: too few photos get Scan again from a walk or a video and any other failure gets Try again', () => {
   const asked: string[] = []
   const view = (fromPictures: boolean, reason: 'few-photos' | 'failed' = 'few-photos'): MakeRowsView => ({
     rows: [{ kind: 'model', state: 'failed', job: 'lingbot-map-reconstruct', problem: { reason, message: 'lingbot-map-reconstruct requires RGB keyframe observations' } }],

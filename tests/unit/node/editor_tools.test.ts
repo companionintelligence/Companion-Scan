@@ -139,7 +139,7 @@ test('jobs: a job of no scan here, one that makes nothing a person sees and a sk
 /** What preflightWorldJob in server/main.ts fails a 3D model with when the walk sent no photos. */
 const NO_PHOTOS = 'lingbot-map-reconstruct requires RGB keyframe observations, and the server has none for this scan. Scan it again with Camera frames turned on.'
 
-test('jobs: what had too few or unclear photos is scanned again, from a walk or a video, and any other failure is tried again', () => {
+test('jobs: too few or unclear photos get Scan again from a walk or a video and any other failure gets Try again', () => {
   const rows = lines([
     job({ jobId: 'kitchen', status: 'failed', error: NO_PHOTOS }),
     job({ jobId: 'hall', scanId: 'hall', status: 'failed', error: NO_PHOTOS }),
