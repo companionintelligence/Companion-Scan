@@ -493,7 +493,7 @@ export class GeoTracker {
       const cached = sessionStorage.getItem(SESSION_KEY)
       const kept = cached ? JSON.parse(cached) as GeoFix | null : null
       if (kept && Date.parse(kept.fixedAt) < previousWalkEndedAt) sessionStorage.removeItem(SESSION_KEY)
-    } catch { /* unreadable, and placeFix reads nothing from it either */ }
+    } catch { /* placeFix can't read it either */ }
   }
 
   // ── Private ──────────────────────────────────────────────────────────────────

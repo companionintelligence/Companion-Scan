@@ -90,7 +90,7 @@ test('a walk longer than the limit, with its position read in its first minute, 
   assert.equal(tracker().placeFix(minutesAgo(LIMIT_MINUTES + 1)), null, 'a walk that ended longer ago than the limit')
 })
 
-test('a walk end from before the kept fix or after now is not that walk\'s, and the limit counts from the fix', (t) => {
+test('the limit counts from the fix when the walk end is from before it or after now', (t) => {
   keptInTab(t, JSON.stringify(walkFix(LIMIT_MINUTES + 5)))
   for (const [what, endedAt] of [
     ['an end from before the fix was read', minutesAgo(LIMIT_MINUTES + 6)],
@@ -105,7 +105,7 @@ test('a walk end from before the kept fix or after now is not that walk\'s, and 
 })
 
 test('as a walk with no position of its own ends, the fix an earlier walk kept is dropped, so the new place is not made there', (t) => {
-  // An earlier walk read its position 40 minutes ago and ended 35 minutes ago. This walk found none, and ends now.
+  // An earlier walk read its position 40 minutes ago and ended 35 minutes ago. This walk found none and ends now.
   const tab = keptInTab(t, JSON.stringify(walkFix(40)))
   assert.notEqual(tracker().placeFix(NOW), null, 'counted from this walk\'s end, the earlier fix would place it')
   tracker().forgetEarlierWalkFix(minutesAgo(35))
@@ -128,7 +128,7 @@ test('as a walk ends, a fix it read is kept: in this page, before a reload in th
   }
 })
 
-test('the scanner counts the kept fix from the last walk\'s end, and both walk ends drop an earlier walk\'s fix first', () => {
+test('both walk ends drop an earlier walk\'s fix first, then mark the end New place counts the kept fix from', () => {
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
   assert(main.includes('newPlaceFix = () => (locationGranted ? geoTracker.placeFix(readWalkEndedHere()) : geoTracker.snapshot())'))
   assert(main.includes('  const markWalkEnded = (): void => {\n    geoTracker.forgetEarlierWalkFix(readWalkEndedHere())\n    markScanEnded()\n    markWalkEndedHere()\n  }\n'))
