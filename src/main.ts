@@ -2044,8 +2044,13 @@ async function main() {
         if (name === 'NotAllowedError' || message.includes('NotAllowedError')) {
           overlay.setStatus(cameraDeniedStatus(), 'sticky')
         } else if (message.includes('Camera frame is uniform')) {
-          // The frame-validity guard has said what this photo was (uniformFrameStatus). Frames are arriving, so this is
-          // not a camera that is gone: that is "Camera frozen" or a timed-out frame below.
+          // Said again after the awaits above, so the frame-validity guard's line stays (uniformFrameStatus): too dark,
+          // with no toast, or a placeholder in place of the camera's picture, a camera lifecycle problem.
+          const uniform = frameQuality ? await frameQuality.catch(() => null) : null
+          if (uniform) {
+            const said = uniformFrameStatus(uniform)
+            overlay.setStatus(said.text, 'sticky', { toast: said.toast })
+          }
         } else if (message.includes('Camera stream stalled')) {
           // WebXRProvider detected the companion getUserMedia stream had frozen
           // (see docs/factory/04-capture-path-truthfulness/0005) and refused to

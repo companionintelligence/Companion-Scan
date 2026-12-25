@@ -113,15 +113,15 @@ export function isFrameUnusable(q: FrameQuality): boolean {
 }
 
 /**
- * What a walk says of a photo whose pixels hardly vary (`uniformFrame`): a covered or very dark lens, or a flat
- * placeholder. The photo is still not sent to be named. A frame did arrive, so the camera works and this is not "Camera
- * unavailable", which is said only when frames stop coming (a stalled stream or a timed-out frame). Too dark: the low
- * light line, with no toast, as for any dark photo, because the coach already says it. Otherwise the line for a photo
- * with nothing to name in it.
+ * What a walk says of a photo whose pixels hardly vary (`uniformFrame`). The photo is not sent to be named either way.
+ * Too dark, as with a hand over the lens: the camera works, so only the low light line, with no toast, as for any dark
+ * photo, because the coach already says it. Light enough: the browser or the web view handed over a flat placeholder
+ * in place of the camera's picture (docs/testing/user-test-suite.md), so the camera is unavailable until the app is
+ * opened again.
  */
 export function uniformFrameStatus(q: FrameQuality): { text: string, toast: boolean } {
   if (q.lowLight) return { text: '⚠ Low light\n• Add lighting', toast: false }
-  return { text: 'Couldn’t identify objects in this photo\n• You can keep scanning', toast: true }
+  return { text: '✕ Camera unavailable\n• Reopen the app, then retry', toast: true }
 }
 
 /**
