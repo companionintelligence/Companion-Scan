@@ -1,13 +1,14 @@
 /**
  * Where a new place is made after a walk (src/geo/geo-tracker.ts, `placeFix`). Every walk ends with the page reloaded,
  * and nothing watches the position on Home, so the new page's tracker has no fix of its own. With Settings > Location >
- * Suggest the nearest place on, New place is made at the fix the walk kept in this tab's sessionStorage, while it is
- * recent. sessionStorage is a stand-in.
+ * Suggest the nearest place on, New place is made at the fix the walk kept in this tab's sessionStorage, until a while
+ * after the walk ended. sessionStorage is a stand-in.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/geo_tracker_place_fix.test.ts
  */
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { GeoTracker, PLACE_FIX_MAX_AGE_MS, type GeoFix } from '../../../src/geo/geo-tracker.ts'
 
 const NOW = Date.parse('2026-12-25T10:00:00.000Z')
@@ -28,10 +29,16 @@ function walkFix(minutesAgo: number): GeoFix {
   }
 }
 
-function keptInTab(t: TestContext, value: string | null): void {
+/** This tab's sessionStorage, holding `value` as the kept fix. `kept()` reads what it holds now. */
+function keptInTab(t: TestContext, value: string | null): { kept(): string | null } {
+  let held = value
   const had = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
   Object.defineProperty(globalThis, 'sessionStorage', {
-    value: { getItem: (key: string) => (key === 'ci-xr-geo-fix' ? value : null), setItem: () => {} },
+    value: {
+      getItem: (key: string) => (key === 'ci-xr-geo-fix' ? held : null),
+      setItem: (key: string, next: string) => { if (key === 'ci-xr-geo-fix') held = next },
+      removeItem: (key: string) => { if (key === 'ci-xr-geo-fix') held = null },
+    },
     configurable: true,
     writable: true,
   })
@@ -39,9 +46,12 @@ function keptInTab(t: TestContext, value: string | null): void {
     if (had) Object.defineProperty(globalThis, 'sessionStorage', had)
     else delete (globalThis as Record<string, unknown>).sessionStorage
   })
+  return { kept: () => held }
 }
 
 const tracker = () => new GeoTracker({ geocodeConsent: { answer: () => null, ask: async () => false }, now: () => NOW })
+const LIMIT_MINUTES = PLACE_FIX_MAX_AGE_MS / 60_000
+const minutesAgo = (minutes: number) => NOW - minutes * 60_000
 
 test('a place made on Home after a walk is made at the fix that walk kept', (t) => {
   keptInTab(t, JSON.stringify(walkFix(2)))
@@ -68,6 +78,63 @@ test('a kept fix older than the limit, from the future, broken or missing makes 
   }
   keptInTab(t, JSON.stringify(walkFix(limitMinutes)))
   assert.notEqual(tracker().placeFix(), null, 'a fix just at the limit still counts')
+})
+
+test('a walk longer than the limit, with its position read in its first minute, still places a new place made just after it', (t) => {
+  // The walk began 25 minutes ago and read its position 24 minutes ago, in its first minute. It ended 2 minutes ago.
+  keptInTab(t, JSON.stringify(walkFix(24)))
+  const fix = tracker().placeFix(minutesAgo(2))
+  assert.deepEqual([fix?.lat, fix?.lng, fix?.fixedAt], [31.5204, 74.3587, walkFix(24).fixedAt])
+  assert.deepEqual([fix?.bearing, fix?.bearingReference], [null, null])
+  assert.notEqual(tracker().placeFix(minutesAgo(LIMIT_MINUTES)), null, 'a walk that ended just at the limit still counts')
+  assert.equal(tracker().placeFix(minutesAgo(LIMIT_MINUTES + 1)), null, 'a walk that ended longer ago than the limit')
+})
+
+test('a walk end from before the kept fix or after now is not that walk\'s, and the limit counts from the fix', (t) => {
+  keptInTab(t, JSON.stringify(walkFix(LIMIT_MINUTES + 5)))
+  for (const [what, endedAt] of [
+    ['an end from before the fix was read', minutesAgo(LIMIT_MINUTES + 6)],
+    ['an end after now', NOW + 60_000],
+    ['no walk ended on this device', 0],
+    ['an end that cannot be read', Number.NaN],
+  ] as const) assert.equal(tracker().placeFix(endedAt), null, what)
+  keptInTab(t, JSON.stringify(walkFix(2)))
+  assert.notEqual(tracker().placeFix(minutesAgo(LIMIT_MINUTES + 30)), null, 'a recent fix still counts, whatever end came before it')
+  keptInTab(t, JSON.stringify(walkFix(-5)))
+  assert.equal(tracker().placeFix(minutesAgo(1)), null, 'a fix dated after now, whatever the end')
+})
+
+test('as a walk with no position of its own ends, the fix an earlier walk kept is dropped, so the new place is not made there', (t) => {
+  // An earlier walk read its position 40 minutes ago and ended 35 minutes ago. This walk found none, and ends now.
+  const tab = keptInTab(t, JSON.stringify(walkFix(40)))
+  assert.notEqual(tracker().placeFix(NOW), null, 'counted from this walk\'s end, the earlier fix would place it')
+  tracker().forgetEarlierWalkFix(minutesAgo(35))
+  assert.equal(tab.kept(), null)
+  assert.equal(tracker().placeFix(NOW), null)
+})
+
+test('as a walk ends, a fix it read is kept: in this page, before a reload in the middle of the walk, or on the first walk', (t) => {
+  // The walk before this one ended 30 minutes ago. This walk read its position 24 minutes ago.
+  const tab = keptInTab(t, JSON.stringify(walkFix(24)))
+  tracker().forgetEarlierWalkFix(minutesAgo(30))
+  assert.equal(tab.kept(), JSON.stringify(walkFix(24)))
+  tracker().forgetEarlierWalkFix(0)
+  assert.equal(tab.kept(), JSON.stringify(walkFix(24)), 'no walk ended before this one')
+  assert.notEqual(tracker().placeFix(NOW), null)
+  for (const value of ['{', null]) {
+    const unreadable = keptInTab(t, value)
+    assert.doesNotThrow(() => tracker().forgetEarlierWalkFix(NOW))
+    assert.equal(unreadable.kept(), value)
+  }
+})
+
+test('the scanner counts the kept fix from the last walk\'s end, and both walk ends drop an earlier walk\'s fix first', () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  assert(main.includes('newPlaceFix = () => geoTracker.placeFix(readScanEndedAt())'))
+  assert(main.includes('  const markWalkEnded = (): void => {\n    geoTracker.forgetEarlierWalkFix(readScanEndedAt())\n    markScanEnded()\n  }\n'))
+  // Keeping a walk (closeWalk) and discarding one both end it here, and nothing else marks a walk ended.
+  assert.equal(main.match(/if \(!readOnlyScanner\) markWalkEnded\(\)\n/g)?.length, 2)
+  assert.equal(main.match(/\bmarkScanEnded\(\)/g)?.length, 2, 'its definition and markWalkEnded')
 })
 
 test('a fix of this page wins over the kept one', async (t) => {

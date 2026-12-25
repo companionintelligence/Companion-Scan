@@ -995,7 +995,12 @@ async function main() {
     geoTracker.setAddressLookup(null)
     readAddressLookup()
   })
-  newPlaceFix = () => geoTracker.placeFix()
+  newPlaceFix = () => geoTracker.placeFix(readScanEndedAt())
+  /** Marks the walk ended. A fix this tab kept from before the last walk ended is an earlier walk's, and goes first. */
+  const markWalkEnded = (): void => {
+    geoTracker.forgetEarlierWalkFix(readScanEndedAt())
+    markScanEnded()
+  }
   // What this walk records of where it is and which way it faces (src/geo/session-seed.ts): the best fix of its first minute and the
   // session's true bearing from steady compass samples, written beside the scan in place of the one snapshot an export took.
   const geoSession = new GeoSessionSampler({ pairedCompass: (rotation) => geoTracker.pairedCompass(rotation), compassReading: () => geoTracker.compassReading })
@@ -3218,7 +3223,7 @@ async function main() {
         }
       } catch (e) { console.warn('[end scan] keyframes', e) }
       try { provider.stop() } catch (e) { console.warn('[end scan] AR', e) }
-      if (!readOnlyScanner) markScanEnded()
+      if (!readOnlyScanner) markWalkEnded()
     })()
     if (end) end.closing = closing
     return closing
@@ -3648,7 +3653,7 @@ async function main() {
     locationWatch.end()
     resetScanner(count)
     try { provider.stop() } catch (e) { console.warn('[discard] AR', e) }
-    if (!readOnlyScanner) markScanEnded()
+    if (!readOnlyScanner) markWalkEnded()
     await dropWalkBack()
     reopenHome()
   }
