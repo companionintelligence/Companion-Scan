@@ -51,7 +51,7 @@ export interface PruneResult<T> {
  * one the folder has lost or never had.
  *
  * registerSessionScan() (main.ts) gives a session-only scan (video/photo-ingest, no uploaded .glb yet) the synthetic filename
- * `<sessionId>.glb`, which never lands on disk by design — the real upload path (/upload-scan) always prefixes with a numeric
+ * `<sessionId>.glb`, which never lands on disk by design. The real upload path (/upload-scan) always prefixes with a numeric
  * Date.now() timestamp, so this exact name can never collide with a real file. Such a row is no more file-backed than one
  * with no filename at all. The deletion routes in main.ts ask this too, for the same rule as an `empty-listing` prune.
  */
