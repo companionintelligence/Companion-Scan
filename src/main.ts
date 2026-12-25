@@ -399,7 +399,9 @@ async function main() {
   const onboarding: Onboarding = searchParams.get('onboarding') === '1' ? 'overlay'
     : searchParams.has('firstrun') ? 'first-run'
     // A helper's link asks its own question before the camera (askHelper), and nothing is theirs to set up here.
-    : searchParams.has('mock') || searchParams.get('onboarding') === '0' || helperProjectId !== null ? 'skip'
+    // Back from the editor to Place settings (markPlaceSettingsBack()) comes from a Home the first run had left.
+    : searchParams.has('mock') || searchParams.get('onboarding') === '0' || helperProjectId !== null
+      || searchParams.get('placeSettings') === '1' ? 'skip'
     : 'first-run'
   const firstRunWelcome = searchParams.get('firstrun') === 'welcome'
 

@@ -606,6 +606,17 @@ test.describe('Place settings', () => {
     await expect(places).toBeVisible()
   })
 
+  test('Back from the editor to Place settings skips Your first room on a phone that has not scanned yet', async ({ page }) => {
+    await placeServer(page)
+    // No mock and no walk yet: Home loaded any other way opens the first run over it.
+    await page.goto('/?project=home')
+    await expect(page.locator('.fp-page.fp-first-room')).toBeVisible({ timeout: 30_000 })
+    // The address Back from the editor loads (markPlaceSettingsBack).
+    await page.goto('/?project=home&placeSettings=1')
+    await expect(page.getByRole('heading', { level: 1, name: 'Place settings' })).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('.fp-page.fp-first-room')).toHaveCount(0)
+  })
+
   test('Name saves the new name on the version it read. Home shows it', async ({ page }) => {
     const state = await placeServer(page)
     await openPlace(page)
