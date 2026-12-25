@@ -67,6 +67,10 @@
  *                                it, heading from true north
  *                                (./memory_geo_pose.ts), when given one
  *   notes                        what a person wrote about the scan
+ *   room                         the room of its Place the scan is filed
+ *                                under, its area id and name, when it is in
+ *                                one; the title goes by that name for a walk
+ *                                (memoryScanName)
  */
 import type { Context, Hono } from 'hono'
 import type {
