@@ -7,7 +7,7 @@
  * is that incident, at its real scale.
  */
 import { assertEquals } from './assert.ts'
-import { pruneScansMissingFromDisk } from '../../../server/world/world_prune.ts'
+import { isFileBackedScan, pruneScansMissingFromDisk } from '../../../server/world/world_prune.ts'
 import { test } from 'node:test'
 
 type Entry = { filename?: string; name?: string }
@@ -119,4 +119,13 @@ test('pruneScansMissingFromDisk: a real scan is still pruned alongside a survivi
   assertEquals(result.skipped, null)
   assertEquals(result.pruned, 1)
   assertEquals(result.scans.map(s => s.filename), ['sess-abc123.glb'])
+})
+
+test('isFileBackedScan: an uploaded scan has a file; a session-only row, or one with no filename, has none', () => {
+  // The rule the deletion routes ask too (main.ts, whyScansFolderLooksStale), so they and the prune agree.
+  assertEquals(isFileBackedScan({ filename: '1700000000000_kitchen.glb', sessionId: null }), true)
+  assertEquals(isFileBackedScan({ filename: '1700000000000_kitchen.glb', sessionId: 'sess-abc123' }), true)
+  assertEquals(isFileBackedScan({ filename: 'sess-abc123.glb', sessionId: 'sess-abc123' }), false)
+  assertEquals(isFileBackedScan({ sessionId: 'sess-abc123' }), false)
+  assertEquals(isFileBackedScan({ filename: 7 }), false)
 })
