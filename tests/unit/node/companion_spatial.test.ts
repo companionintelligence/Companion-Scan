@@ -25,3 +25,22 @@ test('a change in verified placement or number of linked sightings invalidates a
     assert.match(warning, /selection or scene changed/)
   }
 })
+
+test('a rename to the name a thing already shows is not offered, whatever the case of its first letter', () => {
+  const sofa = { scanId:'one', id:'1', targetId:'sofa-id', editScan:'one', editTarget:'sofa-id',
+    roomId:'2', name:'Sofa', room:'Living room', linked:false, multi:false, selected:true, metric:true }
+  const blocked = () => assert.fail('no action allowed')
+  const editor = companionEdits({ things:() => [{...sofa}], busy:() => false, version:() => 'unchanged',
+    highlight:blocked, photos:blocked, apply:blocked, rename:blocked, describe:blocked, notify:blocked })
+  for (const input of ['rename this to Sofa', 'rename this to sofa', 'rename sofa to “sofa”']) {
+    const reply = editor.command(input)!
+    assert.equal(reply.answer, 'That object already has this name.', input)
+    assert.equal(reply.actions, undefined, input)
+  }
+  // A name that would show differently is still offered.
+  for (const [input, to] of [['rename this to couch', 'couch'], ['rename this to SOFA', 'SOFA']] as const) {
+    const reply = editor.command(input)!
+    assert.equal(reply.answer, `Sofa · Living room. Review the change to “${to}” before saving.`, input)
+    assert.deepEqual(reply.actions?.map(a => a.label), ['Review rename'], input)
+  }
+})

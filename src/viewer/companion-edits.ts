@@ -1,6 +1,7 @@
 import type { SceneReply } from '../agents/scene-companion.ts'
 import { MAX_LABEL_CHARS, squeezeText } from '../shared/tag-limits.ts'
 import { askSheet } from '../ui/ask-sheet.ts'
+import { thingTitle } from '../ui/fp/walk-copy.ts'
 import { spatialCommand, type Intent, type SpatialEdit } from './spatial-command.ts'
 
 /** A snapshot, never a live node or an id supplied by a language model. */
@@ -174,7 +175,8 @@ export function companionEdits(editor: Editor) {
     if (!found.length) return local('I couldn’t match that to a loaded object in this view. ' + syntax, [{ id: 'things', label: 'Show things' }])
     if (found.length > 8) return local('I found ' + found.length + ' matches. Select one in Things first. ' + syntax, [{ id: 'things', label: 'Show things' }])
     const first = found[0]!
-    if (found.length === 1 && to === first.name) return local('That object already has this name.')
+    // A name is shown with its first letter a capital (thingTitle), so “sofa” for “Sofa” would save a change nobody sees.
+    if (found.length === 1 && to && thingTitle(to) === first.name) return local('That object already has this name.')
     const where = (t: Match) => t.name + ' · ' + t.room
     const prompt = found.length === 1 ? where(first) + '.' : 'Which object do you mean?'
     return local(prompt + (to ? ' Review the change to “' + to + '” before saving.' : ''), found.map((t, i) =>
