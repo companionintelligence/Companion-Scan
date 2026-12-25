@@ -9646,7 +9646,7 @@ async function connectServerEvents(): Promise<void> {
 }
 
 /**
- * Whether the server answers at all, asked once its event stream has closed, and said on the strip when it doesn't. A proxy
+ * Whether the server answers at all, asked once its event stream has closed. The strip says so when it doesn't. A proxy
  * before it answers 502 or more for it.
  */
 async function askServer(): Promise<boolean> {

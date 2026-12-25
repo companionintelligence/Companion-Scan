@@ -5,11 +5,11 @@
  *
  * - a page at the server's plain http address: the server takes the socket only from its own HTTPS page or an allowed
  *   origin (server/https_listen.ts isOwnHttpsPage, server/origin.ts);
- * - a link's page with no session: /events needs one, and a browser sends no link token with a socket
+ * - a link's page with no session: /events needs one but a browser sends no link token with a socket
  *   (src/shared/url-token.ts signedWsUrl).
  *
- * Those stop after {@link REFUSED_IN_A_ROW} refusals in a row, and the http page says why once. A server that is away is
- * asked again every time, as before, and so is any other page, which a later sign-in or restart may let in.
+ * Those stop after {@link REFUSED_IN_A_ROW} refusals in a row. The http page says why once. A server that is away is
+ * asked again every time as before. So is any other page, which a later sign-in or restart may let in.
  */
 
 /** Refusals in a row that stop the asking: one could be a server that was starting. */
