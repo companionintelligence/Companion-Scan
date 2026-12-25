@@ -801,6 +801,8 @@ test('the panel and the editor: Place on map, Clear location and History are on 
   assert.match(flag, /env: placeLocationEnv\(\),/)
   assert.match(viewer, /function placeLocationEnv\(\): GeoreferenceClientEnv \{\s*return \{ \.\.\.browserGeoreferenceEnv\(\), url: withAccessToken \}/)
   assert.match(panel, /saveGeoreference\(projectId, built\.georeference, savedVersionOf\(place\), host\.env\)/)
+  // A save of the location the Place holds says so in the panel too, as Place on map does.
+  assert.match(panel, /say\(outcome\.unchanged \? ALREADY_SAVED_MESSAGE : confirmed \? CONFIRMED_MESSAGE : SAVED_APPROXIMATE_MESSAGE\)/)
   assert.match(panel, /say,\s*env: host\.env,\s*\}, \{ clear: clearButton/)
 
   const page = read('viewer.html')
