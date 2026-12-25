@@ -4,6 +4,7 @@
  * (tests/support/fake-dom.ts). tests/mock-footprint-camera.spec.ts walks the same in Chromium.
  */
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import { readWalk } from '../../../src/ar/xr-walk-hud.ts'
 import assert from 'node:assert/strict'
 import {
@@ -40,7 +41,7 @@ import {
   type ArThing,
   type ArZone,
 } from '../../../src/ui/ar-marks.ts'
-import { eventToast, MAP_NOTE, mountCamera, walkThings, type CameraState } from '../../../src/ui/fp/camera.ts'
+import { eventToast, MAP_NOTE, mountCamera, resultTapCloses, walkThings, type CameraState } from '../../../src/ui/fp/camera.ts'
 import { mountRescanGuide } from '../../../src/ui/fp/rescan-guide.ts'
 import { CAMERA_COPY, contextText, thingsLabel, timerLabel, timerText } from '../../../src/ui/fp/camera-copy.ts'
 import { canonicalRoom } from '../../../src/ui/fp/footprint-rooms.ts'
@@ -880,4 +881,35 @@ test('a new measured surface immediately replaces Ready in the shared coach and 
   assert.equal(q('#room-sweep-hint').textContent, photos.framingHint)
   assert.ok(!q('#stop-scan-btn').classList.contains('is-ready'))
   assert.equal(said({ ...ready, photos, lostSustained: true }), COACH_COPY.lostPlace)
+})
+
+test("a photo's result says tap to dismiss in its header and any tap on it closes it; a server action's keeps taps in its body", () => {
+  const { doc, q } = mounted()
+  const result = q('#infer-dialog')
+  const hint = q('#infer-dialog-hint')
+  assert.equal(hint.textContent, 'tap to dismiss')
+  assert.equal(hint.parentNode, q('#infer-dialog-header'), 'in the header, not at the end of the scrolling list')
+  assert.ok(!shown(hint), 'hidden until a photo shows its result')
+  const body = q('#infer-dialog-body')
+  const row = doc.createElement('div')
+  body.append(row)
+  const closes = (target: FakeElement) => resultTapCloses(result as unknown as Element, target as unknown as EventTarget)
+
+  // A server action's result: a tap in the body is for reading it.
+  assert.equal(closes(row), false)
+  assert.equal(closes(q('#infer-dialog-title')), true)
+  // A photo's result: the hint shows and a tap anywhere on the card closes it, its rows included.
+  ;(hint as unknown as { hidden: boolean }).hidden = false
+  assert.equal(closes(row), true)
+  assert.equal(closes(body), true)
+  assert.equal(closes(q('#infer-dialog-title')), true)
+})
+
+test('the photo result shows its hint and a server action hides it; neither writes it into the scrolling list', () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  const fn = (name: string) => main.slice(main.indexOf(`function ${name}(`), main.indexOf('\n}\n', main.indexOf(`function ${name}(`)))
+  assert.match(fn('showInferDialog'), /const hint = document\.getElementById\('infer-dialog-hint'\)\s*if \(hint\) hint\.hidden = false/)
+  assert.doesNotMatch(fn('showInferDialog'), /'scan-signal-hint'|appendChild\(hint\)/)
+  assert.match(fn('showProcessingResult'), /const hint = document\.getElementById\('infer-dialog-hint'\)\s*if \(hint\) hint\.hidden = true/)
+  assert.match(fn('mountCameraHud'), /dialog\?\.addEventListener\('click', event => \{\s*if \(resultTapCloses\(dialog, event\.target\)\) hideInferDialog\(\)/)
 })
