@@ -88,6 +88,8 @@ export interface SettingsView {
   /** The page's own site runs no server (siteHasNoServer, src/ui/ftue-status.ts). A browser has no address to change. */
   siteWithoutServer?: boolean
   account: SettingsAccount
+  /** False where a phone's QR and code can't work at the server (phoneCanPair, src/ui/pair-entry.ts): none is offered. */
+  canPair?: boolean
   memory: SettingsMemory
   /** Photos for 3D's switch. */
   photos: boolean
@@ -409,7 +411,9 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
     })
   }
 
-  const phoneAccount = (): boolean => isCapacitorShell() && !isGuestLink(doc) && !headsetGuidance(doc)
+  const phoneAccount = (next: SettingsView): boolean => (
+    next.canPair !== false && isCapacitorShell() && !isGuestLink(doc) && !headsetGuidance(doc)
+  )
 
   const manageAccount = () => keyed(fpRow(doc, {
     title: SETTINGS_COPY.accountDeletion, secondary: SETTINGS_COPY.accountDestination, icon: 'external-link',
@@ -459,9 +463,9 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
       if (!isGuestLink(doc)) {
         const pair = next.server?.signIn ? pairLink(doc) : null
         if (pair) links.push(pair)
-        if (account.state === 'signed-out' || phoneAccount()) {
+        if (account.state === 'signed-out' || phoneAccount(next)) {
           // Pin an existing selection. Pairing never signs out first or silently changes servers.
-          links.push(...phonePairChoices(doc, apiBase() || undefined))
+          if (next.canPair !== false) links.push(...phonePairChoices(doc, apiBase() || undefined))
           if (account.state === 'signed-out' && pair && !isNativeShell()) links.push(enterCodeLink(doc))
         }
       }
@@ -473,7 +477,7 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
         if (found) facts.push(h(doc, 'div', 'fp-row no-lead is-top', {}, [h(doc, 'p', 'fp-row-main fp-t-body', {}, [found])]))
         const out = fpButton(doc, { label: ACCOUNT_COPY.signOut, icon: 'log-out', kind: 'secondary', block: true, onClick: () => handlers.signOut() })
         out.classList.add('fp-set-change')
-        if (phoneAccount()) {
+        if (phoneAccount(next)) {
           const host = next.server?.host
           const hint = host ? 'Use a sign-in QR code from ' + host + '. You stay signed in until you approve a switch.'
             : 'Scan a sign-in QR code from your computer to connect to its server.'
@@ -590,7 +594,7 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
     if (view.account.state !== 'hidden') {
       const hint = view.account.state === 'signed-in' ? 'Scan QR or switch account' : 'Sign in with QR or code'
       first.push(keyed(fpRow(doc, {
-        title: SETTINGS_COPY.account, icon: 'circle-user-round', ...(phoneAccount() ? { secondary: hint } : {}),
+        title: SETTINGS_COPY.account, icon: 'circle-user-round', ...(phoneAccount(view) ? { secondary: hint } : {}),
         trailing: { kind: 'chevron' }, onClick: openAccount,
       }), 'account'))
     }

@@ -530,6 +530,42 @@ test.describe('the first run', () => {
     await expect(asks.getByRole('button')).toHaveText(['Sign in with Companion Account', 'Cancel'])
   })
 
+  test('on a Companion Hub with its defaults, Settings names the account and signs it out, with no QR or code, which that login turns away', async ({ page }) => {
+    await androidApp(page, {
+      [SCAN_SERVER_KEY]: ORIGIN,
+      [ONBOARDING_KEY]: '1',
+      [PORTAL_SESSION_KEY]: JSON.stringify({
+        portal: PORTAL, accessToken: accessToken(), refreshToken: 'made-up-refresh', expiresAt: Date.now() + 3_600_000, device: DEVICE,
+        scan: ORIGIN, scanName: 'beta-red', account: 'Ada',
+      }),
+    })
+    await scanServer(page)
+    const hub = await hubLogin(page)
+    await portal(page)
+    await page.route(`${PORTAL}/api/auth/oauth2/revoke`, (route) => answer(route, 200, {}))
+    await page.goto('/?mock=xr8')
+    await page.locator('#home-topbar').getByRole('button', { name: 'Settings' }).click({ timeout: 30_000 })
+    const settings = page.locator('.fp-page.fp-settings')
+    await expect(settings.locator('.fp-set-server .fp-pill')).toHaveText('Connected')
+    const row = settings.locator('.fp-row').filter({ has: page.locator('.fp-row-title', { hasText: /^Account$/ }) })
+    await expect(row).toHaveText('Account')
+    expect(hub.native, 'asked by the app itself, as pairing would ask').toEqual(['GET /authenticate/pair/status stays no token'])
+
+    await row.click()
+    const account = page.locator('.fp-page.fp-set-account')
+    await expect(account.getByText('Signed in as Ada.')).toBeVisible()
+    await expect(account.getByRole('button')).toHaveText(['Settings', /^Manage or delete account/, 'Sign out'])
+    await account.getByRole('button', { name: 'Sign out' }).click()
+
+    // The way back in is the account alone.
+    await expect(account.getByRole('button')).toHaveText(['Settings', 'Sign in with Companion Account', /^Manage or delete account/])
+    expect(await stored(page, PORTAL_SESSION_KEY)).toBeNull()
+    await account.getByRole('button', { name: 'Sign in with Companion Account' }).click()
+    await page.locator('.fp-sheet.fp-server-sign-in').getByRole('button', { name: 'Sign in with Companion Account' }).click()
+    await expect(page.locator('.fp-signin-code')).toHaveText('WDJB-MJHT')
+    await expect(page.locator('.fp-signin').getByRole('button', { name: 'Scan sign-in QR' })).toHaveCount(0)
+  })
+
   for (const [status, explanation] of [
     [401, 'It does not take this sign-in yet'],
     [403, 'It does not let this account in'],

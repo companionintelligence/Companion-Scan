@@ -6,7 +6,7 @@ Start with the [current screen tour](../images/screens/current/README.md) and [s
 
 | Task | Where to go | Check |
 | --- | --- | --- |
-| Connect a phone or switch accounts | **Home → Settings → Account** when sign-in is enabled. Choose **Scan sign-in QR** or **Enter code**. Cancel to keep the old account. | [Paired and first-run cases](../../tests/mock-pair-entry.spec.ts) |
+| Connect a phone or switch accounts | **Home → Settings → Account** when sign-in is enabled. Choose **Scan sign-in QR** or **Enter code**. Cancel to keep the old account. Behind a [Companion Hub's login](../operations/COMPANION_HUB.md#how-the-apps-reach-scan-on-a-hub), sign out and sign in with the account instead. | [Paired and first-run cases](../../tests/mock-pair-entry.spec.ts) |
 | Change the photo destination | Under **Settings → Your server**, check the server address and **Photos for 3D** before sending media. | [Settings](../../tests/mock-footprint-settings.spec.ts) |
 | Manage a space | Use the Place name to switch spaces. **More → Place settings** shows its name, type, rooms and marks. | [Home](../../tests/mock-footprint-home.spec.ts) |
 | Line up two walks | On a supported phone, open **Set sync point**. Mark the start and a second point in the same direction on both walks. | [Floor guide](../../tests/mock-native-ar.spec.ts) |

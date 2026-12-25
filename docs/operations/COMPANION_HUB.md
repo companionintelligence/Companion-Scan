@@ -90,6 +90,15 @@ connect** and offers **Sign in with Companion Account**. It does not follow the 
 token only to a server the Portal named. When the sign-in ends later, Home and Settings on a phone say that
 the server asks you to sign in again. The editor still says that the server did not answer.
 
+**Settings > Account** in the phone and desktop apps says which account the app uses for that server and has
+**Sign out**, with Scan's own sign-in on or off. A phone offers a QR and a code there only where the server can
+take one, so not behind the Hub's login. To use another account there, sign out and sign in again.
+
+A browser gets through the login with a cookie, which the login gave it. The check of `/health` behind Home and
+Settings carries that cookie too. When the browser's session at the Hub ends, both say that the server asks you
+to sign in again. **Sign in** then loads the page again, which leads through the Hub's login. An address that a
+person typed is asked with no cookie and no token (`tests/unit/node/server_setting.test.ts`).
+
 With Scan's own sign-in off, the server cannot check the token and counts it as no token. The app may then
 do what anyone past the Hub's login may do there
 ([Strict world authorisation](../../README.md#strict-world-authorisation)). Update Scan on the Hub together
@@ -102,8 +111,9 @@ it, stops at its first request, and the panel asks for the Companion Account
 Quest need Scan's own sign-in to be on, and say so when it is off. Saving a scan does not need it.
 
 `tests/unit/node/footprint_hub_login.test.ts` runs each row of the table in the Android, iOS and desktop
-apps, against a stand-in for the Hub's login and the Portal. Behind that login it then saves a scan on this
-server with sign-in off, lists it and opens its Place.
+apps, against a stand-in for the Hub's login and the Portal. In each row it then opens Settings in those apps,
+and behind the login it opens Settings in a browser too. Behind that login it also saves a scan on this server
+with sign-in off, lists it and opens its Place.
 `tests/unit/server/server_core_world_access.test.ts` holds what the token opens on the server.
 For the Quest app, `HubLoginTest.kt` in `meta/app/src/test/` finds a server behind a stand-in for the Hub's
 login, then sends, saves and deletes a scan there. `tests/unit/server/quest_hub_login.test.ts` holds what this
@@ -226,9 +236,6 @@ curl -s https://<server>/authenticate/status # {"enabled": true} or {"enabled": 
   that answers as CI-Hub's code does (see *How the apps reach Scan on a Hub*).
 - The code sign-in has run on no iPhone, and the browser-sheet sign-in on the iOS simulator alone,
   against a stand-in Portal (see *Sign-on*).
-- While Scan's own sign-in is off, **Settings** on a phone shows no **Account**, and so no **Sign out**
-  (`tests/unit/node/account_chip.test.ts`). End the sign-in at the Companion Portal, under User settings,
-  Devices.
 - The store listing pins one published image. A change here reaches a Hub once CI-Marketplace pins a newer
   image and the Hub updates Scan.
 - A name outside the Hub's list, such as a router's `.fritz.box`, cannot be added for Scan:

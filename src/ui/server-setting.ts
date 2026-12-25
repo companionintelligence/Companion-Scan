@@ -12,6 +12,7 @@
 import {
   apiBase,
   isCapacitorShell,
+  isNativeShell,
   parseServerAddress,
   saveServerAddress,
   type ServerAddress,
@@ -90,6 +91,13 @@ async function answersWithRedirect(url: string): Promise<boolean> {
 }
 
 /**
+ * Whether /health is asked with a cookie: only by a browser, of the page's own site, as the page asks it everything
+ * else. A Companion Hub's login passes a request by that site's cookie and redirects one that leaves it out. Any other
+ * address, such as one that a person typed, gets no cookie.
+ */
+const asksWithCookie = (origin: string): boolean => !isNativeShell() && origin === globalThis.location?.origin
+
+/**
  * Asks `origin` for /health. A Scan server answers `{ status: 'ok', model }`. A
  * redirect is noticed and never followed. A network failure, a timeout, and a
  * server that refuses this app's origin all look the same from the page, so they
@@ -100,7 +108,7 @@ export async function probeScanServer(origin: string, fetchFn: typeof fetch = fe
   const signal = AbortSignal.timeout(CHECK_TIMEOUT_MS)
   let res: Response
   try {
-    res = await fetchFn(url, { credentials: 'omit', redirect: 'manual', cache: 'no-store', signal })
+    res = await fetchFn(url, { credentials: asksWithCookie(origin) ? 'same-origin' : 'omit', redirect: 'manual', cache: 'no-store', signal })
   } catch {
     // One that ran out of time was silent. There is nothing more to ask it.
     return { check: !signal.aborted && await answersWithRedirect(url) ? 'redirected' : 'no-answer', confirmsSync: false }
