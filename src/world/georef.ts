@@ -652,13 +652,14 @@ export function sameGeoreference(a: unknown, b: unknown): boolean {
  * `record` with the times of `held`, when that makes it `held`: the location a Place holds saved again, with Confirm pressed or
  * not as it was. Else null. A writer sends it as it is. The server answers that it is already saved (`unchanged` in
  * server/world/georef_write.ts). A record that differs only in when it was saved would be stored as another version, with another
- * row in the Place's History.
+ * row in the Place's History. Null too when the validator refuses the held times at `now`: a `confirmedAt` from a device whose clock
+ * runs ahead of this one, or a time a hand-edited registry spoiled. The fresh record is sent then, so the save still goes through.
  */
-export function heldGeoreferenceAgain(record: ProjectGeoreference, held: ProjectGeoreference | null | undefined): ProjectGeoreference | null {
+export function heldGeoreferenceAgain(record: ProjectGeoreference, held: ProjectGeoreference | null | undefined, now: number): ProjectGeoreference | null {
   if (!held || (record.confirmedAt === undefined) !== (held.confirmedAt === undefined)) return null
   const again: ProjectGeoreference = { ...record, registeredAt: held.registeredAt }
   if (held.confirmedAt !== undefined) again.confirmedAt = held.confirmedAt
-  return sameGeoreference(again, held) ? again : null
+  return sameGeoreference(again, held) && validateGeoreference(again, { now }).ok ? again : null
 }
 
 /**

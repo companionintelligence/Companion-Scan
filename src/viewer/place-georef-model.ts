@@ -567,7 +567,7 @@ export class PlaceGeorefEditor {
       confirmed,
     })
     // The location the Place holds, saved again: sent as it is, so the server says it is already saved.
-    const check = validateGeoreference(heldGeoreferenceAgain(record, this.place.georeference) ?? record, { now: now.getTime() })
+    const check = validateGeoreference(heldGeoreferenceAgain(record, this.place.georeference, now.getTime()) ?? record, { now: now.getTime() })
     return check.ok ? { ok: true, georeference: check.georeference } : { ok: false, reasons: check.errors }
   }
 
