@@ -4613,9 +4613,11 @@ if (TEST_HOOKS_ENABLED) {
 
 /** The section's LAS downloads for `scan`; `lingbotPoints` is 0 until a ready reconstruction has been loaded. */
 function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): void {
+  // The tagged files are the scan's GLB with its tags, so a video or photos the server hasn't built yet has none to give.
+  const built = !!world && !!scan && scanBuilt(scan, world.jobs)
   const located = document.getElementById('located-downloads')
   if (located) {
-    located.hidden = !world || !scan || scansRefused || !objectEarthFrame(world,scan)
+    located.hidden = !world || !scan || scansRefused || !built || !objectEarthFrame(world,scan)
     for (const [id,path,ext] of [['scan-earth-glb','tagged.glb?includeGeoPose=1','located.glb'],['scan-earth-json','objects.geojson','geojson']] as const) {
       const a = document.querySelector<HTMLAnchorElement>('#'+id)!
       if (located.hidden || !world || !scan) { a.removeAttribute('href'); continue }
@@ -4625,8 +4627,8 @@ function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): voi
   }
   const tagged = document.getElementById('scan-tagged-glb') as HTMLAnchorElement | null
   if (tagged) {
-    tagged.hidden = !scan || !world || scansRefused
-    if (scan && world && !scansRefused) {
+    tagged.hidden = !scan || !world || scansRefused || !built
+    if (scan && world && !scansRefused && built) {
       tagged.href = signedHref(`/worlds/${encodeURIComponent(world.shareSlug)}/scans/${encodeURIComponent(scan.scanId)}/tagged.glb`, accessToken)
       tagged.download = `${scan.name || scan.scanId}.tagged.glb`
     } else tagged.removeAttribute('href')

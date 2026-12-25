@@ -33,7 +33,10 @@ function layer(type: string, count: number | null) {
 
 const HIDE_PATCH = { patchId: 'patch-hide', worldId: 'world-inventory', scope: 'object', scanId: 'scan-a', targetId: 'scan-a/0-chair', visible: false, createdAt: NOW }
 
-function worldFixture(editPatches: unknown[]): Record<string, unknown> {
+/** What a test changes in the fixture: fields of its one scan and more jobs. */
+interface FixtureChanges { scan?: Record<string, unknown>; jobs?: unknown[] }
+
+function worldFixture(editPatches: unknown[], changes: FixtureChanges = {}): Record<string, unknown> {
   const noGeo = { lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null }
   return {
     worldId: 'world-inventory',
@@ -58,6 +61,7 @@ function worldFixture(editPatches: unknown[]): Record<string, unknown> {
       detectionCount: 0,
       // The capture recorded 40 poses, but there is no frame set to draw them from.
       layerIndex: [layer('points', 1200), layer('cameraPath', 40), layer('cameraFrustums', 40)],
+      ...changes.scan,
     }],
     things: [],
     thingObservations: [],
@@ -78,6 +82,7 @@ function worldFixture(editPatches: unknown[]): Record<string, unknown> {
         artifacts: [{ type: 'world-glb', label: 'export', url: `/worlds/${SLUG}/export.glb` }],
         createdAt: NOW, updatedAt: NOW,
       },
+      ...changes.jobs ?? [],
     ],
     createdAt: NOW,
     updatedAt: NOW,
@@ -89,7 +94,7 @@ interface Captured {
   posts: Array<{ url: string; authorization: string | null; body: Record<string, unknown> }>
 }
 
-async function mockApi(page: Page): Promise<Captured> {
+async function mockApi(page: Page, changes: FixtureChanges = {}): Promise<Captured> {
   const captured: Captured = { urls: [], posts: [] }
   let patches: unknown[] = [HIDE_PATCH]
   const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) })
@@ -115,12 +120,12 @@ async function mockApi(page: Page): Promise<Captured> {
       }
       const patch = { ...body, patchId: `patch-${captured.posts.length}`, worldId: 'world-inventory', createdAt: NOW }
       patches = [...patches, patch]
-      await route.fulfill(json({ ok: true, patch, world: worldFixture(patches) }))
+      await route.fulfill(json({ ok: true, patch, world: worldFixture(patches, changes) }))
       return
     }
     if (path.endsWith('/share')) return route.fulfill(json({ worldId: 'world-inventory', shareSlug: SLUG, links: {} }))
-    if (path.endsWith('/jobs')) return route.fulfill(json([...meshJobs, ...(worldFixture(patches) as { jobs: unknown[] }).jobs]))
-    return route.fulfill(json(worldFixture(patches)))
+    if (path.endsWith('/jobs')) return route.fulfill(json([...meshJobs, ...(worldFixture(patches, changes) as { jobs: unknown[] }).jobs]))
+    return route.fulfill(json(worldFixture(patches, changes)))
   })
   // Every scan artifact is missing: a JSON 404, as the artifact routes answer a missing file. The panoptic sidecar is
   // answered as today's generic /scans/:filename route answers a name that is not a .glb.
@@ -140,8 +145,8 @@ async function mockApi(page: Page): Promise<Captured> {
   return captured
 }
 
-async function openEditor(page: Page): Promise<Captured> {
-  const captured = await mockApi(page)
+async function openEditor(page: Page, changes: FixtureChanges = {}): Promise<Captured> {
+  const captured = await mockApi(page, changes)
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(`/viewer.html?world=${SLUG}&token=${TOKEN}`)
@@ -824,6 +829,25 @@ test.describe('editor inventory fixes with a loaded world', () => {
     await expect(page.locator('#sensenova-status')).toHaveText(/^SenseNova bbox_detection completed with 2 artifacts\./)
     await expect(page.locator('#sensenova-files')).toHaveText('Output: a.json, b.png.')
     await expect(page.locator('#sensenova-section')).not.toContainText('/srv/out')
+  })
+
+  test('a video the server hasn\'t built offers no tagged GLB, which comes once a reconstruction has built it', async ({ page }) => {
+    const video = { source: 'video-ingest', status: 'processing', sessionId: undefined, layerIndex: [] }
+    await openEditor(page, { scan: video })
+    await openScanPanel(page)
+    const tagged = page.locator('#scan-tagged-glb')
+    await expect(tagged).toBeHidden()
+    await expect(tagged).not.toHaveAttribute('href')
+
+    const built = {
+      jobId: 'job-lingbot', worldId: 'world-inventory', type: 'lingbot-map-reconstruct', status: 'completed', scanId: 'scan-a',
+      capabilities: [], createdAt: NOW, updatedAt: NOW,
+    }
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    await openEditor(page, { scan: video, jobs: [built] })
+    await openScanPanel(page)
+    await expect(tagged).toBeVisible()
+    await expect(tagged).toHaveAttribute('href', /\/worlds\/inventory-fixture\/scans\/scan-a\/tagged\.glb/)
   })
 
   test('the reconstruction and placed-object panels say "not known" when nothing serves their record', async ({ page }) => {
