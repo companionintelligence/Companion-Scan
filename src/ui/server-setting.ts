@@ -18,6 +18,7 @@ import {
   type ServerAddress,
   type ServerAddressProblem,
 } from '../shared/api-base.ts'
+import { boundedSignal } from '../shared/bounded-signal.ts'
 import { portalTransport } from '../shared/portal-http.ts'
 import { ensureShellStyles, openShellDialog } from './shell-dialog.ts'
 
@@ -101,16 +102,17 @@ const asksWithCookie = (origin: string): boolean => !isNativeShell() && origin =
  * Asks `origin` for /health. A Scan server answers `{ status: 'ok', model }`. A
  * redirect is noticed and never followed. A network failure, a timeout, and a
  * server that refuses this app's origin all look the same from the page, so they
- * are one answer: no answer.
+ * are one answer: no answer. `stop` ends the check early, as when the person cancels
+ * it. The answer is then no answer.
  */
-export async function probeScanServer(origin: string, fetchFn: typeof fetch = fetch): Promise<{ check: ServerCheck, confirmsSync: boolean }> {
+export async function probeScanServer(origin: string, fetchFn: typeof fetch = fetch, stop?: AbortSignal): Promise<{ check: ServerCheck, confirmsSync: boolean }> {
   const url = `${origin}/health`
-  const signal = AbortSignal.timeout(CHECK_TIMEOUT_MS)
+  const signal = boundedSignal(CHECK_TIMEOUT_MS, stop)
   let res: Response
   try {
     res = await fetchFn(url, { credentials: asksWithCookie(origin) ? 'same-origin' : 'omit', redirect: 'manual', cache: 'no-store', signal })
   } catch {
-    // One that ran out of time was silent. There is nothing more to ask it.
+    // One that ran out of time, or was stopped, was silent. There is nothing more to ask it.
     return { check: !signal.aborted && await answersWithRedirect(url) ? 'redirected' : 'no-answer', confirmsSync: false }
   }
   // A page sees only that there was a redirect, with no status.
@@ -121,8 +123,8 @@ export async function probeScanServer(origin: string, fetchFn: typeof fetch = fe
   return { check: 'ok', confirmsSync: body.captureProtocol?.syncPointReceipt === 1 }
 }
 
-export async function checkServer(origin: string, fetchFn: typeof fetch = fetch): Promise<ServerCheck> {
-  return (await probeScanServer(origin, fetchFn)).check
+export async function checkServer(origin: string, fetchFn: typeof fetch = fetch, stop?: AbortSignal): Promise<ServerCheck> {
+  return (await probeScanServer(origin, fetchFn, stop)).check
 }
 
 /** Why an address was refused, in the form's words. */
