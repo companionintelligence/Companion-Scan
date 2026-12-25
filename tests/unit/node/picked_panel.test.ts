@@ -99,10 +99,10 @@ test('Make more has one row for each thing a scan can become, with what can be d
   assert.deepEqual(makeParts(view({ canEdit: false, rows: view().rows.slice(0, 1) })), [])
 })
 
-test('Make more: a walk that sent too few photos is scanned again and what came from a video is tried again', () => {
+test('Make more: what had too few photos is scanned again, from a walk or a video, and any other failure is tried again', () => {
   const asked: string[] = []
-  const view = (fromPictures: boolean): MakeRowsView => ({
-    rows: [{ kind: 'model', state: 'failed', job: 'lingbot-map-reconstruct', problem: { reason: 'few-photos', message: 'lingbot-map-reconstruct requires RGB keyframe observations' } }],
+  const view = (fromPictures: boolean, reason: 'few-photos' | 'failed' = 'few-photos'): MakeRowsView => ({
+    rows: [{ kind: 'model', state: 'failed', job: 'lingbot-map-reconstruct', problem: { reason, message: 'lingbot-map-reconstruct requires RGB keyframe observations' } }],
     server: 'Beta', canEdit: true, now: NOW, madeAt: () => null, shown: () => false, fromPictures,
     make: (row) => { asked.push(`make ${row.kind}`) }, show: nothing, scanAgain: () => { asked.push('scan again') },
   })
@@ -117,9 +117,12 @@ test('Make more: a walk that sent too few photos is scanned again and what came 
   ])
   walk.action!.run()
   const video = row(makeParts(view(true)))
-  assert.deepEqual([video.sub, video.action?.word], ['Didn\'t build. Beta couldn\'t build the 3D model.', 'Try again'])
+  assert.deepEqual([video.sub, video.action?.word], ['Didn\'t build. Beta couldn\'t build the 3D model. Too few photos were usable for 3D. Scan the room again.', 'Scan again'])
   video.action!.run()
-  assert.deepEqual(asked, ['scan again', 'make model'])
+  const broke = row(makeParts(view(true, 'failed')))
+  assert.deepEqual([broke.sub, broke.action?.word], ['Didn\'t build. Beta couldn\'t build the 3D model.', 'Try again'])
+  broke.action!.run()
+  assert.deepEqual(asked, ['scan again', 'scan again', 'make model'])
 })
 
 /** The panel's page in viewer.html, as far as it is drawn into. */

@@ -3,7 +3,7 @@
  * build and the list it opens (wave 30, docs/factory/30-editor-redesign/0006). A scan's own panel has the same things with
  * what can still be made (`makeParts`, ./picked-panel-model.ts); this is all the rooms' together.
  */
-import { jobProblem, needsNewWalk, rowReason } from '../project/job-problem.ts'
+import { jobProblem, needsNewWalk } from '../project/job-problem.ts'
 import { MAKE_JOBS, madeState, type MakeKind } from '../project/room-model.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
 import { JOB_PROBLEM_COPY, jobProblemText } from '../ui/fp/problem-copy.ts'
@@ -27,7 +27,7 @@ export interface JobLine {
   /** Kitchen's 3D model */
   title: string
   sub: string
-  /** It didn't build because the walk sent too few photos, so its room is scanned again: the same photos fail the same way. */
+  /** It didn't build because its photos were too few or unclear, so its room is scanned again: the same photos fail the same way. */
   scanAgain: boolean
 }
 
@@ -44,7 +44,7 @@ const time = (stamp: string | undefined): number => Date.parse(stamp ?? '') || 0
 /**
  * The list's rows: what is being made, what waits, what didn't build and what is ready. Each scan's jobs of a kind say one
  * thing, as on the scan's own panel (`madeState`): made once, it stays ready when a later try fails. `fromPictures` says
- * which scans came from a video or photos, which have no walk to scan again (`rowReason`).
+ * which scans came from a video, photos or a tripod, whose rows say their photos were too few, not a walk's.
  */
 export function jobLines(
   jobs: readonly WorldJob[], roomOf: (scanId: string) => string | null, server: string, now: number,
@@ -70,8 +70,8 @@ export function jobLines(
   const waiting = all.filter(({ state, job }) => state === 'building' && job.status !== 'processing').reverse()
     .map((one, index) => line(one, 'waiting', building.length + index > 0 ? 'Waits for the one above.' : 'Starts next.'))
   const failed = all.filter(({ state }) => state === 'failed').map((one) => {
-    const reason = rowReason(jobProblem(one.job.error).reason, fromPictures(one.job.scanId!))
-    return { ...line(one, 'failed', jobProblemText(one.kind, reason, server)), scanAgain: needsNewWalk(reason) }
+    const { reason } = jobProblem(one.job.error)
+    return { ...line(one, 'failed', jobProblemText(one.kind, reason, server, fromPictures(one.job.scanId!))), scanAgain: needsNewWalk(reason) }
   })
   const ready = all.filter(({ state }) => state === 'ready').slice(0, DONE_LISTED)
     .map((one) => line(one, 'ready', `${seenWhen(time(one.job.updatedAt ?? one.job.createdAt), now)}.`))

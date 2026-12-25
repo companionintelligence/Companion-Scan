@@ -135,16 +135,18 @@ test('jobs: a job of no scan here, one that makes nothing a person sees and a sk
 /** What preflightWorldJob in server/main.ts fails a 3D model with when the walk sent no photos. */
 const NO_PHOTOS = 'lingbot-map-reconstruct requires RGB keyframe observations, and the server has none for this scan. Scan it again with Camera frames turned on.'
 
-test('jobs: a walk that sent too few photos is scanned again and what came from a video is tried again', () => {
+test('jobs: what had too few or unclear photos is scanned again, from a walk or a video, and any other failure is tried again', () => {
   const rows = lines([
     job({ jobId: 'kitchen', status: 'failed', error: NO_PHOTOS }),
     job({ jobId: 'hall', scanId: 'hall', status: 'failed', error: NO_PHOTOS }),
+    job({ jobId: 'hall-splat', scanId: 'hall', type: 'splat-train', status: 'failed', error: 'Aim for 10 clear views. Slow down and steady the phone at each angle.' }),
     job({ jobId: 'stairs', scanId: 'stairs', status: 'failed', error: 'boom' }),
   ])
   const said = Object.fromEntries(rows.map(({ id, sub, scanAgain }) => [id, [sub, scanAgain]]))
   assert.deepEqual(said, {
     kitchen: ['desk couldn\'t build the 3D model. The walk sent too few photos for 3D. Scan the room again with Photos for 3D on.', true],
-    hall: ['desk couldn\'t build the 3D model.', false],
+    hall: ['desk couldn\'t build the 3D model. Too few photos were usable for 3D. Scan the room again.', true],
+    'hall-splat': ['desk couldn\'t build the photo-real 3D. Too few photos were clear. Use even light and pause briefly at each angle.', true],
     stairs: ['desk couldn\'t build the 3D model.', false],
   })
 })
