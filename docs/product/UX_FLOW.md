@@ -142,7 +142,7 @@ The **onboarding overlay** (`#onboarding-overlay`, z-index 25) is no longer part
 
 **Controls:** one button, `#onboard-next-btn` (**`Continue`** on both steps), and two `.onboard-dot` progress dots. There is no Skip: step 0 comes before the system's permission prompts, and App Review 5.1.1(iv) asks for a neutral title and one button there. The overlay is a `role="dialog"`. On finish it writes `localStorage['companion-scan-onboarded'] = '1'` and hides.
 
-**Skip paths** (where `onboarding` is set in `src/main.ts`): **`?onboarding=0`**, **any `?mock`** value or a helper's link skips the first run (`?mock=webxr` also installs the iwer WebXR emulation runtime). `?onboarding=1` shows the overlay instead. `?firstrun=1` forces the first run even under a mock. `?firstrun=welcome` opens it at Welcome and connect whatever the server.
+**Skip paths** (where `onboarding` is set in `src/main.ts`): **`?onboarding=0`**, **any `?mock`** value, a helper's link or Back from the editor to Place settings (`placeSettings=1`, written by `markPlaceSettingsBack()`) skips the first run (`?mock=webxr` also installs the iwer WebXR emulation runtime). `?onboarding=1` shows the overlay instead. `?firstrun=1` forces the first run even under a mock. `?firstrun=welcome` opens it at Welcome and connect whatever the server.
 
 **Re-entry:** there is no `?` button. Settings > **Help and tips** replays the overlay from step 0. During a walk, **More** > **Scanning tips** opens the help page, which repeats the overlay's two steps (`openHelp` in `src/ui/help-page.ts`).
 
