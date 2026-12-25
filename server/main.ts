@@ -628,6 +628,8 @@ if (ON_HUB) console.log(`[server] On a Companion Hub: phones reach Scan through 
 const ALLOWED_ORIGIN_PREFIX = process.env.ALLOWED_ORIGIN_PREFIX ?? `https://${TAILSCALE_HOSTNAME}`
 
 const SCANS_DIR    = process.env.SCANS_DIR    ?? './scans'
+/** The mark a scans folder keeps once it has held a stored scan (markScansFolderHeld). */
+const SCANS_HELD_MARK = '.held-a-scan'
 // Companion Memory (CI-Server) target. Read once at boot so the memory-push job and
 // the status route agree on whether the integration is wired.
 const memoryPushCfg = memoryPushConfig()
@@ -763,6 +765,8 @@ function isAllowedOrigin(origin: string): boolean {
 // Before the loop below, which would make these unseen (openScansDir). The scans folder first: the sessions folder is in
 // it unless SESSIONS_DIR says otherwise, and making that one would make it.
 const SCANS = await openScansDir(SCANS_DIR)
+// A scans folder that holds a scan at start is this install's own from then on (markScansFolderHeld).
+if ((await storedScanNames()).length > 0) await markScansFolderHeld()
 const SESSIONS = await openSessionsDir(SESSIONS_DIR)
 for (const dir of [SCANS_DIR, SUMMARIES_DIR, SESSIONS_DIR, WORLDS_DIR]) {
   try { await fs.mkdir(dir, { recursive: true }) } catch { /* already exists */ }
@@ -1798,6 +1802,7 @@ app.post('/upload-scan', async (c) => {
       room: room && 'text' in room ? room.text : null,
     })
     await SCANS.made(filename)
+    await markScansFolderHeld()
     console.log(`[scan] Saved ${filename} (${(buffer.byteLength / 1024).toFixed(0)} KB${crops.size > 0 ? `, ${crops.size} crop(s)` : ''})`)
     if (sanitised) console.log(`[scan] Saved metadata for ${filename}`)
     if (projectTransformRejected) console.warn(`[scan] Set aside the projectTransform of ${filename}: ${projectTransformRejected}`)
@@ -2595,6 +2600,8 @@ function scanDeletionDeps(
  */
 function deleteScanAndReplaced(filename: string, deps: ScanDeletionDeps = scanDeletionDeps()): Promise<ScanDeleteReply> {
   return scanReplacements.exclusive(filename, async () => {
+    // Before any of its files goes: a try that stops after them is finished when asked again (markScansFolderHeld).
+    if (await fs.lstat(`${SCANS_DIR}/${filename}`).then(() => true, () => false)) await markScansFolderHeld()
     const reply = await deleteScan(filename, deps)
     if (reply.status !== 400 && reply.status !== 500) await scanReplacements.forgetHeld(filename)
     if (reply.status === 200) await scanUploads.forget(filename)
@@ -2615,7 +2622,8 @@ function sessionDeletionJobs(
 
 // DELETE /scans/:filename answers 200, 202 (a job was still working on the scan: it was asked to stop, and the deletion
 // finishes as soon as it has ended), 404 (nothing of it is here), 500 or 503 (the scan is not found, and the scans folder
-// cannot tell that it is gone, or holds no scan while a world still lists this one). Never 409 for a running job (C-01).
+// cannot tell that it is gone, or holds no scan and never has while a world still lists this one). Never 409 for a running
+// job (C-01).
 // Before any of them, 401 or 403 for a caller that is not an editor of the scan's world (scanWorldsDenial).
 // A scan an upload replaced in the last few minutes (server/world/scan_replace.ts) gets its earlier copy back instead: the
 // Quest app takes back a resave whose finalize failed by deleting "the new copy". The scan is not gone then, so the answer
@@ -2699,7 +2707,7 @@ app.delete('/scans', async (c) => {
   // This answers that everything is deleted: not from a folder that cannot tell what it should hold. A sessions folder
   // directly in such a scans folder has only to be there, the one from the start: it may count as new just because nothing
   // was ever streamed to it (an install that only uploads). One set apart (SESSIONS_DIR) may be on a disk that was away.
-  // Nor from a scans folder with no scan while a world still lists one (whyScansFolderLooksStale).
+  // Nor from a scans folder that holds no scan and never has while a world still lists one (whyScansFolderLooksStale).
   const inScans = dirname(resolve(SESSIONS_DIR)) === resolve(SCANS_DIR)
   const why = await SCANS.whyCannotTell() ?? await (inScans ? SESSIONS.whyNotThere() : SESSIONS.whyCannotTell())
     ?? (names.length === 0 ? await whyScansFolderLooksStale() : null)
@@ -2707,6 +2715,8 @@ app.delete('/scans', async (c) => {
     console.error(`[scans clear] answered 503 and deleted nothing: ${why}`)
     return c.json({ error: 'The server cannot read its scans and camera frames at the moment, so nothing was deleted. Try again later.' }, 503)
   }
+  // Before any scan goes, as for one scan: a try that stops after the files is finished when asked again.
+  if (names.length > 0) await markScansFolderHeld()
   const reply = await deleteAllScans({
     scansDir: SCANS_DIR,
     sessionsDir: SESSIONS_DIR,
@@ -6301,18 +6311,34 @@ async function worldsListingScan(filename: string): Promise<Array<string | null>
 
 /**
  * world_prune.ts's `empty-listing` rule, for a deletion that finds no file of what it deletes: a scans folder that holds no
- * scan while a world still lists one with a file of its own (isFileBackedScan) is read as the stale side, as a world refresh
- * reads it. Nothing is answered as deleted then. A container started on another, empty volume (a mistyped volume name) has
- * that folder at start, so openScansDir takes it as one that can tell. An install that has never stored a scan lists none,
- * and a walk with only its camera frames has no file: neither sees a change. Null when the deletion may go on; otherwise
- * why not, for the log. `filename` is the scan asked about; left out, any scan.
+ * scan and never has (markScansFolderHeld) while a world still lists one with a file of its own (isFileBackedScan) is read
+ * as the stale side, as a world refresh reads it. Nothing is answered as deleted then. A container started on another, empty
+ * volume (a mistyped volume name) has that folder at start, so openScansDir takes it as one that can tell. An install that
+ * has never stored a scan lists none. A walk with only its camera frames has no file. Neither sees a change, nor does a
+ * folder that has held a scan, where a deletion that stopped after the files is asked again. Null when the deletion may go
+ * on; otherwise why not, for the log. `filename` is the scan asked about; left out, any scan.
  */
 async function whyScansFolderLooksStale(filename?: string): Promise<string | null> {
-  if ((await storedScanNames()).length > 0) return null
+  if ((await storedScanNames()).length > 0 || await scansFolderHasHeldAScan()) return null
   const listing = await worldsWithRow((row) => (filename === undefined || row.filename === filename) && isFileBackedScan(row))
   if (listing.length === 0) return null
   const what = filename === undefined ? 'one' : 'it'
   return `the scans folder holds no scan while a world still lists ${what}: check SCANS_DIR and what is mounted there`
+}
+
+/**
+ * Marks the scans folder as one that has held a stored scan, so this install's own and not an empty volume a container was
+ * started on by mistake (whyScansFolderLooksStale). Written at start when a scan is there, when an upload is stored and
+ * before a deletion takes a scan out. Kept from then on: a deletion leaves it, so one that stopped after a scan's files is
+ * finished when asked again, also after a restart. One that cannot be written is tried again the next time.
+ */
+async function markScansFolderHeld(): Promise<void> {
+  await fs.writeFile(`${SCANS_DIR}/${SCANS_HELD_MARK}`, '').catch(() => undefined)
+}
+
+/** Whether the scans folder has the mark markScansFolderHeld writes. One that cannot be looked for counts as not there. */
+async function scansFolderHasHeldAScan(): Promise<boolean> {
+  return await fs.lstat(`${SCANS_DIR}/${SCANS_HELD_MARK}`).then(() => true, () => false)
 }
 
 /** A row of a world file as it is read, before anything says what it holds. */

@@ -1,6 +1,8 @@
 /**
- * A deletion is not answered as done from a scans folder that holds no scan while a world still lists one (main.ts,
- * whyScansFolderLooksStale): the same `empty-listing` rule a world refresh keeps its rows by (server/world/world_prune.ts).
+ * A deletion is not answered as done from a scans folder that holds no scan and never has while a world still lists one
+ * (main.ts, whyScansFolderLooksStale): the same `empty-listing` rule a world refresh keeps its rows by
+ * (server/world/world_prune.ts). A folder that has held a scan keeps a mark of it (markScansFolderHeld), so a deletion
+ * that stopped after the files of its last scans is finished when asked again.
  *
  * The case it is for: a container started on another, empty volume (a mistyped volume name) beside the right worlds and
  * Places. Its scans folder is there at start, so openScansDir takes it as one that can tell. Before this a deletion of a
@@ -118,6 +120,23 @@ test('once the folder holds a scan, a row whose files are gone is deleted, as be
     const reply = await server.request('DELETE', `/scans/${kitchen}`)
     assertEquals(reply.status, 200, reply.text)
     assertEquals((await inWorld(server)).includes(kitchen), false)
+  })
+})
+
+test('a deletion that stopped after the files of the folder\'s last scans is finished when asked again, after a restart too', async () => {
+  await onTwoVolumes(async (start, { kitchen, living, both }, dir) => {
+    // What such a try leaves (server/scan_deletion.ts takes the files before the worlds): no file of either scan, both rows.
+    for (const name of await fs.readdir(`${dir}/real`)) {
+      if (name.endsWith('.glb') || name.endsWith('.json')) await fs.rm(`${dir}/real/${name}`)
+    }
+    const server = await start('real')
+    assertEquals(await inWorld(server), both, 'a world refresh keeps the rows (empty-listing)')
+    const one = await server.request('DELETE', `/scans/${kitchen}`)
+    assertEquals(one.status, 200, one.text)
+    assertEquals(await inWorld(server), [living])
+    const all = await server.request('DELETE', '/scans?confirm=delete-all')
+    assertEquals(all.status, 200, all.text)
+    assertEquals(await inWorld(server), [])
   })
 })
 
