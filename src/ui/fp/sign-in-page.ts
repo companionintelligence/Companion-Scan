@@ -166,6 +166,8 @@ export interface SignInPageOptions {
   onTypeAddress: () => void
   /** No server yet?: the sheet that says how to get one. */
   onNoServer: () => void
+  /** ServerSignInOptions's, for the server in use: a sign-in QR for it can't work either, so none is offered. */
+  redirected?: boolean
 }
 
 interface ReturnHandle { remove?: () => unknown }
@@ -228,7 +230,7 @@ export function openSignInPage(options: SignInPageOptions): PageHandle {
 
   // Only the phone has a separate camera action. Close the page first so a poll
   // returning during QR sign-in cannot replace the session the person chooses.
-  const qr = headset ? undefined : phonePairChoices(doc, apiBase() || undefined, () => {
+  const qr = headset || options.redirected ? undefined : phonePairChoices(doc, apiBase() || undefined, () => {
     page.close()
     // A stored account can skip follow() entirely, leaving an old code behind.
     // Forget just that attempt, never the account or a newer sign-in.

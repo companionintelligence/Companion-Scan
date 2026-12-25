@@ -1,13 +1,15 @@
 /**
- * A stand-in for a Scan server on a Companion Hub, behind the Hub's own login, and for the phone, headset or desktop app in
- * front of it (docs/operations/COMPANION_HUB.md, "How the apps reach Scan on a Hub"). The apps' own code runs against it in
- * a fake DOM (./fake-dom.ts).
+ * A stand-in for a Scan server on a Companion Hub, behind the Hub's own login, and for the phone, headset or desktop app, or
+ * the browser, in front of it (docs/operations/COMPANION_HUB.md, "How the apps reach Scan on a Hub"). The apps' own code runs
+ * against it in a fake DOM (./fake-dom.ts).
  *
  * The login does what CI-Hub's AuthController.traefik() does for its Companion Scan app (Hub 0.3.25): a request with no
  * token is sent to the sign-in page (302), one with the Portal's token for this Hub passes, any other token gets 401, and a
  * preflight passes. Its own answers admit the desktop app's page and not the phones' (cors-origin.ts there), so a phone's
  * page can't read them. In Chromium 147 a redirect then looks like no answer, even with `redirect: 'manual'`, and from the
  * desktop app's page it is an opaque redirect. Capacitor's HTTP plugin has no such rule and reads the 302.
+ * A browser that signed in on the Hub's page holds the login's cookie for the server's site, and a request that carries it
+ * passes too. One that leaves its cookies out is redirected, and so is every request once that session has ended.
  *
  * Every address, name and token is made up.
  */
@@ -27,8 +29,8 @@ export const HUB = 'urn:ci:device:hub-1'
 export const TOKEN = [{ alg: 'ML-DSA-65' }, { aud: ['companion-unity-scan', HUB], azp: 'companion-unity-scan', name: 'Ada' }]
   .map((part) => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.') + '.made-up'
 
-/** The origin of each app's page. */
-const PAGE = { android: 'https://localhost', ios: 'capacitor://localhost', desktop: 'tauri://localhost' } as const
+/** The origin of each app's page, and of the page a browser loads from the server's own site. */
+const PAGE = { android: 'https://localhost', ios: 'capacitor://localhost', desktop: 'tauri://localhost', browser: SCAN } as const
 export type App = keyof typeof PAGE
 
 /** What answers behind the login. */
@@ -37,7 +39,7 @@ export type Scan = (path: string, init: { method: string, headers: Headers, body
 /** The two switches, and the app. */
 export interface Setting { login: boolean, signIn: boolean, app: App, scan?: Scan }
 
-interface Asked { path: string, token: string | null, by: 'page' | 'native' }
+interface Asked { path: string, token: string | null, by: 'page' | 'native', cookie?: true }
 interface NativeCall { url: string, method: string, headers: Record<string, string>, disableRedirects?: boolean }
 
 const bearer = (headers: Headers): string | null => /^Bearer (.+)$/.exec(headers.get('authorization') ?? '')?.[1] ?? null
@@ -54,6 +56,7 @@ export const standInScan = (signIn: boolean, files: Readonly<Record<string, () =
   }
   if (path === '/health') return say(200, { status: 'ok', model: 'made-up' })
   if (path === '/authenticate/status') return say(200, { enabled: signIn })
+  if (path === '/authenticate/pair/status' && signIn) return say(200, { enabled: true })
   if (path !== '/authenticate/whoami' || !signIn) return say(404, { error: 'Not Found' })
   return bearer(headers) === TOKEN ? say(200, { sub: 'made-up-user', name: 'Ada' }) : say(401, { error: 'Not signed in' })
 }
@@ -64,9 +67,15 @@ class World {
   readonly asked: Asked[] = []
   /** Requests to any address but Scan's and the Portal's. A followed redirect would be one. */
   readonly strayed: string[] = []
+  /** The paths the Portal was asked. */
+  readonly portalAsked: string[] = []
+  /** Where the page went: `reload`, or an address. */
+  readonly went: string[] = []
   readonly storage = new Map<string, string>()
   readonly app: App
   offline = false
+  /** A browser holds the login's cookie for the server's site, from the Hub's login page. False once that session ends. */
+  hubSession: boolean
   private readonly login: boolean
   private readonly scan: Scan
 
@@ -74,14 +83,16 @@ class World {
     this.login = login
     this.app = app
     this.scan = scan
+    this.hubSession = login && app === 'browser'
   }
 
   /** The Hub's answer. `origin` is the page's, or null for the app's own HTTP. */
   private async hub(request: Request, origin: string | null): Promise<Response> {
     const { pathname, search } = new URL(request.url)
     const token = bearer(request.headers)
-    this.asked.push({ path: pathname, token, by: origin === null ? 'native' : 'page' })
-    if (this.login && token !== TOKEN) {
+    const cookie = this.hubSession && request.credentials !== 'omit'
+    this.asked.push({ path: pathname, token, by: origin === null ? 'native' : 'page', ...(cookie ? { cookie } : {}) })
+    if (this.login && token !== TOKEN && !cookie) {
       const headers: Record<string, string> = origin === PAGE.desktop ? { 'access-control-allow-origin': origin } : {}
       if (token) return new Response(null, { status: 401, headers })
       return new Response(null, { status: 302, headers: { ...headers, location: SIGN_IN_PAGE } })
@@ -93,7 +104,12 @@ class World {
   }
 
   private portal(request: Request): Response {
-    const listed = bearer(request.headers) === TOKEN && new URL(request.url).searchParams.get('slug') === 'ci-web-xr-scan'
+    const { pathname, searchParams } = new URL(request.url)
+    this.portalAsked.push(pathname)
+    if (pathname === '/api/auth/device/code') {
+      return Response.json({ device_code: 'made-up-device', user_code: 'WDJBMJHT', verification_uri: `${PORTAL}/device`, expires_in: 900, interval: 5 })
+    }
+    const listed = bearer(request.headers) === TOKEN && searchParams.get('slug') === 'ci-web-xr-scan'
     return Response.json({ apps: listed ? [{ url: SCAN, deviceName: 'scan', resource: HUB, reach: 'public' }] : [] })
   }
 
@@ -112,7 +128,7 @@ class World {
 
   /** The page's fetch. An answer that doesn't admit the page is a failed request to it. */
   async fetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
-    const request = new Request(input, init)
+    const request = new Request(this.app === 'browser' && typeof input === 'string' ? new URL(input, SCAN) : input, init)
     const failed = new TypeError('Failed to fetch')
     const { origin } = new URL(request.url)
     if (this.offline) throw failed
@@ -122,10 +138,12 @@ class World {
       throw failed
     }
     const page = PAGE[this.app]
-    if (!await this.mayAsk(request, page)) throw failed
+    // A page reads its own site's answers, whatever they admit.
+    const own = page === origin
+    if (!own && !await this.mayAsk(request, page)) throw failed
     const answer = await this.hub(request, page)
     request.signal.throwIfAborted()
-    if (answer.headers.get('access-control-allow-origin') !== page) throw failed
+    if (!own && answer.headers.get('access-control-allow-origin') !== page) throw failed
     if (answer.status !== 302) return answer
     if (request.redirect === 'manual') return Object.defineProperty(Response.error(), 'type', { value: 'opaqueredirect' })
     if (request.redirect === 'follow') this.strayed.push(answer.headers.get('location')!)
@@ -152,11 +170,14 @@ export let world: World
 export const nodeFetch = globalThis.fetch
 const history = new FakeHistory()
 
-/** Opens the app on a device in front of `setting`'s Hub, with nothing stored and the shell's own fetch around the page's. */
+/** Opens the app, or a browser on the server's site, in front of `setting`'s Hub, with nothing stored and the shell's own fetch around the page's. */
 export function open(setting: Setting): FakeDocument {
   world = new World(setting)
   forgetDestination()
   const { storage, app } = world
+  const location = app === 'browser'
+    ? Object.assign(new URL(SCAN), { assign: (url: string) => { world.went.push(url) }, reload: () => { world.went.push('reload') } })
+    : undefined
   // `undefined` takes the name away: the app reads which shell it is in from what the page has at all.
   const stand = (name: string, value: unknown) => {
     if (value === undefined) Reflect.deleteProperty(globalThis, name)
@@ -168,18 +189,17 @@ export function open(setting: Setting): FakeDocument {
     setItem: (key: string, value: string) => { storage.set(key, value) },
     removeItem: (key: string) => { storage.delete(key) },
   })
+  stand('location', location)
   stand('__TAURI_INTERNALS__', app === 'desktop' ? {} : undefined)
-  stand('Capacitor', app === 'desktop' ? undefined : {
+  stand('Capacitor', app === 'android' || app === 'ios' ? {
     isNativePlatform: () => true,
     getPlatform: () => app,
     Plugins: { CapacitorHttp: { request: (call: NativeCall) => world.request(call) } },
-  })
-  if (globalThis.fetch === nodeFetch) {
-    globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => world.fetch(input, init)) as typeof fetch
-    installShellSession()
-  }
+  } : undefined)
+  if (globalThis.fetch === nodeFetch) globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => world.fetch(input, init)) as typeof fetch
+  installShellSession()
   const doc = new FakeDocument()
-  Object.assign(doc.defaultView!, { location: { origin: PAGE[app] } })
+  Object.assign(doc.defaultView!, { location: location ?? { origin: PAGE[app] } })
   return doc
 }
 

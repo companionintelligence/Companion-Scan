@@ -142,7 +142,7 @@ The **onboarding overlay** (`#onboarding-overlay`, z-index 25) is no longer part
 
 **Controls:** one button, `#onboard-next-btn` (**`Continue`** on both steps), and two `.onboard-dot` progress dots. There is no Skip: step 0 comes before the system's permission prompts, and App Review 5.1.1(iv) asks for a neutral title and one button there. The overlay is a `role="dialog"`. On finish it writes `localStorage['companion-scan-onboarded'] = '1'` and hides.
 
-**Skip paths** (where `onboarding` is set in `src/main.ts`): **`?onboarding=0`**, **any `?mock`** value or a helper's link skips the first run (`?mock=webxr` also installs the iwer WebXR emulation runtime). `?onboarding=1` shows the overlay instead. `?firstrun=1` forces the first run even under a mock. `?firstrun=welcome` opens it at Welcome and connect whatever the server.
+**Skip paths** (where `onboarding` is set in `src/main.ts`): **`?onboarding=0`**, **any `?mock`** value, a helper's link or Back from the editor to Place settings (`placeSettings=1`, written by `markPlaceSettingsBack()`) skips the first run (`?mock=webxr` also installs the iwer WebXR emulation runtime). `?onboarding=1` shows the overlay instead. `?firstrun=1` forces the first run even under a mock. `?firstrun=welcome` opens it at Welcome and connect whatever the server.
 
 **Re-entry:** there is no `?` button. Settings > **Help and tips** replays the overlay from step 0. During a walk, **More** > **Scanning tips** opens the help page, which repeats the overlay's two steps (`openHelp` in `src/ui/help-page.ts`).
 
@@ -349,6 +349,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
   - A match is put on the scan as an unsaved move, with how far it moves (and how much it resizes the scan, when the two sessions ran in different units) and how well the walls fit (cells lined up, RMS); **Accept match** saves it as the same patch Save Transform writes, and **Discard match** puts the scan back (`tests/unit/node/stitch_tools_dom.test.ts`, `tests/unit/server/neighbour_match.test.ts`).
   - A match is offered only while the scan it lines up with stays where it was: once that scan moves, saved or not, Accept goes and the note names it. A match that would not move the scan says it already lines up, with the fit, and offers nothing to accept (`tests/unit/node/stitch_tools_dom.test.ts`).
   - A poor fit is refused with the reason, for instance "Too little overlap", and moves nothing (`tests/unit/server/neighbour_match_route.test.ts`).
+  - Its notes, its refusals and the toast after Accept match name the other scan as the Scans tab lists it. A scan listed by its time is "the scan from today at 2:16", so the toast reads "Living room lined up with the scan from today at 2:16." A sentence that opens with it opens with a capital: "The scan from today at 2:16 has no points to compare." (`tests/unit/node/neighbour_match_provider.test.ts`).
 
 **Guidance signals:**
 - the scan list's calibration, frame and coverage lines;

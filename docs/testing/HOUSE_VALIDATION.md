@@ -170,7 +170,7 @@ Document which room and why in your run notes. Keep it outside the repo tree.
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | Browser cert warning | self-signed dev cert | accept it once per device; it's expected over Tailscale |
-| "Server unreachable" | box down / wrong host | re-run `npm run test:house`; check `journalctl --user -u cscan-server` |
+| `Can't reach <server>` | box down / wrong host | re-run `npm run test:house`; check `journalctl --user -u cscan-server` |
 | First infer slow / stalls | model warming | wait for `engineLoadState: ready` on `/health` before scanning |
 | **Keyframes = 0** | **cloud streaming off** | **turn ☁ STREAMING ON before sweeping — the #1 failure** |
 | Tracking lost on stairs | few features, fast motion | slow down, keep a stair edge + far wall in frame, sweep continuously |

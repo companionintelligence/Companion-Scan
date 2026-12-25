@@ -102,6 +102,8 @@ export interface HomeScreenOptions {
    * the room a walk was just saved into (A17).
    */
   roomFirst?: { projectId: string, roomId: string } | null
+  /** A place whose Place settings opens once Home has read it: Back from the editor Place settings opened (0005). */
+  placeSettingsFirst?: { projectId: string } | null
   /** Photos for 3D: whether they are on and the Room page's Turn on, which asks first, for a walk that sent none (A18). */
   photosFor3d?: { on(): boolean, turnOn(): Promise<void> }
   /** What that save has to say, over the page it opens (A17c). Said once, when the place has been read. */
@@ -436,6 +438,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     render()
     readFloors(true)
     openRoomFirst()
+    openPlaceSettingsFirst()
     saySaved()
     sayPlacedFirst()
     // Things in Home (A23): the phone's copy at once, the server's once it answers.
@@ -452,6 +455,22 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     roomFirst = null
     const room = current.projectId === owed.projectId ? rooms.find((row) => row.id === owed.roomId) : undefined
     if (room) openRoom(room)
+  }
+
+  // Back from the editor that Place settings opened: the page again, once its place has been read. Only in that place.
+  // A touch or key press before that read lands drops it: Scan a room, the switcher or More is the person's own then.
+  let placeSettingsFirst = options.placeSettingsFirst ?? null
+  if (placeSettingsFirst) {
+    const movedOn = (): void => { placeSettingsFirst = null }
+    doc.addEventListener('pointerdown', movedOn, { capture: true, once: true })
+    doc.addEventListener('keydown', movedOn, { capture: true, once: true })
+  }
+  const openPlaceSettingsFirst = (): void => {
+    const owed = placeSettingsFirst
+    const current = options.selected()
+    if (!owed || !current) return
+    placeSettingsFirst = null
+    if (current.projectId === owed.projectId) openSettings()
   }
 
   // The room a walk was saved into has opened by now, so its toast is over the room's page (A17c).

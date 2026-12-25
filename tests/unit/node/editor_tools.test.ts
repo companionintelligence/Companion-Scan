@@ -165,7 +165,7 @@ test('a server that does not answer is named, with what still works', () => {
 test('a server that asks for a sign-in says so, and its button signs in', () => {
   assert.equal(asksForSignIn('desk'), 'desk asks you to sign in again. What you change isn\'t saved until you do, so keep this page open.')
   const doc = new FakeDocument()
-  for (const id of ['measure-strip', 'measure-numbers', 'strip-trouble', 'strip-trouble-say', 'strip-again', 'strip-add-say', 'strip-add-cancel',
+  for (const id of ['measure-strip', 'measure-numbers', 'strip-trouble', 'strip-trouble-say', 'strip-again', 'strip-live-ok', 'strip-add-say', 'strip-add-cancel',
     'measure-distance', 'measure-area', 'measure-close', 'measure-undo', 'measure-clear', 'measure-done']) {
     const element = doc.createElement('button')
     element.id = id

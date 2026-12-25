@@ -184,14 +184,17 @@ test('once the sign-in has ended, the phone\'s 3D view of a room asks for it', a
 })
 
 test('a sign-in that ends while a Place is open is asked for over the tools, and the Place stays', async ({ page }) => {
-  await start()
+  // The editor looks whether the server answers when its live connection ends. An app's page asks for that connection for as
+  // long as it is refused. This one is at a plain http address, which stops asking (src/viewer/event-stream-retry.ts), so
+  // here it is let in first.
+  await start({ letsSocketsIn: true })
   await actAsDesktop(page, hub)
   await openPlace(page)
   const strip = page.locator('#strip-trouble')
-  await expect.poll(() => hub.sockets.length, 'the refused live connection has been tried again').toBeGreaterThan(1)
-  await expect(strip, 'which is no trouble by itself: the server answers').toBeHidden()
+  await expect.poll(() => hub.socketsOpened).toBeGreaterThan(0)
+  await expect(strip).toBeHidden()
 
-  hub.takesToken = false
+  hub.endSignIn()
   await expect(strip).toContainText('asks you to sign in again. What you change isn\'t saved until you do, so keep this page open.', { timeout: 15_000 })
   await strip.getByRole('button', { name: 'Sign in' }).click()
   await expect(page.getByRole('dialog')).toContainText('Companion Account')
@@ -204,7 +207,8 @@ test('a live connection brings no sign-in, so the Hub turns it away', async ({ p
   await start()
   await actAsDesktop(page, hub)
   await openPlace(page)
-  await expect.poll(() => hub.sockets.length).toBeGreaterThan(0)
+  await expect.poll(() => hub.sockets.length, 'the refused live connection is tried again').toBeGreaterThan(1)
+  await expect(page.locator('#strip-trouble'), 'which is no trouble by itself: the server answers').toBeHidden()
   expect(hub.sockets.map(({ path, token }) => ({ path, token }))).toContainEqual({ path: '/events', token: 'none' })
   expect(hub.sockets.filter(({ token }) => token !== 'none')).toEqual([])
   expect(hub.socketsOpened).toBe(0)

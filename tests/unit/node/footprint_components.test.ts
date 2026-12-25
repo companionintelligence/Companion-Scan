@@ -733,6 +733,55 @@ test('one toast at a time: a new one replaces the one showing', () => {
   assert.equal(clock.pending, 1)
 })
 
+test('over an open sheet the toast is inside it, so its Undo takes the tap and it goes back to the page when the sheet closes', () => {
+  const p = page()
+  const clock = p.clock
+  const { sheet, dialog } = openTestSheet(p)
+  let undone = 0
+  const gone: boolean[] = []
+  const handle = showToast(p.doc, {
+    message: 'Lamp removed.', icon: 'trash-2', action: { label: 'Undo', run: () => { undone += 1 } }, onDismiss: (acted) => gone.push(acted),
+  }, toastClock(clock))
+  const toast = fake(handle.element)
+  // A modal dialog makes everything outside it inert: a toast in the page's live region would be drawn but not tapped.
+  assert.equal(toast.closest('dialog'), dialog)
+  assert.equal(attr(toast.parentNode, 'role'), 'status')
+  assert.equal(attr(toast.parentNode, 'aria-live'), 'polite')
+  assert.ok(toast.popoverShown, 'still in the top layer')
+  clock.tick(3000)
+  sheet.close()
+  // While the sheet slides away it is still the modal dialog. The toast stays in it.
+  assert.equal(toast.closest('dialog'), dialog)
+  clock.tick(SHEET_LEAVE_MS)
+  assert.equal(dialog.isConnected, false)
+  assert.ok(toast.isConnected, 'the toast outlives its sheet')
+  assert.equal(toast.closest('dialog'), null)
+  assert.equal(toast.parentNode?.parentNode, p.fakeDoc.body)
+  assert.ok(toast.popoverShown)
+  assert.equal(p.fakeDoc.querySelectorAll('.fp-toast-host').length, 1)
+  assert.deepEqual(gone, [])
+  toast.querySelector('button')!.click()
+  assert.equal(undone, 1)
+  assert.deepEqual(gone, [true])
+})
+
+test('a toast over two open sheets goes in the top one, then the one under it and leaves no empty live region', () => {
+  const p = page()
+  const under = openTestSheet(p)
+  const over = openTestSheet(p, { title: 'Rename' })
+  const handle = showToast(p.doc, { message: 'Cabinet removed.' }, toastClock(p.clock))
+  const toast = fake(handle.element)
+  assert.equal(toast.closest('dialog'), over.dialog)
+  over.sheet.close()
+  p.clock.tick(SHEET_LEAVE_MS)
+  assert.equal(toast.closest('dialog'), under.dialog)
+  handle.dismiss()
+  assert.equal(p.fakeDoc.querySelectorAll('.fp-toast-host').length, 0)
+  under.sheet.close()
+  p.clock.tick(SHEET_LEAVE_MS)
+  assert.equal(p.fakeDoc.querySelectorAll('.fp-toast-host').length, 0)
+})
+
 test('a toast sits 12 px above the open sheet\'s pinned actions, or the page\'s pinned block', () => {
   const p = page()
   const clock = toastClock(new FakeClock())

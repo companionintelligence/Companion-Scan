@@ -19,7 +19,7 @@ Select the Place name to switch spaces. **More → Place settings** changes the 
 <td width="29%"><a href="settings.png"><img src="settings.png" width="245" alt="Settings on a local test server where Memory is unreachable"></a></td>
 <td width="29%"><a href="account.png"><img src="account.png" width="245" alt="Account actions for Ada, a paired test user"></a></td>
 <td valign="top">
-<p><strong>Local server.</strong> Check the server and photo destination first. The Memory warning in this example is intentional. The app hides Account when sign-in is off.</p>
+<p><strong>Local server.</strong> Check the server and photo destination first. The Memory warning in this example is intentional. The app hides Account when sign-in is off and it uses no Companion Account for the server.</p>
 <p><strong>Paired phone.</strong> Open <strong>Settings → Account</strong> for QR sign-in, manual code entry and switching accounts. Cancel to keep the existing account. Sign out is a separate action.</p>
 <p><a href="../../../../tests/mock-pair-entry.spec.ts">Paired phone test</a> · <a href="../../../../tests/mock-footprint-settings.spec.ts">Settings tests</a></p>
 </td>

@@ -327,6 +327,14 @@ export const KEYFRAME_SESSIONS_KEY = 'companion-scan-keyframe-sessions'
 export const SCAN_ENDED_AT_KEY = 'companion-scan-ended-at'
 
 /**
+ * sessionStorage key: when a walk last ended in this tab, in epoch milliseconds. The fix that walk kept (GEO_FIX_SESSION_KEY)
+ * is in this tab's sessionStorage too, so its age is counted from this and not from SCAN_ENDED_AT_KEY, which every tab of
+ * the device writes. Read/written by src/main.ts. Brand new, frozen from here on: renaming it only makes a fix kept before
+ * the rename count from when it was read.
+ */
+export const WALK_ENDED_SESSION_KEY = 'companion-scan-walk-ended-at'
+
+/**
  * localStorage key: whether auto-capture takes photos by itself while scanning, `'on'` or `'off'`. Absent means on.
  * Written when the person toggles Auto.
  */

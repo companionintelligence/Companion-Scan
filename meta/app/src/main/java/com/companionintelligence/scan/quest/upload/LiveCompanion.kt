@@ -83,7 +83,10 @@ internal class LiveCompanion(authenticated: OkHttpClient) {
                         response.use {
                             val source = it.body?.source()
                             when {
-                                it.code == 401 || it.code == 403 -> CompanionReply("Check your sign-in after saving.", answered = false)
+                                it.code == 401 -> CompanionReply("Check your sign-in after saving.", answered = false)
+                                // The walk is being saved as this account, so it is not the account the server refuses. It
+                                // answers signed-in people only, and with its sign-in off it knows none (scene_agent/routes.ts).
+                                it.code == 403 -> CompanionReply("Hub answers need a server with sign-in on. The local guide still works.", answered = false)
                                 !it.isSuccessful || source == null || source.request(65537L) -> failure
                                 else -> reply(source.readUtf8())
                             }

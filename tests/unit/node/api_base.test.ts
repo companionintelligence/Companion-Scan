@@ -118,6 +118,28 @@ test('parseServerAddress: a bare host or host:port reads as https, and the resul
   assert.deepEqual(parseServerAddress('198.51.100.20:8443'), { ok: true, origin: 'https://198.51.100.20:8443' })
 })
 
+test('parseServerAddress: a space in the host is refused where the URL parser keeps it, as Chromium\'s does', () => {
+  const NodeURL = globalThis.URL
+  // Chromium reads `https://scan example` as the host `scan%20example`, where Node's parser throws.
+  function ChromiumURL(input: string | URL) {
+    const host = /^https:\/\/([^/?#]*)$/.exec(String(input))?.[1]
+    if (!host?.includes(' ')) return new NodeURL(input)
+    const escaped = host.replaceAll(' ', '%20')
+    return { protocol: 'https:', hostname: escaped, host: escaped, username: '', password: '', pathname: '/', search: '', hash: '', origin: `https://${escaped}` }
+  }
+  globalThis.URL = ChromiumURL as unknown as typeof URL
+  try {
+    assert.deepEqual(parseServerAddress('scan example'), { ok: false, problem: 'not-a-url' })
+    assert.deepEqual(parseServerAddress('https://scan example.ts.net'), { ok: false, problem: 'not-a-url' })
+    assert.deepEqual(parseServerAddress('scan.example.ts.net'), { ok: true, origin: 'https://scan.example.ts.net' })
+  } finally {
+    globalThis.URL = NodeURL
+  }
+  assert.deepEqual(parseServerAddress('[2001:db8::20]:8443'), { ok: true, origin: 'https://[2001:db8::20]:8443' })
+  assert.deepEqual(parseServerAddress('scan_box.local'), { ok: true, origin: 'https://scan_box.local' })
+  assert.deepEqual(parseServerAddress('xn--bcher-kva.example'), { ok: true, origin: 'https://xn--bcher-kva.example' })
+})
+
 test('parseServerAddress: only https, and only an origin, is accepted', () => {
   const problem = (input: string, own?: string) => {
     const parsed = parseServerAddress(input, own)

@@ -52,6 +52,8 @@ export interface ToolStrips {
   /** Why nothing reaches the server: it doesn't answer, or it asks for a sign-in. Null once something does. */
   trouble(why: 'away' | 'sign-in' | null): void
   hint(on: boolean): void
+  /** Says that the page won't update by itself and why, until OK is pressed. */
+  noLiveUpdates(words: string): void
 }
 
 export function mountToolStrips(host: StripsHost, doc: Document = document): ToolStrips {
@@ -62,6 +64,7 @@ export function mountToolStrips(host: StripsHost, doc: Document = document): Too
   let signInAsked = false
   const press = (id: string, run: () => void): void => at(id).addEventListener('click', run)
   press('strip-again', () => (signInAsked ? host.signIn() : host.again()))
+  press('strip-live-ok', () => { at('strip-live').hidden = true })
   press('strip-add-cancel', () => host.stopAdding())
   press('measure-distance', () => host.measure('distance'))
   press('measure-area', () => host.measure('area'))
@@ -106,6 +109,10 @@ export function mountToolStrips(host: StripsHost, doc: Document = document): Too
     hint(on) {
       hinting = on
       draw()
+    },
+    noLiveUpdates(words) {
+      at('strip-live-say').textContent = words
+      at('strip-live').hidden = false
     },
   }
 }

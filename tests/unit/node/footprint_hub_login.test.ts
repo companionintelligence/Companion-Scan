@@ -1,13 +1,14 @@
 /**
- * A Scan server on a Companion Hub, behind the Hub's own login, as the phone, headset and desktop apps meet it
- * (docs/operations/COMPANION_HUB.md, "How the apps reach Scan on a Hub").
+ * A Scan server on a Companion Hub, behind the Hub's own login, as the phone, headset and desktop apps and a browser
+ * meet it (docs/operations/COMPANION_HUB.md, "How the apps reach Scan on a Hub").
  *
  * The Hub puts its login in front of an app on Public web unless someone switches it off, and Scan's own sign-in is off
  * unless someone switches it on. The first tests are each row of those two switches, both ways in: a typed address, and
  * the Companion Account. The apps' own sheets and forms run in a fake DOM (tests/support/fake-dom.ts) against a stand-in
- * for the login, the server and the Portal (tests/support/hub-login.ts). The last test is what a phone does once it has
- * connected, with both switches at their defaults: it saves, lists and opens a scan on the real server/main.ts, behind the
- * same stand-in login. The editor's own requests are in editor_hub_login.test.ts.
+ * for the login, the server and the Portal (tests/support/hub-login.ts). Then Settings: what it says of the server and the
+ * account in an app and in a browser on the server's own site. The last test is what a phone does once it has connected,
+ * with both switches at their defaults: it saves, lists and opens a scan on the real server/main.ts, behind the same
+ * stand-in login. The editor's own requests are in editor_hub_login.test.ts.
  *
  * Every address, name and token is made up. Run: node --no-warnings --test tests/unit/node/footprint_hub_login.test.ts
  */
@@ -18,16 +19,20 @@ import { destinationFetch, sendScan } from '../../../src/capture/scan-outbox-pag
 import { createPageUploadQueue, type QueuedRequest } from '../../../src/page-upload-queue.ts'
 import { serverProblem } from '../../../src/project/server-problem.ts'
 import { apiBase, apiUrl, isNativeShell, saveServerAddress, shellSessionToken } from '../../../src/shared/api-base.ts'
-import { lookAgain } from '../../../src/shared/portal-device-sign-in.ts'
+import { lookAgain, savePortalAddress } from '../../../src/shared/portal-device-sign-in.ts'
+import { portalSession } from '../../../src/shared/portal-session.ts'
 import { startDestination } from '../../../src/shared/scan-destination.ts'
+import { refreshAccountState } from '../../../src/ui/account-chip.ts'
 import { ADDRESS_COPY, openAddressSheet } from '../../../src/ui/fp/first-run.ts'
 import { openSettingsScreen } from '../../../src/ui/fp/settings-screen.ts'
 import { SIGN_IN_COPY } from '../../../src/ui/fp/sign-in-page.ts'
+import { signInOffered } from '../../../src/ui/help-page.ts'
+import { PHONE_CODE_LABEL, SCAN_QR_LABEL } from '../../../src/ui/pair-entry.ts'
 import { readPlaceWorld } from '../../../src/ui/server-library.ts'
 import { CHECK_TEXT, checkServer, mountServerForm } from '../../../src/ui/server-setting.ts'
 import { startServer } from '../server/server_core_harness.ts'
 import { asDocument, type FakeDocument, type FakeElement } from '../../support/fake-dom.ts'
-import { approve, connectWithAccount, labels, nodeFetch, open, press, SCAN, settle, TOKEN, world, type Scan } from '../../support/hub-login.ts'
+import { approve, connectWithAccount, labels, nodeFetch, open, PORTAL, press, SCAN, settle, TOKEN, world, type Scan } from '../../support/hub-login.ts'
 
 /** What a phone or a headset shows once Connect is pressed on a typed address. */
 interface Shown { connected: string | null, title: string, error: string | null, text: string, buttons: string[] }
@@ -58,6 +63,23 @@ async function typeTheAddress(doc: FakeDocument): Promise<{ shown: Shown, sheet:
     companion: () => companion,
   }
 }
+
+/** Settings as Home opens it, once the server and the account have been read. */
+async function openHomeSettings(doc: FakeDocument): Promise<{ close(): Promise<void> }> {
+  const nothing = () => undefined
+  const settings = openSettingsScreen({
+    doc: asDocument(doc), waiting: async () => 0, openWaiting: nothing, help: nothing, changed: nothing, naming: null,
+    profile: { get: () => 'home', set: nothing }, autoPhotos: { on: () => true, set: nothing },
+  })
+  await settle()
+  return { close: async () => { settings.close(); await settle() } }
+}
+
+/** The page on top. */
+const top = (doc: FakeDocument): FakeElement => doc.body.querySelectorAll('.fp-page').at(-1)!
+
+const rowTitled = (inside: FakeElement, title: string): FakeElement | undefined =>
+  inside.querySelectorAll('.fp-row').find((row) => row.querySelector('.fp-row-title')?.textContent === title)
 
 const ROWS = [
   { login: true, signIn: false, name: 'Hub login on, Scan sign-in off (both defaults)' },
@@ -134,6 +156,15 @@ test('a headset gets the same way in, in words that fit it', async () => {
   assert.equal(shown.title, SIGN_IN_COPY.signInFirst('scan'))
   assert.deepEqual(shown.buttons, [SIGN_IN_COPY.title, SIGN_IN_COPY.cancel])
   assert.doesNotMatch(shown.text, /phone/i)
+
+  // Once that server is its own, Settings offers the account too, and no code.
+  saveServerAddress(SCAN)
+  const settings = await openHomeSettings(doc)
+  rowTitled(top(doc), 'Account')!.click()
+  assert.ok(labels(top(doc)).includes(SIGN_IN_COPY.title), labels(top(doc)).join(', '))
+  assert.deepEqual(labels(top(doc)).filter((label) => /code|QR/.test(label)), [])
+  await settings.close()
+  assert.deepEqual(world.strayed, [])
 })
 
 test('an address where nothing answers still says so, after one more look that carries nothing', async () => {
@@ -153,22 +184,101 @@ test('once the sign-in is gone, Home and Settings ask for the account again, and
     noServer: false, failure: { status: null }, online: true, check, addressCanChange: isNativeShell(), lastAnswerAt: Date.now(), waiting: 1,
   }), { kind: 'sign-in', redirected: true })
 
-  const nothing = () => undefined
-  const settings = openSettingsScreen({
-    doc: asDocument(doc), waiting: async () => 0, openWaiting: nothing, help: nothing, changed: nothing, naming: null,
-    profile: { get: () => 'home', set: nothing }, autoPhotos: { on: () => true, set: nothing },
-  })
-  await settle()
-  const page = doc.body.querySelector('.fp-page')!
-  assert.equal(page.querySelector('.fp-set-server .fp-row-note')?.textContent, 'scan asks you to sign in again.')
-  page.querySelectorAll('.fp-row').find((row) => row.querySelector('.fp-row-title')?.textContent === 'Sign in')!.click()
+  const settings = await openHomeSettings(doc)
+  assert.equal(top(doc).querySelector('.fp-set-server .fp-row-note')?.textContent, 'scan asks you to sign in again.')
+  rowTitled(top(doc), 'Sign in')!.click()
   const sheet = doc.body.querySelector('.fp-server-sign-in')!
   assert.equal(sheet.querySelector('.fp-sheet-title')?.textContent, SIGN_IN_COPY.signInFirst('scan'))
   assert.deepEqual(labels(sheet), [SIGN_IN_COPY.title, SIGN_IN_COPY.cancel])
-  settings.close()
-  await settle()
+  await settings.close()
   assert.deepEqual(world.asked.filter((one) => one.token !== null), [])
   assert.deepEqual(world.strayed, [])
+})
+
+/** The ways of signing in that go to the server's own sign-in with no token, which the Hub's login turns away. */
+const PAIRING = [SCAN_QR_LABEL, PHONE_CODE_LABEL, 'Switch account']
+
+for (const { name, ...switches } of ROWS) {
+  test(`Settings in an app signed in with Companion Account, ${name}: who, Sign out, and on a phone a QR or a code only where one works`, async () => {
+    for (const app of ['android', 'ios', 'desktop'] as const) {
+      const pairs = app !== 'desktop' && switches.signIn && !switches.login
+      const doc = open({ ...switches, app })
+      assert.equal(await connectWithAccount(doc), SCAN)
+      const settings = await openHomeSettings(doc)
+      assert.equal(top(doc).querySelector('.fp-set-server .fp-pill')?.textContent, 'Connected')
+      const row = rowTitled(top(doc), 'Account')
+      assert.ok(row, `${app}: Settings has Account`)
+      assert.equal(row.querySelector('.fp-row-meta')?.textContent, pairs ? 'Scan QR or switch account' : undefined)
+      row.click()
+      assert.ok(top(doc).textContent.includes('Signed in as Ada.'), top(doc).textContent)
+      assert.ok(labels(top(doc)).includes('Sign out'), labels(top(doc)).join(', '))
+      assert.deepEqual(labels(top(doc)).filter((label) => PAIRING.includes(label)), pairs ? PAIRING : [])
+      assert.equal(top(doc).textContent.includes('sign-in QR code'), pairs, top(doc).textContent)
+      await settings.close()
+      // Help reads the same state, and points to Settings.
+      await refreshAccountState(asDocument(doc))
+      assert.equal(signInOffered('scanner', asDocument(doc)), true)
+      assert.deepEqual(world.strayed, [])
+    }
+  })
+}
+
+test('Sign out behind the Hub login ends the sign-in, and Settings then offers the account alone', async () => {
+  const doc = open({ login: true, signIn: false, app: 'android' })
+  savePortalAddress(PORTAL)
+  await connectWithAccount(doc)
+  const settings = await openHomeSettings(doc)
+  rowTitled(top(doc), 'Account')!.click()
+  const before = world.asked.length
+  press(top(doc), 'Sign out')
+  await settle(() => rowTitled(doc.body, 'Sign in') !== undefined && portalSession() === null)
+  assert.ok(world.portalAsked.includes('/api/auth/oauth2/revoke'), 'the Portal is told')
+  assert.deepEqual(world.asked.slice(before).filter((one) => one.token !== null).map((one) => one.path), ['/authenticate/logout'])
+  assert.ok(labels(top(doc)).includes(SIGN_IN_COPY.title), 'the Account page is still open')
+  assert.deepEqual(labels(top(doc)).filter((label) => PAIRING.includes(label)), [])
+  // Nor on the way back in: the sheet that says why, then the account's own page.
+  press(top(doc), SIGN_IN_COPY.title)
+  assert.deepEqual(labels(doc.body.querySelector('.fp-server-sign-in')!), [SIGN_IN_COPY.title, SIGN_IN_COPY.cancel])
+  press(doc.body.querySelector('.fp-server-sign-in')!, SIGN_IN_COPY.title)
+  await settle()
+  const signIn = doc.body.querySelector('.fp-signin')!
+  assert.equal(signIn.querySelector('.fp-signin-code')?.textContent, 'WDJB-MJHT')
+  assert.deepEqual(labels(signIn).filter((label) => PAIRING.includes(label)), [])
+  press(signIn, SIGN_IN_COPY.back)
+  await settle()
+  top(doc).querySelector('.fp-topbar button')!.click()
+  await settle()
+  assert.equal(top(doc).querySelector('.fp-set-server .fp-row-note')?.textContent, 'scan asks you to sign in again.')
+  assert.equal(rowTitled(top(doc), 'Account')!.querySelector('.fp-row-meta'), null, 'no word of a QR')
+  await settings.close()
+  assert.deepEqual(world.strayed, [])
+})
+
+test('a browser past the Hub login: Settings asks the server with that login\'s cookie and says it is connected', async () => {
+  const doc = open({ login: true, signIn: false, app: 'browser' })
+  const settings = await openHomeSettings(doc)
+  assert.equal(top(doc).querySelector('.fp-set-server .fp-row-title')?.textContent, 'scan')
+  assert.equal(top(doc).querySelector('.fp-set-server .fp-pill')?.textContent, 'Connected')
+  assert.equal(top(doc).querySelector('.fp-set-server .fp-row-note'), null)
+  assert.equal(rowTitled(top(doc), 'Account'), undefined, 'Scan\'s own sign-in is off, and that is what a browser signs in to')
+  await settings.close()
+  assert.deepEqual(world.asked.filter((one) => one.cookie !== true), [])
+  assert.deepEqual(world.strayed, [])
+})
+
+test('a browser whose session at the Hub has ended: Home and Settings ask for a sign-in, and it loads the page again', async () => {
+  const doc = open({ login: true, signIn: false, app: 'browser' })
+  world.hubSession = false
+  assert.deepEqual(serverProblem({
+    noServer: false, failure: { status: null }, online: true, check: await checkServer(SCAN), addressCanChange: isNativeShell(), lastAnswerAt: Date.now(), waiting: 0,
+  }), { kind: 'sign-in', redirected: true })
+  const settings = await openHomeSettings(doc)
+  assert.equal(top(doc).querySelector('.fp-set-server .fp-row-note')?.textContent, 'scan asks you to sign in again.')
+  assert.equal(rowTitled(top(doc), 'Try again'), undefined, 'asking again changes nothing')
+  rowTitled(top(doc), 'Sign in')!.click()
+  // Scan's own sign-in page is a 404 there. Loading the page is what the Hub answers with its login.
+  assert.deepEqual(world.went, ['reload'])
+  await settings.close()
 })
 
 /** A binary glTF whose scene is empty: enough for a server to hold a scan of. */

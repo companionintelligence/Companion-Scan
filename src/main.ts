@@ -71,7 +71,7 @@ import { logLaunchTiming } from './shared/launch-timing'
  * start and keep a dead page lit.
  */
 const screenWakeLock = createScreenWakeLock()
-import { ScanQualityMonitor, isFrameUnusable } from './capture/quality-monitor'
+import { ScanQualityMonitor, isFrameUnusable, uniformFrameStatus } from './capture/quality-monitor'
 import type { FrameQuality, LightingLevel, QualitySnapshot } from './capture/quality-monitor'
 import { cameraAllowed } from './ar/camera-access.ts'
 import { probeVerdict, startFailureVerdict, type PreflightVerdict, type StartProblem } from './ar/preflight'
@@ -154,7 +154,7 @@ import { createHomeScreen, type HomeScreen, type PlacedFirst } from './ui/fp/hom
 import type { WayId } from './ui/fp/home-copy.ts'
 import { serverName } from './ui/fp/sign-in-page.ts'
 import { mountCamera, eventToast, walkThings, type CameraHandlers, type CameraHud } from './ui/fp/camera.ts'
-import { WALK_COPY, addedToast, discardBody, removedToast, sendingStopped, thingTitle } from './ui/fp/walk-copy.ts'
+import { WALK_COPY, addedToast, discardBody, removedToast, sendingStopped, serverNotAnswering, thingTitle } from './ui/fp/walk-copy.ts'
 import { nameCategory, walkThingGroups } from './ui/fp/walk-things.ts'
 import { askLeaveScan, askThingName, mountWalkMore, openSendingSheet, openThingCard, openThingsSheet, type ThingsSheetDeps, type WalkMore } from './ui/fp/walk-sheets.ts'
 import { showToast } from './ui/fp/toast.ts'
@@ -221,7 +221,7 @@ import { signInHref } from './shared/sign-in-link.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
 import { checkServer } from './ui/server-setting.ts'
 import { appShell, headsetGuidance, isPicoHeadset, picoBrowserUrl } from './ui/platform-advice.ts'
-import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, TRIPOD_SEEN_KEY, UPLOADED_TAGS_KEY } from './shared/storage-keys'
+import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, TRIPOD_SEEN_KEY, UPLOADED_TAGS_KEY, WALK_ENDED_SESSION_KEY } from './shared/storage-keys'
 import { foldedTagScans, keptFactsLine, sendTagEdit, tagEditOf, UploadedTags, type TagChange, type TagEditSender } from './scene/uploaded-tags.ts'
 import { hasDebugFlag } from './shared/debug-flags'
 import { formatPoseDelta, poseDelta } from './capture/pose-delta'
@@ -400,7 +400,9 @@ async function main() {
   const onboarding: Onboarding = searchParams.get('onboarding') === '1' ? 'overlay'
     : searchParams.has('firstrun') ? 'first-run'
     // A helper's link asks its own question before the camera (askHelper), and nothing is theirs to set up here.
-    : searchParams.has('mock') || searchParams.get('onboarding') === '0' || helperProjectId !== null ? 'skip'
+    // Back from the editor to Place settings (markPlaceSettingsBack()) comes from a Home the first run had left.
+    : searchParams.has('mock') || searchParams.get('onboarding') === '0' || helperProjectId !== null
+      || searchParams.get('placeSettings') === '1' ? 'skip'
     : 'first-run'
   const firstRunWelcome = searchParams.get('firstrun') === 'welcome'
 
@@ -695,6 +697,7 @@ async function main() {
   const headset = headsetGuidance()
   const coach = new Coach()
   const sendingWatch = new SendingWatch()
+  globalThis.addEventListener(SCAN_SERVER_CHANGE_EVENT, () => sendingWatch.serverChanged())
   let footprintTiles = new FootprintTiles()
   let footprintEpoch = 0
   let guideTile: GuideTile | undefined
@@ -853,7 +856,11 @@ async function main() {
         body: JSON.stringify(update),
       }).catch(() => null),
       remove: (method, path) => fetch(apiUrl(path), { method, headers: noQueueHeaders() }).catch(() => null),
-      openEditor: (projectId) => openEditorOn(projectId),
+      // Back from the editor comes to the entry this marks. Home opens Place settings again there.
+      openEditor: (projectId) => {
+        markPlaceSettingsBack(projectId)
+        openEditorOn(projectId)
+      },
       // The Room page (0011): its jobs, notes and tag edits go as the editor's and the walk's do, never queued.
       post: (path, body) => fetch(apiUrl(path), {
         method: 'POST',
@@ -867,6 +874,8 @@ async function main() {
       savedNews: saved ? savedNews(saved) : null,
       photosFor3d: roomPhotos,
       placedFirst: takePlacedFirst(),
+      // After the takes that read `project=`: this one takes it off.
+      placeSettingsFirst: takePlaceSettingsFirst(),
       scanAgain: (name) => {
         walkKind = 'room'
         walkRoomName = name
@@ -996,7 +1005,26 @@ async function main() {
     geoTracker.setAddressLookup(null)
     readAddressLookup()
   })
-  newPlaceFix = () => geoTracker.snapshot()
+  // Whether location is allowed now, as locationAllowed reads it, kept current because New place asks without waiting. A fix
+  // the last walk kept is not used once the person has taken location away. Unknown counts as no.
+  let locationGranted = false
+  void Promise.resolve()
+    .then(() => navigator.permissions?.query({ name: 'geolocation' }))
+    .then((status) => {
+      if (!status) return
+      const read = (): void => { locationGranted = status.state === 'granted' }
+      read()
+      status.addEventListener('change', read)
+    })
+    .catch(() => { locationGranted = false })
+  // Counted from this tab's last walk: the kept fix is this tab's, while SCAN_ENDED_AT_KEY is written by every tab.
+  newPlaceFix = () => (locationGranted ? geoTracker.placeFix(readWalkEndedHere()) : geoTracker.snapshot())
+  /** Marks the walk ended. A fix this tab kept from before its last walk ended is an earlier walk's. It goes first. */
+  const markWalkEnded = (): void => {
+    geoTracker.forgetEarlierWalkFix(readWalkEndedHere())
+    markScanEnded()
+    markWalkEndedHere()
+  }
   // What this walk records of where it is and which way it faces (src/geo/session-seed.ts): the best fix of its first minute and the
   // session's true bearing from steady compass samples, written beside the scan in place of the one snapshot an export took.
   const geoSession = new GeoSessionSampler({ pairedCompass: (rotation) => geoTracker.pairedCompass(rotation), compassReading: () => geoTracker.compassReading })
@@ -1169,7 +1197,8 @@ async function main() {
   let photosPaused = false
   // Set while Stop saves: no new capture, tag or autosave joins a scan that is being saved.
   let endingScan = false
-  let finishDraft: { name: string; place: Project | null } | null = null
+  // What a Finish sheet left without a save had: the next Finish of the walk opens with it. A null name is a suggestion.
+  let finishDraft: { name: string | null; place: Project | null } | null = null
   let clearPhoneReview: (() => void) | undefined
   type SaveReview = { sync: ReviewedSync; current(): boolean; invalid: boolean; receipt?: SavedScan['syncPointStatus'] }
   /** The Finish sheet (A15, then A17 while it saves) while it is up. */
@@ -1831,8 +1860,9 @@ async function main() {
       const quality = await frameQuality
       updateCamera(qualityMonitor.tick(provider, pointCloud))
       if (quality.uniformFrame) {
-        overlay.setStatus('✕ Camera unavailable\n• Reopen the app, then retry', 'sticky')
-        throw new Error('Camera frame is uniform; the live camera feed is not available')
+        const said = uniformFrameStatus(quality)
+        overlay.setStatus(said.text, 'sticky', { toast: said.toast })
+        throw new Error('Camera frame is uniform; the photo was not sent to be named')
       }
       // No toast for these two: the coach line says them, once, for as long as they last (src/ui/fp/coach.ts).
       if (quality.lowLight)   overlay.setStatus('⚠ Low light\n• Add lighting', 'sticky', { toast: false })
@@ -2007,9 +2037,13 @@ async function main() {
           case 'invalid-reply':
             overlay.setStatus('Couldn’t identify objects in this photo\n• You can keep scanning', 'sticky')
             break
-          case 'network':
-            overlay.setStatus(navigator.onLine ? '✕ Server unreachable\n• Check Tailscale is on' : '✕ You are offline\n• Reconnect to continue', 'sticky')
+          case 'network': {
+            // Online, the server is named and Tailscale only for a tailnet address that gave no answer at all
+            // (serverNotAnswering). An error with a status is a proxy's bare 502: the address answered, so Tailscale is on.
+            const server = new URL(apiUrl('/'), location.href).href
+            overlay.setStatus(navigator.onLine ? serverNotAnswering(serverName(server), server, e.status !== undefined) : '✕ You are offline\n• Reconnect to continue', 'sticky')
             break
+          }
           case 'model-loading':
             overlay.setStatus('⚠ Model warming up\n• Retry in a few seconds', 'sticky')
             break
@@ -2044,9 +2078,13 @@ async function main() {
         if (name === 'NotAllowedError' || message.includes('NotAllowedError')) {
           overlay.setStatus(cameraDeniedStatus(), 'sticky')
         } else if (message.includes('Camera frame is uniform')) {
-          // Keep the recovery instruction from the frame-validity guard visible;
-          // this is a camera lifecycle problem, not an inference failure.
-          overlay.setStatus('✕ Camera unavailable\n• Reopen the app, then retry', 'sticky')
+          // Said again after the awaits above, so the frame-validity guard's line stays (uniformFrameStatus): too dark,
+          // with no toast, or a placeholder in place of the camera's picture, a camera lifecycle problem.
+          const uniform = frameQuality ? await frameQuality.catch(() => null) : null
+          if (uniform) {
+            const said = uniformFrameStatus(uniform)
+            overlay.setStatus(said.text, 'sticky', { toast: said.toast })
+          }
         } else if (message.includes('Camera stream stalled')) {
           // WebXRProvider detected the companion getUserMedia stream had frozen
           // (see docs/factory/04-capture-path-truthfulness/0005) and refused to
@@ -2654,7 +2692,7 @@ async function main() {
   kfStreamer.onStatus = (s) => {
     cameraFrames.onStatus(s)
     // The camera's Sending pill and the coach's line 7 follow it (src/capture/coach.ts).
-    sendingWatch.observe(s, performance.now())
+    sendingWatch.observe(s, performance.now(), navigator.onLine)
     const refused = startRefusedNotice(s)
     if (refused) overlay.setStatus(refused, 'sticky')
     if (s.active) keyframeCountClosed = false
@@ -2927,8 +2965,10 @@ async function main() {
       },
       discard: () => { void askDiscard() },
       stop: () => { void endWalk() },
-      closed: () => {
+      closed: (draft) => {
         if (finishSheet === sheet) finishSheet = null
+        // Keep scanning or Back: the next Finish opens with the name typed and the Place picked here.
+        if (!endingScan && draft) finishDraft = { name: draft.name, place }
         // Keep scanning: the walk goes on. With AR stopped there is nothing to capture, so auto-capture stays paused.
         if (!endingScan && !arStopped) locationWatch.review(false)
         if (!endingScan) autoCapture.paused = arStopped
@@ -3219,7 +3259,7 @@ async function main() {
         }
       } catch (e) { console.warn('[end scan] keyframes', e) }
       try { provider.stop() } catch (e) { console.warn('[end scan] AR', e) }
-      if (!readOnlyScanner) markScanEnded()
+      if (!readOnlyScanner) markWalkEnded()
     })()
     if (end) end.closing = closing
     return closing
@@ -3505,7 +3545,7 @@ async function main() {
   const thingsDeps: ThingsSheetDeps = {
     groups: (only) => walkThingGroups(walkDetections(), LOW_CONFIDENCE, only),
     waiting: () => unread,
-    offline: () => sendingWatch.state(performance.now(), navigator.onLine) === 'offline',
+    offline: () => sendingWatch.away(navigator.onLine),
     server: walkServerName,
     subscribe: (listener) => {
       thingsListeners.add(listener)
@@ -3570,7 +3610,7 @@ async function main() {
     check: () => reanchor.startCheck(),
     // Read by the row on a tap, once the broadcaster below exists.
     live: WEBRTC_LIVE_ENABLED ? { on: () => rtc?.isRunning === true, set: (on) => setLiveStream?.(on) } : undefined,
-    tips: () => openHelp('scanner'),
+    tips: () => openHelp('scanner', document, backStack()),
     discard: () => { void askDiscard() },
   })
   walkActions.more = () => { walkMore?.open() }
@@ -3649,7 +3689,7 @@ async function main() {
     locationWatch.end()
     resetScanner(count)
     try { provider.stop() } catch (e) { console.warn('[discard] AR', e) }
-    if (!readOnlyScanner) markScanEnded()
+    if (!readOnlyScanner) markWalkEnded()
     await dropWalkBack()
     reopenHome()
   }
@@ -4508,7 +4548,8 @@ async function main() {
       headset,
       trackingOnly,
       cameraTimedOut: timeoutAtLastFrame,
-      photos: !photosPaused && sending === 'sending' ? photos : null,
+      // While the server gives no answer a photo can't count toward the guide, so the coach asks for none.
+      photos: !photosPaused && sending === 'sending' && !sendingWatch.away(navigator.onLine) ? photos : null,
       sweep: photosPaused ? null : sweep,
       loading: walkStartedAt === null,
       walkMs,
@@ -4780,6 +4821,23 @@ function markScanEnded(): void {
     localStorage.setItem(SCAN_ENDED_AT_KEY, String(Date.now()))
   } catch (e) {
     console.warn('[end scan] could not record the end; the next start may resume this scan', e)
+  }
+}
+
+/** When a walk last ended in this tab (WALK_ENDED_SESSION_KEY), which the fix it kept counts from. 0 when never, or unreadable. */
+function readWalkEndedHere(): number {
+  try {
+    return Number(sessionStorage.getItem(WALK_ENDED_SESSION_KEY)) || 0
+  } catch {
+    return 0
+  }
+}
+
+function markWalkEndedHere(): void {
+  try {
+    sessionStorage.setItem(WALK_ENDED_SESSION_KEY, String(Date.now()))
+  } catch {
+    // The fix this walk kept then counts from when it was read.
   }
 }
 
@@ -5319,6 +5377,36 @@ function takeRoomFirst(): { projectId: string, roomId: string } | null {
   url.searchParams.delete('room')
   history.replaceState(history.state, '', url)
   return projectId ? { projectId, roomId } : null
+}
+
+/**
+ * Place settings opens the editor for what it doesn't edit on the phone (0005). The address of the entry the editor
+ * leaves from names the place and Place settings (`&project=<id>&placeSettings=1`), so Back from the editor loads Home
+ * with them and takePlaceSettingsFirst() opens the page again. `settings=1` is Settings' own (takeSettingsFirst()).
+ */
+function markPlaceSettingsBack(projectId: string): void {
+  const url = new URL(location.href)
+  url.searchParams.set('project', projectId)
+  url.searchParams.set('placeSettings', '1')
+  history.replaceState(history.state, '', url)
+  // A browser that keeps Home in its back-forward cache shows it again as it was left (Place settings open) without
+  // loading it. The mark comes off here then. Left on, the next reload would open this place's Place settings again.
+  addEventListener('pageshow', (event) => { if (event.persisted) takePlaceSettingsFirst() }, { once: true })
+}
+
+/**
+ * The place markPlaceSettingsBack() named, taken off the address with Place settings as it is read. Home has opened on
+ * it by then (resolveInitialProject()). Left on, `project=` would open that place again on every later reload (a walk's
+ * Finish, Try again, a sign-in) after the person had switched to another one. A reload shows Home.
+ */
+function takePlaceSettingsFirst(): { projectId: string } | null {
+  const url = new URL(location.href)
+  if (url.searchParams.get('placeSettings') !== '1') return null
+  const projectId = url.searchParams.get('project')
+  url.searchParams.delete('placeSettings')
+  url.searchParams.delete('project')
+  history.replaceState(history.state, '', url)
+  return projectId ? { projectId } : null
 }
 
 /**

@@ -25,8 +25,9 @@ test('source shape: the card\'s "Check with photos" queues the same job with the
   const host = viewer.slice(viewer.indexOf('queuePhotoCheck: async (scanId: string) =>'))
   const body = host.slice(0, host.indexOf('\n  },\n'))
   assert.match(body, /withAccessToken\(`\/worlds\/\$\{encodeURIComponent\(world\.shareSlug\)\}\/jobs`\)/)
-  // One token per request (F-10): it rides in the query, as every editor request's does, and the request sets no header of its own.
-  assert.match(body, /headers: \{ 'Content-Type': 'application\/json' \}/)
+  // One token per request (F-10): it rides in the query, as every editor request's does. The request sets no credential
+  // header of its own, only the one that keeps it out of the offline queue (noQueueHeaders).
+  assert.match(body, /headers: \{ 'Content-Type': 'application\/json', \.\.\.noQueueHeaders\(\) \}/)
   assert.doesNotMatch(body, /accessHeaders|Authorization/)
   assert.match(body, /type: 'place-register', scanId, payload: \{ method: 'sfm'/)
   // The answer is added to the editor's job list and polled, as the Advanced queue does, so the new card appears when the job is done.

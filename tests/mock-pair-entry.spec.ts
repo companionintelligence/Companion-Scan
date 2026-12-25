@@ -206,6 +206,7 @@ test('a paired phone can reopen QR or code from Account and cancel without signi
   await page.route(SERVER + '/**', route => {
     const path = new URL(route.request().url()).pathname
     if (route.request().method() === 'POST') writes.push(path)
+    if (path === '/authenticate/pair/status') return route.fulfill({ json: { enabled: true } })
     if (path.startsWith('/authenticate/')) return route.fallback()
     return route.abort()
   })
@@ -278,6 +279,7 @@ test('approved account switch replaces the previous Portal identity and refreshe
     if (path === '/authenticate/whoami') {
       return route.fulfill({ json: { name: route.request().headers()['authorization'] === 'Bearer switched' ? 'Taylor' : 'Ada' } })
     }
+    if (path === '/authenticate/pair/status') return route.fulfill({ json: { enabled: true } })
     if (path === '/authenticate/pair/join') return route.fulfill({ json: { deviceCode: 'B'.repeat(43), match: '123456', expiresIn: 60 } })
     if (path === '/authenticate/pair/token') return route.fulfill({ json: { token: 'switched', email: 'test@example.invalid' } })
     if (path === '/authenticate/status') return route.fallback()

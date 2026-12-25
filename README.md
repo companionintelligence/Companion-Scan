@@ -179,7 +179,7 @@ configuration knobs).
 Key routes, on `https://<host>:5173`:
 
 - Scanner / uploader, to scan or upload content from a Place: `/?project=default`
-- Companion Scan Editor, on a computer: `/editor?project=default`
+- Companion Scan Editor, on a computer: `/editor?world=default`
 - WebXR scanner: `/webxr.html`
 - Sign in another device by QR on a server with sign-in enabled at `/pair.html`
 

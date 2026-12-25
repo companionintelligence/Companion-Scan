@@ -157,6 +157,8 @@ for (const approve of [true, false]) {
       }
     })
     await phone.route('**/scanner.html*', route => route.fulfill({ contentType: 'text/html', body: '<title>Scanner</title>' }))
+    // The code page asks first whether sign-in is on (src/pair/main.ts), as a server that pairs answers.
+    await phone.route('**/authenticate/status', route => route.fulfill({ json: { enabled: true } }))
     await page.goto('/pair.html')
     await expect(page.getByText('ABCD-EFGH')).toBeVisible()
     await expect(page.getByText('Approve sign-in')).toHaveCount(0)

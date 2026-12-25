@@ -104,6 +104,8 @@ export interface HubServer {
   socketsOpened: number
   /** Whether the login still takes the token. Turned off, it refuses it, as for a person who no longer belongs to the Hub. */
   takesToken: boolean
+  /** Turns {@link takesToken} off, and ends the live connections that were let in. */
+  endSignIn(): void
   /** What reached the sign-in page a redirect names, at an address of its own. */
   signInPage: Array<{ url: string, authorization: string | null }>
   close(): Promise<void>
@@ -114,6 +116,8 @@ export interface HubOptions {
   admitsPage?: boolean
   /** The Hub's login is off for Scan. */
   loginOff?: boolean
+  /** The login lets in a WebSocket that brings no token, while it takes the token. No Hub does so yet. */
+  letsSocketsIn?: boolean
 }
 
 async function listen(handler: RequestListener): Promise<{ server: Server, origin: string }> {
@@ -122,8 +126,10 @@ async function listen(handler: RequestListener): Promise<{ server: Server, origi
   return { server, origin: `http://localhost:${(server.address() as AddressInfo).port}` }
 }
 
-export async function startHubServer({ admitsPage = true, loginOff = false }: HubOptions = {}): Promise<HubServer> {
-  const hub: HubServer = { origin: '', asked: [], sockets: [], socketsOpened: 0, takesToken: true, signInPage: [], close: async () => {} }
+export async function startHubServer({ admitsPage = true, loginOff = false, letsSocketsIn = false }: HubOptions = {}): Promise<HubServer> {
+  const hub: HubServer = {
+    origin: '', asked: [], sockets: [], socketsOpened: 0, takesToken: true, signInPage: [], endSignIn: () => {}, close: async () => {},
+  }
   const page = await listen((request, response) => {
     hub.signInPage.push({ url: request.url ?? '', authorization: request.headers.authorization ?? null })
     response.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Sign in</title><p>Sign in to your Hub</p>')
@@ -159,7 +165,7 @@ export async function startHubServer({ admitsPage = true, loginOff = false }: Hu
   server.on('upgrade', (request, socket) => {
     socket.on('error', () => {})
     const refused = login(hub.sockets, 'GET', request.url ?? '/', request.headers)
-    if (refused) {
+    if (refused && !(letsSocketsIn && hub.takesToken)) {
       const location = refused.location ? `Location: ${refused.location}\r\n` : ''
       return socket.end(`HTTP/1.1 ${refused.status} Refused\r\n${location}Content-Length: 0\r\nConnection: close\r\n\r\n`)
     }
@@ -169,9 +175,18 @@ export async function startHubServer({ admitsPage = true, loginOff = false }: Hu
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
   })
 
-  hub.origin = origin
-  hub.close = async () => {
+  const endLive = (): void => {
     for (const socket of live) socket.destroy()
+    live.clear()
+  }
+
+  hub.origin = origin
+  hub.endSignIn = () => {
+    hub.takesToken = false
+    endLive()
+  }
+  hub.close = async () => {
+    endLive()
     await Promise.all([server, page.server].map((one) => new Promise<void>((resolve) => {
       one.close(() => resolve())
       one.closeAllConnections()

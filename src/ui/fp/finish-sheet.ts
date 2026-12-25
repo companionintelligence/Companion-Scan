@@ -79,6 +79,12 @@ export interface FinishAnswer {
   includeSync?: boolean
 }
 
+/** What the person had on the sheet when it went without a save, for the next Finish of the same walk. */
+export interface FinishDraft {
+  /** The name in the field, or null while it is still the suggested one. */
+  name: string | null
+}
+
 export interface FinishDeps {
   /** Recheck the exact mark the exporter will take, including a deleted tag or a changed floor. */
   sync?: {
@@ -101,8 +107,8 @@ export interface FinishDeps {
   discard(): void
   /** A read-only tab's Stop. */
   stop(): void
-  /** The sheet has gone, however it went: Keep scanning, Back, or the page's own close. */
-  closed?: () => void
+  /** The sheet has gone, however it went: Keep scanning, Back, or the page's own close. A walk's sheet passes its draft. */
+  closed?: (draft?: FinishDraft) => void
 }
 
 /** How a save ended, when it didn't end on the server. */
@@ -363,7 +369,8 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
     },
     onClose: () => {
       unsubscribe()
-      deps.closed?.()
+      // The hint goes once the name is typed or a chip is tapped: a name still suggested is not kept.
+      deps.closed?.({ name: hint.hidden ? field.input.value.trim() : null })
       if (placeOnClose && sync) sync.place?.(field.input.value.trim())
     },
   }, stack)

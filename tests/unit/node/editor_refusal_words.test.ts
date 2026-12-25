@@ -107,7 +107,8 @@ test('source shape: every request whose refusal goes on screen throws the server
   }
   const photoCheck = VIEWER.slice(VIEWER.indexOf('queuePhotoCheck: async (scanId: string) =>'))
   assert.match(photoCheck.slice(0, photoCheck.indexOf('\n  },\n')), /if \(!response\.ok\) throw await refusalError\(response\)/, 'Check with photos')
-  // The lines under Generate floor plan and Run SenseNova print what was thrown.
-  assert.match(VIEWER, /setText\('floor-plan-status', `Could not queue the floor plan: \$\{errorMessage\(error\)\}`\)/)
-  assert.match(VIEWER, /setText\('sensenova-status', `Could not queue SenseNova: \$\{errorMessage\(error\)\}`\)/)
+  // The lines under Generate floor plan and Run SenseNova print what was thrown. A request that never reached the server
+  // was not sent, which they say in its place (guided_workflow.test.ts).
+  assert.match(VIEWER, /setText\('floor-plan-status', error instanceof JobRequestUnsent \? unsentLine\(roomServerName\(\)\) : `Could not queue the floor plan: \$\{errorMessage\(error\)\}`\)/)
+  assert.match(VIEWER, /setText\('sensenova-status', error instanceof JobRequestUnsent \? unsentLine\(roomServerName\(\)\) : `Could not queue SenseNova: \$\{errorMessage\(error\)\}`\)/)
 })

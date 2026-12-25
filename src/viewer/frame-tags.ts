@@ -47,7 +47,9 @@ export function createFrameTagPanel(
   const link = new URLSearchParams(location.search)
   const evidence = link.has('frame') || link.has('detection') || link.has('revision')
   let attempted = false
+  // Outside the panel, which a refused link hides, so it keeps the tab's own margin as the tab's other lines do.
   const message = document.createElement('p')
+  message.className = 'ed-say'
   message.setAttribute('role', 'status')
   panel.before(message)
   message.hidden = true
