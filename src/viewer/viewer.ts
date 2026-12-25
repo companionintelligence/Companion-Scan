@@ -68,7 +68,7 @@ import { MeasureTool } from './measure'
 import { describeHit, installAreaMeasure } from './measure-area-tool'
 import { classifyPointScale, formatArea, measureUnitFor } from './measure-area'
 import { mountRoomView, type HomeViewHost, type HomeViewRoom, type MeasureView, type PlacingPhoto, type PlanView, type RoomView, type RoomViewHost, type ShowLayer } from './room-view'
-import { madeAt, madeState, makeRows, PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, walkWithoutPhotos, type InventoryThing, type MakeKind, type MakeRow } from '../project/room-model.ts'
+import { madeAt, madeState, makeRows, ownScanName, PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, walkWithoutPhotos, type InventoryThing, type MakeKind, type MakeRow } from '../project/room-model.ts'
 import { canDeletePlace, deletePlace, PLACE_KIND_BY_WORD, typeWord } from '../project/place-list.ts'
 import { ProjectStore } from '../project/project-store.ts'
 import { destinationCurrent, placeOwnerHeaders, primeDestination } from '../shared/scan-destination.ts'
@@ -12260,10 +12260,10 @@ function photoPage(): PickedView | null {
   }
 }
 
-/** A scan by when it was made, as the phone lists them, or by its name when nothing says when. */
+/** A scan by the name a person gave it, else by when it was made, else by its file's name: the title its Scans row has. */
 function scanTitle(scan: ScanManifest): string {
   const at = Date.parse(scan.capturedAt ?? '')
-  return Number.isFinite(at) ? scanWhen(at, Date.now()) : scan.name || scan.filename
+  return ownScanName(scan.name) ?? (Number.isFinite(at) ? scanWhen(at, Date.now()) : scan.name || scan.filename)
 }
 
 let closeWalk: (() => void) | undefined
@@ -12316,7 +12316,7 @@ function scanPage(): PickedView | null {
       // Name and notes has them where they can be changed.
       ...(!canEdit() && scan.notes?.trim() ? [{ kind: 'text' as const, text: scan.notes.trim() }] : []),
       ...(stages ? makeParts({
-        rows: makeRows(stages, current.jobs, { scanId: scan.scanId, filename: scan.filename, capturedAt: null, things: null, upload: null, built: here }, walkWithoutPhotos(scan)),
+        rows: makeRows(stages, current.jobs, { scanId: scan.scanId, filename: scan.filename, name: null, capturedAt: null, things: null, upload: null, built: here }, walkWithoutPhotos(scan)),
         server: roomServerName(),
         canEdit: canEdit(),
         now: Date.now(),

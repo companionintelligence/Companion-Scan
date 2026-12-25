@@ -8,13 +8,12 @@
  *
  * DOM-free: tests/unit/node/picked_panel.test.ts reads it.
  */
-import type { MakeKind, MakeRow } from '../project/room-model.ts'
+import { ownScanName, type MakeKind, type MakeRow } from '../project/room-model.ts'
 import { JOB_PROBLEM_COPY, jobProblemText } from '../ui/fp/problem-copy.ts'
 import { notOnServer, ROOM_COPY, scanLine, scanWhen } from '../ui/fp/room-copy.ts'
 import type { LucideName } from '../ui/icons.ts'
 import { thingQuestion, thingRows, viewThingUnsure, type ViewThing } from './room-view-model.ts'
 import { VIEW_COPY } from '../ui/fp/view-copy.ts'
-import { isWalkFileName } from '../shared/scan-name.ts'
 
 export type PickedPage = 'thing' | 'move' | 'lineup' | 'scan' | 'photo' | 'place'
 
@@ -120,8 +119,7 @@ type ListedScan = { name: string; filename: string; capturedAt: string | null | 
 export function scanListTitle(scan: ListedScan, now: number): string {
   const at = Date.parse(scan.capturedAt ?? '')
   const when = Number.isFinite(at) ? scanWhen(at, now) : null
-  const own = isWalkFileName(scan.name) ? '' : scan.name
-  return own || when || scan.name || scan.filename
+  return ownScanName(scan.name) || when || scan.name || scan.filename
 }
 
 /**

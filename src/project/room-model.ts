@@ -97,9 +97,20 @@ export interface PlanThing {
   unsure: boolean
 }
 
+/**
+ * The name a person gave a scan, or null when it has none of its own. The name a walk's file gets
+ * ("room-scan-2026-12-16T08-44-33", or "autosave-room-scan-...") is not one. A scan with a name goes by it, with when it
+ * was made beside it; one without goes by when it was made.
+ */
+export function ownScanName(name: string | null | undefined): string | null {
+  return name && !/^(autosave-)?room-scan-\d{4}-\d\d-\d\dT/.test(name) ? name : null
+}
+
 export interface RoomScan {
   scanId: string
   filename: string
+  /** The name a person gave the scan in the editor (ownScanName), or null. */
+  name: string | null
   capturedAt: number | null
   things: number | null
   /** Made from a video, photos or a tripod rather than a walk (0014), with how many pictures it gave and left out. */
@@ -363,6 +374,7 @@ export function roomModel(input: {
   const scans = own.map((scan): RoomScan => ({
     scanId: scan.scanId,
     filename: scan.filename,
+    name: ownScanName(scan.name),
     capturedAt: capturedMs(scan),
     things: scan.detectionCount ?? null,
     upload: uploadOf(scan),
