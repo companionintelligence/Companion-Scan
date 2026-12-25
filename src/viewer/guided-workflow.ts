@@ -12,6 +12,7 @@
  * Browser-safe and free of the DOM, so tests/unit/node/guided_workflow.test.ts runs it under Node.
  */
 import type { WorldJobType } from '../world/types.ts'
+import { cantReach } from '../ui/fp/share-copy.ts'
 
 /** A job request the server answered with an error, keeping its status, so a caller can tell a refusal from a fault. */
 export class JobRequestRefused extends Error {
@@ -28,6 +29,34 @@ export class JobRequestRefused extends Error {
     this.status = status
     this.serverSaid = serverSaid
   }
+}
+
+/**
+ * A job request that never reached the Scan server: it was down, or the network dropped. The editor asks for a job only of
+ * the server itself (viewer.ts queueJob sends it marked not to queue), so nothing was sent and nothing waits to be sent.
+ * The service worker would otherwise keep it and answer 202, which is no job, then send it only when a page loads again.
+ */
+export class JobRequestUnsent extends Error {
+  constructor() {
+    super('The job request did not reach the server.')
+    this.name = 'JobRequestUnsent'
+  }
+}
+
+/** What the editor says of a job request that never reached the server. */
+export function unsentLine(server: string): string {
+  return `${cantReach(server)} Nothing was sent, so try again once it's back.`
+}
+
+/** The line under Send summary when its job was not queued, for the error queueJob threw. */
+export function summaryNotQueuedLine(error: unknown, server: string): string {
+  if (error instanceof JobRequestUnsent) return unsentLine(server)
+  const status = error instanceof JobRequestRefused ? error.status : null
+  if (status === 401 || status === 403) return 'Sign in or open an editor link to share a summary.'
+  // A scan gone since it was selected, or a world with as many jobs waiting as it takes: the server says which. A proxy's
+  // 503 page while the server is down is not the server's sentence. It gets the line below.
+  if ((status === 404 || status === 503) && error instanceof JobRequestRefused && error.serverSaid) return error.message
+  return 'Summary could not be queued. Check that your Scan server supports summaries.'
 }
 
 /** The `error` field of a job route's JSON reply (every job route answers `{ error }`), or null for any other body. */

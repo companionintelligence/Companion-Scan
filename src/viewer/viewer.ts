@@ -282,7 +282,7 @@ import { jobRequiresScan } from '../world/job-types'
 import { isPlaceholderJobType } from '../shared/placeholder-jobs.ts'
 import { OBJECT_MESH_ENGINES, type ObjectMeshEngine } from '../shared/object-mesh'
 import { isServerSessionId } from '../shared/session-id'
-import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalError, refusalMessage, serverRefusal } from './guided-workflow'
+import { JobRequestRefused, JobRequestUnsent, guidedStatusLine, queueGuidedJobs, refusalError, refusalMessage, serverRefusal, summaryNotQueuedLine, unsentLine } from './guided-workflow'
 import { requestRevert } from './patch-revert'
 import { ObjectUndoStack, requestObjectRevert, UNDO_COPY, undoLeavesStack, type UndoEntry } from './object-undo'
 import { createSaveRetry } from './save-retry'
@@ -7387,15 +7387,17 @@ async function queueJob(type: WorldJobType | 'memory-summary'): Promise<void> {
     engine: document.querySelector<HTMLSelectElement>('#object-mesh-engine')?.value,
     objectId: document.querySelector<HTMLSelectElement>('#object-mesh-input')?.value,
   } : type === 'grounded-sam2' ? maskPayload() : {}
+  // Asked of the server itself, never kept by the service worker: a job is queued now or not at all. Kept, it would be
+  // answered 202, which is no job, then sent only when a page loads again (JobRequestUnsent).
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify({
       type,
       scanId: selectedScanId ?? undefined,
       payload: { source: 'viewer', requestedAt: new Date().toISOString(), ...options },
     }),
-  })
+  }).catch(() => { throw new JobRequestUnsent() })
   // The status rides along, so a guided step can tell a job that needs a credential (401) from a fault. So does whether
   // the sentence is the server's own, which a proxy's error page is not.
   if (!response.ok) {
@@ -8470,14 +8472,7 @@ document.getElementById('btn-memory-summary')?.addEventListener('click', async (
     setGuidedStatus('Summary queued. Check the job list for delivery status.')
     setTimeout(() => { void refreshJobs() }, 1000)
   } catch (error) {
-    const status = error instanceof JobRequestRefused ? error.status : null
-    setGuidedStatus(status === 401 || status === 403
-      ? 'Sign in or open an editor link to share a summary.'
-      // A scan gone since it was selected, or a world with as many jobs waiting as it takes: the server says which. A
-      // proxy's 503 page while the server is down is not the server's sentence. It gets the line below.
-      : (status === 404 || status === 503) && error instanceof JobRequestRefused && error.serverSaid
-      ? error.message
-      : 'Summary could not be queued. Check that your Scan server supports summaries.')
+    setGuidedStatus(summaryNotQueuedLine(error, roomServerName()))
   } finally {
     button.disabled = false
   }
@@ -8490,6 +8485,7 @@ document.getElementById('btn-queue-job')?.addEventListener('click', () => {
     // The server's sentence says why, such as a scan gone since it was selected or a full queue, under the job select.
     // A proxy's error page while the server is down is no sentence: the button's "Failed" says that much.
     if (error instanceof JobRequestRefused && error.serverSaid) showJobRefusal(error.message)
+    else if (error instanceof JobRequestUnsent) showJobRefusal(unsentLine(roomServerName()))
   })
 })
 
@@ -8530,6 +8526,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-workflow]').forEach((button)
     void queueGuidedWorkflow(button.dataset['workflow'] ?? '', button).catch((error) => {
       console.error('[viewer] guided workflow queue failed:', error)
       if (error instanceof JobRequestRefused && error.serverSaid) setGuidedStatus(error.message)
+      else if (error instanceof JobRequestUnsent) setGuidedStatus(unsentLine(roomServerName()))
       button.textContent = 'Failed'
       setTimeout(() => { button.textContent = button.dataset['workflow'] ?? 'Retry' }, 1500)
     })
