@@ -93,7 +93,10 @@ export interface NeighbourProposal {
 /** The scan a match lines the selected scan up with, as it was when the match was asked for. */
 export interface NeighbourReference {
   scanId: string
-  /** Its name, for the sentence that says the match is out of date. */
+  /**
+   * Its name as a sentence says it, for the sentence that says the match is out of date and for the toast after Accept
+   * match: `"Kitchen"`, or "the walk from Today at 2:16" for a scan the editor lists by its time (./neighbour-match.ts).
+   */
   name: string
   /** Its root's matrix when the request went out, column-major. */
   matrix: number[]
@@ -283,7 +286,7 @@ export function createStitchTools(host: StitchHost): StitchTools {
     if (!referenceUnmoved(pending.reference)) {
       const name = pending.reference!.name
       pending = null
-      setNote(`The match is out of date: "${name}" has moved since it was found. Match again from here, or discard the move.`)
+      setNote(`The match is out of date: ${name} has moved since it was found. Match again from here, or discard the move.`)
       return null
     }
     return pending
@@ -585,7 +588,7 @@ export function createStitchTools(host: StitchHost): StitchTools {
         setNote('Not placed: the scan was moved while the match was found. Match again from here.')
       } else if (reference && !referenceUnmoved(reference)) {
         // The match lines the scan up with where its reference was then, which is not where it is drawn now.
-        setNote(`Not placed: "${reference.name}" was moved while the match was found. Match again from here.`)
+        setNote(`Not placed: ${reference.name} was moved while the match was found. Match again from here.`)
       } else if (!checkPlacementMatrix(proposal.matrix).ok) {
         setNote('The match was not a placement the server would take.')
       } else if (matricesClose(proposal.matrix, before, 1e-9)) {

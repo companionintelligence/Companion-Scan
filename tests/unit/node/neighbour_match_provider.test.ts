@@ -19,6 +19,9 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import * as THREE from 'three'
 import {
   chooseNeighbour,
@@ -26,6 +29,7 @@ import {
   footprintOf,
   NO_NEIGHBOUR_ON_SCREEN,
   proposalOf,
+  scanInSentence,
   sharedFloor,
   unsavedNeighbourMessage,
   type NeighbourCandidate,
@@ -36,6 +40,7 @@ import { describeNeighbourFit, describeNeighbourMove, type NeighbourMatchAnswer,
 import type { ScanManifest } from '../../../src/world/types.ts'
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
 /** A scan root at `x, z` holding a cloud that spans `width` by `depth` metres from its own origin. */
 function loaded(x: number, z: number, width = 4, depth = 4) {
@@ -113,12 +118,39 @@ test('a proposal becomes a placement with the move and the fit in words; a refus
   assert.equal(shown.fit, describeNeighbourFit(PROPOSED.fit!))
   assert.equal(shown.fit, '1199 of 1199 wall cells line up (100%), 2.5 cm apart (RMS).')
   assert.equal(shown.reference, undefined, 'no neighbour was named')
-  const reference = { scanId: 'a', name: 'Kitchen', matrix: [...IDENTITY] }
+  const reference = { scanId: 'a', name: '"Kitchen"', matrix: [...IDENTITY] }
   const kept = proposalOf(PROPOSED, reference)
   assert.ok(!('refused' in kept))
   assert.deepEqual(kept.reference, reference, 'the neighbour as it was drawn, for StitchTools to hold the match to')
   const reason = 'Too little overlap: 48% of the smaller scan lines up with "Kitchen", and a match needs 60%.'
   assert.deepEqual(proposalOf({ ...PROPOSED, status: 'refused', matrix: null, reason: 'low-overlap', message: reason }), { refused: reason })
+})
+
+test('the other scan is named as the editor lists it: a scan listed by its time is "the walk from" it, a name is quoted', async () => {
+  assert.equal(scanInSentence('Today at 2:16', 'Today at 2:16'), 'the walk from Today at 2:16')
+  assert.equal(scanInSentence('Kitchen corner', 'Today at 2:16'), '"Kitchen corner"', 'a name someone gave')
+  assert.equal(scanInSentence('room-scan-2026-12-25T02-16-48', null), '"room-scan-2026-12-25T02-16-48"', 'nothing says when')
+
+  // The editor's name for the scan replaces the server's, the file name, in the label, the reference and a refusal.
+  const fileName = 'room-scan-2026-12-25T02-16-48'
+  const listed = (scan: ScanManifest) => scanInSentence(scan.scanId === 'a' ? 'Today at 2:16' : scan.scanId, scan.scanId === 'a' ? 'Today at 2:16' : null)
+  const proposed = deps(() => Response.json({ ...PROPOSED, referenceName: fileName }), { scanName: listed })
+  const shown = await createServerNeighbourMatch(proposed.provided).propose('b', context(IDENTITY))
+  assert.ok(shown && !('refused' in shown))
+  assert.equal(shown.label, 'a match to the walk from Today at 2:16')
+  assert.equal(shown.reference?.name, 'the walk from Today at 2:16', 'what the toast after Accept match says: "Living room lined up with the walk from Today at 2:16."')
+  const refusal = `Too little overlap: 48% of the smaller scan lines up with "${fileName}", and a match needs 60%.`
+  const refused = deps(() => Response.json({ ...PROPOSED, referenceName: fileName, status: 'refused', matrix: null, reason: 'low-overlap', message: refusal }), { scanName: listed })
+  assert.deepEqual(await createServerNeighbourMatch(refused.provided).propose('b', context(IDENTITY)),
+    { refused: 'Too little overlap: 48% of the smaller scan lines up with the walk from Today at 2:16, and a match needs 60%.' })
+  const unsaved = deps(() => Response.json(PROPOSED), { scanName: listed })
+  assert.deepEqual(await createServerNeighbourMatch(unsaved.provided).propose('b', context([...IDENTITY], new Set([unsaved.scenes.get('a')!.root]))),
+    { refused: unsavedNeighbourMessage('the walk from Today at 2:16') })
+})
+
+test('the editor names a match\'s scan through scanTitle, the Scans tab\'s title', () => {
+  const viewer = readFileSync(join(ROOT, 'src/viewer/viewer.ts'), 'utf8')
+  assert.match(viewer, /scanName: \(scan\) => \{\s*const at = Date\.parse\(scan\.capturedAt \?\? ''\)\s*return scanInSentence\(scanTitle\(scan\), Number\.isFinite\(at\) \? scanWhen\(at, Date\.now\(\)\) : null\)/)
 })
 
 // ─── The request ─────────────────────────────────────────────────────────────
@@ -167,15 +199,15 @@ test('it sends the pair and the placement on screen to the Place\'s neighbour-ma
   // The neighbour as it was drawn when the request went out, which StitchTools holds the match to.
   const drawn = scenes.get('a')!.root
   drawn.updateMatrix()
-  assert.deepEqual(answer.reference, { scanId: 'a', name: 'a', matrix: drawn.matrix.toArray() })
+  assert.deepEqual(answer.reference, { scanId: 'a', name: '"a"', matrix: drawn.matrix.toArray() })
 })
 
 test('while the neighbour has a move that is not saved nothing is sent, and the sentence names it and says what to do', async () => {
   const { provided, sent, scenes } = deps(() => Response.json(PROPOSED))
   const unsaved = new Set<THREE.Object3D>([scenes.get('a')!.root])
   const answer = await createServerNeighbourMatch(provided).propose('b', context([...IDENTITY], unsaved))
-  assert.deepEqual(answer, { refused: unsavedNeighbourMessage('a') })
-  assert.equal(unsavedNeighbourMessage('Kitchen'),
+  assert.deepEqual(answer, { refused: unsavedNeighbourMessage('"a"') })
+  assert.equal(unsavedNeighbourMessage('"Kitchen"'),
     '"Kitchen" has a move that is not saved. Save it or discard it, then match: a match lines up with where a scan is saved.')
   assert.equal(sent.length, 0, 'the server reads the neighbour where it is saved, which is not where it is shown')
 })

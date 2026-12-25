@@ -287,7 +287,7 @@ import { requestRevert } from './patch-revert'
 import { ObjectUndoStack, requestObjectRevert, UNDO_COPY, undoLeavesStack, type UndoEntry } from './object-undo'
 import { createSaveRetry } from './save-retry'
 import { createStitchTools, type StitchTools } from './stitch-tools'
-import { chooseNeighbour, createServerNeighbourMatch, footprintOf, sharedFloor, type NeighbourCandidate } from './neighbour-match.ts'
+import { chooseNeighbour, createServerNeighbourMatch, footprintOf, scanInSentence, sharedFloor, type NeighbourCandidate } from './neighbour-match.ts'
 import { mountLineUpView, type LineUpAnswer, type LineUpHost, type LineUpView } from './line-up-view.ts'
 import { LINE_UP_NUDGE_M, matchIsBusy, matchLines, movedBy, movedTiles, noMatchText, planBounds, tilesMiddle, turnStep } from './line-up-model.ts'
 import { liveScanPlacementPatches } from '../world/scan-placement.ts'
@@ -9815,6 +9815,11 @@ function initStitchTools(): void {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
+    // A scan as the Scans tab lists it (scanTitle), which for a scan listed by its time is "the walk from Today at 2:16".
+    scanName: (scan) => {
+      const at = Date.parse(scan.capturedAt ?? '')
+      return scanInSentence(scanTitle(scan), Number.isFinite(at) ? scanWhen(at, Date.now()) : null)
+    },
   }))
 }
 
