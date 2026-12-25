@@ -80,7 +80,8 @@ function classifyHttpError(status: number, bodyText: string, retryAfter: string 
     return { error: new InferServerError(`Inference server 504: ${message}`, 'timeout', status), retry: false }
   }
   // 404: a Scan server always has this route, so nothing here is one. The static public site answers every path so.
-  if (status === 404) {
+  // 405: the route takes POST on every Scan server. Cloudflare Pages, which serves the public site, refuses a POST so.
+  if (status === 404 || status === 405) {
     return { error: new InferServerError('No Scan server answers at this address', 'no-server', status), retry: false }
   }
   // The Scan route answered. Do not re-submit a photo repeatedly at Finish or blame the connection.

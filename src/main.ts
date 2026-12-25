@@ -1997,7 +1997,8 @@ async function main() {
           case 'no-server':
             // In a phone app with no server, or on a site that runs none (a 404), this is expected: the photo is kept, and
             // nothing is wrong. Sticky, because the refusal comes at once, inside the hold of this capture's own "Capturing…".
-            if (appHasNoServer() || e.status === 404) overlay.setStatus('✓ Photo kept on this phone\n• Naming objects needs a Scan server', 'sticky')
+            // A 405 is such a site too (src/inference/server.ts). Any status here is the site's own answer.
+            if (appHasNoServer() || e.status !== undefined) overlay.setStatus('✓ Photo kept on this phone\n• Naming objects needs a Scan server', 'sticky')
             else overlay.setStatus('✕ No Scan server set\n• Add it in the Place Scan Editor', 'sticky')
             break
           case 'timeout':

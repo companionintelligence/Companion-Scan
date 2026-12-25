@@ -8,6 +8,7 @@
  */
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { inferViaServer } from '../../../src/inference/server.ts'
 import { SCAN_SERVER_KEY } from '../../../src/shared/storage-keys.ts'
 
@@ -70,6 +71,22 @@ test('a 404 is a site that runs no Scan server, as the public site is: said once
   } finally {
     stub.restore()
   }
+})
+
+test('a 405 is a site that runs no Scan server too, as Cloudflare Pages refuses a POST: said once and not retried', async () => {
+  const stub = stubFetch(405, '')
+  try {
+    await assert.rejects(inferViaServer(new Blob(['frame'], { type: 'image/jpeg' })), { code: 'no-server', status: 405 })
+    assert.equal(stub.calls(), 1)
+  } finally {
+    stub.restore()
+  }
+})
+
+test('the walk says a photo is kept on this phone for every site with no Scan server, not "Capture failed"', () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  const noServer = main.slice(main.indexOf("case 'no-server':"), main.indexOf("case 'timeout':"))
+  assert.match(noServer, /if \(appHasNoServer\(\) \|\| e\.status !== undefined\) overlay\.setStatus\('✓ Photo kept on this phone/)
 })
 
 /** The page as a native shell has it: Capacitor's bridge, and what the person saved on the device. */
