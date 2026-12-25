@@ -58,6 +58,7 @@ import { mountPlaceExport } from './place-export'
 import { createFindBox, type FindBox, type FoundThing } from './find-box'
 import { jobLines, mountJobsLine } from './jobs-line'
 import { mountToolStrips, pressed } from './tool-strips'
+import { afterStreamClosed, LIVE_NEEDS_HTTPS } from './event-stream-retry'
 import { installKeyboardAvoidance } from '../ui/keyboard'
 import { addressReach } from '../agents/agent-setup'
 import { fetchDeviceAccess, phoneScan, phoneScanInRoom, type PhoneScan } from './device-link.ts'
@@ -9450,9 +9451,12 @@ function healthAction(scan: ScanManifest, row: HealthRow): HealthAction | null {
 // ─── Server event stream — live scan list + job status ──────────────────────
 
 let worldRefreshTimer: ReturnType<typeof setTimeout> | null = null
+/** How many times in a row the event stream closed without opening while the server answered (./event-stream-retry.ts). */
+let eventsRefused = 0
 
 async function connectServerEvents(): Promise<void> {
   let ws: WebSocket
+  let opened = false
   try {
     // A socket sends no header, so in a shell its URL carries a URL token for it (src/shared/url-token.ts).
     ws = new WebSocket(await signedWsUrl('/events'))
@@ -9551,21 +9555,32 @@ async function connectServerEvents(): Promise<void> {
     } catch { /* malformed event — ignore */ }
   })
   ws.addEventListener('open', () => {
+    opened = true
     strips.trouble(false)
     saveRetry.now()
   })
   ws.addEventListener('close', () => {
-    void askServer()
-    // A link holder with no session is refused by /events too, so it is not asked again every three seconds.
-    if (scansRefused && accessToken) return
-    setTimeout(() => void connectServerEvents(), 3000)
+    void (async () => {
+      const page = { linkToken: Boolean(accessToken), scansRefused, plainHttp: location.protocol === 'http:' }
+      // A page the server refuses on every try is not asked for again every three seconds (./event-stream-retry.ts).
+      const next = afterStreamClosed(eventsRefused, { opened, answers: await askServer() }, page)
+      eventsRefused = next.refused
+      if (next.then === 'stop-say-https') strips.noLiveUpdates(LIVE_NEEDS_HTTPS)
+      if (next.then === 'again') setTimeout(() => void connectServerEvents(), 3000)
+    })()
   })
 }
 
-/** Whether the server answers at all, asked once its event stream has closed. A proxy before it answers 502 or more for it. */
-async function askServer(): Promise<void> {
-  const status = await fetch(apiUrl('/health'), { cache: 'no-store' }).then((response) => response.status, () => 0)
-  strips.trouble(status === 0 || status >= 502)
+/**
+ * Whether the server answers at all, asked once its event stream has closed, and said on the strip when it doesn't. A proxy
+ * before it answers 502 or more for it.
+ */
+async function askServer(): Promise<boolean> {
+  const status = await fetch(apiUrl('/health'), { cache: 'no-store', signal: AbortSignal.timeout(10_000) })
+    .then((response) => response.status, () => 0)
+  const answers = status !== 0 && status < 502
+  strips.trouble(!answers)
+  return answers
 }
 
 function scheduleWorldRefresh(): void {
