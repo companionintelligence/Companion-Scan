@@ -146,6 +146,15 @@ test('the other scan is named as the editor lists it: a scan listed by its time 
   const unsaved = deps(() => Response.json(PROPOSED), { scanName: listed })
   assert.deepEqual(await createServerNeighbourMatch(unsaved.provided).propose('b', context([...IDENTITY], new Set([unsaved.scenes.get('a')!.root]))),
     { refused: unsavedNeighbourMessage('the walk from Today at 2:16') })
+
+  // A sentence that opens with the scan opens with a capital letter. A quoted name is left as it is.
+  assert.equal(unsavedNeighbourMessage('the walk from Today at 2:16'),
+    'The walk from Today at 2:16 has a move that is not saved. Save it or discard it, then match: a match lines up with where a scan is saved.')
+  const opens = deps(() => Response.json({ ...PROPOSED, referenceName: fileName, status: 'refused', matrix: null, reason: 'no-geometry', message: `"${fileName}" has no points to compare.` }), { scanName: listed })
+  assert.deepEqual(await createServerNeighbourMatch(opens.provided).propose('b', context(IDENTITY)), { refused: 'The walk from Today at 2:16 has no points to compare.' })
+  const bare = deps(() => Response.json(PROPOSED), { scanName: (scan) => scanInSentence('Today at 2:17', scan.scanId === 'b' ? 'Today at 2:17' : null) })
+  bare.scenes.set('b', { root: new THREE.Group(), points: [], loaded: true, visible: true })
+  assert.deepEqual(await createServerNeighbourMatch(bare.provided).propose('b', context(IDENTITY)), { refused: 'The walk from Today at 2:17 has no points on screen to compare.' })
 })
 
 test('the editor names a match\'s scan through scanTitle, the Scans tab\'s title', () => {

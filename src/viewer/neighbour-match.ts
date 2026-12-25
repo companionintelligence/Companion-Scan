@@ -97,6 +97,11 @@ export function scanInSentence(title: string, when: string | null): string {
   return when !== null && title === when ? `the walk from ${title}` : `"${title}"`
 }
 
+/** A scan as `scanInSentence` says it, at the start of a sentence: "The walk from Today at 2:16". A quoted name is as it was. */
+function opening(name: string): string {
+  return name.charAt(0).toUpperCase() + name.slice(1)
+}
+
 /**
  * What StitchTools shows for an answer: the placement with the move and the fit in words, or the server's reason.
  * `reference` is the neighbour as it was drawn when the request went out, which the proposal carries for StitchTools. Its
@@ -105,7 +110,11 @@ export function scanInSentence(title: string, when: string | null): string {
 export function proposalOf(answer: NeighbourMatchAnswer, reference?: NeighbourReference): NeighbourProposal | NeighbourMatchRefused {
   const named = reference?.name ?? `"${answer.referenceName}"`
   if (answer.status !== 'proposed' || !answer.matrix) {
-    return { refused: answer.message ? answer.message.split(`"${answer.referenceName}"`).join(named) : 'No match found.' }
+    if (!answer.message) return { refused: 'No match found.' }
+    const quoted = `"${answer.referenceName}"`
+    const said = answer.message.split(quoted).join(named)
+    // The server opens some refusals with the name ("... has no points to compare."), so the sentence opens with it here.
+    return { refused: answer.message.startsWith(quoted) ? opening(said) : said }
   }
   return {
     matrix: [...answer.matrix],
@@ -126,7 +135,7 @@ export const NO_NEIGHBOUR_ON_SCREEN =
  * editor's word for taking back a move not saved (Discard changes); Undo last save is off while there is one.
  */
 export function unsavedNeighbourMessage(name: string): string {
-  return `${name} has a move that is not saved. Save it or discard it, then match: a match lines up with where a scan is saved.`
+  return `${opening(name)} has a move that is not saved. Save it or discard it, then match: a match lines up with where a scan is saved.`
 }
 
 /** What the provider reads from the editor. Everything is read when a match is asked for. */
@@ -159,7 +168,7 @@ export function createServerNeighbourMatch(deps: NeighbourMatchDeps): NeighbourM
       const scan = world?.scans.find((candidate) => candidate.scanId === scanId)
       if (!world || !scan) return null
       const moving = candidateOf(scan)
-      if (!moving) return { refused: `${said(scan)} has no points on screen to compare.` }
+      if (!moving) return { refused: `${opening(said(scan))} has no points on screen to compare.` }
       const others: NeighbourCandidate[] = []
       for (const id of deps.loadedScanIds()) {
         const other = id === scanId ? undefined : world.scans.find((candidate) => candidate.scanId === id)
