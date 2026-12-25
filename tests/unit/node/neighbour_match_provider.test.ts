@@ -37,6 +37,7 @@ import {
 } from '../../../src/viewer/neighbour-match.ts'
 import { savedWhen } from '../../../src/ui/fp/finish-copy.ts'
 import { scanWhen } from '../../../src/ui/fp/room-copy.ts'
+import { scanListTitle } from '../../../src/viewer/picked-panel-model.ts'
 import type { NeighbourMatchContext } from '../../../src/viewer/stitch-tools.ts'
 import { describeNeighbourFit, describeNeighbourMove, type NeighbourMatchAnswer, type NeighbourMatchRequest } from '../../../src/world/neighbour-match.ts'
 import type { ScanManifest } from '../../../src/world/types.ts'
@@ -164,11 +165,26 @@ test('the other scan is named as the editor lists it: a scan listed by its time 
   const bare = deps(() => Response.json(PROPOSED), { scanName: (scan) => scanInSentence('Today at 2:17', scan.scanId === 'b' ? 'Today at 2:17' : null) })
   bare.scenes.set('b', { root: new THREE.Group(), points: [], loaded: true, visible: true })
   assert.deepEqual(await createServerNeighbourMatch(bare.provided).propose('b', context(IDENTITY)), { refused: 'The scan from today at 2:17 has no points on screen to compare.' })
+
+  // When both scans go by one name, a refusal that names it may mean either scan, so the server's sentence is kept.
+  const twins = deps(() => Response.json({ ...PROPOSED, referenceName: 'Living room', status: 'refused', matrix: null, reason: 'no-geometry', message: '"Living room" has no points to compare.' }), { scanName: listed })
+  for (const one of twins.provided.world()!.scans) if (one.scanId === 'a' || one.scanId === 'b') one.name = 'Living room'
+  assert.deepEqual(await createServerNeighbourMatch(twins.provided).propose('b', context(IDENTITY)), { refused: '"Living room" has no points to compare.' })
 })
 
-test('the editor names a match\'s scan through scanTitle, the Scans tab\'s title', () => {
+test('the editor names a match\'s scan by the Scans tab\'s title: a name of its own in quotes, else the scan from when it was made', () => {
   const viewer = readFileSync(join(ROOT, 'src/viewer/viewer.ts'), 'utf8')
-  assert.match(viewer, /scanName: \(scan\) => \{\s*const at = Date\.parse\(scan\.capturedAt \?\? ''\)\s*return scanInSentence\(scanTitle\(scan\), Number\.isFinite\(at\) \? scanWhen\(at, Date\.now\(\)\) : null\)/)
+  assert.match(viewer, /scanName: \(scan\) => \{\s*const now = Date\.now\(\)\s*const at = Date\.parse\(scan\.capturedAt \?\? ''\)\s*return scanInSentence\(scanListTitle\(scan, now\), Number\.isFinite\(at\) \? scanWhen\(at, now\) : null\)/)
+  // The same words as viewer.ts's scanName, for the scans the Scans tab lists by a name and by when they were made.
+  const now = new Date(2026, 11, 25, 15, 0).getTime()
+  const capturedAt = new Date(2026, 11, 25, 2, 16).toISOString()
+  const named = (scan: { name: string; filename: string; capturedAt: string | null }) => {
+    const at = Date.parse(scan.capturedAt ?? '')
+    return scanInSentence(scanListTitle(scan, now), Number.isFinite(at) ? scanWhen(at, now) : null)
+  }
+  assert.equal(named({ name: 'Kitchen corner', filename: 'k.glb', capturedAt }), '"Kitchen corner"', 'a name someone gave')
+  assert.equal(named({ name: 'room-scan-2026-12-25T02-16-48', filename: 'room-scan-2026-12-25T02-16-48.glb', capturedAt }), 'the scan from today at 2:16')
+  assert.equal(named({ name: 'room-scan-2026-12-25T02-16-48', filename: 'room-scan-2026-12-25T02-16-48.glb', capturedAt: null }), '"room-scan-2026-12-25T02-16-48"', 'nothing says when')
 })
 
 // ─── The request ─────────────────────────────────────────────────────────────

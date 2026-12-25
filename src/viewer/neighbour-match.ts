@@ -108,11 +108,14 @@ function opening(name: string): string {
  * What StitchTools shows for an answer: the placement with the move and the fit in words, or the server's reason.
  * `reference` is the neighbour as it was drawn when the request went out, which the proposal carries for StitchTools. Its
  * name is how the editor says it, which takes the place of the server's name for it (`"${scan.name || scan.filename}"`).
+ * `movingName` is the server's name for the scan being matched: a refusal can name either scan ("... has no points to
+ * compare."), so when the two go by the same name the refusal cannot say which it means and the server's sentence is kept.
  */
-export function proposalOf(answer: NeighbourMatchAnswer, reference?: NeighbourReference): NeighbourProposal | NeighbourMatchRefused {
+export function proposalOf(answer: NeighbourMatchAnswer, reference?: NeighbourReference, movingName?: string): NeighbourProposal | NeighbourMatchRefused {
   const named = reference?.name ?? `"${answer.referenceName}"`
   if (answer.status !== 'proposed' || !answer.matrix) {
     if (!answer.message) return { refused: 'No match found.' }
+    if (movingName === answer.referenceName) return { refused: answer.message }
     const quoted = `"${answer.referenceName}"`
     const said = answer.message.split(quoted).join(named)
     // The server opens some refusals with the name ("... has no points to compare."), so the sentence opens with it here.
@@ -192,7 +195,7 @@ export function createServerNeighbourMatch(deps: NeighbourMatchDeps): NeighbourM
       })
       // The status rides on the error, like the editor's other requests, and StitchTools says the server's sentence.
       if (!response.ok) throw Object.assign(new Error(`${response.status} ${await response.text()}`), { status: response.status })
-      return proposalOf(await response.json() as NeighbourMatchAnswer, reference)
+      return proposalOf(await response.json() as NeighbourMatchAnswer, reference, scan.name || scan.filename)
     },
   }
 }
