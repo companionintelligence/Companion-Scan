@@ -2635,6 +2635,12 @@ const roomFloors = new Map<string, { of: string; tiles: RoomTiles | null }>()
 let thingPhotos = new Map<string, InventoryThing>()
 /** The place's things as its inventory lists them, which Home in 3D counts as Home does. Null until they are read. */
 let placeInventory: InventoryThing[] | null = null
+/** Bumped by each read of the inventory. */
+let inventoryReads = 0
+/** The newest read whose answer was kept. An answer that comes after a newer read's is dropped. */
+let inventoryTaken = 0
+/** Each Home in 3D room's count as the opening line and the open room card last said it. Null before they have. */
+let countsSaid: string | null = null
 
 function panelState(): PanelState {
   if (panelNow) return panelNow
@@ -2756,20 +2762,30 @@ function inRoomHere(scanId: string): boolean {
 /**
  * The inventory, read with the place. The editor's rows take their photos from it and Home in 3D counts its things.
  * Without it the rows have the box mark and Home in 3D leaves the count out.
+ *
+ * Home in 3D reads it `again` each time the place's world changes while it is open (drawTakenWorld): a thing removed or
+ * added there, an undo, another editor's patch or a new scan. The count it had stays until the new one comes. It also
+ * stays when that read gets no answer. When a read again leaves every room's count as the card last said it, nothing is
+ * said again: the open room card is read out each time its words are set. The new world can have moved a count by
+ * itself (a scan filed in another room), so the counts are compared with what was said, not with the last inventory.
  */
-async function readThingPhotos(): Promise<void> {
+async function readThingPhotos(again = false): Promise<void> {
   if ((!homePanel && !HOME_VIEW_ON) || !activeProjectId) return
   const gen = worldGen
-  placeInventory = null
+  const read = ++inventoryReads
+  if (!again) placeInventory = null
   const rows = await readPlaceInventory(activeProjectId, (input, init) => fetch(withAccessToken(String(input)), init)).catch(() => null)
-  if (gen !== worldGen) return
+  if (gen !== worldGen || read < inventoryTaken || (again && !rows)) return
+  inventoryTaken = read
   thingPhotos = new Map((rows ?? []).map((row) => [row.id, row]))
   placeInventory = rows
   refreshPanel()
-  if (HOME_VIEW_ON && roomView) {
-    roomView.named()
-    roomView.picked(homePicked)
-  }
+  if (!HOME_VIEW_ON || !roomView) return
+  const counts = homeViewRooms().map(({ room }) => `${room.id} ${room.things}`).join()
+  if (again && counts === countsSaid) return
+  countsSaid = counts
+  roomView.named()
+  roomView.picked(homePicked)
 }
 
 /** Goes to a thing from its row: to its room first, when the view is somewhere else. */
@@ -9685,6 +9701,8 @@ function redrawPatchedScans(scanId: string | null, refusedMove: THREE.Object3D |
 function drawTakenWorld(own: EditPatch | null = null, scans: Iterable<string | null> = [], refusedMove: THREE.Object3D | null = null): boolean {
   if (!world) return false
   sceneAuthoring.changed()
+  // Home in 3D counts the inventory's things, which the new world can have changed.
+  if (HOME_VIEW_ON) void readThingPhotos(true)
   // The world can hold a scan's name and notes as another editor saved them (TAM-9): the rows are not built again.
   showWorldScanDetails()
   const redraw = new Set<string | null>(scans)

@@ -76,15 +76,94 @@ test('the editor on a computer leaves the inventory out of the rooms it asks for
   assert.deepEqual(homeView(INVENTORY, false).rooms.map((room) => room.things), [null, null])
 })
 
+type CountedRooms = Array<{ room: { id: string, things: number | null } }>
+
+/** One room that counts every row of the inventory. */
+const oneRoom = (inventory: InventoryThing[] | null): CountedRooms => [{ room: { id: 'kitchen', things: inventory ? inventory.length : null } }]
+
+/**
+ * viewer.ts's readThingPhotos over a stand-in inventory read, with the inventory it keeps after each call. `rooms` stands
+ * in for homeViewRooms: the rooms the world files the inventory's things in.
+ */
+function inventoryReader(readPlaceInventory: () => Promise<InventoryThing[] | null>, said: string[] = [], rooms = oneRoom) {
+  return new Function('readPlaceInventory', 'roomView', 'rooms', `
+    const homePanel = null, HOME_VIEW_ON = true, activeProjectId = 'duo', worldGen = 1, homePicked = 'kitchen'
+    let thingPhotos = new Map(), placeInventory = null, inventoryReads = 0, inventoryTaken = 0, countsSaid = null
+    const withAccessToken = String, refreshPanel = () => {}
+    const homeViewRooms = () => rooms(placeInventory)
+    ${viewerFunction('readThingPhotos', 'async function')}
+    return async (again) => { await readThingPhotos(again); return placeInventory }`,
+  )(readPlaceInventory, { named: () => said.push('named'), picked: (id: string | null) => said.push(`picked ${id}`) }, rooms) as
+    (again?: boolean) => Promise<InventoryThing[] | null>
+}
+
 test('Home in 3D reads the inventory with the place and says the count once it comes', async () => {
   const said: string[] = []
-  const read = new Function('readPlaceInventory', 'roomView', `
-    const homePanel = null, HOME_VIEW_ON = true, activeProjectId = 'duo', worldGen = 1, homePicked = 'kitchen'
-    let thingPhotos = new Map(), placeInventory = null
-    const withAccessToken = String, refreshPanel = () => {}
-    ${viewerFunction('readThingPhotos', 'async function')}
-    return async () => { await readThingPhotos(); return placeInventory }`,
-  )(async () => INVENTORY, { named: () => said.push('named'), picked: (id: string | null) => said.push(`picked ${id}`) }) as () => Promise<InventoryThing[] | null>
+  const read = inventoryReader(async () => INVENTORY, said)
   assert.equal((await read())?.length, 59)
   assert.deepEqual(said, ['named', 'picked kitchen'], 'the opening line and the open room card say the count')
+})
+
+test('a thing removed in Home in 3D comes off the count: the inventory is read again', async () => {
+  const said: string[] = []
+  const answers: Array<InventoryThing[] | null> = [INVENTORY, INVENTORY.slice(1), null]
+  const read = inventoryReader(async () => answers.shift() ?? null, said)
+  assert.equal((await read())?.length, 59)
+  said.length = 0
+  assert.equal((await read(true))?.length, 58)
+  assert.deepEqual(said, ['named', 'picked kitchen'], 'the open room card says the new count')
+  said.length = 0
+  assert.equal((await read(true))?.length, 58, 'a read again that gets no answer keeps the count it had')
+  assert.deepEqual(said, [])
+})
+
+test('a read again that changes no count leaves the open room card as it was', async () => {
+  // The card is a live region: setting its words again reads them out again, after every rename or move.
+  const said: string[] = []
+  const read = inventoryReader(async () => INVENTORY, said)
+  await read()
+  said.length = 0
+  await read(true)
+  assert.deepEqual(said, [])
+})
+
+test('only the newest read of the inventory is kept', async () => {
+  const pending: Array<(rows: InventoryThing[]) => void> = []
+  const read = inventoryReader(() => new Promise((resolve) => pending.push(resolve)))
+  const first = read()
+  const second = read(true)
+  pending[1]!(INVENTORY.slice(1))
+  assert.equal((await second)?.length, 58)
+  pending[0]!(INVENTORY)
+  assert.equal((await first)?.length, 58, 'the older answer, come later, is not drawn over the newer one')
+})
+
+test('a newer read that gets no answer leaves the older read to be kept', async () => {
+  // A world taken while the place's first read is still out. The read again it starts fails.
+  const pending: Array<(rows: InventoryThing[] | null) => void> = []
+  const read = inventoryReader(() => new Promise((resolve) => pending.push(resolve)))
+  const first = read()
+  const second = read(true)
+  pending[1]!(null)
+  assert.equal(await second, null)
+  pending[0]!(INVENTORY)
+  assert.equal((await first)?.length, 59, 'the place still gets its count')
+})
+
+test('a count the new world moved by itself is said, though the inventory read again is the same', async () => {
+  // A scan filed in another room takes its things with it. The inventory's rows stay as they were.
+  const said: string[] = []
+  let moved = false
+  const read = inventoryReader(async () => INVENTORY, said, (inventory) =>
+    inventory && moved ? [{ room: { id: 'kitchen', things: 28 } }, { room: { id: 'living', things: 31 } }] : oneRoom(inventory))
+  await read()
+  said.length = 0
+  moved = true
+  await read(true)
+  assert.deepEqual(said, ['named', 'picked kitchen'])
+})
+
+test('a world taken while Home in 3D is open reads the inventory again', () => {
+  const draw = VIEWER.slice(VIEWER.indexOf('\nfunction drawTakenWorld('), VIEWER.indexOf('\n}\n', VIEWER.indexOf('\nfunction drawTakenWorld(')))
+  assert.match(draw, /if \(HOME_VIEW_ON\) void readThingPhotos\(true\)/)
 })
