@@ -244,15 +244,20 @@ export function mountPlaceLocationHistory(host: PlaceLocationHistoryHost, elemen
   let working = false
   let reads = 0
   let reply: GeoreferenceHistoryReply | null = null
-  /** The Place History's line speaks of: a line about another Place goes when this one is read. */
-  let saidFor: string | null = null
-  /** Says what a Go back did under History, where it was pressed, when History has a line of its own. */
-  const sayHere = (text: string, tone: 'plain' | 'error') => {
+  /**
+   * The Place History's line speaks of and the version the Go back left it at. The line goes when another Place is read, or this
+   * one at another version: a save, a clear or a Go back since, here, in the Place on map dialog or by another person.
+   */
+  let saidFor: { projectId: string | null; georefVersion: number } | null = null
+  /** Says what a Go back did under History, where it was pressed, when History has a line of its own. `about`: what it speaks of. */
+  const sayHere = (text: string, tone: 'plain' | 'error', about: { projectId: string | null; georefVersion: number } | null = null) => {
     if (!message) return host.say(text, tone)
     message.textContent = text
     message.dataset['tone'] = tone
     message.hidden = text === ''
-    saidFor = text === '' ? null : host.projectId()
+    saidFor = text === '' ? null : about
+    // The line is above the list, which holds up to 20 records: from a row far down it is out of sight until brought up.
+    if (text !== '') message.scrollIntoView?.({ block: 'nearest' })
   }
 
   const render = () => {
@@ -296,12 +301,14 @@ export function mountPlaceLocationHistory(host: PlaceLocationHistoryHost, elemen
     const projectId = host.projectId()
     if (!history.open || !projectId) return
     const mine = ++reads
-    if (saidFor !== null && saidFor !== projectId) sayHere('', 'plain')
+    if (saidFor !== null && saidFor.projectId !== projectId) sayHere('', 'plain')
     note.textContent = 'Reading…'
     note.hidden = false
     const read = await fetchGeoreferenceHistory(projectId, host.env)
     if (mine !== reads) return
     reply = read
+    // The Place moved on after the Go back the line speaks of, so what it says is out of date.
+    if (read && saidFor !== null && read.georefVersion !== saidFor.georefVersion) sayHere('', 'plain')
     if (!read) {
       list.replaceChildren()
       note.textContent = HISTORY_UNREADABLE_TEXT
@@ -329,15 +336,25 @@ export function mountPlaceLocationHistory(host: PlaceLocationHistoryHost, elemen
     working = true
     if (message) sayHere('', 'plain')
     render()
-    finish(await revertPlaceLocation({
-      projectId: host.projectId(),
+    // The Place this Go back is for and the version it names. The line said when the answer comes speaks of them, even when
+    // another Place is open by then.
+    const forPlace = host.projectId()
+    const readAt = reply.georefVersion
+    const result = await revertPlaceLocation({
+      projectId: forPlace,
       row,
-      expectedVersion: reply.georefVersion,
+      expectedVersion: readAt,
       hasLocation: reply.georeference !== null,
       confirm: ask,
       save: (projectId, georeference, expectedVersion) => saveGeoreference(projectId, georeference, expectedVersion, host.env),
       draftDiscarded: host.hasDraft?.() === true,
-    }), sayHere)
+    })
+    // The host's line said what an earlier save or clear did. Once the Place has moved, or been read again, it is out of date.
+    if (message && (result.status === 'done' || result.status === 'conflict')) host.say('', 'plain')
+    finish(result, (text, tone) => sayHere(text, tone, {
+      projectId: forPlace,
+      georefVersion: result.status === 'done' ? result.georefVersion : result.status === 'conflict' ? result.current.georefVersion : readAt,
+    }))
   }
 
   clear.textContent = CLEAR_LOCATION_LABEL

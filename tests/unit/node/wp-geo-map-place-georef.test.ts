@@ -620,6 +620,8 @@ test('on the page, what a Go back did is said under History where it was pressed
   const doc = { createElement: (tag: string): FakeNode => new FakeNode(doc, tag) }
   const [clear, history, list, note, message] = ['button', 'details', 'ul', 'p', 'p'].map((tag) => doc.createElement(tag)) as [FakeNode, FakeNode, FakeNode, FakeNode, FakeNode]
   message.hidden = true
+  const scrolled: unknown[] = []
+  Object.assign(message, { scrollIntoView: (options: unknown) => scrolled.push(options) })
   const now = record()
   const earlier = record({ bearingDeg: 44.25, registeredAt: '2026-12-02T08:00:00.000Z' })
   let held = { georeference: now, georefVersion: 4 }
@@ -657,11 +659,13 @@ test('on the page, what a Go back did is said under History where it was pressed
   assert.equal(message.textContent, 'Back to the location saved 2026-12-02 08:00 UTC. Scans you have not moved by hand follow it.')
   assert.equal(message.hidden, false, 'shown')
   assert.equal(message.dataset['tone'], 'plain')
-  assert.deepEqual(said, [], 'nothing went to the section above')
+  assert.deepEqual(scrolled, [{ block: 'nearest' }], 'brought into sight, as from a row far down the list it is not')
+  // Its line spoke of the Place before the Go back (an earlier save, a "Location cleared"): it goes. Nothing is said there.
+  assert.deepEqual(said, [''], 'the section above only lost its line')
 
   // Clear says what it did beside it, above. The line under History goes, as does a line about another Place.
   clear.dispatch('click')
-  await settled(() => said.length === 1)
+  await settled(() => said.length === 2)
   assert.equal(message.textContent, '')
   assert.equal(message.hidden, true)
   await settled(() => list.querySelectorAll('button[data-version]').some((button) => !button.disabled))
@@ -670,6 +674,62 @@ test('on the page, what a Go back did is said under History where it was pressed
   projectId = 'proj-2'
   history.dispatch('toggle')
   await settled(() => message.hidden)
+  assert.equal(message.textContent, '')
+})
+
+test('on the page, the line under History goes once the Place was saved since or another Place is read, even when the Go back was answered after it opened', async () => {
+  const doc = { createElement: (tag: string): FakeNode => new FakeNode(doc, tag) }
+  const [clear, history, list, note, message] = ['button', 'details', 'ul', 'p', 'p'].map((tag) => doc.createElement(tag)) as [FakeNode, FakeNode, FakeNode, FakeNode, FakeNode]
+  const now = record()
+  const earlier = record({ bearingDeg: 44.25, registeredAt: '2026-12-02T08:00:00.000Z' })
+  let held = { georeference: now, georefVersion: 4 }
+  const history_ = [{ georeference: earlier, georefVersion: 3, supersededAt: '2026-12-03T10:00:00.000Z', reason: 'replaced' }]
+  let projectId = 'proj-1'
+  /** Holds the next PUT's answer until `answer` is called. */
+  const gate: { hold: boolean; answer?: () => void } = { hold: false }
+  const ui = mountPlaceLocationHistory({
+    projectId: () => projectId,
+    place: () => place({ ...held }),
+    busy: () => false,
+    changed: () => {},
+    say: () => {},
+    confirm: () => true,
+    env: {
+      fetchFn: async (url, init) => {
+        if ((init?.method ?? 'GET') === 'PUT') {
+          const body = JSON.parse(String(init!.body)) as { georeference: ProjectGeoreference }
+          if (gate.hold) await new Promise<void>((resolve) => { gate.answer = resolve })
+          history_.push({ georeference: held.georeference, georefVersion: held.georefVersion, supersededAt: '2026-12-06T09:00:00.000Z', reason: 'replaced' })
+          held = { georeference: body.georeference, georefVersion: held.georefVersion + 1 }
+          return Response.json({ georefVersion: held.georefVersion, georeference: held.georeference })
+        }
+        return Response.json({ projectId, ...held, history: history_ })
+      },
+      url: (path) => path,
+      noQueue: () => ({ [NO_QUEUE_HEADER]: '1' }),
+    },
+  }, { clear, history, list, note, message } as unknown as PlaceLocationHistoryElements)
+
+  history.open = true
+  history.dispatch('toggle')
+  await settled(() => list.querySelectorAll('button[data-version]').length === 1)
+  list.querySelectorAll('button[data-version]')[0]!.dispatch('click')
+  await settled(() => held.georefVersion === 5 && message.textContent !== '')
+
+  // Saved since (the panel's Save reads History again): the Place is not where the line says any more.
+  held = { ...held, georefVersion: 6 }
+  await ui.reload()
+  assert.equal(message.textContent, '')
+
+  // The answer to a Go back on proj-1 comes once proj-2 is open: its line is about proj-1, so reading proj-2 takes it away.
+  await settled(() => list.querySelectorAll('button[data-version]').some((button) => !button.disabled))
+  gate.hold = true
+  list.querySelectorAll('button[data-version]').find((button) => !button.disabled)!.dispatch('click')
+  await settled(() => gate.answer !== undefined)
+  projectId = 'proj-2'
+  gate.answer!()
+  await settled(() => held.georefVersion === 7 && !ui.working())
+  await ui.reload()
   assert.equal(message.textContent, '')
 })
 
