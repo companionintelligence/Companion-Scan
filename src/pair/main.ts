@@ -70,6 +70,22 @@ async function request(path: string, body: object, keepalive = false) {
   return response
 }
 
+/**
+ * Whether this server takes a sign-in code: false only when /authenticate/status says sign-in is off. A server that
+ * could not say is asked by the code itself, and its answer says what is wrong.
+ */
+async function signInOn(): Promise<boolean> {
+  try {
+    const response = await fetch('/authenticate/status', {
+      credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(10_000),
+    })
+    if (!response.ok) return true
+    return (await response.json() as { enabled?: unknown } | null)?.enabled !== false
+  } catch {
+    return true
+  }
+}
+
 function stop(cancel = false) {
   turn++
   window.clearTimeout(poll)
@@ -261,7 +277,12 @@ async function join(value: string) {
   poll = window.setTimeout(check, wait)
 }
 
-function enter() {
+async function enter() {
+  const sequence = turn
+  // With sign-in off there is no code to type: the page says so first, as the computer's page does (start()).
+  const on = await signInOn()
+  if (turn !== sequence) return
+  if (!on) return failure(404)
   show('Enter your sign-in code', 'On your computer, choose Sign in another device and keep the QR page open. Type the eight letters here. You’ll compare the confirmation code afterwards.')
   get('manual').hidden = false
   code.focus()
@@ -332,5 +353,5 @@ else if (invite) {
     action('Use Companion Account', '/authenticate/oidc?redirect=%2Fpair.html%3Fheadset%3D1')
     openBrowserPair(options)
   })().catch(failure)
-} else if (recipient) enter()
+} else if (recipient) void enter().catch(failure)
 else void start().catch(failure)
