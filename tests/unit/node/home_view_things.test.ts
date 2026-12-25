@@ -43,8 +43,8 @@ const INVENTORY = [
 ]
 
 /** Home in 3D's rooms and its count of things, with the inventory read (`placeInventory`) or not yet (null). */
-function homeView(placeInventory: InventoryThing[] | null) {
-  return new Function('homeModel', 'homeThings', 'currentProject', 'world', 'placeInventory', `
+function homeView(placeInventory: InventoryThing[] | null, HOME_VIEW_ON = true) {
+  return new Function('homeModel', 'homeThings', 'currentProject', 'world', 'placeInventory', 'HOME_VIEW_ON', `
     const HOME_COPY = { noRoom: 'No room' }
     const homeHidden = new Set(), homePicked = null, homePlanView = () => null
     const scanLinedUp = (scan) => scan.calibrationStatus === 'verified'
@@ -56,7 +56,7 @@ function homeView(placeInventory: InventoryThing[] | null) {
     ${viewerFunction('homeViewHost')}
     const host = homeViewHost()
     return { rooms: host.rooms(), things: host.things() }`,
-  )(homeModel, homeThings, PLACE, WORLD, placeInventory) as { rooms: Array<{ id: string, name: string, things: number | null }>, things: number | null }
+  )(homeModel, homeThings, PLACE, WORLD, placeInventory, HOME_VIEW_ON) as { rooms: Array<{ id: string, name: string, things: number | null }>, things: number | null }
 }
 
 test('Home in 3D counts the things the inventory files in each room, as Home does', () => {
@@ -69,6 +69,11 @@ test('Home in 3D counts the things the inventory files in each room, as Home doe
 test('until the inventory is read, Home in 3D leaves the count out', () => {
   const view = homeView(null)
   assert.equal(openingPlace('Test duo', view.rooms.length, view.things), 'Opening Test duo in 3D. 2 rooms.')
+})
+
+test('the editor on a computer leaves the inventory out of the rooms it asks for again and again', () => {
+  // Its panel counts the rooms' things itself (panelState).
+  assert.deepEqual(homeView(INVENTORY, false).rooms.map((room) => room.things), [null, null])
 })
 
 test('Home in 3D reads the inventory with the place and says the count once it comes', async () => {

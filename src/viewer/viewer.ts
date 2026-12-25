@@ -10842,11 +10842,13 @@ function lineUpReady(): void {
 // ─── Home in 3D (A24, 0013) ─────────────────────────────────────────────────
 
 /**
- * Home's model of the place. Its things are counted as Home counts them, the ones the inventory files in each room
- * (`homeThings`), once that is read. The world's own come from a matching job most places have never run.
+ * Home's model of the place. In Home in 3D its things are counted as Home counts them, the ones the inventory files in
+ * each room (`homeThings`), once that is read. The world's own come from a matching job most places have never run. The
+ * editor on a computer counts its rooms' things in its panel (panelState) and asks this model for rooms many times over
+ * (homeRooms), so it isn't given the inventory to file again on each ask.
  */
 function placeModel(): HomeModel {
-  const known = currentProject && world && placeInventory ? homeThings(currentProject, world, placeInventory) : null
+  const known = HOME_VIEW_ON && currentProject && world && placeInventory ? homeThings(currentProject, world, placeInventory) : null
   return homeModel(currentProject, world, [], known)
 }
 
