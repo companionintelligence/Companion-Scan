@@ -328,7 +328,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     const news: HTMLElement[] = []
     if (model.room.building) news.push(h(doc, 'span', '', {}, [model.buildingShape ? buildingShape(view.serverName) : buildingNews(view.serverName)]))
     if (model.room.waiting > 0) news.push(h(doc, 'span', '', {}, [waitingNews(view.serverName)]))
-    if (view.offline) news.push(h(doc, 'span', '', {}, [cantRead(view.serverName)]))
+    if (view.offline) news.push(h(doc, 'span', '', {}, [cantRead(view.serverName, model.things !== null)]))
     if (news.length) {
       parts.push(h(doc, 'p', 'fp-room-news', { id: 'room-page-news', role: 'status' }, [iconEl(doc, 'info'), h(doc, 'span', 'fp-room-news-lines', {}, news)]))
     }
