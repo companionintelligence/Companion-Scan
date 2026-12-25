@@ -399,7 +399,9 @@ async function main() {
   const onboarding: Onboarding = searchParams.get('onboarding') === '1' ? 'overlay'
     : searchParams.has('firstrun') ? 'first-run'
     // A helper's link asks its own question before the camera (askHelper), and nothing is theirs to set up here.
-    : searchParams.has('mock') || searchParams.get('onboarding') === '0' || helperProjectId !== null ? 'skip'
+    // Back from the editor to Place settings (markPlaceSettingsBack()) comes from a Home the first run had left.
+    : searchParams.has('mock') || searchParams.get('onboarding') === '0' || helperProjectId !== null
+      || searchParams.get('placeSettings') === '1' ? 'skip'
     : 'first-run'
   const firstRunWelcome = searchParams.get('firstrun') === 'welcome'
 
@@ -851,7 +853,11 @@ async function main() {
         body: JSON.stringify(update),
       }).catch(() => null),
       remove: (method, path) => fetch(apiUrl(path), { method, headers: noQueueHeaders() }).catch(() => null),
-      openEditor: (projectId) => openEditorOn(projectId),
+      // Back from the editor comes to the entry this marks. Home opens Place settings again there.
+      openEditor: (projectId) => {
+        markPlaceSettingsBack(projectId)
+        openEditorOn(projectId)
+      },
       // The Room page (0011): its jobs, notes and tag edits go as the editor's and the walk's do, never queued.
       post: (path, body) => fetch(apiUrl(path), {
         method: 'POST',
@@ -865,6 +871,8 @@ async function main() {
       savedNews: saved ? savedNews(saved) : null,
       photosFor3d: roomPhotos,
       placedFirst: takePlacedFirst(),
+      // After the takes that read `project=`: this one takes it off.
+      placeSettingsFirst: takePlaceSettingsFirst(),
       scanAgain: (name) => {
         walkKind = 'room'
         walkRoomName = name
@@ -5331,6 +5339,36 @@ function takeRoomFirst(): { projectId: string, roomId: string } | null {
   url.searchParams.delete('room')
   history.replaceState(history.state, '', url)
   return projectId ? { projectId, roomId } : null
+}
+
+/**
+ * Place settings opens the editor for what it doesn't edit on the phone (0005). The address of the entry the editor
+ * leaves from names the place and Place settings (`&project=<id>&placeSettings=1`), so Back from the editor loads Home
+ * with them and takePlaceSettingsFirst() opens the page again. `settings=1` is Settings' own (takeSettingsFirst()).
+ */
+function markPlaceSettingsBack(projectId: string): void {
+  const url = new URL(location.href)
+  url.searchParams.set('project', projectId)
+  url.searchParams.set('placeSettings', '1')
+  history.replaceState(history.state, '', url)
+  // A browser that keeps Home in its back-forward cache shows it again as it was left (Place settings open) without
+  // loading it. The mark comes off here then. Left on, the next reload would open this place's Place settings again.
+  addEventListener('pageshow', (event) => { if (event.persisted) takePlaceSettingsFirst() }, { once: true })
+}
+
+/**
+ * The place markPlaceSettingsBack() named, taken off the address with Place settings as it is read. Home has opened on
+ * it by then (resolveInitialProject()). Left on, `project=` would open that place again on every later reload (a walk's
+ * Finish, Try again, a sign-in) after the person had switched to another one. A reload shows Home.
+ */
+function takePlaceSettingsFirst(): { projectId: string } | null {
+  const url = new URL(location.href)
+  if (url.searchParams.get('placeSettings') !== '1') return null
+  const projectId = url.searchParams.get('project')
+  url.searchParams.delete('placeSettings')
+  url.searchParams.delete('project')
+  history.replaceState(history.state, '', url)
+  return projectId ? { projectId } : null
 }
 
 /**
