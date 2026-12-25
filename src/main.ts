@@ -136,6 +136,7 @@ import type { WalkKind } from './ui/fp/room-name.ts'
 import { destinationHold, openScansOnPhone, rowGoesLater, rowRefused, rowTooLarge } from './ui/fp/scans-on-phone.ts'
 import { fpFootprint, type FootprintRoom } from './ui/fp/footprint.ts'
 import { SETTINGS_COPY } from './ui/fp/settings-copy.ts'
+import { downloadFile, installDownloadLinks } from './ui/fp/download-file.ts'
 import { cantReach } from './ui/fp/share-copy.ts'
 import { ROOM_ANSWER_MS, rowRoom, SIGN_IN_WAIT, waitingRoomsOf, type ScanOutboxRecord, type UploadProgress } from './capture/scan-outbox.ts'
 import { nativePositions } from './geo/native-position.ts'
@@ -177,10 +178,10 @@ import type { WaitingScan } from './project/home-model.ts'
 import { roomForSave, type NewRoom } from './project/new-room.ts'
 import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
 import { HEADSET_STEPS, openHelp } from './ui/help-page.ts'
-import { apiBase, apiCredentials, apiUrl, appHasNoServer, captureSession, editorPath, isAndroidShell, isCapacitorShell, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionReady } from './shared/api-base.ts'
+import { apiBase, apiUrl, appHasNoServer, captureSession, editorPath, isAndroidShell, isCapacitorShell, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionReady } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
-import { downloadFile } from './shared/download-file.ts'
 import { announceScanUploaded, exportToGLB, onScanUploaded, type UploadOutcome } from './export/gltf'
+import { fetchPicture } from './shared/server-picture.ts'
 import { isServerSessionId } from './shared/session-id.ts'
 import { newClientId, newTakeId } from './shared/take-id.ts'
 import { acquireScannerRole } from './shared/scanner-lock.ts'
@@ -438,6 +439,7 @@ async function main() {
   mountStartPrivacyLink()
   // The models walks kept on this phone, when there are any (src/ui/kept-models.ts).
   mountKeptModels()
+  installDownloadLinks(document)
   // The iOS app's on-device splat solve (src/ar/splat-solve.ts). It runs its own camera in the native layer, needs no
   // Scan server and writes nothing here, so it is offered before anything below can return.
   void mountSplatSolveCard()
@@ -870,10 +872,9 @@ async function main() {
         walkRoomName = name
         homeWays.walk?.()
       },
-      // A link sends no header, so in a shell it carries a URL token for this scan, as the export's link does.
       download: (filename) => { void downloadFile(document, `/scans/${encodeURIComponent(filename)}`, { name: filename }) },
       share: (place, scanId, canEdit) => openShareSheet(place, scanId, canEdit),
-      loadPhoto: loadServerPhoto,
+      loadPhoto: (url) => fetchPicture(apiUrl(url)),
       firstFrame: (projectId, scanId) => readFirstFrame(projectId, scanId),
       roomTiles: (filename, placement) => readScanTiles(filename, placement),
       // A27f: a tripod capture kept on this phone shows as Carry on under Look around in 3D.
@@ -4800,7 +4801,7 @@ function setAutosaveStatus(text: string): void {
 function revealDownloadLink(uploadedFilename: string): void {
   const link = document.getElementById('export-download-link') as HTMLAnchorElement | null
   if (!link) return
-  // A link sends no header, so in a shell it carries a URL token for this scan, never the session (src/shared/url-token.ts).
+  // An app reads the file itself when this is pressed (src/ui/fp/download-file.ts).
   link.href = signedHref(`/scans/${encodeURIComponent(uploadedFilename)}`, '')
   // Hint the save-as name; same-origin, so the browser honours it.
   link.download = uploadedFilename
@@ -5296,16 +5297,6 @@ async function locationAllowed(): Promise<boolean> {
  * editorPath() is /editor on a server and the public site, which rewrite it, and /viewer.html in a native shell, which
  * has no rewrite and would show the scanner.
  */
-/** An object URL for a keyframe the place's inventory names (a thing's photo), or null when it can't be read. */
-async function loadServerPhoto(url: string): Promise<string | null> {
-  try {
-    const response = await fetch(apiUrl(url), { credentials: apiCredentials() })
-    return response.ok ? URL.createObjectURL(await response.blob()) : null
-  } catch {
-    return null
-  }
-}
-
 function openEditorOn(projectId: string | null, scanId: string | null = null, edit = false, view: Readonly<Record<string, string>> = {}): void {
   const query = new URLSearchParams()
   if (projectId) query.set('project', projectId)
@@ -5492,7 +5483,7 @@ function mountHomePage(): void {
     // Things in Home (A23, 0013).
     openThing: (thing) => homeScreen?.openThing(thing),
     checkThese: () => homeScreen?.openCheckThese(),
-    thingPhoto: (photo) => loadServerPhoto(photo.url),
+    thingPhoto: (photo) => fetchPicture(apiUrl(photo.url)),
   })
   if (models) home.element.querySelector('#home-body')?.prepend(models)
   home.extras.append(...kept)

@@ -110,11 +110,13 @@ import { nameRect, placeRoomMarks, type RoomMarkThing } from './room-marks'
 import { foundIn, howSure, LINE_UP_COPY, linedUpWith, lineUpTitle, measureWords, namedOn, placedByHand, positionFromStart, scaleWords, seenWhen, thingId, thingMoved, thingRemoved, thingsHere, thingWhere, VIEW_COPY, noneArrived, roomDidntOpen, roomsDidntOpen } from '../ui/fp/view-copy'
 import { askThingName } from '../ui/fp/walk-sheets'
 import { EDITOR_HINT_KEY, ROOM_VIEW_HINT_KEY } from '../shared/storage-keys'
+import { SERVER_PROBLEM_COPY, serverProblemText } from '../ui/fp/problem-copy'
 import { serverName } from '../ui/fp/sign-in-page'
 import { innerBackStack, type BackStack } from '../ui/fp/back-stack.ts'
 import type { ShareHost } from '../ui/fp/share.ts'
+import { downloadFile, installDownloadLinks } from '../ui/fp/download-file.ts'
 import { cantReach } from '../ui/fp/share-copy'
-import { showToast, type ToastOptions } from '../ui/fp/toast'
+import { showToast, type ToastHandle, type ToastOptions } from '../ui/fp/toast'
 import type { FootprintRoom, FootprintThing, PlacedRoom } from '../ui/fp/footprint'
 import { FOOTPRINT_TILE_M } from '../capture/footprint-tiles'
 import { scaleBarLabel, scaleBarNote } from './scale-bar'
@@ -255,11 +257,13 @@ import { heldNoteId, NOT_SENT_YET, NotesNotSent, type NoteNotSent } from './note
 import { askSheet } from '../ui/ask-sheet.ts'
 import { askText } from '../ui/ask-text.ts'
 import { openPortalSignIn } from '../ui/portal-sign-in-dialog.ts'
+import { loginAsks } from '../ui/server-setting.ts'
 import { conflictingFields } from '../world/patch-revision.ts'
 import { conflictCopy, readRefusalReply, type RefusalReply } from './edit-conflict.ts'
 import { EditBases } from './edit-bases.ts'
-import { signedHref, signedMediaUrl, signedWsUrl } from '../shared/url-token.ts'
-import { mountShellMenu } from './shell-menu'
+import { dropPicture, fetchPicture, freePicture, pictureUrl, showPicture } from '../shared/server-picture.ts'
+import { signedHref, signedWsUrl } from '../shared/url-token.ts'
+import { mountShellMenu, signInToServer } from './shell-menu'
 import { arrangeEditorLayout, keptSidebarTab, nameSidebarTab, SHEET_LAYOUT_QUERY } from './editor-layout'
 import { createHomePanel, panelTabs, TAB_WORDS, type HomePanel, type HomePanelHost, type PanelNote, type PanelTab } from './home-panel.ts'
 import { createPlaceOpening, type OpeningRoom } from './place-opening.ts'
@@ -331,6 +335,7 @@ mountKeptFrames()
 // Inside a native shell: the Scan server entry in the Account menu and a prompt when none is set. A splat made on
 // the phone is shown without a server (./solved-splat.ts).
 mountShellMenu(document, { askForServer: solvedSplatIdFrom(location.search) === null })
+installDownloadLinks(document, say)
 void refreshAccountChip()
 
 interface Label3D {
@@ -2067,7 +2072,13 @@ async function loadWorldProject(): Promise<void> {
   } catch (error) {
     if (gen !== worldGen) return
     console.error('[viewer] World load error:', error)
-    showWorldLoadFailure((error as { status?: number }).status, gen)
+    const { status } = error as { status?: number }
+    // A login in front of the server answers at once, so the words wait a moment for it, and change if it is slower. They
+    // don't wait for a silent server: until then the page counts as opening, with no Account menu to choose another one in.
+    const asks = loginAsks(status ?? 0)
+    const soon = await Promise.race([asks, delay(LOGIN_ANSWER_MS)])
+    if (gen === worldGen) showWorldLoadFailure(status, gen, soon === true)
+    if (soon === undefined) void asks.then((late) => { if (late && gen === worldGen) showWorldLoadFailure(status, gen, true) })
   } finally {
     if (gen === worldGen) {
       if (DESK_ON) {
@@ -2168,7 +2179,7 @@ function placeholderActions(placeholder: HTMLElement): HTMLElement {
  * with an alert (`failed`). `details` lists what each room's file got back under its Details.
  */
 function showPlaceholder(
-  text: string, hint: string, action?: { label: string; icon: IconName; run: () => void },
+  text: string, hint: string, action?: { label: string; icon?: IconName; run: () => void },
   more: { failed?: boolean; details?: ReadonlyArray<readonly [string, string]> } = {},
 ): void {
   const placeholder = document.getElementById('viewer-placeholder')
@@ -2185,7 +2196,7 @@ function showPlaceholder(
   const button = document.createElement('button')
   button.type = 'button'
   button.className = 'placeholder-action ed-btn is-fill'
-  button.innerHTML = `${icon(action.icon)}<span></span>`
+  button.innerHTML = `${action.icon ? icon(action.icon) : ''}<span></span>`
   button.querySelector('span')!.textContent = action.label
   button.addEventListener('click', action.run)
   actions.append(button)
@@ -2237,9 +2248,15 @@ function openScanner(): void {
 
 /** True while no Place is open because the one asked for could not be read: the left panel then lists nothing. */
 let worldLoadFailed = false
+const SIGN_IN_TO_OPEN = 'Sign in to open this Place'
+/** How long the words for a Place that did not load wait to hear whether a login asks for a sign-in. */
+const LOGIN_ANSWER_MS = 1000
 
-/** A Place that did not load says why in plain words, never the server's raw answer. */
-function showWorldLoadFailure(status: number | undefined, gen: number): void {
+/**
+ * A Place that did not load says why in plain words, never the server's raw answer. `signInAsked` is that a login in front
+ * of the server, not the server, asks for a sign-in (loginAsks).
+ */
+function showWorldLoadFailure(status: number | undefined, gen: number, signInAsked: boolean): void {
   // A place switched to whose record didn't come is not open either: `world` still holds the one left, which the panel
   // and search no longer show (placeIsRead).
   if (!placeIsRead()) {
@@ -2248,13 +2265,19 @@ function showWorldLoadFailure(status: number | undefined, gen: number): void {
     endHint(false)
     homePanel?.refresh()
   }
+  if (signInAsked) {
+    const why = serverProblemText({ kind: 'sign-in' }, roomServerName())
+    const signIn = (): void => signInToServer()
+    roomView?.failed(why, signIn)
+    return showPlaceholder(SIGN_IN_TO_OPEN, why, { label: SERVER_PROBLEM_COPY.signIn, run: signIn })
+  }
   if (roomView) {
     roomView.failed(status === 401 ? 'This server only shows it to people who are signed in.' : status === 403 ? 'This link cannot open this Place.' : status === 404 ? 'This Place is not on this server.' : status ? `The server answered ${status}.` : 'The Scan server did not answer.')
   }
   const retry = { label: 'Try again', icon: 'refresh' as const, run: () => void loadWorldProject() }
   if (status === 401 || status === 403) {
     showPlaceholder(
-      status === 401 ? 'Sign in to open this Place' : 'This link cannot open this Place',
+      status === 401 ? SIGN_IN_TO_OPEN : 'This link cannot open this Place',
       status === 401 ? 'This server only shows it to people who are signed in.' : 'Ask for a new share link, or sign in.',
     )
     void offerSignIn(gen)
@@ -2604,10 +2627,7 @@ const homePanelHost: HomePanelHost = {
   addRoom,
   scan: openAddRoom,
   more: roomMenu,
-  photo: async (photo) => {
-    const response = await fetch(withAccessToken(photo.url))
-    return response.ok ? URL.createObjectURL(await response.blob()) : null
-  },
+  photo: (photo) => fetchPicture(withAccessToken(photo.url)),
   tab: () => panelTab,
   openTab: (tab) => switchSidebarTab(tab),
 }
@@ -3981,7 +4001,7 @@ async function addFrameObservationLayers(
 
   // A frame set that arrives after its scan was unloaded (a Place switch) belongs to nothing on screen.
   if (loadedScans.get(scan.scanId)?.root !== root) return
-  const frameLayers = buildFrameLayers(scan.name, frames, (rgbUrl) => signedMediaUrl(rgbUrl, accessToken, 'folder'))
+  const frameLayers = buildFrameLayers(scan.name, frames, (rgbUrl, signal) => pictureUrl(rgbUrl, accessToken, signal))
   if (frameLayers) {
     scanFrameLayers.get(scan.scanId)?.dispose()
     scanFrameLayers.set(scan.scanId, frameLayers)
@@ -4669,18 +4689,18 @@ async function refreshFloorPlanPanel(scanId: string): Promise<void> {
   // A later read, or a Place switch, has superseded this one.
   if (gen !== worldGen || readNumber !== floorPlanReads) return
   const view = floorPlanPanelView(read)
-  // The drawing loads by itself, so in a shell its URL carries a URL token, asked for before any of this read is shown.
-  const svgSrc = view.planVersion !== null ? await signedMediaUrl(scanFilePath(floorPlanSvgUrl(scan, view.planVersion), scanAccess()), accessToken) : ''
-  if (gen !== worldGen || readNumber !== floorPlanReads) return
+  // An app reads the drawing itself (src/shared/server-picture.ts), and does so before any of this read is shown.
+  const drawing = view.planVersion !== null ? await pictureUrl(scanFilePath(floorPlanSvgUrl(scan, view.planVersion), scanAccess()), accessToken) : null
+  if (gen !== worldGen || readNumber !== floorPlanReads) return freePicture(drawing)
   status.textContent = view.status
   setText('floor-plan-stats', view.stats)
   showFloorPlanFiles(view.planVersion !== null && read.state === 'found'
-    ? { scan, version: view.planVersion, svgSrc, manifest: read.value }
+    ? { scan, version: view.planVersion, drawing, manifest: read.value }
     : null)
 }
 
-/** Show the drawing and its available downloads together, or clear the previous selection. */
-function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; svgSrc: string; manifest: FloorPlanManifest } | null): void {
+/** Show the drawing and its available downloads together, or clear the previous selection. `drawing` is null when it couldn't be read. */
+function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; drawing: string | null; manifest: FloorPlanManifest } | null): void {
   const review = document.getElementById('btn-floor-plan-review') as HTMLButtonElement | null
   if (review) {
     review.hidden = !plan || plan.manifest.units !== 'm' || !!accessToken || scansRefused
@@ -4725,10 +4745,10 @@ function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; svgSrc:
     }
   }
   if (!plan) {
-    image?.removeAttribute('src')
+    if (image) dropPicture(image)
     return
   }
-  if (image) image.src = plan.svgSrc
+  if (image) showPicture(image, plan.drawing)
   if (svgLink) {
     svgLink.href = authorize(floorPlanSvgUrl(plan.scan, plan.version))
     svgLink.setAttribute('download', floorPlanDownloadName(plan.scan, 'svg'))
@@ -6964,7 +6984,7 @@ function inventoryItems(scanId: string | null = null, edits: ResolvedEdits = res
 const showFrameTags = createFrameTagPanel(
   document.getElementById('frame-tags')!,
   (path, signal) => fetch(withAccessToken(path), { signal, cache: 'no-store', redirect: 'error' }),
-  path => signedMediaUrl(path, accessToken),
+  (path, signal) => pictureUrl(path, accessToken, signal),
   {
     // Confirm one object saves a thing, so somebody who can't change the place isn't offered the check.
     path: scanId => world && canEdit() ? '/worlds/' + encodeURIComponent(world.shareSlug) + '/photo-candidates/' + encodeURIComponent(scanId) : null,
@@ -8661,6 +8681,11 @@ const strips = mountToolStrips({
   },
   closeShape: () => void areaMeasure.close(),
   again: () => void askServer(),
+  // The page stays: it holds the edits that wait, which go once there is a sign-in.
+  signIn: () => signInToServer(() => {
+    void askServer()
+    saveRetry.now()
+  }),
 })
 
 /** How to look around is said on a first visit, until the view is first moved. */
@@ -9551,7 +9576,7 @@ async function connectServerEvents(): Promise<void> {
     } catch { /* malformed event — ignore */ }
   })
   ws.addEventListener('open', () => {
-    strips.trouble(false)
+    strips.trouble(null)
     saveRetry.now()
   })
   ws.addEventListener('close', () => {
@@ -9562,10 +9587,14 @@ async function connectServerEvents(): Promise<void> {
   })
 }
 
-/** Whether the server answers at all, asked once its event stream has closed. A proxy before it answers 502 or more for it. */
+/**
+ * Whether the server answers at all, asked once its event stream has closed. A proxy before it answers 502 or more for it.
+ * An app's stream never opens behind a Companion Hub's login (docs/operations/COMPANION_HUB.md), which is not said here:
+ * the server answers, and changes are saved.
+ */
 async function askServer(): Promise<void> {
   const status = await fetch(apiUrl('/health'), { cache: 'no-store' }).then((response) => response.status, () => 0)
-  strips.trouble(status === 0 || status >= 502)
+  strips.trouble(await loginAsks(status) ? 'sign-in' : status === 0 || status >= 502 ? 'away' : null)
 }
 
 function scheduleWorldRefresh(): void {
@@ -10013,8 +10042,7 @@ const photoInventory = createPhotoInventory({
   listedScans: () => (homePicked === null ? null : new Set((world?.scans ?? []).map((scan) => scan.scanId).filter(inRoomHere))),
   listShown: photosTabOpen,
   objects: photoObjects,
-  // One URL token for a session's folder of keyframes in a shell, as the frame textures use (src/shared/url-token.ts).
-  photoUrl: (rgbUrl) => signedMediaUrl(rgbUrl, accessToken, 'folder'),
+  photoUrl: (rgbUrl, signal) => pictureUrl(rgbUrl, accessToken, signal),
   canEdit,
   pickedId: () => (pickedPage() === 'thing' && selectedTransformTarget ? stableObjectId(selectedTransformTarget) : null),
   chosen: () => {
@@ -10081,6 +10109,7 @@ const photoInventory = createPhotoInventory({
   addTag: (scanId, position, where) => addUserObject(scanId, position, 'editor-photo', where),
 }, {
   list: document.getElementById('photos-list')!,
+  scroller: document.getElementById('sidebar-body'),
   summary: document.getElementById('photos-summary')!,
   filter: document.getElementById('photos-filter') as HTMLInputElement,
   viewer: document.getElementById('photo-viewer')!,
@@ -10571,10 +10600,8 @@ function roomPhoto(scans: readonly ScanManifest[]): Promise<string | null> {
   const read = async (): Promise<string | null> => {
     const answer = await fetch(withAccessToken(`${newest.frameSetUrl}?limit=1`))
     const first = answer.ok ? (await answer.json() as { frames?: FrameObservation[] }).frames?.[0] : undefined
-    const picture = first ? await fetch(withAccessToken(first.rgbUrl)) : null
-    if (!picture?.ok) return null
-    const url = URL.createObjectURL(await picture.blob())
-    roomPhotoUrls.push(url)
+    const url = first ? await fetchPicture(withAccessToken(first.rgbUrl)) : null
+    if (url) roomPhotoUrls.push(url)
     return url
   }
   const url = read().catch(() => null).then((found) => {
@@ -11164,8 +11191,10 @@ function roomMenu(room: PanelRoom): ReturnType<HomePanelHost['more']> {
 
 /** The room's 3D file, read as the view read it, so a link with a key gets it too. */
 async function downloadRoom(scan: ScanManifest): Promise<void> {
+  const path = `/scans/${encodeURIComponent(scan.filename)}`
+  if (isNativeShell()) return await downloadFile(document, scanFilePath(path, scanAccess()), { name: scan.filename, token: accessToken, say })
   try {
-    const response = await fetchScanFile(`/scans/${encodeURIComponent(scan.filename)}`)
+    const response = await fetchScanFile(path)
     if (!response.ok) throw new Error(String(response.status))
     const link = document.createElement('a')
     link.href = URL.createObjectURL(await response.blob())
@@ -11619,13 +11648,14 @@ function thingPage({ node, row }: PickedThing): PickedView {
 }
 
 /** A toast in the middle of what the panels leave of the view, over its tools. */
-function say(options: ToastOptions): void {
+function say(options: ToastOptions): ToastHandle {
   const dock = document.getElementById('view-dock')!
   // The phone's view and an open photo hide the tools. Measured then, the toast would sit above the top of the window: it
   // takes the phone's own place instead, at the foot of the screen.
-  const { element } = showToast(document, { ...(dock.getClientRects().length > 0 ? { above: dock } : {}), ...options })
+  const toast = showToast(document, { ...(dock.getClientRects().length > 0 ? { above: dock } : {}), ...options })
   const { left, right } = panels.cover()
-  element.style.setProperty('--ed-shift', `${(left - right) / 2}px`)
+  toast.element.style.setProperty('--ed-shift', `${(left - right) / 2}px`)
+  return toast
 }
 
 /** Says why something didn't save. */
@@ -12584,16 +12614,10 @@ async function placingPhoto(objectId: string): Promise<PlacingPhoto | null> {
   if (!activeProjectId) return null
   const rows = await readPlaceInventory(activeProjectId, (input, init) => fetch(withAccessToken(String(input)), init))
   const photo = rows?.find((row) => rowObjectId(row.id, row.scanId) === objectId)?.photo
-  if (!photo) return null
-  try {
-    const response = await fetch(withAccessToken(photo.url))
-    if (!response.ok) return null
-    const url = URL.createObjectURL(await response.blob())
-    roomPhotoUrls.push(url)
-    return { url, crop: photoCrop(photo, PLATE_PHOTO_PX, PHOTO_CROP_SHARE) }
-  } catch {
-    return null
-  }
+  const url = photo ? await fetchPicture(withAccessToken(photo.url)) : null
+  if (!photo || !url) return null
+  roomPhotoUrls.push(url)
+  return { url, crop: photoCrop(photo, PLATE_PHOTO_PX, PHOTO_CROP_SHARE) }
 }
 
 /**

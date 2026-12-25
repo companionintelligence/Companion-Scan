@@ -18,6 +18,7 @@
 import * as THREE from 'three'
 import type { FrameObservation } from '../world/types.ts'
 import { frameImageCorners, framePosed } from '../shared/frame-projection.ts'
+import { showPicture } from '../shared/server-picture.ts'
 
 /** How far in front of its camera a frustum is cut, and its photo drawn, metres. */
 export const FRUSTUM_DEPTH_M = 0.25
@@ -120,11 +121,12 @@ function pickMesh(frames: readonly FrameObservation[]): THREE.Mesh {
 }
 
 /**
- * Loads one image, downscaled to `width` pixels across (0 keeps its size), as a texture. Its URL is asked for now, when it
- * is loaded: in a shell it carries a URL token of a few minutes (src/shared/url-token.ts).
+ * Loads one image, downscaled to `width` pixels across (0 keeps its size), as a texture. Its address is asked for now,
+ * when it is loaded: an app reads the whole photo for it (src/shared/server-picture.ts).
  */
-async function loadPhotoTexture(photoUrl: () => Promise<string>, width: number): Promise<THREE.Texture> {
+async function loadPhotoTexture(photoUrl: () => Promise<string | null>, width: number): Promise<THREE.Texture> {
   const url = await photoUrl()
+  if (url === null) throw new Error('the photo could not be read')
   return new Promise((resolve, reject) => {
     const image = new Image()
     image.crossOrigin = 'anonymous'
@@ -145,7 +147,7 @@ async function loadPhotoTexture(photoUrl: () => Promise<string>, width: number):
       resolve(texture)
     }
     image.onerror = () => reject(new Error(`photo ${url} could not be read`))
-    image.src = url
+    showPicture(image, url)
   })
 }
 
@@ -156,28 +158,36 @@ function spread(count: number, limit: number): number[] {
   return [...Array(limit).keys()].map((i) => Math.floor(i * step))
 }
 
+/** A frame's photo as the browser can load it, or null when it couldn't be read. `signal` stops a read nobody waits for. */
+type PhotoUrl = (rgbUrl: string, signal: AbortSignal) => Promise<string | null>
+
+/** What stops a photo plane's fetch, for when the plane goes first. */
+const photoLoads = new WeakMap<THREE.Object3D, AbortController>()
+
 /** A photo plane whose texture is fetched the first time it is drawn. */
-function lazyPhotoPlane(frame: FrameObservation, url: () => Promise<string>, width: number, opacity: number, depthM = FRUSTUM_DEPTH_M): THREE.Mesh {
+function lazyPhotoPlane(frame: FrameObservation, photoUrl: PhotoUrl, width: number, opacity: number, depthM = FRUSTUM_DEPTH_M): THREE.Mesh {
   const material = new THREE.MeshBasicMaterial({ color: 0x223344, side: THREE.DoubleSide, transparent: true, opacity, depthWrite: false })
   const mesh = new THREE.Mesh(photoQuad(cornersInScan(frame, depthM)), material)
   mesh.name = `photo ${frame.frameId}`
   mesh.userData['frameId'] = frame.frameId
+  const loading = new AbortController()
+  photoLoads.set(mesh, loading)
   let requested = false
   mesh.onBeforeRender = () => {
     if (requested) return
     requested = true
-    void loadPhotoTexture(url, width).then((texture) => {
-      if (mesh.userData['disposed']) { texture.dispose(); return }
+    void loadPhotoTexture(() => photoUrl(frame.rgbUrl, loading.signal), width).then((texture) => {
+      if (loading.signal.aborted) { texture.dispose(); return }
       material.map = texture
       material.color.set(0xffffff)
       material.needsUpdate = true
-    }).catch((error) => console.warn('[frame-photos]', error))
+    }).catch((error) => { if (!loading.signal.aborted) console.warn(`[frame-photos] ${frame.frameId}`, error) })
   }
   return mesh
 }
 
 function disposeMesh(mesh: THREE.Mesh | THREE.LineSegments): void {
-  mesh.userData['disposed'] = true
+  photoLoads.get(mesh)?.abort()
   mesh.geometry.dispose()
   const material = mesh.material as THREE.Material & { map?: THREE.Texture | null }
   material.map?.dispose()
@@ -185,14 +195,13 @@ function disposeMesh(mesh: THREE.Mesh | THREE.LineSegments): void {
 }
 
 /**
- * The frame layers of one scan. `photoUrl` turns a frame's `rgbUrl` into one the browser can fetch (a URL token in a
- * shell, else the access token); it is asked when a photo is first drawn.
- * Returns null when no frame has a whole pose and an image size.
+ * The frame layers of one scan. `photoUrl` turns a frame's `rgbUrl` into one the browser can load; it is asked when a
+ * photo is first drawn. Returns null when no frame has a whole pose and an image size.
  */
 export function buildFrameLayers(
   scanName: string,
   allFrames: readonly FrameObservation[],
-  photoUrl: (rgbUrl: string) => Promise<string>,
+  photoUrl: PhotoUrl,
 ): FrameLayers | null {
   const frames = drawable(allFrames)
   if (frames.length === 0) return null
@@ -211,7 +220,7 @@ export function buildFrameLayers(
   photos.name = `${scanName} photos`
   for (const i of spread(frames.length, PHOTO_PLANE_LIMIT)) {
     const frame = frames[i]!
-    photos.add(lazyPhotoPlane(frame, () => photoUrl(frame.rgbUrl), PHOTO_TEXTURE_WIDTH, 0.9))
+    photos.add(lazyPhotoPlane(frame, photoUrl, PHOTO_TEXTURE_WIDTH, 0.9))
   }
 
   // The selected frame: a bright outline, and its photo at full size, drawn whatever the photos layer says.
@@ -257,7 +266,7 @@ export function buildFrameLayers(
       outline.renderOrder = 10
       frustums.add(outline)
       // Just in front of the plain photo plane, so the two never fight for the same pixels.
-      selected = lazyPhotoPlane(frame, () => photoUrl(frame.rgbUrl), 0, 1, FRUSTUM_DEPTH_M * 0.995)
+      selected = lazyPhotoPlane(frame, photoUrl, 0, 1, FRUSTUM_DEPTH_M * 0.995)
       selected.name = `${scanName} selected photo`
       selected.renderOrder = 5
       frustums.add(selected)

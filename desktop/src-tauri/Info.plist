@@ -4,6 +4,8 @@
 <dict>
 	<key>NSCameraUsageDescription</key>
 	<string>The desktop app does not record from the camera: scans are made with the phone and headset apps. macOS asks only if a scanner page in the app requests the camera, and the editor works the same if you refuse.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>The files you download from the editor, such as a floor plan or a 3D model, are saved in your Downloads folder.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>The scanner start page in the app asks for your location to note where a scan was made. The desktop editor works the same if you refuse.</string>
 </dict>

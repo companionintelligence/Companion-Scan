@@ -17,9 +17,12 @@
  */
 import * as THREE from 'three'
 import type { FactSource, FrameObservation, Vec3 } from '../world/types.ts'
+import { isNativeShell } from '../shared/api-base.ts'
 import { framesSeeing, projectToFrame, type FramePixel } from '../shared/frame-projection.ts'
 import { cameraHeadingDeg } from '../shared/pose-math.ts'
+import { dropPicture, freePicture, showPicture } from '../shared/server-picture.ts'
 import { thingTitle } from '../ui/fp/walk-copy.ts'
+import { nearPictures } from './near-pictures.ts'
 import { placeRoomMarks } from './room-marks.ts'
 import { OTHER_LABEL, TAG_MENU, thingCategoryFor, type ThingCategory } from '../shared/thing-categories.ts'
 
@@ -83,8 +86,11 @@ export interface PhotoInventoryHost {
    */
   listShown(): boolean
   objects(scanId: string): PhotoObject[]
-  /** A server path (`/sessions/…/kf-NNNNN.jpg`) as a URL the browser can fetch: in a shell, with a URL token of a few minutes. */
-  photoUrl(rgbUrl: string): Promise<string>
+  /**
+   * A server path (`/sessions/…/kf-NNNNN.jpg`) as an address an image can load, or null when it couldn't be read
+   * (src/shared/server-picture.ts). `signal` stops a read nobody waits for.
+   */
+  photoUrl(rgbUrl: string, signal?: AbortSignal): Promise<string | null>
   /** Whether names can be added. */
   canEdit(): boolean
   /** The picked thing's id, whose name stays bright on the photo. */
@@ -185,6 +191,8 @@ interface Elements {
   filter: HTMLInputElement
   /** The photo viewer panel. */
   viewer: HTMLElement
+  /** The box the list scrolls in. */
+  scroller?: HTMLElement | null
 }
 
 interface OpenPhoto {
@@ -212,6 +220,17 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
   let fade = 0
   /** Narrow the list to photos showing this object (a 3D selection), or to labels matching the filter text. */
   let focus: { scanId: string; objectId: string; label: string; evidence: boolean } | null = null
+  /** The list's pictures in an app, which holds in memory what it shows. */
+  const near = isNativeShell() ? nearPictures(elements.scroller ?? null, (path, signal) => host.photoUrl(path, signal)) : null
+  /** The open photo's picture. */
+  let picture: { image: HTMLImageElement; reading: AbortController } | null = null
+
+  function dropOpenPicture(): void {
+    if (!picture) return
+    picture.reading.abort()
+    dropPicture(picture.image)
+    picture = null
+  }
 
   const objectsWithPositions = (scan: PhotoScan) =>
     host.objects(scan.scanId).map((object) => ({ ...object, position: scanPosition(object.node, scan.root) }))
@@ -266,6 +285,7 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
       section.append(heading, grid)
       list.append(section)
     }
+    near?.drawn()
 
     elements.summary.replaceChildren()
     if (focus) {
@@ -290,10 +310,12 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     card.type = 'button'
     card.dataset['frameId'] = frame.frameId
     if (open?.frameId === frame.frameId) card.classList.add('active')
-    const image = el('img')
-    image.loading = 'lazy'
+    const image = near?.image(`${scan.scanId} ${frame.frameId}`, frame.rgbUrl) ?? el('img')
     image.decoding = 'async'
-    void host.photoUrl(frame.rgbUrl).then((url) => { image.src = url })
+    if (!near) {
+      image.loading = 'lazy'
+      void host.photoUrl(frame.rgbUrl).then((url) => showPicture(image, url))
+    }
     const names = [...new Set(tags.map((tag) => thingTitle(tag.object.label)))]
     card.title = names.length ? names.join(', ') : 'Nothing named in this photo'
     image.alt = `Photo ${frameNumber(frame.frameId) ?? ''}. ${card.title}`
@@ -319,6 +341,7 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     if (!open && elements.viewer.hidden) return
     open = null
     fade = 0
+    dropOpenPicture()
     elements.viewer.hidden = true
     elements.viewer.replaceChildren()
     host.frameShown(null, null)
@@ -339,7 +362,12 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     const image = kept ?? el('img')
     if (!kept) {
       image.dataset['frame'] = frame.frameId
-      void host.photoUrl(frame.rgbUrl).then((url) => { image.src = url })
+      dropOpenPicture()
+      const { signal } = (picture = { image, reading: new AbortController() }).reading
+      void host.photoUrl(frame.rgbUrl, signal).then((url) => {
+        if (signal.aborted) freePicture(url)
+        else showPicture(image, url)
+      })
       image.addEventListener('click', (event) => {
         const box = stage.getBoundingClientRect()
         if (!host.canEdit() || box.width <= 0 || box.height <= 0) return

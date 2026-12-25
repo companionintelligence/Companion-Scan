@@ -1,6 +1,7 @@
 /** Read-only image detections from a saved session. They have no measured depth
  * or persistent identity. An editor can separately review a multi-view estimate. */
 import type { PhotoCandidate } from '../shared/triangulate-sightings.ts'
+import { freePicture, showPicture } from '../shared/server-picture.ts'
 import { isServerSessionId } from '../shared/session-id.ts'
 import { keyframePath, SESSION_MAX_FRAMES } from './mac-splat-plan.ts'
 import { frameTagRevision, savedFrameTags, type QuestFrameTags } from '../shared/quest-frame-tags.ts'
@@ -24,7 +25,8 @@ interface PhotoReview {
 export function createFrameTagPanel(
   panel: HTMLElement,
   read: (path: string, signal: AbortSignal) => Promise<Response>,
-  photoUrl: (path: string) => Promise<string>,
+  /** A keyframe's address for an image to load, or null when it couldn't be read. `signal` stops a read nobody waits for. */
+  photoUrl: (path: string, signal: AbortSignal) => Promise<string | null>,
   review?: PhotoReview,
 ) {
   const summary = panel.querySelector<HTMLElement>('.frame-tags-summary')!
@@ -36,6 +38,8 @@ export function createFrameTagPanel(
   const labels = panel.querySelector<HTMLElement>('ol')!
   let active: string | null = null
   let request: AbortController | undefined
+  /** The photo on the stage, while it is being read. */
+  let photo: AbortController | undefined
   let frames: QuestFrameTags[] = []
   let position = 0
   let selected: { frame: number; detection: number } | null = null
@@ -131,6 +135,7 @@ export function createFrameTagPanel(
   function draw() {
     const frame = frames[position]
     if (!active || !frame) return
+    photo?.abort()
     previous.disabled = position === 0
     next.disabled = position === frames.length - 1
     counter.textContent = 'Frame #' + frame.index
@@ -172,8 +177,10 @@ export function createFrameTagPanel(
         stage.append(box)
       })
     }
-    void photoUrl(keyframePath(active, frame.index)).then(url => {
-      if (stage.contains(image)) image.src = url
+    const { signal } = photo = new AbortController()
+    void photoUrl(keyframePath(active, frame.index), signal).then(url => {
+      if (stage.contains(image)) showPicture(image, url)
+      else freePicture(url)
     }).catch(unavailable)
   }
 
@@ -192,6 +199,7 @@ export function createFrameTagPanel(
     selected = null
     if (!target) notify('')
     request?.abort()
+    photo?.abort()
     proposals.replaceChildren()
     active = null
     frames = []

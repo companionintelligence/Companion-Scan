@@ -5,14 +5,9 @@
  * The Hub puts its login in front of an app on Public web unless someone switches it off, and Scan's own sign-in is off
  * unless someone switches it on. The first tests are each row of those two switches, both ways in: a typed address, and
  * the Companion Account. The apps' own sheets and forms run in a fake DOM (tests/support/fake-dom.ts) against a stand-in
- * for the login, the server and the Portal. The last test is what a phone does once it has connected, with both switches
- * at their defaults: it saves, lists and opens a scan on the real server/main.ts, behind the same stand-in login.
- *
- * The stand-in login does what CI-Hub's AuthController.traefik() does for its Companion Scan app (Hub 0.3.25): a request
- * with no token is sent to the sign-in page (302), one with the Portal's token for this Hub passes, any other token gets
- * 401, and a preflight passes. Its own answers admit the desktop app's page and not the phones' (cors-origin.ts there), so
- * a phone's page can't read them. In Chromium 147 a redirect then looks like no answer, even with `redirect: 'manual'`,
- * and from the desktop app's page it is an opaque redirect. Capacitor's HTTP plugin has no such rule and reads the 302.
+ * for the login, the server and the Portal (tests/support/hub-login.ts). The last test is what a phone does once it has
+ * connected, with both switches at their defaults: it saves, lists and opens a scan on the real server/main.ts, behind the
+ * same stand-in login. The editor's own requests are in editor_hub_login.test.ts.
  *
  * Every address, name and token is made up. Run: node --no-warnings --test tests/unit/node/footprint_hub_login.test.ts
  */
@@ -24,201 +19,15 @@ import { createPageUploadQueue, type QueuedRequest } from '../../../src/page-upl
 import { serverProblem } from '../../../src/project/server-problem.ts'
 import { apiBase, apiUrl, isNativeShell, saveServerAddress, shellSessionToken } from '../../../src/shared/api-base.ts'
 import { lookAgain } from '../../../src/shared/portal-device-sign-in.ts'
-import { keepPortalSession } from '../../../src/shared/portal-session.ts'
-import { forgetDestination, startDestination } from '../../../src/shared/scan-destination.ts'
-import { installShellSession } from '../../../src/shared/shell-sign-in.ts'
+import { startDestination } from '../../../src/shared/scan-destination.ts'
 import { ADDRESS_COPY, openAddressSheet } from '../../../src/ui/fp/first-run.ts'
 import { openSettingsScreen } from '../../../src/ui/fp/settings-screen.ts'
-import { openSignInPage, SIGN_IN_COPY } from '../../../src/ui/fp/sign-in-page.ts'
+import { SIGN_IN_COPY } from '../../../src/ui/fp/sign-in-page.ts'
 import { readPlaceWorld } from '../../../src/ui/server-library.ts'
 import { CHECK_TEXT, checkServer, mountServerForm } from '../../../src/ui/server-setting.ts'
 import { startServer } from '../server/server_core_harness.ts'
-import { asDocument, FakeDocument, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
-
-const PORTAL = 'https://portal.example.org'
-const SCAN = 'https://scan.example.org'
-const SIGN_IN_PAGE = `https://hub.example.org/api/auth/edge-sso?redirect=${encodeURIComponent(SCAN)}`
-const HUB = 'urn:ci:device:hub-1'
-
-/** An access token as the Portal addresses one to a Hub. Its signature is not real, and neither the app nor a Scan server with sign-in off checks it. */
-const TOKEN = [{ alg: 'ML-DSA-65' }, { aud: ['companion-unity-scan', HUB], azp: 'companion-unity-scan', name: 'Ada' }]
-  .map((part) => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.') + '.made-up'
-
-/** The origin of each app's page. */
-const PAGE = { android: 'https://localhost', ios: 'capacitor://localhost', desktop: 'tauri://localhost' } as const
-type App = keyof typeof PAGE
-
-/** What answers behind the login. */
-type Scan = (path: string, init: { method: string, headers: Headers, body?: ArrayBuffer }) => Promise<Response>
-
-/** The two switches, and the app. */
-interface Setting { login: boolean, signIn: boolean, app: App, scan?: Scan }
-
-interface Asked { path: string, token: string | null, by: 'page' | 'native' }
-interface NativeCall { url: string, method: string, headers: Record<string, string>, disableRedirects?: boolean }
-
-const bearer = (headers: Headers): string | null => /^Bearer (.+)$/.exec(headers.get('authorization') ?? '')?.[1] ?? null
-
-/** Scan's own answers to the checks the apps make, for every page. */
-const standInScan = (signIn: boolean): Scan => async (path, { method, headers }) => {
-  const say = (status: number, body: unknown) => Response.json(body, {
-    status,
-    headers: { 'access-control-allow-origin': headers.get('origin') ?? '*', 'access-control-allow-headers': 'authorization' },
-  })
-  if (method === 'OPTIONS') return say(200, {})
-  if (path === '/health') return say(200, { status: 'ok', model: 'made-up' })
-  if (path === '/authenticate/status') return say(200, { enabled: signIn })
-  if (path !== '/authenticate/whoami' || !signIn) return say(404, { error: 'Not Found' })
-  return bearer(headers) === TOKEN ? say(200, { sub: 'made-up-user', name: 'Ada' }) : say(401, { error: 'Not signed in' })
-}
-
-/** One Hub with its Scan server, and the device in front of them. */
-class World {
-  /** What reached the Hub for Scan. */
-  readonly asked: Asked[] = []
-  /** Requests to any address but Scan's and the Portal's. A followed redirect would be one. */
-  readonly strayed: string[] = []
-  readonly storage = new Map<string, string>()
-  readonly app: App
-  offline = false
-  private readonly login: boolean
-  private readonly scan: Scan
-
-  constructor({ login, signIn, app, scan = standInScan(signIn) }: Setting) {
-    this.login = login
-    this.app = app
-    this.scan = scan
-  }
-
-  /** The Hub's answer. `origin` is the page's, or null for the app's own HTTP. */
-  private async hub(request: Request, origin: string | null): Promise<Response> {
-    const { pathname, search } = new URL(request.url)
-    const token = bearer(request.headers)
-    this.asked.push({ path: pathname, token, by: origin === null ? 'native' : 'page' })
-    if (this.login && token !== TOKEN) {
-      const headers: Record<string, string> = origin === PAGE.desktop ? { 'access-control-allow-origin': origin } : {}
-      if (token) return new Response(null, { status: 401, headers })
-      return new Response(null, { status: 302, headers: { ...headers, location: SIGN_IN_PAGE } })
-    }
-    const headers = new Headers(request.headers)
-    if (origin !== null) headers.set('origin', origin)
-    const body = request.method === 'GET' ? undefined : await request.arrayBuffer()
-    return this.scan(pathname + search, { method: request.method, headers, ...(body ? { body } : {}) })
-  }
-
-  private portal(request: Request): Response {
-    const listed = bearer(request.headers) === TOKEN && new URL(request.url).searchParams.get('slug') === 'ci-web-xr-scan'
-    return Response.json({ apps: listed ? [{ url: SCAN, deviceName: 'scan', resource: HUB, reach: 'public' }] : [] })
-  }
-
-  /** Whether the server lets this page send the request, asked first as a browser asks (a preflight). */
-  private async mayAsk(request: Request, origin: string): Promise<boolean> {
-    const names = [...request.headers.keys()].filter((name) => name !== 'accept'
-      && !(name === 'content-type' && /^(multipart\/form-data|text\/plain)/.test(request.headers.get(name)!)))
-    if (names.length === 0 && ['GET', 'POST'].includes(request.method)) return true
-    const headers = new Headers({
-      origin, 'access-control-request-method': request.method, 'access-control-request-headers': names.join(','),
-    })
-    const reply = await this.scan(new URL(request.url).pathname, { method: 'OPTIONS', headers })
-    const allowed = (reply.headers.get('access-control-allow-headers') ?? '').toLowerCase().split(/\s*,\s*/)
-    return reply.ok && reply.headers.get('access-control-allow-origin') === origin && names.every((name) => allowed.includes(name))
-  }
-
-  /** The page's fetch. An answer that doesn't admit the page is a failed request to it. */
-  async fetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
-    const request = new Request(input, init)
-    const failed = new TypeError('Failed to fetch')
-    const { origin } = new URL(request.url)
-    if (this.offline) throw failed
-    if (origin === PORTAL) return this.portal(request)
-    if (origin !== SCAN) {
-      this.strayed.push(request.url)
-      throw failed
-    }
-    const page = PAGE[this.app]
-    if (!await this.mayAsk(request, page)) throw failed
-    const answer = await this.hub(request, page)
-    if (answer.headers.get('access-control-allow-origin') !== page) throw failed
-    if (answer.status !== 302) return answer
-    if (request.redirect === 'manual') return Object.defineProperty(Response.error(), 'type', { value: 'opaqueredirect' })
-    if (request.redirect === 'follow') this.strayed.push(answer.headers.get('location')!)
-    throw failed
-  }
-
-  /** Capacitor's HTTP plugin. It reads any answer, and follows a redirect unless it is told not to. */
-  async request(call: NativeCall): Promise<{ status: number, data: unknown }> {
-    const request = new Request(call.url, { method: call.method, headers: call.headers })
-    const { origin } = new URL(request.url)
-    if (origin === PORTAL) return { status: 200, data: await this.portal(request).json() }
-    if (origin !== SCAN || this.offline) {
-      if (origin !== SCAN) this.strayed.push(call.url)
-      throw new Error('Unable to resolve host')
-    }
-    const answer = await this.hub(request, null)
-    if (answer.status !== 302 || call.disableRedirects) return { status: answer.status, data: await answer.text() }
-    this.strayed.push(answer.headers.get('location')!)
-    return { status: 200, data: '<!doctype html><title>Sign in</title>' }
-  }
-}
-
-let world: World
-const nodeFetch = globalThis.fetch
-const history = new FakeHistory()
-
-/** Opens the app on a device in front of `setting`'s Hub, with nothing stored and the shell's own fetch around the page's. */
-function open(setting: Setting): FakeDocument {
-  world = new World(setting)
-  forgetDestination()
-  const { storage, app } = world
-  // `undefined` takes the name away: the app reads which shell it is in from what the page has at all.
-  const stand = (name: string, value: unknown) => {
-    if (value === undefined) Reflect.deleteProperty(globalThis, name)
-    else Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
-  }
-  stand('window', { history, addEventListener: history.addEventListener.bind(history) })
-  stand('localStorage', {
-    getItem: (key: string) => storage.get(key) ?? null,
-    setItem: (key: string, value: string) => { storage.set(key, value) },
-    removeItem: (key: string) => { storage.delete(key) },
-  })
-  stand('__TAURI_INTERNALS__', app === 'desktop' ? {} : undefined)
-  stand('Capacitor', app === 'desktop' ? undefined : {
-    isNativePlatform: () => true,
-    getPlatform: () => app,
-    Plugins: { CapacitorHttp: { request: (call: NativeCall) => world.request(call) } },
-  })
-  if (globalThis.fetch === nodeFetch) {
-    globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => world.fetch(input, init)) as typeof fetch
-    installShellSession()
-  }
-  const doc = new FakeDocument()
-  Object.assign(doc.defaultView!, { location: { origin: PAGE[app] } })
-  return doc
-}
-
-/** A sign-in with Companion Account that the person has approved at the Portal, kept as the app keeps one. */
-async function approve(): Promise<void> {
-  assert.ok(await keepPortalSession({
-    portal: PORTAL, accessToken: TOKEN, refreshToken: 'made-up-refresh', expiresAt: Date.now() + 3_600_000, device: HUB, scan: null, account: 'Ada',
-  }))
-}
-
-/** Lets what a press started run on until `done`, or for as long as a stand-in's answers can take. */
-async function settle(done?: () => boolean): Promise<void> {
-  const until = Date.now() + 20_000
-  for (let turn = 0; done ? !done() && Date.now() < until : turn < 25; turn += 1) {
-    await new Promise((resolve) => { if (done) setTimeout(resolve, 5); else setImmediate(resolve) })
-  }
-  history.flush()
-}
-
-const labels = (inside: FakeElement): string[] => inside.querySelectorAll('button').map((one) => one.textContent)
-
-function press(inside: FakeElement, label: string): void {
-  const button = inside.querySelectorAll('button').find((one) => one.textContent === label)
-  assert.ok(button, `${label} is one of ${labels(inside).join(', ')}`)
-  button.click()
-}
+import { asDocument, type FakeDocument, type FakeElement } from '../../support/fake-dom.ts'
+import { approve, connectWithAccount, labels, nodeFetch, open, press, SCAN, settle, TOKEN, world, type Scan } from '../../support/hub-login.ts'
 
 /** What a phone or a headset shows once Connect is pressed on a typed address. */
 interface Shown { connected: string | null, title: string, error: string | null, text: string, buttons: string[] }
@@ -248,24 +57,6 @@ async function typeTheAddress(doc: FakeDocument): Promise<{ shown: Shown, sheet:
     sheet,
     companion: () => companion,
   }
-}
-
-/** Sign in with Companion Account on a phone: approved already, so the page shows the server it found, and Connect is pressed. */
-async function connectWithAccount(doc: FakeDocument): Promise<string | null> {
-  await approve()
-  let connected: string | null = null
-  const page = openSignInPage({
-    doc: asDocument(doc),
-    onConnected: async (server) => { connected = server.origin },
-    onTypeAddress: () => undefined,
-    onNoServer: () => undefined,
-  })
-  await settle(() => doc.body.querySelector('.fp-found') !== null)
-  press(doc.body.querySelector('.fp-found')!, SIGN_IN_COPY.connect)
-  await settle(() => connected !== null || doc.body.querySelector('.fp-signin-error button') !== null)
-  page.close()
-  await settle()
-  return connected
 }
 
 const ROWS = [

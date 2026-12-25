@@ -5545,6 +5545,8 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .photo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 4px 16px 12px; }
 .page-viewer .photo-card { position: relative; aspect-ratio: 1; padding: 0; border: 0; border-radius: 8px; background: var(--card); overflow: hidden; cursor: pointer; }
 .page-viewer .photo-card img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* An app reads a photo before its image has an address (src/shared/server-picture.ts). Its words show only once there is no photo. */
+.page-viewer :is(.photo-card, .pv-stage, .frame-tags-stage) img:not([src]) { color: transparent; }
 .page-viewer .photo-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .page-viewer .photo-card.active { outline: 2px solid var(--primary); outline-offset: 2px; }
 

@@ -14,6 +14,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Companion Scan Editor",
         "url": "viewer.html",
         "width": 1440,

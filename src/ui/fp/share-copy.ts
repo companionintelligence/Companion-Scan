@@ -120,6 +120,14 @@ export function fileFailed(server: string): string {
   return `${server} couldn't make the file. Try again.`
 }
 
+/** What an app says while it saves a file of the server (./download-file.ts). */
+export const DOWNLOAD_COPY = {
+  preparing: 'Preparing file…',
+  started: 'Download started.',
+  inBrowser: 'This file is too large for the app. Your browser downloads it.',
+  notShared: 'Couldn\'t share the file. Try again.',
+} as const
+
 // ── Ask an AI about Home (A30) ──────────────────────────────────────────────────
 
 export const ASK_COPY = {
