@@ -152,7 +152,7 @@ import { mountHome, type Home } from './ui/fp/home.ts'
 import { createHomeScreen, type HomeScreen, type PlacedFirst } from './ui/fp/home-screen.ts'
 import type { WayId } from './ui/fp/home-copy.ts'
 import { serverName } from './ui/fp/sign-in-page.ts'
-import { mountCamera, eventToast, walkThings, type CameraHandlers, type CameraHud } from './ui/fp/camera.ts'
+import { mountCamera, eventToast, resultTapCloses, walkThings, type CameraHandlers, type CameraHud } from './ui/fp/camera.ts'
 import { WALK_COPY, addedToast, discardBody, removedToast, sendingStopped, thingTitle } from './ui/fp/walk-copy.ts'
 import { nameCategory, walkThingGroups } from './ui/fp/walk-things.ts'
 import { askLeaveScan, askThingName, mountWalkMore, openSendingSheet, openThingCard, openThingsSheet, type ThingsSheetDeps, type WalkMore } from './ui/fp/walk-sheets.ts'
@@ -4627,12 +4627,11 @@ function mountCameraHud(): void {
     bubble: (keys) => walkActions.bubble(keys),
     cancelAdding: () => walkActions.cancelAdding(),
   })
-  // A server action can populate this panel before the first camera result.
-  // Bind once for both sources and leave taps in the scrollable body alone.
+  // A server action can populate this panel before the first camera result. Bind once for both sources: a photo's
+  // result closes on any tap, as its hint says. A server action's leaves taps in its scrollable body alone.
   const dialog = document.getElementById('infer-dialog')
-  const body = document.getElementById('infer-dialog-body')
   dialog?.addEventListener('click', event => {
-    if (event.target instanceof Node && !body?.contains(event.target)) hideInferDialog()
+    if (resultTapCloses(dialog, event.target)) hideInferDialog()
   })
 }
 
@@ -5934,11 +5933,9 @@ function showInferDialog(dets: WorldDetection[]): void {
     body.appendChild(row)
   }
 
-  // Add a "tap to dismiss" hint at the bottom
-  const hint = document.createElement('div')
-  hint.className = 'scan-signal-hint'
-  hint.textContent = 'tap to dismiss'
-  body.appendChild(hint)
+  // "tap to dismiss", in the header: at the end of the list it scrolled out of view or sat under the toast.
+  const hint = document.getElementById('infer-dialog-hint')
+  if (hint) hint.hidden = false
 
   dialog.classList.add('visible')
 
@@ -6007,6 +6004,9 @@ function showProcessingResult(result: { action: string; result: string }): void 
   if (!dialog || !body || !title) return
 
   title.textContent = `Server: ${result.action}`
+  // A server action's result is read, not dismissed by a tap in it: no hint.
+  const hint = document.getElementById('infer-dialog-hint')
+  if (hint) hint.hidden = true
   // textContent: the text is built from scan labels, which are model output and may carry markup.
   const text = document.createElement('div')
   text.className = 'scan-signal-text'

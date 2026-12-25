@@ -1836,6 +1836,8 @@ body.page-scan.is-recording-person #scan-more-btn::after {
 .page-scan .scan-signal-desc { color: rgba(255,255,255,0.55); font-size: 12px; line-height: 1.4; margin: 0; }
 .page-scan .scan-signal-pos { color: rgba(255,255,255,0.25); font-size: 10px; font-family: monospace; }
 .page-scan .scan-signal-hint { text-align: center; padding: 6px 0 2px; color: rgba(255,255,255,0.25); font-size: 10px; }
+/* The photo's result says it in its header, beside Close, where the list's scroll and the toast leave it in view. */
+.page-scan #infer-dialog-hint { margin-left: auto; padding: 0 4px; color: rgba(255, 255, 255, 0.6); }
 .page-scan .scan-signal-text { color: rgba(255,255,255,0.8); font-size: 13px; line-height: 1.6; white-space: pre-wrap; }
 
 /* ===== COMPONENT: scan-geo-marker (Leaflet divIcons) ===== */
