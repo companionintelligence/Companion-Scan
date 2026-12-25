@@ -323,6 +323,40 @@ test.describe('Settings', () => {
   })
 })
 
+test.describe('Settings behind a Companion Hub\'s login', () => {
+  // The page's service worker would send the reload itself, past the login that is stood in for here.
+  test.use({ serviceWorkers: 'block' })
+
+  test('a browser asks with its cookie. Once that session ends, Home and Settings say so and Sign in loads the page through the login', async ({ page, context, baseURL }) => {
+    await scanServer(page)
+    const site = new URL(baseURL!).origin
+    const login = 'https://hub.example.invalid/sign-in'
+    // The login is in front of every path of the site. A request with its cookie passes, and any other is sent to its page.
+    await page.route((url) => url.origin === site, (route) => (
+      route.request().headers()['cookie']?.includes('made-up-hub-session') ? route.fallback() : route.fulfill({ status: 302, headers: { location: login } })
+    ))
+    await context.addCookies([{ name: 'made-up-hub-session', value: '1', url: site }])
+    await openHome(page)
+    await openSettings(page)
+    const server = settings(page).locator('.fp-set-server')
+    await expect(server.locator('.fp-pill')).toHaveText('Connected')
+    await settings(page).locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
+
+    await context.clearCookies()
+    // Home reads its server again when the browser is back online.
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    const card = page.locator('.fp-home-banner')
+    await expect(card).toContainText('localhost asks you to sign in again.', { timeout: 15_000 })
+    await expect(card.getByRole('button')).toHaveText(['Sign in'])
+    await openSettings(page)
+    await expect(server).toContainText('localhost asks you to sign in again.')
+    await expect(row(page, 'Try again')).toHaveCount(0)
+    const again = page.waitForRequest((request) => request.url() === login && request.isNavigationRequest())
+    await row(page, 'Sign in').click()
+    await again
+  })
+})
+
 test.describe('Appearance', () => {
   test.use({ colorScheme: 'dark' })
   test.setTimeout(90_000)

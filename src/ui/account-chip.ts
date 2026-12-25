@@ -21,6 +21,8 @@ export interface AccountFacts {
   /** A native shell, where the Portal sign-in with a code is offered. */
   shell: boolean
   whoami: WhoAmI
+  /** The Scan server in use, as an origin. Empty for none set, and in a browser. */
+  server: string
   /** The Companion Portal sign-in the shell holds: who, and the Scan server it found (null for none). */
   portal: { account: string | null; scan: string | null } | null
 }
@@ -40,13 +42,17 @@ export type AccountState =
  * server that does not take its token. The account screen a shell opens then still shows that sign-in, and offers the
  * server's own. Sign-in off at the server (404) is hidden: nothing to sign in to, as the editor removes its chip.
  *
+ * One sign-in counts there all the same: a shell's Portal sign-in for the very server in use. Its token goes with every
+ * request to that server, and a Companion Hub's login in front of the server lets the app in by it
+ * (docs/operations/COMPANION_HUB.md, "How the apps reach Scan on a Hub"). So the person sees whose it is, and can end it.
+ *
  * Only where whoami gave no answer, or a shell has no server set to ask, does a shell show the Portal sign-in it holds:
  * signed in, or no Scan server found when the sign-in found none.
  */
-export function accountState({ shell, whoami, portal }: AccountFacts): AccountState {
+export function accountState({ shell, whoami, server, portal }: AccountFacts): AccountState {
   if (typeof whoami === 'object' && whoami !== null) return { state: 'signed-in', account: whoami.account }
   if (whoami === 'signed-out') return { state: 'signed-out' }
-  if (whoami === 'off') return { state: 'hidden' }
+  if (whoami === 'off') return shell && portal?.scan && portal.scan === server ? { state: 'signed-in', account: portal.account } : { state: 'hidden' }
   // A browser signs in at its own server. With no server, or no answer, there is nothing to offer.
   if (!shell) return { state: 'hidden' }
   if (portal) return portal.scan === null ? { state: 'no-server', account: portal.account } : { state: 'signed-in', account: portal.account }
@@ -99,7 +105,7 @@ export async function readAccountState(fetchFn?: typeof fetch): Promise<AccountS
     const session = portalSession()
     if (session) portal = { account: session.account ?? null, scan: session.scan }
   }
-  return accountState({ shell, whoami: await readWhoAmI(fetchFn), portal })
+  return accountState({ shell, whoami: await readWhoAmI(fetchFn), server: apiBase(), portal })
 }
 
 /** The part of the page the state is kept on: enough for a test to pass a stand-in. */
