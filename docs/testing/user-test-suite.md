@@ -74,9 +74,12 @@ colour-blob scene.
 - MCP HTTP 503: the device controller is unavailable; do not classify it as an app
   camera failure until the device MCP is reachable again.
 
-The app now rejects nearly uniform captured frames before inference and gives the
-Chrome-reopen recovery message. This is an additional guard, not a replacement for
-the visual pre-capture check above.
+The app rejects nearly uniform captured frames before inference. A dark one, such as
+a covered lens, leaves only the coach's "Too dark to scan. Turn on a light." and any
+other says "Couldn’t identify objects in this photo". Neither says the camera is
+unavailable, because a frame did arrive: the console logs `Camera frame is uniform`
+for both (`tests/unit/node/uniform_frame_status.test.ts`). This is an additional guard,
+not a replacement for the visual pre-capture check above.
 
 ## Fast Paths
 
