@@ -3565,7 +3565,9 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
     // selected in the old one — the root itself for a whole-scan selection, since
     // its objectId is scan.scanId same as before.
     const match = findObjectByTargetId(root, reselectId)
-    if (match) selectEditableObject(match, false)
+    // The full file taking the preview's place puts back the editor's own pick of the scan the place opened on. That
+    // stays nobody's pick (openingScanId).
+    if (match) selectEditableObject(match, false, match === root && openingScanId === scan.scanId)
     else clearSelection()
   }
   // Lifted objects belong to the scan, not to the selection: a world of rooms
@@ -5433,6 +5435,10 @@ async function refreshPanopticPanel(scanId: string): Promise<void> {
   if (scanId === openingScanId) {
     status.textContent = scanPanelIdleText.get('panoptic-objects-status') ?? ''
     if (reasons) reasons.textContent = ''
+    // Its placed objects are still drawn, a re-lift's too. The Things list still hears what the probe found.
+    void ensureScanPanopticLayer(scanId).catch((e: unknown) => {
+      console.warn('[viewer] panoptic layer attach failed:', e)
+    })
     return
   }
 
@@ -5964,11 +5970,14 @@ function renderSplatList(): void {
   }
 }
 
-/** Picks a thing. Its page opens unless the editor is only putting its own record back (`open` false). */
-function selectEditableObject(obj: THREE.Object3D, open = true): void {
+/**
+ * Picks a thing. Its page opens unless the editor is only putting its own record back (`open` false). `byOpening`: what
+ * is put back is the root of the scan the editor picked itself as the place opened, which stays nobody's pick.
+ */
+function selectEditableObject(obj: THREE.Object3D, open = true, byOpening = false): void {
   const scan = scanForObject(obj)
   selectedScanId = scan?.manifest.scanId ?? null
-  openingScanId = null
+  openingScanId = byOpening ? selectedScanId : null
   void showFrameTags(scan?.manifest.sessionId ?? null, scan?.manifest.scanId)
   // With the Photos tab open, a thing picked in 3D narrows it to the photos that show that thing.
   if (scan && photosTabOpen()) {

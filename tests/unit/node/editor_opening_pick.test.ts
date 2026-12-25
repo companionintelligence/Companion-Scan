@@ -44,7 +44,13 @@ function editor() {
     const later = async () => {}
     const [refreshQualityPanel, refreshLingBotMapPanel, refreshFloorPlanPanel, refreshSplatLayerPanel] = Array(4).fill(later)
     const PLACE_COMPOSER_ENABLED = false
-    const ensureScanPanopticLayer = async () => null
+    const probed = []
+    const ensureScanPanopticLayer = async (id) => { probed.push(id); return null }
+    const scanForObject = () => ({ manifest: { scanId: 'kitchen-1140', sessionId: null } })
+    const showFrameTags = later
+    const photosTabOpen = () => false
+    const pickPage = noop
+    const macSplatPanel = null
     const placementVerdictFor = () => ({ block: 'not-attempted', headline: 'Nothing has looked for things in this scan yet.', detail: '' })
     const placementVerdictOf = () => null
     const hasNoModel = () => false
@@ -53,8 +59,11 @@ function editor() {
     ${viewerFunction('refreshPanopticPanel', 'async function')}
     ${viewerFunction('selectScan')}
     ${viewerFunction('keepSelection')}
+    ${viewerFunction('selectEditableObject')}
     return {
       pick: (id, byOpening) => { selectScan(id, true, byOpening); return refreshPanopticPanel(id) },
+      // The scan's full file takes its preview's place: integrateScanRoot puts the picked root back.
+      putBack: (byOpening) => selectEditableObject(loadedScans.get('kitchen-1140').root, false, byOpening),
       // A Place read again: initWorldScene lets go of the scan and its geometry. The reload picks the scan again before
       // its geometry is back, which keepSelection keeps once it is.
       reread: (byOpening) => {
@@ -69,9 +78,12 @@ function editor() {
         return refreshPanopticPanel(pick)
       },
       opening: () => openingScanId,
+      probed: () => probed,
     }`)
   return { status, ...(run(fake, IDLE) as {
     pick(id: string, byOpening?: boolean): Promise<void>
+    putBack(byOpening: boolean): void
+    probed(): string[]
     reread(byOpening: (pick: string, opening: string | null) => boolean): Promise<void>
     opening(): string | null
   }) }
@@ -82,6 +94,18 @@ test('the scan the place opens on leaves Placed objects saying to pick one', asy
   await view.pick('kitchen-1140', true)
   assert.equal(view.opening(), 'kitchen-1140')
   assert.equal(view.status.textContent, IDLE)
+  // Its placed objects are drawn all the same. The Things list hears the probe.
+  assert.deepEqual(new Set(view.probed()), new Set(['kitchen-1140']))
+})
+
+test('the scan\'s full file taking its preview\'s place leaves the opening\'s pick nobody\'s', async () => {
+  assert.match(viewerFunction('integrateScanRoot'), /selectEditableObject\(match, false, match === root && openingScanId === scan\.scanId\)/)
+  const view = editor()
+  await view.pick('kitchen-1140', true)
+  view.putBack(true)
+  assert.equal(view.opening(), 'kitchen-1140')
+  view.putBack(false)
+  assert.equal(view.opening(), null)
 })
 
 test('once someone picks that scan, Placed objects speaks of it', async () => {
@@ -96,7 +120,8 @@ test('the opening picks with byOpening, Scan layers leaves that pick out and a t
   assert.match(VIEWER, /else if \(newest\) selectScan\(newest\.scanId, true, true\)/)
   assert.match(VIEWER, /selectedScan: \(\) => \(selectedScanId && selectedScanId !== openingScanId \?/)
   const pickThing = viewerFunction('selectEditableObject')
-  assert.match(pickThing, /openingScanId = null/)
+  assert.match(pickThing, /^function selectEditableObject\(obj *, open = true, byOpening = false\)/)
+  assert.match(pickThing, /openingScanId = byOpening \? selectedScanId : null/)
 })
 
 test('a Place read again leaves the scan it opened on nobody\'s pick', async () => {
