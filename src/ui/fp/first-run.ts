@@ -456,7 +456,12 @@ export function openAddressSheet(options: AddressSheetOptions): SheetHandle {
       return
     }
     // The busy Connect stays up while what the server builds is read; the sheet goes as Your first room comes up.
-    await options.onConnected(server, sheet)
+    try {
+      await options.onConnected(server, sheet)
+    } finally {
+      // A next page that failed or never came up leaves the sheet open: it is an ordinary sheet again, which Back closes.
+      if (sheet.open) lock(false)
+    }
   }
   connect.addEventListener('click', () => { void submit() })
   field.input.addEventListener('keydown', (event) => {
