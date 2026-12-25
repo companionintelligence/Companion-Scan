@@ -765,6 +765,45 @@ test('a toast over two open sheets goes in the top one, then the one under it an
   assert.equal(p.fakeDoc.querySelectorAll('.fp-toast-host').length, 0)
 })
 
+test('a focused toast that moves with its closing sheet runs its clock again once focus has gone', () => {
+  const p = page()
+  const { opener, sheet } = openTestSheet(p)
+  const gone: boolean[] = []
+  const handle = showToast(p.doc, {
+    message: 'Lamp removed.', action: { label: 'Undo', run: () => {} }, onDismiss: (acted) => gone.push(acted),
+  }, toastClock(p.clock))
+  const toast = fake(handle.element)
+  p.clock.tick(3000)
+  toast.querySelector('button')!.focus()
+  // Nothing to give focus back to, so it leaves with the toast and no focusout, as in Firefox.
+  opener.remove()
+  sheet.close()
+  p.clock.tick(SHEET_LEAVE_MS)
+  assert.ok(toast.isConnected)
+  assert.notEqual(p.fakeDoc.activeElement, toast.querySelector('button'))
+  p.clock.tick(TOAST_WITH_ACTION_MS - 3000 - 1)
+  assert.ok(toast.isConnected)
+  p.clock.tick(1)
+  assert.equal(toast.isConnected, false)
+  assert.deepEqual(gone, [false])
+})
+
+test('a toast that moves after its sheet closes stays on screen when the block it sat above has gone', () => {
+  const p = page()
+  const panel = p.doc.createElement('div')
+  fake(panel).rect = { top: 760, left: 0, width: 411, height: 200 }
+  p.doc.body.append(panel)
+  const { sheet } = openTestSheet(p)
+  const toast = fake(showToast(p.doc, { message: 'Storage nearly full', kind: 'warn', above: panel }, toastClock(p.clock)).element)
+  assert.equal(toast.style.getPropertyValue('--fp-toast-over'), '200px')
+  // Leaving the camera hides its panel as the sheet over it closes. Measured now it would put the toast above the window.
+  fake(panel).rect = null
+  sheet.close()
+  p.clock.tick(SHEET_LEAVE_MS)
+  assert.equal(toast.closest('dialog'), null)
+  assert.equal(toast.style.getPropertyValue('--fp-toast-over'), '', 'the bottom inset')
+})
+
 test('a toast sits 12 px above the open sheet\'s pinned actions, or the page\'s pinned block', () => {
   const p = page()
   const clock = toastClock(new FakeClock())
