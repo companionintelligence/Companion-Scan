@@ -843,6 +843,25 @@ function broadcast(event: EventPayload, scope?: EventScope): void {
   }
 }
 
+/**
+ * `broadcast` for an event about several worlds, each socket told once. A socket that asked for one of `scopes` gets it with
+ * that world's scope. One that asked for none gets it with the first: the editor asks for none, so a message per world would
+ * reach it once per world.
+ */
+function broadcastToWorlds(event: EventPayload, scopes: readonly EventScope[]): void {
+  const first = scopes[0]
+  if (!first) return broadcast(event)
+  const at = Date.now()
+  const messages = new Map(scopes.map((scope) => [scope.slug, JSON.stringify({ ...event, scope, at })]))
+  for (const [ws, subscription] of eventSockets) {
+    const msg = messages.get(subscription.world ?? first.slug)
+    if (msg === undefined) continue
+    try {
+      if (ws.readyState === WS_OPEN) ws.send(msg)
+    } catch { /* the client is gone: its close handler cleans up */ }
+  }
+}
+
 // Module-level WorldJob pump (ADR 0003 "Single-flight execution" and its
 // amendment for independent workers) mirrors the retired JobQueue's _jobs/_pump()/_working
 // pattern (docs/factory/01-merge-jobs/0005 retired the class itself; see
@@ -11481,24 +11500,31 @@ app.patch('/projects/:id/scans/:scanId', async (c) => {
   if (plan.kind === 'none') {
     const moved = await fileUnassignedWalk(scanId, project, destination, await requestOwner(c))
     if (moved.status !== 200) return c.json({ error: moved.error }, moved.status)
-    broadcastScanFiled(scanId, projectId, from)
+    broadcastScanFiled(scanId, [scanId], projectId, from)
     return c.json({ ok: true })
   }
   const handOver = await rewriteScanProject(new Set(plan.filenames), projectId, destination.floorId, destination.roomId, destination.areaId)
   if (!handOver) return c.json({ error: 'Scan not found' }, 404)
   await plan.commit()
-  broadcastScanFiled(scanId, projectId, from)
+  // The request can name the scans by a file name or their capture session: each one moved is named by its own id.
+  broadcastScanFiled(scanId, plan.filenames.map(scanIdFor), projectId, from)
   return c.json({ ok: true, ...handOverAnswer(handOver) })
 })
 
 /**
- * Tells the editors of the Place a scan is filed in now that it moved (EVENT.SCAN_FILED). Each world it was in is told too,
- * so an editor with either Place open shows it in its new room without a reload. One message per world.
+ * Tells the editors of the Place a scan is filed in now that it moved (EVENT.SCAN_FILED), with the id of every scan it
+ * moved (`scanIds`). Each world it was in is told too, so an editor with either Place open shows it in its new room without
+ * a reload. Each socket is told once (broadcastToWorlds).
  */
-function broadcastScanFiled(scanId: string, projectId: string, from: ReadonlyArray<{ slug: string; projectId: string | null } | null>): void {
+function broadcastScanFiled(
+  scanId: string,
+  scanIds: readonly string[],
+  projectId: string,
+  from: ReadonlyArray<{ slug: string; projectId: string | null } | null>,
+): void {
   const scopes = new Map([[projectWorldSlug(projectId), scopeOfSlug(projectWorldSlug(projectId), projectId)]])
   for (const world of from) if (world && !scopes.has(world.slug)) scopes.set(world.slug, scopeOfSlug(world.slug, world.projectId))
-  for (const scope of scopes.values()) broadcast({ type: EVENT.SCAN_FILED, scanId, projectId }, scope)
+  broadcastToWorlds({ type: EVENT.SCAN_FILED, scanId, scanIds: [...new Set(scanIds)], projectId }, [...scopes.values()])
 }
 
 app.put('/projects/:id', async (c) => {

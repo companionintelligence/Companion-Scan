@@ -133,8 +133,10 @@ export const EVENT = {
   PLACE_CHANGED: 'place-changed',
 
   /**
-   * Producer: `main.ts` (PATCH /projects/:id/scans/:scanId: a scan was filed in another room, area or Place), once to
-   * the world of the Place it is filed in now and once to each world it was in. Carries the ids only.
+   * Producer: `main.ts` (PATCH /projects/:id/scans/:scanId: a scan was filed in another room, area or Place), scoped to
+   * the world of the Place it is filed in now and to each world it was in. Each socket gets it once. Carries the ids
+   * only: the scan the request named (`scanId`, which can be a file name or a capture session) and every scan it moved
+   * (`scanIds`).
    * Consumer: `src/viewer/viewer.ts` (`connectServerEvents`: an editor of either Place reads it again).
    */
   SCAN_FILED: 'scan-filed',
@@ -268,4 +270,4 @@ export type EventPayload =
     revision: number
   }
   | { type: typeof EVENT.PLACE_CHANGED; projectId: string; updatedAt: number }
-  | { type: typeof EVENT.SCAN_FILED; scanId: string; projectId: string }
+  | { type: typeof EVENT.SCAN_FILED; scanId: string; scanIds: string[]; projectId: string }

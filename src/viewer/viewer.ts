@@ -716,6 +716,8 @@ async function savingSetting<T>(save: () => Promise<T>): Promise<T> {
     settingSaves--
     renderObjectUndo()
     drawSave()
+    // A save of another editor's heard while this one was out (placeChanged).
+    if (settingSaves === 0) readPlaceHeard()
   }
 }
 /**
@@ -1968,6 +1970,8 @@ async function loadWorldProject(): Promise<void> {
       roomArea = findRoomArea()
       roomView.named()
     }
+    // A save or a move heard while this read was on its way, which it may predate.
+    readEventsHeardWhileLoading()
     refreshExpectedAnchorPins()
     nameThePage(scopedWorld.name)
     if (DESK_ON) {
@@ -9485,14 +9489,13 @@ async function connectServerEvents(): Promise<void> {
           void takeRemotePatches()
         }
       } else if (msg.type === EVENT.PLACE_CHANGED) {
-        // Another editor saved this Place (its address, say): read again, unless this is the version shown.
-        if (msg.projectId === activeProjectId && msg.updatedAt !== currentProject?.updatedAt) scheduleWorldRefresh()
+        // Another editor saved this Place (its address, say): read again, unless the version shown is as new (placeChanged).
+        placeChanged(msg.projectId, msg.updatedAt)
       } else if (msg.type === EVENT.SCAN_FILED) {
-        // A scan filed in another room of this Place is read again with it. The rooms' names in the 3D view are drawn
-        // again, as sendScanToRoom does for the editor that filed it. One that left this Place is taken off as a deleted
-        // one is.
-        if (msg.projectId === activeProjectId) void refreshWorldScans().then(drawHomeLabels)
-        else if (world?.scans.some((scan) => scan.scanId === msg.scanId)) void loadWorldProject()
+        // A scan filed in another room of this Place is read again with it: the refresh draws the rooms' names in the 3D
+        // view again when a scan's room changed. One that left this Place is taken off as a deleted one is. A Move of
+        // several scans files them one by one, so both wait for the rest of them.
+        scanFiled(msg.projectId, msg.scanIds)
       } else if (msg.type === EVENT.JOB_UPDATE) {
         handleJobUpdate(msg.job)
       } else if (msg.type === EVENT.WORLD_JOB_UPDATE) {
@@ -9585,6 +9588,86 @@ function scheduleWorldRefresh(): void {
   }, 800)
 }
 
+let worldReloadTimer: ReturnType<typeof setTimeout> | null = null
+/** Opens the Place again once for a run of events that each would, as scheduleWorldRefresh reads it again once. */
+function scheduleWorldReload(): void {
+  if (worldReloadTimer) return
+  const gen = worldGen
+  worldReloadTimer = setTimeout(() => {
+    worldReloadTimer = null
+    // A Place opened meanwhile was read whole already.
+    if (gen === worldGen) void loadWorldProject()
+  }, 800)
+}
+
+/**
+ * The newest version of the open Place an event said was saved (EVENT.PLACE_CHANGED), not looked at yet. The event comes
+ * before the answer to this editor's own save, so while a settings save is on its way it is looked at once the saves are
+ * answered (savingSetting). By then the version shown is the one that save made, so it is not read again for it.
+ */
+let placeHeard: { projectId: string, updatedAt: number } | null = null
+
+function placeChanged(projectId: string, updatedAt: number): void {
+  if (projectId !== activeProjectId) return
+  if (placeHeard?.projectId !== projectId || placeHeard.updatedAt < updatedAt) placeHeard = { projectId, updatedAt }
+  readPlaceHeard()
+}
+
+/**
+ * Scans an event said were filed in a Place (EVENT.SCAN_FILED) before the first Place was drawn, by that Place. The read on
+ * its way may be from before the move, so they are looked at once it is drawn (loadWorldProject).
+ */
+const filedWhileLoading = new Map<string, Set<string>>()
+
+/** Reads the Place again for a scan filed in it. A Place one left is opened again without it. */
+function scanFiled(projectId: string, scanIds: readonly string[]): void {
+  if (!world) {
+    const ids = filedWhileLoading.get(projectId) ?? new Set<string>()
+    for (const id of scanIds) ids.add(id)
+    filedWhileLoading.set(projectId, ids)
+    return
+  }
+  if (projectId === activeProjectId) scheduleWorldRefresh()
+  else if (world.scans.some((scan) => scanIds.includes(scan.scanId))) scheduleWorldReload()
+}
+
+/** The events about the open Place heard before it was first drawn, once it is. */
+function readEventsHeardWhileLoading(): void {
+  const filed = [...filedWhileLoading]
+  filedWhileLoading.clear()
+  for (const [projectId, ids] of filed) scanFiled(projectId, [...ids])
+  readPlaceHeard()
+}
+
+/**
+ * Reads the Place again when an event said it was saved in a version newer than the one shown, once no save is out and the
+ * Place is drawn: before that, the read on its way may be from before the save (readEventsHeardWhileLoading).
+ */
+function readPlaceHeard(): void {
+  if (settingSaves > 0 || !placeHeard || !world) return
+  const heard = placeHeard
+  placeHeard = null
+  const shown = currentProject?.projectId === heard.projectId ? currentProject.updatedAt : -Infinity
+  if (heard.projectId === activeProjectId && heard.updatedAt > shown) scheduleWorldRefresh()
+}
+
+/**
+ * The Places' names in the located list (`projectLocations`) as `places` has them. The world (scopeWorldToActiveProject),
+ * the toolbar and the Places menu are named from that list, which is read only when a Place opens.
+ */
+function nameLocatedPlaces(places: readonly Project[]): void {
+  const names = new Map(places.map((place) => [place.projectId, place.name]))
+  projectLocations = projectLocations.map((entry) => {
+    const name = names.get(entry.projectId)
+    return name === undefined || name === entry.name ? entry : { ...entry, name }
+  })
+}
+
+/** Which room each scan of `shown` is filed in, to tell whether a refresh moved any. */
+function scanRooms(shown: WorldProject | null): string {
+  return JSON.stringify((shown?.scans ?? []).map((scan) => [scan.scanId, scan.areaId ?? null]))
+}
+
 /** Re-fetch the world and stream in any scans that appeared since page load. */
 async function refreshWorldScans(): Promise<void> {
   if (!world) return
@@ -9601,12 +9684,37 @@ async function refreshWorldScans(): Promise<void> {
     ])
     // A response for a Place that was switched away from must not replace this Place's world.
     if (gen !== worldGen) return
+    const previousProject = currentProject
+    const read = projects.find(project => project.projectId === activeProjectId)
+    // The Place as just read, unless the one shown is newer: a save of this editor's answered while the read was on its way.
+    const place = read && previousProject?.projectId === read.projectId && read.updatedAt < previousProject.updatedAt ? previousProject : read ?? previousProject
+    // The world, the toolbar and the Places menu are named from the located list, which is read only when a Place opens.
+    nameLocatedPlaces(place ? [...projects, place] : projects)
+    const roomsBefore = scanRooms(world)
     world = scopeWorldToActiveProject(updated)
     // Patches other editors stored that no event brought (a socket refused or closed) are drawn with it.
     drawTakenWorld()
-    knownProjects = projects
-    const previousProject = currentProject
-    currentProject = projects.find(project => project.projectId === activeProjectId) ?? currentProject
+    knownProjects = place ? projects.map((project) => (project.projectId === place.projectId ? place : project)) : projects
+    currentProject = place
+    const placeChangedHere = previousProject?.projectId !== currentProject?.projectId || previousProject?.updatedAt !== currentProject?.updatedAt
+    if (placeChangedHere) {
+      nameThePage(world.name)
+      renderPlaceMenu()
+      if (roomView) {
+        roomArea = findRoomArea()
+        roomView.named()
+      }
+    }
+    const roomsChanged = placeChangedHere || scanRooms(world) !== roomsBefore
+    // The room page and Home in 3D draw their rooms' scans and no others (scopeToRoom): a scan filed in another room, or a
+    // room taken away, changes which.
+    if (roomView && roomsChanged) {
+      scopeToRoom()
+      drawRoomTiles()
+      decorateRoomChips()
+    }
+    // A room renamed or taken away, or a scan filed in another room, changes the rooms' names in the 3D view.
+    if (roomsChanged) drawHomeLabels()
     // The stored frame is part of the Place that was just re-read, and the white pins are drawn from it, so they are
     // redrawn from it here. A phone that calibrates this Place while the editor is open stores the frame on the
     // server with no event of its own, so an open editor learns of it only when it next refreshes. This comes
@@ -9617,9 +9725,7 @@ async function refreshWorldScans(): Promise<void> {
     if (PLACE_COMPOSER_ENABLED) renderPlacesPanel()
     // An upload can refresh this list while the person is filling in Place settings.
     // Leave the fields alone when exactly the same Place revision comes back.
-    if (previousProject?.projectId !== currentProject?.projectId || previousProject?.updatedAt !== currentProject?.updatedAt) {
-      renderProjectHierarchyEditor()
-    }
+    if (placeChangedHere) renderProjectHierarchyEditor()
     refreshPanel()
     stitch?.refresh()
     if (DESK_ON && (deskFloor !== null || panelState().floors.length)) showFloor(initialFloor(null), true)
@@ -11225,6 +11331,8 @@ function showSavedPlace(next: Project, access: Project['access'], before: Projec
   const shown: Project = { ...next, ...(access ? { access } : {}) }
   currentProject = shown
   knownProjects = knownProjects.map((project) => (project.projectId === shown.projectId ? shown : project))
+  // So the world read next is named as the place is now (scopeWorldToActiveProject).
+  nameLocatedPlaces([shown])
   if (world) world.name = shown.name
   setText('toolbar-project-name', shown.name)
   nameThePage(shown.name)

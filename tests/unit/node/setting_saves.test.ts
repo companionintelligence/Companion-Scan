@@ -69,7 +69,7 @@ type Kept = Map<string, (() => Promise<unknown>) | null>
 function settingCounter(): { savingSetting: <T>(save: () => Promise<T>) => Promise<T>; count: () => number; drawn: number[] } {
   const drawn: number[] = []
   const made = run<{ savingSetting: <T>(save: () => Promise<T>) => Promise<T>; count: () => number }>(
-    `let settingSaves = 0\nfunction renderObjectUndo() { drawn.push(settingSaves) }\nfunction drawSave() {}\n${topLevel('async function savingSetting')}\nreturn { savingSetting, count: () => settingSaves }`,
+    `let settingSaves = 0\nfunction renderObjectUndo() { drawn.push(settingSaves) }\nfunction drawSave() {}\nfunction readPlaceHeard() {}\n${topLevel('async function savingSetting')}\nreturn { savingSetting, count: () => settingSaves }`,
     { drawn },
   )
   return { ...made, drawn }
@@ -459,6 +459,7 @@ async function placeSent(statuses: Array<number | null>): Promise<string | null>
     ROOM_COPY,
     setText: () => {},
     nameThePage: () => {},
+    nameLocatedPlaces: () => {},
     renderPlaceMenu: () => {},
     renderProjectHierarchyEditor: () => {},
     redrawHierarchyKeepingTyped: () => {},
@@ -715,6 +716,7 @@ async function scanForm(read: Details, answers: Outcome[] = []) {
     let settingSaves = 0
     const world = { shareSlug: 'home' }
     function renderObjectUndo() {}
+    function readPlaceHeard() {}
     ${keptSettings()}
     ${topLevel('async function savingSetting')}
     ${topLevel('async function openScanDetailsForm')}

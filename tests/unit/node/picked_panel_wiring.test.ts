@@ -154,7 +154,7 @@ test('a place setting saved elsewhere leaves the words being typed under Part of
     let panelNow = { floors: [], rooms: [] }, deskLevels = new Map()
     const panelState = () => panelNow ?? { floors: [{ id: 'first' }], rooms: [] }
     ${viewerFunction('initialFloor')}
-    const setText = () => {}, refusedForGood = () => false, REFUSED_COPY = 'Refused.'
+    const setText = () => {}, refusedForGood = () => false, REFUSED_COPY = 'Refused.', nameLocatedPlaces = () => {}
     ${viewerFunction('renderProjectHierarchyEditor')}
     ${VIEWER.includes('\nfunction redrawHierarchyKeepingTyped(') ? viewerFunction('redrawHierarchyKeepingTyped') : ''}
     ${viewerFunction('showSavedPlace')}

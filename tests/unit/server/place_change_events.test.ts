@@ -113,7 +113,7 @@ test('a scan put in another room of its Place is announced as scan-filed, once, 
     assertEquals(moved.status, 200, moved.text)
     const told = await all.until((message) => message['type'] === 'scan-filed')
     assert(told, `the move is announced on /events\n${server.log()}`)
-    assertEquals([told['scanId'], told['projectId'], scopeOf(told)], [scanIdFor(LIVING), FLAT.projectId, 'project-proj-flat'])
+    assertEquals([told['scanId'], told['scanIds'], told['projectId'], scopeOf(told)], [scanIdFor(LIVING), [scanIdFor(LIVING)], FLAT.projectId, 'project-proj-flat'])
     await new Promise((resolve) => setTimeout(resolve, 200))
     assertEquals(all.messages.filter((message) => message['type'] === 'scan-filed').length, 1, 'one world, one message')
   } finally {
@@ -121,20 +121,27 @@ test('a scan put in another room of its Place is announced as scan-filed, once, 
   }
 })
 
-test('a scan filed in another Place is announced to the world it left and to the one it is in now', async () => {
+test('a scan filed in another Place is announced to the world it left and to the one it is in now, once to each socket', async () => {
   const all = await listen()
+  const flat = await listen('project-proj-flat')
   const office = await listen('project-proj-office')
   try {
     const moved = await server.send('PATCH', `/projects/${OFFICE.projectId}/scans/${scanIdFor(KITCHEN)}`, {})
     assertEquals(moved.status, 200, moved.text)
-    assert(await all.until((message) => message['type'] === 'scan-filed' && scopeOf(message) === 'project-proj-flat'), 'the Place it left is told')
+    const left = await flat.until((message) => message['type'] === 'scan-filed')
+    assert(left, 'the Place it left is told')
+    assertEquals([left['scanIds'], left['projectId'], scopeOf(left)], [[scanIdFor(KITCHEN)], OFFICE.projectId, 'project-proj-flat'])
     const told = await office.until((message) => message['type'] === 'scan-filed')
     assert(told, 'the Place it is filed in is told')
     assertEquals([told['scanId'], told['projectId'], scopeOf(told)], [scanIdFor(KITCHEN), OFFICE.projectId, 'project-proj-office'])
+    assert(await all.until((message) => message['type'] === 'scan-filed'), 'a socket that asked for no world is told')
     await new Promise((resolve) => setTimeout(resolve, 200))
-    assertEquals(office.messages.filter((message) => message['type'] === 'scan-filed').length, 1, 'a socket of one world hears of it once')
+    for (const [socket, name] of [[all, 'a socket of every world'], [flat, 'the world it left'], [office, 'the world it is in']] as const) {
+      assertEquals(socket.messages.filter((message) => message['type'] === 'scan-filed').length, 1, `${name} hears of it once`)
+    }
   } finally {
     all.close()
+    flat.close()
     office.close()
   }
 })
