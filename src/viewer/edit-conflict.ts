@@ -107,6 +107,11 @@ function rank(field: string): number {
   return 60 + ['visible', 'transform', 'create'].indexOf(field)
 }
 
+/** The changes a reload of the Place dropped before they were saved: "✕ 1 change was not saved before the Place reloaded." */
+export function droppedOnReload(count: number): string {
+  return `✕ ${count} ${count === 1 ? 'change was' : 'changes were'} not saved before the Place reloaded.`
+}
+
 /** The tail every conflict line ends with: what the screen shows, and what the person can do. */
 export const CONFLICT_ADVICE = 'Their change is shown; make yours again if it still stands.'
 
