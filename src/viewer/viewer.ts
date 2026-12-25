@@ -8532,7 +8532,9 @@ document.querySelectorAll<HTMLButtonElement>('[data-workflow]').forEach((button)
       if (error instanceof JobRequestRefused && error.serverSaid) setGuidedStatus(error.message)
       else if (error instanceof JobRequestUnsent) setGuidedStatus(unsentLine(roomServerName()))
       button.textContent = 'Failed'
-      setTimeout(() => { button.textContent = button.dataset['workflow'] ?? 'Retry' }, 1500)
+      // Back to the button's own word ("Publish"), as queueGuidedWorkflow puts it back after it queued.
+      const name = button.dataset['workflow'] ?? ''
+      setTimeout(() => { button.textContent = name ? name[0].toUpperCase() + name.slice(1) : 'Retry' }, 1500)
     })
   })
 })

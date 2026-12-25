@@ -210,3 +210,17 @@ test('the floor plan button with the server down: JobRequestUnsent, nothing in t
   await assert.rejects(down.queueFloorPlanJob(), (error) => error instanceof JobRequestUnsent)
   assert.deepEqual([down.world.jobs, down.flashed], [[], []])
 })
+
+test('after "Failed" a guided step\'s button reads its own word again, as after it queued', () => {
+  const viewer = read('src/viewer/viewer.ts')
+  const queued = viewer.slice(viewer.indexOf('async function queueGuidedWorkflow('), viewer.indexOf('\n}\n', viewer.indexOf('async function queueGuidedWorkflow(')))
+  assert.match(queued, /button\.textContent = name\[0\]\.toUpperCase\(\) \+ name\.slice\(1\)/)
+  const failed = viewer.slice(viewer.indexOf("querySelectorAll<HTMLButtonElement>('[data-workflow]')"), viewer.indexOf('\n})\n', viewer.indexOf("querySelectorAll<HTMLButtonElement>('[data-workflow]')")))
+  assert.match(failed, /button\.textContent = 'Failed'/)
+  assert.match(failed, /button\.textContent = name \? name\[0\]\.toUpperCase\(\) \+ name\.slice\(1\) : 'Retry'/)
+  assert.doesNotMatch(failed, /button\.dataset\['workflow'\] \?\? 'Retry'/, 'not the data value, "publish" in lower case')
+  // Each button's word is its workflow's name with a capital.
+  for (const [, name, word] of read('viewer.html').matchAll(/data-workflow="([a-z]+)"[^>]*>([^<]+)</g)) {
+    assert.equal(word, name![0]!.toUpperCase() + name!.slice(1))
+  }
+})
