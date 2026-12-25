@@ -11472,19 +11472,34 @@ app.patch('/projects/:id/scans/:scanId', async (c) => {
   const walk = plan.kind === 'none' && scanId.startsWith('scan-') ? safeScanName(`${scanId.slice('scan-'.length)}.glb`) : null
   // Before the frame mismatch's 409 too: its body describes the frame of the Place the scans are in now, and a caller that may
   // not move them is not asked to confirm a move it will be refused.
-  const sourceDenied = await scanWorldsDenial(c, plan.kind === 'none' ? (walk ? [walk] : []) : plan.filenames)
+  const moving = plan.kind === 'none' ? (walk ? [walk] : []) : plan.filenames
+  const sourceDenied = await scanWorldsDenial(c, moving)
   if (sourceDenied) return sourceDenied
   if (plan.kind === 'refused') return c.json(plan.body, 409)
+  // Read before the move: once the scans are filed, their sidecars name this Place.
+  const from = await Promise.all(moving.map((filename) => worldOfStoredScan(filename).catch(() => null)))
   if (plan.kind === 'none') {
     const moved = await fileUnassignedWalk(scanId, project, destination, await requestOwner(c))
     if (moved.status !== 200) return c.json({ error: moved.error }, moved.status)
+    broadcastScanFiled(scanId, projectId, from)
     return c.json({ ok: true })
   }
   const handOver = await rewriteScanProject(new Set(plan.filenames), projectId, destination.floorId, destination.roomId, destination.areaId)
   if (!handOver) return c.json({ error: 'Scan not found' }, 404)
   await plan.commit()
+  broadcastScanFiled(scanId, projectId, from)
   return c.json({ ok: true, ...handOverAnswer(handOver) })
 })
+
+/**
+ * Tells the editors of the Place a scan is filed in now that it moved (EVENT.SCAN_FILED). Each world it was in is told too,
+ * so an editor with either Place open shows it in its new room without a reload. One message per world.
+ */
+function broadcastScanFiled(scanId: string, projectId: string, from: ReadonlyArray<{ slug: string; projectId: string | null } | null>): void {
+  const scopes = new Map([[projectWorldSlug(projectId), scopeOfSlug(projectWorldSlug(projectId), projectId)]])
+  for (const world of from) if (world && !scopes.has(world.slug)) scopes.set(world.slug, scopeOfSlug(world.slug, world.projectId))
+  for (const scope of scopes.values()) broadcast({ type: EVENT.SCAN_FILED, scanId, projectId }, scope)
+}
 
 app.put('/projects/:id', async (c) => {
   if (c.req.header('X-Scan-Owner') !== undefined && !destinationMatches(c, await requestOwner(c))) {
@@ -11532,6 +11547,8 @@ app.put('/projects/:id', async (c) => {
     return c.json({ error: 'This Place was changed by someone else after you opened it. Their version is shown.', current: updated.current }, 409)
   }
   if (!updated.project) return c.json({ error: 'Not found' }, 404)
+  // Another editor with this Place open shows the change without a reload: its address, say (EVENT.PLACE_CHANGED).
+  broadcast({ type: EVENT.PLACE_CHANGED, projectId: id, updatedAt: updated.project.updatedAt }, scopeOfSlug(projectWorldSlug(id), id))
   return c.json(updated.project)
 })
 

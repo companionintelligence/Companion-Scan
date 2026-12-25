@@ -123,6 +123,21 @@ export const EVENT = {
    */
   WORLD_PATCHED: 'world-patched',
   SCENE_GRAPH_CHANGED: 'scene-graph-changed',
+
+  /**
+   * Producer: `main.ts` (PUT /projects/:id: a Place's address, name, kind or rooms were saved), scoped to the Place's
+   * world. Carries the Place's id and its new `updatedAt` only: a reader fetches the Place.
+   * Consumer: `src/viewer/viewer.ts` (`connectServerEvents`: an editor of that Place that has an older version reads it
+   * again). A client built before this event ignores it, as it ignores every type it does not branch on.
+   */
+  PLACE_CHANGED: 'place-changed',
+
+  /**
+   * Producer: `main.ts` (PATCH /projects/:id/scans/:scanId: a scan was filed in another room, area or Place), once to
+   * the world of the Place it is filed in now and once to each world it was in. Carries the ids only.
+   * Consumer: `src/viewer/viewer.ts` (`connectServerEvents`: an editor of either Place reads it again).
+   */
+  SCAN_FILED: 'scan-filed',
 } as const
 
 export type EventType = typeof EVENT[keyof typeof EVENT]
@@ -252,3 +267,5 @@ export type EventPayload =
     targetId: string
     revision: number
   }
+  | { type: typeof EVENT.PLACE_CHANGED; projectId: string; updatedAt: number }
+  | { type: typeof EVENT.SCAN_FILED; scanId: string; projectId: string }

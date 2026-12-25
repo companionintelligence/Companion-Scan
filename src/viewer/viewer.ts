@@ -9484,6 +9484,15 @@ async function connectServerEvents(): Promise<void> {
           remotelyPatchedScans.add(msg.scanId ?? '')
           void takeRemotePatches()
         }
+      } else if (msg.type === EVENT.PLACE_CHANGED) {
+        // Another editor saved this Place (its address, say): read again, unless this is the version shown.
+        if (msg.projectId === activeProjectId && msg.updatedAt !== currentProject?.updatedAt) scheduleWorldRefresh()
+      } else if (msg.type === EVENT.SCAN_FILED) {
+        // A scan filed in another room of this Place is read again with it. The rooms' names in the 3D view are drawn
+        // again, as sendScanToRoom does for the editor that filed it. One that left this Place is taken off as a deleted
+        // one is.
+        if (msg.projectId === activeProjectId) void refreshWorldScans().then(drawHomeLabels)
+        else if (world?.scans.some((scan) => scan.scanId === msg.scanId)) void loadWorldProject()
       } else if (msg.type === EVENT.JOB_UPDATE) {
         handleJobUpdate(msg.job)
       } else if (msg.type === EVENT.WORLD_JOB_UPDATE) {
