@@ -2849,7 +2849,11 @@ async function saveThingName({ node, row }: PickedThing, label: string | null, p
       await postEditPatch({ scope: 'thing', targetId: thing.id, scanId: thing.scanId, originTargetId: thing.originTargetId!, label }, previewBase, previewBase !== undefined)
     } else if (node) {
       const saved = await (label === null ? saveObjectFields(node, { label: null }) : renameSelectedObject(node, label))
-      if (!saved) return editSaves.refusedCount > 0 ? refusalCopy() : ROOM_COPY.notSaved
+      if (!saved) {
+        if (editSaves.refusedCount > 0) return refusalCopy()
+        // The server didn't answer: the name is kept and sent again by itself, as the panel's line says, so the box closes.
+        if (!editSaves.has(objectFieldsKey(node))) return ROOM_COPY.notSaved
+      }
     } else if (row) {
       await postEditPatch({ scope: 'object', targetId: row.item.id, scanId: row.item.scanId, label }, previewBase, previewBase !== undefined)
     }
