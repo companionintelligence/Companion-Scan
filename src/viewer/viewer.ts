@@ -11560,6 +11560,16 @@ function knownOf(node: THREE.Object3D): Array<{ label: string; value: string }> 
   ]
 }
 
+/** What the scan page's "things to check" counts against this thing, worst first (objectDoubts). */
+function thingDoubts(scan: ScanManifest | null, node: THREE.Object3D | null, row: PickedThing['row']): CaptureReviewFinding[] {
+  if (!scan) return []
+  const id = node ? stableObjectId(node) : null
+  const item = row?.item ?? inventoryItems(scan.scanId).find((one) => itemTargetId(one) === id)
+  if (!item) return []
+  return objectDoubts(item.scanId).find((doubt) => doubt.key === `${item.scanId}:${item.id}`)?.findings
+    .filter((finding) => finding.severity !== 'info') ?? []
+}
+
 function thingPage({ node, row }: PickedThing): PickedView {
   const scan = (node ? scanForObject(node)?.manifest : world?.scans.find((one) => one.scanId === row!.item.scanId)) ?? null
   const seenIn = row?.catalogue.scanIds ?? (scan ? [scan.scanId] : [])
@@ -11609,6 +11619,7 @@ function thingPage({ node, row }: PickedThing): PickedView {
       }),
       rename,
       remove,
+      doubts: thingDoubts(scan, node, row),
     }),
     foot: viewThingUnsure(thing) || !canEdit() ? [] : [
       ...(node ? [{ id: 'thing-move', word: PICKED_COPY.move, icon: 'move' as const, run: startMove }] : []),

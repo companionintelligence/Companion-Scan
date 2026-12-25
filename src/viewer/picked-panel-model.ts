@@ -150,12 +150,22 @@ export interface ThingPanel {
   yes: () => void
   rename: () => void
   remove: () => void
+  /**
+   * What its scan's checks found to look at on it (`objectFindings`, ./scan-health.ts), the scan page's "things to
+   * check": its code and what to do, in the checklist's own words.
+   */
+  doubts?: ReadonlyArray<{ code: string; suggestion: string }>
 }
 
-/** A picked thing's page, above More details: its photo, the one question when the AI isn't sure and what is known. */
+/**
+ * A picked thing's page, above More details: its photo, the one question when the AI isn't sure, what else is in doubt
+ * about it (for someone who can answer) and what is known.
+ */
 export function thingParts(view: ThingPanel): PanelPart[] {
   const { thing } = view
   const question = view.canEdit ? thingQuestion(thing) : null
+  // The question asks the model's doubt itself.
+  const doubts = view.canEdit ? (view.doubts ?? []).filter((doubt) => !(question && doubt.code === 'object-unsure')) : []
   const rows: PanelFact[] = thingRows(thing, view.now)
     // The question says so already.
     .filter((row) => !(question && row.key === 'what' && !thing.description?.trim()))
@@ -188,6 +198,7 @@ export function thingParts(view: ThingPanel): PanelPart[] {
         { id: 'thing-ask-remove', word: VIEW_COPY.remove, look: 'line' as const, run: view.remove },
       ],
     }] : []),
+    ...doubts.map((doubt) => ({ kind: 'text' as const, text: doubt.suggestion })),
     { kind: 'facts', rows },
   ]
 }

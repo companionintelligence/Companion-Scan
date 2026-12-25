@@ -60,6 +60,21 @@ test('the record says its size, or that it is an estimate and what the AI called
   assert.deepEqual(recordLines({ ...record, size: null, confidence: null }), ['The AI called it couch.'])
 })
 
+test('a thing opened from its scan\'s things to check says what is in doubt about it', () => {
+  const guessed = { code: 'object-position-guessed', suggestion: 'Its place was guessed. Move it to where it stands, or scan that spot again.' }
+  const unsure = { code: 'object-unsure', suggestion: 'The model was unsure. Keep it, rename it or hide it.' }
+  const said = (parts: readonly PanelPart[]) => parts.flatMap((part) => (part.kind === 'text' ? [part.text] : []))
+  const parts = thingParts(panel({ doubts: [guessed] }))
+  assert.deepEqual(said(parts), [guessed.suggestion])
+  assert.ok(parts.findIndex((part) => part.kind === 'text') < parts.findIndex((part) => part.kind === 'facts'), 'above what is known')
+  // The question asks the model's doubt itself; a sure name still gets the line.
+  const toy = thing({ name: 'Toy', label: 'toy', confidence: 0.54 })
+  assert.deepEqual(said(thingParts(panel({ thing: toy, doubts: [guessed, unsure] }))), [guessed.suggestion])
+  assert.deepEqual(said(thingParts(panel({ doubts: [unsure] }))), [unsure.suggestion])
+  assert.deepEqual(said(thingParts(panel({ doubts: [guessed], canEdit: false }))), [], 'who can only look is told nothing to do')
+  assert.deepEqual(said(thingParts(panel())), [])
+})
+
 test('a scan and a photo say where they are', () => {
   assert.equal(scanWhereLine('Kitchen', 1), 'A scan of Kitchen. 1 thing.')
   assert.equal(scanWhereLine('Kitchen', 12), 'A scan of Kitchen. 12 things.')
