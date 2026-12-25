@@ -190,7 +190,10 @@ test('the section is under Advanced on a scan\'s page and its files under Downlo
     assert(files.includes(`id="${id}"`), `#${id} is with the scan's files`)
   }
   const layer = await fs.readFile(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
-  assert(layer.includes('showFloorPlanDxfLink(dxfLink, plan, authorize)'), 'the scan page authorizes the DXF link')
+  assert(layer.includes('showFloorPlanDxfLink(dxfLink, plan, authorize, nameAbout)'), 'the scan page authorizes the DXF link')
+  // Named as the scan's other downloads are, by the name it goes by.
+  assert(layer.includes('const nameAbout = plan ? scanNameAbout(plan.scan) : {}'), 'the scan page tells its room')
+  for (const kind of ['svg', 'json']) assert(layer.includes(`floorPlanDownloadName(plan.scan, '${kind}', nameAbout)`), `the ${kind} download`)
 })
 
 test('Download IFC4 is left out where the server reports no scan-tags interpreter, which it writes IFC with', async () => {
@@ -257,4 +260,16 @@ test('an unavailable DXF clears a previously signed link immediately, including 
     assertEquals(dxf.hidden, true)
     assertEquals(dxf.attributes, {})
   }
+})
+
+test('a scan with no name of its own saves its plan under its room\'s name, or under what it is stored under when it is in none', () => {
+  // A scan sent from the phone's upload page into a room is stored under its session's id (scanNameFor in server/main.ts).
+  const sent = { ...scan, name: 'sess-photo-20261225-125459-6e580e31', source: 'photo-ingest' } as ScanManifest
+  const inKitchen = { room: 'Kitchen', saved: false }
+  assertEquals(floorPlanDownloadName({ ...sent, name: 'Kitchen corner' }, 'svg', inKitchen), 'Kitchen corner.floor-plan.svg')
+  assertEquals(floorPlanDownloadName(sent, 'svg', inKitchen), 'Kitchen.floor-plan.svg')
+  assertEquals(floorPlanDownloadName(sent, 'json', { room: null, saved: false }), 'sess-photo-20261225-125459-6e580e31.floor-plan.json')
+  const dxf = link()
+  showFloorPlanDxfLink(dxf, { scan: sent, version: 'v1', manifest: dxfManifest() }, path => path, inKitchen)
+  assertEquals(dxf.attributes['download'], 'Kitchen.floor-plan.dxf')
 })

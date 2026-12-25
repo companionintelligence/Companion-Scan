@@ -20,6 +20,7 @@ import { createBackStack } from '../../../src/ui/fp/back-stack.ts'
 import { scanWhen } from '../../../src/ui/fp/room-copy.ts'
 import { openRoomPage, type RoomPageHandlers, type RoomPageView } from '../../../src/ui/fp/room-page.ts'
 import { scanRowWords } from '../../../src/viewer/picked-panel-model.ts'
+import { aboutScanName, ownScanName, shownScanName } from '../../../src/world/scan-name.ts'
 import type { EditPatch, Project, ScanManifest, WorldProject } from '../../../src/world/types.ts'
 import { asDocument, FakeDocument, FakeHistory } from '../../support/fake-dom.ts'
 
@@ -48,14 +49,14 @@ type NameAbout = { room: string | null, saved: boolean }
 let aboutOfScan: ((scan: Partial<ScanManifest>) => NameAbout) | undefined
 /** viewer.ts's scanNameAbout, in the Place above and the world's patches. */
 function scanNameAbout(scan: Partial<ScanManifest>): NameAbout {
-  aboutOfScan ??= new Function('currentProject', 'world', 'nameSaved', `${viewerFunction('scanNameAbout')}\nreturn scanNameAbout`)(
-    PLACE, WORLD, (roomModels as Record<string, unknown>)['nameSaved'],
+  aboutOfScan ??= new Function('currentProject', 'world', 'aboutScanName', `${viewerFunction('scanNameAbout')}\nreturn scanNameAbout`)(
+    PLACE, WORLD, aboutScanName,
   ) as typeof aboutOfScan
   return aboutOfScan!(scan)
 }
 
 const scanTitle = new Function('ownScanName', 'scanWhen', 'Date', 'scanNameAbout', `${viewerFunction('scanTitle')}\nreturn scanTitle`)(
-  (roomModels as Record<string, unknown>)['ownScanName'], scanWhen, { parse: Date.parse, now: () => NOW }, scanNameAbout,
+  ownScanName, scanWhen, { parse: Date.parse, now: () => NOW }, scanNameAbout,
 ) as (scan: Partial<ScanManifest>) => string
 
 /** The patch the scan details route stores when a person saves a scan's name or notes (server/world/scan_details.ts). */
@@ -213,4 +214,70 @@ test('a walk with its room\'s name keeps it: only the upload page and the tripod
   assert.deepEqual(await scanRows([walk]), [{ title: 'Living room', line: `${WHEN}. 4 things.` }])
   assert.equal(scanTitle(walk), 'Living room')
   assert.equal(scanRowWords(walk, 4, false, NOW, scanNameAbout(walk)).title, 'Living room')
+})
+
+/** An anchor of the editor's downloads, as far as viewer.ts sets it. */
+interface FakeLink { hidden: boolean, href: string, download: string, removeAttribute(name: string): void, setAttribute(name: string, value: string): void }
+
+/**
+ * The names the editor gives a scan's downloads, keyed by the link's id: the located GLB, the GeoJSON and the tagged GLB
+ * (showLasDownloads), then the splat's PLY and SOG (setSplatDownloadLink).
+ */
+function downloadNames(sent: ScanManifest): Record<string, string> {
+  const links = new Map<string, FakeLink>()
+  const link = (id: string): FakeLink => {
+    let one = links.get(id)
+    if (!one) {
+      const made: FakeLink = { hidden: true, href: '', download: '', removeAttribute: () => {}, setAttribute: (name, value) => { if (name === 'download') made.download = value } }
+      links.set(id, one = made)
+    }
+    return one
+  }
+  const document = { getElementById: link, querySelector: (selector: string) => link(selector.replace(/^#/, '')) }
+  const [showLasDownloads, setSplatDownloadLink] = new Function(
+    'document', 'world', 'scansRefused', 'accessToken', 'objectEarthFrame', 'signedHref', 'showPointCloudLasLinks',
+    'scanFilePath', 'splatPlyUrl', 'splatSogUrl', 'scanAccess', 'shownScanName', 'scanNameAbout',
+    `${viewerFunction('showLasDownloads')}\n${viewerFunction('setSplatDownloadLink')}\nreturn [showLasDownloads, setSplatDownloadLink]`,
+  )(
+    document, { shareSlug: 'test-flat' }, false, '', () => true, (url: string) => url, () => {},
+    (url: string) => url, () => '/scans/a.splat.ply', () => '/scans/a.sog', () => null, shownScanName, scanNameAbout,
+  ) as [(scan: ScanManifest, points: number) => void, (scan: ScanManifest, layer: unknown) => void]
+  showLasDownloads(sent, 0)
+  setSplatDownloadLink(sent, { finish: { status: 'ok', sogPath: 'a.sog' } })
+  const names = Object.fromEntries([...links].filter(([, one]) => one.download).map(([id, one]) => [id, one.download]))
+  assert.deepEqual(Object.keys(names).sort(), ['scan-earth-glb', 'scan-earth-json', 'scan-tagged-glb', 'splat-download-link', 'splat-download-sog-link'])
+  return names
+}
+
+/** Each of a scan's downloads, named `name`. */
+const namedAs = (name: string): Record<string, string> => ({
+  'scan-earth-glb': `${name}.located.glb`, 'scan-earth-json': `${name}.geojson`, 'scan-tagged-glb': `${name}.tagged.glb`,
+  'splat-download-link': `${name}.splat.ply`, 'splat-download-sog-link': `${name}.sog`,
+})
+
+test('the editor names a scan\'s downloads by its own name, else its room\'s, else what it is stored under', () => {
+  // A scan sent from the upload page into a room is stored under its session's id (scanNameFor in server/main.ts).
+  const sent = scan('s', { name: SESSION, filename: `${SESSION}.glb`, source: 'photo-ingest' })
+  assert.deepEqual(downloadNames({ ...sent, name: 'Living room, by the window' }), namedAs('Living room, by the window'))
+  assert.deepEqual(downloadNames(sent), namedAs('Living room'))
+  assert.deepEqual(downloadNames({ ...sent, areaId: undefined } as ScanManifest), namedAs(SESSION))
+  // One sent before, with the room's name as the scan's, is named the same; a walk in no room keeps its file's name.
+  assert.deepEqual(downloadNames(UPLOAD), namedAs('Living room'))
+  assert.deepEqual(downloadNames(scan('w', { areaId: undefined })), namedAs('room-scan-2026-12-25T01-57-10'))
+  // A name saved in Name and notes is the scan's whatever it reads.
+  WORLD.editPatches = [detailsPatch(sent, { name: 'living room' })]
+  assert.deepEqual(downloadNames({ ...sent, name: 'living room' }), namedAs('living room'))
+})
+
+test('what a scan goes by to a person or a tool: its own name, else its room\'s, else what it is stored under', () => {
+  const sent = scan('s', { name: SESSION, filename: `${SESSION}.glb`, source: 'photo-ingest' })
+  const about = aboutScanName(sent, [], PLACE.areas)
+  assert.deepEqual(about, { room: 'Living room', saved: false })
+  assert.equal(shownScanName({ ...sent, name: 'Living room, by the window' }, about), 'Living room, by the window')
+  assert.equal(shownScanName(sent, about), 'Living room')
+  assert.equal(shownScanName(sent, aboutScanName({ ...sent, areaId: undefined }, [], PLACE.areas)), SESSION)
+  assert.equal(shownScanName({ ...sent, name: '' }, {}), 's', 'with no name at all, its id')
+  // The Place's own area is no room, as Home has none for it.
+  const site = [...PLACE.areas!, { areaId: 'whole', name: 'Test flat', kind: 'site' as const }]
+  assert.deepEqual(aboutScanName({ ...sent, areaId: 'whole' }, [], site), { room: null, saved: false })
 })

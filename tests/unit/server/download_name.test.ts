@@ -1,6 +1,7 @@
 /**
- * The name a browser saves a scan's download under (server/download_name.ts): the scan's name, as the editor's link
- * gives it, in a header value a browser takes whatever the name holds.
+ * The name a browser saves a scan's download under (server/download_name.ts): the name the scan goes by, as the editor's
+ * link gives it (its own, else its room's, else what it is stored under), in a header value a browser takes whatever the
+ * name holds.
  *
  *   node --test tests/unit/server/download_name.test.ts
  */
@@ -17,6 +18,22 @@ test('a download is named after the scan, or its id when it has no name, as the 
   assert.equal(attachmentDisposition('room-scan-2026-12-23T17-06-01.tagged.glb'), 'attachment; filename="room-scan-2026-12-23T17-06-01.tagged.glb"')
 })
 
+test('a scan with no name of its own is named after its room, or by what it is stored under when it is in none', () => {
+  // A scan sent from the phone's upload page into a room is stored under its session's id (scanNameFor in server/main.ts).
+  const sent = { scanId: 'scan-1798163809028_sess-photo-20261225-125459-6e580e31', name: 'sess-photo-20261225-125459-6e580e31', source: 'photo-ingest' as const }
+  const inKitchen = { room: 'Kitchen', saved: false }
+  assert.equal(scanDownloadName({ ...sent, name: 'Kitchen corner' }, 'tagged.glb', inKitchen), 'Kitchen corner.tagged.glb')
+  assert.equal(scanDownloadName(sent, 'tagged.glb', inKitchen), 'Kitchen.tagged.glb')
+  assert.equal(scanDownloadName(sent, 'located.glb', inKitchen), 'Kitchen.located.glb')
+  assert.equal(scanDownloadName(sent, 'geojson', inKitchen), 'Kitchen.geojson')
+  assert.equal(scanDownloadName(sent, 'tagged.glb', { room: null, saved: false }), 'sess-photo-20261225-125459-6e580e31.tagged.glb')
+  // One sent before with the room's name as its own is named the same way. So is a walk.
+  assert.equal(scanDownloadName({ ...sent, name: 'kitchen' }, 'tagged.glb', inKitchen), 'Kitchen.tagged.glb')
+  assert.equal(scanDownloadName({ scanId: 'scan-1', name: 'room-scan-2026-12-23T17-06-01' }, 'geojson', inKitchen), 'Kitchen.geojson')
+  // A name a person saved is the scan's whatever it reads.
+  assert.equal(scanDownloadName({ ...sent, name: 'kitchen' }, 'tagged.glb', { room: 'Kitchen', saved: true }), 'kitchen.tagged.glb')
+})
+
 test('a name a header cannot hold as it is goes whole in filename*, with a plain filename beside it', () => {
   assert.equal(attachmentDisposition('Küche.tagged.glb'), 'attachment; filename="K_che.tagged.glb"; filename*=UTF-8\'\'K%C3%BCche.tagged.glb')
   // A quote ends the plain value early, and ' ( ) * are outside RFC 8187's attr-char although encodeURIComponent keeps them.
@@ -30,6 +47,8 @@ test('a name a header cannot hold as it is goes whole in filename*, with a plain
 test('the tagged GLB, the located GLB and the GeoJSON send that name, not one fixed name for every scan', async () => {
   const main = await readFile(new URL('../../../server/main.ts', import.meta.url), 'utf8')
   assert(!/filename="(tagged|located)\.glb"|filename="objects\.geojson"/.test(main), 'no fixed download name is left')
-  assert(main.includes("attachmentDisposition(scanDownloadName(scan,'geojson'))"), 'the GeoJSON')
-  assert(main.includes("attachmentDisposition(scanDownloadName(scan, includeGeoPose ? 'located.glb' : 'tagged.glb'))"), 'both GLBs')
+  assert(main.includes("attachmentDisposition(scanDownloadName(scan,'geojson',nameAbout))"), 'the GeoJSON')
+  assert(main.includes("attachmentDisposition(scanDownloadName(scan, includeGeoPose ? 'located.glb' : 'tagged.glb', nameAbout))"), 'both GLBs')
+  // With the room the scan is filed in (from its Place's areas) and whether a person saved its name.
+  assert(main.includes('const nameAbout = aboutScanName(scan, world.editPatches, world.projectId ? await placeAreasOf(world.projectId) : null)'), 'the room')
 })

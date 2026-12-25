@@ -10,6 +10,7 @@ import * as path from 'node:path'
 import sharp from 'sharp'
 
 import { createFilePlaceSource } from '../../../server/agent_mcp/place_source.ts'
+import { scanLabel } from '../../../server/agent_mcp/place_facts.ts'
 import { areaAndBelow, areaList, findArea } from '../../../server/agent_mcp/place_queries.ts'
 import type { WorldProject } from '../../../src/world/types.ts'
 
@@ -209,6 +210,37 @@ test("a scan's or a Place's name goes out on one line in the model links and a p
   assertEquals(texts.length, 3, 'the whole Place, the scan and the caption')
   // The server cuts them short once the answer is redacted (agent_mcp_server.test.ts).
   assert(texts.every((text) => !text.includes('\n')), JSON.stringify(texts))
+})
+
+test('a scan with no name of its own is named after its room in every answer, or by what it is stored under when it is in none', async () => {
+  // Scans sent from the phone's upload page are stored under their session's id (scanNameFor in server/main.ts).
+  const sent = 'sess-photo-20261225-125459-6e580e31', loose = 'sess-photo-20261225-130102-7f69a1b2'
+  const flat = { ...worldFile('project-p9', 'Test flat', ['scan-up', 'scan-own', 'scan-loose', 'scan-saved'], '2026-11-24T02:00:00.000Z'), projectId: 'p9' }
+  Object.assign(flat.scans[0]!, { name: sent, source: 'photo-ingest', areaId: 'area-kitchen', capturedAt: '2026-11-30T01:58:00.000Z' })
+  Object.assign(flat.scans[1]!, { name: 'Kitchen corner', areaId: 'area-kitchen' })
+  Object.assign(flat.scans[2]!, { name: loose, source: 'photo-ingest' })
+  // A name a person saved in Name and notes is the scan's whatever it reads (the details patch, server/world/scan_details.ts).
+  Object.assign(flat.scans[3]!, { name: 'kitchen', source: 'photo-ingest', areaId: 'area-kitchen' })
+  flat.editPatches = [{ patchId: 'details-1', worldId: flat.worldId, scanId: 'scan-saved', targetId: 'scan-saved.glb', scope: 'scan', actorId: 'a',
+    scanDetails: { name: 'kitchen' }, createdAt: '2026-11-30T02:00:00.000Z' } as WorldProject['editPatches'][number]]
+  await fs.writeFile(path.join(worldsDir, 'project-p9.json'), JSON.stringify(flat))
+  for (const scan of flat.scans) {
+    await fs.writeFile(path.join(scansDir, `${scan.scanId}.json`), JSON.stringify({ projectId: 'p9', detections: [] }))
+    await fs.writeFile(path.join(scansDir, `${scan.scanId}.glb`), Buffer.alloc(64))
+  }
+  await fs.mkdir(path.join(sessionsDir, 'sess-scan-up'), { recursive: true })
+  await solidJpeg(path.join(sessionsDir, 'sess-scan-up', 'kf-00000.jpg'), [245, 244, 240])
+  const src = source(['project-p9'], async () => [{
+    projectId: 'p9', name: 'Test flat', floors: [], areas: [{ areaId: 'area-p9', name: 'Test flat', kind: 'site' }, { areaId: 'area-kitchen', name: 'Kitchen', kind: 'room', parentAreaId: 'area-p9' }],
+  }])
+  const [place] = await src.places()
+  const named = [['scan-up', 'Kitchen'], ['scan-own', 'Kitchen corner'], ['scan-loose', loose], ['scan-saved', 'kitchen']]
+  assertEquals((await src.scans(place!)).map((input) => [input.scan.scanId, scanLabel(input)]), named)
+  assertEquals((await src.modelLinks(place!)).filter((link) => link.format === 'scan-glb').map((link) => link.label), named.map(([, name]) => name))
+  // A photo's caption names the scan the same way. The scan is found by that name too.
+  const photo = await src.photo(place!, 'scan-up')
+  assert(photo!.caption.includes('from scan "Kitchen" (scan-up)'), photo!.caption)
+  assertEquals((await src.photo(place!, 'Kitchen'))?.scanId, 'scan-up')
 })
 
 test('the expiry of the key that opened a Place, null when nothing says', async () => {

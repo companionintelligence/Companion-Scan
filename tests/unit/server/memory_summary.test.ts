@@ -6,7 +6,7 @@ import { pushMemorySummary, pushScanToMemory, type MemoryPushConfig } from '../.
 import { memorySnapshot } from '../../../server/memory_snapshot.ts'
 import { dedupeKeyFor, jobNeedsCredential, parseJobRequest } from '../../../server/world/job_request.ts'
 import { noObjectEdits } from '../../../src/shared/scan-object-edits.ts'
-import type { ScanManifest, WorldProject } from '../../../src/world/types.ts'
+import type { EditPatch, ScanManifest, WorldProject } from '../../../src/world/types.ts'
 
 const cfg: MemoryPushConfig = { enabled: true, baseUrl: 'https://memory.invalid', token: 'secret-key', sourceSystem: 'companion-scan', timeoutMs: 1000, maxUploadBytes: 1024 }
 const scan = {
@@ -117,6 +117,35 @@ test('Memory jobs stop if the scan is reassigned, deleted, edited, or the retain
       return Response.json({ ingested: 1 })
     } }), /changed/)
     assert.equal(sent, false)
+  } finally { await fs.rm(scansDir, { recursive: true }) }
+})
+
+test('a Memory job reads what its title calls the scan from the world\'s patches and the Place\'s areas, as the editor does', async () => {
+  const scansDir = await makeTempDir({ prefix: 'summary-' })
+  try {
+    await fs.writeFile(`${scansDir}/private.json`, JSON.stringify({ projectId: 'p1' }))
+    // A scan sent from the phone's upload page into a room, stored under its session's id.
+    const sent = { ...scan, name: 'sess-photo-20261225-125459-6e580e31', source: 'photo-ingest', areaId: 'area-kitchen' } as ScanManifest
+    const world = {
+      worldId: 'w', projectId: 'p1', scans: [sent], things: [], thingObservations: [], editPatches: [],
+      jobs: [{ type: 'memory-push', status: 'processing', jobId: 'full', scanId: sent.scanId }],
+    } as unknown as WorldProject
+    const job = {
+      scan: sent, scansDir, jobId: 'full', summary: false, readWorld: async () => world,
+      sessionDir: async () => null, scanIsBeingDeleted: () => false, sessionIsBeingDeleted: () => false,
+    }
+    const areas = [{ areaId: 'area-p1', name: 'Test flat', kind: 'site' as const }, { areaId: 'area-kitchen', name: 'Kitchen', kind: 'room' as const }]
+    const asked: string[] = []
+    const readPlace = async (projectId: string) => { asked.push(projectId); return { areas } }
+    assert.deepEqual((await memorySnapshot({ ...job, readPlace })).nameAbout, { room: 'Kitchen', saved: false })
+    assert.deepEqual(asked, ['p1'], 'the Place of the scan\'s world')
+    assert.deepEqual((await memorySnapshot(job)).nameAbout, { room: null, saved: false }, 'with no areas to read, no room')
+    world.scans = [{ ...sent, areaId: 'area-p1' } as ScanManifest]
+    assert.deepEqual((await memorySnapshot({ ...job, readPlace })).nameAbout, { room: null, saved: false }, 'the Place itself is no room')
+    world.scans = [sent]
+    world.editPatches = [{ patchId: 'p', worldId: 'w', scanId: sent.scanId, targetId: sent.filename, scope: 'scan', actorId: 'a',
+      scanDetails: { name: 'Kitchen' }, createdAt: '2026-12-25T13:00:00Z' } as EditPatch]
+    assert.deepEqual((await memorySnapshot({ ...job, readPlace })).nameAbout, { room: 'Kitchen', saved: true })
   } finally { await fs.rm(scansDir, { recursive: true }) }
 })
 

@@ -10,14 +10,13 @@
  * DOM-free and Node-API-free (ADR 0002): tests/unit/node/footprint_room.test.ts reads it as the page does.
  */
 import type { ServerStages } from '../shared/server-capabilities.ts'
-import { isServerSessionId } from '../shared/session-id.ts'
-import { isRoomName } from '../ui/fp/room-name.ts'
 import { jobProblem, type JobProblem } from './job-problem.ts'
 import { isHandPlaced } from '../world/scan-hand-placement.ts'
 import { invertAffine } from '../world/anchor-placement.ts'
 import { identityMatrix, transformPoint } from '../world/geo.ts'
 import { multiplyMat4 } from '../world/mat4.ts'
-import type { EditPatch, Project, ReviewComment, ScanManifest, Vec3, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
+import { nameSaved, ownScanName } from '../world/scan-name.ts'
+import type { Project, ReviewComment, ScanManifest, Vec3, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
 import { fromPictures, homeModel, leadScan, NO_ROOM_ID, scanBuilding, scanBuilt, scansInRoom, sizeKnown, type HomeRoom, type WaitingScan } from './home-model.ts'
 
 /** Under this, a find nobody named is one to check (`LOW_CONFIDENCE`, src/viewer/scan-health.ts, as the walk's Things). */
@@ -97,33 +96,6 @@ export interface PlanThing {
   size: number
   confidence: number | null
   unsure: boolean
-}
-
-/**
- * Whether a person saved a name for the scan in Name and notes: a details patch that gives it one (the scope-'scan' patch
- * with no matrix that server/world/scan_details.ts writes). The row's name is then the last one saved.
- */
-export function nameSaved(patches: readonly EditPatch[] | null | undefined, scan: Pick<ScanManifest, 'scanId' | 'filename'>): boolean {
-  return (patches ?? []).some((patch) => patch.scope === 'scan' && !Array.isArray(patch.transform?.matrix)
-    && (patch.scanId === scan.scanId || patch.targetId === scan.filename)
-    && typeof patch.scanDetails?.name === 'string' && patch.scanDetails.name.length > 0)
-}
-
-/**
- * The name a person gave a scan, or null when it has none of its own. One saved in Name and notes (`saved`, nameSaved) is
- * its own whatever it reads. Otherwise the name a walk's file gets ("room-scan-2026-12-16T08-44-33", or
- * "autosave-room-scan-...") is not one. Nor is the session id the server names a scan from a headset, a video or photos by
- * when it came with no name ("sess-photo-20261225-015700-1a2b3c4d", scanNameFor in server/main.ts). Nor is the name of the
- * room a video, photos or tripod scan is in (`room`): the phone's upload page and tripod sent the room's name as the
- * scan's, so a scan sent from them into a room is named after it. A scan with a name goes by it, with when it was made
- * beside it; one without goes by when it was made.
- */
-export function ownScanName(scan: Pick<ScanManifest, 'name' | 'source'>, about: { room?: string | null, saved?: boolean } = {}): string | null {
-  const name = scan.name
-  if (!name) return null
-  if (about.saved) return name
-  if (/^(autosave-)?room-scan-\d{4}-\d\d-\d\dT/.test(name) || isServerSessionId(name)) return null
-  return about.room && fromPictures(scan) && isRoomName(name, about.room) ? null : name
 }
 
 export interface RoomScan {

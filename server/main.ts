@@ -432,6 +432,7 @@ import { patchesAfterScanRemoval } from './world/scan_removal_patches.ts'
 import { calibrationEvidenceFromMeta } from './calibration_fields.ts'
 import { scanSourceChanged, scanSourceFromMeta } from './scan_source_fields.ts'
 import { buildRevertPatch, planRevert, stampFirstSightPlacements } from '../src/world/scan-placement.ts'
+import { aboutScanName } from '../src/world/scan-name.ts'
 import { composeYUpTransform, geoToEnu, hasGeoPose } from '../src/world/geo.ts'
 import { defaultLayerIndex, LAYERS_HIDDEN_BY_DEFAULT } from '../src/world/layers.ts'
 import { EVENT, type EventPayload } from '../src/shared/events.ts'
@@ -505,6 +506,7 @@ import type {
   FrameObservation,
   GeoPose,
   MemberRole,
+  PlaceArea,
   Project,
   ScanCalibration,
   ScanManifest,
@@ -11219,6 +11221,11 @@ app.get('/worlds/:slug/scans/:scanId/mesh-inputs', async (c) => {
   return c.json({engines: meshEngines(), inputs})
 })
 
+/** The areas of the Place `projectId` names, as GET /projects serves them: a scan with no name of its own is named after its room. */
+async function placeAreasOf(projectId: string): Promise<readonly PlaceArea[] | undefined> {
+  return (await loadProjects()).find((project) => project.projectId === projectId)?.areas
+}
+
 // The GeoJSON and both GLBs use the same resolved, edited object centres.
 app.get('/worlds/:slug/scans/:scanId/tagged.glb', taggedDownload)
 app.get('/worlds/:slug/scans/:scanId/objects.geojson', taggedDownload)
@@ -11234,6 +11241,8 @@ async function taggedDownload(c: Context) {
   }
   const geojson = c.req.path.endsWith('/objects.geojson')
   const includeGeoPose = geojson || c.req.query('includeGeoPose') === '1'
+  // Named as the editor's link names it: a scan with no name of its own after its room (shownScanName).
+  const nameAbout = aboutScanName(scan, world.editPatches, world.projectId ? await placeAreasOf(world.projectId) : null)
   return buildTagDownload(c, async () => {
     const bytes = await scanGlbBytesForExport(scan.filename)
     if (!bytes) return c.json({ error: 'This scan has no GLB yet.' }, 404)
@@ -11257,7 +11266,7 @@ async function taggedDownload(c: Context) {
       if (!features.length) return c.json({error:'No located tags. Place this scan on the map and check its tags.'},409)
       return new Response(JSON.stringify({type:'FeatureCollection',features}),{headers:{
         'Content-Type':'application/geo+json','Cache-Control':'private, no-store',
-        'Content-Disposition':attachmentDisposition(scanDownloadName(scan,'geojson')),
+        'Content-Disposition':attachmentDisposition(scanDownloadName(scan,'geojson',nameAbout)),
       }})
     }
     const result = await composeWorldExport(world,inputs,options)
@@ -11267,7 +11276,7 @@ async function taggedDownload(c: Context) {
     return new Response(new Uint8Array(result.bytes), { headers: {
       'Content-Type': 'model/gltf-binary', 'Cache-Control': 'private, no-store',
       // Named after the scan, as the editor's link names it: a browser saves under this name (server/download_name.ts).
-      'Content-Disposition': attachmentDisposition(scanDownloadName(scan, includeGeoPose ? 'located.glb' : 'tagged.glb')),
+      'Content-Disposition': attachmentDisposition(scanDownloadName(scan, includeGeoPose ? 'located.glb' : 'tagged.glb', nameAbout)),
     } })
   })
 }

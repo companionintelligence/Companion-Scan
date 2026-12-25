@@ -8,12 +8,13 @@
  *
  * DOM-free: tests/unit/node/picked_panel.test.ts reads it.
  */
-import { ownScanName, type MakeKind, type MakeRow } from '../project/room-model.ts'
+import type { MakeKind, MakeRow } from '../project/room-model.ts'
 import { JOB_PROBLEM_COPY, jobProblemText } from '../ui/fp/problem-copy.ts'
 import { notOnServer, ROOM_COPY, scanLine, scanWhen } from '../ui/fp/room-copy.ts'
 import type { LucideName } from '../ui/icons.ts'
 import { thingQuestion, thingRows, viewThingUnsure, type ViewThing } from './room-view-model.ts'
 import { VIEW_COPY } from '../ui/fp/view-copy.ts'
+import { ownScanName, type ScanNameAbout } from '../world/scan-name.ts'
 import type { ScanManifest } from '../world/types.ts'
 
 export type PickedPage = 'thing' | 'move' | 'lineup' | 'scan' | 'photo' | 'place'
@@ -119,7 +120,7 @@ type ListedScan = Pick<ScanManifest, 'name' | 'filename' | 'capturedAt' | 'sourc
  * sent from the phone's upload page or tripod, the name of the room it is in, unless a person saved that name (ownScanName,
  * with `about`).
  */
-export function scanListTitle(scan: ListedScan, now: number, about: { room?: string | null, saved?: boolean } = {}): string {
+export function scanListTitle(scan: ListedScan, now: number, about: ScanNameAbout = {}): string {
   const at = Date.parse(scan.capturedAt ?? '')
   const when = Number.isFinite(at) ? scanWhen(at, now) : null
   return ownScanName(scan, about) || when || scan.name || scan.filename
@@ -129,7 +130,7 @@ export function scanListTitle(scan: ListedScan, now: number, about: { room?: str
  * A row of a room's Scans: "15 Jan at 21:19" and "8 things. Not lined up." One with a name of its own goes by that, with
  * when it was made in the second line (`scanListTitle`).
  */
-export function scanRowWords(scan: ListedScan, things: number, linedUp: boolean, now: number, about: { room?: string | null, saved?: boolean } = {}): { title: string; line: string } {
+export function scanRowWords(scan: ListedScan, things: number, linedUp: boolean, now: number, about: ScanNameAbout = {}): { title: string; line: string } {
   const at = Date.parse(scan.capturedAt ?? '')
   const when = Number.isFinite(at) ? scanWhen(at, now) : null
   const title = scanListTitle(scan, now, about)

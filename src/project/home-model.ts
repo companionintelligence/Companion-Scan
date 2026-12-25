@@ -10,8 +10,9 @@
  *
  * DOM-free and Node-API-free (ADR 0002), so tests/unit/node/footprint_home.test.ts reads it as Home does.
  */
-import type { PlaceArea, Project, ScanManifest, ScanSource, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
+import type { PlaceArea, Project, ScanManifest, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
 import { isHandPlaced } from '../world/scan-hand-placement.ts'
+import { fromPictures } from '../world/scan-name.ts'
 import { proposedMethods, readPlaceRegisterResult, registerApplyState } from '../world/register-proposal.ts'
 
 /** The id of the row for a place's scans that have no room. */
@@ -109,13 +110,8 @@ export function scanBuilding(scan: ScanManifest, jobs: readonly WorldJob[]): boo
  */
 const SHAPE_JOBS: ReadonlySet<WorldJobType> = new Set<WorldJobType>(['lingbot-map-reconstruct', 'colmap-poses', 'splat-train'])
 
-/** The sources a room's shape comes from without a walk. */
-const PICTURE_SOURCES: ReadonlySet<ScanSource> = new Set<ScanSource>(['video-ingest', 'photo-ingest', 'station-dome'])
-
-/** Whether the scan came from a video, photos or a tripod (0014): the server builds its shape and names nothing in it. */
-export function fromPictures(scan: Pick<ScanManifest, 'source'>): boolean {
-  return scan.source !== undefined && PICTURE_SOURCES.has(scan.source)
-}
+/** Whether the scan came from a video, photos or a tripod (0014), as src/world/scan-name.ts tells it. */
+export { fromPictures }
 
 /** Whether the scan's true size is known: a walk's, or a tripod's sent with a distance. */
 export function sizeKnown(scan: Pick<ScanManifest, 'source' | 'measured'>): boolean {

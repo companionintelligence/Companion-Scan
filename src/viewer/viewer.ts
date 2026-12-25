@@ -68,7 +68,7 @@ import { MeasureTool } from './measure'
 import { describeHit, installAreaMeasure } from './measure-area-tool'
 import { classifyPointScale, formatArea, measureUnitFor } from './measure-area'
 import { mountRoomView, type HomeViewHost, type HomeViewRoom, type MeasureView, type PlacingPhoto, type PlanView, type RoomView, type RoomViewHost, type ShowLayer } from './room-view'
-import { madeAt, madeState, makeRows, nameSaved, ownScanName, PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, walkWithoutPhotos, type InventoryThing, type MakeKind, type MakeRow } from '../project/room-model.ts'
+import { madeAt, madeState, makeRows, PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, walkWithoutPhotos, type InventoryThing, type MakeKind, type MakeRow } from '../project/room-model.ts'
 import { canDeletePlace, deletePlace, PLACE_KIND_BY_WORD, typeWord } from '../project/place-list.ts'
 import { ProjectStore } from '../project/project-store.ts'
 import { destinationCurrent, placeOwnerHeaders, primeDestination } from '../shared/scan-destination.ts'
@@ -300,6 +300,7 @@ import { chooseNeighbour, createServerNeighbourMatch, footprintOf, scanInSentenc
 import { mountLineUpView, type LineUpAnswer, type LineUpHost, type LineUpView } from './line-up-view.ts'
 import { LINE_UP_NUDGE_M, matchIsBusy, matchLines, movedBy, movedTiles, noMatchText, planBounds, tilesMiddle, turnStep } from './line-up-model.ts'
 import { liveScanPlacementPatches } from '../world/scan-placement.ts'
+import { aboutScanName, ownScanName, shownScanName, type ScanNameAbout } from '../world/scan-name.ts'
 import type { NeighbourMatchAnswer } from '../world/neighbour-match.ts'
 import { followTheme } from '../ui/theme.ts'
 import { matrixOf } from './stitch-session'
@@ -4620,7 +4621,7 @@ function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): voi
       const a = document.querySelector<HTMLAnchorElement>('#'+id)!
       if (located.hidden || !world || !scan) { a.removeAttribute('href'); continue }
       a.href = signedHref(`/worlds/${encodeURIComponent(world.shareSlug)}/scans/${encodeURIComponent(scan.scanId)}/${path}`,accessToken)
-      a.download = (scan.name || scan.scanId) + '.' + ext
+      a.download = shownScanName(scan, scanNameAbout(scan)) + '.' + ext
     }
   }
   const tagged = document.getElementById('scan-tagged-glb') as HTMLAnchorElement | null
@@ -4628,7 +4629,7 @@ function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): voi
     tagged.hidden = !scan || !world || scansRefused
     if (scan && world && !scansRefused) {
       tagged.href = signedHref(`/worlds/${encodeURIComponent(world.shareSlug)}/scans/${encodeURIComponent(scan.scanId)}/tagged.glb`, accessToken)
-      tagged.download = `${scan.name || scan.scanId}.tagged.glb`
+      tagged.download = `${shownScanName(scan, scanNameAbout(scan))}.tagged.glb`
     } else tagged.removeAttribute('href')
   }
   showPointCloudLasLinks(
@@ -4822,7 +4823,8 @@ function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; drawing
   const jsonLink = document.getElementById('floor-plan-download-json') as HTMLAnchorElement | null
   const dxfLink = document.getElementById('floor-plan-download-dxf') as HTMLAnchorElement | null
   const authorize = (path: string) => signedHref(scanFilePath(path, scanAccess()), accessToken)
-  showFloorPlanDxfLink(dxfLink, plan, authorize)
+  const nameAbout = plan ? scanNameAbout(plan.scan) : {}
+  showFloorPlanDxfLink(dxfLink, plan, authorize, nameAbout)
   const ifc = document.getElementById('floor-plan-download-ifc') as HTMLAnchorElement | null
   if (ifc) {
     // A server without the scan-tags interpreter can't write IFC, and the browser would save nothing.
@@ -4847,11 +4849,11 @@ function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; drawing
   if (image) showPicture(image, plan.drawing)
   if (svgLink) {
     svgLink.href = authorize(floorPlanSvgUrl(plan.scan, plan.version))
-    svgLink.setAttribute('download', floorPlanDownloadName(plan.scan, 'svg'))
+    svgLink.setAttribute('download', floorPlanDownloadName(plan.scan, 'svg', nameAbout))
   }
   if (jsonLink) {
     jsonLink.href = authorize(floorPlanJsonUrl(plan.scan, plan.version))
-    jsonLink.setAttribute('download', floorPlanDownloadName(plan.scan, 'json'))
+    jsonLink.setAttribute('download', floorPlanDownloadName(plan.scan, 'json', nameAbout))
   }
 }
 
@@ -5187,7 +5189,7 @@ function setSplatDownloadLink(scan: ScanManifest | null, layer?: ScanSplatLayer)
       link.hidden = true
     } else {
       link.href = signedHref(scanFilePath(splatPlyUrl(scan), scanAccess()), accessToken)
-      link.setAttribute('download', `${scan.name || scan.scanId}.splat.ply`)
+      link.setAttribute('download', `${shownScanName(scan, scanNameAbout(scan))}.splat.ply`)
       link.hidden = false
     }
   }
@@ -5205,7 +5207,7 @@ function setSplatDownloadLink(scan: ScanManifest | null, layer?: ScanSplatLayer)
       sogLink.hidden = true
     } else {
       sogLink.href = signedHref(scanFilePath(splatSogUrl(scan), scanAccess()), accessToken)
-      sogLink.setAttribute('download', `${scan.name || scan.scanId}.sog`)
+      sogLink.setAttribute('download', `${shownScanName(scan, scanNameAbout(scan))}.sog`)
       sogLink.hidden = false
     }
   }
@@ -12270,9 +12272,8 @@ function scanTitle(scan: ScanManifest): string {
  * What tells whether a scan's name is its own (ownScanName). One is the name of the room it is in, as its Place has it:
  * a scan sent from the phone's upload page or tripod is named after it. The other is whether a person saved the name.
  */
-function scanNameAbout(scan: ScanManifest): { room: string | null, saved: boolean } {
-  const room = scan.areaId ? currentProject?.areas?.find((area) => area.areaId === scan.areaId)?.name ?? null : null
-  return { room, saved: nameSaved(world?.editPatches, scan) }
+function scanNameAbout(scan: ScanManifest): ScanNameAbout {
+  return aboutScanName(scan, world?.editPatches, currentProject?.areas)
 }
 
 let closeWalk: (() => void) | undefined

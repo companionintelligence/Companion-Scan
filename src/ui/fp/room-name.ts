@@ -85,12 +85,6 @@ export function roomNamed(rooms: readonly PlaceRoom[], name: string): PlaceRoom 
   return rooms.find((room) => fold(room.name) === wanted) ?? null
 }
 
-/** Whether a name is a room's, as roomNamed matches a typed name to its room: trimmed, case ignored. */
-export function isRoomName(name: string, room: string): boolean {
-  const wanted = fold(name)
-  return wanted !== '' && wanted === fold(room)
-}
-
 /** What the field starts with, and whether the hint shows: the walk's way first, then the things found. */
 export function startingName(kind: WalkKind, labels: Iterable<string>): { name: string; suggested: boolean } {
   if (kind === 'whole-home') return { name: WHOLE_HOME_NAME, suggested: false }

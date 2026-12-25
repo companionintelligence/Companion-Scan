@@ -20,6 +20,7 @@
  *
  * Pure apart from the `fetcher` it is handed, so a unit test drives it with canned responses.
  */
+import { shownScanName, type ScanNameAbout } from '../world/scan-name.ts'
 import type { FloorPlanManifest, FloorPlanUnits, ScanManifest } from '../world/types.ts'
 import { artifactProblemText, readArtifact, type ArtifactRead } from './artifact-read.ts'
 import { scanArtifactBase } from './splat-layer.ts'
@@ -45,9 +46,12 @@ export function floorPlanJsonUrl(scan: ScanManifest, version?: string): string {
   return version ? `${path}?v=${encodeURIComponent(version)}` : path
 }
 
-/** The name a download is saved under: the scan's name, else its id, and the file kind. */
-export function floorPlanDownloadName(scan: ScanManifest, kind: 'svg' | 'json' | 'dxf'): string {
-  return `${scan.name || scan.scanId}.floor-plan.${kind}`
+/**
+ * The name a download is saved under: the name the scan goes by (shownScanName: its own, else its room's, else what it is
+ * stored under), then the file kind. `about` holds the scan's room and whether a person saved its name.
+ */
+export function floorPlanDownloadName(scan: ScanManifest, kind: 'svg' | 'json' | 'dxf', about: ScanNameAbout = {}): string {
+  return `${shownScanName(scan, about)}.floor-plan.${kind}`
 }
 
 /** Body for the Generate floor plan button: a floor-plan job for the selected scan. */
