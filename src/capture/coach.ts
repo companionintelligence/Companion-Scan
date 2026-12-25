@@ -301,24 +301,38 @@ export type SendingState = 'none' | 'offline' | 'not-sending' | 'sending'
 export class SendingWatch {
   private failedSince: number | null = null
   /**
-   * Since when the server has given no answer in this walk, until a frame is sent. The stream's flag (`status.offline`)
-   * drops each time its back-off ends and comes back with the next try, so it alone would set the pill back to Sending
-   * between tries.
+   * Since when the server has given no answer in this walk while the phone was online, until a frame is sent or another
+   * server is set. The stream's flag (`status.offline`) drops each time its back-off ends and comes back with the next
+   * try, so it alone would set the pill back to Sending between tries.
    */
   private unansweredSince: number | null = null
   private status: StreamerStatus | null = null
 
-  observe(status: StreamerStatus, now: number): void {
+  /**
+   * `online` is the phone's network when the status came. While it is off the server is not being asked, so that time
+   * is not counted against the server.
+   */
+  observe(status: StreamerStatus, now: number, online = true): void {
     const previous = this.status
     this.status = status
     const sameWalk = previous !== null && previous.sessionId === status.sessionId
-    if (!sameWalk || status.sent > previous.sent) {
+    // A frame went (the server answered) or a walk began: the wait starts over. The stream's flag can still be up from
+    // the back-off of an earlier failure (it lasts 10 s), so it does not start the wait again on this status.
+    const answered = !sameWalk || status.sent > previous.sent
+    if (answered) {
       this.failedSince = null
       this.unansweredSince = null
     } else if (status.failed > previous.failed && this.failedSince === null) {
       this.failedSince = now
     }
-    if (status.offline && this.unansweredSince === null) this.unansweredSince = now
+    if (!online) this.unansweredSince = null
+    else if (status.offline && !answered && this.unansweredSince === null) this.unansweredSince = now
+  }
+
+  /** Another server was set: what the last one did not answer says nothing of this one. */
+  serverChanged(): void {
+    this.failedSince = null
+    this.unansweredSince = null
   }
 
   state(now: number, online: boolean): SendingState {

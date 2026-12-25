@@ -83,14 +83,16 @@ export function thingsOffline(server: string): string {
 
 /**
  * The toast when a photo gets no answer from the Scan server while the phone is online: `name` is the server's name and
- * `address` its address. Tailscale is named only for a tailnet address, the one kind that needs it to be on.
+ * `address` its address. Tailscale is named only for a tailnet address, the one kind that needs it to be on. Even then
+ * it is named only when nothing answered. `proxyAnswered` is a proxy in front of the server answering for it (a bare
+ * 502), so the phone reached the address and the server is what to check.
  */
-export function serverNotAnswering(name: string, address: string): string {
+export function serverNotAnswering(name: string, address: string, proxyAnswered = false): string {
   let reach: AddressReach | null = null
   try {
     reach = addressReach(address)
   } catch { /* not an http or https address: nothing to say about how it is reached */ }
-  return reach === 'tailnet' ? `✕ Can't reach ${name}\n• Check Tailscale is on` : `✕ Can't reach ${name}\n• Check that it's running`
+  return reach === 'tailnet' && !proxyAnswered ? `✕ Can't reach ${name}\n• Check Tailscale is on` : `✕ Can't reach ${name}\n• Check that it's running`
 }
 
 /** A14's Photos for 3D while it sends. */

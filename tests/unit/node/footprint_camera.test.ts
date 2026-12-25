@@ -309,6 +309,40 @@ test('a server that gives no answer while the phone is online reads Not sending 
   assert.equal(watch.away(false), false, 'no walk, nothing waits')
 })
 
+test('a frame sent while the back-off of an earlier failure lasts does not start the wait again', () => {
+  const watch = new SendingWatch()
+  watch.observe(streamer({ sent: 3 }), 0)
+  // A frame the server refused: the stream's flag stays up for its 10 s back-off, past the next frame it sends.
+  watch.observe(streamer({ sent: 3, failed: 1, offline: true }), 1_000)
+  watch.observe(streamer({ sent: 4, failed: 1, offline: true }), 2_000)
+  assert.equal(watch.state(2_000 + SENDING_STALL_MS, true), 'sending')
+  assert.equal(watch.away(true), false, 'the server took a frame')
+})
+
+test('time the phone spends offline is not counted against the server', () => {
+  const watch = new SendingWatch()
+  watch.observe(streamer({ sent: 3 }), 0)
+  watch.observe(streamer({ sent: 3, offline: true }), 1_000, false)
+  watch.observe(streamer({ sent: 3, offline: true }), 20_000, false)
+  assert.equal(watch.state(30_000, false), 'offline')
+  // Back online: the server has not been asked since, so it is not blamed.
+  assert.equal(watch.state(31_000, true), 'sending')
+  watch.observe(streamer({ sent: 3, offline: true }), 32_000)
+  assert.equal(watch.state(32_000 + SENDING_STALL_MS - 1, true), 'sending')
+  assert.equal(watch.state(32_000 + SENDING_STALL_MS, true), 'not-sending')
+})
+
+test('another server set starts the wait again: the last one\'s silence says nothing of it', () => {
+  const watch = new SendingWatch()
+  watch.observe(streamer({ sent: 3 }), 0)
+  watch.observe(streamer({ sent: 3, offline: true }), 1_000)
+  assert.equal(watch.state(20_000, true), 'not-sending')
+  watch.serverChanged()
+  watch.observe(streamer({ sent: 3 }), 20_000)
+  assert.equal(watch.state(20_001, true), 'sending')
+  assert.equal(watch.away(true), false)
+})
+
 test('a failure with nothing sent for 10 s reads Not sending; one frame sent clears it', () => {
   const watch = new SendingWatch()
   watch.observe(streamer({ sent: 3 }), 0)

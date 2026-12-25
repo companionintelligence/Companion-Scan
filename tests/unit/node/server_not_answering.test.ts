@@ -20,6 +20,11 @@ test('a tailnet server is named with the advice to check Tailscale', () => {
   assert.equal(serverNotAnswering('100.101.12.7', 'https://100.101.12.7:8443/'), "✕ Can't reach 100.101.12.7\n• Check Tailscale is on")
 })
 
+test('a proxy that answered for a tailnet server means Tailscale is on: the server is what to check', () => {
+  const said = serverNotAnswering('beta-red', 'https://beta-red.capybara-ulmer.ts.net:18443/', true)
+  assert.equal(said, "✕ Can't reach beta-red\n• Check that it's running")
+})
+
 test('any other server is named without Tailscale', () => {
   for (const [name, address] of [
     ['127.0.0.1', 'http://127.0.0.1:21270/'],
@@ -35,7 +40,12 @@ test('any other server is named without Tailscale', () => {
 
 test('the walk says it for a photo with no answer while online and no longer blames Tailscale whatever the address', () => {
   assert.doesNotMatch(MAIN, /Server unreachable\\n• Check Tailscale is on/)
-  assert.match(MAIN, /overlay\.setStatus\(navigator\.onLine \? serverNotAnswering\(serverName\(server\), server\) : '✕ You are offline\\n• Reconnect to continue', 'sticky'\)/)
+  assert.match(MAIN, /overlay\.setStatus\(navigator\.onLine \? serverNotAnswering\(serverName\(server\), server, e\.status !== undefined\) : '✕ You are offline\\n• Reconnect to continue', 'sticky'\)/)
   // Things says it is waiting for the server while the server can't be reached, offline or not answering.
   assert.match(MAIN, /offline: \(\) => sendingWatch\.away\(navigator\.onLine\),/)
+  // The watch hears the phone's network with each status. It starts again for another server.
+  assert.match(MAIN, /sendingWatch\.observe\(s, performance\.now\(\), navigator\.onLine\)/)
+  assert.match(MAIN, /addEventListener\(SCAN_SERVER_CHANGE_EVENT, \(\) => sendingWatch\.serverChanged\(\)\)/)
+  // No photo guide while the server gives no answer: a photo can't count toward it.
+  assert.match(MAIN, /photos: !photosPaused && sending === 'sending' && !sendingWatch\.away\(navigator\.onLine\) \? photos : null,/)
 })
