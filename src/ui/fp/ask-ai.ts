@@ -304,6 +304,12 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
 
   // ── Keys for Home ──────────────────────────────────────────────────────────
   const isOwner = (): boolean => share?.role === 'owner'
+  /**
+   * The line under the keys, for anyone but the owner. With sign-in off a key made here carries the editor link's key
+   * and no account, so the server turns it off with that link too (server/world/world_members.ts, `revokeMember`). With
+   * sign-in on the page can't tell whether a key answers to an account or to the link, so the line stays the design's.
+   */
+  const keysLine = (): string => signInOn === false ? keysNeedSignIn(serverName, linkToken(share, 'editor') !== '') : ownerOnly(placeName)
   const turnOff = async (held: PlaceKey): Promise<void> => {
     const yes = await confirmSheet(doc, { title: turnOffKeyTitle(held.name), body: turnOffKeyBody(placeName), action: ASK_COPY.turnOff, keep: SHARE_COPY.keepOn }, stack)
     if (!yes) return
@@ -370,7 +376,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
         off.setAttribute('aria-label', `${ASK_COPY.turnOff} ${held.name}`)
         return fpRow(doc, { title: held.name, secondary: endsWhen(held.endsAt, at), trailing: { kind: 'control', element: off } })
       }), ...stopped.map((held) => fpRow(doc, { title: held.name, unavailable: stoppedKey(serverName) }))], keysFor(placeName)),
-      ...(isOwner() ? [] : [h(doc, 'p', 'fp-t-secondary fp-ask-owner', {}, [signInOn === false ? keysNeedSignIn(serverName) : ownerOnly(placeName)])]),
+      ...(isOwner() ? [] : [h(doc, 'p', 'fp-t-secondary fp-ask-owner', {}, [keysLine()])]),
     )
   }
 

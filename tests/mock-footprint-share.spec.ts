@@ -10,7 +10,7 @@ import { test, expect, type Page, type Route } from '@playwright/test'
 import { isIPv4 } from 'node:net'
 import { ONBOARDING_KEY } from '../src/shared/storage-keys'
 import {
-  accessOff, askIntro, ASK_COPY, askTitle, chatGptReach, endsWhen, helperTitle, keyMade, keysFull, keyWorks, letAnotherPhone, linkReach, memoryLine,
+  accessOff, askIntro, ASK_COPY, askTitle, chatGptReach, endsWhen, helperTitle, keyMade, keysFull, keysNeedSignIn, keyWorks, letAnotherPhone, linkReach, memoryLine,
   memoryNotConnected, noAnswer, openInstallLine, ownerOnly, roleLine, scanInto, scanIntoBody, SHARE_COPY, shareTitle, turnedOff, turnOffLinkTitle,
 } from '../src/ui/fp/share-copy'
 
@@ -469,6 +469,7 @@ test.describe('Ask an AI about Home', () => {
 
   test('A30: a key is made, the setup is chosen, shown without the key, copied and tested', async ({ page }) => {
     const state = await scanServer(page)
+    await page.route('**/authenticate/status', (route: Route) => route.fulfill({ json: { enabled: false } }))
     await openAsk(page)
     const ask = page.locator('#ask-page')
     await expect(ask.locator('h1')).toHaveText(askTitle('Home'))
@@ -492,7 +493,8 @@ test.describe('Ask an AI about Home', () => {
     expect(state.keyTokens).toEqual(['tok-editor'])
     await expect(page.locator('#ask-keys .fp-row-title')).toHaveText(['Laptop'])
     await expect(page.locator('#ask-keys .fp-row-value')).toHaveText(endsWhen(Date.now() + 30 * DAY, Date.now()))
-    await expect(page.locator('#ask-keys .fp-ask-owner')).toHaveText(ownerOnly('Home'))
+    // The server turns that key off with the editor link too, so the line says so.
+    await expect(page.locator('#ask-keys .fp-ask-owner')).toHaveText(keysNeedSignIn(hostLabel(page), true))
 
     await ask.getByRole('button', { name: 'ChatGPT' }).click()
     await expect(ask.locator('.fp-ask-step-body .fp-caution')).toHaveText(chatGptReach(hostLabel(page)))
@@ -619,6 +621,23 @@ test.describe('Ask an AI about Home', () => {
     await expect(page.locator('#ask-key-made')).toBeHidden()
     await page.locator('#ask-copy').click()
     await expect(toastText(page)).toHaveText(ASK_COPY.keyFirst)
+  })
+
+  test('A30: the keys line says a key stops with the editor link only where it is made with that link', async ({ page }) => {
+    const state = await scanServer(page)
+    let signIn = true
+    await page.route('**/authenticate/status', (route: Route) => route.fulfill({ json: { enabled: signIn } }))
+    state.world.members.push(member('viewer', { memberId: 'k-laptop', label: 'Laptop', expiresAt: new Date(Date.now() + 27 * DAY).toISOString() }))
+    // With sign-in on the page can't tell whether a key answers to an account or to the link: the design's line.
+    await openAsk(page)
+    await expect(page.locator('#ask-keys .fp-row-title')).toHaveText(['Laptop'])
+    await expect(page.locator('#ask-keys .fp-ask-owner')).toHaveText(ownerOnly('Home'))
+    // Sign-in off with no editor link here: a key is asked for with no link, so no link turns it off.
+    signIn = false
+    delete state.links['editor']
+    await openAsk(page)
+    await expect(page.locator('#ask-keys .fp-row-title')).toHaveText(['Laptop'])
+    await expect(page.locator('#ask-keys .fp-ask-owner')).toHaveText(keysNeedSignIn(hostLabel(page)))
   })
 
   test('A30: a key is still made after the editor link was turned off while the page was open', async ({ page }) => {

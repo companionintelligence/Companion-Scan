@@ -216,9 +216,14 @@ export function ownerOnly(place: string): string {
   return `Only ${place}'s owner can turn keys off. Each key stops on its end date.`
 }
 
-/** In place of {@link ownerOnly} where sign-in is off: nothing there gives anyone the owner's link (src/shared/sign-in-status.ts). */
-export function keysNeedSignIn(server: string): string {
-  return `Turning keys off needs sign-in, which is off on ${server}. Each key stops on its end date.`
+/**
+ * In place of {@link ownerOnly} where sign-in is off: nothing there gives anyone the owner's link (src/shared/sign-in-status.ts).
+ * `throughEditorLink` where the keys are made with the editor link: the server turns those off with the link
+ * (server/world/world_members.ts, `revokeMember`).
+ */
+export function keysNeedSignIn(server: string, throughEditorLink = false): string {
+  const link = throughEditorLink ? ' It also stops if the editor link is turned off.' : ''
+  return `Turning keys off needs sign-in, which is off on ${server}. Each key stops on its end date.${link}`
 }
 
 export function accessOff(server: string): string {
