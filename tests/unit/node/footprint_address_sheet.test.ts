@@ -1,8 +1,8 @@
 /**
- * Type the address (A03) while it checks the server: the sheet stays up through Back, Escape, the scrim, a drag and
- * the browser closing the dialog itself. It closes as any sheet does once the check has answered, and once a next page
- * that never came up has left it. Drawn in a fake DOM (tests/support/fake-dom.ts) on the page's shared back stack, so it
- * has a file of its own.
+ * Type the address (A03) while it checks the server. Back, Escape, the scrim, a drag, the browser closing the dialog
+ * itself and the busy sheet's Cancel each stop the check: the sheet stays up with the address as typed, ready to change.
+ * Once the address is saved the sheet waits for the next page, and if that page doesn't come up it is an ordinary sheet
+ * again. Drawn in a fake DOM (tests/support/fake-dom.ts) on the page's shared back stack, so it has a file of its own.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/footprint_address_sheet.test.ts
  */
@@ -13,6 +13,15 @@ import { asDocument, fake, FakeDocument, FakeEvent, FakeHistory } from '../../su
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
 const ADDRESS = 'scan.example.ts.net'
+
+/** A request that never answers by itself: it fails only when its signal is aborted, as fetch does. */
+function hang(init?: RequestInit): Promise<never> {
+  return new Promise<never>((_, reject) => {
+    const signal = init?.signal
+    if (signal?.aborted) reject(signal.reason)
+    signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+  })
+}
 
 // The shared back stack reads the page's own history the first time a layer opens and keeps it, so every test in this
 // file uses the same one. Each test leaves it as it found it, with no sheet up.
@@ -32,65 +41,139 @@ function addressSheet(t: TestContext, fetchFn: typeof fetch, onConnected: Addres
   const dialog = fake(sheet.element)
   dialog.rect = { top: 600, left: 0, width: 411, height: 360 }
   const input = dialog.querySelector('input')!
-  const connect = dialog.querySelector('.fp-sheet-actions button')!
+  const [connect, cancel] = dialog.querySelectorAll('.fp-sheet-actions button')
+  assert.ok(connect)
   const back = async () => {
     history.back()
     history.flush()
     await settle()
     history.flush()
   }
-  return { sheet, dialog, input, connect, back }
+  return { sheet, dialog, input, connect, cancel, back }
 }
 
-test('while it reads Connecting the address sheet stays up and closes on Back once the check has answered', async (t) => {
-  const health: { answer?: () => void } = {}
-  // The server's health check hangs until the test lets it fail; every other request fails at once.
-  const ui = addressSheet(t, (async (input: string | URL | Request) => {
-    if (String(input).endsWith('/health') && !health.answer) {
-      await new Promise<void>((resolve) => { health.answer = resolve })
+test('Back, Escape, the scrim, a drag and the browser closing the dialog stop a check under way and leave the address to change', async (t) => {
+  const asked: RequestInit[] = []
+  // The server's health check never answers by itself; every other request fails at once.
+  const ui = addressSheet(t, (async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input).endsWith('/health')) {
+      asked.push(init ?? {})
+      return hang(init)
     }
     throw new TypeError('Failed to fetch')
   }) as typeof fetch)
   const { dialog, input, connect, sheet } = ui
-  input.value = ADDRESS
-  connect.click()
-  await settle()
-  assert.equal(dialog.getAttribute('aria-busy'), 'true', 'Connecting')
-  assert.equal(history.depth, 1)
+  const cancel = ui.cancel!
+  assert.equal(cancel.hidden, true, 'no Cancel until a check runs')
 
-  const stillUp = async (how: string) => {
+  const routes: Array<[string, () => Promise<void> | void]> = [
+    ['Back', () => ui.back()],
+    ['Escape', () => { dialog.dispatchEvent(new FakeEvent('cancel')) }],
+    ['a tap on the scrim', () => { dialog.click({ clientX: 200, clientY: 300 }) }],
+    ['a drag down', () => {
+      const grab = dialog.querySelector('.fp-sheet-top')!
+      grab.dispatchEvent(new FakeEvent('pointerdown', { clientY: 610, pointerId: 1 }))
+      grab.dispatchEvent(new FakeEvent('pointerup', { clientY: 900, pointerId: 1 }))
+    }],
+    ['the browser closing the dialog', () => { dialog.close() }],
+  ]
+  for (const [how, leave] of routes) {
+    input.value = ADDRESS
+    connect.click()
+    await settle()
+    assert.equal(dialog.getAttribute('aria-busy'), 'true', `${how}: Connecting`)
+    assert.equal(input.readOnly, true, `${how}: the address is locked while it checks`)
+    assert.equal(cancel.hidden, false, `${how}: Cancel shows while it checks`)
+    await leave()
     history.flush()
     await settle()
     history.flush()
     assert.equal(sheet.open, true, how)
     assert.ok(dialog.open, `${how}: the dialog is up`)
     assert.equal(history.depth, 1, `${how}: its entry is back`)
+    assert.equal(asked.at(-1)?.signal?.aborted, true, `${how}: the health check is stopped`)
+    assert.equal(dialog.getAttribute('aria-busy'), null, `${how}: no longer Connecting`)
+    assert.equal(input.readOnly, false, `${how}: the address can be changed`)
+    assert.equal(input.value, ADDRESS, `${how}: the address is as typed`)
+    assert.equal(cancel.hidden, true, `${how}: Cancel goes`)
+    assert.doesNotMatch(dialog.textContent, new RegExp(ADDRESS_COPY.noAnswer.slice(0, 20)), `${how}: no error for a check that was stopped`)
   }
-  history.back()
-  await stillUp('Back')
-  dialog.dispatchEvent(new FakeEvent('cancel'))
-  await stillUp('Escape')
-  dialog.click({ clientX: 200, clientY: 300 })
-  await stillUp('a tap on the scrim')
-  const grab = dialog.querySelector('.fp-sheet-top')!
-  grab.dispatchEvent(new FakeEvent('pointerdown', { clientY: 610, pointerId: 1 }))
-  grab.dispatchEvent(new FakeEvent('pointerup', { clientY: 900, pointerId: 1 }))
-  await stillUp('a drag down')
-  dialog.close()
-  await stillUp('the browser closing the dialog')
+  assert.equal(asked.length, routes.length, 'each Connect asked the server once')
+  // With no check under way the sheet closes on Back as any sheet does.
+  await ui.back()
+  assert.equal(sheet.open, false)
+  assert.equal(history.depth, 0)
+})
 
-  // The check answers: no answer from that address, so the field says so and the sheet is an ordinary sheet again.
-  assert.ok(health.answer, 'the health check is waiting')
-  health.answer()
+test('Cancel on the busy sheet stops the check, an answer that comes late changes nothing and Connect checks again', async (t) => {
+  const health: Array<() => void> = []
+  // The first health check ignores its signal and fails only when the test says so, as a slow network might.
+  const ui = addressSheet(t, (async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input).endsWith('/health')) {
+      if (health.length === 0) {
+        await new Promise<void>((resolve) => { health.push(resolve) })
+        throw new TypeError('Failed to fetch')
+      }
+      health.push(() => {})
+      return hang(init)
+    }
+    throw new TypeError('Failed to fetch')
+  }) as typeof fetch)
+  const { dialog, input, connect, sheet } = ui
+  const cancel = ui.cancel!
+  input.value = ADDRESS
+  connect.click()
+  await settle()
+  assert.equal(dialog.getAttribute('aria-busy'), 'true')
+  cancel.click()
+  await settle()
+  assert.equal(sheet.open, true)
+  assert.equal(dialog.getAttribute('aria-busy'), null)
+  assert.equal(input.readOnly, false)
+  assert.equal(cancel.hidden, true)
+
+  // The stopped check's answer arrives: the sheet says nothing about it and stays as it was.
+  health[0]!()
   await settle()
   await settle()
   assert.equal(dialog.getAttribute('aria-busy'), null)
-  assert.equal(sheet.open, true)
-  assert.match(dialog.textContent, new RegExp(ADDRESS_COPY.noAnswer.slice(0, 20)))
-  // It still asks. The answer is now yes: the second traversal closes it.
+  assert.doesNotMatch(dialog.textContent, new RegExp(ADDRESS_COPY.noAnswer.slice(0, 20)))
+
+  connect.click()
+  await settle()
+  assert.equal(health.length, 2, 'Connect asks the server again')
+  assert.equal(dialog.getAttribute('aria-busy'), 'true')
+  assert.equal(cancel.hidden, false)
+  // The page's back stack is shared by the tests, so the sheet leaves it: Back stops this check, a second Back closes it.
   await ui.back()
-  assert.equal(sheet.open, false, 'Back closes it once the check has answered')
-  assert.equal(history.depth, 0)
+  assert.equal(sheet.open, true)
+  await ui.back()
+  assert.equal(sheet.open, false)
+})
+
+test('Back also stops the sign-in questions that follow a health check that answered', async (t) => {
+  const asked: Record<string, RequestInit> = {}
+  // /health answers. /authenticate/whoami and /authenticate/status never answer by themselves.
+  const ui = addressSheet(t, (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input)
+    if (url.endsWith('/health')) return Response.json({ status: 'ok', model: 'mock' })
+    asked[new URL(url).pathname] = init ?? {}
+    return hang(init)
+  }) as typeof fetch)
+  const { dialog, input, connect, sheet } = ui
+  input.value = ADDRESS
+  connect.click()
+  for (let i = 0; i < 5 && !asked['/authenticate/whoami']; i++) await settle()
+  assert.ok(asked['/authenticate/whoami'], 'the sign-in check is under way')
+  await ui.back()
+  assert.equal(asked['/authenticate/whoami']?.signal?.aborted, true, 'the sign-in check is stopped')
+  await settle()
+  assert.equal(asked['/authenticate/status'], undefined, 'nothing more is asked')
+  assert.equal(sheet.open, true)
+  assert.equal(dialog.getAttribute('aria-busy'), null)
+  assert.equal(input.value, ADDRESS)
+  await ui.back()
+  assert.equal(sheet.open, false)
 })
 
 test('once the address is saved the sheet waits for the next page, and a next page that never comes up leaves it to Back', async (t) => {
@@ -102,12 +185,13 @@ test('once the address is saved the sheet waits for the next page, and a next pa
     if (url.endsWith('/authenticate/whoami')) return new Response(null, { status: 404 })
     throw new TypeError('Failed to fetch')
   }) as typeof fetch, () => new Promise<void>((resolve) => { nextPage = resolve }))
-  const { dialog, input, connect, sheet } = ui
+  const { dialog, input, connect, cancel, sheet } = ui
   input.value = ADDRESS
   connect.click()
   for (let i = 0; i < 5 && !nextPage; i++) await settle()
   assert.ok(nextPage, 'the server answered and the next page is on its way')
   assert.equal(dialog.getAttribute('aria-busy'), 'true', 'still Connecting')
+  assert.notEqual(cancel?.hidden, false, 'nothing left for Cancel to stop')
   await ui.back()
   assert.equal(sheet.open, true, 'Back waits for the next page')
   assert.equal(dialog.getAttribute('aria-busy'), 'true')

@@ -27,6 +27,7 @@ import { apiBase, appHasNoServer, isNativeShell, parseServerAddress, saveServerA
 import { pendingCode, portalAddress } from '../../shared/portal-device-sign-in.ts'
 import { serverBuilds3d, type Builds3d } from '../../shared/server-capabilities.ts'
 import { beginShellSignIn, systemBrowser } from '../../shared/shell-sign-in.ts'
+import { boundedSignal } from '../../shared/bounded-signal.ts'
 import { ONBOARDING_KEY } from '../../shared/storage-keys.ts'
 import { cameraAllowed } from '../../ar/camera-access.ts'
 import { firstRunWhere, HEADSET_PHOTO_CONSENT, KEYFRAME_CONSENT_COPY, KeyframeConsent, serverHost } from '../../capture/keyframe-consent.ts'
@@ -76,6 +77,7 @@ export const ADDRESS_COPY = {
   help: 'It\'s in Companion Hub under Apps > Companion Scan.',
   connect: 'Connect',
   busy: 'Connecting',
+  cancel: 'Cancel',
   notHttps: PROBLEM_TEXT['not-https'],
   notAddress: 'That isn\'t a web address. Check for a typo.',
   noAnswer: 'No answer from that address. Check it, then check that this phone is on the same network as the server.',
@@ -231,10 +233,13 @@ export function addressProblemText(address: Exclude<ServerAddress, { ok: true }>
 /** What a server said to a typed address's sign-in check: sign-in is off, it is on and asks first, or no answer. */
 export type SignInNeed = 'open' | 'asks' | 'unknown'
 
-/** Asks the server at `origin` whether it wants a sign-in, before it is saved: /authenticate/whoami without a session. */
-export async function serverSignInNeed(origin: string, fetchFn: typeof fetch = (...args) => fetch(...args)): Promise<SignInNeed> {
+/**
+ * Asks the server at `origin` whether it wants a sign-in, before it is saved: /authenticate/whoami without a session.
+ * `stop` ends the question early, as Cancel on the address sheet does, and the answer is then unknown.
+ */
+export async function serverSignInNeed(origin: string, fetchFn: typeof fetch = (...args) => fetch(...args), stop?: AbortSignal): Promise<SignInNeed> {
   try {
-    const res = await fetchFn(`${origin}/authenticate/whoami`, { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(8_000) })
+    const res = await fetchFn(`${origin}/authenticate/whoami`, { credentials: 'omit', cache: 'no-store', signal: boundedSignal(8_000, stop) })
     // A server registers its sign-in routes only with sign-in on (server/portal_auth.ts).
     if (res.status === 401 || res.status === 403) return 'asks'
     if (res.status === 404) return 'open'
@@ -248,10 +253,10 @@ export async function serverSignInNeed(origin: string, fetchFn: typeof fetch = (
 
 /** Hub SSO can protect both /health and /authenticate/whoami. Only the explicit, public sign-in status is enough
  * to offer the browser sign-in in that case. No address is saved until the server accepts the exchange. */
-async function protectedServer(origin: string): Promise<boolean> {
+async function protectedServer(origin: string, stop?: AbortSignal): Promise<boolean> {
   try {
     const response = await fetch(`${origin}/authenticate/status`, {
-      credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8_000),
+      credentials: 'omit', cache: 'no-store', redirect: 'error', signal: boundedSignal(8_000, stop),
     })
     return response.ok && (await response.json())?.enabled === true
   } catch {
@@ -389,17 +394,35 @@ export function openAddressSheet(options: AddressSheetOptions): SheetHandle {
   const box = field.element.querySelector<HTMLElement>('.fp-input')
   const help = field.element.querySelector<HTMLElement>('.fp-field-help')
   const connect = fpButton(doc, { label: ADDRESS_COPY.connect, kind: 'primary', block: true })
+  // Shown only while the server is being checked.
+  const cancel = fpButton(doc, { label: ADDRESS_COPY.cancel, kind: 'secondary', block: true })
+  cancel.hidden = true
   let busy = false
+  // The check under way, until its answer is in. Stopping it leaves the sheet up with the address as typed.
+  let checking: AbortController | null = null
+  const stopCheck = (): void => {
+    if (!checking) return
+    checking.abort()
+    checking = null
+    lock(false)
+    field.input.focus()
+  }
   const sheet = openSheet(doc, {
     title: ADDRESS_COPY.title,
     body: [field.element],
-    actions: [connect],
+    actions: [connect, cancel],
     className: 'fp-address',
     initialFocus: field.input,
     // While it reads Connecting the check's answer decides what comes next, so Back, Escape, the scrim and a drag
-    // leave the sheet up until then.
-    ask: () => !busy,
+    // don't close the sheet. During the check they stop it, as Cancel does. Once the address is saved the sheet waits
+    // for the next page, which closes it.
+    ask: () => {
+      if (!busy) return true
+      stopCheck()
+      return false
+    },
   })
+  cancel.addEventListener('click', stopCheck)
   const fold = (): void => {
     const folded = foldAddress(field.input.value)
     if (folded.value !== field.input.value) field.input.value = folded.value
@@ -420,6 +443,7 @@ export function openAddressSheet(options: AddressSheetOptions): SheetHandle {
     box?.classList.toggle('is-locked', locked)
     setButtonBusy(doc, connect, locked ? ADDRESS_COPY.busy : null)
     setSheetBusy(sheet, locked)
+    cancel.hidden = !locked
   }
   const submit = async (): Promise<void> => {
     if (busy) return
@@ -431,12 +455,18 @@ export function openAddressSheet(options: AddressSheetOptions): SheetHandle {
       return
     }
     showError(null)
+    const run = new AbortController()
+    const stopped = run.signal
+    checking = run
     lock(true)
-    const answered = await checkServer(address.origin)
-    if (!sheet.open) return
-    let need = answered === 'ok' ? await serverSignInNeed(address.origin) : 'unknown'
-    if (need === 'unknown' && sheet.open && await protectedServer(address.origin)) need = 'asks'
-    if (!sheet.open) return
+    const answered = await checkServer(address.origin, undefined, stopped)
+    if (stopped.aborted || !sheet.open) return
+    let need = answered === 'ok' ? await serverSignInNeed(address.origin, undefined, stopped) : 'unknown'
+    if (need === 'unknown' && !stopped.aborted && sheet.open && await protectedServer(address.origin, stopped)) need = 'asks'
+    if (stopped.aborted || !sheet.open) return
+    // The answer is in: from here Cancel has nothing to stop.
+    checking = null
+    cancel.hidden = true
     if (need === 'unknown' && answered !== 'redirected') {
       lock(false)
       showError(answered === 'not-scan' ? ADDRESS_COPY.wrongServer : headsetGuidance(doc) ? HEADSET_WELCOME.noAnswer : ADDRESS_COPY.noAnswer)
