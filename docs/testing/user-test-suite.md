@@ -14,7 +14,7 @@ The earlier run used these Tailscale routes.
 
 - Scanner / uploader: `https://<deploy-host>.<tailnet>.ts.net:5173/?project=default`
 - Mock scanner for repeatable tablet smoke: `https://<deploy-host>.<tailnet>.ts.net:5173/?mock=xr8&onboarding=0&project=default`
-- Editor: `https://<deploy-host>.<tailnet>.ts.net:5173/editor?project=default`
+- Editor: `https://<deploy-host>.<tailnet>.ts.net:5173/editor?world=default`
 - Health: `https://<deploy-host>.<tailnet>.ts.net:5173/health`
 
 The mock URL is only for deterministic UI/regression coverage. It is never valid
@@ -128,7 +128,7 @@ npm run test:auth:unit
 | Capture | Tap Capture once. | Latest Scan or object/review feedback appears without a capture-failed status. |
 | Review/export | Tap Menu. | Export GLB, Export Summary, Generate Floor Plan, Scene Description, Object Report, Clear session, Start Live Stream, and Server controls are visible. |
 | History | Tap Session history. | Scan Memory drawer opens and does not cover navigation permanently. |
-| Editor | Open `/editor?project=default`. | The editor loads with its rooms, tools and the page of what is picked, or an empty Place's one button. |
+| Editor | Open `/editor?world=default`. | The editor loads with its rooms, tools and the page of what is picked, or an empty Place's one button. |
 
 ## Feature Coverage Matrix
 

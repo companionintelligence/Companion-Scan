@@ -86,7 +86,7 @@ still telling you to fetch it from 8th.io/xrjs.
 `DEVICE_TESTING.md` Checklist A is already the exact protocol, and it ends
 where a fixture would begin: choose the target **Place** and optional **Area**,
 calibrate, then *export GLB → file lands in `scans/` on the box*, and open
-`/editor?project=default` on desktop to verify the new scan appears in that
+`/editor?world=default` on desktop to verify the new scan appears in that
 Place. Walk the room slowly, let the
 point count climb, toggle auto-capture and keyframe streaming, then export.
 
