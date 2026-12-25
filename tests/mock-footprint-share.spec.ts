@@ -55,6 +55,8 @@ interface ServerState {
   polls: number
   queuedAtFirstPoll: number | null
   made: { label: string, days: number, scope?: 'facts' | 'spatial' }[]
+  /** The `?token=` each key request came with, or null. */
+  keyTokens: (string | null)[]
   revoked: string[]
 }
 
@@ -72,7 +74,7 @@ async function scanServer(page: Page): Promise<ServerState> {
     agents: 'on',
     mcp: 'works',
     keysFull: false,
-    queued: [], made: [], revoked: [], full: 0, polls: 0, queuedAtFirstPoll: null,
+    queued: [], made: [], keyTokens: [], revoked: [], full: 0, polls: 0, queuedAtFirstPoll: null,
   }
   const home = {
     projectId: 'home', name: 'Home', floors: [], createdAt: 1, updatedAt: 1, revision: 1,
@@ -107,9 +109,13 @@ async function scanServer(page: Page): Promise<ServerState> {
     state.world.jobs = [...state.world.jobs, job]
     return route.fulfill({ status: 202, json: job })
   })
-  await page.route('**/worlds/project-home/members', (route: Route) => {
+  await page.route(/\/worlds\/project-home\/members(\?.*)?$/, (route: Route) => {
     if (state.keysFull) return route.fulfill({ status: 409, json: { error: 'full' } })
     const body = route.request().postDataJSON() as { label: string, days: number, scope?: 'facts' | 'spatial' }
+    const token = new URL(route.request().url()).searchParams.get('token')
+    state.keyTokens.push(token)
+    // These routes have no session, so a request with no token holds no role, as on a server with sign-in off.
+    if (body.scope && !token) return route.fulfill({ status: 401, json: { error: 'Open this Place with an editor or owner credential.' } })
     state.made.push(body)
     const key = member('viewer', { memberId: `k${state.made.length}`, label: body.label, agentScope: body.scope, expiresAt: new Date(Date.now() + body.days * DAY).toISOString() })
     state.world.members.push(key)
@@ -421,6 +427,8 @@ test.describe('Ask an AI about Home', () => {
     await page.locator('#ask-make-key').click()
     await expect(page.locator('#ask-key-made')).toHaveText(keyMade('Laptop', Date.now() + 30 * DAY, Date.now()))
     expect(state.made).toEqual([{ label: 'Laptop', days: 30 }])
+    // With the editor link's key, as Memory's jobs are sent: a phone with sign-in off has no credential of its own.
+    expect(state.keyTokens).toEqual(['tok-editor'])
     await expect(page.locator('#ask-keys .fp-row-title')).toHaveText(['Laptop'])
     await expect(page.locator('#ask-keys .fp-row-value')).toHaveText(endsWhen(Date.now() + 30 * DAY, Date.now()))
     await expect(page.locator('#ask-keys .fp-ask-owner')).toHaveText(ownerOnly('Home'))
@@ -540,7 +548,7 @@ test.describe('Ask an AI about Home', () => {
   test('A30: a private key request cannot silently downgrade to a viewer token', async ({ page }) => {
     const state = await scanServer(page)
     state.agentPrivate = true
-    await page.route('**/worlds/project-home/members', route => route.fulfill({ status: 201, json: {
+    await page.route(/\/worlds\/project-home\/members(\?.*)?$/, route => route.fulfill({ status: 201, json: {
       token: 'viewer-secret-downgraded', member: { expiresAt: '2099-01-01', memberId: 'wrong-scope' },
     } }))
     await openAsk(page)
@@ -586,6 +594,12 @@ test.describe('Ask an AI about Home', () => {
     await card.getByRole('button', { name: ASK_COPY.details }).click()
     await expect(card.locator('.fp-error-note')).toHaveText('The setting is AGENT_MCP_PRIVATE=1.')
     await shot(page, 'ask-off')
+
+    // Turned on while the page is open: Try again asks the server again and the steps come.
+    state.agents = 'on'
+    await card.getByRole('button', { name: SHARE_COPY.tryAgain }).click()
+    await expect(page.locator('#ask-off')).toHaveCount(0)
+    await expect(page.locator('.fp-ask-steps')).toBeVisible()
   })
 
   test('A30: twenty keys is the most, and the owner turns one off', async ({ page }) => {

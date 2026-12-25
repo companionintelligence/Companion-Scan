@@ -18,7 +18,7 @@ import {
   type AgentClient,
   type AgentSetup,
 } from '../../agents/agent-setup.ts'
-import { keysInForce, placeWorld, serverBase, stoppedKeys, type PlaceKey, type PlaceShare } from '../../project/share-model.ts'
+import { keysInForce, linkToken, placeWorld, serverBase, stoppedKeys, type PlaceKey, type PlaceShare } from '../../project/share-model.ts'
 import { apiBase } from '../../shared/api-base.ts'
 import { shareText } from '../../shared/share-text.ts'
 import { serverSignInOn } from '../../shared/sign-in-status.ts'
@@ -170,7 +170,10 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     const requested = bridge ? CHATGPT_GRANT.scope : privateMode() ? scope.select.value : undefined
     chips.forEach(chip => { chip.disabled = true })
     scope.select.disabled = true
-    const response = await host.request('POST', `/worlds/${world}/members`, {
+    // A phone with sign-in off holds no credential of its own. The server makes a private key only for a caller that
+    // holds a role. The editor link's key is that role, as it is for Share's jobs (./share.ts, `queueJob`).
+    const token = linkToken(share, 'editor')
+    const response = await host.request('POST', `/worlds/${world}/members${token ? `?token=${encodeURIComponent(token)}` : ''}`, {
       label, days: bridge ? CHATGPT_GRANT.days : Number(lasts.select.value), ...(requested ? { scope: requested } : {}),
     })
     const made = response?.ok ? await response.json().catch(() => null) as { member?: WorldMember, token?: string } | null : null
@@ -371,7 +374,8 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
       access.hidden = false
       access.replaceChildren(fpErrorCard(doc, { message: 'Move the scan to a named Place before making a private key.', tone: 'neutral' }))
     } else if (answer === 'off') {
-      const card = fpDetailsCard(doc, { message: accessOff(serverName), details: '', words: { tryAgain: SHARE_COPY.tryAgain, details: ASK_COPY.details }, tone: 'neutral' })
+      // Whoever runs the server can turn access on while this page is open, so it can be asked again from here.
+      const card = fpDetailsCard(doc, { message: accessOff(serverName), details: '', words: { tryAgain: SHARE_COPY.tryAgain, details: ASK_COPY.details }, tryAgain: checkAgain, tone: 'neutral' })
       card.text.replaceChildren('The setting is ', h(doc, 'span', 'fp-ask-setting', {}, [ASK_COPY.setting]), '.')
       card.element.id = 'ask-off'
       access.replaceChildren(card.element)
@@ -382,11 +386,12 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     }
     draw()
   }
+  const checkAgain = (): void => {
+    access.replaceChildren(h(doc, 'span', 'fp-spin', { 'aria-hidden': 'true' }))
+    void open()
+  }
   const smallTryAgain = (): HTMLButtonElement => {
-    const button = fpButton(doc, { label: SHARE_COPY.tryAgain, onClick: () => {
-      access.replaceChildren(h(doc, 'span', 'fp-spin', { 'aria-hidden': 'true' }))
-      void open()
-    } })
+    const button = fpButton(doc, { label: SHARE_COPY.tryAgain, onClick: checkAgain })
     button.classList.add('is-small')
     return button
   }
