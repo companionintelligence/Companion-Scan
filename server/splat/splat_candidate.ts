@@ -55,6 +55,8 @@ export async function stagedTrain<T extends Candidate>(dir: string, base: string
     signal?.throwIfAborted()
     const previous = await regular(live+'.splat.ply')
     if (previous) {
+      // A skip (no trainer on this server, say) says why as a first training's does and leaves the live files as they are.
+      if (result.status === 'skipped') return result
       if (result.status !== 'ok') throw Error('Retraining did not produce a model. Kept the previous splat.')
       const old: Fit = await readFile(live+manifest,'utf8').then(s => JSON.parse(s)).catch(() => ({status:'unknown'}))
       const reason = regression(old ?? {status:'unknown'}, result.manifest)

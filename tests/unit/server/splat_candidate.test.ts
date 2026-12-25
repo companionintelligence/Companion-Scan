@@ -50,6 +50,28 @@ test('failed, cancelled or incomplete candidates leave the prior pair intact', a
   }
 })
 
+test('a skipped retrain is returned as a skip and publishes nothing over the prior pair', async t => {
+  const dir = await mkdtemp(join(tmpdir(),'candidate-skip-'))
+  t.after(() => rm(dir,{recursive:true,force:true}))
+  const ply = join(dir,'walk.splat.ply')
+  const manifest = join(dir,'walk.splat-train.manifest.json')
+  await writeFile(ply,'old')
+  await writeFile(manifest,JSON.stringify(fit))
+  const skipped = {status:'skipped', skippedReason:'Brush binary not found'}
+  let published = 0
+  const result = await stagedTrain(dir,'walk',undefined,async stem => {
+    // As the trainers write a skip: its manifest and a log but no model.
+    await writeFile(stem+'.splat-train.manifest.json',JSON.stringify(skipped))
+    await writeFile(stem+'.splat-train.log','no trainer')
+    return {status:'skipped',manifest:skipped}
+  },async () => { published++ },async () => { published++ })
+  assert.deepEqual(result,{status:'skipped',manifest:skipped})
+  assert.equal(published,0)
+  assert.equal(await readFile(ply,'utf8'),'old')
+  assert.deepEqual(JSON.parse(await readFile(manifest,'utf8')),fit)
+  assert.deepEqual((await readdir(dir)).sort(),['walk.splat-train.manifest.json','walk.splat.ply'])
+})
+
 test('a changed reference image or lens makes the comparison inapplicable', async t => {
   const dir = await mkdtemp(join(tmpdir(),'check-set-'))
   t.after(() => rm(dir,{recursive:true,force:true}))

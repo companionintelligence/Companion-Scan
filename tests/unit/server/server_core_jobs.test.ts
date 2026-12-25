@@ -372,6 +372,28 @@ test('F-29: with SPLAT_BACKEND=splatkit and no solver on the machine, splat-trai
   }
 })
 
+test('a retrain on a server with no trainer is a skip that says why and the previous splat stays', async () => {
+  const base = FRAMES_SCAN.replace(/\.glb$/, '')
+  const previous = JSON.stringify({ status: 'ok', tool: 'brush' })
+  const server = await startServer({ SPLAT_BACKEND: 'splatkit' }, async (dirs) => {
+    await seedFrames(dirs)
+    // What an earlier training left beside the walk.
+    await fs.writeFile(`${dirs.scansDir}/${base}.splat.ply`, 'trained')
+    await fs.writeFile(`${dirs.scansDir}/${base}.splat-train.manifest.json`, previous)
+  })
+  try {
+    await defaultWorldTokens(server)
+    const frames = (await server.get('/worlds/default')).json<{ scans: Row[] }>().scans.find((row) => row.filename === FRAMES_SCAN)!
+    const job = await waitForJob(server, 'default', (await queue(server, 'default', { type: 'splat-train', scanId: frames.scanId })).jobId)
+    assertEquals(job.status, 'completed', server.log())
+    assertMatch(job.result ?? '', /^Splat train skipped: SplatKit solver \(scan-splat-solve\) not found/)
+    assertEquals(await fs.readFile(`${server.scansDir}/${base}.splat.ply`, 'utf8'), 'trained')
+    assertEquals(await fs.readFile(`${server.scansDir}/${base}.splat-train.manifest.json`, 'utf8'), previous)
+  } finally {
+    await server.stop()
+  }
+})
+
 test('F-27: past the pump\'s deadline a job that can stop does, and says why', async () => {
   const server = await startServer({ WORLD_JOB_DEADLINE_MS: '50' })
   try {
