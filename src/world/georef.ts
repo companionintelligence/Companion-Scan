@@ -649,6 +649,19 @@ export function sameGeoreference(a: unknown, b: unknown): boolean {
 }
 
 /**
+ * `record` with the times of `held`, when that makes it `held`: the location a Place holds saved again, with Confirm pressed or
+ * not as it was. Else null. A writer sends it as it is. The server answers that it is already saved (`unchanged` in
+ * server/world/georef_write.ts). A record that differs only in when it was saved would be stored as another version, with another
+ * row in the Place's History.
+ */
+export function heldGeoreferenceAgain(record: ProjectGeoreference, held: ProjectGeoreference | null | undefined): ProjectGeoreference | null {
+  if (!held || (record.confirmedAt === undefined) !== (held.confirmedAt === undefined)) return null
+  const again: ProjectGeoreference = { ...record, registeredAt: held.registeredAt }
+  if (held.confirmedAt !== undefined) again.confirmedAt = held.confirmedAt
+  return sameGeoreference(again, held) ? again : null
+}
+
+/**
  * The version of the georeference a Place holds: how many georeference writes the server accepted for it. A Place saved
  * before the field existed and one that has none read as 0, and so does a value that is not a whole number of at least 1.
  */

@@ -40,6 +40,7 @@ import {
   type GeoreferenceHeight,
   georeferenceFrameState,
   georeferenceHeight,
+  heldGeoreferenceAgain,
   isConfirmedGeoreference,
   isGeoidModelName,
   isGeoreferenceHeightM,
@@ -101,6 +102,8 @@ export const OLD_SCANS_TEXT = 'Scans from before this update have no compass rec
 /** What a save says once the server has it. A scan a person moved by hand does not move, so the words do not say every scan was placed. */
 export const SAVED_APPROXIMATE_MESSAGE = 'Saved as approximate. Scans you have not moved by hand follow it.'
 export const CONFIRMED_MESSAGE = 'Confirmed. Scans you have not moved by hand follow it.'
+/** What a save of the location the Place already holds says: the server stored nothing new. */
+export const ALREADY_SAVED_MESSAGE = 'Already saved: the Place is where this says.'
 
 /** "Use compass estimate from 3 scans". */
 export function useEstimateLabel(scans: number): string {
@@ -417,7 +420,8 @@ export function buildFromForm(state: FormState, project: Pick<Project, 'spatialF
     now,
     confirmed,
   })
-  const check = validateGeoreference(georeference, { now: now.getTime() })
+  // The location the Place holds, saved again: sent as it is, so the server says it is already saved.
+  const check = validateGeoreference(heldGeoreferenceAgain(georeference, project?.georeference) ?? georeference, { now: now.getTime() })
   if (!check.ok) return { ok: false, reasons: check.errors }
   return { ok: true, georeference: check.georeference, source }
 }

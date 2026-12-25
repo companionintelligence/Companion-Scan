@@ -91,6 +91,9 @@ keeps the old one's source and what it rested on (a compass seed stays a seed, w
 it claimed; a map click stays a map click), and it keeps the saved height, to the last digit, while the height fields are left as
 they were and the latitude and longitude are unchanged (point 9). The two buttons, Save as approximate and Confirm, decide only
 whether the record is confirmed. A latitude, longitude or heading the person changes makes it `typed`; a height does not.
+A record that comes out the same as the one held, confirmed or not as that one is, is sent with the held record's times
+(`heldGeoreferenceAgain` in `src/world/georef.ts`, for the panel and for Place on map), so the server answers that it is already
+saved and stores no new version (`tests/unit/node/georeference_form.test.ts`, `tests/unit/node/wp-geo-map-place-georef.test.ts`).
 
 **4. A calibrated scan is placed through the georeference.**
 `localToWorld = T(sceneFromEnu(geodeticToEnu(worldOrigin, georeference.origin))) x Ry(180 - bearing) x projectTransform`,

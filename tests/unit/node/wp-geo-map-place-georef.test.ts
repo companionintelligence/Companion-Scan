@@ -662,6 +662,41 @@ function guardedRoutes(projects: Project[]) {
   return { env }
 }
 
+test('Place on map saved with nothing changed sends the record the Place holds: no new version, no row in History, "Already saved"', async () => {
+  const v1 = record()
+  const projects = [place({ georeference: v1, georefVersion: 1 })]
+  const { env } = guardedRoutes(projects)
+  const copy = structuredClone(projects[0]!)
+  const opened = PlaceGeorefEditor.open({ place: copy, world: null, estimate: null }, () => NOW)
+  assert.ok(opened.ok)
+  const editor = opened.editor
+  assert.equal(editor.changed(), false)
+  const again = editor.buildRecord(false, NOW)
+  assert.ok(again.ok)
+  assert.ok(sameGeoreference(again.georeference, v1), 'the record the Place holds, its time included')
+  for (const press of [1, 2]) {
+    const outcome = await saveGeoreference('proj-1', again.georeference, 1, env(true))
+    assert.equal(outcome.status, 'saved', `press ${press}`)
+    assert.equal((outcome as { unchanged?: boolean }).unchanged, true, `press ${press}`)
+    assert.equal(projects[0]!.georefVersion, 1, `press ${press}: no new version`)
+    assert.equal(projects[0]!.georeferenceHistory, undefined, `press ${press}: and no row in History`)
+    adoptGeoreferenceOutcome(copy, outcome)
+    assert.deepEqual(editor.afterSave(outcome, false, copy, null), { tone: 'ok', text: 'Already saved: the Place is where this says.' })
+  }
+
+  // Confirm is a change. So is a turn: each is a record of now, stored as the next version.
+  const confirmed = editor.buildRecord(true, NOW)
+  assert.ok(confirmed.ok)
+  assert.equal(confirmed.georeference.confirmedAt, NOW.toISOString())
+  editor.turnBy(1)
+  const turned = editor.buildRecord(false, NOW)
+  assert.ok(turned.ok)
+  assert.equal(turned.georeference.registeredAt, NOW.toISOString())
+  const stored = await saveGeoreference('proj-1', turned.georeference, 1, env(true))
+  assert.equal((stored as { unchanged?: boolean }).unchanged, false)
+  assert.equal(projects[0]!.georefVersion, 2)
+})
+
 test('Place on map, Clear and Go back reach the Place only through the guarded /projects routes and their compare-and-swap', async () => {
   assert.ok(sessionGuardedPaths().includes('/projects'), 'every /projects route is behind the session guard')
   const v1 = record()

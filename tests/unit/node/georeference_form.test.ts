@@ -285,6 +285,35 @@ test('saving again keeps what the saved record knew: a seed confirmed unedited s
   assert.equal(none.georeference.heightDatum, 'ellipsoid')
 })
 
+test('saving the record a Place holds as it stands sends that record back, its times included, so the server can say it is already saved', () => {
+  const first = buildFromForm(typed(), PROJECT, NOW, false)
+  assert.ok(first.ok)
+  const saved = first.georeference
+  const holding = { ...PROJECT, georeference: saved } as Project
+  const later = new Date('2026-11-18T09:00:00.000Z')
+  const again = buildFromForm({ values: valuesFromRecord(saved), seed: null }, holding, later, false)
+  assert.ok(again.ok)
+  assert.deepEqual(again.georeference, saved, 'the same record, saved at the same time')
+
+  // Confirm is a change: the record is confirmed now. So is a number the person changed.
+  const confirmed = buildFromForm({ values: valuesFromRecord(saved), seed: null }, holding, later, true)
+  assert.ok(confirmed.ok)
+  assert.equal(confirmed.georeference.registeredAt, later.toISOString())
+  assert.equal(confirmed.georeference.confirmedAt, later.toISOString())
+  const turned = buildFromForm({ values: { ...valuesFromRecord(saved), heading: '31' }, seed: null }, holding, later, false)
+  assert.ok(turned.ok)
+  assert.equal(turned.georeference.registeredAt, later.toISOString())
+
+  // A confirmed record confirmed again is the same record. Saved as approximate it is not.
+  const holdingConfirmed = { ...PROJECT, georeference: confirmed.georeference } as Project
+  const reconfirmed = buildFromForm({ values: valuesFromRecord(confirmed.georeference), seed: null }, holdingConfirmed, new Date('2026-11-19T09:00:00.000Z'), true)
+  assert.ok(reconfirmed.ok)
+  assert.deepEqual(reconfirmed.georeference, confirmed.georeference)
+  const demoted = buildFromForm({ values: valuesFromRecord(confirmed.georeference), seed: null }, holdingConfirmed, new Date('2026-11-19T09:00:00.000Z'), false)
+  assert.ok(demoted.ok)
+  assert.equal(demoted.georeference.confirmedAt, undefined)
+})
+
 test('the form starts from the record a Place holds, or from the accuracies typed numbers may claim', () => {
   const start = startingValues()
   assert.deepEqual(start, { lat: '', lng: '', heading: '', originAccuracyM: '3.5', headingAccuracyDeg: '5', height: '', heightDatum: '', geoidModel: '' })
