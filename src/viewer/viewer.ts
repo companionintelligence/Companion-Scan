@@ -12142,7 +12142,8 @@ async function reviewWalk(scanId:string, layer: WalkLayer) {
   closeWalk?.()
   closeWalk = openWalk({
     onClose: () => { closeWalk = undefined },
-    scan, slug: project.shareSlug, jobs: project.jobs, walks: project.scans, current, file: fetchScanFile, api: (path,init)=>fetch(path,init),
+    scan, slug: project.shareSlug, jobs: project.jobs, walks: project.scans, current, file: fetchScanFile,
+    api: (path, init) => fetch(withAccessToken(path), { ...init, redirect: 'error' }),
   },layer)
 }
 

@@ -1,5 +1,11 @@
 import './floor-plan-review.css'
+import { apiBase, apiCredentials, apiUrl } from '../shared/api-base.ts'
 import { cornerRooms, sharedDoor, checkReviewPlan, MAX_PLAN_EDITS, hostOffset, hostWall, reviewPlan, sectionSupport, type ReviewPlan, type PlanEdit } from '../shared/floor-plan-review.ts'
+import { saveFile } from '../shared/save-file.ts'
+import { serverProblemText } from '../ui/fp/problem-copy.ts'
+import { DOWNLOAD_COPY } from '../ui/fp/share-copy.ts'
+import { serverName } from '../ui/fp/sign-in-page.ts'
+import { loginAsks } from '../ui/server-setting.ts'
 
 type Point = [number, number]
 
@@ -283,27 +289,32 @@ export async function reviewFloorPlan(file: Response, filename: string, current:
     status.textContent = 'Preparing download…'
     let message = 'Download ready.'
     const format = button.dataset.file!
+    let blob: Blob | undefined
+    /** The server's answer, 0 for none. */
+    let answered = 0
     try {
-      let blob: Blob
       if (format === 'json') blob = new Blob([JSON.stringify(plan)], { type: 'application/json' })
       else {
-        const response = await fetch('/scans/' + encodeURIComponent(filename) + '/floor-plan-review', {
+        const response = await fetch(apiUrl('/scans/' + encodeURIComponent(filename) + '/floor-plan-review'), {
           method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ format, revision, edits }),
+          credentials: apiCredentials(), redirect: 'error',
         })
+        answered = response.status
         if (!response.ok) throw Error((await response.json()).error || 'Could not build the download.')
         blob = await response.blob()
       }
       if (!current() || !dialog.open) return
-      const link = document.createElement('a')
-      link.download = filename.replace(/\.glb$/, '') + '.reviewed.' + format
-      link.href = URL.createObjectURL(blob)
-      link.click()
-      setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+      const saved = await saveFile(document, filename.replace(/\.glb$/, '') + '.reviewed.' + format, blob)
+      // A phone app's share sheet says itself what became of the file.
+      if (saved !== 'saving') message = ''
+      if (saved === 'left') return
       if (format === 'ifc' && plan.openings?.some(o => !('topZ' in o))) {
-        message = 'IFC downloaded. Estimated openings without heights were omitted. Export SVG to include them.'
+        message = (saved === 'saving' ? 'IFC downloaded. ' : '') + 'Estimated openings without heights were omitted. Export SVG to include them.'
       } else downloaded = JSON.stringify(edits)
     } catch (error) {
-      message = (error as Error).message
+      message = blob ? DOWNLOAD_COPY.notShared
+        : await loginAsks(answered) ? serverProblemText({ kind: 'sign-in' }, serverName(apiBase()))
+        : (error as Error).message
     } finally {
       busy = false
       refresh()

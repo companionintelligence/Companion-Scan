@@ -21,12 +21,16 @@ export const HUB_TOKEN = 'made-up-portal-token'
 export const PHONE_SCAN = 'https://scan.example.test'
 const SCAN_ID = 'hall'
 const SESSION = 'sess-hall'
+/** The scan's files are named after its walk, as the server names a model it built from one. */
+const SCAN_FILES = `/scans/${SESSION}`
 const NOW = '2026-12-20T10:00:00.000Z'
 const NO_GEO = { lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null }
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
 /** A 2 × 2 grey PNG: the browser sniffs the type, so it stands in for the keyframe JPEG. */
 const PHOTO = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNcuXIlAwMDEwMDAwMDAwATRQIRDRJWYQAAAABJRU5ErkJggg==', 'base64')
+/** What the server makes of a floor plan that was corrected. */
+export const CORRECTED_PLAN = 'A corrected plan, made up.'
 export const PLAN_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#fff"/></svg>'
 
 /** A trained splat as the server keeps it, a binary PLY of two large round gaussians: red above, blue below. */
@@ -55,7 +59,7 @@ const world = {
   worldId: 'world-hub', name: 'Hub Place', shareSlug: HUB_SLUG, projectId: null, originGeoPose: NO_GEO,
   localFrame: { type: 'ENU_Y_UP', origin: NO_GEO, units: 'meters', axes: { x: 'east', y: 'up', z: 'north' } },
   scans: [{
-    scanId: SCAN_ID, projectId: null, sessionId: SESSION, filename: 'hall.glb', name: 'Hall', glbUrl: '/scans/hall.glb',
+    scanId: SCAN_ID, projectId: null, sessionId: SESSION, filename: `${SESSION}.glb`, name: 'Hall', glbUrl: `${SCAN_FILES}.glb`,
     geoPose: NO_GEO, localToWorld: IDENTITY, accuracyM: null, geoDistanceM: null, capturedAt: NOW, pointCount: null,
     detectionCount: 1, layerIndex: [], frameSetUrl: `/worlds/${HUB_SLUG}/frames/${SCAN_ID}`, status: 'ready',
   }],
@@ -66,6 +70,14 @@ interface Answer { status: number, type?: string, body?: string | Buffer }
 const json = (value: unknown, status = 200): Answer => ({ status, type: 'application/json', body: JSON.stringify(value) })
 const photo: Answer = { status: 200, type: 'image/png', body: PHOTO }
 const tag = { label: 'chair', confidence: 0.91, bbox: [0.1, 0.25, 0.6, 0.75] }
+
+/** A room of 4 × 3 m. */
+const PLAN = {
+  schemaVersion: 1, units: 'm', frame: 'scan', upAxis: 'y', tool: 'made-up', openings: [], disclaimer: 'Made up.',
+  rooms: [{ polygon: [[0, 0], [4, 0], [4, 3], [0, 3]], areaM2: 12, method: 'made-up' }],
+  walls: [[0, 0, 4, 0], [4, 0, 4, 3], [4, 3, 0, 3], [0, 3, 0, 0]].map(([x1 = 0, y1 = 0, x2 = 0, y2 = 0]) => ({ x1, y1, x2, y2, lengthM: Math.hypot(x2 - x1, y2 - y1) })),
+  floorZ: 0, ceilingZ: 2.5, areaM2: 12, perimeterM: 14, wallCount: 4,
+}
 
 /** What the Scan server has. Everything else is its 404, as with sign-in off every route of a sign-in is. */
 const FILES: Record<string, Answer> = {
@@ -80,16 +92,18 @@ const FILES: Record<string, Answer> = {
   [`/worlds/${HUB_SLUG}/patches`]: json([]),
   [`/worlds/${HUB_SLUG}/frames/${SCAN_ID}`]: json({ scanId: SCAN_ID, sessionId: SESSION, count: 3, frames: [0, 1, 2].map(frame) }),
   [`/sessions/${SESSION}`]: json({
-    sessionId: SESSION, keyframeIndices: [0, 1, 2], frameTags: [{ index: 1, detections: [tag] }, { index: 2, detections: [tag] }],
+    sessionId: SESSION, glbFilename: `${SESSION}.glb`, registeredScanId: SCAN_ID, keyframeIndices: [0, 1, 2], frameTags: [{ index: 1, detections: [tag] }, { index: 2, detections: [tag] }],
   }),
   ...Object.fromEntries([0, 1, 2].map((index) => [frame(index).rgbUrl, photo])),
-  '/scans/hall.glb': { status: 200, type: 'model/gltf-binary', body: tinyGlb() },
-  '/scans/hall.floor-plan.manifest.json': json({
-    status: 'ok', units: 'm', createdAt: NOW, planPath: 'hall.floor-plan.json', svgPath: 'hall.floor-plan.svg', wallCount: 4, roomCount: 1,
+  [`${SCAN_FILES}.glb`]: { status: 200, type: 'model/gltf-binary', body: tinyGlb() },
+  [`${SCAN_FILES}.floor-plan.manifest.json`]: json({
+    status: 'ok', units: 'm', createdAt: NOW, planPath: `${SESSION}.floor-plan.json`, svgPath: `${SESSION}.floor-plan.svg`, wallCount: 4, roomCount: 1,
   }),
-  '/scans/hall.floor-plan.svg': { status: 200, type: 'image/svg+xml', body: PLAN_SVG },
-  '/scans/hall.splat-train.manifest.json': json({ status: 'ok', gaussianCount: 2, params: { shDegree: 0 }, createdAt: NOW }),
-  '/scans/hall.splat.ply': { status: 200, type: 'application/octet-stream', body: tinySplat() },
+  [`${SCAN_FILES}.floor-plan.json`]: json(PLAN),
+  [`${SCAN_FILES}.glb/floor-plan-review`]: { status: 200, type: 'image/vnd.dxf', body: CORRECTED_PLAN },
+  [`${SCAN_FILES}.floor-plan.svg`]: { status: 200, type: 'image/svg+xml', body: PLAN_SVG },
+  [`${SCAN_FILES}.splat-train.manifest.json`]: json({ status: 'ok', gaussianCount: 2, params: { shDegree: 0 }, createdAt: NOW }),
+  [`${SCAN_FILES}.splat.ply`]: { status: 200, type: 'application/octet-stream', body: tinySplat() },
 }
 
 /** One request that reached the Hub for Scan, and whether it brought the token: 'none' is a request with no sign-in at all. */

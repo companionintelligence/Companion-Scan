@@ -9,7 +9,7 @@
 import { readFile } from 'node:fs/promises'
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { openEditorTab, openScanPanel } from './support/editor-page'
-import { actAsDesktop, actAsPhone, HUB_SLUG, HUB_TOKEN, PLAN_SVG, startHubServer, tinySplat, type HubServer } from './support/hub-server'
+import { actAsDesktop, actAsPhone, CORRECTED_PLAN, HUB_SLUG, HUB_TOKEN, PLAN_SVG, startHubServer, tinySplat, type HubServer } from './support/hub-server'
 import { tinyPlaceLoaded } from './support/tiny-place'
 
 test.use({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } })
@@ -47,7 +47,7 @@ async function openPlace(page: Page): Promise<void> {
 const drawn = (image: Locator): Promise<boolean> =>
   image.evaluate((element: HTMLImageElement) => element.complete && element.naturalWidth > 0)
 
-/** Goes through the editor's pictures: the photo list, one photo, a photo with its tags and the floor plan. */
+/** Goes through the editor's pictures: the photo list, one photo, a photo with its tags, the floor plan and the walk's own photos. */
 async function seePictures(page: Page): Promise<void> {
   await openEditorTab(page, 'photos')
   const cards = page.locator('.photo-card img')
@@ -70,6 +70,24 @@ async function seePictures(page: Page): Promise<void> {
   await page.locator('#floor-plan-section > summary').click()
   await expect(page.locator('#floor-plan-status')).toContainText('Floor plan ready')
   await expect.poll(() => drawn(page.locator('#floor-plan-preview-img')), 'the floor plan').toBe(true)
+
+  await page.locator('#review-walk').click()
+  const walk = page.getByRole('dialog', { name: 'Review scan' })
+  await expect(walk.getByRole('heading')).toHaveText('Walk · 3 photos', { timeout: 15_000 })
+  await expect.poll(() => drawn(walk.getByRole('img', { name: /^Photo \d/ })), 'a photo of the walk').toBe(true)
+  await walk.getByRole('button', { name: 'Back to editor' }).click()
+}
+
+/** Corrects the floor plan in its own window. */
+async function correctPlan(page: Page): Promise<Locator> {
+  await openScanPanel(page)
+  await page.locator('#floor-plan-section > summary').click()
+  await page.locator('#btn-floor-plan-review').click()
+  const plan = page.getByRole('dialog', { name: 'Check floor plan' })
+  await plan.getByLabel('X (m)').fill('-0.5')
+  await plan.getByRole('button', { name: 'Move corner' }).click()
+  await expect(plan.locator('.pr-dim')).toContainText('12.75 m²')
+  return plan
 }
 
 /** Every request for a file or a photo brought the sign-in, and none was sent on to the sign-in page. */
@@ -137,6 +155,33 @@ test('a phone app hands the file a link names to the share sheet', async ({ page
   await expect(page.locator('#floor-plan-download-svg')).toBeVisible({ timeout: 30_000 })
   await page.locator('#floor-plan-download-svg').click()
   await expect.poll(() => phone.shared()).toEqual([{ name: 'Hall-floor-plan.svg', text: PLAN_SVG }])
+  everyFileSignedIn()
+})
+
+test('the desktop app saves a corrected floor plan, and says so when the sign-in has ended', async ({ page }) => {
+  await start()
+  await actAsDesktop(page, hub)
+  await openPlace(page)
+  const plan = await correctPlan(page)
+  const [download] = await Promise.all([page.waitForEvent('download'), plan.getByRole('button', { name: 'DXF' }).click()])
+  expect(download.suggestedFilename()).toBe('sess-hall.reviewed.dxf')
+  expect(await readFile(await download.path(), 'utf8')).toBe(CORRECTED_PLAN)
+  await expect(plan.getByRole('status')).toHaveText('Download ready.')
+  everyFileSignedIn()
+
+  hub.takesToken = false
+  await plan.getByRole('button', { name: 'SVG' }).click()
+  await expect(plan.getByRole('status')).toContainText('asks you to sign in again.')
+})
+
+test('a phone app hands a corrected floor plan to the share sheet', async ({ page }) => {
+  await start({ admitsPage: false })
+  const phone = await actAsPhone(page, hub)
+  await openPlace(page)
+  const plan = await correctPlan(page)
+  await plan.getByRole('button', { name: 'DXF' }).click()
+  await expect.poll(() => phone.shared()).toEqual([{ name: 'sess-hall-reviewed.dxf', text: CORRECTED_PLAN }])
+  await expect(plan.getByRole('button', { name: 'DXF' })).toBeEnabled()
   everyFileSignedIn()
 })
 
