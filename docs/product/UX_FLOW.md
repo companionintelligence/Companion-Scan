@@ -207,7 +207,7 @@ Rework the overlay to teach outcomes and set expectations for the four capture m
 **User goal:** open the link, understand what the app does, grant access, and get to scanning without friction.
 
 **Screens/controls today:**
-- `#start-screen` — brand eyebrow `Companion Intelligence`, title **`Companion Scan`**, subtitle **`Private spatial memory for places you own.`**, primary CTA **`Start AR`** (`#start-ar-btn`), quiet secondary **`or upload a walkthrough video`** (`#upload-video-btn` → hidden `#upload-video-input`), and a conditional `#ar-help` block (shown only when no AR runtime is found).
+- `#start-screen` — brand eyebrow `Companion Intelligence`, title **`Companion Scan`**, subtitle **`Private spatial memory for places you own.`**, primary CTA **`Start AR`** (`#start-ar-btn`), quiet secondary **`or upload a walkthrough video`** (`#upload-video-btn` → hidden `#upload-video-input`), and a conditional `#ar-help` block (shown when no AR runtime is found, and on a computer's browser, where it says to open the page on a phone).
 - `#onboarding-overlay` — the 2 steps in §3.1.
 - Permission prompts — iOS motion (from the `Start AR` click), then camera (from `provider.start`).
 
