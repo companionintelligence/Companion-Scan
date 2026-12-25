@@ -87,8 +87,15 @@ Hub turns the token away. A phone or a Quest takes that for no answer, so update
 A typed address cannot pass the Hub's login by itself. The app asks it for `/health` with no token. When
 the answer is a redirect, something in front of the server wants a sign-in, so the app says **Sign in to
 connect** and offers **Sign in with Companion Account**. It does not follow the redirect, and it sends the
-token only to a server the Portal named. When the sign-in ends later, Home, Settings, **Help and tips** and
-**Check capture setup** on a phone, and the editor, say that the server asks you to sign in again.
+token only to a server the Portal named.
+
+When the sign-in ends later, the phone and desktop apps say that the server asks you to sign in again. A request
+that the login turns away looks like one to a server that is away. So the app asks for `/health` before it says
+which of the two it is (`loginAsks` in `src/ui/server-setting.ts`). That holds for Home, a room's page, Settings,
+**Help and tips**, **Check capture setup**, Share, Tripod, Video, Photos, downloads and the editor
+(`tests/unit/node/footprint_hub_login.test.ts`, `tests/unit/node/editor_hub_login.test.ts`). A walk goes on without
+the server. It says to sign in once the walk is finished, and the scan waits on the phone until then
+(`tests/mock-walk-hub-login.spec.ts`). A line that only tells you to check the connection does not look for a login.
 
 An address that a page loads by itself carries no header. So in an app the editor reads its photos, floor
 plans, trained splats and downloads itself, with the token, and then shows or saves them. The desktop app
@@ -129,8 +136,9 @@ Quest need Scan's own sign-in to be on, and say so when it is off. Saving a scan
 `tests/unit/node/footprint_hub_login.test.ts` runs each row of the table in the Android, iOS and desktop
 apps, against a stand-in for the Hub's login and the Portal. In each row it then opens Settings in those apps,
 and behind the login it opens Settings in a browser too. With both defaults it does the same with **Help and
-tips** and **Check capture setup**, signed in and signed out. Behind that login it also saves a scan on this
-server with sign-in off, lists it and opens its Place.
+tips** and **Check capture setup**, signed in and signed out. Once the sign-in has ended it opens a room's page,
+Share, **Ask an AI**, Video and Tripod too. Behind that login it also saves a scan on this server with sign-in
+off, lists it and opens its Place.
 `tests/unit/server/server_core_world_access.test.ts` holds what the token opens on the server.
 For the Quest app, `HubLoginTest.kt` in `meta/app/src/test/` finds a server behind a stand-in for the Hub's
 login, then sends, saves and deletes a scan there. `tests/unit/server/quest_hub_login.test.ts` holds what this

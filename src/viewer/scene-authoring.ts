@@ -13,6 +13,7 @@ import type { Vec3, WorldProject } from '../world/types.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
 import { SESSION_ID_RE } from '../shared/session-id.ts'
 import { isMaskEngine, maskEngineName } from '../shared/mask-engines.ts'
+import { failureText } from '../ui/fp/failure-text.ts'
 import { displayOverlay, overlayIntent, savedOverlays, type OverlayDraft } from './scene-overlay.ts'
 import { canAlign, sameSpace, startSceneAR } from './scene-ar.ts'
 import type { SceneVpsConfig } from './scene-vps.ts'
@@ -501,7 +502,7 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
       if (!response.ok)
         throw new Error(
           response.status === 403 || response.status === 401
-            ? 'This link cannot read the scene.'
+            ? await failureText(response.status, 'This link cannot read the scene.')
             : 'Scene unavailable. Try Refresh.',
         )
       const result = (await response.json()) as SceneGraph
@@ -525,9 +526,10 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
           : 'No tagged objects yet. Process a scan first.',
       )
     } catch (e) {
+      const why = e instanceof Error && !(e instanceof TypeError) ? e.message : await failureText(0, 'Cannot reach Scan. Try Refresh.')
       if (signal.aborted) return
       if (graph) stale()
-      message(e instanceof Error && !(e instanceof TypeError) ? e.message : 'Cannot reach Scan. Try Refresh.', true)
+      message(why, true)
     } finally {
       if (controller === activeRequest) controller = null
     }

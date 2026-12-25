@@ -8,7 +8,7 @@
  */
 import { readFile } from 'node:fs/promises'
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { openEditorTab, openScanPanel } from './support/editor-page'
+import { openEditorTab, openScanPanel, unfold } from './support/editor-page'
 import { actAsDesktop, actAsPhone, CORRECTED_PLAN, HUB_SLUG, HUB_TOKEN, PLAN_SVG, startHubServer, tinySplat, type HubServer } from './support/hub-server'
 import { tinyPlaceLoaded } from './support/tiny-place'
 
@@ -279,6 +279,38 @@ test('a sign-in that ends while a Place is open is asked for over the tools, and
   hub.takesToken = true
   await expect(strip).toBeHidden({ timeout: 15_000 })
 })
+
+for (const app of ['desktop', 'phone'] as const) {
+  test(`in the ${app} app, what is asked of the server after the sign-in has ended says so, and Share leads to a new one`, async ({ page }) => {
+    await start({ admitsPage: app === 'desktop' })
+    await (app === 'desktop' ? actAsDesktop : actAsPhone)(page, hub)
+    await openPlace(page)
+    await openScanPanel(page)
+    await unfold(page, '#picked-scan', ['queue-section'])
+    hub.endSignIn()
+    const asks = `${app === 'desktop' ? 'localhost' : 'scan'} asks you to sign in again.`
+
+    await page.locator('#btn-queue-job').click()
+    await expect(page.locator('#job-type-hint')).toHaveText(`${asks} Nothing was sent, so try again once you have.`)
+    const authoring = page.locator('#scene-authoring')
+    await authoring.locator('button', { hasText: 'Refresh' }).dispatchEvent('click')
+    await expect(authoring).toContainText(asks)
+    await page.locator('#editor-companion').getByRole('button', { name: 'Ask Companion' }).click()
+    const companion = page.getByRole('dialog', { name: 'Ask Companion' })
+    await companion.getByRole('textbox', { name: 'Question' }).fill('What is on the desk?')
+    await page.keyboard.press('Enter')
+    await expect(companion).toContainText(app === 'desktop' ? 'Sign in to Scan to ask Companion.' : asks)
+    await companion.getByRole('button', { name: 'Close companion' }).click()
+
+    await page.locator('#btn-share').click()
+    const share = page.locator('#share-sheet')
+    await expect(share.getByText(asks)).toBeVisible()
+    await share.getByRole('button', { name: 'Sign in' }).click()
+    await expect(share).toBeHidden()
+    await expect(page.getByRole('dialog')).toContainText('Companion Account')
+    await expect(page.locator('.scan-item'), 'the Place stays open').toHaveCount(1)
+  })
+}
 
 test('a live connection brings no sign-in, so the Hub turns it away', async ({ page }) => {
   await start()

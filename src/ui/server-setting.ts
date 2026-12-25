@@ -82,7 +82,7 @@ const isRedirect = (status: number): boolean => status >= 300 && status < 400
  * own HTTP has no such rule. It doesn't follow the redirect, and the request carries no token: the address may be
  * anyone's. False outside the phone apps.
  */
-async function answersWithRedirect(url: string): Promise<boolean> {
+export async function answersWithRedirect(url: string): Promise<boolean> {
   if (!isCapacitorShell()) return false
   try {
     return isRedirect((await portalTransport({ pinned: true, timeoutMs: CHECK_TIMEOUT_MS })({ url, method: 'GET' })).status)
