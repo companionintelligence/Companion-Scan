@@ -1,7 +1,8 @@
 /**
  * On a computer, a move nobody pressed Done or Cancel on is left where it is, not saved, when the person goes to another
- * room, scan, thing or Place settings from the side panel. It shows in the move banner's "moved · not saved" with Save
- * and Discard, as on a phone, where it used to be put back without a word. Cancel and Escape still put it back.
+ * room, scan, thing or Place settings from the side panel, or lines a room up. It shows in the move banner's "moved · not
+ * saved" with Save and Discard, as on a phone, where it used to be put back without a word. Cancel and Escape still put
+ * it back.
  *
  * viewer.ts runs its DOM code when imported, so node cannot load it. These take its functions from the source and run
  * them with what they call standing in, as picked_panel_wiring.test.ts does.
@@ -55,6 +56,10 @@ test('a room, a scan, a thing or Place settings opened from the side panel leave
     assert.match(body, /^function \w+\([^)]*\)\s*\{\n {2}endMove\('leave'\)\n/, `${name} starts by leaving the move`)
     assert.doesNotMatch(body, /endMove\('back'\)/, name)
   }
+  // So does a room's Line up in the side panel, the corner of the view or a scan's checklist, which starts another move.
+  const lineUp = viewerFunction('startLineUp')
+  assert.match(lineUp, /\n {2}endMove\('leave'\)\n/, 'startLineUp leaves the move under way')
+  assert.doesNotMatch(lineUp, /endMove\('back'\)/, 'startLineUp')
   // Cancel and Escape on a computer still put it back, then open the room or scan it was begun from.
   const cancel = viewerFunction('cancelMove')
   assert.ok(cancel.indexOf("endMove('back')") < cancel.indexOf('goToRoom('), 'Cancel puts it back before it goes to the room')

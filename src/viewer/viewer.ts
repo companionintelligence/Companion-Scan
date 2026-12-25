@@ -11736,7 +11736,8 @@ function startLineUp(scanId: string): void {
     say({ message: PICKED_COPY.notBuilt, kind: 'err' })
     return
   }
-  endMove('back')
+  // A move under way stays where it is, not saved, as when another room or thing is opened (endMove).
+  endMove('leave')
   const room = homePicked
   const from = picked
   // The other rooms are what it is lined up with.
@@ -11777,8 +11778,8 @@ function readMatch(): void {
 
 /**
  * Ends a move: `back` puts the thing where it was and `leave` keeps it where it is, not saved. Going to another room,
- * scan, thing or Place settings leaves it, so a move nobody pressed Done or Cancel on stays in the move banner's
- * "moved · not saved" with its Save and Discard, on a computer as on a phone.
+ * scan, thing or Place settings leaves it, as does lining a room up, so a move nobody pressed Done or Cancel on stays in
+ * the move banner's "moved · not saved" with its Save and Discard, on a computer as on a phone.
  */
 function endMove(how: 'back' | 'leave'): void {
   const ended = doing
