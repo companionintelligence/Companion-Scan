@@ -261,7 +261,7 @@ import {
   sendAll,
   WS_OPEN,
 } from './world/rtc_rooms.ts'
-import { pruneScansMissingFromDisk } from './world/world_prune.ts'
+import { isFileBackedScan, pruneScansMissingFromDisk } from './world/world_prune.ts'
 import {
   accountId,
   accountRole,
@@ -2615,8 +2615,8 @@ function sessionDeletionJobs(
 
 // DELETE /scans/:filename answers 200, 202 (a job was still working on the scan: it was asked to stop, and the deletion
 // finishes as soon as it has ended), 404 (nothing of it is here), 500 or 503 (the scan is not found, and the scans folder
-// cannot tell that it is gone). Never 409 for a running job (C-01). Before any of them, 401 or 403 for a caller that is not
-// an editor of the scan's world (scanWorldsDenial).
+// cannot tell that it is gone, or holds no scan while a world still lists this one). Never 409 for a running job (C-01).
+// Before any of them, 401 or 403 for a caller that is not an editor of the scan's world (scanWorldsDenial).
 // A scan an upload replaced in the last few minutes (server/world/scan_replace.ts) gets its earlier copy back instead: the
 // Quest app takes back a resave whose finalize failed by deleting "the new copy". The scan is not gone then, so the answer
 // is 409 with `restored`: the withdrawal contract's `reply.restored`, neither gone (`status`: 200, 404) nor taken on
@@ -2637,8 +2637,9 @@ app.delete('/scans/:filename', async (c) => {
     : await worldsDenial(c, await worldsListingScan(filename))
   if (denied) return denied
   // A 404, and a 200 that removed nothing of the scan itself, tell the app that it is deleted. So with neither its GLB nor
-  // its sidecar here, the folder has to be able to tell (openScansDir). Asked before anything, a world's row too, is touched.
-  const why = held.includes(true) ? null : await SCANS.whyCannotTell(filename)
+  // its sidecar here, the folder has to be able to tell (openScansDir) and must not look stale (whyScansFolderLooksStale).
+  // Asked before anything, a world's row too, is touched.
+  const why = held.includes(true) ? null : await SCANS.whyCannotTell(filename) ?? await whyScansFolderLooksStale(filename)
   if (why !== null) {
     console.error(`[scan delete] ${escapeControlChars(filename)} is answered 503, not as deleted: ${why}`)
     return c.json({ error: 'The server cannot read this scan at the moment. Try again later.' }, 503)
@@ -2698,10 +2699,12 @@ app.delete('/scans', async (c) => {
   // This answers that everything is deleted: not from a folder that cannot tell what it should hold. A sessions folder
   // directly in such a scans folder has only to be there, the one from the start: it may count as new just because nothing
   // was ever streamed to it (an install that only uploads). One set apart (SESSIONS_DIR) may be on a disk that was away.
+  // Nor from a scans folder with no scan while a world still lists one (whyScansFolderLooksStale).
   const inScans = dirname(resolve(SESSIONS_DIR)) === resolve(SCANS_DIR)
   const why = await SCANS.whyCannotTell() ?? await (inScans ? SESSIONS.whyNotThere() : SESSIONS.whyCannotTell())
+    ?? (names.length === 0 ? await whyScansFolderLooksStale() : null)
   if (why !== null) {
-    console.error(`[scans clear] answered 503, and nothing was deleted: ${why}`)
+    console.error(`[scans clear] answered 503 and deleted nothing: ${why}`)
     return c.json({ error: 'The server cannot read its scans and camera frames at the moment, so nothing was deleted. Try again later.' }, 503)
   }
   const reply = await deleteAllScans({
@@ -6293,6 +6296,30 @@ async function placeWorldsOrUnknown(projectId: string): Promise<Array<string | n
  * cannot be read is asked about as a world with no members (null), since it may list the scan.
  */
 async function worldsListingScan(filename: string): Promise<Array<string | null>> {
+  return await worldsWithRow((row) => row.filename === filename)
+}
+
+/**
+ * world_prune.ts's `empty-listing` rule, for a deletion that finds no file of what it deletes: a scans folder that holds no
+ * scan while a world still lists one with a file of its own (isFileBackedScan) is read as the stale side, as a world refresh
+ * reads it. Nothing is answered as deleted then. A container started on another, empty volume (a mistyped volume name) has
+ * that folder at start, so openScansDir takes it as one that can tell. An install that has never stored a scan lists none,
+ * and a walk with only its camera frames has no file: neither sees a change. Null when the deletion may go on; otherwise
+ * why not, for the log. `filename` is the scan asked about; left out, any scan.
+ */
+async function whyScansFolderLooksStale(filename?: string): Promise<string | null> {
+  if ((await storedScanNames()).length > 0) return null
+  const listing = await worldsWithRow((row) => (filename === undefined || row.filename === filename) && isFileBackedScan(row))
+  if (listing.length === 0) return null
+  const what = filename === undefined ? 'one' : 'it'
+  return `the scans folder holds no scan while a world still lists ${what}: check SCANS_DIR and what is mounted there`
+}
+
+/** A row of a world file as it is read, before anything says what it holds. */
+type StoredWorldRow = { filename?: unknown; sessionId?: unknown }
+
+/** worldsListingScan for any row `matches`. */
+async function worldsWithRow(matches: (row: StoredWorldRow) => boolean): Promise<Array<string | null>> {
   let names: string[]
   try {
     names = (await fs.readdir(WORLDS_DIR, { withFileTypes: true }))
@@ -6306,7 +6333,7 @@ async function worldsListingScan(filename: string): Promise<Array<string | null>
     try {
       const stored: unknown = JSON.parse(await fs.readFile(`${WORLDS_DIR}/${name}`, 'utf8'))
       const rows = stored && typeof stored === 'object' ? (stored as { scans?: unknown }).scans : undefined
-      if (Array.isArray(rows) && rows.some((row) => (row as { filename?: unknown } | null)?.filename === filename)) {
+      if (Array.isArray(rows) && rows.some((row) => !!row && typeof row === 'object' && matches(row as StoredWorldRow))) {
         slugs.push(name.slice(0, -'.json'.length))
       }
     } catch (error) {
