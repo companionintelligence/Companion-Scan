@@ -581,3 +581,21 @@ test('Android dictation requires another tap after granting permission, includin
   assert.match(source, /SpeechRecognizer\.createOnDeviceSpeechRecognizer\(/)
   assert.doesNotMatch(source, /SpeechRecognizer\.createSpeechRecognizer\(/)
 })
+
+// Capacitor 8's BridgeWebChromeClient keeps one listener for every permission question the WebView asks. A page that asked
+// for location and the camera at once had the location answer grant the camera a second time, which closed the app. The app's
+// own client puts the questions to Android in turn; its queue's JVM tests are app/src/test's WebPermissionQueueTest.
+test('the Android app answers the WebView\'s permission questions with its own client, never Capacitor\'s shared listener', () => {
+  const dir = 'mobile/android/app/src/main/java/com/companionintelligence/scan/'
+  const activity = read(dir + 'MainActivity.java')
+  const created = activity.indexOf('super.onCreate(savedInstanceState);')
+  const installed = activity.indexOf('setWebChromeClient(new ScanWebChromeClient(bridge))')
+  assert.ok(created > 0 && installed > created, 'the client replaces Capacitor\'s once the bridge exists')
+  const client = read(dir + 'ScanWebChromeClient.java')
+  assert.match(client, /public class ScanWebChromeClient extends BridgeWebChromeClient/)
+  for (const method of ['onPermissionRequest', 'onGeolocationPermissionsShowPrompt']) {
+    assert.match(client, new RegExp(`public void ${method}\\(`), method)
+    assert.doesNotMatch(client, new RegExp(`super\\.${method}\\(`), `${method} never reaches Capacitor's shared listener`)
+  }
+  assert.match(client, /queue\.cancel\(request\)/, 'a question the WebView takes back is not answered')
+})
