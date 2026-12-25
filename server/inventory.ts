@@ -252,6 +252,14 @@ function resolvedFactSources(scan: ObjectFactSources | undefined, person: Object
   return Object.keys(sources).length > 0 ? sources : null
 }
 
+/**
+ * The category a person set and the scan's, as categoryOf takes them. One a person kept from the vision model (Fill with
+ * AI's Keep them, `tag.factSources`) is the model's, as the scan's own is, so the row does not call it the person's.
+ */
+function taggedCategory(tag: ResolvedThingTag, scan: string | undefined): { person: string | undefined; scan: string | undefined } {
+  return tag.factSources?.category === 'vision' ? { person: undefined, scan: tag.facts?.category } : { person: tag.facts?.category, scan }
+}
+
 /** A row for one object of one scan, with what a person set on it. */
 function objectRow(read: ReadScan, object: ScanObject, edits: ResolvedEdits, photoLimit: number): InventoryRow {
   const edit = edits.objects.get(objectKey(object.scanId, object.targetId))
@@ -260,6 +268,7 @@ function objectRow(read: ReadScan, object: ScanObject, edits: ResolvedEdits, pho
   // A guess is no position (a capture that hit nothing puts an object 2 m along its ray, at the camera's height), and
   // where a person put the object is one.
   const position = edit?.position ?? (object.guessed ? null : object.placePos)
+  const category = taggedCategory(tag, object.facts?.category)
   return {
     id: object.targetId,
     thingId: null,
@@ -267,7 +276,7 @@ function objectRow(read: ReadScan, object: ScanObject, edits: ResolvedEdits, pho
     labelSource: tag.label ? 'person' : 'scan',
     aiLabel: tag.label && tag.label !== object.label ? object.label : object.aiLabel ?? null,
     kind: normalizeThingLabel(object.aiLabel || object.label) || object.label,
-    ...categoryOf(tag.facts?.category, object.facts?.category, [label, object.label]),
+    ...categoryOf(category.person, category.scan, [label, object.label]),
     tag: tag.category ?? null,
     notes: tag.notes ?? null,
     description: tag.description ?? object.description ?? null,
@@ -302,6 +311,7 @@ function thingRow(resolved: ResolvedThing, reads: Map<string, ReadScan>, photoLi
   })
   const confidences = seen.map((observation) => observation.confidence).filter((value): value is number => typeof value === 'number')
   const position = resolved.position ?? thing.position
+  const category = taggedCategory(tag, thing.facts?.category ?? object?.facts?.category)
   return {
     id: thing.thingId,
     thingId: thing.thingId,
@@ -309,7 +319,7 @@ function thingRow(resolved: ResolvedThing, reads: Map<string, ReadScan>, photoLi
     labelSource: tag.label ? 'person' : 'scan',
     aiLabel: tag.label && tag.label !== (latest?.label ?? thing.canonicalLabel) ? latest?.label ?? thing.canonicalLabel : null,
     kind: thing.canonicalLabel,
-    ...categoryOf(tag.facts?.category, thing.facts?.category ?? object?.facts?.category, [label, thing.canonicalLabel]),
+    ...categoryOf(category.person, category.scan, [label, thing.canonicalLabel]),
     tag: tag.category ?? null,
     notes: tag.notes ?? null,
     description: tag.description ?? thing.description ?? null,
