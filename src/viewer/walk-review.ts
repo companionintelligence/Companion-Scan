@@ -43,6 +43,16 @@ const labels = {
   room: '3D room',
 } as const
 
+// Each layer's name as it reads inside a sentence. Lower-casing the labels
+// turned "3D room" into "3d room" and "Gaussian splat" into "gaussian splat".
+const inSentence: Record<Layer, string> = {
+  photo: 'tagged photos',
+  plan: 'floor plan',
+  points: 'point cloud',
+  splat: 'Gaussian splat',
+  room: '3D room',
+}
+
 export function openWalk(host: Host, initial: Layer) {
   const { scan, slug } = host
   const id = scan.sessionId
@@ -567,7 +577,7 @@ export function openWalk(host: Host, initial: Layer) {
         find('footer').hidden =
           true
       note.textContent = ''
-      message('Loading ' + labels[next].toLowerCase() + '…')
+      message('Loading ' + inSentence[next] + '…')
       try {
         await (loaded[next] ??= load(next))
         // Keep a single in-flight read. A later selection must recheck the manifest.

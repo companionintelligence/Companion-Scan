@@ -28,3 +28,12 @@ test('the Explore page offers a reload only when the 3D code failed to download'
   assert.ok(load > 0 && loaded > load, 'codeLoaded is set right after the 3D code arrives')
   assert.match(page, /if \(!codeLoaded\) controls\.prepend\(button\('Reload page', \(\) => location\.reload\(\)\)\)/)
 })
+
+test("the editor's walk review keeps each layer name as written in its loading line", () => {
+  const review = readFileSync(new URL('../../../src/viewer/walk-review.ts', import.meta.url), 'utf8')
+  assert.doesNotMatch(review, /toLowerCase\(\) \+ '…'/)
+  const names = /const inSentence: Record<Layer, string> = \{([^}]*)\}/.exec(review)?.[1] ?? ''
+  assert.match(names, /room: '3D room'/)
+  assert.match(names, /splat: 'Gaussian splat'/)
+  assert.match(review, /message\('Loading ' \+ inSentence\[next\] \+ '…'\)/)
+})
