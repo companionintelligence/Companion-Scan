@@ -95,7 +95,7 @@ async function answersWithRedirect(url: string): Promise<boolean> {
  * redirect is noticed and never followed. A network failure, a timeout, and a
  * server that refuses this app's origin all look the same from the page, so they
  * are one answer: no answer. `stop` ends the check early, as when the person cancels
- * it, and the answer is then no answer.
+ * it. The answer is then no answer.
  */
 export async function probeScanServer(origin: string, fetchFn: typeof fetch = fetch, stop?: AbortSignal): Promise<{ check: ServerCheck, confirmsSync: boolean }> {
   const url = `${origin}/health`

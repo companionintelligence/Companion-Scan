@@ -235,7 +235,7 @@ export type SignInNeed = 'open' | 'asks' | 'unknown'
 
 /**
  * Asks the server at `origin` whether it wants a sign-in, before it is saved: /authenticate/whoami without a session.
- * `stop` ends the question early, as Cancel on the address sheet does, and the answer is then unknown.
+ * `stop` ends the question early, as Cancel on the address sheet does. The answer is then unknown.
  */
 export async function serverSignInNeed(origin: string, fetchFn: typeof fetch = (...args) => fetch(...args), stop?: AbortSignal): Promise<SignInNeed> {
   try {

@@ -1,7 +1,7 @@
 /**
  * Type the address (A03) while it checks the server. Back, Escape, the scrim, a drag, the browser closing the dialog
  * itself and the busy sheet's Cancel each stop the check: the sheet stays up with the address as typed, ready to change.
- * Once the address is saved the sheet waits for the next page, and if that page doesn't come up it is an ordinary sheet
+ * Once the address is saved the sheet waits for the next page. If that page doesn't come up it is an ordinary sheet
  * again. Drawn in a fake DOM (tests/support/fake-dom.ts) on the page's shared back stack, so it has a file of its own.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/footprint_address_sheet.test.ts
@@ -178,7 +178,7 @@ test('Back also stops the sign-in questions that follow a health check that answ
   assert.equal(sheet.open, false)
 })
 
-test('once the address is saved the sheet waits for the next page, and a next page that never comes up leaves it to Back', async (t) => {
+test('once the address is saved the sheet waits for the next page and one that never comes up leaves it to Back', async (t) => {
   let nextPage: (() => void) | undefined
   // A Scan server with sign-in off: /health answers and /authenticate/whoami is not there.
   const ui = addressSheet(t, (async (input: string | URL | Request) => {
