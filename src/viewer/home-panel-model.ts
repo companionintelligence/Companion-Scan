@@ -7,7 +7,7 @@
  *
  * DOM-free: tests/unit/node/home_panel.test.ts reads it.
  */
-import type { HomeModel } from '../project/home-model.ts'
+import { NO_ROOM_ID, type HomeModel } from '../project/home-model.ts'
 import type { RoomPhoto } from '../project/room-model.ts'
 import { checkTheseCount, HOME_COPY, roomMeta, scannedWhen } from '../ui/fp/home-copy.ts'
 import type { PlacedRoom } from '../ui/fp/footprint.ts'
@@ -138,6 +138,11 @@ export function panelRooms(
   const areas = roomAreas(place).map((area) => row(area.areaId, area.name))
   const listed = new Set(areas.map((room) => room.id))
   return [...areas, ...home.rooms.filter((room) => !listed.has(room.id)).map((room) => row(room.id, room.name ?? HOME_COPY.noRoom))]
+}
+
+/** How many rooms the panel lists, the scans with no room left out: what Place settings counts, here and on the phone. */
+export function panelRoomCount(place: Pick<Project, 'areas' | 'floors'> | null, home: HomeModel): number {
+  return panelRooms(place, home, { things: () => null, scans: () => 0 }).filter((room) => room.id !== NO_ROOM_ID).length
 }
 
 export const PANEL_COPY = {

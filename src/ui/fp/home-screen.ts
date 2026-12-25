@@ -17,6 +17,7 @@ import type { ServerStages } from '../../shared/server-capabilities.ts'
 import type { PlaceListFailure } from '../../project/frame-sync.ts'
 import { noteServerAnswered, serverAnswered, serverAnsweredAt, serverProblem } from '../../project/server-problem.ts'
 import type { ServerCheck } from '../server-setting.ts'
+import { panelRoomCount } from '../../viewer/home-panel-model.ts'
 import { canDeletePlace, canEditPlace, createPlace, deletePlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, typeWord, UNASSIGNED_PLACE_ID } from '../../project/place-list.ts'
 import { PLACE_NEEDS_CONNECTION, readCreatedPlace } from '../../project/frame-sync.ts'
 import type { ProjectStore } from '../../project/project-store.ts'
@@ -321,7 +322,8 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       address: place.address?.trim() || null,
       onMap: Boolean(place.georeference || place.geoPose),
       parent,
-      rooms: model.rooms.filter((room) => room.id !== NO_ROOM_ID).length,
+      // The rooms the editor's panel lists, the ones nobody has scanned yet included, as its Place settings counts them.
+      rooms: panelRoomCount(place, model),
       marks: placeMarks(place, world),
       fixes: world ? suggestedFixes(world) : null,
       canEdit: canEditPlace(place),
