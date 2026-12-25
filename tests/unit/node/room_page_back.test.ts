@@ -19,12 +19,13 @@ function mainFunction(name: string): string {
   return stripTypeScriptTypes(MAIN.slice(from + 1, MAIN.indexOf('\n}\n', from) + 3))
 }
 
-test('a Room page going to the editor leaves its room in the address so Back opens the page again', () => {
-  const page = { href: 'https://scan.example/?project=flat' }
+/** main.ts's two address functions on a stand-in address and history that start at `href` with `state`. */
+function addressAt(href: string, state: unknown) {
+  const page = { href }
   const history = {
-    state: { home: true } as unknown,
-    replaceState(state: unknown, _title: string, url: URL | string) {
-      this.state = state
+    state,
+    replaceState(next: unknown, _title: string, url: URL | string) {
+      this.state = next
       page.href = String(url)
     },
   }
@@ -33,12 +34,34 @@ test('a Room page going to the editor leaves its room in the address so Back ope
     ${mainFunction('takeRoomFirst')}
     return { putRoomInAddress, takeRoomFirst }`,
   )(page, history) as { putRoomInAddress(projectId: string, roomId: string): void, takeRoomFirst(): unknown }
+  return { page, history, address }
+}
+
+test('a Room page going to the editor leaves its room in the address so Back opens the page again', () => {
+  const { page, history, address } = addressAt('https://scan.example/?project=flat', { home: true })
   address.putRoomInAddress('flat', 'kitchen')
   assert.equal(page.href, 'https://scan.example/?project=flat&room=kitchen')
   assert.deepEqual(history.state, { home: true }, 'the entry keeps its own state')
   // Back: Home reads the address again and opens the Kitchen's page.
   assert.deepEqual(address.takeRoomFirst(), { projectId: 'flat', roomId: 'kitchen' })
   assert.equal(page.href, 'https://scan.example/?project=flat', 'a reload then shows Home')
+})
+
+test('a project the Room page put in the address comes off with the room, so a place chosen later is the one a reload opens', () => {
+  const { page, history, address } = addressAt('https://scan.example/', { fpDepth: 1 })
+  address.putRoomInAddress('flat', 'kitchen')
+  assert.equal(page.href, 'https://scan.example/?project=flat&room=kitchen')
+  assert.deepEqual(history.state, { fpDepth: 1, roomProjectAdded: true })
+  assert.deepEqual(address.takeRoomFirst(), { projectId: 'flat', roomId: 'kitchen' })
+  assert.equal(page.href, 'https://scan.example/', 'the address is the one Home had')
+  assert.deepEqual(history.state, { fpDepth: 1 }, 'the back stack still reads its depth')
+})
+
+test('the 3D view\'s Back keeps the project its address names', () => {
+  const { page, history, address } = addressAt('https://scan.example/?project=flat&room=kitchen', null)
+  assert.deepEqual(address.takeRoomFirst(), { projectId: 'flat', roomId: 'kitchen' })
+  assert.equal(page.href, 'https://scan.example/?project=flat')
+  assert.equal(history.state, null)
 })
 
 test('every way from a Room page to the editor names the room first', () => {
