@@ -435,6 +435,18 @@ function showNotice(text: string) {
   notice.hidden = false
   notice.textContent = text
 }
+// Offline, a reload loses the room on screen. The address has usually changed since the page loaded,
+// so the service worker keeps no copy of it and opens the scanner's page, or the browser its error page.
+// A file opened beside the library leaves ?local=1 in the address. A page loaded with it lists local
+// files only.
+function reloadPage() {
+  if (navigator.onLine === false) {
+    showNotice('You are offline. Reconnect, then reload the page.')
+    return
+  }
+  if (room?.file && !localOnly) history.replaceState(null, '', location.pathname)
+  location.reload()
+}
 const walkTip = 'Drag to look around. Use the buttons or arrow keys to walk inside the floor plan.'
 const orbitTip = 'Drag to orbit. Scroll to zoom.'
 function toggleWalk() {
@@ -872,7 +884,7 @@ async function view(keepPose = false, planFallback = false) {
     scene = undefined
     showNotice(sceneFailureNotice(codeLoaded, !!s.file))
     controls.replaceChildren(button('Floor plan', () => openSpace(s, 'plan')))
-    if (!codeLoaded) controls.prepend(button('Reload page', () => location.reload()))
+    if (!codeLoaded) controls.prepend(button('Reload page', reloadPage))
     if (s.hasVideo) controls.append(button('NeRF tour', () => openSpace(s, 'video')))
   }
 }
