@@ -89,9 +89,9 @@ connect** and offers **Sign in with Companion Account**. It does not follow the 
 token only to a server the Portal named. When the sign-in ends later, Home and Settings on a phone say that
 the server asks you to sign in again. The editor still says that the server did not answer.
 
-**Settings > Account** in these apps says which account the app uses for that server and has **Sign out**,
-with Scan's own sign-in on or off. A phone offers a QR and a code there only where the server can take one, so
-not behind the Hub's login. To use another account there, sign out and sign in again.
+**Settings > Account** in the phone and desktop apps says which account the app uses for that server and has
+**Sign out**, with Scan's own sign-in on or off. A phone offers a QR and a code there only where the server can
+take one, so not behind the Hub's login. To use another account there, sign out and sign in again.
 
 A browser gets through the login with a cookie, which the login gave it. The check of `/health` behind Home and
 Settings carries that cookie too. When the browser's session at the Hub ends, both say that the server asks you
