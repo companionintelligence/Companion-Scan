@@ -349,6 +349,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
   - A match is put on the scan as an unsaved move, with how far it moves (and how much it resizes the scan, when the two sessions ran in different units) and how well the walls fit (cells lined up, RMS); **Accept match** saves it as the same patch Save Transform writes, and **Discard match** puts the scan back (`tests/unit/node/stitch_tools_dom.test.ts`, `tests/unit/server/neighbour_match.test.ts`).
   - A match is offered only while the scan it lines up with stays where it was: once that scan moves, saved or not, Accept goes and the note names it. A match that would not move the scan says it already lines up, with the fit, and offers nothing to accept (`tests/unit/node/stitch_tools_dom.test.ts`).
   - A poor fit is refused with the reason, for instance "Too little overlap", and moves nothing (`tests/unit/server/neighbour_match_route.test.ts`).
+  - Its notes, its refusals and the toast after Accept match name the other scan as the Scans tab lists it. A scan listed by its time is "the scan from today at 2:16", so the toast reads "Living room lined up with the scan from today at 2:16." A sentence that opens with it opens with a capital: "The scan from today at 2:16 has no points to compare." (`tests/unit/node/neighbour_match_provider.test.ts`).
 
 **Guidance signals:**
 - the scan list's calibration, frame and coverage lines;
