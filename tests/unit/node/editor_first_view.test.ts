@@ -212,9 +212,9 @@ function withStandIn(scanId: string, label: string, size: number, standIn: numbe
 
 /**
  * The editor's rooms: the kitchen stands on its newest scan, lined up, and has an older one that isn't, which lies beside
- * it. The hall has one scan.
+ * it. The hall has one scan. `linedUp` says which scans are lined up.
  */
-function nameThings(chips: Chip[], filter = '', findScans: Set<string> | null = null) {
+function nameThings(chips: Chip[], filter = '', findScans: Set<string> | null = null, linedUp = (scan: { scanId: string }) => scan.scanId === 's-new') {
   const scans = [{ scanId: 's-new', areaId: 'kitchen' }, { scanId: 's-old', areaId: 'kitchen' }, { scanId: 's-hall', areaId: 'hall' }]
   const deskRoomScans = new Set<string>()
   const decorate = new Function(
@@ -226,6 +226,8 @@ function nameThings(chips: Chip[], filter = '', findScans: Set<string> | null = 
     const homeRooms = () => [{ id: 'kitchen' }, { id: 'hall' }]
     const openRoomThing = () => {}
     ${viewerFunction('roomStandsOn')}
+    ${viewerFunction('roomMarksOn')}
+    ${viewerFunction('markRoomScans')}
     ${viewerFunction('homeRoomOf')}
     ${viewerFunction('hiddenByPatch')}
     ${viewerFunction('markedThing')}
@@ -233,7 +235,7 @@ function nameThings(chips: Chip[], filter = '', findScans: Set<string> | null = 
     ${viewerFunction('decorateRoomChips')}
     return decorateRoomChips`,
   )(
-    THREE, chips, deskRoomScans, { scans }, (scan: { scanId: string }) => scan.scanId === 's-new',
+    THREE, chips, deskRoomScans, { scans }, linedUp,
     { getInspectorData: (target: THREE.Object3D) => ({ label: target.userData['label'], confidence: target.userData['confidence'] }) },
     namedThingIds, chipWords, thingTitle, viewThingUnsure, matchesObjectFilter, parseObjectFilter(filter), findScans, NO_ROOM_ID,
     new Map(scans.map((manifest) => [manifest.scanId, { manifest }])), scanGeometryBounds,
@@ -252,6 +254,14 @@ test('a room names the five biggest things of the scans it stands on, and a scan
   const { named, deskRoomScans } = nameThings(chips)
   assert.deepEqual(named, ['bed', 'box', 'coat', 'jar', 'pan', 'pot', 'sofa', 'tin'])
   assert.deepEqual(deskRoomScans, ['s-new'], 'the scans whose things are marked while the view is in the kitchen')
+})
+
+test('a room walked twice with neither walk lined up marks the things of both', () => {
+  // Walked again from the room's page: the newer walk found nothing, the older one found the room's things.
+  const chips = ['chair', 'cup', 'fridge', 'table', 'stool'].map((label, index) => sized('s-old', label, index + 1))
+  const { named, deskRoomScans } = nameThings(chips, '', null, () => false)
+  assert.deepEqual(deskRoomScans, ['s-new', 's-old'])
+  assert.deepEqual(named, ['chair', 'cup', 'fridge', 'stool', 'table'])
 })
 
 test('a room qualifier leaves marks only in matching scans', () => {
@@ -338,17 +348,22 @@ test('the editor marks a placed object as it marks a thing, and leaves other chi
 })
 
 test('the marks are named again when a room is picked or what shows changes', () => {
+  const deskRoomScans = new Set<string>()
   const pickRoom = new Function('deskRoomScans', 'world', 'scanLinedUp', `
     const HOME_VIEW_ON = false, homeLabels = [], roomView = null, loadedScans = new Map(), editorCompanion = undefined
     let homePicked = null, marksStale = false
     const viewRooms = () => [{ room: { id: 'kitchen' }, scanIds: ['s-new', 's-old'] }]
     const dimHomePoints = () => {}, showRoomHere = () => {}
     ${viewerFunction('roomStandsOn')}
+    ${viewerFunction('roomMarksOn')}
+    ${viewerFunction('markRoomScans')}
     ${viewerFunction('pickHomeRoom')}
     return (id) => { marksStale = false; pickHomeRoom(id); return marksStale }`,
-  )(new Set<string>(), { scans: [{ scanId: 's-new' }, { scanId: 's-old' }] }, () => false) as (id: string | null) => boolean
+  )(deskRoomScans, { scans: [{ scanId: 's-new' }, { scanId: 's-old' }] }, () => false) as (id: string | null) => boolean
   assert.equal(pickRoom('kitchen'), true)
+  assert.deepEqual([...deskRoomScans], ['s-new', 's-old'], 'neither walk is lined up, so both are the kitchen\'s')
   assert.equal(pickRoom(null), true)
+  assert.deepEqual([...deskRoomScans], [])
   // Show, Find a thing and a thing taken out or put back all go through applyLayerVisibility.
   assert.match(viewerFunction('applyLayerVisibility'), /^function applyLayerVisibility\(\) *\{\n(?: *\/\/.*\n)* *marksStale = true\n/)
 })
