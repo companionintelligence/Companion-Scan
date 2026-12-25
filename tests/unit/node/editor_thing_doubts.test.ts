@@ -104,7 +104,7 @@ test('a thing page drawn on every frame of a loading Place works the checks out 
 
 const movedByHand = new Function('objectKey', `${viewerFunction('movedByHand')}return movedByHand`)(objectKey) as (item: unknown, edits: ResolvedEdits) => boolean
 
-test('a person moved a thing once a move of the object still stands, or the Thing has a place they put it in', () => {
+test('a person moved a thing once the object or its Thing has a place they put it in that still stands', () => {
   const scans = [{ scanId: 'kitchen', filename: 'kitchen.glb' }]
   const put = { x: 1.2, y: 0, z: -0.4 }
   // As saveSelectedTransform saves a move.
@@ -112,6 +112,9 @@ test('a person moved a thing once a move of the object still stands, or the Thin
   const chair = { source: 'detection', id: 'kitchen:chair_1', scanId: 'kitchen' }
   assert.equal(movedByHand(chair, resolveEdits({ editPatches: [] }, scans)), false)
   assert.equal(movedByHand(chair, resolveEdits({ editPatches: [{ ...move, transform: undefined, label: 'stool' }] }, scans)), false, 'a new name is no move')
+  // A turn or a resize where it stands is saved with its matrix and no place in the scan (movedTo found none).
+  const turned = { ...move, transform: { matrix: [0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1], position: { x: 0, y: 0, z: 0 } } } as EditPatch
+  assert.equal(movedByHand(chair, resolveEdits({ editPatches: [turned] }, scans)), false, 'a turn where it stands is no move')
   assert.equal(movedByHand(chair, resolveEdits({ editPatches: [move] }, scans)), true)
   const undo = { ...move, patchId: 'p2', revertsPatchId: 'p1' } as EditPatch
   assert.equal(movedByHand(chair, resolveEdits({ editPatches: [move, undo] }, scans)), false, 'one taken back stands where the capture put it again')

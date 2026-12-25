@@ -9362,13 +9362,13 @@ async function refreshScanStatus(scanId: string): Promise<void> {
 }
 
 /**
- * Whether a person moved a listed object, so where it stands is theirs: a Thing has a place they put it in, an object a
- * move of its own that still stands.
+ * Whether a person moved a listed object, so where it stands is theirs: a Thing or an object has a place they put it in
+ * that still stands. A save that only turned or resized it says nothing of where it stands, so it is no move.
  */
 function movedByHand(item: InventoryItem, edits: ResolvedEdits): boolean {
   return item.source === 'thing'
     ? edits.things.get(item.id)?.position !== undefined
-    : edits.objects.get(objectKey(item.scanId, item.id))?.move !== undefined
+    : edits.objects.get(objectKey(item.scanId, item.id))?.position !== undefined
 }
 
 /** Every listed object, as the checks read it. */
