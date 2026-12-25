@@ -598,4 +598,5 @@ test('the Android app answers the WebView\'s permission questions with its own c
     assert.doesNotMatch(client, new RegExp(`super\\.${method}\\(`), `${method} never reaches Capacitor's shared listener`)
   }
   assert.match(client, /queue\.cancel\(request\)/, 'a question the WebView takes back is not answered')
+  assert.match(client, /public void onGeolocationPermissionsHidePrompt\(\)[^}]*queue\.cancel\(locationAsked\)/, 'a location question the WebView takes back is not put to Android')
 })

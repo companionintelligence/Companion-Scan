@@ -31,6 +31,11 @@ public class ScanWebChromeClient extends BridgeWebChromeClient {
     private final Bridge bridge;
     private ActivityResultLauncher<String[]> launcher;
     private final WebPermissionQueue queue = new WebPermissionQueue((permissions) -> launcher.launch(permissions));
+    /**
+     * The location question the WebView has open and not yet answered, or null. The WebView puts one at a time and
+     * takes it back with onGeolocationPermissionsHidePrompt, which names none.
+     */
+    private GeolocationPermissions.Callback locationAsked;
 
     /** Made in MainActivity.onCreate, while results can still be registered for. */
     public ScanWebChromeClient(Bridge bridge) {
@@ -71,8 +76,25 @@ public class ScanWebChromeClient extends BridgeWebChromeClient {
             callback.invoke(origin, true, false);
             return;
         }
-        // Since Android 12 the person may allow approximate location only: the page then gets that.
-        queue.ask(callback, LOCATION, (granted) -> callback.invoke(origin, granted || approximateAllowed(), false));
+        // Set before ask(): Android can answer a dropped request from inside it.
+        locationAsked = callback;
+        queue.ask(callback, LOCATION, (granted) -> {
+            // Cleared before invoke(), which can put the WebView's next location question here at once.
+            if (locationAsked == callback) locationAsked = null;
+            // Since Android 12 the person may allow approximate location only: the page then gets that.
+            callback.invoke(origin, granted || approximateAllowed(), false);
+        });
+    }
+
+    /**
+     * The WebView took its open location question back: the page went away or stopped asking. A question still waiting
+     * is dropped, so Android never shows it. If Android already shows it, its answer is dropped.
+     */
+    @Override
+    public void onGeolocationPermissionsHidePrompt() {
+        if (locationAsked != null) queue.cancel(locationAsked);
+        locationAsked = null;
+        super.onGeolocationPermissionsHidePrompt();
     }
 
     private boolean approximateAllowed() {
