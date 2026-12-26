@@ -200,6 +200,7 @@ async function openPhoto(page: Page): Promise<void> {
   await expect(card).toHaveCount(1, { timeout: 30_000 })
   await card.click()
   await expect(page.locator('#photo-viewer')).toBeVisible()
+  await expect(page.getByRole('button', { name: /^(Copy|Save) for Photo Time Machine$/ })).toBeVisible()
 }
 
 /** Picks the chair by its name on the photo and opens More details, which has the tag menu. */

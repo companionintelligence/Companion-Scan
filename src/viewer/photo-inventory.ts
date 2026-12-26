@@ -15,6 +15,7 @@
  * scan's mesh (`pointAt`), the viewer marks the spot with its distance, and the host asks for the name and adds the
  * object the way the Add object tool does (`addTag`, an EditPatch.create placed from 'editor-photo').
  */
+import { frameHandoff } from './spatial-photo.ts'
 import * as THREE from 'three'
 import type { FactSource, FrameObservation, Vec3 } from '../world/types.ts'
 import { isNativeShell } from '../shared/api-base.ts'
@@ -422,6 +423,7 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     says.setAttribute('role', 'status')
     const strip = el('div', 'ed-strip pv-strip')
     strip.append(step('Previous', -1), el('span', 'pv-count', `Photo ${index + 1} of ${scan.frames.length}`), step('Next', 1), says)
+    strip.append(frameHandoff(image, says))
     const frameBox = el('div', 'pv-frame')
     frameBox.append(stage)
     viewer.replaceChildren(frameBox, strip)

@@ -5650,6 +5650,13 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .ed-strip { position: relative; flex: none; display: flex; align-items: center; gap: 8px; max-width: 100%; box-sizing: border-box; padding: 4px; border-radius: 12px; background: var(--popover); box-shadow: var(--ed-lift); pointer-events: auto; }
 .page-viewer .ed-strip .ed-btn:not(.is-fill):hover { background: var(--card); }
 .page-viewer .ed-strip .ed-say { padding: 0 10px 0 4px; }
+.page-viewer .pv-strip { flex-wrap: wrap; justify-content: center; }
+.page-viewer .pv-strip .pv-note { flex: 1 1 144px; min-width: 0; }
+.page-viewer .pv-strip .ed-btn { min-height: 44px; }
+@media (max-width: 520px) {
+  .page-viewer .pv-strip .pv-note { flex-basis: 100%; order: 1; text-align: center; }
+  .page-viewer .pv-strip .ed-btn:last-child { width: 100%; }
+}
 .page-viewer .pv-count { font: var(--ed-control); white-space: nowrap; }
 .page-viewer #viewport:has(#photo-viewer:not([hidden])) :is(#view-dock, #room-here) { display: none; }
 
