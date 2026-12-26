@@ -98,8 +98,11 @@ export function noteStaticScanSite(): void {
 
 export function staticScanSite(): boolean {
   const page = globalThis.location
-  return !!page && !isNativeShell() && !apiBase() &&
-    (page.hostname === 'scan.ci.computer' || (!!staticOrigin && page.origin === staticOrigin))
+  if (!page || isNativeShell() || apiBase()) return false
+  // Preview and custom domains have the same local-only contract as the public hostname.
+  // The marker is part of the cached HTML, independent of storage and network availability.
+  return page.hostname === 'scan.ci.computer' || (!!staticOrigin && page.origin === staticOrigin) ||
+    !!globalThis.document?.head?.querySelector?.('meta[name="scan-static-site"][content="1"]')
 }
 
 /** Why a typed server address was refused. */
