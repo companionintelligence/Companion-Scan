@@ -7,7 +7,7 @@
  * The place Home shows is the scanner's selected place: src/main.ts owns it and hands over `selected` and `select`.
  * Everything that reads the network goes through src/project/place-list.ts and src/ui/server-library.ts.
  */
-import { noteStaticScanSite } from '../../shared/api-base.ts'
+import { capturePlaceRequest, noteStaticScanSite } from '../../shared/api-base.ts'
 import type { GeoPose, PlaceArea, Project, WorldProject } from '../../world/types.ts'
 import { homeModel, NO_ROOM_ID, placeMarks, suggestedFixes, type HomeModel, type HomeRoom, type WaitingScan } from '../../project/home-model.ts'
 import { FloorReader, floorScans, homeFloors, type FloorScan, type HomeFloors } from '../../project/home-plan.ts'
@@ -617,18 +617,20 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
 
   /** Writes a change to the place Home shows. Resolves with the words for the sheet, or null once it is saved. */
   const writePlace = async (change: (place: Project) => Project, retryOnConflict = true): Promise<string | null> => {
+    const current = capturePlaceRequest()
     const place = options.selected()
-    if (!place) return PLACE_SETTINGS_COPY.notSaved
+    if (!place || !current()) return PLACE_SETTINGS_COPY.notSaved
     // Never replay a room removal over a newer version that wasn't in the confirmation.
     const response = retryOnConflict
       ? await putPlaceChange(options.putPlace, place, (base) => withoutAccess(change(base)))
       : await options.putPlace({ ...withoutAccess(change(place)), expectedUpdatedAt: place.updatedAt })
     const saved = response ? await readCreatedPlace(response) : null
-    if (!saved?.ok) return PLACE_SETTINGS_COPY.notSaved
+    if (!current() || !saved?.ok || saved.place.projectId !== place.projectId) return PLACE_SETTINGS_COPY.notSaved
     // The server's record, with what this account may do with it as the list said.
     const next: Project = { ...saved.place, ...(place.access ? { access: place.access } : {}) }
     places = places.map((candidate) => (candidate.projectId === next.projectId ? next : candidate))
     await store?.updateProject({ ...next }).catch(() => undefined)
+    if (!current()) return PLACE_SETTINGS_COPY.notSaved
     if (options.selected()?.projectId === next.projectId) options.select(next)
     render()
     return null
@@ -649,6 +651,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   }
 
   const removePlace = async (): Promise<void> => {
+    const current = capturePlaceRequest()
     const place = options.selected()
     if (!place || deleting || !canDeletePlace(place)) return
     const openedOn = options.server().address
@@ -657,7 +660,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       body: deletePlaceBody(options.serverName()),
       action: PLACE_SETTINGS_COPY.deletePlace,
     })
-    if (!yes || deleting) return
+    if (!yes || deleting || !current()) return
     deleting = true
     render()
     const result = await deletePlace(place.projectId, (method, path) => {
@@ -671,6 +674,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       return !!frame || unsent.some((scan) => scan.projectId === place.projectId)
     })
     deleting = false
+    if (!current()) return
     if (!result.ok) {
       // The server may have newer membership than the last read.
       worlds.delete(place.projectId)
@@ -679,6 +683,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       return
     }
     await store?.forgetProjectMirror(place.projectId).catch(() => undefined)
+    if (!current()) return
     places = places.filter((candidate) => candidate.projectId !== place.projectId)
     worlds.delete(place.projectId)
     if (options.selected()?.projectId === place.projectId) {
@@ -740,13 +745,14 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   }
 
   const addRoom = async (place: Project, room: PlaceArea): Promise<Project | null> => {
+    const current = capturePlaceRequest()
     const response = await putPlaceChange(options.putPlace, place, (base) => withoutAccess(withRoom(base, room))).catch(() => null)
     const saved = response ? await readCreatedPlace(response) : null
-    if (!saved?.ok || !(saved.place.areas ?? []).some((area) => area.areaId === room.areaId)) return null
+    if (!current() || !saved?.ok || saved.place.projectId !== place.projectId || !(saved.place.areas ?? []).some((area) => area.areaId === room.areaId)) return null
     const next: Project = { ...saved.place, ...(place.access ? { access: place.access } : {}) }
     places = places.map((candidate) => (candidate.projectId === next.projectId ? next : candidate))
     await store?.updateProject({ ...next }).catch(() => undefined)
-    return next
+    return current() ? next : null
   }
 
   /** The phone's copy of a place's things, when Home has nothing better (offline, or before the inventory answers). */

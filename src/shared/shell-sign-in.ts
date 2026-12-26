@@ -23,6 +23,7 @@
 import {
   apiBase,
   apiUrl,
+  capturePlaceRequest,
   isAndroidShell,
   isCapacitorShell,
   isDesktopShell,
@@ -593,7 +594,13 @@ export function installShellSession(server: string | (() => string) = apiBase): 
     // A request that brings its own Authorization goes as it is, at once: the session would not be added to it, and
     // the sign-out's own requests must not wait on a Portal renewal (endServerSessions).
     if (headers.has('Authorization')) return nativeFetch(input, init)
+    // A conflict retry must not pick up the next user's credential while
+    // waiting for the keychain or a pending Portal renewal.
+    const writingPlace = /^\/projects(?:\/|$)/.test(new URL(url).pathname)
+      && !['GET', 'HEAD'].includes((init?.method ?? request?.method ?? 'GET').toUpperCase())
+    const current = writingPlace ? capturePlaceRequest() : null
     await shellSessionReady()
+    if (current && !current()) throw new DOMException('Place account changed', 'AbortError')
     const token = shellSessionToken()
     // Asked again after the wait: the person may have saved another server meanwhile, and the token read now is its.
     if (!token || !toServer(url)) return nativeFetch(input, init)

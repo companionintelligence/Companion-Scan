@@ -203,7 +203,7 @@ import { walkLiveRoom } from './rtc/live-room.ts'
 import { registerPWA } from './pwa'
 import { installPageUploadQueue, RETRY_HELD_EVENT, type QueueNotice } from './page-upload-queue.ts'
 import { PLACE_ACCESS_ENDED, legacyWalkAccess } from './shared/place-access.ts'
-import { localCaptureOwner, startDestination, verifyDestination, destinationCurrent, captureDestination, primeDestination, type ScanDestination } from './shared/scan-destination.ts'
+import { localCaptureOwner, startDestination, verifyDestination, destinationCurrent, captureDestination, primeDestination, placeOwnerHeaders, type ScanDestination } from './shared/scan-destination.ts'
 import { addBoundRoom, openScanOutbox } from './capture/scan-outbox-page.ts'
 import { forgetWalks, type ForgetOptions } from './capture/walk-records.ts'
 import { sayFramesFromBeforeLaunch, showQueueNotice } from './ui/queue-notice.ts'
@@ -886,9 +886,10 @@ async function main() {
         return fix ? fixToGeoPose(fix) : null
       },
       // Place settings (0005) writes the whole place, naming the version it read (TAM-7). It deletes a place after its scans.
-      putPlace: (update) => fetch(apiUrl(`/projects/${encodeURIComponent(update.projectId)}`), {
+      putPlace: (update, owner = captureDestination()) => fetch(apiUrl(`/projects/${encodeURIComponent(update.projectId)}`), {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
+        headers: { 'Content-Type': 'application/json', ...noQueueHeaders(), ...placeOwnerHeaders(owner) },
+        redirect: 'error',
         body: JSON.stringify(update),
       }).catch(() => null),
       remove: (method, path) => fetch(apiUrl(path), { method, headers: noQueueHeaders() }).catch(() => null),
