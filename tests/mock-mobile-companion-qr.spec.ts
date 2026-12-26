@@ -140,10 +140,18 @@ for (const outcome of ['redirect', 'phone-redirect', 'refused', 'expired'] as co
     await page.goto(welcome)
     if (outcome === 'phone-redirect') {
       // The native HTTP probe can identify a Hub login even when a web request only saw a failure.
-      await page.evaluate(() => {
+      await page.evaluate(({ server, portal }) => {
         const { Capacitor } = window as unknown as { Capacitor: { Plugins: Record<string, unknown> } }
-        Capacitor.Plugins['CapacitorHttp'] = { request: async () => ({ status: 302, data: '' }) }
-      })
+        type Call = { url: string, method: string, headers: Record<string, string>, data?: string }
+        Capacitor.Plugins['CapacitorHttp'] = {
+          request: async ({ url, method, headers, data }: Call) => {
+            if (url === server + '/authenticate/pair/status') return { status: 302, data: '' }
+            if (url !== portal + '/api/auth/device/code') return { status: 401, data: {} }
+            const reply = await fetch(url, { method, headers, body: data })
+            return { status: reply.status, data: await reply.json() }
+          },
+        }
+      }, { server: SERVER, portal: PORTAL })
     }
     const manual = outcome === 'redirect' ? 'Enter code or scan QR' : 'Enter code'
     await page.locator('.fp-welcome').getByRole('button', { name: manual, exact: true }).tap()

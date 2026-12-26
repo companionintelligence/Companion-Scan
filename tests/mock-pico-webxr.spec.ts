@@ -236,6 +236,8 @@ test.describe('generic Android WebView', () => {
       }
       await page.goto('/?ar=webxr&firstrun=welcome')
       const welcome = page.locator('.fp-welcome')
+      // An intercepted entry document can still be loading its modules on a busy runner.
+      await expect(welcome).toBeVisible({ timeout: 30_000 })
       await expect(welcome).toContainText(headset ? 'Scan with your headset' : 'Walk around a room with your phone.')
       await expect(welcome).not.toContainText(headset ? /phone/i : /headset/i)
       await expect(welcome.getByRole('button', { name: headset ? 'Enter code or scan QR' : 'Scan sign-in QR' })).toBeVisible()
