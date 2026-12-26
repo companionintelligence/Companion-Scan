@@ -104,7 +104,7 @@ import { serve } from '@hono/node-server'
 import { createNodeWebSocket } from '@hono/node-ws'
 import { createServer as createHttpsServer } from 'node:https'
 import { startWsHeartbeat } from './ws_heartbeat.ts'
-import { type Context, Hono } from 'hono'
+import { type Context, Hono, type MiddlewareHandler } from 'hono'
 import { registerCaptureDiscovery } from './capture_discovery.ts'
 import { canRetry, registerCaptureReceipts } from './capture_receipts.ts'
 import { captureProtocol, registerCaptureRooms } from './capture_rooms.ts'
@@ -11541,10 +11541,19 @@ app.patch('/projects/:id/scans/:scanId', async (c) => {
   return c.json({ ok: true, ...handOverAnswer(handOver) })
 })
 
-app.put('/projects/:id', async (c) => {
+// A calibration may retry its photos after the frame itself was saved. Check
+// each independent write before reading the body, even for older Places whose
+// reference photos use the route without a frame id.
+const requireOriginalAccount: MiddlewareHandler = async (c, next) => {
   if (c.req.header('X-Scan-Owner') !== undefined && !destinationMatches(c, await requestOwner(c))) {
     return c.json({ error: 'Return to the original scan account.' }, 403)
   }
+  await next()
+}
+app.on('PUT', ['/projects/:id', '/projects/:id/spatial-frame'], requireOriginalAccount)
+app.on('POST', ['/projects/:id/reference-photos', '/projects/:id/frames/:frameId/reference-photos'], requireOriginalAccount)
+
+app.put('/projects/:id', async (c) => {
   const id = c.req.param('id')
   // An editor of the Place's own world, before the body is read (worldEditorDenial).
   const denied = await worldEditorDenial(c, projectWorldSlug(id))
