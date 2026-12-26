@@ -179,7 +179,7 @@ test('source shape: the page is built, served beside the editor, and linked from
   assert.match(page, /src="\/src\/agents\/agents-page\.ts"/)
   const viewer = readFileSync(join(ROOT, 'src/viewer/viewer.ts'), 'utf8')
   assert.match(viewer, /agentsHref = agentsPageHref\(/)
-  assert.match(viewer, /askHref: agentsHref,/)
+  assert.match(viewer, /isDesktopShell\(\) \? \{\} : \{ askHref: agentsHref \}/, 'the desktop shell uses the in-page Ask dialog')
 })
 
 // ─── The page, run ───────────────────────────────────────────────────────────

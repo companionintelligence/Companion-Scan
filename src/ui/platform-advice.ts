@@ -42,8 +42,12 @@ export function headsetGuidance(doc: Document = globalThis.document): boolean {
 
 /** localhost:8787 resolves to the viewing device. Only a computer can host the gimbal service. */
 export function offersGimbalLink(doc: Document): boolean {
-  if (isDesktopShell()) return true
-  if (isCapacitorShell() || headsetGuidance(doc)) return false
+  return isDesktopShell() || isComputerBrowser(doc)
+}
+
+/** A browser on a computer: no app around it, no headset, no phone or tablet. A walk is scanned on a phone. */
+export function isComputerBrowser(doc: Document): boolean {
+  if (isCapacitorShell() || isDesktopShell() || headsetGuidance(doc)) return false
   const nav = doc.defaultView?.navigator
   const ua = nav?.userAgent ?? ''
   const hints = (nav as (Navigator & { userAgentData?: { mobile?: boolean; platform?: string } }) | undefined)?.userAgentData

@@ -384,6 +384,8 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
         // With none remembered, the toast says what isn't on this phone's list, as the panel's button does.
         const said = await settingsPhotos().deleteSent()
         if (said) showToast(doc, { message: said })
+        // The Server row says why nothing was, with the button that helps.
+        read()
       })()
     },
     openWaiting: () => options.openWaiting(),

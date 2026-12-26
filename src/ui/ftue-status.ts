@@ -22,7 +22,7 @@ import { apiBase, apiCredentials, apiUrl, appHasNoServer, isCapacitorShell, isNa
 import { SIGN_IN_HREF, signInHref } from '../shared/sign-in-link.ts'
 import { shellSignedIn } from '../shared/shell-sign-in.ts'
 import { signOut } from '../shared/sign-out.ts'
-import { serverAnsweredAt } from '../project/server-problem.ts'
+import { missingScanRoute, serverAnsweredAt } from '../project/server-problem.ts'
 import { accountAfter } from './account-chip.ts'
 import { otherSignIns } from './scan-pair.ts'
 import { openScanPairDialog } from './scan-pair-dialog.ts'
@@ -228,20 +228,20 @@ async function getJson<T extends object>(fetchFn: typeof fetch, path: string): P
 }
 
 /**
- * Whether there is no Scan server at the address in use: only a 404 from /health says so, as the static public site
+ * Whether there is no Scan server at the address in use: a 404 or 405 from /health says so, as the static public site
  * answers every server path with one. Null when nothing answered, which can't tell us the server is missing.
  */
 async function serverMissing(fetchFn: typeof fetch, timeoutMs: number): Promise<boolean | null> {
   try {
     const res = await fetchFn(apiUrl('/health'), { credentials: 'same-origin', signal: AbortSignal.timeout(timeoutMs) })
-    return res.status === 404
+    return missingScanRoute(res.status)
   } catch {
     return null
   }
 }
 
 /**
- * Whether the site this page is on runs no Scan server: its /health is a 404 and no Scan server ever answered this
+ * Whether the site this page is on runs no Scan server: its /health is a 404 or 405 and no Scan server ever answered this
  * phone there (`SERVER_ANSWERED_KEY`). Without the second half, a server whose proxy says 404 while it restarts would
  * read as no server at all. False with no answer. A phone app's server is never the page's own site.
  */
@@ -254,7 +254,7 @@ export async function siteHasNoServer(fetchFn: typeof fetch = (...args) => fetch
 /**
  * Hides a control that needs the Scan server when this host has none. A phone app
  * with no server saved says so itself, and is never asked: its own bundle answers
- * /health with index.html. Any answer but a 404 shows the control again, for a
+ * /health with index.html. Any answer but a 404 or 405 shows the control again, for a
  * shell whose server the person has just changed. A network failure leaves the
  * control alone.
  */

@@ -66,6 +66,7 @@ test('enlarging, resizing and returning preserve the live QR and manual code', a
 })
 
 test('signed out, sign in here to display a QR, or enter the letters from the other screen', async ({ page }) => {
+  await page.route('**/authenticate/status', route => route.fulfill({ json: { enabled: true } }))
   await page.route('**/authenticate/pair/start', route => route.fulfill({ status: 401 }))
   await page.goto('/pair.html')
   await expect(page.getByRole('link', { name: 'Sign in to show QR code' })).toHaveAttribute('href', '/authenticate/oidc?redirect=%2Fpair.html')

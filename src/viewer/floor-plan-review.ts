@@ -1,11 +1,9 @@
 import './floor-plan-review.css'
-import { apiBase, apiCredentials, apiUrl } from '../shared/api-base.ts'
+import { apiCredentials, apiUrl } from '../shared/api-base.ts'
 import { cornerRooms, sharedDoor, checkReviewPlan, MAX_PLAN_EDITS, hostOffset, hostWall, reviewPlan, sectionSupport, type ReviewPlan, type PlanEdit } from '../shared/floor-plan-review.ts'
 import { saveFile } from '../shared/save-file.ts'
-import { serverProblemText } from '../ui/fp/problem-copy.ts'
+import { failureText } from '../ui/fp/failure-text.ts'
 import { DOWNLOAD_COPY } from '../ui/fp/share-copy.ts'
-import { serverName } from '../ui/fp/sign-in-page.ts'
-import { loginAsks } from '../ui/server-setting.ts'
 
 type Point = [number, number]
 
@@ -313,8 +311,7 @@ export async function reviewFloorPlan(file: Response, filename: string, current:
       } else downloaded = JSON.stringify(edits)
     } catch (error) {
       message = blob ? DOWNLOAD_COPY.notShared
-        : await loginAsks(answered) ? serverProblemText({ kind: 'sign-in' }, serverName(apiBase()))
-        : (error as Error).message
+        : await failureText(answered, (error as Error).message)
     } finally {
       busy = false
       refresh()

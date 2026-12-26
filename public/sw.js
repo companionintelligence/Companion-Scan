@@ -36,6 +36,8 @@ const APP_SHELL = [
   '/engine-message-guard.js',
 ]
 
+// BUILD_SCANNER_SHELL
+
 // Every server path a page reads with GET. A path missing here falls through to
 // staleWhileRevalidate, which answers from the cache first and only overwrites an
 // entry on a 2xx, so one bad 200 is served for good.
@@ -299,9 +301,11 @@ async function networkFirst(request, fallbackPath) {
     if (response.ok) cache.put(key, withoutAddress(response.clone()))
     return response
   } catch {
-    return (await cache.match(key))
-      ?? (await cache.match(fallbackPath))
-      ?? Response.error()
+    const saved = (await cache.match(key)) ?? (await cache.match(fallbackPath))
+    if (!saved) return Response.error()
+    // Static hosts redirect /index.html to /. The final response from that
+    // redirect cannot be returned as-is for a manual-redirect navigation.
+    return saved.redirected ? withoutAddress(saved) : saved
   }
 }
 

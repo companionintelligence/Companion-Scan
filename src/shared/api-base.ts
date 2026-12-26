@@ -88,6 +88,20 @@ export function appHasNoServer(): boolean {
   return isCapacitorShell() && isShellBundlePage() && !apiBase()
 }
 
+// A browser can have no Scan backend. Once this page promises a local walk,
+// keep that promise through background retries. A reload can discover a new
+// server. A previously known Hub returning 404 is handled as offline instead.
+let staticOrigin: string | undefined
+export function noteStaticScanSite(): void {
+  if (!isNativeShell() && !apiBase()) staticOrigin = globalThis.location?.origin
+}
+
+export function staticScanSite(): boolean {
+  const page = globalThis.location
+  return !!page && !isNativeShell() && !apiBase() &&
+    (page.hostname === 'scan.ci.computer' || (!!staticOrigin && page.origin === staticOrigin))
+}
+
 /** Why a typed server address was refused. */
 export type ServerAddressProblem = 'empty' | 'not-a-url' | 'not-https' | 'has-path' | 'has-credentials' | 'own-origin'
 
@@ -289,7 +303,7 @@ export function sendNativeQueueRequest(
 /** Limit replay to the active server and refuse even a same-scheme redirect. */
 export async function sendWalkRequest(send: typeof fetch, url: URL, init: RequestInit): Promise<Response> {
   const base = apiBase() || globalThis.location?.origin
-  if (!base || appHasNoServer() || new URL(base).origin !== url.origin ||
+  if (!base || appHasNoServer() || staticScanSite() || new URL(base).origin !== url.origin ||
       !(url.pathname === '/upload-scan' || /^\/projects(?:\/[^/]+)?$/.test(url.pathname))) {
     return new Response(null, { status: 403 })
   }
@@ -302,10 +316,10 @@ export async function sendWalkRequest(send: typeof fetch, url: URL, init: Reques
 /** Bind an in-flight photo to the original server and shell sign-in. Keep
  * the credential here and send it only to this server's inference route. */
 export function bindPhotoUpload(base: string, fetchFn: typeof fetch) {
-  if (base !== apiBase()) return null
+  if (staticScanSite() || base !== apiBase()) return null
   const session = shellSessionToken()
   if (isNativeShell() && (!base || !session)) return null
-  const current = () => base === apiBase() && session === shellSessionToken()
+  const current = () => !staticScanSite() && base === apiBase() && session === shellSessionToken()
   return {
     current,
     post(body: FormData, signal: AbortSignal) {

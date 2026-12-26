@@ -232,6 +232,18 @@ function keepNewerFromServer(existing: Project, incoming: Project): Project {
 
 export class ProjectStore {
   private db: IDBDatabase | null = null
+  private interrupted = false
+  private reconnecting: Promise<void> | null = null
+
+  // A forced close (quota, browser storage interruption) is recoverable on the
+  // next operation. Never reopen across a version upgrade from an older tab.
+  private async reconnect(): Promise<void> {
+    if (!this.interrupted) return
+    this.reconnecting ??= this.open().finally(() => { this.reconnecting = null })
+    await this.reconnecting
+    if (!this.db) throw new DOMException('Could not reopen local storage', 'InvalidStateError')
+  }
+
   private readonly accountBound = !!globalThis.document || isNativeShell()
 
   // Only local IndexedDB keys are partitioned. The spatial frame and its
@@ -283,6 +295,12 @@ export class ProjectStore {
         const db = req.result
         // A later build that needs to upgrade must not be held up by this tab. This tab's store stops
         // working until it is reloaded, which is the lesser harm: it is running an older build.
+        this.interrupted = false
+        db.onclose = () => {
+          if (this.db !== db) return
+          this.db = null
+          this.interrupted = true
+        }
         db.onversionchange = () => {
           db.close()
           if (this.db === db) this.db = null
@@ -415,12 +433,12 @@ export class ProjectStore {
     // Without a database (an upgrade another tab is holding up, or a browser that refused one) the entry is
     // not kept, and the scan still goes to the server: this is bookkeeping, and an export that waits on it
     // would lose the scan to a store that is only a local list.
-    if (this.db) await this._put(SCANS_STORE, scan)
+    if (this.db || this.interrupted) await this._put(SCANS_STORE, scan)
     return scan
   }
 
   async updateScan(scan: ScanEntry): Promise<void> {
-    if (this.db) await this._put(SCANS_STORE, scan)
+    if (this.db || this.interrupted) await this._put(SCANS_STORE, scan)
   }
 
   async getScan(scanId: string): Promise<ScanEntry | null> {
@@ -428,6 +446,7 @@ export class ProjectStore {
   }
 
   async listScans(projectId: string | null): Promise<ScanEntry[]> {
+    if (this.interrupted) await this.reconnect()
     if (!this.db) return []
     // `null` is not a valid IndexedDB key: a scan with projectId: null never
     // gets an entry in the byProject index at all (the spec skips index entries
@@ -447,6 +466,7 @@ export class ProjectStore {
   }
 
   async getScanBySession(sessionId: string): Promise<ScanEntry | null> {
+    if (this.interrupted) await this.reconnect()
     if (!this.db) return null
     return new Promise((resolve, reject) => {
       const tx = this.db!.transaction(SCANS_STORE, 'readonly')
@@ -567,11 +587,12 @@ export class ProjectStore {
    * with the record to write, `{ remove: true }`, or nothing for no change. Resolves with whether it
    * changed anything, once the transaction has committed rather than when its last request answered.
    */
-  private _modify<T>(
+  private async _modify<T>(
     store: string,
     key: string,
     decide: (existing: T | null) => { write: T } | { remove: true } | undefined,
   ): Promise<boolean> {
+    if (this.interrupted) await this.reconnect()
     return new Promise((resolve, reject) => {
       if (!this.db) { reject(new Error('DB not open')); return }
       const tx = this.db.transaction(store, 'readwrite')
@@ -586,22 +607,24 @@ export class ProjectStore {
         else objects.delete(key)
       }
       tx.oncomplete = () => resolve(changed)
-      tx.onerror = () => reject(tx.error ?? new Error('IndexedDB request failed'))
-      tx.onabort = () => reject(tx.error ?? new Error('transaction aborted'))
+      tx.onabort = () => reject(tx.error ?? new DOMException('Local save interrupted', 'AbortError'))
     })
   }
 
-  private _put(store: string, record: unknown): Promise<void> {
+  private async _put(store: string, record: unknown): Promise<void> {
+    if (this.interrupted) await this.reconnect()
     return new Promise((resolve, reject) => {
       if (!this.db) { reject(new Error('DB not open')); return }
       const tx = this.db.transaction(store, 'readwrite')
-      const req = tx.objectStore(store).put(record)
-      req.onsuccess = () => resolve()
-      req.onerror  = () => reject(req.error)
+      // A full disk can abort the transaction after a successful put request.
+      tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error ?? new DOMException('Local save interrupted', 'AbortError'))
+      tx.objectStore(store).put(record)
     })
   }
 
-  private _get<T>(store: string, key: string): Promise<T | null> {
+  private async _get<T>(store: string, key: string): Promise<T | null> {
+    if (this.interrupted) await this.reconnect()
     return new Promise((resolve, reject) => {
       if (!this.db) { resolve(null); return }
       const tx = this.db.transaction(store, 'readonly')
@@ -611,7 +634,8 @@ export class ProjectStore {
     })
   }
 
-  private _getAll<T>(store: string): Promise<T[]> {
+  private async _getAll<T>(store: string): Promise<T[]> {
+    if (this.interrupted) await this.reconnect()
     return new Promise((resolve, reject) => {
       if (!this.db) { resolve([]); return }
       const tx = this.db.transaction(store, 'readonly')
@@ -621,13 +645,14 @@ export class ProjectStore {
     })
   }
 
-  private _delete(store: string, key: string): Promise<void> {
+  private async _delete(store: string, key: string): Promise<void> {
+    if (this.interrupted) await this.reconnect()
     return new Promise((resolve, reject) => {
       if (!this.db) { resolve(); return }
       const tx = this.db.transaction(store, 'readwrite')
-      const req = tx.objectStore(store).delete(key)
-      req.onsuccess = () => resolve()
-      req.onerror  = () => reject(req.error)
+      tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error ?? new DOMException('Local delete interrupted', 'AbortError'))
+      tx.objectStore(store).delete(key)
     })
   }
 }

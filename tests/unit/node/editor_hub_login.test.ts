@@ -1,8 +1,8 @@
 /**
  * What the editor reads from its Scan server in the phone and desktop apps, with that server on a Companion Hub behind the
  * Hub's own login (docs/operations/COMPANION_HUB.md, "How the apps reach Scan on a Hub"): its pictures and the files it
- * saves, and how it tells that the login asks for a sign-in. The login reads the sign-in from the `Authorization` header
- * alone, and an image and a link send none.
+ * saves, how it tells that the login asks for a sign-in, and what it says then. The login reads the sign-in from the
+ * `Authorization` header alone, and an image and a link send none.
  *
  * The app's own code runs against the stand-in of footprint_hub_login.test.ts (tests/support/hub-login.ts), with Scan's own
  * sign-in off unless a test says so: both switches at their defaults. The editor itself runs in a browser in
@@ -20,9 +20,15 @@ import { MOST_SHARED_BYTES, sharedName } from '../../../src/shared/save-file.ts'
 import { keepPortalSession, portalSession } from '../../../src/shared/portal-session.ts'
 import { dropPicture, fetchPicture, freePicture, pictureUrl, showPicture } from '../../../src/shared/server-picture.ts'
 import { downloadFile, installDownloadLinks, nameFromPath } from '../../../src/ui/fp/download-file.ts'
+import { failureText } from '../../../src/ui/fp/failure-text.ts'
 import { cantReach, DOWNLOAD_COPY, fileFailed, SHARE_COPY } from '../../../src/ui/fp/share-copy.ts'
 import { loginAsks } from '../../../src/ui/server-setting.ts'
+import { sendDeviceSplat } from '../../../src/viewer/device-splat-send.ts'
+import { JobRequestUnsent, reached, unsentLine } from '../../../src/viewer/guided-workflow.ts'
 import { nearPictures } from '../../../src/viewer/near-pictures.ts'
+import { describeObject } from '../../../src/viewer/object-details.ts'
+import { mountPlaceExport } from '../../../src/viewer/place-export.ts'
+import type { WorldProject } from '../../../src/world/types.ts'
 import { asDocument, FakeEvent, type FakeDocument, type FakeElement } from '../../support/fake-dom.ts'
 import { approve, open, press, SCAN, settle, SIGN_IN_PAGE, standInScan, TOKEN, world, type App } from '../../support/hub-login.ts'
 
@@ -212,6 +218,61 @@ test('a status that no login gives is not asked about, and nothing is in a brows
   for (const status of [0, 401, 403]) assert.equal(await loginAsks(status), false, String(status))
   assert.deepEqual(world.asked, [])
 })
+
+/** What the editor says of a request to Scan that got nowhere, by what asked. */
+const SAID: Readonly<Record<string, (doc: FakeDocument) => Promise<string>>> = {
+  'a job': async () => {
+    const error = await reached(fetch(`${SCAN}/worlds/home/jobs`, { method: 'POST' })).then(() => null, (reason: unknown) => reason)
+    assert.ok(error instanceof JobRequestUnsent)
+    return unsentLine('scan', error)
+  },
+  'the whole Place': async (doc) => {
+    const [button, note, menu] = [['button', 'place-export'], ['p', 'place-export-note'], ['details', 'place-menu']].map(([tag, id]) => {
+      const element = doc.createElement(tag!)
+      element.id = id!
+      doc.body.append(element)
+      return element
+    })
+    button!.append(doc.createElement('span'))
+    const place = { shareSlug: 'home', worldId: 'home', scans: [{}] } as unknown as WorldProject
+    mountPlaceExport({ place: () => place, canEdit: () => false, unsaved: () => false, notify: () => undefined, send: (path, init) => fetch(SCAN + path, init) }, asDocument(doc))
+    button!.click()
+    await settle()
+    return note!.textContent
+  },
+  'the details of an object': async () => {
+    const answer = await describeObject(new Blob(['photo']), 'chair', `${SCAN}/infer`, failureText)
+    return answer.ok ? '' : answer.message
+  },
+  'a splat of this device': async () => (await sendDeviceSplat({
+    upload: { scanFile: 'Hall.glb', trained: 'own-session', background: 0 }, ply: new Blob(['ply\nformat binary_little_endian 1.0\nend_header\n']), url: (path) => SCAN + path, failed: failureText,
+  })).text,
+}
+const AWAY: Readonly<Record<string, string>> = {
+  'a job': "Can't reach scan. Nothing was sent, so try again once it's back.",
+  'the whole Place': 'Could not reach the server. Check the connection and retry.',
+  'the details of an object': 'Could not reach the server to ask the vision model.',
+  'a splat of this device': 'The connection to the server ended before it answered. Try again.',
+}
+
+for (const app of APPS) {
+  test(`${app}: a request of the editor that the login turned away says so, and one that got no answer keeps its words`, async () => {
+    for (const [what, said] of Object.entries(SAID)) {
+      for (const signedIn of [false, true]) {
+        const doc = await connected(app, {}, signedIn)
+        // A sign-in that the Hub no longer takes.
+        if (signedIn) assert.ok(await keepPortalSession({ ...portalSession()!, accessToken: 'made-up-old-token' }))
+        const text = await said(doc)
+        assert.ok(text.startsWith('scan asks you to sign in again.'), `${what}: ${text}`)
+        assert.doesNotMatch(text, /reach|connection/)
+      }
+      const doc = await connected(app, {})
+      world.scanAway = true
+      assert.equal(await said(doc), AWAY[what])
+    }
+    assert.deepEqual(world.strayed, [])
+  })
+}
 
 // ── Files ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 

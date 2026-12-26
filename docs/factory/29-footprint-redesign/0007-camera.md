@@ -49,7 +49,8 @@ with a question mark on a find the AI isn't sure of. Today's status panel and fi
   5. Slow down a little: drift risk `high`.
   6. Your server is catching up. Keep walking: Auto has held at `MAX_UNREAD_PHOTOS` unread photos for 10 s. Said for one
      4 s hold and then not again for a minute (the question below).
-  7. Photos for 3D aren't reaching beta-red. Check the connection.: the Sending pill reads Not sending (below).
+  7. Photos for 3D aren't reaching beta-red. Check the connection.: the Sending pill reads Not sending (below). It ends on
+     Sign in after the walk. when the server, or in an app a login in front of it, wants a sign-in.
   8. Long walk. Finish soon so it stays accurate.: after 8 minutes of walking.
   9. The floor to your left isn't covered yet. (left, right, ahead, behind) or Walk to the outlined tiles on the map.
      (see the gap rule below).

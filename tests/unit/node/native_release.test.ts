@@ -369,7 +369,7 @@ test('the desktop builds: Windows NSIS and MSI, a universal ad-hoc signed macOS 
  */
 function assertPinnedActions(file: string, wf: string) {
   for (const [id, job] of Object.entries(workflowJobs(wf))) {
-    const azure = file === '.github/workflows/desktop-build.yml' && id === 'sign-windows'
+    const azure = file === '.github/workflows/desktop-build.yml' && ['sign-windows', 'sign-windows-program'].includes(id)
     const allowed = azure ? /^(actions\/[\w-]+|azure\/(login|artifact-signing-action))@[0-9a-f]{40}$/ : /^actions\/[\w-]+@[0-9a-f]{40}$/
     for (const m of job.matchAll(/uses: (\S+)/g)) assert.match(m[1]!, allowed, `${file}, ${id}: ${m[1]}`)
   }
@@ -463,11 +463,11 @@ test('the desktop build signs only when asked, on main, in jobs that build nothi
   assert.match(wf, /^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}sign:\n {8}description: [^\n]+\n {8}required: false\n {8}default: false\n {8}type: boolean\n/m, 'signing is off unless asked for')
   assert.match(wf, /^permissions:\n {2}contents: read\n/m, 'every job reads by default')
   const jobs = workflowJobs(wf)
-  assert.deepEqual(Object.keys(jobs), ['simulation', 'build', 'sign-macos', 'sign-windows'])
+  assert.deepEqual(Object.keys(jobs), ['simulation', 'build', 'sign-macos', 'sign-windows-program', 'bundle-windows', 'sign-windows', 'verify-windows'])
   assert.doesNotMatch(jobs.simulation ?? '', /secrets\./, 'the simulation sees no secret')
   assert.doesNotMatch(jobs.build ?? '', /secrets\./, 'the build sees no secret')
   assert.match(jobs.build ?? '', /\n {8}if: inputs\.sign && github\.ref != 'refs\/heads\/main'\n[\s\S]*?exit 1\n/, 'signing off main stops the build')
-  for (const id of ['sign-macos', 'sign-windows']) {
+  for (const id of ['sign-macos', 'sign-windows-program', 'sign-windows']) {
     const job = jobs[id] ?? ''
     assert.match(job, /^ {4}if: inputs\.sign && github\.ref == 'refs\/heads\/main'\n/m, `${id}: only with sign, on main`)
     assert.match(job, /^ {4}environment: desktop-signing\n/m, `${id}: behind the environment`)
@@ -480,10 +480,20 @@ test('the desktop build signs only when asked, on main, in jobs that build nothi
       assert.match(step, /\n {8}if: (always\(\) && )?steps\.secrets\.outputs\.sign == 'true'\n/, `${id}: ${step.split('\n')[0]}`)
     }
   }
-  const windows = jobs['sign-windows'] ?? ''
-  assert.match(windows, /^ {4}permissions:\n {6}id-token: write\n {4}\S/m, 'the Windows job may sign in to Azure, and nothing more')
-  assert.equal(wf.match(/^ +[\w-]+: write$/gm)?.length, 1, 'no other write permission')
-  assert.doesNotMatch(windows, /actions\/checkout/, 'and runs no repository code beside that sign-in')
+  for (const id of ['sign-windows-program', 'sign-windows']) {
+    assert.match(jobs[id]!, /^ {4}permissions:\n {6}id-token: write\n {4}\S/m)
+    assert.doesNotMatch(jobs[id]!, /actions\/checkout/)
+    assert.match(jobs[id]!, /::error::Missing signing credentials.*\n +exit 1/)
+  }
+  assert.equal(wf.match(/^ +[\w-]+: write$/gm)?.length, 2, 'only the two isolated Windows signatures use OIDC')
+  for (const id of ['bundle-windows', 'verify-windows']) {
+    assert.doesNotMatch(jobs[id]!, /secrets\.|id-token:|environment:/)
+  }
+  assert.match(jobs['bundle-windows']!, /windows-program-signed[\s\S]*Get-AuthenticodeSignature[\s\S]*bundle --bundles nsis,msi[\s\S]*windows-signed-payload-installers/)
+  assert.match(jobs['sign-windows']!, /name: windows-signed-payload-installers/)
+  assert.match(jobs['verify-windows']!, /kind: \[msi, nsis\][\s\S]*installed\.ps1/)
+  assert.match(read('scripts/native/installed.ps1'), /Get-AuthenticodeSignature -LiteralPath \$component.FullName/)
+  assert.equal(JSON.parse(read('desktop/src-tauri/tauri.windows.conf.json')).bundle.windows.webviewInstallMode.type, 'offlineInstaller')
   const mac = jobs['sign-macos'] ?? ''
   assert.match(mac, /bash scripts\/native\/developer-id-issuer\.sh "\$RUNNER_TEMP\/developer-id\.pem"\n/, 'says who issued the certificate')
   assert.match(mac, /if \[ "\$NOTARIZE" = true \]; then\n +args\+=\(--notarize\)\n/, 'notarizes only with the notary credentials')
@@ -649,7 +659,7 @@ test('one mandatory simulation precedes every release build, including every mat
   // Explicit edges keep the simulation out of signing jobs and the package writer.
   const releases = [
     ['android-release', 'simulation', { build: 'simulation', sign: 'build', upload: 'sign' }],
-    ['desktop-build', 'simulation', { build: 'simulation', 'sign-macos': 'build', 'sign-windows': 'build' }],
+    ['desktop-build', 'simulation', { build: 'simulation', 'sign-macos': 'build', 'sign-windows-program': 'build', 'bundle-windows': 'sign-windows-program', 'sign-windows': 'bundle-windows', 'verify-windows': 'sign-windows' }],
     ['ios-release', 'build', { sign: 'build' }],
     ['quest-release', 'build', { sign: 'build' }],
     ['native-release', 'prepare', { android: 'prepare', desktop: 'prepare', publish: '[prepare, desktop, android]' }],

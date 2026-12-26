@@ -7,6 +7,7 @@ import {
   apiCredentials,
   apiUrl,
   appHasNoServer,
+  staticScanSite,
   isNativeShell,
   SCAN_SERVER_CHANGE_EVENT,
   shellSessionReady,
@@ -140,7 +141,7 @@ export function destinationGuard(env: Runtime) {
 
 /** The origin of the Scan server the app uses now, or null with none. */
 export function destinationServer(): string | null {
-  if (appHasNoServer()) return null
+  if (appHasNoServer() || staticScanSite()) return null
   try {
     const url = new URL(apiBase() || globalThis.location.origin)
     return /^https?:$/.test(url.protocol) ? url.origin : null

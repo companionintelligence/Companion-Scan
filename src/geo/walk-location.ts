@@ -80,3 +80,15 @@ export function walkLocation(options: {
     },
   }
 }
+
+/** A WebView can lack the Permissions API. This bridge only reads an existing
+ * foreground grant. A missing method or a failed native call cannot opt in. */
+export async function androidLocationGranted(
+  bridge: { locationGrant?(): Promise<{ granted: boolean }> } | null,
+): Promise<boolean> {
+  try {
+    return (await bridge?.locationGrant?.())?.granted === true
+  } catch {
+    return false
+  }
+}

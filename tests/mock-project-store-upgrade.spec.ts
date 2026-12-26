@@ -354,3 +354,27 @@ test.describe('ci-xr-projects v3 → v4', () => {
     expect(after.thingsKeyPath).toBe('projectId')
   })
 })
+
+test('a late transaction abort is not a save and a forced close permits a retry', async ({ page }) => {
+  await page.goto('/camera-check.html')
+  const result = await page.evaluate(async () => {
+    const url = '/src/project/project-store.ts'
+    const { ProjectStore } = await import(/* @vite-ignore */ url) as typeof import('../src/project/project-store.ts')
+    const store = new ProjectStore()
+    await store.open()
+    const original = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args: Parameters<typeof original>) {
+      const req = original.apply(this, args)
+      req.addEventListener('success', () => this.transaction.abort())
+      return req
+    }
+    const aborted = await store.createProject('Incomplete').then(() => false, () => true)
+    IDBObjectStore.prototype.put = original
+    const db = (store as unknown as { db: IDBDatabase }).db
+    db.close()
+    db.dispatchEvent(new Event('close'))
+    const restored = await store.createProject('Kept').then(record => store.getProject(record.projectId)).catch(() => null)
+    return { aborted, restored: restored?.name }
+  })
+  expect(result).toEqual({ aborted: true, restored: 'Kept' })
+})

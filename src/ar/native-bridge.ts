@@ -374,6 +374,8 @@ export interface NativeKeptFile {
 
 /** The ScanAR plugin's methods and events, as Capacitor exposes them to the web app. */
 export interface ScanARPlugin {
+  /** Android only. Reads the current foreground permission without prompting. */
+  locationGrant?(): Promise<{ granted: boolean }>
   capabilities(): Promise<NativeARCapabilities>
   /**
    * Capacitor's own permission methods, over the aliases a plugin declares: `camera` on Android (ScanARPlugin.java).

@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { JobRequestRefused, JobRequestUnsent, guidedStatusLine, queueGuidedJobs, refusalMessage, serverRefusal, summaryNotQueuedLine, unsentLine } from '../../../src/viewer/guided-workflow.ts'
+import { JobRequestRefused, JobRequestUnsent, guidedStatusLine, queueGuidedJobs, reached, refusalMessage, serverRefusal, summaryNotQueuedLine, unsentLine } from '../../../src/viewer/guided-workflow.ts'
 import { stripTypeScriptTypes } from 'node:module'
 import { credentialRequiredMessage } from '../../../server/world/job_request.ts'
 import type { WorldJobType } from '../../../src/world/types.ts'
@@ -131,10 +131,10 @@ function viewerFunction(name: string): string {
 function queueJobWith(fetch: (url: string, init: RequestInit) => Promise<Response>) {
   const world = { shareSlug: 'project-p1', jobs: [] as unknown[] }
   const queueJob = new Function(
-    'world', 'fetch', 'withAccessToken', 'noQueueHeaders', 'JobRequestRefused', 'JobRequestUnsent', 'refusalMessage', 'serverRefusal',
+    'world', 'fetch', 'withAccessToken', 'noQueueHeaders', 'JobRequestRefused', 'reached', 'refusalMessage', 'serverRefusal',
     'PREVIEW_JOBS', 'isPlaceholderJobType', 'selectedScanId', 'maskPayload', 'document',
     `${viewerFunction('queueJob')}return queueJob`,
-  )(world, fetch, (path: string) => path, () => ({ 'X-Companion-No-Queue': '1' }), JobRequestRefused, JobRequestUnsent, refusalMessage,
+  )(world, fetch, (path: string) => path, () => ({ 'X-Companion-No-Queue': '1' }), JobRequestRefused, reached, refusalMessage,
     serverRefusal, false, () => false, 'scan-a', () => ({}), undefined) as (type: string) => Promise<void>
   return { world, queueJob }
 }
@@ -156,12 +156,13 @@ test('queueJob asks the server itself, never the offline queue; a request that d
 })
 
 test('a job request that did not reach the server says so under Send summary, Publish and the job queue', () => {
-  assert.equal(unsentLine('127.0.0.1'), "Can't reach 127.0.0.1. Nothing was sent, so try again once it's back.")
+  assert.equal(unsentLine('127.0.0.1', new JobRequestUnsent()), "Can't reach 127.0.0.1. Nothing was sent, so try again once it's back.")
   assert.equal(summaryNotQueuedLine(new JobRequestUnsent(), 'core-10'), "Can't reach core-10. Nothing was sent, so try again once it's back.")
+  assert.equal(summaryNotQueuedLine(new JobRequestUnsent([], true), 'core-10'), 'core-10 asks you to sign in again. Nothing was sent, so try again once you have.')
   const viewer = read('src/viewer/viewer.ts')
   const handler = (id: string) => viewer.slice(viewer.indexOf(id), viewer.indexOf('})', viewer.indexOf(id)))
-  assert.match(handler("getElementById('btn-queue-job')"), /else if \(error instanceof JobRequestUnsent\) showJobRefusal\(unsentLine\(roomServerName\(\)\)\)/)
-  assert.match(handler("querySelectorAll<HTMLButtonElement>('[data-workflow]')"), /else if \(error instanceof JobRequestUnsent\) setGuidedStatus\(unsentLine\(roomServerName\(\), error\.queued\)\)/)
+  assert.match(handler("getElementById('btn-queue-job')"), /else if \(error instanceof JobRequestUnsent\) showJobRefusal\(unsentLine\(roomServerName\(\), error\)\)/)
+  assert.match(handler("querySelectorAll<HTMLButtonElement>('[data-workflow]')"), /else if \(error instanceof JobRequestUnsent\) setGuidedStatus\(unsentLine\(roomServerName\(\), error\)\)/)
 })
 
 test('a guided step whose server goes down part way names the jobs that went, not "Nothing was sent"', async () => {
@@ -173,10 +174,19 @@ test('a guided step whose server goes down part way names the jobs that went, no
   await assert.rejects(queueGuidedJobs(['memory-push', 'export-world'], queue), (error: unknown) => {
     assert.ok(error instanceof JobRequestUnsent)
     assert.deepEqual(error.queued, ['memory-push'])
-    assert.equal(unsentLine('core-10', error.queued), "Queued memory-push. Can't reach core-10. The rest was not sent, so try again once it's back.")
+    assert.equal(unsentLine('core-10', error), "Queued memory-push. Can't reach core-10. The rest was not sent, so try again once it's back.")
     return true
   })
   assert.deepEqual(accepted, ['memory-push'])
+  // A login in front of the server that stops taking the sign-in part way.
+  const signedOut = async (type: WorldJobType) => {
+    if (type === 'export-world') throw new JobRequestUnsent([], true)
+  }
+  await assert.rejects(queueGuidedJobs(['memory-push', 'export-world'], signedOut), (error: unknown) => {
+    assert.ok(error instanceof JobRequestUnsent)
+    assert.equal(unsentLine('core-10', error), 'Queued memory-push. core-10 asks you to sign in again. The rest was not sent, so try again once you have.')
+    return true
+  })
   // The first job not reaching it: nothing went.
   await assert.rejects(queueGuidedJobs(['export-world', 'memory-push'], queue), (error: unknown) => {
     assert.ok(error instanceof JobRequestUnsent)
@@ -189,7 +199,15 @@ test('a job queued once its server is back takes the "not sent" line away', () =
   const viewer = read('src/viewer/viewer.ts')
   const selected = viewer.slice(viewer.indexOf('async function queueSelectedJob('), viewer.indexOf('\n}\n', viewer.indexOf('async function queueSelectedJob(')))
   assert.match(selected, /await queueJob\(type\)\n(\s+\/\/[^\n]*\n)*\s+jobRefusal = null\n\s+renderWorldPanel\(\)/)
-  assert.match(viewerFunction('redrawIfUnsent'), /textContent === unsentLine\(roomServerName\(\)\)\) void redraw\(scanId\)/)
+  const redrawn: string[] = []
+  const line = { textContent: '' }
+  const redrawIfUnsent = new Function('document', 'unsentLine', 'roomServerName', `${viewerFunction('redrawIfUnsent')}return redrawIfUnsent`)(
+    { getElementById: () => line }, unsentLine, () => 'core-10') as (id: string, redraw: (scanId: string) => Promise<void>, scanId: string) => void
+  for (const text of [unsentLine('core-10', new JobRequestUnsent()), unsentLine('core-10', new JobRequestUnsent([], true)), 'Trained splat ready.']) {
+    line.textContent = text
+    redrawIfUnsent('splat-layer-status', async () => { redrawn.push(text) }, 'scan-a')
+  }
+  assert.equal(redrawn.length, 2, 'and any other line stays')
   const splat = viewer.slice(viewer.indexOf('async function queueSplatToolboxJob('), viewer.indexOf('\n}\n', viewer.indexOf('async function queueSplatToolboxJob(')))
   assert.match(splat, /redrawIfUnsent\('splat-layer-status', refreshSplatLayerPanel, selectedScanId\)/)
   assert.match(splat, /redrawIfUnsent\('splat-detect-status', refreshSplatDetectPanel, selectedScanId\)/)
@@ -207,13 +225,14 @@ test('every job request viewer.ts posts asks the server itself and is JobRequest
     // From the fetch to the line that reads its answer.
     const request = viewer.slice(post.index, viewer.indexOf('if (!response.ok)', post.index)).trimEnd()
     assert.match(request, /headers: \{ 'Content-Type': 'application\/json', \.\.\.noQueueHeaders\(\) \}/, request)
-    assert.match(request, /\n\s+\}\)\.catch\(\(\) => \{ throw new JobRequestUnsent\(\) \}\)(\n\s+\/\/[^\n]*)*$/, request)
+    assert.match(viewer.slice(0, post.index), /await reached\($/, request)
+    assert.match(request, /\n\s+\}\)\)(\n\s+\/\/[^\n]*)*$/, request)
   }
   const handler = (id: string) => viewer.slice(viewer.indexOf(id), viewer.indexOf('\n})', viewer.indexOf(id)))
-  assert.match(handler("getElementById('btn-floor-plan')"), /error instanceof JobRequestUnsent \? unsentLine\(roomServerName\(\)\)/)
-  assert.match(handler("getElementById('btn-sensenova-run')"), /error instanceof JobRequestUnsent \? unsentLine\(roomServerName\(\)\)/)
-  assert.match(handler("getElementById('btn-splat-train')"), /if \(error instanceof JobRequestUnsent\) setText\('splat-layer-status', unsentLine\(roomServerName\(\)\)\)/)
-  assert.match(handler("getElementById('btn-splat-detect')"), /if \(error instanceof JobRequestUnsent\) setText\('splat-detect-status', unsentLine\(roomServerName\(\)\)\)/)
+  assert.match(handler("getElementById('btn-floor-plan')"), /error instanceof JobRequestUnsent \? unsentLine\(roomServerName\(\), error\)/)
+  assert.match(handler("getElementById('btn-sensenova-run')"), /error instanceof JobRequestUnsent \? unsentLine\(roomServerName\(\), error\)/)
+  assert.match(handler("getElementById('btn-splat-train')"), /if \(error instanceof JobRequestUnsent\) setText\('splat-layer-status', unsentLine\(roomServerName\(\), error\)\)/)
+  assert.match(handler("getElementById('btn-splat-detect')"), /if \(error instanceof JobRequestUnsent\) setText\('splat-detect-status', unsentLine\(roomServerName\(\), error\)\)/)
 })
 
 test('the floor plan button with the server down: JobRequestUnsent, nothing in the job list and no "Queued"', async () => {
@@ -221,10 +240,10 @@ test('the floor plan button with the server down: JobRequestUnsent, nothing in t
     const world = { shareSlug: 'project-p1', jobs: [] as unknown[] }
     const flashed: string[] = []
     const queueFloorPlanJob = new Function(
-      'world', 'fetch', 'withAccessToken', 'noQueueHeaders', 'JobRequestUnsent', 'refusalError', 'selectedScanId', 'setText',
+      'world', 'fetch', 'withAccessToken', 'noQueueHeaders', 'reached', 'refusalError', 'selectedScanId', 'setText',
       'buildFloorPlanJobRequest', 'renderWorldPanel', 'flashButton', 'setTimeout', 'redrawIfUnsent', 'refreshFloorPlanPanel',
       `${viewerFunction('queueFloorPlanJob')}return queueFloorPlanJob`,
-    )(world, fetch, (path: string) => path, () => ({ 'X-Companion-No-Queue': '1' }), JobRequestUnsent, async () => new Error('refused'),
+    )(world, fetch, (path: string) => path, () => ({ 'X-Companion-No-Queue': '1' }), reached, async () => new Error('refused'),
       'scan-a', () => {}, (scanId: string) => ({ type: 'extract-layers', scanId }), () => {}, (_id: string, text: string) => flashed.push(text),
       () => 0, () => {}, async () => {}) as () => Promise<void>
     return { world, flashed, queueFloorPlanJob }
