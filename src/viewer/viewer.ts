@@ -10203,8 +10203,9 @@ const photoInventory = createPhotoInventory({
   canEdit,
   pickedId: () => (pickedPage() === 'thing' && selectedTransformTarget ? stableObjectId(selectedTransformTarget) : null),
   chosen: () => {
-    // The panel over the view would lie over the photo.
-    panels.letGo()
+    // The phone sheet is "open", not the transient desktop overlay handled by letGo.
+    if (sheetLayout()) panels.setLeft('rail')
+    else panels.letGo()
     dropPicked()
   },
   openThing: (node) => selectEditableObject(node),

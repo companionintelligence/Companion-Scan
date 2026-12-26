@@ -6086,6 +6086,9 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   .page-viewer :is(#sidebar-reopen-tab, #details-reopen-tab), .page-viewer #details-drawer.collapsed + #details-reopen-tab:not([hidden]) { display: inline-flex; top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); width: calc(50% - 16px); height: 48px; }
   .page-viewer #sidebar-reopen-tab { left: 12px; }
   .page-viewer #details-reopen-tab { right: 12px; }
+  /* Leave the two sheet handles accessible below the photo actions. */
+  .page-viewer #photo-viewer { padding-bottom: calc(68px + env(safe-area-inset-bottom)); }
+  .page-viewer .pv-strip .pv-note:empty { display: none; }
   /* The map dialog: the map over its form. */
   .page-viewer .geo-placement-body { flex-direction: column; }
   .page-viewer .geo-placement-map { flex: 0 0 42%; min-height: 160px; }

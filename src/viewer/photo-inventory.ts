@@ -434,7 +434,11 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     says.setAttribute('role', 'status')
     const strip = el('div', 'ed-strip pv-strip')
     strip.append(step('Previous', -1), el('span', 'pv-count', `Photo ${index + 1} of ${scan.frames.length}`), step('Next', 1), says)
-    strip.append(frameHandoff(image, says))
+    const dismiss = el('button', 'ed-btn is-text is-small', 'Close')
+    dismiss.type = 'button'
+    dismiss.setAttribute('aria-label', 'Close photo')
+    dismiss.addEventListener('click', close)
+    strip.append(dismiss, frameHandoff(image, says))
     const frameBox = el('div', 'pv-frame')
     frameBox.append(stage)
     viewer.replaceChildren(frameBox, strip)

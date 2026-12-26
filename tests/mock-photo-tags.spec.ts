@@ -509,6 +509,17 @@ test.describe('photo tags', () => {
   })
 })
 
+test('phone photo actions are above the sheet handles and the photo can be closed', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await mockPlace(page, { patches: [], posted: [] }, [{ ...FRAME, posed: false }])
+  await openPhoto(page)
+  await expect(page.locator('#sidebar')).toHaveClass(/collapsed/)
+  await page.getByRole('button', { name: /^(Copy|Save) for Photo Time Machine$/ }).click({ trial: true })
+  await page.getByRole('button', { name: 'Close photo', exact: true }).click()
+  await expect(page.locator('#photo-viewer')).toBeHidden()
+  await expect(page.locator('#sidebar-reopen-tab')).toBeVisible()
+})
+
 test('a saved frame without a camera pose opens for Photo without projecting tags or inventing a camera', async ({ page }) => {
   const state: MockState = { patches: [], posted: [] }
   await mockPlace(page, state, [{ ...FRAME, posed: false }])
