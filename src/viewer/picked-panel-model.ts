@@ -14,6 +14,7 @@ import { notOnServer, ROOM_COPY, scanLine, scanWhen } from '../ui/fp/room-copy.t
 import type { LucideName } from '../ui/icons.ts'
 import { thingQuestion, thingRows, viewThingUnsure, type ViewThing } from './room-view-model.ts'
 import { VIEW_COPY } from '../ui/fp/view-copy.ts'
+import { isWalkFileName } from '../shared/scan-name.ts'
 
 export type PickedPage = 'thing' | 'move' | 'lineup' | 'scan' | 'photo' | 'place'
 
@@ -119,7 +120,7 @@ type ListedScan = { name: string; filename: string; capturedAt: string | null | 
 export function scanListTitle(scan: ListedScan, now: number): string {
   const at = Date.parse(scan.capturedAt ?? '')
   const when = Number.isFinite(at) ? scanWhen(at, now) : null
-  const own = /^(autosave-)?room-scan-\d{4}-\d\d-\d\dT/.test(scan.name) ? '' : scan.name
+  const own = isWalkFileName(scan.name) ? '' : scan.name
   return own || when || scan.name || scan.filename
 }
 

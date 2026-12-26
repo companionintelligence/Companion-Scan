@@ -395,6 +395,7 @@ import {
 } from './origin.ts'
 import {
   configFromEnv as memoryPushConfig,
+  memoryScanName,
   pushScanToMemory,
   probeMemory,
   pushMemorySummary,
@@ -8767,6 +8768,7 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
       summary,
       scansDir: SCANS_DIR,
       readWorld: () => loadWorld(slug),
+      readPlace: async (projectId) => (await loadProjects()).find(project => project.projectId === projectId) ?? null,
       sessionDir: resolveSessionDirFor,
       scanIsBeingDeleted,
       sessionIsBeingDeleted,
@@ -8800,7 +8802,7 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
       if (!pushed.revisionSaved) currentJob.result += warning
       currentJob.artifacts = [{
         type: 'memory-event',
-        label: `${scan.name} in Companion Memory`,
+        label: `${memoryScanName(scan, snapshot.room)} in Companion Memory`,
         metadata: {
           sourceSystem: memoryPushCfg.sourceSystem,
           sourceId: pushed.sourceId,
