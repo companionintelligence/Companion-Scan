@@ -71,7 +71,7 @@ import { mountRoomView, type HomeViewHost, type HomeViewRoom, type MeasureView, 
 import { madeAt, madeState, makeRows, PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, walkWithoutPhotos, type InventoryThing, type MakeKind, type MakeRow } from '../project/room-model.ts'
 import { canDeletePlace, deletePlace, PLACE_KIND_BY_WORD, typeWord } from '../project/place-list.ts'
 import { ProjectStore } from '../project/project-store.ts'
-import { destinationCurrent, primeDestination } from '../shared/scan-destination.ts'
+import { captureDestination, destinationCurrent, placeOwnerHeaders, primeDestination } from '../shared/scan-destination.ts'
 import { readIfcExport, readServerStages, serverReport, type ServerStages } from '../shared/server-capabilities.ts'
 import { putPlaceChange, type PlaceUpdate } from '../project/place-write.ts'
 import { newRoomArea, withRoom } from '../project/new-room.ts'
@@ -248,7 +248,7 @@ import type {
   WorldJobType,
   WorldProject,
 } from '../world/types'
-import { apiBase, apiCredentials, apiUrl, captureSession, isDesktopShell, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
+import { apiBase, apiCredentials, apiUrl, capturePlaceRequest, captureSession, isDesktopShell, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
 import { mountSceneCompanion } from '../agents/scene-companion.ts'
 import { resolveSighting } from '../agents/scene-evidence.ts'
 import { askScene } from '../agents/scene-client.ts'
@@ -758,7 +758,15 @@ const settingRetry = createSaveRetry(() => void sendSettingsAgain())
 function settingAnswered(key: string, problem: string | null, again: () => Promise<unknown>): void {
   // Taken out first, so the newest is the last that Try again sends.
   unsavedSettings.delete(key)
-  if (problem) unsavedSettings.set(key, problem === REFUSED_COPY ? null : again)
+  if (problem) {
+    // Offline retries outlive the failed request. Never start a fresh write
+    // with a different login just because the network came back.
+    const current = capturePlaceRequest()
+    unsavedSettings.set(key, problem === REFUSED_COPY ? null : async () => {
+      if (current()) return again()
+      settingAnswered(key, REFUSED_COPY, again)
+    })
+  }
   settingRetry.ran(settingsWait())
   drawSave()
 }
@@ -11359,18 +11367,25 @@ async function sendPlace(change: (base: Project) => Project, again: boolean): Pr
   const place = currentProject
   if (!place) return ROOM_COPY.notSaved
   const { access, ...kept } = place
-  const send = (update: PlaceUpdate): Promise<Response | null> => fetch(withAccessToken(`/projects/${encodeURIComponent(place.projectId)}`), {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(update),
-  }).catch(() => null)
+  // A second login may also edit this project. Keep both writes and the reply
+  // with the login that made the change, including a removal with no retry.
+  const current = capturePlaceRequest()
+  const headers = { 'Content-Type': 'application/json', ...placeOwnerHeaders(captureDestination()) }
+  const send = async (update: PlaceUpdate): Promise<Response | null> => {
+    if (!current()) return null
+    return fetch(withAccessToken(`/projects/${encodeURIComponent(place.projectId)}`), {
+      method: 'PUT', headers, redirect: 'error', body: JSON.stringify(update),
+    }).catch(() => null)
+  }
   // A removal isn't made again on a place that changed since it was asked about.
   const response = again ? await putPlaceChange(send, kept, change) : await send({ ...change(kept), expectedUpdatedAt: place.updatedAt })
+  if (!current()) return REFUSED_COPY
   // The place as it is now, which the server sends with its 409. Read from a copy: readCreatedPlace reads the answer.
   const changed = !again && response?.status === 409
     ? (await response.clone().json().catch(() => null) as { current?: Project } | null)?.current ?? null
     : null
   const saved = response ? await readCreatedPlace(response) : null
+  if (!current()) return REFUSED_COPY
   if (!saved?.ok) {
     // Taken up, so that the next try is made on it and not refused again for the same stale revision.
     if (changed?.projectId === place.projectId && currentProject?.projectId === place.projectId) showSavedPlace(changed, access, place)
