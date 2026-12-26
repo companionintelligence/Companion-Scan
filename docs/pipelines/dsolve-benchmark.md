@@ -71,3 +71,18 @@ Each row reports medians across 48 trials. Position is the root mean square of t
 All 192 solver calls converged. dsolve had lower position error in 36/48 LK trials and 3/48 NCC trials. The CPU timings are observations on one host with one thread per solver. They include the public solver calls and exclude file I/O, image matching and model import. Median matching took 366 ms for LK and 488 ms for NCC per five-view group, reused across the three perturbations. GPU timings could differ substantially.
 
 These are constrained tracking corrections. Perfectly rectified views give NCC an advantage, and the two trusted cameras supply scale. This test cannot predict untracked imports, tracking resets, phone or headset latency, or results in another room. Keep the existing solver and test matcher changes on independent calibrated captures before changing production.
+
+## Separate stress tests for the stereo preview
+
+The [controls](../../tests/support/benchmark-stereo-controls.py) reuse only the rig metadata. They render two layers independently for each image from a textured wall, thin posts, a rail and a sign. They also include reduced brightness, repeated patterns, blank images and unrelated views. Three texture seeds and two spacings give six triplets per condition. The repeated condition motivated the guard, so its improvement is a regression check, **not an independent estimate of future performance**.
+
+The script records the sampled grid and separately measures every ray that passes Scan’s additional per-sweep checks before combining sweeps. Run it with the same environment and room directory. To reproduce the earlier behavior, run this script against a checkout with `scripts/webxr_stereo.py` from `8bbf04b3`.
+
+```sh
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  PYTHONPATH="$WORK/dmap/dsolve/src" "$PY" -B tests/support/benchmark-stereo-controls.py "$WORK/room" > "$WORK/controls.json"
+```
+
+A repeating 12-pixel texture produced matches at the wrong depth in both directions. On the six repeating sweeps, standard retained 59,812 rays, of which 37,180 missed by over 100 mm. Precision retained 49,145 rays with 31,802 such misses. The new check rejects all six in both modes. The 32 original room scores were unchanged. Neither matcher should bypass that check. On the repeating grid, NCC with dsolve still returned 225 errors over 100 mm among 291 estimates.
+
+The guard looks for a strong second peak in horizontal gradient correlation across the rectified image. It samples at most 64 rows and requires a dip below 0.55 followed by a return to at least 0.8 at a shift of four or more pixels within the disparity search. It can decline a real room with extensive tiling and can miss local repetitions. In the nonrepeating thin-rail fixture, standard and precision retained 315 and 118 errors over 100 mm respectively. Keep stereo estimates separate from measurements. See the [stereo tests](../../tests/unit/python/test_webxr_stereo.py) for three different periods and the small repeating region that should leave the rest of a view usable.
