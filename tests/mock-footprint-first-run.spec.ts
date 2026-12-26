@@ -499,6 +499,23 @@ test.describe('the first run', () => {
     expect(opened, 'a no sends nothing').toEqual([])
   })
 
+  test('the Hub sign-in explanation and both actions fit in landscape', async ({ page }) => {
+    await androidApp(page)
+    await scanServer(page)
+    await hubLogin(page)
+    await typeHost(page)
+    const sheet = page.getByRole('dialog', { name: 'Sign in to connect to beta-red' })
+    await expect(sheet).toHaveAccessibleDescription(CHECK_TEXT.redirected)
+    await page.setViewportSize({ width: 720, height: 360 })
+    await expect(sheet.getByText(HOST, { exact: true })).toBeInViewport({ ratio: 1 })
+    await expect(sheet.getByText(CHECK_TEXT.redirected)).toBeInViewport({ ratio: 1 })
+    await expect(sheet.getByRole('button', { name: 'Sign in with Companion Account' })).toBeInViewport({ ratio: 1 })
+    await sheet.getByRole('button', { name: 'Cancel' }).click()
+    await expect(sheet).toHaveCount(0)
+    await expect(page.locator('.fp-welcome')).toBeVisible()
+    expect(await stored(page, SCAN_SERVER_KEY)).toBeNull()
+  })
+
   test('on a Companion Hub with its defaults, a typed address leads to the account, which connects. Once that sign-in is gone, Home asks for it', async ({ page }) => {
     await androidApp(page)
     await scanServer(page)

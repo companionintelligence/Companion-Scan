@@ -2380,6 +2380,15 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-found-host { margin: 2px 0 0; }
 .page-scan .fp-found-what { margin: 12px 0 0; text-wrap: pretty; }
 
+/* On a short viewport, pinned sign-in actions can squeeze the Hub explanation down to half a line.
+   Let this sheet use the space above the keyboard and scroll as one when all the choices cannot fit. */
+.page-scan .fp-sheet.fp-server-sign-in {
+        max-height: calc(var(--vv-h, 100dvh) - max(8px, env(safe-area-inset-top, 0px)));
+        overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere;
+      }
+.page-scan .fp-server-sign-in .fp-sheet-body { flex: none; overflow: visible; }
+.page-scan .fp-server-sign-in .fp-btn { white-space: normal; }
+
 /* Type the address (A03): the sheet sits on the keyboard with the field in view. While Connect is busy the field is
    locked, in the unavailable look: a dashed line and Muted text. */
 .page-scan .fp-address .fp-sheet-body { padding-bottom: 12px; }

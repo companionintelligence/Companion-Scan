@@ -52,6 +52,7 @@
  */
 import { formBody, portalTransport, type PortalReply, type PortalTransport } from './portal-http.ts'
 import { inTime, keychain, type KeychainPlugin } from './shell-session-store.ts'
+import { forgetPlaceAccess } from './place-access.ts'
 import { PORTAL_SESSION_KEY } from './storage-keys.ts'
 
 /** The one client id of every Scan app that is not a browser page (CI-Portal oidcClients.ts, a device app). */
@@ -484,6 +485,7 @@ async function keep(known: SessionState, session: PortalSession, renewal: boolea
     return false
   }
   if (store) await holdAccess(store, session)
+  if (!renewal && known.session?.refreshToken !== session.refreshToken) forgetPlaceAccess()
   known.session = session
   known.lost = false
   known.heldOnly = false

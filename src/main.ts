@@ -201,7 +201,8 @@ import { WEBRTC_LIVE_ENABLED } from './rtc/feature'
 import { walkLiveRoom } from './rtc/live-room.ts'
 import { registerPWA } from './pwa'
 import { installPageUploadQueue, RETRY_HELD_EVENT, type QueueNotice } from './page-upload-queue.ts'
-import { startDestination, destinationCurrent, type ScanDestination } from './shared/scan-destination.ts'
+import { PLACE_ACCESS_ENDED, legacyWalkAccess } from './shared/place-access.ts'
+import { localCaptureOwner, startDestination, verifyDestination, destinationCurrent, captureDestination, primeDestination, type ScanDestination } from './shared/scan-destination.ts'
 import { addBoundRoom, openScanOutbox } from './capture/scan-outbox-page.ts'
 import { forgetWalks, type ForgetOptions } from './capture/walk-records.ts'
 import { sayFramesFromBeforeLaunch, showQueueNotice } from './ui/queue-notice.ts'
@@ -432,6 +433,11 @@ async function main() {
     else if (!readOnlyScanner) open()
   }
   homeWays.upload = (kind) => openWay(() => openUpload(kind))
+  let tripodEpoch = 0
+  globalThis.addEventListener(PLACE_ACCESS_ENDED, () => {
+    tripodEpoch++
+    tripodPage?.close()
+  })
   // Old links and a paused phone session must not open a headset's regular Android camera.
   homeWays.tripod = () => openWay(headsetImportsOnly() ? showWays : openTripod)
   // A way round a walk that could not start, asked for on the page before this one (A32).
@@ -758,6 +764,12 @@ async function main() {
     showReadOnlyNotice()
     disableCaptureControls(READ_ONLY_NOTICE)
   }
+  store.guardHistory(
+    () => appHasNoServer() || captureDestination() ? Promise.resolve() : primeDestination(),
+    (destination) => !!localCaptureOwner(destination, captureSession().signed) && destinationCurrent(destination),
+    () => appHasNoServer() || (!captureSession().signed && (captureDestination()?.subject === null
+      || (!captureDestination() && legacyWalkAccess()))),
+  )
   await store.open()
   // Continue the last scan rather than silently starting empty. Without this a
   // reload lost every pin — the restore method existed but nothing called it,
@@ -807,6 +819,8 @@ async function main() {
       // A helper's phone is not shown the place it scans into (A29b1): Home stands empty behind the question.
       selected: () => (helperProjectId === null ? selectedProject : null),
       select: (project) => {
+        // A background list refresh must never detach a running walk from its room.
+        if (!project && store.arRunId) return
         const samePlace = (project?.projectId ?? null) === (selectedProject?.projectId ?? null)
         selectedProject = project
         // Home reads the place again whenever the outbox or the list changes, and hands back the newer record of the same
@@ -890,11 +904,22 @@ async function main() {
       roomTiles: (filename, placement) => readScanTiles(filename, placement),
       // A27f: a tripod capture kept on this phone shows as Carry on under Look around in 3D.
       tripodKept: async () => {
-        const kept = await loadTripodCapture()
+        if (headsetImportsOnly() || appHasNoServer()) return 0
+        const owner = localCaptureOwner(await primeDestination(), captureSession().signed)
+        if (!owner) return 0
+        const kept = await loadTripodCapture(owner)
+        if (!destinationCurrent(owner)) return 0
         return kept ? restoreTripodCapture(kept.meta, kept.banks)?.state.spots.length ?? 0 : 0
       },
     })
     homeScreen.setStore(projectStore)
+    globalThis.addEventListener(PLACE_ACCESS_ENDED, () => {
+      // A walk in progress keeps the place and destination it captured at Start.
+      if (store.arRunId) return
+      store.leaveAccount()
+      document.getElementById('home-notice-kept-walk')?.remove()
+      homeScreen?.forgetAccount()
+    })
     homePlace = () => selectedProject
     homeScreen.render()
     if (helperProjectId === null && !isGuestLink(document)) {
@@ -1102,20 +1127,58 @@ async function main() {
    * store and sends it to `/ingest-photos` into its room and place, made as Finish makes them. A read-only page opens it
    * with nothing written.
    */
-  function openTripod(): void {
+  async function openTripod(): Promise<void> {
     if (tripodPage?.open) return
+    const epoch = ++tripodEpoch
+    // A cookie can change in another tab. Capture one owner at entry, including
+    // for final writes when closing. Never turn an identity failure into guest access.
+    const owner = localCaptureOwner(await startDestination(), captureSession().signed)
+    if (epoch !== tripodEpoch) return
+    if (!owner || !destinationCurrent(owner)) {
+      showToast(document, { message: 'Reconnect to your Scan server to open Tripod. Saved photos stay on this device.', kind: 'warn' })
+      return
+    }
+    const current = () => epoch === tripodEpoch && destinationCurrent(owner)
+    const verified = async () => {
+      if (epoch !== tripodEpoch) return false
+      if (await verifyDestination(owner) && current()) return true
+      if (epoch === tripodEpoch && !destinationCurrent(owner)) {
+        tripodPage?.close()
+        homeScreen?.forgetAccount()
+        void homeScreen?.refresh()
+        showToast(document, { message: 'Sign in with the original account to resume. Photos stayed on this device.', kind: 'warn' })
+      }
+      return false
+    }
     tripodPage = openTripodPage(document, {
       ...sendingHost(),
       canBuild: () => tripodStages,
-      // Async, so on a page whose boot gave up before the place store opened this is refused and the place stays as it was.
-      placeById: async (projectId) => projectStore.getProject(projectId),
+      placeById: async (projectId) => {
+        const list = await fetchPlaceList()
+        return current() ? list.places.find(place => place.projectId === projectId) ?? null : null
+      },
+      target: async (place, name) => {
+        // Check before filing a room and again before sending photos.
+        if (!await verified()) return null
+        const target = await saveTarget(place, name)
+        return target && await verified() ? target : null
+      },
       camera: (events) => new SweepCamera({
         onFrame: (file) => events.onFrame(file),
         onEnded: (reason, captured) => events.onEnded(sweepEndNotice(reason, captured)),
       }),
-      store: { load: loadTripodCapture, save: saveTripodCapture, deleteSpot: deleteTripodSpot, clear: clearTripodCapture },
+      store: {
+        load: async () => {
+          const draft = await loadTripodCapture(owner)
+          return current() ? draft : null
+        },
+        save: (meta, spot) => saveTripodCapture(owner, meta, spot),
+        deleteSpot: (id) => deleteTripodSpot(owner, id),
+        clear: () => clearTripodCapture(owner),
+      },
       readOnly: readOnlyScanner,
       later: () => {
+        if (!current()) return
         showToast(document, { message: TRIPOD_COPY.saved, kind: 'ok' })
         void homeScreen?.refresh()
       },
@@ -1455,6 +1518,10 @@ async function main() {
   const history = new SessionHistory(store, resetScanner)
   if (readOnlyScanner) history.setReadOnly()
   history.mount()
+  globalThis.addEventListener(PLACE_ACCESS_ENDED, () => {
+    history.close()
+    document.getElementById('history-body')?.replaceChildren()
+  })
   pastScansMounted(() => {
     void initDrawerGeoMap(geoTracker.snapshot())
     void history.open()
@@ -3862,6 +3929,7 @@ async function main() {
   // This page's SLAM frame begins here. Everything the store saves from now on carries this run's id, and
   // what it held before (a resumed session, a loaded one) is another run's: stored, not shown, not exported.
   walkDestination = startDestination()
+  store.bindWalk(appHasNoServer() ? undefined : localCaptureOwner(captureDestination(), captureSession().signed), walkDestination)
   store.startArRun()
   followRoomScene()
   // Only now is the start screen no longer the user's way out: AR is running,
@@ -5232,6 +5300,13 @@ let clearWalks: (options?: ForgetOptions) => Promise<void> = async () => {}
 /** The room a kept scan saves into, for Scans on this phone: read from its scan entry once the Place store is open. */
 let outboxScanName: (row: ScanOutboxRecord) => Promise<string | null> = async () => null
 
+// Queued scans stay on the device. Only show an account-bound scan under
+// its verified destination. A legacy unbound item may be managed by date
+// and size, but must not look up a place or reveal a room name.
+function visibleOutboxRow(row: ScanOutboxRecord): boolean {
+  return !row.destination || destinationCurrent(row.destination)
+}
+
 /**
  * Scans on this phone (A17f, 0009): from a refused save, Settings and the scanner's button. `back` names Back, and
  * `closed` runs once the page has gone.
@@ -5240,17 +5315,19 @@ function openOutboxPage(back = 'Back', closed?: () => void): void {
   const outbox = scanOutbox
   if (!outbox) return
   openScansOnPhone(document, {
-    list: () => outbox.list(),
-    retry: (localId) => outbox.retry(localId),
+    list: async () => (await outbox.list()).filter(visibleOutboxRow),
+    retry: async (localId) =>
+      (await outbox.list()).some(row => row.localId === localId && visibleOutboxRow(row)) && outbox.retry(localId),
     remove: async (localId) => {
       const row = (await outbox.list()).find((one) => one.localId === localId)
+      if (!row || !visibleOutboxRow(row)) return 'missing'
       const result = await outbox.remove(localId)
       // A17e says the photos and things stay "until it's sent or you delete it". Opened over a refused save, the walk is over.
       if (result === 'removed' && row) await clearWalks({ deleted: row, walkEnded: closed !== undefined })
       return result
     },
     subscribe: (listener) => outbox.subscribe(listener),
-    nameOf: (row) => outboxScanName(row),
+    nameOf: async (row) => row.destination && destinationCurrent(row.destination) ? outboxScanName(row) : null,
     server: () => serverName(new URL(apiUrl('/'), location.href).href),
     now: () => Date.now(),
     back,
@@ -5276,7 +5353,7 @@ async function waitingRooms(): Promise<NewRoom[]> {
 /** The place and room of each scan this phone keeps and hasn't sent, from its scan entry and what its place answered. */
 async function unsentScans(projectStore: ProjectStore): Promise<WaitingScan[]> {
   if (!scanOutbox) return []
-  const rows = (await scanOutbox.list()).filter(rowGoesLater)
+  const rows = (await scanOutbox.list()).filter(row => row.destination && destinationCurrent(row.destination) && rowGoesLater(row))
   return Promise.all(rows.map(async (row): Promise<WaitingScan> => {
     const entry = row.scanKey ? await projectStore.getScan(row.scanKey).catch(() => null) : null
     const room = rowRoom(row)
@@ -5464,7 +5541,7 @@ function takeSettingsFirst(): boolean {
 function openHomeSettings(): void {
   openSettingsScreen({
     captureSetup: helperProjectId !== null || isGuestLink(document) ? undefined : () => homeWays.sharedRoom('setup'),
-    waiting: async () => (scanOutbox ? (await scanOutbox.list()).filter((row) => row.state !== 'synced').length : 0),
+    waiting: async () => (scanOutbox ? (await scanOutbox.list()).filter((row) => row.state !== 'synced' && visibleOutboxRow(row)).length : 0),
     openWaiting: () => openOutboxPage(SETTINGS_COPY.title),
     help: () => { void runOnboarding().then(() => refreshAccountState()) },
     // A new server or a sign-in changes what Home and the account controls say.

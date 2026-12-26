@@ -318,6 +318,8 @@ test.describe('Video and Photos', () => {
   })
 
   test('on a page that isn\'t secure the places are never read: a video goes without one and Tripod opens too', async ({ page }) => {
+    await page.route('**/authenticate/whoami', route => route.fulfill({ status: 404, json: {} }))
+    await page.route('**/authenticate/status', route => route.fulfill({ json: { enabled: false } }))
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(String(error)))
     await page.addInitScript(() => Object.defineProperty(window, 'isSecureContext', { value: false }))

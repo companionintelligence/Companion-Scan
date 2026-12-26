@@ -46,6 +46,7 @@ import {
   SCAN_SERVER_KEY,
   SHELL_SESSION_KEY,
   SHELL_SIGN_IN_PENDING_KEY,
+  WALK_ACCOUNT_BOUNDARY_KEY,
 } from '../../../src/shared/storage-keys.ts'
 
 const PORTAL = 'https://portal.example.org'
@@ -1026,7 +1027,8 @@ test('a shell signs out by telling its Scan server, revoking the refresh token a
       connectTimeout: 15_000,
       readTimeout: 15_000,
     }])
-    assert.deepEqual([...phone.web.keys()], [SCAN_SERVER_KEY], 'the server address stays; nothing else does')
+    assert.deepEqual([...phone.web.keys()], [SCAN_SERVER_KEY, WALK_ACCOUNT_BOUNDARY_KEY], 'only the server address and local history lock remain')
+    assert.equal(phone.web.get(WALK_ACCOUNT_BOUNDARY_KEY), '1', 'no identity or credential in the lock')
     assert.equal(shellSessionToken(), null)
   } finally {
     phone.restore()

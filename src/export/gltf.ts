@@ -60,7 +60,7 @@ import { apiUrl, isCapacitorShell } from '../shared/api-base.ts'
 import { labelDisplayHex } from '../shared/cv-palette.ts'
 import { calibrationFrameIdOf } from '../world/frame-replacement.ts'
 import { CROP_FIELD_PREFIX, cropReference } from '../shared/scan-crops.ts'
-import { type ScanDestination, verifyDestination } from '../shared/scan-destination.ts'
+import { captureDestination, type ScanDestination, verifyDestination } from '../shared/scan-destination.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
 import { destinationFetch, scanOutboxForCapture } from '../capture/scan-outbox-page.ts'
 import { syncReceipt, type SyncPointStatus, type FinishedWalk, type UploadProgress } from '../capture/scan-outbox.ts'
@@ -992,6 +992,8 @@ async function uploadToServer(
     // A walk without working IndexedDB gets one checked attempt. Keep it open on
     // refusal instead of copying it into an older queue without an owner.
     if (data.walkUpload && (!target || !await verifyDestination(target))) return { outcome: 'failed' }
+    // A different account might be active when a refused export returns.
+    const ownerAtSend = captureDestination()
     const resp = data.walkUpload && target
       ? await destinationFetch(data.walkUpload.send, target)(url, { method: 'POST', body: form, headers: noQueueHeaders() })
       : await fetch(url, { method: 'POST', body: form, redirect: 'error' })
@@ -1018,7 +1020,7 @@ async function uploadToServer(
     }
     // The server wants a sign-in. Nothing is wrong with the scan, and in an app this is its only copy, so it is kept on
     // the device and sent once the person has signed in. When it cannot be kept, this is the failure it looks like.
-    if (!data.walkUpload && SIGN_IN_STATUSES.includes(resp.status) && await holdScanUpload(url, form, resp.status, tag, showQueueNotice)) {
+    if (!data.walkUpload && SIGN_IN_STATUSES.includes(resp.status) && await holdScanUpload(url, form, resp.status, tag, showQueueNotice, ownerAtSend)) {
       console.warn(`[export] The server wants a sign-in (${resp.status}): the scan is kept on this device until then`)
       return { outcome: 'queued-offline', heldForSignIn: true }
     }

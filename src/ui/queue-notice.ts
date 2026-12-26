@@ -33,10 +33,12 @@ import {
   isHeldQueueId,
   isStalledQueueId,
   queueKindOfId,
+  visibleQueueIds,
   type QueueKind,
   type QueueStore,
 } from '../page-upload-queue.ts'
 import { apiUrl, isNativeShell } from '../shared/api-base.ts'
+import { PLACE_ACCESS_ENDED } from '../shared/place-access.ts'
 import { keepRunInNewTab } from '../shared/app-launch.ts'
 import { OVERDUE_ASKED_KEY, UNSAID_DELETED_FRAMES_KEY } from '../shared/storage-keys.ts'
 import { writeStatus, type StatusPriority } from './status-line.ts'
@@ -230,11 +232,14 @@ export async function answerOverdue(ids: readonly string[], answer: 'send' | 'wa
   const now = env.now()
   const asked = readAsked(env.storage())
   try {
+    const store = env.store()
+    ids = await visibleQueueIds(store, ids)
+    if (!ids.length) return
     if (answer === 'delete') {
-      await answerOverdueUploads(env.store(), ids, 'delete')
+      await answerOverdueUploads(store, ids, 'delete')
       for (const id of ids) delete asked[unstalled(id)]
     } else {
-      await answerOverdueUploads(env.store(), ids, 'revive')
+      await answerOverdueUploads(store, ids, 'revive')
       for (const id of ids) asked[unstalled(id)] = now + (answer === 'wait' ? KEEP_WAITING_MS : SEND_NOW_QUIET_MS)
     }
   } catch (error) {
@@ -251,7 +256,8 @@ export async function answerOverdue(ids: readonly string[], answer: 'send' | 'wa
 /** After uploads were deleted by an answer, says again what the queue holds for a sign-in, from its keys alone. */
 async function refreshHeldAfterDelete(deleted: readonly string[]): Promise<void> {
   if (!heldUploads?.count || !deleted.some(isHeldQueueId)) return
-  const held = (await overdueEnvironment.store().keys()).filter(isHeldQueueId)
+  const store = overdueEnvironment.store()
+  const held = await visibleQueueIds(store, (await store.keys()).filter(isHeldQueueId))
   // Which of them are for another server is not in their ids: those that were are taken to be the ones left over.
   const elsewhere = (heldUploads.count ?? 0) - (heldUploads.here ?? 0)
   const here = Math.max(0, held.length - elsewhere)
@@ -371,6 +377,15 @@ function placeBanner(banner: HTMLElement, start: HTMLElement | null): void {
 }
 
 const OVERDUE_BANNER_ID = 'queue-overdue-banner'
+
+// Immediately withdraw old counts and pending confirmation buttons at sign-out.
+globalThis.addEventListener?.(PLACE_ACCESS_ENDED, () => {
+  heldUploads = heldFrames = undefined
+  closedBanner = ''
+  signingInUntil = 0
+  globalThis.document?.getElementById?.(HELD_BANNER_ID)?.remove()
+  globalThis.document?.getElementById?.(OVERDUE_BANNER_ID)?.remove()
+})
 
 /**
  * The question about uploads that waited too long: what they are, and Send now, Keep waiting, Delete. Where the held

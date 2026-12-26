@@ -137,6 +137,9 @@ export const GEO_FIX_SESSION_KEY = 'ci-xr-geo-fix'
  */
 export const PLACE_SELECTION_SESSION_KEY = 'ci-xr-place-selection'
 
+/** Server and ids from the last authorized place list. Cleared on sign-out, never contains names or credentials. */
+export const PLACE_ACCESS_KEY = 'ci-xr-place-access-v1'
+
 /**
  * IndexedDB database name for the scan-session store (detections keyed by
  * sessionId). Read/written by src/scene/store.ts. Do not rename — orphans
@@ -403,3 +406,8 @@ export const CAPTURE_RETURN_KEY = 'companion-scan-capture-return'
 
 /** Device-local opt-in for fixed Sentry error categories. Separate from the debug relay. */
 export const DIAGNOSTICS_KEY = 'scan.diagnostics.v1'
+
+/** A previous account left this browser. Never infer ownership of an older,
+ * unscoped walk. A signed Hub login can replace the lock with a random
+ * local queue partition that expires at the next account boundary. */
+export const WALK_ACCOUNT_BOUNDARY_KEY = 'companion-scan-walk-account-boundary'

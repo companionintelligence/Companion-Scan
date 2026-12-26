@@ -56,9 +56,11 @@ export async function listPlaces(
     }))
     return { places, offline: false, failure: null }
   }
-  const kept = store ? await store.listProjects().catch(() => [] as Project[]) : []
+  const kept = store && read.mirroredIds?.size !== 0 ? await store.listProjects().catch(() => [] as Project[]) : []
   return {
-    places: kept.filter((place) => place.projectId !== UNASSIGNED_PLACE_ID).map((place) => withWaitingRooms(withPendingFrame(place, waiting), rooms)),
+    places: kept
+      .filter((place) => place.projectId !== UNASSIGNED_PLACE_ID && (!read.mirroredIds || read.mirroredIds.has(place.projectId)))
+      .map((place) => withWaitingRooms(withPendingFrame(place, waiting), rooms)),
     offline: true,
     failure: read.failure ?? { status: null },
   }

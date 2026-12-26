@@ -239,7 +239,7 @@ test('source shape: MAIN10-6: main awaits the role decision before the write pat
   assert.ok(decided > start, 'the decision is awaited inside main')
   for (const [name, call] of [
     ['homeWays.upload', /^  homeWays\.upload = \(kind\) => openWay\(\(\) => openUpload\(kind\)\)$/m],
-    ['homeWays.tripod', /^  homeWays\.tripod = \(\) => openWay\(openTripod\)$/m],
+    ['homeWays.tripod', /^  homeWays\.tripod = \(\) => openWay\(headsetImportsOnly\(\) \? showWays : openTripod\)$/m],
   ] as const) {
     const at = main.slice(start).search(call)
     assert.ok(at >= 0, name + ' is wired in main, through openWay, which knows the role')

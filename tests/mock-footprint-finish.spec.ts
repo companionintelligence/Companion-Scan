@@ -436,3 +436,33 @@ test.describe('Finish, saving and sending', () => {
     await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 30_000 })
   })
 })
+
+test('Finish keeps the original place when an earlier Home refresh returns 403 during a walk', async ({ page }) => {
+  await places(page, [placeOf('workshop', 'Workshop')])
+  await remember(page, 'workshop')
+  await page.route('**/authenticate/whoami', route => route.fulfill({ json: { sub: 'user-a' } }))
+  await page.route('**/projects/*/world', route => route.fulfill({ json: { scans: [], things: [], jobs: [], editPatches: [] } }))
+  await page.goto('/?mock=xr8&project=workshop')
+  await expect(page.locator('#home-place-name')).toHaveText('Workshop', { timeout: 30_000 })
+  await expect(page.locator('#start-screen')).toHaveAttribute('data-probe', 'settled', { timeout: 30_000 })
+  let release = (): void => {}
+  let signalRequest = (): void => {}
+  const held = new Promise<void>(resolve => { release = resolve })
+  const asked = new Promise<void>(resolve => { signalRequest = resolve })
+  await page.route('**/projects', async route => {
+    signalRequest()
+    await held
+    return route.fulfill({ status: 403, json: {} })
+  })
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await asked
+  await page.locator('#start-ar-btn').click()
+  await skipCalibration(page)
+  const denied = page.waitForResponse(response => response.url().endsWith('/projects') && response.status() === 403)
+  release()
+  await denied
+  await place(page, [{ label: 'table', x: 0.4, y: 0.6, z: -8 }])
+  await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', 'Things, 1')
+  const sheet = await openFinish(page)
+  await expect(sheet.locator('.fp-finish-place .fp-row-title')).toHaveText('Workshop')
+})
