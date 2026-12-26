@@ -8,6 +8,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -74,4 +75,23 @@ test('the public site is built by build:public-site, and DEPLOY.md deploys that 
   const deploy = read('docs/operations/DEPLOY.md')
   const section = deploy.slice(deploy.indexOf('## The public site'))
   assert.match(section, /npm run build:public-site && npx wrangler pages deploy dist --project-name=ci-spatial-scan/)
+})
+
+test('the published scanner declares local capture even when the origin is a preview domain', () => {
+  const out = mkdtempSync(join(tmpdir(), 'public-site-'))
+  try {
+    const file = join(out, 'index.html')
+    const original = read('index.html')
+    const marker = '<meta name="scan-static-site" content="1">'
+    assert.ok(!original.includes(marker), 'the build used by a real Scan server is unchanged')
+    writeFileSync(file, original)
+    for (let run = 0; run < 2; run++) {
+      execFileSync(process.execPath, [join(ROOT, 'scripts/public-site.mjs'), out])
+      const html = readFileSync(file, 'utf8')
+      assert.ok(html.slice(0, html.indexOf('</head>')).includes(marker))
+      assert.equal(html.split(marker).length, 2)
+    }
+  } finally {
+    rmSync(out, { recursive: true, force: true })
+  }
 })

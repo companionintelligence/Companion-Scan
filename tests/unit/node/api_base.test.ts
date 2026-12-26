@@ -26,6 +26,7 @@ import {
   resolveWsUrl,
   saveServerAddress,
   savedServerAddress,
+  staticScanSite,
   wsUrl,
 } from '../../../src/shared/api-base.ts'
 import { PLACE_ACCESS_ENDED } from '../../../src/shared/place-access.ts'
@@ -171,6 +172,32 @@ test('a browser never reads a saved address: the public site keeps its page-rela
     assert.equal(wsUrl('/events'), 'wss://localhost/events')
     assert.equal(editorPath('?project=p1'), '/editor?project=p1', 'the server and Pages rewrite /editor')
   })
+})
+
+test('a static bundle stays local before any health probe, without changing a Hub or native app', () => {
+  const g = globalThis as unknown as Record<string, unknown>
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  let marked = true
+  const head = { querySelector: (selector: string) =>
+    marked && selector === 'meta[name="scan-static-site"][content="1"]' ? {} : null }
+  try {
+    Object.defineProperty(globalThis, 'document', { value: { head }, configurable: true })
+    asPage('browser', () => {
+      g.location = new URL('https://preview.example.org/?source=pwa')
+      assert.equal(staticScanSite(), true)
+      marked = false
+      assert.equal(staticScanSite(), false, 'unknown origins can still run a Scan server')
+      g.location = new URL('https://scan.ci.computer/')
+      assert.equal(staticScanSite(), true, 'older public bundles still stay local')
+    })
+    marked = true
+    for (const platform of ['android', 'ios', 'tauri'] as const) asPage(platform, () => {
+      assert.equal(staticScanSite(), false)
+    })
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'document', saved)
+    else delete g.document
+  }
 })
 
 for (const shell of ['capacitor', 'tauri'] as const) {
