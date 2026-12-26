@@ -47,12 +47,35 @@ async function shot(page: Page, name: string): Promise<void> {
 
 const card = (page: Page) => page.locator('.fp-home-banner')
 
-test('a model the browser cannot clone leaves no empty scan and the same walk can be saved again', async ({ page }) => {
-  test.setTimeout(90_000)
+async function startLocalWalk(page: Page): Promise<string[]> {
   const asked = await staticSite(page, 404)
   await page.goto('/?mock=xr8&firstrun=1')
   await page.getByRole('button', { name: 'Start scanning' }).click()
   await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
+  return asked
+}
+
+test('aborting the final GLB read keeps the walk open without saving a four-byte file', async ({ page }) => {
+  test.setTimeout(90_000)
+  const asked = await startLocalWalk(page)
+  await page.evaluate(() => {
+    const read = FileReader.prototype.readAsArrayBuffer
+    let reads = 0
+    FileReader.prototype.readAsArrayBuffer = function (blob) {
+      read.call(this, blob)
+      // Three reads the binary chunk first and then the assembled GLB. Abort the latter once.
+      if (blob.type === 'application/octet-stream' && ++reads === 2) {
+        FileReader.prototype.readAsArrayBuffer = read
+        queueMicrotask(() => this.abort())
+      }
+    }
+  })
+  await retryLocalWalk(page, asked)
+})
+
+test('a model the browser cannot clone leaves no empty scan and the same walk can be saved again', async ({ page }) => {
+  test.setTimeout(90_000)
+  const asked = await startLocalWalk(page)
   await page.evaluate((outbox) => {
     const add = IDBObjectStore.prototype.add
     IDBObjectStore.prototype.add = function (...args) {
@@ -64,6 +87,10 @@ test('a model the browser cannot clone leaves no empty scan and the same walk ca
       return add.apply(this, args)
     }
   }, SCAN_OUTBOX_DB_NAME)
+  await retryLocalWalk(page, asked)
+})
+
+async function retryLocalWalk(page: Page, asked: string[]): Promise<void> {
   const sheet = await saveWalk(page, { name: 'Study' })
   await expect(sheet.getByRole('button', { name: 'Keep the scan open' })).toBeVisible({ timeout: 30_000 })
   const saved = () => page.evaluate(async (url) => {
@@ -78,7 +105,7 @@ test('a model the browser cannot clone leaves no empty scan and the same walk ca
   await page.reload()
   expect(await saved()).toEqual(['glTF'])
   expect(asked.filter(path => path.startsWith('POST '))).toEqual([])
-})
+}
 
 for (const status of [404, 405]) test.describe('a site without a server · ' + status, () => {
   test.setTimeout(120_000)

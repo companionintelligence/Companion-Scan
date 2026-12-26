@@ -364,6 +364,32 @@ export function announceScanUploaded(filename: string, objectIds: readonly strin
   tellUploadListeners(filename, objectIds)
 }
 
+// Three's binary writer uses FileReader.loadend, which also fires after errors and aborts.
+// Its final read can return null, and a failed earlier read can leave the promise unsettled.
+async function packScan(scene: THREE.Scene): Promise<ArrayBuffer> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Timed out preparing the GLB')), 60_000)
+  })
+  try {
+    // Bound only serialization. A late result must never reach the outbox or the network.
+    const result = await Promise.race([
+      new GLTFExporter().parseAsync(scene, { binary: true, includeCustomExtensions: false }),
+      deadline,
+    ])
+    // Check the GLB v2 header and first JSON chunk without copying a potentially large scan.
+    if (!(result instanceof ArrayBuffer) || result.byteLength < 20) throw new Error('Incomplete GLB')
+    const header = new DataView(result, 0, 20)
+    const jsonBytes = header.getUint32(12, true)
+    if (header.getUint32(0, true) !== 0x46546c67 || header.getUint32(4, true) !== 2 ||
+        header.getUint32(8, true) !== result.byteLength || header.getUint32(16, true) !== 0x4e4f534a ||
+        !jsonBytes || jsonBytes > result.byteLength - 20) throw new Error('Incomplete GLB')
+    return result
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export async function exportToGLB(data: ExportData, options: ExportOptions = {}): Promise<ExportResult> {
   const review = data.reviewedSync
   if (review) data = { ...data, sceneGraph: review.scene, frameEpochs: review.frameEpochs }
@@ -755,22 +781,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   }
 
   // ── 6. Pack as GLB, trigger local download, and upload to server ──────────
-  const exporter = new GLTFExporter()
-  const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
-    exporter.parse(
-      scene,
-      (result) => {
-        if (result instanceof ArrayBuffer) {
-          resolve(result)
-        } else {
-          const enc = new TextEncoder().encode(JSON.stringify(result))
-          resolve(enc.buffer)
-        }
-      },
-      reject,
-      { binary: true, includeCustomExtensions: false },
-    )
-  })
+  const buffer = await packScan(scene)
 
   const savedLocally = download ? triggerDownload(buffer, filename) : false
   console.log(
