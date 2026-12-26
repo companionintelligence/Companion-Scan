@@ -75,7 +75,7 @@
  */
 import type { CalibrationReferencePhoto, Project, ProjectSpatialFrame } from '../world/types'
 import { placeAccess } from '../shared/place-access.ts'
-import { captureDestination, destinationCurrent, primeDestination, verifyDestination, type ScanDestination } from '../shared/scan-destination.ts'
+import { captureDestination, destinationCurrent, pendingDestination, primeDestination, verifyDestination, type ScanDestination } from '../shared/scan-destination.ts'
 import { apiBase, apiUrl, captureSession, isNativeShell, sendNativeQueueRequest, shellSessionReady } from '../shared/api-base.ts'
 import { appLaunch } from '../shared/app-launch.ts'
 import { NO_QUEUE_HEADER, isQueuedOffline } from '../shared/offline-queue.ts'
@@ -181,6 +181,7 @@ export function browserFrameSyncEnv(): FrameSyncEnv {
 async function forFrameOwner(env: FrameSyncEnv, expected?: ScanDestination | null): Promise<FrameSyncEnv | null> {
   if (!env.bindOwner) return env
   const owner = expected === undefined ? captureDestination() ?? await primeDestination() : expected
+  if (owner && !destinationCurrent(owner)) await pendingDestination()
   if (!owner || !destinationCurrent(owner)) return null
   const access = placeAccess(owner.server, captureSession())
   const current = () => access.current() && destinationCurrent(owner)
@@ -189,6 +190,8 @@ async function forFrameOwner(env: FrameSyncEnv, expected?: ScanDestination | nul
     current,
     fetchFn: async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input), owner.server)
+      // Join an in-flight check only while this login is still active.
+      if (!current() && access.current()) await pendingDestination()
       if (url.origin !== owner.server || !current() || !(await verifyDestination(owner)) || !current()) {
         throw new Error('The original calibration account is unavailable')
       }
@@ -199,6 +202,9 @@ async function forFrameOwner(env: FrameSyncEnv, expected?: ScanDestination | nul
         : env.fetchFn(url.href, { ...init, headers, redirect: 'error' })
       if (!request) throw new Error('Sign in to send calibration')
       const response = await request
+      // A concurrent whoami can be decoding its response as this receipt
+      // arrives. Keep the receipt until the same owner is confirmed.
+      if (!current() && access.current()) await pendingDestination()
       if (!current()) throw new Error('Calibration account changed')
       return response
     },
@@ -315,6 +321,7 @@ async function sendFrame(
  * step that does not answer within `env.localStepTimeoutMs`. Resolves with `undefined` in both cases.
  */
 async function local<T>(env: FrameSyncEnv, what: string, step: () => Promise<T>): Promise<T | undefined> {
+  if (env.bindOwner && env.current && !env.current()) await pendingDestination()
   if (env.current && !env.current()) return undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -327,6 +334,8 @@ async function local<T>(env: FrameSyncEnv, what: string, step: () => Promise<T>)
         }, env.localStepTimeoutMs ?? LOCAL_STEP_TIMEOUT_MS)
       }),
     ])
+    clearTimeout(timer)
+    if (env.bindOwner && env.current && !env.current()) await pendingDestination()
     return !env.current || env.current() ? result : undefined
   } catch (error) {
     console.warn(`[frame-sync] Could not ${what}:`, error)
@@ -700,6 +709,7 @@ async function sendRow(
   // `replaces` is sent. A write that needs one and has none is refused by the server, and the answer is a conflict.
   const replaces = isFrameReplaces(row.replaces) ? row.replaces : undefined
   const outcome = await sendFrame(env, row.projectId, row.frame, row.expectedRevision, replaces)
+  if (env.bindOwner && env.current && !env.current()) await pendingDestination()
   if (env.current && !env.current()) return failed('Calibration account changed')
   await settle(env, store, row, outcome, project)
   if (outcome.status === 'saved' && store && row.photos?.length) await uploadPhotos(env, store, row)
