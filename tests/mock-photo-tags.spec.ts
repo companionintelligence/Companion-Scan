@@ -508,3 +508,14 @@ test.describe('photo tags', () => {
     expect(asked[1]).toMatch(/\r\n\r\n\xff\xd8\xffCROP-FROM-DATA-URL\r\n/)
   })
 })
+
+test('a saved frame without a camera pose opens for Photo without projecting tags or inventing a camera', async ({ page }) => {
+  const state: MockState = { patches: [], posted: [] }
+  await mockPlace(page, state, [{ ...FRAME, posed: false }])
+  await openPhoto(page)
+  await expect(page.locator('.pv-marker')).toHaveCount(0)
+  await expect(page.locator('.pv-stage img')).toHaveAttribute('title', 'Photo 1 of 1')
+  await page.locator('.pv-stage img').click()
+  await expect(page.locator('.pv-pending')).toHaveCount(0)
+  expect(state.patches).toHaveLength(0)
+})
