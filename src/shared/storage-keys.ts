@@ -406,3 +406,6 @@ export const CAPTURE_RETURN_KEY = 'companion-scan-capture-return'
 
 /** Device-local opt-in for fixed Sentry error categories. Separate from the debug relay. */
 export const DIAGNOSTICS_KEY = 'scan.diagnostics.v1'
+
+/** A previous account left this browser. Never infer ownership of an older, unscoped walk. */
+export const WALK_ACCOUNT_BOUNDARY_KEY = 'companion-scan-walk-account-boundary'

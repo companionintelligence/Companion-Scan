@@ -255,3 +255,38 @@ test('signing out hides mirrored room names immediately, after a redirect and on
   await expect(places).toBeVisible()
   await expect(places).not.toContainText(/Private place|Twilight kitchen/)
 })
+
+test('Past scans keeps an interrupted walk private until its owner returns', async ({ page }) => {
+  let user = 'user-a'
+  await page.route('**/authenticate/whoami', route => route.fulfill(user
+    ? { status: 200, json: { sub: user } } : { status: 401, json: {} }))
+  await page.route('**/authenticate/logout', route => {
+    user = ''
+    return route.fulfill({ json: {} })
+  })
+  await page.route('**/projects', route => route.fulfill(user ? { json: [] } : { status: 401, json: {} }))
+  await startArScan(page, { waitForPoints: false })
+  await page.evaluate(() => {
+    const hooks = (window as unknown as {
+      __playwright_hooks: { placeThings(things: Array<{ label: string; x: number; y: number; z: number }>): Promise<boolean> }
+    }).__playwright_hooks
+    return hooks.placeThings([{ label: 'Local bench', x: 0.4, y: 0.6, z: -8 }])
+  })
+  await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', 'Things, 1')
+  const past = page.getByRole('button', { name: 'Past scans' })
+  await page.reload()
+  await expect(past).toBeVisible({ timeout: 15_000 })
+  await page.locator('#home-topbar').getByRole('button', { name: 'Settings' }).click()
+  await openAccount(page)
+  await settings(page).getByRole('button', { name: ACCOUNT_COPY.signOut }).click()
+  await expect.poll(() => user).toBe('')
+  await expect(page.locator('#home-notice-kept-walk')).toHaveCount(0)
+  for (user of ['', 'user-b', 'user-a']) {
+    await page.reload()
+    await expect(page.locator('#start-screen')).toHaveAttribute('data-probe', 'settled', { timeout: 15_000 })
+    if (user !== 'user-a') await expect(past).toHaveCount(0)
+  }
+  await past.click()
+  await page.locator('.ui-hist-header').first().click()
+  await expect(page.locator('#history-body')).toContainText('Local bench')
+})

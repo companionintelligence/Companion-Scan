@@ -201,8 +201,8 @@ import { WEBRTC_LIVE_ENABLED } from './rtc/feature'
 import { walkLiveRoom } from './rtc/live-room.ts'
 import { registerPWA } from './pwa'
 import { installPageUploadQueue, RETRY_HELD_EVENT, type QueueNotice } from './page-upload-queue.ts'
-import { PLACE_ACCESS_ENDED } from './shared/place-access.ts'
-import { startDestination, destinationCurrent, type ScanDestination } from './shared/scan-destination.ts'
+import { PLACE_ACCESS_ENDED, legacyWalkAccess } from './shared/place-access.ts'
+import { startDestination, destinationCurrent, captureDestination, primeDestination, type ScanDestination } from './shared/scan-destination.ts'
 import { addBoundRoom, openScanOutbox } from './capture/scan-outbox-page.ts'
 import { forgetWalks, type ForgetOptions } from './capture/walk-records.ts'
 import { sayFramesFromBeforeLaunch, showQueueNotice } from './ui/queue-notice.ts'
@@ -759,6 +759,12 @@ async function main() {
     showReadOnlyNotice()
     disableCaptureControls(READ_ONLY_NOTICE)
   }
+  store.guardHistory(
+    () => appHasNoServer() || captureDestination() ? Promise.resolve() : primeDestination(),
+    destinationCurrent,
+    () => appHasNoServer() || captureDestination()?.subject === null
+      || (!captureDestination() && !captureSession().signed && legacyWalkAccess()),
+  )
   await store.open()
   // Continue the last scan rather than silently starting empty. Without this a
   // reload lost every pin — the restore method existed but nothing called it,
@@ -809,7 +815,7 @@ async function main() {
       selected: () => (helperProjectId === null ? selectedProject : null),
       select: (project) => {
         // A background list refresh must never detach a running walk from its room.
-        if (!project && (startPressed || startSpent)) return
+        if (!project && store.arRunId) return
         const samePlace = (project?.projectId ?? null) === (selectedProject?.projectId ?? null)
         selectedProject = project
         // Home reads the place again whenever the outbox or the list changes, and hands back the newer record of the same
@@ -900,7 +906,10 @@ async function main() {
     homeScreen.setStore(projectStore)
     globalThis.addEventListener(PLACE_ACCESS_ENDED, () => {
       // A walk in progress keeps the place and destination it captured at Start.
-      if (!startPressed && !startSpent) homeScreen?.forgetAccount()
+      if (store.arRunId) return
+      store.leaveAccount()
+      document.getElementById('home-notice-kept-walk')?.remove()
+      homeScreen?.forgetAccount()
     })
     homePlace = () => selectedProject
     homeScreen.render()
@@ -1462,6 +1471,10 @@ async function main() {
   const history = new SessionHistory(store, resetScanner)
   if (readOnlyScanner) history.setReadOnly()
   history.mount()
+  globalThis.addEventListener(PLACE_ACCESS_ENDED, () => {
+    history.close()
+    document.getElementById('history-body')?.replaceChildren()
+  })
   pastScansMounted(() => {
     void initDrawerGeoMap(geoTracker.snapshot())
     void history.open()
@@ -3869,6 +3882,7 @@ async function main() {
   // This page's SLAM frame begins here. Everything the store saves from now on carries this run's id, and
   // what it held before (a resumed session, a loaded one) is another run's: stored, not shown, not exported.
   walkDestination = startDestination()
+  store.bindWalk(appHasNoServer() ? undefined : captureDestination(), walkDestination)
   store.startArRun()
   followRoomScene()
   // Only now is the start screen no longer the user's way out: AR is running,

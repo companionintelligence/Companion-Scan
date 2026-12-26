@@ -237,3 +237,55 @@ test('beginning twice gives three scans, each with its own record as it was save
   assert.equal(new Set(ids).size, 3)
   assert.deepEqual(sessionRows().map((row) => row.detections.length), [1, 1, 1])
 })
+
+test('a delayed identity stays private, binds the first tag and reopens only for its owner', async () => {
+  const owner = { server: 'https://scan.test', subject: 'owner-a' }
+  let active: string | null = null
+  const scoped = async () => {
+    const store = await openStore()
+    store.guardHistory(async () => {}, destination => destination.server === owner.server && destination.subject === active, () => false)
+    return store
+  }
+  const store = await scoped()
+  let resolve = (_: typeof owner) => {}
+  store.bindWalk(null, new Promise<typeof owner>(done => { resolve = done }))
+  store.startArRun()
+  await store.upsert(new Map([placed('bench', 1)]), new Map())
+  assert.equal((await scoped()).sessionId !== store.sessionId, true)
+  assert.equal(await (await scoped()).resumeLatestSession(), 0)
+  assert.deepEqual(await store.allSessions(), [])
+  active = 'owner-a'
+  resolve(owner)
+  await new Promise<void>(done => setImmediate(done))
+  const original = await scoped()
+  assert.equal(await original.resumeLatestSession(), 1)
+  assert.equal(original.sessionId, store.sessionId)
+  active = 'owner-b'
+  original.leaveAccount()
+  assert.equal(original.detections.size, 0)
+  const next = await scoped()
+  assert.equal(await next.resumeLatestSession(), 0)
+  assert.equal(await next.readSession(store.sessionId), null)
+  assert.equal(await next.loadSession(store.sessionId), false)
+  assert.deepEqual(await next.allSessions(), [])
+  active = 'owner-a'
+  assert.equal(await next.resumeLatestSession(), 1)
+  assert.equal(sessionRows().length, 1)
+})
+
+test('a new sign-in never relabels a standalone history row and an unresolved walk never leaks as local', async () => {
+  const store = await openStore()
+  store.startArRun()
+  await store.upsert(new Map([placed('sofa', 1)]), new Map())
+  const old = store.sessionId
+  const reader = await openStore()
+  reader.guardHistory(async () => {}, () => false, () => true)
+  assert.equal(await reader.resumeLatestSession(), 1)
+  reader.bindWalk(null, Promise.resolve(null))
+  assert.notEqual(reader.sessionId, old)
+  await reader.upsert(new Map([placed('bench', 1)]), new Map())
+  assert.deepEqual((await reader.allSessions()).map(s => s.sessionId), [old])
+  assert.equal(await reader.loadSession(reader.sessionId), false)
+  assert.equal((await reader.readSession(old))?.size, 1)
+  assert.equal(sessionRows().length, 2)
+})

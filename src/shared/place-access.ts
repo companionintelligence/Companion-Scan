@@ -3,7 +3,7 @@
  * allowed for this server. Leave projects, walks and pending frames in IndexedDB
  * so a returning owner can recover them. Older unscoped mirrors need one online read.
  */
-import { PLACE_ACCESS_KEY, PLACE_SELECTION_SESSION_KEY } from './storage-keys.ts'
+import { PLACE_ACCESS_KEY, PLACE_SELECTION_SESSION_KEY, WALK_ACCOUNT_BOUNDARY_KEY } from './storage-keys.ts'
 
 export const PLACE_ACCESS_ENDED = 'companion-place-access-ended'
 let epoch = 0
@@ -25,6 +25,7 @@ function resetHome(): void {
 // Only an interactive credential replacement rotates this boundary. A token
 // refresh for the same sign-in keeps the allowlist, never the credential.
 export function forgetPlaceAccess(): void {
+  try { globalThis.localStorage?.setItem(WALK_ACCOUNT_BOUNDARY_KEY, '1') } catch { /* storage blocked */ }
   revoke()
   resetHome()
 }
@@ -64,4 +65,10 @@ export function placeAccess(server: string, session: { signed: boolean; current(
       return new Set()
     },
   }
+}
+
+/** A device-only walk predating account binding can be recovered in standalone
+ * mode or on a server that explicitly does not use accounts. */
+export function legacyWalkAccess(): boolean {
+  try { return !globalThis.localStorage?.getItem(WALK_ACCOUNT_BOUNDARY_KEY) } catch { return false }
 }

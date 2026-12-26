@@ -7,7 +7,7 @@
  * Schema (IndexedDB):
  *   DB: 'ci-xr-scan'  version: 3
  *   objectStore: 'sessions'  keyPath: 'sessionId'
- *     Each record: { sessionId, startedAt, detections: StoredDetection[] }
+ *     Each record: { sessionId, startedAt, detections: StoredDetection[], destination?: ScanDestination | null }
  *   objectStore: 'captures'  keyPath: 'captureId'
  *     Each record: CaptureRecord — one captured frame, see below
  *   objectStore: 'tripod'  keyPath: 'id'
@@ -31,6 +31,7 @@
  * every view and export that would put it under this page's calibration.
  */
 import type { WorldDetection } from '../spatial/resolver'
+import type { ScanDestination } from '../shared/scan-destination.ts'
 import type { ObjectFactsPatch } from '../world/types'
 // Explicit .ts extension so Node's ESM loader can resolve this when detection_store.test.ts
 // imports the store directly — the same reason src/shared/test-homes.ts:10 carries one.
@@ -329,6 +330,49 @@ export interface DetectionStoreOptions {
 }
 
 export class DetectionStore {
+  // Account-bound walks keep only the destination used by the outbox. No
+  // token, photo, or label goes into the access check. Missing on standalone
+  // and older device-local records, which remain recoverable on this device.
+  private owner?: ScanDestination | null
+  private historyAccess?: {
+    ready(): Promise<unknown>
+    current(destination: ScanDestination): boolean
+    local(): boolean
+  }
+
+  guardHistory(ready: () => Promise<unknown>, current: (destination: ScanDestination) => boolean, local: () => boolean): void {
+    this.historyAccess = { ready, current, local }
+  }
+
+  private readable(row: { destination?: ScanDestination | null }): boolean {
+    if (row.destination === undefined) return this.historyAccess?.local() ?? true
+    return row.destination !== null && this.historyAccess?.current(row.destination) === true
+  }
+
+  /**
+   * undefined is a standalone walk. null is a server walk awaiting identity,
+   * never a standalone or legacy row. Do not mix unbound previous runs into a
+   * new account's session. An answer arriving after the first tag updates
+   * the record even if no other change is made.
+   */
+  bindWalk(initial: ScanDestination | null | undefined, resolved: Promise<ScanDestination | null>): void {
+    if (this.onDisk.has(this._sessionId) && this.owner === undefined && initial !== undefined) this.beginSession()
+    if (this.owner) return
+    this.owner = initial ? { server: initial.server, subject: initial.subject } : initial
+    if (initial !== null) return
+    const id = this._sessionId
+    void resolved.then(destination => {
+      if (!destination || this.owner !== null || id !== this._sessionId || !this.historyAccess?.current(destination)) return
+      this.owner = { server: destination.server, subject: destination.subject }
+      if (this.onDisk.has(id) || this._detections.size > 0) return this.persist()
+    }).catch(() => { /* Keep the pending row private on failure. */ })
+  }
+
+  /** Leave the previous owner's record and photos in storage, never in a new user's live session. */
+  leaveAccount(): void {
+    if (!this._arRunId && this.onDisk.has(this._sessionId) && this.beginSession()) this.owner = undefined
+  }
+
   private _sessionId: string
   private _startedAt: number
   private _detections: Map<string, StoredDetection> = new Map()
@@ -1435,9 +1479,10 @@ export class DetectionStore {
     // A superseded or read-only store does not take on another session, so nothing is resumed and this is 0.
     if (!this.db || !this.writable) return 0
     const sessions = await getAllSessions(this.db)
+    if (sessions.length) await this.historyAccess?.ready()
     // `startedAfter` is when the person last ended a scan: nothing begun before then is resumed.
     const latest = sessions
-      .filter((s) => !this.isErased(s.sessionId) && s.startedAt > startedAfter)
+      .filter((s) => this.readable(s) && !this.isErased(s.sessionId) && s.startedAt > startedAfter)
       .sort((a, b) => b.startedAt - a.startedAt)[0]
     if (!latest) return 0
 
@@ -1458,7 +1503,7 @@ export class DetectionStore {
   async readSession(sessionId: string): Promise<Map<string, StoredDetection> | null> {
     if (!this.db) return null
     const sessions = await getAllSessions(this.db)
-    const record = sessions.find((s) => s.sessionId === sessionId)
+    const record = sessions.find((s) => s.sessionId === sessionId && this.readable(s))
     if (!record) return null
     return new Map(
       (record.detections as Array<[string, StoredDetection]>)
@@ -1470,7 +1515,7 @@ export class DetectionStore {
   async allSessions(): Promise<Array<{ sessionId: string; startedAt: number; count: number }>> {
     if (!this.db) return []
     const sessions = await getAllSessions(this.db)
-    return sessions.map((s) => ({
+    return sessions.filter(s => this.readable(s)).map((s) => ({
       sessionId: s.sessionId,
       startedAt: s.startedAt,
       count: (s.detections as unknown[]).length,
@@ -1499,7 +1544,7 @@ export class DetectionStore {
     const sessions = await getAllSessions(this.db)
     // Erased while the read was in flight: the record it returned may already be gone.
     if (this.isErased(sessionId)) return false
-    const record = sessions.find((s) => s.sessionId === sessionId)
+    const record = sessions.find((s) => s.sessionId === sessionId && this.readable(s))
     if (!record) return false
     this.adopt(record)
     this._selected.clear()
@@ -1704,7 +1749,8 @@ export class DetectionStore {
   }
 
   /** Take over a stored record's data and identity. Callers notify(). */
-  private adopt(record: { sessionId: string; startedAt: number; detections: unknown }): void {
+  private adopt(record: { sessionId: string; startedAt: number; detections: unknown; destination?: ScanDestination | null }): void {
+    this.owner = record.destination
     this._sessionId = record.sessionId
     this.onDisk.add(record.sessionId)
     this._startedAt = record.startedAt
@@ -1751,6 +1797,7 @@ export class DetectionStore {
     const record = {
       sessionId: id,
       startedAt: this._startedAt,
+      ...(this.owner !== undefined ? { destination: this.owner } : {}),
       detections: [...this._detections.entries()],
     }
     // A record this store has seen on disk is written only while it is still there.
@@ -1966,9 +2013,9 @@ function idbGetAll<T>(db: IDBDatabase, storeName: string): Promise<T[]> {
 }
 
 function getAllSessions(db: IDBDatabase): Promise<
-  Array<{ sessionId: string; startedAt: number; detections: unknown[] }>
+  Array<{ sessionId: string; startedAt: number; detections: unknown[]; destination?: ScanDestination | null }>
 > {
-  return idbGetAll<{ sessionId: string; startedAt: number; detections: unknown[] }>(db, STORE_NAME)
+  return idbGetAll<{ sessionId: string; startedAt: number; detections: unknown[]; destination?: ScanDestination | null }>(db, STORE_NAME)
 }
 
 function idbDelete(db: IDBDatabase, storeName: string, key: string): Promise<void> {
