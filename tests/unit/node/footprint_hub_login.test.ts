@@ -16,6 +16,7 @@ import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdir } from 'node:fs/promises'
 import { destinationFetch, sendScan } from '../../../src/capture/scan-outbox-page.ts'
+import { PLACE_ACCESS_ENDED } from '../../../src/shared/place-access.ts'
 import { createPageUploadQueue, RETRY_HELD_EVENT, type QueuedRequest } from '../../../src/page-upload-queue.ts'
 import { serverProblem } from '../../../src/project/server-problem.ts'
 import { apiBase, apiUrl, isNativeShell, saveServerAddress, shellSessionToken } from '../../../src/shared/api-base.ts'
@@ -530,8 +531,9 @@ for (const app of ['android', 'ios', 'desktop'] as const) {
     assert.deepEqual(world.went, [], 'no page of the server\'s, which is a 404 behind that login')
     assert.ok(labels(notice).includes('Sign in'), 'it can be pressed again')
     // Approved on any device, with this page in view all along.
-    await settle(() => tried.length > 0)
-    assert.deepEqual(tried, [RETRY_HELD_EVENT])
+    // Invalidate the previous account's local room list before retrying held uploads.
+    await settle(() => tried.includes(RETRY_HELD_EVENT))
+    assert.deepEqual(tried, [PLACE_ACCESS_ENDED, RETRY_HELD_EVENT])
     assert.equal(portalSession()?.scan, SCAN)
     doc.body.querySelector('dialog')!.close()
   })
