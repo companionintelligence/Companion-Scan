@@ -45,6 +45,7 @@
  * thrown away and what the operator is told, and both are testable without a
  * browser or an IndexedDB. `src/scene/store.ts` holds only the reads and writes.
  */
+import type { ScanDestination } from '../shared/scan-destination.ts'
 import {
   MEASURE_AFTER_SPOTS,
   STATION_MAX,
@@ -53,6 +54,12 @@ import {
   type SpotMeasurement,
   type StationCaptureState,
 } from './station-capture.ts'
+
+// An authenticated shell must never follow a proxy into a shared guest slot
+// when the Scan server behind it does not identify the signed-in subject.
+export function tripodOwner(destination: ScanDestination | null, signed: boolean): ScanDestination | null {
+  return signed && destination?.subject === null ? null : destination
+}
 
 /** The single record holding the shape of the capture. Keyed by this id. */
 export const TRIPOD_META_KEY = 'meta'

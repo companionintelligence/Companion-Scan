@@ -39,7 +39,7 @@ function codeLines(block: string): string[] {
 const tripodSource = () => read('src/ui/fp/tripod.ts')
 
 /** main.ts's Tripod host: the role goes in as `readOnly`. */
-const openTripodSource = () => between(read('src/main.ts'), '  function openTripod(): void {', '\n  }\n')
+const openTripodSource = () => between(read('src/main.ts'), '  async function openTripod(): Promise<void> {', '\n  }\n')
 
 // ── MAIN10-1: the write paths are wired with the role the page was given ─────────
 

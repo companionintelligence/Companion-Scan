@@ -988,6 +988,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   }
 
   const clearAccountView = (): void => {
+    tripodSpots = 0
     places = []
     waiting = []
     olderIds = []

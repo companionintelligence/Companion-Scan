@@ -11,7 +11,7 @@
  *   objectStore: 'captures'  keyPath: 'captureId'
  *     Each record: CaptureRecord — one captured frame, see below
  *   objectStore: 'tripod'  keyPath: 'id'
- *     One 'meta' record plus one record per finished tripod spot — see
+ *     Per destination, one 'meta' record plus one record per finished tripod spot — see
  *     src/capture/tripod-persistence.ts for what is kept and what is not.
  *
  * Captures live in their own object store rather than on the session record
@@ -1856,19 +1856,6 @@ function openDB(): Promise<IDBDatabase> {
   })
 }
 
-// These three take the object store by name rather than closing over
-// STORE_NAME, so 'captures' reuses them instead of getting a second, near
-// identical set of helpers alongside.
-
-function idbPut(db: IDBDatabase, storeName: string, record: unknown): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName, 'readwrite')
-    const req = tx.objectStore(storeName).put(record)
-    req.onsuccess = () => resolve()
-    req.onerror = () => reject(req.error)
-  })
-}
-
 /**
  * Write a session record, or skip it when it must already exist and does not.
  *
@@ -2003,10 +1990,10 @@ function idbDeleteCaptureRow(db: IDBDatabase, captureId: string, sessionId: stri
   })
 }
 
-function idbGetAll<T>(db: IDBDatabase, storeName: string): Promise<T[]> {
+function idbGetAll<T>(db: IDBDatabase, storeName: string, range?: IDBKeyRange): Promise<T[]> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, 'readonly')
-    const req = tx.objectStore(storeName).getAll()
+    const req = tx.objectStore(storeName).getAll(range)
     req.onsuccess = () => resolve(req.result as T[])
     req.onerror = () => reject(req.error)
   })
@@ -2098,10 +2085,10 @@ function idbDropSessionRows(db: IDBDatabase, sessionId: string, alsoRecord: bool
 // ─── The tripod path's in-progress capture ────────────────────────────────────
 //
 // Free functions rather than a second class: there is exactly one in-progress
-// tripod capture per browser, it has no subscribers, and DetectionStore is
+// tripod capture per destination, it has no subscribers, and DetectionStore is
 // about detections in a scan session — which a tripod capture is not. They
 // share this file only because they share the database, which is the point
-// (ADR 0001) and the reason `openDB`, `idbPut`, `idbGetAll` and `idbDelete`
+// (ADR 0001) and the reason `openDB`, `idbGetAll` and `idbDelete`
 // above are reused untouched.
 //
 // Every one of these swallows its own failure and reports it in the return
@@ -2133,27 +2120,47 @@ async function openTripodDB(): Promise<IDBDatabase | null> {
   }
 }
 
+// Keep the version-3 store. Even an account-free server has its own namespace.
+// Original, unscoped rows remain intact for owner-assisted local recovery.
+// Only the stable server and subject enter a key, never the current credential.
+function tripodPrefix(owner: ScanDestination): string {
+  return '@' + JSON.stringify([owner.server, owner.subject]) + ':'
+}
+
+async function tripodRows(db: IDBDatabase, prefix: string) {
+  // Restrict IndexedDB itself so opening Home does not clone other users' files.
+  const range = typeof IDBKeyRange === 'undefined' ? undefined : IDBKeyRange.bound(prefix + 'meta', prefix + 'spot-\uffff')
+  const rows = await idbGetAll<{ id: string, files?: File[] }>(db, TRIPOD_STORE, range)
+  return rows.filter(row => typeof row?.id === 'string' && (row.id === prefix + 'meta' || row.id.startsWith(prefix + 'spot-')))
+}
+
 /**
  * Write the capture's shape, and one spot's photos if any are given.
  *
- * `spot` is written first: if the two writes come apart — the tab dies between
- * them — a photo record with no meta pointing at it is invisible and harmless,
- * where meta naming a spot whose photos never landed is a capture that claims a
- * spot it cannot upload. `restoreTripodCapture` refuses that shape anyway; this
- * makes it not happen.
+ * Save both records in one transaction. An older spot write must not race
+ * a later room-name change or leave a half-written capture on interruption.
  *
  * Returns false when nothing was written, so the caller can stop promising the
  * operator that closing the app is safe.
  */
 export async function saveTripodCapture(
+  owner: ScanDestination,
   meta: unknown,
   spot?: { id: string, files: File[] },
 ): Promise<boolean> {
   const db = await openTripodDB()
   if (!db) return false
   try {
-    if (spot) await idbPut(db, TRIPOD_STORE, { id: spot.id, files: spot.files })
-    await idbPut(db, TRIPOD_STORE, meta)
+    const prefix = tripodPrefix(owner)
+    if (spot && !spot.id.startsWith('spot-')) return false
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(TRIPOD_STORE, 'readwrite')
+      tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error)
+      const store = tx.objectStore(TRIPOD_STORE)
+      if (spot) store.put({ id: prefix + spot.id, files: spot.files })
+      store.put({ ...meta as object, id: prefix + 'meta' })
+    })
     return true
   } catch {
     return false
@@ -2163,16 +2170,18 @@ export async function saveTripodCapture(
 }
 
 /** Everything stored for the in-progress capture: the meta record and the spots. */
-export async function loadTripodCapture(): Promise<{ meta: unknown, banks: Array<{ id: string, files: File[] }> } | null> {
+export async function loadTripodCapture(owner: ScanDestination): Promise<{ meta: unknown, banks: Array<{ id: string, files: File[] }> } | null> {
   const db = await openTripodDB()
   if (!db) return null
   try {
-    const rows = await idbGetAll<{ id: string, files?: File[] }>(db, TRIPOD_STORE)
-    const meta = rows.find(row => row?.id === 'meta') ?? null
+    const prefix = tripodPrefix(owner)
+    const rows = await tripodRows(db, prefix)
+    const meta = rows.find(row => row.id === prefix + 'meta')
     if (!meta) return null
     const banks = rows
-      .filter((row): row is { id: string, files: File[] } => row?.id !== 'meta' && Array.isArray(row?.files))
-    return { meta, banks }
+      .filter((row): row is { id: string, files: File[] } => row !== meta && Array.isArray(row.files))
+      .map(row => ({ id: row.id.slice(prefix.length), files: row.files }))
+    return { meta: { ...meta, id: 'meta' }, banks }
   } catch {
     return null
   } finally {
@@ -2181,11 +2190,12 @@ export async function loadTripodCapture(): Promise<{ meta: unknown, banks: Array
 }
 
 /** Drop one spot's photos. Called when a spot is discarded, and only then. */
-export async function deleteTripodSpot(id: string): Promise<void> {
+export async function deleteTripodSpot(owner: ScanDestination, id: string): Promise<void> {
+  if (!id.startsWith('spot-')) return
   const db = await openTripodDB()
   if (!db) return
   try {
-    await idbDelete(db, TRIPOD_STORE, id)
+    await idbDelete(db, TRIPOD_STORE, tripodPrefix(owner) + id)
   } catch {
     // Nothing to do about it and nothing to say: the photos are already out of
     // the capture, and an orphan record is dropped by the next clear.
@@ -2202,11 +2212,11 @@ export async function deleteTripodSpot(id: string): Promise<void> {
  * every tripod capture it has ever started, forever, in a database whose other
  * two stores are carefully bounded.
  */
-export async function clearTripodCapture(): Promise<void> {
+export async function clearTripodCapture(owner: ScanDestination): Promise<void> {
   const db = await openTripodDB()
   if (!db) return
   try {
-    const rows = await idbGetAll<{ id: string }>(db, TRIPOD_STORE)
+    const rows = await tripodRows(db, tripodPrefix(owner))
     for (const row of rows) {
       if (typeof row?.id === 'string') await idbDelete(db, TRIPOD_STORE, row.id)
     }

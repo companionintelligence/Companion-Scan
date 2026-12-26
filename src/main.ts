@@ -202,7 +202,7 @@ import { walkLiveRoom } from './rtc/live-room.ts'
 import { registerPWA } from './pwa'
 import { installPageUploadQueue, RETRY_HELD_EVENT, type QueueNotice } from './page-upload-queue.ts'
 import { PLACE_ACCESS_ENDED, legacyWalkAccess } from './shared/place-access.ts'
-import { startDestination, destinationCurrent, captureDestination, primeDestination, type ScanDestination } from './shared/scan-destination.ts'
+import { startDestination, verifyDestination, destinationCurrent, captureDestination, primeDestination, type ScanDestination } from './shared/scan-destination.ts'
 import { addBoundRoom, openScanOutbox } from './capture/scan-outbox-page.ts'
 import { forgetWalks, type ForgetOptions } from './capture/walk-records.ts'
 import { sayFramesFromBeforeLaunch, showQueueNotice } from './ui/queue-notice.ts'
@@ -230,7 +230,7 @@ import { formatPoseDelta, poseDelta } from './capture/pose-delta'
 import { installProbeLog } from './capture/probe-log'
 import { SweepCamera } from './capture/sweep-camera'
 import { sweepEndNotice } from './capture/sweep-cadence'
-import { restoreTripodCapture } from './capture/tripod-persistence'
+import { restoreTripodCapture, tripodOwner } from './capture/tripod-persistence'
 import {
   deviceFromProbe,
   resolveCapture,
@@ -433,6 +433,11 @@ async function main() {
     else if (!readOnlyScanner) open()
   }
   homeWays.upload = (kind) => openWay(() => openUpload(kind))
+  let tripodEpoch = 0
+  globalThis.addEventListener(PLACE_ACCESS_ENDED, () => {
+    tripodEpoch++
+    tripodPage?.close()
+  })
   // Old links and a paused phone session must not open a headset's regular Android camera.
   homeWays.tripod = () => openWay(headsetImportsOnly() ? showWays : openTripod)
   // A way round a walk that could not start, asked for on the page before this one (A32).
@@ -899,7 +904,11 @@ async function main() {
       roomTiles: (filename, placement) => readScanTiles(filename, placement),
       // A27f: a tripod capture kept on this phone shows as Carry on under Look around in 3D.
       tripodKept: async () => {
-        const kept = await loadTripodCapture()
+        if (headsetImportsOnly() || appHasNoServer()) return 0
+        const owner = tripodOwner(await primeDestination(), captureSession().signed)
+        if (!owner) return 0
+        const kept = await loadTripodCapture(owner)
+        if (!destinationCurrent(owner)) return 0
         return kept ? restoreTripodCapture(kept.meta, kept.banks)?.state.spots.length ?? 0 : 0
       },
     })
@@ -1118,20 +1127,58 @@ async function main() {
    * store and sends it to `/ingest-photos` into its room and place, made as Finish makes them. A read-only page opens it
    * with nothing written.
    */
-  function openTripod(): void {
+  async function openTripod(): Promise<void> {
     if (tripodPage?.open) return
+    const epoch = ++tripodEpoch
+    // A cookie can change in another tab. Capture one owner at entry, including
+    // for final writes when closing. Never turn an identity failure into guest access.
+    const owner = tripodOwner(await startDestination(), captureSession().signed)
+    if (epoch !== tripodEpoch) return
+    if (!owner || !destinationCurrent(owner)) {
+      showToast(document, { message: 'Reconnect to your Scan server to open Tripod. Saved photos stay on this device.', kind: 'warn' })
+      return
+    }
+    const current = () => epoch === tripodEpoch && destinationCurrent(owner)
+    const verified = async () => {
+      if (epoch !== tripodEpoch) return false
+      if (await verifyDestination(owner) && current()) return true
+      if (epoch === tripodEpoch && !destinationCurrent(owner)) {
+        tripodPage?.close()
+        homeScreen?.forgetAccount()
+        void homeScreen?.refresh()
+        showToast(document, { message: 'Sign in with the original account to resume. Photos stayed on this device.', kind: 'warn' })
+      }
+      return false
+    }
     tripodPage = openTripodPage(document, {
       ...sendingHost(),
       canBuild: () => tripodStages,
-      // Async, so on a page whose boot gave up before the place store opened this is refused and the place stays as it was.
-      placeById: async (projectId) => projectStore.getProject(projectId),
+      placeById: async (projectId) => {
+        const list = await fetchPlaceList()
+        return current() ? list.places.find(place => place.projectId === projectId) ?? null : null
+      },
+      target: async (place, name) => {
+        // Check before filing a room and again before sending photos.
+        if (!await verified()) return null
+        const target = await saveTarget(place, name)
+        return target && await verified() ? target : null
+      },
       camera: (events) => new SweepCamera({
         onFrame: (file) => events.onFrame(file),
         onEnded: (reason, captured) => events.onEnded(sweepEndNotice(reason, captured)),
       }),
-      store: { load: loadTripodCapture, save: saveTripodCapture, deleteSpot: deleteTripodSpot, clear: clearTripodCapture },
+      store: {
+        load: async () => {
+          const draft = await loadTripodCapture(owner)
+          return current() ? draft : null
+        },
+        save: (meta, spot) => saveTripodCapture(owner, meta, spot),
+        deleteSpot: (id) => deleteTripodSpot(owner, id),
+        clear: () => clearTripodCapture(owner),
+      },
       readOnly: readOnlyScanner,
       later: () => {
+        if (!current()) return
         showToast(document, { message: TRIPOD_COPY.saved, kind: 'ok' })
         void homeScreen?.refresh()
       },

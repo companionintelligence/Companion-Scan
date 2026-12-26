@@ -465,6 +465,7 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
     const total = ingestBytes(request(null, null))
     sendingBar(files.length, 0, total)
     const target = await host.target(place, name)
+    if (!page.open) return
     if (!target) {
       sending = null
       showEnding('not-answering', '')
@@ -476,6 +477,7 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
     sending = host.send(body, (sent, of) => sendingBar(files.length, sent, of))
     const answer = await sending.answer
     sending = null
+    if (!page.open) return
     if (answer.kind === 'sent') {
       sentOff = true
       unlisten?.()
