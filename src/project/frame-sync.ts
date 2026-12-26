@@ -787,12 +787,15 @@ export async function persistProjectSpatialFrame(
     env = bound
   }
   return withPlaceLock(projectId, async () => {
+    // A response can start decoding while the save is waiting for this lock.
+    if (env.bindOwner && env.current && !env.current()) await pendingDestination()
     if (env.current && !env.current()) return failed('Calibration account changed')
     // Taken now, not on the way in: a retry that held the lock first has just told the Place what the server holds.
     const expectedRevision = placeFrameRevision(project)
     const held = project.spatialFrame
     // The row this one replaces, read before it is: a frame the server never received is not one the new frame can name.
     const earlier = options.replaces && store ? (await local(env, 'read the frame waiting', () => store.getPendingFrame(projectId))) ?? null : null
+    if (env.bindOwner && env.current && !env.current()) await pendingDestination()
     if (env.current && !env.current()) return failed('Calibration account changed')
     const replaces = replacesAtServer(options.replaces, held, earlier)
     const superseded = options.replaces ? supersededKeys(projectId, frame, held, earlier) : []
@@ -811,6 +814,7 @@ export async function persistProjectSpatialFrame(
     if (store) {
       await local(env, 'record the frame to save', () => store.putPendingFrame(row))
       const staged = await stagePhotos(env, store, projectId, frame, options.photos ?? [])
+      if (env.bindOwner && env.current && !env.current()) await pendingDestination()
       if (env.current && !env.current()) return failed('Calibration account changed')
       if (staged.roles.length > 0) {
         row.frame = staged.frame
