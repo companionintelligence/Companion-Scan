@@ -1,12 +1,16 @@
 # Companion Scan release guide
 
-## 0.2.5 build 35
+## 0.2.8 build 38
 
-**Candidate under test.** The build number identifies the phone and headset packages. The Editor uses 0.2.5. The [server health endpoint](../../tests/unit/server/health_version.test.ts) reports 0.2.5. Build the browser and tools from the same reviewed commit. Keep the last submission intact until its review outcome and the new candidate are checked separately.
+**Candidate under test.** The build number identifies the phone and headset packages. The Editor uses 0.2.8. The [server health endpoint](../../tests/unit/server/health_version.test.ts) reports 0.2.8. Build the browser and tools from the same reviewed commit. Keep the last submission intact until its review outcome and the new candidate are checked separately.
 
 [Store drafts](store-copy.md) · [Target capabilities](../targets/README.md) · [Hardware checklist](device-load.md) · [Location review](location-behavior.md) · [Diagnostics](optional-error-reports.md) · [Campaign](marketing.md)
 
 ### What changes for someone scanning
+
+- **Shared devices.** Signing out or changing accounts cancels a pending video or photo import. Reconnecting with the same account resumes it. [Import tests](../../tests/mock-footprint-upload.spec.ts)
+- **Browser startup.** The built scanner caches its launch scripts for offline use. Check both first and repeat launches under the installed app URL. [Offline launch test](../../scripts/release/check-cold-pwa.cjs)
+- **Desktop.** A local browser gives phone users instructions for finding their Scan server. The Mac app explains why it requests local network access. [Browser tests](../../tests/unit/node/wp-14-scanner-ui-boot.test.ts) · [Mac packaging tests](../../desktop/tests/native-config.test.mjs)
 
 - **iPhone, Android and Scan Web.** Guide rescan keeps one wall spot marked while you take another view. A photo pointing elsewhere leaves it open. Two angles without matching depth still leave depth uncertain. If the view stays blocked, choose another angle or Skip. [Camera and XR controls](../../tests/mock-rescan-patches.spec.ts) · [Depth and occlusion checks](../../tests/unit/node/rescan_patches.test.ts)
 - **Ask Companion.** Ask “Did we get the marked spot?” A compatible server can distinguish acknowledged photos, two angles, depth support and changed tracking. For a saved walk, check the retained photos and alignment before combining visits. [Ask tests](../../tests/unit/server/scene_agent_routes.test.ts) · [Scoped library access](../operations/SCAN_LIBRARY.md)
@@ -27,7 +31,7 @@ The full fixture run requires macOS with Xcode, Bash and jq for the Apple packag
 npm ci
 npm ci --prefix mobile --include=dev --ignore-scripts
 npm ci --prefix spec --include=dev --ignore-scripts
-node scripts/native/check-versions.mjs --tag v0.2.5
+node scripts/native/check-versions.mjs --tag v0.2.8
 node scripts/release/rehearse.mjs --check
 node scripts/release/store-copy.mjs --export ../scan-35-listing-drafts
 node scripts/release/rehearse.mjs --run ../scan-35-fixtures.json
