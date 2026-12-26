@@ -808,6 +808,8 @@ async function main() {
       // A helper's phone is not shown the place it scans into (A29b1): Home stands empty behind the question.
       selected: () => (helperProjectId === null ? selectedProject : null),
       select: (project) => {
+        // A background list refresh must never detach a running walk from its room.
+        if (!project && (startPressed || startSpent)) return
         const samePlace = (project?.projectId ?? null) === (selectedProject?.projectId ?? null)
         selectedProject = project
         // Home reads the place again whenever the outbox or the list changes, and hands back the newer record of the same

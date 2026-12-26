@@ -6,7 +6,7 @@
  * and tests/unit/node/help_page.test.ts; this checks the page draws and opens them.
  *
  * Onboarding is skipped under ?mock (src/main.ts), so every item here is reached without it. No Portal is asked
- * anything: the app's code sign-in is never started, and nothing is signed out. Every name and token is made up.
+ * anything: the app's code sign-in never starts. Sign-out is intercepted locally. Every name and token is made up.
  *
  * Run: npx playwright test --project=chromium-mock mock-account-chip
  */
@@ -209,4 +209,49 @@ test.describe('Help from More during a walk', () => {
     await expect(help).toContainText(NO_SIGN_IN_TEXT)
     await expect(help).not.toContainText('Tap Settings at the top of Home.')
   })
+})
+
+test('signing out hides mirrored room names immediately, after a redirect and on a direct project link', async ({ page }) => {
+  const place = {
+    projectId: 'proj-1', name: 'Private place', floors: [], createdAt: 1, updatedAt: 2,
+    areas: [{ areaId: 'area-1', name: 'Twilight kitchen', kind: 'room' }],
+  }
+  let signedIn = true
+  let redirects = 0
+  await page.route('**/authenticate/whoami', route => route.fulfill(signedIn
+    ? { status: 200, json: { sub: 'user-1', name: 'Ada' } }
+    : { status: 401, json: {} }))
+  await page.route('**/authenticate/logout', route => {
+    signedIn = false
+    return route.fulfill({ status: 200, json: {} })
+  })
+  await page.route('**/projects', route => {
+    if (signedIn) return route.fulfill({ json: [place] })
+    redirects++
+    return route.fulfill({ status: 302, headers: { location: '/hub-sign-in' } })
+  })
+  await page.route('**/hub-sign-in', route => route.fulfill({ contentType: 'text/html', body: '<title>Sign in</title>' }))
+  await page.route('**/projects/*/world', route => {
+    const scans = signedIn && route.request().url().endsWith('/projects/proj-1/world')
+      ? [{ scanId: 'scan-1', filename: 'scan-1.glb', areaId: 'area-1', capturedAt: new Date().toISOString() }] : []
+    return route.fulfill({ json: { scans, things: [], jobs: [], editPatches: [] } })
+  })
+  const url = '/?mock=xr8&project=proj-1'
+  const home = page.locator('#start-screen')
+  await page.goto(url)
+  await expect(home).toContainText('Twilight kitchen', { timeout: 30_000 })
+  await page.locator('#home-topbar').getByRole('button', { name: 'Settings' }).click()
+  await openAccount(page)
+  await settings(page).getByRole('button', { name: ACCOUNT_COPY.signOut }).click()
+  await expect.poll(() => redirects).toBeGreaterThan(0)
+  await expect(home).not.toContainText(/Private place|Twilight kitchen/)
+  const before = redirects
+  await page.goto(url)
+  await expect.poll(() => redirects, { timeout: 30_000 }).toBeGreaterThan(before)
+  await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
+  await expect(home).not.toContainText(/Private place|Twilight kitchen/)
+  await page.locator('.fp-place-switch').click({ timeout: 5_000 })
+  const places = page.getByRole('dialog', { name: 'Your places' })
+  await expect(places).toBeVisible()
+  await expect(places).not.toContainText(/Private place|Twilight kitchen/)
 })
