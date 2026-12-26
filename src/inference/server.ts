@@ -12,7 +12,7 @@
 // specifier.
 import { normalizeDetections, parseDetections } from './prompt.ts'
 import type { CaptureProfile, RawDetection } from './prompt'
-import { apiBase, apiUrl, isNativeShell } from '../shared/api-base.ts'
+import { apiBase, apiUrl, appHasNoServer, isNativeShell, staticScanSite } from '../shared/api-base.ts'
 
 const MAX_ATTEMPTS = 3
 // Client deadline exceeds the server's 60s budget so the server 504 arrives first.
@@ -119,6 +119,7 @@ async function postForDetections(imageBlob: Blob, profile: CaptureProfile): Prom
   const destination = apiUrl('/infer')
   let retriedBusy = false
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    if (staticScanSite() || appHasNoServer()) throw new InferServerError('No Scan server here', 'no-server')
     if (apiUrl('/infer') !== destination) throw new InferServerError('Scan server changed', 'unavailable')
     let failure: ReturnType<typeof classifyHttpError>
 

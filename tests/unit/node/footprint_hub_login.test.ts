@@ -737,7 +737,9 @@ for (const app of APPS) {
   for (const { name, show, away, asks, then } of WITH_A_BUTTON) {
     test(`${app}, a Hub with both defaults, ${name}: it asks for a sign-in that works, and says that the server is away only when it is`, async () => {
       for (const fault of ENDED) {
-        const doc = await until(fault, app)
+        // Only an account whose fresh list still includes Home may reopen Hall.
+        const scan = show === openRoom ? standInScan(false, { '/projects': () => Response.json([HOME]) }) : undefined
+        const doc = await until(fault, app, scan)
         const screen = await show(doc)
         assert.ok(screen.textContent.includes(ASKS), `${fault}: ${screen.textContent}`)
         assert.ok(!screen.textContent.includes(away.split('.')[0]!), `${fault}: ${screen.textContent}`)

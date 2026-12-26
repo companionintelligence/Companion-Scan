@@ -68,6 +68,7 @@ interface NativePlugins {
   Browser?: {
     open(options: { url: string }): Promise<void>
     close(): Promise<void>
+    addListener?(event: 'browserFinished', listener: () => void): Promise<{ remove(): Promise<void> }>
   }
 }
 
@@ -261,7 +262,7 @@ interface ServerChoice {
   signal: AbortSignal
   onFinished(signedIn: boolean): void
 }
-let waiting: { raw: string; choice: ServerChoice } | null = null
+let waiting: { raw: string; choice: ServerChoice; detach(): void } | null = null
 
 /**
  * Opens the server's sign-in in the system browser. The verifier and the state wait in storage
@@ -277,14 +278,38 @@ export async function beginShellSignIn(choice?: ServerChoice): Promise<void> {
   if (choice?.signal.aborted) return
   const raw = JSON.stringify({ verifier, state, startedAt: Date.now(), target: choice?.origin })
   if (!writeStorage(PENDING_KEY, raw)) throw new Error('The sign-in could not be saved on this device')
-  waiting = choice ? { raw, choice } : null
-  const cancel = () => {
+  waiting?.detach()
+  let handle: { remove(): Promise<void> } | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const detach = (): void => {
+    clearTimeout(timer)
+    void handle?.remove().catch(() => undefined)
+    handle = undefined
+    choice?.signal.removeEventListener('abort', cancel)
+  }
+  waiting = choice ? { raw, choice, detach } : null
+  const cancel = (): void => {
+    detach()
     if (waiting?.raw === raw) waiting = null
     if (readStorage(PENDING_KEY) === raw) writeStorage(PENDING_KEY, null)
   }
   choice?.signal.addEventListener('abort', cancel, { once: true })
   const app = signInTarget()
   try {
+    const browser = plugins().Browser
+    if (choice && browser?.addListener) {
+      // On Android the return link and browser dismissal can arrive in either order.
+      // A matching callback takes ownership before it waits for the token exchange.
+      handle = await browser.addListener('browserFinished', () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => {
+          if (waiting?.raw !== raw || choice.signal.aborted || readStorage(PENDING_KEY) !== raw) return
+          cancel()
+          choice.onFinished(false)
+        }, 400)
+      }).catch(() => undefined)
+      if (choice.signal.aborted || waiting?.raw !== raw) { detach(); return }
+    }
     await open(resolveApiUrl(choice?.origin ?? apiBase(), shellSignInPath(challenge, app, state)))
   } catch (error) {
     cancel()
@@ -399,12 +424,14 @@ export async function finishShellSignIn(url: string): Promise<boolean | null> {
   const server = pending.target ?? previous
   const choice = waiting?.raw === pending.raw ? waiting.choice : null
   if (state !== null) {
+    if (choice) waiting?.detach()
     writeStorage(PENDING_KEY, null)
     closeBrowserSheet()
   }
   const exchange = await exchangeCode(server, code, pending.verifier)
   if (state === null) {
     if (exchange.kind === 'refused') return null
+    if (choice && waiting?.choice === choice) waiting.detach()
     closeBrowserSheet()
     if (exchange.kind === 'token' && readStorage(PENDING_KEY) === pending.raw) writeStorage(PENDING_KEY, null)
   }

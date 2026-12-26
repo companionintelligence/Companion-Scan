@@ -636,8 +636,34 @@ export default defineConfig({
     {
       name: 'scan-runtime-assets',
       apply: 'build',
-      writeBundle(output) {
-        if (output.dir) checkRuntimeAssets(process.cwd(), output.dir, process.env.VITE_DISABLE_PWA !== '1')
+      writeBundle(output, bundle) {
+        if (!output.dir) return
+        checkRuntimeAssets(process.cwd(), output.dir, process.env.VITE_DISABLE_PWA !== '1')
+        if (process.env.VITE_DISABLE_PWA) return
+
+        // A first visit loads the entry modules before the new worker is in control.
+        // Precache the generated scanner entry and its static imports, including
+        // the main chunk chosen by index.html after its simulation check.
+        const files = new Set<string>()
+        function visit(file: string) {
+          if (files.has(file)) return
+          const item = bundle[file]
+          if (!item || item.type !== 'chunk') return
+          files.add(file)
+          for (const child of item.imports) visit(child)
+        }
+        for (const [file, item] of Object.entries(bundle)) {
+          if (item.type === 'chunk' && (item.name === 'main' || item.name === 'scanner' ||
+              item.facadeModuleId?.endsWith('/src/main.ts'))) visit(file)
+          if (item.type === 'asset' && file.endsWith('.css')) files.add(file)
+        }
+        const paths = [...files].filter(f => /^assets\/[A-Za-z0-9_.-]+\.(js|css)$/.test(f)).sort()
+        if (!paths.some(f => f.endsWith('.js'))) throw new Error('Missing offline scanner entry')
+        const worker = path.join(output.dir, 'sw.js')
+        const source = fs.readFileSync(worker, 'utf8')
+        const marker = '// BUILD_SCANNER_SHELL'
+        if (!source.includes(marker)) throw new Error('Missing scanner precache marker')
+        fs.writeFileSync(worker, source.replace(marker, 'APP_SHELL.push(...' + JSON.stringify(paths.map(p => '/' + p)) + ')'))
       },
     },
     ...(!desktopPreview ? [tailscaleCertificate()] : []),
@@ -709,6 +735,10 @@ export default defineConfig({
     watch: {
       ignored: [
         '**/.test-run/**',
+        '**/android-xr/**/build/**',
+        '**/mobile/android/**/build/**',
+        '**/meta/**/build/**',
+        '**/desktop/src-tauri/target/**',
         '**/.runtime/**',
         '**/scans/**',
         '**/worlds/**',

@@ -77,6 +77,18 @@ test.describe('a site without a server', () => {
     const sheet = await saveWalk(page, { name: 'Office' })
     await expect(sheet).toContainText('It\'s kept on this phone', { timeout: 30_000 })
     expect(asked.filter((path) => path.includes('/sessions')), 'no photo session was opened').toEqual([])
+    await page.reload()
+    const retained = await page.evaluate(async (url) => {
+      const { indexedDbOutboxStore } = await import(/* @vite-ignore */ url) as typeof import('../src/capture/scan-outbox-page.ts')
+      const store = indexedDbOutboxStore(indexedDB)
+      const scans = (await store.list()).filter(row => !row.autoSaved)
+      const scan = scans[0]
+      if (!scan) return null
+      const body = await store.body(scan.localId)
+      return { count: scans.length, assigned: !!scan.destination, header: new TextDecoder().decode(body?.glb.slice(0, 4)) }
+    }, '/src/capture/scan-outbox-page.ts')
+    expect(retained).toEqual({ count: 1, assigned: false, header: 'glTF' })
+    expect(asked.filter((path) => path.startsWith('POST ')), 'a local walk sends neither photos nor a scan').toEqual([])
   })
 
   test('Home and Settings say there is no server here and how to get one', async ({ page, context }) => {

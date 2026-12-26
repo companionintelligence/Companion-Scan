@@ -68,12 +68,17 @@ window.__locarSpike = hook
 render(hook)
 
 // App starts the camera in its constructor, so listen to the webcam now, before any of its events can fire.
+// Capacitor shares one permission callback for camera and location.
+let cameraAnswered!: () => void
+const cameraReady = new Promise<void>(resolve => { cameraAnswered = resolve })
 app.webcam.on('webcamstarted', (event: WebcamStartedEvent) => {
+  cameraAnswered()
   hook.video = { width: event.videoWidth, height: event.videoHeight }
   flags.camera = `running ${event.videoWidth}x${event.videoHeight}`
   render(hook)
 })
 app.webcam.on('webcamerror', (error: { code: string; message: string }) => {
+  cameraAnswered()
   flags.camera = `error ${error.code}: ${error.message}`
   render(hook)
 })
@@ -120,7 +125,7 @@ app
       render(hook)
     })
     // App.start() does not start GPS (only LocAR.startGps() does), so start it after the handlers.
-    locar.startGps().then((started: boolean) => {
+    cameraReady.then(() => locar.startGps()).then((started: boolean) => {
       if (!started) flags.gps = 'not started'
       render(hook)
     })

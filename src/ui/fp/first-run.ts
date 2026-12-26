@@ -24,7 +24,7 @@ import { otherSignIns } from '../scan-pair.ts'
 import { PHONE_PAIRED_EVENT } from '../scan-pair-dialog.ts'
 import { canKeepModels } from '../kept-models.ts'
 import { simulationLink } from './simulation-link.ts'
-import { apiBase, appHasNoServer, isNativeShell, parseServerAddress, saveServerAddress, type ServerAddress } from '../../shared/api-base.ts'
+import { apiBase, appHasNoServer, noteStaticScanSite, isNativeShell, parseServerAddress, saveServerAddress, type ServerAddress } from '../../shared/api-base.ts'
 import { pendingCode, portalAddress } from '../../shared/portal-device-sign-in.ts'
 import { serverBuilds3d, type Builds3d } from '../../shared/server-capabilities.ts'
 import { beginShellSignIn, systemBrowser } from '../../shared/shell-sign-in.ts'
@@ -623,6 +623,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     // A browser's server is the site the page came from, which may not run one.
     const ownSite = server.origin === doc.defaultView?.location.origin
     const [builds, allowed, noServer] = await Promise.all([serverBuilds3d(server.origin), cameraAllowed(), ownSite ? siteHasNoServer() : false])
+    if (noServer) noteStaticScanSite()
     if (ended) return
     const view = firstRoomView({
       headset,

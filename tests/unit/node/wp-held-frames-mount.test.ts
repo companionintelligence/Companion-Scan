@@ -418,7 +418,7 @@ test('source shape: the scanner says what is not sent, and what waits', () => {
   const remember = main.slice(main.indexOf('function rememberSave('), main.indexOf('function closeWalk('))
   assert.match(remember, /held: keyframes\?\.waiting \?\? 0,/)
   // Home only once the stream has stopped (closeWalk waits for it, bounded). What the page says is written once more then.
-  assert.match(main.slice(main.indexOf('function closeWalk('), main.indexOf('async function goHome(')), /await Promise\.race\(\[\s*kfStreamer\.stop\(/)
+  assert.match(main.slice(main.indexOf('function closeWalk('), main.indexOf('async function goHome(')), /draining = kfStreamer\.stop\([\s\S]*provider\.stop\(\)[\s\S]*await Promise\.race\(\[draining,[\s\S]*setTimeout\(resolve, 10_000\)/)
   assert.match(main.slice(main.indexOf('async function goHome('), main.indexOf('async function leaveSending(')), /await closeWalk\(end\)\n +remember\?\.\(\)\n/)
 })
 

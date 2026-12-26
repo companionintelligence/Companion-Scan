@@ -248,7 +248,7 @@ import type {
   WorldJobType,
   WorldProject,
 } from '../world/types'
-import { apiBase, apiCredentials, apiUrl, captureSession, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
+import { apiBase, apiCredentials, apiUrl, captureSession, isDesktopShell, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
 import { mountSceneCompanion } from '../agents/scene-companion.ts'
 import { resolveSighting } from '../agents/scene-evidence.ts'
 import { askScene } from '../agents/scene-client.ts'
@@ -1524,7 +1524,7 @@ function initWorldScene(): void {
   void showFrameTags(null)
   photoInventory.close()
   // selectActiveProject() asks before a switch that would drop edits. Another device deleting a scan reloads the
-  // Place without asking. Either way the right panel says what was dropped, moves not yet saved included.
+  // Place without asking. Explain lost changes outside the panel too, as reloading closes it.
   const unsavedEdits = unsavedChangeCount()
   if (unsavedEdits > 0) droppedEdits = unsavedEdits
   forgetThingPictures()
@@ -2848,7 +2848,7 @@ async function readThingPhotos(): Promise<void> {
 
 /** Goes to a thing from its row: to its room first, when the view is somewhere else. */
 function openThingRow(row: CatalogueRow, roomId: string): void {
-  endMove('back')
+  endMove('leave')
   photoInventory.close()
   // Find searches the whole place. The current drawing can omit the result's
   // floor or room, so navigate by the catalogue before inspecting visibility.
@@ -8367,12 +8367,14 @@ function showEditSaveState(state: EditSaveState | 'idle'): void {
   if (droppedEdits > 0) {
     line.textContent = `✕ ${droppedEdits} ${droppedEdits === 1 ? 'change was' : 'changes were'} not saved before the Place reloaded.`
     line.className = 'ed-saved is-error'
+    if (DESK_ON) say({ message: line.textContent, kind: 'err' })
     return
   }
   if (state === 'conflict') {
     // A save lost to someone else's newer change, which is drawn now (TAM-7). It is not pending: nothing retries it.
     line.textContent = `Not saved. ${editConflictNote}${editSaves.pendingCount > 0 ? ' Other changes are not saved yet.' : ''}`
     line.className = 'ed-saved is-warn'
+    if (DESK_ON) say({ message: line.textContent, kind: 'err' })
     return
   }
   line.textContent = { saving: 'Saving…', saved: 'Saved', failed: notSavedCopy(), idle: '' }[state]
@@ -9202,7 +9204,8 @@ document.getElementById('bar-sign-in')!.addEventListener('click', goSignIn)
 document.getElementById('btn-share')!.addEventListener('click', () => {
   void openShareSheet({
     scanId: homePicked === null ? null : deskRooms().find((entry) => entry.room.id === homePicked)?.scanIds[0] ?? null,
-    askHref: agentsHref,
+    // Tauri has no browser window for a relative agents link. Use the in-page Ask dialog.
+    ...(isDesktopShell() ? {} : { askHref: agentsHref }),
   }, deskSheets)
 })
 
@@ -11228,7 +11231,7 @@ function placeBox(): Box | null {
  * step to the browser's history, which Back and a reload leave out.
  */
 function goToRoom(id: string | null, remember = true): void {
-  endMove('back')
+  endMove('leave')
   photoInventory.close()
   const listed = id === null ? null : panelState().rooms.find((room) => room.id === id)
   if (listed === undefined) return
@@ -11569,7 +11572,7 @@ function pickPage(page: Picked, sheet = false): void {
 }
 
 function openScan(scanId: string, focus = true): void {
-  endMove('back')
+  endMove('leave')
   photoInventory.close()
   // A list opened over the view goes once something is picked from it.
   panels.letGo()
@@ -11582,7 +11585,7 @@ function openScan(scanId: string, focus = true): void {
 }
 
 function openPlacePage(): void {
-  endMove('back')
+  endMove('leave')
   photoInventory.close()
   pickPage('place', true)
 }

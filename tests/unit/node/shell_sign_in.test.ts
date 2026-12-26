@@ -49,6 +49,7 @@ function installShell(respond: Respond, platform: 'android' | 'ios' = 'android')
   const opened: string[] = []
   const requests: Recorded[] = []
   let closed = 0
+  let finishBrowser: (() => void) | undefined
   const restores = [
     stubGlobal('localStorage', {
       getItem: (key: string) => storage.get(key) ?? null,
@@ -62,6 +63,11 @@ function installShell(respond: Respond, platform: 'android' | 'ios' = 'android')
         Browser: {
           open: async ({ url }: { url: string }) => { opened.push(url) },
           close: async () => { closed++ },
+          addListener: async (event: string, fn: () => void) => {
+            assert.equal(event, 'browserFinished')
+            finishBrowser = fn
+            return { remove: async () => { finishBrowser = undefined } }
+          },
         },
       },
     }),
@@ -77,6 +83,8 @@ function installShell(respond: Respond, platform: 'android' | 'ios' = 'android')
     opened,
     requests,
     closed: () => closed,
+    finishBrowser: () => finishBrowser?.(),
+    listening: () => !!finishBrowser,
     restore: () => restores.forEach((put) => put()),
   }
 }
@@ -684,4 +692,21 @@ test('the iOS 8th Wall build still signs in through the single scheme registered
     restoreDoc()
     shell.restore()
   }
+})
+
+test('closing a typed server login releases the waiting sheet and ignores late callbacks', async () => {
+  const shell = installShell(() => Response.json({ token: 'unused' }))
+  try {
+    const results: boolean[] = []
+    const origin = 'https://after.example'
+    await beginShellSignIn({ origin, signal: new AbortController().signal, onFinished: ok => results.push(ok) })
+    const state = sentState(shell.opened[0]!)
+    assert.ok(shell.listening())
+    shell.finishBrowser()
+    await new Promise(resolve => setTimeout(resolve, 650))
+    assert.deepEqual(results, [false])
+    assert.equal(shell.listening(), false)
+    assert.equal(await finishShellSignIn(`${SHELL_RETURN_PREFIX}?code=${CODE}&state=${state}`), null)
+    assert.equal(shell.requests.length, 0)
+  } finally { shell.restore() }
 })

@@ -7,6 +7,7 @@
  * The place Home shows is the scanner's selected place: src/main.ts owns it and hands over `selected` and `select`.
  * Everything that reads the network goes through src/project/place-list.ts and src/ui/server-library.ts.
  */
+import { noteStaticScanSite } from '../../shared/api-base.ts'
 import type { GeoPose, PlaceArea, Project, WorldProject } from '../../world/types.ts'
 import { homeModel, NO_ROOM_ID, placeMarks, suggestedFixes, type HomeModel, type HomeRoom, type WaitingScan } from '../../project/home-model.ts'
 import { FloorReader, floorScans, homeFloors, type FloorScan, type HomeFloors } from '../../project/home-plan.ts'
@@ -103,6 +104,7 @@ export interface HomeScreenOptions {
    * A room whose page opens once Home has read its place: the 3D view's Back, `/?project=<id>&room=<areaId>` (0012), or
    * the room a walk was just saved into (A17).
    */
+  startingWalk?: () => boolean
   roomFirst?: { projectId: string, roomId: string } | null
   /** A place whose Place settings opens once Home has read it: Back from the editor Place settings opened (0005). */
   placeSettingsFirst?: { projectId: string } | null
@@ -444,6 +446,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     ])
     if (run !== reading) return
     check = found
+    if (found === 'not-scan' && failure?.status === 404 && !server.addressCanChange && serverAnsweredAt(server.address) === null) noteStaticScanSite()
     waiting = unsent
     tripodSpots = kept
     headset = vr
@@ -467,6 +470,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     const rooms = state().model?.rooms
     if (!owed || !current || !rooms) return
     roomFirst = null
+    if (options.startingWalk?.()) return
     const room = current.projectId === owed.projectId ? rooms.find((row) => row.id === owed.roomId) : undefined
     if (room) openRoom(room)
   }
