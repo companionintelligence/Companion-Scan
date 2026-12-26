@@ -363,13 +363,13 @@ test('a joint solve passes COLMAP 4.1.1 its own option names, and skips a COLMAP
   try {
     const a = await writeSession(`${dir}/sessions`, { id: 'sess-aaaa', frames: 6, pose: walk(0) })
     const b = await writeSession(`${dir}/sessions`, { id: 'sess-bbbb', frames: 5, pose: walk(1) })
-    const solve = async (help: Parameters<typeof helpReader>[0]) => {
+    const solve = async (help: Parameters<typeof helpReader>[0], exhaustive = false) => {
       const stub = stubColmap()
       const result = await runColmapJointPoses({
         outDir: `${dir}/joint`,
         sessions: [
-          { sessionDir: a, placement: { sessionToProject: IDENTITY, epoch: 0 } },
-          { sessionDir: b, placement: { sessionToProject: IDENTITY, epoch: 0 } },
+          { sessionDir: a, placement: exhaustive ? undefined : { sessionToProject: IDENTITY, epoch: 0 } },
+          { sessionDir: b, placement: exhaustive ? undefined : { sessionToProject: IDENTITY, epoch: 0 } },
         ],
         colmapBin: process.execPath,
         _spawn: stub.spawn,
@@ -387,6 +387,27 @@ test('a joint solve passes COLMAP 4.1.1 its own option names, and skips a COLMAP
     const match = four.stub.calls.find((c) => c[0] === 'matches_importer' || c[0] === 'exhaustive_matcher')!
     assertEquals(match[match.indexOf('--FeatureMatching.type') + 1], 'SIFT_BRUTEFORCE')
     assertEquals(four.result.manifest.params.matcherType, 'SIFT_BRUTEFORCE')
+
+    // Keep the same frames but change the installed binary's optional controls.
+    // A database made with arbitrary insertion order cannot serve a repeatable solve.
+    const stripped = await solve(command => colmap411Help(command)
+      .split('\n').filter(line => !/random_seed|num_threads/.test(line)).join('\n'))
+    assertEquals(stripped.result.status, 'ok')
+    assert(!stripped.stub.calls.flat().some(flag => /random_seed|num_threads/.test(flag)))
+    assertEquals(stripped.result.manifest.reusedWorkspace, false)
+    const restored = await solve(colmap411Help)
+    assertEquals(restored.result.manifest.reusedWorkspace, false)
+    assertEquals((await solve(colmap411Help)).result.manifest.reusedWorkspace, true)
+    const exhaustive = await solve(colmap411Help, true)
+    const flags = (args: string[], key: string) => args[args.indexOf(key) + 1]
+    for (const [job, matcher] of [[four, 'matches_importer'], [exhaustive, 'exhaustive_matcher']] as const) {
+      const commands = job.stub.calls
+      const extract = commands.filter(c => c[0] === 'feature_extractor')
+      assertEquals(extract.map(c => flags(c, '--FeatureExtraction.num_threads')), ['1', '1'])
+      assertEquals(flags(commands.find(c => c[0] === matcher)!, '--TwoViewGeometry.random_seed'), '0')
+      assertEquals(commands.filter(c => c[0] === 'mapper').map(c =>
+        [flags(c, '--Mapper.random_seed'), flags(c, '--Mapper.num_threads')]), [['0', '1'], ['0', '1']])
+    }
 
     const lacking = await solve((command) => (command === 'mapper' ? helpListing(['--database_path']) : colmap411Help(command)))
     assertEquals([lacking.result.status, lacking.stub.calls.length], ['skipped', 0])

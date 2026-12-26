@@ -45,7 +45,7 @@ import {
   sha256Hex,
   type StationBaseline,
 } from './colmap_poses.ts'
-import { colmapOptionsFor, colmapOptionsProblem, type HelpReader, spellParams, STAGE_COMMANDS } from './colmap_options.ts'
+import { colmapOptionsFor, colmapOptionsProblem, type ColmapOptions, type HelpReader, spellParams, STAGE_COMMANDS } from './colmap_options.ts'
 import {
   countSessionModels,
   deriveSessionCameraPrior,
@@ -180,6 +180,8 @@ export interface ColmapJointManifest extends PipelineManifestBase {
   pairStats?: PairListStats
   sessions: JointSessionReport[]
   params: { colmapBin: string; featureType: string; matcherType: string; maxImageSize: number }
+  solverVersion?: string | null
+  jointControls?: ColmapOptions['jointControls']
   inputFingerprint?: string
   reusedWorkspace?: boolean
 }
@@ -492,7 +494,12 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
     })
   }
   sessionFingerprints.sort((a, b) => nameOrder(a.id, b.id))
+  // Older databases may have assigned image IDs in a different order or
+  // verified matches with a random seed. Do not reuse them after an upgrade.
+  const solverVersion = colmapOptions.version
+  const jointControls = colmapOptions.jointControls ?? {}
   const fingerprint = await sha256Hex(new TextEncoder().encode(JSON.stringify({
+    solverVersion, jointControls,
     sessions: sessionFingerprints,
     matching: { kind: plan.kind, pairs: await sha256Hex(new TextEncoder().encode(matchList)) },
     params: { featureType: params.featureType, matcherType: params.matcherType, maxImageSize: params.maxImageSize },
@@ -552,6 +559,7 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
     matching,
     pairStats: plan.stats,
     sessions: reportSkeleton(),
+    solverVersion, jointControls,
     inputFingerprint: fingerprint,
     reusedWorkspace,
   }
@@ -561,7 +569,8 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
   for (const session of withFrames) {
     err = await step(
       `feature_extractor(${session.sessionId})`,
-      featureExtractorArgs(spelled, db, imagesDir, jointReaderArgs(`${listsDir}/${session.sessionId}.txt`, session.prior)),
+      [...featureExtractorArgs(spelled, db, imagesDir, jointReaderArgs(`${listsDir}/${session.sessionId}.txt`, session.prior)),
+        ...(jointControls.feature_extractor ?? [])],
     )
     if (err) return await finishJoint(manifestPath, { ...soFar, status: 'error', error: err }, 2, logs.join('\n'), started)
   }
@@ -570,9 +579,9 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
   if (plan.kind === 'pairs') {
     const pairsPath = `${work}/pairs.txt`
     await fs.writeFile(pairsPath, matchList)
-    err = await step('matches_importer', matchesImporterArgs(spelled, db, pairsPath))
+    err = await step('matches_importer', [...matchesImporterArgs(spelled, db, pairsPath), ...(jointControls.matches_importer ?? [])])
   } else {
-    err = await step('exhaustive_matcher', exhaustiveMatcherArgs(spelled, db))
+    err = await step('exhaustive_matcher', [...exhaustiveMatcherArgs(spelled, db), ...(jointControls.exhaustive_matcher ?? [])])
   }
   if (err) return await finishJoint(manifestPath, { ...soFar, status: 'error', error: err }, 2, logs.join('\n'), started)
 
@@ -589,7 +598,7 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
     }
   }
   await fs.mkdir(sparse, { recursive: true })
-  err = await step('mapper', mapperArgs(db, imagesDir, sparse))
+  err = await step('mapper', [...mapperArgs(db, imagesDir, sparse), ...(jointControls.mapper ?? [])])
   if (err) return await finishJoint(manifestPath, { ...soFar, status: 'error', error: err }, 2, logs.join('\n'), started)
 
   // By directory name, so the same models are always listed in the same order whatever order the listing gives them.
@@ -610,7 +619,7 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
   // Second pass, seeded from the largest first-pass model, for the reason in colmap_poses.ts's header. A session COLMAP
   // built as a model of its own may still attach here, so "did it join" is read from the model that comes out of this.
   await fs.mkdir(grown, { recursive: true })
-  const growErr = await step('mapper(grow)', growMapperArgs(db, imagesDir, largest.dir, grown))
+  const growErr = await step('mapper(grow)', [...growMapperArgs(db, imagesDir, largest.dir, grown), ...(jointControls.mapper ?? [])])
   const modelDir = growErr ? largest.dir : await bestOf(grown, largest.dir)
 
   const invalidModel = (error: string) =>
