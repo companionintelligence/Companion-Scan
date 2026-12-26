@@ -71,6 +71,7 @@ import { mountRoomView, type HomeViewHost, type HomeViewRoom, type MeasureView, 
 import { madeAt, madeState, makeRows, PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, walkWithoutPhotos, type InventoryThing, type MakeKind, type MakeRow } from '../project/room-model.ts'
 import { canDeletePlace, deletePlace, PLACE_KIND_BY_WORD, typeWord } from '../project/place-list.ts'
 import { ProjectStore } from '../project/project-store.ts'
+import { destinationCurrent, primeDestination } from '../shared/scan-destination.ts'
 import { readIfcExport, readServerStages, serverReport, type ServerStages } from '../shared/server-capabilities.ts'
 import { putPlaceChange, type PlaceUpdate } from '../project/place-write.ts'
 import { newRoomArea, withRoom } from '../project/new-room.ts'
@@ -12387,7 +12388,11 @@ async function removePlace(place: Project): Promise<void> {
       ? fetch(withAccessToken(path), { method, headers: noQueueHeaders() }).catch(() => null)
       : Promise.resolve(null)),
     // The marks this browser took for it and hasn't sent.
-    async () => { await store.open(); return await store.getPendingFrame(place.projectId) !== null },
+    async () => {
+      await store.open()
+      const owner = await primeDestination()
+      return !owner || await store.getPendingFrame(place.projectId) !== null || !destinationCurrent(owner)
+    },
   )
   if (!result.ok) {
     say({ message: placeNotDeletedText(place.name, result.reason), kind: 'err' })

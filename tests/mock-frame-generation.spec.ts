@@ -428,8 +428,10 @@ test.describe('replacing a Place\'s reference', () => {
           req.onsuccess = () => resolve(req.result)
           req.onerror = () => reject(req.error)
         })
+        // An open test server still has its own local calibration namespace.
+        const key = '@' + JSON.stringify([location.origin, null, null]) + ':' + projectId
         const row = await new Promise<{ replaces?: unknown; syncState?: string; expectedRevision?: number } | null>((resolve, reject) => {
-          const req = db.transaction('pendingFrame', 'readonly').objectStore('pendingFrame').get(projectId)
+          const req = db.transaction('pendingFrame', 'readonly').objectStore('pendingFrame').get(key)
           req.onsuccess = () => resolve((req.result ?? null) as { replaces?: unknown; syncState?: string; expectedRevision?: number } | null)
           req.onerror = () => reject(req.error)
         })

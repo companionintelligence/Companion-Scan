@@ -166,3 +166,18 @@ test('F64: a hit test whose frame never comes resolves null after the timeout', 
   t.mock.timers.tick(1_000)
   assert.equal(await pending, null)
 })
+
+test('F64: a synchronous WebXR end event during teardown cannot re-enter stop', async () => {
+  const session = fakeSession()
+  nextSession = session
+  session.end = async () => {
+    session.endCalls++
+    // IWER dispatches end inside end() before its promise resolves. Bound this
+    // mock so an unfixed provider fails on the call count without overflowing.
+    if (session.endCalls === 1) session.listeners.end[0]()
+  }
+  const provider = new WebXRProvider()
+  await provider.start(canvasWithoutWebGL()).catch(() => undefined)
+  assert.equal(session.endCalls, 1)
+  assert.equal(internals(provider).session, null)
+})

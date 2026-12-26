@@ -760,10 +760,13 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     // released the session before its GPU resources are torn down — end()'s
     // rejection (e.g. a session already ending elsewhere) is swallowed since
     // teardown should proceed regardless of how it settles.
-    const endPromise = this.session?.end().catch(() => {})
+    // A runtime can dispatch 'end' synchronously inside end(). Detach the
+    // session first so that event cannot start teardown again.
+    const session = this.session
+    this.session = null
+    const endPromise = session?.end().catch(() => {})
     if (endPromise) void endPromise.then(() => renderer?.dispose())
     else renderer?.dispose()
-    this.session = null
     this._trackingOnly = false
     this.hitTestSources = []
     this.hitTestGridState = 'idle'
