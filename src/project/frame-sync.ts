@@ -76,7 +76,7 @@
 import type { CalibrationReferencePhoto, Project, ProjectSpatialFrame } from '../world/types'
 import { placeAccess } from '../shared/place-access.ts'
 import { captureDestination, destinationCurrent, primeDestination, verifyDestination, type ScanDestination } from '../shared/scan-destination.ts'
-import { apiBase, apiUrl, captureSession, isNativeShell, shellSessionReady, shellSessionToken } from '../shared/api-base.ts'
+import { apiBase, apiUrl, captureSession, isNativeShell, sendNativeQueueRequest, shellSessionReady } from '../shared/api-base.ts'
 import { appLaunch } from '../shared/app-launch.ts'
 import { NO_QUEUE_HEADER, isQueuedOffline } from '../shared/offline-queue.ts'
 import { CHECK_PHOTO_ROLES, type FramePhotoRole, framePhotoPath, placeFrameRevision, referencePhotoPath, sameSpatialFrame } from '../world/spatial-frame.ts'
@@ -194,14 +194,11 @@ async function forFrameOwner(env: FrameSyncEnv, expected?: ScanDestination | nul
       }
       const headers = new Headers(init?.headers)
       headers.set('X-Scan-Owner', owner.subject === null ? 'none' : owner.subject === 'none' ? '%6Eone' : encodeURIComponent(owner.subject))
-      if (isNativeShell()) {
-        const token = shellSessionToken()
-        if (!token && (owner.subject !== null || owner.hubScope)) throw new Error('Sign in to send calibration')
-        headers.set('Authorization', token ? 'Bearer ' + token : '')
-      }
-      const response = await env.fetchFn(url.href, {
-        ...init, headers, redirect: 'error', ...(isNativeShell() ? { credentials: 'omit' as const } : {}),
-      })
+      const request = isNativeShell()
+        ? sendNativeQueueRequest(env.fetchFn, url.href, { ...init, headers }, owner.subject !== null || !!owner.hubScope)
+        : env.fetchFn(url.href, { ...init, headers, redirect: 'error' })
+      if (!request) throw new Error('Sign in to send calibration')
+      const response = await request
       if (!current()) throw new Error('Calibration account changed')
       return response
     },
