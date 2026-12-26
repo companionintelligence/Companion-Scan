@@ -65,10 +65,12 @@
     },
     "linux": {
       "deb": {
+        "desktopTemplate": "editor.desktop.hbs",
         "conflicts": ["companion-scan", "scan-editor"],
         "replaces": ["companion-scan", "scan-editor"]
       },
       "rpm": {
+        "desktopTemplate": "editor.desktop.hbs",
         "conflicts": ["companion-scan", "scan-editor"],
         "obsoletes": ["companion-scan", "scan-editor"]
       }
