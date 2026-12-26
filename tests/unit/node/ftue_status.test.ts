@@ -176,7 +176,7 @@ async function withGlobals(values: Record<string, unknown>, run: () => Promise<v
 }
 
 test('siteHasNoServer: a site whose /health is a 404 has none, unless a Scan server answered this phone there before', async () => {
-  const location = { origin: 'https://scan.ci.computer', protocol: 'https:', hostname: 'scan.ci.computer', port: '' }
+  const location = new URL('https://self-hosted.example')
   const answered = (origin: string) => ({ getItem: (key: string) => key === SERVER_ANSWERED_KEY ? JSON.stringify({ origin, at: 5 }) : null })
   const missing = (routes: Parameters<typeof fakeFetch>[0]) => siteHasNoServer(fakeFetch(routes).fetchFn)
   const notFound = { '/health': { status: 404, body: '<!doctype html>' } }
@@ -192,6 +192,25 @@ test('siteHasNoServer: a site whose /health is a 404 has none, unless a Scan ser
   })
   await withGlobals({ location, localStorage: answered('https://scan.example.ts.net') }, async () => {
     assert.equal(await missing(notFound), true, 'another server\'s answer doesn\'t count')
+  })
+})
+
+test('a cold offline launch on the static PWA keeps first run local and hides server-only controls', async () => {
+  const location = new URL('https://scan.ci.computer/?source=pwa')
+  const offline = fakeFetch({ '/health': 'throw' }).fetchFn
+  await withGlobals({ location, localStorage: { getItem: () => null } }, async () => {
+    assert.equal(await siteHasNoServer(offline), true, 'show No server here and skip the photo consent prompt')
+    const control = { hidden: false }
+    await hideWithoutServer(control, offline)
+    assert.equal(control.hidden, true)
+    assert.equal(await siteHasNoServer(fakeFetch({ '/health': { body: { status: 'ok' } } }).fetchFn), false)
+  })
+  const localStorage = { getItem: (key: string) => key === SERVER_ANSWERED_KEY ? JSON.stringify({ origin: location.origin, at: 5 }) : null }
+  await withGlobals({ location, localStorage }, async () => {
+    assert.equal(await siteHasNoServer(offline), false, 'keep a previously confirmed server through a network outage')
+    const control = { hidden: false }
+    await hideWithoutServer(control, offline)
+    assert.equal(control.hidden, false)
   })
 })
 
