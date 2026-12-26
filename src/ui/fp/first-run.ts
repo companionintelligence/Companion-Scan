@@ -565,7 +565,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
           h(doc, 'h2', 'fp-t-heading', {}, [WELCOME_COPY.heading]),
           signIn,
           h(doc, 'p', 'fp-t-secondary', {}, [WELCOME_COPY.signInNote]),
-          ...phonePairChoices(doc),
+          ...phonePairChoices(doc, undefined, undefined, openSignIn),
           type,
           noServer,
           simulationLink(doc, 'onboard-simulation'),
@@ -575,9 +575,9 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
   }
 
   // ── A02 ──
-  const openSignIn = (): void => {
+  const openSignIn = (noQr = false): void => {
     const page: PageHandle = openSignInPage({
-      doc,
+      doc, noQr,
       onConnected: (server) => showFirstRoom(server, page),
       onTypeAddress: () => openAddress(),
       onNoServer: () => openNoServer(),

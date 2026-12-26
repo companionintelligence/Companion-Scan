@@ -10,7 +10,7 @@
  * script runs, so plain node can test it.
  */
 import { isAndroidShell, isCapacitorShell, isDesktopShell, parseServerAddress } from '../shared/api-base.ts'
-import { isPicoHeadset } from '../shared/pico.ts'
+import { isHeadsetBundle, isPicoHeadset } from '../shared/pico.ts'
 
 /** The app this page runs in, or null for a browser. */
 export type AppShell = 'desktop' | 'ios' | 'android' | null
@@ -37,7 +37,7 @@ export function isAndroidXrBrowser(ua: string): boolean {
 export function headsetGuidance(doc: Document = globalThis.document): boolean {
   const ua = doc?.defaultView?.navigator?.userAgent ?? globalThis.navigator?.userAgent ?? ''
   if (isPicoHeadset(ua) || isAndroidXrBrowser(ua) || /\b(?:OculusBrowser|Quest[ _-]?[23]S?)\b/i.test(ua)) return true
-  return isAndroidShell() && doc?.querySelector?.('meta[name="scan-ar-runtime"]')?.getAttribute('content') === 'webxr'
+  return isHeadsetBundle(doc)
 }
 
 /** localhost:8787 resolves to the viewing device. Only a computer can host the gimbal service. */

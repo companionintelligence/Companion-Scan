@@ -65,6 +65,8 @@ export interface UploadHost {
   sent(result: UploadSent): void
   /** Film now's camera. Left out where this phone can't record a video. */
   film?: () => FilmCamera
+  /** Select existing media on headsets without trying to start a separate camera. */
+  headsetImport?: boolean
   wakeLock?: { start(): void, stop(): void }
   /** A chosen video's length in ms, or null when the phone can't read it. */
   videoLength?(file: File): Promise<number | null>
@@ -410,7 +412,10 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
 
   function render(): void {
     const off = host.canBuild() === false
-    const parts: HTMLElement[] = [h(doc, 'p', 'fp-t-body fp-upload-intro', { id: 'upload-intro' }, [words.intro])]
+    const intro = host.headsetImport && kind === 'video'
+      ? 'Choose a saved video that shows the floor, walls and ceiling. Include furniture from both sides.'
+      : words.intro
+    const parts: HTMLElement[] = [h(doc, 'p', 'fp-t-body fp-upload-intro', { id: 'upload-intro' }, [intro])]
     if (off) parts.push(h(doc, 'p', 'fp-upload-note', { id: 'upload-cant-build' }, [cantBuild(kind, server)]))
     if (!chosen) {
       const ways: HTMLButtonElement[] = []
@@ -436,7 +441,9 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
     parts.push(section(words.before), h(doc, 'ul', 'fp-upload-gives', { id: 'upload-gives' }, [
       lineItem('check', buildsLine(kind, server)),
       lineItem('x', UPLOAD_COPY.limit),
-      lineItem('footprints', host.canWalk() ? UPLOAD_COPY.walk : words.noWalk),
+      lineItem('footprints', host.headsetImport
+        ? 'If your headset has no file picker, import from a phone or computer connected to the same server.'
+        : host.canWalk() ? UPLOAD_COPY.walk : words.noWalk),
     ]))
 
     const held = busy || waiting

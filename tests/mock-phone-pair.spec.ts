@@ -1,6 +1,6 @@
 /** Real QR renderer and decoder with a synthetic camera. All pairing responses and sessions are local stand-ins. */
 import { expect, test, type Page } from '@playwright/test'
-import { PORTAL_SESSION_KEY, SCAN_SERVER_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
+import { PORTAL_ADDRESS_KEY, PORTAL_SESSION_KEY, SCAN_SERVER_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
 import { qrCodeSvg } from '../src/ui/qr-code'
 
 const SERVER = 'https://scan.example.invalid:18443'
@@ -572,3 +572,39 @@ for (const typed of [false, true]) {
     expect(sessions).toBe(0)
   })
 }
+
+test('a refused Welcome QR offers a separate Portal code without sending the invitation or restarting the camera', async ({ page }) => {
+  const portal = 'https://portal.example.invalid'
+  await page.routeWebSocket('**/*', () => {})
+  await page.addInitScript(({ key, portal }) => {
+    localStorage.setItem(key, portal)
+    Object.assign(window, { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: {} } })
+  }, { key: PORTAL_ADDRESS_KEY, portal })
+  await syntheticCamera(page, SERVER + '/pair.html#' + INVITE)
+  await page.route(SERVER + '/**', route => route.fulfill({ status: 401, json: {} }))
+  const approvals: string[] = []
+  await page.route(portal + '/**', route => {
+    if (!route.request().url().endsWith('/api/auth/device/code')) return route.abort()
+    approvals.push(route.request().postData() ?? '')
+    return route.fulfill({ json: {
+      device_code: 'new-portal-grant', user_code: 'WDJBMJHT', expires_in: 300,
+      verification_uri: portal + '/device', verification_uri_complete: portal + '/device?user_code=WDJBMJHT',
+    } })
+  })
+  await page.goto('/?mock=xr8&firstrun=welcome')
+  await page.locator('.fp-welcome').getByRole('button', { name: 'Scan sign-in QR' }).tap()
+  const dialog = page.getByRole('dialog', { name: 'Sign in with a QR code' })
+  await dialog.getByRole('button', { name: 'Continue' }).tap()
+  await expect(dialog.getByRole('alert')).toContainText('Companion Account')
+  await expect(page.locator('body')).toHaveAttribute('data-camera', 'ended')
+  expect(approvals).toHaveLength(0)
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => { document.body.dataset['camera'] = 'reopened'; throw new Error('Unexpected camera') }
+  })
+  await dialog.getByRole('button', { name: 'Sign in with Companion Account' }).tap()
+  await expect(page.locator('.fp-signin-code')).toHaveText('WDJB-MJHT')
+  expect(approvals).toHaveLength(1)
+  expect(approvals[0]).not.toContain(INVITE)
+  expect(await page.evaluate(key => localStorage.getItem(key), SCAN_SERVER_KEY)).toBeNull()
+  await expect(page.locator('body')).toHaveAttribute('data-camera', 'ended')
+})

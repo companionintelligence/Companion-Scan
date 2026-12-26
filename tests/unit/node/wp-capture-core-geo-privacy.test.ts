@@ -278,6 +278,46 @@ test('a no is saved too, and a second question while the card is up waits for th
   assert.equal(savedGeocodeAnswer(storage, addressLookupHost(DIRECT)), false)
 })
 
+test('concurrent direct and Hub lookups cannot share an answer on the same page', async () => {
+  for (const [first, next] of [[DIRECT, THROUGH_HUB], [THROUGH_HUB, DIRECT]] as const) {
+    const doc = fakeDocument()
+    const page = pageGeocodeConsent({ storage: memoryStorage(), document: doc })
+    const shown = page.ask(first)
+    const queued = page.ask(next)
+    const duplicate = page.ask(next)
+    assert.equal(doc.body.children.length, 1)
+    assert.ok(cardOf(doc)?.text().includes(geocodeConsentText(first)))
+    buttonOf(doc, GEOCODE_CONSENT_YES)!.click()
+    assert.equal(await shown, true)
+    assert.equal(page.answer(next), null, 'the first yes must not authorize a different route')
+    assert.equal(doc.body.children.length, 1)
+    assert.ok(cardOf(doc)?.text().includes(geocodeConsentText(next)))
+    buttonOf(doc, GEOCODE_CONSENT_NO)!.click()
+    assert.equal(await queued, false)
+    assert.equal(await duplicate, false)
+    assert.equal(page.answer(next), false)
+    assert.equal(cardOf(doc), null)
+  }
+})
+
+test('changing route during the question asks about the current destination without another GPS fix', async () => {
+  const doc = fakeDocument()
+  const page = pageGeocodeConsent({ storage: memoryStorage(), document: doc })
+  const geo = new GeoTracker({ geocodeConsent: page, addressLookup: DIRECT }) as unknown as Tracker
+  geo._applyPosition(at())
+  const shown = geo._askAboutAddresses()
+  await Promise.resolve()
+  geo.setAddressLookup(THROUGH_HUB)
+  buttonOf(doc, GEOCODE_CONSENT_YES)!.click()
+  await shown
+  await Promise.resolve()
+  assert.deepEqual(addressAnswer(geo), {})
+  assert.ok(cardOf(doc)?.text().includes(geocodeConsentText(THROUGH_HUB)))
+  buttonOf(doc, GEOCODE_CONSENT_NO)!.click()
+  assert.equal(await geo._askAboutAddresses(), false)
+  assert.deepEqual(addressAnswer(geo), { geoAddressLookup: false })
+})
+
 test('no page to ask on answers no and saves nothing; blocked storage reads as not asked', async () => {
   const storage = memoryStorage()
   const page = pageGeocodeConsent({ storage, document: null })

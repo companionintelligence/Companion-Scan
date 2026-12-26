@@ -220,6 +220,7 @@ import { helperPlace } from './shared/place-link.ts'
 import { signInHref } from './shared/sign-in-link.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
 import { checkServer } from './ui/server-setting.ts'
+import { headsetImportsOnly } from './shared/pico.ts'
 import { appShell, headsetGuidance, isPicoHeadset, picoBrowserUrl } from './ui/platform-advice.ts'
 import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, TRIPOD_SEEN_KEY, UPLOADED_TAGS_KEY, WALK_ENDED_SESSION_KEY } from './shared/storage-keys'
 import { foldedTagScans, keptFactsLine, sendTagEdit, tagEditOf, UploadedTags, type TagChange, type TagEditSender } from './scene/uploaded-tags.ts'
@@ -431,7 +432,8 @@ async function main() {
     else if (!readOnlyScanner) open()
   }
   homeWays.upload = (kind) => openWay(() => openUpload(kind))
-  homeWays.tripod = () => openWay(openTripod)
+  // Old links and a paused phone session must not open a headset's regular Android camera.
+  homeWays.tripod = () => openWay(headsetImportsOnly() ? showWays : openTripod)
   // A way round a walk that could not start, asked for on the page before this one (A32).
   if (openFirst?.open === 'tripod') homeWays.tripod()
   else if (openFirst?.open === 'video' || openFirst?.open === 'photos') homeWays.upload(openFirst.open)
@@ -1144,7 +1146,7 @@ async function main() {
       canBuild: () => serverBuildsRooms,
       canWalk: liveHere,
       sent: ({ place, areaId, answer }) => { void showSent(place, areaId, answer.warning) },
-      ...(canFilm() ? { film: filmCamera } : {}),
+      ...(headsetImportsOnly() ? { headsetImport: true } : canFilm() ? { film: filmCamera } : {}),
       videoLength: (file) => readVideoLength(document, file),
     })
     if (!appHasNoServer()) {
@@ -3834,7 +3836,7 @@ async function main() {
     startSpent = true
     if (verdict.problem === 'no-live') {
       // Replace the tentative support probe with what happened on the headset.
-      if (isPicoHeadset(navigator.userAgent)) applyPreflightToStartScreen(verdict)
+      if (headsetImportsOnly()) applyPreflightToStartScreen(verdict)
       else setStartButtonState('unavailable', verdict.headline)
     }
     // Caught live 2026-08-26 on an XREAL companion device: navigator.xr
@@ -5535,7 +5537,7 @@ function mountHomePage(): void {
   }
   homeWays.connect = connect
   home = mountHome(document, container, startButton, {
-    ...(isPicoHeadset(navigator.userAgent) ? { picoOptions: () => showCantStart('no-live') } : {}),
+    ...(headsetImportsOnly() ? { picoOptions: () => showCantStart('no-live') } : {}),
     // Settings (A31, 0005). Help and tips there opens today's overlay.
     settings: () => { openHomeSettings() },
     sharedRoom: helperProjectId !== null || isGuestLink(document) ? undefined : () => homeWays.sharedRoom('room'),
@@ -5734,7 +5736,7 @@ function showCantStart(problem: StartProblem): void {
       ? () => { void plugin.openSettings?.().catch((error: unknown) => console.warn('[main] settings:', error)) }
       : null
     const back = (): void => {
-      if (problem !== 'camera' || document.visibilityState !== 'visible') return
+      if (pico || problem !== 'camera' || document.visibilityState !== 'visible') return
       void cameraAllowed().then((allowed) => { if (allowed && cantStart === page) tryAgain() })
     }
     const round = (open: OpenFirst, run: () => void) => (): void => {
@@ -5746,11 +5748,12 @@ function showCantStart(problem: StartProblem): void {
       run()
     }
     const shell = appShell()
-    const pico = problem === 'no-live' && isPicoHeadset(navigator.userAgent)
+    const pico = headsetImportsOnly()
     const page = openCantStart(document, {
       problem,
       shell,
       ...(pico ? { pico: {
+        browser: isPicoHeadset(navigator.userAgent) ? 'PICO Browser' : 'the headset browser',
         url: picoBrowserUrl(shell, apiBase()),
         open: shell === 'android' ? systemBrowser() : null,
         connect: () => { page.close(); homeWays.connect?.() },
