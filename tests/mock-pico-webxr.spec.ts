@@ -74,12 +74,33 @@ async function importMedia(page: Page, kind: 'video' | 'photos') {
   expect(await page.evaluate(() => Reflect.get(window, 'cameraRequests'))).toBe(0)
 }
 
+// The local test server need not have a reconstruction model installed.
+// Exercise both outcomes explicitly instead of racing its capability reply.
+async function reconstruction(page: Page, status: 'ready' | 'missing') {
+  await page.route('**/capabilities?versions=0', route => route.fulfill({
+    json: { pipelines: [{ id: 'lingbot-map-reconstruct', status }] },
+  }))
+}
+
 test('PICO Browser keeps media imports available after an AR rejection without reopening the camera', async ({ page }) => {
+  await reconstruction(page, 'ready')
   await noRegularCamera(page)
   await openScanner(page, false)
   await expect(page.locator('#home-way-tripod')).toHaveCount(0)
   await page.locator('#cant-start-video').click()
   await importMedia(page, 'video')
+})
+
+test('PICO Browser explains a missing reconstruction worker before choosing a video', async ({ page }) => {
+  await reconstruction(page, 'missing')
+  await noRegularCamera(page)
+  await openScanner(page, false)
+  await page.locator('#cant-start-video').click()
+  await expect(page.locator('#upload-cant-build')).toContainText("can't build rooms from a video yet")
+  await expect(page.locator('#upload-choose')).toBeDisabled()
+  await expect(page.locator('#upload-film')).toHaveCount(0)
+  await expect(page.locator('#upload-gives')).toHaveCount(0)
+  expect(await page.evaluate(() => Reflect.get(window, 'cameraRequests'))).toBe(0)
 })
 
 for (const [failure, problem] of [['NotReadableError', 'didnt-start'], ['NotAllowedError', 'camera']] as const) {
