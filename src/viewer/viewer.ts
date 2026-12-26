@@ -71,7 +71,7 @@ import { mountRoomView, type HomeViewHost, type HomeViewRoom, type MeasureView, 
 import { madeAt, madeState, makeRows, PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, walkWithoutPhotos, type InventoryThing, type MakeKind, type MakeRow } from '../project/room-model.ts'
 import { canDeletePlace, deletePlace, PLACE_KIND_BY_WORD, typeWord } from '../project/place-list.ts'
 import { ProjectStore } from '../project/project-store.ts'
-import { captureDestination, destinationCurrent, placeOwnerHeaders, primeDestination } from '../shared/scan-destination.ts'
+import { destinationCurrent, placeOwnerHeaders, primeDestination } from '../shared/scan-destination.ts'
 import { readIfcExport, readServerStages, serverReport, type ServerStages } from '../shared/server-capabilities.ts'
 import { putPlaceChange, type PlaceUpdate } from '../project/place-write.ts'
 import { newRoomArea, withRoom } from '../project/new-room.ts'
@@ -446,6 +446,9 @@ const opening = createPlaceOpening(() => openingChanged())
 if (!DESK_ON) opening.end()
 /** The place whose record `world` holds. A switch to another place leaves it null until that one's record is in. */
 let placeRead: string | null = null
+// Start identity discovery with the scene read. A fresh browser editor has no
+// scanner session cache, and a cookie can change in another tab before Save.
+let placeWriteScope: { current: () => boolean; owner: ReturnType<typeof primeDestination> } | null = null
 const accessToken = accessTokenFrom(location.search)
 const openRoomFile = document.getElementById('open-room-file')
 if (accessToken) openRoomFile?.remove()
@@ -1999,6 +2002,7 @@ async function loadWorldProject(): Promise<void> {
     if (isNativeShell()) await shellSessionReady()
     if (gen !== worldGen) return
     const readSession = captureSession()
+    const writeScope = { current: capturePlaceRequest(), owner: primeDestination() }
     const [loadedWorld, locations, projects] = await Promise.all([
       fetchJson<WorldProject>(activeWorldUrl()),
       fetchJson<ProjectLocationEntry[]>('/project-locations').catch(() => null),
@@ -2020,6 +2024,7 @@ async function loadWorldProject(): Promise<void> {
       setMay(mayFromLink(loadedWorld.members ?? [], accessToken))
     }
     currentProject = projects.find(project => project.projectId === activeProjectId) ?? null
+    placeWriteScope = writeScope
     placeRead = activeProjectId
     companionSession = readSession
     companionLoaded = gen
@@ -11369,8 +11374,15 @@ async function sendPlace(change: (base: Project) => Project, again: boolean): Pr
   const { access, ...kept } = place
   // A second login may also edit this project. Keep both writes and the reply
   // with the login that made the change, including a removal with no retry.
-  const current = capturePlaceRequest()
-  const headers = { 'Content-Type': 'application/json', ...placeOwnerHeaders(captureDestination()) }
+  const scope = placeWriteScope
+  if (!scope || !scope.current()) return REFUSED_COPY
+  const owner = await scope.owner
+  const current = () => scope === placeWriteScope && scope.current()
+  if (!current()) return REFUSED_COPY
+  // An explicit share link can work without a Scan account. Otherwise an
+  // unknown identity must never authorize a write as a signed-in user.
+  const expected: Record<string, string> = owner ? placeOwnerHeaders(owner) : accessToken ? {} : { 'X-Scan-Owner': 'none' }
+  const headers = { 'Content-Type': 'application/json', ...expected }
   const send = async (update: PlaceUpdate): Promise<Response | null> => {
     if (!current()) return null
     return fetch(withAccessToken(`/projects/${encodeURIComponent(place.projectId)}`), {

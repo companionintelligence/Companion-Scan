@@ -556,6 +556,8 @@ test('a setting\'s save is refused for good by a 4xx other than 408, 409 and 429
 /** sendPlace with a stand-in server answering each write with the next of `statuses` (null: no answer). */
 async function placeSent(statuses: Array<number | null>, hooks: {
   retry?: boolean
+  owner?: string | null
+  link?: boolean
   current?: () => boolean
   sent?: (init: RequestInit) => void
   read?: () => void
@@ -569,8 +571,8 @@ async function placeSent(statuses: Array<number | null>, hooks: {
     ${topLevel('async function sendPlace')}
     return sendPlace`, {
     start: place(),
-    capturePlaceRequest: () => hooks.current ?? (() => true),
-    captureDestination: () => 'first',
+    placeWriteScope: { current: hooks.current ?? (() => true), owner: Promise.resolve(hooks.owner === undefined ? 'first' : hooks.owner) },
+    accessToken: hooks.link ? 'share' : null,
     placeOwnerHeaders: (owner: string) => ({ 'X-Scan-Owner': owner }),
     fetch: async (_url: string, init: RequestInit) => {
       hooks.sent?.(init)
@@ -624,6 +626,16 @@ test('a delayed editor Place write cannot retry or repaint a namesake after an a
     sent: (init) => { calls.push(new Headers(init.headers).get('X-Scan-Owner')) },
   }), null)
   assert.deepEqual(calls, ['first', 'first'])
+})
+
+test('fresh browser editors bind writes to the scene read, preserving accountless share links', async () => {
+  assert.match(topLevel('async function loadWorldProject'), /owner: primeDestination\(\)[\s\S]+fetchJson<Project\[\]>\('\/projects'\)[\s\S]+placeWriteScope = writeScope/)
+  const calls: Array<string | null> = []
+  for (const link of [false, true]) await placeSent([200], {
+    owner: null, link, sent: (init) => { calls.push(new Headers(init.headers).get('X-Scan-Owner')) },
+  })
+  assert.deepEqual(calls, ['none', null])
+  assert.equal(await placeSent([200], { current: () => false, sent: () => assert.fail('a changed login sent a write') }), REFUSED_COPY)
 })
 
 test('a place setting the server refuses for good says so, and one that may go through later asks for another try', async () => {
