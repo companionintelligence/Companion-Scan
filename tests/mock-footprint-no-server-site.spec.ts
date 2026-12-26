@@ -12,7 +12,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { FIRST_ROOM_COPY } from '../src/ui/fp/first-run'
 import { SERVER_PROBLEM_COPY, serverProblemText } from '../src/ui/fp/problem-copy'
 import { SETTINGS_COPY } from '../src/ui/fp/settings-copy'
-import { KEYFRAME_CONSENT_KEY, ONBOARDING_KEY, SERVER_ANSWERED_KEY } from '../src/shared/storage-keys'
+import { KEYFRAME_CONSENT_KEY, ONBOARDING_KEY, SCAN_OUTBOX_DB_NAME, SERVER_ANSWERED_KEY } from '../src/shared/storage-keys'
 import { saveWalk } from './support/finish.ts'
 
 test.use({
@@ -46,6 +46,39 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 const card = (page: Page) => page.locator('.fp-home-banner')
+
+test('a model the browser cannot clone leaves no empty scan and the same walk can be saved again', async ({ page }) => {
+  test.setTimeout(90_000)
+  const asked = await staticSite(page, 404)
+  await page.goto('/?mock=xr8&firstrun=1')
+  await page.getByRole('button', { name: 'Start scanning' }).click()
+  await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
+  await page.evaluate((outbox) => {
+    const add = IDBObjectStore.prototype.add
+    IDBObjectStore.prototype.add = function (...args) {
+      if (this.transaction.db.name === outbox && this.name === 'bodies') {
+        IDBObjectStore.prototype.add = add
+        // The row request is pending. Let the browser itself throw DataCloneError on the body.
+        return add.call(this, { ...args[0], uncloneable: () => {} })
+      }
+      return add.apply(this, args)
+    }
+  }, SCAN_OUTBOX_DB_NAME)
+  const sheet = await saveWalk(page, { name: 'Study' })
+  await expect(sheet.getByRole('button', { name: 'Keep the scan open' })).toBeVisible({ timeout: 30_000 })
+  const saved = () => page.evaluate(async (url) => {
+    const { indexedDbOutboxStore } = await import(/* @vite-ignore */ url) as typeof import('../src/capture/scan-outbox-page.ts')
+    const store = indexedDbOutboxStore(indexedDB)
+    const scans = (await store.list()).filter(row => !row.autoSaved)
+    return Promise.all(scans.map(async row => new TextDecoder().decode((await store.body(row.localId))?.glb.slice(0, 4))))
+  }, '/src/capture/scan-outbox-page.ts')
+  expect(await saved()).toEqual([])
+  await sheet.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(sheet).toContainText("It's kept on this phone", { timeout: 30_000 })
+  await page.reload()
+  expect(await saved()).toEqual(['glTF'])
+  expect(asked.filter(path => path.startsWith('POST '))).toEqual([])
+})
 
 for (const status of [404, 405]) test.describe('a site without a server · ' + status, () => {
   test.setTimeout(120_000)
