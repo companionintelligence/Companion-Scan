@@ -284,6 +284,7 @@ const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 const walk = (z: number, yawDeg = 0) => (i: number) => ({ x: i * 0.3, y: 1.5, z, yawDeg })
 
 interface StubModels {
+  invalidImage?: 'name' | 'camera'
   /** Which first-pass model an image registers in (0, 1, ...), or null for none. */
   firstPass?: (name: string) => number | null
   /** Registers in the grown model. Default: the images of first-pass model 0. */
@@ -329,6 +330,8 @@ function stubColmap(models: StubModels = {}, failWhen?: (args: string[]) => stri
           cam: camOf(name),
           name,
         }))
+        if (images[0] && models.invalidImage === 'name') images[0].name = 'sess-not-offered/kf-00000.jpg'
+        if (images[0] && models.invalidImage === 'camera') images[0].cam = 777
         await fs.writeFile(`${dir}/images.bin`, encodeImagesBin(images))
         await fs.writeFile(`${dir}/cameras.bin`, encodeCamerasBin(cameras))
         await fs.writeFile(`${dir}/points3D.bin`, encodePoints3DBin(500, 0.4))
@@ -996,6 +999,53 @@ test('a missing COLMAP is a skip, as for one session', async () => {
     assertEquals(result.status, 'skipped')
     assert(result.manifest.skippedReason?.includes('no-such-colmap'))
     assert(result.manifest.remediation?.includes('COLMAP_BIN'))
+  } finally {
+    await tidy(dir)
+  }
+})
+
+test('joint poses reject unoffered images and references outside the camera table', async () => {
+  for (const invalidImage of ['name', 'camera'] as const) {
+    const dir = await makeTempDir()
+    try {
+      const a = await writeSession(`${dir}/sessions`, { id: 'sess-aaaa', frames: 5, pose: walk(0) })
+      const b = await writeSession(`${dir}/sessions`, { id: 'sess-bbbb', frames: 5, pose: walk(1) })
+      const outDir = `${dir}/joint`
+      const result = await runColmapJointPoses({
+        outDir,
+        sessions: [a, b].map(sessionDir => ({ sessionDir })),
+        colmapBin: process.execPath,
+        _spawn: stubColmap({ invalidImage }).spawn,
+      })
+      assertEquals(result.status, 'error')
+      assert(result.manifest.error?.includes(invalidImage === 'name' ? 'unoffered' : 'camera'), result.manifest.error)
+      assert(!(await fs.readdir(outDir)).includes('colmap.poses.json'))
+    } finally {
+      await tidy(dir)
+    }
+  }
+})
+
+test('joint poses are withheld when a participating image changed during mapping', async () => {
+  const dir = await makeTempDir()
+  try {
+    const a = await writeSession(`${dir}/sessions`, { id: 'sess-aaaa', frames: 5, pose: walk(0) })
+    const b = await writeSession(`${dir}/sessions`, { id: 'sess-bbbb', frames: 5, pose: walk(1) })
+    const stub = stubColmap()
+    const outDir = `${dir}/joint`
+    const result = await runColmapJointPoses({
+      outDir,
+      sessions: [a, b].map(sessionDir => ({ sessionDir })),
+      colmapBin: process.execPath,
+      _spawn: async (bin, args) => {
+        const status = await stub.spawn(bin, args)
+        if (args[0] === 'mapper') await fs.appendFile(`${a}/${frameName(0)}`, 'changed')
+        return status
+      },
+    })
+    assertEquals(result.status, 'error')
+    assert(result.manifest.error?.includes('keyframes changed'), result.manifest.error)
+    assert(!(await fs.readdir(outDir)).includes('colmap.poses.json'))
   } finally {
     await tidy(dir)
   }

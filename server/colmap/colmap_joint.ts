@@ -613,7 +613,14 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
   const growErr = await step('mapper(grow)', growMapperArgs(db, imagesDir, largest.dir, grown))
   const modelDir = growErr ? largest.dir : await bestOf(grown, largest.dir)
 
-  const images = parseImagesBin(await readBytes(`${modelDir}/images.bin`))
+  const invalidModel = (error: string) =>
+    finishJoint(manifestPath, { ...soFar, status: 'error', error }, 2, logs.join('\n'), started)
+  let images: ReturnType<typeof parseImagesBin>
+  try {
+    images = parseImagesBin(await readBytes(`${modelDir}/images.bin`))
+  } catch {
+    return await invalidModel('invalid COLMAP image data')
+  }
   if (images.length === 0) {
     return await finishJoint(manifestPath, { ...soFar, status: 'error', error: 'model contains no registered images' }, 2, logs.join('\n'), started)
   }
@@ -629,6 +636,8 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
   let cameras: ColmapCamera[] = []
   try {
     cameras = parseCamerasBin(await readBytes(`${modelDir}/cameras.bin`), true)
+    const ids = new Set(cameras.map(camera => camera.cameraId))
+    if (images.some(image => !ids.has(image.cameraId))) return await invalidModel('unknown COLMAP camera')
   } catch (error) {
     if (!isNotFound(error)) return await finishJoint(manifestPath, { ...soFar, status: 'error', error: 'invalid COLMAP camera data' }, 2, logs.join('\n'), started)
   }
@@ -638,6 +647,8 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
   const offeredNames = new Map<string, string[]>(
     withFrames.map((session) => [session.sessionId, session.kept.map((frame) => frameKey(session.sessionId, frame.file))]),
   )
+  const allowed = new Set([...offeredNames.values()].flat())
+  if (images.some(image => !allowed.has(image.name))) return await invalidModel('unoffered COLMAP image')
   const finalNames = new Set(images.map((image) => image.name))
   const counts = countSessionModels(offeredNames, finalNames, firstPass.map((model) => model.names))
   const reports: JointSessionReport[] = []
@@ -667,6 +678,13 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
     })
   }
 
+  // Recheck the participating bytes even when the mapper ran on links or a copied workspace.
+  const snapshots = new Map(sessionFingerprints.map(s => [s.id, s.frames]))
+  for (const session of withFrames) {
+    const names = session.kept.map(frame => frame.file)
+    const now = await frameFingerprint(session.sessionDir, names).catch(() => null)
+    if (now !== snapshots.get(session.sessionId)) return await invalidModel('joint keyframes changed during solve')
+  }
   const posesPath = `${outDir}/colmap.poses.json`
   await writeWhole(posesPath, JSON.stringify(buildJointPosesJson(images, lenses), null, 2))
 

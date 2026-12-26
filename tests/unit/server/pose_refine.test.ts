@@ -538,14 +538,21 @@ test('a session in an arbitrary unit, and one with no capture poses, are skipped
   }, { record: { pose: null } })
 })
 
-test('a COLMAP step that fails is an error that keeps nothing: no poses, no work folder', async () => {
+test('a failed or cancelled retry leaves the accepted refinement intact and clears scratch files', async () => {
   await withSession(async ({ sessionDir, run }) => {
     await run()
+    const poses = `${sessionDir}/${POSE_REFINE_POSES_FILE}`
+    const previous = await fs.readFile(poses, 'utf8')
     const { result } = await run({ failOn: { command: 'bundle_adjuster', stderr: 'E ceres gave up' } })
     assertEquals([result.status, result.exitCode], ['error', 2])
     assertStringIncludes(result.manifest.error!, 'bundle_adjuster(1) failed')
     assertStringIncludes(result.manifest.error!, 'ceres gave up')
-    assertFalse(await exists(`${sessionDir}/${POSE_REFINE_POSES_FILE}`))
+    assertEquals(await fs.readFile(poses, 'utf8'), previous)
+    const cancelled = await run({}, { signal: AbortSignal.abort() })
+    assertEquals(cancelled.result.status, 'error')
+    assertEquals(await fs.readFile(poses, 'utf8'), previous)
+    const loaded = await loadRefinedPoses(sessionDir)
+    assert(loaded.ok && loaded.set.seedCloudPath !== null)
     assertFalse(await exists(`${sessionDir}/${POSE_REFINE_WORK_DIR}`))
   })
 })

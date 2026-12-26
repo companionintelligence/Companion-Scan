@@ -29,7 +29,8 @@
  *
  * It never writes `keyframes.jsonl`, `colmap.poses.json` or anything else a reconstruction reads by default. An accepted
  * run writes `pose-refine.poses.json` beside them, and only a trainer asked for it reads that
- * ({@link loadRefinedPoses}). A refused, skipped or failed run leaves no refined poses behind.
+ * ({@link loadRefinedPoses}). A refused solve invalidates the previous answer.
+ * A cancelled or failed retry keeps the previous poses subject to the input fingerprint.
  *
  * ## The lens
  *
@@ -899,6 +900,7 @@ export async function runPoseRefine(opts: PoseRefineRunOptions): Promise<PoseRef
   const spelled = spellParams(params, colmapOptions.spelling)
 
   try {
+    opts.signal?.throwIfAborted()
     const records = await readKeyframes(sessionDir)
     const sizes = new Map<string, { width: number; height: number }>()
     for (const file of new Set(records.map((record) => record.file))) {
@@ -942,9 +944,6 @@ export async function runPoseRefine(opts: PoseRefineRunOptions): Promise<PoseRef
       }, 0)
     }
     base.matching = { pairCount: pairing.pairs.length }
-
-    // From here the answer is being computed again, so an earlier one goes: it must not outlive a run that refuses.
-    await removeOutputs(sessionDir)
 
     const work = `${sessionDir}/${POSE_REFINE_WORK_DIR}`
     await fs.rm(work, { recursive: true, force: true })
@@ -1034,7 +1033,9 @@ export async function runPoseRefine(opts: PoseRefineRunOptions): Promise<PoseRef
         lens,
         thresholds,
       })
+      opts.signal?.throwIfAborted()
       if (!evaluation.accepted) {
+        await removeOutputs(sessionDir)
         return await finish({
           status: 'ok',
           decision: 'refused',
@@ -1093,7 +1094,6 @@ export async function runPoseRefine(opts: PoseRefineRunOptions): Promise<PoseRef
       await fs.rm(work, { recursive: true, force: true })
     }
   } catch (e) {
-    await removeOutputs(sessionDir).catch(() => {})
     return await finish({ error: e instanceof Error ? e.message : String(e) }, 2)
   }
 }

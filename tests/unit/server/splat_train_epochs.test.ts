@@ -101,6 +101,11 @@ test('a cloudless or interrupted replacement cannot attach the previous solver s
     await fs.writeFile(cloud, 'second')
     assertEquals((await buildBrushDataset({ sessionDir: dir })).seedPlyPath, undefined)
     await rejects(() => fs.stat(paired.seedPlyPath!), { code: 'ENOENT' })
+    // On the first replacement after upgrade the old JSON has no digest.
+    await fs.writeFile(`${dir}/colmap.poses.json`, JSON.stringify({ frames }))
+    const legacy = await buildBrushDataset({ sessionDir: dir })
+    assertEquals(legacy.frameCount, 4)
+    assertEquals(legacy.seedPlyPath, undefined)
     await save(null)
     assertEquals((await buildBrushDataset({ sessionDir: dir })).seedPlyPath, undefined)
   })

@@ -510,7 +510,10 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
   // transforms.json names it.
   await fs.rm(`${datasetDir}/sparse_pc.ply`, { force: true })
   const seedHash = refinedFrames > 0 ? refined?.seedSha256 : solved?.seedSha256
-  if (seedCloud && seedHash !== null) {
+  // Pre-digest COLMAP poses remain useful, but their cloud may be a newer solve whose
+  // pose document was never committed. LingBot has its own existing seed policy.
+  const allowUnbound = !refinedFrames && solved?.source === 'lingbot-map.poses.json'
+  if (seedCloud && seedHash !== null && (allowUnbound || seedHash !== undefined)) {
     try {
       const plyBytes = await readBytes(seedCloud)
       // Check the actual bytes copied, even if a new solve started after the pose file was read.
