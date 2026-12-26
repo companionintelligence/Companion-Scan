@@ -202,7 +202,7 @@ import { walkLiveRoom } from './rtc/live-room.ts'
 import { registerPWA } from './pwa'
 import { installPageUploadQueue, RETRY_HELD_EVENT, type QueueNotice } from './page-upload-queue.ts'
 import { PLACE_ACCESS_ENDED, legacyWalkAccess } from './shared/place-access.ts'
-import { startDestination, verifyDestination, destinationCurrent, captureDestination, primeDestination, type ScanDestination } from './shared/scan-destination.ts'
+import { localCaptureOwner, startDestination, verifyDestination, destinationCurrent, captureDestination, primeDestination, type ScanDestination } from './shared/scan-destination.ts'
 import { addBoundRoom, openScanOutbox } from './capture/scan-outbox-page.ts'
 import { forgetWalks, type ForgetOptions } from './capture/walk-records.ts'
 import { sayFramesFromBeforeLaunch, showQueueNotice } from './ui/queue-notice.ts'
@@ -230,7 +230,7 @@ import { formatPoseDelta, poseDelta } from './capture/pose-delta'
 import { installProbeLog } from './capture/probe-log'
 import { SweepCamera } from './capture/sweep-camera'
 import { sweepEndNotice } from './capture/sweep-cadence'
-import { restoreTripodCapture, tripodOwner } from './capture/tripod-persistence'
+import { restoreTripodCapture } from './capture/tripod-persistence'
 import {
   deviceFromProbe,
   resolveCapture,
@@ -766,9 +766,9 @@ async function main() {
   }
   store.guardHistory(
     () => appHasNoServer() || captureDestination() ? Promise.resolve() : primeDestination(),
-    destinationCurrent,
-    () => appHasNoServer() || captureDestination()?.subject === null
-      || (!captureDestination() && !captureSession().signed && legacyWalkAccess()),
+    (destination) => !!localCaptureOwner(destination, captureSession().signed) && destinationCurrent(destination),
+    () => appHasNoServer() || (!captureSession().signed && (captureDestination()?.subject === null
+      || (!captureDestination() && legacyWalkAccess()))),
   )
   await store.open()
   // Continue the last scan rather than silently starting empty. Without this a
@@ -905,7 +905,7 @@ async function main() {
       // A27f: a tripod capture kept on this phone shows as Carry on under Look around in 3D.
       tripodKept: async () => {
         if (headsetImportsOnly() || appHasNoServer()) return 0
-        const owner = tripodOwner(await primeDestination(), captureSession().signed)
+        const owner = localCaptureOwner(await primeDestination(), captureSession().signed)
         if (!owner) return 0
         const kept = await loadTripodCapture(owner)
         if (!destinationCurrent(owner)) return 0
@@ -1132,7 +1132,7 @@ async function main() {
     const epoch = ++tripodEpoch
     // A cookie can change in another tab. Capture one owner at entry, including
     // for final writes when closing. Never turn an identity failure into guest access.
-    const owner = tripodOwner(await startDestination(), captureSession().signed)
+    const owner = localCaptureOwner(await startDestination(), captureSession().signed)
     if (epoch !== tripodEpoch) return
     if (!owner || !destinationCurrent(owner)) {
       showToast(document, { message: 'Reconnect to your Scan server to open Tripod. Saved photos stay on this device.', kind: 'warn' })
@@ -3929,7 +3929,7 @@ async function main() {
   // This page's SLAM frame begins here. Everything the store saves from now on carries this run's id, and
   // what it held before (a resumed session, a loaded one) is another run's: stored, not shown, not exported.
   walkDestination = startDestination()
-  store.bindWalk(appHasNoServer() ? undefined : captureDestination(), walkDestination)
+  store.bindWalk(appHasNoServer() ? undefined : localCaptureOwner(captureDestination(), captureSession().signed), walkDestination)
   store.startArRun()
   followRoomScene()
   // Only now is the start screen no longer the user's way out: AR is running,

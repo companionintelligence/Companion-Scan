@@ -17,6 +17,12 @@ export interface ScanDestination {
   subject: string | null
 }
 
+// Scan behind a Hub can accept uploads with no inner account. That transport
+// permission cannot bind private, interrupted work to a shared local guest.
+export function localCaptureOwner(destination: ScanDestination | null, signed: boolean): ScanDestination | null {
+  return signed && destination?.subject === null ? null : destination
+}
+
 type Runtime = {
   origin(): string | null
   ready(): Promise<void>

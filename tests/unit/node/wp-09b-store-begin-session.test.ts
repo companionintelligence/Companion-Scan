@@ -16,6 +16,7 @@
  */
 import { afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { localCaptureOwner } from '../../../src/shared/scan-destination.ts'
 import { DetectionStore } from '../../../src/scene/store.ts'
 import type { StoredDetection } from '../../../src/scene/store.ts'
 import { arRunIdAtEpoch } from '../../../src/shared/ar-run-id.ts'
@@ -287,5 +288,27 @@ test('a new sign-in never relabels a standalone history row and an unresolved wa
   assert.deepEqual((await reader.allSessions()).map(s => s.sessionId), [old])
   assert.equal(await reader.loadSession(reader.sessionId), false)
   assert.equal((await reader.readSession(old))?.size, 1)
+  assert.equal(sessionRows().length, 2)
+})
+
+test('a signed Hub shell cannot read a guest draft or bind a private interrupted walk to an account-free server', async () => {
+  const guest = { server: 'https://scan.test', subject: null }
+  const store = await openStore()
+  let signed = false
+  store.guardHistory(async () => {}, target => !!localCaptureOwner(target, signed), () => !signed)
+  store.bindWalk(guest, Promise.resolve(guest))
+  await store.upsert(new Map([placed('flower', 1)]), new Map())
+  const guestId = store.sessionId
+  assert.equal((await store.allSessions()).length, 1)
+  signed = true
+  store.leaveAccount()
+  assert.equal(await store.readSession(guestId), null)
+  assert.deepEqual(await store.allSessions(), [])
+  store.bindWalk(localCaptureOwner(guest, signed), Promise.resolve(guest))
+  await store.upsert(new Map([placed('shelf', 1)]), new Map())
+  const privateId = store.sessionId
+  signed = false
+  assert.equal(await store.readSession(privateId), null)
+  assert.equal((await store.readSession(guestId))?.size, 1)
   assert.equal(sessionRows().length, 2)
 })

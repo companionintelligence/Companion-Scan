@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { clearTripodCapture, deleteTripodSpot, loadTripodCapture, saveTripodCapture } from '../../../src/scene/store.ts'
-import { restoreTripodCapture, tripodOwner } from '../../../src/capture/tripod-persistence.ts'
+import { localCaptureOwner } from '../../../src/shared/scan-destination.ts'
+import { restoreTripodCapture } from '../../../src/capture/tripod-persistence.ts'
 import { fakeScanIdb, type FakeScanIdb } from './support/fake-scan-idb.ts'
 
 let idb: FakeScanIdb
@@ -25,12 +26,12 @@ const meta = { id: 'meta', savedAt: 1, spotKeys: ['spot-1'], target: 3 }
 const spot = (name: string) => ({ id: 'spot-1', files: [new File([name], name + '.jpg', { type: 'image/jpeg' })] })
 
 test('a missing identity or Portal account without a verified subject never falls back to a guest draft', () => {
-  assert.equal(tripodOwner(null, false), null)
-  assert.equal(tripodOwner(null, true), null)
-  assert.equal(tripodOwner(open, true), null)
-  assert.equal(tripodOwner(open, false), open)
-  assert.equal(tripodOwner(a, true), a)
-  assert.equal(tripodOwner(a, false), a)
+  assert.equal(localCaptureOwner(null, false), null)
+  assert.equal(localCaptureOwner(null, true), null)
+  assert.equal(localCaptureOwner(open, true), null)
+  assert.equal(localCaptureOwner(open, false), open)
+  assert.equal(localCaptureOwner(a, true), a)
+  assert.equal(localCaptureOwner(a, false), a)
 })
 
 test('equal spot ids, server changes and a guest server cannot cross a Tripod account boundary', async () => {
