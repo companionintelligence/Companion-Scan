@@ -590,7 +590,8 @@ test('past the Hub login, with Scan sign-in off, a phone saves a scan, sends an 
 
     // A finished walk, as the outbox binds it and sends it (src/capture/scan-outbox-page.ts).
     const walk = await startDestination()
-    assert.deepEqual(walk, { server: SCAN, subject: null })
+    assert.match(walk?.hubScope ?? '', /^[0-9a-f-]{36}$/)
+    assert.deepEqual(walk, { server: SCAN, subject: null, hubScope: walk?.hubScope })
     const body = { glb: emptyGlb(), metadata: JSON.stringify({ projectId, scanName: `Walk ${app}`, poseCount: 12 }), roomPlan: null, crops: [] }
     const saved = await sendScan(destinationFetch(globalThis.fetch, walk!), body, `walk-${app}.glb`, `walk-${app}`)
     assert.equal(saved.status, 200, server.log())

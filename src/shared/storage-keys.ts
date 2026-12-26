@@ -407,5 +407,7 @@ export const CAPTURE_RETURN_KEY = 'companion-scan-capture-return'
 /** Device-local opt-in for fixed Sentry error categories. Separate from the debug relay. */
 export const DIAGNOSTICS_KEY = 'scan.diagnostics.v1'
 
-/** A previous account left this browser. Never infer ownership of an older, unscoped walk. */
+/** A previous account left this browser. Never infer ownership of an older,
+ * unscoped walk. A signed Hub login can replace the lock with a random
+ * local queue partition that expires at the next account boundary. */
 export const WALK_ACCOUNT_BOUNDARY_KEY = 'companion-scan-walk-account-boundary'

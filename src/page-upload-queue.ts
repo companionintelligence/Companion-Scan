@@ -62,7 +62,7 @@ import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER, dropQueuedKeyframeUploads, isQu
 import { OFFLINE_QUEUE_DB_NAME } from './shared/storage-keys.ts'
 import { withoutObjectPhotos } from './shared/queued-pictures.ts'
 import { SCAN_SERVER_CHANGE_EVENT, apiBase, isNativeShell, sendNativeQueueRequest, shellSessionToken } from './shared/api-base.ts'
-import { captureDestination, destinationCurrent, primeDestination, type ScanDestination } from './shared/scan-destination.ts'
+import { captureDestination, destinationCurrent, primeDestination, sameDestination, type ScanDestination } from './shared/scan-destination.ts'
 
 // ── The worker's constants. public/sw.js keeps its own literals; the test holds them equal. ──────
 
@@ -382,7 +382,7 @@ export interface PageUploadQueue {
    */
   flush: (how?: { retryHeld?: boolean }) => Promise<void>
   /** Keep a write the server refused for sign-in. False when it could not be stored. */
-  hold: (request: Request, status: number, tag?: ScanTag) => Promise<boolean>
+  hold: (request: Request, status: number, tag?: ScanTag, destination?: ScanDestination | null) => Promise<boolean>
   /** Tells the page what waits for the person's answer (an 'offline-overdue' notice): the question is asked from it. */
   reportOverdue: () => Promise<void>
 }
@@ -422,8 +422,7 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
   const { store, notify } = options
   const native = isNativeShell()
   function sameOwner(a: QueuedRequest, b: QueuedRequest): boolean {
-    return !native || (!!a.destination && !!b.destination &&
-      a.destination.server === b.destination.server && a.destination.subject === b.destination.subject)
+    return !native || (!!a.destination && !!b.destination && sameDestination(a.destination, b.destination))
   }
   const send = options.fetch
   const now = options.now ?? (() => Date.now())
@@ -633,10 +632,10 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
     }
   }
 
-  async function hold(request: Request, status: number, tag: ScanTag = {}): Promise<boolean> {
+  async function hold(request: Request, status: number, tag: ScanTag = {}, destination = captureDestination()): Promise<boolean> {
     let id: string
     try {
-      id = await enqueue(request, pathOf(request.url) ?? '', native ? captureDestination() : null, { status, tag })
+      id = await enqueue(request, pathOf(request.url) ?? '', native ? destination : null, { status, tag })
     } catch (error) {
       console.warn('[page-queue] an upload refused for sign-in could not be kept:', error)
       notStored(request.url, error)
@@ -724,7 +723,7 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
           if (native) {
             // Check the original owner again after asynchronous photo cleanup.
             if (!item.destination || item.destination.server !== originOf(item.url) || !destinationCurrent(item.destination)) continue
-            const replay = sendNativeQueueRequest(send, item.url, init, item.destination.subject !== null)
+            const replay = sendNativeQueueRequest(send, item.url, init, item.destination.subject !== null || !!item.destination.hubScope)
             if (!replay) continue
             response = await replay
           } else {
@@ -884,6 +883,7 @@ export async function holdScanUpload(
   status: number,
   tag: ScanTag,
   notify: (notice: QueueNotice) => void,
+  destination = captureDestination(),
 ): Promise<boolean> {
   if (!installedQueue) {
     if (typeof indexedDB === 'undefined') return false
@@ -898,7 +898,7 @@ export async function holdScanUpload(
       server: apiBase,
       credential: shellSessionToken,
     })
-    return await queue.hold(new Request(new URL(url, globalThis.location?.href), { method: 'POST', body }), status, tag)
+    return await queue.hold(new Request(new URL(url, globalThis.location?.href), { method: 'POST', body }), status, tag, destination)
   } catch (error) {
     console.warn('[page-queue] an upload refused for sign-in could not be kept:', error)
     return false

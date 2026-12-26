@@ -8,6 +8,23 @@ import { PLACE_ACCESS_KEY, PLACE_SELECTION_SESSION_KEY, WALK_ACCOUNT_BOUNDARY_KE
 export const PLACE_ACCESS_ENDED = 'companion-place-access-ended'
 let epoch = 0
 let signingOut = 0
+let boundaryInvalid = false
+
+/** Random device-local partition for a signed shell behind a Hub whose Scan
+ * server returns no subject. An interactive login or logout replaces this
+ * marker, ordinary token renewal does not. No token or account is encoded. */
+export function hubLoginScope(): string | null {
+  if (signingOut || boundaryInvalid) return null
+  try {
+    const storage = globalThis.localStorage
+    if (!storage) return null
+    const marker = storage.getItem(WALK_ACCOUNT_BOUNDARY_KEY)
+    if (marker && /^hub:[0-9a-f-]{36}$/.test(marker)) return marker.slice(4)
+    const scope = globalThis.crypto.randomUUID()
+    storage.setItem(WALK_ACCOUNT_BOUNDARY_KEY, 'hub:' + scope)
+    return scope
+  } catch { return null }
+}
 
 function revoke(): void {
   epoch++
@@ -25,7 +42,11 @@ function resetHome(): void {
 // Only an interactive credential replacement rotates this boundary. A token
 // refresh for the same sign-in keeps the allowlist, never the credential.
 export function forgetPlaceAccess(): void {
-  try { globalThis.localStorage?.setItem(WALK_ACCOUNT_BOUNDARY_KEY, '1') } catch { /* storage blocked */ }
+  boundaryInvalid = true
+  try {
+    globalThis.localStorage?.setItem(WALK_ACCOUNT_BOUNDARY_KEY, '1')
+    boundaryInvalid = false
+  } catch { /* Do not reuse the previous session's marker if writing was blocked. */ }
   revoke()
   resetHome()
 }

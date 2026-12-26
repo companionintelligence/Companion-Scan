@@ -12,6 +12,7 @@ function server() {
   return {
     origin: 'https://one.example.org',
     session: 'temporary-secret',
+    scope: 'local-login-a',
     subject: 'user-a',
     status: 200,
     enabled: true as boolean | undefined,
@@ -35,6 +36,7 @@ function context(tab = tabStorage(), active = server()) {
       return Response.json({ sub: active.subject, email: 'never-store@example.org' }, { status: active.status })
     },
     openServer: tab,
+    loginScope: () => active.scope,
   })
   return { active, guard, tab }
 }
@@ -80,6 +82,7 @@ test('scans keep only the original server and subject through a sign-out, switch
 test('the outbox requires explicit proof of sign-in disabled, and rejects a later account', async () => {
   const { active, guard } = context()
   active.status = 404
+  active.session = ''
   for (const enabled of [true, undefined]) {
     active.enabled = enabled
     assert.equal(await guard.prime(), null)
@@ -228,4 +231,29 @@ test('a reloaded page does not take a server it was not told was open', async ()
   moved.active.origin = 'https://one.example.org'
   moved.guard.forget()
   assert.equal(await reloaded(moved).guard.start(), null)
+})
+
+test('Hub-only walk ownership survives reload and token renewal but never crosses an interactive login', async () => {
+  const setup = context()
+  const { active, guard, tab } = setup
+  active.status = 404
+  active.enabled = false
+  const walk = await guard.prime()
+  assert.deepEqual(walk, { server: active.origin, subject: null, hubScope: active.scope })
+  assert.ok(walk)
+  const guest = { server: active.origin, subject: null }
+  assert.equal(guard.current(guest), false)
+  active.session = 'rotated'
+  assert.equal(await guard.verify(walk), true)
+  const next = reloaded(setup).guard
+  assert.equal(await next.verify(walk), true)
+  active.scope = 'local-login-b'
+  assert.equal(next.current(walk), false)
+  assert.equal(await next.verify(walk), false)
+  assert.equal(await next.verify(guest), false)
+  active.scope = ''
+  assert.equal(await next.start(), null, 'no signed guest fallback without a local partition')
+  tab.set(active.origin)
+  active.offline = true
+  assert.equal(await reloaded(setup).guard.start(), null)
 })

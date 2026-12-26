@@ -1,5 +1,7 @@
 /** Hold a queued model for the server and account that captured it. Only the
- * origin and stable account subject may be serialized, never a credential. */
+ * origin, stable subject and an optional random local login scope may be
+ * serialized. Credentials never enter a queue. */
+import { hubLoginScope } from './place-access.ts'
 import {
   apiBase,
   apiCredentials,
@@ -15,6 +17,12 @@ export interface ScanDestination {
   server: string
   /** null requires an explicit answer that sign-in is disabled. */
   subject: string | null
+  /** Device-local only. Never a server identity or an HTTP header. */
+  hubScope?: string
+}
+
+export function sameDestination(a: ScanDestination, b: ScanDestination): boolean {
+  return a.server === b.server && a.subject === b.subject && a.hubScope === b.hubScope
 }
 
 // Scan behind a Hub can accept uploads with no inner account. That transport
@@ -26,6 +34,7 @@ export function localCaptureOwner(destination: ScanDestination | null, signed: b
 type Runtime = {
   origin(): string | null
   ready(): Promise<void>
+  loginScope?(): string | null
   /** Only for checking a change during an asynchronous read. */
   session(): { signed: boolean; current(): boolean }
   read(path: string): Promise<Response>
@@ -49,7 +58,7 @@ export function destinationGuard(env: Runtime) {
   }
   function current(expected: ScanDestination): boolean {
     const actual = capture()
-    return !!expected && !!actual && actual.server === expected.server && actual.subject === expected.subject
+    return !!expected && !!actual && sameDestination(actual, expected)
   }
   async function discover(ticket: number): Promise<ScanDestination | null> {
     const server = env.origin()
@@ -74,8 +83,18 @@ export function destinationGuard(env: Runtime) {
       subject = id
     }
     if (!valid()) return null
-    last = { destination: { server, subject }, current: valid }
-    if (subject === null) env.openServer?.set(server)
+    const destination: ScanDestination = { server, subject }
+    if (subject === null && session.signed) {
+      // A Hub may validate a bearer while the inner Scan server has sign-in
+      // disabled. Origin alone must never authorize a prior login's bytes.
+      const scope = env.loginScope?.()
+      if (!scope) return null
+      destination.hubScope = scope
+      last = { destination, current: () => valid() && env.loginScope?.() === scope }
+    } else {
+      last = { destination, current: valid }
+      if (subject === null) env.openServer?.set(server)
+    }
     return capture()
   }
   function prime() {
@@ -112,6 +131,7 @@ export function destinationGuard(env: Runtime) {
     if (result) return result
     const known = capture()
     if (known) return env.session().signed || known.subject === null ? known : null
+    if (env.session().signed) return null
     const open = env.openServer?.get() ?? null
     return open !== null && open === server ? { server: open, subject: null } : null
   }
@@ -136,6 +156,7 @@ const guard = destinationGuard({
   origin: destinationServer,
   ready: shellSessionReady,
   session: captureSession,
+  loginScope: hubLoginScope,
   read: (path) =>
     fetch(apiUrl(path), {
       credentials: isNativeShell() ? 'omit' : apiCredentials(),

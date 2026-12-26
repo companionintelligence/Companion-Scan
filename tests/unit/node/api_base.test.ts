@@ -28,6 +28,7 @@ import {
   savedServerAddress,
   wsUrl,
 } from '../../../src/shared/api-base.ts'
+import { PLACE_ACCESS_ENDED } from '../../../src/shared/place-access.ts'
 import { SCAN_SERVER_KEY } from '../../../src/shared/storage-keys.ts'
 
 const PAGE = { protocol: 'https:', host: 'scan.ci.computer' }
@@ -234,7 +235,11 @@ test('saving a different server drops the old session and any sign-in in progres
     assert.equal(storage.get(SCAN_SERVER_KEY), 'https://b.example.ts.net')
     assert.equal(storage.has(SHELL_SESSION_KEY), false, "server a's token must never reach server b")
     assert.equal(storage.has(SHELL_SIGN_IN_PENDING_KEY), false)
-    assert.deepEqual(events, [SCAN_SERVER_CHANGE_EVENT, SCAN_SERVER_CHANGE_EVENT, SCAN_SERVER_CHANGE_EVENT])
+    assert.deepEqual(events, [
+      PLACE_ACCESS_ENDED, SCAN_SERVER_CHANGE_EVENT,
+      SCAN_SERVER_CHANGE_EVENT, // saving the current server again keeps its access grant
+      PLACE_ACCESS_ENDED, SCAN_SERVER_CHANGE_EVENT,
+    ])
   })
 })
 
