@@ -5160,7 +5160,7 @@ function showArHelp(reason: string, buildRuntime: string | null = null): void {
           ? 'To capture live in Safari, use the main scanner, or install HelloXR.'
           : /Android/i.test(ua)
             ? 'Live capture needs Chrome with Play Services for AR.'
-            : `To capture live, open this on a phone: ${location.origin}`
+            : phoneCaptureHint()
 
   const el = document.getElementById('ar-help')
   if (!el) return
@@ -5863,6 +5863,16 @@ function applyPreflightVerdict(
   if (verdict.problem) showCantStart(verdict.problem)
 }
 
+// The phone resolves loopback to itself. A network camera also needs HTTPS.
+function phoneCaptureHint(): string {
+  const host = location.hostname.toLowerCase().replace(/\.$/, '')
+  if (location.protocol !== 'https:' || /(^|\.)localhost$|^127\./.test(host) ||
+      host === '[::1]' || host === '[::]' || host === '0.0.0.0') {
+    return 'On your phone, open the HTTPS address of your Scan server.'
+  }
+  return `To capture live, open this on a phone: ${location.origin}`
+}
+
 /**
  * Home's line on a computer: showArHelp()'s desktop line, which that writes only when no AR engine loads at all. It
  * leaves the Start button alone. A line already there (a preflight caveat) is the more specific one and stays.
@@ -5870,7 +5880,7 @@ function applyPreflightVerdict(
 function showPhoneAdvice(): void {
   const el = document.getElementById('ar-help')
   if (!el || !el.hidden) return
-  el.textContent = `To capture live, open this on a phone: ${location.origin}`
+  el.textContent = phoneCaptureHint()
   el.hidden = false
 }
 
