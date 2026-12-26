@@ -3861,11 +3861,15 @@ function standMovedThings(root: THREE.Object3D, scan: ScanManifest, edits: Resol
   for (const node of objectNodesOf(root)) {
     const object = edits.objects.get(objectKey(scan.scanId, stableObjectId(node)))
     if (!object?.thingId || !object.position || (only && object.thingId !== only) || movedTo(root, node)) continue
+    // A linked visit may have a pending turn or resize even when its centre has not moved.
+    if (only && stitch?.isUnsaved(node)) continue
     if (!stoodFrom.has(node)) stoodFrom.set(node, node.position.clone())
     standAt(node, anchorOf(node), object.position)
     // The capture did not see it here (measure-area-tool.ts).
     node.userData['movedByHand'] = true
     noteSavedPlaces(root, [node])
+    // This visit followed the saved Thing. A full replay reconciles its own baselines in redrawPatchedScans.
+    if (only) stitch?.markSaved(node)
   }
 }
 
@@ -7175,12 +7179,25 @@ function renderWorldPanel(): void {
 let registerProposals: RegisterProposals | null = null
 const registerProposalHost = {
   world: () => world,
-  postPatch: (body: Parameters<typeof postEditPatch>[0]) => postEditPatch(body),
+  postPatch: async (body: Parameters<typeof postEditPatch>[0]) => {
+    const gen = worldGen
+    const scan = body.scanId && loadedScans.get(body.scanId)
+    if (scan && stitch?.isUnsaved(scan.root)) throw new Error('Save or discard your move before applying this alignment.')
+    // The suggested placement needs a live acknowledgement. A queued row cannot confirm it.
+    await postEditPatch(body, undefined, true)
+    if (gen !== worldGen) throw new Error('The Place changed. Reopen the original Place to check its alignment.')
+  },
   worldGroup: () => worldGroup,
   scanPoints: (scanId: string) => loadedScans.get(scanId)?.points ?? [],
   moveScan: (scanId: string, matrix: number[]) => {
     const loaded = loadedScans.get(scanId)
-    if (loaded) applyMatrix(loaded.root, matrix)
+    if (!loaded) return
+    // A drag made during the request stays on top. Discard should return to the accepted fix.
+    if (!stitch?.isUnsaved(loaded.root)) {
+      applyMatrix(loaded.root, matrix)
+      if (selectedTransformTarget === loaded.root) attachTransformTarget(loaded.root)
+    }
+    stitch?.markSaved(loaded.root, matrix)
     updateTransformReadout()
   },
   // "Check with photos": the same alignment check, asked to use the scan's camera photos as well (server/register/place_register_sfm.ts).
