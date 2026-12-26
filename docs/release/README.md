@@ -8,7 +8,7 @@
 
 ### What changes for someone scanning
 
-- **Shared devices.** Signing out or changing accounts cancels a pending video or photo import. Reconnecting with the same account resumes it. [Import tests](../../tests/mock-footprint-upload.spec.ts)
+- **Shared devices.** An offline import can resume when the connection returns under the same login. If you need to sign in again, choose your photos or video again. For a recording made in Scan, choose whether to keep it or discard it before signing in. A previous login’s room changes cannot retry under the next account. [Import tests](../../tests/mock-footprint-upload.spec.ts) · [Sign-in flow](../../tests/mock-footprint-first-run.spec.ts) · [Room changes](../../tests/unit/node/place_write.test.ts) · [Editor retries](../../tests/unit/node/setting_saves.test.ts)
 - **Browser startup.** The built scanner caches its launch scripts for offline use. Check both first and repeat launches under the installed app URL. [Offline launch test](../../scripts/release/check-cold-pwa.cjs)
 - **Desktop.** A local browser gives phone users instructions for finding their Scan server. The Mac app explains why it requests local network access. [Browser tests](../../tests/unit/node/wp-14-scanner-ui-boot.test.ts) · [Mac packaging tests](../../desktop/tests/native-config.test.mjs)
 
