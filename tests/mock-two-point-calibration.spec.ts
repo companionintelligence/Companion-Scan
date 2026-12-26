@@ -1318,7 +1318,7 @@ test.describe('two-point calibration', () => {
  * the same `z`, and a third point a metre or so off the line between the first two needs the camera to be somewhere else along Z. The mock is
  * deterministic, so a second visit that taps the same pixels taps the same points, and its three points agree exactly.
  *
- * **How far it reaches.** The pair is tapped at 0.10 and 0.86 across on FAR_ROW, which are 3.04 m apart, and 3.21 m and 3.13 m from the camera: past
+ * **How far it reaches.** The pair is tapped at 0.14 and 0.90 across on FAR_ROW, which are 3.04 m apart, and 3.13 m and 3.21 m from the camera: past
  * the 3 m a calibration tap is read from (`TAP_RANGE_MAX_M`, src/ar/tap-sampling.ts). A spot past it is refused with how far it is, and
  * the same spot tapped again is the person using it anyway (src/ar/calibration-taps.ts), so each of the two is tapped twice.
  * `?tap=single` reads one hit per tap, with no burst of hits and no hold-still wait, and it keeps the range limit: the second tap is
@@ -1440,13 +1440,15 @@ test.describe('check point', () => {
   }
 
   /**
-   * Tap A and B (0.10 and 0.86 across, 3.04 m apart), confirming A between them, with the camera held still while they are read. Leaving
+   * Tap A and B (0.14 and 0.90 across, 3.04 m apart), confirming A between them, with the camera held still while they are read. Leaving
    * marks, B is then named and its Next pressed, which is the done card; finding them, the card is on the step after B.
    */
   async function tapPair(page: Page, labels: { a?: string; b?: string } = {}): Promise<void> {
     await freezeMock(page)
     const leaving = await page.locator(CALIB).getAttribute('data-mode') === 'marks'
-    await tapFarSpot(page, 0.10)
+    // The return visit shows the floor map down to the bottom of the view.
+    // Start just beyond it and shift both targets equally to keep the baseline.
+    await tapFarSpot(page, 0.14)
     if (leaving) {
       await expect(page.locator('#project-calibration-confirm')).toBeVisible()
       if (labels.a) await page.locator('#project-calibration-label-input').fill(labels.a)
@@ -1454,7 +1456,7 @@ test.describe('check point', () => {
     }
     // A later room goes on to mark 2 from the tap (A25).
     await expect(page.locator(CALIB)).toHaveAttribute('data-stage', 'heading')
-    await tapFarSpot(page, 0.86)
+    await tapFarSpot(page, 0.90)
     if (!leaving) return
     await expect(page.locator('#project-calibration-named')).toBeVisible()
     if (labels.b) await page.locator('#project-calibration-label-input').fill(labels.b)

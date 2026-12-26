@@ -217,7 +217,7 @@ test.describe('generic Android WebView', () => {
       }, { key: SCAN_SERVER_KEY })
       await page.route('https://scan.example/**', route => route.abort())
       await page.route('**/?ar=webxr&firstrun=1', async route => {
-        const response = await route.fetch()
+        const response = await route.fetch({ maxRetries: 1 })
         const body = (await response.text()).replace('<head>', '<head><meta name="scan-ar-runtime" content="webxr">')
         await route.fulfill({ response, body })
       })
@@ -250,7 +250,7 @@ test.describe('generic Android WebView', () => {
       })
       if (headset) {
         await page.route('**/?ar=webxr&firstrun=welcome', async route => {
-          const response = await route.fetch()
+          const response = await route.fetch({ maxRetries: 1 })
           const body = (await response.text()).replace('<head>', '<head><meta name="scan-ar-runtime" content="webxr">')
           await route.fulfill({ response, body })
         })
