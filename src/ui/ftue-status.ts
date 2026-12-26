@@ -18,7 +18,7 @@
  * (tests/unit/node/startup_word_budget.test.ts), and that budget counts these
  * rows for every state they can show.
  */
-import { apiBase, apiCredentials, apiUrl, appHasNoServer, isCapacitorShell, isNativeShell } from '../shared/api-base.ts'
+import { apiBase, apiCredentials, apiUrl, appHasNoServer, isCapacitorShell, isNativeShell, staticScanSite } from '../shared/api-base.ts'
 import { SIGN_IN_HREF, signInHref } from '../shared/sign-in-link.ts'
 import { shellSignedIn } from '../shared/shell-sign-in.ts'
 import { signOut } from '../shared/sign-out.ts'
@@ -229,21 +229,23 @@ async function getJson<T extends object>(fetchFn: typeof fetch, path: string): P
 
 /**
  * Whether there is no Scan server at the address in use: a 404 or 405 from /health says so, as the static public site
- * answers every server path with one. Null when nothing answered, which can't tell us the server is missing.
+ * answers every server path with one. A network failure leaves the answer unknown except on a known static site.
  */
 async function serverMissing(fetchFn: typeof fetch, timeoutMs: number): Promise<boolean | null> {
   try {
     const res = await fetchFn(apiUrl('/health'), { credentials: 'same-origin', signal: AbortSignal.timeout(timeoutMs) })
     return missingScanRoute(res.status)
   } catch {
-    return null
+    // The public PWA can start from its cache without a network. Keep the local-only promise the upload path
+    // makes there. Never infer a static site from an outage on a previously working Hub.
+    return staticScanSite() && serverAnsweredAt(globalThis.location.origin) === null ? true : null
   }
 }
 
 /**
  * Whether the site this page is on runs no Scan server: its /health is a 404 or 405 and no Scan server ever answered this
  * phone there (`SERVER_ANSWERED_KEY`). Without the second half, a server whose proxy says 404 while it restarts would
- * read as no server at all. False with no answer. A phone app's server is never the page's own site.
+ * read as no server at all. Known static sites stay local offline. A phone app's server is never the page's own site.
  */
 export async function siteHasNoServer(fetchFn: typeof fetch = (...args) => fetch(...args)): Promise<boolean> {
   if (apiBase() || isNativeShell()) return false
@@ -256,7 +258,7 @@ export async function siteHasNoServer(fetchFn: typeof fetch = (...args) => fetch
  * with no server saved says so itself, and is never asked: its own bundle answers
  * /health with index.html. Any answer but a 404 or 405 shows the control again, for a
  * shell whose server the person has just changed. A network failure leaves the
- * control alone.
+ * control alone except on a known static site.
  */
 export async function hideWithoutServer(el: Pick<HTMLElement, 'hidden'> | null, fetchFn: typeof fetch = fetch): Promise<void> {
   if (!el) return

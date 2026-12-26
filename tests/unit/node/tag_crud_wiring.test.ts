@@ -104,7 +104,7 @@ test('TAM-7: the editor\'s object saves name the revision they were made on, and
   // The phone's one Place write is Place settings' (docs/factory/29-footprint-redesign/0005), through
   // src/project/place-write.ts: it names the version it was made on and makes the change again on the Place a 409 returns.
   assert.equal(main.match(/method: 'PUT'/g)?.length, 1)
-  assert.match(main, /putPlace: \(update\) => fetch\(apiUrl\(`\/projects\/\$\{encodeURIComponent\(update\.projectId\)\}`\), \{\n\s+method: 'PUT'/)
+  assert.match(main, /putPlace: \(update, owner = captureDestination\(\)\) => fetch\(apiUrl\(`\/projects\/\$\{encodeURIComponent\(update\.projectId\)\}`\), \{\n\s+method: 'PUT',\s+headers: \{[^}]*\.\.\.placeOwnerHeaders\(owner\)/)
   assert.match(homeScreen, /await putPlaceChange\(options\.putPlace, place, /)
 })
 

@@ -26,6 +26,14 @@ export function sameDestination(a: ScanDestination, b: ScanDestination): boolean
   return a.server === b.server && a.subject === b.subject && a.hubScope === b.hubScope
 }
 
+/** A server-side precondition for a browser cookie changing in another tab.
+ * Do not send a local Hub scope. A literal subject "none" is not a guest. */
+export function placeOwnerHeaders(owner: ScanDestination | null): Record<string, string> {
+  if (!owner) return {}
+  const { subject } = owner
+  return { 'X-Scan-Owner': subject === null ? 'none' : subject === 'none' ? '%6Eone' : encodeURIComponent(subject) }
+}
+
 // Scan behind a Hub can accept uploads with no inner account. That transport
 // permission cannot bind private, interrupted work to a shared local guest.
 export function localCaptureOwner(destination: ScanDestination | null, signed: boolean): ScanDestination | null {

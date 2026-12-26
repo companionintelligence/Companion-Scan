@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { forgetPlaceAccess } from './place-access.ts'
+import { forgetPlaceAccess, placeAccess } from './place-access.ts'
 import { isLocalHttpOrigin, portalSessionReady, portalTokenFor } from './portal-session.ts'
 import { dropShellSession, loadShellSession, storedShellToken } from './shell-session-store.ts'
 import { SCAN_SERVER_KEY, SHELL_SIGN_IN_PENDING_KEY } from './storage-keys.ts'
@@ -280,6 +280,14 @@ export function shellSessionToken(): string | null {
 export function captureSession() {
   const token = shellSessionToken()
   return { signed: !!token, current: () => token === shellSessionToken() }
+}
+
+/** Keep a multi-step Place operation on one server and one sign-in, even
+ * across logout and re-login with the same credentials. Never serialize it. */
+export function capturePlaceRequest(): () => boolean {
+  const server = apiBase()
+  const access = placeAccess(server, captureSession())
+  return () => access.current() && server === apiBase()
 }
 
 /** Send an owner-checked page-queue entry without exposing a session to the queue.

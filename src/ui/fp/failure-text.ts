@@ -19,8 +19,8 @@ export async function failureText(status: number, otherwise: string): Promise<st
 }
 
 /** The card that says so in a page or a sheet, with the button that opens a sign-in. */
-export function signInCard(doc: Document, signIn: () => void): HTMLElement {
+export function signInCard(doc: Document, signIn: () => void, next?: string): HTMLElement {
   const button = fpButton(doc, { label: SERVER_PROBLEM_COPY.signIn, onClick: signIn })
   button.classList.add('is-small')
-  return fpErrorCard(doc, { message: signInAsked(), actions: [button] })
+  return fpErrorCard(doc, { message: next ? `${signInAsked()} ${next}` : signInAsked(), actions: [button] })
 }

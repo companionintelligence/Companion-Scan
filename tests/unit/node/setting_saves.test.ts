@@ -49,6 +49,7 @@ function sourceLine(start: string): string {
 
 /** Runs TypeScript `code` with each of `scope`'s names bound to its value, and gives what the code returns. */
 function run<T>(code: string, scope: Record<string, unknown>): T {
+  scope = { capturePlaceRequest: () => () => true, ...scope }
   // Wrapped in a function so the code can return: TypeScript allows no return outside one.
   const body = stripTypeScriptTypes(`function body() {\n${code}\n}`)
   return new Function(...Object.keys(scope), `${body}\nreturn body()`)(...Object.values(scope)) as T
@@ -79,6 +80,17 @@ const keptSettings = (clocked = false): string => [
   'function drawSave() {}',
 ].join('\n')
 type Kept = Map<string, (() => Promise<unknown>) | null>
+
+test('an offline edit cannot be sent by the next login on reconnect', async () => {
+  let current = true
+  const retry = run<() => Promise<Kept>>(`
+    ${keptSettings()}
+    settingAnswered('place:form', 'Offline', again)
+    return async () => { await sendSettingsAgain(); return unsavedSettings }`,
+  { capturePlaceRequest: () => () => current, REFUSED_COPY, again: () => assert.fail('sent as the next account') })
+  current = false
+  assert.equal((await retry()).get('place:form'), null)
+})
 
 /** savingSetting with the counter it keeps, and a record of what the Undo button saw each time it was drawn. */
 function settingCounter(): { savingSetting: <T>(save: () => Promise<T>) => Promise<T>; count: () => number; drawn: number[] } {
@@ -542,7 +554,15 @@ test('a setting\'s save is refused for good by a 4xx other than 408, 409 and 429
 })
 
 /** sendPlace with a stand-in server answering each write with the next of `statuses` (null: no answer). */
-async function placeSent(statuses: Array<number | null>): Promise<string | null> {
+async function placeSent(statuses: Array<number | null>, hooks: {
+  retry?: boolean
+  owner?: string | null
+  link?: boolean
+  current?: () => boolean
+  sent?: (init: RequestInit) => void
+  read?: () => void
+  shown?: () => void
+} = {}): Promise<string | null> {
   const send = run<(change: (base: Project) => Project, again: boolean) => Promise<string | null>>(`
     let currentProject = start, panelNow = null
     let knownProjects = []
@@ -551,7 +571,11 @@ async function placeSent(statuses: Array<number | null>): Promise<string | null>
     ${topLevel('async function sendPlace')}
     return sendPlace`, {
     start: place(),
-    fetch: async () => {
+    placeWriteScope: { current: hooks.current ?? (() => true), owner: Promise.resolve(hooks.owner === undefined ? 'first' : hooks.owner) },
+    accessToken: hooks.link ? 'share' : null,
+    placeOwnerHeaders: (owner: string) => ({ 'X-Scan-Owner': owner }),
+    fetch: async (_url: string, init: RequestInit) => {
+      hooks.sent?.(init)
       const status = statuses.shift()
       if (status === null || status === undefined) throw new TypeError('Failed to fetch')
       const body = status === 200 ? place({ name: 'Flat', floors: [] } as Partial<Project>) : status === 409 ? { current: place({ updatedAt: 2 }) } : {}
@@ -559,20 +583,60 @@ async function placeSent(statuses: Array<number | null>): Promise<string | null>
     },
     withAccessToken: (path: string) => path,
     putPlaceChange,
-    readCreatedPlace,
+    readCreatedPlace: async (response: Response) => {
+      const result = await readCreatedPlace(response)
+      hooks.read?.()
+      return result
+    },
     refusedForGood,
     REFUSED_COPY,
     ROOM_COPY,
     setText: () => {},
-    nameThePage: () => {},
+    nameThePage: hooks.shown ?? (() => {}),
     renderPlaceMenu: () => {},
     renderProjectHierarchyEditor: () => {},
     redrawHierarchyKeepingTyped: () => {},
     drawHomeLabels: () => {},
     refreshPanel: () => {},
   })
-  return send((base) => ({ ...base, name: 'Flat' }), true)
+  return send((base) => ({ ...base, name: 'Flat' }), hooks.retry ?? true)
 }
+
+test('a delayed editor Place write cannot retry or repaint a namesake after an account change', async () => {
+  for (const retry of [false, true]) {
+    for (const status of [200, 409]) {
+      const calls: Array<string | null> = []
+      let active = true
+      const result = await placeSent([status, 200], {
+        retry,
+        current: () => active,
+        sent: (init) => {
+          calls.push(new Headers(init.headers).get('X-Scan-Owner'))
+          if (retry && status === 409) active = false
+        },
+        read: () => { active = false },
+        shown: () => assert.fail('a previous account refreshed this editor'),
+      })
+      assert.equal(result, REFUSED_COPY, 'a manual retry must not be offered under the next login')
+      assert.deepEqual(calls, ['first'])
+    }
+  }
+  const calls: Array<string | null> = []
+  assert.equal(await placeSent([409, 200], {
+    sent: (init) => { calls.push(new Headers(init.headers).get('X-Scan-Owner')) },
+  }), null)
+  assert.deepEqual(calls, ['first', 'first'])
+})
+
+test('fresh browser editors bind writes to the scene read, preserving accountless share links', async () => {
+  assert.match(topLevel('async function loadWorldProject'), /owner: primeDestination\(\)[\s\S]+fetchJson<Project\[\]>\('\/projects'\)[\s\S]+placeWriteScope = writeScope/)
+  const calls: Array<string | null> = []
+  for (const link of [false, true]) await placeSent([200], {
+    owner: null, link, sent: (init) => { calls.push(new Headers(init.headers).get('X-Scan-Owner')) },
+  })
+  assert.deepEqual(calls, ['none', null])
+  assert.equal(await placeSent([200], { current: () => false, sent: () => assert.fail('a changed login sent a write') }), REFUSED_COPY)
+})
 
 test('a place setting the server refuses for good says so, and one that may go through later asks for another try', async () => {
   assert.equal(await placeSent([200]), null)

@@ -9,6 +9,7 @@
  *
  * Node-API-free (ADR 0002): the network and the store come in as arguments.
  */
+import { capturePlaceRequest } from '../shared/api-base.ts'
 import type { GeoPose, PlaceKind, Project } from '../world/types.ts'
 import { fetchPlaceList, type PlaceListFailure, preferHigherRevision, readCreatedPlace, withPendingFrame } from './frame-sync.ts'
 import { NEW_PLACE_DEFAULT_TYPE } from './new-place-type.ts'
@@ -109,12 +110,15 @@ export async function createPlace(
   store: PlaceStore | null,
   geoPose: GeoPose | null = null,
 ): Promise<NewPlaceResult> {
+  const current = capturePlaceRequest()
+  if (!current()) return { ok: false, reason: 'needs-connection' }
   const body = { name: name.trim(), placeType: NEW_PLACE_DEFAULT_TYPE, placeKind: kind, ...(geoPose ? { geoPose } : {}) }
   const response = await send(JSON.stringify(body))
   const created = response ? await readCreatedPlace(response) : { ok: false as const, reason: 'needs-connection' as const }
+  if (!current()) return { ok: false, reason: 'needs-connection' }
   if (!created.ok) return created
   await store?.updateProject({ ...created.place }).catch(() => undefined)
-  return created
+  return current() ? created : { ok: false, reason: 'needs-connection' }
 }
 
 /** Moves each scan into the place, one request each. Answers how many the server took. */
@@ -124,7 +128,9 @@ export async function moveScans(
   patch: (path: string) => Promise<Response | null>,
 ): Promise<number> {
   let moved = 0
+  const current = capturePlaceRequest()
   for (const scanId of scanIds) {
+    if (!current()) break
     const response = await patch(`/projects/${encodeURIComponent(projectId)}/scans/${encodeURIComponent(scanId)}`)
     if (response?.ok) moved += 1
   }
@@ -167,10 +173,13 @@ export async function deletePlace(
   send: (method: 'DELETE', path: string) => Promise<Response | null>,
   pending: () => Promise<boolean>,
 ): Promise<PlaceDeletion> {
+  const current = capturePlaceRequest()
   if (await pending().catch(() => true)) return { ok: false, reason: 'pending' }
+  if (!current()) return { ok: false, reason: 'refused' }
   const response = await send('DELETE', `/projects/${encodeURIComponent(projectId)}`)
   if (!response) return { ok: false, reason: 'needs-connection' }
   const body = await response.json().catch(() => null) as { ok?: unknown, childCount?: unknown, scanCount?: unknown } | null
+  if (!current()) return { ok: false, reason: 'refused' }
   if (response.status === 200 && body?.ok === true) return { ok: true }
   if (response.status === 409) {
     if (typeof body?.childCount === 'number' && body.childCount > 0) return { ok: false, reason: 'has-places' }

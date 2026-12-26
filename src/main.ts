@@ -203,7 +203,7 @@ import { walkLiveRoom } from './rtc/live-room.ts'
 import { registerPWA } from './pwa'
 import { installPageUploadQueue, RETRY_HELD_EVENT, type QueueNotice } from './page-upload-queue.ts'
 import { PLACE_ACCESS_ENDED, legacyWalkAccess } from './shared/place-access.ts'
-import { localCaptureOwner, startDestination, verifyDestination, destinationCurrent, captureDestination, primeDestination, type ScanDestination } from './shared/scan-destination.ts'
+import { localCaptureOwner, startDestination, verifyDestination, destinationCurrent, captureDestination, primeDestination, placeOwnerHeaders, type ScanDestination } from './shared/scan-destination.ts'
 import { addBoundRoom, openScanOutbox } from './capture/scan-outbox-page.ts'
 import { forgetWalks, type ForgetOptions } from './capture/walk-records.ts'
 import { sayFramesFromBeforeLaunch, showQueueNotice } from './ui/queue-notice.ts'
@@ -435,9 +435,15 @@ async function main() {
   }
   homeWays.upload = (kind) => openWay(() => openUpload(kind))
   let tripodEpoch = 0
+  let ingestEpoch = 0
   globalThis.addEventListener(PLACE_ACCESS_ENDED, () => {
     tripodEpoch++
+    ingestEpoch++
     tripodPage?.close()
+    // Includes offline sends waiting for the next online event. An ordinary
+    // token renewal does not end place access.
+    uploadPage?.close()
+    uploadPage = null
   })
   // Old links and a paused phone session must not open a headset's regular Android camera.
   homeWays.tripod = () => openWay(headsetImportsOnly() ? showWays : openTripod)
@@ -880,9 +886,10 @@ async function main() {
         return fix ? fixToGeoPose(fix) : null
       },
       // Place settings (0005) writes the whole place, naming the version it read (TAM-7). It deletes a place after its scans.
-      putPlace: (update) => fetch(apiUrl(`/projects/${encodeURIComponent(update.projectId)}`), {
+      putPlace: (update, owner = captureDestination()) => fetch(apiUrl(`/projects/${encodeURIComponent(update.projectId)}`), {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
+        headers: { 'Content-Type': 'application/json', ...noQueueHeaders(), ...placeOwnerHeaders(owner) },
+        redirect: 'error',
         body: JSON.stringify(update),
       }).catch(() => null),
       remove: (method, path) => fetch(apiUrl(path), { method, headers: noQueueHeaders() }).catch(() => null),
@@ -1126,6 +1133,11 @@ async function main() {
       send: (request: IngestRequest, onProgress: IngestProgress) => sendIngest(() => new XMLHttpRequest(), apiUrl(request.route), request, onProgress),
       signIn: (done: () => void) => {
         const server = apiBase()
+        // A successful approval revokes the old account's access. Closing
+        // the import then would also pop the new Connect sheet above it.
+        // Finish the old page first, after any recording discard prompt.
+        uploadPage?.close()
+        tripodPage?.close()
         signInFromHome(true, () => {
           // The page's place is on the server it was opened for.
           if (apiBase() === server) done()
@@ -1234,7 +1246,7 @@ async function main() {
    */
   function openUpload(kind: UploadKind): void {
     if (uploadPage?.open) return
-    uploadPage = openUploadPage(document, {
+    const page = openUploadPage(document, {
       ...sendingHost(),
       kind,
       canBuild: () => serverBuildsRooms,
@@ -1243,12 +1255,14 @@ async function main() {
       ...(headsetImportsOnly() ? { headsetImport: true } : canFilm() ? { film: filmCamera } : {}),
       videoLength: (file) => readVideoLength(document, file),
     })
+    uploadPage = page
     if (!appHasNoServer()) {
       void serverBuilds3d().then((builds) => {
+        if (page !== uploadPage || !page.open) return
         const known = builds === 'unknown' ? null : builds === 'yes'
         if (known === serverBuildsRooms) return
         serverBuildsRooms = known
-        uploadPage?.redraw()
+        page.redraw()
       })
     }
   }
@@ -3254,7 +3268,9 @@ async function main() {
    */
   async function roomInPlace(place: Project | null, name: string, setPlace: (place: Project) => void): Promise<string | null> {
     if (!place || !name) return null
+    const epoch = ingestEpoch
     const room = roomForSave(place, name, await waitingRooms())
+    if (epoch !== ingestEpoch) return null
     if (!room.area) return room.areaId
     const added = (await homeScreen?.addRoom(place, room.area)) ?? null
     if (!added) return null
@@ -3269,11 +3285,13 @@ async function main() {
    */
   async function saveTarget(place: Project | null, name: string): Promise<SaveTarget | null> {
     if (!homeScreen) return { place: null, areaId: null }
+    const epoch = ingestEpoch
     let chosen = place
     const setPlace = (next: Project) => { chosen = next }
     const into = await placeForSave(place, setPlace)
+    if (epoch !== ingestEpoch) return null
     const areaId = await roomInPlace(into, name, setPlace)
-    return chosen ? { place: chosen, areaId } : null
+    return epoch === ingestEpoch && chosen ? { place: chosen, areaId } : null
   }
 
   /** The walk's scan entry names its place and room before the export reads it, so the scan is sent with them. */
@@ -5148,7 +5166,7 @@ function showArHelp(reason: string, buildRuntime: string | null = null): void {
           ? 'To capture live in Safari, use the main scanner, or install HelloXR.'
           : /Android/i.test(ua)
             ? 'Live capture needs Chrome with Play Services for AR.'
-            : `To capture live, open this on a phone: ${location.origin}`
+            : phoneCaptureHint()
 
   const el = document.getElementById('ar-help')
   if (!el) return
@@ -5851,6 +5869,16 @@ function applyPreflightVerdict(
   if (verdict.problem) showCantStart(verdict.problem)
 }
 
+// The phone resolves loopback to itself. A network camera also needs HTTPS.
+function phoneCaptureHint(): string {
+  const host = location.hostname.toLowerCase().replace(/\.$/, '')
+  if (location.protocol !== 'https:' || /(^|\.)localhost$|^127\./.test(host) ||
+      host === '[::1]' || host === '[::]' || host === '0.0.0.0') {
+    return 'On your phone, open the HTTPS address of your Scan server.'
+  }
+  return `To capture live, open this on a phone: ${location.origin}`
+}
+
 /**
  * Home's line on a computer: showArHelp()'s desktop line, which that writes only when no AR engine loads at all. It
  * leaves the Start button alone. A line already there (a preflight caveat) is the more specific one and stays.
@@ -5858,7 +5886,7 @@ function applyPreflightVerdict(
 function showPhoneAdvice(): void {
   const el = document.getElementById('ar-help')
   if (!el || !el.hidden) return
-  el.textContent = `To capture live, open this on a phone: ${location.origin}`
+  el.textContent = phoneCaptureHint()
   el.hidden = false
 }
 
