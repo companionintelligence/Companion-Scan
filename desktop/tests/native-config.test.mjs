@@ -87,6 +87,16 @@ test('a build under the new name replaces an installed Companion Scan', () => {
   assert.deepEqual(config.bundle.linux.rpm.obsoletes, ['companion-scan', 'scan-editor']);
 });
 
+test('both Linux launchers pass the sign-in URI to the editor as a single argument', async () => {
+  for (const kind of ['deb', 'rpm']) {
+    const template = config.bundle.linux[kind].desktopTemplate;
+    assert.ok(template, `${kind} needs a URI-aware launcher`);
+    const entry = await readFile(path.join(here, '../src-tauri', template), 'utf8');
+    assert.deepEqual(entry.match(/^Exec=.*$/gm), ['Exec={{exec}} %u']);
+    assert.deepEqual(entry.match(/^MimeType=.*$/gm), ['MimeType={{mime_type}}']);
+  }
+});
+
 const capabilities = JSON.parse(await readFile(path.join(here, '../src-tauri/capabilities/default.json'), 'utf8'));
 const cargoToml = await readFile(path.join(here, '../src-tauri/Cargo.toml'), 'utf8');
 const mainRs = await readFile(path.join(here, '../src-tauri/src/main.rs'), 'utf8');
