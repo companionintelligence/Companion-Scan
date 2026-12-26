@@ -898,7 +898,13 @@ async function readPoseFile(sessionDir: string, source: PoseSource): Promise<Pic
   const seen = new Set<string>()
   for (const frame of parsed.frames) {
     if (typeof frame?.file !== 'string') continue
-    if (seen.has(frame.file)) return null
+    // A duplicated file loses both assignments. Independent views in an older
+    // catalog remain usable, and a third copy cannot restore the ambiguous pose.
+    if (seen.has(frame.file)) {
+      poses.delete(frame.file)
+      if (indexed) frameLenses.set(frame.file, null)
+      continue
+    }
     seen.add(frame.file)
     const c2w = POSE_CONVERSIONS[source](frame.cameraToWorld)
     if (!c2w) continue

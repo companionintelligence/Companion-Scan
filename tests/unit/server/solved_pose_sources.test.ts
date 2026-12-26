@@ -349,6 +349,7 @@ test('camera indices preserve invalid slots and cannot borrow a different lens',
     const solved = await readSolvedPoseFile(dir)
     assert(solved)
     assertEquals(solved.cameras, [COLMAP_LENS, turned])
+    assertEquals(solved.poses.has(kf(9)), false, 'neither repeated pose is authoritative')
     assertEquals(lensForFrame(solved, kf(0), 360, 480), COLMAP_LENS)
     assertEquals(lensForFrame(solved, kf(2), 960, 720), turned)
     assertEquals(lensForFrame(solved, kf(2), 720, 960), null)
