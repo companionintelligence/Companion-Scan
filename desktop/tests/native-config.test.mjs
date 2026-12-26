@@ -29,6 +29,14 @@ test('the desktop app opens the editor, from a bundle of its own built without t
   assert.equal(path.resolve(here, '../src-tauri', config.build.frontendDist), path.resolve(here, '../dist'), 'desktop/dist, not the web build in dist/');
 });
 
+test('macOS explains local network access to the chosen Scan server when a phone uses the editor', async () => {
+  const info = await readFile(path.join(here, '../src-tauri/Info.plist'), 'utf8');
+  const reason = info.match(/<key>NSLocalNetworkUsageDescription<\/key>\s*<string>([^<]+)<\/string>/)?.[1];
+  assert.ok(reason, 'give the local network prompt a purpose');
+  assert.match(reason, /Scan server/i);
+  assert.match(reason, /phone/i);
+});
+
 test('the window is made by the app, which on macOS lets the editor save a file', async () => {
   const main = (await readFile(path.join(here, '../src-tauri/src/main.rs'), 'utf8')).replace(/\/\/.*$/gm, '');
   // Tauri makes a window it finds in the config before the app can give it a download handler, so the two go together:

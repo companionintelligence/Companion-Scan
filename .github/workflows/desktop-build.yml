@@ -181,6 +181,15 @@ jobs:
       - name: Desktop shell unit tests (Rust)
         if: runner.os == 'Linux'
         run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
+      - name: Verify the local network explanation in the macOS app
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          info="$BUNDLE_DIR/macos/Companion Scan Editor.app/Contents/Info.plist"
+          expected=$(plutil -extract NSLocalNetworkUsageDescription raw desktop/src-tauri/Info.plist)
+          actual=$(plutil -extract NSLocalNetworkUsageDescription raw "$info")
+          test -n "$expected"
+          test "$actual" = "$expected"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: scan-desktop-${{ runner.os }}-${{ matrix.signing }}
