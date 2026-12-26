@@ -16,7 +16,7 @@ name: Desktop Build
 #            AZURE_CLIENT_ID, AZURE_SUBSCRIPTION_ID, AZURE_SIGNING_ENDPOINT, AZURE_SIGNING_ACCOUNT
 #            and AZURE_CERTIFICATE_PROFILE. The Entra app needs a federated credential for this
 #            repository's `desktop-signing` environment, and the signer role on the certificate
-#            profile. Sign the program first, then bundle it and sign the installers.
+#            profile. Sign the program and NSIS uninstaller first, then bundle and sign the installers.
 #   Linux    The .deb and .rpm are not signed.
 #
 # Requested signing fails if any required credentials are missing.
@@ -102,7 +102,7 @@ jobs:
           - name: Windows
             os: windows-latest
             rust-targets: x86_64-pc-windows-msvc
-            tauri-args: --bundles nsis,msi
+            tauri-args: --bundles nsis,msi --config src-tauri/tauri.payload.conf.json
             bundle-dir: desktop/src-tauri/target/release/bundle
             signing: unsigned
           - name: macOS universal
@@ -172,7 +172,12 @@ jobs:
       - name: Metal Toolchain, if the image lacks it
         if: runner.os == 'macOS'
         run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Prepare Windows payload directory
+        if: runner.os == 'Windows'
+        run: New-Item -ItemType Directory -Path windows-program
       - name: Build installers
+        env:
+          SCAN_NSIS_PHASE: capture
         run: npm run build --prefix desktop -- ${{ matrix.tauri-args }}
       # The desktop shell's own unit tests (main.rs, is_app_page: which addresses the window keeps as
       # the app's). They compile the app, whose tauri::generate_context! embeds desktop/dist and the
@@ -210,11 +215,32 @@ jobs:
             said="$RUNNER_OS: the installers kept here are $SIGNING. The sign job signs them, and keeps the signed ones under a name of their own."
           fi
           echo "$said" >> "$GITHUB_STEP_SUMMARY"
+      - name: Stage the editor alongside the captured NSIS uninstaller
+        if: runner.os == 'Windows'
+        run: |
+          Copy-Item desktop/src-tauri/target/release/companion-scan-desktop.exe windows-program
+          Get-FileHash windows-program/companion-scan-desktop.exe, windows-program/uninstall.exe
+      # The unsigned artifacts above stay untouched. Exercise the release packaging
+      # path on a disposable runner and compare both installed payloads byte for byte.
+      - name: Rehearse Windows packaging and verify installed files
+        if: "!inputs.sign && runner.os == 'Windows'"
+        shell: pwsh
+        env:
+          SIGNED: 'false'
+          SCAN_EXPECTED_PAYLOAD: windows-program
+        run: |
+          Move-Item $env:BUNDLE_DIR unsigned-bundles
+          ./scripts/native/bundle-windows.ps1
+          Move-Item $env:BUNDLE_DIR packages
+          foreach ($kind in 'msi', 'nsis') {
+            $env:KIND = $kind
+            ./scripts/native/installed.ps1
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: inputs.sign && runner.os == 'Windows'
         with:
           name: windows-program
-          path: desktop/src-tauri/target/release/companion-scan-desktop.exe
+          path: windows-program/*.exe
           if-no-files-found: error
           retention-days: 1
       - name: Archive Windows bundling inputs from the same build
@@ -399,6 +425,16 @@ jobs:
         with:
           name: windows-program
           path: signed
+      - name: Limit signing to the editor and NSIS uninstaller
+        if: steps.secrets.outputs.sign == 'true'
+        shell: pwsh
+        run: |
+          $expected = @('companion-scan-desktop.exe', 'uninstall.exe')
+          $files = @(Get-ChildItem -LiteralPath signed -Force -Recurse)
+          if ($files.Count -ne 2 -or (Compare-Object $expected $files.Name)) { throw 'Unexpected Windows payload' }
+          foreach ($file in $files) {
+            if ($file.PSIsContainer -or $file.LinkType) { throw 'Expected regular files' }
+          }
       - name: Sign in to Azure
         if: steps.secrets.outputs.sign == 'true'
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
@@ -437,13 +473,14 @@ jobs:
         if: steps.secrets.outputs.sign == 'true'
         shell: pwsh
         run: |
-          $item = Get-Item 'signed/companion-scan-desktop.exe'
-          if ((Get-AuthenticodeSignature $item.FullName).Status -ne 'Valid') { throw 'Invalid program signature' }
+          foreach ($name in 'companion-scan-desktop.exe', 'uninstall.exe') {
+            if ((Get-AuthenticodeSignature -LiteralPath "signed/$name").Status -ne 'Valid') { throw "Invalid signature on $name" }
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.secrets.outputs.sign == 'true'
         with:
           name: windows-program-signed
-          path: signed/companion-scan-desktop.exe
+          path: signed/*.exe
           if-no-files-found: error
           retention-days: 1
 
@@ -466,7 +503,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: windows-program-signed
-          path: desktop/src-tauri/target/release
+          path: windows-program
       - name: Package without recompiling the program
         shell: pwsh
         run: |
@@ -474,12 +511,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot unpack resources' }
           npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { throw 'CLI installation failed' }
-          $file = 'desktop/src-tauri/target/release/companion-scan-desktop.exe'
-          $digest = (Get-FileHash $file).Hash
-          if ((Get-AuthenticodeSignature $file).Status -ne 'Valid') { throw 'Unsigned program' }
-          npm run tauri --prefix desktop -- bundle --bundles nsis,msi --ci
-          if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
-          if ((Get-FileHash $file).Hash -ne $digest) { throw 'Packaging modified the signed program' }
+          foreach ($name in 'companion-scan-desktop.exe', 'uninstall.exe') {
+            if ((Get-AuthenticodeSignature -LiteralPath "windows-program/$name").Status -ne 'Valid') { throw "Unsigned $name" }
+          }
+          ./scripts/native/bundle-windows.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-signed-payload-installers
@@ -602,9 +637,14 @@ jobs:
         with:
           name: scan-desktop-Windows-signed
           path: packages
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-program-signed
+          path: windows-program
       - name: Verify the installed application on a fresh runner
         shell: pwsh
         env:
           KIND: ${{ matrix.kind }}
           SIGNED: 'true'
+          SCAN_EXPECTED_PAYLOAD: windows-program
         run: ./scripts/native/installed.ps1

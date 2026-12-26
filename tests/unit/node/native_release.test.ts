@@ -489,7 +489,7 @@ test('the desktop build signs only when asked, on main, in jobs that build nothi
   for (const id of ['bundle-windows', 'verify-windows']) {
     assert.doesNotMatch(jobs[id]!, /secrets\.|id-token:|environment:/)
   }
-  assert.match(jobs['bundle-windows']!, /windows-program-signed[\s\S]*Get-AuthenticodeSignature[\s\S]*bundle --bundles nsis,msi[\s\S]*windows-signed-payload-installers/)
+  assert.match(jobs['bundle-windows']!, /windows-program-signed[\s\S]*Get-AuthenticodeSignature[\s\S]*bundle-windows\.ps1[\s\S]*windows-signed-payload-installers/)
   assert.match(jobs['sign-windows']!, /name: windows-signed-payload-installers/)
   assert.match(jobs['verify-windows']!, /kind: \[msi, nsis\][\s\S]*installed\.ps1/)
   assert.match(read('scripts/native/installed.ps1'), /Get-AuthenticodeSignature -LiteralPath \$component.FullName/)
@@ -502,6 +502,21 @@ test('the desktop build signs only when asked, on main, in jobs that build nothi
   assert.match(script, /xcrun notarytool submit /)
   assert.match(script, /xcrun stapler staple "\$dmg"/)
   assert.doesNotMatch(script, /altool/)
+})
+
+test('both Windows installers preserve the exact program and NSIS uninstaller sent for signing', () => {
+  const jobs = workflowJobs(read('.github/workflows/desktop-build.yml').replace(/\r\n/g, '\n'))
+  const config = JSON.parse(read('desktop/src-tauri/tauri.payload.conf.json'))
+  const hook = read('desktop/src-tauri/' + config.bundle.windows.nsis.installerHooks)
+  assert.match(hook, /!uninstfinalize .*"%1" ".*uninstall\.exe".*= 0/)
+  assert.match(hook, /!uninstfinalize .*"[^"]+uninstall\.exe" "%1".*= 0/)
+  assert.match(jobs.build!, /--config src-tauri\/tauri\.payload\.conf\.json/)
+  assert.match(jobs.build!, /!inputs\.sign && runner\.os == 'Windows'[\s\S]*bundle-windows\.ps1[\s\S]*installed\.ps1/)
+  assert.match(jobs['sign-windows-program']!, /companion-scan-desktop\.exe.*uninstall\.exe[\s\S]*Sign in to Azure/)
+  assert.match(read('scripts/native/bundle-windows.ps1'), /bundle --bundles nsis,msi .*--no-binary-patching .*--config src-tauri\/tauri\.payload\.conf\.json/)
+  assert.match(jobs['verify-windows']!, /windows-program-signed[\s\S]*SCAN_EXPECTED_PAYLOAD:[\s\S]*installed\.ps1/)
+  const install = read('scripts/native/installed.ps1')
+  assert.match(install, /SCAN_EXPECTED_PAYLOAD[\s\S]*uninstall\.exe[\s\S]*Get-FileHash[\s\S]*-ne[\s\S]*Get-FileHash[\s\S]*throw/)
 })
 
 test('installed checks allow an independent platform without substituting another installer', () => {

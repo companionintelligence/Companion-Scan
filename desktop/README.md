@@ -334,7 +334,13 @@ Missing required credentials fail the requested signing job.
   `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_SIGNING_ENDPOINT`,
   `AZURE_SIGNING_ACCOUNT` and `AZURE_CERTIFICATE_PROFILE`. The Entra app needs a federated
   credential for this repository's `desktop-signing` environment, and the signer role on the
-  certificate profile. The workflow signs the program first. A separate runner without signing credentials bundles that exact file and the offline WebView2 installer. The final signing job signs the installers. A fresh Windows runner checks installed executable signatures and exercises launch and removal for each installer.
+  certificate profile. The [workflow](../.github/workflows/desktop-build.yml) signs the editor and
+  NSIS uninstaller first. A separate runner embeds those files with offline WebView2. It disables
+  Tauri's bundle tag patching to preserve the signed bytes. Revisit this if introducing a per-format
+  updater. The final signing job signs the installers. Fresh Windows runners compare installed
+  files with the signed originals, verify signatures, launch the editor and test removal.
+  Unsigned builds rehearse the same packaging and installed file comparisons without credentials.
+  See the [Windows installer regression test](../tests/unit/node/native_release.test.ts).
 - **Linux**: the deb and rpm are not signed.
 
 ### Mac App Store
