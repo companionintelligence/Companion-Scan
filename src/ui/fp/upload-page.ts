@@ -159,6 +159,8 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
     },
     onClose: () => {
       sendRun += 1
+      waiting = false
+      chosen = null
       sending?.cancel()
       unlisten?.()
       dropPictures()
@@ -205,6 +207,7 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
       camera: host.film(),
       ...(host.wakeLock ? { wakeLock: host.wakeLock } : {}),
       use: (video: FilmedVideo) => {
+        if (!page.open) return
         const file = new File([video.blob], filmName(roomName, video.extension), { type: video.blob.type })
         take({ files: [file], durationMs: video.durationMs, filmed: true })
       },
@@ -246,7 +249,7 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
     change.append(iconEl(doc, 'chevron-right', 20))
     change.addEventListener('click', () => {
       void host.pickPlace(into).then((picked) => {
-        if (!picked) return
+        if (!page.open || !savesAs?.open || !picked) return
         into = picked
         shownPlace.textContent = picked.name
       })
@@ -304,7 +307,7 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
     render()
   }
   const send = async (): Promise<void> => {
-    if (busy || !chosen) return
+    if (!page.open || busy || !chosen) return
     if (!roomName.trim()) {
       openSavesAs(true)
       return
@@ -337,6 +340,7 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
     place = target.place
     sending = host.send(request(target.areaId, target.place?.projectId ?? null), sendingBar)
     const answer = await sending.answer
+    if (run !== sendRun) return
     sending = null
     if (answer.kind === 'refused' || answer.kind === 'not-answering') {
       const signIn = await loginAsks(answer.status)
@@ -508,10 +512,21 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
       pins.push(h(doc, 'div', 'fp-upload-bar', {}, [h(doc, 'p', 'fp-progress-meta', { id: 'upload-waiting', role: 'status' }, [UPLOAD_COPY.waiting]), cancelButton]))
     } else if (chosen && ending?.kind !== 'too-big') {
       if (ending?.kind === 'sign-in') {
-        const card = signInCard(doc, () => host.signIn(() => {
-          ending = null
-          if (page.open) render()
-        }))
+        const card = signInCard(doc, async () => {
+          // Signing in can replace this account and close the upload. A film
+          // made here has no copy in the user's photo library.
+          if (chosen?.filmed && !await confirmSheet(doc, {
+            title: UPLOAD_COPY.discardTitle,
+            body: UPLOAD_COPY.signInBody,
+            action: UPLOAD_COPY.signInAction,
+            keep: UPLOAD_COPY.keep,
+          }, stack)) return
+          if (page.open) host.signIn(() => {
+            if (!page.open) return
+            ending = null
+            render()
+          })
+        })
         card.id = 'upload-sign-in'
         pins.push(card)
       } else if (ending) {

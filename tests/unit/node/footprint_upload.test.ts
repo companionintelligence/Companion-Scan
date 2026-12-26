@@ -364,6 +364,44 @@ test('a send cancelled while its room is being made starts no request', async ()
   assert.deepEqual(ui.pins(), ['Send to beta-red'])
 })
 
+test('closing an import on an account change ignores a queued online callback and pending place lookup', async () => {
+  const r = rig({ kind: 'photos' })
+  const ui = open(r)
+  await ready(r, ui)
+  r.online.now = false
+  ui.tap('upload-send')
+  const queued = r.online.listeners[0]!
+  ui.page.close()
+  assert.equal(r.online.listeners.length, 0)
+  r.online.now = true
+  queued()
+  await settle()
+  assert.equal(r.targets.length, 0)
+  assert.equal(r.sends.length, 0)
+
+  const held = rig({ holdTarget: true })
+  const video = open(held)
+  await ready(held, video)
+  video.tap('upload-send')
+  video.page.close()
+  held.letTarget()
+  await settle()
+  assert.equal(held.sends.length, 0)
+})
+
+test('a successful upload racing an account change cannot reopen the previous room', async () => {
+  const r = rig()
+  const ui = open(r)
+  await ready(r, ui)
+  ui.tap('upload-send')
+  await settle()
+  r.sends[0]!.answer(sentAnswer)
+  ui.page.close()
+  await settle()
+  assert.equal(r.sends[0]!.cancelled, true)
+  assert.equal(r.sent.length, 0)
+})
+
 test('offline it waits and sends by itself once the phone is back online', async () => {
   const r = rig()
   r.online.now = false

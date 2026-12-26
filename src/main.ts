@@ -435,9 +435,15 @@ async function main() {
   }
   homeWays.upload = (kind) => openWay(() => openUpload(kind))
   let tripodEpoch = 0
+  let ingestEpoch = 0
   globalThis.addEventListener(PLACE_ACCESS_ENDED, () => {
     tripodEpoch++
+    ingestEpoch++
     tripodPage?.close()
+    // Includes offline sends waiting for the next online event. An ordinary
+    // token renewal does not end place access.
+    uploadPage?.close()
+    uploadPage = null
   })
   // Old links and a paused phone session must not open a headset's regular Android camera.
   homeWays.tripod = () => openWay(headsetImportsOnly() ? showWays : openTripod)
@@ -1234,7 +1240,7 @@ async function main() {
    */
   function openUpload(kind: UploadKind): void {
     if (uploadPage?.open) return
-    uploadPage = openUploadPage(document, {
+    const page = openUploadPage(document, {
       ...sendingHost(),
       kind,
       canBuild: () => serverBuildsRooms,
@@ -1243,12 +1249,14 @@ async function main() {
       ...(headsetImportsOnly() ? { headsetImport: true } : canFilm() ? { film: filmCamera } : {}),
       videoLength: (file) => readVideoLength(document, file),
     })
+    uploadPage = page
     if (!appHasNoServer()) {
       void serverBuilds3d().then((builds) => {
+        if (page !== uploadPage || !page.open) return
         const known = builds === 'unknown' ? null : builds === 'yes'
         if (known === serverBuildsRooms) return
         serverBuildsRooms = known
-        uploadPage?.redraw()
+        page.redraw()
       })
     }
   }
@@ -3254,7 +3262,9 @@ async function main() {
    */
   async function roomInPlace(place: Project | null, name: string, setPlace: (place: Project) => void): Promise<string | null> {
     if (!place || !name) return null
+    const epoch = ingestEpoch
     const room = roomForSave(place, name, await waitingRooms())
+    if (epoch !== ingestEpoch) return null
     if (!room.area) return room.areaId
     const added = (await homeScreen?.addRoom(place, room.area)) ?? null
     if (!added) return null
@@ -3269,11 +3279,13 @@ async function main() {
    */
   async function saveTarget(place: Project | null, name: string): Promise<SaveTarget | null> {
     if (!homeScreen) return { place: null, areaId: null }
+    const epoch = ingestEpoch
     let chosen = place
     const setPlace = (next: Project) => { chosen = next }
     const into = await placeForSave(place, setPlace)
+    if (epoch !== ingestEpoch) return null
     const areaId = await roomInPlace(into, name, setPlace)
-    return chosen ? { place: chosen, areaId } : null
+    return epoch === ingestEpoch && chosen ? { place: chosen, areaId } : null
   }
 
   /** The walk's scan entry names its place and room before the export reads it, so the scan is sent with them. */
