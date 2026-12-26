@@ -70,10 +70,10 @@ type Store = Pick<Storage, 'getItem' | 'setItem'>
 
 /**
  * Whether what came back for the places is a Scan server's own answer, a refused sign-in's too. No answer isn't, nor is
- * a 404: a Scan server always has the places, so that one is a site with no server or a proxy in front of one.
+ * a 404 or 405: a Scan server always has the places, so that one is a site with no server or a proxy in front of one.
  */
 export function serverAnswered(failure: PlaceListFailure | null): boolean {
-  return !failure || (failure.status !== null && failure.status !== 404)
+  return !failure || (failure.status !== null && !missingScanRoute(failure.status))
 }
 
 /** Keeps when this phone's server last answered, for that server alone. */

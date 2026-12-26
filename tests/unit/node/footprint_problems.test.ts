@@ -225,6 +225,7 @@ test('A33: a 404 for the places is not the server\'s own answer. Every other one
   assert.equal(serverAnswered({ status: 401 }), true)
   assert.equal(serverAnswered({ status: 503 }), true)
   assert.equal(serverAnswered({ status: 404 }), false)
+  assert.equal(serverAnswered({ status: 405 }), false)
   assert.equal(serverAnswered({ status: null }), false)
 })
 
