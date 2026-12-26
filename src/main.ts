@@ -1132,6 +1132,11 @@ async function main() {
       send: (request: IngestRequest, onProgress: IngestProgress) => sendIngest(() => new XMLHttpRequest(), apiUrl(request.route), request, onProgress),
       signIn: (done: () => void) => {
         const server = apiBase()
+        // A successful approval revokes the old account's access. Closing
+        // the import then would also pop the new Connect sheet above it.
+        // Finish the old page first, after any recording discard prompt.
+        uploadPage?.close()
+        tripodPage?.close()
         signInFromHome(true, () => {
           // The page's place is on the server it was opened for.
           if (apiBase() === server) done()

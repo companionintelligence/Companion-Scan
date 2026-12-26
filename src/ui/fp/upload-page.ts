@@ -526,7 +526,7 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
             ending = null
             render()
           })
-        })
+        }, chosen.filmed ? UPLOAD_COPY.signInBody : UPLOAD_COPY.chooseAgain)
         card.id = 'upload-sign-in'
         pins.push(card)
       } else if (ending) {
