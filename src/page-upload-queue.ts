@@ -153,20 +153,49 @@ function isKeptForPerson(id: string, now: number): boolean {
   return queueKindOfId(id) === 'scan' && (isHeldQueueId(id) || overdueQueueIds([id], now).length > 0)
 }
 
+function belongsTo(row: QueuedRequest | undefined, owner: ScanDestination): boolean {
+  return !!row?.destination && row.destination.server === originOf(row.url) && sameDestination(row.destination, owner)
+}
+
+/** Neither a stale banner nor a queue key proves ownership on a shared device.
+ * Read one item at a time, then recheck the login after the asynchronous reads. */
+export async function visibleQueueIds(store: QueueStore, ids: readonly string[]): Promise<string[]> {
+  if (!isNativeShell() || !ids.length) return [...ids]
+  const owner = captureDestination() ?? await primeDestination()
+  if (!owner) return []
+  const visible: string[] = []
+  for (const id of ids) {
+    const item = store.get ? await store.get(id) : (await store.getAll()).find(row => row.id === id)
+    if (belongsTo(item, owner)) visible.push(id)
+  }
+  return destinationCurrent(owner) ? visible : []
+}
+
 /**
  * Carries out the person's answer for records the queue asked about: 'delete' removes them; 'revive' lets a stalled one
  * be sent again, with its tries counted from none. Returns how many were changed. A record that has gone meanwhile is
  * skipped, and nothing is ever deleted except by 'delete'.
  */
 export async function answerOverdueUploads(store: QueueStore, ids: readonly string[], answer: 'delete' | 'revive'): Promise<number> {
+  const owner = isNativeShell() ? captureDestination() : undefined
+  if (owner === null) return 0
   let changed = 0
   for (const id of ids) {
+    if (answer === 'revive' && !isStalledQueueId(id)) continue
+    if (owner) {
+      const allowed = (row: QueuedRequest) => belongsTo(row, owner) && destinationCurrent(owner)
+      if (store.answerIf) {
+        if (await store.answerIf(id, answer, allowed)) changed++
+        continue
+      }
+      const row = store.get ? await store.get(id) : (await store.getAll()).find(item => item.id === id)
+      if (!row || !allowed(row)) continue
+    }
     if (answer === 'delete') {
       await store.delete(id)
       changed += 1
       continue
     }
-    if (!isStalledQueueId(id)) continue
     const next = id.slice(0, -STALLED_SUFFIX.length)
     if (await modifyRow(store, id, (record) => ({ ...record, id: next, attempts: 0 }))) changed += 1
   }
@@ -333,6 +362,8 @@ export interface QueueStore {
   get?(id: string): Promise<QueuedRequest | undefined>
   put(record: QueuedRequest): Promise<void>
   delete(id: string): Promise<void>
+  /** A native store rechecks ownership inside the write transaction. */
+  answerIf?(id: string, answer: 'delete' | 'revive', allowed: (record: QueuedRequest) => boolean): Promise<boolean>
   /**
    * Writes what `change` makes of a record, in one step and only while it is still there; a new id takes the old
    * record's place. Resolves with what was written, or null. A store without it is read and written in turn.
@@ -520,7 +551,7 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
 
   /** Tells the page what waits for the person's answer, for the question it asks. Silent while nothing did and nothing does. */
   async function reportOverdue(): Promise<void> {
-    const ids = overdueQueueIds(await store.keys(), now())
+    const ids = await visibleQueueIds(store, overdueQueueIds(await store.keys(), now()))
     if (ids.length === 0 && !toldOverdue) return
     toldOverdue = ids.length > 0
     notify({ type: 'offline-overdue', ids, count: ids.length, what: describeQueueKinds(ids) })
@@ -572,10 +603,11 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
 
   /** Tells the page what is held, for its banner; `added` when something new is, for its status line. */
   async function reportHeld(added: boolean): Promise<void> {
-    const held = (await store.keys()).filter(isHeldQueueId).sort()
+    const held = await visibleQueueIds(store, (await store.keys()).filter(isHeldQueueId).sort())
     const hosts = new Set<string>()
     let elsewhere = 0
-    for (const id of held) {
+    // Native rows were already checked against this server and login.
+    for (const id of native ? [] : held) {
       const url = heldUrls.get(id) ?? (await read(id))?.url
       if (url === undefined) continue
       heldUrls.set(id, url)
@@ -812,6 +844,23 @@ export function indexedDbQueueStore(factory: IDBFactory = indexedDB): QueueStore
     get: (id) => run('readonly', (s) => s.get(id) as IDBRequest<QueuedRequest | undefined>),
     put: async (record) => { await run('readwrite', (s) => s.put(record)) },
     delete: async (id) => { await run('readwrite', (s) => s.delete(id)) },
+    answerIf: async (id, answer, allowed) => {
+      let changed = false
+      await run('readwrite', records => {
+        const read = records.get(id) as IDBRequest<QueuedRequest | undefined>
+        read.onsuccess = () => {
+          if (!read.result || !allowed(read.result)) return
+          if (answer === 'revive') {
+            if (!isStalledQueueId(id)) return
+            records.add({ ...read.result, id: id.slice(0, -STALLED_SUFFIX.length), attempts: 0 })
+          }
+          records.delete(id)
+          changed = true
+        }
+        return read
+      })
+      return changed
+    },
     modify: async (id, change) => {
       let written: QueuedRequest | null = null
       await run('readwrite', (records) => {

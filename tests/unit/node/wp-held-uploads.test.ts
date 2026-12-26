@@ -23,7 +23,9 @@ import {
   MAX_QUEUE_AGE_MS,
   MAX_QUEUE_ITEMS,
   RETRY_HELD_EVENT,
+  answerOverdueUploads,
   createPageUploadQueue,
+  visibleQueueIds,
   holdScanUpload,
   indexedDbQueueStore,
   installPageUploadQueue,
@@ -1083,6 +1085,19 @@ for (const hubOnly of [false, true]) test('switching accounts never adopts queue
     else delete legacy.destination
     await store.put(legacy)
     offline = false
+    // A stalled summary and a held export can prompt even when neither is sent.
+    const notices: Notice[] = []
+    const pending = memoryStore()
+    const questions = createPageUploadQueue({
+      store: pending, fetch: globalThis.fetch, notify: note => notices.push(note as Notice), server: apiBase,
+    })
+    const owned = [AGED_HELD, STALLED]
+    await pending.put({ ...originals[2]!, id: AGED_HELD })
+    await pending.put({ ...originals[0]!, id: STALLED })
+    await pending.put(legacy)
+    await questions.reportOverdue()
+    assert.deepEqual(notices.at(-1)?.ids, [...owned].sort())
+    const stalePrompt = (await pending.getAll()).map(item => item.id)
     saved.set(SHELL_SESSION_KEY, 'synthetic-renewal')
     forgetDestination()
     assert.deepEqual(await primeDestination(), owner, 'token rotation preserves the login')
@@ -1090,6 +1105,19 @@ for (const hubOnly of [false, true]) test('switching accounts never adopts queue
     await queue.flush({ retryHeld: true })
     assert.deepEqual(sent, [])
     assert.deepEqual(await store.getAll(), [...originals, legacy])
+    await questions.reportOverdue()
+    assert.deepEqual(notices.at(-1)?.ids, [], 'withdraw old counts and action IDs')
+    await questions.flush()
+    assert.equal(notices.filter(n => n.type === 'offline-held').at(-1)?.count, 0)
+    assert.deepEqual(await visibleQueueIds(pending, stalePrompt), [])
+    assert.equal(await answerOverdueUploads(pending, stalePrompt, 'revive'), 0)
+    assert.equal(await answerOverdueUploads(pending, stalePrompt, 'delete'), 0)
+    assert.deepEqual(await pending.keys(), stalePrompt, 'an old confirmation cannot affect another login')
+    const mine = { ...originals[0]!, id: AGED, destination: (await primeDestination())! }
+    await pending.put(mine)
+    assert.deepEqual(await visibleQueueIds(pending, await pending.keys()), [AGED])
+    assert.equal(await answerOverdueUploads(pending, await pending.keys(), 'delete'), 1)
+    assert.deepEqual(await pending.keys(), stalePrompt)
     assert.equal(await held('scan-b'), true)
     assert.equal(store.rows.size, 5, 'the second account cannot replace the first account’s held autosave')
     if (hubOnly) {
