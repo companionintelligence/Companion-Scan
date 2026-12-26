@@ -1,6 +1,6 @@
 # Commercially usable matching options for Scan
 
-This offline experiment compares fixed-camera depth from two OpenCV matchers with the existing [WebXR stereo pipeline](../../scripts/webxr_stereo.py). It adds no model, dependency, upload or new solve mode to the app. The [room generator](../../tests/support/dsolve-room.mjs) and [benchmark](../../tests/support/benchmark-dsolve.py) are the executable references for the results below.
+This offline experiment compares depth and pose correction from two OpenCV matchers with the existing [WebXR stereo pipeline](../../scripts/webxr_stereo.py). It adds no model, dependency, upload or new solve mode to the app. The [room generator](../../tests/support/dsolve-room.mjs) and [benchmark](../../tests/support/benchmark-dsolve.py) are the executable references for the results below.
 
 ## Run locally
 
@@ -18,6 +18,8 @@ uv pip check --python "$PY"
 node tests/support/dsolve-room.mjs "$WORK/room"
 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
   PYTHONPATH="$WORK/dmap/dsolve/src" "$PY" -B tests/support/benchmark-dsolve.py "$WORK/room" > "$WORK/score.json"
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  PYTHONPATH="$WORK/dmap/dsolve/src" "$PY" -B tests/support/benchmark-dsolve-poses.py "$WORK/room" > "$WORK/poses.json"
 ```
 
 [OpenCV 4.12](https://opencv.org/license/) provides [pyramidal Lucas–Kanade optical flow](https://github.com/opencv/opencv/blob/4.12.0/modules/video/src/lkpyramid.cpp) (LK) and [normalized cross-correlation](https://github.com/opencv/opencv/blob/4.12.0/modules/imgproc/src/templmatch.cpp) (NCC). Both can be used commercially under their published terms, subject to retaining applicable notices. Neither uses trained weights. [dsolve](https://github.com/cvg/dmap/blob/0892180871eaa7649a23ee60dcfd4cb47fda86af/dsolve/LICENSE) is Apache 2.0, © 2026 ETH Zurich Computer Vision and Geometry Lab, DMap Team and contributors. See [Jiang et al., DMap](https://arxiv.org/abs/2612.35478) and the [third-party inventory](https://github.com/cvg/dmap/blob/0892180871eaa7649a23ee60dcfd4cb47fda86af/THIRD_PARTY.md). The experiment excludes the noncommercial backbones and their matching heads. Distribution of an app or its dependencies requires its own rights review.
@@ -51,3 +53,21 @@ Scan standard accepted 9 triplets and precision accepted 19. Both refused eight 
 The `recovery` experiment counts each shared center view once per image treatment, giving 76,800 samples. It keeps Scan standard where available, preferring the 8 cm result, and only considers holes in sweeps with some existing support. Both NCC + dsolve depths must agree within 10 mm to add the farther-baseline estimate.
 
 That recovered 4,430 samples including 4,375 within 25 mm. **Seven additions were wrong by over 100 mm** even though both baselines agreed. Original Scan support had zero such errors. Keep these estimates out of measured geometry. Evaluate additional occlusion and surface-boundary checks on independent rooms and real devices before considering a render-only candidate. The matcher affected these results much more than the choice between the two triangulators.
+
+## Can the same matches correct drift?
+
+The [pose benchmark](../../tests/support/benchmark-dsolve-poses.py) merges the two triplets for each heading into five cameras. It holds the center and rightmost camera fixed, along with the known calibration. The three remaining cameras start with independent Gaussian perturbations per axis (10 mm and 0.6° standard deviation). Eight headings, two image treatments and three seeds give 48 trials per matcher. Each trial provides both solvers the same 587–800 complete tracks, initialized from anchor disparity. Both use a Cauchy loss at 2 px and a 20-iteration limit. Ceres adjusts free 3D landmarks. dsolve adjusts depths on center rays without a depth prior.
+
+Each row reports medians across 48 trials. Position is the root mean square of the three free cameras’ position errors in the anchor frame. Angle is the largest orientation error of those cameras. There is no post-fit scaling or alignment.
+
+| Matcher | Solver | Position | Angle | CPU solver call |
+|---|---|---:|---:|---:|
+| Both | Before adjustment | 18.021 mm | 1.298° | — |
+| LK | COLMAP / Ceres | 0.900 mm | 0.029° | 18 ms |
+| LK | dsolve | 0.884 mm | 0.032° | 236 ms |
+| NCC | COLMAP / Ceres | 0.150 mm | 0.006° | 15 ms |
+| NCC | dsolve | 0.187 mm | 0.008° | 229 ms |
+
+All 192 solver calls converged. dsolve had lower position error in 36/48 LK trials and 3/48 NCC trials. The CPU timings are observations on one host with one thread per solver. They include the public solver calls and exclude file I/O, image matching and model import. Median matching took 366 ms for LK and 488 ms for NCC per five-view group, reused across the three perturbations. GPU timings could differ substantially.
+
+These are constrained tracking corrections. Perfectly rectified views give NCC an advantage, and the two trusted cameras supply scale. This test cannot predict untracked imports, tracking resets, phone or headset latency, or results in another room. Keep the existing solver and test matcher changes on independent calibrated captures before changing production.
