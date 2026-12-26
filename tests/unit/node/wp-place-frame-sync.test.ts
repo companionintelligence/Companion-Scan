@@ -1817,3 +1817,106 @@ test('a delayed calibration and its two photos stay with the original account an
   await retryPendingFrames(store, env)
   assert.equal(calls.length, sent, 'no automatic send from a standalone client')
 })
+
+for (const overlap of ['save', 'owner changed at save', 'frame', 'first photo', 'changed owner', 'malformed identity', 'sign-out'] as const) {
+  test('calibration during a concurrent identity refresh: ' + overlap, async (t) => {
+    install()
+    const documentBefore = Object.getOwnPropertyDescriptor(globalThis, 'document')
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: {} })
+    const store = new ProjectStore() // use the browser's owner-scoped IndexedDB keys
+    if (documentBefore) Object.defineProperty(globalThis, 'document', documentBefore)
+    else Reflect.deleteProperty(globalThis, 'document')
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'location')
+    Object.defineProperty(globalThis, 'location', { configurable: true, value: new URL('https://scan.example/') })
+    t.after(() => {
+      forgetDestination()
+      if (previous) Object.defineProperty(globalThis, 'location', previous)
+      else Reflect.deleteProperty(globalThis, 'location')
+    })
+    const decoding = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    let slow = false
+    t.mock.method(globalThis, 'fetch', async (input: string) => {
+      assert.equal(input, '/authenticate/whoami')
+      const reply = json({ sub: 'alice' })
+      if (slow) {
+        slow = false
+        reply.json = async () => {
+          decoding.resolve()
+          await finish.promise
+          if (overlap === 'malformed identity') throw new SyntaxError('Unreadable body')
+          return { sub: overlap === 'changed owner' || overlap === 'owner changed at save' ? 'bob' : 'alice' }
+        }
+      }
+      return reply
+    })
+    forgetDestination()
+    assert.equal((await primeDestination())?.subject, 'alice')
+    await store.open()
+    const sent: string[] = []
+    let refresh: ReturnType<typeof primeDestination> | undefined
+    let online = false
+    const env: FrameSyncEnv = {
+      ...browserFrameSyncEnv(), run: async () => 'one-run', online: () => true,
+      fetchFn: async (_url, init) => {
+        if (!online) return json({}, 503)
+        assert.equal(new Headers(init?.headers).get('X-Scan-Owner'), 'alice')
+        sent.push(init!.method!)
+        if (!refresh && sent.length === (overlap === 'first photo' ? 2 : 1)) {
+          slow = true
+          refresh = primeDestination()
+          await decoding.promise
+        }
+        return init?.method === 'PUT' ? saved(1, JSON.parse(String(init.body)).frame) : json({ ok: true })
+      },
+    }
+    const project = place('proj-1')
+    if (overlap === 'save' || overlap === 'owner changed at save') {
+      const destination = captureDestination()
+      online = true
+      slow = true
+      refresh = primeDestination()
+      // The tap captures a valid owner. The identity response arrives while the
+      // save is waiting to acquire the Place lock, before the first queue write.
+      const saving = persistProjectSpatialFrame(store, project, F1, { photos: BOTH(), destination }, env)
+      await decoding.promise
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(captureDestination(), null)
+      assert.deepEqual(sent, [])
+      finish.resolve()
+      await refresh
+      const result = await saving
+      if (overlap === 'save') {
+        assert.equal(result.status, 'saved')
+        assert.deepEqual(sent, ['PUT', 'POST', 'POST'])
+      } else {
+        assert.equal(result.status, 'failed')
+        assert.deepEqual(sent, [])
+        assert.equal(project.spatialFrame, undefined)
+        assert.equal((await primeDestination())?.subject, 'alice')
+      }
+      assert.equal((await store.listPendingFrames()).length, 0)
+      return
+    }
+    await persistProjectSpatialFrame(store, project, F1, { photos: BOTH() }, env)
+    online = true
+    const retry = retryPendingFrames(store, env)
+    await Promise.race([decoding.promise, retry.then(() => assert.fail('no overlapping identity read'))])
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(captureDestination(), null, 'no stale permission while the answer is unknown')
+    const before = [...sent]
+    if (overlap === 'sign-out') forgetDestination()
+    finish.resolve()
+    await Promise.all([refresh, retry])
+    assert.deepEqual(before, overlap === 'first photo' ? ['PUT', 'POST'] : ['PUT'])
+    if (overlap === 'frame' || overlap === 'first photo') {
+      assert.deepEqual(sent, ['PUT', 'POST', 'POST'], 'no second trigger or duplicate PUT required')
+      assert.equal(await store.getPendingFrame('proj-1'), null)
+    } else {
+      assert.deepEqual(sent, ['PUT'], 'no photos after account loss')
+      assert.equal((await store.listPendingFrames()).length, 0, 'no access while the owner is absent')
+      assert.equal((await primeDestination())?.subject, 'alice')
+      assert.equal((await store.listPendingFrames()).length, 1, 'original work retained')
+    }
+  })
+}

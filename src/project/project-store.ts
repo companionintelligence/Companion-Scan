@@ -51,7 +51,7 @@ import type { Floor, Project, ProjectSpatialFrame, Room, ScanEntry } from '../wo
 import type { FrameReplaces } from '../world/frame-replacement.ts'
 import { placeFrameRevision } from '../world/spatial-frame.ts'
 import { placeVpsMapsVersion } from '../world/vps-maps.ts'
-import { captureDestination } from '../shared/scan-destination.ts'
+import { captureDestination, pendingDestination } from '../shared/scan-destination.ts'
 import { isNativeShell } from '../shared/api-base.ts'
 import { PROJECTS_DB_NAME } from '../shared/storage-keys.ts'
 import { readThingsCopy, type ThingsCopy } from './home-things.ts'
@@ -497,6 +497,7 @@ export class ProjectStore {
     const prefix = this.framePrefix()
     if (prefix === null) return null
     const row = await this._get<ReferencePhotoRecord>(REFERENCE_PHOTOS_STORE, prefix + localKey)
+    if (prefix && !captureDestination()) await pendingDestination()
     if (!row || !row.projectId.startsWith(prefix) || prefix !== this.framePrefix()) return null
     return { ...row, localKey, projectId: row.projectId.slice(prefix.length) }
   }
@@ -542,6 +543,7 @@ export class ProjectStore {
     const prefix = this.framePrefix()
     if (prefix === null) return null
     const row = await this._get<PendingFrameRecord>(PENDING_FRAME_STORE, prefix + projectId)
+    if (prefix && !captureDestination()) await pendingDestination()
     return row && prefix === this.framePrefix() ? { ...row, projectId } : null
   }
 
@@ -549,6 +551,7 @@ export class ProjectStore {
     const prefix = this.framePrefix()
     if (prefix === null) return []
     const rows = await this._getAll<PendingFrameRecord>(PENDING_FRAME_STORE)
+    if (prefix && !captureDestination()) await pendingDestination()
     if (prefix !== this.framePrefix()) return []
     return rows.filter(row => typeof row.projectId === 'string' && (prefix ? row.projectId.startsWith(prefix) : !row.projectId.startsWith('@')))
       .map(row => ({ ...row, projectId: row.projectId.slice(prefix.length) }))

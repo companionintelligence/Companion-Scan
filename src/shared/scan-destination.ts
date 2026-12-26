@@ -136,7 +136,7 @@ export function destinationGuard(env: Runtime) {
     const open = env.openServer?.get() ?? null
     return open !== null && open === server ? { server: open, subject: null } : null
   }
-  return { prime, start, capture, verify, current, forget }
+  return { prime, start, capture, verify, current, forget, pending: () => request }
 }
 
 /** The origin of the Scan server the app uses now, or null with none. */
@@ -186,6 +186,9 @@ const guard = destinationGuard({
 export const startDestination = guard.start
 export const captureDestination = guard.capture
 export const destinationCurrent = guard.current
+/** Join a check already in progress without starting a new login lookup.
+ * The caller must still recheck its original session and destination. */
+export const pendingDestination = guard.pending
 export const primeDestination = guard.prime
 export const verifyDestination = guard.verify
 export const forgetDestination = guard.forget
