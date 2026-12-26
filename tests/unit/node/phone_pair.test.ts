@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate as turn } from 'node:timers/promises'
-import { manualPairInvite, pairPhone, scannedPairInvite } from '../../../src/ui/scan-pair.ts'
+import { manualPairInvite, otherSignIns, pairPhone, scannedPairInvite } from '../../../src/ui/scan-pair.ts'
 import { phonePairInvite } from '../../../src/shared/shell-sign-in.ts'
+import { SCAN_SERVER_KEY } from '../../../src/shared/storage-keys.ts'
 
 const server = 'https://scan.example.invalid:18443'
 const invite = 'C'.repeat(43)
@@ -41,6 +42,47 @@ test('only the installed phone scheme and the pair host accept an invitation', t
   for (const value of [link(''), link('.webxr'), android + 'X', android.replace('pair', 'auth'), android.replace('#', '?invite=')]) {
     assert.equal(phonePairInvite(value), null)
   }
+})
+
+test('a phone can pair only where its server says so, asked with no sign-in and no redirect followed', async t => {
+  const calls: Array<{ url: string, method: string, headers: Record<string, string>, disableRedirects?: boolean }> = []
+  const saved = new Map([[SCAN_SERVER_KEY, server]])
+  let reply: { status: number, data: unknown } | null = null
+  const request = async (call: (typeof calls)[number]) => {
+    calls.push(call)
+    if (!reply) throw new Error('No network')
+    return reply
+  }
+  Object.assign(globalThis, {
+    Capacitor: { isNativePlatform: () => true, Plugins: { CapacitorHttp: { request } } },
+    localStorage: { getItem: (key: string) => saved.get(key) ?? null },
+  })
+  t.after(() => { Reflect.deleteProperty(globalThis, 'Capacitor'); Reflect.deleteProperty(globalThis, 'localStorage') })
+
+  const both = { pair: true, server: true }
+  assert.deepEqual(await otherSignIns(), both, 'no answer says nothing of the server')
+  reply = { status: 200, data: { enabled: true } }
+  assert.deepEqual(await otherSignIns(), both)
+  // Sign-in off or a server from before sign-in codes, a proxy whose server is away, and a page in place of the answer.
+  for (const other of [{ status: 404, data: { error: 'Not Found' } }, { status: 502, data: '' }, { status: 200, data: '<!doctype html>' }]) {
+    reply = other
+    assert.deepEqual(await otherSignIns(), { pair: false, server: true }, String(other.status))
+  }
+  // A Companion Hub's login in front, which turns away the server's own sign-in too.
+  reply = { status: 302, data: '' }
+  assert.deepEqual(await otherSignIns(), { pair: false, server: false })
+  assert.equal(calls.length, 6)
+  for (const { url, method, headers, disableRedirects } of calls) {
+    assert.deepEqual({ url, method, headers, disableRedirects }, { url: server + '/authenticate/pair/status', method: 'GET', headers: {}, disableRedirects: true })
+  }
+
+  // With no server yet a QR names its own. A browser has no such choice.
+  calls.length = 0
+  saved.clear()
+  assert.deepEqual(await otherSignIns(), both)
+  Reflect.deleteProperty(globalThis, 'Capacitor')
+  assert.deepEqual(await otherSignIns(server), both)
+  assert.deepEqual(calls, [])
 })
 
 test('pending and 429 slow down polling before one approval is saved', async t => {

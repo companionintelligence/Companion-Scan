@@ -729,6 +729,23 @@ export async function findServers(session: PortalSession, options: CompleteOptio
 const deferredSessions = new WeakMap<NonNullable<FoundServers['scan']>, PortalSession>()
 
 /**
+ * A fetch for asking the server a deferred {@link findServers} found, before it is this device's: a request to that server
+ * carries the token it was found with. A Companion Hub's login lets nothing in without one, /health included. The Portal
+ * named this server for the token's appliance, and it has been shown the token already ({@link checkScanServer}). A
+ * request anywhere else goes without it, as does every request once that sign-in has ended or run out.
+ */
+export function foundServerFetch(found: FoundServers, fetchFn: typeof fetch = (...args) => fetch(...args)): typeof fetch {
+  return (input, init) => {
+    const session = found.scan && deferredSessions.get(found.scan)
+    const { origin } = new URL(input instanceof Request ? input.url : input)
+    if (!session || origin !== found.scan?.origin || session !== portalSession() || session.expiresAt <= Date.now()) return fetchFn(input, init)
+    const headers = new Headers(init?.headers)
+    headers.set('Authorization', `Bearer ${session.accessToken}`)
+    return fetchFn(input, { ...init, headers, credentials: 'omit', redirect: 'error' })
+  }
+}
+
+/**
  * Takes what a deferred {@link findServers} found, when the person says Connect: keeps it with the sign-in this device
  * holds and makes the Scan server found this device's server, as findServers does without `defer`. A sign-in that has
  * ended since, or one this device could not keep the server with, takes nothing (`not-kept`).
@@ -767,7 +784,8 @@ async function keepFound(found: FoundServers, session: PortalSession): Promise<F
       if (portalSession() === kept) await keepPortalSession(live)
       return { scan: null, scanProblem: 'not-kept', memory: found.memory }
     }
-    if (found.scan.check === 'accepted') await dropShellSession()
+    // With sign-in off there, a session from when it was on is no use, and a Hub's login in front refuses it.
+    if (found.scan.check === 'accepted' || found.scan.check === 'open') await dropShellSession()
   }
   return found
 }

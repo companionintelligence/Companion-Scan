@@ -2,10 +2,10 @@
 import { scanARPlugin } from '../ar/native-bridge.ts'
 import { apiBase, isAndroidShell, isCapacitorShell, parseServerAddress, saveServerAddress, SCAN_SERVER_CHANGE_EVENT } from '../shared/api-base.ts'
 import { keepPhonePairSession, keepPhonePortalSession } from '../shared/shell-sign-in.ts'
-import { manualPairInvite, pairPhone, scannedPairInvite, type PairResult } from './scan-pair.ts'
+import { manualPairInvite, otherSignIns, pairPhone, scannedPairInvite, type PairResult } from './scan-pair.ts'
 import { headsetGuidance } from './platform-advice.ts'
 import { readCamera } from './read-sign-in-qr.ts'
-import { openServerDialog } from './server-setting.ts'
+import { CHECK_TEXT, openServerDialog } from './server-setting.ts'
 import { openShellDialog } from './shell-dialog.ts'
 
 export const PHONE_PAIRED_EVENT = 'companion-scan-phone-paired'
@@ -16,7 +16,7 @@ export interface ScanPairOptions {
   /** Only an explicit "Scan sign-in QR" button opts into opening the camera. */
   scan?: boolean
   /** Welcome can offer its usual device-code flow if the server blocks direct pairing. */
-  onCompanion?: () => void
+  onCompanion?: (noQr: boolean) => void
   /** A system browser link needs confirmation in the app before contacting the server. */
   invite?: string
 }
@@ -145,19 +145,23 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
       close()
       document.dispatchEvent(new Event(PHONE_PAIRED_EVENT))
     } else if (result !== 'cancelled') {
-      // A protected Hub can redirect or refuse a join even when the invitation is valid.
-      // Never follow that redirect or pass the invitation to Portal. Let the user choose.
+      // A redirect can hide a perfectly valid invitation. Probe without the invitation or
+      // credentials, then let the user explicitly choose Portal. Never follow that redirect.
+      const turnedAway = result === 'offline' && !(await otherSignIns(server)).server
+      if (!dialog.open) return
       const { onCompanion } = options
       const fallback = onCompanion && (result === 'offline' || result === 'refused')
       const retry = button('Try again', () => choose(), !fallback)
+      const message = turnedAway ? CHECK_TEXT.redirected : fallback
+        ? 'Could not connect with this code. Your server may require Companion Account sign-in.'
+        : messages[result]
       if (fallback) {
-        show(alert('Could not connect with this code. Your server may require Companion Account sign-in.'),
-          button('Sign in with Companion Account', () => {
-            if (!dialog.open) return
-            close()
-            onCompanion()
-          }, true), retry, cancel())
-      } else show(alert(messages[result]), retry, cancel())
+        show(alert(message), button('Sign in with Companion Account', () => {
+          if (!dialog.open) return
+          close()
+          onCompanion(turnedAway)
+        }, true), retry, cancel())
+      } else show(alert(message), retry, cancel())
     }
   }
 

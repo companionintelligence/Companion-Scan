@@ -17,7 +17,7 @@ import { readRegistry } from '../../../server/wp-a-projects.ts'
 import { companionSession, type RunningServer, SIGN_IN_ON, startServer } from './server_core_harness.ts'
 import {
   AGENT_KEY_A, type AssistDirs, assistFixtures, EXPIRED_VIEWER_A, MUST_NOT_LEAK, PROJECT_A, PROJECT_B, PROJECT_UNBUILT, REVOKED_VIEWER_A, SLUG_A,
-  SLUG_B, TOKENS_A, TOKENS_B, TOKENS_DEFAULT, tree, VIEWER_OF_A_COPY,
+  SLUG_B, SLUG_UNASSIGNED, TOKENS_A, TOKENS_B, TOKENS_DEFAULT, TOKENS_UNASSIGNED, tree, VIEWER_OF_A_COPY,
 } from './assist_fixtures.ts'
 
 const PLACE = `/worlds/${SLUG_A}/assist`
@@ -117,8 +117,12 @@ for (const [name, env] of [['an open install', {}], ['sign-in on', SIGN_IN_ON]] 
       })
 
       await t.test('worlds that are not a Place\'s own', async () => {
-        await refused('/worlds/default/assist', 403, { bearer: TOKENS_DEFAULT.viewer })
+        const notOne = await refused('/worlds/default/assist', 403, { bearer: TOKENS_DEFAULT.viewer })
         await refused('/worlds/copy-of-a/assist', 403, { bearer: VIEWER_OF_A_COPY })
+        // Unassigned is its own project's world, but it holds the walks nobody filed in a Place, so it is not a Place.
+        for (const path of [`/worlds/${SLUG_UNASSIGNED}/assist`, `/worlds/${SLUG_UNASSIGNED}/assist/scans/scan-10_good`]) {
+          assertEquals(await refused(path, 403, { bearer: TOKENS_UNASSIGNED.viewer }), notOne)
+        }
       })
 
       await t.test('a scan of another Place, or one moved there', async () => {
@@ -156,6 +160,9 @@ test('assist reads take no legacy agent key in private mode; the view link still
         assertEquals(reply.json<Any>(), { error: 'Use a private key from the Place owner or editor.' })
         await read(server, path)
       }
+      // As the agent MCP server's private keys refuse Unassigned, its view link reads nothing here either.
+      const unassigned = await server.get(`/worlds/${SLUG_UNASSIGNED}/assist`, { bearer: TOKENS_UNASSIGNED.viewer })
+      assertEquals(unassigned.status, 403, `${unassigned.text}\n${server.log()}`)
     } finally {
       await server.stop()
     }

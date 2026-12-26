@@ -70,6 +70,11 @@ for a phone that hasn't finished onboarding.
   owner chose it on 2026-12-14 and the design now says so (decision 25). A token with no Hub in it now looks up the
   account's Scan servers (`findServers`): none listed reads as None on the account. A list that names one, or one
   that can't be read, keeps No Hub picked. No server is asked about the token either way.
+- Q: An address on a Companion Hub sends the app to the Hub's own login, and A03 said "No answer from that address."
+  What should it say? A: The design has no words for it. A02b opens with the title "Sign in to connect to beta-red", the
+  line "This address sends the app to another page first. A Companion Hub does that until you sign in with your Companion
+  Account." and Sign in with Companion Account alone, because the Hub's login turns the server's own sign-in and a code
+  away (`tests/unit/node/footprint_hub_login.test.ts`). OPEN: the words.
 
 ## Files impacted
 

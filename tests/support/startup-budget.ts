@@ -396,9 +396,11 @@ export function ftueStatusWordsMax(shell = false): number {
         { origin: null, phone: true }, { origin: 'https://scan.example.ts.net:8443', phone: true },
       ]
     : [undefined]
+  // A login in front of the server, as a Companion Hub's, asks first.
+  const logins: Array<Pick<FtueSnapshot, 'behind'>> = [{}, { behind: 'scan.example.ts.net:8443' }]
   let worst = 0
-  for (const server of servers) for (const m of memory) for (const e of engine) for (const s of signIn) {
-    const snap: FtueSnapshot = { memory: m, engine: e, signIn: s }
+  for (const server of servers) for (const m of memory) for (const e of engine) for (const s of signIn) for (const login of logins) {
+    const snap: FtueSnapshot = { memory: m, engine: e, signIn: s, ...login }
     worst = Math.max(worst, ftueRows(snap, server).reduce((a, row) => a + countWords(ftueRowText(row)), 0))
   }
   return worst

@@ -113,6 +113,19 @@ export function isFrameUnusable(q: FrameQuality): boolean {
 }
 
 /**
+ * What a walk says of a photo whose pixels hardly vary (`uniformFrame`). The photo is not sent to be named either way.
+ * Dark, as with a hand over the lens: the camera works, so the low light line. Too dark (the 'too-dark' tier), it has
+ * no toast, as for any dark photo, because the coach already says it ("Too dark to scan", a blocking line). Only dim,
+ * it keeps its toast: the coach's line there is a low one that others outrank. This photo is dropped, so without the
+ * toast nothing would say why. Light enough: the browser or the web view handed over a flat placeholder in place of
+ * the camera's picture (docs/testing/user-test-suite.md), so the camera is unavailable until the app is opened again.
+ */
+export function uniformFrameStatus(q: FrameQuality): { text: string, toast: boolean } {
+  if (q.lowLight) return { text: '⚠ Low light\n• Add lighting', toast: q.lighting !== 'too-dark' }
+  return { text: '✕ Camera unavailable\n• Reopen the app, then retry', toast: true }
+}
+
+/**
  * Which lighting tier a measured mean luminance falls in.
  *
  * Pure and exported so the thresholds can be tested without a camera — the

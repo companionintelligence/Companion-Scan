@@ -209,11 +209,16 @@ and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
 2. On your computer, open **Sign in another device** in Scan or visit `/pair.html` on your Scan server.
    Sign in there, select the approval method and keep the tab open. Leaving the page, switching methods
    or generating another QR cancels the pending invitation. **Enlarge QR code** keeps the same
-   invitation. Use a fresh QR for each device.
+   invitation. Use a fresh QR for each device. Skip this step for a Scan server on a Companion Hub, and
+   choose **Use phone** in the next one. The
+   [Hub's own login](../operations/COMPANION_HUB.md#how-the-apps-reach-scan-on-a-hub) stops a QR and its letters.
 3. Choose **Scan QR** and grant camera access when prompted. The panel sits below your line of sight
    so you can see the QR. To sign in without camera access, choose **Enter code**, enter the HTTPS server
    address and eight letters below the QR, then choose **Use code**. Check the server before selecting
-   **Connect**. Without a computer, choose **Use phone** and approve a Companion Account code on your phone.
+   **Connect**. For a Scan server on a Companion Hub, or without a computer, choose **Use phone** and approve
+   a Companion Account code on your phone. When the Hub's login turns a QR or its letters away, the app says
+   so and names **Use phone**
+   ([pairing tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/auth/WebPairingTest.kt)).
    After setup, find **Scan QR** under **Settings** when signed out. To switch accounts, sign out under
    **Account** first.
    See [panel tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)

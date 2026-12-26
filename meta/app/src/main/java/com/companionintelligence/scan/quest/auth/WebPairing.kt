@@ -128,6 +128,8 @@ internal class WebPairing(
                     enter("Too many attempts. Wait a minute, then try again.")
                 } else if (answer.status == 0) {
                     enter("The Scan server did not answer. Check the network and try again.")
+                } else if (answer.status in 300..399) {
+                    enter(LOGIN_IN_FRONT)
                 } else if (answer.status != 200 || code.isNullOrBlank() || !validRoute ||
                     expires == null || expires <= 0
                 ) {
@@ -328,7 +330,7 @@ internal class WebPairing(
         val account = if (active() && token != null && grant.audience != null)
             portal?.checkPair(result.json, grant.audience, session.server) else null
         val email = if (isPortal) account?.account?.email else result.text("email")
-        // Never send a Portal token to a server that did not pass checkPair above.
+        // The Portal listed the server for this account and its /health answered (checkPair above). No other gets the token.
         val identity = if (active() && token != null && !email.isNullOrBlank() && email.none { it.isISOControl() } &&
             result.text("token_type").equals("Bearer", ignoreCase = true)
         ) request(ServerAddress.route(session.server, "authenticate", "whoami"), bearer = token) else null
@@ -413,6 +415,13 @@ internal class WebPairing(
     }
 
     companion object {
+        /**
+         * What the panel says when a redirect answers the join. A Companion Hub's login answers so when a request brings no
+         * sign-in, and a pairing has none to bring. A new QR would end the same way, so this names the button that gets through.
+         */
+        const val LOGIN_IN_FRONT =
+            "This server has a login in front of it, as on a Companion Hub. A QR or code cannot get through. Choose “Use phone” below."
+
         private const val POLL_MS = 2000L
         private const val EXPIRED = "Code expired or cancelled. Check the server, then get a new QR on your computer. Keep that tab open."
         private val AUDIENCE = Regex("""urn:ci:device:[^,\s]{1,256}""")

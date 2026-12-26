@@ -23,6 +23,8 @@ type Runtime = {
   /** Only for checking a change during an asynchronous read. */
   session(): { signed: boolean; current(): boolean }
   read(path: string): Promise<Response>
+  /** The server that last said sign-in is off, kept for this tab through a reload. Only its origin is kept. */
+  openServer?: { get(): string | null; set(server: string | null): void }
 }
 
 export function destinationGuard(env: Runtime) {
@@ -33,6 +35,7 @@ export function destinationGuard(env: Runtime) {
     generation++
     last = null
     request = null
+    env.openServer?.set(null)
   }
   function capture(): ScanDestination | null {
     if (!last || !last.current()) return null
@@ -52,6 +55,7 @@ export function destinationGuard(env: Runtime) {
     const reply = await env.read('/authenticate/whoami')
     if (!valid()) return null
     last = null // Any real response supersedes the previous identity, including an unreadable one.
+    env.openServer?.set(null)
     let subject: string | null
     if (reply.status === 404) {
       const status = await env.read('/authenticate/status')
@@ -65,6 +69,7 @@ export function destinationGuard(env: Runtime) {
     }
     if (!valid()) return null
     last = { destination: { server, subject }, current: valid }
+    if (subject === null) env.openServer?.set(server)
     return capture()
   }
   function prime() {
@@ -88,7 +93,9 @@ export function destinationGuard(env: Runtime) {
   // opened names the walk only where nothing can have changed it: an
   // unchanged, verified native credential, or this server saying sign-in is
   // off, which leaves no account to change. Each send asks the server again,
-  // so a server that turned sign-in on since holds the scan.
+  // so a server that turned sign-in on since holds the scan. Every walk ends
+  // in a reload, so the open server's answer is also kept for this tab: a
+  // second walk started offline after a save gets it too.
   async function start(): Promise<ScanDestination | null> {
     const ticket = generation
     const server = env.origin()
@@ -98,7 +105,9 @@ export function destinationGuard(env: Runtime) {
     if (ticket !== generation || server !== env.origin()) return null
     if (result) return result
     const known = capture()
-    return known && (env.session().signed || known.subject === null) ? known : null
+    if (known) return env.session().signed || known.subject === null ? known : null
+    const open = env.openServer?.get() ?? null
+    return open !== null && open === server ? { server: open, subject: null } : null
   }
   return { prime, start, capture, verify, current, forget }
 }
@@ -114,6 +123,9 @@ export function destinationServer(): string | null {
   }
 }
 
+/** sessionStorage: the origin of the server that last said sign-in is off in this tab. */
+const OPEN_SERVER_KEY = 'companion-scan-open-server'
+
 const guard = destinationGuard({
   origin: destinationServer,
   ready: shellSessionReady,
@@ -125,6 +137,23 @@ const guard = destinationGuard({
       redirect: 'error',
       signal: AbortSignal.timeout(5000),
     }),
+  openServer: {
+    get: () => {
+      try {
+        return globalThis.sessionStorage?.getItem(OPEN_SERVER_KEY) ?? null
+      } catch {
+        return null
+      }
+    },
+    set: (server) => {
+      try {
+        if (server === null) globalThis.sessionStorage?.removeItem(OPEN_SERVER_KEY)
+        else globalThis.sessionStorage?.setItem(OPEN_SERVER_KEY, server)
+      } catch {
+        // No storage: the answer lasts until the next reload, as it did before.
+      }
+    },
+  },
 })
 export const startDestination = guard.start
 export const captureDestination = guard.capture

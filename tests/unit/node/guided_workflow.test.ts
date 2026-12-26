@@ -12,7 +12,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalMessage, serverRefusal } from '../../../src/viewer/guided-workflow.ts'
+import { JobRequestRefused, JobRequestUnsent, guidedStatusLine, queueGuidedJobs, refusalMessage, serverRefusal, summaryNotQueuedLine, unsentLine } from '../../../src/viewer/guided-workflow.ts'
+import { stripTypeScriptTypes } from 'node:module'
 import { credentialRequiredMessage } from '../../../server/world/job_request.ts'
 import type { WorldJobType } from '../../../src/world/types.ts'
 
@@ -100,10 +101,158 @@ test('source shape: a refused job request shows the server\'s sentence, not only
   assert.match(handler("getElementById('btn-queue-job')"), /if \(error instanceof JobRequestRefused && error\.serverSaid\) showJobRefusal\(error\.message\)/)
   assert.match(handler("querySelectorAll<HTMLButtonElement>('[data-workflow]')"), /if \(error instanceof JobRequestRefused && error\.serverSaid\) setGuidedStatus\(error\.message\)/)
   const summary = viewer.slice(viewer.indexOf("getElementById('btn-memory-summary')"), viewer.indexOf("getElementById('btn-queue-job')"))
-  assert.match(summary, /\(status === 404 \|\| status === 503\) && error instanceof JobRequestRefused && error\.serverSaid\s+\? error\.message/)
+  assert.match(summary, /setGuidedStatus\(summaryNotQueuedLine\(error, roomServerName\(\)\)\)/)
+  assert.equal(summaryNotQueuedLine(new JobRequestRefused(404, 'That scan is gone.', true), 'core-10'), 'That scan is gone.')
+  assert.equal(summaryNotQueuedLine(new JobRequestRefused(503, 'the server answered 503', false), 'core-10'), 'Summary could not be queued. Check that your Scan server supports summaries.')
+  assert.equal(summaryNotQueuedLine(new JobRequestRefused(403, 'No.', true), 'core-10'), 'Sign in or open an editor link to share a summary.')
   // The hint redraws on every refresh of the job list, so the refusal is kept until another job or scan is picked.
   const hint = viewer.slice(viewer.indexOf('function renderJobTypeHint'), viewer.indexOf('const GUIDED_WORKFLOWS'))
   assert.match(hint, /if \(jobRefusal && \(jobRefusal\.type !== select\.value \|\| jobRefusal\.scanId !== selectedScanId\)\) jobRefusal = null/)
   assert.match(hint, /if \(jobRefusal\) \{\s+hint\.textContent = jobRefusal\.message/)
   assert.match(read('viewer.html'), /id="job-type-hint" role="status" aria-live="polite"/)
+})
+
+// ── A job request while the server is down ────────────────────────────────────
+//
+// queueJob's request went through the service worker's offline queue: with the server down it was answered 202 with
+// `X-Companion-Queued-Offline: 1`, which queueJob took for a job, so Send summary said "Summary queued. Check the job list for
+// delivery status." with nothing in the job list. The request was only sent when a page loaded again. It now goes marked not
+// to queue (noQueueHeaders). A request that never reaches the server says so.
+
+/** A top-level function of viewer.ts with its types stripped, from its `function` line to the brace at column 0. */
+function viewerFunction(name: string): string {
+  const viewer = read('src/viewer/viewer.ts')
+  const from = viewer.search(new RegExp(`\\n(async )?function ${name}\\(`))
+  assert.notEqual(from, -1, `viewer.ts declares ${name}`)
+  return stripTypeScriptTypes(viewer.slice(from + 1, viewer.indexOf('\n}\n', from) + 3))
+}
+
+/** viewer.ts's queueJob with stand-ins: `fetch` answers or throws. What it was asked is recorded. */
+function queueJobWith(fetch: (url: string, init: RequestInit) => Promise<Response>) {
+  const world = { shareSlug: 'project-p1', jobs: [] as unknown[] }
+  const queueJob = new Function(
+    'world', 'fetch', 'withAccessToken', 'noQueueHeaders', 'JobRequestRefused', 'JobRequestUnsent', 'refusalMessage', 'serverRefusal',
+    'PREVIEW_JOBS', 'isPlaceholderJobType', 'selectedScanId', 'maskPayload', 'document',
+    `${viewerFunction('queueJob')}return queueJob`,
+  )(world, fetch, (path: string) => path, () => ({ 'X-Companion-No-Queue': '1' }), JobRequestRefused, JobRequestUnsent, refusalMessage,
+    serverRefusal, false, () => false, 'scan-a', () => ({}), undefined) as (type: string) => Promise<void>
+  return { world, queueJob }
+}
+
+test('queueJob asks the server itself, never the offline queue; a request that does not reach it is JobRequestUnsent', async () => {
+  const asked: RequestInit[] = []
+  const answered = queueJobWith(async (_url, init) => {
+    asked.push(init)
+    return new Response(JSON.stringify({ jobId: 'job-1', type: 'memory-push' }), { status: 201, headers: { 'Content-Type': 'application/json' } })
+  })
+  await answered.queueJob('memory-summary')
+  assert.equal((asked[0]!.headers as Record<string, string>)['X-Companion-No-Queue'], '1', 'marked not to queue')
+  assert.deepEqual(answered.world.jobs, [{ jobId: 'job-1', type: 'memory-push' }])
+
+  // The server down: the browser's fetch rejects and nothing is put in the job list.
+  const down = queueJobWith(async () => { throw new TypeError('Failed to fetch') })
+  await assert.rejects(down.queueJob('memory-summary'), (error) => error instanceof JobRequestUnsent)
+  assert.deepEqual(down.world.jobs, [])
+})
+
+test('a job request that did not reach the server says so under Send summary, Publish and the job queue', () => {
+  assert.equal(unsentLine('127.0.0.1'), "Can't reach 127.0.0.1. Nothing was sent, so try again once it's back.")
+  assert.equal(summaryNotQueuedLine(new JobRequestUnsent(), 'core-10'), "Can't reach core-10. Nothing was sent, so try again once it's back.")
+  const viewer = read('src/viewer/viewer.ts')
+  const handler = (id: string) => viewer.slice(viewer.indexOf(id), viewer.indexOf('})', viewer.indexOf(id)))
+  assert.match(handler("getElementById('btn-queue-job')"), /else if \(error instanceof JobRequestUnsent\) showJobRefusal\(unsentLine\(roomServerName\(\)\)\)/)
+  assert.match(handler("querySelectorAll<HTMLButtonElement>('[data-workflow]')"), /else if \(error instanceof JobRequestUnsent\) setGuidedStatus\(unsentLine\(roomServerName\(\), error\.queued\)\)/)
+})
+
+test('a guided step whose server goes down part way names the jobs that went, not "Nothing was sent"', async () => {
+  const accepted: WorldJobType[] = []
+  const queue = async (type: WorldJobType) => {
+    if (type === 'export-world') throw new JobRequestUnsent()
+    accepted.push(type)
+  }
+  await assert.rejects(queueGuidedJobs(['memory-push', 'export-world'], queue), (error: unknown) => {
+    assert.ok(error instanceof JobRequestUnsent)
+    assert.deepEqual(error.queued, ['memory-push'])
+    assert.equal(unsentLine('core-10', error.queued), "Queued memory-push. Can't reach core-10. The rest was not sent, so try again once it's back.")
+    return true
+  })
+  assert.deepEqual(accepted, ['memory-push'])
+  // The first job not reaching it: nothing went.
+  await assert.rejects(queueGuidedJobs(['export-world', 'memory-push'], queue), (error: unknown) => {
+    assert.ok(error instanceof JobRequestUnsent)
+    assert.deepEqual(error.queued, [])
+    return true
+  })
+})
+
+test('a job queued once its server is back takes the "not sent" line away', () => {
+  const viewer = read('src/viewer/viewer.ts')
+  const selected = viewer.slice(viewer.indexOf('async function queueSelectedJob('), viewer.indexOf('\n}\n', viewer.indexOf('async function queueSelectedJob(')))
+  assert.match(selected, /await queueJob\(type\)\n(\s+\/\/[^\n]*\n)*\s+jobRefusal = null\n\s+renderWorldPanel\(\)/)
+  assert.match(viewerFunction('redrawIfUnsent'), /textContent === unsentLine\(roomServerName\(\)\)\) void redraw\(scanId\)/)
+  const splat = viewer.slice(viewer.indexOf('async function queueSplatToolboxJob('), viewer.indexOf('\n}\n', viewer.indexOf('async function queueSplatToolboxJob(')))
+  assert.match(splat, /redrawIfUnsent\('splat-layer-status', refreshSplatLayerPanel, selectedScanId\)/)
+  assert.match(splat, /redrawIfUnsent\('splat-detect-status', refreshSplatDetectPanel, selectedScanId\)/)
+  assert.match(viewerFunction('queueFloorPlanJob'), /redrawIfUnsent\('floor-plan-status', refreshFloorPlanPanel, selectedScanId\)/)
+})
+
+// The editor's other job buttons (Floor plan, Train and Detect in the splat tools, SenseNova, Check with photos) post the
+// same request. Each went through the offline queue too, took its 202 for a job and said "Queued".
+
+test('every job request viewer.ts posts asks the server itself and is JobRequestUnsent when it does not reach it', () => {
+  const viewer = read('src/viewer/viewer.ts')
+  const posts = [...viewer.matchAll(/fetch\(withAccessToken\(`\/worlds\/\$\{encodeURIComponent\(world\.shareSlug\)\}\/jobs`\), \{\n\s+method: 'POST',/g)]
+  assert.equal(posts.length, 5, 'queueJob, the floor plan, the splat tools, SenseNova and Check with photos')
+  for (const post of posts) {
+    // From the fetch to the line that reads its answer.
+    const request = viewer.slice(post.index, viewer.indexOf('if (!response.ok)', post.index)).trimEnd()
+    assert.match(request, /headers: \{ 'Content-Type': 'application\/json', \.\.\.noQueueHeaders\(\) \}/, request)
+    assert.match(request, /\n\s+\}\)\.catch\(\(\) => \{ throw new JobRequestUnsent\(\) \}\)(\n\s+\/\/[^\n]*)*$/, request)
+  }
+  const handler = (id: string) => viewer.slice(viewer.indexOf(id), viewer.indexOf('\n})', viewer.indexOf(id)))
+  assert.match(handler("getElementById('btn-floor-plan')"), /error instanceof JobRequestUnsent \? unsentLine\(roomServerName\(\)\)/)
+  assert.match(handler("getElementById('btn-sensenova-run')"), /error instanceof JobRequestUnsent \? unsentLine\(roomServerName\(\)\)/)
+  assert.match(handler("getElementById('btn-splat-train')"), /if \(error instanceof JobRequestUnsent\) setText\('splat-layer-status', unsentLine\(roomServerName\(\)\)\)/)
+  assert.match(handler("getElementById('btn-splat-detect')"), /if \(error instanceof JobRequestUnsent\) setText\('splat-detect-status', unsentLine\(roomServerName\(\)\)\)/)
+})
+
+test('the floor plan button with the server down: JobRequestUnsent, nothing in the job list and no "Queued"', async () => {
+  const run = async (fetch: (url: string, init: RequestInit) => Promise<Response>) => {
+    const world = { shareSlug: 'project-p1', jobs: [] as unknown[] }
+    const flashed: string[] = []
+    const queueFloorPlanJob = new Function(
+      'world', 'fetch', 'withAccessToken', 'noQueueHeaders', 'JobRequestUnsent', 'refusalError', 'selectedScanId', 'setText',
+      'buildFloorPlanJobRequest', 'renderWorldPanel', 'flashButton', 'setTimeout', 'redrawIfUnsent', 'refreshFloorPlanPanel',
+      `${viewerFunction('queueFloorPlanJob')}return queueFloorPlanJob`,
+    )(world, fetch, (path: string) => path, () => ({ 'X-Companion-No-Queue': '1' }), JobRequestUnsent, async () => new Error('refused'),
+      'scan-a', () => {}, (scanId: string) => ({ type: 'extract-layers', scanId }), () => {}, (_id: string, text: string) => flashed.push(text),
+      () => 0, () => {}, async () => {}) as () => Promise<void>
+    return { world, flashed, queueFloorPlanJob }
+  }
+  const asked: RequestInit[] = []
+  const up = await run(async (_url, init) => {
+    asked.push(init)
+    return new Response(JSON.stringify({ jobId: 'job-1', type: 'extract-layers' }), { status: 201, headers: { 'Content-Type': 'application/json' } })
+  })
+  await up.queueFloorPlanJob()
+  assert.equal((asked[0]!.headers as Record<string, string>)['X-Companion-No-Queue'], '1', 'marked not to queue')
+  assert.deepEqual([up.world.jobs, up.flashed], [[{ jobId: 'job-1', type: 'extract-layers' }], ['Queued']])
+
+  const down = await run(async () => { throw new TypeError('Failed to fetch') })
+  await assert.rejects(down.queueFloorPlanJob(), (error) => error instanceof JobRequestUnsent)
+  assert.deepEqual([down.world.jobs, down.flashed], [[], []])
+})
+
+test('after "Failed" a guided step\'s button reads its own word again, as after it queued', () => {
+  const viewer = read('src/viewer/viewer.ts')
+  const queued = viewer.slice(viewer.indexOf('async function queueGuidedWorkflow('), viewer.indexOf('\n}\n', viewer.indexOf('async function queueGuidedWorkflow(')))
+  assert.match(queued, /button\.textContent = name\[0\]\.toUpperCase\(\) \+ name\.slice\(1\)/)
+  const failed = viewer.slice(viewer.indexOf("querySelectorAll<HTMLButtonElement>('[data-workflow]')"), viewer.indexOf('\n})\n', viewer.indexOf("querySelectorAll<HTMLButtonElement>('[data-workflow]')")))
+  assert.match(failed, /button\.textContent = 'Failed'/)
+  assert.match(failed, /button\.textContent = name \? name\[0\]\.toUpperCase\(\) \+ name\.slice\(1\) : 'Retry'/)
+  assert.doesNotMatch(failed, /button\.dataset\['workflow'\] \?\? 'Retry'/, 'not the data value, "publish" in lower case')
+  // Each button's word is its workflow's name with a capital.
+  for (const [, name, word] of read('viewer.html').matchAll(/data-workflow="([a-z]+)"[^>]*>([^<]+)</g)) {
+    assert.equal(word, name![0]!.toUpperCase() + name!.slice(1))
+  }
 })

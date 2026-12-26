@@ -340,6 +340,19 @@ test('didn\'t open: the room\'s name, Try again and today\'s reason under Detail
   assert.deepEqual(p.calls, ['retry'])
 })
 
+test('didn\'t open because the server asks for a sign-in: that is said, and Sign in is the one thing to press', () => {
+  const p = viewPage()
+  const shown = () => p.byId('room-view-failed').querySelectorAll('.fp-btn').filter((button) => !isHidden(button))
+  p.view.failed('beta-red asks you to sign in again.', () => p.calls.push('sign in'))
+  assert.equal(p.byId('room-view-failed').querySelector('.room-view-failed-hint')?.textContent, 'beta-red asks you to sign in again.')
+  assert.deepEqual(shown().map((button) => button.textContent), ['Sign in'])
+  shown()[0]!.click()
+  assert.deepEqual(p.calls, ['sign in'])
+  p.view.failed('The Scan server did not answer.')
+  assert.equal(p.byId('room-view-failed').querySelector('.room-view-failed-hint')?.textContent, VIEW_COPY.failedHint)
+  assert.deepEqual(shown().map((button) => button.textContent), ['Try again', 'Details'])
+})
+
 test('a room with no name yet, as when its place is not on the server: "This room" and a back button that says Back', () => {
   assert.equal(openingRoom(''), 'Opening this room in 3D.')
   assert.equal(roomDidntOpen(''), 'This room didn\'t open in 3D.')

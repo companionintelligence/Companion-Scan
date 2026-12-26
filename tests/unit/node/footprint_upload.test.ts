@@ -641,6 +641,21 @@ test('the page of a shape-only room shows its photo in place of a plan, names no
   assert.equal((foot as unknown as { hidden: boolean }).hidden, true)
 })
 
+test('offline, the page that still shows its things from the last visit says so and one with no copy says they show later', async () => {
+  // The page read the room once: it keeps that copy of its things and Add a thing while the server is away.
+  const copy = model([scan('a', { status: 'ready' })])
+  assert.notEqual(copy.things, null)
+  const { at } = await roomPage({ model: copy, offline: true })
+  assert.equal(at('room-page-news')!.textContent, "Can't reach beta-red now. What you see is from your last visit and may have changed. Notes and what it can make show when it's back.")
+  assert.ok(at('room-page-things'), 'the copy is still shown')
+  // Never read: nothing is shown, so the things are among what shows when the server is back.
+  const none = roomModel({ place: ROOMS, world: null, roomId: 'living' })!
+  assert.equal(none.things, null)
+  const empty = await roomPage({ model: none, offline: true })
+  assert.equal(empty.at('room-page-news')!.textContent, "Can't reach beta-red now. Its things, notes and what it can make show when it's back.")
+  assert.equal(empty.at('room-page-things'), null)
+})
+
 test('a tripod room with a distance keeps its plan, says what is being built and names nothing', async () => {
   const job = { jobId: 'j', scanId: 'a', type: 'colmap-poses', status: 'processing' } as const
   const building = model([scan('a', { source: 'station-dome', measured: true, keyframeCount: 24 })], [job])

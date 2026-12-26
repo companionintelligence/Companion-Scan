@@ -4890,8 +4890,10 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
   width: min(46vw, 46rem, max(21rem, 100dvh - 16rem), max(12rem, 100dvh - 7rem));
   align-self: start;
 }
+/* Behind another login the letters stand alone until a QR is asked for. */
+.page-pair aside:has(#qr-zoom[hidden]) { width: min(100%, 21rem); align-self: center; }
+.page-pair #qr-zoom:not([hidden]) { display: block; }
 .page-pair #qr-zoom {
-  display: block;
   width: 100%;
   padding: 0;
   border: 0;
@@ -4950,6 +4952,7 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
 @media (max-width: 740px) {
   .page-pair main { grid-template-columns: minmax(0, 1fr); padding-top: 1rem; }
   .page-pair aside { width: min(100%, 32rem, max(12rem, 100dvh - 11rem)); grid-row: 1; margin-bottom: 1.5rem; }
+  .page-pair main:has(#guarded:not([hidden])) aside { grid-row: auto; margin-block: 1.5rem 0; }
   .page-pair ol { margin-top: 1rem; font-size: 1rem; }
   .page-pair li { margin-block: .85rem; }
   .page-pair header { gap: .3rem 1rem; }
@@ -5545,6 +5548,8 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .photo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 4px 16px 12px; }
 .page-viewer .photo-card { position: relative; aspect-ratio: 1; padding: 0; border: 0; border-radius: 8px; background: var(--card); overflow: hidden; cursor: pointer; }
 .page-viewer .photo-card img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* An app reads a photo before its image has an address (src/shared/server-picture.ts). Its words show only once there is no photo. */
+.page-viewer :is(.photo-card, .pv-stage, .frame-tags-stage) img:not([src]) { color: transparent; }
 .page-viewer .photo-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .page-viewer .photo-card.active { outline: 2px solid var(--primary); outline-offset: 2px; }
 

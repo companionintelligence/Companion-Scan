@@ -13,7 +13,9 @@
  * Run: npx playwright test --project=chromium-mock mock-footprint-first-run
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
-import { KEYFRAME_CONSENT_KEY, ONBOARDING_KEY, SCAN_SERVER_KEY, SHELL_SIGN_IN_PENDING_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
+import { KEYFRAME_CONSENT_KEY, ONBOARDING_KEY, PORTAL_SESSION_KEY, SCAN_SERVER_KEY, SHELL_SIGN_IN_PENDING_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
+import { SERVER_PROBLEM_COPY, serverProblemText } from '../src/ui/fp/problem-copy'
+import { CHECK_TEXT } from '../src/ui/server-setting'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -123,6 +125,37 @@ async function portal(page: Page, outcome: 'approved' | 'declined' = 'approved')
     return answer(route, 200, { apps })
   })
   return { decide: () => { decided = true } }
+}
+
+/**
+ * A Companion Hub's login in front of the Scan server, which has sign-in off: both are a Hub's defaults
+ * (docs/operations/COMPANION_HUB.md, "How the apps reach Scan on a Hub"). A request with a token passes. Any other is
+ * redirected to the Hub's sign-in page, and that answer doesn't admit the app's page, so there the request just fails.
+ * The app's own HTTP (Capacitor's plugin, stood in for here) reads the redirect. Call it after scanServer and androidApp.
+ */
+async function hubLogin(page: Page): Promise<{ native: string[] }> {
+  const native: string[] = []
+  await page.route(`${ORIGIN}/authenticate/whoami`, (route) => answer(route, 404, {}))
+  await page.route(`${ORIGIN}/authenticate/status`, (route) => answer(route, 200, { enabled: false }))
+  await page.route(`${ORIGIN}/**`, (route) => route.request().headers()['authorization'] ? route.fallback() : route.abort('failed'))
+  await page.exposeFunction('nativeCall', (call: string) => { native.push(call) })
+  await page.addInitScript((scan) => {
+    const { Capacitor, nativeCall } = window as unknown as { Capacitor: { Plugins: object }, nativeCall: (call: string) => void }
+    type Call = { url: string, method: string, headers: Record<string, string>, data?: string, disableRedirects?: boolean }
+    Object.assign(Capacitor.Plugins, {
+      CapacitorHttp: {
+        request: async ({ url, method, headers, data, disableRedirects }: Call) => {
+          if (new URL(url).origin === scan) {
+            nativeCall(`${method} ${new URL(url).pathname} ${disableRedirects ? 'stays' : 'follows'} ${Object.keys(headers).some((name) => /^authorization$/i.test(name)) ? 'token' : 'no token'}`)
+            return { status: 302, data: '' }
+          }
+          const reply = await fetch(url, { method, headers, body: data })
+          return { status: reply.status, data: await reply.json() }
+        },
+      },
+    })
+  }, ORIGIN)
+  return { native }
 }
 
 /** The keyframe sessions the page opens on the Scan server, as they are asked for. */
@@ -464,6 +497,117 @@ test.describe('the first run', () => {
     await walking(page)
     expect(await consentRecord(page)).toMatchObject({ state: 'withdrawn', server: ORIGIN })
     expect(opened, 'a no sends nothing').toEqual([])
+  })
+
+  test('on a Companion Hub with its defaults, a typed address leads to the account, which connects. Once that sign-in is gone, Home asks for it', async ({ page }) => {
+    await androidApp(page)
+    await scanServer(page)
+    const hub = await hubLogin(page)
+    const approval = await portal(page)
+    await typeHost(page)
+
+    const asks = page.locator('.fp-sheet.fp-server-sign-in')
+    await expect(asks.getByText('Sign in to connect to beta-red')).toBeVisible({ timeout: 15_000 })
+    await expect(asks.getByText(CHECK_TEXT.redirected)).toBeVisible()
+    await expect(asks.getByRole('button')).toHaveText(['Sign in with Companion Account', 'Cancel'])
+    expect(await stored(page, SCAN_SERVER_KEY)).toBeNull()
+    expect(hub.native, 'asked once more by the app itself').toEqual(['GET /health stays no token'])
+
+    await asks.getByRole('button', { name: 'Sign in with Companion Account' }).click()
+    approval.decide()
+    const health = page.waitForRequest(`${ORIGIN}/health`)
+    await page.locator('.fp-sheet.fp-found').getByRole('button', { name: 'Connect' }).click({ timeout: 15_000 })
+    expect((await health).headers()['authorization']).toMatch(/^Bearer /)
+    await expect(page.locator('.fp-page.fp-first-room')).toBeVisible({ timeout: 15_000 })
+    expect(await stored(page, SCAN_SERVER_KEY)).toBe(ORIGIN)
+
+    // Signed out of the account, or its sign-in ended: the server stays this phone's, and the Hub turns the app away.
+    await page.evaluate(([session, onboarded]) => { localStorage.removeItem(session!); localStorage.setItem(onboarded!, '1') }, [PORTAL_SESSION_KEY, ONBOARDING_KEY])
+    await page.goto('/?mock=xr8')
+    const card = page.locator('.fp-home-banner')
+    await expect(card).toContainText(serverProblemText({ kind: 'sign-in' }, 'beta-red'), { timeout: 20_000 })
+    await card.getByRole('button', { name: SERVER_PROBLEM_COPY.signIn }).click()
+    await expect(asks.getByRole('button')).toHaveText(['Sign in with Companion Account', 'Cancel'])
+  })
+
+  test('on a Companion Hub with its defaults, Settings names the account and signs it out, with no QR or code, which that login turns away', async ({ page }) => {
+    await androidApp(page, {
+      [SCAN_SERVER_KEY]: ORIGIN,
+      [ONBOARDING_KEY]: '1',
+      [PORTAL_SESSION_KEY]: JSON.stringify({
+        portal: PORTAL, accessToken: accessToken(), refreshToken: 'made-up-refresh', expiresAt: Date.now() + 3_600_000, device: DEVICE,
+        scan: ORIGIN, scanName: 'beta-red', account: 'Ada',
+      }),
+    })
+    await scanServer(page)
+    const hub = await hubLogin(page)
+    await portal(page)
+    await page.route(`${PORTAL}/api/auth/oauth2/revoke`, (route) => answer(route, 200, {}))
+    await page.goto('/?mock=xr8')
+    await page.locator('#home-topbar').getByRole('button', { name: 'Settings' }).click({ timeout: 30_000 })
+    const settings = page.locator('.fp-page.fp-settings')
+    await expect(settings.locator('.fp-set-server .fp-pill')).toHaveText('Connected')
+    const row = settings.locator('.fp-row').filter({ has: page.locator('.fp-row-title', { hasText: /^Account$/ }) })
+    await expect(row).toHaveText('Account')
+    expect(hub.native, 'asked by the app itself, as pairing would ask').toEqual(['GET /authenticate/pair/status stays no token'])
+
+    await row.click()
+    const account = page.locator('.fp-page.fp-set-account')
+    await expect(account.getByText('Signed in as Ada.')).toBeVisible()
+    await expect(account.getByRole('button')).toHaveText(['Settings', /^Manage or delete account/, 'Sign out'])
+    await account.getByRole('button', { name: 'Sign out' }).click()
+
+    // The way back in is the account alone.
+    await expect(account.getByRole('button')).toHaveText(['Settings', 'Sign in with Companion Account', /^Manage or delete account/])
+    expect(await stored(page, PORTAL_SESSION_KEY)).toBeNull()
+    await account.getByRole('button', { name: 'Sign in with Companion Account' }).click()
+    await page.locator('.fp-sheet.fp-server-sign-in').getByRole('button', { name: 'Sign in with Companion Account' }).click()
+    await expect(page.locator('.fp-signin-code')).toHaveText('WDJB-MJHT')
+    await expect(page.locator('.fp-signin').getByRole('button', { name: 'Scan sign-in QR' })).toHaveCount(0)
+  })
+
+  test('on a Companion Hub with its defaults, Help and Check capture setup name the account, then ask for it once it is gone, with no QR or code', async ({ page }) => {
+    await androidApp(page, {
+      [SCAN_SERVER_KEY]: ORIGIN,
+      [ONBOARDING_KEY]: '1',
+      [PORTAL_SESSION_KEY]: JSON.stringify({
+        portal: PORTAL, accessToken: accessToken(), refreshToken: 'made-up-refresh', expiresAt: Date.now() + 3_600_000, device: DEVICE,
+        scan: ORIGIN, scanName: 'beta-red', account: 'Ada',
+      }),
+    })
+    await scanServer(page)
+    await hubLogin(page)
+    await portal(page)
+    await page.route(`${PORTAL}/api/auth/oauth2/revoke`, (route) => answer(route, 200, {}))
+    await page.goto('/?mock=xr8')
+    const open = async (row: string) => {
+      await page.locator('#home-topbar').getByRole('button', { name: 'Settings' }).click({ timeout: 30_000 })
+      await page.locator('.fp-page.fp-settings .fp-row').filter({ hasText: row }).click()
+    }
+    const capture = page.locator('.fp-pair-sheet')
+    const account = capture.locator('.fp-pair-facts > div').filter({ has: page.locator('dt', { hasText: /^Account$/ }) }).locator('dd')
+    await open('Check capture setup')
+    await expect(account).toHaveText('Ada')
+    await capture.getByRole('button', { name: 'Close' }).click()
+
+    await open('Help and tips')
+    await page.locator('#onboard-next-btn').click()
+    const help = page.locator('#ftue-status')
+    await expect(help.locator('li').filter({ hasText: 'Sign-in' })).toContainText('Signed in.')
+    await help.getByRole('button', { name: 'Sign out' }).click()
+    await expect(help).toContainText(serverProblemText({ kind: 'sign-in' }, HOST))
+    await expect(help.getByRole('button')).toHaveText(['Change', 'Legal notices'])
+    await help.getByText('Sign in with Companion Account').click()
+    const window = page.locator('.cs-portal')
+    await expect(window.locator('[data-part="code"]')).toHaveText('WDJB-MJHT')
+    await expect(window.getByRole('button')).toHaveText(['Open sign-in page', 'Copy code', 'New code', 'Cancel'])
+    await window.getByRole('button', { name: 'Cancel' }).click()
+    await page.locator('#onboard-next-btn').click()
+
+    await open('Check capture setup')
+    await expect(capture).toContainText(serverProblemText({ kind: 'sign-in' }, 'beta-red'))
+    await capture.getByRole('button', { name: 'Sign in' }).click()
+    await expect(page.locator('.fp-sheet.fp-server-sign-in').getByRole('button')).toHaveText(['Sign in with Companion Account', 'Cancel'])
   })
 
   for (const [status, explanation] of [

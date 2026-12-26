@@ -35,6 +35,7 @@ import { loadPortalSession, portalSession, portalSessionLost, type PortalSession
 import { beginShellSignIn, closeBrowserSheet, systemBrowser } from '../shared/shell-sign-in.ts'
 import { signOut, type SignOutResult } from '../shared/sign-out.ts'
 import { isGuestLink, pairingEnabled, pairLink, scanPairButton } from './pair-entry.ts'
+import { otherSignIns, type OtherSignIns } from './scan-pair.ts'
 import { openShellDialog } from './shell-dialog.ts'
 
 /** Where the screen is. */
@@ -71,6 +72,8 @@ export interface ViewContext {
   phone: boolean
   /** The sign-in this device kept was lost (portal-session.ts, portalSessionLost), so the screen asks for a new one. */
   lost?: boolean
+  /** What else signs in at that server (./scan-pair.ts), once it has said. */
+  others?: OtherSignIns | null
 }
 
 /** What the screen says above a new code when the sign-in this device kept was lost. */
@@ -146,15 +149,27 @@ export const SCAN_CHECK_TEXT: Record<NonNullable<FoundServers['scan']>['check'],
  * this device talks to, or found one that does not take its token yet (`refused`). The finished sign-in and the account
  * screen ask this one question, so they offer the same, and a server typed in keeps its own sign-in without a sign-out.
  */
-function offersServerSignIn(server: string, scan: { origin: string; check?: string | undefined } | null): boolean {
-  return server !== '' && (scan === null || scan.origin !== server || scan.check === 'refused')
+function offersServerSignIn(context: ViewContext, scan: { origin: string; check?: string | undefined } | null): boolean {
+  return canServerSignIn(context) && (scan === null || scan.origin !== context.server || scan.check === 'refused')
+}
+
+const canServerSignIn = ({ server, others }: ViewContext): boolean => server !== '' && others?.server !== false
+
+/**
+ * What the Scan server at `origin` said to the sign-in. One with sign-in off may have a login in front of it that took the
+ * account, as a Companion Hub's does, so that is said only of the server in use, once it is known to have none.
+ */
+function checkText(origin: string, check: keyof typeof SCAN_CHECK_TEXT, { server, others }: ViewContext): string {
+  return check === 'open' && !(origin === server && others?.server) ? '' : SCAN_CHECK_TEXT[check]
 }
 
 /** What the Portal found, and what it means for the server this device talks to. */
-function serverParts(found: FoundServers, server: string): ViewPart[] {
+function serverParts(found: FoundServers, context: ViewContext): ViewPart[] {
+  const { server } = context
   const parts: ViewPart[] = []
   if (found.scan) {
-    parts.push({ kind: 'text', text: `Scan server: ${found.scan.name} (${hostOf(found.scan.origin)}).${SCAN_CHECK_TEXT[found.scan.check]}` })
+    const { name, origin, check } = found.scan
+    parts.push({ kind: 'text', text: `Scan server: ${name} (${hostOf(origin)}).${checkText(origin, check, context)}` })
   } else {
     const stays = server ? ` This device stays with ${hostOf(server)}.` : ' Add your Scan server\'s address instead.'
     parts.push({ kind: 'text', text: `${SCAN_PROBLEM_TEXT[found.scanProblem ?? 'none-listed']}${stays}` })
@@ -179,14 +194,14 @@ function codeView(state: Extract<SignInStep, { step: 'code' }>, context: ViewCon
         { kind: 'status', text: state.note ?? 'Waiting for approval…' },
       ],
       // The server's own sign-in stays one tap away: a server typed in never gets the Portal's token.
-      actions: ['open', 'copy', 'new-code', ...(context.server ? ['server-sign-in' as const] : []), 'cancel'],
+      actions: ['open', 'copy', 'new-code', ...(canServerSignIn(context) ? ['server-sign-in' as const] : []), 'cancel'],
     }
   }
   if (ended === 'cancelled' || ended === 'approved') return { parts: [], actions: [] }
   const why = ended === 'start-over' ? (state.why ?? 'refused') : ended
   return {
     parts: [{ kind: 'status', text: ENDED_TEXT[why], tone: 'bad' }],
-    actions: ['new-code', ...(context.server ? ['server-sign-in' as const] : []), 'cancel'],
+    actions: ['new-code', ...(canServerSignIn(context) ? ['server-sign-in' as const] : []), 'cancel'],
   }
 }
 
@@ -204,9 +219,9 @@ function accountView(state: Extract<SignInStep, { step: 'account' }>, context: V
   if (session) {
     parts.push({ kind: 'text', text: `Through the Companion Portal at ${hostOf(session.portal)}.` })
     if (state.found) {
-      parts.push(...serverParts(state.found, context.server))
+      parts.push(...serverParts(state.found, context))
     } else if (session.scan) {
-      const said = session.scanCheck ? SCAN_CHECK_TEXT[session.scanCheck] : ''
+      const said = session.scanCheck ? checkText(session.scan, session.scanCheck, context) : ''
       parts.push({ kind: 'text', text: `Scan server: ${session.scanName ?? hostOf(session.scan)} (${hostOf(session.scan)}).${said}` })
       if (session.memoryName) parts.push({ kind: 'text', text: `Memory: ${session.memoryName}.` })
     } else {
@@ -223,7 +238,7 @@ function accountView(state: Extract<SignInStep, { step: 'account' }>, context: V
   const lookAgainToo = session !== null && !portalScan
   // The server this device talks to keeps its own sign-in in reach whenever the Portal sign-in does not serve it: none
   // found, another server found, or one that does not take the token yet, as the finished sign-in offered it.
-  const serverToo = session !== null && offersServerSignIn(context.server, portalScan)
+  const serverToo = session !== null && offersServerSignIn(context, portalScan)
   return {
     parts,
     actions: ['done', ...(lookAgainToo ? ['look-again' as const] : []), ...(serverToo ? ['server-sign-in' as const] : []), 'sign-out'],
@@ -253,7 +268,7 @@ function signedOutView(result: SignOutResult): SignInView {
 
 /** The screen's words for `state`. Nothing in them is a device code or a token. */
 export function signInView(state: SignInStep, context: ViewContext): SignInView {
-  const fallback: SignInAction[] = context.server ? ['server-sign-in'] : []
+  const fallback: SignInAction[] = canServerSignIn(context) ? ['server-sign-in'] : []
   switch (state.step) {
     case 'asking':
       return { parts: [...lostParts(context), { kind: 'status', text: `Asking ${hostOf(state.portal)} for a code…` }], actions: ['cancel'] }
@@ -274,9 +289,9 @@ export function signInView(state: SignInStep, context: ViewContext): SignInView 
           actions: ['try-again', 'done'],
         }
       }
-      const serverToo = offersServerSignIn(context.server, result.scan) ? fallback : []
+      const serverToo = offersServerSignIn(context, result.scan) ? fallback : []
       return {
-        parts: [{ kind: 'status', text: signedInText(result.account), tone: 'good' }, ...serverParts(result, context.server)],
+        parts: [{ kind: 'status', text: signedInText(result.account), tone: 'good' }, ...serverParts(result, context)],
         actions: ['done', ...serverToo, 'sign-out'],
       }
     }
@@ -431,6 +446,9 @@ class SignInScreen {
   private grant: DeviceGrant | null = null
   private ticker: ReturnType<typeof setInterval> | null = null
   private stopped = false
+  /** What else signs in at the server in use, once it has said. `asked` is the server it was asked of. */
+  private others: OtherSignIns | null = null
+  private asked: string | null = null
   private listening = false
   private settingOpen = false
   private readonly cleanups: Array<() => void> = []
@@ -465,6 +483,19 @@ class SignInScreen {
     else await this.newCode()
   }
 
+  /**
+   * Asks the server in use what else signs in there. The screen doesn't wait for it: the code comes from the Portal, and a
+   * server that is away takes its time. It is drawn again where the answer changes what it offers.
+   */
+  private async askOthers(server: string): Promise<void> {
+    this.asked = server
+    this.others = null
+    const others = await otherSignIns()
+    if (this.asked !== server) return
+    this.others = others
+    if (this.state.step === 'asking' || !others.pair || !others.server) this.show({ ...this.state })
+  }
+
   stop(): void {
     this.stopped = true
     this.dropGrant()
@@ -473,16 +504,21 @@ class SignInScreen {
   }
 
   private context(): ViewContext {
-    return { now: Date.now(), server: apiBase(), phone: isCapacitorShell(), lost: portalSessionLost() }
+    return {
+      now: Date.now(), server: apiBase(), phone: isCapacitorShell(), lost: portalSessionLost(), others: this.others,
+    }
   }
 
   private show(state: SignInStep): void {
     if (this.stopped) return
     this.state = state
+    if (this.asked !== apiBase()) void this.askOthers(apiBase())
     const context = this.context()
     const view = signInView(state, context)
     const nodes: Node[] = view.parts.map((part) => drawPart(this.doc, part))
-    if (context.phone && !isGuestLink(this.doc) && (state.step === 'asking' || state.step === 'code' || state.step === 'problem')) {
+    // While a code is asked for, a QR waits for the server's answer. After that it is offered unless it can't work.
+    const qr = this.others?.pair ?? state.step !== 'asking'
+    if (context.phone && qr && !isGuestLink(this.doc) && (state.step === 'asking' || state.step === 'code' || state.step === 'problem')) {
       nodes.push(scanPairButton(this.doc, () => {
         // Cancel polling synchronously so an approval cannot race the QR sign-in.
         this.stop()

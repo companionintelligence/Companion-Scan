@@ -294,3 +294,28 @@ test('private-only installations require explicit scoped access to one named Pla
     assertEquals(await initializeStatus(server, key.token), 401)
   } finally { await server.stop() }
 })
+
+test('the members answer says whether only private keys open /api/mcp, which its caller can already read in the share answer', async () => {
+  for (const [env, want] of [
+    [{}, { enabled: false, agentPrivate: false }],
+    [{ AGENT_MCP: '1' }, { enabled: true, agentPrivate: false }],
+    [{ AGENT_MCP_PRIVATE: '1' }, { enabled: true, agentPrivate: true }],
+  ] as const) {
+    const server = await startServer({ ...env })
+    const why = (what: string) => `${JSON.stringify(env)}: ${what}\n${server.log()}`
+    try {
+      const tokens = await defaultWorldTokens(server)
+      const editor = { bearer: tokens['editor'] }
+      const answer = await server.get('/worlds/default/members', editor)
+      assertEquals(answer.status, 200, why('an editor reads the members answer'))
+      const { enabled, agentPrivate } = answer.json<{ enabled: boolean; agentPrivate: boolean }>()
+      assertEquals({ enabled, agentPrivate }, want, why('the members answer'))
+      const share = await server.get('/worlds/default/share', editor)
+      assertEquals(share.json<{ agentPrivate: boolean }>().agentPrivate, want.agentPrivate, why('the share answer says the same'))
+      assertEquals((await server.get('/worlds/default/members', { bearer: tokens['viewer'] })).status, 403, why('a view-only link reads neither'))
+      assertEquals((await server.get('/worlds/default/share', { bearer: tokens['viewer'] })).status, 403, why('nor the share answer'))
+    } finally {
+      await server.stop()
+    }
+  }
+})

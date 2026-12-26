@@ -244,6 +244,11 @@ export class FakeElement extends FakeNode {
     return this.hasAttribute('open')
   }
 
+  /** What a page sets on a `<details>`. */
+  set open(open: boolean) {
+    this.toggleAttribute('open', open)
+  }
+
   // ── tree ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   get children(): FakeElement[] {

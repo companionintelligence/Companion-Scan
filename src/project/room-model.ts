@@ -391,12 +391,17 @@ export function roomModel(input: {
 
   const make = input.stages ? makeRows(input.stages, world.jobs, lead, leading !== undefined && walkWithoutPhotos(leading)) : null
 
-  // Keep the removed areas' notes alongside their scans in No room set.
+  // A note on one of the room's walks is the room's, as the editor lists it with the room picked (panelNotes in
+  // src/viewer/viewer.ts): one written with a walk picked names the walk and no room. Keep the removed areas' notes
+  // alongside their scans in No room set, with the notes that name no room, unless their walk is in a room.
+  const walks = new Set(own.map((scan) => scan.scanId))
   const formerAreas = roomId === NO_ROOM_ID ? new Set(own.map((scan) => scan.areaId)) : null
+  const inARoom = (scanId: string | null | undefined): boolean =>
+    !!scanId && !walks.has(scanId) && world.scans.some((scan) => scan.scanId === scanId)
   const notes = (world.comments ?? [])
-    .filter((comment: ReviewComment) => formerAreas
-      ? !comment.areaId || formerAreas.has(comment.areaId)
-      : comment.areaId === roomId)
+    .filter((comment: ReviewComment) => (!!comment.scanId && walks.has(comment.scanId)) || (formerAreas
+      ? (comment.areaId ? formerAreas.has(comment.areaId) : !inARoom(comment.scanId))
+      : comment.areaId === roomId))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .map((comment) => ({ id: comment.commentId, body: comment.body, createdAt: comment.createdAt }))
 

@@ -24,6 +24,8 @@ import { ACCOUNT_STATE_DATA } from '../../../src/ui/account-chip.ts'
 import { actionText } from '../../../src/ui/portal-sign-in-dialog.ts'
 import { WALK_COPY } from '../../../src/ui/fp/walk-copy.ts'
 import { mountShellMenu } from '../../../src/viewer/shell-menu.ts'
+import { createBackStack } from '../../../src/ui/fp/back-stack.ts'
+import { asDocument, FakeDocument, FakeHistory } from '../../support/fake-dom.ts'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
 const scanner = readFileSync(join(ROOT, 'index.html'), 'utf8')
@@ -357,5 +359,35 @@ test('Help draws its words as text, with the control names in bold', () => {
 
 test('the scanner opens Help from More', () => {
   const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8')
-  assert.match(main, /tips: \(\) => openHelp\('scanner'\),/)
+  assert.match(main, /tips: \(\) => openHelp\('scanner', document, backStack\(\)\),/, 'on the back stack, so Back closes it')
+})
+
+test('during a walk Back closes Help before the walk asks to leave and Help\'s own Close takes its entry with it', async () => {
+  const fakeDoc = new FakeDocument({ window: false })
+  const doc = asDocument(fakeDoc)
+  const history = new FakeHistory()
+  const stack = createBackStack(history, history)
+  // The walk's own entry, which asks Leave this scan?
+  let asked = 0
+  stack.push({ close: () => {}, ask: () => { asked += 1; return false } })
+
+  const help = openHelp('scanner', doc, stack)
+  assert.equal(stack.depth, 2)
+  stack.back()
+  history.flush()
+  assert.equal(help.open, false)
+  assert.equal(fakeDoc.body.querySelector('dialog'), null, 'Help is closed and gone')
+  assert.equal(asked, 0, 'the walk did not ask')
+  assert.equal(stack.depth, 1)
+
+  const again = openHelp('scanner', doc, stack)
+  assert.equal(stack.depth, 2)
+  ;(fakeDoc.body.querySelector('dialog .cs-icon-btn') as unknown as { click(): void }).click()
+  history.flush()
+  assert.equal(again.open, false)
+  assert.equal(stack.depth, 1, 'Close took its entry off the history')
+  stack.back()
+  history.flush()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(asked, 1, 'the next Back reaches the walk')
 })

@@ -261,7 +261,7 @@ import {
   sendAll,
   WS_OPEN,
 } from './world/rtc_rooms.ts'
-import { pruneScansMissingFromDisk } from './world/world_prune.ts'
+import { isFileBackedScan, pruneScansMissingFromDisk } from './world/world_prune.ts'
 import {
   accountId,
   accountRole,
@@ -363,6 +363,7 @@ import {
   refuseCrossOriginCookieWrites,
   registerPortalAuth,
   requireScanSession,
+  saysScanAppToken,
   scanSessionFor,
   sessionClaimsFor,
   setFallbackSessionSecret,
@@ -627,6 +628,8 @@ if (ON_HUB) console.log(`[server] On a Companion Hub: phones reach Scan through 
 const ALLOWED_ORIGIN_PREFIX = process.env.ALLOWED_ORIGIN_PREFIX ?? `https://${TAILSCALE_HOSTNAME}`
 
 const SCANS_DIR    = process.env.SCANS_DIR    ?? './scans'
+/** The mark a scans folder keeps once it has held a stored scan (markScansFolderHeld). */
+const SCANS_HELD_MARK = '.held-a-scan'
 // Companion Memory (CI-Server) target. Read once at boot so the memory-push job and
 // the status route agree on whether the integration is wired.
 const memoryPushCfg = memoryPushConfig()
@@ -762,6 +765,8 @@ function isAllowedOrigin(origin: string): boolean {
 // Before the loop below, which would make these unseen (openScansDir). The scans folder first: the sessions folder is in
 // it unless SESSIONS_DIR says otherwise, and making that one would make it.
 const SCANS = await openScansDir(SCANS_DIR)
+// A scans folder that holds a scan at start is this install's own from then on (markScansFolderHeld).
+if ((await storedScanNames()).length > 0) await markScansFolderHeld()
 const SESSIONS = await openSessionsDir(SESSIONS_DIR)
 for (const dir of [SCANS_DIR, SUMMARIES_DIR, SESSIONS_DIR, WORLDS_DIR]) {
   try { await fs.mkdir(dir, { recursive: true }) } catch { /* already exists */ }
@@ -1797,6 +1802,7 @@ app.post('/upload-scan', async (c) => {
       room: room && 'text' in room ? room.text : null,
     })
     await SCANS.made(filename)
+    await markScansFolderHeld()
     console.log(`[scan] Saved ${filename} (${(buffer.byteLength / 1024).toFixed(0)} KB${crops.size > 0 ? `, ${crops.size} crop(s)` : ''})`)
     if (sanitised) console.log(`[scan] Saved metadata for ${filename}`)
     if (projectTransformRejected) console.warn(`[scan] Set aside the projectTransform of ${filename}: ${projectTransformRejected}`)
@@ -2594,6 +2600,8 @@ function scanDeletionDeps(
  */
 function deleteScanAndReplaced(filename: string, deps: ScanDeletionDeps = scanDeletionDeps()): Promise<ScanDeleteReply> {
   return scanReplacements.exclusive(filename, async () => {
+    // Before any of its files goes: a try that stops after them is finished when asked again (markScansFolderHeld).
+    if (await fs.lstat(`${SCANS_DIR}/${filename}`).then(() => true, () => false)) await markScansFolderHeld()
     const reply = await deleteScan(filename, deps)
     if (reply.status !== 400 && reply.status !== 500) await scanReplacements.forgetHeld(filename)
     if (reply.status === 200) await scanUploads.forget(filename)
@@ -2614,8 +2622,9 @@ function sessionDeletionJobs(
 
 // DELETE /scans/:filename answers 200, 202 (a job was still working on the scan: it was asked to stop, and the deletion
 // finishes as soon as it has ended), 404 (nothing of it is here), 500 or 503 (the scan is not found, and the scans folder
-// cannot tell that it is gone). Never 409 for a running job (C-01). Before any of them, 401 or 403 for a caller that is not
-// an editor of the scan's world (scanWorldsDenial).
+// cannot tell that it is gone, or holds no scan and never has while a world still lists this one). Never 409 for a running
+// job (C-01).
+// Before any of them, 401 or 403 for a caller that is not an editor of the scan's world (scanWorldsDenial).
 // A scan an upload replaced in the last few minutes (server/world/scan_replace.ts) gets its earlier copy back instead: the
 // Quest app takes back a resave whose finalize failed by deleting "the new copy". The scan is not gone then, so the answer
 // is 409 with `restored`: the withdrawal contract's `reply.restored`, neither gone (`status`: 200, 404) nor taken on
@@ -2636,8 +2645,9 @@ app.delete('/scans/:filename', async (c) => {
     : await worldsDenial(c, await worldsListingScan(filename))
   if (denied) return denied
   // A 404, and a 200 that removed nothing of the scan itself, tell the app that it is deleted. So with neither its GLB nor
-  // its sidecar here, the folder has to be able to tell (openScansDir). Asked before anything, a world's row too, is touched.
-  const why = held.includes(true) ? null : await SCANS.whyCannotTell(filename)
+  // its sidecar here, the folder has to be able to tell (openScansDir) and must not look stale (whyScansFolderLooksStale).
+  // Asked before anything, a world's row too, is touched.
+  const why = held.includes(true) ? null : await SCANS.whyCannotTell(filename) ?? await whyScansFolderLooksStale(filename)
   if (why !== null) {
     console.error(`[scan delete] ${escapeControlChars(filename)} is answered 503, not as deleted: ${why}`)
     return c.json({ error: 'The server cannot read this scan at the moment. Try again later.' }, 503)
@@ -2697,12 +2707,16 @@ app.delete('/scans', async (c) => {
   // This answers that everything is deleted: not from a folder that cannot tell what it should hold. A sessions folder
   // directly in such a scans folder has only to be there, the one from the start: it may count as new just because nothing
   // was ever streamed to it (an install that only uploads). One set apart (SESSIONS_DIR) may be on a disk that was away.
+  // Nor from a scans folder that holds no scan and never has while a world still lists one (whyScansFolderLooksStale).
   const inScans = dirname(resolve(SESSIONS_DIR)) === resolve(SCANS_DIR)
   const why = await SCANS.whyCannotTell() ?? await (inScans ? SESSIONS.whyNotThere() : SESSIONS.whyCannotTell())
+    ?? (names.length === 0 ? await whyScansFolderLooksStale() : null)
   if (why !== null) {
-    console.error(`[scans clear] answered 503, and nothing was deleted: ${why}`)
+    console.error(`[scans clear] answered 503 and deleted nothing: ${why}`)
     return c.json({ error: 'The server cannot read its scans and camera frames at the moment, so nothing was deleted. Try again later.' }, 503)
   }
+  // Before any scan goes, as for one scan: a try that stops after the files is finished when asked again.
+  if (names.length > 0) await markScansFolderHeld()
   const reply = await deleteAllScans({
     scansDir: SCANS_DIR,
     sessionsDir: SESSIONS_DIR,
@@ -6029,6 +6043,11 @@ type WorldRequest = {
  *
  * `requireToken` asks for a member token on every install, whatever WORLD_STRICT_AUTH says: a caller with none is a 401 on an
  * open install too. Only the owner's routes of a Place's visual maps pass it (server/vps/vps_map_routes.ts, ADR 0018).
+ *
+ * On an open install an app's Companion Account token, as Bearer, counts as no token. The app sends it with every request to
+ * a server its Portal sign-in found, for the login a Companion Hub puts in front of that server
+ * (docs/operations/COMPANION_HUB.md, "How the apps reach Scan on a Hub"). It names no member, and with sign-in off it cannot
+ * be checked. It gives nothing: the request without it would be let in as well.
  */
 async function worldAccess(
   c: WorldRequest,
@@ -6036,7 +6055,9 @@ async function worldAccess(
   minimumRole: MemberRole,
   opts: { allowAnonymous?: boolean; requireToken?: boolean } = {},
 ): Promise<{ caller: WorldCaller; denied: Response | null }> {
-  const authorization = c.req.header('authorization')
+  const strict = opts.requireToken === true || WORLD_STRICT_AUTH
+  const sent = c.req.header('authorization')
+  const authorization = !strict && saysScanAppToken(worldRequestTokens(null, sent)[0], scanAuthCfg) ? undefined : sent
   const seen = await worldCallerFor(world, worldRequestTokens(c.req.query('token'), authorization), companionSessionIn(authorization))
   // A signed-in account holds a role here (SSO-01), and a valid one beside a stale link is not a refusal. The owner's routes
   // of a Place's visual maps ask for a member token and for nothing else, so they read no account.
@@ -6044,7 +6065,6 @@ async function worldAccess(
   const caller: WorldCaller = account
     ? { ...seen, invalid: false, account: account.role, accountId: account.id, accountOwner: account.owner }
     : seen
-  const strict = opts.requireToken === true || WORLD_STRICT_AUTH
   // With sign-in on, a route's open read needs the world's token or an account too: `account` above is how this request's
   // session was read, so one with neither holds no role here.
   const denial = worldRoleDenial(caller, minimumRole, { allowAnonymous: opts.allowAnonymous, strict, signIn: signInEnabled(scanAuthCfg) })
@@ -6253,8 +6273,9 @@ async function storedWorldMembers(slug: string): Promise<WorldProject['members']
  * link) is a 403 with strict world auth on, which sign-in turns on. On an install without it, it counts as no token here, as
  * the request without it would be let in: the editor sends its page's link with every request, so an editor that opened one
  * Place's link and acts on another, a merge or a move between Places, is not refused for the link it holds. The `/worlds/<slug>`
- * routes still refuse such a token (`worldAccess`). A world whose members cannot be read (no file, or one that is not a world)
- * lets in no member token: only an account, or the open install's request, whose roles do not come from the world.
+ * routes still refuse such a token, all but an app's Portal token (`worldAccess`). A world whose members cannot be read (no
+ * file, or one that is not a world) lets in no member token: only an account, or the open install's request, whose roles do
+ * not come from the world.
  */
 async function worldEditorDenial(c: WorldRequest, slug: string | null): Promise<Response | null> {
   const members = slug === null ? [] : await storedWorldMembers(slug)
@@ -6285,6 +6306,46 @@ async function placeWorldsOrUnknown(projectId: string): Promise<Array<string | n
  * cannot be read is asked about as a world with no members (null), since it may list the scan.
  */
 async function worldsListingScan(filename: string): Promise<Array<string | null>> {
+  return await worldsWithRow((row) => row.filename === filename)
+}
+
+/**
+ * world_prune.ts's `empty-listing` rule, for a deletion that finds no file of what it deletes: a scans folder that holds no
+ * scan and never has (markScansFolderHeld) while a world still lists one with a file of its own (isFileBackedScan) is read
+ * as the stale side, as a world refresh reads it. Nothing is answered as deleted then. A container started on another, empty
+ * volume (a mistyped volume name) has that folder at start, so openScansDir takes it as one that can tell. An install that
+ * has never stored a scan lists none. A walk with only its camera frames has no file. Neither sees a change, nor does a
+ * folder that has held a scan, where a deletion that stopped after the files is asked again. Null when the deletion may go
+ * on; otherwise why not, for the log. `filename` is the scan asked about; left out, any scan.
+ */
+async function whyScansFolderLooksStale(filename?: string): Promise<string | null> {
+  if ((await storedScanNames()).length > 0 || await scansFolderHasHeldAScan()) return null
+  const listing = await worldsWithRow((row) => (filename === undefined || row.filename === filename) && isFileBackedScan(row))
+  if (listing.length === 0) return null
+  const what = filename === undefined ? 'one' : 'it'
+  return `the scans folder holds no scan while a world still lists ${what}: check SCANS_DIR and what is mounted there`
+}
+
+/**
+ * Marks the scans folder as one that has held a stored scan, so this install's own and not an empty volume a container was
+ * started on by mistake (whyScansFolderLooksStale). Written at start when a scan is there, when an upload is stored and
+ * before a deletion takes a scan out. Kept from then on: a deletion leaves it, so one that stopped after a scan's files is
+ * finished when asked again, also after a restart. One that cannot be written is tried again the next time.
+ */
+async function markScansFolderHeld(): Promise<void> {
+  await fs.writeFile(`${SCANS_DIR}/${SCANS_HELD_MARK}`, '').catch(() => undefined)
+}
+
+/** Whether the scans folder has the mark markScansFolderHeld writes. One that cannot be looked for counts as not there. */
+async function scansFolderHasHeldAScan(): Promise<boolean> {
+  return await fs.lstat(`${SCANS_DIR}/${SCANS_HELD_MARK}`).then(() => true, () => false)
+}
+
+/** A row of a world file as it is read, before anything says what it holds. */
+type StoredWorldRow = { filename?: unknown; sessionId?: unknown }
+
+/** worldsListingScan for any row `matches`. */
+async function worldsWithRow(matches: (row: StoredWorldRow) => boolean): Promise<Array<string | null>> {
   let names: string[]
   try {
     names = (await fs.readdir(WORLDS_DIR, { withFileTypes: true }))
@@ -6298,7 +6359,7 @@ async function worldsListingScan(filename: string): Promise<Array<string | null>
     try {
       const stored: unknown = JSON.parse(await fs.readFile(`${WORLDS_DIR}/${name}`, 'utf8'))
       const rows = stored && typeof stored === 'object' ? (stored as { scans?: unknown }).scans : undefined
-      if (Array.isArray(rows) && rows.some((row) => (row as { filename?: unknown } | null)?.filename === filename)) {
+      if (Array.isArray(rows) && rows.some((row) => !!row && typeof row === 'object' && matches(row as StoredWorldRow))) {
         slugs.push(name.slice(0, -'.json'.length))
       }
     } catch (error) {
@@ -10107,6 +10168,8 @@ app.get('/worlds/:slug/members', async (c) => {
   const inventory = await previewAgentScans(world)
   c.header('Cache-Control', 'no-store')
   return c.json({ canRevoke: heldRole(caller) === 'owner', enabled: AGENT_MCP,
+    // Only private keys open /api/mcp (AGENT_MCP_PRIVATE=1), as GET /worlds/:slug/share tells the same editor.
+    agentPrivate: PRIVATE_AGENT_MCP,
     scans: inventory.length, inventory, canFile: !!caller.account,
     assigned: !!world.projectId && world.projectId !== 'proj-default',
     // A key whose account has left is refused wherever it is presented (creatorLeft) and comes back with the account:
@@ -12065,7 +12128,16 @@ async function rewriteScanProject(
   for (const filename of filenames) {
     const path = scanMetaPath(filename)
     try {
-      const meta = JSON.parse(await fs.readFile(path, 'utf8')) as Record<string, unknown>
+      let meta: Record<string, unknown>
+      try {
+        meta = JSON.parse(await fs.readFile(path, 'utf8')) as Record<string, unknown>
+      } catch (error) {
+        // A scan sent with only its file and no account to own it has no sidecar (the upload route): its Place starts
+        // one. A scan that is going, or gone, gets none.
+        if (!isNotFound(error) || scanIsBeingDeleted(filename)) throw error
+        await fs.lstat(`${SCANS_DIR}/${filename}`)
+        meta = {}
+      }
       meta['projectId'] = projectId
       meta['floorId'] = floorId
       meta['roomId'] = roomId

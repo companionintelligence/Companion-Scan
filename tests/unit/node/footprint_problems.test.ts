@@ -197,6 +197,8 @@ test('A33: one card at a time, the first that is true', () => {
   assert.deepEqual(problem({ failure: down, check: 'no-answer', lastAnswerAt: 5, waiting: 3 }), { kind: 'not-answering', status: null, lastAnswerAt: 5 })
   assert.deepEqual(problem({ failure: down, check: 'not-scan' }), { kind: 'wrong-server' })
   assert.deepEqual(problem({ failure: down, check: 'not-scan', addressCanChange: false }), { kind: 'not-answering', status: null, lastAnswerAt: null }, 'a browser has no address to check')
+  assert.deepEqual(problem({ failure: down, check: 'redirected', lastAnswerAt: 5, waiting: 3 }), { kind: 'sign-in', redirected: true }, 'a Hub\'s login is in front of it, and it won\'t answer again by itself')
+  assert.deepEqual(problem({ failure: down, check: 'redirected', addressCanChange: false }), { kind: 'sign-in', redirected: true }, 'a browser asks with that login\'s cookie, so its session there has ended')
   assert.deepEqual(problem({ failure: { status: 503 }, check: 'ok' }), { kind: 'not-answering', status: 503, lastAnswerAt: null }, 'up and it can\'t list the places')
   assert.deepEqual(problem({ failure: down, online: false, check: null, waiting: 3 }), { kind: 'offline' })
   assert.deepEqual(problem({ online: false }), { kind: 'offline' }, 'the places were read before the phone went offline')

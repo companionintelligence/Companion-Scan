@@ -1,6 +1,7 @@
 import type { SceneReply } from '../agents/scene-companion.ts'
 import { MAX_LABEL_CHARS, squeezeText } from '../shared/tag-limits.ts'
 import { askSheet } from '../ui/ask-sheet.ts'
+import { thingTitle } from '../ui/fp/walk-copy.ts'
 import { spatialCommand, type Intent, type SpatialEdit } from './spatial-command.ts'
 
 /** A snapshot, never a live node or an id supplied by a language model. */
@@ -16,6 +17,8 @@ interface Match {
   selected: boolean
   linked: boolean
   confidence?: number | null
+  /** No one has named it and the app isn't sure what it is in at least one scan it was seen in (a chip there says “Sofa?”). */
+  unsure?: boolean
   multi?: boolean
   metric?: boolean
 }
@@ -40,7 +43,9 @@ const local = (answer: string, actions?: SceneReply['actions']): SceneReply =>
 const clean = (s: string) => squeezeText(s.trim().replace(/^["“](.*)["”]$/, '$1'))
 const same = (a: Match, b: Match) => a.id === b.id && a.scanId === b.scanId &&
   a.targetId === b.targetId && a.roomId === b.roomId && a.name === b.name && a.linked === b.linked &&
-  a.editScan === b.editScan && a.editTarget === b.editTarget && a.multi === b.multi && a.metric === b.metric
+  a.editScan === b.editScan && a.editTarget === b.editTarget && a.multi === b.multi && a.metric === b.metric &&
+  // A pick reads it to decide whether a rename to the name it shows is offered (choose).
+  a.unsure === b.unsure
 
 /** Only explicit user commands enter this path. A remote find suggestion can focus a node, never propose a write. */
 export function companionEdits(editor: Editor) {
@@ -74,6 +79,8 @@ export function companionEdits(editor: Editor) {
     if (!editor.things().some(t => same(t, item) && (!item.selected || t.selected))) return editor.notify(stale)
     if (!editor.highlight(item)) return editor.notify('The 3D object is unavailable. Check that its scan finished loading.')
     if (!to) return
+    // One of several matches, picked from the list, may already show this name. Saving it still confirms an unsure one.
+    if (!item.unsure && thingTitle(to) === item.name) return editor.notify('That object already has this name.')
     // Focusing an item at Home can intentionally narrow the scope to its room.
     const version = editor.version()
     if (!version) return editor.notify(stale)
@@ -174,7 +181,12 @@ export function companionEdits(editor: Editor) {
     if (!found.length) return local('I couldn’t match that to a loaded object in this view. ' + syntax, [{ id: 'things', label: 'Show things' }])
     if (found.length > 8) return local('I found ' + found.length + ' matches. Select one in Things first. ' + syntax, [{ id: 'things', label: 'Show things' }])
     const first = found[0]!
-    if (found.length === 1 && to === first.name) return local('That object already has this name.')
+    // A name is shown with its first letter a capital (thingTitle), so “sofa” for “Sofa” would save a change nobody sees.
+    // When every match already shows it, a list to pick from would only lead to that answer.
+    // A thing the app isn't sure of is still offered: saving the name it shows confirms it, as its sheet's Yes does.
+    if (to && found.every(t => !t.unsure && thingTitle(to) === t.name)) {
+      return local(found.length === 1 ? 'That object already has this name.' : 'Those objects already have this name.')
+    }
     const where = (t: Match) => t.name + ' · ' + t.room
     const prompt = found.length === 1 ? where(first) + '.' : 'Which object do you mean?'
     return local(prompt + (to ? ' Review the change to “' + to + '” before saving.' : ''), found.map((t, i) =>

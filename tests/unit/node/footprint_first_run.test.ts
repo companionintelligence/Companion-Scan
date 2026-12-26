@@ -98,6 +98,7 @@ test('A03 says what the design says and its http error keeps today\'s words, whi
     help: 'It\'s in Companion Hub under Apps > Companion Scan.',
     connect: 'Connect',
     busy: 'Connecting',
+    cancel: 'Cancel',
     notHttps: 'Use an https:// address. The app does not send your sign-in over plain http.',
     notAddress: 'That isn\'t a web address. Check for a typo.',
     noAnswer: 'No answer from that address. Check it, then check that this phone is on the same network as the server.',

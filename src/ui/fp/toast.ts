@@ -1,14 +1,19 @@
 /**
  * The toast (the design's section 5): bottom centre, 12 px above the pinned button or bar, a 20 px icon by type, the
  * words, and at most one action (Undo, Open). It stays 4 s, or 8 s with an action, and the clock stops while a finger
- * is on it or focus is inside it. One at a time: a new toast replaces the one showing. It is never used for a
- * problem that needs a decision; that is the confirm sheet or an error card.
+ * is on it or focus is inside it. One that names something still going on (`stays`) is taken away by whoever showed it.
+ * One at a time: a new toast replaces the one showing. It is never used for a problem that needs a decision; that is the
+ * confirm sheet or an error card.
  *
- * The words are announced through one polite live region (`role="status"`) that stays on the page, so a screen
- * reader hears each toast as it appears.
+ * The words are announced through a polite live region (`role="status"`), so a screen reader hears each toast as it
+ * appears: the one that stays on the page, or over a modal dialog one inside it (below).
  *
  * The pinned block it sits over is found when it shows: the pinned actions of the sheet on top, or else the page's
  * pinned block (`.fp-pinned`). A screen whose pinned block is something else (the camera's footprint panel) names it.
+ *
+ * A modal dialog makes the rest of the page inert, so a toast shown over one goes in a live region inside it: drawn
+ * above the page, its Undo still takes the tap. When that dialog closes, the toast moves to the one under it, or back
+ * to the page's live region, for the time it has left.
  */
 import type { LucideName } from '../icons.ts'
 import { overArSession } from '../top-layer.ts'
@@ -24,6 +29,8 @@ export interface ToastOptions {
   action?: { label: string, run: () => void }
   /** The pinned button or bar to sit 12 px above, in place of the one found on the page. */
   above?: Element
+  /** It has no clock: what it names is still going on, and `dismiss` or the next toast ends it. */
+  stays?: boolean
   /** Called once the toast has gone, by any route: `acted` when its action was pressed. */
   onDismiss?: (acted: boolean) => void
 }
@@ -89,17 +96,28 @@ function pinnedHeight(doc: Document, block: Element | null): number | null {
   return height > 0 ? Math.round(height) : null
 }
 
-function liveRegion(doc: Document): HTMLElement {
-  const found = doc.querySelector<HTMLElement>('.fp-toast-host')
-  if (found) return found
+/** The open dialog on top, which makes everything outside it inert. Null with none. */
+function topDialog(doc: Document): HTMLDialogElement | null {
+  const open = doc.querySelectorAll<HTMLDialogElement>('dialog[open]:not(.is-closing)')
+  return open.length > 0 ? open[open.length - 1]! : null
+}
+
+/** The live region a toast goes in: its own child of `within`, the open dialog on top or the page's body. */
+function liveRegion(doc: Document, within: Element = doc.body): HTMLElement {
+  const found = [...within.children].find((child) => child.classList.contains('fp-toast-host'))
+  if (found) return found as HTMLElement
   const host = h(doc, 'div', 'fp-toast-host', { role: 'status', 'aria-live': 'polite' })
-  doc.body.append(host)
+  within.append(host)
   return host
+}
+
+/** A dialog's live region goes once its toast has left it. The page's stays. */
+function tidy(doc: Document, host: ParentNode | null): void {
+  if (host && host !== doc.body && (host as Element).parentNode !== doc.body && host.children.length === 0) (host as Element).remove()
 }
 
 export function showToast(doc: Document, options: ToastOptions, clock: ToastClock = realClock): ToastHandle {
   showing.get(doc)?.dismiss()
-  const host = liveRegion(doc)
   const kind = options.kind ?? 'plain'
   // A browser's AR session shows nothing in the top layer, so the toast is part of the page over it.
   const inPage = overArSession(doc)
@@ -125,6 +143,7 @@ export function showToast(doc: Document, options: ToastOptions, clock: ToastCloc
   let held = 0
   let gone = false
   const start = (): void => {
+    if (options.stays) return
     startedAt = clock.now()
     timer = clock.setTimeout(() => handle.dismiss(), remaining)
   }
@@ -164,16 +183,32 @@ export function showToast(doc: Document, options: ToastOptions, clock: ToastCloc
       if (timer !== null) clock.clearTimeout(timer)
       timer = null
       if (!inPage) toast.hidePopover?.()
+      const host = toast.parentNode
       toast.remove()
+      tidy(doc, host)
       if (showing.get(doc) === handle) showing.delete(doc)
       options.onDismiss?.(acted)
     },
   }
-  const pinned = pinnedHeight(doc, options.above ?? pinnedBlock(doc))
-  if (pinned !== null) toast.style.setProperty('--fp-toast-over', `${pinned}px`)
-  host.append(toast)
-  // In the top layer, so a toast shows above a sheet that is already open.
-  if (!inPage) toast.showPopover?.()
+  /** Into the live region of the dialog on top, or of the page; over a dialog it follows the dialog's close. */
+  const place = (): void => {
+    const pinned = pinnedHeight(doc, options.above ?? pinnedBlock(doc))
+    if (pinned !== null) toast.style.setProperty('--fp-toast-over', `${pinned}px`)
+    else toast.style.removeProperty('--fp-toast-over')
+    // Over an AR session nothing is modal: the page's live region takes the tap.
+    const dialog = inPage ? null : topDialog(doc)
+    // A toast still on the page leaves the top layer before it moves. One that left with its dialog is hidden already.
+    if (!inPage && toast.isConnected) toast.hidePopover?.()
+    const from = toast.parentNode
+    liveRegion(doc, dialog ?? doc.body).append(toast)
+    if (from !== toast.parentNode) tidy(doc, from)
+    // In the top layer, so a toast shows above a sheet that is already open.
+    if (!inPage) toast.showPopover?.()
+    dialog?.addEventListener('close', () => {
+      if (!gone) place()
+    }, { once: true })
+  }
+  place()
   showing.set(doc, handle)
   start()
   return handle

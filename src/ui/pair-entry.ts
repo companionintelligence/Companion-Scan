@@ -72,7 +72,7 @@ export function pairLink(doc: Document, compact = false): HTMLElement | null {
     entry = link
   }
   entry.className = 'cs-btn cs-pair'
-  entry.title = 'Show a sign-in QR code for a phone or headset'
+  entry.title = 'Sign in a phone, a headset or another browser'
   entry.innerHTML = icon('qr', { size: '22px' })
   if (compact) {
     entry.classList.add('cs-pair-icon')
@@ -129,7 +129,7 @@ export function scanPairButton(doc: Document, beforeScan?: () => void, label = S
 /** A headset can sign in without camera access, including before it has a saved server.
  * Phones retain their separate QR and saved-server code actions. */
 export function phonePairChoices(
-  doc: Document, expectedServer?: string, beforeOpen?: () => void, onCompanion?: () => void,
+  doc: Document, expectedServer?: string, beforeOpen?: () => void, onCompanion?: (noQr: boolean) => void,
 ): HTMLButtonElement[] {
   if (!isCapacitorShell() || isGuestLink(doc)) return []
   // A typed address cannot silently replace the chosen server via a QR code.
@@ -148,7 +148,7 @@ export function phonePairChoices(
 }
 
 /** Headsets can enter a server and code together. A phone with a saved server needs only the code. */
-export function phoneCodeButton(doc: Document, beforeOpen?: () => void, onCompanion?: () => void): HTMLButtonElement | null {
+export function phoneCodeButton(doc: Document, beforeOpen?: () => void, onCompanion?: (noQr: boolean) => void): HTMLButtonElement | null {
   const expectedServer = apiBase()
   const headset = headsetGuidance(doc)
   if (!isCapacitorShell() || isGuestLink(doc) || (!expectedServer && !headset)) return null

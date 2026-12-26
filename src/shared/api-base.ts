@@ -115,6 +115,9 @@ export function parseServerAddress(input: string, ownOrigin?: string): ServerAdd
   }
   if (url.protocol !== 'https:') return { ok: false, problem: 'not-https' }
   if (!url.hostname) return { ok: false, problem: 'not-a-url' }
+  // A host is letters, digits, dots, hyphens and underscores, or an IPv6 address in brackets. The URL standard refuses
+  // a space in a host, but Chromium's parser escapes it instead: `scan example` reads as the host `scan%20example`.
+  if (!/^(?:[a-z\d._-]+|\[[\da-f:.]+\])$/i.test(url.hostname)) return { ok: false, problem: 'not-a-url' }
   if (url.username || url.password) return { ok: false, problem: 'has-credentials' }
   if (url.pathname !== '/' || url.search || url.hash) return { ok: false, problem: 'has-path' }
   if (ownOrigin && url.origin === ownOrigin) return { ok: false, problem: 'own-origin' }
@@ -202,6 +205,17 @@ export function wsUrl(path: string): string {
   return resolveWsUrl(apiBase(), path, location)
 }
 
+/**
+ * Whether a file at `url` has to be read with the page's own `fetch`: an address on the Scan server, in a native shell.
+ * What loads an address by itself (an image, a link, a worker) sends no header, and the shell's sign-in is one, which
+ * its fetch adds (src/shared/shell-sign-in.ts). The login of a Companion Hub in front of the server takes nothing else
+ * (docs/operations/COMPANION_HUB.md). A browser's cookie goes along by itself.
+ */
+export function needsShellFetch(url: string): boolean {
+  const server = isNativeShell() ? apiBase() : ''
+  return server !== '' && url.startsWith(`${server}/`)
+}
+
 /** The `credentials` a request to `path` needs. Cookies cross to another origin only with `include`. */
 export function resolveApiCredentials(base: string): RequestCredentials {
   return base ? 'include' : 'same-origin'
@@ -262,10 +276,11 @@ export function sendNativeQueueRequest(
   if (!isNativeShell() || !base || appHasNoServer() || new URL(base).origin !== new URL(url).origin) return null
   const token = shellSessionToken()
   if (signed && !token) return null
-  // An explicit header also keeps the native wrapper from adding a later
-  // account's token to a request for a server with sign-in disabled.
+  // The caller has just checked the server with this very token. It goes along where sign-in is disabled
+  // too: a Companion Hub's login in front of the server lets nothing in without it. With no token the
+  // header is empty, which keeps the native wrapper from adding a later account's.
   const headers = new Headers(init.headers)
-  headers.set('Authorization', signed ? 'Bearer ' + token : '')
+  headers.set('Authorization', token ? 'Bearer ' + token : '')
   return send(url, { ...init, headers, credentials: 'omit', redirect: 'error' })
 }
 

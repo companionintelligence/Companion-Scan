@@ -33,7 +33,8 @@ The ticket lands in two commits: Settings first, then Place settings.
   gives an example and not a rule, the rule is stated there.
 - **ADR 0001.** Nothing new is stored on a place or sent to the server. Settings reads what exists:
   - the server's address (`savedServerAddress`, `serverName`), `GET /health` (`checkServer`, the model and
-    `engineLoadState`), `GET /capabilities?versions=0` (`serverBuilds3d`) and `GET /authenticate/status`;
+    `engineLoadState`), `GET /capabilities?versions=0` (`serverBuilds3d`), `GET /authenticate/status` and, in an
+    app, `GET /authenticate/pair/status` (`otherSignIns`);
   - the Companion Account (`readAccountState`, `src/ui/account-chip.ts` and the Portal session);
   - `GET /memory/status`, as the overlay's Memory row reads it;
   - photos for 3D: `KeyframeConsent`, its ledger of sent walks and `deleteSentFrames` (today's
@@ -148,7 +149,10 @@ None.
 - Q: Change server in a browser. A: Not offered: a browser's server is the page's own. A phone app and the desktop app
   get it. It opens the first run's Type the address. No server yet opens the same sheet.
 - Q: Account on a server with sign-in off, or Companion Memory with no answer or one that wants a sign-in. A: Neither
-  row is drawn. There is nothing to sign in to and nothing known about Memory yet.
+  row is drawn. There is nothing to sign in to and nothing known about Memory yet. An app that holds a Companion Account
+  sign-in for that server has the Account row all the same, because a Companion Hub's login lets the app in by it. Its
+  page has Sign out, and a QR or a code only where the server can take one
+  (`tests/unit/node/footprint_hub_login.test.ts`).
 - Q: Where Where things get named goes. A: After Appearance, with its value and a chevron.
 - Q: On this device needs a 2.2 GB model in the browser first. Its Download and Remove were on the scan sheet's Settings
   tab, which nobody could open once 0008 took the rail away and the design draws only the two choices. A: They are under

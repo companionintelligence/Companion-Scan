@@ -71,9 +71,10 @@ with a question mark on a find the AI isn't sure of. Today's status panel and fi
   tiles or more one way. On 8th Wall the map line is used instead. In Sparse the floor is still filling and the
   coach says so; at Ready the gap is not named.
 - The Sending pill follows the keyframe streamer (`StreamerStatus`): no pill while photos for 3D are not being sent;
-  Offline (cloud-off) while the streamer or the browser is offline; Not sending (warning) while it needs a sign-in,
-  or when a frame has failed and none has been sent since for 10 s; Sending (cloud-upload) otherwise. The server's
-  name in line 7 is `serverName` of the API address, as Home and Settings name it.
+  Offline (cloud-off) while the browser is offline; Not sending (warning) while it needs a sign-in, when a frame has
+  failed and none has been sent since for 10 s, or when the server has given no answer for 10 s with none sent since;
+  Sending (cloud-upload) otherwise (`SendingWatch`, `tests/unit/node/footprint_camera.test.ts`). The server's name in
+  line 7 is `serverName` of the API address, as Home and Settings name it.
 - The footprint is 0006's: `FootprintTiles` fed on each scanner tick (`observe` with the provider's pose, its
   `getCameraFovY()` and `getCameraAspect()` and `footprintFloorY(pointCloud.groundEstimate())`, `addPoints` with what
   `pointCloud.add()` inserted) and drawn by a `FootprintView` at the `panel` preset into the 136 px button, redrawn at
@@ -140,7 +141,9 @@ with a question mark on a find the AI isn't sure of. Today's status panel and fi
 - Q: What does a tap on Sending do before 0008's Sending sheet? A: Opens today's rail, which holds the Stream switch.
 - Q: "Photos for 3D aren't reaching beta-red": when? A: When the streamer needs a sign-in, or a frame failed and none
   was sent for 10 s. Offline is its own pill and says nothing on the coach (the design's A11b2 shows Offline with It's
-  a bit dark). Decided here, 2026-12-15.
+  a bit dark). Decided here, 2026-12-15. A server that gives no answer while the phone is online is Not sending after
+  10 s, not Offline. Offline is the phone's own network. Only Not sending says which server to check. Changed
+  2026-12-25.
 - Q: The context label with no place (a phone with no server keeps scans without one). A: New room, with no "in".
   Decided here, 2026-12-15.
 - Q: Today's export links (View in 3D, Download .glb) and the autosave line sat in the status panel. A: They move to

@@ -33,7 +33,8 @@ import {
 import { openFinishSheet, type FinishDeps, type FinishFacts } from '../../../src/ui/fp/finish-sheet.ts'
 import { roomChips, roomNamed, startingName, suggestRoomName } from '../../../src/ui/fp/room-name.ts'
 import { openScansOnPhone, outboxRowState, rowGoesLater, rowRefused, rowTooLarge, waitingRows } from '../../../src/ui/fp/scans-on-phone.ts'
-import { asDocument, FakeDocument, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
+import { readFileSync } from 'node:fs'
+import { asDocument, FakeDocument, FakeEvent, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
 
 function page() {
   const fakeDoc = new FakeDocument()
@@ -622,4 +623,43 @@ test('fast motion alone does not claim a tracking reset or an unseen floor', () 
   assert.match(verdictLine(false, 1, 1000, ['no-uploaded-keyframe']), /connection/)
   assert.match(verdictLine(false, 1, 1000, ['tracking-interrupted']), /walls line up/)
   assert.doesNotMatch(verdictLine(false, 1, 1000, []), /floor/)
+})
+
+test('Keep scanning and Back hand over the name typed on Finish; a name still suggested is not kept', async () => {
+  const drafts: unknown[] = []
+  const { d } = deps({ closed: (draft) => drafts.push(draft) })
+  const keepScanning = (fakeDoc: FakeDocument) => sheetOf(fakeDoc).querySelectorAll('.fp-sheet-actions button')[1]!.click()
+
+  const one = page()
+  openFinishSheet(one.doc, facts(), d, one.stack)
+  assert.equal((sheetOf(one.fakeDoc).querySelector('.fp-finish-name input') as unknown as { value: string }).value, 'Living room')
+  keepScanning(one.fakeDoc)
+  assert.deepEqual(drafts, [{ name: null }], 'the suggested name stays a suggestion')
+
+  const two = page()
+  openFinishSheet(two.doc, facts(), d, two.stack)
+  const input = sheetOf(two.fakeDoc).querySelector('.fp-finish-name input') as unknown as FakeElement & { value: string }
+  input.value = '  Test room '
+  input.dispatchEvent(new FakeEvent('input'))
+  assert.deepEqual(buttonsOf(sheetOf(two.fakeDoc)), ['Save room', 'Keep scanning', 'Discard scan'])
+  keepScanning(two.fakeDoc)
+  assert.deepEqual(drafts[1], { name: 'Test room' })
+
+  // A name the walk already had (Scan again, or the draft itself) is kept as it is. Back hands it over too.
+  const three = page()
+  openFinishSheet(three.doc, facts({ roomName: 'Test room' }), d, three.stack)
+  // Back asks the sheet first, then takes its entry off the history.
+  three.stack.back()
+  three.history.flush()
+  await settle()
+  three.history.flush()
+  assert.deepEqual(drafts[2], { name: 'Test room' })
+})
+
+test("the walk keeps the Finish sheet's name and Place when it closes without a save", () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  assert.match(main, /closed: \(draft\) => \{\s*if \(finishSheet === sheet\) finishSheet = null\s*(\/\/[^\n]*\s*)?if \(!endingScan && draft\) finishDraft = \{ name: draft\.name, place \}/)
+  // The next Finish reads it back: the place picked with Change and the name unless it was still a suggestion.
+  assert.match(main, /let place = finishDraft \? finishDraft\.place : selectedProject/)
+  assert.match(main, /roomName: finishDraft\?\.name \?\? walkRoomName,/)
 })

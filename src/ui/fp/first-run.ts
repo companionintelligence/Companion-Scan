@@ -20,6 +20,7 @@
  * and the startup word budget (tests/support/startup-budget.ts) read.
  */
 import { phoneCodeButton, phonePairChoices } from '../pair-entry.ts'
+import { otherSignIns } from '../scan-pair.ts'
 import { PHONE_PAIRED_EVENT } from '../scan-pair-dialog.ts'
 import { canKeepModels } from '../kept-models.ts'
 import { simulationLink } from './simulation-link.ts'
@@ -27,6 +28,7 @@ import { apiBase, appHasNoServer, isNativeShell, parseServerAddress, saveServerA
 import { pendingCode, portalAddress } from '../../shared/portal-device-sign-in.ts'
 import { serverBuilds3d, type Builds3d } from '../../shared/server-capabilities.ts'
 import { beginShellSignIn, systemBrowser } from '../../shared/shell-sign-in.ts'
+import { boundedSignal } from '../../shared/bounded-signal.ts'
 import { ONBOARDING_KEY } from '../../shared/storage-keys.ts'
 import { cameraAllowed } from '../../ar/camera-access.ts'
 import { firstRunWhere, HEADSET_PHOTO_CONSENT, KEYFRAME_CONSENT_COPY, KeyframeConsent, serverHost } from '../../capture/keyframe-consent.ts'
@@ -76,6 +78,7 @@ export const ADDRESS_COPY = {
   help: 'It\'s in Companion Hub under Apps > Companion Scan.',
   connect: 'Connect',
   busy: 'Connecting',
+  cancel: 'Cancel',
   notHttps: PROBLEM_TEXT['not-https'],
   notAddress: 'That isn\'t a web address. Check for a typo.',
   noAnswer: 'No answer from that address. Check it, then check that this phone is on the same network as the server.',
@@ -231,10 +234,13 @@ export function addressProblemText(address: Exclude<ServerAddress, { ok: true }>
 /** What a server said to a typed address's sign-in check: sign-in is off, it is on and asks first, or no answer. */
 export type SignInNeed = 'open' | 'asks' | 'unknown'
 
-/** Asks the server at `origin` whether it wants a sign-in, before it is saved: /authenticate/whoami without a session. */
-export async function serverSignInNeed(origin: string, fetchFn: typeof fetch = (...args) => fetch(...args)): Promise<SignInNeed> {
+/**
+ * Asks the server at `origin` whether it wants a sign-in, before it is saved: /authenticate/whoami without a session.
+ * `stop` ends the question early, as Cancel on the address sheet does. The answer is then unknown.
+ */
+export async function serverSignInNeed(origin: string, fetchFn: typeof fetch = (...args) => fetch(...args), stop?: AbortSignal): Promise<SignInNeed> {
   try {
-    const res = await fetchFn(`${origin}/authenticate/whoami`, { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(8_000) })
+    const res = await fetchFn(`${origin}/authenticate/whoami`, { credentials: 'omit', cache: 'no-store', signal: boundedSignal(8_000, stop) })
     // A server registers its sign-in routes only with sign-in on (server/portal_auth.ts).
     if (res.status === 401 || res.status === 403) return 'asks'
     if (res.status === 404) return 'open'
@@ -248,10 +254,10 @@ export async function serverSignInNeed(origin: string, fetchFn: typeof fetch = (
 
 /** Hub SSO can protect both /health and /authenticate/whoami. Only the explicit, public sign-in status is enough
  * to offer the browser sign-in in that case. No address is saved until the server accepts the exchange. */
-async function protectedServer(origin: string): Promise<boolean> {
+async function protectedServer(origin: string, stop?: AbortSignal): Promise<boolean> {
   try {
     const response = await fetch(`${origin}/authenticate/status`, {
-      credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8_000),
+      credentials: 'omit', cache: 'no-store', redirect: 'error', signal: boundedSignal(8_000, stop),
     })
     return response.ok && (await response.json())?.enabled === true
   } catch {
@@ -345,10 +351,11 @@ export function openAddressSheet(options: AddressSheetOptions): SheetHandle {
   const doc = options.doc ?? document
 
   // ── A02b ──
-  const openServerSignIn = (server: FoundServer): void => {
+  const openServerSignIn = (server: FoundServer, redirected = false): void => {
     openServerSignInSheet({
       doc,
       server,
+      redirected,
       onCompanion: () => options.onCompanion(),
       onServer: () => {
         const controller = new AbortController()
@@ -388,14 +395,35 @@ export function openAddressSheet(options: AddressSheetOptions): SheetHandle {
   const box = field.element.querySelector<HTMLElement>('.fp-input')
   const help = field.element.querySelector<HTMLElement>('.fp-field-help')
   const connect = fpButton(doc, { label: ADDRESS_COPY.connect, kind: 'primary', block: true })
+  // Shown only while the server is being checked.
+  const cancel = fpButton(doc, { label: ADDRESS_COPY.cancel, kind: 'secondary', block: true })
+  cancel.hidden = true
   let busy = false
+  // The check under way, until its answer is in. Stopping it leaves the sheet up with the address as typed.
+  let checking: AbortController | null = null
+  const stopCheck = (): void => {
+    if (!checking) return
+    checking.abort()
+    checking = null
+    lock(false)
+    field.input.focus()
+  }
   const sheet = openSheet(doc, {
     title: ADDRESS_COPY.title,
     body: [field.element],
-    actions: [connect],
+    actions: [connect, cancel],
     className: 'fp-address',
     initialFocus: field.input,
+    // While it reads Connecting the check's answer decides what comes next, so Back, Escape, the scrim and a drag
+    // don't close the sheet. During the check they stop it, as Cancel does. Once the address is saved the sheet waits
+    // for the next page, which closes it.
+    ask: () => {
+      if (!busy) return true
+      stopCheck()
+      return false
+    },
   })
+  cancel.addEventListener('click', stopCheck)
   const fold = (): void => {
     const folded = foldAddress(field.input.value)
     if (folded.value !== field.input.value) field.input.value = folded.value
@@ -416,6 +444,7 @@ export function openAddressSheet(options: AddressSheetOptions): SheetHandle {
     box?.classList.toggle('is-locked', locked)
     setButtonBusy(doc, connect, locked ? ADDRESS_COPY.busy : null)
     setSheetBusy(sheet, locked)
+    cancel.hidden = !locked
   }
   const submit = async (): Promise<void> => {
     if (busy) return
@@ -427,23 +456,29 @@ export function openAddressSheet(options: AddressSheetOptions): SheetHandle {
       return
     }
     showError(null)
+    const run = new AbortController()
+    const stopped = run.signal
+    checking = run
     lock(true)
-    const answered = await checkServer(address.origin)
-    if (!sheet.open) return
-    let need = answered === 'ok' ? await serverSignInNeed(address.origin) : 'unknown'
-    if (need === 'unknown' && sheet.open && await protectedServer(address.origin)) need = 'asks'
-    if (!sheet.open) return
-    if (need === 'unknown') {
+    const answered = await checkServer(address.origin, undefined, stopped)
+    if (stopped.aborted || !sheet.open) return
+    let need = answered === 'ok' ? await serverSignInNeed(address.origin, undefined, stopped) : 'unknown'
+    if (need === 'unknown' && !stopped.aborted && sheet.open && await protectedServer(address.origin, stopped)) need = 'asks'
+    if (stopped.aborted || !sheet.open) return
+    // The answer is in: from here Cancel has nothing to stop.
+    checking = null
+    cancel.hidden = true
+    if (need === 'unknown' && answered !== 'redirected') {
       lock(false)
       showError(answered === 'not-scan' ? ADDRESS_COPY.wrongServer : headsetGuidance(doc) ? HEADSET_WELCOME.noAnswer : ADDRESS_COPY.noAnswer)
       return
     }
     const server: FoundServer = { origin: address.origin, name: serverName(address.origin) }
-    if (need === 'asks') {
+    if (need !== 'open') {
       // The address sheet turns into A02b.
       lock(false)
       sheet.close()
-      openServerSignIn(server)
+      openServerSignIn(server, need === 'unknown')
       return
     }
     if (!saveServerAddress(server.origin)) {
@@ -452,7 +487,12 @@ export function openAddressSheet(options: AddressSheetOptions): SheetHandle {
       return
     }
     // The busy Connect stays up while what the server builds is read; the sheet goes as Your first room comes up.
-    await options.onConnected(server, sheet)
+    try {
+      await options.onConnected(server, sheet)
+    } finally {
+      // A next page that failed or never came up leaves the sheet open: it is an ordinary sheet again, which Back closes.
+      if (sheet.open) lock(false)
+    }
   }
   connect.addEventListener('click', () => { void submit() })
   field.input.addEventListener('keydown', (event) => {
@@ -535,9 +575,9 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
   }
 
   // ── A02 ──
-  const openSignIn = (): void => {
+  const openSignIn = (noQr = false): void => {
     const page: PageHandle = openSignInPage({
-      doc,
+      doc, noQr,
       onConnected: (server) => showFirstRoom(server, page),
       onTypeAddress: () => openAddress(),
       onNoServer: () => openNoServer(),
@@ -613,8 +653,8 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     const origin = apiBase()
     const manual = phoneCodeButton(doc)
     if (manual) {
-      void serverSignInNeed(origin).then((need) => {
-        if (need === 'asks' && status.isConnected && origin === apiBase()) status.after(manual)
+      void Promise.all([serverSignInNeed(origin), otherSignIns()]).then(([need, { pair }]) => {
+        if (need === 'asks' && pair && status.isConnected && origin === apiBase()) status.after(manual)
       })
     }
     let askHeading: HTMLElement | null = null

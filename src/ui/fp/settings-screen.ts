@@ -30,6 +30,7 @@ import { checkServer } from '../server-setting.ts'
 import { readThemeChoice, saveThemeChoice, type ThemeChoice } from '../theme.ts'
 import { confirmSheet } from './confirm.ts'
 import type { DeviceModelSource } from './device-model.ts'
+import { otherSignIns, type OtherSignIns } from '../scan-pair.ts'
 import { PHONE_PAIRED_EVENT } from '../scan-pair-dialog.ts'
 import { connectedText, openAddressSheet } from './first-run.ts'
 import { openSettings, type DeveloperTool, type SettingsAccount, type SettingsMemory, type SettingsPage, type SettingsServer, type SettingsView } from './settings.ts'
@@ -144,8 +145,9 @@ function openExternal(doc: Document, url: string): void {
 /**
  * The two ways a phone gets a server: signing in with the account (A02) and typing its address (A03). Settings opens both.
  * `changed` runs once a server is this device's: the sheet or page it came from has gone and the toast has said so.
+ * `noQr` is SignInPageOptions's.
  */
-function serverSignIn(doc: Document, changed: () => void): { signInWithAccount(): void, changeServer(): void } {
+function serverSignIn(doc: Document, changed: () => void, noQr = false): { signInWithAccount(): void, changeServer(): void } {
   const connected = async (server: FoundServer, above?: { close(): void }): Promise<void> => {
     above?.close()
     showToast(doc, { message: connectedText(server.name), kind: 'ok' })
@@ -157,6 +159,7 @@ function serverSignIn(doc: Document, changed: () => void): { signInWithAccount()
       onConnected: (server) => connected(server, opened),
       onTypeAddress: () => changeServer(),
       onNoServer: () => openExternal(doc, portalAddress()),
+      noQr,
     })
   }
   const changeServer = (): void => {
@@ -167,25 +170,37 @@ function serverSignIn(doc: Document, changed: () => void): { signInWithAccount()
 
 /**
  * Sign in again at the server in use (A33b, Home's card). An app asks which sign-in first, as a typed server that wants one
- * does (A02b). A browser goes to its server's own sign-in, which comes back here.
+ * does (A02b). A browser goes to its server's own sign-in, which comes back here. `redirected` is ServerSignInOptions's:
+ * what redirects a browser is in front of that sign-in too, and shows its own once the page loads again. `others` is
+ * otherSignIns() where the caller has asked it. Otherwise the server is asked first, and not for long, so that a choice
+ * which can't work there doesn't show.
  */
-export function signInAgain(doc: Document, changed: () => void): void {
+export function signInAgain(doc: Document, changed: () => void, redirected = false, others?: Promise<OtherSignIns>): void {
   const origin = apiBase()
   if (!isNativeShell() || !origin) {
-    doc.defaultView?.location.assign(apiUrl(signInHref()))
+    if (redirected) doc.defaultView?.location.reload()
+    else doc.defaultView?.location.assign(apiUrl(signInHref()))
     return
   }
-  openServerSignInSheet({
-    doc,
-    server: { origin, name: serverName(origin) },
-    onCompanion: () => serverSignIn(doc, changed).signInWithAccount(),
-    // The sign-in opens in the phone's browser and its return is finished by the page (initShellSignIn).
-    onServer: () => {
-      void beginShellSignIn().catch(() => showToast(doc, {
-        message: 'Could not open sign-in. Try again or use a sign-in code.', kind: 'err',
-      }))
-    },
-  })
+  const open = (works?: OtherSignIns): void => {
+    // While the server was asked, the person may have changed it or pressed again.
+    if (origin !== apiBase() || doc.body.querySelector('.fp-server-sign-in')) return
+    openServerSignInSheet({
+      doc,
+      server: { origin, name: serverName(origin) },
+      redirected,
+      others: works,
+      onCompanion: () => serverSignIn(doc, changed, redirected || works?.pair === false).signInWithAccount(),
+      // The sign-in opens in the phone's browser and its return is finished by the page (initShellSignIn).
+      onServer: () => {
+        void beginShellSignIn().catch(() => showToast(doc, {
+          message: 'Could not open sign-in. Try again or use a sign-in code.', kind: 'err',
+        }))
+      },
+    })
+  }
+  if (redirected) open()
+  else void (others ?? otherSignIns(origin, 3000)).then(open)
 }
 
 const TOOL_PATHS: Record<Exclude<DeveloperTool, 'gimbal'>, string> = {
@@ -263,6 +278,7 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
   })
 
   let reads = 0
+  let others: Promise<OtherSignIns> | undefined
   /** Reads the server, the account and the waiting scans. Each is drawn as it answers. A later read wins. */
   const read = (): void => {
     const round = ++reads
@@ -271,7 +287,9 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     show({ ...local(), server: view.siteWithoutServer ? null : serverNow(), memory: null })
     void options.waiting().then((waiting) => { if (current()) show({ waiting }) }).catch(() => undefined)
     void appVersion().then((version) => { if (current()) show({ version }) })
-    void readAccount().then((account) => { if (current()) show({ account }) })
+    // Drawn together, so a choice that can't work here never shows first.
+    others = otherSignIns()
+    void Promise.all([readAccount(), others]).then(([account, { pair }]) => { if (current()) show({ account, canPair: pair }) })
     if (!origin) return
     void (async () => {
       const [answer, snapshot, stages, lookup] = await Promise.all([
@@ -287,7 +305,7 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
         show({ server: null, siteWithoutServer, location: locationNow() })
         return
       }
-      const base = serverNow(answer === 'ok' ? 'connected' : 'not-answering')
+      const base = serverNow(answer === 'ok' ? 'connected' : answer === 'redirected' ? 'sign-in' : 'not-answering')
       if (!base) return
       show({
         siteWithoutServer,
@@ -336,10 +354,9 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     changeServer,
     setUpServer: () => openExternal(doc, portalAddress()),
     signIn: () => {
-      // A phone app signs in at the Portal with a code (A02). A browser signs in at its own server, which comes back here.
-      if (isNativeShell() && apiBase()) signInAgain(doc, () => { options.changed(); read() })
-      else if (isNativeShell()) signInWithAccount()
-      else doc.defaultView?.location.assign(apiUrl(signInHref()))
+      // An app with no server signs in at the Portal with a code (A02), which finds one.
+      if (isNativeShell() && !apiBase()) signInWithAccount()
+      else signInAgain(doc, () => { options.changed(); read() }, view.server?.state === 'sign-in', others)
     },
     signOut: () => {
       void (async () => {

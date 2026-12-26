@@ -432,7 +432,24 @@ function showOverdueBanner(message: QueueMessage): void {
   placeBanner(banner, start)
 }
 
-/** The sign-in this build uses: the system browser in an app, the server's sign-in page in a browser. */
+/**
+ * Starts an app's sign-in: the server's own, which opens in the system browser and answers true. Where a login in front of
+ * the server, as a Companion Hub's, turns that one away, it is the Companion Account's, in its window over this page.
+ */
+async function signInFromApp(): Promise<boolean> {
+  // Loaded on the tap: shell-sign-in wraps the page's fetch as it loads, which is not something a notice should do.
+  const [{ beginShellSignIn }, { otherSignIns }] = await Promise.all([import('../shared/shell-sign-in.ts'), import('./scan-pair.ts')])
+  if ((await otherSignIns(undefined, 3000)).server) {
+    await beginShellSignIn()
+    return true
+  }
+  const { openPortalSignIn } = await import('./portal-sign-in-dialog.ts')
+  // Approved on another device, it brings nobody back to this page (startedSignIn), so the uploads are tried from here.
+  openPortalSignIn({ onChange: () => { globalThis.dispatchEvent(new Event(RETRY_HELD_EVENT)) } })
+  return false
+}
+
+/** The sign-in this build uses: signInFromApp() in an app, the server's sign-in page in a browser. */
 function signInControl(): HTMLElement {
   if (isNativeShell()) {
     const button = document.createElement('button')
@@ -441,13 +458,10 @@ function signInControl(): HTMLElement {
     button.textContent = 'Sign in'
     button.addEventListener('click', () => {
       startedSignIn()
-      // Loaded on the tap: that module wraps the page's fetch as it loads, which is not something a notice should do.
-      void import('../shared/shell-sign-in.ts')
-        .then(({ beginShellSignIn }) => beginShellSignIn())
-        .then(() => { button.textContent = 'Continue in your browser' }, (error: unknown) => {
-          console.warn('[queue] sign-in could not start:', error)
-          button.textContent = 'Sign-in failed. Try again.'
-        })
+      void signInFromApp().then((inBrowser) => { if (inBrowser) button.textContent = 'Continue in your browser' }, (error: unknown) => {
+        console.warn('[queue] sign-in could not start:', error)
+        button.textContent = 'Sign-in failed. Try again.'
+      })
     })
     return button
   }

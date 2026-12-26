@@ -115,7 +115,7 @@ for (const target of ['browser', 'headset'] as const) {
   })
 }
 
-for (const outcome of ['redirect', 'refused', 'expired'] as const) {
+for (const outcome of ['redirect', 'phone-redirect', 'refused', 'expired'] as const) {
   test(`Welcome handles invitation failure (${outcome}) without switching accounts or requesting the camera`, async ({ page }) => {
     await setup(page, 'android', { [SCAN_SERVER_KEY]: SERVER, [SHELL_SESSION_KEY]: 'before' })
     if (outcome === 'redirect') {
@@ -134,10 +134,17 @@ for (const outcome of ['redirect', 'refused', 'expired'] as const) {
       } })
     })
     await page.route(SERVER + '/authenticate/pair/join', route => {
-      if (outcome === 'redirect') return route.fulfill({ status: 302, headers: { Location: PORTAL + '/redirect' } })
+      if (outcome.endsWith('redirect')) return route.fulfill({ status: 302, headers: { Location: PORTAL + '/redirect' } })
       return route.fulfill({ status: outcome === 'expired' ? 410 : 401, json: {} })
     })
     await page.goto(welcome)
+    if (outcome === 'phone-redirect') {
+      // The native HTTP probe can identify a Hub login even when a web request only saw a failure.
+      await page.evaluate(() => {
+        const { Capacitor } = window as unknown as { Capacitor: { Plugins: Record<string, unknown> } }
+        Capacitor.Plugins['CapacitorHttp'] = { request: async () => ({ status: 302, data: '' }) }
+      })
+    }
     const manual = outcome === 'redirect' ? 'Enter code or scan QR' : 'Enter code'
     await page.locator('.fp-welcome').getByRole('button', { name: manual, exact: true }).tap()
     await page.getByLabel(/8 letters/).fill('abcdefgh')
@@ -153,6 +160,7 @@ for (const outcome of ['redirect', 'refused', 'expired'] as const) {
       return
     }
     await expect(error).not.toContainText('expired')
+    if (outcome === 'phone-redirect') await expect(error).toContainText('A Companion Hub')
     await expect(fallback).toBeInViewport()
     if (outcome === 'refused') {
       // Another approval can already be pending by the time the user chooses Portal.
@@ -163,6 +171,7 @@ for (const outcome of ['redirect', 'refused', 'expired'] as const) {
     await fallback.tap()
     await expect(page.locator('dialog')).toHaveCount(0)
     await expect(page.locator('.fp-signin-code')).toHaveText('WDJB-MJHT')
+    if (outcome === 'phone-redirect') await expect(qr(page)).toHaveCount(0)
     expect(requests).toBe(outcome === 'refused' ? 0 : 1)
     expect(JSON.parse((await read(page, PORTAL_SIGN_IN_PENDING_KEY))!).deviceCode).toBe(pending.deviceCode)
     expect(await read(page, SCAN_SERVER_KEY)).toBe(SERVER)

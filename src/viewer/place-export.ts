@@ -1,3 +1,5 @@
+import { saveFile } from '../shared/save-file.ts'
+import { DOWNLOAD_COPY } from '../ui/fp/share-copy.ts'
 import type { WorldJob, WorldProject } from '../world/types.ts'
 
 type Place = Pick<WorldProject, 'shareSlug' | 'worldId' | 'scans'>
@@ -105,13 +107,12 @@ export function mountPlaceExport(host: ExportHost, doc: Document = document) {
       }, () => new Promise(resolve => setTimeout(resolve, 1200)), message => { if (current()) note.textContent = message })
       if (!current() || run.signal.aborted) return
       if (host.unsaved()) throw new ExportProblem('Save your changes and export again.')
-      const link = doc.createElement('a')
-      link.href = URL.createObjectURL(file)
-      link.download = place.shareSlug + '.world.glb'
-      link.click()
-      setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
-      note.textContent = warnings ? 'Download started. Check the export warnings under Advanced.' : 'Download started.'
-      host.notify(note.textContent, false)
+      const saved = await saveFile(doc, place.shareSlug + '.world.glb', file, run.signal).catch((error: unknown) => {
+        throw new ExportProblem(error instanceof RangeError ? 'This file is too large to share here. Export the Place in a browser.' : DOWNLOAD_COPY.notShared)
+      })
+      // A phone app's share sheet says itself what became of the file.
+      note.textContent = [saved === 'saving' ? DOWNLOAD_COPY.started : '', warnings ? 'Check the export warnings under Advanced.' : ''].join(' ').trim()
+      if (note.textContent) host.notify(note.textContent, false)
     } catch (error) {
       if (!current()) return
       note.textContent = run.signal.aborted ? 'Still waiting. Check the job list before retrying.'

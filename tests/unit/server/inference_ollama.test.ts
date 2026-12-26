@@ -421,6 +421,18 @@ test('usesCloudModel: a model that runs elsewhere, by its tag, by /api/tags, or 
   assertFalse(mock.usesCloudModel)
 })
 
+test('an OLLAMA_HOST that is no address: the engine is made, and loading it says which setting is wrong', async () => {
+  const stub = stubOllama([{ name: 'qwen3-vl:4b' }], () => ({}))
+  const env: Record<string, string> = { INFERENCE_MODE: 'ollama', OLLAMA_HOST: 'not a url' }
+  const engine = new InferenceEngine({ env: (name) => env[name], fetch: stub.fetch })
+  await assertRejects(() => engine.load(), Error, 'OLLAMA_HOST must be a URL or host:port, received "not a url"')
+  await assertRejects(() => engine.infer(IMAGE), Error, 'OLLAMA_HOST must be a URL or host:port')
+  assertEquals([...stub.seen, ...stub.probes], [])
+  // In another mode the address is not used, so it holds nothing up.
+  const mockEnv: Record<string, string> = { INFERENCE_MODE: 'mock', OLLAMA_HOST: 'not a url' }
+  assertEquals(new InferenceEngine({ env: (name) => mockEnv[name] }).mode, 'mock')
+})
+
 test('a headset describe asks only for what its card shows and says nothing of a person, and the editor\'s is as before', async () => {
   const stub = stubOllama([{ name: 'qwen3-vl:4b', family: 'qwen3vl' }], () => ({ message: { content: '{"label":"mug"}' } }))
   const engine = await ollamaEngine('qwen3-vl:4b', stub)

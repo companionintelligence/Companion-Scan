@@ -8,8 +8,9 @@
  * (the approval page in the system browser, the code filled in) and Copy code. Once the person approves, the servers on
  * the account are looked up without taking one (`defer`) and a sheet shows the Scan server found with its full host.
  * Nothing connects until Connect. The authenticated whoami verifies a protected server. A server with sign-in off
- * must answer /health before it is kept. Each way this can fail is an error card that
- * says what fixes it. A state the design gives no words for keeps today's (portal-sign-in-dialog.ts).
+ * must answer /health before it is kept, asked with the same token: a Companion Hub's login may stand in front of it.
+ * Each way this can fail is an error card that says what fixes it. A state the design gives no words for keeps today's
+ * (portal-sign-in-dialog.ts).
  *
  * The words are in SIGN_IN_COPY and signInErrorView(), which tests/unit/node/footprint_first_run.test.ts reads.
  */
@@ -18,6 +19,7 @@ import {
   completeSignIn,
   DeviceGrant,
   formatUserCode,
+  foundServerFetch,
   lookAgain,
   pendingCode,
   portalAddress,
@@ -33,7 +35,8 @@ import { loadPortalSession, portalSession, type TokenPair } from '../../shared/p
 import { closeBrowserSheet, systemBrowser } from '../../shared/shell-sign-in.ts'
 import { headsetGuidance } from '../platform-advice.ts'
 import { phonePairChoices } from '../pair-entry.ts'
-import { checkServer } from '../server-setting.ts'
+import type { OtherSignIns } from '../scan-pair.ts'
+import { CHECK_TEXT, checkServer } from '../server-setting.ts'
 import { approvalAddress, CODE_PROBLEM_TEXT, countdownText, ENDED_TEXT, SCAN_CHECK_TEXT, SCAN_PROBLEM_TEXT } from '../portal-sign-in-dialog.ts'
 import { serverHost } from '../../capture/keyframe-consent.ts'
 import { fpButton, setButtonBusy } from './button.ts'
@@ -73,6 +76,8 @@ export const SIGN_IN_COPY = {
   /** A02b: a typed server with sign-in on. */
   serverAsks: (name: string) => `${name} asks you to sign in.`,
   serverInstead: (name: string) => `Sign in at ${name} instead`,
+  /** A02b for an address that redirects. CHECK_TEXT.redirected under it says why. */
+  signInFirst: (name: string) => `Sign in to connect to ${name}`,
 } as const
 
 /** The design's error words. */
@@ -162,6 +167,8 @@ export interface SignInPageOptions {
   onTypeAddress: () => void
   /** No server yet?: the sheet that says how to get one. */
   onNoServer: () => void
+  /** A sign-in QR can't work at the server in use (otherSignIns, ../scan-pair.ts), so none is offered. */
+  noQr?: boolean
 }
 
 interface ReturnHandle { remove?: () => unknown }
@@ -224,7 +231,7 @@ export function openSignInPage(options: SignInPageOptions): PageHandle {
 
   // Only the phone has a separate camera action. Close the page first so a poll
   // returning during QR sign-in cannot replace the session the person chooses.
-  const qr = headset ? undefined : phonePairChoices(doc, apiBase() || undefined, () => {
+  const qr = headset || options.noQr ? undefined : phonePairChoices(doc, apiBase() || undefined, () => {
     page.close()
     // A stored account can skip follow() entirely, leaving an old code behind.
     // Forget just that attempt, never the account or a newer sign-in.
@@ -419,8 +426,8 @@ export function openSignInPage(options: SignInPageOptions): PageHandle {
       setButtonBusy(doc, connect, SIGN_IN_COPY.connecting(server.name))
       setSheetBusy(sheet, true)
       void (async () => {
-        // Hub protects /health too. The shell cannot authenticate a bare request to a server not yet selected.
-        const verified = check === 'accepted' || await checkServer(server.origin) === 'ok'
+        // A Hub's login protects /health too, and the shell adds no token for a server not yet selected.
+        const verified = check === 'accepted' || await checkServer(server.origin, foundServerFetch(result)) === 'ok'
         if (stopped) return
         const taken = verified ? await takeFoundServers(result) : null
         if (stopped) return
@@ -503,12 +510,24 @@ export interface ServerSignInOptions {
   /** Sign in at the server instead: its own sign-in in the browser. */
   onServer: () => void
   onCancel?: () => void
+  /**
+   * The address sends the app to another page first, as a Companion Hub's login does. That login takes only the Companion
+   * Account's token from an app: the server's own sign-in and a sign-in code each need a request that it turns away. So
+   * the account is the one way offered, and the sheet says why.
+   */
+  redirected?: boolean
+  /**
+   * What else than the account signs in there, all of it unless said. Behind a Companion Hub's login nothing does, also
+   * when that login lets the account through and it is Scan that refuses it.
+   */
+  others?: OtherSignIns
 }
 
 /** A02b: a typed server with sign-in on asks first. Its host under the title, the account first, its own sign-in second. */
 export function openServerSignInSheet(options: ServerSignInOptions): SheetHandle {
   const doc = options.doc ?? document
   const host = h(doc, 'p', 'fp-t-secondary fp-found-host', {}, [serverHost(options.server.origin)])
+  const why = options.redirected ? h(doc, 'p', 'fp-t-body fp-found-what', {}, [CHECK_TEXT.redirected]) : null
   const companion = fpButton(doc, { label: SIGN_IN_COPY.title, kind: 'primary', icon: 'log-in', block: true })
   const instead = fpButton(doc, { label: SIGN_IN_COPY.serverInstead(options.server.name), kind: 'secondary', block: true })
   const cancel = fpButton(doc, { label: SIGN_IN_COPY.cancel, kind: 'text' })
@@ -517,13 +536,14 @@ export function openServerSignInSheet(options: ServerSignInOptions): SheetHandle
     chosen = true
     sheet.close()
   }
-  const pairing = phonePairChoices(doc, options.server.origin, closeForPairing)
+  const works = options.redirected ? { pair: false, server: false } : options.others ?? { pair: true, server: true }
+  const others = [...(works.pair ? phonePairChoices(doc, options.server.origin, closeForPairing) : []), ...(works.server ? [instead] : [])]
   const sheet = openSheet(doc, {
-    title: SIGN_IN_COPY.serverAsks(options.server.name),
-    body: [host],
-    actions: [companion, ...pairing, instead, cancel],
+    title: (options.redirected ? SIGN_IN_COPY.signInFirst : SIGN_IN_COPY.serverAsks)(options.server.name),
+    body: [host, why],
+    actions: [companion, ...others, cancel],
     className: 'fp-server-sign-in',
-    describedBy: host,
+    describedBy: why ?? host,
     onClose: () => { if (!chosen) options.onCancel?.() },
   })
   companion.addEventListener('click', () => {

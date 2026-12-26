@@ -151,9 +151,14 @@ export function roomRemoved(name: string): string {
   return `${name} removed.`
 }
 
-/** Ours: the page can't read what the room holds. */
-export function cantRead(server: string): string {
-  return `Can't reach ${server} now. Its things, notes and what it can make show when it's back.`
+/**
+ * Ours: the page can't read what the room holds. With a copy from an earlier answer (`fromLastVisit`) the page still shows
+ * that copy's things, so the line says where they come from; notes and what the room can make wait for the server.
+ */
+export function cantRead(server: string, fromLastVisit = false): string {
+  return fromLastVisit
+    ? `Can't reach ${server} now. What you see is from your last visit and may have changed. Notes and what it can make show when it's back.`
+    : `Can't reach ${server} now. Its things, notes and what it can make show when it's back.`
 }
 
 /** Ours: a change a server refused. */

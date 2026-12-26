@@ -11,11 +11,15 @@
  */
 import {
   apiBase,
+  isCapacitorShell,
+  isNativeShell,
   parseServerAddress,
   saveServerAddress,
   type ServerAddress,
   type ServerAddressProblem,
 } from '../shared/api-base.ts'
+import { boundedSignal } from '../shared/bounded-signal.ts'
+import { portalTransport } from '../shared/portal-http.ts'
 import { ensureShellStyles, openShellDialog } from './shell-dialog.ts'
 
 /** Runs the detector with an explicitly requested synthetic frame. No camera, session photo or queued write. */
@@ -60,37 +64,83 @@ function sampleFrame(doc: Document) {
   return new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/jpeg',.9))
 }
 
-/** What a test found at an address: a Scan server, something else, or nothing. */
-export type ServerCheck = 'ok' | 'not-scan' | 'no-answer'
+/**
+ * What a test found at an address: a Scan server, a redirect to another page, something else, or nothing. A redirect is
+ * how a Companion Hub's login answers a request that brings no sign-in, /health included
+ * (docs/operations/COMPANION_HUB.md, "How the apps reach Scan on a Hub").
+ */
+export type ServerCheck = 'ok' | 'redirected' | 'not-scan' | 'no-answer'
 
 const CHECK_TIMEOUT_MS = 8_000
 let formCount = 0
 
+const isRedirect = (status: number): boolean => status >= 300 && status < 400
+
+/**
+ * Whether an address the phone's page got no answer from does answer, with a redirect. The Hub's login doesn't admit the
+ * phone apps' origins, so the page can't read its redirect, and the request fails as if nothing were there. The app's
+ * own HTTP has no such rule. It doesn't follow the redirect, and the request carries no token: the address may be
+ * anyone's. False outside the phone apps.
+ */
+async function answersWithRedirect(url: string): Promise<boolean> {
+  if (!isCapacitorShell()) return false
+  try {
+    return isRedirect((await portalTransport({ pinned: true, timeoutMs: CHECK_TIMEOUT_MS })({ url, method: 'GET' })).status)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether /health is asked with a cookie: only by a browser, of the page's own site, as the page asks it everything
+ * else. A Companion Hub's login passes a request by that site's cookie and redirects one that leaves it out. Any other
+ * address, such as one that a person typed, gets no cookie.
+ */
+const asksWithCookie = (origin: string): boolean => !isNativeShell() && origin === globalThis.location?.origin
+
 /**
  * Asks `origin` for /health. A Scan server answers `{ status: 'ok', model }`. A
- * network failure, a timeout, and a server that refuses this app's origin all look
- * the same from the page, so they are one answer: no answer.
+ * redirect is noticed and never followed. A network failure, a timeout, and a
+ * server that refuses this app's origin all look the same from the page, so they
+ * are one answer: no answer. `stop` ends the check early, as when the person cancels
+ * it. The answer is then no answer.
  */
-export async function probeScanServer(origin: string, fetchFn: typeof fetch = fetch): Promise<{ check: ServerCheck, confirmsSync: boolean }> {
+export async function probeScanServer(origin: string, fetchFn: typeof fetch = fetch, stop?: AbortSignal): Promise<{ check: ServerCheck, confirmsSync: boolean }> {
+  const url = `${origin}/health`
+  const signal = boundedSignal(CHECK_TIMEOUT_MS, stop)
   let res: Response
   try {
-    res = await fetchFn(`${origin}/health`, {
-      credentials: 'omit',
-      redirect: 'error',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
-    })
+    res = await fetchFn(url, { credentials: asksWithCookie(origin) ? 'same-origin' : 'omit', redirect: 'manual', cache: 'no-store', signal })
   } catch {
-    return { check: 'no-answer', confirmsSync: false }
+    // One that ran out of time, or was stopped, was silent. There is nothing more to ask it.
+    return { check: !signal.aborted && await answersWithRedirect(url) ? 'redirected' : 'no-answer', confirmsSync: false }
   }
+  // A page sees only that there was a redirect, with no status.
+  if (res.type === 'opaqueredirect' || isRedirect(res.status)) return { check: 'redirected', confirmsSync: false }
   if (!res.ok) return { check: 'not-scan', confirmsSync: false }
   const body = await res.json().catch(() => null) as { status?: unknown, model?: unknown, captureProtocol?: { syncPointReceipt?: unknown } } | null
   if (body?.status !== 'ok' || typeof body.model !== 'string') return { check: 'not-scan', confirmsSync: false }
   return { check: 'ok', confirmsSync: body.captureProtocol?.syncPointReceipt === 1 }
 }
 
-export async function checkServer(origin: string, fetchFn: typeof fetch = fetch): Promise<ServerCheck> {
-  return (await probeScanServer(origin, fetchFn)).check
+export async function checkServer(origin: string, fetchFn: typeof fetch = fetch, stop?: AbortSignal): Promise<ServerCheck> {
+  return (await probeScanServer(origin, fetchFn, stop)).check
+}
+
+/**
+ * Whether a request of an app to its server failed because a login in front of the server asks for a sign-in. `status` is
+ * what the request got, 0 for no answer: a Companion Hub's login redirects a request with no sign-in, which the page can't
+ * read, and refuses a sign-in it doesn't take (docs/operations/COMPANION_HUB.md, "How the apps reach Scan on a Hub").
+ *
+ * A Scan server answers /health with or without a sign-in, so if that fails too, the refusal is not the server's own.
+ * False in a browser, which meets that login before the page.
+ */
+export async function loginAsks(status: number): Promise<boolean> {
+  const server = isNativeShell() ? apiBase() : ''
+  const refused = status === 401 || status === 403
+  if (!server || !(refused || status === 0)) return false
+  const check = await checkServer(server)
+  return check === 'redirected' || (refused && check === 'not-scan')
 }
 
 /** Why an address was refused, in the form's words. */
@@ -117,6 +167,8 @@ export function formAddress(value: string, current: string, ownOrigin?: string):
 /** What a test found, in the form's words. */
 export const CHECK_TEXT: Record<ServerCheck, string> = {
   'ok': 'A Scan server answered.',
+  // A redirect alone doesn't say whose page it is, so neither do the words.
+  'redirected': 'This address sends the app to another page first. A Companion Hub does that until you sign in with your Companion Account.',
   'not-scan': 'Something answered, but not a Scan server.',
   'no-answer': 'No answer. Check the address, the network, and that the server is up to date.',
 }

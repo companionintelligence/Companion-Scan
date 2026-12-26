@@ -58,6 +58,7 @@ import { mountPlaceExport } from './place-export'
 import { createFindBox, type FindBox, type FoundThing } from './find-box'
 import { jobLines, mountJobsLine } from './jobs-line'
 import { mountToolStrips, pressed } from './tool-strips'
+import { afterStreamClosed, LIVE_NEEDS_HTTPS } from './event-stream-retry'
 import { installKeyboardAvoidance } from '../ui/keyboard'
 import { addressReach } from '../agents/agent-setup'
 import { fetchDeviceAccess, phoneScan, phoneScanInRoom, type PhoneScan } from './device-link.ts'
@@ -97,6 +98,7 @@ import {
   roomViewIntent,
   roomViewWanted,
   tilesFromPoints,
+  unsureInAnySighting,
   viewHeading,
   viewThingUnsure,
   wallLength,
@@ -110,11 +112,13 @@ import { nameRect, placeRoomMarks, type RoomMarkThing } from './room-marks'
 import { foundIn, howSure, LINE_UP_COPY, linedUpWith, lineUpTitle, measureWords, namedOn, placedByHand, positionFromStart, scaleWords, seenWhen, thingId, thingMoved, thingRemoved, thingsHere, thingWhere, VIEW_COPY, noneArrived, roomDidntOpen, roomsDidntOpen } from '../ui/fp/view-copy'
 import { askThingName } from '../ui/fp/walk-sheets'
 import { EDITOR_HINT_KEY, ROOM_VIEW_HINT_KEY } from '../shared/storage-keys'
+import { SERVER_PROBLEM_COPY, serverProblemText } from '../ui/fp/problem-copy'
 import { serverName } from '../ui/fp/sign-in-page'
 import { innerBackStack, type BackStack } from '../ui/fp/back-stack.ts'
 import type { ShareHost } from '../ui/fp/share.ts'
+import { downloadFile, installDownloadLinks } from '../ui/fp/download-file.ts'
 import { cantReach } from '../ui/fp/share-copy'
-import { showToast, type ToastOptions } from '../ui/fp/toast'
+import { showToast, type ToastHandle, type ToastOptions } from '../ui/fp/toast'
 import type { FootprintRoom, FootprintThing, PlacedRoom } from '../ui/fp/footprint'
 import { FOOTPRINT_TILE_M } from '../capture/footprint-tiles'
 import { scaleBarLabel, scaleBarNote } from './scale-bar'
@@ -126,7 +130,7 @@ import { assignQuestion, ASSIGN_NEEDS_CONNECTION, sendUnlessReferencesDiffer } f
 import { boxCorners, createFloorHandles, type FloorHandles } from './floor-handles.ts'
 import { readMoveNumbers, screenWay, stepInScan, writeMoveNumber, type MoveNumber, type ScreenWay } from './move-numbers.ts'
 import { createPickedPanel, type PickedPanel } from './picked-panel.ts'
-import { lineUpHint, makeParts, moveTitle, MOVE_HINT, PICKED_COPY, photoTitle, photoWhere, recordLines, scanRowWords, scanWhereLine, thingPanelTitle, thingParts, thingsToCheck, type PickedPage, type PickedView, type ThingRecord } from './picked-panel-model.ts'
+import { lineUpHint, makeParts, moveTitle, MOVE_HINT, PICKED_COPY, photoTitle, photoWhere, recordLines, scanListTitle, scanRowWords, scanWhereLine, thingPanelTitle, thingParts, thingsToCheck, type PickedPage, type PickedView, type ThingRecord } from './picked-panel-model.ts'
 import { createTagMenu, type TaggedThing, type TagMenu } from './tag-menu.ts'
 import { drawPlaceMenu, placeMenuView } from './place-menu'
 import { mayFromLink, mayFromShare, mayFromToken, type PlaceMay } from './place-role'
@@ -223,6 +227,7 @@ import { sayFramesFromBeforeLaunch, type QueueMessage } from '../ui/queue-notice
 import { leavingToSignIn } from '../shared/app-launch.ts'
 import { icon, type IconName } from '../ui/icons'
 import { enterCodeLink, pairingEnabled, pairLink } from '../ui/pair-entry.ts'
+import { otherSignIns } from '../ui/scan-pair.ts'
 import { qrCodeSvg } from '../ui/qr-code'
 import { EVENT, type EventPayload, type LegacyJobUpdateJob } from '../shared/events'
 import { WEBRTC_LIVE_ENABLED } from '../rtc/feature'
@@ -255,11 +260,13 @@ import { heldNoteId, NOT_SENT_YET, NotesNotSent, type NoteNotSent } from './note
 import { askSheet } from '../ui/ask-sheet.ts'
 import { askText } from '../ui/ask-text.ts'
 import { openPortalSignIn } from '../ui/portal-sign-in-dialog.ts'
+import { loginAsks } from '../ui/server-setting.ts'
 import { conflictingFields } from '../world/patch-revision.ts'
 import { conflictCopy, readRefusalReply, type RefusalReply } from './edit-conflict.ts'
 import { EditBases } from './edit-bases.ts'
-import { signedHref, signedMediaUrl, signedWsUrl } from '../shared/url-token.ts'
-import { mountShellMenu } from './shell-menu'
+import { dropPicture, fetchPicture, freePicture, pictureUrl, showPicture } from '../shared/server-picture.ts'
+import { signedHref, signedWsUrl } from '../shared/url-token.ts'
+import { mountShellMenu, signInToServer } from './shell-menu'
 import { arrangeEditorLayout, keptSidebarTab, nameSidebarTab, SHEET_LAYOUT_QUERY } from './editor-layout'
 import { createHomePanel, panelTabs, TAB_WORDS, type HomePanel, type HomePanelHost, type PanelNote, type PanelTab } from './home-panel.ts'
 import { createPlaceOpening, type OpeningRoom } from './place-opening.ts'
@@ -282,12 +289,12 @@ import { jobRequiresScan } from '../world/job-types'
 import { isPlaceholderJobType } from '../shared/placeholder-jobs.ts'
 import { OBJECT_MESH_ENGINES, type ObjectMeshEngine } from '../shared/object-mesh'
 import { isServerSessionId } from '../shared/session-id'
-import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalError, refusalMessage, serverRefusal } from './guided-workflow'
+import { JobRequestRefused, JobRequestUnsent, guidedStatusLine, queueGuidedJobs, refusalError, refusalMessage, serverRefusal, summaryNotQueuedLine, unsentLine } from './guided-workflow'
 import { requestRevert } from './patch-revert'
 import { ObjectUndoStack, requestObjectRevert, UNDO_COPY, undoLeavesStack, type UndoEntry } from './object-undo'
 import { createSaveRetry } from './save-retry'
 import { createStitchTools, type StitchTools } from './stitch-tools'
-import { chooseNeighbour, createServerNeighbourMatch, footprintOf, sharedFloor, type NeighbourCandidate } from './neighbour-match.ts'
+import { chooseNeighbour, createServerNeighbourMatch, footprintOf, scanInSentence, sharedFloor, type NeighbourCandidate } from './neighbour-match.ts'
 import { mountLineUpView, type LineUpAnswer, type LineUpHost, type LineUpView } from './line-up-view.ts'
 import { LINE_UP_NUDGE_M, matchIsBusy, matchLines, movedBy, movedTiles, noMatchText, planBounds, tilesMiddle, turnStep } from './line-up-model.ts'
 import { liveScanPlacementPatches } from '../world/scan-placement.ts'
@@ -331,6 +338,7 @@ mountKeptFrames()
 // Inside a native shell: the Scan server entry in the Account menu and a prompt when none is set. A splat made on
 // the phone is shown without a server (./solved-splat.ts).
 mountShellMenu(document, { askForServer: solvedSplatIdFrom(location.search) === null })
+installDownloadLinks(document, say)
 void refreshAccountChip()
 
 interface Label3D {
@@ -530,10 +538,14 @@ function drawBarSignIn(): void {
   if (more) more.hidden = !account || account.hidden
 }
 
-/** An app signs in through the system browser. A web page goes to the server's sign-in and comes back. */
+/**
+ * An app signs in at the server through the system browser, or with the account where a login in front of the server turns
+ * that away. A web page goes to the server's sign-in and comes back.
+ */
 function goSignIn(): void {
   if (isNativeShell()) {
-    void beginShellSignIn().catch((error: unknown) => say({ message: errorMessage(error), kind: 'err' }))
+    void otherSignIns(undefined, 3000).then(({ server }) => (server ? beginShellSignIn() : signInToServer()))
+      .catch((error: unknown) => say({ message: errorMessage(error), kind: 'err' }))
     return
   }
   leavingToSignIn()
@@ -548,11 +560,25 @@ async function refreshAccountChip(): Promise<void> {
   if (!chip) return
   const redirect = `/editor${location.search}`
   chip.href = apiUrl(`/authenticate/oidc?redirect=${encodeURIComponent(redirect)}`)
+  const nameAccount = (name: string | null | undefined): void => {
+    const who = name || 'your Companion Account'
+    chip.dataset['account'] = who
+    chip.textContent = 'Account and sign out'
+    const signedInAs = document.getElementById('account-say')!
+    signedInAs.textContent = `Signed in as ${who}.`
+    signedInAs.hidden = false
+  }
   try {
     const response = await fetch(apiUrl('/authenticate/whoami'), { credentials: apiCredentials() })
     // No such route: sign-in is off on this install, or no server is here at all. The link would open a 404.
     if (response.status === 404) {
       accountState = 'off'
+      if (isNativeShell()) {
+        // An app can hold an account for this server all the same: a Companion Hub's login lets it in by that.
+        const { accountAfter } = await import('../ui/account-chip.ts')
+        const held = await accountAfter('off')
+        if (held.state === 'signed-in') return nameAccount(held.account)
+      }
       chip.remove()
       if (!isNativeShell()) document.getElementById('account-menu')!.remove()
       drawBarSignIn()
@@ -577,12 +603,7 @@ async function refreshAccountChip(): Promise<void> {
     if (!response.ok) return
     accountState = 'signed-in'
     const account = await response.json() as { name?: string | null; email?: string | null }
-    const who = account.name || account.email || 'your Companion Account'
-    chip.dataset['account'] = who
-    chip.textContent = 'Account and sign out'
-    const signedInAs = document.getElementById('account-say')!
-    signedInAs.textContent = `Signed in as ${who}.`
-    signedInAs.hidden = false
+    nameAccount(account.name || account.email)
     // Signed in, the chip opens the account screen, with Sign out (GAP-04), instead of signing in again. In a shell the
     // menu has wired it already (./shell-menu.ts); a browser's sign-out ends its cookie session and reloads.
     if (!isNativeShell()) {
@@ -720,22 +741,50 @@ async function savingSetting<T>(save: () => Promise<T>): Promise<T> {
 }
 /**
  * Settings saves that didn't go through, under what each saves, with what sends it again: null for one the server refused
- * for good, which isn't sent again. Each is a change not saved until that setting is saved, by Try again in the top bar
- * (drawSave) or a later change of it. A Place switch drops them with editSaves' edits.
+ * for good, which isn't sent again. Each is a change not saved until that setting is saved: sent again by itself
+ * (settingRetry), by Try again in the top bar (drawSave) or by a later change of it. A Place switch drops them with
+ * editSaves' edits.
  */
 const unsavedSettings = new Map<string, (() => Promise<unknown>) | null>()
+/**
+ * Sends the settings that wait again by themselves, as saveRetry does the edits: after a wait that grows, or at once when
+ * the server is back, which the strip promises ("What you change is saved when it's back").
+ */
+const settingRetry = createSaveRetry(() => void sendSettingsAgain())
 
 /** How a settings save under `key` went: saved (`problem` null), or kept for Try again, which calls `again`. */
 function settingAnswered(key: string, problem: string | null, again: () => Promise<unknown>): void {
   // Taken out first, so the newest is the last that Try again sends.
   unsavedSettings.delete(key)
   if (problem) unsavedSettings.set(key, problem === REFUSED_COPY ? null : again)
+  settingRetry.ran(settingsWait())
   drawSave()
+}
+
+/** The settings on their way again (sendSettingsAgain), so a retry and Try again never send one twice at once. */
+let settingsSending: Promise<void> | null = null
+/**
+ * Sends each setting that waits again, one after the other, while its Place is on screen. A refused one is not sent again,
+ * nor one that a later change saved or replaced meanwhile: it would put back what the later change said.
+ */
+function sendSettingsAgain(): Promise<void> {
+  settingsSending ??= (async () => {
+    const gen = worldGen
+    try {
+      for (const [key, again] of [...unsavedSettings]) if (again && gen === worldGen && unsavedSettings.get(key) === again) await again()
+    } finally {
+      settingsSending = null
+    }
+  })()
+  return settingsSending
 }
 /** Whether an edit waits that the server may still take: a refused one isn't sent again. */
 const savesWaiting = (): boolean => editSaves.pendingCount > editSaves.refusedCount
 const saveRetry = createSaveRetry(() => { if (savesWaiting()) void editSaves.save(null) })
-window.addEventListener('online', () => saveRetry.now())
+window.addEventListener('online', () => {
+  saveRetry.now()
+  settingRetry.now()
+})
 // Patch saves from the right panel. A failed save stays pending and is sent again by itself (./save-retry.ts).
 // initWorldScene() clears it, because the edits belong to the scene being replaced. Undo waits for the saves, so the
 // edit it takes back is the newest (renderObjectUndo).
@@ -1485,6 +1534,7 @@ function initWorldScene(): void {
   editBases.clear()
   objectUndo.clear()
   unsavedSettings.clear()
+  settingRetry.reset()
   showEditSaveState('idle')
   drawSave()
   for (const layer of scanSplatLayers.values()) disposeScanSplatLayer(layer)
@@ -2067,7 +2117,13 @@ async function loadWorldProject(): Promise<void> {
   } catch (error) {
     if (gen !== worldGen) return
     console.error('[viewer] World load error:', error)
-    showWorldLoadFailure((error as { status?: number }).status, gen)
+    const { status } = error as { status?: number }
+    // A login in front of the server answers at once, so the words wait a moment for it, and change if it is slower. They
+    // don't wait for a silent server: until then the page counts as opening, with no Account menu to choose another one in.
+    const asks = loginAsks(status ?? 0)
+    const soon = await Promise.race([asks, delay(LOGIN_ANSWER_MS)])
+    if (gen === worldGen) showWorldLoadFailure(status, gen, soon === true)
+    if (soon === undefined) void asks.then((late) => { if (late && gen === worldGen) showWorldLoadFailure(status, gen, true) })
   } finally {
     if (gen === worldGen) {
       if (DESK_ON) {
@@ -2168,7 +2224,7 @@ function placeholderActions(placeholder: HTMLElement): HTMLElement {
  * with an alert (`failed`). `details` lists what each room's file got back under its Details.
  */
 function showPlaceholder(
-  text: string, hint: string, action?: { label: string; icon: IconName; run: () => void },
+  text: string, hint: string, action?: { label: string; icon?: IconName; run: () => void },
   more: { failed?: boolean; details?: ReadonlyArray<readonly [string, string]> } = {},
 ): void {
   const placeholder = document.getElementById('viewer-placeholder')
@@ -2185,7 +2241,7 @@ function showPlaceholder(
   const button = document.createElement('button')
   button.type = 'button'
   button.className = 'placeholder-action ed-btn is-fill'
-  button.innerHTML = `${icon(action.icon)}<span></span>`
+  button.innerHTML = `${action.icon ? icon(action.icon) : ''}<span></span>`
   button.querySelector('span')!.textContent = action.label
   button.addEventListener('click', action.run)
   actions.append(button)
@@ -2237,9 +2293,15 @@ function openScanner(): void {
 
 /** True while no Place is open because the one asked for could not be read: the left panel then lists nothing. */
 let worldLoadFailed = false
+const SIGN_IN_TO_OPEN = 'Sign in to open this Place'
+/** How long the words for a Place that did not load wait to hear whether a login asks for a sign-in. */
+const LOGIN_ANSWER_MS = 1000
 
-/** A Place that did not load says why in plain words, never the server's raw answer. */
-function showWorldLoadFailure(status: number | undefined, gen: number): void {
+/**
+ * A Place that did not load says why in plain words, never the server's raw answer. `signInAsked` is that a login in front
+ * of the server, not the server, asks for a sign-in (loginAsks).
+ */
+function showWorldLoadFailure(status: number | undefined, gen: number, signInAsked: boolean): void {
   // A place switched to whose record didn't come is not open either: `world` still holds the one left, which the panel
   // and search no longer show (placeIsRead).
   if (!placeIsRead()) {
@@ -2248,13 +2310,19 @@ function showWorldLoadFailure(status: number | undefined, gen: number): void {
     endHint(false)
     homePanel?.refresh()
   }
+  if (signInAsked) {
+    const why = serverProblemText({ kind: 'sign-in' }, roomServerName())
+    const signIn = (): void => signInToServer()
+    roomView?.failed(why, signIn)
+    return showPlaceholder(SIGN_IN_TO_OPEN, why, { label: SERVER_PROBLEM_COPY.signIn, run: signIn })
+  }
   if (roomView) {
     roomView.failed(status === 401 ? 'This server only shows it to people who are signed in.' : status === 403 ? 'This link cannot open this Place.' : status === 404 ? 'This Place is not on this server.' : status ? `The server answered ${status}.` : 'The Scan server did not answer.')
   }
   const retry = { label: 'Try again', icon: 'refresh' as const, run: () => void loadWorldProject() }
   if (status === 401 || status === 403) {
     showPlaceholder(
-      status === 401 ? 'Sign in to open this Place' : 'This link cannot open this Place',
+      status === 401 ? SIGN_IN_TO_OPEN : 'This link cannot open this Place',
       status === 401 ? 'This server only shows it to people who are signed in.' : 'Ask for a new share link, or sign in.',
     )
     void offerSignIn(gen)
@@ -2604,10 +2672,7 @@ const homePanelHost: HomePanelHost = {
   addRoom,
   scan: openAddRoom,
   more: roomMenu,
-  photo: async (photo) => {
-    const response = await fetch(withAccessToken(photo.url))
-    return response.ok ? URL.createObjectURL(await response.blob()) : null
-  },
+  photo: (photo) => fetchPicture(withAccessToken(photo.url)),
   tab: () => panelTab,
   openTab: (tab) => switchSidebarTab(tab),
 }
@@ -2664,7 +2729,7 @@ function panelThing(row: CatalogueRow, roomId: string): PanelThing {
   const node = loaded?.loaded ? findObjectByTargetId(loaded.root, itemTargetId(item)) : null
   const seen = node && node !== loaded?.root ? viewThingOf(node) : null
   const known = thingPhotos.get(item.id) ?? thingPhotos.get(itemTargetId(item))
-  const named = row.catalogue.userLabel !== null || seen?.named === true || known?.labelSource === 'person'
+  const named = rowNamed(row, seen, known)
   return {
     id: item.id,
     roomId,
@@ -2674,6 +2739,25 @@ function panelThing(row: CatalogueRow, roomId: string): PanelThing {
     unsure: viewThingUnsure({ ...(item.confidence === null ? {} : { confidence: item.confidence }), named, byHand: item.origin === 'user' }),
     photo: known?.photo ?? null,
   }
+}
+
+/** A person named the row's thing: in Things, on its 3D object (`seen`) or on its photo (`known`). */
+function rowNamed(row: CatalogueRow, seen: ViewThing | null, known: InventoryThing | undefined): boolean {
+  return row.catalogue.userLabel !== null || seen?.named === true || known?.labelSource === 'person'
+}
+
+/**
+ * Whether the app isn't sure of the row's thing in any scan it was seen in, where the Things list goes by the newest one
+ * (panelThing). A rename to the name it shows confirms it in all of them.
+ */
+function unsureInAnyScan(row: CatalogueRow, edits: ResolvedEdits): boolean {
+  const { item } = row
+  if (item.source !== 'thing') return false
+  const loaded = loadedScans.get(item.scanId)
+  const node = loaded?.loaded ? findObjectByTargetId(loaded.root, itemTargetId(item)) : null
+  const seen = node && node !== loaded?.root ? viewThingOf(node) : null
+  const known = thingPhotos.get(item.id) ?? thingPhotos.get(itemTargetId(item))
+  return unsureInAnySighting(edits.things.get(item.id)?.sightings ?? [], { named: rowNamed(row, seen, known), byHand: item.origin === 'user' })
 }
 
 /** The row opened last when its thing isn't in the view to be picked, because its scan's 3D file didn't load. */
@@ -3981,7 +4065,7 @@ async function addFrameObservationLayers(
 
   // A frame set that arrives after its scan was unloaded (a Place switch) belongs to nothing on screen.
   if (loadedScans.get(scan.scanId)?.root !== root) return
-  const frameLayers = buildFrameLayers(scan.name, frames, (rgbUrl) => signedMediaUrl(rgbUrl, accessToken, 'folder'))
+  const frameLayers = buildFrameLayers(scan.name, frames, (rgbUrl, signal) => pictureUrl(rgbUrl, accessToken, signal))
   if (frameLayers) {
     scanFrameLayers.get(scan.scanId)?.dispose()
     scanFrameLayers.set(scan.scanId, frameLayers)
@@ -4669,18 +4753,18 @@ async function refreshFloorPlanPanel(scanId: string): Promise<void> {
   // A later read, or a Place switch, has superseded this one.
   if (gen !== worldGen || readNumber !== floorPlanReads) return
   const view = floorPlanPanelView(read)
-  // The drawing loads by itself, so in a shell its URL carries a URL token, asked for before any of this read is shown.
-  const svgSrc = view.planVersion !== null ? await signedMediaUrl(scanFilePath(floorPlanSvgUrl(scan, view.planVersion), scanAccess()), accessToken) : ''
-  if (gen !== worldGen || readNumber !== floorPlanReads) return
+  // An app reads the drawing itself (src/shared/server-picture.ts), and does so before any of this read is shown.
+  const drawing = view.planVersion !== null ? await pictureUrl(scanFilePath(floorPlanSvgUrl(scan, view.planVersion), scanAccess()), accessToken) : null
+  if (gen !== worldGen || readNumber !== floorPlanReads) return freePicture(drawing)
   status.textContent = view.status
   setText('floor-plan-stats', view.stats)
   showFloorPlanFiles(view.planVersion !== null && read.state === 'found'
-    ? { scan, version: view.planVersion, svgSrc, manifest: read.value }
+    ? { scan, version: view.planVersion, drawing, manifest: read.value }
     : null)
 }
 
-/** Show the drawing and its available downloads together, or clear the previous selection. */
-function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; svgSrc: string; manifest: FloorPlanManifest } | null): void {
+/** Show the drawing and its available downloads together, or clear the previous selection. `drawing` is null when it couldn't be read. */
+function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; drawing: string | null; manifest: FloorPlanManifest } | null): void {
   const review = document.getElementById('btn-floor-plan-review') as HTMLButtonElement | null
   if (review) {
     review.hidden = !plan || plan.manifest.units !== 'm' || !!accessToken || scansRefused
@@ -4725,10 +4809,10 @@ function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; svgSrc:
     }
   }
   if (!plan) {
-    image?.removeAttribute('src')
+    if (image) dropPicture(image)
     return
   }
-  if (image) image.src = plan.svgSrc
+  if (image) showPicture(image, plan.drawing)
   if (svgLink) {
     svgLink.href = authorize(floorPlanSvgUrl(plan.scan, plan.version))
     svgLink.setAttribute('download', floorPlanDownloadName(plan.scan, 'svg'))
@@ -4739,21 +4823,31 @@ function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; svgSrc:
   }
 }
 
+/**
+ * A job queued once its server is back: a panel line still saying it was not sent (unsentLine) is drawn again, as when its
+ * job finishes. Any other line is the panel's own and stays.
+ */
+function redrawIfUnsent(statusId: string, redraw: (scanId: string) => Promise<void>, scanId: string): void {
+  if (document.getElementById(statusId)?.textContent === unsentLine(roomServerName())) void redraw(scanId)
+}
+
 async function queueFloorPlanJob(): Promise<void> {
   if (!world) return
   if (!selectedScanId) {
     setText('floor-plan-status', 'Select a scan first, then generate its floor plan.')
     return
   }
+  // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify(buildFloorPlanJobRequest(selectedScanId)),
-  })
+  }).catch(() => { throw new JobRequestUnsent() })
   if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   if (!world.jobs.some((existing) => existing.jobId === job.jobId)) world.jobs.unshift(job)
   renderWorldPanel()
+  if (selectedScanId) redrawIfUnsent('floor-plan-status', refreshFloorPlanPanel, selectedScanId)
   flashButton('btn-floor-plan', 'Queued')
   setTimeout(() => { void refreshJobs() }, 1000)
 }
@@ -5500,15 +5594,20 @@ async function queueSplatToolboxJob(kind: 'train' | 'detect'): Promise<void> {
   const request = kind === 'train'
     ? buildTrainJobRequest(selectedScanId, document.querySelector<HTMLInputElement>('#splat-check-views')?.checked)
     : buildDetectJobRequest(selectedScanId, prompt)
+  // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify(request),
-  })
+  }).catch(() => { throw new JobRequestUnsent() })
   if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   world.jobs.unshift(job)
   renderWorldPanel()
+  if (selectedScanId) {
+    if (kind === 'train') redrawIfUnsent('splat-layer-status', refreshSplatLayerPanel, selectedScanId)
+    else redrawIfUnsent('splat-detect-status', refreshSplatDetectPanel, selectedScanId)
+  }
   flashButton(kind === 'train' ? 'btn-splat-train' : 'btn-splat-detect', 'Queued')
   setTimeout(() => { void refreshJobs() }, 1000)
 }
@@ -5521,15 +5620,16 @@ async function queueSenseNovaJob(): Promise<void> {
   }
   const task = (document.getElementById('sensenova-task') as HTMLSelectElement | null)?.value ?? 'recon3d'
   const query = (document.getElementById('sensenova-query') as HTMLInputElement | null)?.value.trim() ?? ''
+  // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify({
       type: 'sensenova-vision',
       scanId: selectedScanId,
       payload: { task, ...(query ? { query } : {}), source: 'viewer-processing-studio', requestedAt: new Date().toISOString() },
     }),
-  })
+  }).catch(() => { throw new JobRequestUnsent() })
   if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   world.jobs.unshift(job)
@@ -6964,7 +7064,7 @@ function inventoryItems(scanId: string | null = null, edits: ResolvedEdits = res
 const showFrameTags = createFrameTagPanel(
   document.getElementById('frame-tags')!,
   (path, signal) => fetch(withAccessToken(path), { signal, cache: 'no-store', redirect: 'error' }),
-  path => signedMediaUrl(path, accessToken),
+  (path, signal) => pictureUrl(path, accessToken, signal),
   {
     // Confirm one object saves a thing, so somebody who can't change the place isn't offered the check.
     path: scanId => world && canEdit() ? '/worlds/' + encodeURIComponent(world.shareSlug) + '/photo-candidates/' + encodeURIComponent(scanId) : null,
@@ -7083,11 +7183,12 @@ const registerProposalHost = {
   // "Check with photos": the same alignment check, asked to use the scan's camera photos as well (server/register/place_register_sfm.ts).
   queuePhotoCheck: async (scanId: string) => {
     if (!world) return
+    // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
     const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
       body: JSON.stringify({ type: 'place-register', scanId, payload: { method: 'sfm', source: 'viewer', requestedAt: new Date().toISOString() } }),
-    })
+    }).catch(() => { throw new JobRequestUnsent() })
     if (!response.ok) throw await refusalError(response)
     const job = await response.json() as WorldJob
     if (!world.jobs.some((existing) => existing.jobId === job.jobId)) world.jobs.unshift(job)
@@ -7387,15 +7488,17 @@ async function queueJob(type: WorldJobType | 'memory-summary'): Promise<void> {
     engine: document.querySelector<HTMLSelectElement>('#object-mesh-engine')?.value,
     objectId: document.querySelector<HTMLSelectElement>('#object-mesh-input')?.value,
   } : type === 'grounded-sam2' ? maskPayload() : {}
+  // Asked of the server itself, never kept by the service worker: a job is queued now or not at all. Kept, it would be
+  // answered 202, which is no job, then sent only when a page loads again (JobRequestUnsent).
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify({
       type,
       scanId: selectedScanId ?? undefined,
       payload: { source: 'viewer', requestedAt: new Date().toISOString(), ...options },
     }),
-  })
+  }).catch(() => { throw new JobRequestUnsent() })
   // The status rides along, so a guided step can tell a job that needs a credential (401) from a fault. So does whether
   // the sentence is the server's own, which a proxy's error page is not.
   if (!response.ok) {
@@ -7421,6 +7524,8 @@ async function queueSelectedJob(): Promise<void> {
     return
   }
   await queueJob(type)
+  // Queued now, so the line under the select no longer says why it was not (showJobRefusal).
+  jobRefusal = null
   renderWorldPanel()
   flashButton('btn-queue-job', 'Queued')
   setTimeout(() => { void refreshJobs() }, 1000)
@@ -8447,7 +8552,7 @@ document.getElementById('btn-save-changes')!.addEventListener('click', () => {
   void (async () => {
     const saved = editSaves.pendingCount === 0 || await editSaves.save(null)
     // Then the settings, one after the other, while their Place is on screen. A refused one is not sent again.
-    for (const again of [...unsavedSettings.values()]) if (again && gen === worldGen) await again()
+    await sendSettingsAgain()
     if (gen !== worldGen) return
     // A refused edit is not sent again, so only a pending one can be tried again.
     say(saved && unsavedSettings.size === 0 ? { message: 'Saved.', kind: 'ok' } : { message: unsavedCopy(), kind: 'err' })
@@ -8470,14 +8575,7 @@ document.getElementById('btn-memory-summary')?.addEventListener('click', async (
     setGuidedStatus('Summary queued. Check the job list for delivery status.')
     setTimeout(() => { void refreshJobs() }, 1000)
   } catch (error) {
-    const status = error instanceof JobRequestRefused ? error.status : null
-    setGuidedStatus(status === 401 || status === 403
-      ? 'Sign in or open an editor link to share a summary.'
-      // A scan gone since it was selected, or a world with as many jobs waiting as it takes: the server says which. A
-      // proxy's 503 page while the server is down is not the server's sentence. It gets the line below.
-      : (status === 404 || status === 503) && error instanceof JobRequestRefused && error.serverSaid
-      ? error.message
-      : 'Summary could not be queued. Check that your Scan server supports summaries.')
+    setGuidedStatus(summaryNotQueuedLine(error, roomServerName()))
   } finally {
     button.disabled = false
   }
@@ -8490,6 +8588,7 @@ document.getElementById('btn-queue-job')?.addEventListener('click', () => {
     // The server's sentence says why, such as a scan gone since it was selected or a full queue, under the job select.
     // A proxy's error page while the server is down is no sentence: the button's "Failed" says that much.
     if (error instanceof JobRequestRefused && error.serverSaid) showJobRefusal(error.message)
+    else if (error instanceof JobRequestUnsent) showJobRefusal(unsentLine(roomServerName()))
   })
 })
 
@@ -8530,8 +8629,11 @@ document.querySelectorAll<HTMLButtonElement>('[data-workflow]').forEach((button)
     void queueGuidedWorkflow(button.dataset['workflow'] ?? '', button).catch((error) => {
       console.error('[viewer] guided workflow queue failed:', error)
       if (error instanceof JobRequestRefused && error.serverSaid) setGuidedStatus(error.message)
+      else if (error instanceof JobRequestUnsent) setGuidedStatus(unsentLine(roomServerName(), error.queued))
       button.textContent = 'Failed'
-      setTimeout(() => { button.textContent = button.dataset['workflow'] ?? 'Retry' }, 1500)
+      // Back to the button's own word ("Publish"), as queueGuidedWorkflow puts it back after it queued.
+      const name = button.dataset['workflow'] ?? ''
+      setTimeout(() => { button.textContent = name ? name[0].toUpperCase() + name.slice(1) : 'Retry' }, 1500)
     })
   })
 })
@@ -8557,6 +8659,7 @@ document.getElementById('splat-detect-toggle')?.addEventListener('change', (e) =
 document.getElementById('btn-splat-train')?.addEventListener('click', () => {
   void queueSplatToolboxJob('train').catch(error => {
     console.error('[viewer] splat-train queue failed:', error)
+    if (error instanceof JobRequestUnsent) setText('splat-layer-status', unsentLine(roomServerName()))
     flashButton('btn-splat-train', 'Failed')
   })
 })
@@ -8567,19 +8670,20 @@ document.getElementById('panoptic-objects-toggle')?.addEventListener('change', (
 document.getElementById('btn-splat-detect')?.addEventListener('click', () => {
   void queueSplatToolboxJob('detect').catch(error => {
     console.error('[viewer] splat-detect queue failed:', error)
+    if (error instanceof JobRequestUnsent) setText('splat-detect-status', unsentLine(roomServerName()))
     flashButton('btn-splat-detect', 'Failed')
   })
 })
 document.getElementById('btn-floor-plan')?.addEventListener('click', () => {
   void queueFloorPlanJob().catch((error) => {
     console.error('[viewer] floor-plan queue failed:', error)
-    setText('floor-plan-status', `Could not queue the floor plan: ${errorMessage(error)}`)
+    setText('floor-plan-status', error instanceof JobRequestUnsent ? unsentLine(roomServerName()) : `Could not queue the floor plan: ${errorMessage(error)}`)
     flashButton('btn-floor-plan', 'Failed', 'error')
   })
 })
 document.getElementById('btn-sensenova-run')?.addEventListener('click', () => {
   void queueSenseNovaJob().catch((error) => {
-    setText('sensenova-status', `Could not queue SenseNova: ${errorMessage(error)}`)
+    setText('sensenova-status', error instanceof JobRequestUnsent ? unsentLine(roomServerName()) : `Could not queue SenseNova: ${errorMessage(error)}`)
     flashButton('btn-sensenova-run', 'Failed')
   })
 })
@@ -8661,6 +8765,12 @@ const strips = mountToolStrips({
   },
   closeShape: () => void areaMeasure.close(),
   again: () => void askServer(),
+  // The page stays: it holds the edits that wait, which go once there is a sign-in.
+  signIn: () => signInToServer(() => {
+    void askServer()
+    saveRetry.now()
+    settingRetry.now()
+  }),
 })
 
 /** How to look around is said on a first visit, until the view is first moved. */
@@ -9450,9 +9560,12 @@ function healthAction(scan: ScanManifest, row: HealthRow): HealthAction | null {
 // ─── Server event stream — live scan list + job status ──────────────────────
 
 let worldRefreshTimer: ReturnType<typeof setTimeout> | null = null
+/** How many times in a row the event stream closed without opening while the server answered (./event-stream-retry.ts). */
+let eventsRefused = 0
 
 async function connectServerEvents(): Promise<void> {
   let ws: WebSocket
+  let opened = false
   try {
     // A socket sends no header, so in a shell its URL carries a URL token for it (src/shared/url-token.ts).
     ws = new WebSocket(await signedWsUrl('/events'))
@@ -9551,21 +9664,41 @@ async function connectServerEvents(): Promise<void> {
     } catch { /* malformed event — ignore */ }
   })
   ws.addEventListener('open', () => {
-    strips.trouble(false)
+    opened = true
+    strips.trouble(null)
     saveRetry.now()
+    settingRetry.now()
   })
   ws.addEventListener('close', () => {
-    void askServer()
-    // A link holder with no session is refused by /events too, so it is not asked again every three seconds.
-    if (scansRefused && accessToken) return
-    setTimeout(() => void connectServerEvents(), 3000)
+    void (async () => {
+      // The desktop app on Windows is at http://tauri.localhost, an origin the server always takes the socket from, so it is
+      // not the server's http page. Its dev window at http://localhost:5199 still counts as one: the server refuses that
+      // address on every try without ALLOW_DEV_ORIGINS=1 (desktop/README.md).
+      const windowsApp = isNativeShell() && location.origin === 'http://tauri.localhost'
+      const page = { linkToken: Boolean(accessToken), scansRefused, plainHttp: location.protocol === 'http:' && !windowsApp }
+      // A page the server refuses on every try is not asked for again every three seconds (./event-stream-retry.ts).
+      const next = afterStreamClosed(eventsRefused, { opened, answers: await askServer() }, page)
+      eventsRefused = next.refused
+      if (next.then === 'stop-say-https') strips.noLiveUpdates(LIVE_NEEDS_HTTPS)
+      if (next.then === 'again') setTimeout(() => void connectServerEvents(), 3000)
+    })()
   })
 }
 
-/** Whether the server answers at all, asked once its event stream has closed. A proxy before it answers 502 or more for it. */
-async function askServer(): Promise<void> {
-  const status = await fetch(apiUrl('/health'), { cache: 'no-store' }).then((response) => response.status, () => 0)
-  strips.trouble(status === 0 || status >= 502)
+/**
+ * Whether the server answers at all, asked once its event stream has closed. The strip says so when it doesn't, or when a
+ * login in front of it asks an app for a sign-in, which is no answer of the server's. A proxy before it answers 502 or more
+ * for it. An app's stream never opens behind a Companion Hub's login (docs/operations/COMPANION_HUB.md), which is not said
+ * here: the server answers, and changes are saved.
+ */
+async function askServer(): Promise<boolean> {
+  const silent = AbortSignal.timeout(10_000)
+  const status = await fetch(apiUrl('/health'), { cache: 'no-store', signal: silent }).then((response) => response.status, () => 0)
+  // A login answers at once, so there is none to ask about where nothing did in all that time.
+  const asks = !silent.aborted && await loginAsks(status)
+  const answers = !asks && status !== 0 && status < 502
+  strips.trouble(asks ? 'sign-in' : answers ? null : 'away')
+  return answers
 }
 
 function scheduleWorldRefresh(): void {
@@ -9815,6 +9948,13 @@ function initStitchTools(): void {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
+    // A scan as the Scans tab lists it (scanListTitle): a name of its own is quoted. A scan listed by its time is "the scan
+    // from today at 2:16".
+    scanName: (scan) => {
+      const now = Date.now()
+      const at = Date.parse(scan.capturedAt ?? '')
+      return scanInSentence(scanListTitle(scan, now), Number.isFinite(at) ? scanWhen(at, now) : null)
+    },
   }))
 }
 
@@ -10013,8 +10153,7 @@ const photoInventory = createPhotoInventory({
   listedScans: () => (homePicked === null ? null : new Set((world?.scans ?? []).map((scan) => scan.scanId).filter(inRoomHere))),
   listShown: photosTabOpen,
   objects: photoObjects,
-  // One URL token for a session's folder of keyframes in a shell, as the frame textures use (src/shared/url-token.ts).
-  photoUrl: (rgbUrl) => signedMediaUrl(rgbUrl, accessToken, 'folder'),
+  photoUrl: (rgbUrl, signal) => pictureUrl(rgbUrl, accessToken, signal),
   canEdit,
   pickedId: () => (pickedPage() === 'thing' && selectedTransformTarget ? stableObjectId(selectedTransformTarget) : null),
   chosen: () => {
@@ -10081,6 +10220,7 @@ const photoInventory = createPhotoInventory({
   addTag: (scanId, position, where) => addUserObject(scanId, position, 'editor-photo', where),
 }, {
   list: document.getElementById('photos-list')!,
+  scroller: document.getElementById('sidebar-body'),
   summary: document.getElementById('photos-summary')!,
   filter: document.getElementById('photos-filter') as HTMLInputElement,
   viewer: document.getElementById('photo-viewer')!,
@@ -10571,10 +10711,8 @@ function roomPhoto(scans: readonly ScanManifest[]): Promise<string | null> {
   const read = async (): Promise<string | null> => {
     const answer = await fetch(withAccessToken(`${newest.frameSetUrl}?limit=1`))
     const first = answer.ok ? (await answer.json() as { frames?: FrameObservation[] }).frames?.[0] : undefined
-    const picture = first ? await fetch(withAccessToken(first.rgbUrl)) : null
-    if (!picture?.ok) return null
-    const url = URL.createObjectURL(await picture.blob())
-    roomPhotoUrls.push(url)
+    const url = first ? await fetchPicture(withAccessToken(first.rgbUrl)) : null
+    if (url) roomPhotoUrls.push(url)
     return url
   }
   const url = read().catch(() => null).then((found) => {
@@ -11164,8 +11302,10 @@ function roomMenu(room: PanelRoom): ReturnType<HomePanelHost['more']> {
 
 /** The room's 3D file, read as the view read it, so a link with a key gets it too. */
 async function downloadRoom(scan: ScanManifest): Promise<void> {
+  const path = `/scans/${encodeURIComponent(scan.filename)}`
+  if (isNativeShell()) return await downloadFile(document, scanFilePath(path, scanAccess()), { name: scan.filename, token: accessToken, say })
   try {
-    const response = await fetchScanFile(`/scans/${encodeURIComponent(scan.filename)}`)
+    const response = await fetchScanFile(path)
     if (!response.ok) throw new Error(String(response.status))
     const link = document.createElement('a')
     link.href = URL.createObjectURL(await response.blob())
@@ -11619,13 +11759,14 @@ function thingPage({ node, row }: PickedThing): PickedView {
 }
 
 /** A toast in the middle of what the panels leave of the view, over its tools. */
-function say(options: ToastOptions): void {
+function say(options: ToastOptions): ToastHandle {
   const dock = document.getElementById('view-dock')!
   // The phone's view and an open photo hide the tools. Measured then, the toast would sit above the top of the window: it
   // takes the phone's own place instead, at the foot of the screen.
-  const { element } = showToast(document, { ...(dock.getClientRects().length > 0 ? { above: dock } : {}), ...options })
+  const toast = showToast(document, { ...(dock.getClientRects().length > 0 ? { above: dock } : {}), ...options })
   const { left, right } = panels.cover()
-  element.style.setProperty('--ed-shift', `${(left - right) / 2}px`)
+  toast.element.style.setProperty('--ed-shift', `${(left - right) / 2}px`)
+  return toast
 }
 
 /** Says why something didn't save. */
@@ -12015,7 +12156,8 @@ async function reviewWalk(scanId:string, layer: WalkLayer) {
   closeWalk?.()
   closeWalk = openWalk({
     onClose: () => { closeWalk = undefined },
-    scan, slug: project.shareSlug, jobs: project.jobs, walks: project.scans, current, file: fetchScanFile, api: (path,init)=>fetch(path,init),
+    scan, slug: project.shareSlug, jobs: project.jobs, walks: project.scans, current, file: fetchScanFile,
+    api: (path, init) => fetch(withAccessToken(path), { ...init, redirect: 'error' }),
   },layer)
 }
 
@@ -12584,16 +12726,10 @@ async function placingPhoto(objectId: string): Promise<PlacingPhoto | null> {
   if (!activeProjectId) return null
   const rows = await readPlaceInventory(activeProjectId, (input, init) => fetch(withAccessToken(String(input)), init))
   const photo = rows?.find((row) => rowObjectId(row.id, row.scanId) === objectId)?.photo
-  if (!photo) return null
-  try {
-    const response = await fetch(withAccessToken(photo.url))
-    if (!response.ok) return null
-    const url = URL.createObjectURL(await response.blob())
-    roomPhotoUrls.push(url)
-    return { url, crop: photoCrop(photo, PLATE_PHOTO_PX, PHOTO_CROP_SHARE) }
-  } catch {
-    return null
-  }
+  const url = photo ? await fetchPicture(withAccessToken(photo.url)) : null
+  if (!photo || !url) return null
+  roomPhotoUrls.push(url)
+  return { url, crop: photoCrop(photo, PLATE_PHOTO_PX, PHOTO_CROP_SHARE) }
 }
 
 /**
@@ -12615,9 +12751,12 @@ function openShareSheet(from: Pick<ShareHost, 'scanId' | 'askHref'>, stack?: Bac
       serverUrl,
       canEdit: canEdit(),
       token: accessToken,
+      // Never queued (ShareHost): a key or a job the service worker sent later is one nobody holds or follows. Its
+      // address would also keep the link's key in the phone's queue.
       request: (method, path, body) => fetch(withAccessToken(path), {
         method,
-        ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+        headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...noQueueHeaders() },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }).catch(() => null),
     }, stack)
   }).catch(() => say({ message: cantReach(roomServerName()), kind: 'err' }))
@@ -12926,7 +13065,8 @@ if (solvedSplatId) {
       if (!scene) return []
       const state = panelState()
       const rooms = roomNamesByFloor(state.rooms, state.floors)
-      return state.things.flatMap(({ id, name, roomId }) => {
+      const edits = resolvedEdits()
+      return state.things.flatMap(({ id, name, roomId, unsure }) => {
         const row = state.rows.get(id)
         if (!row || (scene.scanIds && !scene.scanIds.includes(row.item.scanId))) return []
         const source = row.first.originTargetId ? row.first : row.item
@@ -12934,7 +13074,7 @@ if (solvedSplatId) {
         const manifest = loaded?.manifest
         return [{
           id, name, roomId, room: rooms.get(roomId) ?? HOME_COPY.noRoom, selected: state.picked === id,
-          confidence: row.item.confidence,
+          confidence: row.item.confidence, unsure: unsure || unsureInAnyScan(row, edits),
           multi: !!row.first.originTargetId && (world?.thingObservations ?? []).filter(o => o.thingId === row.first.id).length > 1,
           metric: manifest?.calibrationStatus === 'verified' && !manifest.projectTransformRejected &&
             classifyPointScale({ reconstruction:false, scan:manifest,

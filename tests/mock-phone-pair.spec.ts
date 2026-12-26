@@ -148,6 +148,27 @@ test('camera denied, manual code, cancellation and sign-in preserved', async ({ 
   expect(await page.evaluate(key => localStorage.getItem(key), SHELL_SESSION_KEY)).toBe('session-before')
 })
 
+test('a code for a server behind a Companion Hub\'s login says what that login waits for', async ({ page }) => {
+  await phone(page, { fresh: true })
+  // That login redirects a request with no sign-in. The page only sees the request fail, and the app's own HTTP reads the redirect.
+  await page.route(SERVER + '/**', route => route.abort('failed'))
+  await page.evaluate(() => {
+    const { Capacitor } = window as unknown as { Capacitor: { Plugins: Record<string, unknown> } }
+    Capacitor.Plugins['CapacitorHttp'] = { request: async (call: unknown) => {
+      document.body.dataset['asked'] = JSON.stringify(call)
+      return { status: 302, data: '' }
+    } }
+  })
+  await page.getByRole('button', { name: 'Scan sign-in QR' }).tap()
+  await page.getByLabel('Scan server address').fill(SERVER)
+  await page.getByLabel(/8 letters/).fill('ABCD-EFGH')
+  await page.getByRole('button', { name: 'Use code' }).tap()
+  await expect(page.getByRole('alert')).toContainText('A Companion Hub does that until you sign in with your Companion Account.')
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible()
+  expect(JSON.parse((await page.locator('body').getAttribute('data-asked'))!)).toMatchObject({ url: SERVER + '/authenticate/pair/status', headers: {}, disableRedirects: true })
+  expect(await page.evaluate(key => localStorage.getItem(key), SCAN_SERVER_KEY)).toBeNull()
+})
+
 test.describe('phone QR camera', () => {
   const start = (page: Page) => page.getByRole('button', { name: 'Scan sign-in QR' }).tap()
 
