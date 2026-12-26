@@ -232,7 +232,7 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
           ...(scene.token ? { Authorization: 'Bearer ' + scene.token } : {}) }, body: JSON.stringify(query),
       })
       if (!current()) return
-      if (response.status === 403 || response.status === 401) return reset('Open this Place with editor access.')
+      if (response.status === 403 || response.status === 401) return reset('Compare visits needs editor access. Sign in as an editor or open the Place’s “Can edit” link, even if other edits work without signing in.')
       if (response.status === 409) return reset(changed)
       if (!response.ok) throw new Error()
       const data: Comparison | { status: 'unknown', notes: string[] } = await response.json()

@@ -11024,20 +11024,25 @@ function homeViewRooms(): Array<{ room: HomeViewRoom, scanIds: string[] }> {
 }
 
 /**
- * Every room with a scan in the editor's view, lined up or not, in Home's order: its scans with the one the room stands on
- * first (`leadScan`, src/project/home-model.ts).
+ * Every visible room in Home's order. When separate visits cannot be overlaid, keep the room's names,
+ * selection and camera together on a visit with objects even if a later walk found nothing.
  */
 function deskRooms(): Array<{ room: HomeViewRoom, scanIds: string[] }> {
   const rooms = homeRooms()
   const ids = new Set(rooms.map((room) => room.id))
+  const current = world
   return rooms
-    .map((room) => ({
-      room: homeViewRoom(room),
-      scanIds: (world?.scans ?? [])
+    .map((room) => {
+      const scans = (current?.scans ?? [])
         .filter((scan) => homeRoomOf(scan, ids) === room.id && loadedScans.get(scan.scanId)?.loaded && scanRendered(loadedScans.get(scan.scanId)))
-        .map((scan) => scan.scanId)
-        .sort((a, b) => Number(b === room.latestScanId) - Number(a === room.latestScanId)),
-    }))
+        .sort((a, b) => Number(b.scanId === room.latestScanId) - Number(a.scanId === room.latestScanId))
+      if (current && room.id !== NO_ROOM_ID && scans.length > 1 && !scans.some(scan => scanLinedUp(scan, current))) {
+        const named = scans.findIndex(scan => objectNodesOf(loadedScans.get(scan.scanId)!.root)
+          .some(node => !objectHidden(node) && node.userData['label']))
+        if (named > 0) scans.unshift(...scans.splice(named, 1))
+      }
+      return { room: homeViewRoom(room), scanIds: scans.map(scan => scan.scanId) }
+    })
     .filter((entry) => entry.scanIds.length > 0)
 }
 
