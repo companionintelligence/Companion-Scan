@@ -823,14 +823,16 @@ test.describe('two-point calibration', () => {
         })
         // The frame the server has not taken waits in `pendingFrame`, and not in the mirror of the Place: the mirror
         // holds only what the server has said.
+        // Both stores use the same per-server key, even without sign-in.
+        const key = '@' + JSON.stringify([location.origin, null, null]) + ':' + projectId
         const waiting = await new Promise<{ frame: ProjectSpatialFrame; photos?: string[] } | null>((resolve, reject) => {
-          const req = db.transaction('pendingFrame', 'readonly').objectStore('pendingFrame').get(projectId)
+          const req = db.transaction('pendingFrame', 'readonly').objectStore('pendingFrame').get(key)
           req.onsuccess = () => resolve((req.result ?? null) as { frame: ProjectSpatialFrame; photos?: string[] } | null)
           req.onerror = () => reject(req.error)
         })
         const photos = await new Promise<Array<{ role: string; blob: Blob }>>((resolve, reject) => {
           const req = db.transaction('referencePhotos', 'readonly')
-            .objectStore('referencePhotos').index('byProject').getAll(projectId)
+            .objectStore('referencePhotos').index('byProject').getAll(key)
           req.onsuccess = () => resolve(req.result as Array<{ role: string; blob: Blob }>)
           req.onerror = () => reject(req.error)
         })
