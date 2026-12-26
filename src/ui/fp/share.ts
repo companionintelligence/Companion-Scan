@@ -12,6 +12,7 @@ import {
   type PlaceShare,
 } from '../../project/share-model.ts'
 import type { WorldJob, WorldJobType, WorldProject } from '../../world/types.ts'
+import { loginAsks } from '../server-setting.ts'
 import { openAskPage } from './ask-ai.ts'
 import { backStack, type BackStack } from './back-stack.ts'
 import { fpButton, setButtonBusy } from './button.ts'
@@ -20,6 +21,7 @@ import { confirmSheet } from './confirm.ts'
 import { copyAndSay } from './copy.ts'
 import { h } from './dom.ts'
 import { downloadFile } from './download-file.ts'
+import { signInCard } from './failure-text.ts'
 import { fpCaution, fpErrorCard } from './notices.ts'
 import type { PageHandle } from './page.ts'
 import { fpList, fpRow } from './row.ts'
@@ -64,6 +66,8 @@ export interface ShareHost {
   token: string
   /** One request with the page's own credential, never queued. Null when it couldn't be sent. */
   request(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Response | null>
+  /** Signs an app in again where a login in front of the server asks for it (`loginAsks`). */
+  signIn(): void
   /** On a computer, the page that sets up an assistant. A phone shows that itself (./ask-ai.ts). */
   askHref?: string
 }
@@ -76,7 +80,7 @@ interface Reads {
   memory: { enabled: boolean, hub: boolean | null } | null
 }
 
-type LinksState = 'reading' | 'ready' | 'refused' | 'unreachable'
+type LinksState = 'reading' | 'ready' | 'refused' | 'unreachable' | 'sign-in'
 
 /** How often a job is asked after. */
 export const JOB_POLL_MS = 1500
@@ -116,9 +120,8 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     if (answer) {
       reads.share = { role: answer.role ?? null, links: answer.links ?? {}, openInstall: answer.openInstall === true }
       links = 'ready'
-    } else {
-      links = response && (response.status === 401 || response.status === 403) ? 'refused' : 'unreachable'
-    }
+    } else if (await loginAsks(response?.status ?? 0)) links = 'sign-in'
+    else links = response && (response.status === 401 || response.status === 403) ? 'refused' : 'unreachable'
   }
   const readWorld = async (): Promise<void> => {
     reads.world = await readJson<WorldProject>(await host.request('GET', `/worlds/${world}`))
@@ -178,16 +181,24 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     openLine,
   )
 
-  const unreachable = fpErrorCard(doc, {
+  /** What stands in the links' place while there are none. */
+  const inTheirPlace = (card: HTMLElement): HTMLElement => {
+    card.hidden = true
+    linkPart.before(card)
+    return card
+  }
+  const unreachable = inTheirPlace(fpErrorCard(doc, {
     message: cantReach(serverName),
     actions: [fpButton(doc, { label: SHARE_COPY.tryAgain, onClick: () => {
       links = 'reading'
       draw()
       read()
     } })],
-  })
-  unreachable.hidden = true
-  linkPart.before(unreachable)
+  }))
+  const signedOut = inTheirPlace(signInCard(doc, () => {
+    sheet.close()
+    host.signIn()
+  }))
 
   const openRoleCode = (link: string): void => {
     const title = SHARE_COPY.roles[role]
@@ -205,7 +216,10 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     if (!yes) return
     const response = await host.request('POST', `/worlds/${world}/members/${encodeURIComponent(memberId)}/revoke`)
     if (!response?.ok) {
-      showToast(doc, { message: cantReach(serverName), kind: 'err' })
+      if (await loginAsks(response?.status ?? 0)) {
+        links = 'sign-in'
+        draw()
+      } else showToast(doc, { message: cantReach(serverName), kind: 'err' })
       return
     }
     showToast(doc, { message: turnedOff(SHARE_COPY.roles[key]), kind: 'ok' })
@@ -316,8 +330,9 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
 
   const draw = (): void => {
     if (!sheet.open) return
-    linkPart.hidden = links === 'refused' || links === 'unreachable'
+    linkPart.hidden = links !== 'reading' && links !== 'ready'
     unreachable.hidden = links !== 'unreachable'
+    signedOut.hidden = links !== 'sign-in'
     const words = trustLine.querySelector('span')
     if (words) words.textContent = isOwner() ? SHARE_COPY.trust : cantSwitchOff
     openLine.hidden = reads.share?.openInstall !== true

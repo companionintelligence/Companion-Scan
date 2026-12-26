@@ -57,6 +57,7 @@ import { AutoCapture } from './capture/auto-capture'
 import { KeyframeStreamer } from './capture/keyframes'
 import { roomOrigin } from './project/shared-room.ts'
 import { isGuestLink } from './ui/pair-entry.ts'
+import type { OtherSignIns } from './ui/scan-pair.ts'
 import { PHONE_PAIRED_EVENT } from './ui/scan-pair-dialog.ts'
 import { openSharedRoom, takeCaptureReturn } from './ui/fp/shared-room.ts'
 import { mountKeyframeFrames, roomPhotos } from './ui/keyframe-consent-ui'
@@ -154,7 +155,7 @@ import { createHomeScreen, type HomeScreen, type PlacedFirst } from './ui/fp/hom
 import type { WayId } from './ui/fp/home-copy.ts'
 import { serverName } from './ui/fp/sign-in-page.ts'
 import { mountCamera, eventToast, resultTapCloses, walkThings, type CameraHandlers, type CameraHud } from './ui/fp/camera.ts'
-import { WALK_COPY, addedToast, discardBody, removedToast, sendingStopped, serverNotAnswering, thingTitle } from './ui/fp/walk-copy.ts'
+import { WALK_COPY, addedToast, discardBody, removedToast, sendingStopped, serverNotAnswering, signInAfterWalk, thingTitle } from './ui/fp/walk-copy.ts'
 import { nameCategory, walkThingGroups } from './ui/fp/walk-things.ts'
 import { askLeaveScan, askThingName, mountWalkMore, openSendingSheet, openThingCard, openThingsSheet, type ThingsSheetDeps, type WalkMore } from './ui/fp/walk-sheets.ts'
 import { showToast } from './ui/fp/toast.ts'
@@ -220,7 +221,7 @@ import { addUploadedScan, problemCopy, readFirstFrame, readPlaceInventory, readP
 import { helperPlace } from './shared/place-link.ts'
 import { signInHref } from './shared/sign-in-link.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
-import { checkServer } from './ui/server-setting.ts'
+import { checkServer, loginAsks } from './ui/server-setting.ts'
 import { headsetImportsOnly } from './shared/pico.ts'
 import { appShell, headsetGuidance, isComputerBrowser, isPicoHeadset, picoBrowserUrl } from './ui/platform-advice.ts'
 import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, TRIPOD_SEEN_KEY, UPLOADED_TAGS_KEY, WALK_ENDED_SESSION_KEY } from './shared/storage-keys'
@@ -704,7 +705,7 @@ async function main() {
   // the scanner tick and the frame loop once AR runs. Declared here, before anything that reports to them is wired.
   const headset = headsetGuidance()
   const coach = new Coach()
-  const sendingWatch = new SendingWatch()
+  const sendingWatch = new SendingWatch(() => loginAsks(0))
   globalThis.addEventListener(SCAN_SERVER_CHANGE_EVENT, () => sendingWatch.serverChanged())
   let footprintTiles = new FootprintTiles()
   let footprintEpoch = 0
@@ -835,6 +836,7 @@ async function main() {
       noServer: appHasNoServer,
       server: () => ({ online: navigator.onLine, addressCanChange: isNativeShell(), address: scanServerOrigin() }),
       checkServer: () => checkServer(scanServerOrigin()),
+      signIn: (redirected) => signInFromHome(redirected),
       live: liveHere,
       rebuilds: () => (appHasNoServer() ? Promise.resolve('unknown' as const) : serverBuilds3d()),
       serverName: () => serverName(new URL(apiUrl('/'), location.href).href),
@@ -932,11 +934,7 @@ async function main() {
           choose: () => homeScreen?.openSwitcher({ onChosen: () => homeWays.sharedRoom(mode) }),
           canWalk: liveHere,
           connect: () => homeWays.connect?.(),
-          signIn: (redirected, others) => signInAgain(document, () => {
-            void refreshAccountState()
-            void homeScreen?.refresh()
-            homeWays.resumeShared?.()
-          }, redirected, others),
+          signIn: (redirected, others) => signInFromHome(redirected, () => homeWays.resumeShared?.(), others),
           scan: (place, room, photos) => {
             if (!ready()) return
             selectedProject = place
@@ -1101,6 +1099,14 @@ async function main() {
       pickPlace: async (current: Project | null) => (await homeScreen?.pickPlace(current)) ?? null,
       target: (place: Project | null, name: string) => saveTarget(place, name),
       send: (request: IngestRequest, onProgress: IngestProgress) => sendIngest(() => new XMLHttpRequest(), apiUrl(request.route), request, onProgress),
+      signIn: (done: () => void) => {
+        const server = apiBase()
+        signInFromHome(true, () => {
+          // The page's place is on the server it was opened for.
+          if (apiBase() === server) done()
+          else location.reload()
+        })
+      },
       wakeLock: { start: () => { void screenWakeLock.start() }, stop: () => { void screenWakeLock.stop() } },
       online: {
         now: () => navigator.onLine,
@@ -2055,7 +2061,7 @@ async function main() {
         },
         async (e: unknown) => {
           try {
-            await captureFailed(e, sameWalk())
+            await captureFailed(e, sameWalk)
           } finally {
             unread--
           }
@@ -2071,7 +2077,7 @@ async function main() {
     }
 
     /** Why a photo failed, recorded and said, whether it failed being taken or being identified. */
-    async function captureFailed(e: unknown, report = true): Promise<void> {
+    async function captureFailed(e: unknown, report = () => true): Promise<void> {
       // The frame is already stored. Record why its inference failed and keep
       // it — that is what makes a failure cost a label instead of the
       // photograph. Null only when capture.capture() itself threw, in which
@@ -2093,8 +2099,13 @@ async function main() {
             .catch(() => { /* frame could not be analysed — doubt keeps the photograph */ })
         }
       }
-      if (!report) return
-      if (e instanceof InferServerError) {
+      if (!report()) return
+      const signIn = e instanceof InferServerError && (e.code === 'network' || e.code === 'http') && await loginAsks(e.status ?? 0)
+      // Asking can take some seconds, and the walk may be over by then.
+      if (!report()) return
+      if (signIn) {
+        overlay.setStatus(signInAfterWalk(serverName(apiBase())), 'sticky')
+      } else if (e instanceof InferServerError) {
         // Server-path inference failures carry a typed code — map each to
         // actionable HUD guidance instead of a generic "failed" message.
         switch (e.code) {
@@ -2763,9 +2774,9 @@ async function main() {
       object ? undefined : planes ?? provider.sceneGraph?.snapshot().planes)
   }
   kfStreamer.onStatus = (s) => {
-    cameraFrames.onStatus(s)
     // The camera's Sending pill and the coach's line 7 follow it (src/capture/coach.ts).
     sendingWatch.observe(s, performance.now(), navigator.onLine)
+    cameraFrames.onStatus({ ...s, signInNeeded: sendingWatch.signIn })
     const refused = startRefusedNotice(s)
     if (refused) overlay.setStatus(refused, 'sticky')
     if (s.active) keyframeCountClosed = false
@@ -2850,8 +2861,8 @@ async function main() {
         cameraFrames.requestStart(async () => {
           if (!cameraTimedOut()) await kfStreamer.start()
         })
-          .catch((e) => {
-            const failed = startFailedNotice(e)
+          .catch(async (e) => {
+            const failed = startFailedNotice(e, await loginAsks(0))
             if (failed) overlay.setStatus(failed)
             console.warn('[keyframes]', e)
           })
@@ -3465,7 +3476,8 @@ async function main() {
     const remember = (): void => rememberSave(end, 'queued', true)
     remember()
     end.sheet.onLeave(() => { void goHome(end, remember) })
-    end.sheet.ended({ kind: 'offline', name: roomToOpen(end), server: end.server ?? '', signIn: after.reason === SIGN_IN_WAIT, hold: destinationHold(after), open: () => { void goHome(end, remember) } })
+    const signIn = after.reason === SIGN_IN_WAIT || await loginAsks(0)
+    end.sheet.ended({ kind: 'offline', name: roomToOpen(end), server: end.server ?? '', signIn, hold: destinationHold(after), open: () => { void goHome(end, remember) } })
   }
 
   /** Keep the scan open after a save that kept nothing: the walk goes on as it was. */
@@ -4641,7 +4653,7 @@ async function main() {
       driftRisk: snap.driftRisk,
       reflective: snap.reflectiveSurface,
       unreadAtCap: autoCapture.enabled && unread >= MAX_UNREAD_PHOTOS,
-      notReaching: sending === 'not-sending',
+      notReaching: sending === 'not-sending' && (sendingWatch.signIn ? 'sign-in' : true),
       serverName: appHasNoServer() ? '' : serverName(new URL(apiUrl('/'), location.href).href),
       gap: footprintGap,
       // 8th Wall's pose is too rough to name a direction by, so the coach points at the map instead (A11).
@@ -5533,8 +5545,18 @@ function openShareSheet(place: Project, scanId: string | null, canEdit: boolean)
         headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...noQueueHeaders() },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }).catch(() => null),
+      signIn: () => signInFromHome(true),
     })
   }).catch(() => showToast(document, { message: cantReach(serverName(serverUrl)), kind: 'err' }))
+}
+
+/** Signs in again at the server in use (signInAgain), from Home or a page over it. `done` runs once Home reads it again. */
+function signInFromHome(redirected = false, done?: () => void, others?: Promise<OtherSignIns>): void {
+  signInAgain(document, () => {
+    void refreshAccountState()
+    void homeScreen?.refresh()
+    done?.()
+  }, redirected, others)
 }
 
 /**
@@ -5633,10 +5655,7 @@ function mountHomePage(): void {
     connect,
     setUpServer: () => openServerSetUp(),
     // The server's other cards (A33, 0016). A refused or too large scan stays in Scans on this phone, which says why.
-    signIn: (redirected) => signInAgain(document, () => {
-      void refreshAccountState()
-      void homeScreen?.refresh()
-    }, redirected),
+    signIn: (redirected) => signInFromHome(redirected),
     tryServer: async () => { await homeScreen?.refresh() },
     sendNow: async () => { await scanOutbox?.flush('retry') },
     // A tap before the stores open is kept, and the switcher opens once they have (section 1).

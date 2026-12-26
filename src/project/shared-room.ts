@@ -2,6 +2,7 @@
 import { apiCredentials, apiUrl, appHasNoServer, isNativeShell } from '../shared/api-base.ts'
 import { boundedSignal } from '../shared/bounded-signal.ts'
 import { readWhoAmI, type WhoAmI } from '../ui/account-chip.ts'
+import { loginAsks } from '../ui/server-setting.ts'
 import { noQueueHeaders } from './frame-sync.ts'
 import { canEditPlace } from './place-list.ts'
 import type { Project } from '../world/types.ts'
@@ -161,10 +162,12 @@ export async function requestRoom(
     projectId: action.projectId, areaId: action.areaId,
     ...(action.sessionLabel?.trim() ? { sessionLabel: action.sessionLabel.trim() } : {}),
   }
+  const silent = boundedSignal(12000, signal)
   const response = await send(apiUrl(join ? '/capture/rooms/join' : '/capture/rooms'), {
-    ...options(boundedSignal(12000, signal)),
+    ...options(silent),
     method: 'POST', headers: { 'Content-Type': 'application/json', ...noQueueHeaders() }, body: JSON.stringify(body),
-  }).catch(() => { throw new RoomError('offline') })
+    // A login in front of the server answers at once, so there is none to ask about where nothing did in all that time.
+  }).catch(async () => { throw new RoomError(!silent.aborted && await loginAsks(0) ? 'sign-in' : 'offline') })
   const data = await response.json().catch(() => null)
   if (roomOrigin() !== origin || signal.aborted) throw new RoomError('changed')
   // Starting a room has no code: its 'missing' means the Place or area was removed.

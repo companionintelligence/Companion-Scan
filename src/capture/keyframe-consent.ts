@@ -44,6 +44,7 @@ import { KEYFRAME_CONSENT_KEY, KEYFRAME_SESSIONS_KEY } from '../shared/storage-k
 import { SESSION_ID_RE } from '../shared/session-id.ts'
 import { apiBase, apiUrl } from '../shared/api-base.ts'
 import { DROP_QUEUED_KEYFRAMES_MESSAGE, dropQueuedKeyframeUploads } from '../shared/offline-queue.ts'
+import { loginAsks } from '../ui/server-setting.ts'
 
 /**
  * The version of the consent words. Raise it when the words change in a way that changes what is sent, where it
@@ -486,8 +487,11 @@ export interface DeleteSentFramesResult {
   pending: number
   /** Sessions the server refused or could not remove, or whose answer never came. */
   failed: number
-  /** True when the server could not be reached: nothing past the first miss was tried. */
-  offline: boolean
+  /**
+   * True when the server could not be reached: nothing past the first miss was tried. `sign-in` when a login in front of
+   * the server turned the request away (`loginAsks`), which it would do to the rest too.
+   */
+  offline: boolean | 'sign-in'
   /** Sessions this phone sent to another Scan server: not asked about here, and kept on the list. */
   elsewhere: number
   /** Older sessions this phone no longer names. */
@@ -502,9 +506,9 @@ export interface DeleteSentFramesResult {
  * is a scan's own source (409) is dropped from the ledger and counted as failed: it is not this phone's streamed frames
  * and is deleted with its scan. With its scans, one whose scans the server kept because this phone may not delete them
  * (422, listed in `kept`) is dropped too: its frames are deleted or were gone already. Asking again would only be refused
- * again. A network failure stops the run, so an offline phone does not wait out a timeout per session. What the server
- * removed or no longer had leaves the ledger; the rest stays for a retry. Sessions sent to another Scan server are not
- * asked about, and stay.
+ * again. A network failure stops the run, so an offline phone does not wait out a timeout per session. So does a login in
+ * front of the server that asks for a sign-in. What the server removed or no longer had leaves the ledger; the rest stays
+ * for a retry. Sessions sent to another Scan server are not asked about, and stay.
  */
 export async function deleteSentFrames(
   ledger: KeyframeSessionLedger,
@@ -514,18 +518,18 @@ export async function deleteSentFrames(
   const result: DeleteSentFramesResult = { deleted: 0, alreadyGone: 0, pending: 0, failed: 0, offline: false, elsewhere: ledger.elsewhere, forgotten: ledger.forgotten }
   const done: string[] = []
   for (const sessionId of ledger.ids()) {
-    let response: Response
+    // ?withScans=1 also removes every scan made from the session's frames, and their object crops (server/main.ts).
+    const query = options.withScans ? '?withScans=1' : ''
+    const silent = AbortSignal.timeout(DELETE_TIMEOUT_MS)
+    let response: Response | null = null
     try {
-      // ?withScans=1 also removes every scan made from the session's frames, and their object crops (server/main.ts).
-      const query = options.withScans ? '?withScans=1' : ''
-      response = await fetchFn(apiUrl(`/sessions/${encodeURIComponent(sessionId)}${query}`), {
-        method: 'DELETE',
-        signal: AbortSignal.timeout(DELETE_TIMEOUT_MS),
-      })
+      response = await fetchFn(apiUrl(`/sessions/${encodeURIComponent(sessionId)}${query}`), { method: 'DELETE', signal: silent })
     } catch {
       result.offline = true
-      break
     }
+    // A login answers at once, so there is none to ask about where nothing did in all that time.
+    if (!silent.aborted && await loginAsks(response?.status ?? 0)) result.offline = 'sign-in'
+    if (!response || result.offline) break
     if (response.status === 202) {
       // Hidden on the server from now on, and deleted when the job reading it has ended: kept, to be asked about again.
       result.pending += 1
@@ -593,7 +597,10 @@ export function deleteResultText(result: DeleteSentFramesResult, hadAny: boolean
     (result.scansRefused ? ` ${refusedText(result.scansRefused)}` : '') +
     (others === 1 ? ' Another account owns 1 saved scan. It remains on your server.' : '') +
     (others > 1 ? ` Other accounts own ${others} saved scans. They remain on your server.` : '')
-  if (result.offline) return `Could not reach your server. Nothing more was deleted.${kept}${waiting}${tail}`
+  if (result.offline) {
+    const why = result.offline === 'sign-in' ? 'Your server asks you to sign in again.' : 'Could not reach your server.'
+    return `${why} Nothing more was deleted.${kept}${waiting}${tail}`
+  }
   const removed = result.deleted + result.alreadyGone
   if (result.failed > 0) return `Deleted ${removed}. ${result.failed} could not be deleted. Try again.${kept}${waiting}${tail}`
   if (removed === 0 && result.pending > 0) return `${pendingText(result.pending)}${tail}`

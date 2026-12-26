@@ -34,10 +34,12 @@ import { sweepMotionNotice } from '../../capture/sweep-cadence.ts'
 import { newSpotKey, restoreTripodCapture, tripodMetaOf, type TripodSpotRecord } from '../../capture/tripod-persistence.ts'
 import { ingestBytes, type IngestAnswer, type IngestProgress, type IngestRequest, type IngestSend, type SaveTarget } from '../../capture/ingest-send.ts'
 import type { Project } from '../../world/types.ts'
+import { loginAsks } from '../server-setting.ts'
 import { backStack, type BackStack } from './back-stack.ts'
 import { fpButton, setButtonUnavailable } from './button.ts'
 import { confirmSheet } from './confirm.ts'
 import { h, iconEl } from './dom.ts'
+import { signInCard } from './failure-text.ts'
 import { fpField } from './field.ts'
 import { openPage, type PageHandle } from './page.ts'
 import { pickFiles } from './pick-files.ts'
@@ -116,6 +118,8 @@ export interface TripodHost {
   store: TripodStore
   /** One send of the photos. */
   send(request: IngestRequest, onProgress: IngestProgress): IngestSend
+  /** Signs an app in again where a login in front of the server asks for it (`loginAsks`). `done` runs once it has. */
+  signIn(done: () => void): void
   /** Keeps the screen on while the camera takes photos. */
   wakeLock?: { start(): void, stop(): void }
   /** A read-only page writes nothing to the phone. */
@@ -177,8 +181,8 @@ function stepper(doc: Document, done: number, current: number | null): HTMLEleme
   return row
 }
 
-/** How a send that did not go ended: what the server answered, or that it did not answer. */
-type SendEnding = Exclude<IngestAnswer['kind'], 'sent' | 'cancelled'>
+/** How a send that did not go ended: what the server answered, that it did not answer, or that a login in front of it did. */
+type SendEnding = Exclude<IngestAnswer['kind'], 'sent' | 'cancelled'> | 'sign-in'
 
 export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack = backStack()): TripodPage {
   const server = host.serverName()
@@ -467,8 +471,7 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
     const target = await host.target(place, name)
     if (!page.open) return
     if (!target) {
-      sending = null
-      showEnding('not-answering', '')
+      showEnding(await loginAsks(0) ? 'sign-in' : 'not-answering', '')
       return
     }
     place = target.place
@@ -476,8 +479,14 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
     const body = request(target.areaId, target.place?.projectId ?? null)
     sending = host.send(body, (sent, of) => sendingBar(files.length, sent, of))
     const answer = await sending.answer
+    // Still sending until that login has been asked, so that nothing goes twice.
+    const signIn = (answer.kind === 'refused' || answer.kind === 'not-answering') && await loginAsks(answer.status)
     sending = null
     if (!page.open) return
+    if (signIn) {
+      showEnding('sign-in', '')
+      return
+    }
     if (answer.kind === 'sent') {
       sentOff = true
       unlisten?.()
@@ -499,6 +508,7 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
     showEnding(answer.kind, details)
   }
   const showEnding = (kind: SendEnding, details: string): void => {
+    if (!page.open) return
     ending = kind
     endingDetails = details
     // Not answering: it sends again by itself when the phone comes back online while the page is open. Busy is an
@@ -712,6 +722,13 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
           card.details.setAttribute('aria-controls', card.text.id)
           errorCard = card.element
           errorCard.id = `tripod-${ending}`
+        }
+        if (ending === 'sign-in') {
+          errorCard = signInCard(doc, () => host.signIn(() => {
+            ending = null
+            if (page.open) render()
+          }))
+          errorCard.id = 'tripod-sign-in'
         }
         const sendButton = button('tripod-send', sendTo(server), 'primary', () => { void send() })
         const sync = (): void => {

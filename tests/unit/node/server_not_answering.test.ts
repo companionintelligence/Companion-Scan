@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { serverNotAnswering } from '../../../src/ui/fp/walk-copy.ts'
+import { serverNotAnswering, signInAfterWalk } from '../../../src/ui/fp/walk-copy.ts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const MAIN = readFileSync(join(root, 'src/main.ts'), 'utf8')
@@ -36,6 +36,15 @@ test('any other server is named without Tailscale', () => {
     assert.equal(said, `✕ Can't reach ${name}\n• Check that it's running`, address)
     assert.doesNotMatch(said, /Tailscale/)
   }
+})
+
+test('a photo that a login in front of the server turned away says so, and so does the rest of the walk', () => {
+  assert.equal(signInAfterWalk('beta-red'), '✕ beta-red asks you to sign in again\n• Finish the walk, then sign in')
+  // Asked for a photo with no answer or an unread one alone. Every other failure keeps its own words.
+  assert.match(MAIN, /const signIn = e instanceof InferServerError && \(e\.code === 'network' \|\| e\.code === 'http'\) && await loginAsks\(e\.status \?\? 0\)\n[^\n]*\n +if \(!report\(\)\) return\n +if \(signIn\) \{\n +overlay\.setStatus\(signInAfterWalk\(serverName\(apiBase\(\)\)\), 'sticky'\)/)
+  assert.match(MAIN, /new SendingWatch\(\(\) => loginAsks\(0\)\)/)
+  assert.match(MAIN, /notReaching: sending === 'not-sending' && \(sendingWatch\.signIn \? 'sign-in' : true\),/)
+  assert.match(MAIN, /cameraFrames\.onStatus\(\{ \.\.\.s, signInNeeded: sendingWatch\.signIn \}\)/)
 })
 
 test('the walk says it for a photo with no answer while online and no longer blames Tailscale whatever the address', () => {
