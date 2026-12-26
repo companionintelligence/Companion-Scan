@@ -201,6 +201,7 @@ import { WEBRTC_LIVE_ENABLED } from './rtc/feature'
 import { walkLiveRoom } from './rtc/live-room.ts'
 import { registerPWA } from './pwa'
 import { installPageUploadQueue, RETRY_HELD_EVENT, type QueueNotice } from './page-upload-queue.ts'
+import { PLACE_ACCESS_ENDED } from './shared/place-access.ts'
 import { startDestination, destinationCurrent, type ScanDestination } from './shared/scan-destination.ts'
 import { addBoundRoom, openScanOutbox } from './capture/scan-outbox-page.ts'
 import { forgetWalks, type ForgetOptions } from './capture/walk-records.ts'
@@ -895,6 +896,10 @@ async function main() {
       },
     })
     homeScreen.setStore(projectStore)
+    globalThis.addEventListener(PLACE_ACCESS_ENDED, () => {
+      // A walk in progress keeps the place and destination it captured at Start.
+      if (!startPressed && !startSpent) homeScreen?.forgetAccount()
+    })
     homePlace = () => selectedProject
     homeScreen.render()
     if (helperProjectId === null && !isGuestLink(document)) {
@@ -5232,6 +5237,13 @@ let clearWalks: (options?: ForgetOptions) => Promise<void> = async () => {}
 /** The room a kept scan saves into, for Scans on this phone: read from its scan entry once the Place store is open. */
 let outboxScanName: (row: ScanOutboxRecord) => Promise<string | null> = async () => null
 
+// Queued scans stay on the device. Only show an account-bound scan under
+// its verified destination. A legacy unbound item may be managed by date
+// and size, but must not look up a place or reveal a room name.
+function visibleOutboxRow(row: ScanOutboxRecord): boolean {
+  return !row.destination || destinationCurrent(row.destination)
+}
+
 /**
  * Scans on this phone (A17f, 0009): from a refused save, Settings and the scanner's button. `back` names Back, and
  * `closed` runs once the page has gone.
@@ -5240,17 +5252,19 @@ function openOutboxPage(back = 'Back', closed?: () => void): void {
   const outbox = scanOutbox
   if (!outbox) return
   openScansOnPhone(document, {
-    list: () => outbox.list(),
-    retry: (localId) => outbox.retry(localId),
+    list: async () => (await outbox.list()).filter(visibleOutboxRow),
+    retry: async (localId) =>
+      (await outbox.list()).some(row => row.localId === localId && visibleOutboxRow(row)) && outbox.retry(localId),
     remove: async (localId) => {
       const row = (await outbox.list()).find((one) => one.localId === localId)
+      if (!row || !visibleOutboxRow(row)) return 'missing'
       const result = await outbox.remove(localId)
       // A17e says the photos and things stay "until it's sent or you delete it". Opened over a refused save, the walk is over.
       if (result === 'removed' && row) await clearWalks({ deleted: row, walkEnded: closed !== undefined })
       return result
     },
     subscribe: (listener) => outbox.subscribe(listener),
-    nameOf: (row) => outboxScanName(row),
+    nameOf: async (row) => row.destination && destinationCurrent(row.destination) ? outboxScanName(row) : null,
     server: () => serverName(new URL(apiUrl('/'), location.href).href),
     now: () => Date.now(),
     back,
@@ -5276,7 +5290,7 @@ async function waitingRooms(): Promise<NewRoom[]> {
 /** The place and room of each scan this phone keeps and hasn't sent, from its scan entry and what its place answered. */
 async function unsentScans(projectStore: ProjectStore): Promise<WaitingScan[]> {
   if (!scanOutbox) return []
-  const rows = (await scanOutbox.list()).filter(rowGoesLater)
+  const rows = (await scanOutbox.list()).filter(row => row.destination && destinationCurrent(row.destination) && rowGoesLater(row))
   return Promise.all(rows.map(async (row): Promise<WaitingScan> => {
     const entry = row.scanKey ? await projectStore.getScan(row.scanKey).catch(() => null) : null
     const room = rowRoom(row)
@@ -5464,7 +5478,7 @@ function takeSettingsFirst(): boolean {
 function openHomeSettings(): void {
   openSettingsScreen({
     captureSetup: helperProjectId !== null || isGuestLink(document) ? undefined : () => homeWays.sharedRoom('setup'),
-    waiting: async () => (scanOutbox ? (await scanOutbox.list()).filter((row) => row.state !== 'synced').length : 0),
+    waiting: async () => (scanOutbox ? (await scanOutbox.list()).filter((row) => row.state !== 'synced' && visibleOutboxRow(row)).length : 0),
     openWaiting: () => openOutboxPage(SETTINGS_COPY.title),
     help: () => { void runOnboarding().then(() => refreshAccountState()) },
     // A new server or a sign-in changes what Home and the account controls say.

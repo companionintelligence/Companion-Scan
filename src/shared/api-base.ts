@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { forgetPlaceAccess } from './place-access.ts'
 import { isLocalHttpOrigin, portalSessionReady, portalTokenFor } from './portal-session.ts'
 import { dropShellSession, loadShellSession, storedShellToken } from './shell-session-store.ts'
 import { SCAN_SERVER_KEY, SHELL_SIGN_IN_PENDING_KEY } from './storage-keys.ts'
@@ -180,6 +181,7 @@ export function saveServerAddress(origin: string): boolean {
   const previous = savedServerAddress()
   if (!writeStored(SCAN_SERVER_KEY, origin)) return false
   if (previous !== origin) {
+    forgetPlaceAccess()
     // Gone from web storage at once, and on iOS from the Keychain (src/shared/shell-session-store.ts). A Keychain
     // session is kept with the server that issued it, so it never reaches the new one in the meantime either.
     void dropShellSession()

@@ -137,6 +137,9 @@ export const GEO_FIX_SESSION_KEY = 'ci-xr-geo-fix'
  */
 export const PLACE_SELECTION_SESSION_KEY = 'ci-xr-place-selection'
 
+/** Server and ids from the last authorized place list. Cleared on sign-out, never contains names or credentials. */
+export const PLACE_ACCESS_KEY = 'ci-xr-place-access-v1'
+
 /**
  * IndexedDB database name for the scan-session store (detections keyed by
  * sessionId). Read/written by src/scene/store.ts. Do not rename — orphans

@@ -74,7 +74,8 @@
  * (`frameSyncStatusText`).
  */
 import type { CalibrationReferencePhoto, Project, ProjectSpatialFrame } from '../world/types'
-import { apiBase, apiUrl } from '../shared/api-base.ts'
+import { placeAccess } from '../shared/place-access.ts'
+import { apiBase, apiUrl, captureSession, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
 import { appLaunch } from '../shared/app-launch.ts'
 import { NO_QUEUE_HEADER, isQueuedOffline } from '../shared/offline-queue.ts'
 import { CHECK_PHOTO_ROLES, type FramePhotoRole, framePhotoPath, placeFrameRevision, referencePhotoPath, sameSpatialFrame } from '../world/spatial-frame.ts'
@@ -842,6 +843,8 @@ export interface PlaceList {
   places: Project[]
   /** Why there is no list, when there is none. */
   failure?: PlaceListFailure
+  /** On network failure the live reader limits offline access to the last authorized ids. */
+  mirroredIds?: ReadonlySet<string>
 }
 
 /** What came back instead of the places: the server's status, or null when nothing that reads as an answer came. */
@@ -851,14 +854,22 @@ export interface PlaceListFailure {
 
 /** The Places the server lists. Never throws, and says whether the answer was one. */
 export async function fetchPlaceList(env: FrameSyncEnv = browserFrameSyncEnv()): Promise<PlaceList> {
+  if (isNativeShell()) await shellSessionReady()
+  const url = env.url('/projects')
+  const access = placeAccess(url, captureSession())
+  const failed = (status: number | null): PlaceList => ({
+    ok: false, places: [], failure: { status }, mirroredIds: access.offline(status),
+  })
   try {
-    const response = await fetchWithin(env, env.url('/projects'), {})
-    if (isQueuedOffline(response)) return { ok: false, places: [], failure: { status: null } }
-    if (!response.ok) return { ok: false, places: [], failure: { status: response.status } }
+    const response = await fetchWithin(env, url, { cache: 'no-store' })
+    if (isQueuedOffline(response)) return failed(null)
+    if (!response.ok) return failed(response.status)
     const body: unknown = await response.json()
-    return Array.isArray(body) ? { ok: true, places: body as Project[] } : { ok: false, places: [], failure: { status: null } }
+    if (!access.current() || !Array.isArray(body)) return failed(null)
+    access.remember(body.map(place => place.projectId))
+    return { ok: true, places: body as Project[] }
   } catch {
-    return { ok: false, places: [], failure: { status: null } }
+    return failed(null)
   }
 }
 
@@ -934,7 +945,7 @@ export async function resolveInitialPlace(options: InitialPlaceOptions): Promise
       if (projectId === null) return null
       const match = list.places.find((place) => place.projectId === projectId)
       if (match) return fromServer(match)
-      if (projectId && !list.ok) {
+      if (projectId && !list.ok && (!list.mirroredIds || list.mirroredIds.has(projectId))) {
         const mirrored = await read(projectId)
         if (mirrored) return withPendingFrame(mirrored, rows)
       }

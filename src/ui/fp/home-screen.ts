@@ -147,6 +147,7 @@ export interface PlacedFirst {
 export interface HomeScreen {
   /** The phone's store of places, once it is open. */
   setStore(store: ProjectStore): void
+  forgetAccount(): void
   /** Draws Home from what is known. */
   render(): void
   /** Reads the places, the shown place's world, the unsent scans and the ones with no place again, then draws. */
@@ -401,6 +402,8 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     }
     const listing = await listPlaces(store, undefined, options.waitingRooms)
     if (run !== reading) return
+    const previous = options.selected()
+    if (previous && !listing.places.some(place => place.projectId === previous.projectId)) clearAccountView()
     places = listing.places
     offline = listing.offline
     failure = listing.failure
@@ -984,7 +987,25 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     draw()
   }
 
+  const clearAccountView = (): void => {
+    places = []
+    waiting = []
+    olderIds = []
+    worlds.clear()
+    things.clear()
+    planned.clear()
+    inventory = null
+    roomId = null
+    roomPage?.close()
+    settings?.close()
+    checkSheet?.sheet.close()
+    switcher?.sheet.close()
+    options.select(null)
+    render()
+  }
+
   return {
+    forgetAccount: () => { reading++; clearAccountView() },
     setStore: (next) => { store = next },
     render,
     refresh,
