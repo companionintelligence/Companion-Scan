@@ -21,6 +21,18 @@ if ($msi) {
 }
 $exe = Join-Path $dest 'companion-scan-desktop.exe'
 try {
+  if ($env:SCAN_EXPECTED_PAYLOAD) {
+    $expected = @('companion-scan-desktop.exe')
+    if (-not $msi) { $expected += 'uninstall.exe' }
+    foreach ($name in $expected) {
+      $source = Join-Path $env:SCAN_EXPECTED_PAYLOAD $name
+      $installed = Join-Path $dest $name
+      if ((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $installed).Hash) {
+        throw "Installer changed the bytes of $name"
+      }
+      Write-Output "Verified installed bytes of $name"
+    }
+  }
   if ($env:SIGNED -eq 'true') {
     $payload = @(Get-ChildItem -LiteralPath $dest -Recurse -File | Where-Object { $_.Extension -in '.dll', '.exe', '.sys', '.ocx' })
     if ($payload.FullName -notcontains $exe) { throw 'Installed program is missing' }
