@@ -116,7 +116,7 @@ export type SaveEnding =
   | { kind: 'offline', name: string, server: string, signIn: boolean, hold?: string | null, open(): void }
   | { kind: 'kept-model', name: string, open(): void }
   | { kind: 'refused', server: string, tooBig: boolean, details: string | null, tryAgain: (() => void) | null, scans(): void }
-  | { kind: 'no-copy', server: string | null, tryAgain(): void, keepOpen(): void }
+  | { kind: 'no-copy', failure?: 'storage' | 'preparing', server: string | null, tryAgain(): void, keepOpen(): void }
 
 export interface FinishSheet {
   readonly open: boolean
@@ -518,10 +518,12 @@ function handle(
           return
         }
         case 'no-copy': {
-          title.textContent = noCopyTitle(ending.server)
+          title.textContent = ending.failure === 'storage' ? 'Could not save on this device' : noCopyTitle(ending.failure ? null : ending.server)
           title.prepend(iconEl(doc, 'circle-alert', 20))
           dialog.classList.add('is-refused')
-          show(note(doc, FINISH_COPY.noCopyLine, 'fp-finish-state-line'))
+          show(note(doc, ending.failure === 'storage'
+            ? 'Check free space and try again. Keep this scan open until it saves.'
+            : FINISH_COPY.noCopyLine, 'fp-finish-state-line'))
           setPinned([
             fpButton(doc, { label: FINISH_COPY.tryAgain, kind: 'primary', block: true, onClick: ending.tryAgain }),
             fpButton(doc, { label: FINISH_COPY.keepOpen, kind: 'secondary', block: true, onClick: ending.keepOpen }),

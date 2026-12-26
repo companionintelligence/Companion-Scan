@@ -122,7 +122,7 @@ test('a stale sighting or revoked read loses its controls before any selection',
   await expect(fold).toContainText('Later only')
   await page.route('**' + path, route => route.fulfill({ status: 403, json: {} }))
   await fold.getByRole('button', { name: 'Later · Table' }).click()
-  await expect(fold).toContainText('editor access')
+  await expect(fold).toContainText('Can edit')
   await expect(fold.locator('article')).toHaveCount(0)
   await expect(page.locator('.label3d.is-picked:visible')).toHaveCount(0)
 })
@@ -151,4 +151,18 @@ test('a second page keeps its revision and wraps a long name in the narrow drawe
   await fold.getByRole('button', { name: 'Previous', exact: true }).click()
   await expect(fold).toContainText('Sighting 0')
   expect(writes.at(-1)?.body).toMatchObject({ revision, offset: 0 })
+})
+
+test('an empty unaligned revisit keeps the earlier visit with named objects in view', async ({ page }) => {
+  const scans = homeWorld().scans as Record<string, unknown>[]
+  const previous = scans.find(s => s.scanId === laterScan)!
+  previous.calibrationStatus = 'uncalibrated'
+  scans.unshift({ ...previous, scanId: 's-empty', name: 'Walk without tags', filename: 's-empty.glb',
+    glbUrl: '/scans/s-empty.glb', detectionCount: 0, capturedAt: new Date().toISOString() })
+  await sampleHome(page, { world: { scans } })
+  await page.route('**/scans/s-empty.glb', route => route.fulfill({ contentType: 'model/gltf-binary', body: roomGlb([]) }))
+  await openSampleHome(page)
+  await openEditorTab(page, 'things', { room: 'Kitchen' })
+  await expect(page.locator('.label3d:not(.is-hidden)').filter({ hasText: /^Table$/i })).toHaveCount(1)
+  await expect(page.locator('.scan-item.active')).toHaveAttribute('data-scan-id', laterScan)
 })

@@ -264,6 +264,8 @@ test.describe('Finish, saving and sending', () => {
     }, PROJECTS_DB_NAME)
     await saveFrom(sheet)
     await expect(sheet.locator('.fp-sheet-actions button')).toHaveText(['Try again', 'Keep the scan open'])
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText('Could not save on this device')
+    await expect(sheet).toContainText('Check free space')
     // This page is offline. The reload can reach the dev server again.
     await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { value: false, configurable: true }))
     await sheet.getByRole('button', { name: 'Keep the scan open' }).click()
@@ -297,6 +299,12 @@ test.describe('Finish, saving and sending', () => {
     await expect(sheet.locator('.fp-sheet-actions button')).toHaveText(['Open Study'])
     expect(server.written, 'the place could not be written offline').toHaveLength(0)
     await shot(page, 'A17d-on-this-phone')
+    // Exercise the previously reported freeze after 75 seconds offline on release rehearsals.
+    if (process.env['SCAN_OFFLINE_SOAK'] === '1') {
+      test.setTimeout(210_000)
+      await page.waitForTimeout(95_000)
+      await expect(sheet.getByRole('button', { name: 'Open Study' })).toBeEnabled()
+    }
 
     // The dev server's page can't load offline, so the connection is back for the reload and the place stays out of reach.
     const uploads: Buffer[] = []
@@ -465,4 +473,25 @@ test('Finish keeps the original place when an earlier Home refresh returns 403 d
   await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', 'Things, 1')
   const sheet = await openFinish(page)
   await expect(sheet.locator('.fp-finish-place .fp-row-title')).toHaveText('Workshop')
+})
+
+test('a first walk from a linked room keeps its verified Place and area', async ({ page }) => {
+  test.setTimeout(60_000)
+  const server = await places(page, [placeOf('flat-1', 'Test flat', [{ areaId: 'k-1', name: 'Kitchen' }])])
+  let upload: Buffer | null = null
+  await page.route('**/upload-scan', route => {
+    upload = route.request().postDataBuffer()
+    return route.fulfill({ json: { filename: 'linked-kitchen.glb' } })
+  })
+  await page.goto('/?world=project-flat-1&project=flat-1&room=k-1&mock=xr8&firstrun=1')
+  await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
+  await page.getByRole('button', { name: 'Start without them' }).click()
+  await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 20_000 })
+  const sheet = await openFinish(page)
+  await expect(sheet.locator('.fp-finish-place .fp-row-title')).toHaveText('Test flat')
+  await expect(sheet.getByLabel('Room name')).toHaveValue('Kitchen')
+  await saveFrom(sheet)
+  await expect.poll(() => upload !== null, { timeout: 20_000 }).toBe(true)
+  expect(metadataOf(upload!)).toMatchObject({ projectId: 'flat-1', areaId: 'k-1' })
+  expect(server.created).toHaveLength(0)
 })

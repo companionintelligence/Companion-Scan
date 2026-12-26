@@ -16,11 +16,11 @@ name: Desktop Build
 #            AZURE_CLIENT_ID, AZURE_SUBSCRIPTION_ID, AZURE_SIGNING_ENDPOINT, AZURE_SIGNING_ACCOUNT
 #            and AZURE_CERTIFICATE_PROFILE. The Entra app needs a federated credential for this
 #            repository's `desktop-signing` environment, and the signer role on the certificate
-#            profile. The setup .exe and the .msi are signed; the program inside them is not.
+#            profile. Sign the program first, then bundle it and sign the installers.
 #   Linux    The .deb and .rpm are not signed.
 #
-# A platform whose secrets are missing is left unsigned, and its sign job says which are missing.
-# Only the two sign jobs see these secrets: they run no npm, Cargo or Tauri build, and sign what the
+# Requested signing fails if any required credentials are missing.
+# Only signing jobs see these secrets. They run no npm, Cargo or Tauri build and sign what the
 # build job made. Create the environment (Settings, Environments) with a required reviewer and main
 # as its only deployment branch before adding the secrets: GitHub creates a missing environment on
 # first use, with no protection.
@@ -201,6 +201,23 @@ jobs:
             said="$RUNNER_OS: the installers kept here are $SIGNING. The sign job signs them, and keeps the signed ones under a name of their own."
           fi
           echo "$said" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: inputs.sign && runner.os == 'Windows'
+        with:
+          name: windows-program
+          path: desktop/src-tauri/target/release/companion-scan-desktop.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: Archive Windows bundling inputs from the same build
+        if: inputs.sign && runner.os == 'Windows'
+        run: tar -cf resources.tar desktop/served-web desktop/dist desktop/src-tauri/icons
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: inputs.sign && runner.os == 'Windows'
+        with:
+          name: windows-resources
+          path: resources.tar
+          if-no-files-found: error
+          retention-days: 1
       # The app itself, for the sign job: tar keeps the permissions and links an artifact upload would drop.
       - name: Pack the macOS app for signing
         if: inputs.sign && runner.os == 'macOS'
@@ -263,7 +280,10 @@ jobs:
           echo "sign=$sign" >> "$GITHUB_OUTPUT"
           echo "notarize=$notarize" >> "$GITHUB_OUTPUT"
           echo "$said" >> "$GITHUB_STEP_SUMMARY"
-          [ "$notarize" = true ] || echo "::warning::$said"
+          if [ "$notarize" != true ]; then
+            echo "::error::A signed release requires both Developer ID and notarization credentials."
+            exit 1
+          fi
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: steps.secrets.outputs.sign == 'true'
         with:
@@ -329,8 +349,8 @@ jobs:
         run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
 
   # No checkout: this job holds the Azure sign-in and runs no repository code. id-token is for that sign-in alone.
-  sign-windows:
-    name: Sign the Windows installers
+  sign-windows-program:
+    name: Sign the Windows program
     needs: build
     if: inputs.sign && github.ref == 'refs/heads/main'
     runs-on: windows-latest
@@ -359,7 +379,139 @@ jobs:
           if [ -n "$missing" ]; then
             echo "sign=false" >> "$GITHUB_OUTPUT"
             echo "Windows is not signed: missing $missing. The unsigned installers of the build job stand." >> "$GITHUB_STEP_SUMMARY"
-            echo "::warning::Windows is not signed: missing $missing. The unsigned installers of the build job stand."
+            echo "::error::Missing signing credentials $missing"
+            exit 1
+          else
+            echo "sign=true" >> "$GITHUB_OUTPUT"
+            echo "The Windows program is signed with Azure Artifact Signing by the next steps." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: steps.secrets.outputs.sign == 'true'
+        with:
+          name: windows-program
+          path: signed
+      - name: Sign in to Azure
+        if: steps.secrets.outputs.sign == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign the program with Azure Artifact Signing
+        if: steps.secrets.outputs.sign == 'true'
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_CERTIFICATE_PROFILE }}
+          files-folder: ${{ github.workspace }}\signed
+          files-folder-filter: exe
+          files-folder-recurse: true
+          files-folder-depth: 2
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          # The action caches its signing tools by default; fetch them fresh beside the credential.
+          cache-dependencies: false
+          # The Azure CLI session of the step above, and no other credential source.
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+      - name: Require a signed program before bundling
+        if: steps.secrets.outputs.sign == 'true'
+        shell: pwsh
+        run: |
+          $item = Get-Item 'signed/companion-scan-desktop.exe'
+          if ((Get-AuthenticodeSignature $item.FullName).Status -ne 'Valid') { throw 'Invalid program signature' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.secrets.outputs.sign == 'true'
+        with:
+          name: windows-program-signed
+          path: signed/companion-scan-desktop.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  bundle-windows:
+    name: Bundle the signed program without signing credentials
+    needs: sign-windows-program
+    if: inputs.sign && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-resources
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-program-signed
+          path: desktop/src-tauri/target/release
+      - name: Package without recompiling the program
+        shell: pwsh
+        run: |
+          tar -xf resources.tar
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot unpack resources' }
+          npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'CLI installation failed' }
+          $file = 'desktop/src-tauri/target/release/companion-scan-desktop.exe'
+          $digest = (Get-FileHash $file).Hash
+          if ((Get-AuthenticodeSignature $file).Status -ne 'Valid') { throw 'Unsigned program' }
+          npm run tauri --prefix desktop -- bundle --bundles nsis,msi --ci
+          if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
+          if ((Get-FileHash $file).Hash -ne $digest) { throw 'Packaging modified the signed program' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-signed-payload-installers
+          path: |
+            desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+            desktop/src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+          retention-days: 1
+
+  sign-windows:
+    name: Sign the Windows installers
+    needs: bundle-windows
+    if: inputs.sign && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    environment: desktop-signing
+    permissions:
+      id-token: write
+    steps:
+      - name: See which Windows signing secrets exist
+        id: secrets
+        shell: bash
+        env:
+          HAS_AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID != '' }}
+          HAS_AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID != '' }}
+          HAS_AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID != '' }}
+          HAS_AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT != '' }}
+          HAS_AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT != '' }}
+          HAS_AZURE_CERTIFICATE_PROFILE: ${{ secrets.AZURE_CERTIFICATE_PROFILE != '' }}
+        run: |
+          set -euo pipefail
+          missing=""
+          for name in AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_SUBSCRIPTION_ID AZURE_SIGNING_ENDPOINT AZURE_SIGNING_ACCOUNT AZURE_CERTIFICATE_PROFILE; do
+            flag="HAS_$name"
+            [ "${!flag}" = true ] || missing="$missing${missing:+, }$name"
+          done
+          if [ -n "$missing" ]; then
+            echo "sign=false" >> "$GITHUB_OUTPUT"
+            echo "Windows is not signed: missing $missing. The unsigned installers of the build job stand." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Missing signing credentials $missing"
+            exit 1
           else
             echo "sign=true" >> "$GITHUB_OUTPUT"
             echo "Windows installers are signed with Azure Artifact Signing by the next steps." >> "$GITHUB_STEP_SUMMARY"
@@ -367,7 +519,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: steps.secrets.outputs.sign == 'true'
         with:
-          name: scan-desktop-Windows-unsigned
+          name: windows-signed-payload-installers
           path: signed
       - name: Sign in to Azure
         if: steps.secrets.outputs.sign == 'true'
@@ -422,3 +574,28 @@ jobs:
           path: signed/
           if-no-files-found: error
           retention-days: 14
+
+  verify-windows:
+    name: Check signed Windows installation and removal
+    needs: sign-windows
+    if: inputs.sign && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [msi, nsis]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: scan-desktop-Windows-signed
+          path: packages
+      - name: Verify the installed application on a fresh runner
+        shell: pwsh
+        env:
+          KIND: ${{ matrix.kind }}
+          SIGNED: 'true'
+        run: ./scripts/native/installed.ps1

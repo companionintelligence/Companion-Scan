@@ -114,6 +114,7 @@ import { foundIn, howSure, LINE_UP_COPY, linedUpWith, lineUpTitle, measureWords,
 import { askThingName } from '../ui/fp/walk-sheets'
 import { EDITOR_HINT_KEY, ROOM_VIEW_HINT_KEY } from '../shared/storage-keys'
 import { SERVER_PROBLEM_COPY, serverProblemText } from '../ui/fp/problem-copy'
+import { failureText } from '../ui/fp/failure-text'
 import { serverName } from '../ui/fp/sign-in-page'
 import { innerBackStack, type BackStack } from '../ui/fp/back-stack.ts'
 import type { ShareHost } from '../ui/fp/share.ts'
@@ -247,7 +248,7 @@ import type {
   WorldJobType,
   WorldProject,
 } from '../world/types'
-import { apiBase, apiCredentials, apiUrl, captureSession, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
+import { apiBase, apiCredentials, apiUrl, captureSession, isDesktopShell, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
 import { mountSceneCompanion } from '../agents/scene-companion.ts'
 import { resolveSighting } from '../agents/scene-evidence.ts'
 import { askScene } from '../agents/scene-client.ts'
@@ -290,7 +291,7 @@ import { jobRequiresScan } from '../world/job-types'
 import { isPlaceholderJobType } from '../shared/placeholder-jobs.ts'
 import { OBJECT_MESH_ENGINES, type ObjectMeshEngine } from '../shared/object-mesh'
 import { isServerSessionId } from '../shared/session-id'
-import { JobRequestRefused, JobRequestUnsent, guidedStatusLine, queueGuidedJobs, refusalError, refusalMessage, serverRefusal, summaryNotQueuedLine, unsentLine } from './guided-workflow'
+import { JobRequestRefused, JobRequestUnsent, guidedStatusLine, queueGuidedJobs, reached, refusalError, refusalMessage, serverRefusal, summaryNotQueuedLine, unsentLine } from './guided-workflow'
 import { requestRevert } from './patch-revert'
 import { ObjectUndoStack, requestObjectRevert, UNDO_COPY, undoLeavesStack, type UndoEntry } from './object-undo'
 import { createSaveRetry } from './save-retry'
@@ -1032,7 +1033,7 @@ const detailsPanel: DetailsPanel = mountDetailsPanel({
   selected: () => selectedTransformTarget ?? editor.selectedObject,
   save: (obj, fields) => saveObjectFields(obj, fields),
   picture: (obj) => objectPicture(obj),
-  describe: (image, label) => describeObject(image, label, withAccessToken('/infer')),
+  describe: (image, label) => describeObject(image, label, withAccessToken('/infer'), failureText),
 })
 /** Its own fields, also under More details: the object's own fields (TAM-6), each edited as its type (./object-fields-panel.ts). */
 const fieldsPanel: OwnFieldsPanel = mountOwnFieldsPanel({
@@ -1523,7 +1524,7 @@ function initWorldScene(): void {
   void showFrameTags(null)
   photoInventory.close()
   // selectActiveProject() asks before a switch that would drop edits. Another device deleting a scan reloads the
-  // Place without asking. Either way the right panel says what was dropped, moves not yet saved included.
+  // Place without asking. Explain lost changes outside the panel too, as reloading closes it.
   const unsavedEdits = unsavedChangeCount()
   if (unsavedEdits > 0) droppedEdits = unsavedEdits
   forgetThingPictures()
@@ -2847,7 +2848,7 @@ async function readThingPhotos(): Promise<void> {
 
 /** Goes to a thing from its row: to its room first, when the view is somewhere else. */
 function openThingRow(row: CatalogueRow, roomId: string): void {
-  endMove('back')
+  endMove('leave')
   photoInventory.close()
   // Find searches the whole place. The current drawing can omit the result's
   // floor or room, so navigate by the catalogue before inspecting visibility.
@@ -3860,11 +3861,15 @@ function standMovedThings(root: THREE.Object3D, scan: ScanManifest, edits: Resol
   for (const node of objectNodesOf(root)) {
     const object = edits.objects.get(objectKey(scan.scanId, stableObjectId(node)))
     if (!object?.thingId || !object.position || (only && object.thingId !== only) || movedTo(root, node)) continue
+    // A linked visit may have a pending turn or resize even when its centre has not moved.
+    if (only && stitch?.isUnsaved(node)) continue
     if (!stoodFrom.has(node)) stoodFrom.set(node, node.position.clone())
     standAt(node, anchorOf(node), object.position)
     // The capture did not see it here (measure-area-tool.ts).
     node.userData['movedByHand'] = true
     noteSavedPlaces(root, [node])
+    // This visit followed the saved Thing. A full replay reconciles its own baselines in redrawPatchedScans.
+    if (only) stitch?.markSaved(node)
   }
 }
 
@@ -4829,7 +4834,8 @@ function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; drawing
  * job finishes. Any other line is the panel's own and stays.
  */
 function redrawIfUnsent(statusId: string, redraw: (scanId: string) => Promise<void>, scanId: string): void {
-  if (document.getElementById(statusId)?.textContent === unsentLine(roomServerName())) void redraw(scanId)
+  const shown = document.getElementById(statusId)?.textContent
+  if ([false, true].some((signIn) => shown === unsentLine(roomServerName(), { queued: [], signIn }))) void redraw(scanId)
 }
 
 async function queueFloorPlanJob(): Promise<void> {
@@ -4839,11 +4845,11 @@ async function queueFloorPlanJob(): Promise<void> {
     return
   }
   // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
-  const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
+  const response = await reached(fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify(buildFloorPlanJobRequest(selectedScanId)),
-  }).catch(() => { throw new JobRequestUnsent() })
+  }))
   if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   if (!world.jobs.some((existing) => existing.jobId === job.jobId)) world.jobs.unshift(job)
@@ -5596,11 +5602,11 @@ async function queueSplatToolboxJob(kind: 'train' | 'detect'): Promise<void> {
     ? buildTrainJobRequest(selectedScanId, document.querySelector<HTMLInputElement>('#splat-check-views')?.checked)
     : buildDetectJobRequest(selectedScanId, prompt)
   // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
-  const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
+  const response = await reached(fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify(request),
-  }).catch(() => { throw new JobRequestUnsent() })
+  }))
   if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   world.jobs.unshift(job)
@@ -5622,7 +5628,7 @@ async function queueSenseNovaJob(): Promise<void> {
   const task = (document.getElementById('sensenova-task') as HTMLSelectElement | null)?.value ?? 'recon3d'
   const query = (document.getElementById('sensenova-query') as HTMLInputElement | null)?.value.trim() ?? ''
   // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
-  const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
+  const response = await reached(fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify({
@@ -5630,7 +5636,7 @@ async function queueSenseNovaJob(): Promise<void> {
       scanId: selectedScanId,
       payload: { task, ...(query ? { query } : {}), source: 'viewer-processing-studio', requestedAt: new Date().toISOString() },
     }),
-  }).catch(() => { throw new JobRequestUnsent() })
+  }))
   if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   world.jobs.unshift(job)
@@ -7173,23 +7179,36 @@ function renderWorldPanel(): void {
 let registerProposals: RegisterProposals | null = null
 const registerProposalHost = {
   world: () => world,
-  postPatch: (body: Parameters<typeof postEditPatch>[0]) => postEditPatch(body),
+  postPatch: async (body: Parameters<typeof postEditPatch>[0]) => {
+    const gen = worldGen
+    const scan = body.scanId && loadedScans.get(body.scanId)
+    if (scan && stitch?.isUnsaved(scan.root)) throw new Error('Save or discard your move before applying this alignment.')
+    // The suggested placement needs a live acknowledgement. A queued row cannot confirm it.
+    await postEditPatch(body, undefined, true)
+    if (gen !== worldGen) throw new Error('The Place changed. Reopen the original Place to check its alignment.')
+  },
   worldGroup: () => worldGroup,
   scanPoints: (scanId: string) => loadedScans.get(scanId)?.points ?? [],
   moveScan: (scanId: string, matrix: number[]) => {
     const loaded = loadedScans.get(scanId)
-    if (loaded) applyMatrix(loaded.root, matrix)
+    if (!loaded) return
+    // A drag made during the request stays on top. Discard should return to the accepted fix.
+    if (!stitch?.isUnsaved(loaded.root)) {
+      applyMatrix(loaded.root, matrix)
+      if (selectedTransformTarget === loaded.root) attachTransformTarget(loaded.root)
+    }
+    stitch?.markSaved(loaded.root, matrix)
     updateTransformReadout()
   },
   // "Check with photos": the same alignment check, asked to use the scan's camera photos as well (server/register/place_register_sfm.ts).
   queuePhotoCheck: async (scanId: string) => {
     if (!world) return
     // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
-    const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
+    const response = await reached(fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
       body: JSON.stringify({ type: 'place-register', scanId, payload: { method: 'sfm', source: 'viewer', requestedAt: new Date().toISOString() } }),
-    }).catch(() => { throw new JobRequestUnsent() })
+    }))
     if (!response.ok) throw await refusalError(response)
     const job = await response.json() as WorldJob
     if (!world.jobs.some((existing) => existing.jobId === job.jobId)) world.jobs.unshift(job)
@@ -7491,7 +7510,7 @@ async function queueJob(type: WorldJobType | 'memory-summary'): Promise<void> {
   } : type === 'grounded-sam2' ? maskPayload() : {}
   // Asked of the server itself, never kept by the service worker: a job is queued now or not at all. Kept, it would be
   // answered 202, which is no job, then sent only when a page loads again (JobRequestUnsent).
-  const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
+  const response = await reached(fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     body: JSON.stringify({
@@ -7499,7 +7518,7 @@ async function queueJob(type: WorldJobType | 'memory-summary'): Promise<void> {
       scanId: selectedScanId ?? undefined,
       payload: { source: 'viewer', requestedAt: new Date().toISOString(), ...options },
     }),
-  }).catch(() => { throw new JobRequestUnsent() })
+  }))
   // The status rides along, so a guided step can tell a job that needs a credential (401) from a fault. So does whether
   // the sentence is the server's own, which a proxy's error page is not.
   if (!response.ok) {
@@ -8365,12 +8384,14 @@ function showEditSaveState(state: EditSaveState | 'idle'): void {
   if (droppedEdits > 0) {
     line.textContent = `✕ ${droppedEdits} ${droppedEdits === 1 ? 'change was' : 'changes were'} not saved before the Place reloaded.`
     line.className = 'ed-saved is-error'
+    if (DESK_ON) say({ message: line.textContent, kind: 'err' })
     return
   }
   if (state === 'conflict') {
     // A save lost to someone else's newer change, which is drawn now (TAM-7). It is not pending: nothing retries it.
     line.textContent = `Not saved. ${editConflictNote}${editSaves.pendingCount > 0 ? ' Other changes are not saved yet.' : ''}`
     line.className = 'ed-saved is-warn'
+    if (DESK_ON) say({ message: line.textContent, kind: 'err' })
     return
   }
   line.textContent = { saving: 'Saving…', saved: 'Saved', failed: notSavedCopy(), idle: '' }[state]
@@ -8589,7 +8610,7 @@ document.getElementById('btn-queue-job')?.addEventListener('click', () => {
     // The server's sentence says why, such as a scan gone since it was selected or a full queue, under the job select.
     // A proxy's error page while the server is down is no sentence: the button's "Failed" says that much.
     if (error instanceof JobRequestRefused && error.serverSaid) showJobRefusal(error.message)
-    else if (error instanceof JobRequestUnsent) showJobRefusal(unsentLine(roomServerName()))
+    else if (error instanceof JobRequestUnsent) showJobRefusal(unsentLine(roomServerName(), error))
   })
 })
 
@@ -8630,7 +8651,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-workflow]').forEach((button)
     void queueGuidedWorkflow(button.dataset['workflow'] ?? '', button).catch((error) => {
       console.error('[viewer] guided workflow queue failed:', error)
       if (error instanceof JobRequestRefused && error.serverSaid) setGuidedStatus(error.message)
-      else if (error instanceof JobRequestUnsent) setGuidedStatus(unsentLine(roomServerName(), error.queued))
+      else if (error instanceof JobRequestUnsent) setGuidedStatus(unsentLine(roomServerName(), error))
       button.textContent = 'Failed'
       // Back to the button's own word ("Publish"), as queueGuidedWorkflow puts it back after it queued.
       const name = button.dataset['workflow'] ?? ''
@@ -8660,7 +8681,7 @@ document.getElementById('splat-detect-toggle')?.addEventListener('change', (e) =
 document.getElementById('btn-splat-train')?.addEventListener('click', () => {
   void queueSplatToolboxJob('train').catch(error => {
     console.error('[viewer] splat-train queue failed:', error)
-    if (error instanceof JobRequestUnsent) setText('splat-layer-status', unsentLine(roomServerName()))
+    if (error instanceof JobRequestUnsent) setText('splat-layer-status', unsentLine(roomServerName(), error))
     flashButton('btn-splat-train', 'Failed')
   })
 })
@@ -8671,20 +8692,20 @@ document.getElementById('panoptic-objects-toggle')?.addEventListener('change', (
 document.getElementById('btn-splat-detect')?.addEventListener('click', () => {
   void queueSplatToolboxJob('detect').catch(error => {
     console.error('[viewer] splat-detect queue failed:', error)
-    if (error instanceof JobRequestUnsent) setText('splat-detect-status', unsentLine(roomServerName()))
+    if (error instanceof JobRequestUnsent) setText('splat-detect-status', unsentLine(roomServerName(), error))
     flashButton('btn-splat-detect', 'Failed')
   })
 })
 document.getElementById('btn-floor-plan')?.addEventListener('click', () => {
   void queueFloorPlanJob().catch((error) => {
     console.error('[viewer] floor-plan queue failed:', error)
-    setText('floor-plan-status', error instanceof JobRequestUnsent ? unsentLine(roomServerName()) : `Could not queue the floor plan: ${errorMessage(error)}`)
+    setText('floor-plan-status', error instanceof JobRequestUnsent ? unsentLine(roomServerName(), error) : `Could not queue the floor plan: ${errorMessage(error)}`)
     flashButton('btn-floor-plan', 'Failed', 'error')
   })
 })
 document.getElementById('btn-sensenova-run')?.addEventListener('click', () => {
   void queueSenseNovaJob().catch((error) => {
-    setText('sensenova-status', error instanceof JobRequestUnsent ? unsentLine(roomServerName()) : `Could not queue SenseNova: ${errorMessage(error)}`)
+    setText('sensenova-status', error instanceof JobRequestUnsent ? unsentLine(roomServerName(), error) : `Could not queue SenseNova: ${errorMessage(error)}`)
     flashButton('btn-sensenova-run', 'Failed')
   })
 })
@@ -8766,12 +8787,7 @@ const strips = mountToolStrips({
   },
   closeShape: () => void areaMeasure.close(),
   again: () => void askServer(),
-  // The page stays: it holds the edits that wait, which go once there is a sign-in.
-  signIn: () => signInToServer(() => {
-    void askServer()
-    saveRetry.now()
-    settingRetry.now()
-  }),
+  signIn: signInHere,
 })
 
 /** How to look around is said on a first visit, until the view is first moved. */
@@ -9022,7 +9038,7 @@ async function setLook(look: Look): Promise<void> {
       if (look === 'model') await loadModelDots(scan)
       else standSplat(scan, await loadTrainedSplat(scan))
     } catch (error) {
-      say({ message: plainServerError(error, cantReach(roomServerName())), kind: 'err' })
+      void failureText(0, cantReach(roomServerName())).then((why) => say({ message: plainServerError(error, why), kind: 'err' }))
       break
     }
     if (gen !== worldGen || lookAsked !== look) return
@@ -9205,7 +9221,8 @@ document.getElementById('bar-sign-in')!.addEventListener('click', goSignIn)
 document.getElementById('btn-share')!.addEventListener('click', () => {
   void openShareSheet({
     scanId: homePicked === null ? null : deskRooms().find((entry) => entry.room.id === homePicked)?.scanIds[0] ?? null,
-    askHref: agentsHref,
+    // Tauri has no browser window for a relative agents link. Use the in-page Ask dialog.
+    ...(isDesktopShell() ? {} : { askHref: agentsHref }),
   }, deskSheets)
 })
 
@@ -9702,6 +9719,15 @@ async function askServer(): Promise<boolean> {
   return answers
 }
 
+/** Signs in again with the page open: it holds the edits that wait, which go once there is a sign-in. */
+function signInHere(): void {
+  signInToServer(() => {
+    void askServer()
+    saveRetry.now()
+    settingRetry.now()
+  })
+}
+
 function scheduleWorldRefresh(): void {
   if (worldRefreshTimer) return
   worldRefreshTimer = setTimeout(() => {
@@ -10029,7 +10055,7 @@ function mountMacSplatPanel(): void {
       }
     },
     serverFetch: (path, signal) => fetch(withAccessToken(path), { signal }),
-    sendSplat: (upload, ply) => sendDeviceSplat({ upload, ply, url: withAccessToken }),
+    sendSplat: (upload, ply) => sendDeviceSplat({ upload, ply, url: withAccessToken, failed: failureText }),
     showSplat: showMacSplat,
     setSplatVisible: (scanId, visible) => {
       const loaded = macSplats.get(scanId)
@@ -10110,6 +10136,7 @@ async function offerSolvedSplatSend(splat: NativeSplat, status: HTMLElement): Pr
         upload: { scanFile: select.value, trained: 'own-session', background: splat.backgroundSplatCount },
         ply: await readSolvedSplatPly(splat),
         url: apiUrl,
+        failed: failureText,
         fetcher: (input, init) => fetch(input, { ...init, credentials: apiCredentials() }),
       })
       status.textContent = outcome.text
@@ -10997,20 +11024,25 @@ function homeViewRooms(): Array<{ room: HomeViewRoom, scanIds: string[] }> {
 }
 
 /**
- * Every room with a scan in the editor's view, lined up or not, in Home's order: its scans with the one the room stands on
- * first (`leadScan`, src/project/home-model.ts).
+ * Every visible room in Home's order. When separate visits cannot be overlaid, keep the room's names,
+ * selection and camera together on a visit with objects even if a later walk found nothing.
  */
 function deskRooms(): Array<{ room: HomeViewRoom, scanIds: string[] }> {
   const rooms = homeRooms()
   const ids = new Set(rooms.map((room) => room.id))
+  const current = world
   return rooms
-    .map((room) => ({
-      room: homeViewRoom(room),
-      scanIds: (world?.scans ?? [])
+    .map((room) => {
+      const scans = (current?.scans ?? [])
         .filter((scan) => homeRoomOf(scan, ids) === room.id && loadedScans.get(scan.scanId)?.loaded && scanRendered(loadedScans.get(scan.scanId)))
-        .map((scan) => scan.scanId)
-        .sort((a, b) => Number(b === room.latestScanId) - Number(a === room.latestScanId)),
-    }))
+        .sort((a, b) => Number(b.scanId === room.latestScanId) - Number(a.scanId === room.latestScanId))
+      if (current && room.id !== NO_ROOM_ID && scans.length > 1 && !scans.some(scan => scanLinedUp(scan, current))) {
+        const named = scans.findIndex(scan => objectNodesOf(loadedScans.get(scan.scanId)!.root)
+          .some(node => !objectHidden(node) && node.userData['label']))
+        if (named > 0) scans.unshift(...scans.splice(named, 1))
+      }
+      return { room: homeViewRoom(room), scanIds: scans.map(scan => scan.scanId) }
+    })
     .filter((entry) => entry.scanIds.length > 0)
 }
 
@@ -11221,7 +11253,7 @@ function placeBox(): Box | null {
  * step to the browser's history, which Back and a reload leave out.
  */
 function goToRoom(id: string | null, remember = true): void {
-  endMove('back')
+  endMove('leave')
   photoInventory.close()
   const listed = id === null ? null : panelState().rooms.find((room) => room.id === id)
   if (listed === undefined) return
@@ -11562,7 +11594,7 @@ function pickPage(page: Picked, sheet = false): void {
 }
 
 function openScan(scanId: string, focus = true): void {
-  endMove('back')
+  endMove('leave')
   photoInventory.close()
   // A list opened over the view goes once something is picked from it.
   panels.letGo()
@@ -11575,7 +11607,7 @@ function openScan(scanId: string, focus = true): void {
 }
 
 function openPlacePage(): void {
-  endMove('back')
+  endMove('leave')
   photoInventory.close()
   pickPage('place', true)
 }
@@ -12215,7 +12247,8 @@ async function makeMore(row: MakeRow): Promise<void> {
     setTimeout(() => void refreshJobs(), 1000)
   } catch (error) {
     // A refusal is thrown as the server's sentence (refusalError, queueJob), with no JSON left for plainServerError to read.
-    sayIfNot(error instanceof JobRequestRefused && error.serverSaid ? error.message : plainServerError(error, `${cantReach(roomServerName())} ${ROOM_COPY.notSaved}`))
+    sayIfNot(error instanceof JobRequestUnsent && error.signIn ? unsentLine(roomServerName(), error)
+      : error instanceof JobRequestRefused && error.serverSaid ? error.message : plainServerError(error, `${cantReach(roomServerName())} ${ROOM_COPY.notSaved}`))
   }
   refreshPanel()
 }
@@ -12763,6 +12796,7 @@ function openShareSheet(from: Pick<ShareHost, 'scanId' | 'askHref'>, stack?: Bac
         headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...noQueueHeaders() },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }).catch(() => null),
+      signIn: signInHere,
     }, stack)
   }).catch(() => say({ message: cantReach(roomServerName()), kind: 'err' }))
 }

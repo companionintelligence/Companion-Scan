@@ -74,9 +74,9 @@ export const HEADSET_COACH = {
   preview: 'Preview only. Camera images unavailable.',
 } as const
 
-/** Line 7, with the server's name: Photos for 3D aren't reaching beta-red. Check the connection. */
-export function notReachingText(server: string): string {
-  return `Photos for 3D aren't reaching ${server || 'your server'}. Check the connection.`
+/** Line 7, with the server's name: Photos for 3D aren't reaching beta-red. Check the connection. `signIn`: it wants one first. */
+export function notReachingText(server: string, signIn = false): string {
+  return `Photos for 3D aren't reaching ${server || 'your server'}. ${signIn ? 'Sign in after the walk.' : 'Check the connection.'}`
 }
 
 /** Line 9: The floor to your left isn't covered yet. (also right, ahead, behind) */
@@ -113,8 +113,8 @@ export interface CoachInput {
   reflective: boolean
   /** Auto has held at its cap of unread photos for `COACH_CATCHING_UP_MS` and it is this line's turn to be said. */
   catchingUp: boolean
-  /** The Sending pill reads Not sending. */
-  notReaching: boolean
+  /** The Sending pill reads Not sending. `sign-in`: because the server wants one first. */
+  notReaching: boolean | 'sign-in'
   /** The server's name, for line 7 (beta-red). */
   serverName: string
   /** `gapDirection` of the live tiles: two outlined tiles or more one way, or null. */
@@ -174,7 +174,7 @@ export function coachLine(input: CoachInput): CoachLine {
   if (input.sinceFirstPoseMs === null) return startLine(input)
   if (input.driftRisk === 'high') return line('slow-down', COACH_COPY.slowDown, 'guide')
   if (input.catchingUp) return line('catching-up', COACH_COPY.catchingUp, 'guide')
-  if (input.notReaching) return line('not-reaching', notReachingText(input.serverName), 'guide')
+  if (input.notReaching) return line('not-reaching', notReachingText(input.serverName, input.notReaching === 'sign-in'), 'guide')
   if (input.walkMs >= COACH_LONG_WALK_MS) return line('long-walk', COACH_COPY.longWalk, 'guide')
   // A pending slip may have waited through the startup lines and their hold.
   // Defer repeatable sweep prompts so they cannot hide it indefinitely.
@@ -306,7 +306,15 @@ export class SendingWatch {
    * try, so it alone would set the pill back to Sending between tries.
    */
   private unansweredSince: number | null = null
+  /** A login in front of the server is why it gives no answer. */
+  private loginAsked = false
   private status: StreamerStatus | null = null
+  private readonly loginAsks: () => Promise<boolean>
+
+  /** `loginAsks` (src/ui/server-setting.ts) is asked once each time the server stops answering. */
+  constructor(loginAsks: () => Promise<boolean> = async () => false) {
+    this.loginAsks = loginAsks
+  }
 
   /**
    * `online` is the phone's network when the status came. While it is off the server is not being asked, so that time
@@ -321,18 +329,29 @@ export class SendingWatch {
     const answered = !sameWalk || status.sent > previous.sent
     if (answered) {
       this.failedSince = null
-      this.unansweredSince = null
+      this.unanswered(null)
     } else if (status.failed > previous.failed && this.failedSince === null) {
       this.failedSince = now
     }
-    if (!online) this.unansweredSince = null
-    else if (status.offline && !answered && this.unansweredSince === null) this.unansweredSince = now
+    if (!online) this.unanswered(null)
+    else if (status.offline && !answered && this.unansweredSince === null) this.unanswered(now)
+  }
+
+  private unanswered(since: number | null): void {
+    this.unansweredSince = since
+    this.loginAsked = false
+    if (since !== null) void this.loginAsks().then((asks) => { if (this.unansweredSince === since) this.loginAsked = asks })
   }
 
   /** Another server was set: what the last one did not answer says nothing of this one. */
   serverChanged(): void {
     this.failedSince = null
-    this.unansweredSince = null
+    this.unanswered(null)
+  }
+
+  /** The server wants a sign-in, or a login in front of it does. */
+  get signIn(): boolean {
+    return this.loginAsked || this.status?.signInNeeded === true
   }
 
   state(now: number, online: boolean): SendingState {
@@ -345,8 +364,13 @@ export class SendingWatch {
     return 'sending'
   }
 
-  /** Whether the server can't be reached now: the phone is offline, or the server has given no answer since a frame last went. */
-  away(online: boolean): boolean {
-    return this.status?.active === true && (!online || this.unansweredSince !== null)
+  /**
+   * Whether the server can't be reached now: the phone is offline, or the server has given no answer since a frame last
+   * went. `sign-in`: it wants one first.
+   */
+  away(online: boolean): boolean | 'sign-in' {
+    if (this.status?.active !== true) return false
+    if (!online) return true
+    return this.signIn ? 'sign-in' : this.unansweredSince !== null
   }
 }

@@ -132,6 +132,8 @@ export interface HubOptions {
   loginOff?: boolean
   /** The login lets in a WebSocket that brings no token, while it takes the token. No Hub does so yet. */
   letsSocketsIn?: boolean
+  /** What Scan answers besides its small Place, by path. */
+  answers?: Record<string, unknown>
 }
 
 async function listen(handler: RequestListener): Promise<{ server: Server, origin: string }> {
@@ -140,7 +142,7 @@ async function listen(handler: RequestListener): Promise<{ server: Server, origi
   return { server, origin: `http://localhost:${(server.address() as AddressInfo).port}` }
 }
 
-export async function startHubServer({ admitsPage = true, loginOff = false, letsSocketsIn = false }: HubOptions = {}): Promise<HubServer> {
+export async function startHubServer({ admitsPage = true, loginOff = false, letsSocketsIn = false, answers = {} }: HubOptions = {}): Promise<HubServer> {
   const hub: HubServer = {
     origin: '', asked: [], sockets: [], socketsOpened: 0, takesToken: true, signInPage: [], endSignIn: () => {}, close: async () => {},
   }
@@ -171,8 +173,11 @@ export async function startHubServer({ admitsPage = true, loginOff = false, lets
     if (refused) {
       return response.writeHead(refused.status, { ...(admitsPage ? cors : {}), ...(refused.location ? { location: refused.location } : {}) }).end()
     }
-    const { status, type, body }: Answer = FILES[new URL(url, origin).pathname] ?? { status: 404, type: 'text/plain', body: '404 Not Found' }
-    response.writeHead(status, { ...cors, 'content-type': type ?? 'text/plain', 'cache-control': 'private, max-age=300' }).end(body)
+    const { pathname } = new URL(url, origin)
+    const { status, type, body }: Answer = pathname in answers ? json(answers[pathname]) : FILES[pathname] ?? { status: 404, type: 'text/plain', body: '404 Not Found' }
+    // The server lets a browser keep a scan's files and a walk's photos for a while, and none of its other answers.
+    const kept = pathname.startsWith(SCAN_FILES) || pathname.includes('/keyframes/')
+    response.writeHead(status, { ...cors, 'content-type': type ?? 'text/plain', ...(kept ? { 'cache-control': 'private, max-age=300' } : {}) }).end(body)
   })
   /** The live connections let in. The server no longer counts them as its own, so closing it does not end them. */
   const live = new Set<Duplex>()

@@ -13,7 +13,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
-import { JobRequestRefused, refusalError } from '../../../src/viewer/guided-workflow.ts'
+import { JobRequestRefused, JobRequestUnsent, refusalError, unsentLine } from '../../../src/viewer/guided-workflow.ts'
 
 const VIEWER = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
 
@@ -85,18 +85,19 @@ test('Make more on a scan\'s page says the server\'s sentence for a refused floo
   const run = async (thrown: unknown): Promise<string[]> => {
     const said: string[] = []
     const makeMore = new Function(
-      'queueFloorPlanJob', 'queueJob', 'renderWorldPanel', 'refreshJobs', 'sayIfNot', 'plainServerError', 'cantReach', 'roomServerName', 'ROOM_COPY', 'refreshPanel', 'JobRequestRefused',
+      'queueFloorPlanJob', 'queueJob', 'renderWorldPanel', 'refreshJobs', 'sayIfNot', 'plainServerError', 'cantReach', 'roomServerName', 'ROOM_COPY', 'refreshPanel', 'JobRequestRefused', 'JobRequestUnsent', 'unsentLine',
       `${viewerFunction('makeMore')}return makeMore`,
     )(
       async () => { throw thrown }, async () => {}, () => {}, async () => {}, (words: string | null) => { if (words) said.push(words) },
       (_error: unknown, fallback: string) => fallback, (server: string) => `${server} can't be reached.`, () => 'The Scan server',
-      { notSaved: 'Could not save this. Try again.' }, () => {}, JobRequestRefused,
+      { notSaved: 'Could not save this. Try again.' }, () => {}, JobRequestRefused, JobRequestUnsent, unsentLine,
     ) as (row: { kind: string }) => Promise<void>
     await makeMore({ kind: 'floorPlan' })
     return said
   }
   assert.deepEqual(await run(await refusalError(json(401, { error: 'A editor token is required' }))), ['A editor token is required'])
-  assert.deepEqual(await run(new TypeError('Failed to fetch')), ['The Scan server can\'t be reached. Could not save this. Try again.'])
+  assert.deepEqual(await run(new JobRequestUnsent()), ['The Scan server can\'t be reached. Could not save this. Try again.'])
+  assert.deepEqual(await run(new JobRequestUnsent([], true)), ['The Scan server asks you to sign in again. Nothing was sent, so try again once you have.'])
   assert.deepEqual(await run(await refusalError(page(502))), ['The Scan server can\'t be reached. Could not save this. Try again.'], 'a proxy answering for a server that is down')
 })
 
@@ -109,6 +110,6 @@ test('source shape: every request whose refusal goes on screen throws the server
   assert.match(photoCheck.slice(0, photoCheck.indexOf('\n  },\n')), /if \(!response\.ok\) throw await refusalError\(response\)/, 'Check with photos')
   // The lines under Generate floor plan and Run SenseNova print what was thrown. A request that never reached the server
   // was not sent, which they say in its place (guided_workflow.test.ts).
-  assert.match(VIEWER, /setText\('floor-plan-status', error instanceof JobRequestUnsent \? unsentLine\(roomServerName\(\)\) : `Could not queue the floor plan: \$\{errorMessage\(error\)\}`\)/)
-  assert.match(VIEWER, /setText\('sensenova-status', error instanceof JobRequestUnsent \? unsentLine\(roomServerName\(\)\) : `Could not queue SenseNova: \$\{errorMessage\(error\)\}`\)/)
+  assert.match(VIEWER, /setText\('floor-plan-status', error instanceof JobRequestUnsent \? unsentLine\(roomServerName\(\), error\) : `Could not queue the floor plan: \$\{errorMessage\(error\)\}`\)/)
+  assert.match(VIEWER, /setText\('sensenova-status', error instanceof JobRequestUnsent \? unsentLine\(roomServerName\(\), error\) : `Could not queue SenseNova: \$\{errorMessage\(error\)\}`\)/)
 })

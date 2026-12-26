@@ -303,7 +303,11 @@ test.describe('the first run', () => {
       const calls: string[][] = []
       Object.assign(window, { modelActions: calls, Capacitor: {
         isNativePlatform: () => true, getPlatform: () => 'android',
-        Plugins: { ScanAR: {
+        Plugins: { App: {
+          addListener: (name: string, listener: (event: { canGoBack: boolean }) => void) => {
+            if (name === 'backButton') Object.assign(window, { androidBack: () => listener({ canGoBack: false }) })
+          },
+        }, ScanAR: {
           writeKeptFile: async () => { throw new Error('No new scan in this test') },
           listKeptFiles: async () => ({ files: [...files] }),
           shareKeptFiles: async ({ names }: { names: string[] }) => { calls.push(['share', ...names]) },
@@ -333,6 +337,17 @@ test.describe('the first run', () => {
     await bootReady(page)
     await models.click()
     const row = page.locator('.kept-model')
+    await expect(row).toHaveCount(1)
+    const back = () => page.evaluate(() => (window as unknown as { androidBack: () => void }).androidBack())
+    await row.getByRole('button', { name: 'Delete' }).click()
+    await expect(page.locator('#sheet-confirm')).toBeVisible()
+    await back()
+    await expect(page.locator('#sheet-confirm')).toHaveCount(0)
+    await expect(row).toBeVisible()
+    await back()
+    await expect(row).toHaveCount(0)
+    await expect(models).toBeVisible()
+    await models.click()
     await expect(row).toHaveCount(1)
     expect(await actions()).toEqual([])
     await row.getByRole('button', { name: 'Share' }).click()

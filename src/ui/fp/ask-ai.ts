@@ -30,6 +30,7 @@ import { fpChip, fpChips, setChipSelected } from './chip.ts'
 import { confirmSheet } from './confirm.ts'
 import { copyAndSay } from './copy.ts'
 import { h, iconEl, uid } from './dom.ts'
+import { failureText } from './failure-text.ts'
 import { fpField, setFieldError } from './field.ts'
 import { fpCaution, fpDetailsCard, fpErrorCard } from './notices.ts'
 import { openPage, type PageHandle } from './page.ts'
@@ -185,6 +186,8 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
       if (current !== token && page.open) response = await ask(current)
     }
     const made = response?.ok ? await response.json().catch(() => null) as { member?: WorldMember, token?: string } | null : null
+    const why = response?.status === 409 ? keysFull(placeName)
+      : await failureText(response?.status ?? 0, response ? keyNotMade(serverName) : cantReach(serverName))
     chips.forEach(chip => { chip.disabled = false })
     scope.select.disabled = bridge
     setButtonBusy(doc, makeButton, null)
@@ -194,8 +197,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
       return
     }
     if (!made?.member?.expiresAt || !made.token || !(Date.parse(made.member.expiresAt) > now())) {
-      const full = response?.status === 409
-      keyProblem.replaceChildren(resultLine(doc, full ? keysFull(placeName) : response ? keyNotMade(serverName) : cantReach(serverName), false))
+      keyProblem.replaceChildren(resultLine(doc, why, false))
       return
     }
     const created = { memberId: made.member.memberId, name: made.member.label ?? label, endsAt: Date.parse(made.member.expiresAt), token: made.token }
@@ -315,7 +317,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     if (!yes) return
     const response = await host.request('POST', `/worlds/${world}/members/${encodeURIComponent(held.memberId)}/revoke`)
     if (!response?.ok) {
-      showToast(doc, { message: cantReach(serverName), kind: 'err' })
+      showToast(doc, { message: await failureText(response?.status ?? 0, cantReach(serverName)), kind: 'err' })
       return
     }
     showToast(doc, { message: turnedOff(held.name), kind: 'ok' })

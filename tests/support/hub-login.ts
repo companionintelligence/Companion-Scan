@@ -46,7 +46,11 @@ const bearer = (headers: Headers): string | null => /^Bearer (.+)$/.exec(headers
 
 /** Scan's own answers to the checks the apps make, and `files` by their path, for every page. */
 export const standInScan = (signIn: boolean, files: Readonly<Record<string, () => Response>> = {}): Scan => async (path, { method, headers }) => {
-  const admits = { 'access-control-allow-origin': headers.get('origin') ?? '*', 'access-control-allow-headers': 'authorization' }
+  // The headers are the ones that server/main.ts admits.
+  const admits = {
+    'access-control-allow-origin': headers.get('origin') ?? '*',
+    'access-control-allow-headers': 'Content-Type,Authorization,MCP-Protocol-Version,Idempotency-Key,X-Scan-Owner',
+  }
   const say = (status: number, body: unknown) => Response.json(body, { status, headers: admits })
   if (method === 'OPTIONS') return say(200, {})
   const file = files[path.split('?')[0]!]?.()

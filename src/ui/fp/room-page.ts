@@ -22,7 +22,7 @@ import { openMenu } from './menu.ts'
 import { openPage } from './page.ts'
 import { fpPill } from './pill.ts'
 import { PlanZoom } from './plan-zoom.ts'
-import { JOB_PROBLEM_COPY, jobProblemText } from './problem-copy.ts'
+import { JOB_PROBLEM_COPY, jobProblemText, SERVER_PROBLEM_COPY } from './problem-copy.ts'
 import {
   buildingNews,
   buildingShape,
@@ -39,6 +39,7 @@ import {
   scanLine,
   scanWhen,
   showAllThings,
+  signInToRead,
   uploadLines,
   waitingNews,
 } from './room-copy.ts'
@@ -55,8 +56,8 @@ export interface RoomPageView {
   /** The place's name: Back's word and the notes' line. */
   placeName: string
   serverName: string
-  /** The place's world couldn't be read: the page shows what it knows by name. */
-  offline: boolean
+  /** The place's world couldn't be read: the page shows what it knows by name. `sign-in`: the server asks for one first. */
+  offline: boolean | 'sign-in'
   /** The inventory is being read. */
   thingsLoading: boolean
   canEdit: boolean
@@ -68,6 +69,8 @@ export interface RoomPageView {
 export type { ThingAnswer } from './thing-rows.ts'
 
 export interface RoomPageHandlers {
+  /** Signs in again at the server, which asks for it before it says what the room holds. */
+  signIn(): void
   lookAround(): void
   /** Share Home, opened on this room (A29). */
   share(): void
@@ -328,19 +331,25 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     const news: HTMLElement[] = []
     if (model.room.building) news.push(h(doc, 'span', '', {}, [model.buildingShape ? buildingShape(view.serverName) : buildingNews(view.serverName)]))
     if (model.room.waiting > 0) news.push(h(doc, 'span', '', {}, [waitingNews(view.serverName)]))
-    if (view.offline) news.push(h(doc, 'span', '', {}, [cantRead(view.serverName, model.things !== null)]))
+    if (view.offline === true) news.push(h(doc, 'span', '', {}, [cantRead(view.serverName, model.things !== null)]))
     if (news.length) {
       parts.push(h(doc, 'p', 'fp-room-news', { id: 'room-page-news', role: 'status' }, [iconEl(doc, 'info'), h(doc, 'span', 'fp-room-news-lines', {}, news)]))
     }
-    if (model.lineUpNews && !model.shapeOnly) {
-      const lineUp = keyed(fpButton(doc, { label: ROOM_COPY.lineUp, kind: 'secondary', onClick: () => handlers.lineUp() }), 'line-up')
-      lineUp.classList.add('is-small')
-      lineUp.id = 'room-page-line-up'
-      parts.push(h(doc, 'div', 'fp-room-news is-warn', { id: 'room-page-not-lined-up' }, [
+    /** A warning with the button that settles it. */
+    const warn = (id: string, words: string, button: { id: string, label: string, run: () => void }): void => {
+      const act = keyed(smallButton(doc, button.label, button.run), button.id)
+      act.id = `room-page-${button.id}`
+      parts.push(h(doc, 'div', 'fp-room-news is-warn', { id: `room-page-${id}` }, [
         iconEl(doc, 'triangle-alert'),
-        h(doc, 'span', 'fp-room-news-lines', {}, [h(doc, 'span', '', {}, [notLinedUpNews(view.placeName)])]),
-        lineUp,
+        h(doc, 'span', 'fp-room-news-lines', {}, [h(doc, 'span', '', {}, [words])]),
+        act,
       ]))
+    }
+    if (view.offline === 'sign-in') {
+      warn('signed-out', signInToRead(view.serverName, model.things !== null), { id: 'sign-in', label: SERVER_PROBLEM_COPY.signIn, run: () => handlers.signIn() })
+    }
+    if (model.lineUpNews && !model.shapeOnly) {
+      warn('not-lined-up', notLinedUpNews(view.placeName), { id: 'line-up', label: ROOM_COPY.lineUp, run: () => handlers.lineUp() })
     }
     if (model.shapeOnly && model.lead) {
       drawPhoto(model.lead.scanId)
