@@ -46,7 +46,8 @@
 
 import { resolve } from 'node:path'
 import * as fs from 'node:fs/promises'
-import { readBytes } from '../fs_util.ts'
+import { readBytes, writeWhole } from '../fs_util.ts'
+import { createHash } from 'node:crypto'
 import type { SplatBlurFilterRecord, SplatPoseCoverage } from '../../src/world/types.ts'
 import type { KeyframeExposure } from '../../src/shared/keyframe-camera.ts'
 import { majorityEpoch, recordEpoch } from '../../src/shared/keyframe-epoch.ts'
@@ -238,6 +239,7 @@ export interface RefinedDatasetPoses {
   camera: { fx: number; fy: number; cx: number; cy: number; width: number; height: number } | null
   /** The cloud triangulated with them, in the same frame, or null. */
   seedCloudPath: string | null
+  seedSha256?: string
 }
 
 export interface BuildDatasetResult {
@@ -507,11 +509,15 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
   // The directory is the last run's too. Its seed must go: Brush starts from a lone .ply in the dataset whether or not
   // transforms.json names it.
   await fs.rm(`${datasetDir}/sparse_pc.ply`, { force: true })
-  if (seedCloud) {
+  const seedHash = refinedFrames > 0 ? refined?.seedSha256 : solved?.seedSha256
+  if (seedCloud && seedHash !== null) {
     try {
       const plyBytes = await readBytes(seedCloud)
-      seedPlyPath = `${datasetDir}/sparse_pc.ply`
-      await fs.writeFile(seedPlyPath, plyBytes)
+      // Check the actual bytes copied, even if a new solve started after the pose file was read.
+      if (plyBytes.length && (seedHash === undefined || createHash('sha256').update(plyBytes).digest('hex') === seedHash)) {
+        seedPlyPath = `${datasetDir}/sparse_pc.ply`
+        await writeWhole(seedPlyPath, plyBytes)
+      }
     } catch {
       // none present means Brush random-inits
       seedPlyPath = undefined
@@ -531,7 +537,7 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
   }
 
   const transformsPath = `${datasetDir}/transforms.json`
-  await fs.writeFile(transformsPath, JSON.stringify(transforms, null, 2))
+  await writeWhole(transformsPath, JSON.stringify(transforms, null, 2))
 
   return {
     datasetDir,
@@ -743,6 +749,8 @@ export async function readSolvedPoses(sessionDir: string): Promise<Map<string, n
 /** One solver's answer: its per-frame poses, the file they came from, and the lens it fitted with them. */
 export interface SolvedPoseFile {
   source: PoseSource
+  /** Absent for legacy files. Null means the solver explicitly produced no seed. */
+  seedSha256?: string | null
   /** Row-major 4×4 OpenGL camera-to-world, by keyframe file. */
   poses: Map<string, number[][]>
   /**
@@ -864,14 +872,14 @@ export async function readLingbotPoses(sessionDir: string): Promise<Map<string, 
 }
 
 /** One solver's file: its poses, each matrix converted as that solver means it, and its lens. Null when it poses no frame. */
-async function readPoseFile(sessionDir: string, source: PoseSource): Promise<Pick<SolvedPoseFile, 'poses' | 'cameras' | 'frameLenses'> | null> {
+async function readPoseFile(sessionDir: string, source: PoseSource): Promise<Pick<SolvedPoseFile, 'poses' | 'cameras' | 'frameLenses' | 'seedSha256'> | null> {
   let raw: string
   try {
     raw = await fs.readFile(`${sessionDir}/${source}`, 'utf8')
   } catch {
     return null
   }
-  let parsed: { camera?: unknown; otherCameras?: unknown; frames?: Array<{ file?: string; cameraToWorld?: unknown; cameraIndex?: unknown }> }
+  let parsed: { seedSha256?: unknown; camera?: unknown; otherCameras?: unknown; frames?: Array<{ file?: string; cameraToWorld?: unknown; cameraIndex?: unknown }> }
   try {
     parsed = JSON.parse(raw) as typeof parsed
   } catch {
@@ -887,19 +895,24 @@ async function readPoseFile(sessionDir: string, source: PoseSource): Promise<Pic
   const indexed = source === 'colmap.poses.json' && parsed.frames.some(f => f && Object.hasOwn(f, 'cameraIndex'))
   const frameLenses = new Map<string, SolvedCamera | null>()
   const poses = new Map<string, number[][]>()
+  const seen = new Set<string>()
   for (const frame of parsed.frames) {
     if (typeof frame?.file !== 'string') continue
+    if (seen.has(frame.file)) return null
+    seen.add(frame.file)
     const c2w = POSE_CONVERSIONS[source](frame.cameraToWorld)
     if (!c2w) continue
     if (indexed) {
       const i = frame.cameraIndex
-      const valid = !poses.has(frame.file) && typeof i === 'number' && Number.isSafeInteger(i) && i >= 0 && i < slots.length
+      const valid = typeof i === 'number' && Number.isSafeInteger(i) && i >= 0 && i < slots.length
       frameLenses.set(frame.file, valid ? slots[i]! : null)
     }
     poses.set(frame.file, c2w)
   }
   if (poses.size === 0) return null
-  return { poses, cameras: slots.filter((lens) => lens !== null), ...(indexed ? { frameLenses } : {}) }
+  const seedSha256 = parsed.seedSha256
+  if (seedSha256 != null && (typeof seedSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(seedSha256))) return null
+  return { poses, ...(seedSha256 !== undefined ? { seedSha256 } : {}), cameras: slots.filter((lens) => lens !== null), ...(indexed ? { frameLenses } : {}) }
 }
 
 /**
@@ -960,6 +973,7 @@ export function openCvW2cToC2w(matrix: unknown): number[][] | null {
     -(rt[1][0] * t[0] + rt[1][1] * t[1] + rt[1][2] * t[2]),
     -(rt[2][0] * t[0] + rt[2][1] * t[1] + rt[2][2] * t[2]),
   ]
+  if (!c.every(Number.isFinite)) return null
   return [
     [rt[0][0], -rt[0][1], -rt[0][2], c[0]],
     [rt[1][0], -rt[1][1], -rt[1][2], c[1]],
@@ -968,28 +982,33 @@ export function openCvW2cToC2w(matrix: unknown): number[][] | null {
   ]
 }
 
-/** Coerce nested 3×4/4×4 rows or a flat row-major 12/16 array to 3 usable rows. */
+/** A pose is a rigid [R | t] transform. A packed rotation followed by a centre
+ * is also 12 numbers, but cannot be interpreted as interleaved matrix rows. */
 function normaliseMatrixRows(matrix: unknown): number[][] | null {
-  if (!Array.isArray(matrix) || matrix.length === 0) return null
-  if (typeof matrix[0] === 'number') {
-    const flat = matrix as unknown[]
-    if ((flat.length !== 12 && flat.length !== 16) || !flat.every((v) => typeof v === 'number' && Number.isFinite(v))) {
-      return null
+  if (!Array.isArray(matrix)) return null
+  const rows: number[][] = []
+  if (matrix.length === 12 || matrix.length === 16) {
+    for (let i = 0; i < matrix.length; i += 4) rows.push(matrix.slice(i, i + 4))
+  } else if (matrix.length === 3 || matrix.length === 4) {
+    for (const row of matrix) {
+      if (!Array.isArray(row) || row.length !== 4) return null
+      rows.push(row)
     }
-    const nums = flat as number[]
-    return [nums.slice(0, 4), nums.slice(4, 8), nums.slice(8, 12)]
-  }
-  const rows = matrix as unknown[]
-  if (rows.length < 3) return null
-  const out: number[][] = []
-  for (let i = 0; i < 3; i++) {
-    const row = rows[i]
-    if (!Array.isArray(row) || row.length < 4 || !row.slice(0, 4).every((v) => typeof v === 'number' && Number.isFinite(v))) {
-      return null
-    }
-    out.push((row as number[]).slice(0, 4))
-  }
-  return out
+  } else return null
+  for (const row of rows) for (const v of row) if (!Number.isFinite(v)) return null
+  if (rows[3] && !rows[3].every((v, i) => v === (i === 3 ? 1 : 0))) return null
+
+  const [a, b, c] = rows
+  // Allow float32 rounding. Unit, orthogonal first rows and their right-handed
+  // cross product rule out scale, shear, degenerate rotations and reflections.
+  const eps = 1e-3
+  if (Math.abs(Math.hypot(a[0], a[1], a[2]) - 1) > eps ||
+      Math.abs(Math.hypot(b[0], b[1], b[2]) - 1) > eps ||
+      Math.abs(a[0]*b[0] + a[1]*b[1] + a[2]*b[2]) > eps ||
+      Math.abs(a[1]*b[2] - a[2]*b[1] - c[0]) > eps ||
+      Math.abs(a[2]*b[0] - a[0]*b[2] - c[1]) > eps ||
+      Math.abs(a[0]*b[1] - a[1]*b[0] - c[2]) > eps) return null
+  return [a, b, c]
 }
 
 /**

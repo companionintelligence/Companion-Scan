@@ -18,6 +18,7 @@ import {
   buildJointPosesJson,
   type ColmapCamera,
   type JointCameraRecord,
+  meanReprojectionError,
   parseCamerasBin,
   parseImagesBin,
   parsePoints3DBin,
@@ -74,7 +75,7 @@ import {
 import { type KeyframeRecord, readJpegDimensions, readKeyframes } from '../splat/splat_train_dataset.ts'
 import * as fs from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
-import { readBytes } from '../fs_util.ts'
+import { isNotFound, readBytes, writeWhole } from '../fs_util.ts'
 
 /** One session of a joint solve. */
 export interface ColmapJointSession {
@@ -617,19 +618,19 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
     return await finishJoint(manifestPath, { ...soFar, status: 'error', error: 'model contains no registered images' }, 2, logs.join('\n'), started)
   }
   let pointCount = 0
-  let reprojectionSum = 0
+  let meanReprojectionErrorPx: number | null = null
   try {
     const points = parsePoints3DBin(await readBytes(`${modelDir}/points3D.bin`))
     pointCount = points.length
-    for (const point of points) reprojectionSum += point.error
-  } catch {
-    // No cloud is survivable: the poses are what the registration reads.
+    meanReprojectionErrorPx = meanReprojectionError(points)
+  } catch (error) {
+    if (!isNotFound(error)) return await finishJoint(manifestPath, { ...soFar, status: 'error', error: 'invalid COLMAP point data' }, 2, logs.join('\n'), started)
   }
   let cameras: ColmapCamera[] = []
   try {
-    cameras = parseCamerasBin(await readBytes(`${modelDir}/cameras.bin`))
-  } catch {
-    // Without cameras.bin the lens of each session is simply not recorded.
+    cameras = parseCamerasBin(await readBytes(`${modelDir}/cameras.bin`), true)
+  } catch (error) {
+    if (!isNotFound(error)) return await finishJoint(manifestPath, { ...soFar, status: 'error', error: 'invalid COLMAP camera data' }, 2, logs.join('\n'), started)
   }
   const cameraById = new Map(cameras.map((camera) => [camera.cameraId, camera]))
 
@@ -667,7 +668,7 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
   }
 
   const posesPath = `${outDir}/colmap.poses.json`
-  await fs.writeFile(posesPath, JSON.stringify(buildJointPosesJson(images, lenses), null, 2))
+  await writeWhole(posesPath, JSON.stringify(buildJointPosesJson(images, lenses), null, 2))
 
   return await finishJoint(manifestPath, {
     ...soFar,
@@ -675,7 +676,7 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
     posesPath: 'colmap.poses.json',
     registeredImages: images.length,
     pointCount,
-    ...(pointCount > 0 ? { meanReprojectionErrorPx: reprojectionSum / pointCount } : {}),
+    ...(meanReprojectionErrorPx !== null ? { meanReprojectionErrorPx } : {}),
     models: firstPass
       .map((model) => ({
         images: model.count,

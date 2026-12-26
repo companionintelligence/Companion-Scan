@@ -13,6 +13,7 @@
  * its command lines with the joint solve, and its output has to be what it was, byte for byte. Its expected values were
  * taken by running the driver as it stood before that change.
  */
+import { throws } from 'node:assert/strict'
 import { assert } from './assert.ts'
 import { assertEquals } from './assert.ts'
 import { relative } from 'node:path'
@@ -118,7 +119,11 @@ test('golden: one session is solved with one shared camera, flat images and the 
     assertEquals(calls, GOLDEN_CALLS)
 
     // The files, by hash: a change to a single digit of a pose or a point changes them.
-    const poses = await fs.readFile(`${sessionDir}/colmap.poses.json`, 'utf8')
+    const raw = await fs.readFile(`${sessionDir}/colmap.poses.json`, 'utf8')
+    const { seedSha256, ...document } = JSON.parse(raw)
+    assertEquals(seedSha256, 'e5e31a70e20cabffad8a2e81239d1ba03110d9903ddcb7994ef98f813ef1358c')
+    const poses = JSON.stringify(document, null, 2)
+    assertEquals(raw, JSON.stringify({ ...document, seedSha256 }, null, 2))
     assertEquals(poses.length, 3138)
     assertEquals(await sha256Hex(new TextEncoder().encode(poses)), '6e2b2fe96836a211b57cad1f00aae67de450f094b919ca4e8ab836eeb1eda854')
     assertEquals(
@@ -739,9 +744,9 @@ test('a basename key would have collided; the joint key does not', () => {
     { imageId: 1, qvec: [1, 0, 0, 0] as [number, number, number, number], tvec: [0, 0, 0] as [number, number, number], cameraId: 1, name: 'sess-aaaa/kf-00000.jpg' },
     { imageId: 2, qvec: [1, 0, 0, 0] as [number, number, number, number], tvec: [1, 0, 0] as [number, number, number], cameraId: 2, name: 'sess-bbbb/kf-00000.jpg' },
   ]
-  assertEquals(buildPosesJson(images).frames.map((f) => f.file), ['kf-00000.jpg', 'kf-00000.jpg'])
+  throws(() => buildPosesJson(images), /Ambiguous/)
   assertEquals(buildJointPosesJson(images, {}).frames.map((f) => f.file), ['sess-aaaa/kf-00000.jpg', 'sess-bbbb/kf-00000.jpg'])
-  assertEquals(cameraCentres(images).size, 1, 'the single-session key keeps one of the two')
+  throws(() => cameraCentres(images), /Ambiguous/)
   assertEquals(cameraCentres(images, { keepFolder: true }).size, 2)
 })
 
