@@ -51,6 +51,8 @@ import type { Floor, Project, ProjectSpatialFrame, Room, ScanEntry } from '../wo
 import type { FrameReplaces } from '../world/frame-replacement.ts'
 import { placeFrameRevision } from '../world/spatial-frame.ts'
 import { placeVpsMapsVersion } from '../world/vps-maps.ts'
+import { captureDestination } from '../shared/scan-destination.ts'
+import { isNativeShell } from '../shared/api-base.ts'
 import { PROJECTS_DB_NAME } from '../shared/storage-keys.ts'
 import { readThingsCopy, type ThingsCopy } from './home-things.ts'
 
@@ -230,6 +232,23 @@ function keepNewerFromServer(existing: Project, incoming: Project): Project {
 
 export class ProjectStore {
   private db: IDBDatabase | null = null
+  private readonly accountBound = !!globalThis.document || isNativeShell()
+
+  // Only local IndexedDB keys are partitioned. The spatial frame and its
+  // reference-photo keys retain the server's format, with no login information.
+  // A login-aware reader never adopts an older, unbound record, even if the
+  // project id matches. A store without an account resolver is local only.
+  private framePrefix(): string | null {
+    if (!this.accountBound) return ''
+    const owner = captureDestination()
+    return owner ? '@' + JSON.stringify([owner.server, owner.subject, owner.hubScope ?? null]) + ':' : null
+  }
+
+  private writingPrefix(): string {
+    const prefix = this.framePrefix()
+    if (prefix === null) throw new Error('A verified calibration owner is required')
+    return prefix
+  }
 
   async open(): Promise<void> {
     this.db = await new Promise<IDBDatabase | null>((resolve) => {
@@ -350,9 +369,10 @@ export class ProjectStore {
   }
 
   async deleteProject(projectId: string): Promise<void> {
+    const prefix = this.writingPrefix()
     const scans = await this.listScans(projectId)
     for (const s of scans) await this._delete(SCANS_STORE, s.scanId)
-    await this._delete(PENDING_FRAME_STORE, projectId)
+    await this._delete(PENDING_FRAME_STORE, prefix + projectId)
     await this.forgetProjectMirror(projectId)
   }
 
@@ -449,25 +469,33 @@ export class ProjectStore {
    * the Place and the marker's role rather than from a timestamp.
    */
   async putReferencePhoto(record: ReferencePhotoRecord): Promise<void> {
-    await this._put(REFERENCE_PHOTOS_STORE, record)
+    const prefix = this.writingPrefix()
+    await this._put(REFERENCE_PHOTOS_STORE, { ...record, localKey: prefix + record.localKey, projectId: prefix + record.projectId })
   }
 
   async getReferencePhoto(localKey: string): Promise<ReferencePhotoRecord | null> {
-    return this._get<ReferencePhotoRecord>(REFERENCE_PHOTOS_STORE, localKey)
+    const prefix = this.framePrefix()
+    if (prefix === null) return null
+    const row = await this._get<ReferencePhotoRecord>(REFERENCE_PHOTOS_STORE, prefix + localKey)
+    if (!row || !row.projectId.startsWith(prefix) || prefix !== this.framePrefix()) return null
+    return { ...row, localKey, projectId: row.projectId.slice(prefix.length) }
   }
 
   async listReferencePhotos(projectId: string): Promise<ReferencePhotoRecord[]> {
-    if (!this.db) return []
+    const prefix = this.framePrefix()
+    if (!this.db || prefix === null) return []
     return new Promise((resolve, reject) => {
       const tx = this.db!.transaction(REFERENCE_PHOTOS_STORE, 'readonly')
-      const req = tx.objectStore(REFERENCE_PHOTOS_STORE).index('byProject').getAll(projectId)
-      req.onsuccess = () => resolve(req.result as ReferencePhotoRecord[])
+      const req = tx.objectStore(REFERENCE_PHOTOS_STORE).index('byProject').getAll(prefix + projectId)
+      req.onsuccess = () => resolve(prefix === this.framePrefix() ? (req.result as ReferencePhotoRecord[])
+        .filter(row => row.localKey.startsWith(prefix))
+        .map(row => ({ ...row, projectId, localKey: row.localKey.slice(prefix.length) })) : [])
       req.onerror  = () => reject(req.error)
     })
   }
 
   async deleteReferencePhoto(localKey: string): Promise<void> {
-    await this._delete(REFERENCE_PHOTOS_STORE, localKey)
+    await this._delete(REFERENCE_PHOTOS_STORE, this.writingPrefix() + localKey)
   }
 
   // ── The phone's copy of a Place's things (Home's search, 0013) ─────────────────
@@ -486,15 +514,24 @@ export class ProjectStore {
 
   /** Records the intent to save a frame. A Place has one: a newer calibration replaces the row. */
   async putPendingFrame(record: PendingFrameRecord): Promise<void> {
-    await this._modify<PendingFrameRecord>(PENDING_FRAME_STORE, record.projectId, () => ({ write: record }))
+    const projectId = this.writingPrefix() + record.projectId
+    await this._modify<PendingFrameRecord>(PENDING_FRAME_STORE, projectId, () => ({ write: { ...record, projectId } }))
   }
 
   async getPendingFrame(projectId: string): Promise<PendingFrameRecord | null> {
-    return this._get<PendingFrameRecord>(PENDING_FRAME_STORE, projectId)
+    const prefix = this.framePrefix()
+    if (prefix === null) return null
+    const row = await this._get<PendingFrameRecord>(PENDING_FRAME_STORE, prefix + projectId)
+    return row && prefix === this.framePrefix() ? { ...row, projectId } : null
   }
 
   async listPendingFrames(): Promise<PendingFrameRecord[]> {
-    return this._getAll<PendingFrameRecord>(PENDING_FRAME_STORE)
+    const prefix = this.framePrefix()
+    if (prefix === null) return []
+    const rows = await this._getAll<PendingFrameRecord>(PENDING_FRAME_STORE)
+    if (prefix !== this.framePrefix()) return []
+    return rows.filter(row => typeof row.projectId === 'string' && (prefix ? row.projectId.startsWith(prefix) : !row.projectId.startsWith('@')))
+      .map(row => ({ ...row, projectId: row.projectId.slice(prefix.length) }))
   }
 
   /**
@@ -507,16 +544,18 @@ export class ProjectStore {
     frameCreatedAt: string,
     patch: Partial<PendingFrameRecord> | ((existing: PendingFrameRecord) => Partial<PendingFrameRecord>),
   ): Promise<boolean> {
-    return this._modify<PendingFrameRecord>(PENDING_FRAME_STORE, projectId, (existing) => {
+    const key = this.writingPrefix() + projectId
+    return this._modify<PendingFrameRecord>(PENDING_FRAME_STORE, key, (existing) => {
       if (!existing || existing.frame.createdAt !== frameCreatedAt) return undefined
-      const changes = typeof patch === 'function' ? patch(existing) : patch
-      return { write: { ...existing, ...changes, projectId } }
+      const changes = typeof patch === 'function' ? patch({ ...existing, projectId }) : patch
+      return { write: { ...existing, ...changes, projectId: key } }
     })
   }
 
   /** Removes the row only while it still holds the frame made at `frameCreatedAt`. Returns whether it did. */
   async clearPendingFrame(projectId: string, frameCreatedAt: string): Promise<boolean> {
-    return this._modify<PendingFrameRecord>(PENDING_FRAME_STORE, projectId, (existing) =>
+    const key = this.writingPrefix() + projectId
+    return this._modify<PendingFrameRecord>(PENDING_FRAME_STORE, key, (existing) =>
       existing && existing.frame.createdAt === frameCreatedAt ? { remove: true } : undefined,
     )
   }

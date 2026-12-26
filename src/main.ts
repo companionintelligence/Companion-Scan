@@ -4305,12 +4305,20 @@ async function main() {
    * copy exists for.
    */
   async function loadReferencePhoto(photo: CalibrationReferencePhoto): Promise<string | null> {
+    const projectId = selectedProject?.projectId
+    const owner = await walkDestination
+    const current = () => !!owner && destinationCurrent(owner) && projectId === selectedProject?.projectId
+    if (!owner || !projectId || !photo.localKey?.startsWith(projectId + ':') || !current()) return null
     const local = await projectStore.getReferencePhoto(photo.localKey).catch(() => null)
-    if (local?.blob) return URL.createObjectURL(local.blob)
-    if (!photo.url) return null
-    const res = await fetch(apiUrl(photo.url)).catch(() => null)
+    if (!current()) return null
+    if (local?.projectId === projectId && local.blob) return URL.createObjectURL(local.blob)
+    if (!photo.url || !await verifyDestination(owner)) return null
+    const url = new URL(apiUrl(photo.url), owner.server)
+    if (url.origin !== owner.server || !url.pathname.startsWith('/projects/' + encodeURIComponent(projectId) + '/') || !current()) return null
+    const res = await fetch(url.href, { redirect: 'error', cache: 'no-store' }).catch(() => null)
     if (!res?.ok) return null
-    return URL.createObjectURL(await res.blob())
+    const blob = await res.blob()
+    return current() ? URL.createObjectURL(blob) : null
   }
 
   // The Place calibration: for this scan now, and for the one a re-anchor begins after a frame shift
@@ -4416,6 +4424,7 @@ async function main() {
         // (src/project/frame-sync.ts). Photos accompany a *changed* frame only: their records are on the
         // frame as it is sent, and the photos themselves are uploaded once the server holds it.
         frameSync = await persistProjectSpatialFrame(projectStore, selectedProject, calibration.spatialFrame, {
+          destination: await walkDestination,
           photos: calibration.referencePhotos,
           // A frame that replaces one the Place holds says which, and why (WP-08).
           replaces: calibration.replaces,

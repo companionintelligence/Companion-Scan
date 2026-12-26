@@ -84,7 +84,10 @@ test('a check shows the selected Place\'s stored photo of the mark it asks for, 
   assert.equal(main.split('async function loadReferencePhoto(').length, 2)
   assert.match(functionBody(main, '  async function calibrateScan('), /\n      loadReferencePhoto,\n/)
   const load = functionBody(main, '  async function loadReferencePhoto(photo: CalibrationReferencePhoto): Promise<string | null> {')
-  assert.ok(load.indexOf('projectStore.getReferencePhoto(photo.localKey)') < load.indexOf('fetch(apiUrl(photo.url))'), 'the phone\'s own copy before the server\'s')
+  const local = load.indexOf('projectStore.getReferencePhoto(photo.localKey)')
+  const verify = load.indexOf('await verifyDestination(owner)')
+  const request = load.indexOf('fetch(url.href,')
+  assert.ok(local >= 0 && local < verify && verify < request, 'the phone\'s own copy before the server\'s')
 })
 
 test('a drift check reads its taps through sampleTap, with the host\'s own hit test for WebXR, and the floor as it is when the tap is made', () => {

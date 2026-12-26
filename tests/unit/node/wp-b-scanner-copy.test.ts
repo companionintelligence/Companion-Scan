@@ -44,7 +44,9 @@ test('the popup address is text where it is drawn', () => {
 
 test('a reference photo is fetched through the API base, so the shell reaches the server', () => {
   const main = read('src/main.ts')
-  assert.match(main, /const res = await fetch\(apiUrl\(photo\.url\)\)\.catch/)
+  assert.match(main, /const url = new URL\(apiUrl\(photo\.url\), owner\.server\)/)
+  assert.match(main, /if \(url\.origin !== owner\.server \|\| !url\.pathname\.startsWith\('\/projects\/' \+ encodeURIComponent\(projectId\) \+ '\/'\) \|\| !current\(\)\) return null/)
+  assert.match(main, /const res = await fetch\(url\.href, \{ redirect: 'error', cache: 'no-store' \}\)\.catch/)
   assert.doesNotMatch(main, /fetch\(photo\.url\)/)
 })
 
