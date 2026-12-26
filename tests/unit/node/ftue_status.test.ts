@@ -182,6 +182,7 @@ test('siteHasNoServer: a site whose /health is a 404 has none, unless a Scan ser
   const notFound = { '/health': { status: 404, body: '<!doctype html>' } }
   await withGlobals({ location, localStorage: { getItem: () => null } }, async () => {
     assert.equal(await missing(notFound), true)
+    assert.equal(await missing({ '/health': { status: 405, body: '<!doctype html>' } }), true)
     assert.equal(await missing({ '/health': { body: { status: 'ok' } } }), false)
     assert.equal(await missing({ '/health': { status: 502, body: {} } }), false, 'a proxy that can\'t reach the server')
     assert.equal(await missing({ '/health': 'throw' }), false, 'no answer says nothing')

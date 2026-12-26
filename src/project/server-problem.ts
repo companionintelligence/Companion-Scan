@@ -10,6 +10,12 @@ import type { PlaceListFailure } from './frame-sync.ts'
 import type { ServerCheck } from '../ui/server-setting.ts'
 import { SERVER_ANSWERED_KEY } from '../shared/storage-keys.ts'
 
+// Both answers are common on hosts that serve files but have no Scan API.
+// A gateway failure or timeout cannot establish that an origin is static.
+export function missingScanRoute(status: number | null | undefined): boolean {
+  return status === 404 || status === 405
+}
+
 export type ServerProblem =
   | { kind: 'no-server' }
   /** The page's own site runs no Scan server (the static public site). A browser has no address to change. */
@@ -53,7 +59,7 @@ export function serverProblem(read: ServerReading): ServerProblem | null {
     if (read.check === 'redirected') return { kind: 'sign-in', redirected: true }
     if (read.check === 'not-scan' && read.addressCanChange) return { kind: 'wrong-server' }
     // A server that has answered here before is away, whatever its proxy says: a Hub's answers 404 while the app restarts.
-    if (read.check === 'not-scan' && read.failure.status === 404 && read.lastAnswerAt === null) return { kind: 'site-without-server' }
+    if (read.check === 'not-scan' && missingScanRoute(read.failure.status) && read.lastAnswerAt === null) return { kind: 'site-without-server' }
     return { kind: 'not-answering', status: read.failure.status, lastAnswerAt: read.lastAnswerAt }
   }
   if (!read.online) return { kind: 'offline' }

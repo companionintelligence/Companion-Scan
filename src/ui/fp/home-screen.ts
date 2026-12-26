@@ -16,7 +16,7 @@ import type { RoomTiles } from '../../project/room-plan.ts'
 import { homeThings, thingToCheck, type HomeThing } from '../../project/home-things.ts'
 import type { ServerStages } from '../../shared/server-capabilities.ts'
 import type { PlaceListFailure } from '../../project/frame-sync.ts'
-import { noteServerAnswered, serverAnswered, serverAnsweredAt, serverProblem, type ServerProblem } from '../../project/server-problem.ts'
+import { missingScanRoute, noteServerAnswered, serverAnswered, serverAnsweredAt, serverProblem, type ServerProblem } from '../../project/server-problem.ts'
 import type { ServerCheck } from '../server-setting.ts'
 import { canDeletePlace, canEditPlace, createPlace, deletePlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, typeWord, UNASSIGNED_PLACE_ID } from '../../project/place-list.ts'
 import { PLACE_NEEDS_CONNECTION, readCreatedPlace } from '../../project/frame-sync.ts'
@@ -446,7 +446,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     ])
     if (run !== reading) return
     check = found
-    if (found === 'not-scan' && failure?.status === 404 && !server.addressCanChange && serverAnsweredAt(server.address) === null) noteStaticScanSite()
+    if (found === 'not-scan' && missingScanRoute(failure?.status) && !server.addressCanChange && serverAnsweredAt(server.address) === null) noteStaticScanSite()
     waiting = unsent
     tripodSpots = kept
     headset = vr
