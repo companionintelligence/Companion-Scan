@@ -726,6 +726,10 @@ export function showArHelpWordsMax(): number {
  *     in-browser engine to have failed (browserAr 'no') on a secure page, because
  *     the insecure branch returns before it. It is counted for every such class,
  *     native-advertised ones included.
+ *
+ * A computer's browser also gets showArHelp()'s desktop line once its engine is
+ * chosen (showPhoneAdvice() in main.ts). No phone or headset reaches it, so no
+ * class here counts it.
  */
 export function bootHelpWords(device: DeviceCapture): number {
   let worst = 0

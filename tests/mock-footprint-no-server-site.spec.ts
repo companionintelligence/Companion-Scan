@@ -1,6 +1,6 @@
 /**
  * The scanner on a site that runs no Scan server, as the public site scan.ci.computer is (docs/operations/DEPLOY.md): a
- * static host that answers every server path with a 404. Nothing on the way from the first screen to a kept scan may
+ * static host that answers every server path with a 404 or 405. Nothing on the way from the first screen to a kept scan may
  * say a server is connected, ask to send photos to the site or promise to send later. And a Hub whose proxy answers 404
  * while the app restarts is a server that is away, not a missing one.
  *
@@ -29,12 +29,12 @@ const SITE = 'localhost'
 /** The server's routes the scanner asks for, as vite.config.ts proxies them. */
 const SERVER_PATHS = /^\/(infer|health|capabilities|memory|upload-scan|ingest-video|ingest-photos|scans|process-scan|projects|worlds|scan-locations|project-locations|map-tiles|sessions|jobs|client-logs|authenticate)(\/|$)/
 
-/** Every server path is a 404 page, as a static host answers. Returns the paths asked, with their method. */
-async function staticSite(page: Page): Promise<string[]> {
+/** Every server path is a missing route, as a static host answers. Returns the paths asked, with their method. */
+async function staticSite(page: Page, status = 404): Promise<string[]> {
   const asked: string[] = []
   await page.route((url) => url.hostname === SITE && SERVER_PATHS.test(url.pathname), (route) => {
     asked.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`)
-    return route.fulfill({ status: 404, contentType: 'text/html', body: '<!doctype html><title>Not found</title>' })
+    return route.fulfill({ status, contentType: 'text/html', body: '<!doctype html><title>Not found</title>' })
   })
   return asked
 }
@@ -47,11 +47,11 @@ async function shot(page: Page, name: string): Promise<void> {
 
 const card = (page: Page) => page.locator('.fp-home-banner')
 
-test.describe('a site without a server', () => {
+for (const status of [404, 405]) test.describe('a site without a server · ' + status, () => {
   test.setTimeout(120_000)
 
   test('the first run says so, asks for no photos and the scan is kept on the phone', async ({ page }) => {
-    const asked = await staticSite(page)
+    const asked = await staticSite(page, status)
     await page.goto('/?mock=xr8&firstrun=1')
     const room = page.locator('.fp-page.fp-first-room')
     await expect(room.getByRole('status')).toHaveText('No server here', { timeout: 20_000 })
@@ -77,10 +77,22 @@ test.describe('a site without a server', () => {
     const sheet = await saveWalk(page, { name: 'Office' })
     await expect(sheet).toContainText('It\'s kept on this phone', { timeout: 30_000 })
     expect(asked.filter((path) => path.includes('/sessions')), 'no photo session was opened').toEqual([])
+    await page.reload()
+    const retained = await page.evaluate(async (url) => {
+      const { indexedDbOutboxStore } = await import(/* @vite-ignore */ url) as typeof import('../src/capture/scan-outbox-page.ts')
+      const store = indexedDbOutboxStore(indexedDB)
+      const scans = (await store.list()).filter(row => !row.autoSaved)
+      const scan = scans[0]
+      if (!scan) return null
+      const body = await store.body(scan.localId)
+      return { count: scans.length, assigned: !!scan.destination, header: new TextDecoder().decode(body?.glb.slice(0, 4)) }
+    }, '/src/capture/scan-outbox-page.ts')
+    expect(retained).toEqual({ count: 1, assigned: false, header: 'glTF' })
+    expect(asked.filter((path) => path.startsWith('POST ')), 'a local walk sends neither photos nor a scan').toEqual([])
   })
 
   test('Home and Settings say there is no server here and how to get one', async ({ page, context }) => {
-    await staticSite(page)
+    await staticSite(page, status)
     await context.route('https://hub.ci.computer/**', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Hub</title>' }))
     await page.goto('/?mock=xr8')
     await expect(card(page)).toContainText(serverProblemText({ kind: 'site-without-server' }, SITE), { timeout: 30_000 })
@@ -105,10 +117,10 @@ test.describe('a site without a server', () => {
   })
 
   test('a server that answered here before is away, whatever its proxy says', async ({ page }) => {
-    await staticSite(page)
+    await staticSite(page, status)
     await page.addInitScript((key) => localStorage.setItem(key, JSON.stringify({ origin: location.origin, at: Date.now() - 60_000 })), SERVER_ANSWERED_KEY)
     await page.goto('/?mock=xr8')
-    await expect(card(page)).toContainText(serverProblemText({ kind: 'not-answering', status: 404, lastAnswerAt: null }, SITE), { timeout: 30_000 })
+    await expect(card(page)).toContainText(serverProblemText({ kind: 'not-answering', status, lastAnswerAt: null }, SITE), { timeout: 30_000 })
     await expect(card(page).getByRole('button')).toHaveText([SERVER_PROBLEM_COPY.tryAgain, SERVER_PROBLEM_COPY.details])
   })
 })

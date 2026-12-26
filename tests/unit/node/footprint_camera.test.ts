@@ -4,6 +4,7 @@
  * (tests/support/fake-dom.ts). tests/mock-footprint-camera.spec.ts walks the same in Chromium.
  */
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import { readWalk } from '../../../src/ar/xr-walk-hud.ts'
 import assert from 'node:assert/strict'
 import {
@@ -40,7 +41,7 @@ import {
   type ArThing,
   type ArZone,
 } from '../../../src/ui/ar-marks.ts'
-import { eventToast, MAP_NOTE, mountCamera, walkThings, type CameraState } from '../../../src/ui/fp/camera.ts'
+import { eventToast, MAP_NOTE, mountCamera, resultTapCloses, walkThings, type CameraState } from '../../../src/ui/fp/camera.ts'
 import { mountRescanGuide } from '../../../src/ui/fp/rescan-guide.ts'
 import { CAMERA_COPY, contextText, thingsLabel, timerLabel, timerText } from '../../../src/ui/fp/camera-copy.ts'
 import { canonicalRoom } from '../../../src/ui/fp/footprint-rooms.ts'
@@ -65,6 +66,7 @@ test('the coach\'s sentences are the design\'s, each ending with a period', () =
   assert.equal(COACH_COPY.loading, 'Getting the camera ready. The first time can take a minute.')
   assert.equal(COACH_COPY.complete, 'Looks complete. Finish when you\'re ready.')
   assert.equal(notReachingText('beta-red'), 'Photos for 3D aren\'t reaching beta-red. Check the connection.')
+  assert.equal(notReachingText('beta-red', true), 'Photos for 3D aren\'t reaching beta-red. Sign in after the walk.')
   assert.equal(gapText('left'), 'The floor to your left isn\'t covered yet.')
   assert.equal(gapText('right'), 'The floor to your right isn\'t covered yet.')
   assert.equal(gapText('ahead'), 'The floor ahead isn\'t covered yet.')
@@ -111,6 +113,7 @@ test('section 5\'s order, highest first', () => {
   assert.equal(said({ driftRisk: 'high', catchingUp: true }), COACH_COPY.slowDown)
   assert.equal(said({ catchingUp: true, notReaching: true }), COACH_COPY.catchingUp)
   assert.equal(said({ notReaching: true, walkMs: COACH_LONG_WALK_MS }), notReachingText('beta-red'))
+  assert.equal(said({ notReaching: 'sign-in', walkMs: COACH_LONG_WALK_MS }), notReachingText('beta-red', true))
   assert.equal(said({ walkMs: COACH_LONG_WALK_MS, reflective: true }), COACH_COPY.longWalk)
   assert.equal(said({ verdict: 'needs-review', gap: 'left', reflective: true }), gapText('left'))
   assert.equal(said({ reflective: true, lighting: 'dim' }), COACH_COPY.mirrors)
@@ -317,6 +320,40 @@ test('a frame sent while the back-off of an earlier failure lasts does not start
   watch.observe(streamer({ sent: 4, failed: 1, offline: true }), 2_000)
   assert.equal(watch.state(2_000 + SENDING_STALL_MS, true), 'sending')
   assert.equal(watch.away(true), false, 'the server took a frame')
+})
+
+test('a login in front of the server is told from a server that is away: it is asked once each time the server goes quiet', async () => {
+  const asked: Array<(asks: boolean) => void> = []
+  const watch = new SendingWatch(() => new Promise((answer) => { asked.push(answer) }))
+  const now = () => [watch.away(true), watch.signIn]
+  const answer = async (index: number, asks: boolean): Promise<void> => {
+    asked[index]!(asks)
+    await new Promise((done) => { setImmediate(done) })
+  }
+  watch.observe(streamer({ sent: 3 }), 0)
+  assert.equal(asked.length, 0, 'nothing to ask about while photos go')
+  watch.observe(streamer({ sent: 3, offline: true }), 1_000)
+  watch.observe(streamer({ sent: 3, offline: true }), 9_000)
+  assert.equal(asked.length, 1)
+  assert.deepEqual(now(), [true, false], 'until the login has answered')
+  await answer(0, true)
+  assert.deepEqual(now(), ['sign-in', true])
+  assert.equal(watch.state(1_000 + SENDING_STALL_MS, true), 'not-sending')
+  assert.equal(watch.away(false), true, 'with no connection there is none to sign in over')
+  watch.observe(streamer({ sent: 4 }), 20_000)
+  assert.deepEqual(now(), [false, false], 'after a sign-in photos go again')
+
+  // What it answers about one silence says nothing of the next.
+  watch.observe(streamer({ sent: 4, offline: true }), 30_000)
+  watch.observe(streamer({ sent: 5 }), 31_000)
+  watch.observe(streamer({ sent: 5, offline: true }), 40_000)
+  await answer(1, true)
+  assert.deepEqual(now(), [true, false])
+  await answer(2, false)
+  assert.deepEqual(now(), [true, false])
+  watch.serverChanged()
+  watch.observe(streamer({ sent: 5, signInNeeded: true }), 50_000)
+  assert.deepEqual([watch.state(50_000, true), watch.away(true), watch.signIn], ['not-sending', 'sign-in', true], 'the server\'s own refusal')
 })
 
 test('time the phone spends offline is not counted against the server', () => {
@@ -942,4 +979,35 @@ test('a new measured surface immediately replaces Ready in the shared coach and 
   assert.equal(q('#room-sweep-hint').textContent, photos.framingHint)
   assert.ok(!q('#stop-scan-btn').classList.contains('is-ready'))
   assert.equal(said({ ...ready, photos, lostSustained: true }), COACH_COPY.lostPlace)
+})
+
+test("a photo's result says tap to dismiss in its header and any tap on it closes it; a server action's keeps taps in its body", () => {
+  const { doc, q } = mounted()
+  const result = q('#infer-dialog')
+  const hint = q('#infer-dialog-hint')
+  assert.equal(hint.textContent, 'tap to dismiss')
+  assert.equal(hint.parentNode, q('#infer-dialog-header'), 'in the header, not at the end of the scrolling list')
+  assert.ok(!shown(hint), 'hidden until a photo shows its result')
+  const body = q('#infer-dialog-body')
+  const row = doc.createElement('div')
+  body.append(row)
+  const closes = (target: FakeElement) => resultTapCloses(result as unknown as Element, target as unknown as EventTarget)
+
+  // A server action's result: a tap in the body is for reading it.
+  assert.equal(closes(row), false)
+  assert.equal(closes(q('#infer-dialog-title')), true)
+  // A photo's result: the hint shows and a tap anywhere on the card closes it, its rows included.
+  ;(hint as unknown as { hidden: boolean }).hidden = false
+  assert.equal(closes(row), true)
+  assert.equal(closes(body), true)
+  assert.equal(closes(q('#infer-dialog-title')), true)
+})
+
+test('the photo result shows its hint and a server action hides it; neither writes it into the scrolling list', () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  const fn = (name: string) => main.slice(main.indexOf(`function ${name}(`), main.indexOf('\n}\n', main.indexOf(`function ${name}(`)))
+  assert.match(fn('showInferDialog'), /const hint = document\.getElementById\('infer-dialog-hint'\)\s*if \(hint\) hint\.hidden = false/)
+  assert.doesNotMatch(fn('showInferDialog'), /'scan-signal-hint'|appendChild\(hint\)/)
+  assert.match(fn('showProcessingResult'), /const hint = document\.getElementById\('infer-dialog-hint'\)\s*if \(hint\) hint\.hidden = true/)
+  assert.match(fn('mountCameraHud'), /dialog\?\.addEventListener\('click', event => \{\s*if \(resultTapCloses\(dialog, event\.target\)\) hideInferDialog\(\)/)
 })

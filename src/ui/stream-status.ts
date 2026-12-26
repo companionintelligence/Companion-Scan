@@ -13,7 +13,11 @@ export function startRefusedNotice(status: Pick<StreamerStatus, 'startRefused'>)
   return status.startRefused ? '⚠ Camera frames are not being sent\n• Sign in, then turn on Photos for 3D under More' : null
 }
 
-/** What turning on Photos for 3D says when the start failed. Null for a refused sign-in: the status has said what to do. */
-export function startFailedNotice(error: unknown): string | null {
+/**
+ * What turning on Photos for 3D says when the start failed. Null for a refused sign-in: the status has said what to do.
+ * `loginAsks`: a login in front of the server turned it away, which the stream takes for no answer.
+ */
+export function startFailedNotice(error: unknown, loginAsks = false): string | null {
+  if (loginAsks) return startRefusedNotice({ startRefused: true })
   return error instanceof SignInRequiredError ? null : '✕ Streaming failed\n• Is the server up?'
 }

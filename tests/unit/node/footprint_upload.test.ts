@@ -153,6 +153,7 @@ function rig(options: RigOptions = {}): Rig {
     canWalk: () => options.canWalk ?? true,
     place: () => (options.place === undefined ? HOME : options.place),
     pickPlace: async () => WORKSHOP,
+    signIn: (done) => done(),
     target: async (place, name): Promise<SaveTarget | null> => {
       r.targets.push({ place, name })
       await held

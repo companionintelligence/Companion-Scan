@@ -4,6 +4,7 @@
  */
 import { UPLOAD_RESULT_NOTE } from '../../capture/upload-expectation.ts'
 import { savedWhen } from './finish-copy.ts'
+import { serverProblemText } from './problem-copy.ts'
 import { isItA } from './walk-copy.ts'
 
 export const ROOM_COPY = {
@@ -159,6 +160,12 @@ export function cantRead(server: string, fromLastVisit = false): string {
   return fromLastVisit
     ? `Can't reach ${server} now. What you see is from your last visit and may have changed. Notes and what it can make show when it's back.`
     : `Can't reach ${server} now. Its things, notes and what it can make show when it's back.`
+}
+
+/** Ours: cantRead, where the server asks for a sign-in first. */
+export function signInToRead(server: string, fromLastVisit = false): string {
+  const asks = serverProblemText({ kind: 'sign-in' }, server)
+  return `${asks} ${fromLastVisit ? 'What you see is from your last visit and may have changed.' : "This room's things and notes show once you do."}`
 }
 
 /** Ours: a change a server refused. */

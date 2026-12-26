@@ -184,6 +184,19 @@ test.describe('editor stitching tools', () => {
     expect(await leaveGuardAsks(page)).toBe(false)
   })
 
+  test('changing panels keeps a desktop move pending until Save or Discard', async ({ page }) => {
+    await openOnScan(page)
+    await typeInto(page, 'stitch-x', '50')
+    expect((await stitchState(page))?.unsaved).toBe(true)
+    await openEditorTab(page, 'scans')
+    await page.locator(`.scan-item[data-filename="${filename}"]`).click()
+    await expect.poll(async () => (await stitchState(page))?.unsavedCount).toBe(1)
+    expect(await leaveGuardAsks(page)).toBe(true)
+    await page.getByRole('button', { name: 'Discard', exact: true }).click()
+    await expect.poll(async () => (await stitchState(page))?.unsavedCount).toBe(0)
+    expect(await leaveGuardAsks(page)).toBe(false)
+  })
+
   test('a move by numbers is flagged until it is saved, survives a reload, and resets to the calibrated placement', async ({ page, request }) => {
     const start = await scanRow(request)
     const calibrated = start.calibratedLocalToWorld

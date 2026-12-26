@@ -311,10 +311,9 @@ scheme.
 
 ### Signing
 
-**Desktop Build** with `sign` on signs from the GitHub environment `desktop-signing`, in two jobs
-that build nothing themselves. Create that environment first, with a required reviewer and `main`
+**Desktop Build** with `sign` on signs from the GitHub environment `desktop-signing`, in isolated signing jobs. Create that environment first, with a required reviewer and `main`
 as its only deployment branch: GitHub creates a missing one on first use, with no protection.
-A platform whose secrets are missing stays unsigned, and its job says which are missing.
+Missing required credentials fail the requested signing job.
 
 - **macOS**: `APPLE_CERTIFICATE` (base64 of a "Developer ID Application" `.p12`) and
   `APPLE_CERTIFICATE_PASSWORD` sign the app, its splat solver included, with the hardened
@@ -335,9 +334,20 @@ A platform whose secrets are missing stays unsigned, and its job says which are 
   `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_SIGNING_ENDPOINT`,
   `AZURE_SIGNING_ACCOUNT` and `AZURE_CERTIFICATE_PROFILE`. The Entra app needs a federated
   credential for this repository's `desktop-signing` environment, and the signer role on the
-  certificate profile. The setup `.exe` and the `.msi` are signed; the program inside them is
-  not.
+  certificate profile. The workflow signs the program first. A separate runner without signing credentials bundles that exact file and the offline WebView2 installer. The final signing job signs the installers. A fresh Windows runner checks installed executable signatures and exercises launch and removal for each installer.
 - **Linux**: the deb and rpm are not signed.
+
+### Mac App Store
+
+Use the universal application from the build job on a Mac with the distribution identities installed.
+Set `MAS_APP_IDENTITY`, `MAS_INSTALLER_IDENTITY`, `MAS_TEAM_ID` and a fresh `MAS_BUILD` from App Store Connect.
+Run the following from the repository root.
+
+```sh
+bash scripts/native/package-mac-store.sh "Companion Scan Editor.app" distribution.provisionprofile Editor.pkg
+```
+
+The Editor uses outgoing connections for Scan, incoming connections for phone pairing and file access for imports and exports. The local solver inherits its sandbox. Validate the signed package with Apple and test those operations on both architectures before submission. This command creates a local package only. The Developer ID disk image remains a separate distribution.
 
 ## Gates
 

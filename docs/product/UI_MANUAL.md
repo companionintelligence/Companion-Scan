@@ -80,7 +80,7 @@ action.
 | Control | What it does | Source |
 |---|---|---|
 | **Start AR** button | Resolves the boot sequence: synchronously calls `DeviceOrientationEvent/DeviceMotionEvent.requestPermission()` (Safari requires this inside a real click handler with **no awaits before it**), removes the start screen, then starts the AR provider. | `src/main.ts:448-466`; rationale comment at `index.html:1106` and `src/main.ts:443-446` |
-| **`#ar-help` hint** (hidden by default) | Populated and revealed only when no AR runtime is available — per-platform guidance (Safari/HelloXR on iOS, Chrome+ARCore on Android, "open on a phone" on desktop). | `src/main.ts:625-639`, markup `index.html:1116` |
+| **`#ar-help` hint** (hidden by default) | Populated and revealed when no AR runtime is available, with per-platform guidance (Safari/HelloXR on iOS, Chrome+ARCore on Android, "open on a phone" on desktop). A computer's browser gets the "open on a phone" line even when its engine loads (`showPhoneAdvice` in `src/main.ts`). | `src/main.ts:625-639`, markup `index.html:1116` |
 
 ### Scans on your server
 
@@ -202,7 +202,7 @@ like a camera shutter (`#capture-btn`, `index.html:1194`, CSS `121-153`).
 | Tap → `doCapture()`: waits up to 2.5 s for tracking, grabs the next camera frame, runs quality analysis, and frees the shutter. Then, one photo at a time, it sends the JPEG to `/infer` (or the WebGPU worker), resolves detections into world space from where the photo was taken, merges them into the store, shows the latest-scan dialog when auto-capture is off, and queues an autosave. | `src/main.ts` (`doCapture`) |
 | While busy: `.busy` class → 50 % opacity, pointer-events off, plus `aria-busy`/`aria-disabled`. Re-entrant taps get "Capture already processing...". | CSS `index.html:150-153`, `src/main.ts:201-207,641-647` |
 | During auto-capture inference a mint ring pulses around it (`.auto-busy::after`). | CSS `index.html:254-266`, toggled `src/main.ts:395-397` |
-| Failures map typed `InferServerError` codes to actionable copy: timeout → "Server took too long", network → `Can't reach <server>` with "Check Tailscale is on" for a tailnet address that gave no answer at all and "Check that it's running" for any other or when a proxy in front of it answered 502 (`tests/unit/node/server_not_answering.test.ts`) / "You are offline", model-loading → "retry in a few seconds", unavailable → "try WebGPU in the panel". | `src/main.ts:288-315` |
+| Failures map typed `InferServerError` codes to actionable copy: timeout → "Server took too long", network → `Can't reach <server>` with "Check Tailscale is on" for a tailnet address that gave no answer at all and "Check that it's running" for any other or when a proxy in front of it answered 502 (`tests/unit/node/server_not_answering.test.ts`) / "You are offline" / in an app, `<server> asks you to sign in again` when a login in front of the server turned the photo away (`tests/mock-walk-hub-login.spec.ts`), model-loading → "retry in a few seconds", unavailable → "try WebGPU in the panel". | `src/main.ts:288-315` |
 
 ### Design intent
 

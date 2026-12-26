@@ -14,8 +14,7 @@ import { addAccessToken } from '../../shared/access-token.ts'
 import { apiBase, apiCredentials, isCapacitorShell, isNativeShell, needsShellFetch } from '../../shared/api-base.ts'
 import { MOST_SHARED_BYTES, saveFile } from '../../shared/save-file.ts'
 import { signedMediaUrl } from '../../shared/url-token.ts'
-import { loginAsks } from '../server-setting.ts'
-import { serverProblemText } from './problem-copy.ts'
+import { failureText, signInAsked } from './failure-text.ts'
 import { cantReach, DOWNLOAD_COPY, fileFailed, SHARE_COPY } from './share-copy.ts'
 import { serverName } from './sign-in-page.ts'
 import { showToast, type ToastHandle, type ToastOptions } from './toast.ts'
@@ -73,8 +72,7 @@ export async function downloadFile(doc: Document, path: string, options: Downloa
   const waiting = say({ message: DOWNLOAD_COPY.preparing, stays: true, action: { label: SHARE_COPY.cancel, run: () => stop.abort() } })
   const most = isCapacitorShell() ? MOST_SHARED_BYTES : MOST_SAVED_BYTES
   const failed = async (status: number): Promise<void> => {
-    const asks = status === 401 || await loginAsks(status)
-    say({ message: asks ? serverProblemText({ kind: 'sign-in' }, server) : status ? fileFailed(server) : cantReach(server), kind: 'err' })
+    say({ message: status === 401 ? signInAsked() : await failureText(status, status ? fileFailed(server) : cantReach(server)), kind: 'err' })
   }
   try {
     const file = await readFile(addAccessToken(path, memberToken(path, options.token)), most, stop.signal)

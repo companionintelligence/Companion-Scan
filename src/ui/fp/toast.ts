@@ -16,7 +16,7 @@
  * to the page's live region, for the time it has left.
  */
 import type { LucideName } from '../icons.ts'
-import { overArSession } from '../top-layer.ts'
+import { overArSession, topDialog } from '../top-layer.ts'
 import { h, iconEl } from './dom.ts'
 
 export type ToastKind = 'ok' | 'info' | 'warn' | 'err' | 'plain'
@@ -94,12 +94,6 @@ function pinnedHeight(doc: Document, block: Element | null): number | null {
     height = view.innerHeight - top
   }
   return height > 0 ? Math.round(height) : null
-}
-
-/** The open dialog on top, which makes everything outside it inert. Null with none. */
-function topDialog(doc: Document): HTMLDialogElement | null {
-  const open = doc.querySelectorAll<HTMLDialogElement>('dialog[open]:not(.is-closing)')
-  return open.length > 0 ? open[open.length - 1]! : null
 }
 
 /** The live region a toast goes in: its own child of `within`, the open dialog on top or the page's body. */

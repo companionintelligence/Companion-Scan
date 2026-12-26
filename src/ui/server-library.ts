@@ -20,6 +20,7 @@ import type { Project, ScanManifest, WorldJob, WorldProject } from '../world/typ
 import { canEditPlace, UNASSIGNED_PLACE_ID } from '../project/place-list.ts'
 import { readInventory, type InventoryThing } from '../project/room-model.ts'
 import { readRoomTiles, type RoomTiles } from '../project/room-plan.ts'
+import { loginAsks } from './server-setting.ts'
 
 /** The Place the server files scans under when none was chosen (`DEFAULT_PROJECT` in server/main.ts). */
 export const UNASSIGNED_PLACE = UNASSIGNED_PLACE_ID
@@ -300,11 +301,13 @@ async function signInProblem(fetchFn: typeof fetch): Promise<'sign-in' | 'closed
 }
 
 async function readJson(fetchFn: typeof fetch, path: string): Promise<Read<unknown>> {
+  const silent = AbortSignal.timeout(TIMEOUT_MS)
   let res: Response
   try {
-    res = await fetchFn(apiUrl(path), { credentials: apiCredentials(), cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT_MS) })
+    res = await fetchFn(apiUrl(path), { credentials: apiCredentials(), cache: 'no-store', signal: silent })
   } catch {
-    return { ok: false, problem: 'offline' }
+    // A login in front of the server answers at once, so there is none to ask about where nothing did in all that time.
+    return { ok: false, problem: !silent.aborted && await loginAsks(0) ? 'sign-in' : 'offline' }
   }
   if (res.status === 401) return { ok: false, problem: await signInProblem(fetchFn) }
   if (res.status === 403) return { ok: false, problem: 'refused' }

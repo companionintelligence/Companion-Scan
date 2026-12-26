@@ -6,38 +6,68 @@
  * unless someone switches it on. The first tests are each row of those two switches, both ways in: a typed address, and
  * the Companion Account. The apps' own sheets and forms run in a fake DOM (tests/support/fake-dom.ts) against a stand-in
  * for the login, the server and the Portal (tests/support/hub-login.ts). Then Settings: what it says of the server and the
- * account in an app and in a browser on the server's own site. The last test is what a phone does once it has connected,
- * with both switches at their defaults: it saves, lists and opens a scan on the real server/main.ts, behind the same
- * stand-in login. The editor's own requests are in editor_hub_login.test.ts.
+ * account in an app and in a browser on the server's own site. Then the app's other screens once that sign-in has ended.
+ * The last test is what a phone does once it has connected, with both switches at their defaults: it saves, lists and opens
+ * a scan on the real server/main.ts, behind the same stand-in login. The editor's own requests are in
+ * editor_hub_login.test.ts.
  *
  * Every address, name and token is made up. Run: node --no-warnings --test tests/unit/node/footprint_hub_login.test.ts
  */
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdir } from 'node:fs/promises'
+import { registerHooks } from 'node:module'
+import { ingestBody, readIngestAnswer, type IngestAnswer, type IngestRequest } from '../../../src/capture/ingest-send.ts'
+import { KeyframeSessionLedger } from '../../../src/capture/keyframe-consent.ts'
 import { destinationFetch, sendScan } from '../../../src/capture/scan-outbox-page.ts'
 import { PLACE_ACCESS_ENDED } from '../../../src/shared/place-access.ts'
+import { addPhotos, beginSweep, createStationCapture, endSweep, nextSpot, skipDistance } from '../../../src/capture/station-capture.ts'
+import { newSpotKey, tripodMetaOf } from '../../../src/capture/tripod-persistence.ts'
 import { createPageUploadQueue, RETRY_HELD_EVENT, type QueuedRequest } from '../../../src/page-upload-queue.ts'
 import { serverProblem } from '../../../src/project/server-problem.ts'
+import { requestRoom, RoomError } from '../../../src/project/shared-room.ts'
 import { apiBase, apiUrl, isNativeShell, saveServerAddress, shellSessionToken } from '../../../src/shared/api-base.ts'
 import { lookAgain, savePortalAddress } from '../../../src/shared/portal-device-sign-in.ts'
-import { dropPortalSession, portalSession } from '../../../src/shared/portal-session.ts'
+import { dropPortalSession, keepPortalSession, portalSession } from '../../../src/shared/portal-session.ts'
 import { startDestination } from '../../../src/shared/scan-destination.ts'
 import { refreshAccountState } from '../../../src/ui/account-chip.ts'
 import { ADDRESS_COPY, openAddressSheet, openFirstRun } from '../../../src/ui/fp/first-run.ts'
+import { createHomeScreen, type HomeScreen } from '../../../src/ui/fp/home-screen.ts'
+import type { Home } from '../../../src/ui/fp/home.ts'
+import { cantRead } from '../../../src/ui/fp/room-copy.ts'
 import { openSettingsScreen, signInAgain } from '../../../src/ui/fp/settings-screen.ts'
+import { accessSignIn, cantReach } from '../../../src/ui/fp/share-copy.ts'
+import type { ShareHost } from '../../../src/ui/fp/share.ts'
 import { openSharedRoom } from '../../../src/ui/fp/shared-room.ts'
 import { SIGN_IN_COPY } from '../../../src/ui/fp/sign-in-page.ts'
+import { notAnswering } from '../../../src/ui/fp/tripod-copy.ts'
+import { openTripodPage } from '../../../src/ui/fp/tripod.ts'
+import { noAnswer } from '../../../src/ui/fp/upload-copy.ts'
+import { openUploadPage } from '../../../src/ui/fp/upload-page.ts'
 import { renderFtueStatus } from '../../../src/ui/ftue-status.ts'
 import { signInOffered } from '../../../src/ui/help-page.ts'
+import { settingsPhotos } from '../../../src/ui/keyframe-consent-ui.ts'
 import { PHONE_CODE_LABEL, SCAN_QR_LABEL } from '../../../src/ui/pair-entry.ts'
 import { openPortalSignIn } from '../../../src/ui/portal-sign-in-dialog.ts'
 import { showQueueNotice } from '../../../src/ui/queue-notice.ts'
-import { readPlaceWorld } from '../../../src/ui/server-library.ts'
+import { readPlaces, readPlaceWorld } from '../../../src/ui/server-library.ts'
 import { CHECK_TEXT, checkServer, mountServerForm } from '../../../src/ui/server-setting.ts'
+import type { Project } from '../../../src/world/types.ts'
 import { startServer } from '../server/server_core_harness.ts'
-import { asDocument, type FakeDocument, type FakeElement } from '../../support/fake-dom.ts'
+import { asDocument, FakeEvent, type FakeDocument, type FakeElement } from '../../support/fake-dom.ts'
 import { approve, connectWithAccount, labels, nodeFetch, open, PORTAL, press, SCAN, settle, standInScan, TOKEN, world, type Scan, type Setting } from '../../support/hub-login.ts'
+
+// Share's codes sit on the vendored QR encoder, which Node cannot strip. No test here reads a code.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === '../qr-code.ts' && context.parentURL?.endsWith('/src/ui/fp/code-plate.ts')) {
+      return { url: 'data:text/javascript,' + encodeURIComponent('export function qrCodeSvg() { return "" }'), shortCircuit: true }
+    }
+    return nextResolve(specifier, context)
+  },
+})
+const { openShare } = await import('../../../src/ui/fp/share.ts')
+const { openAskPage } = await import('../../../src/ui/fp/ask-ai.ts')
 
 /** What a phone or a headset shows once Connect is pressed on a typed address. */
 interface Shown { connected: string | null, title: string, error: string | null, text: string, buttons: string[] }
@@ -565,6 +595,211 @@ test('a browser whose session at the Hub has ended: Help and Check capture setup
   await settle()
   assert.deepEqual(world.went, ['reload'])
 })
+
+// ── A sign-in that ends later: the screens that would say that the server can't be reached ───────────────────────────
+
+const APPS = ['android', 'ios', 'desktop'] as const
+const ASKS = 'scan asks you to sign in again.'
+const HOME = { projectId: 'p-home', name: 'Home', areas: [{ areaId: 'a-hall', name: 'Hall', kind: 'room' }] } as unknown as Project
+
+/** Why nothing comes back from Scan: the app has no sign-in left, the Hub no longer takes the one it has, or Scan is away. */
+type Fault = 'gone' | 'stale' | 'away'
+const ENDED = ['gone', 'stale'] as const
+
+async function setFault(fault: Fault): Promise<void> {
+  if (fault === 'gone') await dropPortalSession()
+  if (fault === 'stale') assert.ok(await keepPortalSession({ ...portalSession()!, accessToken: 'made-up-old-token' }))
+  world.scanAway = fault === 'away'
+}
+
+/** An app that was connected to Scan behind the Hub's login, until `fault`. */
+async function until(fault: Fault, app: Setting['app'], scan?: Scan): Promise<FakeDocument> {
+  const doc = await connectedBefore({ login: true, signIn: false, app, ...(scan ? { scan } : {}) })
+  await setFault(fault)
+  return doc
+}
+
+const nothing = (): void => undefined
+
+/** What an open page does with its Sign in, as src/main.ts gives it: behind a login in front, the account alone. */
+const signInOver = (doc: FakeDocument) => (done: () => void = nothing): void => signInAgain(asDocument(doc), done, true)
+
+const homeOver = (doc: FakeDocument): HomeScreen => {
+  const screen: HomeScreen = createHomeScreen({
+    doc: asDocument(doc),
+    home: { update: nothing, drawFloors: nothing, notice: nothing } as unknown as Home,
+    selected: () => HOME, select: nothing, noServer: () => false,
+    server: () => ({ online: true, addressCanChange: true, address: SCAN }), checkServer: () => checkServer(SCAN),
+    live: () => true, rebuilds: async () => 'unknown', serverName: () => 'scan', waiting: async () => [],
+    sendNewPlace: async () => null, patch: async () => null, putPlace: async () => null, remove: async () => null,
+    openEditor: nothing, headset: async () => false,
+    signIn: (redirected) => signInAgain(asDocument(doc), () => { void screen.refresh() }, redirected),
+  })
+  return screen
+}
+
+/** The room's page, as Home opens it once it has read the server. */
+async function openRoom(doc: FakeDocument): Promise<FakeElement> {
+  const screen = homeOver(doc)
+  await screen.refresh()
+  screen.openRoom(screen.rooms()[0]!)
+  await settle()
+  return top(doc)
+}
+
+const shareHost = (doc: FakeDocument): ShareHost => ({
+  projectId: HOME.projectId, placeName: 'Home', serverName: 'scan', serverUrl: SCAN, scanId: null, canEdit: true, token: '',
+  request: (method, path, body) => fetch(apiUrl(path), { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }).catch(() => null),
+  signIn: signInOver(doc),
+})
+
+/** What stands in the links' place on the Share sheet. Its other card is there too, hidden. */
+async function openShareSheet(doc: FakeDocument): Promise<FakeElement> {
+  openShare(asDocument(doc), shareHost(doc))
+  await settle()
+  const cards = doc.getElementById('share-sheet')!.querySelectorAll('.fp-error').filter((card) => !(card as unknown as HTMLElement).hidden)
+  assert.equal(cards.length, 1)
+  return cards[0]!
+}
+
+async function openAsk(doc: FakeDocument): Promise<FakeElement> {
+  openAskPage(asDocument(doc), shareHost(doc))
+  await settle()
+  return doc.getElementById('ask-page')!
+}
+
+/** How Tripod, Video and Photos send: the stand-in has no XMLHttpRequest, so the page's fetch goes in its place. */
+const sending = (doc: FakeDocument) => ({
+  serverName: () => 'scan', canBuild: () => true, place: () => HOME, pickPlace: async () => null,
+  target: async () => ({ place: HOME, areaId: 'a-hall' }),
+  send: (request: IngestRequest) => ({
+    answer: fetch(apiUrl(request.route), { method: 'POST', body: ingestBody(request) }).then(
+      async (response) => readIngestAnswer(response.status, await response.text()),
+      (): IngestAnswer => ({ kind: 'not-answering', status: 0, reached: false, error: null }),
+    ),
+    cancel: nothing,
+  }),
+  signIn: signInOver(doc),
+})
+
+const tap = async (doc: FakeDocument, id: string): Promise<void> => {
+  const button = doc.getElementById(id)
+  assert.ok(button, `#${id} is on the page`)
+  button.click()
+  await settle()
+}
+
+/** Video with a video chosen, its room named and Send pressed. */
+async function sendVideo(doc: FakeDocument): Promise<FakeElement> {
+  openUploadPage(asDocument(doc), { ...sending(doc), kind: 'video', canWalk: () => true, sent: nothing })
+  await tap(doc, 'upload-choose')
+  const picker = doc.body.querySelectorAll('input').find((input) => (input as unknown as HTMLInputElement).type === 'file')!
+  Object.assign(picker, { files: [new File(['film'], 'hall.mp4', { type: 'video/mp4' })] })
+  picker.dispatchEvent(new FakeEvent('change'))
+  await settle()
+  await tap(doc, 'upload-send')
+  const name = doc.getElementById('upload-room-name')!
+  name.value = 'Hall'
+  name.dispatchEvent(new FakeEvent('input', { bubbles: true }))
+  await tap(doc, 'upload-saves-done')
+  return doc.getElementById('upload')!
+}
+
+/** Tripod with a kept capture of three spots, the fewest it sends, and Send pressed. */
+async function sendTripod(doc: FakeDocument): Promise<FakeElement> {
+  const photos = (): File[] => Array.from({ length: 4 }, (_, i) => new File([`photo ${i}`], `p${i}.jpg`, { type: 'image/jpeg' }))
+  const keys = [0, 1, 2].map((spot) => newSpotKey(1, spot))
+  const state = keys.reduce((so, _, spot) => endSweep(addPhotos(beginSweep(spot ? nextSpot(so) : so), 4)), createStationCapture())
+  openTripodPage(asDocument(doc), {
+    ...sending(doc),
+    camera: () => ({ aim: async () => null, start: async () => null, stop: nothing, isRunning: false }),
+    store: {
+      load: async () => ({ meta: tripodMetaOf(skipDistance(state), keys, 5, { roomName: 'Hall', projectId: null }), banks: keys.map((id) => ({ id, files: photos() })) }),
+      save: async () => true, deleteSpot: async () => undefined, clear: async () => undefined,
+    },
+    later: nothing, sent: nothing, seen: { get: () => true, set: nothing },
+  } as Parameters<typeof openTripodPage>[1])
+  await settle()
+  await tap(doc, 'tripod-send')
+  return doc.getElementById('tripod')!
+}
+
+/** The screens with a button for it, and what each says of a server that is really away. */
+const WITH_A_BUTTON = [
+  { name: 'a room\'s page', show: openRoom, away: cantRead('scan'), asks: 'room-page-signed-out', then: 'room-page-look' },
+  // Share closes before the sign-in opens, so nothing is behind it.
+  { name: 'Share', show: openShareSheet, away: cantReach('scan') },
+  { name: 'Video', show: sendVideo, away: noAnswer('scan'), asks: 'upload-sign-in', then: 'upload-send' },
+  { name: 'Tripod', show: sendTripod, away: notAnswering('scan'), asks: 'tripod-sign-in', then: 'tripod-send' },
+]
+
+for (const app of APPS) {
+  for (const { name, show, away, asks, then } of WITH_A_BUTTON) {
+    test(`${app}, a Hub with both defaults, ${name}: it asks for a sign-in that works, and says that the server is away only when it is`, async () => {
+      for (const fault of ENDED) {
+        // Only an account whose fresh list still includes Home may reopen Hall.
+        const scan = show === openRoom ? standInScan(false, { '/projects': () => Response.json([HOME]) }) : undefined
+        const doc = await until(fault, app, scan)
+        const screen = await show(doc)
+        assert.ok(screen.textContent.includes(ASKS), `${fault}: ${screen.textContent}`)
+        assert.ok(!screen.textContent.includes(away.split('.')[0]!), `${fault}: ${screen.textContent}`)
+        press(screen, 'Sign in')
+        await settle()
+        const signIn = doc.body.querySelector('.fp-server-sign-in')
+        assert.ok(signIn, 'the sign-in opens')
+        assert.deepEqual(labels(signIn), [SIGN_IN_COPY.title, SIGN_IN_COPY.cancel], 'with the account alone, which that login lets through')
+        if (!asks) continue
+        await approve()
+        press(signIn, SIGN_IN_COPY.title)
+        await settle(() => doc.body.querySelector('.fp-found') !== null)
+        press(doc.body.querySelector('.fp-found')!, SIGN_IN_COPY.connect)
+        await settle(() => doc.getElementById(asks) === null)
+        assert.equal(doc.getElementById(asks), null, `${fault}: it asks no longer`)
+        assert.ok(doc.getElementById(then), 'and goes on where it was')
+      }
+      const screen = await show(await until('away', app))
+      assert.ok(screen.textContent.includes(away), screen.textContent)
+      assert.ok(!labels(screen).includes('Sign in'), labels(screen).join(', '))
+      assert.deepEqual(world.strayed, [])
+    })
+  }
+
+  test(`${app}, a Hub with both defaults, Ask an AI: an assistant can't pass the login, signed in or not, and the server is there`, async () => {
+    for (const fault of [null, ...ENDED]) {
+      const doc = await connectedBefore({ login: true, signIn: false, app })
+      if (fault) await setFault(fault)
+      const page = await openAsk(doc)
+      assert.ok(page.textContent.includes(accessSignIn('scan')), `${fault}: ${page.textContent}`)
+      assert.ok(!page.textContent.includes(cantReach('scan')))
+      // It is asked as an assistant would ask: the app's own sign-in would hide the login.
+      assert.deepEqual(world.asked.filter((one) => one.path === '/api/mcp' && one.token !== null), [])
+    }
+    const page = await openAsk(await until('away', app))
+    assert.ok(page.textContent.includes(cantReach('scan')), page.textContent)
+    assert.deepEqual(world.strayed, [])
+  })
+
+  test(`${app}, a Hub with both defaults, requests with no page of their own: a login that asks for a sign-in is not a server that is away`, async () => {
+    const join = () => requestRoom({ kind: 'join', code: '00123456' }, SCAN, new AbortController().signal)
+    const reason = (expected: string) => (error: unknown) => error instanceof RoomError && error.reason === expected
+    const sent = 'sess-11111111-1111-4111-8111-111111111111'
+    for (const fault of ENDED) {
+      await until(fault, app)
+      assert.deepEqual(await readPlaces(), { ok: false, problem: 'sign-in' }, fault)
+      assert.deepEqual(await readPlaceWorld(HOME.projectId), { ok: false, problem: 'sign-in' }, fault)
+      await assert.rejects(join(), reason('sign-in'), fault)
+      new KeyframeSessionLedger().add(sent)
+      assert.equal(await settingsPhotos().deleteSent(), 'Your server asks you to sign in again. Nothing more was deleted.', fault)
+      assert.equal(settingsPhotos().walks, 1, 'and it can be asked for again')
+    }
+    await until('away', app)
+    assert.deepEqual(await readPlaces(), { ok: false, problem: 'offline' })
+    assert.deepEqual(await readPlaceWorld(HOME.projectId), { ok: false, problem: 'offline' })
+    await assert.rejects(join(), reason('offline'))
+    new KeyframeSessionLedger().add(sent)
+    assert.equal(await settingsPhotos().deleteSent(), 'Could not reach your server. Nothing more was deleted.')
+  })
+}
 
 /** A binary glTF whose scene is empty: enough for a server to hold a scan of. */
 function emptyGlb(): Uint8Array {

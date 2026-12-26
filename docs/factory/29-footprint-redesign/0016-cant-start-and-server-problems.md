@@ -73,7 +73,8 @@ if it was never asked for.
   server is the page's own, so there it is Not answering.
 - **Sign-in ended** too when `checkServer` says `redirected`, asked in the same case: a Companion Hub's login is in front
   of the server. From an app it takes the Companion Account alone, which Sign in then offers. In a browser Sign in loads
-  the page again, and the login answers (`tests/unit/node/footprint_hub_login.test.ts`).
+  the page again, and the login answers (`tests/unit/node/footprint_hub_login.test.ts`). An app's other pages look for that
+  login too before they say that the server can't be reached (`loginAsks` in `src/ui/server-setting.ts`).
 - **Waiting to send**: scans in the outbox while none is being sent. Send now tries them all (`outbox.flush('retry')`).
 - **Job failed** in Make more: the pill "Didn't build", the reason in words and the fix. `jobProblem` reads the message:
   one that says the walk's photos are missing or too few (the server's and SplatKit's own words, held to their sources by
