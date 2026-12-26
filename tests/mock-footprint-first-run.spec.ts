@@ -531,6 +531,44 @@ test.describe('the first run', () => {
     expect(await stored(page, SCAN_SERVER_KEY)).toBeNull()
   })
 
+  test('signing in from a refused video keeps Connect open and leaves the old selection behind', async ({ page }) => {
+    await androidApp(page, { [SCAN_SERVER_KEY]: ORIGIN, [SHELL_SESSION_KEY]: 'old-sign-in', [ONBOARDING_KEY]: '1' })
+    await scanServer(page)
+    await hubLogin(page)
+    const approval = await portal(page)
+    const home = { projectId: 'home', name: 'Home', floors: [], areas: [{ areaId: 'kitchen', name: 'Kitchen', kind: 'room' }], createdAt: 1, updatedAt: 1, revision: 1 }
+    await page.route(`${ORIGIN}/projects`, (route) => answer(route, 200, [home]))
+    await page.route(`${ORIGIN}/projects/home`, (route) => answer(route, 200, home))
+    await page.route(`${ORIGIN}/projects/home/world`, (route) => answer(route, 200, { scans: [], things: [], jobs: [], editPatches: [], comments: [] }))
+    await page.route(`${ORIGIN}/health`, (route) => route.request().headers()['authorization'] === 'Bearer old-sign-in'
+      ? route.abort('failed') : route.fallback())
+    let attempted = 0
+    await page.route(`${ORIGIN}/ingest-video`, (route) => {
+      attempted++
+      return route.abort('failed')
+    })
+    await page.goto('/?mock=xr8&project=home')
+    await page.locator('#home-way-video').click()
+    const picking = page.waitForEvent('filechooser')
+    await page.locator('#upload-choose').click()
+    await (await picking).setFiles({ name: 'kitchen.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(2048) })
+    await page.locator('#upload-change-saves').click()
+    await page.locator('#upload-room-name').fill('Kitchen')
+    await page.locator('#upload-saves-done').click()
+    await page.locator('#upload-send').click()
+    const card = page.locator('#upload-sign-in')
+    await expect(card).toContainText('choose the files again.')
+    await card.getByRole('button', { name: 'Sign in' }).click()
+    await page.locator('.fp-server-sign-in').getByRole('button', { name: 'Sign in with Companion Account' }).click()
+    await expect(page.locator('.fp-signin-code')).toBeVisible()
+    approval.decide()
+    await page.locator('.fp-found').getByRole('button', { name: 'Connect' }).click({ timeout: 15_000 })
+    await expect(page.locator('#upload')).toHaveCount(0)
+    await expect.poll(() => stored(page, SHELL_SESSION_KEY)).toBeNull()
+    await expect.poll(async () => JSON.parse((await stored(page, PORTAL_SESSION_KEY)) ?? '{}').scan).toBe(ORIGIN)
+    expect(attempted).toBe(1)
+  })
+
   test('on a Companion Hub with its defaults, a typed address leads to the account, which connects. Once that sign-in is gone, Home asks for it', async ({ page }) => {
     await androidApp(page)
     await scanServer(page)
