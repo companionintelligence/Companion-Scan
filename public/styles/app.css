@@ -2533,8 +2533,10 @@ html:has(> body.page-scan) .fp-stage {
 /* Photo-real on this iPhone is last and hidden on every other phone, so the row above it closes the list. */
 .page-scan #home-ways > .fp-list-item:not(:has(~ .fp-list-item > .fp-row:not([hidden]))) > .fp-row::after { content: none; }
 /* What Home keeps from the start screen until its own pages take them over: the LiDAR switch, the scans and models kept on
-   this phone, the upload's progress and the privacy link. */
+   this phone, the upload's progress, the help line and the privacy link. */
 .page-scan .fp-home-extras { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 16px; }
+/* The help line in Home's words and colours: the start screen's own (above) was light text for a dark screen. */
+.page-scan .fp-home-extras > .scan-ar-help { max-width: none; text-align: left; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
 .page-scan .fp-home-extras:not(:has(> :not([hidden], .is-hidden))) { display: none; }
 
 /* Your places: a card per place, the current one checked. A place with no rooms has a dashed plan. */

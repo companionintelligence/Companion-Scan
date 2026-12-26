@@ -80,7 +80,7 @@ action.
 | Control | What it does | Source |
 |---|---|---|
 | **Start AR** button | Resolves the boot sequence: synchronously calls `DeviceOrientationEvent/DeviceMotionEvent.requestPermission()` (Safari requires this inside a real click handler with **no awaits before it**), removes the start screen, then starts the AR provider. | `src/main.ts:448-466`; rationale comment at `index.html:1106` and `src/main.ts:443-446` |
-| **`#ar-help` hint** (hidden by default) | Populated and revealed only when no AR runtime is available — per-platform guidance (Safari/HelloXR on iOS, Chrome+ARCore on Android, "open on a phone" on desktop). | `src/main.ts:625-639`, markup `index.html:1116` |
+| **`#ar-help` hint** (hidden by default) | Populated and revealed when no AR runtime is available, with per-platform guidance (Safari/HelloXR on iOS, Chrome+ARCore on Android, "open on a phone" on desktop). A computer's browser gets the "open on a phone" line even when its engine loads (`showPhoneAdvice` in `src/main.ts`). | `src/main.ts:625-639`, markup `index.html:1116` |
 
 ### Scans on your server
 

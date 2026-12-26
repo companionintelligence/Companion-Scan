@@ -222,7 +222,7 @@ import { signInHref } from './shared/sign-in-link.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
 import { checkServer } from './ui/server-setting.ts'
 import { headsetImportsOnly } from './shared/pico.ts'
-import { appShell, headsetGuidance, isPicoHeadset, picoBrowserUrl } from './ui/platform-advice.ts'
+import { appShell, headsetGuidance, isComputerBrowser, isPicoHeadset, picoBrowserUrl } from './ui/platform-advice.ts'
 import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, TRIPOD_SEEN_KEY, UPLOADED_TAGS_KEY, WALK_ENDED_SESSION_KEY } from './shared/storage-keys'
 import { foldedTagScans, keptFactsLine, sendTagEdit, tagEditOf, UploadedTags, type TagChange, type TagEditSender } from './scene/uploaded-tags.ts'
 import { hasDebugFlag } from './shared/debug-flags'
@@ -1749,6 +1749,10 @@ async function main() {
       return
     }
     provider = webRuntime
+    // A computer's browser can load an engine and still give no walk: Home says to scan on a phone. Scan a room stays
+    // for a second try, as the device is not marked. The page that says a walk didn't start goes back to Home by loading
+    // the page again, so the line is written as the page loads, not when that page opens.
+    if (isComputerBrowser(document)) showPhoneAdvice()
   }
 
   // ── The LiDAR layer's switch ────────────────────────────────────────────────
@@ -5797,6 +5801,17 @@ function applyPreflightVerdict(
   // must survive the next 750 ms of scanner-tick chatter.
   overlay.setStatus(verdict.headline, 'sticky')
   if (verdict.problem) showCantStart(verdict.problem)
+}
+
+/**
+ * Home's line on a computer: showArHelp()'s desktop line, which that writes only when no AR engine loads at all. It
+ * leaves the Start button alone. A line already there (a preflight caveat) is the more specific one and stays.
+ */
+function showPhoneAdvice(): void {
+  const el = document.getElementById('ar-help')
+  if (!el || !el.hidden) return
+  el.textContent = `To capture live, open this on a phone: ${location.origin}`
+  el.hidden = false
 }
 
 /**
