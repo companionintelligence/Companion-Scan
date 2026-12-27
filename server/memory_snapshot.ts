@@ -13,6 +13,7 @@ interface MemoryJob {
   scan: ScanManifest
   jobId: string
   summary: boolean
+  roomReplay?: boolean
   scansDir: string
   readWorld(): Promise<WorldProject>
   /** The Place a world belongs to, for the name of the room a scan is filed under. Absent, the push names no room. */
@@ -31,7 +32,7 @@ async function readSnapshot(job: MemoryJob) {
   if (!scan || scan.sessionId !== job.scan.sessionId || !/^[^./\\][^/\\]*\.glb$/i.test(scan.filename) ||
     !request || request.status !== 'processing' || request.type !== 'memory-push' ||
     (request.scanId !== scan.scanId && request.scanId !== scan.filename) ||
-    request.payload?.['memoryMode'] !== (job.summary ? 'summary' : undefined)) throw changed()
+    request.payload?.['memoryMode'] !== (job.summary ? 'summary' : job.roomReplay ? 'room-visit' : undefined)) throw changed()
 
   const file = `${job.scansDir}/${scan.filename.replace(/\.glb$/i, '')}.json`
   const text = await fs.readFile(file, 'utf8').catch(error => {

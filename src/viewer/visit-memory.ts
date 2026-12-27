@@ -4,6 +4,7 @@ import { apiCredentials, apiUrl } from '../shared/api-base.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
 import { transferControl } from './visit-transfer.ts'
+import { visitExport } from './visit-export.ts'
 import './visit-memory.css'
 
 type Visit = Pick<ScanManifest, 'scanId' | 'sessionId' | 'name' | 'capturedAt' | 'areaId'>
@@ -87,6 +88,12 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
   let isolated: string | null = null
   let pending: AbortController | undefined
   let review: AbortController | undefined
+  let sharing: ReturnType<typeof visitExport> | undefined
+  function stopSharing() {
+    sharing?.dispose()
+    sharing?.container.remove()
+    sharing = undefined
+  }
 
   function describe(index: number, action: string) {
     const entry = dates[index]
@@ -100,6 +107,7 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
   }
   function release() {
     review?.abort()
+    stopSharing()
     pending?.abort()
     pending = undefined
     compare.disabled = false
@@ -221,6 +229,11 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
     if (scene && !data.legacyFrame) results.append(transferControl(doc, {
       slug: scene.slug, token: scene.token, earlierScan: data.earlier.scan, laterScan: data.later.scan, revision: data.revision,
     }, review.signal))
+    if (scene && !data.legacyFrame && data.total > data.singleCount) {
+      stopSharing()
+      sharing = visitExport(doc, scene, { earlierScan: data.earlier.scan, laterScan: data.later.scan, revision: data.revision })
+      results.append(sharing.container)
+    }
   }
 
   async function read(offset = 0, revision?: string, pick?: { entry: Entry, side: Side, button: HTMLButtonElement }, preview?: string) {
@@ -231,7 +244,7 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
     pending = controller
     const current = () => !controller.signal.aborted && fold.open && host.scene()?.key === scene.key
     const query = { earlierScan: earlier.value, laterScan: later.value, offset, limit, revision }
-    if (!pick) { review?.abort(); results.replaceChildren() }
+    if (!pick) { review?.abort(); stopSharing(); results.replaceChildren() }
     compare.disabled = true
     message.textContent = pick ? 'Checking sighting…' : 'Comparing visits…'
     try {

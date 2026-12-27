@@ -419,6 +419,7 @@ import {
 import { storeUploadedScan } from './world/scan_store.ts'
 import { baseRevisionOf, currentPatchRevision, expectedVersionOf, newerConflicts, nextUpdatedAt, stampPatchRevision } from '../src/world/patch-revision.ts'
 import { memorySnapshot } from './memory_snapshot.ts'
+import { reviewedVisits, roomReviewRequest, type VisitSelection } from './room_replay.ts'
 import { namesObjectPatch, planObjectRevert } from '../src/world/object-revert.ts'
 import { planScanTagEdit } from './world/scan_tag_edit.ts'
 import { ScanReplacements, mergeReplacementSidecar, scanReplacedByUpload } from './world/scan_replace.ts'
@@ -8769,7 +8770,8 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
     const claimed = await claimJobScan(slug, jobId)
     if (!claimed) return
     const mode = claimed.payload?.['memoryMode']
-    if (mode !== undefined && mode !== 'summary') throw new Error('Unsupported Memory sharing mode.')
+    const roomReplay = mode === 'room-visit'
+    if (mode !== undefined && mode !== 'summary' && !roomReplay) throw new Error('Unsupported Memory sharing mode.')
     const summary = mode === 'summary'
 
     // No Companion Memory on this install is a configuration state, not a failure of the scan: a completed job with
@@ -8792,7 +8794,7 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
     const snapshot = await memorySnapshot({
       scan: claimed.scan,
       jobId,
-      summary,
+      summary, roomReplay,
       scansDir: SCANS_DIR,
       readWorld: () => loadWorld(slug),
       readPlace: async (projectId) => (await loadProjects()).find(project => project.projectId === projectId) ?? null,
@@ -8816,7 +8818,14 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
       return
     }
 
-    const pushed = await pushScanToMemory(memoryPushCfg, scan, deps)
+    const approved = roomReplay ? await reviewedMemoryDelivery(slug, scan, claimed.payload) : null
+    const pushed = await pushScanToMemory(memoryPushCfg, scan, approved ? {
+      ...deps, replay: { visit: approved.visit, pairId: approved.pairId },
+      assertCurrent: async () => {
+        await approved.check()
+        await snapshot.assertCurrent()
+      },
+    } : deps)
     await commitWorldJob(slug, jobId, (currentJob) => {
       currentJob.progress = 1
       currentJob.status = 'completed'
@@ -8833,6 +8842,7 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
         metadata: {
           sourceSystem: memoryPushCfg.sourceSystem,
           sourceId: pushed.sourceId,
+          ...(approved ? { roomVisitRevision: approved.visit.revision } : {}),
           revisionSaved: pushed.revisionSaved,
           promotionRequested: pushed.observationPromotion.ok,
           meshObjectCount: pushed.meshObjectCount,
@@ -10669,6 +10679,112 @@ if (process.env.SCAN_RECONSTRUCTION_GRANTS === '1') {
     },
   }))
 }
+
+// A room replay is two ordinary full exports with separately acknowledged events. Only this
+// path may mint a pair request. A generic job cannot attach operator-supplied geometry.
+async function reviewRoom(world: WorldProject, selection: VisitSelection, requester?: Context) {
+  const ids = [selection.earlierScan, selection.laterScan]
+  const pair = world.scans.filter(scan => ids.includes(scan.scanId))
+  if (pair.length !== 2 || !world.projectId || pair.some(s => !safeScanName(s.filename))) return null
+  const owners = await Promise.all(pair.map(async s => ownerFromRecord(await scanOwnershipRecord(s.filename))))
+  if (SESSION_GUARD_ON || owners.some(Boolean)) {
+    if (!owners[0] || !owners[1] || owners[0].sub !== owners[1].sub) return null
+    if (requester && !isOwnedBy(owners[0], await requestOwner(requester))) return null
+  }
+  const source = createFilePlaceSource({
+    worldsDir: WORLDS_DIR, scansDir: SCANS_DIR, findWorld: readSavedScene,
+    canRead: async current => current.worldId === world.worldId && current.shareSlug === world.shareSlug &&
+      JSON.stringify(current.localFrame) === JSON.stringify(world.localFrame) &&
+      JSON.stringify(current.georeference) === JSON.stringify(world.georeference),
+    sessionDir: resolveSessionDirFor, readPlaces: () => readRegistry(PROJECTS_FILE),
+    presentedTokens: [], beingDeleted: whatOfScanIsBeingDeleted,
+  })
+  const inputs = await source.scans(world)
+  const reviewed = reviewedVisits(world, inputs, await source.areas(world), selection)
+  if (!reviewed) return null
+  const stillFiled = async () => {
+    const places = await readRegistry(PROJECTS_FILE)
+    const place = places?.find(p => p.projectId === world.projectId)
+    const rooms = place?.areas?.filter(a => a.areaId === reviewed.earlier.areaId)
+    return !!place && rooms?.length === 1 && rooms[0]?.kind === 'room' &&
+      rooms[0].name.trim() === reviewed.earlier.room &&
+      frameIdOf(place.spatialFrame) === pair[0]?.calibrationFrameId
+  }
+  if (!await stillFiled()) return null
+  const files = async () => Promise.all(pair.map(async scan => {
+    const file = await exportFileStat(SCANS_DIR + '/' + scan.filename)
+    return file && exportFileGeneration(file)
+  }))
+  const generations = await files()
+  if (generations.some(v => !v)) return null
+  const roomReview = createHash('sha256').update(JSON.stringify([
+    reviewed.review, owners.map(o => o?.sub), generations, memoryPushCfg.baseUrl, memoryPushCfg.sourceSystem,
+  ])).digest('hex')
+  const check = async () => {
+    if (!await source.observationsCurrent?.(world, inputs) || !await stillFiled() ||
+        JSON.stringify(generations) !== JSON.stringify(await files())) {
+      throw new Error('Visits changed. Review them again.')
+    }
+  }
+  await check()
+  return { ...reviewed, roomReview, check }
+}
+
+async function reviewedMemoryDelivery(slug: string, scan: ScanManifest, payload: WorldJob['payload']) {
+  const { memoryMode: _mode, ...request } = payload ?? {}
+  const selection = roomReviewRequest.parse(request)
+  const world = await readSavedScene(slug)
+  const review = world && await reviewRoom(world, selection)
+  const visit = review && [review.earlier, review.later].find(v => v.scanId === scan.scanId)
+  if (!review || review.roomReview !== selection.roomReview || !visit || visit.sessionId !== scan.sessionId ||
+      visit.areaId !== scan.areaId) throw new Error('The reviewed room changed. Compare both visits again before sending.')
+  return { visit, pairId: review.pairId, check: review.check }
+}
+
+app.post('/worlds/:slug/visit-comparison/memory', async c => {
+  c.header('Cache-Control', 'private, no-store')
+  const slug = c.req.param('slug')
+  if (c.req.query('token') !== undefined || !isJsonContentType(c.req.raw.headers.get('Content-Type'))) {
+    return c.json({error:'Use an authenticated JSON request.'}, 400)
+  }
+  const raw = await readTextCapped(c.req.raw, 4096).catch(() => null)
+  let body: unknown
+  try { body = JSON.parse(raw ?? '') } catch { return c.json({error:'Use a JSON request.'}, 400) }
+  const request = roomReviewRequest.safeParse(body)
+  if (!request.success) return c.json({error:'Choose and review two visits.'}, 400)
+  const world = await readSavedScene(slug)
+  if (!world) return c.json(WORLD_NOT_FOUND, 404)
+  const canSend = async (w: WorldProject) => {
+    const { caller, denied } = await worldAccess(c, w, 'editor')
+    const role = heldRole(caller)
+    return !denied && (role === 'editor' || role === 'owner')
+  }
+  if (!await canSend(world)) return c.json({error:'Sign in as the editor who captured these scans.'}, 403)
+  if (!memoryPushCfg.enabled) return c.json({error:'Connect Companion Memory on the Hub first.'}, 503)
+  const selection = request.data
+  const stale = {error:'Use two of your own aligned walks in the same room. Run Understand, check the matches and compare again.'}
+  const preview = await reviewRoom(world, selection, c)
+  if (!preview) return c.json(stale, 409)
+  if (!selection.roomReview) {
+    return c.json({ roomReview: preview.roomReview, room: preview.earlier.room, simulated: preview.earlier.simulated,
+      originAccuracyM: preview.originAccuracyM, earlier: preview.earlier.objects.length, later: preview.later.objects.length, shared: preview.shared })
+  }
+  if (preview.roomReview !== selection.roomReview) return c.json(stale, 409)
+  const {value: receipts} = await updateWorld(slug, async current => {
+    if (!await canSend(current)) return null
+    const approved = await reviewRoom(current, selection, c)
+    if (!approved || approved.roomReview !== selection.roomReview) return null
+    return [approved.earlier, approved.later].map(visit => {
+      const full = jobQueueIsFull(current.jobs, j => isLostWorldJob(j, worldJobPump))
+      const queued = findOrCreateWorldJob(current, 'memory-push', visit.scanId, {memoryMode:'room-visit', ...selection})
+      if (queued.created && full) throw new JobQueueFullError()
+      return {jobId:queued.job.jobId, scanId:visit.scanId, revision:visit.revision}
+    })
+  }, { create:false })
+  if (!receipts) return c.json(stale, 409)
+  for (const receipt of receipts) await completeJobSoon(slug, receipt.jobId)
+  return c.json({receipts}, 202)
+})
 
 app.get('/worlds/:slug/jobs', async (c) => {
   const world = await findWorld(c.req.param('slug'))
