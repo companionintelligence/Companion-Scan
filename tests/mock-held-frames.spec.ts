@@ -172,6 +172,7 @@ test.describe('camera frames refused for sign-in', () => {
     expect(after.accepted.filter((path) => path.endsWith('/keyframes')), `none of the ${frames} frames was sent`).toEqual([])
     await expect(next.locator('#queue-held-banner')).toHaveCount(0)
     await expect(next.locator('#upload-video-progress')).toHaveText(`Deleted ${frames} camera frames not sent before the app closed.`)
+    await expect(next.locator('#upload-video-progress')).toBeInViewport({ ratio: 1 })
     // Its finalize holds no picture: it is kept and sent, and counts what the server had.
     const record = await session(next, sessionId)
     expect(record.keyframeIndices).toEqual(taken)
