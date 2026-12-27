@@ -104,3 +104,16 @@ test('seeking while a citation is checked discards its late answer', async ({ pa
   expect(hub.asked.filter(r => r.path.endsWith('kf-00002.jpg') && r.method === 'GET')
     .length).toBe(0)
 })
+
+test('a photo withdrawn between verification and download invalidates the snapshot', async ({ page }) => {
+  const walk = await open(page)
+  await walk.getByLabel('Object to find').selectOption('chair')
+  await walk.getByLabel('Check the whole walk').check()
+  const source = hub.origin + '/sessions/sess-hall/keyframes/kf-00002.jpg'
+  await page.route(source, async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, status: 410, body: '' })
+  })
+  await walk.getByRole('button', { name: 'Photo 3' }).click()
+  await expect(walk).toHaveCount(0)
+})

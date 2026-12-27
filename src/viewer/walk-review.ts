@@ -495,6 +495,10 @@ export function openWalk(host: Host, initial: Layer) {
         try {
           const r = await host.api(keyframePath(id!, f.index), init)
           if (r.status === 401 || r.status === 403) return close()
+          // Retention can remove the source between the metadata and image
+          // reads. Never keep citing a withdrawn photo in this snapshot.
+          if (!allowed() || token !== version) return
+          if (r.status === 404 || r.status === 410) return close()
           if (!r.ok) throw Error('Missing photo')
           const blob = await r.blob()
           if (!allowed() || token !== version) return
