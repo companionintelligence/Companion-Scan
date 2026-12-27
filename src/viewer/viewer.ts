@@ -12244,7 +12244,12 @@ async function reviewWalk(scanId:string, layer: WalkLayer) {
   const project = world
   const scan = project?.scans.find(s=>s.scanId === scanId)
   if (!project || !scan || !canReviewWalk(scan) || accessToken || scansRefused) return
-  const current = () => world === project && !accessToken && !scansRefused
+  const scope = placeWriteScope
+  const { sessionId, filename, projectId } = scan
+  const current = () => world === project && placeIsRead() && !accessToken && !scansRefused &&
+    scope === placeWriteScope && !!scope?.current() && companionLoaded === worldGen &&
+    project.scans.includes(scan) && scan.scanId === scanId && scan.sessionId === sessionId &&
+    scan.filename === filename && scan.projectId === projectId
   const {openWalk} = await import('./walk-review.ts')
   if (!current()) return
   closeWalk?.()
