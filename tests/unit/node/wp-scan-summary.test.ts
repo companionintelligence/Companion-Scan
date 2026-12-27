@@ -108,3 +108,9 @@ test('Finish\'s save takes the outbox\'s not-kept word while it sends and only a
   assert.match(main, /\.\.\.\(end\.notKept && where === 'uploaded' \? \{ notKept: true \} : \{\}\),/)
   assert.match(main, /if \(finishSending && notice\.type === 'offline-queue-failed'\) finishSending\.notKept = true\n\s*else sayOutboxNews\(notice\)/)
 })
+
+test('retry keeps the partial save the walker reviewed', () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  assert.match(main, /const ended: WalkEnd = .*partialRoom: answer\.partialRoom/)
+  assert.match(main, /saveWalk\(sheet, \{ name, includeSync: end\.includeSync, partialRoom: end\.partialRoom \}/)
+})

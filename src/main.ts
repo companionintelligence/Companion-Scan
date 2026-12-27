@@ -126,7 +126,7 @@ import { previousRunNotice } from './ui/previous-run'
 import { renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-status'
 import { followServerState } from './ui/no-server.ts'
 import { mountStartPrivacyLink, openInAppSheet } from './ui/legal-notices.ts'
-import { canKeepModels, keepModel, mountKeptModels, partialRoom, PARTIAL_ROOM_PREFIX, shareKeptModel } from './ui/kept-models.ts'
+import { canKeepModels, keepModel, keptModelPrefix, mountKeptModels, partialRoom, shareKeptModel } from './ui/kept-models.ts'
 import { mountScanOutbox } from './ui/scan-outbox-ui.ts'
 import { deviceModelSource } from './ui/fp/device-model.ts'
 import { PhotoRecognition } from './capture/photo-recognition.ts'
@@ -1379,7 +1379,7 @@ async function main() {
     if (partialAtReview) return true
     const counts = provider.sceneGraph?.counts()
     const measured = (counts?.planes ?? 0) + (counts?.meshes ?? 0) + (counts?.volumes ?? 0)
-    return partialRoom(walkKind, pointCloud, lidarCloud.count, measured)
+    return partialRoom(walkKind, pointCloud, lidarCloud, measured)
   }
 
   // A tag edited or deleted after its scan went up is sent to the scans that hold it (TAM-5, src/scene/uploaded-tags.ts).
@@ -1444,7 +1444,7 @@ async function main() {
       const partial = noServer && localRoomIsPartial(partialAtReview)
       const result = await exportToGLB(
         { store, pointCloud, poseHistory, scanEntry, reviewedSync: review?.sync, omitPhoneSync: endingScan && nativeActive && !review, ...geoSession.exportFields(geoTracker.snapshot()), ...addressAnswer(geoTracker), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, onUploadProgress: finishUploadProgress, roomPlan: roomForUpload, walkUpload: { destination: walkDestination, send: scanFetch }, ...(store.arRunId ? { walk: { sessionId: store.sessionId, arRunId: store.arRunId } } : {}) },
-        { download: false, upload: !noServer, filenamePrefix: partial ? PARTIAL_ROOM_PREFIX : 'room-scan', autoSaved: false },
+        { download: false, upload: !noServer, filenamePrefix: noServer ? keptModelPrefix(partial) : 'room-scan', autoSaved: false },
       ).catch((error: unknown) => {
         if (review && error instanceof SyncReviewChanged) review.invalid = true
         throw error
@@ -2304,7 +2304,7 @@ async function main() {
       const partial = noServer && localRoomIsPartial()
       const result = await withoutAutosave(() => exportToGLB(
         { store, pointCloud, poseHistory, scanEntry, ...geoSession.exportFields(geoTracker.snapshot()), ...addressAnswer(geoTracker), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, walkUpload: { destination: walkDestination, send: scanFetch } },
-        { download: true, upload: !noServer, filenamePrefix: partial ? PARTIAL_ROOM_PREFIX : 'room-scan', autoSaved: false },
+        { download: true, upload: !noServer, filenamePrefix: noServer ? keptModelPrefix(partial) : 'room-scan', autoSaved: false },
       ))
       if (noServer) {
         await keepModel(result.glb, result.filename, null)
@@ -3168,7 +3168,7 @@ async function main() {
     sheet.saving(name, server)
     // Back while the save runs leaves the sheet up: the save is under way, and Go to Home is offered after 20 s.
     sheet.onLeave(() => {})
-    const ended: WalkEnd = { sheet, name, server, areaId: null, placeOf, setPlace, closing: null, includeSync: answer.includeSync }
+    const ended: WalkEnd = { sheet, name, server, areaId: null, placeOf, setPlace, closing: null, includeSync: answer.includeSync, partialRoom: answer.partialRoom }
     try {
       if (captureInFlight || unread > 0) {
         // Freeze this destination before asynchronous work. Never carry a late result to a
@@ -3225,6 +3225,7 @@ async function main() {
   /** What a save needs once it has ended: the sheet, the name, the server and the walk's end once it began. */
   interface WalkEnd {
     includeSync?: boolean
+    partialRoom?: boolean
     syncPointStatus?: SavedScan['syncPointStatus']
     sheet: FinishSheet
     name: string
@@ -3466,7 +3467,7 @@ async function main() {
         server: end.server,
         tryAgain: () => {
           endingScan = false
-          void saveWalk(sheet, { name, includeSync: end.includeSync }, end.placeOf, end.setPlace)
+          void saveWalk(sheet, { name, includeSync: end.includeSync, partialRoom: end.partialRoom }, end.placeOf, end.setPlace)
         },
         keepOpen: () => {
           reopenWalk()

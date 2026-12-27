@@ -117,17 +117,38 @@ test('saved file sizes distinguish small previews and scans recorded in the same
   assert.equal(formatKeptBytes(NaN), 'Size unavailable')
 })
 
-test('local room quality uses observed geometry, independent of the trajectory and generated floor', async () => {
+test('local names preserve partial status and separate same-second scans and their RoomPlan files', async () => {
+  const { keptModelPrefix } = await import('../../../src/ui/kept-models.ts')
+  for (const partial of [true, false]) {
+    const name = () => `${keptModelPrefix(partial)}-20261226-234501.glb`
+    const first = name(), second = name()
+    assert.equal(first.startsWith('room-scan-partial-'), partial)
+    assert.notEqual(first, second)
+    assert.notEqual(roomFileName(first), roomFileName(second))
+    assert.match(roomFileName(first), /^[A-Za-z0-9_-]{1,180}\.roomplan\.json$/)
+  }
+})
+
+test('local room quality ignores a collapsed cloud, invalid points and tracking resets', async () => {
   const { partialRoom } = await import('../../../src/ui/kept-models.ts')
-  const cloud = (count: number, span: number) => ({
-    count,
-    boundingBox: () => ({ min: { x: 0, y: 0, z: 0 }, max: { x: span, y: span, z: span } }),
-  })
-  assert.equal(partialRoom('room', cloud(0, 0), 0, 0), true)
-  assert.equal(partialRoom('room', cloud(1, 0), 0, 0), true)
-  assert.equal(partialRoom('whole-home', cloud(700, 0.01), 0, 0), true)
-  assert.equal(partialRoom('room', cloud(613, 5.1), 0, 0), false)
-  assert.equal(partialRoom('room', cloud(0, 0), 120, 0), false)
-  assert.equal(partialRoom('room', cloud(0, 0), 0, 1), false)
-  assert.equal(partialRoom('object', cloud(410, 0.08), 0, 0), false)
+  const { PointCloud } = await import('../../../src/scene/pointcloud.ts')
+  const { LidarCloud } = await import('../../../src/scene/lidar-cloud.ts')
+  const cloud = new PointCloud()
+  const lidar = new LidarCloud()
+  const depth = (z: number, epoch: number) =>
+    lidar.add({ xyz: new Float32Array([0, 0, z]), rgb: new Uint8Array(3), confidence: new Uint8Array(1) }, epoch)
+  assert.equal(partialRoom('room', cloud, lidar, 0), true)
+  assert.equal(partialRoom('room', cloud, lidar, 1), false)
+  assert.equal(partialRoom('object', cloud, lidar, 0), false)
+  cloud.add([{ x: 0, y: 0, z: 0 }, { x: 0.2, y: 0, z: 0 }, { x: NaN, y: 2, z: 0 }])
+  cloud.add([{ x: 2, y: 0, z: 0 }], 1)
+  assert.equal(partialRoom('whole-home', cloud, lidar, 0), true)
+  depth(0, 0)
+  depth(3, 1)
+  depth(3.125, 1)
+  assert.equal(partialRoom('room', cloud, lidar, 0), true)
+  depth(3.25, 1)
+  assert.equal(partialRoom('room', new PointCloud(), lidar, 0), false)
+  cloud.add([{ x: 2, y: -0.25, z: 0 }], 1)
+  assert.equal(partialRoom('room', cloud, new LidarCloud(), 0), false)
 })

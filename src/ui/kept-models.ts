@@ -4,6 +4,7 @@
  * start screen lists them, each with Share and Delete.
  */
 import { scanARPlugin, type NativeKeptFile } from '../ar/native-bridge.ts'
+import type { LidarCloud } from '../scene/lidar-cloud.ts'
 import type { PointCloud } from '../scene/pointcloud.ts'
 import type { WalkKind } from './fp/room-name.ts'
 import type { RoomPlanRoom } from '../world/types.ts'
@@ -66,13 +67,10 @@ async function deleteKeptModel(name: string): Promise<void> {
 // Match the room-collapse check in scripts/audit-scan-glb.mjs. Only observed geometry
 // counts here. A trajectory and the padded floor that the exporter draws can both span metres.
 export function partialRoom(
-  kind: WalkKind, cloud: Pick<PointCloud, 'count' | 'boundingBox'>, lidarPoints: number, surfaces: number,
+  kind: WalkKind, cloud: Pick<PointCloud, 'hasSpan'>, lidar: Pick<LidarCloud, 'hasSpan'>, surfaces: number,
 ): boolean {
-  if (kind === 'object' || lidarPoints > 0 || surfaces > 0) return false
-  if (cloud.count < 2) return true
-  const { min, max } = cloud.boundingBox()
-  const span = Math.max(max.x - min.x, max.y - min.y, max.z - min.z)
-  return !Number.isFinite(span) || span < 0.25
+  const minSpanM = 0.25
+  return kind !== 'object' && surfaces === 0 && !cloud.hasSpan(minSpanM) && !lidar.hasSpan(minSpanM)
 }
 
 export function formatKeptBytes(bytes: number): string {
@@ -83,7 +81,13 @@ export function formatKeptBytes(bytes: number): string {
 }
 
 // Persist the hint across restarts without opening a large GLB or creating another sidecar.
-export const PARTIAL_ROOM_PREFIX = 'room-scan-partial'
+const PARTIAL_ROOM_PREFIX = 'room-scan-partial'
+
+/** The export timestamp only resolves seconds. A retry must never overwrite a scan or inherit its RoomPlan file. */
+export function keptModelPrefix(partial: boolean): string {
+  return `${partial ? PARTIAL_ROOM_PREFIX : 'room-scan'}-${crypto.randomUUID()}`
+}
+
 const isPartial = (model: NativeKeptFile): boolean => model.name.startsWith(PARTIAL_ROOM_PREFIX + '-')
 
 const savedOn = (createdAt: string): string =>
@@ -130,7 +134,7 @@ async function openKeptModels(changed: () => void, doc: Document): Promise<void>
     remove.textContent = 'Delete'
     remove.addEventListener('click', () => {
       void askSheet({
-        title: 'Delete this model?',
+        title: isPartial(model) ? 'Delete this partial scan?' : 'Delete this model?',
         lines: ['This phone holds the only copy the app made. This cannot be undone.'],
         confirm: 'Delete',
         cancel: 'Keep it',
