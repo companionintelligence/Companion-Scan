@@ -200,6 +200,15 @@ test('private transfer requires a review, rechecks access and excludes location 
   await expect(download).toHaveCount(0)
 })
 
+test('missing capture time explains why a Place cannot be transferred', async ({ page }) => {
+  const { fold } = await kitchen(page)
+  await page.route('**/worlds/project-home/visit-transfer', route => route.fulfill({ status: 422, json: {} }))
+  await fold.getByRole('button', {name:'Review for Memory'}).click()
+  await expect(fold).toContainText('capture time')
+  await expect(fold.getByRole('button', {name:'Download private visit file'})).toHaveCount(0)
+  await expect(fold.getByRole('button', {name:/Open Memory at/})).toHaveCount(0)
+})
+
 test('local replay checks access, changes visits, and tears down without exporting', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const { fold } = await kitchen(page)

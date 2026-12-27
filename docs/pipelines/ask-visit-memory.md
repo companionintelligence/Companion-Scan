@@ -47,7 +47,7 @@ npx playwright test --project=chromium-mock --workers=1 tests/mock-editor-ask-si
 
 ## Transfer two reviewed visits to Memory
 
-1. In **Compare visits**, compare two dated walks in the same room with a verified shared calibration frame. As the owner choose **Review for Memory**. Select **Include available Earth coordinates** only when you want map positions included. A historical walk needs its own measured observations.
+1. In **Compare visits**, compare two dated walks in the same room with a verified shared calibration frame. As the owner choose **Review for Memory**. Select **Include available Earth coordinates** only when you want map positions included. A historical walk needs its own measured observations. Each source must record a capture time with a time zone that matches its saved visit. Export and file dates can help sort the library but cannot establish capture order. If a time is missing or differs, the [transfer check](../../tests/unit/server/visit_transfer.test.ts) stops both records before export.
 2. Check the room, dates, matches and location count. Approve the pair. Use **Download private visit file** to keep an offline copy for retry, or **Open Memory** if the operator configured a trusted Memory website. Downloads contain personal spatial data in plain JSON. Keep them private and remove unneeded copies.
 3. In the signed-in Memory website, open **Places → Room visits from Scan**. Review the source, then save both. Use the same Memory account in Avatar, Compass and Atlas. Withdrawal is separate from deleting the original in Scan or removing a downloaded copy.
 

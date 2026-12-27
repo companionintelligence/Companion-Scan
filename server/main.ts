@@ -10084,6 +10084,7 @@ app.post('/worlds/:slug/visit-transfer', async c => {
     })
     const scans = await source.scans(world)
     const pair = visitPair(world, scans, await source.areas(world), parsed.data)
+    if (pair === 'capture-time-required') return c.json({ error: 'Both source scans need a matching capture time.' }, 422)
     if (!pair) return c.json({ error: 'Recheck the visits, their shared frame and measured objects (1–200 per visit).' }, 409)
     const safe = await source.redact(pair, [world])
     if (!await source.observationsCurrent?.(world, scans) || !await canRead(world)) return c.json({ error: 'Review the changes again.' }, 409)

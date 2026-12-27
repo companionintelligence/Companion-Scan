@@ -38,6 +38,7 @@ export function transferControl(doc: Document, selection: Selection, signal: Abo
         ...(token ? { Authorization: 'Bearer ' + token } : {}) },
       body: JSON.stringify({ ...query, includeEarth: location.checked }),
     })
+    if (res.status === 422) throw new Error('capture-time')
     if (!res.ok) throw new Error(res.status === 403 || res.status === 401 ? 'owner' : 'stale')
     const data = await res.json() as Pair
     if (data.schema !== 'companion.visits.v1' || data.visits.length !== 2) throw new Error('unsupported')
@@ -142,8 +143,11 @@ export function transferControl(doc: Document, selection: Selection, signal: Abo
         window.addEventListener('message', ready, { signal: attempt.signal })
       }
     } catch (error) {
-      if (active()) status.textContent = error instanceof Error && error.message === 'owner'
-        ? 'Only the Place owner can transfer visits.' : 'Check the shared frame, measured objects and current visit selection.'
+      if (!active()) return
+      const reason = error instanceof Error ? error.message : ''
+      status.textContent = reason === 'owner' ? 'Only the Place owner can transfer visits.'
+        : reason === 'capture-time' ? 'Choose two scans whose capture times match the original records. Upload and export dates cannot establish visit order.'
+          : 'Check the shared frame, measured objects and current visit selection.'
     } finally { prepare.disabled = location.disabled = false }
   }
   return control
