@@ -168,6 +168,19 @@ test('frames of an earlier run are deleted as a page starts, and one line says h
   assert.deepEqual(heard.sent, [{ 'sess-a': 1 }])
 })
 
+test('Home can report a deletion before the camera status line has mounted', (t) => {
+  t.after(() => { local.removeItem(UNSAID_DELETED_FRAMES_KEY) })
+  const page = dom(t)
+  page.byId('status-text')!.remove()
+  assert.equal(page.byId('status-text'), null)
+  sayFramesFromBeforeLaunch(2)
+  assert.equal(page.text('upload-video-progress'), 'Deleted 2 camera frames not sent before the app closed.')
+  assert.equal(local.getItem(UNSAID_DELETED_FRAMES_KEY), null)
+  const again = dom(t)
+  sayFramesFromBeforeLaunch(0)
+  assert.ok(!again.text('upload-video-progress'))
+})
+
 test('a page with no line to say a deletion on keeps the count, and the next one that has one says it once', (t) => {
   const editor = dom(t, 'editor')
   sayFramesFromBeforeLaunch(2)

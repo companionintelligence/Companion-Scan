@@ -5749,6 +5749,9 @@ function mountHomePage(): void {
   })
   if (models) home.element.querySelector('#home-body')?.prepend(models)
   home.extras.append(...kept)
+  // Keep the original live region for uploads and unsent frame deletions in view on Home.
+  const progress = home.extras.querySelector('#upload-video-progress')
+  if (progress) home.element.querySelector('#home-notices')?.before(progress)
   renderHome()
 }
 
