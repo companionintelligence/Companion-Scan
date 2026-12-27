@@ -1,5 +1,6 @@
 /** The production editor and two generated GLBs. Only Scan's HTTP boundary is mocked. */
 import { test, expect, type Page } from '@playwright/test'
+import sharp from 'sharp'
 import { homeWorld, openSampleHome, ROOMS, sampleHome } from './support/sample-home'
 import { openEditorTab } from './support/editor-page'
 import { roomGlb } from './support/room-glb'
@@ -194,4 +195,64 @@ test('private transfer requires a review, rechecks access and excludes location 
   expect(requests).toEqual(Array(4).fill({ earlierScan, laterScan, revision, includeEarth: false }))
   await fold.getByLabel('Include available Earth coordinates').check()
   await expect(download).toHaveCount(0)
+})
+
+test('local replay checks access, changes visits, and tears down without exporting', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { fold } = await kitchen(page)
+  let reads = 0
+  await page.route('**/worlds/project-home/visit-transfer', route => {
+    if (++reads > 2) return route.fulfill({ status: 403, json: {} })
+    const sighting = (id: string, x: number) => ({ objectId: id, label: id, confirmed: true,
+      earth: null, positionM: [x, 1, 0], accuracyM: 0.07, evidenceId: null })
+    return route.fulfill({ json: { schema: 'companion.visits.v1', visits: [0, 1].map(i => ({
+      placeId: 'home', roomId: 'kitchen', frameId: 'fixed', aligned: true,
+      visitId: String(i).repeat(32), roomName: 'Kitchen', observedAt: '2026-11-1' + i + 'T18:00:00Z',
+      revision: 1, objects: i ? [sighting('lamp', 0.5)] : [sighting('lamp', 0), sighting('drill', -0.3)],
+    })) } })
+  })
+  await fold.getByRole('button', { name: 'Review for Memory' }).click()
+  const preview = fold.getByRole('button', { name: 'Explore in 3D' })
+  await preview.click()
+  const dialog = page.getByRole('dialog', { name: 'Room replay' })
+  await expect(dialog).toContainText('0.50 m apart')
+  const canvas = dialog.locator('canvas')
+  await expect(canvas).toBeVisible()
+  // A restored context can have a full-size canvas but zero visible markers.
+  const markers = async () => {
+    const pixels = await sharp(await canvas.screenshot()).removeAlpha().raw().toBuffer()
+    let gold = 0, mint = 0
+    for (let i = 0; i < pixels.length; i += 3) {
+      const r = pixels[i]!, g = pixels[i + 1]!, b = pixels[i + 2]!
+      if (r > 200 && g > 115 && b < 150) gold++
+      if (r < 170 && g > 190 && b > 125) mint++
+    }
+    return Math.min(gold, mint)
+  }
+  await expect.poll(markers).toBeGreaterThan(15)
+  await canvas.evaluate(async el => {
+    const ctx = (el as HTMLCanvasElement).getContext('webgl2')!
+    const extension = ctx.getExtension('WEBGL_lose_context')!
+    await new Promise<void>(resolve => {
+      el.addEventListener('webglcontextrestored', () => resolve(), { once: true })
+      el.addEventListener('webglcontextlost', () => setTimeout(() => extension.restoreContext(), 100), { once: true })
+      extension.loseContext()
+    })
+  })
+  await expect.poll(markers).toBeGreaterThan(15)
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  for (const name of [/^Earlier/, /^Later/]) {
+    const button = dialog.getByRole('button', { name })
+    await button.click()
+    await expect(button).toHaveAttribute('aria-pressed', 'true')
+  }
+  await dialog.getByRole('button', { name: /drill/i }).click()
+  await expect(dialog).toContainText('may have missed')
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(page.locator('.room-replay')).toHaveCount(0)
+  await expect(fold.getByRole('button', {name:'Download private visit file'})).toBeDisabled()
+  await preview.click()
+  await expect(fold).toContainText('Access or evidence changed')
+  await expect(dialog).toHaveCount(0)
+  expect(reads).toBe(3)
 })

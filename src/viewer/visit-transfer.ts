@@ -1,14 +1,9 @@
 import { apiCredentials, apiUrl } from '../shared/api-base.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
 import { h } from '../ui/fp/dom.ts'
+import type { Pair } from './replay-model.ts'
 
 type Selection = { slug: string; token: string | null; earlierScan: string; laterScan: string; revision: string }
-interface Pair {
-  schema: 'companion.visits.v1'
-  visits: { visitId: string; observedAt: string; revision: number; roomName: string; objects: {
-    label: string; earth: unknown; accuracyM: number | null
-  }[] }[]
-}
 
 /** The receiver and its login stay in Memory. Only an explicitly configured, exact origin gets a message. */
 export function trustedMemoryOrigin(value: string | undefined) {
@@ -76,14 +71,15 @@ export function transferControl(doc: Document, selection: Selection, signal: Abo
         'Includes dates, names, measured positions and evidence IDs. ' +
         objects.filter(o => o.earth).length + ' Earth positions. No photos or models. ' +
         (objects.some(o => o.accuracyM === null) ? 'Missing accuracy may prevent a movement estimate. ' : '') +
-        'Import the file from Places in Memory. Keep it private.',
+        'Check the room, dates and object matches first. Memory keeps its own copy. Changing a room assignment ' +
+        'or capture time can block updates. Import from Places in Memory and keep the file private.',
       ]), h(doc, 'label', '', {}, [confirmed, 'I checked the matches and approve these two visits.']), download)
       if (send) output.append(send)
       // Recheck the owner and the complete pair, including revisions, immediately before disclosure.
-      const check = async () => {
+      const check = async (exporting = true) => {
         try {
           const fresh = await load()
-          if (active() && confirmed.isConnected && confirmed.checked && JSON.stringify(fresh) === json) return true
+          if (active() && confirmed.isConnected && (!exporting || confirmed.checked) && JSON.stringify(fresh) === json) return true
         } catch { /* fail closed */ }
         if (active() && confirmed.isConnected) {
           clear()
@@ -91,6 +87,18 @@ export function transferControl(doc: Document, selection: Selection, signal: Abo
         }
         return false
       }
+      const preview = button('Explore in 3D')
+      preview.onclick = async () => {
+        preview.disabled = true
+        try {
+          const { openReplay } = await import('./room-replay.ts')
+          if (!await check(false)) return
+          if (!openReplay(pair, signal)) status.textContent = 'Choose aligned visits with recorded positions.'
+        } catch {
+          if (active() && preview.isConnected) status.textContent = 'Unable to open the 3D view. Review the measurements here.'
+        } finally { preview.disabled = false }
+      }
+      output.prepend(preview)
       download.onclick = async () => {
         if (!await check()) return
         const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
