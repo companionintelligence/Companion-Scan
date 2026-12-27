@@ -10089,6 +10089,14 @@ app.post('/worlds/:slug/visit-transfer', async c => {
     if (!await source.observationsCurrent?.(world, scans) || !await canRead(world)) return c.json({ error: 'Review the changes again.' }, 409)
     const transfer = versionPair(world, safe)
     await writeWorldUnlocked(world)
+    // One public web origin per installation. Never derive it from the request or the Memory API endpoint.
+    const receiver = process.env.CI_MEMORY_WEB_ORIGIN?.trim()
+    if (receiver) {
+      try {
+        const destination = new URL(receiver)
+        if (destination.protocol === 'https:' && destination.origin === receiver) c.header('X-Companion-Memory-Origin', receiver)
+      } catch { /* Missing or invalid configuration leaves the private file available. */ }
+    }
     return c.json(transfer)
   })
 })

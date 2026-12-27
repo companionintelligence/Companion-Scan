@@ -5,7 +5,7 @@ import { defaultWorldTokens, startServer } from './server_core_harness.ts'
 import type { WorldProject } from '../../../src/world/types.ts'
 
 test('only an owner can prepare reviewed visits, with stable revisions and no raw evidence', async t => {
-  const server = await startServer({}, async ({ scansDir }) => {
+  const server = await startServer({ CI_MEMORY_WEB_ORIGIN: 'https://memory.example' }, async ({ scansDir }) => {
     for (const index of [0, 1]) {
       const name = scansDir + '/180000000000' + index + '_workshop'
       await writeFile(name + '.glb', new Uint8Array(2048))
@@ -48,6 +48,7 @@ test('only an owner can prepare reviewed visits, with stable revisions and no ra
     const r = await server.post(route, query, { bearer: owner })
     assert.equal(r.status, 200, r.text)
     assert.equal(r.headers.get('cache-control'), 'private, no-store')
+    assert.equal(r.headers.get('X-Companion-Memory-Origin'), 'https://memory.example')
     assert.doesNotMatch(r.text, /private note|secret|\.jpg|\.glb|owner-|shared-frame|180000000000/)
     return r.json<{ schema: string; visits: Array<{ revision: number; visitId: string; objects: Array<{
       objectId: string; label: string; positionM: number[]; accuracyM: number; earth: null
@@ -71,6 +72,12 @@ test('only an owner can prepare reviewed visits, with stable revisions and no ra
   delete stored.visitSource
   await writeFile(path, JSON.stringify(stored))
   assert.notEqual((await prepare()).visits[0]!.visitId, first.visits[0]!.visitId)
+  stored.scans[0]!.calibrationFrameId = 'other-frame'
+  await writeFile(path, JSON.stringify(stored))
+  const blocked = await server.post('/worlds/default/visit-comparison', { earlierScan, laterScan }, { bearer: owner })
+  assert.equal(blocked.status, 200)
+  assert.deepEqual(blocked.json<{ needsAlignment: boolean }>().needsAlignment, true)
+  assert.equal((await server.post(route, query, { bearer: owner })).status, 409)
   for (const scan of stored.scans) delete scan.calibrationFrameId
   await writeFile(path, JSON.stringify(stored))
   query.revision = await read()

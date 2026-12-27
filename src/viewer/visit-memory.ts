@@ -34,6 +34,7 @@ interface Comparison {
 }
 interface Host {
   scene(): Scene | null
+  align(laterScan: string, earlierScan: string): boolean
   highlight(scanId: string, targetId: string): boolean
   preview(scanId: string | null, scans: readonly Visit[]): boolean
 }
@@ -257,9 +258,22 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
       if (response.status === 403 || response.status === 401) return reset('Compare visits needs editor access. Sign in as an editor or open the Place’s “Can edit” link, even if other edits work without signing in.')
       if (response.status === 409) return reset(changed)
       if (!response.ok) throw new Error()
-      const data: Comparison | { status: 'unknown', notes: string[] } = await response.json()
+      const data: Comparison | { status: 'unknown', notes: string[], needsAlignment?: boolean } = await response.json()
       if (!current()) return
-      if (data.status !== 'available') return reset(revision ? changed : data.notes[0] ?? 'Check alignment in this room.')
+      if (data.status !== 'available') {
+        reset(revision ? changed : data.notes[0] ?? 'Check alignment in this room.')
+        if (!revision && data.needsAlignment === true) {
+          const open = h(doc, 'button', 'ed-btn is-line', { type: 'button' }, ['Review alignment'])
+          open.onclick = () => {
+            if (host.scene()?.key !== scene.key || query.laterScan !== later.value || query.earlierScan !== earlier.value) return reset(changed)
+            if (!host.align(query.laterScan, query.earlierScan)) message.textContent = 'Finish any edits and show both visits on this floor.'
+          }
+          results.append(h(doc, 'p', 'ed-say', {}, [
+            'Line up the later visit with the earlier one. Inspect the wall overlap and error before saving. A move changes the Place layout. Comparing distances still requires verified calibration.',
+          ]), open)
+        }
+        return
+      }
       if (!data.revision || (revision && data.revision !== revision) ||
         data.earlier.scan !== query.earlierScan || data.later.scan !== query.laterScan) return reset(changed)
       if (!pick) {
