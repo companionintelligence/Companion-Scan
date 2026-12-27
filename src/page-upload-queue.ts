@@ -61,8 +61,8 @@
 import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER, dropQueuedKeyframeUploads, isQueuedOffline } from './shared/offline-queue.ts'
 import { OFFLINE_QUEUE_DB_NAME } from './shared/storage-keys.ts'
 import { withoutObjectPhotos } from './shared/queued-pictures.ts'
-import { SCAN_SERVER_CHANGE_EVENT, apiBase, isNativeShell, sendNativeQueueRequest, shellSessionToken } from './shared/api-base.ts'
-import { captureDestination, destinationCurrent, primeDestination, sameDestination, type ScanDestination } from './shared/scan-destination.ts'
+import { SCAN_SERVER_CHANGE_EVENT, apiBase, capturePlaceRequest, captureSession, isNativeShell, sendNativeQueueRequest, shellSessionToken } from './shared/api-base.ts'
+import { captureDestination, destinationCurrent, pendingDestination, primeDestination, sameDestination, type ScanDestination } from './shared/scan-destination.ts'
 
 // ── The worker's constants. public/sw.js keeps its own literals; the test holds them equal. ──────
 
@@ -635,7 +635,11 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
     if (pathname === null || !pageQueues(method, pathname, headers)) return send(input, init)
     const request = new Request(input, init)
     // An account switch can finish before the first network attempt fails.
-    const destination = native ? captureDestination() : null
+    let destination = native ? captureDestination() : null
+    // A request can fail before the signed shell's initial account check finishes.
+    // Join only that lookup. A later sign-in must not acquire an unassigned upload.
+    const pending = native && !destination && captureSession().signed ? pendingDestination() : null
+    const sameLogin = pending ? capturePlaceRequest() : null
     // The copy is taken before the request is sent, because sending consumes its body.
     const copy = request.clone()
     try {
@@ -644,6 +648,10 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
       if (!couldNotSend(error)) throw error
       let queueId: string
       try {
+        if (pending && sameLogin) {
+          const owner = await pending
+          if (owner && owner.subject !== null && sameLogin() && destinationCurrent(owner)) destination = owner
+        }
         queueId = await enqueue(copy, pathname, destination)
       } catch (storeError) {
         // Not stored: say so, and answer as the worker does (507, no queued header), so the caller reads a failure.
