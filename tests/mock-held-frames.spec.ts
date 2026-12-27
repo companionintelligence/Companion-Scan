@@ -16,13 +16,15 @@ import { APP_RUN_ID_KEY, APP_RUN_SESSION_KEY, HELD_FRAMES_DB_NAME, KEYFRAME_CONS
 import { KEYFRAME_CONSENT_COPY_VERSION } from '../src/capture/keyframe-consent'
 import { APP_OPEN_LOCK } from '../src/shared/app-launch'
 import { pressPhotosFor3d } from './support/scan-more'
-import { startArScan } from './support/start-scan'
+import { startArScan, withoutSavedPlaces } from './support/start-scan'
 import { openScanSheet } from './support/scan-sheet'
 
 test.use({ viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true })
 
 /** A yes on record, so that a scan streams on its own. */
 async function agreed(page: Page): Promise<void> {
+  // A Place another test saved would offer room calibration before automatic streaming starts.
+  await withoutSavedPlaces({ page })
   await page.addInitScript(([key, copyVersion]) => {
     if (window.localStorage.getItem(key as string)) return
     window.localStorage.setItem(key as string, JSON.stringify({ state: 'granted', at: '2026-12-12T09:00:00.000Z', copyVersion, server: window.location.origin }))
