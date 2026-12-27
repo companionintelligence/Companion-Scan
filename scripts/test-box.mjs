@@ -3,6 +3,8 @@
  * test-box.mjs — self-contained automated test loop for a single box.
  *
  *   npm run test:box
+ *   # Linux with unprivileged user namespaces, iproute2 and local dependencies:
+ *   TEST_BOX_PROJECTS=chromium-mock sh scripts/test-box-loopback.sh --workers=2 --retries=0 tests/mock-editor-tools.spec.ts
  *   TEST_BOX_METAL=1 TEST_BOX_PROJECTS=chromium-mock npm run test:box -- tests/mock-splat-toolbox.spec.ts
  *   VITE_ENABLE_WEBRTC_LIVE=true TEST_BOX_PROJECTS=webkit-iphone15,webkit-desktop,chromium-mock npm run test:box -- tests/ar-scan.spec.ts tests/mock-rtc-*.spec.ts
  *
