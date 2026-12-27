@@ -154,7 +154,7 @@ test('key creation rechecks a link against the locked world after the earlier ro
   assertEquals(issue(place) === null, true, 'the creator left')
   const byAccount = mintAgentKeyForCaller(rotated, { ...caller, account: 'editor', accountOwner: OWNER }, request)
   assert(byAccount && 'member' in byAccount)
-  assertEquals([byAccount.member.createdBy, byAccount.member.madeWith], [OWNER, undefined])
+  assertEquals([byAccount.member.createdBy, byAccount.member.madeWith], [OWNER, null])
 })
 
 test('a world read marks a token whose account left as stopped, names no account and leaves out the link a key was made through', () => {

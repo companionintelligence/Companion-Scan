@@ -3,6 +3,7 @@
  * world and member tokens, one with scans, Things and jobs that carry everything an assist reply must not.
  */
 import * as fs from 'node:fs/promises'
+import { TEST_EMAIL } from './server_core_harness.ts'
 import { BAD_COLMAP, BAD_LINGBOT, GOOD_SUMMARY } from './capture_review_fixtures.ts'
 
 export type AssistDirs = { root: string; scansDir: string; sessionsDir: string; worldsDir: string; projectsFile: string }
@@ -71,7 +72,8 @@ const AT = '2026-11-20T10:00:00.000Z'
 const json = (path: string, value: unknown) => fs.writeFile(path, JSON.stringify(value))
 
 const members = (tokens: Record<Role, string>) =>
-  ROLES.map((role) => ({ memberId: `member-${tokens[role].slice(-12)}-${role}`, role, token: tokens[role], createdAt: AT, expiresAt: null as string | null, revokedAt: null as string | null }))
+  ROLES.map((role) => ({ memberId: `member-${tokens[role].slice(-12)}-${role}`, role, token: tokens[role],
+    createdBy: { sub: 'assist-owner', email: TEST_EMAIL }, accountLink: true, createdAt: AT, expiresAt: null as string | null, revokedAt: null as string | null }))
 
 const geoPose = { lat: 51.523, lng: -0.158, altitudeM: 30, bearing: 0, accuracyM: 5, address: '221B Baker Street', displayAddress: '221B Baker Street' }
 
@@ -193,7 +195,7 @@ export async function assistFixtures(dirs: AssistDirs): Promise<void> {
       ...members(TOKENS_A),
       { memberId: 'revoked', role: 'viewer', token: REVOKED_VIEWER_A, createdAt: AT, revokedAt: AT },
       { memberId: 'expired', role: 'viewer', token: EXPIRED_VIEWER_A, createdAt: AT, expiresAt: '2020-01-01T00:00:00.000Z' },
-      { memberId: 'agent-key', role: 'viewer', token: AGENT_KEY_A, createdAt: AT, expiresAt: '2999-01-01T00:00:00.000Z', label: 'An assistant' },
+      { memberId: 'agent-key', createdBy: { sub: 'assistant', email: TEST_EMAIL }, role: 'viewer', token: AGENT_KEY_A, createdAt: AT, expiresAt: '2999-01-01T00:00:00.000Z', label: 'An assistant' },
     ],
   })
   await json(`${dirs.worldsDir}/${SLUG_B}.json`, world(SLUG_B, PROJECT_B, 'Basement of Place B', TOKENS_B, {

@@ -38,7 +38,7 @@ import { createHash } from 'node:crypto'
 import type { MemberRole, WorldMember, WorldProject } from '../../src/world/types.ts'
 import { NEEDS_SESSION } from '../portal_auth.ts'
 import type { ScanOwner } from '../scan_owner.ts'
-import { creatorLeft, isLinkMember, mintAgentKey, type AgentKeyRequest } from './world_members.ts'
+import { creatorLeft, isActiveMember, isLinkMember, linkForAccount, mintAgentKey, type AgentKeyRequest } from './world_members.ts'
 
 export const ROLE_RANK: Record<MemberRole, number> = {
   scanner: 0,
@@ -85,11 +85,7 @@ export function activeMemberForToken(world: Pick<WorldProject, 'members'>, token
  */
 export function agentMemberForToken(world: Pick<WorldProject, 'members'>, token: string | null | undefined, now = Date.now()): WorldMember | null {
   if (!token) return null
-  return world.members.find((member) => {
-    if (member.agentScope || member.token !== token || member.revokedAt || creatorLeft(member)) return false
-    if (member.expiresAt && Date.parse(member.expiresAt) <= now) return false
-    return true
-  }) ?? null
+  return world.members.find(member => !member.agentScope && member.token === token && isActiveMember(member, now)) ?? null
 }
 
 /** What the agent surfaces answer a key that is not a private one while AGENT_MCP_PRIVATE=1 is set. */
@@ -157,7 +153,7 @@ export function mintAgentKeyForCaller(world: Pick<WorldProject, 'members'>, call
   const result = mintAgentKey(world, request)
   if ('member' in result) {
     if (creator) result.member.createdBy = creator
-    if (link) result.member.madeWith = link
+    if (link || caller.accountOwner) result.member.madeWith = link
   }
   return result
 }
@@ -242,7 +238,7 @@ export function shareableRoles(caller: WorldCaller, strict: boolean): MemberRole
 }
 
 /**
- * A copy of the world for this caller: the other members' tokens are blanked unless the caller is the owner. The
+ * A copy of the world for this caller: an owner with sign-in sees only their own active links. The
  * caller's own token stays, so the editor can keep using it. No member's account (`createdBy`) is sent to anyone: a world
  * reads with no token and the account names a person. A member whose account has left is marked `stopped` instead, which
  * names nobody, so the key lists can tell it from one in force. The link a key was made through (`madeWith`) is the
@@ -255,9 +251,10 @@ export function redactWorldForCaller(world: WorldProject, caller: WorldCaller): 
   return {
     ...visible,
     ...(sceneGraph ? { sceneGraphSummary: { revision: sceneGraph.revision, annotations: sceneGraph.annotations.length } } : {}),
-    members: world.members.map(({ createdBy, madeWith: _link, stopped: _stored, ...item }) => ({
+    members: world.members.map(({ createdBy, accountLink, madeWith: _link, stopped: _stored, ...item }) => ({
       ...item,
-      token: !item.agentScope && (canSeeTokens || item.memberId === member?.memberId) ? item.token : '',
+      token: !item.agentScope && (item.memberId === member?.memberId ||
+        (canSeeTokens && !item.revokedAt && linkForAccount({ ...item, createdBy, accountLink }, creatorFor(caller)))) ? item.token : '',
       ...(creatorLeft({ createdBy }) ? { stopped: true as const } : {}),
     })),
   }
