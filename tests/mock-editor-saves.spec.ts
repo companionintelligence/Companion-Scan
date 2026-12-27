@@ -42,7 +42,9 @@ async function homeThatKeeps(page: Page): Promise<Server> {
     world.editPatches.push(kept)
     return kept
   }
-  await page.route(/\/worlds\/project-home(\?|$)/, (route) => route.fulfill({ json: world }))
+  // Saving a field refreshes the active project. Do not serve a second, unedited
+  // copy of Home when that read races with the panel redraw.
+  await page.route(/\/(?:worlds\/project-home|projects\/home\/world)(\?|$)/, (route) => route.fulfill({ json: world }))
   await page.route(/\/worlds\/project-home\/patches(\?|$)/, async (route) => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: world.editPatches })
     const body = route.request().postDataJSON() as Partial<EditPatch>
@@ -192,6 +194,12 @@ test.describe('an edit saves itself', () => {
     expect(server.details.notes).toBe('Both walls are new.')
     await undo(page).click()
     await expect.poll(() => server.details.notes).toBe('South wall is new.')
+
+    // Reopening reads the project route, which must show the same revision as the edit route.
+    await openSampleHome(page)
+    await openScanPanel(page, { room: 'Living room' })
+    await expect(page.locator('#scan-details')).toContainText('Living room, blue')
+    await expect(page.locator('#scan-details')).toContainText('South wall is new.')
   })
 
   test('a scan filed under another room goes back with Undo', async ({ page }) => {
