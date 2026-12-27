@@ -3,7 +3,7 @@
  * `updateWorld`, so each change is one locked write of the world file; they live here because main.ts serves at import
  * and a test cannot import it (tests/unit/server/agent_mcp_keys.test.ts).
  *
- * No new kind of token (ADR 0001). A world is made with one member per role, its share links (`createWorldMembers`,
+ * No new kind of token (ADR 0001). A world has a share link per role and, with sign-in, per account (`createWorldMembers`,
  * server/main.ts), which never expire. An **agent key** is one more viewer member with an `expiresAt`, made for one
  * agent and labelled for it, so the owner can tell the keys apart and take one back without changing the view-only
  * link everyone else holds. `activeMemberForToken` (./world_access.ts) already refuses a revoked or expired member, so
@@ -22,8 +22,8 @@
  * - **Whose.** A token made by a request with a Companion account behind it records that account (`createdBy`). With
  *   sign-in on, main.ts asks the allowlist about it (`useCreatorCheck`). A token whose account has left the allowlist is
  *   refused as a revoked one is, wherever it is presented (`creatorLeft`). Putting the account back on the list lets
- *   its tokens in again. A token the server made, or one made with no account behind it, answers to nobody and is never
- *   refused for this.
+ *   its tokens in again unless retired. With sign-in on, unattributed credentials and pre-upgrade shared links are
+ *   retired before serving. Every replacement link belongs to one issuer.
  */
 import type { MemberRole, WorldMember, WorldProject } from '../../src/world/types.ts'
 
@@ -48,11 +48,45 @@ export type TokenCreator = NonNullable<WorldMember['createdBy']>
 /** Whether a token's account may still use it. Every account may until main.ts says otherwise (`useCreatorCheck`). */
 let creatorAllowed: (creator: TokenCreator) => boolean = () => true
 
+let accountLinks = false
+
+/** Unmarked links were shared server-wide, even when the file named the original creator. */
+function legacyLink(member: WorldMember): boolean {
+  return isLinkMember(member) && (!member.accountLink || !member.createdBy)
+}
+
+export function linkForAccount(member: WorldMember, account: TokenCreator | null): boolean {
+  if (!accountLinks) return !member.accountLink && (isLinkMember(member) || !member.createdBy)
+  return !!account && !!member.accountLink && !!member.createdBy &&
+    member.createdBy.sub === account.sub && member.createdBy.email.toLowerCase() === account.email.toLowerCase()
+}
+
+/** Called under the world lock, before serving. Preserve independent grants and revoked records. */
+export function retireSharedLinks(world: Pick<WorldProject, 'members'>, now = Date.now()): boolean {
+  const legacy = world.members.filter(legacyLink)
+  const parents = new Set(legacy.map(m => m.memberId))
+  // Before parent tracking, a key could inherit the creator of a shared editor or owner link.
+  // A direct grant to the same account is indistinguishable. New direct grants record an explicit null.
+  const possibleIssuers = new Set(legacy.filter(m => m.role === 'editor' || m.role === 'owner')
+    .map(m => m.createdBy?.sub).filter(Boolean))
+  const at = new Date(now).toISOString()
+  let changed = false
+  for (const member of world.members) {
+    if (member.revokedAt) continue
+    const ambiguous = !isLinkMember(member) && member.madeWith === undefined && possibleIssuers.has(member.createdBy?.sub)
+    if (member.createdBy && !ambiguous && !parents.has(member.memberId) && !(member.madeWith && parents.has(member.madeWith))) continue
+    member.revokedAt = at
+    changed = true
+  }
+  return changed
+}
+
 /**
  * Sets the question asked of a token's account at every use: main.ts asks the allowlist, with sign-in on only. Null puts
  * back the default, under which every account may.
  */
-export function useCreatorCheck(check: ((creator: TokenCreator) => boolean) | null): void {
+export function useCreatorCheck(check: ((creator: TokenCreator) => boolean) | null, perAccount = false): void {
+  accountLinks = !!check && perAccount
   creatorAllowed = check ?? (() => true)
 }
 
@@ -63,7 +97,7 @@ export function creatorLeft(member: Pick<WorldMember, 'createdBy'>): boolean {
 
 /** Neither revoked nor past its expiry nor made by an account that has left (`creatorLeft`). */
 export function isActiveMember(member: WorldMember, now = Date.now()): boolean {
-  if (member.revokedAt || creatorLeft(member)) return false
+  if (member.revokedAt || creatorLeft(member) || (accountLinks && (!member.createdBy || legacyLink(member)))) return false
   return !member.expiresAt || Date.parse(member.expiresAt) > now
 }
 
@@ -72,10 +106,10 @@ export function isActiveMember(member: WorldMember, now = Date.now()): boolean {
  * by an account that has left (`creatorLeft`). A link that would be refused is never handed out. Revoking it makes a new
  * one (`revokeMember`).
  */
-export function linkTokensByRole(world: Pick<WorldProject, 'members'>): Map<MemberRole, string> {
+export function linkTokensByRole(world: Pick<WorldProject, 'members'>, account: TokenCreator | null = null): Map<MemberRole, string> {
   const byRole = new Map<MemberRole, string>()
   for (const member of world.members) {
-    if (member.revokedAt || creatorLeft(member) || !isLinkMember(member) || byRole.has(member.role)) continue
+    if (!isLinkMember(member) || !isActiveMember(member) || !linkForAccount(member, account) || byRole.has(member.role)) continue
     byRole.set(member.role, member.token)
   }
   return byRole
@@ -164,10 +198,17 @@ export function revokeMember(
   const at = new Date(now).toISOString()
   member.revokedAt = at
   if (!isLinkMember(member)) return { status: 'revoked', member, keys: [] }
-  const keys = world.members.filter((key) => key.madeWith === member.memberId && !key.revokedAt)
+  // The owner turns off a role, including every copy other accounts could have issued.
+  const parents = new Set([memberId])
+  if (accountLinks) for (const other of world.members) {
+    if (other.role !== member.role || !isLinkMember(other)) continue
+    other.revokedAt ??= at
+    parents.add(other.memberId)
+  }
+  const keys = world.members.filter((key) => key.madeWith && parents.has(key.madeWith) && !key.revokedAt)
   for (const key of keys) key.revokedAt = at
   // Still a link of this role in force (an older world may hold two): nothing to replace.
-  if (linkTokensByRole(world).has(member.role)) return { status: 'revoked', member, keys }
+  if (!accountLinks && linkTokensByRole(world).has(member.role)) return { status: 'revoked', member, keys }
   const replacement: WorldMember = {
     memberId: `${member.role}-${uuid()}`,
     role: member.role,

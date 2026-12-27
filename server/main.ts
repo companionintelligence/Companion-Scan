@@ -279,7 +279,7 @@ import {
   worldRequestTokens,
   worldRoleDenial,
 } from './world/world_access.ts'
-import { creatorLeft, linkTokensByRole, memberRecord, parseAgentKeyRequest, revokeMember, useCreatorCheck } from './world/world_members.ts'
+import { creatorLeft, linkTokensByRole, memberRecord, parseAgentKeyRequest, retireSharedLinks, revokeMember, useCreatorCheck } from './world/world_members.ts'
 import { createWorldTokenIndex } from './world/world_token_index.ts'
 import {
   credentialRequiredMessage,
@@ -1115,7 +1115,7 @@ const scanAuthCfg = portalAuthConfig()
 // With sign-in on, a world's member token made by an account answers to it (WorldMember.createdBy): once the account is
 // off the allowlist the token opens nothing, as a revoked one, wherever it is presented. The server's own tokens and
 // those made with no account behind them answer to nobody (server/world/world_members.ts).
-if (signInEnabled(scanAuthCfg)) useCreatorCheck((creator) => isAllowedEmail(scanAuthCfg, creator.email))
+if (signInEnabled(scanAuthCfg)) useCreatorCheck((creator) => isAllowedEmail(scanAuthCfg, creator.email), true)
 // The off-box 4d-capture service has no Companion Account. It fetches a take's clips and pose tracks with this token,
 // and the guard admits it on exactly those two GET routes (portal_auth.ts isPersonClipFetch). server/person4d sends the
 // same token to the service.
@@ -5124,9 +5124,32 @@ function registerSessionScan(
   return manifest
 }
 
-function createWorldMembers(): WorldMember[] {
+// A signed-in account receives only its own share links, up to the role it holds without a URL token.
+// Never turn a borrowed owner link into permanent owner authority for another account.
+async function worldWithLinks(world: WorldProject, caller: WorldCaller): Promise<WorldProject> {
+  const account = caller.accountOwner
+  if (!account || !caller.account) return world
+  const roles = shareableRoles({ ...caller, member: null }, true)
+  const missing = (w: WorldProject) => {
+    const active = linkTokensByRole(w, account)
+    return roles.filter(role => !active.has(role))
+  }
+  if (!missing(world).length) return world
+  return withWorldLock(world.shareSlug, async () => {
+    const current = await readWorldUnlocked(world.shareSlug, false)
+    const needed = missing(current)
+    if (needed.length) {
+      current.members.push(...createWorldMembers(account).filter(m => needed.includes(m.role)))
+      await writeWorldUnlocked(current)
+    }
+    return current
+  })
+}
+
+function createWorldMembers(account?: ScanOwner): WorldMember[] {
   const now = new Date().toISOString()
   return (['owner', 'editor', 'commenter', 'viewer', 'scanner'] as const).map((role) => ({
+    ...(account ? { createdBy: account, accountLink: true as const } : {}),
     memberId: `${role}-${crypto.randomUUID()}`,
     role,
     token: `${role}-${crypto.randomUUID()}`,
@@ -5218,7 +5241,7 @@ async function synthesizeWorld(slug: string, projectId: string | null = null): P
     scans: [],
     things: [],
     thingObservations: [],
-    members: createWorldMembers(),
+    members: signInEnabled(scanAuthCfg) ? [] : createWorldMembers(),
     comments: [],
     jobs: [],
     editPatches: [],
@@ -5972,10 +5995,13 @@ function shareLinks(
   c: ForwardedRequestLike,
   world: WorldProject,
   roles: readonly MemberRole[],
+  caller: WorldCaller,
 ): Partial<Record<MemberRole, string>> {
   const base = clientBaseUrl(c)
   // Each role's share link, never an agent key (server/world/world_members.ts).
-  const byRole = linkTokensByRole(world)
+  const byRole = linkTokensByRole(world, creatorFor(caller))
+  // An editor arriving via an explicit owner invitation already holds that exact link.
+  if (caller.member?.role === 'owner' && !byRole.has('owner')) byRole.set('owner', caller.member.token)
   const links: Partial<Record<MemberRole, string>> = {}
   for (const role of roles) {
     // A role with no link in force, such as one whose link answers to an account that has left, gets none: a link with an
@@ -10093,7 +10119,7 @@ app.post('/worlds', async (c) => {
     const made = await synthesizeWorld(slug)
     if (body.name?.trim()) made.name = body.name.trim()
     if (body.projectId !== undefined) made.projectId = body.projectId
-    if (creator) for (const member of made.members) member.createdBy = creator
+    if (creator) made.members = createWorldMembers(creator)
     await writeWorldUnlocked(made)
     return made
   })
@@ -10120,7 +10146,7 @@ app.get('/worlds/:slug', async (c) => {
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { caller, denied } = await worldAccess(c, world, 'viewer', { allowAnonymous: true })
   if (denied) return denied
-  return c.json(redactWorldForCaller(listedWorld(world), caller))
+  return c.json(redactWorldForCaller(listedWorld(await worldWithLinks(world, caller)), caller))
 })
 
 // The links carry tokens, so a caller gets those at or below its own role (F-02): an editor never gets the owner's.
@@ -10139,7 +10165,7 @@ app.get('/worlds/:slug/share', async (c) => {
     agentUrlKeys: AGENT_MCP_URL_KEYS,
     agentPrivate: PRIVATE_AGENT_MCP,
     openInstall: !WORLD_STRICT_AUTH,
-    links: shareLinks(c, world, shareableRoles(caller, WORLD_STRICT_AUTH)),
+    links: shareLinks(c, await worldWithLinks(world, caller), shareableRoles(caller, WORLD_STRICT_AUTH), caller),
   })
 })
 
@@ -10187,7 +10213,7 @@ app.get('/worlds/:slug/members', async (c) => {
 
 // Agent keys (server/world/world_members.ts, docs/operations/AGENT_MCP.md "Keys"): one more viewer token, made for one
 // agent, that expires. An editor may make one, as an editor may already copy the view-only link, which never expires.
-// The token is in this answer; afterwards only the owner sees it (GET /worlds/:slug), anyone else only the record.
+// An account receives a new key only in this answer. Subsequent reads show metadata only.
 app.post('/worlds/:slug/members', async (c) => {
   const slug = c.req.param('slug')
   const world = await findWorld(slug)
@@ -10236,7 +10262,10 @@ app.post('/worlds/:slug/members/:memberId/revoke', async (c) => {
   const creator = creatorFor(caller)
   const { value } = await updateWorld(slug, (w) => {
     const result = revokeMember(w, memberId)
-    if (result.status === 'revoked' && result.replacement && creator) result.replacement.createdBy = creator
+    if (result.status === 'revoked' && result.replacement && creator) {
+      result.replacement.createdBy = creator
+      result.replacement.accountLink = true
+    }
     return result
   }, { create: false })
   if (value.status === 'not-found') return c.json({ error: 'No such member in this Place' }, 404)
@@ -11434,7 +11463,7 @@ app.get('/projects/:id/world', async (c) => {
   const world = await loadProjectWorld(projectId)
   const { caller, denied } = await worldAccess(c, world, 'viewer', { allowAnonymous: true })
   if (denied) return denied
-  return c.json(redactWorldForCaller(listedWorld(world), caller))
+  return c.json(redactWorldForCaller(listedWorld(await worldWithLinks(world, caller)), caller))
 })
 
 app.get('/projects/:id', async (c) => {
@@ -12659,6 +12688,34 @@ const interrupted = [
 const interruptedCount = (key: 'removed' | 'failed'): number => interrupted.reduce((sum, run) => sum + run[key], 0)
 if (interruptedCount('removed') > 0) console.log(`[boot] removed ${interruptedCount('removed')} file(s) left by interrupted uploads and writes`)
 if (interruptedCount('failed') > 0) console.warn(`[boot] could not remove ${interruptedCount('failed')} file(s) left by interrupted uploads and writes`)
+// Older share links cannot be attributed to the accounts that copied them. Retire them before serving.
+// Each completed rename stands on its own. A failed write stops startup and the next boot resumes.
+async function prepareShareLinks(): Promise<void> {
+  for (const entry of await fs.readdir(WORLDS_DIR, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.json')) continue
+    const slug = entry.name.slice(0, -5)
+    if (slug !== safeSlug(slug)) continue
+    await withWorldLock(slug, async () => {
+      const path = worldPath(slug)
+      const raw = await fs.readFile(path, 'utf8')
+      let world: WorldProject
+      try { world = JSON.parse(raw) } catch { return } // Unreadable worlds cannot authorize a request.
+      if (world?.shareSlug !== slug || !Array.isArray(world.scans) || !Array.isArray(world.members)) return
+      if (signInEnabled(scanAuthCfg)) {
+        if (!retireSharedLinks(world)) return
+      } else {
+        // A switch to an open server must never expose a link that would survive re-enabling sign-in.
+        if (!world.members.some(m => m.accountLink)) return
+        const existing = linkTokensByRole(world)
+        const needed = createWorldMembers().filter(m => !existing.has(m.role))
+        if (!needed.length) return
+        world.members.push(...needed)
+      }
+      await writeJsonAtomic(path, world)
+    })
+  }
+}
+await prepareShareLinks()
 // A replaced scan's window outlives a restart: its earlier copy stays aside until the window ends, so the Quest app's
 // take-back still puts it back instead of deleting the scan. Copies whose window ended are removed (server/world/scan_replace.ts).
 await scanReplacements.resume()
