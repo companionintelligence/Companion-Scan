@@ -888,6 +888,9 @@ let detectionBoundsObjects: THREE.Object3D[] = []
  */
 const scanFrames = new Map<string, 'none' | 'failed' | number>()
 /** Each scan's frustums and photos (./frame-photos.ts), for a click on a photo and the open photo's highlight. */
+// The Photos tab can show an image even when a pose was never recorded.
+// Only calibrated frames may produce 3D layers or projection-based edits.
+const inventoryFrames = new Map<string, readonly FrameObservation[]>()
 const scanFrameLayers = new Map<string, FrameLayers>()
 let world: WorldProject | null = null
 // Bumped by every Place switch. A world load or refresh that resolves after a newer one
@@ -1533,6 +1536,7 @@ function initWorldScene(): void {
   scanFrames.clear()
   for (const layers of scanFrameLayers.values()) layers.dispose()
   scanFrameLayers.clear()
+  inventoryFrames.clear()
   void showFrameTags(null)
   photoInventory.close()
   // selectActiveProject() asks before a switch that would drop edits. Another device deleting a scan reloads the
@@ -4092,6 +4096,7 @@ async function addFrameObservationLayers(
 
   // A frame set that arrives after its scan was unloaded (a Place switch) belongs to nothing on screen.
   if (loadedScans.get(scan.scanId)?.root !== root) return
+  inventoryFrames.set(scan.scanId, frames.filter(frame => frame.scanId === scan.scanId && frame.rgbUrl))
   const frameLayers = buildFrameLayers(scan.name, frames, (rgbUrl, signal) => pictureUrl(rgbUrl, accessToken, signal))
   if (frameLayers) {
     scanFrameLayers.get(scan.scanId)?.dispose()
@@ -10212,10 +10217,10 @@ function photoObjects(scanId: string): PhotoObject[] {
 }
 
 const photoInventory = createPhotoInventory({
-  scans: () => [...scanFrameLayers].flatMap(([scanId, layers]) => {
+  scans: () => [...inventoryFrames].flatMap(([scanId, frames]) => {
     const loaded = loadedScans.get(scanId)
     if (!loaded?.loaded || !scanRendered(loaded)) return []
-    return [{ scanId, sessionId: loaded.manifest.sessionId, name: loaded.manifest.name || loaded.manifest.filename, room: roomNameOf(loaded.manifest), root: loaded.root, frames: layers.frames }]
+    return [{ scanId, sessionId: loaded.manifest.sessionId, name: loaded.manifest.name || loaded.manifest.filename, room: roomNameOf(loaded.manifest), root: loaded.root, frames }]
   }),
   listedScans: () => (homePicked === null ? null : new Set((world?.scans ?? []).map((scan) => scan.scanId).filter(inRoomHere))),
   listShown: photosTabOpen,
@@ -10224,8 +10229,9 @@ const photoInventory = createPhotoInventory({
   canEdit,
   pickedId: () => (pickedPage() === 'thing' && selectedTransformTarget ? stableObjectId(selectedTransformTarget) : null),
   chosen: () => {
-    // The panel over the view would lie over the photo.
-    panels.letGo()
+    // The phone sheet is "open", not the transient desktop overlay handled by letGo.
+    if (sheetLayout()) panels.setLeft('rail')
+    else panels.letGo()
     dropPicked()
   },
   openThing: (node) => selectEditableObject(node),
@@ -12217,9 +12223,11 @@ function photoPage(): PickedView | null {
           },
         }
       })),
-      { kind: 'group', title: PICKED_COPY.in3d },
-      { kind: 'row', key: 'look', title: PICKED_COPY.whereTaken, sub: PICKED_COPY.whereTakenMore, action: { id: 'photo-look', word: PICKED_COPY.look, run: photo.look } },
-      { kind: 'fade', label: PICKED_COPY.seeThrough, value: photo.fade, set: photo.setFade },
+      ...(photo.positioned ? [
+        { kind: 'group' as const, title: PICKED_COPY.in3d },
+        { kind: 'row' as const, key: 'look', title: PICKED_COPY.whereTaken, sub: PICKED_COPY.whereTakenMore, action: { id: 'photo-look', word: PICKED_COPY.look, run: photo.look } },
+        { kind: 'fade' as const, label: PICKED_COPY.seeThrough, value: photo.fade, set: photo.setFade },
+      ] : []),
     ],
     foot: [],
   }

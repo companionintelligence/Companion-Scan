@@ -15,10 +15,11 @@
  * scan's mesh (`pointAt`), the viewer marks the spot with its distance, and the host asks for the name and adds the
  * object the way the Add object tool does (`addTag`, an EditPatch.create placed from 'editor-photo').
  */
+import { frameHandoff } from './spatial-photo.ts'
 import * as THREE from 'three'
 import type { FactSource, FrameObservation, Vec3 } from '../world/types.ts'
 import { isNativeShell } from '../shared/api-base.ts'
-import { framesSeeing, projectToFrame, type FramePixel } from '../shared/frame-projection.ts'
+import { frameImageCorners, framePosed, framesSeeing, projectToFrame, type FramePixel } from '../shared/frame-projection.ts'
 import { cameraHeadingDeg } from '../shared/pose-math.ts'
 import { dropPicture, freePicture, showPicture } from '../shared/server-picture.ts'
 import { thingTitle } from '../ui/fp/walk-copy.ts'
@@ -60,6 +61,7 @@ export interface PhotoPage {
   room: string
   /** The things in it, nearest first. */
   things: PhotoObject[]
+  positioned: boolean
   /** Where and when it was taken, in numbers. */
   taken: string
   /** How far it is faded into the 3D view behind it, 0 to 0.9. */
@@ -223,7 +225,13 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
   /** The list's pictures in an app, which holds in memory what it shows. */
   const near = isNativeShell() ? nearPictures(elements.scroller ?? null, (path, signal) => host.photoUrl(path, signal)) : null
   /** The open photo's picture. */
-  let picture: { image: HTMLImageElement; reading: AbortController } | null = null
+  let picture: {
+    image: HTMLImageElement
+    reading: AbortController
+    action: HTMLButtonElement
+    status: HTMLSpanElement
+    hint: string
+  } | null = null
 
   function dropOpenPicture(): void {
     if (!picture) return
@@ -353,24 +361,33 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     const here = opened()
     if (!open || !here) { close(); return }
     const { scan, index, frame, tags } = here
+    const positioned = framePosed(frame) && frameImageCorners(frame, 1) !== null
     // Read before anything is taken out: a name that had the keyboard is gone once the stage is drawn again.
     const focused = viewer.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset : null
 
     viewer.hidden = false
     // Drawn again for a thing picked or renamed: the picture itself stays, so it does not blink.
     const kept = viewer.querySelector<HTMLImageElement>(`.pv-stage img[data-frame="${CSS.escape(frame.frameId)}"]`)
-    const image = kept ?? el('img')
-    if (!kept) {
+    const reuse = kept && kept.dataset['scanId'] === scan.scanId && picture?.image === kept
+    const image = reuse ? kept : el('img')
+    if (!reuse || !picture) {
+      image.dataset['scanId'] = scan.scanId
       image.dataset['frame'] = frame.frameId
       dropOpenPicture()
-      const { signal } = (picture = { image, reading: new AbortController() }).reading
+      // Clipboard writes may outlive a redraw. Keep the control and live region
+      // with their image, so a late completion cannot update a different frame.
+      const status = el('span', 'ed-say pv-note')
+      status.setAttribute('role', 'status')
+      const reading = new AbortController()
+      const { signal } = reading
+      picture = { image, reading, status, hint: '', action: frameHandoff(image, status, signal) }
       void host.photoUrl(frame.rgbUrl, signal).then((url) => {
         if (signal.aborted) freePicture(url)
         else showPicture(image, url)
       })
       image.addEventListener('click', (event) => {
         const box = stage.getBoundingClientRect()
-        if (!host.canEdit() || box.width <= 0 || box.height <= 0) return
+        if (!positioned || !host.canEdit() || box.width <= 0 || box.height <= 0) return
         const u = ((event.clientX - box.left) / box.width) * frame.intrinsics.width
         const v = ((event.clientY - box.top) / box.height) * frame.intrinsics.height
         void tagAt(scan, frame, u, v)
@@ -378,12 +395,21 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     }
     image.alt = `Photo ${index + 1} of ${scan.frames.length}`
     // A click adds a thing only for somebody who may change the place: the rest are told which photo it is.
-    image.title = host.canEdit() ? 'Click something with no name to add it' : image.alt
+    image.title = positioned && host.canEdit() ? 'Click something with no name to add it' : image.alt
 
     // The photo and a name where each thing it shows lands. The rest step back while one is picked.
     const picked = host.pickedId()
-    const stage = (kept?.parentElement as HTMLElement | null) ?? el('div', 'pv-stage')
+    const stage = (reuse ? image.parentElement : null) ?? el('div', 'pv-stage')
     stage.style.setProperty('--pv-ratio', String(frame.intrinsics.width / frame.intrinsics.height))
+    if (!positioned) {
+      // Frame metadata may have a 1 × 1 placeholder. Use the decoded image aspect.
+      const size = () => {
+        if (image.naturalHeight) stage.style.setProperty('--pv-ratio', String(image.naturalWidth / image.naturalHeight))
+      }
+      if (image.complete && image.naturalWidth) size()
+      else if (!reuse) image.addEventListener('load', size, { once: true })
+      image.style.cursor = 'default'
+    }
     stage.style.opacity = String(1 - fade)
     stage.replaceChildren(image)
     for (const tag of tags) {
@@ -418,10 +444,19 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
       button.addEventListener('click', () => stepBy(by))
       return button
     }
-    const says = el('span', 'ed-say pv-note', open.note ?? (host.canEdit() ? 'Click something with no name to add it.' : ''))
-    says.setAttribute('role', 'status')
+    const { status: says, action } = picture
+    const hint = open.note ?? (positioned && host.canEdit() ? 'Click something with no name to add it.' : '')
+    if (picture.hint !== hint) {
+      picture.hint = hint
+      says.textContent = hint
+    }
     const strip = el('div', 'ed-strip pv-strip')
     strip.append(step('Previous', -1), el('span', 'pv-count', `Photo ${index + 1} of ${scan.frames.length}`), step('Next', 1), says)
+    const dismiss = el('button', 'ed-btn is-text is-small', 'Close')
+    dismiss.type = 'button'
+    dismiss.setAttribute('aria-label', 'Close photo')
+    dismiss.addEventListener('click', close)
+    strip.append(dismiss, action)
     const frameBox = el('div', 'pv-frame')
     frameBox.append(stage)
     viewer.replaceChildren(frameBox, strip)
@@ -475,6 +510,7 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     if (!here) return null
     const { scan, index, frame, tags } = here
     // Where it was taken: the Place frame position (the scan's placement applied) and the camera's heading.
+    const positioned = framePosed(frame) && frameImageCorners(frame, 1) !== null
     const place = new THREE.Vector3(frame.pose.position.x, frame.pose.position.y, frame.pose.position.z).applyMatrix4(scan.root.matrixWorld)
     const first = scan.frames[0]!.timestamp
     const seconds = frame.timestamp >= first ? (frame.timestamp - first) / 1000 : null
@@ -485,7 +521,8 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
       scanId: scan.scanId,
       room: scan.room,
       things: [...new Map(tags.map((tag) => [tag.object.id, tag.object] as const)).values()],
-      taken: [
+      positioned,
+      taken: !positioned ? 'Camera position unavailable' : [
         `x ${metres(place.x)}, y ${metres(place.y)}, z ${metres(place.z)}`,
         `heading ${Math.round((cameraHeadingDeg(frame.pose.rotation) + 360) % 360)}°`,
         seconds !== null && seconds < 86400 ? `${seconds.toFixed(1)} s into the walk` : '',
@@ -494,10 +531,12 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
       ].filter(Boolean).join(', '),
       fade,
       look() {
+        if (!positioned) return
         close()
         host.viewFrom(scan.scanId, frame)
       },
       setFade(value) {
+        if (!positioned) return
         fade = Math.min(0.9, Math.max(0, value))
         const stage = elements.viewer.querySelector<HTMLElement>('.pv-stage')
         if (!stage) return
