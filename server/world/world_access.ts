@@ -247,7 +247,7 @@ export function shareableRoles(caller: WorldCaller, strict: boolean): MemberRole
 export function redactWorldForCaller(world: WorldProject, caller: WorldCaller): WorldProject {
   const member = caller.member
   const canSeeTokens = heldRole(caller) === 'owner'
-  const { sceneGraph, memorySpace: _receipt, ...visible } = world
+  const { sceneGraph, memorySpace: _receipt, visitVersions: _versions, ...visible } = world
   return {
     ...visible,
     ...(sceneGraph ? { sceneGraphSummary: { revision: sceneGraph.revision, annotations: sceneGraph.annotations.length } } : {}),

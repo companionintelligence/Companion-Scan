@@ -2059,6 +2059,8 @@ export interface ThingObservation {
 }
 
 export interface WorldProject {
+  /** Private per-visit content digests and source revisions for reviewed transfers. */
+  visitVersions?: Record<string, { hash: string; revision: number }>
   /** Server-private publication receipt. Never grant access from this field. */
   memorySpace?: {source: string; revision: number; id?: string}
   /** Operator decisions. Geometry is rebuilt from current, visible observations. */
