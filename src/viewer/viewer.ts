@@ -894,6 +894,7 @@ let world: WorldProject | null = null
 // started checks this and returns, so it cannot write into the Place now on screen.
 let worldGen = 0
 let companionLoaded = -1
+let scanDeletionRevision = 0
 let companionSession: ReturnType<typeof captureSession> | undefined
 let editorCompanion: ReturnType<typeof mountSceneCompanion> | undefined
 let visitMemory: ReturnType<typeof mountVisitMemory> | undefined
@@ -2362,7 +2363,10 @@ async function offerSignIn(gen: number): Promise<void> {
   placeholderActions(placeholder).append(button)
 }
 
-function scopeWorldToActiveProject(source: WorldProject): WorldProject {
+function scopeWorldToActiveProject(source: WorldProject, deletionRevision = scanDeletionRevision): WorldProject {
+  // A save, undo or conflict acknowledgement must still be applied. Reconcile its scan
+  // list if the snapshot could predate a deletion, even when the earlier refresh finished.
+  if (deletionRevision !== scanDeletionRevision) scheduleWorldRefresh()
   const fallbackProjectId = source.projectId ?? projectLocations[0]?.projectId ?? 'proj-default'
   activeProjectId ??= fallbackProjectId
   const activeProject = projectLocations.find((project) => project.projectId === activeProjectId)
@@ -6870,11 +6874,11 @@ type PatchBody = Omit<Partial<EditPatch>, 'category' | 'notes'> & {
  * holds unsaved first, the fields and the move alike, so the redraw does not lay it over theirs and a later save of the
  * object does not send it again over a change its person never saw (./edit-conflict.ts).
  */
-function takeEditRefusal(body: PatchBody, reply: RefusalReply, fields: string[] | null): void {
+function takeEditRefusal(body: PatchBody, reply: RefusalReply, fields: string[] | null, deletionRevision: number): void {
   const node = fields ? patchBodyNode(body) : null
   if (fields) objectFields.drop(`fields:${body.originTargetId ?? body.targetId}`, fields)
   if (reply.world) {
-    world = scopeWorldToActiveProject(reply.world)
+    world = scopeWorldToActiveProject(reply.world, deletionRevision)
     drawTakenWorld(null, [body.scanId ?? null], node && fields?.includes('transform') ? node : null)
     renderWorldPanel()
   }
@@ -6895,6 +6899,7 @@ function takeEditRefusal(body: PatchBody, reply: RefusalReply, fields: string[] 
 async function postEditPatch(body: PatchBody, base?: number, immediate = false): Promise<void> {
   if (!world) throw new Error('Place not loaded yet')
   const gen = worldGen
+  const deletionRevision = scanDeletionRevision
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/patches`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(immediate ? noQueueHeaders() : {}) },
@@ -6910,7 +6915,7 @@ async function postEditPatch(body: PatchBody, base?: number, immediate = false):
     const text = await response.text()
     const reply = readRefusalReply(text)
     const fields = reply.conflicts.length > 0 ? conflictingFields(body, reply.conflicts) : null
-    if (gen === worldGen) takeEditRefusal(body, reply, fields)
+    if (gen === worldGen) takeEditRefusal(body, reply, fields, deletionRevision)
     if (fields) {
       editConflictNote = conflictCopy(fields, reply.conflicts, reply.error)
       throw Object.assign(new Error(editConflictNote), { status: 409, conflict: true })
@@ -6929,7 +6934,7 @@ async function postEditPatch(body: PatchBody, base?: number, immediate = false):
   objectUndo.record(payload.patch)
   // The patch response carries every scan in the world. Scope it the way the
   // loaders do, or a save would pull other places' scans into this view.
-  world = scopeWorldToActiveProject(payload.world)
+  world = scopeWorldToActiveProject(payload.world, deletionRevision)
   // It can hold patches other editors stored since this editor last drew: drawn now, as takeRemotePatches draws them,
   // with what is still unsaved on top. This save's own patch is on screen already.
   if (drawTakenWorld(payload.patch ?? null)) refreshPanel()
@@ -6947,6 +6952,7 @@ async function postEditPatch(body: PatchBody, base?: number, immediate = false):
 async function postPatchRevert(scanId: string, patchId: string): Promise<void> {
   if (!world) throw new Error('Place not loaded yet')
   const gen = worldGen
+  const deletionRevision = scanDeletionRevision
   const path = `/worlds/${encodeURIComponent(world.shareSlug)}/patches/revert`
   await requestRevert({
     post: (body) => fetch(withAccessToken(path), {
@@ -6961,7 +6967,7 @@ async function postPatchRevert(scanId: string, patchId: string): Promise<void> {
       // the scan is now: one not moved stays where it is while other editors' patches are drawn.
       const root = loadedScans.get(scanId)?.root
       const was = root && !stitch?.isUnsaved(root) ? matrixOf(root) : null
-      world = scopeWorldToActiveProject(answered)
+      world = scopeWorldToActiveProject(answered, deletionRevision)
       if (drawTakenWorld(patch)) refreshPanel()
       if (root && was && !matricesClose(matrixOf(root), was)) {
         applyMatrix(root, was)
@@ -9314,6 +9320,7 @@ async function undoObjectEdit(immediate = false): Promise<void> {
     return
   }
   const gen = worldGen
+  const deletionRevision = scanDeletionRevision
   const path = `/worlds/${encodeURIComponent(world.shareSlug)}/patches/revert`
   objectUndoBusy = true
   renderObjectUndo()
@@ -9327,7 +9334,7 @@ async function undoObjectEdit(immediate = false): Promise<void> {
       refused: httpError,
       stillCurrent: () => gen === worldGen,
       take: (answered, patch) => {
-        world = scopeWorldToActiveProject(answered)
+        world = scopeWorldToActiveProject(answered, deletionRevision)
         // The undo's scan, which draws it (every scan, when the edit reached its Thing). Any other editor's
         // patches the answer brought are drawn too.
         drawTakenWorld(patch, [entry.everyScan ? null : entry.scanId])
@@ -9617,6 +9624,15 @@ async function connectServerEvents(): Promise<void> {
         // the refresh, which loads new ids only, would leave the old content on screen.
         if (msg.type === EVENT.SCAN_ADDED && msg.replaced) reloadShownScan(msg.filename)
       } else if (msg.type === EVENT.SCAN_DELETED || msg.type === EVENT.SCANS_CLEARED) {
+        // The stream also carries deletions from other Places. Reopening this one steals input
+        // and resets drafts. Its previous manifest is still around during a switch, and a
+        // background refresh can drop a scan from the manifest before it leaves the scene.
+        if (msg.type === EVENT.SCAN_DELETED && msg.filename && world && companionLoaded === worldGen && !worldLoadFailed
+          && !world.scans.some(scan => scan.filename === msg.filename)
+          && ![...loadedScans.values()].some(scan => scan.manifest.filename === msg.filename)) {
+          scanDeletionRevision++
+          return
+        }
         void loadWorldProject()
       } else if (msg.type === EVENT.SCENE_GRAPH_CHANGED) {
         if (world && msg.worldId === world.worldId) sceneAuthoring.changed(msg.revision)
@@ -9758,6 +9774,7 @@ async function refreshWorldScans(): Promise<void> {
     return
   }
   const gen = worldGen
+  const deletionRevision = scanDeletionRevision
   try {
     const [updated, projects] = await Promise.all([
       fetchJson<WorldProject>(activeWorldUrl()),
@@ -9765,6 +9782,8 @@ async function refreshWorldScans(): Promise<void> {
     ])
     // A response for a Place that was switched away from must not replace this Place's world.
     if (gen !== worldGen) return
+    // This read could introduce a new scan deleted while the response was in flight.
+    if (deletionRevision !== scanDeletionRevision) return scheduleWorldRefresh()
     world = scopeWorldToActiveProject(updated)
     // Patches other editors stored that no event brought (a socket refused or closed) are drawn with it.
     drawTakenWorld()
@@ -9898,11 +9917,14 @@ const remotelyPatchedScans = new Set<string>()
 async function takeRemotePatches(): Promise<void> {
   if (!world || remotelyPatchedScans.size === 0) return
   const gen = worldGen
+  const deletionRevision = scanDeletionRevision
   const scans = [...remotelyPatchedScans]
   remotelyPatchedScans.clear()
   try {
     const updated = await fetchJson<WorldProject>(activeWorldUrl())
     if (gen !== worldGen) return
+    // The refresh also draws patches the editor has yet to see.
+    if (deletionRevision !== scanDeletionRevision) return scheduleWorldRefresh()
     world = scopeWorldToActiveProject(updated)
     drawTakenWorld(null, scans.map((scanId) => scanId || null))
     renderWorldPanel()

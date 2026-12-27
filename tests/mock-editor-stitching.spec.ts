@@ -115,7 +115,8 @@ test.describe('editor stitching tools', () => {
 
   test.afterAll(async ({ request }) => {
     // A Place is removable once its scans are gone. Only delete files returned by this run's uploads.
-    for (const file of uploaded) await request.delete(`/scans/${encodeURIComponent(file)}`)
+    // A stale loopback socket can reset. Only retry idempotent reads and fixture cleanup.
+    for (const file of uploaded) await request.delete(`/scans/${encodeURIComponent(file)}`, { maxRetries: 1 })
     if (projectId) {
       await expect.poll(async () => (await request.delete(`/projects/${encodeURIComponent(projectId)}`)).status(),
         { timeout: 15_000, message: 'remove the stitching test Place after scan deletion finishes' }).toBe(200)
@@ -123,7 +124,7 @@ test.describe('editor stitching tools', () => {
   })
 
   const scanRow = async (request: APIRequestContext): Promise<ScanManifest> => {
-    const world = await (await request.get(`/projects/${encodeURIComponent(projectId)}/world`)).json() as WorldProject
+    const world = await (await request.get(`/projects/${encodeURIComponent(projectId)}/world`, { maxRetries: 1 })).json() as WorldProject
     const row = world.scans.find((scan) => scan.filename === filename)
     expect(row, `the world has ${filename}`).toBeTruthy()
     return row!
@@ -227,7 +228,7 @@ test.describe('editor stitching tools', () => {
 
     const saved = await scanRow(request)
     expect(saved.calibratedLocalToWorld, 'a move never touches the first placement').toEqual(calibrated)
-    const patches = await (await request.get(patchesUrl())).json() as EditPatch[]
+    const patches = await (await request.get(patchesUrl(), { maxRetries: 1 })).json() as EditPatch[]
     const lastMove = patches.filter((patch) => patch.scope === 'scan' && patch.targetId === filename).at(-1)
     expect(lastMove?.transform?.matrix).toEqual(saved.localToWorld)
 
@@ -241,11 +242,13 @@ test.describe('editor stitching tools', () => {
     await expect(page.locator('#stitch-reset')).toBeEnabled()
     await page.locator('#stitch-reset').click()
     await expect.poll(async () => (await scanRow(request)).localToWorld, { timeout: 15_000 }).toEqual(calibrated)
+    // The server can expose the new matrix before the editor receives its save receipt.
+    await expect.poll(async () => (await stitchState(page))?.unsaved, { timeout: 15_000 }).toBe(false)
     const afterReset = await stitchState(page)
     for (let i = 0; i < 16; i++) expect(afterReset!.matrix[i]).toBeCloseTo(calibrated![i]!, 6)
     expect(afterReset!.unsaved).toBe(false)
     await expect(page.locator('#stitch-reset')).toBeDisabled()
-    const afterPatches = await (await request.get(patchesUrl())).json() as EditPatch[]
+    const afterPatches = await (await request.get(patchesUrl(), { maxRetries: 1 })).json() as EditPatch[]
     const resetPatch = afterPatches.filter((patch) => patch.scope === 'scan' && patch.targetId === filename).at(-1)
     expect(resetPatch?.transform?.matrix, 'the patch holds the stored matrix, bit for bit').toEqual(calibrated)
     expect(resetPatch?.revertsPatchId).toBeUndefined()
@@ -258,7 +261,7 @@ test.describe('editor stitching tools', () => {
     await expect.poll(async () => (await scanRow(request)).localToWorld, { timeout: 15_000 }).toEqual(saved.localToWorld)
     const undone = await stitchState(page)
     for (let i = 0; i < 16; i++) expect(undone!.matrix[i]).toBeCloseTo(saved.localToWorld[i]!, 6)
-    const finalPatches = await (await request.get(patchesUrl())).json() as EditPatch[]
+    const finalPatches = await (await request.get(patchesUrl(), { maxRetries: 1 })).json() as EditPatch[]
     // The undo must refer to this scan's last move.
     const undoRecord = finalPatches.filter((patch) => patch.scope === 'scan' && patch.targetId === filename).at(-1)
     expect(undoRecord?.revertsPatchId).toBe(resetPatch?.patchId)
