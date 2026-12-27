@@ -299,7 +299,10 @@ test.describe('the first run', () => {
 
   test('Android private models survive relaunch, share only by request and delete only after confirmation', async ({ page, baseURL }) => {
     await page.addInitScript(() => {
-      const files = [{ name: 'walk.glb', bytes: 1024, createdAt: '2026-12-16T08:00:00Z' }]
+      let files = [
+        { name: 'walk.glb', bytes: 1024, createdAt: '2026-12-16T08:00:00Z' },
+        { name: 'room-scan-partial-abc-20261216.glb', bytes: 6372, createdAt: '2026-12-16T08:00:10Z' },
+      ]
       const calls: string[][] = []
       Object.assign(window, { modelActions: calls, Capacitor: {
         isNativePlatform: () => true, getPlatform: () => 'android',
@@ -311,7 +314,7 @@ test.describe('the first run', () => {
           writeKeptFile: async () => { throw new Error('No new scan in this test') },
           listKeptFiles: async () => ({ files: [...files] }),
           shareKeptFiles: async ({ names }: { names: string[] }) => { calls.push(['share', ...names]) },
-          deleteKeptFiles: async ({ names }: { names: string[] }) => { calls.push(['delete', ...names]); files.length = 0 },
+          deleteKeptFiles: async ({ names }: { names: string[] }) => { calls.push(['delete', ...names]); files = files.filter((file) => !names.includes(file.name)) },
         } },
       } })
     })
@@ -331,35 +334,46 @@ test.describe('the first run', () => {
     await page.getByRole('button', { name: 'No server yet?' }).click()
     await expect(page.getByText('Scan without a server', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Try it without a server' }).click()
-    const models = page.getByRole('button', { name: '3D models on this phone (1)' })
+    const models = page.getByRole('button', { name: 'Saved scans on this phone (2)' })
     await expect(models).toBeVisible()
     await page.goto('https://localhost/?mock=xr8')
     await bootReady(page)
     await models.click()
     const row = page.locator('.kept-model')
-    await expect(row).toHaveCount(1)
+    await expect(row).toHaveCount(2)
+    await expect(row.first()).toContainText('Partial scan')
+    await expect(row.first()).toContainText('6.2 KiB')
+    await expect(row.last()).not.toContainText('Partial scan')
+    await expect(row.last()).toContainText('1.0 KiB')
+    const legacy = row.last()
     const back = () => page.evaluate(() => (window as unknown as { androidBack: () => void }).androidBack())
-    await row.getByRole('button', { name: 'Delete' }).click()
+    await legacy.getByRole('button', { name: 'Delete' }).click()
     await expect(page.locator('#sheet-confirm')).toBeVisible()
     await back()
     await expect(page.locator('#sheet-confirm')).toHaveCount(0)
-    await expect(row).toBeVisible()
+    await expect(legacy).toBeVisible()
     await back()
     await expect(row).toHaveCount(0)
     await expect(models).toBeVisible()
     await models.click()
-    await expect(row).toHaveCount(1)
+    await expect(row).toHaveCount(2)
     expect(await actions()).toEqual([])
-    await row.getByRole('button', { name: 'Share' }).click()
-    await row.getByRole('button', { name: 'Delete' }).click()
+    await legacy.getByRole('button', { name: 'Share' }).click()
+    await legacy.getByRole('button', { name: 'Delete' }).click()
     await page.getByRole('button', { name: 'Keep it' }).click()
-    await expect(row).toBeVisible()
+    await expect(legacy).toBeVisible()
     expect(await actions()).toEqual([['share', 'walk.glb', 'walk.roomplan.json']])
-    await row.getByRole('button', { name: 'Delete' }).click()
+    await legacy.getByRole('button', { name: 'Delete' }).click()
     await page.locator('#sheet-confirm').click()
-    await expect(models).toBeHidden()
-    await expect(row).toHaveCount(0)
+    await expect(row).toHaveCount(1)
+    await expect(row).toContainText('Partial scan')
     expect(await actions()).toEqual([['share', 'walk.glb', 'walk.roomplan.json'], ['delete', 'walk.glb', 'walk.roomplan.json']])
+    await row.getByRole('button', { name: 'Delete' }).click()
+    await expect(page.getByText('Delete this partial scan?')).toBeVisible()
+    await page.locator('#sheet-confirm').click()
+    await expect(page.getByRole('button', { name: /(3D models|Saved scans) on this phone/ })).toBeHidden()
+    await expect(row).toHaveCount(0)
+    expect((await actions()).at(-1)).toEqual(['delete', 'room-scan-partial-abc-20261216.glb', 'room-scan-partial-abc-20261216.roomplan.json'])
     expect(uploads).toEqual([])
   })
 
