@@ -563,3 +563,18 @@ test('a phone copy finishes once on the current frame across an editor refresh',
   await page.locator('.photo-card').first().click()
   await expect(page.getByText(/Photo copied/)).toHaveCount(0)
 })
+
+test('the editor retries a missing stylesheet once before a headset frame handoff', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await mockPlace(page, { patches: [], posted: [] })
+  let requests = 0
+  await page.route('**/styles/app.css*', route => ++requests === 1 ? route.abort() : route.continue())
+  await page.goto('/viewer.html?world=default&mock=editor')
+  await expect.poll(() => requests).toBe(2)
+  await expect(page.locator('.scan-item')).toHaveCount(1, { timeout: 30_000 })
+  await openEditorTab(page, 'photos')
+  await page.locator('.photo-card').first().click()
+  await expect(page.getByRole('button', { name: /^(Copy|Save) for Photo Time Machine$/ })).toBeInViewport()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
+  expect(requests).toBe(2)
+})
