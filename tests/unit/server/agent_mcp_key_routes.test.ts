@@ -55,6 +55,25 @@ async function members(server: RunningServer): Promise<StoredMember[]> {
   return (JSON.parse(await fs.readFile(`${server.worldsDir}/default.json`, 'utf8')) as { members: StoredMember[] }).members
 }
 
+test('a Place, its share links and the world returned with edits stay out of HTTP caches', async () => {
+  const server = await startServer()
+  try {
+    const tokens = await defaultWorldTokens(server)
+    const owner = { bearer: tokens['owner'] }
+    const made = await server.post('/worlds', { shareSlug: 'cache-test' })
+    const project = (await server.post('/projects', { name: 'Test Place' })).json<{ projectId: string }>()
+    const patched = await server.post('/worlds/default/patches', { scope: 'world', targetId: 'note', notes: 'check' }, owner)
+    const replies = [
+      made, patched, await server.get('/worlds/default', owner), await server.get('/worlds/default/share', owner),
+      await server.get('/projects/' + project.projectId + '/world'), await server.get('/worlds'),
+    ]
+    assertEquals(replies.map(reply => reply.status), [201, 200, 200, 200, 200, 200])
+    assertEquals(replies.map(reply => reply.headers.get('cache-control')), replies.map(() => 'private, no-store'))
+  } finally {
+    await server.stop()
+  }
+})
+
 test('an agent key: an editor makes it, it is never the view-only link, and it is refused once the owner revokes it', async () => {
   const server = await startServer({ AGENT_MCP: '1' })
   const why = (what: string) => `${what}\n${server.log()}`
