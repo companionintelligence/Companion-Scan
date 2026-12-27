@@ -18,7 +18,8 @@ const GLB = /\/scans\/(s-[a-z]+)\.glb$/
 
 /** The page as HTML and CSS draw it: the editor's own script never runs. editor-start.js, in the head, still does. */
 async function firstPaint(page: Page): Promise<void> {
-  await page.route(/\/src\/viewer\/viewer\.ts/, (route) => route.abort())
+  // An empty module leaves the first paint alone. A broken download would run the editor's startup recovery.
+  await page.route(/\/src\/viewer\/viewer\.ts/, (route) => route.fulfill({ contentType: 'text/javascript', body: '' }))
   await page.goto('/editor?project=home&mock=editor')
   await expect(page.locator('#sidebar')).toBeAttached()
 }
