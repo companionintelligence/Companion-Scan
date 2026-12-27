@@ -530,3 +530,36 @@ test('a saved frame without a camera pose opens for Photo without projecting tag
   await expect(page.locator('.pv-pending')).toHaveCount(0)
   expect(state.patches).toHaveLength(0)
 })
+
+test('a phone copy finishes once on the current frame across an editor refresh', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript(() => {
+    const testWindow = window as Window & { finishCopy?: () => void; copyCount?: number }
+    testWindow.copyCount = 0
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      write: async (items: ClipboardItem[]) => {
+        testWindow.copyCount = (testWindow.copyCount ?? 0) + 1
+        const pixels = await items[0]!.getType('image/png')
+        if (pixels.size === 0) throw new Error('Expected photo pixels')
+        await new Promise<void>(resolve => { testWindow.finishCopy = resolve })
+      },
+    } })
+  })
+  await mockPlace(page, { patches: [], posted: [] })
+  await openPhoto(page)
+  const copy = page.getByRole('button', { name: 'Copy for Photo Time Machine' })
+  await expect(page.locator('.pv-stage img')).toHaveJSProperty('complete', true)
+  await copy.click()
+  await page.waitForFunction(() => 'finishCopy' in window)
+  // Picking an object redraws the strip while the clipboard is still working.
+  await page.locator('.pv-marker', { hasText: 'Chair' }).click()
+  await expect(copy).toBeDisabled()
+  await page.evaluate(() => (window as Window & { finishCopy?: () => void }).finishCopy!())
+  await expect(page.getByText(/Photo copied/)).toBeVisible()
+  await expect(copy).toBeEnabled()
+  expect(await page.evaluate(() => (window as Window & { copyCount?: number }).copyCount)).toBe(1)
+  await page.getByRole('button', { name: 'Close photo', exact: true }).click()
+  await openEditorTab(page, 'photos')
+  await page.locator('.photo-card').first().click()
+  await expect(page.getByText(/Photo copied/)).toHaveCount(0)
+})
