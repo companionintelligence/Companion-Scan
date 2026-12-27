@@ -15,7 +15,33 @@
     link.replaceWith(retry)
   }
   document.addEventListener('error', retryStyles, true)
+  // A missing dependency fails the entire module graph. A new script tag alone would reuse the failed module.
+  // Only an initial navigation can retry automatically. A reload or history traversal always stops here.
+  function recoverEditor(event) {
+    var script = event.target
+    if (!event.isTrusted || script.tagName !== 'SCRIPT' || script.type !== 'module' || !script.src) return
+    var entry = new URL(script.src)
+    if (entry.origin !== window.location.origin ||
+        (entry.pathname !== '/src/viewer/viewer.ts' && !/^\/assets\/viewer-[\w-]+\.js$/.test(entry.pathname))) return
+    document.removeEventListener('error', recoverEditor, true)
+    var navigation = window.performance.getEntriesByType('navigation')[0]
+    if (navigation && navigation.type === 'navigate') {
+      window.location.reload()
+      return
+    }
+    var status = document.getElementById('loading-text')
+    status.textContent = 'The editor could not open.'
+    document.querySelector('#loading-overlay .spinner').remove()
+    var retry = document.createElement('button')
+    retry.type = 'button'
+    retry.className = 'ed-btn is-fill'
+    retry.textContent = 'Try again'
+    retry.addEventListener('click', function () { window.location.reload() })
+    status.after(retry)
+  }
+  document.addEventListener('error', recoverEditor, true)
   document.addEventListener('DOMContentLoaded', function () {
+    document.removeEventListener('error', recoverEditor, true)
     document.removeEventListener('error', retryStyles, true)
   }, { once: true })
   var is = function (query) { return Boolean(window.matchMedia && window.matchMedia(query).matches) }
