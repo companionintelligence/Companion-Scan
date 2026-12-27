@@ -166,3 +166,32 @@ test('an empty unaligned revisit keeps the earlier visit with named objects in v
   await expect(page.locator('.label3d:not(.is-hidden)').filter({ hasText: /^Table$/i })).toHaveCount(1)
   await expect(page.locator('.scan-item.active')).toHaveAttribute('data-scan-id', laterScan)
 })
+
+test('private transfer requires a review, rechecks access and excludes location by default', async ({ page }) => {
+  const { fold } = await kitchen(page)
+  const requests: unknown[] = []
+  await page.route('**/worlds/project-home/visit-transfer', async route => {
+    requests.push(route.request().postDataJSON())
+    if (requests.length === 2) return route.fulfill({ status: 403, json: {} })
+    return route.fulfill({ json: { schema: 'companion.visits.v1', visits: [0,1].map(i => ({
+      visitId: String(i).repeat(32), roomName: 'Kitchen', observedAt: '2026-11-1' + i + 'T18:00:00Z',
+      revision: 1, objects: [{ label: 'Table', earth: null, accuracyM: 0.08 }],
+    })) } })
+  })
+  const prepare = fold.getByRole('button', {name:'Review for Memory'})
+  await prepare.click()
+  const download = fold.getByRole('button', {name:'Download private visit file'})
+  await expect(download).toBeDisabled()
+  await fold.getByLabel('I checked the matches', {exact:false}).check()
+  await download.click()
+  await expect(fold).toContainText('Access or evidence changed')
+  await expect(download).toHaveCount(0)
+  await prepare.click()
+  await fold.getByLabel('I checked the matches', {exact:false}).check()
+  const result = page.waitForEvent('download')
+  await download.click()
+  expect((await result).suggestedFilename()).toBe('companion-visits.json')
+  expect(requests).toEqual(Array(4).fill({ earlierScan, laterScan, revision, includeEarth: false }))
+  await fold.getByLabel('Include available Earth coordinates').check()
+  await expect(download).toHaveCount(0)
+})

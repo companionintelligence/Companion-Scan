@@ -3,6 +3,7 @@ import type { ScanManifest } from '../world/types.ts'
 import { apiCredentials, apiUrl } from '../shared/api-base.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
+import { transferControl } from './visit-transfer.ts'
 import './visit-memory.css'
 
 type Visit = Pick<ScanManifest, 'scanId' | 'sessionId' | 'name' | 'capturedAt' | 'areaId'>
@@ -85,6 +86,7 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
   let dates: Visit[] = []
   let isolated: string | null = null
   let pending: AbortController | undefined
+  let review: AbortController | undefined
 
   function describe(index: number, action: string) {
     const entry = dates[index]
@@ -97,6 +99,7 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
     newer.disabled = index === dates.length - 1
   }
   function release() {
+    review?.abort()
     pending?.abort()
     pending = undefined
     compare.disabled = false
@@ -171,6 +174,8 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
   }
 
   function draw(data: Comparison, offset: number) {
+    review?.abort()
+    review = new AbortController()
     const counts = [data.differenceCount === 1 ? '1 position differs' : data.differenceCount + ' positions differ',
       data.singleCount + ' seen on one visit']
     if (data.reviewCount) counts.push(data.reviewCount + ' to check')
@@ -212,6 +217,10 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
       }
       results.append(h(doc, 'p', 'ed-say', {}, [(offset + 1) + '–' + (offset + data.rows.length) + ' of ' + data.total]), nav)
     }
+    const scene = host.scene()
+    if (scene && !data.legacyFrame) results.append(transferControl(doc, {
+      slug: scene.slug, token: scene.token, earlierScan: data.earlier.scan, laterScan: data.later.scan, revision: data.revision,
+    }, review.signal))
   }
 
   async function read(offset = 0, revision?: string, pick?: { entry: Entry, side: Side, button: HTMLButtonElement }, preview?: string) {
@@ -222,7 +231,7 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
     pending = controller
     const current = () => !controller.signal.aborted && fold.open && host.scene()?.key === scene.key
     const query = { earlierScan: earlier.value, laterScan: later.value, offset, limit, revision }
-    if (!pick) results.replaceChildren()
+    if (!pick) { review?.abort(); results.replaceChildren() }
     compare.disabled = true
     message.textContent = pick ? 'Checking sighting…' : 'Comparing visits…'
     try {

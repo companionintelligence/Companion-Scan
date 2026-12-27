@@ -532,6 +532,7 @@ import { photoSessionMatches } from './photo_session.ts'
 import { readPhotoCandidates } from './agent_mcp/spatial_candidates.ts'
 import { createFilePlaceSource } from './agent_mcp/place_source.ts'
 import { registerSceneAgent } from './scene_agent/routes.ts'
+import { transferRequest, visitPair, versionPair } from './scene_agent/visit_transfer.ts'
 import { sceneHubConfigured } from './scene_agent/hub.ts'
 import { resolvePlacesFile } from './places_file.ts'
 
@@ -10046,6 +10047,44 @@ async function readSavedScene(slug: string): Promise<WorldProject | null> {
     if (isNotFound(err)) return null
     throw err
   }
+}
+
+// Prepare the exact reviewed pair as its owner. No URL tokens, media, remote writes or shared Memory API key.
+app.post('/worlds/:slug/visit-transfer', async c => {
+  c.header('Cache-Control', 'private, no-store')
+  const slug = c.req.param('slug')
+  if (!slug || safeSlug(slug) !== slug || c.req.query('token') !== undefined) return c.json({ error: 'Invalid request.' }, 400)
+  if (!isJsonContentType(c.req.raw.headers.get('content-type'))) return c.json({ error: 'Expected JSON.' }, 415)
+  const text = await readTextCapped(c.req.raw, 4096).catch(() => '')
+  if (text === null) return c.json({ error: 'Too large.' }, 413)
+  const parsed = transferRequest.safeParse(parseVisitRequest(text))
+  if (!parsed.success) return c.json({ error: 'Choose two dated visits and compare first.' }, 400)
+  return withWorldLock(slug, async () => {
+    const world = await readSavedScene(slug)
+    if (!world) return c.json(WORLD_NOT_FOUND, 404)
+    const canRead = async (record: WorldProject) => {
+      const { caller, denied } = await worldAccess(c, record, 'owner')
+      return !denied && heldRole(caller) === 'owner' && record.worldId === world.worldId && record.shareSlug === slug
+    }
+    if (!await canRead(world)) return c.json({ error: 'Only the Place owner can transfer visits.' }, 403)
+    const source = createFilePlaceSource({
+      worldsDir: WORLDS_DIR, scansDir: SCANS_DIR, findWorld: readSavedScene, canRead,
+      sessionDir: resolveSessionDirFor, readPlaces: () => readRegistry(PROJECTS_FILE),
+      presentedTokens: worldRequestTokens(null, c.req.header('authorization')), beingDeleted: whatOfScanIsBeingDeleted,
+    })
+    const scans = await source.scans(world)
+    const pair = visitPair(world, scans, await source.areas(world), parsed.data)
+    if (!pair) return c.json({ error: 'Recheck the visits, their shared frame and measured objects (1–200 per visit).' }, 409)
+    const safe = await source.redact(pair, [world])
+    if (!await source.observationsCurrent?.(world, scans) || !await canRead(world)) return c.json({ error: 'Review the changes again.' }, 409)
+    const transfer = versionPair(world, safe)
+    await writeWorldUnlocked(world)
+    return c.json(transfer)
+  })
+})
+
+function parseVisitRequest(text: string): unknown {
+  try { return JSON.parse(text) } catch { return null }
 }
 
 // Questions spend Hub capacity and disclose scene facts. Even on an open

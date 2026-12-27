@@ -44,3 +44,13 @@ Run the [sighting cards](../../tests/mock-editor-ask-sightings.spec.ts), [three 
 ```sh
 npx playwright test --project=chromium-mock --workers=1 tests/mock-editor-ask-sightings.spec.ts tests/mock-editor-visit-memory.spec.ts tests/mock-scene-companion.spec.ts
 ```
+
+## Transfer two reviewed visits to Memory
+
+1. In **Compare visits**, compare two dated walks in the same room with a verified shared calibration frame. As the owner choose **Review for Memory**. Select **Include available Earth coordinates** only when you want map positions included. A historical walk needs its own measured observations.
+2. Check the room, dates, matches and location count. Approve the pair. Use **Download private visit file** to keep an offline copy for retry, or **Open Memory** if the operator configured a trusted Memory website. Downloads contain personal spatial data in plain JSON. Keep them private and remove unneeded copies.
+3. In the signed-in Memory website, open **Places → Room visits from Scan**. Review the source, then save both. Use the same Memory account in Avatar, Compass and Atlas. Withdrawal is separate from deleting the original in Scan or removing a downloaded copy.
+
+Build with `VITE_MEMORY_WEB_ORIGIN` set to the exact trusted HTTPS Memory origin to enable the window handoff. Local loopback HTTP also works in development. With no setting, blocked popups or isolated browsing contexts, use the file. No server API key or Portal session is transferred. Memory must implement the version 1 spatial pair contract. Do not substitute a full scan upload for a failed handoff.
+
+`tests/unit/server/visit_transfer.test.ts` verifies owner checks, revision reuse, two measured positions, private fields and refusal without a frame. `tests/mock-editor-visit-memory.spec.ts` checks explicit approval, access revalidation and the location default. The allowlist and 200-object limit per visit are in `server/scene_agent/visit_transfer.ts`. When registration tolerance is unknown, the transfer leaves the local error budget unknown. A visit ID names a capture. Its source revision changes with the reviewed metadata.
