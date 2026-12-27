@@ -27,16 +27,17 @@ export const roomFileName = (model: string): string => model.replace(/\.glb$/, '
 
 /** Writes the model, and the room beside it when there is one. Rejects when either could not be written. */
 export async function keepModel(glb: ArrayBuffer, name: string, room: RoomPlanRoom | null): Promise<void> {
-  await keepFile(name, new Uint8Array(glb))
-  if (room) await keepFile(roomFileName(name), new TextEncoder().encode(JSON.stringify(room)))
+  // A GLB is a visible scan. Send it only after the room, even on an older bridge that commits each file.
+  if (room) await keepFile(roomFileName(name), new TextEncoder().encode(JSON.stringify(room)), true)
+  await keepFile(name, new Uint8Array(glb), room !== null)
 }
 
-async function keepFile(name: string, bytes: Uint8Array): Promise<void> {
+async function keepFile(name: string, bytes: Uint8Array, paired: boolean): Promise<void> {
   const plugin = scanARPlugin()
   if (!plugin?.writeKeptFile) throw new Error('This app cannot keep files on this phone.')
   for (let from = 0, index = 0; ; from += PART_BYTES, index += 1) {
     const last = from + PART_BYTES >= bytes.length
-    await plugin.writeKeptFile({ name, data: base64(bytes.subarray(from, from + PART_BYTES)), index, last })
+    await plugin.writeKeptFile({ name, data: base64(bytes.subarray(from, from + PART_BYTES)), index, last, paired })
     if (last) return
   }
 }

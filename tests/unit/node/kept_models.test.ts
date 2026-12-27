@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { PART_BYTES, canKeepModels, keepModel, listKeptModels, roomFileName, shareKeptModel } from '../../../src/ui/kept-models.ts'
 import type { RoomPlanRoom } from '../../../src/world/types.ts'
 
-interface Part { name: string, data: string, index: number, last: boolean }
+interface Part { name: string, data: string, index: number, last: boolean, paired?: boolean }
 
 /** Runs `body` as a page in a Capacitor app with `plugin` as its ScanAR plugin, then puts the global back. */
 async function inApp(plugin: Record<string, unknown>, body: () => Promise<void>): Promise<void> {
@@ -46,15 +46,35 @@ test('keepModel: the model goes over in parts, the room beside it, and only the 
     assert.equal(canKeepModels(), true)
     await keepModel(glb.buffer, 'room-scan-1.glb', room)
   })
+  assert.ok(parts.every((p) => p.paired === true))
   assert.deepEqual(parts.map((p) => [p.name, p.index, p.last]), [
+    ['room-scan-1.roomplan.json', 0, true],
     ['room-scan-1.glb', 0, false],
     ['room-scan-1.glb', 1, false],
     ['room-scan-1.glb', 2, true],
-    ['room-scan-1.roomplan.json', 0, true],
   ])
   const files = filesFrom(parts)
   assert.deepEqual(new Uint8Array(files.get('room-scan-1.glb')!), glb)
   assert.deepEqual(JSON.parse(files.get('room-scan-1.roomplan.json')!.toString()), room)
+})
+
+test('a failed RoomPlan write never publishes a model, even with a bridge that commits each file separately', async () => {
+  const room = { frame: 'session', surfaces: [], detail: 'a'.repeat(PART_BYTES) } as unknown as RoomPlanRoom
+  const committed: string[] = ['previous.glb']
+  const calls: string[] = []
+  await inApp({
+    writeKeptFile: async ({ name, last }: Part) => {
+      calls.push(name)
+      if (!last) return
+      if (name.endsWith('.roomplan.json')) throw new Error('no space')
+      committed.push(name)
+    },
+    listKeptFiles: async () => ({ files: committed.map((name) => ({ name, bytes: 1, createdAt: '2026-01-01' })) }),
+  }, async () => {
+    await assert.rejects(keepModel(new ArrayBuffer(3), 'retry.glb', room), /no space/)
+    assert.deepEqual((await listKeptModels()).map((f) => f.name), ['previous.glb'])
+    assert.deepEqual(calls, ['retry.roomplan.json', 'retry.roomplan.json'])
+  })
 })
 
 test('keepModel: without a room only the model is written, and a part that fails fails the whole', async () => {
