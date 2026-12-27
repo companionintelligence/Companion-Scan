@@ -9,7 +9,7 @@ const when = (s: string) => new Intl.DateTimeFormat(undefined, {
   day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
 }).format(Date.parse(s))
 
-export function openReplay(pair: Pair, signal: AbortSignal, demo = false) {
+export function openReplay(pair: Pair, signal: AbortSignal) {
   const rows = replayRows(pair)
   if (signal.aborted || !rows.length) return false
   const doc = document
@@ -41,10 +41,10 @@ export function openReplay(pair: Pair, signal: AbortSignal, demo = false) {
   const legendItem = (label: string, side: string) => h(doc, 'span', 'rr-key ' + side, {}, [label])
   const head = h(doc, 'header', '', {}, [
     h(doc, 'div', '', {}, [
-      h(doc, 'p', 'rr-eyebrow', {}, [demo ? 'Companion Scan  /  Synthetic room replay' : 'Companion Scan  /  Private room replay']),
+      h(doc, 'p', 'rr-eyebrow', {}, ['Companion Scan  /  Private room replay']),
       h(doc, 'h2', '', {}, [before.roomName]),
     ]),
-    !demo && btn('Close', () => dialog.close()),
+    btn('Close', () => dialog.close()),
   ])
   const grid = h(doc, 'div', 'rr-grid', {}, [
     h(doc, 'section', 'rr-left', {}, [
@@ -105,7 +105,7 @@ export function openReplay(pair: Pair, signal: AbortSignal, demo = false) {
   try {
     model = roomStage(stage, rows, select, () => change(view === 'before' ? 'after' : view === 'after' ? 'both' : 'before'))
     legend.textContent = 'Grid ' + metres(model.gridM)
-    feedback.textContent = 'Drag to orbit or select a marker. The line shows separation between sightings. Marker sizes are symbolic.'
+    feedback.textContent = 'Drag to orbit or select a marker. The line shows separation if the identities match. White markers overlap. Sizes are symbolic.'
     void navigator.xr?.isSessionSupported('immersive-vr').then(ok => {
       if (ok && dialog.open) {
         xr.hidden = false
@@ -131,6 +131,5 @@ export function openReplay(pair: Pair, signal: AbortSignal, demo = false) {
   window.addEventListener('pagehide', close)
   signal.addEventListener('abort', close, {once:true})
   dialog.addEventListener('close', close, {once:true})
-  if (demo) dialog.oncancel = event => event.preventDefault()
   return true
 }

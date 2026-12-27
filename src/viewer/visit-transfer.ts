@@ -71,7 +71,8 @@ export function transferControl(doc: Document, selection: Selection, signal: Abo
         'Includes dates, names, measured positions and evidence IDs. ' +
         objects.filter(o => o.earth).length + ' Earth positions. No photos or models. ' +
         (objects.some(o => o.accuracyM === null) ? 'Missing accuracy may prevent a movement estimate. ' : '') +
-        'Import the file from Places in Memory. Keep it private.',
+        'Check the room, dates and object matches first. Memory keeps its own copy. Changing a room assignment ' +
+        'or capture time can block updates. Import from Places in Memory and keep the file private.',
       ]), h(doc, 'label', '', {}, [confirmed, 'I checked the matches and approve these two visits.']), download)
       if (send) output.append(send)
       // Recheck the owner and the complete pair, including revisions, immediately before disclosure.
