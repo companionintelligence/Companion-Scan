@@ -13,6 +13,7 @@ export const transferRequest = editorComparison.pick({ earlierScan: true, laterS
 
 const id = (...fields: unknown[]) => createHash('sha256').update(JSON.stringify(fields)).digest('hex').slice(0, 32)
 const name = (value: string) => oneLine(value).slice(0, 160).trim() || 'Unnamed'
+const captureTime = z.iso.datetime({ offset: true })
 
 /** Coordinates belong to the actual sighting. Never substitute a representative Thing position or device GPS. */
 export function visitPair(world: WorldProject, scans: ScanInput[], areas: PlaceArea[], query: z.infer<typeof transferRequest>) {
@@ -28,6 +29,11 @@ export function visitPair(world: WorldProject, scans: ScanInput[], areas: PlaceA
   for (const end of selected) {
     const input = scans.find(item => item.scan.scanId === end.scan)
     if (!input) return null
+    // The Place manifest falls back to exportedAt or file mtime for sorting. Only
+    // a matching, explicitly dated source can support capture chronology in v1.
+    const captured = captureTime.safeParse(input.meta['capturedAt'])
+    if (!captured.success || Date.parse(captured.data) !== Date.parse(end.capturedAt) ||
+      !/^(?!0000)\d{4}-/.test(end.capturedAt)) return 'capture-time-required' as const
     const { scan } = input
     if (!scan.calibrationFrameId || scan.calibrationOutsidePlaceFrame) return null
     const roomId = id('room', placeId, end.area, end.area ? null : scan.calibrationFrameId)
@@ -61,7 +67,7 @@ export function visitPair(world: WorldProject, scans: ScanInput[], areas: PlaceA
 }
 
 /** Called under the existing world lock. Only digests and counters are persisted, never credentials or payloads. */
-export function versionPair(world: WorldProject, visits: NonNullable<ReturnType<typeof visitPair>>) {
+export function versionPair(world: WorldProject, visits: Exclude<ReturnType<typeof visitPair>, null | 'capture-time-required'>) {
   const versions = world.visitVersions ??= {}
   const records = visits.map(visit => {
     const hash = id(visit)

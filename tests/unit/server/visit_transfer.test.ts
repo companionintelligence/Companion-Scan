@@ -64,6 +64,26 @@ test('only an owner can prepare reviewed visits, with stable revisions and no ra
   assert.deepEqual(lamps.map(o => o.accuracyM), [0.06,0.06])
   assert.ok(lamps.every(o => o.earth === null))
   assert.deepEqual(await prepare(), first)
+  // The saved Place can retain a sortable timestamp even when a source is missing or changed.
+  // A refresh must never promote its export or file time to a capture in Memory.
+  for (const i of [0, 1]) {
+    const filename = server.scansDir + '/180000000000' + i + '_workshop.json'
+    const original = await readFile(filename, 'utf8')
+    const fields = JSON.parse(original)
+    for (const capturedAt of [undefined, '2026-11-1' + i, '2026-02-30T18:00:00Z', '2026-11-12T18:00:00Z']) {
+      await writeFile(filename, JSON.stringify({ ...fields, exportedAt: fields.capturedAt, capturedAt }))
+      query.revision = await read()
+      const result = await server.post(route, query, { bearer: owner })
+      assert.equal(result.status, 422)
+      assert.match(result.text, /capture time/)
+      assert.doesNotMatch(result.text, /visitId|secret|lamp/i)
+    }
+    await writeFile(filename, JSON.stringify({ ...fields, capturedAt: '2026-11-1' + i + 'T19:00:00+01:00' }))
+    query.revision = await read()
+    assert.deepEqual(await prepare(), first)
+    await writeFile(filename, original)
+  }
+  query.revision = await read()
   const stored = JSON.parse(await readFile(path, 'utf8')) as WorldProject
   stored.name = 'Second name'
   await writeFile(path, JSON.stringify(stored))
