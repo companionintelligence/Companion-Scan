@@ -511,6 +511,12 @@ function startedSignIn(): void {
   })
 }
 
+/** Home already has its own line while the scanner is waiting for its writer lock
+ * and the camera status line has not mounted yet. */
+function homeDeletionLine(): HTMLElement | null {
+  return document.getElementById('start-screen') ? document.getElementById('upload-video-progress') : null
+}
+
 /**
  * Frames kept from before the app was last opened have been deleted: says so. A page with no status line (the editor,
  * the agent setup, the VR editor) keeps the count for the next one that has, so that it is said once and not lost.
@@ -521,7 +527,7 @@ export function sayFramesFromBeforeLaunch(count: number): void {
   try {
     total += Number(localStorage.getItem(UNSAID_DELETED_FRAMES_KEY)) || 0
     if (total === 0) return
-    if (!document.getElementById('status-text')) {
+    if (!document.getElementById('status-text') && !homeDeletionLine()) {
       localStorage.setItem(UNSAID_DELETED_FRAMES_KEY, String(total))
       return
     }
@@ -556,9 +562,7 @@ export function showQueueNotice(message: QueueMessage): void {
   if (lines.status !== undefined) {
     writeStatus(document.getElementById('status-text'), lines.status, lines.priority)
     // Frames are let go of as the page loads, and the start screen covers the status line: its own line says it too.
-    const start = message.type === 'frames-dropped' && document.getElementById('start-screen')
-      ? document.getElementById('upload-video-progress')
-      : null
+    const start = message.type === 'frames-dropped' ? homeDeletionLine() : null
     if (start) start.textContent = lines.status
   }
 }
