@@ -67,7 +67,10 @@ test('only an owner can prepare reviewed visits, with stable revisions and no ra
   stored.name = 'Second name'
   await writeFile(path, JSON.stringify(stored))
   assert.deepEqual((await prepare()).visits.map(v => v.revision), [2,2])
-  assert.doesNotMatch((await server.get('/worlds/default', { bearer: viewer })).text, /visitVersions/)
+  assert.doesNotMatch((await server.get('/worlds/default', { bearer: viewer })).text, /visitVersions|visitSource/)
+  delete stored.visitSource
+  await writeFile(path, JSON.stringify(stored))
+  assert.notEqual((await prepare()).visits[0]!.visitId, first.visits[0]!.visitId)
   for (const scan of stored.scans) delete scan.calibrationFrameId
   await writeFile(path, JSON.stringify(stored))
   query.revision = await read()

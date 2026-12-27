@@ -1,5 +1,5 @@
 /** Owner-reviewed, metadata-only snapshots of the two visits shown in the editor. */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { objectEarthFrame } from '../../src/world/object-earth.ts'
 import type { PlaceArea, WorldProject } from '../../src/world/types.ts'
 import { oneLine } from '../agent_mcp/answer_contract.ts'
@@ -23,7 +23,7 @@ export function visitPair(world: WorldProject, scans: ScanInput[], areas: PlaceA
   const inventory = placeObjects(world, scans)
   const points = measuredMemory(world.worldId, inventory, scans, walkEnds(scans))
   const labels = new Map(inventory.things.map(({ object }) => [object.id, object.label]))
-  const placeId = id('place', world.worldId)
+  const placeId = id('place', world.worldId, world.visitSource ??= randomUUID())
   const visits = []
   for (const end of selected) {
     const input = scans.find(item => item.scan.scanId === end.scan)
