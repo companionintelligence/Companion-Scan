@@ -84,10 +84,12 @@ backups and never sent anywhere. Nothing in the app deletes it; removing the app
 (`tests/unit/node/mobile_shell_config.test.ts` holds the first half, and whether that should change is an open item in
 section 10). The Android plugin can keep the pose and
 heading of one origin anchor in `scan-origin-anchor.json` in the app's files directory (`mobile/README.md`), which is left out of
-backup too; nothing in the scanner asks it to yet. With no Scan server saved, the iOS app also keeps each walk's 3D model
-(`Documents/scans/<name>.glb`, with its LiDAR depth points when the walk kept them, and the room RoomPlan took beside it as JSON), left out of iCloud and device backups. It
-sends neither anywhere: they leave the phone only when the person shares one, and are deleted from the start screen's list
-or with the app (`mobile/ios/App/App/ScanARPlugin+Models.swift`). The Scan app has no dedicated advertising SDK in the reviewed dependencies.
+backup too; nothing in the scanner asks it to yet. With no Scan server saved, the iOS app keeps each model in
+`Documents/scans`, including any saved LiDAR points. Models with RoomPlan data appear with their JSON in a
+`<name>.room` folder. The app excludes the scans folder from backups. It discards interrupted writes on
+the next opening of this storage. These files leave the phone only when the person shares a scan.
+Delete them from the start screen or by removing the app (`mobile/ios/Tests/KeptModelsTests.swift`,
+`mobile/ios/App/App/ScanARPlugin+Models.swift`). The Scan app has no dedicated advertising SDK in the reviewed dependencies.
 Google Play Services for AR collects analytics on Android (section 7). Verify SDK behavior in release builds.
 
 **Sign in another device.** The in-app QR reader decodes the picture locally. The receiving device sends the invitation
