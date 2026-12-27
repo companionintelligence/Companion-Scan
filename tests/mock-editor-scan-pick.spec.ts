@@ -76,8 +76,11 @@ test('the line by the job buttons follows a thing picked in another scan', async
   await page.evaluate(() => (window as unknown as { __editorTest: { selectFirstMesh: (scanId: string) => unknown } }).__editorTest.selectFirstMesh('kitchen'))
   await openScanPanel(page)
   await expect(page.locator('#job-target-guided')).toHaveText('Runs on the selected scan, Kitchen.')
-  await expect(page.locator('[data-workflow="prepare"]')).toHaveCount(0)
-  await expect(page.locator('#job-type option:is([value="ingest"],[value="semantic-pass"])')).toHaveCount(0)
+  const preview = process.env.VITE_ENABLE_PLACEHOLDER_JOBS === 'true'
+  await expect(page.locator('[data-workflow="prepare"]')).toHaveCount(preview ? 1 : 0)
+  for (const type of ['ingest', 'semantic-pass']) {
+    await expect(page.locator(`#job-type option[value="${type}"]`)).toHaveCount(preview ? 1 : 0)
+  }
   const request = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/jobs'))
   await page.click('[data-workflow="understand"]')
   expect((await request).postDataJSON()).toMatchObject({ type: 'thing-correspondence', scanId: 'kitchen' })
