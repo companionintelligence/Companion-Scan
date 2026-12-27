@@ -77,6 +77,14 @@ Walk past the same features from several angles. Include the floor, adjoining wa
 
 [Phone save states](../../tests/unit/node/footprint_finish.test.ts) · [Retry and local storage](../../tests/mock-native-ar.spec.ts) · [Quest confirmation checks](../targets/meta-quest.md#join-a-room-from-your-phone)
 
+## Find a photo in a saved walk
+
+In the editor select a scan and open **Review scan → Tagged photos → Find photo evidence**. Choose an object such as a chair. Move the slider to check the walk through that photo, or choose **Check the whole walk**. Open a numbered result to inspect the original. The search uses saved tags on this device. Opening a result rechecks the walk and reads the photo from your Scan server.
+
+A result needs two different photos with clear tags in one uninterrupted tracking segment. Tags can be wrong, and the photos may show different chairs. A missing result cannot tell you whether a chair was there. Close **Find photo evidence** to browse single or uncertain tags.
+
+[Photo evidence rules](../../tests/unit/node/walk_evidence.test.ts) · [Source checks, scrubbing and access changes](../../tests/mock-walk-evidence.spec.ts)
+
 ## Compare walks
 
 Open **Capture status** at `/capture/console` on the signed-in server. Check the mark, direction and floor plan for each walk. A photo count alone cannot establish alignment.

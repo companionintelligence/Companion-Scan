@@ -50,6 +50,7 @@ const frame = (index: number) => ({
   timestamp: 1000 + index * 1000,
   pose: { position: { x: index * 0.2, y: 0.5, z: 1.5 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
   posed: true,
+  poseSource: 'device',
   epoch: 0,
   intrinsics: { width: 480, height: 640, fovYDeg: 60, fx: 554, fy: 554, cx: 240, cy: 320 },
   frustum: { nearM: 0.05, farM: 8, fovYDeg: 60, aspect: 0.75 },
