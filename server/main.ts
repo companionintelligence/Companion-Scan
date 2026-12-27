@@ -269,7 +269,7 @@ import {
   effectiveRole,
   heldRole,
   INVALID_WORLD_TOKEN,
-  madeThroughLink,
+  mintAgentKeyForCaller,
   PRIVATE_KEYS_ONLY,
   redactWorldForCaller,
   ROLE_RANK,
@@ -279,7 +279,7 @@ import {
   worldRequestTokens,
   worldRoleDenial,
 } from './world/world_access.ts'
-import { creatorLeft, linkTokensByRole, memberRecord, mintAgentKey, parseAgentKeyRequest, revokeMember, useCreatorCheck } from './world/world_members.ts'
+import { creatorLeft, linkTokensByRole, memberRecord, parseAgentKeyRequest, revokeMember, useCreatorCheck } from './world/world_members.ts'
 import { createWorldTokenIndex } from './world/world_token_index.ts'
 import {
   credentialRequiredMessage,
@@ -10040,6 +10040,7 @@ registerSceneAgent(app, {
 })
 
 app.get('/worlds', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const worlds = await listWorlds()
   const stored = await listedStoredScans().catch(() => [])
   // Counted as GET /worlds/:slug lists them: a scan being deleted is not one.
@@ -10056,6 +10057,7 @@ app.get('/worlds', async (c) => {
 })
 
 app.post('/worlds', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const body = await jsonBody(c) as { name?: string; shareSlug?: string; projectId?: string | null }
   const slug = safeSlug(body.shareSlug ?? body.name ?? `world-${Date.now()}`)
   // Made here under one of the server's names, a world would be read as that Place's own or as `default`. Whoever made it
@@ -10113,6 +10115,7 @@ function listedWorld(world: WorldProject): WorldProject {
 }
 
 app.get('/worlds/:slug', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const world = await findWorld(c.req.param('slug'))
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { caller, denied } = await worldAccess(c, world, 'viewer', { allowAnonymous: true })
@@ -10124,6 +10127,7 @@ app.get('/worlds/:slug', async (c) => {
 // `role` says which role the links were cut for. `openInstall` says the world routes take a caller with no token at all
 // (sign-in off and no strict flag), so Share can say a link is not what keeps the Place from being changed.
 app.get('/worlds/:slug/share', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const world = await findWorld(c.req.param('slug'))
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { caller, denied } = await worldAccess(c, world, 'editor')
@@ -10201,16 +10205,13 @@ app.post('/worlds/:slug/members', async (c) => {
   if (scope && !AGENT_MCP) return c.json({ error: 'Enable Scan MCP on this server before creating a connection.' }, 409)
   // The key answers to the account behind the request (WorldMember.createdBy), or to the one its token answers to. Made
   // with a share link and no account, it is turned off with that link (WorldMember.madeWith).
-  const creator = creatorFor(caller)
-  const link = madeThroughLink(caller)
   const { value } = await updateWorld(slug, (w) => {
-    const result = mintAgentKey(w, request.value)
-    if ('error' in result) return result
-    if (creator) result.member.createdBy = creator
-    if (link) result.member.madeWith = link
+    const result = mintAgentKeyForCaller(w, caller, request.value)
+    if (!result || 'error' in result) return result
     const token = scope ? issueGrant(result.member, scope) : result.member.token
     return { member: result.member, token }
   }, { create: false })
+  if (value === null) return c.json(INVALID_WORLD_TOKEN, 403)
   if ('error' in value) return c.json({ error: value.error }, 409)
   c.header('Cache-Control', 'no-store')
   return c.json({ member: memberRecord(value.member), token: value.token }, 201)
@@ -10290,6 +10291,7 @@ app.get('/worlds/:slug/photo-candidates/:scanId', async (c) => {
 })
 
 app.post('/worlds/:slug/patches', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const slug = c.req.param('slug')
   const authWorld = await findWorld(slug)
   if (!authWorld) return c.json(WORLD_NOT_FOUND, 404)
@@ -10415,6 +10417,7 @@ function announcePatch(world: WorldProject, patch: EditPatch): void {
 // refused with 409 if another move came after it, which also makes a request replayed later from the offline queue
 // harmless. A body that is not a JSON object, or an id that is not text, is a 400: it is never read as "not given".
 app.post('/worlds/:slug/patches/revert', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const slug = c.req.param('slug')
   const authWorld = await findWorld(slug)
   if (!authWorld) return c.json(WORLD_NOT_FOUND, 404)
@@ -11424,6 +11427,7 @@ app.post('/projects', async (c) => {
 })
 
 app.get('/projects/:id/world', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const projectId = c.req.param('id')
   const project = (await loadProjects()).find(item => item.projectId === projectId)
   if (!project) return c.json({ error: 'Project not found' }, 404)

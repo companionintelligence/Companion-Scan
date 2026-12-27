@@ -38,7 +38,7 @@ import { createHash } from 'node:crypto'
 import type { MemberRole, WorldMember, WorldProject } from '../../src/world/types.ts'
 import { NEEDS_SESSION } from '../portal_auth.ts'
 import type { ScanOwner } from '../scan_owner.ts'
-import { creatorLeft, isLinkMember } from './world_members.ts'
+import { creatorLeft, isLinkMember, mintAgentKey, type AgentKeyRequest } from './world_members.ts'
 
 export const ROLE_RANK: Record<MemberRole, number> = {
   scanner: 0,
@@ -141,6 +141,25 @@ export function creatorFor(caller: WorldCaller): ScanOwner | null {
  */
 export function madeThroughLink(caller: WorldCaller): string | null {
   return caller.accountOwner ? null : caller.member?.memberId ?? null
+}
+
+/** Called inside updateWorld after the route has checked editor access. */
+export function mintAgentKeyForCaller(world: Pick<WorldProject, 'members'>, caller: WorldCaller, request: AgentKeyRequest) {
+  const link = madeThroughLink(caller)
+  let creator = creatorFor(caller)
+  if (link !== null) {
+    // The owner may have turned this link off while the request waited for the
+    // lock. Check this exact parent before adding any key to the live world.
+    const parent = activeMemberForToken(world, caller.member?.token)
+    if (!parent || parent.memberId !== link || ROLE_RANK[parent.role] < ROLE_RANK.editor) return null
+    creator = parent.createdBy ?? null
+  }
+  const result = mintAgentKey(world, request)
+  if ('member' in result) {
+    if (creator) result.member.createdBy = creator
+    if (link) result.member.madeWith = link
+  }
+  return result
 }
 
 /** The higher of the caller's member role and its account's: what it may do, or null when it holds neither. */
