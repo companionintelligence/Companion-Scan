@@ -127,10 +127,27 @@ test('TAM-7: another editor\'s patch is taken from the event, and this editor\'s
   assert.doesNotMatch(viewer, /world\.editPatches\.some\(\(patch\) => patch\.patchId === msg\.patchId\)/)
 })
 
+test('TAM-7: a save or undo captures the deletion revision before the request and reconciles a late reply', () => {
+  for (const [name, request] of [
+    ['postEditPatch', 'await fetch('],
+    ['postPatchRevert', 'await requestRevert('],
+    ['undoObjectEdit', 'await requestObjectRevert('],
+  ] as const) {
+    const body = functionBody(viewer, `async function ${name}(`)
+    const captured = body.indexOf('const deletionRevision = scanDeletionRevision')
+    assert.ok(captured >= 0 && captured < body.indexOf(request), `${name} records the revision before sending`)
+  }
+  const scope = functionBody(viewer, 'function scopeWorldToActiveProject(')
+  assert.ok(scope.includes('if (deletionRevision !== scanDeletionRevision) scheduleWorldRefresh()'))
+})
+
 test('TAM-7: every world the editor takes draws the patches in it the editor has not drawn', () => {
   // The behaviour is in edit_conflict.test.ts (input 1). Each place viewer.ts takes a world draws it next.
   const taken = [...viewer.matchAll(/^(\s*)world = scopeWorldToActiveProject\(([^)]*)\)\n/gm)]
-  assert.deepEqual(taken.map((match) => match[2]), ['reply.world', 'payload.world', 'answered', 'answered', 'updated', 'updated'],
+  assert.deepEqual(taken.map((match) => match[2]), [
+    'reply.world, deletionRevision', 'payload.world, deletionRevision',
+    'answered, deletionRevision', 'answered, deletionRevision', 'updated', 'updated',
+  ],
     'the refusal, the answer, the scan undo, the object undo, the refresh and the event')
   for (const match of taken) {
     const after = viewer.slice(match.index! + match[0].length).split('\n').filter((line) => !line.trim().startsWith('//')).slice(0, 2).join('\n')
@@ -147,10 +164,10 @@ test('TAM-7: every world the editor takes draws the patches in it the editor has
 test('TAM-7: a save refused for a conflict drops the refused value before the other person\'s is drawn, and is not sent again', () => {
   // The behaviour of each step is in edit_conflict.test.ts; these are the lines of viewer.ts that take them.
   const post = functionBody(viewer, 'async function postEditPatch(body: PatchBody, base?: number, immediate = false): Promise<void> {')
-  assert.match(post, /const fields = reply\.conflicts\.length > 0 \? conflictingFields\(body, reply\.conflicts\) : null\n\s+if \(gen === worldGen\) takeEditRefusal\(body, reply, fields\)/)
+  assert.match(post, /const fields = reply\.conflicts\.length > 0 \? conflictingFields\(body, reply\.conflicts\) : null\n\s+if \(gen === worldGen\) takeEditRefusal\(body, reply, fields, deletionRevision\)/)
   // Dropped first: the redraw lays whatever is still staged over the world the refusal answered with.
-  const refusal = functionBody(viewer, 'function takeEditRefusal(body: PatchBody, reply: RefusalReply, fields: string[] | null): void {')
-  assert.match(refusal, /if \(fields\) objectFields\.drop\(`fields:\$\{body\.originTargetId \?\? body\.targetId\}`, fields\)\n\s+if \(reply\.world\) \{\n\s+world = scopeWorldToActiveProject\(reply\.world\)\n\s+drawTakenWorld\(null, \[body\.scanId \?\? null\], node && fields\?\.includes\('transform'\) \? node : null\)/)
+  const refusal = functionBody(viewer, 'function takeEditRefusal(body: PatchBody, reply: RefusalReply, fields: string[] | null, deletionRevision: number): void {')
+  assert.match(refusal, /if \(fields\) objectFields\.drop\(`fields:\$\{body\.originTargetId \?\? body\.targetId\}`, fields\)\n\s+if \(reply\.world\) \{\n\s+world = scopeWorldToActiveProject\(reply\.world, deletionRevision\)\n\s+drawTakenWorld\(null, \[body\.scanId \?\? null\], node && fields\?\.includes\('transform'\) \? node : null\)/)
   assert.match(refusal, /if \(selectedTransformTarget === node\) syncThingForms\(node\)/)
   assert.match(refusal, /\n\s+stitch\?\.refresh\(\)$/, 'the stitching tools learn the refused move is gone')
   assert.match(post, /throw Object\.assign\(new Error\(editConflictNote\), \{ status: 409, conflict: true \}\)/)
