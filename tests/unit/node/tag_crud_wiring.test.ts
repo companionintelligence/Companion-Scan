@@ -138,7 +138,12 @@ test('TAM-7: a save or undo captures the deletion revision before the request an
     assert.ok(captured >= 0 && captured < body.indexOf(request), `${name} records the revision before sending`)
   }
   const scope = functionBody(viewer, 'function scopeWorldToActiveProject(')
-  assert.ok(scope.includes('if (deletionRevision !== scanDeletionRevision) scheduleWorldRefresh()'))
+  const stale = scope.indexOf('if (deletionRevision !== scanDeletionRevision)')
+  const filter = scope.indexOf('scans = scans.filter(scan => current.get(scan.scanId) === scan.filename)')
+  const refresh = scope.indexOf('scheduleWorldRefresh()')
+  const observations = scope.indexOf('const scanIds = new Set(')
+  assert.ok(stale >= 0 && stale < filter && filter < refresh && refresh < observations,
+    'filter stale scan identities before scoping the linked observations and comments')
 })
 
 test('TAM-7: every world the editor takes draws the patches in it the editor has not drawn', () => {

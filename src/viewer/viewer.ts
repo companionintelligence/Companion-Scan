@@ -2364,15 +2364,19 @@ async function offerSignIn(gen: number): Promise<void> {
 }
 
 function scopeWorldToActiveProject(source: WorldProject, deletionRevision = scanDeletionRevision): WorldProject {
-  // A save, undo or conflict acknowledgement must still be applied. Reconcile its scan
-  // list if the snapshot could predate a deletion, even when the earlier refresh finished.
-  if (deletionRevision !== scanDeletionRevision) scheduleWorldRefresh()
   const fallbackProjectId = source.projectId ?? projectLocations[0]?.projectId ?? 'proj-default'
   activeProjectId ??= fallbackProjectId
   const activeProject = projectLocations.find((project) => project.projectId === activeProjectId)
-  const scans = source.projectId === activeProjectId
+  let scans = source.projectId === activeProjectId
     ? source.scans
     : source.scans.filter((scan) => (scan.projectId ?? 'proj-default') === activeProjectId)
+  if (deletionRevision !== scanDeletionRevision) {
+    // Apply the save, conflict or undo receipt, but do not introduce scans from a
+    // snapshot that predates a deletion. A fresh read can admit genuine additions.
+    const current = new Map(world?.scans.map(scan => [scan.scanId, scan.filename]))
+    scans = scans.filter(scan => current.get(scan.scanId) === scan.filename)
+    scheduleWorldRefresh()
+  }
   exportWhole = scans.length === source.scans.length
   const scanIds = new Set(scans.map(scan => scan.scanId))
   const thingObservations = source.thingObservations.filter(observation => scanIds.has(observation.scanId))
