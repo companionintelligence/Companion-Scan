@@ -1033,6 +1033,65 @@ test('an upload kept for a server with sign-in off goes with the token this phon
   }
 })
 
+test('a native upload may join only the signed owner lookup running when it started', async () => {
+  const saved = new Map([[SCAN_SERVER_KEY, SERVER], [SHELL_SESSION_KEY, 'synthetic-first']])
+  let answer!: (reply: Response) => void
+  let called!: () => void
+  const stand: Record<string, unknown> = {
+    location: new URL('https://localhost/'),
+    Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android' },
+    localStorage: {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => { saved.set(key, value) },
+      removeItem: (key: string) => { saved.delete(key) },
+    },
+    fetch: () => new Promise<Response>(resolve => { answer = resolve; called() }),
+  }
+  const before = Object.keys(stand).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+  for (const [name, value] of Object.entries(stand)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+  try {
+    for (const scenario of ['verified', 'switched', 'server changed', 'denied', 'late lookup', 'different origin', 'unsigned']) {
+      forgetDestination()
+      saved.set(SCAN_SERVER_KEY, SERVER)
+      if (scenario === 'unsigned') saved.delete(SHELL_SESSION_KEY)
+      else saved.set(SHELL_SESSION_KEY, 'synthetic-first')
+      const lookup = new Promise<void>(resolve => { called = resolve })
+      const store = memoryStore()
+      let fail!: () => void
+      const queue = createPageUploadQueue({
+        store, notify: () => {}, server: apiBase, credential: shellSessionToken,
+        fetch: () => new Promise<Response>((_, reject) => { fail = () => reject(new TypeError('Offline')) }),
+      })
+      const start = async () => {
+        const request = primeDestination()
+        await lookup
+        return { request }
+      }
+      const check = scenario === 'late lookup' ? null : await start()
+      const origin = scenario === 'different origin' ? 'https://other.example.test' : SERVER
+      const upload = queue.fetch(origin + '/upload-scan', { method: 'POST', body: 'model' })
+      const { request } = check ?? await start()
+      if (scenario === 'switched') saved.set(SHELL_SESSION_KEY, 'synthetic-second')
+      if (scenario === 'server changed') saved.set(SCAN_SERVER_KEY, 'https://other.example.test')
+      fail()
+      await Promise.resolve()
+      answer(scenario === 'denied' ? new Response('', { status: 401 }) : Response.json({ sub: 'account-a' }))
+      await request
+      assert.equal((await upload).status, 202, scenario)
+      const [stored] = await store.getAll()
+      assert.ok(stored, scenario)
+      assert.deepEqual(stored.destination, scenario === 'verified' ? { server: SERVER, subject: 'account-a' } : undefined, scenario)
+      assert.ok(!JSON.stringify(stored).includes('synthetic-first'))
+    }
+  } finally {
+    forgetDestination()
+    for (const [name, had] of before) {
+      if (had) Object.defineProperty(globalThis, name, had)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  }
+})
+
 for (const hubOnly of [false, true]) test('switching accounts never adopts queued requests on ' +
   (hubOnly ? 'a Hub with inner sign-in disabled' : 'an authenticated Scan server'), async () => {
   const saved = new Map([[SCAN_SERVER_KEY, SERVER], [SHELL_SESSION_KEY, 'synthetic-first']])

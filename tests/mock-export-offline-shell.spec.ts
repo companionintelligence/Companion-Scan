@@ -94,7 +94,11 @@ test.describe('an upload made offline in an app', () => {
     await page.reload()
     await expect(page.locator('#start-screen')).toHaveAttribute('data-probe', 'settled')
     expect((await upload('glb-b')).queued).toBe('1')
-    expect(await queuedRows(page)).toHaveLength(2)
+    const both = await queuedRows(page)
+    expect(both).toHaveLength(2)
+    const second = both.find(row => row.id !== rows[0]!.id)
+    expect(second?.destination).toEqual({ server: new URL(page.url()).origin, subject: 'user-b' })
+    expect(second!.headers.map(([name]) => name.toLowerCase())).not.toContain('authorization')
     await reconnect()
     await expect.poll(() => queuedRows(page), { timeout: 15_000 }).toEqual(rows)
     const fromB = { auth: 'Bearer test-b', body: 'glb-b' }
