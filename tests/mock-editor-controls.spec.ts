@@ -93,3 +93,30 @@ test('an upload elsewhere does not erase a Place hierarchy draft', async ({ page
   await expect(page.locator('#project-place-type')).toHaveValue('room')
   await expect(field).toHaveValue('Upstairs')
 })
+
+test('a deletion elsewhere leaves the active Place and its draft open', async ({ page }) => {
+  let announce: (() => void) | undefined
+  await page.routeWebSocket('**/events', socket => {
+    announce = () => {
+      socket.send(JSON.stringify({ type: 'scan-deleted', filename: 'elsewhere.glb' }))
+      // An ordered follow-up gives us a read to wait for even when the deletion is ignored.
+      socket.send(JSON.stringify({ type: 'scan-added', filename: 'new.glb', size: 100 }))
+    }
+  })
+  await sampleHome(page)
+  await openSampleHome(page)
+  await SCREENS['Place settings'](page)
+  const field = page.locator('#project-floor-name')
+  await field.fill('Upstairs')
+  await expect.poll(() => typeof announce).toBe('function')
+  const reloads: string[] = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/project-locations') reloads.push(request.url())
+  })
+  const projects = page.waitForResponse(response => new URL(response.url()).pathname === '/projects')
+  announce!()
+  await (await projects).finished()
+  await expect(field).toBeFocused()
+  await expect(field).toHaveValue('Upstairs')
+  expect(reloads, 'no full reload when another Place loses a scan').toEqual([])
+})

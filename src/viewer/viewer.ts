@@ -894,6 +894,7 @@ let world: WorldProject | null = null
 // started checks this and returns, so it cannot write into the Place now on screen.
 let worldGen = 0
 let companionLoaded = -1
+let scanDeletionRevision = 0
 let companionSession: ReturnType<typeof captureSession> | undefined
 let editorCompanion: ReturnType<typeof mountSceneCompanion> | undefined
 let visitMemory: ReturnType<typeof mountVisitMemory> | undefined
@@ -9617,6 +9618,15 @@ async function connectServerEvents(): Promise<void> {
         // the refresh, which loads new ids only, would leave the old content on screen.
         if (msg.type === EVENT.SCAN_ADDED && msg.replaced) reloadShownScan(msg.filename)
       } else if (msg.type === EVENT.SCAN_DELETED || msg.type === EVENT.SCANS_CLEARED) {
+        // The stream also carries deletions from other Places. Reopening this one steals input
+        // and resets drafts. Its previous manifest is still around during a switch, and a
+        // background refresh can drop a scan from the manifest before it leaves the scene.
+        if (msg.type === EVENT.SCAN_DELETED && msg.filename && world && companionLoaded === worldGen && !worldLoadFailed
+          && !world.scans.some(scan => scan.filename === msg.filename)
+          && ![...loadedScans.values()].some(scan => scan.manifest.filename === msg.filename)) {
+          scanDeletionRevision++
+          return
+        }
         void loadWorldProject()
       } else if (msg.type === EVENT.SCENE_GRAPH_CHANGED) {
         if (world && msg.worldId === world.worldId) sceneAuthoring.changed(msg.revision)
@@ -9758,6 +9768,7 @@ async function refreshWorldScans(): Promise<void> {
     return
   }
   const gen = worldGen
+  const deletionRevision = scanDeletionRevision
   try {
     const [updated, projects] = await Promise.all([
       fetchJson<WorldProject>(activeWorldUrl()),
@@ -9765,6 +9776,8 @@ async function refreshWorldScans(): Promise<void> {
     ])
     // A response for a Place that was switched away from must not replace this Place's world.
     if (gen !== worldGen) return
+    // This read could introduce a new scan deleted while the response was in flight.
+    if (deletionRevision !== scanDeletionRevision) return scheduleWorldRefresh()
     world = scopeWorldToActiveProject(updated)
     // Patches other editors stored that no event brought (a socket refused or closed) are drawn with it.
     drawTakenWorld()

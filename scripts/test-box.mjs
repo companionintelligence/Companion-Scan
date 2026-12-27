@@ -21,6 +21,7 @@
  * Extra command-line arguments are forwarded to Playwright, so a single spec can be run
  * on its own ports: npm run test:box -- tests/mock-offline-queue.spec.ts --repeat-each=3
  */
+import { createHash } from 'node:crypto'
 import { spawn, execSync, execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -173,6 +174,8 @@ launch('server', process.execPath, ['server/main.ts'], {
 // A second Vite process replacing a running dev server's optimized dependencies can
 // load two copies of Three.js into LocAR. Keep this cache separate. Vite serves its
 // modules to the browser, so the private .test-run directory cannot hold the cache.
+// Parallel worktrees can share node_modules, but have different optimizer inputs.
+const cacheKey = createHash('sha256').update(root).digest('hex').slice(0, 16)
 const NOWATCH_CONFIG = join(RUN_DIR, '.vite.nowatch.mjs')
 writeFileSync(
   NOWATCH_CONFIG,
@@ -180,7 +183,7 @@ writeFileSync(
   // C:\devel\...\vite.config.ts, whose backslashes are escape sequences inside
   // this string literal and which isn't a valid module specifier anyway.
   `import base from '${pathToFileURL(join(root, 'vite.config.ts')).href}'\n` +
-    `export default { ...base, cacheDir: 'node_modules/.vite-test-box', server: { ...(base.server || {}), watch: null } }\n`,
+    `export default { ...base, cacheDir: 'node_modules/.vite-test-box-${cacheKey}', server: { ...(base.server || {}), watch: null } }\n`,
 )
 launch('vite', 'npx', ['vite', '--config', NOWATCH_CONFIG, '--host', '127.0.0.1', '--port', String(VITE_PORT), '--strictPort'], {
   API_TARGET: API_URL,
