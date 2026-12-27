@@ -63,6 +63,13 @@ for (const name of Object.keys(SCREENS) as ScreenName[]) {
     await openSampleHome(page)
     await SCREENS[name](page)
     const controls = ON_SCREEN[name].flatMap(pair).map(([, now]) => now)
+    // Prepare is a placeholder. Keep it out of normal builds and verify the preview path too.
+    if (name === 'A scan' && process.env.VITE_ENABLE_PLACEHOLDER_JOBS !== 'true') {
+      const selector = '[data-workflow="prepare"]'
+      expect(controls).toContain(selector)
+      await expect(page.locator(selector)).toHaveCount(0)
+      controls.splice(controls.indexOf(selector), 1)
+    }
     await expect(async () => { expect(await notReached(page, controls)).toEqual([]) }).toPass({ timeout: 10_000 })
   })
 }
