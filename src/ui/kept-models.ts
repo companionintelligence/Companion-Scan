@@ -4,7 +4,8 @@
  * start screen lists them, each with Share and Delete.
  */
 import { scanARPlugin, type NativeKeptFile } from '../ar/native-bridge.ts'
-import { formatBytes } from '../inference/model-provisioning.ts'
+import type { PointCloud } from '../scene/pointcloud.ts'
+import type { WalkKind } from './fp/room-name.ts'
 import type { RoomPlanRoom } from '../world/types.ts'
 import { askSheet } from './ask-sheet.ts'
 import { openShellDialog } from './shell-dialog.ts'
@@ -62,8 +63,31 @@ async function deleteKeptModel(name: string): Promise<void> {
   await scanARPlugin()?.deleteKeptFiles?.({ names: [name, roomFileName(name)] })
 }
 
+// Match the room-collapse check in scripts/audit-scan-glb.mjs. Only observed geometry
+// counts here. A trajectory and the padded floor that the exporter draws can both span metres.
+export function partialRoom(
+  kind: WalkKind, cloud: Pick<PointCloud, 'count' | 'boundingBox'>, lidarPoints: number, surfaces: number,
+): boolean {
+  if (kind === 'object' || lidarPoints > 0 || surfaces > 0) return false
+  if (cloud.count < 2) return true
+  const { min, max } = cloud.boundingBox()
+  const span = Math.max(max.x - min.x, max.y - min.y, max.z - min.z)
+  return !Number.isFinite(span) || span < 0.25
+}
+
+export function formatKeptBytes(bytes: number): string {
+  if (!Number.isSafeInteger(bytes) || bytes < 0) return 'Size unavailable'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KiB`
+  return `${(bytes / 1024 ** 2).toFixed(1)} MiB`
+}
+
+// Persist the hint across restarts without opening a large GLB or creating another sidecar.
+export const PARTIAL_ROOM_PREFIX = 'room-scan-partial'
+const isPartial = (model: NativeKeptFile): boolean => model.name.startsWith(PARTIAL_ROOM_PREFIX + '-')
+
 const savedOn = (createdAt: string): string =>
-  new Date(createdAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
+  new Date(createdAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'medium' })
 
 /** The start screen's way to the kept models: shown once there is one. */
 export function mountKeptModels(doc: Document = document): void {
@@ -72,7 +96,9 @@ export function mountKeptModels(doc: Document = document): void {
   const refresh = async (): Promise<void> => {
     const models = await listKeptModels()
     button.hidden = models.length === 0
-    button.textContent = `3D models on this phone (${models.length})`
+    button.textContent = models.some(isPartial)
+      ? `Saved scans on this phone (${models.length})`
+      : `3D models on this phone (${models.length})`
   }
   const failed = (error: unknown): void => console.warn('[kept models]', error)
   button.addEventListener('click', () => void openKeptModels(() => void refresh().catch(failed), doc).catch(failed))
@@ -83,12 +109,12 @@ export function mountKeptModels(doc: Document = document): void {
 async function openKeptModels(changed: () => void, doc: Document): Promise<void> {
   const models = await listKeptModels()
   const intro = doc.createElement('p')
-  intro.textContent = `These models stay on this phone. Share a model to save a copy elsewhere. ${MODEL_LOCATION_NOTE}`
+  intro.textContent = `These scans stay on this phone. Share a scan to save a copy elsewhere. ${MODEL_LOCATION_NOTE}`
   const rows = models.map((model) => {
     const row = doc.createElement('div')
     row.className = 'cs-notice kept-model'
     const label = doc.createElement('p')
-    label.textContent = `${savedOn(model.createdAt)} · ${formatBytes(model.bytes)}`
+    label.textContent = `${isPartial(model) ? 'Partial scan · ' : ''}${savedOn(model.createdAt)} · ${formatKeptBytes(model.bytes)}`
     const actions = doc.createElement('div')
     actions.className = 'cs-actions'
     const share = doc.createElement('button')
@@ -121,5 +147,5 @@ async function openKeptModels(changed: () => void, doc: Document): Promise<void>
     row.append(label, actions)
     return row
   })
-  const dialog = openShellDialog('3D models on this phone', [intro, ...rows], doc)
+  const dialog = openShellDialog(models.some(isPartial) ? 'Saved scans on this phone' : '3D models on this phone', [intro, ...rows], doc)
 }

@@ -663,3 +663,17 @@ test("the walk keeps the Finish sheet's name and Place when it closes without a 
   assert.match(main, /let place = finishDraft \? finishDraft\.place : selectedProject/)
   assert.match(main, /roomName: finishDraft\?\.name \?\? walkRoomName,/)
 })
+
+test('an offline room without usable geometry offers a partial save and a way back to scanning', () => {
+  const { fakeDoc, doc, stack } = page()
+  const { d, saved } = deps()
+  const finish = openFinishSheet(doc, facts({ partialRoom: true, ready: true, things: 0, server: null, photosSent: 0 }), d, stack)
+  const sheet = sheetOf(fakeDoc)
+  assert.match(sheet.textContent, /Move around the room/)
+  assert.deepEqual(buttonsOf(sheet), ['Save partial scan', 'Keep scanning', 'Discard scan'])
+  sheet.querySelectorAll('.fp-sheet-actions button')[0]!.click()
+  assert.equal((saved[0] as { partialRoom?: boolean }).partialRoom, true)
+  finish.ended({ kind: 'kept-model', partialRoom: true, name: 'Hall', open: () => {} })
+  assert.match(sheet.textContent, /Partial scan saved/)
+  assert.doesNotMatch(sheet.textContent, /saved model/i)
+})

@@ -105,3 +105,29 @@ test('the Android ScanAR plugin implements the complete kept-model bridge with r
   const paths = readFileSync(new URL('../../../mobile/android/app/src/main/res/xml/file_paths.xml', import.meta.url), 'utf8')
   assert.match(paths, /<files-path name="kept_models" path="scans\/"\s*\/>/)
 })
+
+test('saved file sizes distinguish small previews and scans recorded in the same minute', async () => {
+  const { formatKeptBytes } = await import('../../../src/ui/kept-models.ts')
+  assert.equal(formatKeptBytes(0), '0 B')
+  assert.equal(formatKeptBytes(3944), '3.9 KiB')
+  assert.equal(formatKeptBytes(6372), '6.2 KiB')
+  assert.equal(formatKeptBytes(21500), '21.0 KiB')
+  assert.equal(formatKeptBytes(24752), '24.2 KiB')
+  assert.equal(formatKeptBytes(2 ** 21), '2.0 MiB')
+  assert.equal(formatKeptBytes(NaN), 'Size unavailable')
+})
+
+test('local room quality uses observed geometry, independent of the trajectory and generated floor', async () => {
+  const { partialRoom } = await import('../../../src/ui/kept-models.ts')
+  const cloud = (count: number, span: number) => ({
+    count,
+    boundingBox: () => ({ min: { x: 0, y: 0, z: 0 }, max: { x: span, y: span, z: span } }),
+  })
+  assert.equal(partialRoom('room', cloud(0, 0), 0, 0), true)
+  assert.equal(partialRoom('room', cloud(1, 0), 0, 0), true)
+  assert.equal(partialRoom('whole-home', cloud(700, 0.01), 0, 0), true)
+  assert.equal(partialRoom('room', cloud(613, 5.1), 0, 0), false)
+  assert.equal(partialRoom('room', cloud(0, 0), 120, 0), false)
+  assert.equal(partialRoom('room', cloud(0, 0), 0, 1), false)
+  assert.equal(partialRoom('object', cloud(410, 0.08), 0, 0), false)
+})

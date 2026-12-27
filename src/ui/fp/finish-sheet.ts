@@ -40,6 +40,8 @@ export interface FinishFacts {
   headset?: boolean
   /** The tracking preview only collected a path, without images or room content. */
   pathOnly?: boolean
+  /** Local room without enough observed geometry for a room model. Saving is still available. */
+  partialRoom?: boolean
   cameraTimedOut?: boolean
   /** User left immersive AR. The existing walk can still be saved, but cannot resume. */
   xrEnded?: boolean
@@ -77,6 +79,7 @@ export interface FinishFacts {
 export interface FinishAnswer {
   name: string
   includeSync?: boolean
+  partialRoom?: boolean
 }
 
 /** What the person had on the sheet when it went without a save, for the next Finish of the same walk. */
@@ -114,7 +117,7 @@ export interface FinishDeps {
 /** How a save ended, when it didn't end on the server. */
 export type SaveEnding =
   | { kind: 'offline', name: string, server: string, signIn: boolean, hold?: string | null, open(): void }
-  | { kind: 'kept-model', name: string, open(): void }
+  | { kind: 'kept-model', partialRoom?: boolean, name: string, open(): void }
   | { kind: 'refused', server: string, tooBig: boolean, details: string | null, tryAgain: (() => void) | null, scans(): void }
   | { kind: 'no-copy', failure?: 'storage' | 'preparing', server: string | null, tryAgain(): void, keepOpen(): void }
 
@@ -162,11 +165,12 @@ function growHero(doc: Document, hero: HTMLElement, from: DOMRect | null): void 
 }
 
 /** Shared by Finish and the read-only, on-device Ask review. */
-export function finishTitle(facts: Pick<FinishFacts, 'pathOnly' | 'cameraTimedOut' | 'xrEnded' | 'guidanceCodes' |
+export function finishTitle(facts: Pick<FinishFacts, 'pathOnly' | 'partialRoom' | 'cameraTimedOut' | 'xrEnded' | 'guidanceCodes' |
   'kind' | 'photos' | 'headset' | 'sweep' | 'ready' | 'things' | 'walkMs'>): string {
   if (facts.pathOnly) return 'Review tracking preview'
   if (facts.cameraTimedOut) return 'Camera timed out. Review what was captured.'
   if (facts.xrEnded) return 'AR ended. Review your scan.'
+  if (facts.partialRoom) return 'Move around the room to capture its shape, or save a partial scan.'
   const codes = facts.guidanceCodes
   if (codes?.includes('tracking-not-started')) return 'Wait for tracking to start before scanning.'
   if (codes?.includes('tracking-lost')) return 'Hold still until tracking returns, or save as it is.'
@@ -185,7 +189,7 @@ export function finishTitle(facts: Pick<FinishFacts, 'pathOnly' | 'cameraTimedOu
 
 export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishDeps, stack: BackStack = backStack()): FinishSheet {
   const hero = h(doc, 'div', 'fp-finish-hero')
-  if (facts.pathOnly) hero.hidden = true
+  if (facts.pathOnly || facts.partialRoom) hero.hidden = true
   else deps.drawHero(hero)
   const object = facts.kind === 'object'
   const verdict = finishTitle(facts)
@@ -306,7 +310,7 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
 
   // One save action. Pending recognition stays in the same walk until export.
   const save = fpButton(doc, {
-    label: facts.pathOnly ? 'Save preview' : object ? FINISH_COPY.saveObject : FINISH_COPY.saveRoom, kind: 'primary', block: true,
+    label: facts.pathOnly ? 'Save preview' : facts.partialRoom ? 'Save partial scan' : object ? FINISH_COPY.saveObject : FINISH_COPY.saveRoom, kind: 'primary', block: true,
     onClick: () => {
       if (saving) return
       // Do not silently save after a last-moment tracking reset.
@@ -314,7 +318,11 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
       drawSync()
       if (before !== lastSync) return
       saving = true
-      deps.save({ name: field.input.value.trim(), ...(lastSync === 'ready' ? { includeSync: true } : {}) })
+      deps.save({
+        name: field.input.value.trim(),
+        ...(lastSync === 'ready' ? { includeSync: true } : {}),
+        ...(facts.partialRoom ? { partialRoom: true } : {}),
+      })
     },
   })
   const keep = fpButton(doc, { label: FINISH_COPY.keepScanning, kind: 'secondary', block: true, onClick: () => sheet.close() })
@@ -479,11 +487,13 @@ function handle(
       switch (ending.kind) {
         case 'offline':
         case 'kept-model': {
-          title.textContent = headset ? 'Saved on this headset' : FINISH_COPY.savedOnPhone
+          const partial = ending.kind === 'kept-model' && ending.partialRoom
+          title.textContent = partial ? 'Partial scan saved on this phone' : headset ? 'Saved on this headset' : FINISH_COPY.savedOnPhone
           show(note(doc, ending.kind === 'offline'
             ? ending.hold ?? goesLater(ending.server, ending.signIn)
+            : partial ? 'The room shape is incomplete. Find this partial scan on Home.'
             : pathOnly ? 'Saved your tracking preview without room images.'
-            : headset ? 'Find your saved model on Home.' : 'Find your saved model on Home under “3D models on this phone”.', 'fp-finish-state-line'))
+            : 'Find your saved model on Home.', 'fp-finish-state-line'))
           title.prepend(iconEl(doc, 'cloud-off', 20))
           setPinned([fpButton(doc, { label: openRoom(ending.name), kind: 'primary', block: true, onClick: ending.open })])
           setLeave(ending.open)
