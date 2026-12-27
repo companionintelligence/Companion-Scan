@@ -162,3 +162,36 @@ test('Send summary says why the server refused it: a scan gone since it was pick
   await page.click('#btn-memory-summary')
   await expect(page.locator('#processing-flow-status')).toHaveText(full)
 })
+
+test('a delayed patch read cannot bring back a scan deleted before it first appeared', async ({ page }) => {
+  let send: ((event: object) => void) | undefined
+  await page.routeWebSocket('**/events*', socket => {
+    send = event => socket.send(JSON.stringify(event))
+  })
+  const scans = [KITCHEN]
+  await mockTinyPlace(page, scans)
+  const url = '**/worlds/' + TINY_SLUG
+  const initial = page.waitForResponse(url)
+  await openTinyPlace(page, 1)
+  await tinyPlaceLoaded(page)
+  await expect.poll(() => typeof send).toBe('function')
+  const stale = await (await initial).json()
+  stale.scans.push({ ...stale.scans[0], scanId: 'bathroom', filename: 'bathroom.glb', name: 'Bathroom' })
+  const patch = { type: 'world-patched', worldId: 'world-tiny', scanId: 'kitchen' }
+  let hold!: (release: () => Promise<void>) => void
+  const held = new Promise<() => Promise<void>>(resolve => { hold = resolve })
+  await page.route(url, route => hold(() => route.fulfill({ json: stale })), { times: 1 })
+  send!({ ...patch, patchId: 'first' })
+  const release = await held
+  // Another patch acknowledges the ordered deletion before we let the older read finish.
+  const newer = page.waitForResponse(url)
+  send!({ type: 'scan-deleted', filename: 'bathroom.glb' })
+  send!({ ...patch, patchId: 'second' })
+  await (await newer).finished()
+  // The follow-up read must see the current list, including a different new scan.
+  scans.push(HALLWAY)
+  await release()
+  await expect(row(page, 'Hallway')).toHaveCount(1)
+  await expect(row(page, 'Bathroom')).toHaveCount(0)
+  await expect(selected(page)).toHaveText('Kitchen')
+})

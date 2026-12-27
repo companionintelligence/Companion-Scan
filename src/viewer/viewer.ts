@@ -9911,11 +9911,14 @@ const remotelyPatchedScans = new Set<string>()
 async function takeRemotePatches(): Promise<void> {
   if (!world || remotelyPatchedScans.size === 0) return
   const gen = worldGen
+  const deletionRevision = scanDeletionRevision
   const scans = [...remotelyPatchedScans]
   remotelyPatchedScans.clear()
   try {
     const updated = await fetchJson<WorldProject>(activeWorldUrl())
     if (gen !== worldGen) return
+    // The refresh also draws patches the editor has yet to see.
+    if (deletionRevision !== scanDeletionRevision) return scheduleWorldRefresh()
     world = scopeWorldToActiveProject(updated)
     drawTakenWorld(null, scans.map((scanId) => scanId || null))
     renderWorldPanel()
