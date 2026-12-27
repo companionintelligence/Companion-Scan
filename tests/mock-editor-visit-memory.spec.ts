@@ -174,7 +174,7 @@ test('private transfer requires a review, rechecks access and excludes location 
   await page.route('**/worlds/project-home/visit-transfer', async route => {
     requests.push(route.request().postDataJSON())
     if (requests.length === 2) return route.fulfill({ status: 403, json: {} })
-    return route.fulfill({ json: { schema: 'companion.visits.v1', visits: [0,1].map(i => ({
+    return route.fulfill({ headers: { 'X-Companion-Memory-Origin': 'https://memory.example' }, json: { schema: 'companion.visits.v1', visits: [0,1].map(i => ({
       visitId: String(i).repeat(32), roomName: 'Kitchen', observedAt: '2026-11-1' + i + 'T18:00:00Z',
       revision: 1, objects: [{ label: 'Table', earth: null, accuracyM: 0.08 }],
     })) } })
@@ -183,6 +183,9 @@ test('private transfer requires a review, rechecks access and excludes location 
   await prepare.click()
   const download = fold.getByRole('button', {name:'Download private visit file'})
   await expect(download).toBeDisabled()
+  if (!process.env.VITE_MEMORY_WEB_ORIGIN) {
+    await expect(fold.getByRole('button', { name: 'Open Memory at https://memory.example' })).toBeDisabled()
+  }
   await fold.getByLabel('I checked the matches', {exact:false}).check()
   await download.click()
   await expect(fold).toContainText('Access or evidence changed')
@@ -255,4 +258,55 @@ test('local replay checks access, changes visits, and tears down without exporti
   await expect(fold).toContainText('Access or evidence changed')
   await expect(dialog).toHaveCount(0)
   expect(reads).toBe(3)
+})
+
+test('Memory sharing requires a second review on permission change and reports partial delivery', async ({page}) => {
+  const {fold, writes} = await kitchen(page)
+  const receipts = [earlierScan, laterScan].map(scanId => ({jobId:'job-' + scanId, scanId, revision:'revision-' + scanId}))
+  await page.route('**' + path + '/memory', route => {
+    const {includeOrigin, roomReview} = route.request().postDataJSON()
+    return roomReview ? route.fulfill({status:202, json:{receipts}}) : route.fulfill({json:{
+      roomReview:(includeOrigin ? 'a' : 'b').repeat(64), room:'Kitchen', simulated:false,
+      earlier:1, later:2, shared:1, originAccuracyM:0.05,
+    }})
+  })
+  await page.route('**/worlds/project-home/jobs', route => route.fulfill({json:receipts.map(receipt => ({
+    ...receipt, type:'memory-push', status:receipt.scanId === earlierScan ? 'completed' : 'failed',
+    artifacts:[{type:'memory-event', metadata:{roomVisitRevision:receipt.revision, ingested:1, sourceId:'received', glbFileId:'file'}}],
+  }))}))
+  await fold.getByRole('button', {name:'Review full scan upload'}).click()
+  await expect(fold).toContainText('Both full scans share')
+  expect(writes.at(-1)?.body).toEqual({earlierScan, laterScan, revision, includeOrigin:false})
+  await fold.getByRole('checkbox', {name:/confirmed map coordinates/}).check()
+  await fold.getByRole('button', {name:'Review sharing again'}).click()
+  await expect(fold).toContainText('0.05 m')
+  expect(writes.at(-1)?.body).toEqual({earlierScan, laterScan, revision, includeOrigin:true})
+  await fold.getByRole('button', {name:'Send both full scans'}).click()
+  await expect(fold).toContainText('Earlier visit received. Later visit unconfirmed.')
+  expect(writes.at(-1)?.body).toEqual({earlierScan, laterScan, revision, includeOrigin:true,roomReview:'a'.repeat(64)})
+})
+
+test('alignment review uses the chosen visit even with another overlapping walk and never saves a refusal', async ({ page }) => {
+  const { fold, writes } = await kitchen(page, false, true)
+  await page.route('**' + path, route => route.fulfill({ json: {
+    status: 'unknown', needsAlignment: true, notes: ['Check alignment and calibration in the editor.'],
+  } }))
+  await page.route('**/neighbour-match', route => route.fulfill({ json: {
+    status: 'refused', referenceName: 'Before remodel', message: 'Too few overlapping walls.',
+  } }))
+  await fold.getByLabel('Earlier visit').selectOption('s-old')
+  await fold.getByRole('button', { name: 'Compare', exact: true }).click()
+  await expect(fold).toContainText('verified calibration')
+  await expect(fold.getByRole('button', { name: 'Review full scan upload' })).toHaveCount(0)
+  await fold.getByRole('button', { name: 'Review alignment' }).click()
+  const panel = page.locator('#picked-lineup')
+  await expect(panel).toBeVisible()
+  const match = page.locator('#stitch-match')
+  if (!await match.isVisible()) await panel.locator('summary').first().click()
+  const request = page.waitForRequest(r => r.url().endsWith('/neighbour-match'))
+  await match.click()
+  expect((await request).postDataJSON()).toMatchObject({ scanId: laterScan, referenceScanId: 's-old' })
+  await expect(panel).toContainText('Too few overlapping walls.')
+  await expect(page.locator('#stitch-proposal')).toBeHidden()
+  expect(writes.every(w => w.path === path || w.path.endsWith('/neighbour-match'))).toBe(true)
 })

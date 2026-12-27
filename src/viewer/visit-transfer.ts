@@ -41,19 +41,22 @@ export function transferControl(doc: Document, selection: Selection, signal: Abo
     if (!res.ok) throw new Error(res.status === 403 || res.status === 401 ? 'owner' : 'stale')
     const data = await res.json() as Pair
     if (data.schema !== 'companion.visits.v1' || data.visits.length !== 2) throw new Error('unsupported')
-    return data
+    const configured = import.meta.env.VITE_MEMORY_WEB_ORIGIN
+    // Only the same-origin Scan server can supply an installation default. A pinned build always wins.
+    const local = new URL(res.url).origin === window.location.origin
+    const origin = trustedMemoryOrigin(configured || (local ? res.headers.get('X-Companion-Memory-Origin') ?? undefined : undefined))
+    return { pair: data, origin }
   }
   prepare.onclick = async () => {
     clear()
     prepare.disabled = location.disabled = true
     status.textContent = 'Checking the saved visits…'
     try {
-      const pair = await load()
+      const { pair, origin } = await load()
       if (!active()) return
       const json = JSON.stringify(pair)
       const confirmed = h(doc, 'input', '', { type: 'checkbox' })
       const download = button('Download private visit file')
-      const origin = trustedMemoryOrigin(import.meta.env.VITE_MEMORY_WEB_ORIGIN)
       const send = origin ? button('Open Memory at ' + origin) : null
       const review = pair.visits.map(v => h(doc, 'p', 'ed-say', {}, [
         v.roomName + ' · ' + new Date(v.observedAt).toLocaleString() + ' · ' + v.objects.length + ' measured',
@@ -79,7 +82,7 @@ export function transferControl(doc: Document, selection: Selection, signal: Abo
       const check = async (exporting = true) => {
         try {
           const fresh = await load()
-          if (active() && confirmed.isConnected && (!exporting || confirmed.checked) && JSON.stringify(fresh) === json) return true
+          if (active() && confirmed.isConnected && (!exporting || confirmed.checked) && fresh.origin === origin && JSON.stringify(fresh.pair) === json) return true
         } catch { /* fail closed */ }
         if (active() && confirmed.isConnected) {
           clear()

@@ -191,6 +191,8 @@ export interface ObservationPromotion {
 }
 
 export interface PushDeps {
+  /** Only set by the explicit pair workflow after permission and alignment checks on both scans. */
+  replay?: { visit: import('./room_replay.ts').RoomVisit; pairId: string }
   /** Use the same reviewed snapshot for tag edits and for each outbound request. */
   capture?: Record<string, unknown>
   assertCurrent?: () => Promise<void>
@@ -1184,6 +1186,14 @@ export async function pushScanToMemory(
 ): Promise<MemoryPushResult> {
   if (!cfg.enabled) throw new Error('Companion Memory is not configured (CI_SERVER_URL / CI_SERVER_TOKEN)')
 
+  const replay = deps.replay
+  if (replay && (!deps.assertCurrent || !/^[a-f0-9]{64}$/.test(replay.pairId) ||
+    replay.visit.scanId !== scan.scanId || replay.visit.sessionId !== scan.sessionId ||
+    replay.visit.areaId !== scan.areaId || replay.visit.areaId !== deps.room?.areaId ||
+    replay.visit.room !== deps.room?.name.trim() || !scan.capturedAt ||
+    Date.parse(replay.visit.capturedAt) !== Date.parse(scan.capturedAt))) {
+    throw new Error('Room visit no longer matches the approved scan.')
+  }
   const doFetch = memoryFetch(deps)
   const readFile = deps.readFile ?? ((path: string) => readBytes(path))
   const readTextFile = deps.readTextFile ?? ((path: string) => fs.readFile(path, 'utf8'))
@@ -1304,13 +1314,17 @@ export async function pushScanToMemory(
   // last push sent some and now there are none: `mesh_objects: []` is how Memory learns every Tag was removed.
   const recordPath = `${deps.scansDir}/${base}.memory-push.json`
   const previous = recordOf(await readManifest<unknown>(readTextFile, recordPath), scan.scanId)
-  const version = memorySourceId(scan.scanId, replacements, edits.scanRevision)
+  // Distinguish an approved replay from a prior full export, even on installations
+  // with legacy push receipts that predate contextRevision.
+  const version = memorySourceId(scan.scanId, replacements, edits.scanRevision) +
+    (replay ? '#visit-' + replay.visit.revision.slice(0, 16) : '')
   // The room goes in only when there is one, so the revision of a scan in no room is what it was: a room renamed, or the
   // scan filed under another, is a new event instead of a duplicate of the one Memory has.
   const contextRevision = meshRevision([
     deps.place, geoPose, scan.geoPose, objects, alignManifest, trainManifest, finishManifest,
     splatArtifacts.map(({ filename, bytes }) => [filename, bytes]),
     ...(room ? [room] : []),
+    ...(replay ? [replay] : []),
   ])
   const sourceId = nextSourceId(scan.scanId, version, previous, meshObjects, contextRevision)
   const sendMesh = meshObjects.length > 0 || previous?.hadTags === true
@@ -1343,6 +1357,7 @@ export async function pushScanToMemory(
     description: descriptionParts.join(' ') || 'A 3D room scan.',
     payload: {
       scan_id: scan.scanId,
+      ...(replay ? { room_visit: replay.visit, room_pair_id: replay.pairId } : {}),
       // What the scan's content is as of, only when it changed after the upload: how many times a resave of its capture
       // replaced it, and the last editor patch laid over it or over the scan itself (a move, a rename, its notes, its place
       // on the map). `source_id` carries both, so each version is its own event (memorySourceId). Absent for a scan as

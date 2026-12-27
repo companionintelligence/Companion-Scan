@@ -10013,7 +10013,7 @@ function initStitchTools(): void {
       const loaded = loadedScans.get(scanId)
       return loaded && { ...loaded, visible: scanId === selectedScanId || canMatchTo(scanId) }
     },
-    loadedScanIds: () => [...loadedScans.keys()],
+    loadedScanIds: () => doing?.visitReference ? [doing.visitReference] : [...loadedScans.keys()],
     post: (path, body) => fetch(withAccessToken(path), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -11624,6 +11624,8 @@ interface Doing {
   photo: { scanId: string; frameId: string } | null
   /** The room the one being lined up lies over, which Match fits it to. */
   neighbour: string | null
+  /** A comparison names its reference explicitly. Never substitute a different overlapping walk. */
+  visitReference?: string
   /** Whether Plan was on. */
   plan: boolean
 }
@@ -11962,7 +11964,7 @@ function startRoomLineUp(roomId: string): void {
   else say({ message: PICKED_COPY.notBuilt, kind: 'err' })
 }
 
-function startLineUp(scanId: string): void {
+function startLineUp(scanId: string, visitReference?: string): void {
   if (!canEdit()) return
   const loaded = loadedScans.get(scanId)
   if (!loaded?.loaded || !scanRendered(loaded) || !floorHandles || !stitch) {
@@ -11976,6 +11978,7 @@ function startLineUp(scanId: string): void {
   goToRoom(null, false)
   selectScan(scanId, false)
   doing = { kind: 'lineup', name: lineUpName(loaded.manifest), scanId, scale0: 1, room, ghost: stitch.seeThrough(scanId), from, photo: null, neighbour: null, plan: planOn }
+  if (visitReference) doing.visitReference = visitReference
   setPlan(true, false)
   stitch.setSeeThrough(scanId, true)
   floorHandles.show()
@@ -12003,7 +12006,9 @@ function lineUpName(scan: ScanManifest): string {
 function readMatch(): void {
   if (doing?.kind !== 'lineup') return
   const scanId = doing.scanId
-  doing.neighbour = overlapped(world?.scans.find((scan) => scan.scanId === scanId) ?? null, (scan) => canMatchTo(scan.scanId))?.room ?? null
+  const reference = doing.visitReference
+  doing.neighbour = overlapped(world?.scans.find((scan) => scan.scanId === scanId) ?? null,
+    (scan) => (!reference || scan.scanId === reference) && canMatchTo(scan.scanId))?.room ?? null
   document.getElementById('line-up-match-note')!.textContent = doing.neighbour ? PICKED_COPY.matchFits : PICKED_COPY.matchNeeds
   stitch?.refresh()
 }
@@ -13148,6 +13153,15 @@ if (solvedSplatId) {
       return { slug: scene.slug, key, token: accessToken, scans }
     },
     highlight: highlightSighting,
+    align(later, earlier) {
+      if (!canEdit() || busy() || !stitch || !floorHandles) return false
+      for (const id of [later, earlier]) {
+        const scan = loadedScans.get(id)
+        if (!scan?.loaded || !scanRendered(scan) || scan.offFloor || stitch.isUnsaved(scan.root)) return false
+      }
+      startLineUp(later, earlier)
+      return true
+    },
     preview(scanId, scans) {
       if (scanId) {
         const loaded = loadedScans.get(scanId)

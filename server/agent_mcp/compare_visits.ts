@@ -61,7 +61,10 @@ export function compareVisits(world: WorldProject, inputs: ScanInput[], args: Qu
     return unavailable('Choose two distinct, dated walks in the same filed Area, earlier first. Autosaves of the same walk do not count.')
   }
   if (!comparable(a, world) || !comparable(b, world) || a.scan.calibrationFrameId !== b.scan.calibrationFrameId) {
-    return unavailable('Both visits need verified metric placement in the same Place frame. Check alignment and calibration in the editor.')
+    return {
+      ...unavailable('Both visits need verified metric placement in the same Place frame. Check alignment and calibration in the editor.'),
+      ...(editor ? { needsAlignment: true } : {}),
+    }
   }
 
   // Resolve once against the complete authorized inventory so IDs agree with find_object and get_spatial_map.
