@@ -61,7 +61,7 @@
 import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER, dropQueuedKeyframeUploads, isQueuedOffline } from './shared/offline-queue.ts'
 import { OFFLINE_QUEUE_DB_NAME } from './shared/storage-keys.ts'
 import { withoutObjectPhotos } from './shared/queued-pictures.ts'
-import { SCAN_SERVER_CHANGE_EVENT, apiBase, capturePlaceRequest, isNativeShell, sendNativeQueueRequest, shellSessionToken } from './shared/api-base.ts'
+import { SCAN_SERVER_CHANGE_EVENT, apiBase, capturePlaceRequest, captureSession, isNativeShell, sendNativeQueueRequest, shellSessionToken } from './shared/api-base.ts'
 import { captureDestination, destinationCurrent, pendingDestination, primeDestination, sameDestination, type ScanDestination } from './shared/scan-destination.ts'
 
 // ── The worker's constants. public/sw.js keeps its own literals; the test holds them equal. ──────
@@ -638,7 +638,7 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
     let destination = native ? captureDestination() : null
     // A request can fail before the signed shell's initial account check finishes.
     // Join only that lookup. A later sign-in must not acquire an unassigned upload.
-    const pending = native && !destination && shellSessionToken() ? pendingDestination() : null
+    const pending = native && !destination && captureSession().signed ? pendingDestination() : null
     const sameLogin = pending ? capturePlaceRequest() : null
     // The copy is taken before the request is sent, because sending consumes its body.
     const copy = request.clone()
