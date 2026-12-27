@@ -33,6 +33,10 @@ function context(tab = tabStorage(), active = server()) {
       active.calls++
       if (active.offline) throw Error('offline')
       if (path === '/authenticate/status') return Response.json({ enabled: active.enabled })
+      if (active.status === 204) {
+        assert.equal(path, '/authenticate/whoami?optional=1')
+        return new Response(null, { status: 204 })
+      }
       return Response.json({ sub: active.subject, email: 'never-store@example.org' }, { status: active.status })
     },
     openServer: tab,
@@ -256,4 +260,17 @@ test('Hub-only walk ownership survives reload and token renewal but never crosse
   tab.set(active.origin)
   active.offline = true
   assert.equal(await reloaded(setup).guard.start(), null)
+})
+
+test('an empty identity still requires explicit disabled sign-in and respects the local Hub login', async () => {
+  const { active, guard } = context()
+  active.status = 204
+  for (const enabled of [true, undefined]) {
+    active.enabled = enabled
+    assert.equal(await guard.prime(), null)
+  }
+  active.enabled = false
+  assert.deepEqual(await guard.prime(), { server: active.origin, subject: null, hubScope: active.scope })
+  active.scope = 'changed'
+  assert.equal(guard.capture(), null)
 })

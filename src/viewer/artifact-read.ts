@@ -27,6 +27,13 @@ function isJson(response: Response): boolean {
   return (response.headers.get('content-type') ?? '').toLowerCase().includes('json')
 }
 
+// The server can distinguish an unbuilt layer (204) from a missing file (404).
+// Only mark the viewer's discovery reads. Keep direct links and downloads exact.
+export function optionalManifest(path: string): string {
+  if (!path.split('?', 1)[0].endsWith('.manifest.json')) return path
+  return path + (path.includes('?') ? '&' : '?') + 'optional=1'
+}
+
 /** Read the JSON artifact at `path` and say which of the four answers it is. */
 export async function readArtifact<T>(
   path: string,
@@ -38,6 +45,7 @@ export async function readArtifact<T>(
   } catch (error) {
     return { state: 'error', status: null, message: error instanceof Error ? error.message : String(error) }
   }
+  if (response.status === 204) return { state: 'not-run' }
   if (response.status === 404) return isJson(response) ? { state: 'not-run' } : { state: 'not-served', status: 404 }
   if (response.status === 400 || response.status === 405) return { state: 'not-served', status: response.status }
   if (!response.ok) return { state: 'error', status: response.status, message: `the server answered ${response.status}` }

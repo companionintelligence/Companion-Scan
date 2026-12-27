@@ -76,12 +76,13 @@ export function destinationGuard(env: Runtime) {
     const session = env.session()
     const valid = () => ticket === generation && server === env.origin() && session.current()
     if (!valid()) return null
-    const reply = await env.read('/authenticate/whoami')
+    const reply = await env.read('/authenticate/whoami?optional=1')
     if (!valid()) return null
     last = null // Any real response supersedes the previous identity, including an unreadable one.
     env.openServer?.set(null)
     let subject: string | null
-    if (reply.status === 404) {
+    // An empty answer alone never authorizes an anonymous destination.
+    if (reply.status === 204 || reply.status === 404) {
       const status = await env.read('/authenticate/status')
       if (!status.ok || (await status.json())?.enabled !== false) return null
       subject = null

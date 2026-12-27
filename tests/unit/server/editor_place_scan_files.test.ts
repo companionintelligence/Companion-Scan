@@ -171,7 +171,7 @@ test('nothing is asked twice for a page with no link, an answer other than 401, 
 test('the desktop editor reads every scan file through the rule, and nothing else asks /scans for one', async () => {
   const editor = await fs.readFile(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
   // The helpers: a fetch that goes through the Place and finds out, and a URL for what loads a file by itself.
-  assertMatch(editor, /function fetchScanFile\(path: string, init\?: RequestInit\): Promise<Response> \{\n  return requestScanFile\(path, \(through\) => fetch\(withAccessToken\(through\), init\), scanAccess, \(\) => \{ scansRefused = true \}\)\n\}/)
+  assertMatch(editor, /function fetchScanFile\(path: string, init\?: RequestInit\): Promise<Response> \{\n  return requestScanFile\(path, \(through\) => fetch\(withAccessToken\(optionalManifest\(through\)\), init\), scanAccess, \(\) => \{ scansRefused = true \}\)\n\}/)
   assertMatch(editor, /function scanFileUrl\(path: string\): string \{\n  return withAccessToken\(scanFilePath\(path, scanAccess\(\)\)\)\n\}/)
   for (const [what, pattern] of [
     ['the trained splat\'s manifest, state and files, through the fetcher and the URL SparkJS is given', /fetchScanSplatLayer\(scan, \(url\) => fetchScanFile\(url, \{ cache: 'no-cache' \}\), scanFileUrl, \{ place: splatPlace\(\) \}\)/],
@@ -187,7 +187,7 @@ test('the desktop editor reads every scan file through the rule, and nothing els
     ['the SOG download', /sogLink\.href = signedHref\(scanFilePath\(splatSogUrl\(scan\), scanAccess\(\)\), accessToken\)/],
     ['the detection boxes', /fetchScanDetectLayer\(scan, \(url\) => fetchScanFile\(url, \{ cache: 'no-cache' \}\), splatPlace\(\)\)/],
     ['the placed objects', /readScanPanopticLayer\(scan, \(url\) => fetchScanFile\(url\)\)/],
-    ['the 4D sequence', /\}, scanFileUrl\)\n\s*\/\/ A Place switch while the sequence loaded/],
+    ['the 4D sequence', /\}, \(path\) => scanFileUrl\(optionalManifest\(path\)\)\)\n\s*\/\/ A Place switch while the sequence loaded/],
     ['the layer panel', /fetchServer: \(path\) => fetchScanFile\(path\),/],
     ['a GLB, the preview among them', /loader\.load\(scanFileUrl\(url\), \(gltf\) => \{/],
   ] as const) {

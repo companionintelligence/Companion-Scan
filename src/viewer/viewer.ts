@@ -192,6 +192,8 @@ import {
   type QualityTier,
   type SplatState,
 } from './quality-tier'
+import { optionalManifest } from './artifact-read.ts'
+import { serverSignInOn } from '../shared/sign-in-status.ts'
 import { readReconstructionQuality, reconstructionVerdictFor } from './reconstruction-quality'
 import { redrawScanMeta, scanMetaHtmlFor } from './scan-calibration-chip'
 import { createFrameReference } from './frame-banner'
@@ -482,7 +484,7 @@ function scanAccess(): ScanAccess {
  * is asked for again through the Place, so no read waits for another to find out.
  */
 function fetchScanFile(path: string, init?: RequestInit): Promise<Response> {
-  return requestScanFile(path, (through) => fetch(withAccessToken(through), init), scanAccess, () => { scansRefused = true })
+  return requestScanFile(path, (through) => fetch(withAccessToken(optionalManifest(through)), init), scanAccess, () => { scansRefused = true })
 }
 
 /** The URL of a scan's file for something that loads it by itself, as {@link fetchScanFile} would ask for it: a splat, an image, a link. */
@@ -574,9 +576,10 @@ async function refreshAccountChip(): Promise<void> {
     signedInAs.hidden = false
   }
   try {
-    const response = await fetch(apiUrl('/authenticate/whoami'), { credentials: apiCredentials() })
-    // No such route: sign-in is off on this install, or no server is here at all. The link would open a 404.
-    if (response.status === 404) {
+    // An explicit false means whoami is not registered. Older servers may only answer whoami.
+    const response = await serverSignInOn() === false ? null
+      : await fetch(apiUrl('/authenticate/whoami'), { credentials: apiCredentials() })
+    if (!response || response.status === 404) {
       accountState = 'off'
       if (isNativeShell()) {
         // An app can hold an account for this server all the same: a Companion Hub's login lets it in by that.
@@ -1140,7 +1143,7 @@ async function ensureSplat4DLayer(scanId: string, scan: ScanManifest) {
         root.add(mesh.mesh)
       }
     },
-  }, scanFileUrl)
+  }, (path) => scanFileUrl(optionalManifest(path)))
   // A Place switch while the sequence loaded: it belongs to the Place that was left.
   if (gen !== worldGen) {
     layer?.dispose()
@@ -4487,7 +4490,7 @@ async function renderReconstructionVerdict(scan: ScanManifest): Promise<void> {
 
   const read = await readReconstructionQuality(
     scan.sessionId,
-    (url) => fetch(withAccessToken(url)),
+    (url) => fetch(withAccessToken(optionalManifest(url))),
   )
   // A later selection may have superseded this async read, exactly as in
   // refreshQualityPanel — otherwise a slow fetch for scan A paints its verdict
@@ -4513,9 +4516,9 @@ async function isReconstructedOk(scan: ScanManifest): Promise<boolean> {
   if (cached) return cached.manifest.status === 'ok'
   if (!scan.sessionId) return false
   try {
-    const resp = await fetch(withAccessToken(
-      `/sessions/${encodeURIComponent(scan.sessionId)}/lingbot-map.manifest.json`))
-    if (!resp.ok) return false
+    const resp = await fetch(withAccessToken(optionalManifest(
+      `/sessions/${encodeURIComponent(scan.sessionId)}/lingbot-map.manifest.json`)))
+    if (!resp.ok || resp.status === 204) return false
     const m = await resp.json() as { status?: string }
     return m.status === 'ok'
   } catch {
@@ -4534,7 +4537,7 @@ async function readSplatState(scan: ScanManifest): Promise<SplatState> {
   if (cached) return splatState(cached.manifest)
   try {
     const resp = await fetchScanFile(splatManifestUrl(scan))
-    if (!resp.ok) return 'none'
+    if (!resp.ok || resp.status === 204) return 'none'
     return splatState(await resp.json())
   } catch {
     return 'none'
@@ -4652,7 +4655,7 @@ async function loadModelDots(scan: ScanManifest): Promise<LingBotMapOverlay | nu
     return here
   }
   const gen = worldGen
-  const overlay = await fetchLingBotMapArtifacts(scan, (url) => fetch(withAccessToken(url)))
+  const overlay = await fetchLingBotMapArtifacts(scan, (url) => fetch(withAccessToken(optionalManifest(url))))
   if (!overlay) return null
   // Another place was opened, or the same dots were asked for twice.
   const first = lingbotOverlays.get(scan.scanId)
