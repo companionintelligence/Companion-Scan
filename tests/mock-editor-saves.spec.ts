@@ -296,6 +296,10 @@ test('a late save is acknowledged without offering a deleted scan in Show', asyn
       if (list.querySelector('[data-scan="deleted"]')) list.setAttribute('data-saw-deleted', 'yes')
     }).observe(list, { childList: true, subtree: true })
   })
+  // A slow phone can open Show after the 800 ms reconciliation read has already
+  // replaced the stale receipt. Hold that one read until the list has drawn.
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
   server.delayReply = async world => {
     const stale = structuredClone(world)
     stale.scans.push({ ...world.scans[0]!, scanId: 'deleted', filename: 'deleted.glb' })
@@ -305,6 +309,10 @@ test('a late save is acknowledged without offering a deleted scan in Show', asyn
     send!({ type: 'scan-deleted', filename: 'deleted.glb' })
     send!({ type: 'scan-added', filename: 'elsewhere.glb', size: 100 })
     await (await refreshed).finished()
+    await page.route('**/projects/home/world', async route => {
+      await pending
+      await route.fallback()
+    }, { times: 1 })
     return stale
   }
   const receipt = page.waitForResponse(response =>
@@ -312,11 +320,19 @@ test('a late save is acknowledged without offering a deleted scan in Show', asyn
   await page.locator('#details-input-brand').fill('Muuto')
   await page.locator('#details-input-brand').press('Tab')
   await (await receipt).finished()
-  await expect(undo(page)).toBeVisible()
-  await expect(undo(page)).toBeEnabled()
-  await expect(notSaved(page)).toBeHidden()
-  await openShow(page)
-  await page.selectOption('#show-scans', 'ticked')
+  try {
+    await expect(undo(page)).toBeVisible()
+    await expect(undo(page)).toBeEnabled()
+    await expect(notSaved(page)).toBeHidden()
+    await openShow(page)
+    await page.selectOption('#show-scans', 'ticked')
+    await expect(ticks.locator('input')).toHaveCount(server.world.scans.length)
+    const reconciled = page.waitForResponse('**/projects/home/world')
+    release()
+    await (await reconciled).finished()
+  } finally {
+    release()
+  }
   await expect(ticks.locator('input')).toHaveCount(server.world.scans.length)
   await expect(ticks).not.toHaveAttribute('data-saw-deleted', 'yes')
   expect(server.posts.map(post => post.facts)).toEqual([{ brand: 'Muuto' }])
