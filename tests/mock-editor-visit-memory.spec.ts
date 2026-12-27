@@ -1,5 +1,6 @@
 /** The production editor and two generated GLBs. Only Scan's HTTP boundary is mocked. */
 import { test, expect, type Page } from '@playwright/test'
+import sharp from 'sharp'
 import { homeWorld, openSampleHome, ROOMS, sampleHome } from './support/sample-home'
 import { openEditorTab } from './support/editor-page'
 import { roomGlb } from './support/room-glb'
@@ -215,7 +216,30 @@ test('local replay checks access, changes visits, and tears down without exporti
   await preview.click()
   const dialog = page.getByRole('dialog', { name: 'Room replay' })
   await expect(dialog).toContainText('0.50 m apart')
-  await expect(dialog.locator('canvas')).toBeVisible()
+  const canvas = dialog.locator('canvas')
+  await expect(canvas).toBeVisible()
+  // A restored context can have a full-size canvas but zero visible markers.
+  const markers = async () => {
+    const pixels = await sharp(await canvas.screenshot()).removeAlpha().raw().toBuffer()
+    let gold = 0, mint = 0
+    for (let i = 0; i < pixels.length; i += 3) {
+      const r = pixels[i]!, g = pixels[i + 1]!, b = pixels[i + 2]!
+      if (r > 200 && g > 115 && b < 150) gold++
+      if (r < 170 && g > 190 && b > 125) mint++
+    }
+    return Math.min(gold, mint)
+  }
+  await expect.poll(markers).toBeGreaterThan(15)
+  await canvas.evaluate(async el => {
+    const ctx = (el as HTMLCanvasElement).getContext('webgl2')!
+    const extension = ctx.getExtension('WEBGL_lose_context')!
+    await new Promise<void>(resolve => {
+      el.addEventListener('webglcontextrestored', () => resolve(), { once: true })
+      el.addEventListener('webglcontextlost', () => setTimeout(() => extension.restoreContext(), 100), { once: true })
+      extension.loseContext()
+    })
+  })
+  await expect.poll(markers).toBeGreaterThan(15)
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   for (const name of [/^Earlier/, /^Later/]) {
     const button = dialog.getByRole('button', { name })

@@ -50,6 +50,23 @@ export function roomStage(host: HTMLElement, rows: Row[], select: (row: Row) => 
   let closed = false
   let running = false
   const paint = () => { if (!closed && !running) renderer.render(scene, camera) }
+  // The WebXR capability probe can switch GPUs. A restored on-demand renderer
+  // has a fresh, empty draw buffer even when the viewport has not resized.
+  const unavailable = document.createElement('span')
+  unavailable.textContent = '3D paused. The recorded positions are still available.'
+  const lost = () => {
+    canvas.style.visibility = 'hidden'
+    host.append(unavailable)
+  }
+  const refresh = () => {
+    if (closed || renderer.getContext().isContextLost()) return
+    unavailable.remove()
+    canvas.style.visibility = ''
+    paint()
+  }
+  canvas.addEventListener('webglcontextlost', lost)
+  canvas.addEventListener('webglcontextrestored', refresh)
+  document.addEventListener('visibilitychange', refresh)
   const reset = () => {
     camera.position.set(1.25, 1.1, 2.05)
     controls.target.set(0, -0.06, 0)
@@ -88,9 +105,9 @@ export function roomStage(host: HTMLElement, rows: Row[], select: (row: Row) => 
     const map = new THREE.CanvasTexture(surface)
     map.colorSpace = THREE.SRGBColorSpace
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false }))
-    sprite.scale.set(0.54, 0.0675, 1)
+    sprite.scale.set(0.84, 0.105, 1)
     sprite.position.copy(point)
-    sprite.position.y += 0.123
+    sprite.position.y += 0.2
     sprite.renderOrder = 10
     data.add(sprite)
   }
@@ -174,6 +191,10 @@ export function roomStage(host: HTMLElement, rows: Row[], select: (row: Row) => 
   return { draw, reset, enter, gridM: span / 10, dispose() {
     closed = true
     resize.disconnect()
+    canvas.removeEventListener('webglcontextlost', lost)
+    canvas.removeEventListener('webglcontextrestored', refresh)
+    document.removeEventListener('visibilitychange', refresh)
+    unavailable.remove()
     renderer.setAnimationLoop(null)
     void renderer.xr.getSession()?.end().catch(() => {})
     controls.dispose()
