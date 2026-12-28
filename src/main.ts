@@ -5903,8 +5903,7 @@ function phoneCaptureHint(): string {
 
 /**
  * Home's line on a computer: showArHelp()'s desktop line, which that writes only when no AR engine loads at all. It
- * leaves the Start button alone. A line already there (a preflight caveat) is the more specific one and stays. A page
- * on this computer's own loopback address (http://localhost:8000) names none: a phone cannot open it.
+ * leaves the Start button alone. A line already there (a preflight caveat) is the more specific one and stays.
  */
 function showPhoneAdvice(): void {
   const el = document.getElementById('ar-help')

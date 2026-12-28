@@ -364,9 +364,6 @@ test('Home and AR help never send a phone to the desktop loopback address', () =
 test('on a computer, Home says to open Scan on a phone as the page loads and Scan a room stays', () => {
   assert.deepEqual(showPhoneAdvice(), { textContent: 'To capture live, open this on a phone: https://scanner.invalid', hidden: false })
   assert.deepEqual(showPhoneAdvice({ textContent: 'Reload the page to try again', hidden: false }), { textContent: 'Reload the page to try again', hidden: false }, 'a line already there stays')
-  for (const origin of ['http://localhost:8000', 'https://127.0.0.1:5173', 'http://[::1]:8000', 'http://scan.localhost']) {
-    assert.deepEqual(showPhoneAdvice(undefined, origin), { textContent: 'To capture live, open this on a phone.', hidden: false }, `${origin}: a phone cannot open this computer's loopback address`)
-  }
   assert.doesNotMatch(topLevelFunction('showPhoneAdvice'), /setStartButtonState|setCaptureDevice/, 'the device is not marked: a slow start can work next time')
   // Once a browser engine is chosen. "Live scanning isn't available here" goes back to Home by loading the page again,
   // so a line written only when that page opened would be gone by then.
