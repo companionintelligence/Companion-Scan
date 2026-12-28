@@ -30,9 +30,10 @@ import { apiBase, apiUrl, isNativeShell, saveServerAddress, shellSessionToken } 
 import { lookAgain, savePortalAddress } from '../../../src/shared/portal-device-sign-in.ts'
 import { dropPortalSession, keepPortalSession, portalSession } from '../../../src/shared/portal-session.ts'
 import { startDestination } from '../../../src/shared/scan-destination.ts'
+import { readServerStages } from '../../../src/shared/server-capabilities.ts'
 import { refreshAccountState } from '../../../src/ui/account-chip.ts'
 import { ADDRESS_COPY, openAddressSheet, openFirstRun } from '../../../src/ui/fp/first-run.ts'
-import { createHomeScreen, type HomeScreen } from '../../../src/ui/fp/home-screen.ts'
+import { createHomeScreen, type HomeScreen, type HomeScreenOptions } from '../../../src/ui/fp/home-screen.ts'
 import type { Home } from '../../../src/ui/fp/home.ts'
 import { SERVER_PROBLEM_COPY } from '../../../src/ui/fp/problem-copy.ts'
 import { cantRead } from '../../../src/ui/fp/room-copy.ts'
@@ -630,7 +631,7 @@ const nothing = (): void => undefined
 /** What an open page does with its Sign in, as src/main.ts gives it: behind a login in front, the account alone. */
 const signInOver = (doc: FakeDocument) => (done: () => void = nothing): void => signInAgain(asDocument(doc), done, true)
 
-const homeOver = (doc: FakeDocument): HomeScreen => {
+const homeOver = (doc: FakeDocument, more: Partial<HomeScreenOptions> = {}): HomeScreen => {
   const screen: HomeScreen = createHomeScreen({
     doc: asDocument(doc),
     home: { update: nothing, drawFloors: nothing, notice: nothing } as unknown as Home,
@@ -640,6 +641,7 @@ const homeOver = (doc: FakeDocument): HomeScreen => {
     sendNewPlace: async () => null, patch: async () => null, putPlace: async () => null, remove: async () => null,
     openEditor: nothing, headset: async () => false,
     signIn: (redirected) => signInAgain(asDocument(doc), () => { void screen.refresh() }, redirected),
+    ...more,
   })
   return screen
 }
@@ -648,8 +650,8 @@ const homeOver = (doc: FakeDocument): HomeScreen => {
 const homeScan = (): Scan => standInScan(false, { '/projects': () => Response.json([HOME]), [`/projects/${HOME.projectId}/world`]: () => Response.json(HOME_WORLD) })
 
 /** The room's page, as Home opens it once it has read the server. */
-async function openRoom(doc: FakeDocument): Promise<FakeElement> {
-  const screen = homeOver(doc)
+async function openRoom(doc: FakeDocument, more: Partial<HomeScreenOptions> = {}): Promise<FakeElement> {
+  const screen = homeOver(doc, more)
   await screen.refresh()
   screen.openRoom(screen.rooms()[0]!)
   await settle()
@@ -781,7 +783,16 @@ for (const app of APPS) {
 
   test(`${app}, a Hub with both defaults, a room's page: the server away and back, its Try again brings the ways into the 3D view back`, async () => {
     const doc = await until('away', app, homeScan())
-    const page = await openRoom(doc)
+    // The server's report says what Make more offers: a page opened while the server is away hasn't read it.
+    let reports = 0
+    const page = await openRoom(doc, {
+      readInventory: async () => (world.scanAway ? null : []),
+      stages: async () => {
+        if (world.scanAway) return null
+        reports += 1
+        return readServerStages({ pipelines: [{ id: 'lingbot-map-reconstruct', status: 'ready' }] })
+      },
+    })
     assert.ok(page.textContent.includes(cantRead('scan')), page.textContent)
     // Booleans, so a failure names no element: printing the fake page's tree would take the run down.
     assert.equal(doc.getElementById('room-page-look') === null, true, 'no Look around in 3D while the server is away')
@@ -793,6 +804,9 @@ for (const app of APPS) {
     assert.equal((doc.getElementById('room-page-look') as unknown as HTMLButtonElement | null)?.disabled, false, 'Look around in 3D opens Hall')
     assert.equal(page.textContent.includes(cantRead('scan').split('.')[0]!), false, 'and the server is not said to be away')
     assert.equal(doc.getElementById('room-page-try-again') === null, true, 'with nothing left to try again')
+    await settle(() => doc.getElementById('room-page-make') !== null)
+    assert.equal(doc.getElementById('room-page-make') !== null, true, "and Make more, from the server's report read once it answers")
+    assert.equal(reports, 1)
     assert.deepEqual(world.strayed, [])
   })
 

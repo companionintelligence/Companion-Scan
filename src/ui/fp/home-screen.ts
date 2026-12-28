@@ -831,8 +831,14 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
         const problem = problemNow()
         options.signIn?.(problem?.kind === 'sign-in' && problem.redirected)
       },
-      // Home's card's Try again (tryServer in src/main.ts) is this refresh too.
-      tryAgain: () => refresh(),
+      // Home's card's Try again (tryServer in src/main.ts) is this refresh too. A page opened while the server was away
+      // never read the server's report or the room's things, so once the room is read they are read as openRoom does.
+      tryAgain: async () => {
+        await refresh()
+        const current = options.selected()
+        if (!roomPage?.open || current?.projectId !== place.projectId || roomView()?.offline !== false) return
+        await readRoomData(current)
+      },
       lookAround: () => options.openScan?.(place.projectId, lead()),
       share: () => options.share?.(place, lead(), canEditPlace(place)),
       scanAgain: () => {
