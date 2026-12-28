@@ -62,7 +62,7 @@ export interface RegisterProposalHost {
   scanPoints(scanId: string): THREE.Points[]
   /**
    * Puts a loaded scan's root at `matrix`, column-major, as the editor does when it loads a scan with patches. Apply has saved
-   * it there, so the editor counts it as saved: no move to save or discard.
+   * it there, so the editor counts it as saved: no move to save or discard. A drag made while Apply was on its way stays on top.
    */
   moveScan(scanId: string, matrix: number[]): void
   /**
