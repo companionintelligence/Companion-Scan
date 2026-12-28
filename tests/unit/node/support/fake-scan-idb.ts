@@ -4,7 +4,8 @@
  * once every request has reported and undo their writes if one fails, and records copied in and out so no store can
  * reach another's objects. The same shape as the one in wp-store-erase.test.ts and wp-ar-run-reload.test.ts, without the
  * holds and injected failures those use to reach interleavings between two tabs: the tests that use this one ask what
- * was written and what the store does once the browser closes or deletes its database (`lose`, `refuseOpens`).
+ * was written and what the store does once the browser closes or deletes its database or the disk is full (`lose`,
+ * `refuseOpens`, `fullDisk`).
  *
  * Not a test file: it has no `.test.ts` name, so no runner collects it.
  */
@@ -19,6 +20,8 @@ interface FakeRequest {
 }
 
 interface FakeTx {
+  /** The connection it was made on. */
+  connection: { closed: boolean, onclose: (() => void) | null }
   pending: number
   state: 'active' | 'done' | 'aborted'
   undo: Array<() => void>
@@ -44,17 +47,27 @@ export interface FakeScanIdb {
   lose(options?: { deleted?: boolean }): void
   /** While true, every open fails, as one does while the storage is still failing. */
   refuseOpens: boolean
+  /**
+   * While true, the disk is full: a transaction that wrote anything fails as it commits, with QuotaExceededError, and
+   * the browser then closes the connection. Opening still works.
+   */
+  fullDisk: boolean
 }
 
 export function fakeScanIdb(): FakeScanIdb {
   const stores = new Map<string, Map<unknown, Row>>()
   for (const name of Object.keys(KEY_PATHS)) stores.set(name, new Map())
-  const state = { refuseOpens: false }
+  const state = { refuseOpens: false, fullDisk: false }
 
   function settle(tx: FakeTx): void {
     if (tx.state !== 'active' || tx.pending > 0) return
     setTimeout(() => {
       if (tx.state !== 'active' || tx.pending > 0) return
+      if (state.fullDisk && tx.undo.length > 0) {
+        abort(tx, new DOMException('The disk is full.', 'QuotaExceededError'))
+        setTimeout(() => closeConnection(tx.connection), 0)
+        return
+      }
       tx.state = 'done'
       tx.oncomplete?.()
     }, 0)
@@ -116,7 +129,8 @@ export function fakeScanIdb(): FakeScanIdb {
         return copy[keyPath]
       }),
       getAll: () => request(tx, () => [...rows.values()].map((row) => structuredClone(row))),
-      count: (key: unknown) => request(tx, () => (rows.has(key) ? 1 : 0)),
+      // With no key, every row, as a real store's count() does.
+      count: (key?: unknown) => request(tx, () => (key === undefined ? rows.size : rows.has(key) ? 1 : 0)),
       delete: (key: unknown) => request(tx, () => {
         write(key, null)
       }),
@@ -166,7 +180,7 @@ export function fakeScanIdb(): FakeScanIdb {
       transaction: () => {
         // As a real connection does once it is closing.
         if (connection.closed) throw new DOMException('The database connection is closing.', 'InvalidStateError')
-        return newTransaction()
+        return newTransaction(connection)
       },
       close: () => { connection.closed = true },
     }
@@ -174,8 +188,16 @@ export function fakeScanIdb(): FakeScanIdb {
   }
   let current = connect()
 
-  function newTransaction(): FakeTx {
+  /** The browser closing a connection: `close` fires once. */
+  function closeConnection(connection: FakeTx['connection']): void {
+    if (connection.closed) return
+    connection.closed = true
+    connection.onclose?.()
+  }
+
+  function newTransaction(connection: FakeTx['connection']): FakeTx {
     const tx: FakeTx = {
+      connection,
       pending: 0,
       state: 'active',
       undo: [],
@@ -214,5 +236,7 @@ export function fakeScanIdb(): FakeScanIdb {
     },
     get refuseOpens() { return state.refuseOpens },
     set refuseOpens(on: boolean) { state.refuseOpens = on },
+    get fullDisk() { return state.fullDisk },
+    set fullDisk(on: boolean) { state.fullDisk = on },
   }
 }

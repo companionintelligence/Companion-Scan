@@ -4,8 +4,8 @@
  * A browser closes a page's connection itself when the storage under it fails. DevTools' Delete database does too.
  * The store kept the closed connection, so every later photo failed with "The database connection is closing" and Save
  * room said the server didn't take the scan, until a reload lost the walk. It now opens the database again at the next
- * read or write, as the Places store does (src/project/project-store.ts). While that fails it says it lost its
- * database, so the finish sheet names the phone's storage instead of the server.
+ * read or write, as the Places store does (src/project/project-store.ts). From the close until a save is written to it
+ * again it says it lost its database, so the finish sheet names the phone's storage instead of the server.
  *
  * Opens the store against the small in-memory IndexedDB in ./support/fake-scan-idb.ts.
  *
@@ -14,7 +14,7 @@
 import { afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { DetectionStore } from '../../../src/scene/store.ts'
+import { DetectionStore, loadTripodCapture } from '../../../src/scene/store.ts'
 import type { StoredDetection } from '../../../src/scene/store.ts'
 import type { WorldDetection } from '../../../src/spatial/resolver.ts'
 import type { CaptureResult } from '../../../src/capture/capture.ts'
@@ -62,6 +62,11 @@ const labelsOnDisk = (sessionId: string): string[] =>
   (sessionRows().find((row) => row.sessionId === sessionId)?.detections ?? []).map(([, det]) => det.label).sort()
 const capturesOnDisk = (): number => idb.rows('captures').length
 
+/** Wait a few turns for writes nothing awaits, until `done` holds or the turns run out. */
+async function eventually(done: () => boolean, turns = 100): Promise<void> {
+  for (let turn = 0; turn < turns && !done(); turn++) await new Promise((resolve) => setTimeout(resolve, 5))
+}
+
 test('a connection the browser closed is opened again at the next write, so the photos and the save are kept', async () => {
   const store = await walking()
   idb.lose()
@@ -84,6 +89,91 @@ test('a database deleted under the store is made again and the scan written into
   assert.equal(store.detections.size, 2, 'nothing of the walk is dropped')
   assert.deepEqual(labelsOnDisk(session), ['lamp', 'sofa'], 'the record is written again, whole')
   assert.equal(await store.saveSnapshot(), true)
+})
+
+test('a deleted database another opener made again first is still taken for a new one, so the walk is kept', async () => {
+  const store = await walking()
+  const session = store.sessionId
+  idb.lose({ deleted: true })
+  // The tripod helpers open the same database and make it again before the store does.
+  await loadTripodCapture({ server: 'https://scan.example', subject: 'someone' })
+  const [key, lamp] = placed('lamp', 1)
+  assert.equal(await store.upsert(new Map([[key, lamp]]), new Map()), true)
+  assert.equal(store.sessionId, session, 'not taken for an erase')
+  assert.equal(store.detections.size, 2)
+  assert.deepEqual(labelsOnDisk(session), ['lamp', 'sofa'])
+})
+
+test('the photos of a walk whose database was deleted are written into the new one', async () => {
+  const store = await walking()
+  idb.lose({ deleted: true })
+  assert.equal(await store.saveSnapshot(), true)
+  await eventually(() => capturesOnDisk() === 1)
+  assert.equal(capturesOnDisk(), 1)
+})
+
+test('photos taken or identified while the database would not open are written once it opens', async () => {
+  const store = await walking()
+  const [first] = [...store.captures.keys()]
+  idb.lose()
+  idb.refuseOpens = true
+  assert.ok(await store.putCapture({ captureIndex: 2, timestamp: 2, pose: pose(), blob: frame() }))
+  assert.equal(await store.attachDetections(first!, []), true)
+  idb.refuseOpens = false
+  assert.equal(await store.saveSnapshot(), true)
+  const status = (): string[] =>
+    (idb.rows('captures') as Array<{ captureIndex: number, status: string }>)
+      .sort((a, b) => a.captureIndex - b.captureIndex).map((row) => `${row.captureIndex}:${row.status}`)
+  await eventually(() => status().join() === '1:inferred,2:pending')
+  assert.deepEqual(status(), ['1:inferred', '2:pending'])
+})
+
+test('a server session is not taken on while the database will not open again, so the scan is not split once it does', async () => {
+  const store = await walking()
+  const local = store.sessionId
+  idb.lose()
+  idb.refuseOpens = true
+  assert.equal(await store.adoptServerSession('sess-11111111-2222-3333-4444-555555555555'), false)
+  assert.equal(store.sessionId, local)
+  idb.refuseOpens = false
+  assert.equal(await store.saveSnapshot(), true)
+  assert.deepEqual(sessionRows().map((row) => row.sessionId), [local], 'one record for the walk')
+  const [photo] = [...store.captures.keys()]
+  assert.equal(await store.attachDetections(photo!, []), true, 'the photo is still written')
+})
+
+test('on a full disk that still opens, a save after the close fails as it commits and the store says it lost its database', async () => {
+  const store = await walking()
+  const session = store.sessionId
+  idb.fullDisk = true
+  idb.lose()
+  const [key, lamp] = placed('lamp', 1)
+  await assert.rejects(store.upsert(new Map([[key, lamp]]), new Map()), { name: 'QuotaExceededError' })
+  assert.equal(store.lostDatabase, true, 'not taken as kept on the phone')
+  assert.deepEqual(labelsOnDisk(session), ['sofa'])
+  // The browser closes the connection after the failed commit. Then the disk has room again.
+  await eventually(() => false, 4)
+  idb.fullDisk = false
+  assert.equal(await store.saveSnapshot(), true)
+  assert.equal(store.lostDatabase, false)
+  assert.deepEqual(labelsOnDisk(session), ['lamp', 'sofa'])
+})
+
+test('a disk that fails every write and closes again is opened once for each use, not over and over', async () => {
+  const store = await walking()
+  for (const index of [2, 3, 4, 5]) await store.putCapture({ captureIndex: index, timestamp: index, pose: pose(), blob: frame() })
+  let opens = 0
+  const factory = idb.factory as { open: (...args: unknown[]) => unknown }
+  const open = factory.open
+  factory.open = (...args) => {
+    opens++
+    return open(...args)
+  }
+  idb.fullDisk = true
+  idb.lose()
+  await assert.rejects(store.saveSnapshot(), { name: 'QuotaExceededError' })
+  await eventually(() => opens > 1, 20)
+  assert.equal(opens, 1)
 })
 
 test('a save fails while the database will not open again, the store says it lost it and a later write tries again', async () => {

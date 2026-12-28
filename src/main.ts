@@ -3219,8 +3219,8 @@ async function main() {
     ended.notKept = sending.notKept
     if (review?.invalid || (review && outcome === 'empty')) return recheck()
     if (review?.receipt) ended.syncPointStatus = review.receipt
-    // A save the scan store refused because its database is gone and won't open again failed on this phone, before the
-    // server was asked, so the sheet says so instead of naming the server.
+    // A save that failed once the browser closed the scan store's database, with no save written to it since, failed on
+    // this phone: the database won't open again, or the disk is full. So the sheet says so instead of naming the server.
     await showOutcome(ended, outcome, outcome === 'failed' && store.lostDatabase ? 'storage' : undefined)
   }
 
