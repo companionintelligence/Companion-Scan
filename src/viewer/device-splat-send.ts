@@ -125,6 +125,8 @@ export interface SendDeviceSplatOptions {
   ply: Blob
   /** The URL to request for a server path, with the page's credentials: apiUrl, and the editor's token where it has one. */
   url: (path: string) => string
+  /** What is said of a request that failed, from its status (0 for no answer) and the words here: ../ui/fp/failure-text.ts. */
+  failed: (status: number, words: string) => Promise<string>
   fetcher?: typeof fetch
   signal?: AbortSignal
   onPhase?: (phase: 'checking' | 'sending') => void
@@ -142,7 +144,7 @@ const CONNECTION_ENDED = 'The connection to the server ended before it answered.
 
 /** Sends the splat: its header to be checked, then all of it. Never throws but for an abort. */
 export async function sendDeviceSplat(options: SendDeviceSplatOptions): Promise<SplatSendOutcome> {
-  const { upload, ply, url, signal } = options
+  const { upload, ply, url, failed, signal } = options
   const fetcher = options.fetcher ?? ((input, init) => fetch(input, init))
   const budget = SPLAT_BUDGETS.desktop
   if (ply.size > budget.maxBytes) {
@@ -152,21 +154,23 @@ export async function sendDeviceSplat(options: SendDeviceSplatOptions): Promise<
   if (!header) return { ok: false, text: 'This splat\'s file is not a PLY the server can read.' }
   const post = (path: string, body: Blob | Uint8Array<ArrayBuffer>) =>
     fetcher(url(path), { method: 'POST', body, headers: { 'Content-Type': 'application/octet-stream' }, signal })
+  const refused = async ({ status }: Response, body: unknown): Promise<SplatSendOutcome> =>
+    ({ ok: false, text: await failed(status, sendRefusalText(status, body)) })
   try {
     options.onPhase?.('checking')
     const checked = await post(splatLayerPath(upload, true), new Uint8Array(header))
-    if (!checked.ok) return { ok: false, text: sendRefusalText(checked.status, await answer(checked)) }
+    if (!checked.ok) return await refused(checked, await answer(checked))
     await checked.body?.cancel()
     options.onPhase?.('sending')
     const sent = await post(splatLayerPath(upload), ply)
     const body = await answer(sent)
-    if (!sent.ok) return { ok: false, text: sendRefusalText(sent.status, body) }
+    if (!sent.ok) return await refused(sent, body)
     const layer = (body as { layer?: { count?: unknown }, replaced?: unknown } | null)
     const gaussians = typeof layer?.layer?.count === 'number' ? layer.layer.count : 0
     const replaced = layer?.replaced === true
     return { ok: true, replaced, gaussians, text: sentText(gaussians, replaced) }
   } catch (error) {
     if (signal?.aborted) throw error
-    return { ok: false, text: CONNECTION_ENDED }
+    return { ok: false, text: await failed(0, CONNECTION_ENDED) }
   }
 }

@@ -74,9 +74,9 @@ export const HEADSET_COACH = {
   preview: 'Preview only. Camera images unavailable.',
 } as const
 
-/** Line 7, with the server's name: Photos for 3D aren't reaching beta-red. Check the connection. */
-export function notReachingText(server: string): string {
-  return `Photos for 3D aren't reaching ${server || 'your server'}. Check the connection.`
+/** Line 7, with the server's name: Photos for 3D aren't reaching beta-red. Check the connection. `signIn`: it wants one first. */
+export function notReachingText(server: string, signIn = false): string {
+  return `Photos for 3D aren't reaching ${server || 'your server'}. ${signIn ? 'Sign in after the walk.' : 'Check the connection.'}`
 }
 
 /** Line 9: The floor to your left isn't covered yet. (also right, ahead, behind) */
@@ -113,8 +113,8 @@ export interface CoachInput {
   reflective: boolean
   /** Auto has held at its cap of unread photos for `COACH_CATCHING_UP_MS` and it is this line's turn to be said. */
   catchingUp: boolean
-  /** The Sending pill reads Not sending. */
-  notReaching: boolean
+  /** The Sending pill reads Not sending. `sign-in`: because the server wants one first. */
+  notReaching: boolean | 'sign-in'
   /** The server's name, for line 7 (beta-red). */
   serverName: string
   /** `gapDirection` of the live tiles: two outlined tiles or more one way, or null. */
@@ -174,7 +174,7 @@ export function coachLine(input: CoachInput): CoachLine {
   if (input.sinceFirstPoseMs === null) return startLine(input)
   if (input.driftRisk === 'high') return line('slow-down', COACH_COPY.slowDown, 'guide')
   if (input.catchingUp) return line('catching-up', COACH_COPY.catchingUp, 'guide')
-  if (input.notReaching) return line('not-reaching', notReachingText(input.serverName), 'guide')
+  if (input.notReaching) return line('not-reaching', notReachingText(input.serverName, input.notReaching === 'sign-in'), 'guide')
   if (input.walkMs >= COACH_LONG_WALK_MS) return line('long-walk', COACH_COPY.longWalk, 'guide')
   // A pending slip may have waited through the startup lines and their hold.
   // Defer repeatable sweep prompts so they cannot hide it indefinitely.
@@ -293,28 +293,84 @@ export type SendingState = 'none' | 'offline' | 'not-sending' | 'sending'
 
 /**
  * Follows `StreamerStatus` over time for the Sending pill: when a frame last went and when one last failed. A failure
- * with nothing sent since for `SENDING_STALL_MS` reads as Not sending, as does a server that wants a sign-in.
+ * with nothing sent since for `SENDING_STALL_MS` reads as Not sending, as does a server that wants a sign-in. Offline is
+ * the phone's own network only: a server that gives no answer while the phone is online (`status.offline`, the
+ * stream's back-off) reads as Not sending once it has lasted `SENDING_STALL_MS`, so the coach can say photos aren't
+ * reaching it.
  */
 export class SendingWatch {
   private failedSince: number | null = null
+  /**
+   * Since when the server has given no answer in this walk while the phone was online, until a frame is sent or another
+   * server is set. The stream's flag (`status.offline`) drops each time its back-off ends and comes back with the next
+   * try, so it alone would set the pill back to Sending between tries.
+   */
+  private unansweredSince: number | null = null
+  /** A login in front of the server is why it gives no answer. */
+  private loginAsked = false
   private status: StreamerStatus | null = null
+  private readonly loginAsks: () => Promise<boolean>
 
-  observe(status: StreamerStatus, now: number): void {
+  /** `loginAsks` (src/ui/server-setting.ts) is asked once each time the server stops answering. */
+  constructor(loginAsks: () => Promise<boolean> = async () => false) {
+    this.loginAsks = loginAsks
+  }
+
+  /**
+   * `online` is the phone's network when the status came. While it is off the server is not being asked, so that time
+   * is not counted against the server.
+   */
+  observe(status: StreamerStatus, now: number, online = true): void {
     const previous = this.status
     this.status = status
-    if (!previous || previous.sessionId !== status.sessionId || status.sent > previous.sent) {
+    const sameWalk = previous !== null && previous.sessionId === status.sessionId
+    // A frame went (the server answered) or a walk began: the wait starts over. The stream's flag can still be up from
+    // the back-off of an earlier failure (it lasts 10 s), so it does not start the wait again on this status.
+    const answered = !sameWalk || status.sent > previous.sent
+    if (answered) {
       this.failedSince = null
+      this.unanswered(null)
     } else if (status.failed > previous.failed && this.failedSince === null) {
       this.failedSince = now
     }
+    if (!online) this.unanswered(null)
+    else if (status.offline && !answered && this.unansweredSince === null) this.unanswered(now)
+  }
+
+  private unanswered(since: number | null): void {
+    this.unansweredSince = since
+    this.loginAsked = false
+    if (since !== null) void this.loginAsks().then((asks) => { if (this.unansweredSince === since) this.loginAsked = asks })
+  }
+
+  /** Another server was set: what the last one did not answer says nothing of this one. */
+  serverChanged(): void {
+    this.failedSince = null
+    this.unanswered(null)
+  }
+
+  /** The server wants a sign-in, or a login in front of it does. */
+  get signIn(): boolean {
+    return this.loginAsked || this.status?.signInNeeded === true
   }
 
   state(now: number, online: boolean): SendingState {
     const status = this.status
     if (!status?.active) return 'none'
-    if (status.offline || !online) return 'offline'
+    if (!online) return 'offline'
     if (status.signInNeeded) return 'not-sending'
+    if (this.unansweredSince !== null && now - this.unansweredSince >= SENDING_STALL_MS) return 'not-sending'
     if (this.failedSince !== null && now - this.failedSince >= SENDING_STALL_MS) return 'not-sending'
     return 'sending'
+  }
+
+  /**
+   * Whether the server can't be reached now: the phone is offline, or the server has given no answer since a frame last
+   * went. `sign-in`: it wants one first.
+   */
+  away(online: boolean): boolean | 'sign-in' {
+    if (this.status?.active !== true) return false
+    if (!online) return true
+    return this.signIn ? 'sign-in' : this.unansweredSince !== null
   }
 }

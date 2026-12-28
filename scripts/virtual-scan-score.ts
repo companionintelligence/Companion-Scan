@@ -34,7 +34,8 @@ export function scoreVirtualScan(truth: VirtualTruth, solved: Solved, cloud?: Ui
   const matches = solved.frames.map(({ file, cameraToWorld }) => {
     const frame = known.get(file)
     const camera = openCvW2cToC2w(cameraToWorld)
-    if (!frame || !camera) throw Error('Invalid or duplicate camera correspondence')
+    if (!frame) throw Error('Invalid or duplicate camera correspondence')
+    if (!camera) throw Error('Invalid camera rotation or transform')
     known.delete(file)
     const rotation = camera.slice(0, 3).map(r => r.slice(0, 3))
     const identity = matMul3(rotation, transpose3(rotation))

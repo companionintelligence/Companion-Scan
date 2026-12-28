@@ -26,6 +26,10 @@ case "$KIND" in
 esac
 sha256sum "${packages[0]}"
 test -s '/usr/lib/Companion Scan Editor/web/viewer.html'
+# Without %u the browser can launch the editor but the sign-in callback is lost.
+entry='/usr/share/applications/Companion Scan Editor.desktop'
+grep -Fxq 'Exec=companion-scan-desktop %u' "$entry"
+grep -Eq '^MimeType=(.*;)?x-scheme-handler/computer\.ci\.scan\.desktop(;.*)?$' "$entry"
 ldd /usr/bin/companion-scan-desktop > /tmp/desktop-libraries
 if grep 'not found' /tmp/desktop-libraries; then exit 1; fi
 # A new process alone does not establish that the window appeared.

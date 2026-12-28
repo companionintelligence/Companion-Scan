@@ -9,7 +9,7 @@ is [mobile/README.md](../../mobile/README.md).
 - The shell bundles the web app and talks to the person's own Scan server, whose https address is
   set in the app ([README.md](../../README.md#the-scan-server-in-the-android-ios-and-desktop-apps)).
 - `ScanBridgeViewController` registers three plugins: `ScanAR` (`ScanARPlugin.swift`), `ScanExport` (in
-  `ScanBridgeViewController.swift`, which hands the share sheet a local file for a simulation download) and
+  `ScanBridgeViewController.swift`, which hands the share sheet a local file for a simulation or an editor download) and
   `ScanKeychain` (`ScanKeychainPlugin.swift`), where the web app keeps its Companion session (below). ScanAR runs an ARKit
   world-tracking session and shows the camera in RealityKit's `ARView` beneath the web view,
   which is transparent while the session runs. The camera image is fitted whole inside the web view
@@ -89,8 +89,10 @@ is [mobile/README.md](../../mobile/README.md).
   `tests/unit/node/mobile_shell_config.test.ts`). Capacitor's log of each plugin answer, which in a
   debug build would print the start of these tokens to Xcode's console, is off in every iOS build
   (`ios.loggingBehavior: 'none'`). The token goes in the Authorization header only:
-  a picture, a download link or a socket carries a URL token of five minutes, for that path or
-  that scan's files alone (`src/shared/url-token.ts`, `tests/unit/node/url_token.test.ts`).
+  the app reads the editor's pictures and downloads with it
+  (`tests/unit/node/editor_hub_login.test.ts`), and a socket, or a file too large for that, carries
+  a URL token of five minutes, for that path or that scan's files alone (`src/shared/url-token.ts`,
+  `tests/unit/node/url_token.test.ts`).
 - **Splats on the phone** (`mobile/ios/SplatKit`, [mobile/README.md](../../mobile/README.md#splats-on-the-iphone)):
   "Photo-real on this iPhone", under Home's Ways to scan, captures with ARKit and trains a 3D Gaussian
   splat on the phone's GPU (iPhone 12 or later), with nothing uploaded unless the person sends it.

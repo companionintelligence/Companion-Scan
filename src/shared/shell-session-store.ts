@@ -19,6 +19,7 @@
  * in localStorage. That first read moves it into the Keychain, then removes the old key. A move that fails leaves the old
  * key where it was, and it is still read, so nobody is signed out by it.
  */
+import { forgetPlaceAccess } from './place-access.ts'
 import { SHELL_SESSION_KEY } from './storage-keys.ts'
 
 /** The ScanKeychain plugin's methods, as Capacitor exposes them to the web app. */
@@ -176,10 +177,15 @@ export function loadShellSession(server: string): Promise<void> {
  */
 export async function keepShellSession(server: string, token: string): Promise<boolean> {
   const plugin = keychain()
-  if (!plugin) return writeWebStorage(token)
+  if (!plugin) {
+    if (!writeWebStorage(token)) return false
+    forgetPlaceAccess()
+    return true
+  }
   await loadShellSession(server)
   const session = { server, token }
   if (!(await writeKeychain(plugin, session))) return false
+  forgetPlaceAccess()
   const known = stateFor(plugin)
   if (known) {
     known.session = session

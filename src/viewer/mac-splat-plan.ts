@@ -6,7 +6,7 @@
  * a keyframe of this scan's own session (the editor builds the URL it fetches, and does not fetch the one it was given),
  * and every number is checked and bounded. The rules are the solver's, which checks them again against the pictures
  * (mobile/ios/SplatKit/Sources/SplatSolve/Core/SessionFolder.swift): one tracking epoch, a believable lens, and at
- * most MAC_SOLVE_MAX_FRAMES spread evenly.
+ * most MAC_SOLVE_MAX_FRAMES covering distinct views.
  */
 import { majorityEpoch, recordEpoch } from '../shared/keyframe-epoch.ts'
 import { sampleEvenly } from '../shared/sample-even.ts'
@@ -86,7 +86,7 @@ function pose(value: unknown): MacSolveFrame['pose'] | null {
   if (x === undefined || y === undefined || z === undefined) return null
   if (qx === undefined || qy === undefined || qz === undefined || qw === undefined) return null
   const norm = Math.hypot(qx, qy, qz, qw)
-  if (!(norm > 0.5 && norm < 2)) return null
+  if (Math.abs(norm - 1) > 0.001) return null
   return { position: { x, y, z }, rotation: { x: qx, y: qy, z: qz, w: qw } }
 }
 
@@ -140,6 +140,26 @@ export function readFrame(value: unknown, sessionId: string): ReadFrame | null {
   }
 }
 
+// Only thin an oversubscribed capture. Keep the first and last, and compare
+// against the last distinct pose so that a slow walk or turn still accumulates.
+function sampleViews(frames: ReadFrame[], limit: number): ReadFrame[] {
+  if (frames.length <= limit) return frames
+  const distinct = [frames[0]!]
+  for (const frame of frames.slice(1, -1)) {
+    const { position: p, rotation: q } = frame.pose
+    const { position: a, rotation: b } = distinct.at(-1)!.pose
+    const dot = Math.abs(q.x*b.x + q.y*b.y + q.z*b.z + q.w*b.w) /
+      (Math.hypot(q.x, q.y, q.z, q.w) * Math.hypot(b.x, b.y, b.z, b.w))
+    if (Math.hypot(a.x-p.x, a.y-p.y, a.z-p.z) >= 0.025 || dot < Math.cos(Math.PI / 180)) distinct.push(frame)
+  }
+  distinct.push(frames.at(-1)!)
+  if (distinct.length >= limit) return sampleEvenly(distinct, limit)
+  // Spare slots still help the trainer. Fill them across the pauses, in capture order.
+  const kept = new Set(distinct)
+  return [...distinct, ...sampleEvenly(frames.filter(f => !kept.has(f)), limit - distinct.length)]
+    .sort((a, b) => a.index - b.index)
+}
+
 const plural = (n: number, what: string) => `${n.toLocaleString('en-US')} ${what}${n === 1 ? '' : 's'}`
 
 /**
@@ -189,7 +209,9 @@ export function planMacSolve(
     throw new MacSolveRefusal(`Only ${plural(lensed.length, 'usable frame')}, and at least ${MAC_SOLVE_MIN_FRAMES} are `
       + 'needed. Capture more of the scene.')
   }
-  const frames = sampleEvenly(lensed, maxFrames)
+  const budget = Math.min(MAC_SOLVE_MAX_FRAMES, Math.floor(maxFrames))
+  if (!(budget >= MAC_SOLVE_MIN_FRAMES)) throw new MacSolveRefusal('The frame budget is too small to solve.')
+  const frames = sampleViews(lensed, budget)
 
   const warnings: string[] = []
   const fov = frames.filter(fromFov).length
@@ -211,7 +233,7 @@ export function planMacSolve(
   if (unreadable > 0) warnings.push(`${plural(unreadable, 'frame')} could not be read and are left out.`)
   if (frames.length < lensed.length) {
     warnings.push(`${frames.length.toLocaleString('en-US')} of ${lensed.length.toLocaleString('en-US')} frames are used, `
-      + 'spread evenly over the capture.')
+      + 'prioritizing different viewpoints across the capture.')
   }
   return {
     frames: frames.map(({ index, epoch: e, pose: p, intrinsics: k }) => ({ index, epoch: e, pose: p, intrinsics: k })),

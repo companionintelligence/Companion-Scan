@@ -12,7 +12,7 @@ export default defineConfig({
   outputDir: './test-results/companion-sim',
   use: { baseURL, ignoreHTTPSErrors: true, serviceWorkers: 'block', screenshot: 'only-on-failure' },
   projects: [
-    { name: 'scanner-chromium', testMatch: [camera, /mock-(scene-companion|companion-edit|editor-scan-pick|pair-entry|account-chip|start-tap-race)\.spec\.ts$/],
+    { name: 'scanner-chromium', testMatch: [camera, /mock-(scene-companion|companion-edit|walk-evidence|editor-scan-pick|pair-entry|account-chip|start-tap-race)\.spec\.ts$/],
       use: { ...devices['Desktop Chrome'], launchOptions: {
         args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', ...(useMetal ? ['--use-angle=metal'] : [])],
       } } },
