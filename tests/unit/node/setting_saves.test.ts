@@ -18,7 +18,8 @@ import { isPermanentEditError, PendingSaves, unsavedChanges } from '../../../src
 import { ObjectUndoStack, UNDO_COPY } from '../../../src/viewer/object-undo.ts'
 import { createSaveRetry, SAVE_RETRY_WAITS_MS, type SaveRetry } from '../../../src/viewer/save-retry.ts'
 import { saveScanDetails } from '../../../src/world/scan-geo-client.ts'
-import type { PlaceArea, Project } from '../../../src/world/types.ts'
+import { aboutScanName, ownScanName } from '../../../src/world/scan-name.ts'
+import type { EditPatch, PlaceArea, Project, ScanManifest } from '../../../src/world/types.ts'
 
 const viewerSource = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
 
@@ -859,9 +860,11 @@ function control(hidden = false) {
 
 /**
  * openScanDetailsForm run on a stand-in form, against a stand-in server: `answers` are what the next saves are answered
- * with (the server's own answer once they run out). Gives the form's controls, the saves sent and what waits for Try again.
+ * with (the server's own answer once they run out). `held` is the world's scans and patches and the Place's rooms the
+ * editor holds, which say whether the scan's name is its own (scanNameAbout). Gives the form's controls, the saves sent
+ * and what waits for Try again.
  */
-async function scanForm(read: Details, answers: Outcome[] = []) {
+async function scanForm(read: Details, answers: Outcome[] = [], held: { scans?: ScanManifest[]; patches?: EditPatch[]; areas?: PlaceArea[] } = {}) {
   let server = { ...read }
   const sent: Array<{ revision: number; field: string; value: string }> = []
   const inputs = { name: control(), notes: control() }
@@ -883,10 +886,12 @@ async function scanForm(read: Details, answers: Outcome[] = []) {
   const objectUndo = new ObjectUndoStack()
   const host = run<{ open: (item: unknown, scanId: string) => Promise<void>; unsavedSettings: Kept; count: () => number; world: { shareSlug: string } }>(`
     let settingSaves = 0
-    const world = { shareSlug: 'home' }
+    const world = { shareSlug: 'home', scans, editPatches }
+    const currentProject = { areas }
     function renderObjectUndo() {}
     ${keptSettings()}
     ${topLevel('async function savingSetting')}
+    ${topLevel('function scanNameAbout')}
     ${topLevel('async function openScanDetailsForm')}
     return { open: openScanDetailsForm, unsavedSettings, count: () => settingSaves, world }`, {
     document: { createElement: () => form },
@@ -905,6 +910,11 @@ async function scanForm(read: Details, answers: Outcome[] = []) {
     putScanFieldBack: async () => null,
     REFUSED_COPY,
     refusedForGood,
+    scans: held.scans ?? [],
+    editPatches: held.patches ?? [],
+    areas: held.areas ?? [],
+    aboutScanName,
+    ownScanName,
   })
   await host.open(item, read.scanId)
   /** Types `value` into `field` and leaves it, as a person does. */
@@ -932,6 +942,39 @@ async function scanForm(read: Details, answers: Outcome[] = []) {
 }
 
 const KITCHEN: Details = { scanId: 's1', filename: 's1.glb', revision: 3, name: 'Kitchen', notes: 'New tiles' }
+
+// Photos the phone's upload page sent into Kitchen, stored under the room's name (src/ui/fp/upload-page.ts).
+const ROOMS = [{ areaId: 'kitchen', name: 'Kitchen', kind: 'room' }] as PlaceArea[]
+const SENT = { scanId: 's2', filename: 'sess-photo-20261228-072957-34473d49.glb', name: 'Kitchen', source: 'photo-ingest', areaId: 'kitchen' } as ScanManifest
+const SENT_READ: Details = { scanId: 's2', filename: SENT.filename, revision: 0, name: 'Kitchen', notes: null }
+
+test('Name and notes opens empty on a scan with no name of its own, and Done with it left empty sends only the notes', async () => {
+  const sent = await scanForm(SENT_READ, [], { scans: [SENT], areas: ROOMS })
+  assert.equal(sent.inputs.name.value, '', 'the room\'s name the phone sent with it is the room\'s')
+  for (const [name, source] of [['sess-photo-20261228-072957-34473d49', 'photo-ingest'], ['room-scan-2026-12-28T07-29-20', undefined]] as const) {
+    const stored = await scanForm({ ...SENT_READ, name }, [], { scans: [{ ...SENT, name, source }], areas: ROOMS })
+    assert.equal(stored.inputs.name.value, '', name)
+  }
+  // Out of that room the name it was sent with is its own, as is one a person gave it.
+  assert.equal((await scanForm(SENT_READ, [], { scans: [{ ...SENT, areaId: null }], areas: ROOMS })).inputs.name.value, 'Kitchen')
+  const named = { ...SENT, name: 'Kitchen corner' }
+  assert.equal((await scanForm({ ...SENT_READ, name: named.name }, [], { scans: [named], areas: ROOMS })).inputs.name.value, 'Kitchen corner')
+  await sent.type('notes', 'By the window')
+  await sent.submit()
+  assert.deepEqual(sent.sent, [{ revision: 0, field: 'notes', value: 'By the window' }])
+  assert.deepEqual([sent.server().name, sent.status.textContent, sent.form.isConnected], ['Kitchen', 'Saved.', false])
+})
+
+test('the room\'s name typed into an empty Name is saved as the scan\'s own, once', async () => {
+  const sent = await scanForm(SENT_READ, [], { scans: [SENT], areas: ROOMS })
+  await sent.type('name', 'Kitchen')
+  assert.deepEqual(sent.sent, [{ revision: 0, field: 'name', value: 'Kitchen' }])
+  assert.equal(sent.status.textContent, 'Saved.')
+  // Done doesn't send it again before the editor has read the world back with the save in it.
+  await sent.submit()
+  assert.deepEqual([sent.sent.length, sent.inputs.name.value, sent.form.isConnected], [1, 'Kitchen', false])
+  assert.equal(sent.objectUndo.newest()?.what, UNDO_COPY.scanName)
+})
 
 test('a scan\'s name or notes that didn\'t reach the server wait for Try again, which sends them once more', async () => {
   const scan = await scanForm(KITCHEN, [{ status: 'failed', reason: 'No connection.', offline: true }])

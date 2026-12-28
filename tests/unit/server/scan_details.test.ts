@@ -17,6 +17,7 @@ import {
   type ScanDetailsRouteDeps,
 } from '../../../server/world/scan_details.ts'
 import { bundleScan } from '../../../server/world/scan_carry.ts'
+import { nameSaved } from '../../../src/world/scan-name.ts'
 import { liveScanPlacementPatches } from '../../../src/world/scan-placement.ts'
 import type { EditPatch, ScanManifest, WorldProject } from '../../../src/world/types.ts'
 
@@ -109,6 +110,25 @@ test('a save names the revision it read: a stale one is 409 with what the scan h
   assertEquals(held.world.editPatches.length, 1)
   assertEquals((await put(routes(held, 'viewer'), { expectedRevision: 1, name: 'Hall' })).status, 403)
   assertEquals((await Promise.resolve(routes(held).request('/worlds/kitchen/scans/nope/details', { method: 'PUT', body: JSON.stringify({ expectedRevision: 0, name: 'x' }) }))).status, 404)
+})
+
+test('a first name in the words the scan already holds is stored as a person\'s, and the same save again is unchanged', async () => {
+  // Photos the phone sent into Kitchen are stored under the room's name, the scan's own only once a person saves it (ownScanName).
+  const held = { world: world() }
+  held.world.scans[0] = { ...held.world.scans[0]!, name: 'Kitchen', source: 'photo-ingest' }
+  const app = routes(held)
+  // Notes alone give it no name, and the same notes again are no change.
+  const notes = await put(app, { expectedRevision: 0, notes: null })
+  assertEquals(((await notes.json()) as { unchanged?: boolean }).unchanged, true)
+  const first = await put(app, { expectedRevision: 0, name: 'Kitchen' })
+  assertEquals(first.status, 200)
+  const reply = await first.json() as ScanDetailsReply & { unchanged?: boolean }
+  assertEquals([reply.unchanged, reply.revision, reply.name], [undefined, 1, 'Kitchen'])
+  assertEquals(held.world.editPatches.map((patch) => patch.scanDetails), [{ name: 'Kitchen' }])
+  assert(nameSaved(held.world.editPatches, held.world.scans[0]!), 'the name is saved')
+  const again = await put(app, { expectedRevision: 1, name: 'Kitchen' })
+  assertEquals(((await again.json()) as { unchanged?: boolean }).unchanged, true)
+  assertEquals(held.world.editPatches.length, 1)
 })
 
 test('a stored save is announced once with the patch the world holds; a scan being deleted is not found and not written', async () => {

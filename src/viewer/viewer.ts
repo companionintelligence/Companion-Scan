@@ -3265,18 +3265,32 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
     return
   }
   let kept: Pick<ScanDetailsAnswer, 'name' | 'notes' | 'revision'> = read
-  inputs.name.value = read.name
-  inputs.notes.value = read.notes ?? ''
+  type Field = keyof typeof inputs
+  /** Whether this form saved a name for the scan, which the world the editor holds shows only once it is read again. */
+  let namedHere = false
+  /**
+   * What a field shows of what the server has. The name is the scan's own (ownScanName), as its page's title reads it, or
+   * nothing until one is typed: a session's id, a walk's file name or the room's name a scan from the phone was sent with
+   * is only what the scan is stored under. Done sends a field only when it differs from what it showed.
+   */
+  const shown = (field: Field, details: Pick<ScanDetailsAnswer, 'name' | 'notes'>): string => {
+    if (field === 'notes') return details.notes ?? ''
+    const scan = world?.scans.find((one) => one.scanId === scanId)
+    if (!scan) return details.name
+    const about = scanNameAbout(scan)
+    return ownScanName({ ...scan, name: details.name }, namedHere ? { ...about, saved: true } : about) ?? ''
+  }
+  inputs.name.value = shown('name', read)
+  inputs.notes.value = shown('notes', read)
   for (const control of [inputs.name, inputs.notes, done]) control.disabled = false
   status.textContent = ''
   inputs.name.focus()
 
-  type Field = keyof typeof inputs
   const typed = (field: Field): string => field === 'name' || inputs[field].value.trim() === '' ? inputs[field].value.trim() : inputs[field].value
   /** Takes what the server has now. A field nobody typed in shows it, so Done doesn't send the old words over it. */
   const take = (now: typeof kept): void => {
     for (const field of ['name', 'notes'] as const) {
-      if (typed(field) === (kept[field] ?? '')) inputs[field].value = now[field] ?? ''
+      if (typed(field) === shown(field, kept)) inputs[field].value = shown(field, now)
     }
     kept = now
   }
@@ -3300,7 +3314,7 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
   /** Saves one of the two and resolves with whether it is as the form has it. */
   const save = async (field: Field, again = true): Promise<boolean> => {
     const value = typed(field)
-    if (value === (kept[field] ?? '')) {
+    if (value === shown(field, kept)) {
       answered(field, null)
       return true
     }
@@ -3323,6 +3337,7 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
         renderObjectUndo()
       }
       answered(field, null)
+      if (field === 'name') namedHere = true
       take(outcome.details)
       status.textContent = 'Saved.'
       // Something new typed over words that lost answers the question.
@@ -3366,7 +3381,7 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
     whose.hidden = true
     delete refused[field]
     if (keep === 'theirs') {
-      inputs[field].value = kept[field] ?? ''
+      inputs[field].value = shown(field, kept)
       status.textContent = ''
     } else queue(field)
     inputs[field].focus()

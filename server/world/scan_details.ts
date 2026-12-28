@@ -12,7 +12,9 @@
  *
  * A save names the revision it read, the count of the scan's details patches (`scanDetailsRevision`), and one that names another
  * is refused with 409 and what the scan holds now, as the georeference write is (server/world/georef_write.ts). Saving what the
- * scan already holds is not a conflict: a retry is the same save.
+ * scan already holds is not a conflict: a retry is the same save. A first name is the exception. A scan the phone sent into a
+ * room is stored under the room's name, which is not its own until a person saves it (ownScanName, src/world/scan-name.ts), so
+ * a name saved for a scan with none saved yet is stored even when it reads as the one the scan holds.
  *
  * A scan whose deletion has been asked for is not found here, as GET /worlds/:slug no longer lists it (C-01,
  * server/scan_job_guard.ts). A stored save takes the world's next patch revision (`stampPatchRevision`) and is handed to
@@ -22,6 +24,7 @@
  */
 import type { Context, Hono } from 'hono'
 import { stampPatchRevision } from '../../src/world/patch-revision.ts'
+import { nameSaved } from '../../src/world/scan-name.ts'
 import { isFrameRevision } from '../../src/world/spatial-frame.ts'
 import type { EditPatch, ScanManifest, WorldProject } from '../../src/world/types.ts'
 
@@ -219,7 +222,9 @@ export function registerScanDetailsRoutes(app: Hono, deps: ScanDetailsRouteDeps)
         const current = detailsReply(world, scan)
         const wantName = request.name ?? current.name
         const wantNotes = request.notes === undefined ? current.notes : request.notes
-        if (wantName === current.name && wantNotes === current.notes) return { kind: 'unchanged', reply: current }
+        // A person's first name for the scan makes it the scan's own, also in the words it already holds.
+        const naming = request.name !== undefined && !nameSaved(world.editPatches, scan)
+        if (!naming && wantName === current.name && wantNotes === current.notes) return { kind: 'unchanged', reply: current }
         if (request.expectedRevision !== current.revision) return { kind: 'conflict', current }
         const scanDetails: { name?: string; notes?: string | null } = {}
         if (request.name !== undefined) scanDetails.name = request.name
