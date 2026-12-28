@@ -21,7 +21,7 @@
  *
  * These tests construct the store WITHOUT calling open(), so `db` stays null and
  * persist() early-returns — the merge is exercised purely in memory, no IndexedDB.
- * One test of a frame's age opens the store on the fake IndexedDB the store tests
+ * Two tests of a frame's age open the store on the fake IndexedDB the store tests
  * share, to read back a record an older build wrote.
  *
  * Run: npm run test:store
@@ -391,8 +391,9 @@ test('eviction: a frame an older build stored with no wall-clock time gets 7 day
   assert.ok(first.getCapture(legacyId)?.blob, 'the stored picture is read back')
   await first.putCapture({ captureIndex: 1, timestamp: 3662, pose: pose(), blob: frame() })
   assert.ok(first.getCapture(legacyId)?.blob, 'the first eviction keeps it')
-  assert.equal(first.getCapture(legacyId)?.capturedAt, t0, 'and stamps it with its own time')
-  assert.equal(legacyRow()?.['capturedAt'], t0, 'on disk too')
+  // A moment before the photo just stored at t0, so it still sorts as the older of the two.
+  assert.equal(first.getCapture(legacyId)?.capturedAt, t0 - 1, 'and stamps it with the time just before the earliest stored one')
+  assert.equal(legacyRow()?.['capturedAt'], t0 - 1, 'on disk too')
   assert.ok(legacyRow()?.['blob'], 'with the picture still in the row')
 
   // A reload six days on does not start its seven days again.
@@ -401,7 +402,7 @@ test('eviction: a frame an older build stored with no wall-clock time gets 7 day
   await second.open()
   await second.putCapture({ captureIndex: 1, timestamp: 3662, pose: pose(), blob: frame() })
   assert.ok(second.getCapture(legacyId)?.blob, 'six days on it is kept')
-  assert.equal(legacyRow()?.['capturedAt'], t0)
+  assert.equal(legacyRow()?.['capturedAt'], t0 - 1)
 
   t.mock.timers.setTime(t0 + 8 * DAY_MS)
   const third = new DetectionStore()
@@ -411,6 +412,33 @@ test('eviction: a frame an older build stored with no wall-clock time gets 7 day
   assert.equal(legacyRow()?.['blob'], null)
   assert.equal(legacyRow()?.['frameDropped'], 'budget')
   assert.equal(third.getCapture(legacyId)?.status, 'failed', 'and the record stays')
+})
+
+test('eviction: once given a time, a frame an older build stored still goes before the first photo taken after the update', async (t) => {
+  const idb = fakeScanIdb()
+  Object.defineProperty(globalThis, 'indexedDB', { value: idb.factory, configurable: true, writable: true })
+  t.after(() => Reflect.deleteProperty(globalThis, 'indexedDB'))
+  const MB = 1024 * 1024
+  const legacyId = 'local-earlier-walk-c2'
+  await seedCaptureRow(idb, {
+    captureId: legacyId, sessionId: 'local-earlier-walk', captureIndex: 2, timestamp: 50_000, pose: pose(),
+    blob: frame(40 * MB), byteSize: 40 * MB, status: 'inferred', detectionKeys: ['a:0,0,0'], engine: 'server',
+  })
+  const t0 = Date.UTC(2026, 11, 28, 12)
+  t.mock.timers.enable({ apis: ['Date'], now: t0 })
+  const store = new DetectionStore()
+  await store.open()
+  // The first photo after the update. Its eviction gives the older frame a time.
+  const first = await store.putCapture({ captureIndex: 1, timestamp: 3662, pose: pose(), blob: frame(20 * MB) })
+  assert.ok(first)
+  t.mock.timers.setTime(t0 + 1000)
+  await store.attachDetections(first.captureId, ['b:0,0,0'])
+  // The next one puts the held frames over the byte budget.
+  t.mock.timers.setTime(t0 + 2000)
+  await store.putCapture({ captureIndex: 2, timestamp: 6466, pose: pose(), blob: frame(10 * MB) })
+
+  assert.equal(store.getCapture(legacyId)?.blob, null, 'the older build\'s frame is the one released')
+  assert.ok(store.getCapture(first.captureId)?.blob, 'the photo taken after the update keeps its picture')
 })
 
 // ── Session identity (07-scan-identity/0002) ───────────────────────────────

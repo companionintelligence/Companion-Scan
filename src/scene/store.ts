@@ -1358,13 +1358,23 @@ export class DetectionStore {
 
     // Age — a frame this old is not plausibly going to be re-inferred. It is aged by the wall-clock time it was stored
     // at, never by `timestamp`, which is the camera's clock. A frame from a build that recorded no such time is given
-    // this pass's, on disk too, so its seven days start now and a reload does not start them again. So is a frame
-    // stored "later" than now, by a clock that has since been set back: kept by that time, it could outlive the limit
-    // by as long as the clock was ahead.
+    // one, on disk too, so its seven days start now and a reload does not start them again. It was stored before every
+    // frame that has a time, so it is given a moment before the earliest of theirs within the last seven days, or this
+    // pass's time if that is earlier. The byte and item budgets then still release it first (storedOrder) rather than
+    // the photo that was just taken. A time from before the seven days is left out, so one frame stored by a clock
+    // that read far behind does not take the older frames' pictures with it. A frame stored "later" than now, by a
+    // clock that has since been set back, is given this pass's time: kept by its own, it could outlive the limit by as
+    // long as the clock was ahead.
+    let unrecordedAt = now
+    for (const rec of this._captures.values()) {
+      const at = storedTime(rec)
+      if (at !== null && at <= now && now - at <= MAX_CAPTURE_AGE_MS) unrecordedAt = Math.min(unrecordedAt, at - 1)
+    }
     for (const rec of evictable()) {
       if (!rec.blob) continue
       const at = storedTime(rec)
-      if (at === null || at > now) await this.stampCapturedAt(rec.captureId, now)
+      if (at === null) await this.stampCapturedAt(rec.captureId, unrecordedAt)
+      else if (at > now) await this.stampCapturedAt(rec.captureId, now)
       else if (now - at > MAX_CAPTURE_AGE_MS) await this.discardFrame(rec.captureId, 'budget')
     }
 
