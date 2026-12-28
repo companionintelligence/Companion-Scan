@@ -66,6 +66,15 @@ for (const [app, window] of [['desktop', { width: 1440, height: 900 }], ['phone'
     await shot(page, `ask-${app}`)
     expect(page.url(), 'the editor was not left').toBe(editor)
     expect(tabs, 'no other window or tab').toEqual([])
+    // It is drawn as the scanner draws its pages: over the whole window, on the page's own ground.
+    const ground = await ask.evaluate((element) => {
+      const style = getComputedStyle(element)
+      const box = element.getBoundingClientRect()
+      return { position: style.position, background: style.backgroundColor, width: box.width, height: box.height }
+    })
+    expect(ground.position).toBe('fixed')
+    expect(ground.background).not.toBe('rgba(0, 0, 0, 0)')
+    expect([ground.width, ground.height]).toEqual([window.width, window.height])
     expect(await page.locator('#top-toolbar').evaluate((bar) => bar.closest('[inert]') !== null), 'the editor is behind it').toBe(true)
 
     await ask.locator('.fp-bar-btn.is-back').click()
