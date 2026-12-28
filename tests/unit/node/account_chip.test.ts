@@ -93,7 +93,7 @@ function whoamiRoute(status: number | 'no-answer', body: unknown = {}) {
 // ── The state ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 test('each sign-in reads as one of the account screen states: signed out, signed in as whom, or no Scan server found', () => {
-  const state = (facts: Partial<AccountFacts>) => accountState({ shell: false, whoami: null, portal: null, ...facts })
+  const state = (facts: Partial<AccountFacts>) => accountState({ shell: false, whoami: null, server: '', portal: null, ...facts })
   const cases: Array<[string, Partial<AccountFacts>, AccountState]> = [
     // A browser signs in at the server that served it.
     ['a browser signed in', { whoami: { account: 'Ada' } }, { state: 'signed-in', account: 'Ada' }],
@@ -110,7 +110,9 @@ test('each sign-in reads as one of the account screen states: signed out, signed
     ['a Portal sign-in that found its server', { shell: true, whoami: { account: 'Ada' }, portal: { account: 'Ada', scan: SCAN } }, { state: 'signed-in', account: 'Ada' }],
     ['whoami names the account where the Portal sign-in did not', { shell: true, whoami: { account: 'Ada Lovelace' }, portal: { account: null, scan: SCAN } }, { state: 'signed-in', account: 'Ada Lovelace' }],
     ['the server in use refuses, though a Portal sign-in is held', { shell: true, whoami: 'signed-out', portal: { account: 'Ada', scan: SCAN } }, { state: 'signed-out' }],
-    ['sign-in off at the server in use, though a Portal sign-in is held', { shell: true, whoami: 'off', portal: { account: null, scan: null } }, { state: 'hidden' }],
+    ['sign-in off at the server in use, though a Portal sign-in is held', { shell: true, whoami: 'off', server: SCAN, portal: { account: null, scan: null } }, { state: 'hidden' }],
+    // That server may be on a Companion Hub, whose own login the app passes with its Portal sign-in.
+    ['the same, with the Portal sign-in that every request to that server carries', { shell: true, whoami: 'off', server: SCAN, portal: { account: 'Ada', scan: SCAN } }, { state: 'signed-in', account: 'Ada' }],
     // Signed in at the server itself as someone else: requests carry that session, so the chip names its account.
     ['the Portal sign-in and whoami name two accounts', { shell: true, whoami: { account: 'Grace' }, portal: { account: 'Ada', scan: SCAN } }, { state: 'signed-in', account: 'Grace' }],
     ['the same, with no Scan server found', { shell: true, whoami: { account: 'Grace' }, portal: { account: 'Ada', scan: null } }, { state: 'signed-in', account: 'Grace' }],
@@ -119,6 +121,7 @@ test('each sign-in reads as one of the account screen states: signed out, signed
     ['a Portal sign-in that found no Scan server', { shell: true, whoami: null, portal: { account: 'Ada', scan: null } }, { state: 'no-server', account: 'Ada' }],
     // A browser never holds a Portal sign-in: what one left in storage is not read there.
     ['a browser with a Portal sign-in in storage', { whoami: 'signed-out', portal: { account: 'Ada', scan: SCAN } }, { state: 'signed-out' }],
+    ['the same, on a server with sign-in off', { whoami: 'off', server: SCAN, portal: { account: 'Ada', scan: SCAN } }, { state: 'hidden' }],
   ]
   for (const [what, facts, expected] of cases) assert.deepEqual(state(facts), expected, what)
 })
@@ -195,7 +198,7 @@ test("a shell's state reads the Portal sign-in it holds: who, and whether it fou
     assert.deepEqual(await readAccountState(whoamiRoute(200, { name: 'Ada Lovelace' }).fetchFn), { state: 'signed-in', account: 'Ada Lovelace' })
     assert.deepEqual(await readAccountState(whoamiRoute('no-answer').fetchFn), { state: 'signed-in', account: 'Ada' })
     assert.deepEqual(await readAccountState(whoamiRoute(401).fetchFn), { state: 'signed-out' }, 'the server refuses: signed out there')
-    assert.deepEqual(await readAccountState(whoamiRoute(404).fetchFn), { state: 'hidden' }, 'sign-in off there')
+    assert.deepEqual(await readAccountState(whoamiRoute(404).fetchFn), { state: 'signed-in', account: 'Ada' }, 'sign-in off there, and this sign-in goes with every request to it')
   } finally {
     restore()
   }
@@ -238,6 +241,11 @@ async function shellState(server: string, kept: PortalSession, status: number | 
 test('the Portal found one server and the person set another, which gets no Portal token and answers 401: signed out', async () => {
   const chip = await shellState(OTHER, session({ scan: SCAN }), 401)
   assert.deepEqual(chip, { state: 'signed-out' })
+})
+
+test('the server in use has sign-in off: a Portal sign-in it is not sent is nothing to show or end there', async () => {
+  assert.deepEqual(await shellState(OTHER, session({ scan: SCAN }), 404), { state: 'hidden' })
+  assert.deepEqual(await shellState(SCAN, session({ scan: null }), 404), { state: 'hidden' })
 })
 
 test('the server in use refuses the Portal token: signed out', async () => {
@@ -326,7 +334,7 @@ test('the scanner reads the account before the boot can give up, and again after
   const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8')
   const mounted = main.indexOf('watchAccountState()')
   assert.ok(mounted !== -1 && mounted < main.indexOf('if (!window.isSecureContext) {'), 'before the insecure-context return')
-  assert.match(main, /tips: \(\) => openHelp\('scanner'\),/)
+  assert.match(main, /tips: \(\) => openHelp\('scanner', document, backStack\(\)\),/)
   const wire = main.slice(main.indexOf('\nfunction wireOnboarding('), main.indexOf('\nfunction runOnboarding('))
   // Four: the shell sign-in's return, a resumed Portal sign-in, the overlay closing when the boot opened it (a sign-in
   // on its second step) and the first run ending (a sign-in on its own page). Home's Connect and Settings read it again

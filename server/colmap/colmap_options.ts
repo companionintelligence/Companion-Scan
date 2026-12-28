@@ -37,7 +37,7 @@ export type ColmapCommand =
   | 'bundle_adjuster'
 
 /**
- * Every option the stages pass each command, except the longest image edge, whose name is the one that differs (above).
+ * Required options per command, except the version-specific longest image edge. Joint repeatability flags are optional.
  * The command lines are built in colmap_poses.ts, colmap_sessions.ts, colmap_reference.ts and pose_refine.ts, and
  * tests/unit/server/colmap_options.test.ts holds this list to what they build.
  */
@@ -159,8 +159,20 @@ export function parseColmapHelp(text: string): ColmapHelp {
 /** What running `<command> -h` gave: the text it printed (both streams), or why there is none. */
 export type HelpAnswer = { text: string; code: number } | { problem: string }
 
+// The mapper and two-view estimator default to random seeds. A seed alone
+// cannot stabilize a model if concurrent extractors change its image IDs.
+// Probe each flag independently so older binaries never receive unknown options.
+const JOINT_CONTROLS: Partial<Record<ColmapCommand, Record<string, string>>> = {
+  feature_extractor: { '--FeatureExtraction.num_threads': '1' },
+  matches_importer: { '--TwoViewGeometry.random_seed': '0' },
+  exhaustive_matcher: { '--TwoViewGeometry.random_seed': '0' },
+  mapper: { '--Mapper.random_seed': '0', '--Mapper.num_threads': '1' },
+}
+
 /** What a COLMAP's help says about the options the stages pass. */
 export interface ColmapOptions {
+  /** Repeatability controls supported by this binary, used only for joint solves. */
+  jointControls?: Partial<Record<ColmapCommand, string[]>>
   /** The version the help names, when it names one. */
   version: string | null
   /** The names to pass. COLMAP 3.13's where the help did not say. */
@@ -212,7 +224,13 @@ export function assessColmapHelp(answers: Readonly<Record<ColmapCommand, HelpAns
     : 'SIFT'
 
   const version = Object.values(helps).map((help) => help.version).find((v) => v !== null) ?? null
-  return { version, spelling: { maxImageSizeOption, siftMatcherType }, missing, unreadable }
+  const jointControls: NonNullable<ColmapOptions['jointControls']> = {}
+  for (const command of COMMANDS) {
+    const args = Object.entries(JOINT_CONTROLS[command] ?? {})
+      .filter(([flag]) => helps[command]?.options.has(flag)).flat()
+    if (args.length > 0) jointControls[command] = args
+  }
+  return { version, spelling: { maxImageSizeOption, siftMatcherType }, missing, unreadable, jointControls }
 }
 
 /** The 3.13 answer, with nothing missing: what a test's stand-in COLMAP is taken to be. */

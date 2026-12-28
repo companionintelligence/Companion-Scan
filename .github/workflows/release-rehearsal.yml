@@ -89,3 +89,4 @@ jobs:
         run: |
           npm run build
           node scripts/release/check-pwa.mjs dist
+          node scripts/release/check-cold-pwa.cjs dist

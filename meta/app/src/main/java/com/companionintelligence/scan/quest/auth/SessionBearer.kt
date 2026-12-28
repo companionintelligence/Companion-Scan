@@ -1,5 +1,7 @@
 package com.companionintelligence.scan.quest.auth
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
@@ -16,10 +18,12 @@ import java.security.MessageDigest
  * 2. Otherwise the CI Portal's access token ([portal], PortalSignIn), on requests to the Scan server the Portal found for
  *    the account, and to no other origin. The token is addressed to the appliance the person picked when approving (its
  *    Memory and its Scan server share it), and a Memory accepts it, so it must not reach a server the person typed in:
- *    that server could replay it against the Memory. A 401 renews it once and sends the request again; a second 401 means
- *    the server does not take Portal tokens (an older server, or one that knows no appliance: neither on a Companion Hub
- *    nor paired with the account), so that origin is noted as refusing them for the rest of the run and the account page
- *    offers the browser sign-in for it.
+ *    that server could replay it against the Memory. PortalSignIn sends it with the GET /health that finds the server,
+ *    too. A 401 renews it once and sends the request again; a second 401 means the server does not take Portal tokens (an
+ *    older server, or one that knows no appliance: neither on a Companion Hub nor paired with the account), so that origin
+ *    is noted as refusing them for the rest of the run and the account page offers the browser sign-in for it. A 401 that
+ *    a route gives everyone, because the server's sign-in is off ([signInOff]), refuses no token, so it does neither: with
+ *    a Companion Hub's login in front, a scan sent without the token from then on would not be saved.
  *
  * A request to any other origin never gets a token: the splat viewer also fetches https:// URLs on other hosts. A request
  * that sets its own Authorization keeps it.
@@ -97,14 +101,15 @@ class SessionBearer(private val store: SignInStore, private val portal: PortalBe
         if (pin != null && !pin.allows(portal.account(), portal.unnamed())) return chain.proceed(request)
         val token = portal.accessToken()?.takeIf(::sendable) ?: return chain.proceed(request)
         val response = chain.proceed(request.bearer(token))
-        if (response.code != 401) return response
+        if (response.code != 401 || signInOff(response)) return response
         // Renewed (or another token by now): sent once more. Not renewed: the Portal could not be reached or ended the
         // sign-in, which says nothing about this server, so it is not marked.
         if (!portal.renewAfterUnauthorized(token)) return response
         val fresh = portal.accessToken()?.takeIf(::sendable) ?: return response
         response.close()
         val again = chain.proceed(request.bearer(fresh))
-        if (again.code == 401) portal.markRefused(found)
+        // The route's own answer may come only now, when a login in front of the server refused the first token.
+        if (again.code == 401 && !signInOff(again)) portal.markRefused(found)
         return again
     }
 
@@ -124,6 +129,20 @@ class SessionBearer(private val store: SignInStore, private val portal: PortalBe
          * QuestSignIn), a kept one is dropped when it is read (AppSettings), and none is ever sent.
          */
         fun sendable(token: String?): Boolean = !token.isNullOrEmpty() && token.all { it in '!'..'~' }
+
+        /**
+         * True when [response] is the 401 a room code gets from a server with sign-in off, whatever token came with it:
+         * `code: "sign-in"` (server/capture_rooms.ts). With sign-in on, the session guard in front of that route refuses a
+         * token first, as `needs-session` (server/portal_auth.ts), and a Companion Hub's login sends no body. Read ahead,
+         * so the caller can still read the body.
+         */
+        internal fun signInOff(response: Response): Boolean = response.code == 401 &&
+            PortalSignIn.text(
+                runCatching { Json.parseToJsonElement(response.peekBody(REFUSAL_BYTES).string()) }.getOrNull() as? JsonObject,
+                "code",
+            ) == "sign-in"
+
+        private const val REFUSAL_BYTES = 4_096L
 
         /**
          * Which browser sign-in [session] is when it names no one, for [SentAs.unnamed]: the first eight bytes of its

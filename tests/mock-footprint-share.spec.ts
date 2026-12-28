@@ -10,7 +10,7 @@ import { test, expect, type Page, type Route } from '@playwright/test'
 import { isIPv4 } from 'node:net'
 import { ONBOARDING_KEY } from '../src/shared/storage-keys'
 import {
-  accessOff, askIntro, ASK_COPY, askTitle, chatGptReach, endsWhen, helperTitle, keyMade, keysFull, keyWorks, letAnotherPhone, linkReach, memoryLine,
+  accessOff, askIntro, ASK_COPY, askTitle, chatGptReach, endsWhen, helperTitle, keyMade, keysFull, keysNeedSignIn, keyWorks, letAnotherPhone, linkReach, memoryLine,
   memoryNotConnected, noAnswer, openInstallLine, ownerOnly, roleLine, scanInto, scanIntoBody, SHARE_COPY, shareTitle, turnedOff, turnOffLinkTitle,
 } from '../src/ui/fp/share-copy'
 
@@ -49,12 +49,18 @@ interface ServerState {
   mcp: 'works' | 'refused' | 'gone'
   keysFull: boolean
   queued: { type: string, scanId?: string, token: string | null }[]
+  /** The `?token=` each job request came with, or null, taken or not. */
+  jobTokens: (string | null)[]
+  /** Reads of the share links. */
+  shareReads: number
   /** How many job requests are refused as a full queue before one is taken. */
   full: number
   /** Reads of the job list, and how many jobs had been queued at the first one. */
   polls: number
   queuedAtFirstPoll: number | null
   made: { label: string, days: number, scope?: 'facts' | 'spatial' }[]
+  /** The `?token=` each key request came with, or null. */
+  keyTokens: (string | null)[]
   revoked: string[]
 }
 
@@ -72,7 +78,7 @@ async function scanServer(page: Page): Promise<ServerState> {
     agents: 'on',
     mcp: 'works',
     keysFull: false,
-    queued: [], made: [], revoked: [], full: 0, polls: 0, queuedAtFirstPoll: null,
+    queued: [], jobTokens: [], shareReads: 0, made: [], keyTokens: [], revoked: [], full: 0, polls: 0, queuedAtFirstPoll: null,
   }
   const home = {
     projectId: 'home', name: 'Home', floors: [], createdAt: 1, updatedAt: 1, revision: 1,
@@ -85,9 +91,12 @@ async function scanServer(page: Page): Promise<ServerState> {
   await page.route('**/worlds/default', (route: Route) => route.fulfill({ status: 404, json: {} }))
   await page.route('**/worlds/project-home/inventory', (route: Route) => route.fulfill({ json: [] }))
   await page.route(/\/worlds\/project-home$/, (route: Route) => route.fulfill({ json: state.world }))
-  await page.route('**/worlds/project-home/share', (route: Route) => (state.role === 'viewer'
-    ? route.fulfill({ status: 403, json: { error: 'no' } })
-    : route.fulfill({ json: { worldId: 'w', shareSlug: 'project-home', role: state.role, links: state.links, agentUrlKeys: state.agentUrlKeys, agentPrivate: state.agentPrivate, openInstall: state.openInstall } })))
+  await page.route('**/worlds/project-home/share', (route: Route) => {
+    state.shareReads += 1
+    return state.role === 'viewer'
+      ? route.fulfill({ status: 403, json: { error: 'no' } })
+      : route.fulfill({ json: { worldId: 'w', shareSlug: 'project-home', role: state.role, links: state.links, agentUrlKeys: state.agentUrlKeys, agentPrivate: state.agentPrivate, openInstall: state.openInstall } })
+  })
   await page.route('**/memory/status', (route: Route) => route.fulfill({ json: state.memory }))
   await page.route(/\/worlds\/project-home\/jobs(\?.*)?$/, (route: Route) => {
     if (route.request().method() === 'GET') {
@@ -97,19 +106,33 @@ async function scanServer(page: Page): Promise<ServerState> {
       state.world.jobs = state.world.jobs.map((job) => ({ ...job, status: 'completed' }))
       return route.fulfill({ json: state.world.jobs })
     }
+    const token = new URL(route.request().url()).searchParams.get('token')
+    state.jobTokens.push(token)
+    // A link turned off is no member of the world any more.
+    if (token && !Object.values(state.links).some((link) => new URL(link).searchParams.get('token') === token)) {
+      return route.fulfill({ status: 403, json: { error: 'Invalid or expired world token' } })
+    }
     if (state.full > 0) {
       state.full -= 1
       return route.fulfill({ status: 503, headers: { 'Retry-After': '1' }, json: { error: '200 jobs are already waiting in this world. Try again when some have finished.', code: 'queue-full' } })
     }
     const body = route.request().postDataJSON() as { type: string, scanId?: string }
-    state.queued.push({ ...body, token: new URL(route.request().url()).searchParams.get('token') })
+    state.queued.push({ ...body, token })
     const job = { jobId: `j${state.queued.length}`, worldId: 'w', type: body.type, scanId: body.scanId ?? null, status: 'queued', capabilities: [], createdAt: '', updatedAt: '' }
     state.world.jobs = [...state.world.jobs, job]
     return route.fulfill({ status: 202, json: job })
   })
-  await page.route('**/worlds/project-home/members', (route: Route) => {
+  await page.route(/\/worlds\/project-home\/members(\?.*)?$/, (route: Route) => {
     if (state.keysFull) return route.fulfill({ status: 409, json: { error: 'full' } })
     const body = route.request().postDataJSON() as { label: string, days: number, scope?: 'facts' | 'spatial' }
+    const token = new URL(route.request().url()).searchParams.get('token')
+    state.keyTokens.push(token)
+    // These routes have no session, so a request with no token holds no role, as on a server with sign-in off.
+    if (body.scope && !token) return route.fulfill({ status: 401, json: { error: 'Open this Place with an editor or owner credential.' } })
+    // A link turned off is no member of the world any more.
+    if (token && !Object.values(state.links).some((link) => new URL(link).searchParams.get('token') === token)) {
+      return route.fulfill({ status: 403, json: { error: 'Invalid or expired world token' } })
+    }
     state.made.push(body)
     const key = member('viewer', { memberId: `k${state.made.length}`, label: body.label, agentScope: body.scope, expiresAt: new Date(Date.now() + body.days * DAY).toISOString() })
     state.world.members.push(key)
@@ -257,6 +280,35 @@ test.describe('Share Home', () => {
     expect(state.queued).toEqual([{ type: 'export-world', token: 'tok-editor' }])
   })
 
+  test('A29b2: the whole place is still made after the editor link was turned off while the sheet was open', async ({ page }) => {
+    const state = await scanServer(page)
+    await openShare(page)
+    // The owner turned the editor link off somewhere else: the sheet still holds the old one.
+    state.links['editor'] = `${BASE}/editor?world=project-home&token=tok-editor-2`
+    await page.locator('#share-download').click()
+    await page.locator('#share-file-place').click()
+    await expect.poll(() => fetched(page)).toEqual(['/worlds/project-home/export.glb?token=tok-editor-2'])
+    expect(state.jobTokens).toEqual(['tok-editor', 'tok-editor-2'])
+    expect(state.queued).toEqual([{ type: 'export-world', token: 'tok-editor-2' }])
+  })
+
+  test('A29b2: the whole place is still made when the editor link is turned off while the job waits for room', async ({ page }) => {
+    const state = await scanServer(page)
+    state.full = 1
+    let posts = 0
+    await page.route(/\/worlds\/project-home\/jobs(\?.*)?$/, async (route: Route) => {
+      // The owner turned the editor link off somewhere else while the queue was full.
+      if (route.request().method() === 'POST' && ++posts === 2) state.links['editor'] = `${BASE}/editor?world=project-home&token=tok-editor-2`
+      await route.fallback()
+    })
+    await openShare(page)
+    await page.locator('#share-download').click()
+    await page.locator('#share-file-place').click()
+    await expect.poll(() => fetched(page), { timeout: 10_000 }).toEqual(['/worlds/project-home/export.glb?token=tok-editor-2'])
+    expect(state.jobTokens).toEqual(['tok-editor', 'tok-editor', 'tok-editor-2'])
+    expect(state.queued).toEqual([{ type: 'export-world', token: 'tok-editor-2' }])
+  })
+
   test('A29: the owner sees the links in use and turns one off', async ({ page }) => {
     const state = await scanServer(page)
     state.role = 'owner'
@@ -302,6 +354,21 @@ test.describe('Share Home', () => {
     await expect(page.locator('.fp-toast').getByRole('button')).toHaveCount(0)
     await shot(page, 'memory')
     expect(state.queued).toEqual(['s-living', 's-living-old', 's-kitchen'].map((scanId) => ({ type: 'memory-push', scanId, token: 'tok-editor' })))
+  })
+
+  test('A29: Memory still gets each scan after the editor link was turned off while the sheet was open', async ({ page }) => {
+    const state = await scanServer(page)
+    await openShare(page)
+    // The owner turned the editor link off somewhere else: the sheet still holds the old one.
+    state.links['editor'] = `${BASE}/editor?world=project-home&token=tok-editor-2`
+    const reads = state.shareReads
+    await page.locator('#share-memory').click()
+    await expect(toastText(page)).toHaveText(SHARE_COPY.memorySent, { timeout: 10_000 })
+    expect(state.queued.map((item) => item.token)).toEqual(['tok-editor-2', 'tok-editor-2', 'tok-editor-2'])
+    expect(state.queued.map((item) => item.scanId).sort()).toEqual(['s-kitchen', 's-living', 's-living-old'])
+    expect(state.jobTokens.filter((token) => token === 'tok-editor')).toHaveLength(3)
+    // All three refusals are answered by one read of the place.
+    expect(state.shareReads - reads).toBe(1)
   })
 
   test('A29: Memory queues every scan at once and follows them all with one read at a time', async ({ page }) => {
@@ -402,6 +469,7 @@ test.describe('Ask an AI about Home', () => {
 
   test('A30: a key is made, the setup is chosen, shown without the key, copied and tested', async ({ page }) => {
     const state = await scanServer(page)
+    await page.route('**/authenticate/status', (route: Route) => route.fulfill({ json: { enabled: false } }))
     await openAsk(page)
     const ask = page.locator('#ask-page')
     await expect(ask.locator('h1')).toHaveText(askTitle('Home'))
@@ -421,9 +489,12 @@ test.describe('Ask an AI about Home', () => {
     await page.locator('#ask-make-key').click()
     await expect(page.locator('#ask-key-made')).toHaveText(keyMade('Laptop', Date.now() + 30 * DAY, Date.now()))
     expect(state.made).toEqual([{ label: 'Laptop', days: 30 }])
+    // With the editor link's key, as Memory's jobs are sent: a phone with sign-in off has no credential of its own.
+    expect(state.keyTokens).toEqual(['tok-editor'])
     await expect(page.locator('#ask-keys .fp-row-title')).toHaveText(['Laptop'])
     await expect(page.locator('#ask-keys .fp-row-value')).toHaveText(endsWhen(Date.now() + 30 * DAY, Date.now()))
-    await expect(page.locator('#ask-keys .fp-ask-owner')).toHaveText(ownerOnly('Home'))
+    // The server turns that key off with the editor link too, so the line says so.
+    await expect(page.locator('#ask-keys .fp-ask-owner')).toHaveText(keysNeedSignIn(hostLabel(page), true))
 
     await ask.getByRole('button', { name: 'ChatGPT' }).click()
     await expect(ask.locator('.fp-ask-step-body .fp-caution')).toHaveText(chatGptReach(hostLabel(page)))
@@ -540,7 +611,7 @@ test.describe('Ask an AI about Home', () => {
   test('A30: a private key request cannot silently downgrade to a viewer token', async ({ page }) => {
     const state = await scanServer(page)
     state.agentPrivate = true
-    await page.route('**/worlds/project-home/members', route => route.fulfill({ status: 201, json: {
+    await page.route(/\/worlds\/project-home\/members(\?.*)?$/, route => route.fulfill({ status: 201, json: {
       token: 'viewer-secret-downgraded', member: { expiresAt: '2099-01-01', memberId: 'wrong-scope' },
     } }))
     await openAsk(page)
@@ -550,6 +621,35 @@ test.describe('Ask an AI about Home', () => {
     await expect(page.locator('#ask-key-made')).toBeHidden()
     await page.locator('#ask-copy').click()
     await expect(toastText(page)).toHaveText(ASK_COPY.keyFirst)
+  })
+
+  test('A30: the keys line says a key stops with the editor link only where it is made with that link', async ({ page }) => {
+    const state = await scanServer(page)
+    let signIn = true
+    await page.route('**/authenticate/status', (route: Route) => route.fulfill({ json: { enabled: signIn } }))
+    state.world.members.push(member('viewer', { memberId: 'k-laptop', label: 'Laptop', expiresAt: new Date(Date.now() + 27 * DAY).toISOString() }))
+    // With sign-in on the page can't tell whether a key answers to an account or to the link: the design's line.
+    await openAsk(page)
+    await expect(page.locator('#ask-keys .fp-row-title')).toHaveText(['Laptop'])
+    await expect(page.locator('#ask-keys .fp-ask-owner')).toHaveText(ownerOnly('Home'))
+    // Sign-in off with no editor link here: a key is asked for with no link, so no link turns it off.
+    signIn = false
+    delete state.links['editor']
+    await openAsk(page)
+    await expect(page.locator('#ask-keys .fp-row-title')).toHaveText(['Laptop'])
+    await expect(page.locator('#ask-keys .fp-ask-owner')).toHaveText(keysNeedSignIn(hostLabel(page)))
+  })
+
+  test('A30: a key is still made after the editor link was turned off while the page was open', async ({ page }) => {
+    const state = await scanServer(page)
+    await openAsk(page)
+    // The owner turned the editor link off somewhere else: the page still holds the old one.
+    state.links['editor'] = `${BASE}/editor?world=project-home&token=tok-editor-2`
+    await page.locator('#ask-key-name').fill('Laptop')
+    await page.locator('#ask-make-key').click()
+    await expect(page.locator('#ask-key-made')).toHaveText(keyMade('Laptop', Date.now() + 30 * DAY, Date.now()))
+    expect(state.keyTokens).toEqual(['tok-editor', 'tok-editor-2'])
+    expect(state.made).toEqual([{ label: 'Laptop', days: 30 }])
   })
 
   test('A30c2: the setup is sent through the phone\'s share sheet, after saying that it holds the key', async ({ page }) => {
@@ -586,6 +686,12 @@ test.describe('Ask an AI about Home', () => {
     await card.getByRole('button', { name: ASK_COPY.details }).click()
     await expect(card.locator('.fp-error-note')).toHaveText('The setting is AGENT_MCP_PRIVATE=1.')
     await shot(page, 'ask-off')
+
+    // Turned on while the page is open: Try again asks the server again and the steps come.
+    state.agents = 'on'
+    await card.getByRole('button', { name: SHARE_COPY.tryAgain }).click()
+    await expect(page.locator('#ask-off')).toHaveCount(0)
+    await expect(page.locator('.fp-ask-steps')).toBeVisible()
   })
 
   test('A30: twenty keys is the most, and the owner turns one off', async ({ page }) => {
