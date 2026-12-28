@@ -86,7 +86,14 @@ test('a 405 is a site that runs no Scan server too, as Cloudflare Pages refuses 
 test('the walk says a photo is kept on this phone for every site with no Scan server, not "Capture failed"', () => {
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
   const noServer = main.slice(main.indexOf("case 'no-server':"), main.indexOf("case 'timeout':"))
-  assert.match(noServer, /if \(appHasNoServer\(\) \|\| staticScanSite\(\) \|\| e\.status !== undefined\) \{[^}]*if \(!frameDropped\) overlay\.setStatus\('✓ Photo kept on this phone/)
+  assert.match(noServer, /if \(appHasNoServer\(\) \|\| staticScanSite\(\) \|\| \(e\.status !== undefined && !awayServer\)\) \{[^}]*if \(!frameDropped\) overlay\.setStatus\('✓ Photo kept on this phone/)
+})
+
+test('a 404 or 405 from a server that has answered here before, or from a server saved in an app, says the server is away', () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  const noServer = main.slice(main.indexOf("case 'no-server':"), main.indexOf("case 'timeout':"))
+  assert.match(noServer, /const awayServer = e\.status !== undefined && \(isNativeShell\(\) \|\| serverAnsweredAt\(scanServerOrigin\(\)\) !== null\)/)
+  assert.match(noServer, /\} else if \(awayServer\) \{[^}]*overlay\.setStatus\(serverNotAnswering\(serverName\(server\), server, true\), 'sticky'\)/)
 })
 
 test('a photo dropped as too dark or too shiny on a site with no Scan server is not said to be kept on this phone', () => {

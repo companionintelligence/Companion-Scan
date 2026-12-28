@@ -116,6 +116,7 @@ import {
   type FrameSyncOutcome,
 } from './project/frame-sync.ts'
 import { placeOfThisPhone } from './project/place-list.ts'
+import { serverAnsweredAt } from './project/server-problem.ts'
 import type { CalibrationReferencePhoto, PlaceArea, RoomPlanRoom, ScanReviewStatus, ScenePlane, Vec3 } from './world/types'
 import { AROverlay } from './ui/overlay'
 import { startFrameLoop } from './ui/frame-loop.ts'
@@ -2162,16 +2163,24 @@ async function main() {
         // Server-path inference failures carry a typed code — map each to
         // actionable HUD guidance instead of a generic "failed" message.
         switch (e.code) {
-          case 'no-server':
+          case 'no-server': {
             // In a phone app with no server, or on a site that runs none (a 404), this is expected: the photo is kept, and
             // nothing is wrong. Sticky, because the refusal comes at once, inside the hold of this capture's own "Capturing…".
-            // A 405 is such a site too (src/inference/server.ts). Any status here is the site's own answer.
-            if (appHasNoServer() || staticScanSite() || e.status !== undefined) {
+            // A 405 is such a site too (src/inference/server.ts). But a server that has answered at this address before is
+            // away, whatever its proxy says, as Home reads it (serverProblem): a Hub's proxy answers 404 or 405 while the
+            // app restarts. So is an app's saved server, which is never the page's own site (siteHasNoServer). An app with
+            // none saved never gets a status here (inferViaServer).
+            const awayServer = e.status !== undefined && (isNativeShell() || serverAnsweredAt(scanServerOrigin()) !== null)
+            if (appHasNoServer() || staticScanSite() || (e.status !== undefined && !awayServer)) {
               // A frame too dark or too shiny to read was dropped above. Nothing is said of it here, as no line may say the
               // photo was kept. The coach line says why ("Low light", "Reflective surface").
               if (!frameDropped) overlay.setStatus('✓ Photo kept on this phone\n• Naming objects needs a Scan server', 'sticky')
+            } else if (awayServer) {
+              const server = new URL(apiUrl('/'), location.href).href
+              overlay.setStatus(serverNotAnswering(serverName(server), server, true), 'sticky')
             } else overlay.setStatus('✕ No Scan server set\n• Add it in the Place Scan Editor', 'sticky')
             break
+          }
           case 'timeout':
             overlay.setStatus('✕ Server timed out\n• Try again, or move closer', 'sticky')
             break
