@@ -1359,8 +1359,8 @@ export interface EditPatchProvenance {
   score: number
   /** The measured gap between the two scans' walls after the move, metres. For the photo method, between the recorded and solved camera positions. */
   residualM: number
-  /** `'sfm'` when the proposal came from the photo method. Absent on a wall-match patch, and on every patch written before there was a photo method. */
-  method?: 'sfm'
+  /** Absent for a wall match. For Open3D the score is overlap and residualM is the held-out plane RMS. */
+  method?: 'sfm' | 'open3d'
 }
 
 /** What an EditPatch that adds an object by hand records about it (see EditPatch.create). */

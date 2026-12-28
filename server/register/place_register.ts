@@ -65,7 +65,8 @@ import {
   type SfmResult,
   type StartingValue,
 } from '../../src/world/register-proposal.ts'
-import { scaleKindOfMode } from '../../src/world/scale-mode.ts'
+import type { RefineSurface } from './open3d.ts'
+import { scaleKindOfScan, scaleKindOfMode } from '../../src/world/scale-mode.ts'
 import { isPlaceFrameMethod } from '../../src/world/spatial-frame.ts'
 import { collectPointPositions } from '../panoptic/panoptic_lift.ts'
 import { readScanGlb } from '../world_export.ts'
@@ -325,6 +326,7 @@ export interface ReferenceCandidate {
 }
 
 export interface CompareOptions {
+  refine?: RefineSurface
   now?: () => string
   /**
    * Gives the rest of the server a turn between one pair and the next: a search is minutes of nothing but
@@ -384,7 +386,7 @@ export async function comparePlacedClouds(
   const patched = options.patchedScanIds ?? new Set<string>()
   const started = performance.now()
   const rows: PlaceRegisterComparison[] = []
-  let best: { proposal: RegistrationProposal; reference: ScanManifest } | null = null
+  let best: { proposal: RegistrationProposal; reference: ScanManifest; positions?: ArrayLike<number> } | null = null
   let searched = 0
 
   for (const candidate of candidates) {
@@ -427,11 +429,21 @@ export async function comparePlacedClouds(
     const better = !best ||
       (proposal.status === 'proposed' && best.proposal.status !== 'proposed') ||
       (proposal.status === best.proposal.status && proposal.score > best.proposal.score)
-    if (better) best = { proposal, reference }
+    if (better) best = { proposal, reference, positions: options.refine ? positions : undefined }
   }
   if (!best) return null
 
+  let surfaceFit: PlaceRegisterResult['surfaceFit']
+  if (options.refine && best.positions && best.proposal.status === 'proposed' && best.proposal.transform
+    && scaleKindOfScan(moving.scan) === 'metric' && scaleKindOfScan(best.reference) === 'metric') {
+    try {
+      surfaceFit = await options.refine(moving.positions, best.positions, best.proposal.transform)
+    } catch {
+      console.warn('[place-register] Surface refinement unavailable. Keeping the wall proposal.')
+    }
+  }
   return {
+    ...(surfaceFit ? { surfaceFit } : {}),
     proposal: best.proposal,
     moving: refStamp(moving.scan),
     reference: refStamp(best.reference),
@@ -482,6 +494,7 @@ export function placeRegisterResultText(result: PlaceRegisterResult): string {
 // ─── Reading a scan's points ─────────────────────────────────────────────────
 
 export interface PlaceRegisterHost {
+  refine?: RefineSurface
   /**
    * Starts the job: finds it, checks its scan exists, and hands the scan back, or marks the job failed and
    * returns null. main.ts's `claimJobScan`.
@@ -590,7 +603,7 @@ export async function runPlaceRegisterJob(host: PlaceRegisterHost, slug: string,
         scan: reference,
         load: async () => (await readPlacedCloud(host, reference))?.positions ?? null,
       }))
-      result = await comparePlacedClouds(moving, candidates, { now, patchedScanIds: patchedScanIds(world.editPatches) })
+      result = await comparePlacedClouds(moving, candidates, { now, refine: host.refine, patchedScanIds: patchedScanIds(world.editPatches) })
     }
 
     // ── The photo method: when the wall match proposed nothing, or when this run was asked for it ──
@@ -743,8 +756,8 @@ export function guardRegistrationPatch(
   if (body.provenance === undefined || body.provenance === null) return { kind: 'plain' }
 
   const claimed = body.provenance as Record<string, unknown>
-  // The wall match writes no method; the photo method writes 'sfm'. Anything else is a form this server does not read.
-  const method: RegistrationMethod | null = claimed['method'] === undefined ? 'scan-match' : claimed['method'] === 'sfm' ? 'sfm' : null
+  // The wall match omits the method. Other proposals require their own recorded result.
+  const method: RegistrationMethod | null = claimed['method'] === undefined ? 'scan-match' : claimed['method'] === 'sfm' ? 'sfm' : claimed['method'] === 'open3d' ? 'open3d' : null
   if (
     typeof claimed !== 'object' || Array.isArray(claimed) ||
     method === null ||
@@ -787,7 +800,7 @@ export function guardRegistrationPatch(
       jobId,
       score: proposal.score,
       residualM: proposal.residualM as number,
-      ...(method === 'sfm' ? { method } : {}),
+      ...(method !== 'scan-match' ? { method } : {}),
     },
   }
 }

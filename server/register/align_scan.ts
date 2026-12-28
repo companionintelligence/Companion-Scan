@@ -22,7 +22,7 @@
  *     checked against, as on upload (`queuePlaceRegisterForScan`); the check of a later scan compares it with every
  *     other calibrated scan of the area, later ones included, and offers the best.
  *  4. Its latest check did not propose a move that is still waiting to be applied and still describes where the two
- *     scans are (`registerApplyState` is `'ready'`, by either method a check proposes by): running it again would
+ *     scans are (`registerApplyState` is `'ready'`, for any available method): running it again would
  *     propose the same move.
  *
  * At most {@link MAX_ALIGN_SCAN_CHECKS} checks are queued by one run, the scans never checked before first; the rest are
@@ -35,7 +35,7 @@
  * and older worlds already show.
  */
 import type { ScanManifest, WorldJob, WorldProject } from '../../src/world/types.ts'
-import { readPlaceRegisterResult, registerApplyState, type RegistrationMethod } from '../../src/world/register-proposal.ts'
+import { proposedMethods, readPlaceRegisterResult, registerApplyState } from '../../src/world/register-proposal.ts'
 import { ALIGN_SCAN_NEEDS_TWO_SCANS } from '../../src/shared/placeholder-jobs.ts'
 import { arrivedBefore, isPlaceCalibrated, patchedScanIds, planPlaceRegister } from './place_register.ts'
 
@@ -99,9 +99,6 @@ const SKIP_PHRASE: Record<AlignScanSkipReason, string> = {
 
 const nameOf = (scan: Pick<ScanManifest, 'name' | 'filename'>): string => scan.name || scan.filename
 
-/** The two ways a check proposes a move: the wall match, and the photo method when PLACE_REGISTER_SFM is on. */
-const CHECK_METHODS: readonly RegistrationMethod[] = ['scan-match', 'sfm']
-
 /** The newest finished place-register job of a scan, or undefined. `world.jobs` is newest first (`createWorldJob`). */
 function latestCheck(jobs: readonly WorldJob[], scanId: string): WorldJob | undefined {
   return jobs.find((job) => job.type === 'place-register' && job.scanId === scanId && (job.status === 'completed' || job.status === 'failed'))
@@ -145,7 +142,7 @@ export function planAlignScan(
     }
     const last = latestCheck(jobs, scan.scanId)
     const result = last ? readPlaceRegisterResult(last) : null
-    if (last && result && CHECK_METHODS.some((method) => registerApplyState(result, last.jobId, world.scans, world.editPatches ?? [], method) === 'ready')) {
+    if (last && result && proposedMethods(result).some((method) => registerApplyState(result, last.jobId, world.scans, world.editPatches ?? [], method) === 'ready')) {
       skip(scan, 'proposal-waiting')
       continue
     }
