@@ -1,6 +1,6 @@
 import { localReader, makeOrb } from '../agents/scene-orb.ts'
 import { h } from '../ui/fp/dom.ts'
-import { metres, replayRows, type Pair, type View } from './replay-model.ts'
+import { metres, reviewReplay, type Pair, type View } from './replay-model.ts'
 import { roomStage } from './room-stage.ts'
 import '../agents/scene-companion.css'
 import './room-replay.css'
@@ -10,7 +10,7 @@ const when = (s: string) => new Intl.DateTimeFormat(undefined, {
 }).format(Date.parse(s))
 
 export function openReplay(pair: Pair, signal: AbortSignal) {
-  const rows = replayRows(pair)
+  const { rows, mode, note } = reviewReplay(pair)
   if (signal.aborted || !rows.length) return false
   const doc = document
   const [before, after] = pair.visits
@@ -48,7 +48,7 @@ export function openReplay(pair: Pair, signal: AbortSignal) {
   ])
   const grid = h(doc, 'div', 'rr-grid', {}, [
     h(doc, 'section', 'rr-left', {}, [
-      views, stage,
+      views, h(doc, 'p', 'rr-hint', {}, [note]), stage,
       h(doc, 'div', 'rr-controls', {}, [legendItem('Earlier', 'rr-first'), legendItem('Later', 'rr-last'), legend, reset, xr]),
       feedback,
     ]),
@@ -78,7 +78,9 @@ export function openReplay(pair: Pair, signal: AbortSignal) {
     const speech = selected.answer
     answer.replaceChildren(h(doc, 'strong', '', {}, ['Companion']), h(doc, 'p', '', {}, [speech]))
     voice.attach(answer, speech)
-    evidence.replaceChildren(h(doc, 'h3', '', {}, ['Recorded positions']))
+    evidence.replaceChildren(h(doc, 'h3', '', {}, [
+      mode === 'automatic' ? 'Estimated alignment in earlier frame' : 'Recorded positions',
+    ]))
     for (const side of ['before', 'after'] as const) {
       const v = side === 'before' ? before : after
       const obj = selected[side]
@@ -86,7 +88,8 @@ export function openReplay(pair: Pair, signal: AbortSignal) {
       const s = pos ? pos.map(n => Number(n.toFixed(3))).join(' / ') + ' m' : 'Not observed'
       evidence.append(h(doc, 'div', '', {}, [
         legendItem(when(v.observedAt), side === 'before' ? 'rr-first' : 'rr-last'),
-        h(doc, 'p', '', {}, [s + (obj?.accuracyM != null ? ' · ±' + metres(obj.accuracyM) : '')]),
+        h(doc, 'p', '', {}, [s + (mode === 'automatic' && side === 'after' && pos ? ' · estimate'
+          : obj?.accuracyM != null ? ' · ±' + metres(obj.accuracyM) : '')]),
       ]))
     }
     model?.draw(selected, view)
