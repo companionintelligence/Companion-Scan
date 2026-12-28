@@ -335,6 +335,59 @@ test('push: the phone\'s heading is device_heading_at_export, from magnetic nort
   assertEquals(noneLoc.northReference, 'magnetic')
 })
 
+// ── A walk with no location ───────────────────────────────────────────────────
+//
+// A sidecar with no geo fields still gives its scan a geoPose, every field null (server/main.ts geoPoseFromMeta). That went
+// to Memory as a `location` block of nulls with `northReference: 'magnetic'`, so a reader checking `location !== null` took
+// every scan as located. A fix, an address or a heading is a location. None of them is `location: null`.
+
+/** What geoPoseFromMeta makes of a sidecar with no location in it. */
+const NOWHERE: NonNullable<ScanManifest['geoPose']> = {
+  lat: null, lng: null, altitudeM: null, bearing: null, bearingReference: null, accuracyM: null, fixedAt: null, address: null, displayAddress: null,
+}
+
+test('push: a walk with no location sends location: null while one with a fix, an address or a heading sends the block', async () => {
+  assertEquals((await pushedFor({ ...SCAN, geoPose: NOWHERE })).location, null, 'a geoPose of nulls is no location')
+  assertEquals((await pushedFor({ ...SCAN, geoPose: undefined as never })).location, null, 'no geoPose at all, as before')
+  // What hasGeoPose calls no fix is none here either: a literal 0,0, one coordinate without the other, an address of spaces.
+  const notFixes: Array<[string, Partial<NonNullable<ScanManifest['geoPose']>>]> = [
+    ['0,0', { lat: 0, lng: 0 }],
+    ['a latitude alone', { lat: 51.5007 }],
+    ['an address of spaces', { address: '   ', displayAddress: ' ' }],
+  ]
+  for (const [name, part] of notFixes) {
+    assertEquals((await pushedFor({ ...SCAN, geoPose: { ...NOWHERE, ...part } })).location, null, `${name} is no location`)
+  }
+  const parts: Array<[string, Partial<NonNullable<ScanManifest['geoPose']>>]> = [
+    ['a fix', { lat: 51.5007, lng: -0.1246 }],
+    ['an address', { address: '1 Example Road, Testville' }],
+    ['a place name', { displayAddress: 'Testville' }],
+    ['a heading', { bearing: 81.5, bearingReference: 'magnetic' }],
+  ]
+  for (const [name, part] of parts) {
+    const loc = (await pushedFor({ ...SCAN, geoPose: { ...NOWHERE, ...part } })).location as Record<string, unknown> | null
+    assert(loc !== null, `${name} is a location`)
+    assertEquals(
+      Object.keys(loc).sort().join(','),
+      ['accuracy_m', 'address', 'bearing', 'deprecated_keys', 'device_heading_at_export', 'display_address', 'lat', 'lon', 'northReference'].join(','),
+      `${name}: the block as it always was`,
+    )
+  }
+})
+
+test('push: from the sidecar, through the real server, a walk with no location goes with location: null', async () => {
+  const at = Date.parse('2026-11-01T10:00:00.000Z')
+  const server = await startServer({}, { scans: async (dir) => { await writeScan(dir, 'no-location', sidecarOf('no-location', null, null), at) } })
+  try {
+    const row = (await readWorld(server)).scans.find((scan) => scan.name === 'no-location')
+    assert(row, 'a row in the world')
+    assertEquals(JSON.stringify(row.geoPose), JSON.stringify({ ...NOWHERE, bearingReference: null }), 'the scan has a geoPose of nulls')
+    assertEquals((await pushedFor(row)).location, null)
+  } finally {
+    await server.stop()
+  }
+})
+
 // ── The north of the phone's heading (geo-map's G31) ──────────────────────────
 //
 // An iOS-shell capture's `geoBearing` is Core Location's TRUE heading, and its sidecar says so with `geoBearingReference:

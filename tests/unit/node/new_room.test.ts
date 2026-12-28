@@ -9,6 +9,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { addRoomToPlace, type NewRoom, newRoomArea, roomForSave, withRoom, withWaitingRooms } from '../../../src/project/new-room.ts'
+import { forgetPlaceAccess } from '../../../src/shared/place-access.ts'
 import type { FrameSyncEnv } from '../../../src/project/frame-sync.ts'
 import type { PlaceArea, Project } from '../../../src/world/types.ts'
 
@@ -78,6 +79,15 @@ function server(answer: (request: Request, call: number) => Response | Promise<R
   return { env, requests }
 }
 const json = (status: number, value: unknown): Response => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
+
+test('a project read returning after sign-out must not add a queued room under the next account', async () => {
+  const { env, requests } = server(() => {
+    forgetPlaceAccess()
+    return json(200, home())
+  })
+  assert.deepEqual(await addRoomToPlace(STUDY, env), { kind: 'not-now', status: 0 })
+  assert.deepEqual(requests.map((request) => request.method), ['GET'])
+})
 
 /** A server that keeps the place and checks the version a write names, as PUT /projects/:id does. */
 function placeServer(start: Project) {
