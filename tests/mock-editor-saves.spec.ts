@@ -7,7 +7,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import type { EditPatch, TransformPatch, WorldProject } from '../src/world/types'
 import { planObjectRevert } from '../src/world/object-revert'
-import { openPlaceSettings, openScanPanel, openThingPanel, unfold } from './support/editor-page'
+import { openPlaceSettings, openScanPanel, openShow, openThingPanel, unfold } from './support/editor-page'
 import { homePlace, homeWorld, openSampleHome, sampleHome, WINDOWS } from './support/sample-home'
 
 test.use({ serviceWorkers: 'block' })
@@ -15,6 +15,7 @@ test.describe.configure({ timeout: 120_000 })
 
 interface Server {
   world: WorldProject
+  delayReply?: (world: WorldProject) => Promise<WorldProject>
   /** Each edit of a thing it was sent, also one it didn't take. */
   posts: Array<Partial<EditPatch>>
   details: Record<'name' | 'notes', string | null> & { revision: number }
@@ -41,14 +42,17 @@ async function homeThatKeeps(page: Page): Promise<Server> {
     world.editPatches.push(kept)
     return kept
   }
-  await page.route(/\/worlds\/project-home(\?|$)/, (route) => route.fulfill({ json: world }))
-  await page.route(/\/worlds\/project-home\/patches(\?|$)/, (route) => {
+  // Saving a field refreshes the active project. Do not serve a second, unedited
+  // copy of Home when that read races with the panel redraw.
+  await page.route(/\/(?:worlds\/project-home|projects\/home\/world)(\?|$)/, (route) => route.fulfill({ json: world }))
+  await page.route(/\/worlds\/project-home\/patches(\?|$)/, async (route) => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: world.editPatches })
     const body = route.request().postDataJSON() as Partial<EditPatch>
     server.posts.push(body)
     if (server.says === 'nothing') return route.abort('connectionrefused')
     if (typeof server.says === 'number') return route.fulfill({ status: server.says, json: { error: 'no' } })
-    return route.fulfill({ json: { ok: true, patch: keep(body), world } })
+    const patch = keep(body)
+    return route.fulfill({ json: { ok: true, patch, world: server.delayReply ? await server.delayReply(world) : world } })
   })
   await page.route(/\/worlds\/project-home\/patches\/revert(\?|$)/, (route) => {
     const plan = planObjectRevert(world, route.request().postDataJSON() as { patchId: string, transform?: TransformPatch })
@@ -190,6 +194,12 @@ test.describe('an edit saves itself', () => {
     expect(server.details.notes).toBe('Both walls are new.')
     await undo(page).click()
     await expect.poll(() => server.details.notes).toBe('South wall is new.')
+
+    // Reopening reads the project route, which must show the same revision as the edit route.
+    await openSampleHome(page)
+    await openScanPanel(page, { room: 'Living room' })
+    await expect(page.locator('#scan-details')).toContainText('Living room, blue')
+    await expect(page.locator('#scan-details')).toContainText('South wall is new.')
   })
 
   test('a scan filed under another room goes back with Undo', async ({ page }) => {
@@ -275,4 +285,63 @@ test('leaving the page asks about a field that is still being typed in and about
   const closed = page.waitForEvent('close')
   await page.close({ runBeforeUnload: true })
   await closed
+})
+
+test('a late save is acknowledged without offering a deleted scan in Show', async ({ page }) => {
+  let send: ((event: object) => void) | undefined
+  await page.routeWebSocket('**/events*', socket => {
+    send = event => socket.send(JSON.stringify(event))
+  })
+  const server = await homeThatKeeps(page)
+  await openSampleHome(page)
+  await expect.poll(() => typeof send).toBe('function')
+  await openThingPanel(page, 'Sofa', { room: 'Living room' })
+  await unfold(page, '#picked-thing', ['thing-more'])
+  // Record even an entry that disappears by itself before the next assertion.
+  const ticks = page.locator('#show-ticks')
+  await ticks.evaluate(list => {
+    new MutationObserver(() => {
+      if (list.querySelector('[data-scan="deleted"]')) list.setAttribute('data-saw-deleted', 'yes')
+    }).observe(list, { childList: true, subtree: true })
+  })
+  // A slow phone can open Show after the 800 ms reconciliation read has already
+  // replaced the stale receipt. Hold that one read until the list has drawn.
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  server.delayReply = async world => {
+    const stale = structuredClone(world)
+    stale.scans.push({ ...world.scans[0]!, scanId: 'deleted', filename: 'deleted.glb' })
+    // The socket announces a deletion while the save is in flight. Wait for the
+    // following addition to refresh the list before delivering the older receipt.
+    const refreshed = page.waitForResponse('**/projects/home/world')
+    send!({ type: 'scan-deleted', filename: 'deleted.glb' })
+    send!({ type: 'scan-added', filename: 'elsewhere.glb', size: 100 })
+    await (await refreshed).finished()
+    await page.route('**/projects/home/world', async route => {
+      await pending
+      await route.fallback()
+    }, { times: 1 })
+    return stale
+  }
+  const receipt = page.waitForResponse(response =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname === '/worlds/project-home/patches')
+  await page.locator('#details-input-brand').fill('Muuto')
+  await page.locator('#details-input-brand').press('Tab')
+  await (await receipt).finished()
+  try {
+    await expect(undo(page)).toBeVisible()
+    await expect(undo(page)).toBeEnabled()
+    await expect(notSaved(page)).toBeHidden()
+    await openShow(page)
+    await page.selectOption('#show-scans', 'ticked')
+    await expect(ticks.locator('input')).toHaveCount(server.world.scans.length)
+    const reconciled = page.waitForResponse('**/projects/home/world')
+    release()
+    await (await reconciled).finished()
+  } finally {
+    release()
+  }
+  await expect(ticks.locator('input')).toHaveCount(server.world.scans.length)
+  await expect(ticks).not.toHaveAttribute('data-saw-deleted', 'yes')
+  expect(server.posts.map(post => post.facts)).toEqual([{ brand: 'Muuto' }])
 })
