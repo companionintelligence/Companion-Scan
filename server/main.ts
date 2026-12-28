@@ -11256,9 +11256,8 @@ async function taggedDownload(c: Context) {
   }
   const geojson = c.req.path.endsWith('/objects.geojson')
   const includeGeoPose = geojson || c.req.query('includeGeoPose') === '1'
-  // Named as the editor's link names it: a scan with no name of its own after its room (shownScanName).
+  // The Place's rooms, so the GLB's node is named as the Place export names it (exportScanName).
   const areas = world.projectId ? await placeAreasOf(world.projectId) : null
-  const nameAbout = aboutScanName(scan, world.editPatches, areas)
   return buildTagDownload(c, async () => {
     const bytes = await scanGlbBytesForExport(scan.filename)
     if (!bytes) return c.json({ error: 'This scan has no GLB yet.' }, 404)
@@ -11282,7 +11281,7 @@ async function taggedDownload(c: Context) {
       if (!features.length) return c.json({error:'No located tags. Place this scan on the map and check its tags.'},409)
       return new Response(JSON.stringify({type:'FeatureCollection',features}),{headers:{
         'Content-Type':'application/geo+json','Cache-Control':'private, no-store',
-        'Content-Disposition':attachmentDisposition(scanDownloadName(scan,'geojson',nameAbout)),
+        'Content-Disposition':attachmentDisposition(scanDownloadName(scan,'geojson')),
       }})
     }
     const result = await composeWorldExport(world,inputs,options)
@@ -11292,7 +11291,7 @@ async function taggedDownload(c: Context) {
     return new Response(new Uint8Array(result.bytes), { headers: {
       'Content-Type': 'model/gltf-binary', 'Cache-Control': 'private, no-store',
       // Named after the scan, as the editor's link names it: a browser saves under this name (server/download_name.ts).
-      'Content-Disposition': attachmentDisposition(scanDownloadName(scan, includeGeoPose ? 'located.glb' : 'tagged.glb', nameAbout)),
+      'Content-Disposition': attachmentDisposition(scanDownloadName(scan, includeGeoPose ? 'located.glb' : 'tagged.glb')),
     } })
   })
 }

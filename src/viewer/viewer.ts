@@ -4651,7 +4651,7 @@ function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): voi
       const a = document.querySelector<HTMLAnchorElement>('#'+id)!
       if (located.hidden || !world || !scan) { a.removeAttribute('href'); continue }
       a.href = signedHref(`/worlds/${encodeURIComponent(world.shareSlug)}/scans/${encodeURIComponent(scan.scanId)}/${path}`,accessToken)
-      a.download = shownScanName(scan, scanNameAbout(scan)) + '.' + ext
+      a.download = (scan.name || scan.scanId) + '.' + ext
     }
   }
   const tagged = document.getElementById('scan-tagged-glb') as HTMLAnchorElement | null
@@ -4659,7 +4659,7 @@ function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): voi
     tagged.hidden = !scan || !world || scansRefused
     if (scan && world && !scansRefused) {
       tagged.href = signedHref(`/worlds/${encodeURIComponent(world.shareSlug)}/scans/${encodeURIComponent(scan.scanId)}/tagged.glb`, accessToken)
-      tagged.download = `${shownScanName(scan, scanNameAbout(scan))}.tagged.glb`
+      tagged.download = `${scan.name || scan.scanId}.tagged.glb`
     } else tagged.removeAttribute('href')
   }
   showPointCloudLasLinks(
@@ -4853,8 +4853,7 @@ function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; drawing
   const jsonLink = document.getElementById('floor-plan-download-json') as HTMLAnchorElement | null
   const dxfLink = document.getElementById('floor-plan-download-dxf') as HTMLAnchorElement | null
   const authorize = (path: string) => signedHref(scanFilePath(path, scanAccess()), accessToken)
-  const nameAbout = plan ? scanNameAbout(plan.scan) : {}
-  showFloorPlanDxfLink(dxfLink, plan, authorize, nameAbout)
+  showFloorPlanDxfLink(dxfLink, plan, authorize)
   const ifc = document.getElementById('floor-plan-download-ifc') as HTMLAnchorElement | null
   if (ifc) {
     // A server without the scan-tags interpreter can't write IFC, and the browser would save nothing.
@@ -4879,11 +4878,11 @@ function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; drawing
   if (image) showPicture(image, plan.drawing)
   if (svgLink) {
     svgLink.href = authorize(floorPlanSvgUrl(plan.scan, plan.version))
-    svgLink.setAttribute('download', floorPlanDownloadName(plan.scan, 'svg', nameAbout))
+    svgLink.setAttribute('download', floorPlanDownloadName(plan.scan, 'svg'))
   }
   if (jsonLink) {
     jsonLink.href = authorize(floorPlanJsonUrl(plan.scan, plan.version))
-    jsonLink.setAttribute('download', floorPlanDownloadName(plan.scan, 'json', nameAbout))
+    jsonLink.setAttribute('download', floorPlanDownloadName(plan.scan, 'json'))
   }
 }
 
@@ -5219,7 +5218,7 @@ function setSplatDownloadLink(scan: ScanManifest | null, layer?: ScanSplatLayer)
       link.hidden = true
     } else {
       link.href = signedHref(scanFilePath(splatPlyUrl(scan), scanAccess()), accessToken)
-      link.setAttribute('download', `${shownScanName(scan, scanNameAbout(scan))}.splat.ply`)
+      link.setAttribute('download', `${scan.name || scan.scanId}.splat.ply`)
       link.hidden = false
     }
   }
@@ -5237,7 +5236,7 @@ function setSplatDownloadLink(scan: ScanManifest | null, layer?: ScanSplatLayer)
       sogLink.hidden = true
     } else {
       sogLink.href = signedHref(scanFilePath(splatSogUrl(scan), scanAccess()), accessToken)
-      sogLink.setAttribute('download', `${shownScanName(scan, scanNameAbout(scan))}.sog`)
+      sogLink.setAttribute('download', `${scan.name || scan.scanId}.sog`)
       sogLink.hidden = false
     }
   }
@@ -7239,10 +7238,11 @@ function renderWorldPanel(): void {
 let registerProposals: RegisterProposals | null = null
 const registerProposalHost = {
   world: () => world,
-  // The card names a scan as the editor does: by its room when it has no name of its own, not by the session id the job kept.
+  // The card names a scan by the name a person gave it, also one given after the check. One with none keeps the name the
+  // check stored, a walk's own file name, so two walks of one room read apart where it compares them.
   scanName: (scanId: string) => {
     const scan = world?.scans.find((one) => one.scanId === scanId)
-    return scan ? scanShownName(scan) : null
+    return scan ? ownScanName(scan, scanNameAbout(scan)) : null
   },
   postPatch: async (body: Parameters<typeof postEditPatch>[0]) => {
     const gen = worldGen

@@ -921,13 +921,12 @@ function percent(fraction: number): string {
   return `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%`
 }
 
-/** The lines the editor shows for one result. No claim here goes past what the matcher measured. */
 /** What a card calls a scan by default: the name the job stored for it, else its file. */
 const storedRefName = (ref: PlaceRegisterScanRef): string => ref.name || ref.filename
 
 /**
- * `nameOf` is what the card calls a scan: the editor's is the name the scan goes by now (shownScanName), so one sent into a room
- * with no name of its own is called by the room, not by the session id the job stored.
+ * The lines the editor shows for one result. No claim here goes past what the matcher measured. `nameOf` is what the card
+ * calls a scan: the editor's is the name a person gave it, also one given after the check, else the name the job stored.
  */
 export function describeRegisterResult(result: PlaceRegisterResult, nameOf: (ref: PlaceRegisterScanRef) => string = storedRefName): { headline: string; lines: string[] } {
   const { proposal, reference } = result

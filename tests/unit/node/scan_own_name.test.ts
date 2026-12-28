@@ -262,18 +262,22 @@ const namedAs = (name: string): Record<string, string> => ({
   'splat-download-link': `${name}.splat.ply`, 'splat-download-sog-link': `${name}.sog`,
 })
 
-test('the editor names a scan\'s downloads by its own name, else its room\'s, else what it is stored under', () => {
+test('the editor names a scan\'s downloads by the name it is stored under, so two walks of one room with no names save apart', () => {
+  // Two walks in Living room with no name typed, each stored under its file's name, as on main.
+  const first = scan('w1', { name: 'room-scan-2026-12-25T01-57-10' })
+  const second = scan('w2', { name: 'room-scan-2026-12-25T02-04-31' })
+  assert.deepEqual(downloadNames(first), namedAs('room-scan-2026-12-25T01-57-10'))
+  assert.deepEqual(downloadNames(second), namedAs('room-scan-2026-12-25T02-04-31'))
+  assert.deepEqual(downloadNames(scan('w', { areaId: undefined })), namedAs('room-scan-2026-12-25T01-57-10'), 'in no room the same')
   // A scan sent with no name (from a headset, or photos sent with none) is stored under its session's id (scanNameFor in server/main.ts).
   const sent = scan('s', { name: SESSION, filename: `${SESSION}.glb`, source: 'photo-ingest' })
-  assert.deepEqual(downloadNames({ ...sent, name: 'Living room, by the window' }), namedAs('Living room, by the window'))
-  assert.deepEqual(downloadNames(sent), namedAs('Living room'))
-  assert.deepEqual(downloadNames({ ...sent, areaId: undefined } as ScanManifest), namedAs(SESSION))
-  // One the upload page sent with the room's name as the scan's is named the same; a walk in no room keeps its file's name.
+  assert.deepEqual(downloadNames(sent), namedAs(SESSION))
+  // One the upload page sent with the room's name as the scan's is stored under it.
   assert.deepEqual(downloadNames(UPLOAD), namedAs('Living room'))
-  assert.deepEqual(downloadNames(scan('w', { areaId: undefined })), namedAs('room-scan-2026-12-25T01-57-10'))
-  // A name saved in Name and notes is the scan's even when it reads as its room's.
-  WORLD.editPatches = [detailsPatch(sent, { name: 'living room' })]
-  assert.deepEqual(downloadNames({ ...sent, name: 'living room' }), namedAs('living room'))
+  // A name saved in Name and notes is the one the row holds, also when it reads as its room's.
+  assert.deepEqual(downloadNames({ ...sent, name: 'Living room, by the window' }), namedAs('Living room, by the window'))
+  WORLD.editPatches = [detailsPatch(first, { name: 'living room' })]
+  assert.deepEqual(downloadNames({ ...first, name: 'living room' }), namedAs('living room'))
 })
 
 test('what a scan goes by to a person or a tool: its own name, else its room\'s, else what it is stored under', () => {
@@ -395,7 +399,7 @@ test('a scan the upload page sent into a room keeps the room\'s name once moved 
   ]
   for (const [one, areas, room] of moved) {
     const about = aboutScanName(one, [], areas)
-    assert.equal(scanDownloadName(one, 'tagged.glb', about), 'Living room.tagged.glb', one.areaId ?? 'no room')
+    assert.equal(scanDownloadName(one, 'tagged.glb'), 'Living room.tagged.glb', one.areaId ?? 'no room')
     assert.equal(memoryScanName(one, room, about), 'Living room')
     assert.equal(scanLabel({ scan: one, nameAbout: about }), 'Living room')
     assert.equal(ownScanName(one, about), 'Living room')

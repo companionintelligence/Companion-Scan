@@ -68,8 +68,8 @@ export interface RegisterProposalHost {
    */
   queuePhotoCheck?(scanId: string): Promise<{ payload?: Record<string, unknown> } | void>
   /**
-   * What the card calls a scan of the Place: the name it goes by (shownScanName), or null for one the world no longer holds.
-   * Optional: without it, or for such a scan, the card says the name the job stored, else the file's.
+   * What the card calls a scan of the Place: the name a person gave it (ownScanName), or null for one with none or one the
+   * world no longer holds. Optional: without it, or for such a scan, the card says the name the job stored, else the file's.
    */
   scanName?(scanId: string): string | null
 }

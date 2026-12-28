@@ -182,7 +182,7 @@ test('the desktop editor reads every scan file through the rule, and nothing els
     ['the shared plan download authorization', /const authorize = \(path: string\) => signedHref\(scanFilePath\(path, scanAccess\(\)\), accessToken\)/],
     ['the drawing\'s download', /svgLink\.href = authorize\(floorPlanSvgUrl\(plan\.scan, plan\.version\)\)/],
     ['the plan\'s download', /jsonLink\.href = authorize\(floorPlanJsonUrl\(plan\.scan, plan\.version\)\)/],
-    ['the drawing interchange download', /showFloorPlanDxfLink\(dxfLink, plan, authorize, nameAbout\)/],
+    ['the drawing interchange download', /showFloorPlanDxfLink\(dxfLink, plan, authorize\)/],
     ['the splat downloads', /link\.href = signedHref\(scanFilePath\(splatPlyUrl\(scan\), scanAccess\(\)\), accessToken\)/],
     ['the SOG download', /sogLink\.href = signedHref\(scanFilePath\(splatSogUrl\(scan\), scanAccess\(\)\), accessToken\)/],
     ['the detection boxes', /fetchScanDetectLayer\(scan, \(url\) => fetchScanFile\(url, \{ cache: 'no-cache' \}\), splatPlace\(\)\)/],

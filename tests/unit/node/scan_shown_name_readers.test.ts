@@ -19,6 +19,7 @@ import { listScans } from '../../../src/explore/model.ts'
 import { HOME_COPY } from '../../../src/ui/fp/home-copy.ts'
 import { scanWhen } from '../../../src/ui/fp/room-copy.ts'
 import { shapeScans } from '../../../src/ui/server-library.ts'
+import { describeRegisterResult, type PlaceRegisterResult, type PlaceRegisterScanRef } from '../../../src/world/register-proposal.ts'
 import { aboutScanName, ownScanName, shownScanName } from '../../../src/world/scan-name.ts'
 import type { EditPatch, Project, ScanManifest } from '../../../src/world/types.ts'
 
@@ -117,8 +118,37 @@ test('the job list, the Move banner, the Mac\'s splat panel, an anchor pin and t
   assert.doesNotMatch(paired, /\.name \|\| /)
 })
 
-test('the alignment check card names its scans as the editor does, not by the names the job stored', () => {
-  assert.match(VIEWER, /const registerProposalHost = \{\n\s+world: \(\) => world,\n\s+\/\/[^\n]*\n\s+scanName: \(scanId: string\) => \{\n\s+const scan = world\?\.scans\.find\(\(one\) => one\.scanId === scanId\)\n\s+return scan \? scanShownName\(scan\) : null/)
+/** viewer.ts's scanName for the alignment check card (registerProposalHost), over the Place and the world above. */
+function cardScanName(): (scanId: string) => string | null {
+  const arrow = VIEWER.match(/\nconst registerProposalHost = \{\n {2}world: \(\) => world,\n(?: {2}\/\/[^\n]*\n)* {2}scanName: (\(scanId: string\) => \{\n[\s\S]*?\n {2}\}),\n/)
+  assert.ok(arrow, 'the card\'s host names its scans')
+  return new Function('world', 'ownScanName', 'scanNameAbout', 'scanShownName', `return ${stripTypeScriptTypes(arrow[1]!)}`)(
+    WORLD, ownScanName, viewer().scanNameAbout, viewer().scanShownName,
+  ) as (scanId: string) => string | null
+}
+
+test('the alignment check card names a scan by the name a person gave it, else by the name the check stored', () => {
+  // Two walks in Kitchen with no name typed, as the check stored them: by their files' names. Named after the room, the card
+  // would read "Kitchen" and "Compared with Kitchen."
+  const walks = [WALK_FILE, 'room-scan-2026-12-28T06-10-40'].map((name, i) => scan(`w${i}`, { name, filename: `${name}.glb`, source: undefined }))
+  WORLD.scans = [...walks, scan('n', { name: 'Kitchen corner' }), scan('p')]
+  const scanName = cardScanName()
+  assert.deepEqual(['w0', 'w1', 'n', 'p', 'gone'].map(scanName), [null, null, 'Kitchen corner', null, null])
+  const ref = (one: ScanManifest): PlaceRegisterScanRef => ({ scanId: one.scanId, filename: one.filename, name: one.name, localToWorld: [] })
+  const result = {
+    proposal: { status: 'refused', transform: null, reason: 'ambiguous', score: 0.1, overlapFraction: 0.5 },
+    moving: ref(walks[0]!), reference: ref(walks[1]!), comparisons: [], params: {}, comparedAt: AT, elapsedMs: 1,
+  } as unknown as PlaceRegisterResult
+  const named = (one: PlaceRegisterScanRef): string => scanName(one.scanId) ?? (one.name || one.filename)
+  assert.equal(named(result.moving), WALK_FILE)
+  assert.ok(describeRegisterResult(result, named).lines.includes('Compared with room-scan-2026-12-28T06-10-40.'))
+  // A name a person gives the reference after the check is the one it says.
+  WORLD.scans[1] = { ...walks[1]!, name: 'Kitchen, by the door' }
+  WORLD.editPatches = [{ patchId: 'd', worldId: 'w', scanId: 'w1', targetId: walks[1]!.filename, scope: 'scan', scanDetails: { name: 'Kitchen, by the door' }, createdAt: AT } as EditPatch]
+  assert.ok(describeRegisterResult(result, named).lines.includes('Compared with Kitchen, by the door.'))
+})
+
+test('the alignment check card reads the host\'s names, else the names the job stored', () => {
   const card = source('src/viewer/register-proposal.ts')
   assert.match(card, /const named = \(ref: PlaceRegisterScanRef\): string => host\.scanName\?\.\(ref\.scanId\) \?\? \(ref\.name \|\| ref\.filename\)/)
   assert.match(card, /describeRegisterResult\(result, named\)/)
