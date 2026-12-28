@@ -101,7 +101,8 @@ test('another cabinet, pre-pin frame, unknown depth and weak sighting cannot fin
   sample.tags.reverse()
   left.observedIndex = ++sample.captureIndex
   right.observedIndex = 10
-  await read('Did we get this one yet?', /waiting for a new sighting/i)
+  await read('Did we get this one yet?', /isn’t the pinned tag/)
+  await read('Did we get this one yet?', /waiting for a new sighting/i, { centeredKey:right.key })
   await read('Next spot', /skip this spot/i)
   right.observedIndex = ++sample.captureIndex
   right.unplaced = true
