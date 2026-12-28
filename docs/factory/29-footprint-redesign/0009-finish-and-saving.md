@@ -107,8 +107,8 @@ Today's "Stop scanning?" question, its "Still saving" and "The server did not ta
     as a finished save does (the scan is in the outbox, which sends it after the reload, `start()`).
   - Saved (`uploaded`): Home opens on the place with the toast "Living room saved" (A17c, on Home until 0011).
   - Offline or waiting for a sign-in (`queued`): "Saved on this phone", "It goes to beta-red when you're back online."
-    and Open Living room, which opens Home on the place. Waiting for a sign-in reads "It goes to beta-red once you sign
-    in." (our words: the design has none).
+    and Open Living room, which opens Home on the place. Waiting for a sign-in, at the server or in an app at a login in
+    front of it, reads "It goes to beta-red once you sign in." (our words: the design has none).
   - Refused and kept (`held`): "beta-red didn't take the scan", "It's kept on this phone with its 3D dots, photos and
     things, until it's sent or you delete it.", Try again (`ScanOutbox.retry` of this scan's row), Scans on this phone
     (A17f) and Details, which shows the server's own answer (the row's `lastError`). Too large for the server (the

@@ -196,6 +196,8 @@ function server(...answers: Array<Response | Error>) {
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 const UPLOAD = { scanFile: '1700000000001_room.glb', trained: 'own-session' as const, background: SPLAT.backgroundSplatCount }
+/** The words of the module itself. The editor hands in the ones that ask a login first (editor_hub_login.test.ts). */
+const asSaid = async (_status: number, words: string): Promise<string> => words
 
 test('the phone\'s splat is sent as its PLY, read through the web view\'s file URL', async () => {
   const asked: string[] = []
@@ -260,7 +262,7 @@ test('the upload path says where the splat was trained, its background, and a se
 test('the PLY\'s header goes first, alone, then the whole PLY; success says what the layer holds', async () => {
   const { sent, fetcher } = server(json(200, { ok: true, gaussians: 2, bytes: 1 }), json(201, { layer: { count: 1234 }, replaced: false }))
   const phases: string[] = []
-  const outcome = await sendDeviceSplat({ upload: UPLOAD, ply: ply(), url: (path) => `https://scan.example.org${path}`, fetcher, onPhase: (p) => phases.push(p) })
+  const outcome = await sendDeviceSplat({ upload: UPLOAD, failed: asSaid, ply: ply(), url: (path) => `https://scan.example.org${path}`, fetcher, onPhase: (p) => phases.push(p) })
   assert.deepEqual(outcome, { ok: true, replaced: false, gaussians: 1234, text: 'Sent: the scan\'s splat layer now holds 1,234 Gaussians.' })
   assert.deepEqual(phases, ['checking', 'sending'])
   assert.deepEqual(sent.map((s) => s.url), [
@@ -272,7 +274,7 @@ test('the PLY\'s header goes first, alone, then the whole PLY; success says what
   assert.ok(new TextDecoder().decode(header).endsWith('end_header\n'), 'only the header is checked')
   assert.equal((sent[1]!.init.body as Blob).size, ply().size)
   const again = server(json(200, { ok: true }), json(200, { layer: { count: 5 }, replaced: true }))
-  assert.equal((await sendDeviceSplat({ upload: UPLOAD, ply: ply(), url: (p) => p, fetcher: again.fetcher })).text,
+  assert.equal((await sendDeviceSplat({ upload: UPLOAD, failed: asSaid, ply: ply(), url: (p) => p, fetcher: again.fetcher })).text,
     'Sent: the scan\'s splat layer now holds 5 Gaussians, in place of the one it had.')
 })
 
@@ -303,25 +305,25 @@ test('each refusal is said in words, and a refusal of the header sends nothing m
   for (const [status, body, words] of cases) {
     assert.match(sendRefusalText(status, body), words, String(status))
     const { sent, fetcher } = server(json(status, body))
-    const outcome = await sendDeviceSplat({ upload: UPLOAD, ply: ply(), url: (p) => p, fetcher })
+    const outcome = await sendDeviceSplat({ upload: UPLOAD, failed: asSaid, ply: ply(), url: (p) => p, fetcher })
     assert.equal(outcome.ok, false)
     assert.match(outcome.text, words, String(status))
     assert.equal(sent.length, 1, `${status}: the PLY is not sent after its header is refused`)
   }
   // Refused after the header passed: the whole PLY's own refusal.
   const late = server(json(200, { ok: true }), json(422, { error: 'Gaussian 7 of the splat has a value that is not a finite number' }))
-  assert.match((await sendDeviceSplat({ upload: UPLOAD, ply: ply(), url: (p) => p, fetcher: late.fetcher })).text, /Gaussian 7/)
+  assert.match((await sendDeviceSplat({ upload: UPLOAD, failed: asSaid, ply: ply(), url: (p) => p, fetcher: late.fetcher })).text, /Gaussian 7/)
   // A connection that ends: the server may have answered, but the page cannot tell.
   const cut = server(json(200, { ok: true }), new TypeError('Load failed'))
-  assert.deepEqual(await sendDeviceSplat({ upload: UPLOAD, ply: ply(), url: (p) => p, fetcher: cut.fetcher }),
+  assert.deepEqual(await sendDeviceSplat({ upload: UPLOAD, failed: asSaid, ply: ply(), url: (p) => p, fetcher: cut.fetcher }),
     { ok: false, text: 'The connection to the server ended before it answered. Try again.' })
 })
 
 test('a splat larger than the server takes, or a file that is not a PLY, is not sent at all', async () => {
   const { sent, fetcher } = server()
   const huge = { size: SPLAT_BUDGETS.desktop.maxBytes + 1, slice: () => new Blob() } as unknown as Blob
-  assert.match((await sendDeviceSplat({ upload: UPLOAD, ply: huge, url: (p) => p, fetcher })).text, /more than the 1074 MB the server takes/)
-  assert.match((await sendDeviceSplat({ upload: UPLOAD, ply: new Blob([new Uint8Array([0x1f, 0x8b, 8])]), url: (p) => p, fetcher })).text, /not a PLY/)
+  assert.match((await sendDeviceSplat({ upload: UPLOAD, failed: asSaid, ply: huge, url: (p) => p, fetcher })).text, /more than the 1074 MB the server takes/)
+  assert.match((await sendDeviceSplat({ upload: UPLOAD, failed: asSaid, ply: new Blob([new Uint8Array([0x1f, 0x8b, 8])]), url: (p) => p, fetcher })).text, /not a PLY/)
   assert.equal(sent.length, 0)
   assert.equal(plyHeaderBytes(new TextEncoder().encode('ply\r\nend_header\r\nrows'))!.length, 'ply\r\nend_header\r\n'.length)
 })

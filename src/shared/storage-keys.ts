@@ -137,6 +137,9 @@ export const GEO_FIX_SESSION_KEY = 'ci-xr-geo-fix'
  */
 export const PLACE_SELECTION_SESSION_KEY = 'ci-xr-place-selection'
 
+/** Server and ids from the last authorized place list. Cleared on sign-out, never contains names or credentials. */
+export const PLACE_ACCESS_KEY = 'ci-xr-place-access-v1'
+
 /**
  * IndexedDB database name for the scan-session store (detections keyed by
  * sessionId). Read/written by src/scene/store.ts. Do not rename — orphans
@@ -327,6 +330,14 @@ export const KEYFRAME_SESSIONS_KEY = 'companion-scan-keyframe-sessions'
 export const SCAN_ENDED_AT_KEY = 'companion-scan-ended-at'
 
 /**
+ * sessionStorage key: when a walk last ended in this tab, in epoch milliseconds. The fix that walk kept (GEO_FIX_SESSION_KEY)
+ * is in this tab's sessionStorage too, so its age is counted from this and not from SCAN_ENDED_AT_KEY, which every tab of
+ * the device writes. Read/written by src/main.ts. Brand new, frozen from here on: renaming it only makes a fix kept before
+ * the rename count from when it was read.
+ */
+export const WALK_ENDED_SESSION_KEY = 'companion-scan-walk-ended-at'
+
+/**
  * localStorage key: whether auto-capture takes photos by itself while scanning, `'on'` or `'off'`. Absent means on.
  * Written when the person toggles Auto.
  */
@@ -395,3 +406,8 @@ export const CAPTURE_RETURN_KEY = 'companion-scan-capture-return'
 
 /** Device-local opt-in for fixed Sentry error categories. Separate from the debug relay. */
 export const DIAGNOSTICS_KEY = 'scan.diagnostics.v1'
+
+/** A previous account left this browser. Never infer ownership of an older,
+ * unscoped walk. A signed Hub login can replace the lock with a random
+ * local queue partition that expires at the next account boundary. */
+export const WALK_ACCOUNT_BOUNDARY_KEY = 'companion-scan-walk-account-boundary'

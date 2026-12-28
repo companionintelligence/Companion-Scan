@@ -374,6 +374,8 @@ export interface NativeKeptFile {
 
 /** The ScanAR plugin's methods and events, as Capacitor exposes them to the web app. */
 export interface ScanARPlugin {
+  /** Android only. Reads the current foreground permission without prompting. */
+  locationGrant?(): Promise<{ granted: boolean }>
   capabilities(): Promise<NativeARCapabilities>
   /**
    * Capacitor's own permission methods, over the aliases a plugin declares: `camera` on Android (ScanARPlugin.java).
@@ -447,10 +449,10 @@ export interface ScanARPlugin {
    */
   heading?(options?: { stop?: boolean }): Promise<NativeHeadingAnswer>
   /**
-   * Keeps a model on the phone, one base64 part at a time, `index` from 0; the file is there under `name` once the `last`
-   * part is in (src/ui/kept-models.ts). Supported by iOS and Android.
+   * Keeps a model on the phone, one base64 part at a time, `index` from 0. The last model part commits the save.
+   * For a RoomPlan pair (iOS only), send the room first and mark every part of both files as paired.
    */
-  writeKeptFile?(options: { name: string; data: string; index: number; last: boolean }): Promise<void>
+  writeKeptFile?(options: { name: string; data: string; index: number; last: boolean; paired?: boolean }): Promise<void>
   /** The files kept on this phone. */
   listKeptFiles?(): Promise<{ files: NativeKeptFile[] }>
   /** Opens the system share sheet with the named files that exist. */

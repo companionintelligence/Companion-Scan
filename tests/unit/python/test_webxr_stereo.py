@@ -69,6 +69,26 @@ class WebXRStereo(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'support|flat pan'):
                 stereo.fuse(rows, pictures)
 
+    def test_periodic_detail_can_agree_on_the_wrong_surface(self):
+        rows, _ = self.load()
+        for period in (8, 12, 25):
+            tile = np.tile(self.rgb[:, :period], (1, 1+320//period, 1))[:, :320]
+            # Two depths with genuine motion, but each rectified patch has distant copies.
+            images = [np.vstack([np.roll(tile[:120], -15*i, axis=1),
+                                 np.roll(tile[120:], -6*i, axis=1)]) for i in (-1, 0, 1)]
+            for precision in (False, True):
+                with self.assertRaisesRegex(stereo.NoSupport, 'Repeating'):
+                    stereo._checked_sweep(rows, images, precision=precision, defer_plane=True)
+
+    def test_a_small_repeated_region_does_not_disqualify_the_whole_sweep(self):
+        rows, images = self.load()
+        images = [pic.copy() for pic in images]
+        for image in images:
+            image[:24] = np.tile(image[:24, :8], (1, 40, 1))
+        for precision in (False, True):
+            sweep, _ = stereo._checked_sweep(rows, images, precision=precision)
+            self.assertGreater(len(sweep.points), 1000)
+
     def test_plane_witness_must_be_a_surface_not_a_line_or_intersection(self):
         y, x = np.indices((40, 42))
         front = np.column_stack((x.ravel()*.01, y.ravel()*.01, np.full(x.size, 2.)))
