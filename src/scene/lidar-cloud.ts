@@ -1,3 +1,5 @@
+import { spansWithinEpoch } from './point-span.ts'
+
 /**
  * LidarCloud: the raw LiDAR depth points of one scan, kept as a layer of their own.
  *
@@ -151,6 +153,10 @@ class EpochLayer {
     this.resize(INITIAL_CAPACITY)
   }
 
+  hasSpan(metres: number): boolean {
+    return spansWithinEpoch(this.xyz, this.count, metres)
+  }
+
   /** The index of the point in the voxel `key`, or -1 for none. */
   indexOf(key: number): number {
     let slot = hashKey(key) & this.mask
@@ -283,6 +289,11 @@ export class LidarCloud {
   /** How many points the cloud holds, across every epoch. */
   get count(): number {
     return this.total
+  }
+
+  hasSpan(metres: number): boolean {
+    for (const layer of this.layers.values()) if (layer.hasSpan(metres)) return true
+    return false
   }
 
   /** The edge of the voxel the cloud is at now: where it started, doubled once for each enlargement. */

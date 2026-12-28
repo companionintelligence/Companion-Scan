@@ -23,6 +23,17 @@ function plainBytes(buffer: Buffer): Uint8Array<ArrayBuffer> {
     : new Uint8Array(buffer)
 }
 
+/** Replace one artifact only after its complete contents have been written beside it. */
+export async function writeWhole(path: string, data: string | Uint8Array): Promise<void> {
+  const tmp = `${path}.${crypto.randomUUID()}.tmp`
+  try {
+    await fs.writeFile(tmp, data, { flag: 'wx', mode: 0o600 })
+    await fs.rename(tmp, path)
+  } finally {
+    await fs.rm(tmp, { force: true })
+  }
+}
+
 /** The file's bytes, as a plain `Uint8Array`. */
 export async function readBytes(path: string | URL, options: { signal?: AbortSignal } = {}): Promise<Uint8Array<ArrayBuffer>> {
   return plainBytes(await fs.readFile(path, options))

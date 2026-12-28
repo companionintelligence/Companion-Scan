@@ -19,8 +19,8 @@ import { runStep, stepScript } from './support/workflow-steps.ts'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 
-const releaseVersion = '0.2.5'
-const releaseBuild = 35
+const releaseVersion = '0.2.8'
+const releaseBuild = 38
 const releaseTag = 'v' + releaseVersion
 const badging = (suffix = '') => `package: name='com.companionintelligence.scan${suffix}' versionCode='${releaseBuild}' versionName='${releaseVersion}' compileSdkVersion='36'`
 
@@ -369,7 +369,7 @@ test('the desktop builds: Windows NSIS and MSI, a universal ad-hoc signed macOS 
  */
 function assertPinnedActions(file: string, wf: string) {
   for (const [id, job] of Object.entries(workflowJobs(wf))) {
-    const azure = file === '.github/workflows/desktop-build.yml' && id === 'sign-windows'
+    const azure = file === '.github/workflows/desktop-build.yml' && ['sign-windows', 'sign-windows-program'].includes(id)
     const allowed = azure ? /^(actions\/[\w-]+|azure\/(login|artifact-signing-action))@[0-9a-f]{40}$/ : /^actions\/[\w-]+@[0-9a-f]{40}$/
     for (const m of job.matchAll(/uses: (\S+)/g)) assert.match(m[1]!, allowed, `${file}, ${id}: ${m[1]}`)
   }
@@ -463,11 +463,11 @@ test('the desktop build signs only when asked, on main, in jobs that build nothi
   assert.match(wf, /^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}sign:\n {8}description: [^\n]+\n {8}required: false\n {8}default: false\n {8}type: boolean\n/m, 'signing is off unless asked for')
   assert.match(wf, /^permissions:\n {2}contents: read\n/m, 'every job reads by default')
   const jobs = workflowJobs(wf)
-  assert.deepEqual(Object.keys(jobs), ['simulation', 'build', 'sign-macos', 'sign-windows'])
+  assert.deepEqual(Object.keys(jobs), ['simulation', 'build', 'sign-macos', 'sign-windows-program', 'bundle-windows', 'sign-windows', 'verify-windows'])
   assert.doesNotMatch(jobs.simulation ?? '', /secrets\./, 'the simulation sees no secret')
   assert.doesNotMatch(jobs.build ?? '', /secrets\./, 'the build sees no secret')
   assert.match(jobs.build ?? '', /\n {8}if: inputs\.sign && github\.ref != 'refs\/heads\/main'\n[\s\S]*?exit 1\n/, 'signing off main stops the build')
-  for (const id of ['sign-macos', 'sign-windows']) {
+  for (const id of ['sign-macos', 'sign-windows-program', 'sign-windows']) {
     const job = jobs[id] ?? ''
     assert.match(job, /^ {4}if: inputs\.sign && github\.ref == 'refs\/heads\/main'\n/m, `${id}: only with sign, on main`)
     assert.match(job, /^ {4}environment: desktop-signing\n/m, `${id}: behind the environment`)
@@ -480,10 +480,20 @@ test('the desktop build signs only when asked, on main, in jobs that build nothi
       assert.match(step, /\n {8}if: (always\(\) && )?steps\.secrets\.outputs\.sign == 'true'\n/, `${id}: ${step.split('\n')[0]}`)
     }
   }
-  const windows = jobs['sign-windows'] ?? ''
-  assert.match(windows, /^ {4}permissions:\n {6}id-token: write\n {4}\S/m, 'the Windows job may sign in to Azure, and nothing more')
-  assert.equal(wf.match(/^ +[\w-]+: write$/gm)?.length, 1, 'no other write permission')
-  assert.doesNotMatch(windows, /actions\/checkout/, 'and runs no repository code beside that sign-in')
+  for (const id of ['sign-windows-program', 'sign-windows']) {
+    assert.match(jobs[id]!, /^ {4}permissions:\n {6}id-token: write\n {4}\S/m)
+    assert.doesNotMatch(jobs[id]!, /actions\/checkout/)
+    assert.match(jobs[id]!, /::error::Missing signing credentials.*\n +exit 1/)
+  }
+  assert.equal(wf.match(/^ +[\w-]+: write$/gm)?.length, 2, 'only the two isolated Windows signatures use OIDC')
+  for (const id of ['bundle-windows', 'verify-windows']) {
+    assert.doesNotMatch(jobs[id]!, /secrets\.|id-token:|environment:/)
+  }
+  assert.match(jobs['bundle-windows']!, /windows-program-signed[\s\S]*Get-AuthenticodeSignature[\s\S]*bundle-windows\.ps1[\s\S]*windows-signed-payload-installers/)
+  assert.match(jobs['sign-windows']!, /name: windows-signed-payload-installers/)
+  assert.match(jobs['verify-windows']!, /kind: \[msi, nsis\][\s\S]*installed\.ps1/)
+  assert.match(read('scripts/native/installed.ps1'), /Get-AuthenticodeSignature -LiteralPath \$component.FullName/)
+  assert.equal(JSON.parse(read('desktop/src-tauri/tauri.windows.conf.json')).bundle.windows.webviewInstallMode.type, 'offlineInstaller')
   const mac = jobs['sign-macos'] ?? ''
   assert.match(mac, /bash scripts\/native\/developer-id-issuer\.sh "\$RUNNER_TEMP\/developer-id\.pem"\n/, 'says who issued the certificate')
   assert.match(mac, /if \[ "\$NOTARIZE" = true \]; then\n +args\+=\(--notarize\)\n/, 'notarizes only with the notary credentials')
@@ -492,6 +502,21 @@ test('the desktop build signs only when asked, on main, in jobs that build nothi
   assert.match(script, /xcrun notarytool submit /)
   assert.match(script, /xcrun stapler staple "\$dmg"/)
   assert.doesNotMatch(script, /altool/)
+})
+
+test('both Windows installers preserve the exact program and NSIS uninstaller sent for signing', () => {
+  const jobs = workflowJobs(read('.github/workflows/desktop-build.yml').replace(/\r\n/g, '\n'))
+  const config = JSON.parse(read('desktop/src-tauri/tauri.payload.conf.json'))
+  const hook = read('desktop/src-tauri/' + config.bundle.windows.nsis.installerHooks)
+  assert.match(hook, /!uninstfinalize .*"%1" ".*uninstall\.exe".*= 0/)
+  assert.match(hook, /!uninstfinalize .*"[^"]+uninstall\.exe" "%1".*= 0/)
+  assert.match(jobs.build!, /--config src-tauri\/tauri\.payload\.conf\.json/)
+  assert.match(jobs.build!, /!inputs\.sign && runner\.os == 'Windows'[\s\S]*bundle-windows\.ps1[\s\S]*installed\.ps1/)
+  assert.match(jobs['sign-windows-program']!, /companion-scan-desktop\.exe.*uninstall\.exe[\s\S]*Sign in to Azure/)
+  assert.match(read('scripts/native/bundle-windows.ps1'), /bundle --bundles nsis,msi .*--no-binary-patching .*--config src-tauri\/tauri\.payload\.conf\.json/)
+  assert.match(jobs['verify-windows']!, /windows-program-signed[\s\S]*SCAN_EXPECTED_PAYLOAD:[\s\S]*installed\.ps1/)
+  const install = read('scripts/native/installed.ps1')
+  assert.match(install, /SCAN_EXPECTED_PAYLOAD[\s\S]*uninstall\.exe[\s\S]*Get-FileHash[\s\S]*-ne[\s\S]*Get-FileHash[\s\S]*throw/)
 })
 
 test('installed checks allow an independent platform without substituting another installer', () => {
@@ -649,7 +674,7 @@ test('one mandatory simulation precedes every release build, including every mat
   // Explicit edges keep the simulation out of signing jobs and the package writer.
   const releases = [
     ['android-release', 'simulation', { build: 'simulation', sign: 'build', upload: 'sign' }],
-    ['desktop-build', 'simulation', { build: 'simulation', 'sign-macos': 'build', 'sign-windows': 'build' }],
+    ['desktop-build', 'simulation', { build: 'simulation', 'sign-macos': 'build', 'sign-windows-program': 'build', 'bundle-windows': 'sign-windows-program', 'sign-windows': 'bundle-windows', 'verify-windows': 'sign-windows' }],
     ['ios-release', 'build', { sign: 'build' }],
     ['quest-release', 'build', { sign: 'build' }],
     ['native-release', 'prepare', { android: 'prepare', desktop: 'prepare', publish: '[prepare, desktop, android]' }],

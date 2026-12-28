@@ -44,6 +44,23 @@ test('candidate requires overlapping translation in one calibrated epoch, never 
   )
 })
 
+test('prefer spatial coverage to repeated viewpoints and never bridge unusable calibration', () => {
+  const views = [0,1,2,3,4,5].map(row)
+  assert.deepEqual(mapSequence([row(0),row(1),{ ...row(2), pose:row(0).pose }]), [])
+  const tight = views.map((r, i) => ({
+    ...row(i + 6), epoch: 1, pose: { ...r.pose, position: { x: i * 0.03, y: 0, z: 0 } },
+  }))
+  assert.deepEqual(mapSequence([...views, ...tight]), views)
+  for (const invalid of [{ cx: -1 }, { fx: NaN }, { width: 0 }, { fy: 400 }]) {
+    const bad = { ...row(1), intrinsics: { ...row(1).intrinsics, ...invalid } }
+    assert.deepEqual(mapSequence([row(0), bad, row(2)]), [])
+  }
+  const large = Array.from({ length: 12 }, (_, i) => ({
+    ...row(i), intrinsics: { ...row(i).intrinsics, width: 3200, height: 2400, fx: 2500, fy: 2500 },
+  }))
+  assert.deepEqual(mapSequence(large), large.slice(-6))
+})
+
 test('calibrated Quest JPEGs enter a single posed run, with a hard boundary on restart', async () => {
   const path = new URL('../../../meta/app/src/test/resources/quest-keyframe.json', import.meta.url)
   const frame = JSON.parse(await readFile(path, 'utf8'))
@@ -162,6 +179,13 @@ test('experimental points require an owner, current source bytes, reviewed model
   ]) {
     await save(change)
     assert.equal((await s.get(url, auth)).status, 404)
+  }
+  for (const offset of [20 + n, 24 + n, 28 + n]) {
+    const previous = cloud.readUInt32LE(offset)
+    cloud.writeUInt32LE(0x7fc00000, offset)
+    await save({ cloudSha256: digest(cloud) })
+    assert.equal((await s.get(url, auth)).status, 404)
+    cloud.writeUInt32LE(previous, offset)
   }
   await save()
   await writeFile(join(dir, row(0).file), 'changed')

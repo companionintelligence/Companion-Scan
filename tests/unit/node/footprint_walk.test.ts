@@ -58,6 +58,7 @@ test('the walk\'s words are the design\'s, its counts in the singular too', () =
   assert.equal(photosWaiting(3), '3 photos are still being read.')
   assert.equal(photosWaiting(1), '1 photo is still being read.')
   assert.equal(thingsOffline('beta-red'), 'Things get named when beta-red is back.')
+  assert.equal(thingsOffline('beta-red', true), 'Things get named once you sign in to beta-red again.')
   assert.equal(sendingTo('beta-red'), 'Sending to beta-red.')
   assert.equal(sendingBody('beta-red', 214), 'Sending photos to beta-red to build the room in 3D. 214 sent.')
   assert.equal(sendingStopped('beta-red'), 'Stopped. Photos already sent stay on beta-red until you delete them.')
