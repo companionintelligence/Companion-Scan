@@ -32,6 +32,7 @@ async function registerIn(
     worker?: {
       register: () => Promise<unknown>,
       existing?: object,
+      /** The worker in charge of the page, read each time the page asks, so a test can set it once the page is taken over. */
       controller?: object,
       ready?: Promise<{ active: object | null }>,
       /** Filled with the listeners the page adds to navigator.serviceWorker, by event type. */
@@ -41,6 +42,7 @@ async function registerIn(
   forget: () => Promise<number> = async () => 0,
   keep: (worker: object | null) => void = () => {},
   room: () => void = () => {},
+  still: (worker: object | null) => void = () => {},
 ): Promise<number> {
   const from = pwa.indexOf('export function registerPWA(')
   const body = stripTypeScriptTypes(pwa.slice(from, pwa.indexOf('\n}\n', from) + 3))
@@ -52,15 +54,15 @@ async function registerIn(
           register: world.worker.register,
           getRegistration: async () => world.worker?.existing,
           addEventListener: (type: string, listener: () => void) => { world.worker?.listeners?.set(type, listener) },
-          controller: world.worker.controller ?? null,
+          get controller() { return world.worker?.controller ?? null },
           ready: world.worker.ready ?? new Promise(() => {}),
         },
       }
     : {}
   const window = { isSecureContext: world.secure !== false, addEventListener: () => {} }
   const run = new Function('window', 'navigator', 'document', 'whenPageLoaded', 'showQueueNotice', 'SW_SYNC_TAG', 'console', 'forgetFramesFromBeforeLaunch',
-    'keepFirstVisitFiles', 'keepRoomForFirstVisitFiles', `${body}\nreturn registerPWA`)(window, navigator, {},
-    (_w: object, _d: object, then: () => void) => then(), () => {}, 'sync', { warn: () => {} }, forget, keep, room) as
+    'keepFirstVisitFiles', 'keepRoomForFirstVisitFiles', 'keepFilesStillLoading', `${body}\nreturn registerPWA`)(window, navigator, {},
+    (_w: object, _d: object, then: () => void) => then(), () => {}, 'sync', { warn: () => {} }, forget, keep, room, still) as
     (options: { withoutWorker: () => void }) => void
   let told = 0
   run({ withoutWorker: () => { told++ } })
@@ -121,11 +123,17 @@ test('a page no worker served tells the worker again once it is taken over: a fi
   const ready = Promise.resolve({ active })
   const listeners = new Map<string, () => void>()
   const told: Array<object | null> = []
-  await registerIn({ worker: { register: async () => ({ active: null }), ready, listeners } }, undefined, (worker) => told.push(worker))
+  const watched: Array<object | null> = []
+  const worker: { register: () => Promise<unknown>, ready: typeof ready, listeners: typeof listeners, controller?: object } =
+    { register: async () => ({ active: null }), ready, listeners }
+  await registerIn({ worker }, undefined, (named) => told.push(named), undefined, (still) => watched.push(still))
   assert.deepEqual(told, [active], 'told once the worker is active')
+  assert.deepEqual(watched, [], 'nothing is watched before the worker is in charge')
+  worker.controller = active
   listeners.get('controllerchange')!()
   await turns()
   assert.deepEqual(told, [active, active], 'and again once it is in charge')
+  assert.deepEqual(watched, [active], 'a file still loading as it took over is named to the worker in charge as it ends')
   listeners.clear()
   await registerIn({ worker: { register: async () => ({ active: null }), ready, listeners, controller: {} } })
   assert.equal(listeners.has('controllerchange'), false, 'a page a worker served waits for nothing')
