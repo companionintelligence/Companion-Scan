@@ -10,7 +10,7 @@ generations of it matter here:
   2026-12-02 ([DarkString](https://darkstring.com/en/articles/pico-space-pro-launch-2026),
   [VRAR Wiki](https://vrarwiki.com/wiki/Pico_Space_Pro)); none read says it is on sale elsewhere.
 
-Scan has three ways onto a PICO headset, and none has run on one yet:
+There are three paths to Scan on PICO. Live image capture on hardware remains unverified.
 
 1. **The [WebXR-only Android build](android-webxr.md).**
    - On PICO OS 6, PICO documents WebXR in the system WebView, with passthrough AR, hit test and
@@ -107,6 +107,28 @@ DOM overlay and hand input are optional. Check the features actually granted for
   from the eyes. A keyframe's field of view is read from the first XR view's projection
   (`getCameraFovY` in `src/ar/webxr.ts`), which on a headset is an eye's display, not a camera.
   Both are inferred from the code, not measured.
+
+## Review a room without opening the headset camera
+
+On a PICO 4 Ultra the WebView can report camera permission granted while returning no video stream.
+The [dedicated Android WebXR bundle and PICO browser](../../src/shared/pico.ts) offer file imports
+in place of Tripod and Film now. A phone opening `?ar=webxr` keeps its regular capture controls.
+
+1. **Try a simulated room** works from Welcome without signing in or giving camera access.
+   The sample is synthetic. Use it to inspect controls and export a model.
+2. For a protected Hub, choose **Sign in with Companion Account** and approve the displayed code
+   on the Portal sign-in page. Select the Hub and choose **Connect**. A server invitation code is a
+   separate flow and may require a browser session at the Hub.
+3. On the first room screen choose **Other ways to scan**. **Import video** accepts a saved room
+   recording. **Import photos** accepts overlapping JPEG, PNG or WebP images. Select at least 20.
+   Check the destination and room name before sending. The server needs a reconstruction worker.
+4. If the headset has no file picker, import on another device connected to the same Scan account
+   and server. Open the saved room on the headset. For live tracking, try **Other ways to scan**
+   and follow the headset browser link when available. The browser signs in separately.
+
+[Camera and picker regression tests](../../tests/mock-pico-webxr.spec.ts) cover a generic Android
+WebView, PICO browser, camera refusal, cancellation and file selection. The Android system picker
+and live room capture still need a physical PICO 4 Ultra check.
 
 ## Status
 
@@ -245,7 +267,7 @@ Do not hand-copy PICO's Skills, MCP entries or hooks into any directory. The CLI
 - **A native capture app** for PICO would be a separate app, like `meta/` for Quest
   ([ticket 0005](../factory/17-xr-device-targets/0005-native-pico-capture.md)). The documented
   routes to frames are in Unity, so it would not share code with the Kotlin Quest app.
-- **Not run:** no PICO headset, and no PICO Emulator, which runs on Windows and macOS only.
+- **Hardware verification** remains open for the revised APK, including the Android file picker and live camera images on PICO 4 Ultra.
 - **The build's own gaps** (the ARCore notice, the portrait lock, the store's implied features, the
   provisional identifiers) are on [android-webxr.md](android-webxr.md#known-gaps).
 

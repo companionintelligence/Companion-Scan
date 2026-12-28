@@ -36,7 +36,8 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { ARProvider, BurstFrameListener, HitBurst, HitResult, Pose, RawFrame } from './provider'
 import { collectBurst } from './hit-burst.ts'
-import { isNativeShell } from '../shared/api-base.ts'
+import { isAndroidShell, isNativeShell } from '../shared/api-base.ts'
+import { scanARPlugin } from './native-bridge.ts'
 import { trackingIsUsable, type TrackingStatus } from './tracking-quality.ts'
 import { isUnstableTrackingReason } from './tracking-reasons.ts'
 import {
@@ -919,6 +920,16 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     // SLAM chunk may already be preloaded via data-preload-chunks="slam";
     // calling loadChunk again is a no-op if already loaded.
     await XR8.loadChunk('slam')
+
+    // On Android without ARCore, the WebView can prompt again on the engine's next
+    // camera attempt. Resolve the one permission before registering the pipeline.
+    if (isAndroidShell()) {
+      const plugin = scanARPlugin()
+      if (plugin?.requestPermissions && (await plugin.checkPermissions?.())?.camera !== 'granted') {
+        const answer = await plugin.requestPermissions({ permissions: ['camera'] })
+        if (answer?.camera !== 'granted') throw new Error('Camera permission was not granted, so AR cannot start.')
+      }
+    }
 
     // The unit of every coordinate this session produces is fixed here: after the chunk loads, and before
     // XrController.pipelineModule() is called below and before XR8.run(). It is applied again on every

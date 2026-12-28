@@ -1,4 +1,6 @@
 import './walk-review.css'
+import { PLACE_ACCESS_ENDED } from '../shared/place-access.ts'
+import { evidencePanel } from './walk-evidence-panel.ts'
 import { roomSource, roomArtifact, type RoomJob } from '../explore/room-job.ts'
 import { pairedReview } from './paired-review.ts'
 import { surveyWalk, reviewPair, pairRevision, sourceLinks } from './paired-plans.ts'
@@ -61,6 +63,7 @@ export function openWalk(host: Host, initial: Layer) {
     </header>
     <div class="wr-layout">
       <aside class="wr-panel">
+        <details class="wr-evidence" hidden></details>
         <div class="wr-count">Photo tags <span>Views</span></div>
         <button class="wr-certain" aria-pressed="true">Stronger matches</button>
         <div class="wr-list"></div>
@@ -99,7 +102,12 @@ export function openWalk(host: Host, initial: Layer) {
     note = find('.wr-current'),
     msg = find('.wr-message')
   const cancel = new AbortController()
-  const allowed = () => !cancel.signal.aborted && host.current()
+  const allowed = () => {
+    if (cancel.signal.aborted) return false
+    if (host.current()) return true
+    close()
+    return false
+  }
   const init: RequestInit = { signal: cancel.signal, cache: 'no-store', redirect: 'error' }
   const session = '/sessions/' + encodeURIComponent(id)
   let photoUrl = '',
@@ -129,6 +137,12 @@ export function openWalk(host: Host, initial: Layer) {
     dialog.close()
     dialog.remove()
   }
+  const watch = { signal: cancel.signal }
+  window.addEventListener(PLACE_ACCESS_ENDED, close, watch)
+  window.addEventListener('pagehide', close, watch)
+  window.addEventListener('storage', allowed, watch)
+  window.addEventListener('focus', allowed, watch)
+  document.addEventListener('visibilitychange', allowed, watch)
   find('.wr-close').onclick = close
   dialog.addEventListener('close', close)
   dialog.addEventListener('keydown', (e) => e.stopPropagation())
@@ -136,15 +150,17 @@ export function openWalk(host: Host, initial: Layer) {
   dialog.showModal()
 
   async function open() {
-    const api = async (path: string) => {
+    const api = async (path: string, source = false) => {
+      if (!allowed()) throw Error('Walk closed')
       const r = await host.api(path, init)
-      if (!r.ok) throw Error('Unavailable')
+      if (r.status === 401 || r.status === 403 || (source && (r.status === 404 || r.status === 410))) close()
+      if (!r.ok || !allowed()) throw Error('Unavailable')
       return r.json()
     }
-    async function loadWalk(w: ScanManifest) {
+    async function loadWalk(w: ScanManifest, checking = false) {
       if (!w.sessionId || !canReviewWalk(w)) throw Error('Scan changed')
       const [record, raw] = await Promise.all([
-        api('/sessions/' + encodeURIComponent(w.sessionId)),
+        api('/sessions/' + encodeURIComponent(w.sessionId), checking),
         api(
           '/worlds/' +
             encodeURIComponent(slug) +
@@ -152,9 +168,15 @@ export function openWalk(host: Host, initial: Layer) {
             encodeURIComponent(w.scanId) +
             '?limit=' +
             SESSION_MAX_FRAMES,
+          checking,
         ),
       ])
-      return { walk: reviewInput(w.scanId, w.sessionId, record, raw, w.filename), record }
+      try {
+        return { walk: reviewInput(w.scanId, w.sessionId, record, raw, w.filename), record }
+      } catch (error) {
+        if (checking) close()
+        throw error
+      }
     }
     const { walk, record } = await loadWalk(scan)
     if (!allowed()) return close()
@@ -324,6 +346,7 @@ export function openWalk(host: Host, initial: Layer) {
         // A previous preview must never be offered as the newly selected pair.
         if (mode === 'combined') mode = undefined
         stage?.forgetCombined()
+        evidence.reset()
         navigation++
         version++
         layout.hidden = find('footer').hidden = true
@@ -437,6 +460,22 @@ export function openWalk(host: Host, initial: Layer) {
       msg.textContent = text
       msg.hidden = !text
     }
+    // Recheck both sides of the scan/session binding before following a saved
+    // citation. Reused photo numbers alone can't establish a matching source.
+    const evidence = evidencePanel(find('.wr-evidence'), frames, allowed, async (frame, valid) => {
+      const token = version
+      const checked = await loadWalk(scan, true)
+      if (token !== version || !valid()) return
+      if (record.startedAt !== checked.record.startedAt || record.finalizedAt !== checked.record.finalizedAt ||
+          JSON.stringify(checked.walk.frames) !== JSON.stringify(frames)) {
+        close()
+        return
+      }
+      filter = ''
+      stronger = true
+      current = frame
+      await switchTo('photo')
+    })
     const draw = async (pos: number) => {
       const token = ++version
       const f = shown[pos]
@@ -449,11 +488,17 @@ export function openWalk(host: Host, initial: Layer) {
         note.textContent += ' · ' + roomTrack.length + ' of ' + frames.length + ' photos in this tracking segment'
       }
       if (layer === 'photo') {
+        evidence.show(f)
         photo.hidden = true
         box.replaceChildren()
         message('Loading photo…')
         try {
           const r = await host.api(keyframePath(id!, f.index), init)
+          if (r.status === 401 || r.status === 403) return close()
+          // Retention can remove the source between the metadata and image
+          // reads. Never keep citing a withdrawn photo in this snapshot.
+          if (!allowed() || token !== version) return
+          if (r.status === 404 || r.status === 410) return close()
           if (!r.ok) throw Error('Missing photo')
           const blob = await r.blob()
           if (!allowed() || token !== version) return
@@ -546,7 +591,10 @@ export function openWalk(host: Host, initial: Layer) {
       layout.hidden = false
       pairButton.setAttribute('aria-pressed', 'false')
       const token = ++version
-      if (next !== 'photo') filter = ''
+      if (next !== 'photo') {
+        filter = ''
+        evidence.reset()
+      }
       layer = next
       showOther = false
       toggle.hidden = save.hidden = compare.hidden = true
@@ -752,7 +800,7 @@ export function openWalk(host: Host, initial: Layer) {
       move(0)
     }
     dialog.addEventListener('keydown', (e) => {
-      if (!pairPanel.hidden || e.target === slider) return
+      if (!pairPanel.hidden || e.target === slider || (e.target as Element).closest('.wr-evidence')) return
       if (e.key === 'ArrowRight') move(1)
       if (e.key === 'ArrowLeft') move(-1)
     })

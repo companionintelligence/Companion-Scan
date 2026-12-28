@@ -523,7 +523,11 @@ function conflictLine(saves: PendingSaves, note: string): { text: string; classN
     'editConflictNote = note',
     "showEditSaveState('conflict')",
   ].join('\n'))
-  new Function('editSaves', 'document', 'note', code)(saves, { getElementById: () => line }, note)
+  const messages: { message: string; kind: string }[] = []
+  new Function('editSaves', 'document', 'note', 'DESK_ON', 'say', code)(
+    saves, { getElementById: () => line }, note, true, (item: typeof messages[number]) => messages.push(item),
+  )
+  assert.deepEqual(messages, [{ message: line.textContent, kind: 'err' }])
   return { text: line.textContent, className: line.className }
 }
 

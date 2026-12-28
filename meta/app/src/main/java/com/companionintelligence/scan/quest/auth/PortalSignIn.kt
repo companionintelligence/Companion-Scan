@@ -100,9 +100,11 @@ interface PortalStore {
  * sign-in. No token or device code is ever logged or put in a message.
  *
  * The Scan server discovery finds is used (scans go there, and the Portal's token with them) only once it answers GET
- * /health from this headset, which needs no sign-in, so no token is sent to it ([discover]); until then [tick] asks it
- * again every [REPROBE_MS], on [probes], so a server that does not answer never holds up a sign-in call on [io]. A listed
- * address may name a Private VPN app or a public name the Hub never published.
+ * /health from this headset ([discover]); until then [tick] asks it again every [REPROBE_MS], on [probes], so a server
+ * that does not answer never holds up a sign-in call on [io]. A listed address may name a Private VPN app or a public name
+ * the Hub never published. The token goes with that request too ([firstAnswering]): Scan's own /health needs none, but on
+ * Public web a Companion Hub puts its login in front of every path of an app, and sends a request without a token to its
+ * sign-in page (docs/operations/COMPANION_HUB.md, "How the apps reach Scan on a Hub").
  *
  * Only a sign-in kept for this Portal ([origin]) is used: one kept for another (a build pointed at another Portal was
  * installed over this one) is dropped before any of its tokens is sent, whether it opens at launch or later, when the
@@ -225,6 +227,8 @@ class PortalSignIn(
     private val refusing = HashSet<String>()
     /** The Scan servers the account lists that a headset may reach, in the order they are asked ([candidates]). */
     private var candidates: List<FoundApp> = emptyList()
+    /** The sign-in ([accountGeneration]) the Portal listed [candidates] for: no other one's token goes to them. */
+    private var candidatesFor = 0
     /** When none of [candidates] answered: why, for the page, and when they are asked again. */
     private var unanswered: String? = null
     private var nextProbeAtMs = Long.MAX_VALUE
@@ -503,7 +507,7 @@ class PortalSignIn(
 
     /**
      * The Scan server discovery found, once it has answered from this headset in this run: where scans go when no address
-     * is saved, and the only origin the Portal's token is ever sent to (SessionBearer). Null before, and when it did not.
+     * is saved, and the only origin SessionBearer sends the Portal's token to. Null before, and when it did not.
      */
     override fun foundScanServer(): String? = if (kept() != null) confirmed else null
 
@@ -561,9 +565,9 @@ class PortalSignIn(
      * Memory picked when approving), so a Scan server found is the one on that Hub or the person's own.
      *
      * Then it asks the Scan servers a headset may reach ([candidates]: public, then tailnet, then those with no reach) for
-     * GET /health, without a token, and uses the first that answers ([foundScanServer]). When the Portal could not say,
-     * the server kept from before is asked. Blocking: run it on [io]. Returns what is kept afterwards; a failure keeps the
-     * earlier answer.
+     * GET /health, with this sign-in's token ([firstAnswering]), and uses the first that answers ([foundScanServer]). When
+     * the Portal could not say, the server kept from before is asked, which it listed for this sign-in too. Blocking: run it
+     * on [io]. Returns what is kept afterwards; a failure keeps the earlier answer.
      */
     fun discover(): FoundServers? {
         val signIn = accountGeneration
@@ -576,7 +580,7 @@ class PortalSignIn(
             if (signIn != accountGeneration || kept() == null) return null
             val kept = store.foundServers
             val asked = if (scanApps != null) candidates(scanApps, audience) else listOfNotNull(kept?.scan)
-            val answering = asked.firstOrNull { probe(it.url) }
+            val answering = firstAnswering(asked, signIn)
             // Signed out, or in again, while the lists or the probes were out: they are not this sign-in's.
             if (signIn != accountGeneration || kept() == null) return null
             val found = if (scanApps != null || memory != null) {
@@ -593,6 +597,7 @@ class PortalSignIn(
                 if (scanApps != null) discoveryProblem = null
                 confirmed = answering?.url
                 candidates = asked
+                candidatesFor = signIn
                 unanswered = if (answering == null && asked.isNotEmpty()) notAnswering(asked) else null
                 nextProbeAtMs = if (answering == null && asked.isNotEmpty()) clockMs() + REPROBE_MS else Long.MAX_VALUE
             }
@@ -612,18 +617,20 @@ class PortalSignIn(
     /** Asks the listed Scan servers again while none has answered; one round at a time, every [REPROBE_MS], on [probes]. */
     private fun reprobeWhenDue() {
         val asked: List<FoundApp>
-        val signIn = accountGeneration
+        val signIn: Int
         synchronized(lock) {
             val now = clockMs()
             if (probing || confirmed != null || candidates.isEmpty() || now < nextProbeAtMs) return
             probing = true
             nextProbeAtMs = now + REPROBE_MS
             asked = candidates
+            // Not the sign-in of this moment: while [keep] keeps another, these servers are not forgotten yet.
+            signIn = candidatesFor
         }
         probes.execute {
             var answering: FoundApp? = null
             try {
-                answering = asked.firstOrNull { probe(it.url) }
+                answering = firstAnswering(asked, signIn)
             } finally {
                 synchronized(lock) {
                     probing = false
@@ -644,13 +651,33 @@ class PortalSignIn(
     }
 
     /**
-     * True when [server] answers GET /health with 200 and `{"status":"ok"}`, as the Scan server's own health route does
-     * (server/main.ts; open with sign-in on). Sent with the Portal's client, which adds no token, and no redirect is followed.
+     * The first of [servers] that answers GET /health ([probe]), or null. The Portal listed them for the sign-in [signIn]
+     * ([accountGeneration]), so they get that sign-in's access token and no other: its end, and another taking its place,
+     * move the count on before the next token is kept, and once the count has moved no server is asked any more. The token
+     * is renewed first when it is about to run out ([accessToken]). With none to send (it ran out and the Portal cannot be
+     * reached) a server is asked without one, and answers when no login is in front of it.
      */
-    private fun probe(server: String): Boolean {
+    private fun firstAnswering(servers: List<FoundApp>, signIn: Int): FoundApp? {
+        for (server in servers) {
+            val token = accessToken()
+            if (signIn != accountGeneration) return null
+            if (probe(server.url, token)) return server
+        }
+        return null
+    }
+
+    /**
+     * True when [server] answers GET /health with 200 and `{"status":"ok"}`, as the Scan server's own health route does
+     * (server/main.ts; open with sign-in on). [token] goes with it for a login in front of the server, so [server] is one
+     * the Portal listed for the sign-in the token is of. No redirect is followed: a Hub's login answers with one, which is
+     * no answer of the Scan server's.
+     */
+    private fun probe(server: String, token: String?): Boolean {
         val url = server.toHttpUrlOrNull()?.resolve("health") ?: return false
         return try {
-            probeHttp.newCall(Request.Builder().url(url).get().build()).execute().use { response ->
+            val request = Request.Builder().url(url).get()
+            if (token != null) request.header("Authorization", "Bearer $token")
+            probeHttp.newCall(request.build()).execute().use { response ->
                 val json = runCatching { Json.parseToJsonElement(response.body?.string().orEmpty()) }.getOrNull() as? JsonObject
                 response.code == 200 && text(json, "status") == "ok"
             }
@@ -852,6 +879,8 @@ class PortalSignIn(
         synchronized(lock) { if (gen != generation) return }
         keptChecked = true
         accountGeneration++
+        // Before the token is kept: the servers found for the last sign-in are not this one's, so it never goes to them.
+        store.foundServers = null
         store.portalAccount = account
         val kept = kept() != null
         synchronized(lock) {
@@ -871,7 +900,6 @@ class PortalSignIn(
         }
         lastRenewalFor = null
         renewalProblem = null
-        store.foundServers = null
         log("signed in" + if (account.refreshToken != null) " (with a refresh token)" else "")
         try {
             discover()
@@ -1018,7 +1046,10 @@ class PortalSignIn(
     /** A new web-initiated grant is separate from the kept account until the browser bridge finishes. */
     internal class PairedAccount(val account: PortalAccount, val scan: FoundApp)
 
-    /** On the pairing worker. No token can go to the QR host before the Portal itself lists that exact app. */
+    /**
+     * On the pairing worker. No token can go to the QR host before the Portal itself lists that exact app for the new
+     * account, whose token, not the kept sign-in's, then goes with GET /health ([probe]).
+     */
     internal fun checkPair(tokens: JsonObject?, audience: String, target: HttpUrl): PairedAccount? {
         val account = readTokens(tokens, null) ?: return null
         if (account.audience != audience || account.email.isNullOrBlank() || account.email.any { it.isISOControl() }) return null
@@ -1029,7 +1060,7 @@ class PortalSignIn(
         val scan = candidates(parseApps(apps), audience).firstOrNull {
             it.resource == audience && it.url == target.toString()
         } ?: return null
-        return if (probe(scan.url)) PairedAccount(account, scan) else null
+        return if (probe(scan.url, account.accessToken)) PairedAccount(account, scan) else null
     }
 
     /** Called on the panel thread only after whoami and bridge confirmation, with no network work left. */

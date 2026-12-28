@@ -51,7 +51,6 @@ function tailJsonl() {
     console.error(`WebSocket unavailable and no ${JSONL_PATH} to tail — exiting`)
     process.exit(1)
   }
-  console.log(`Falling back to tailing ${JSONL_PATH}`)
   let pos = fs.statSync(JSONL_PATH).size
   fs.watch(JSONL_PATH, () => {
     const size = fs.statSync(JSONL_PATH).size
@@ -64,6 +63,8 @@ function tailJsonl() {
       try { printEntry(JSON.parse(line)) } catch { /* partial line */ }
     }
   })
+  // An observer may append immediately after this signal. Install the watch first.
+  console.log(`Falling back to tailing ${JSONL_PATH}`)
 }
 
 console.log(`Connecting to ${WS_URL}`)

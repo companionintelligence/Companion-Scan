@@ -487,8 +487,9 @@ test.describe('a calibration made offline', () => {
 
       // Not delivered, and not said to be. The phone holds it, and so do its photos; the worker holds neither.
       await expect(page.locator('#status-text')).toContainText('Alignment not synced yet', { timeout: 10_000 })
+      const key = '@' + JSON.stringify([new URL(page.url()).origin, null, null]) + ':' + place.id
       await expect.poll(async () => (await waitingFrames(page)).map((row) => [row.projectId, row.syncState]), { timeout: 15_000 })
-        .toEqual([[place.id, 'failed']])
+        .toEqual([[key, 'failed']])
       expect((await queueKeys(page)).some((key) => key.split('-')[1] === 'place'), 'the worker holds nothing for it').toBe(false)
       const before = (await (await request.get(`/projects/${place.id}`)).json()) as Project
       expect(before.spatialFrame ?? null, 'the server has nothing yet').toBeNull()

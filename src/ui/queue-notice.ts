@@ -33,10 +33,12 @@ import {
   isHeldQueueId,
   isStalledQueueId,
   queueKindOfId,
+  visibleQueueIds,
   type QueueKind,
   type QueueStore,
 } from '../page-upload-queue.ts'
 import { apiUrl, isNativeShell } from '../shared/api-base.ts'
+import { PLACE_ACCESS_ENDED } from '../shared/place-access.ts'
 import { keepRunInNewTab } from '../shared/app-launch.ts'
 import { OVERDUE_ASKED_KEY, UNSAID_DELETED_FRAMES_KEY } from '../shared/storage-keys.ts'
 import { writeStatus, type StatusPriority } from './status-line.ts'
@@ -230,11 +232,14 @@ export async function answerOverdue(ids: readonly string[], answer: 'send' | 'wa
   const now = env.now()
   const asked = readAsked(env.storage())
   try {
+    const store = env.store()
+    ids = await visibleQueueIds(store, ids)
+    if (!ids.length) return
     if (answer === 'delete') {
-      await answerOverdueUploads(env.store(), ids, 'delete')
+      await answerOverdueUploads(store, ids, 'delete')
       for (const id of ids) delete asked[unstalled(id)]
     } else {
-      await answerOverdueUploads(env.store(), ids, 'revive')
+      await answerOverdueUploads(store, ids, 'revive')
       for (const id of ids) asked[unstalled(id)] = now + (answer === 'wait' ? KEEP_WAITING_MS : SEND_NOW_QUIET_MS)
     }
   } catch (error) {
@@ -251,7 +256,8 @@ export async function answerOverdue(ids: readonly string[], answer: 'send' | 'wa
 /** After uploads were deleted by an answer, says again what the queue holds for a sign-in, from its keys alone. */
 async function refreshHeldAfterDelete(deleted: readonly string[]): Promise<void> {
   if (!heldUploads?.count || !deleted.some(isHeldQueueId)) return
-  const held = (await overdueEnvironment.store().keys()).filter(isHeldQueueId)
+  const store = overdueEnvironment.store()
+  const held = await visibleQueueIds(store, (await store.keys()).filter(isHeldQueueId))
   // Which of them are for another server is not in their ids: those that were are taken to be the ones left over.
   const elsewhere = (heldUploads.count ?? 0) - (heldUploads.here ?? 0)
   const here = Math.max(0, held.length - elsewhere)
@@ -372,6 +378,15 @@ function placeBanner(banner: HTMLElement, start: HTMLElement | null): void {
 
 const OVERDUE_BANNER_ID = 'queue-overdue-banner'
 
+// Immediately withdraw old counts and pending confirmation buttons at sign-out.
+globalThis.addEventListener?.(PLACE_ACCESS_ENDED, () => {
+  heldUploads = heldFrames = undefined
+  closedBanner = ''
+  signingInUntil = 0
+  globalThis.document?.getElementById?.(HELD_BANNER_ID)?.remove()
+  globalThis.document?.getElementById?.(OVERDUE_BANNER_ID)?.remove()
+})
+
 /**
  * The question about uploads that waited too long: what they are, and Send now, Keep waiting, Delete. Where the held
  * banner sits, in its look; over the editor it goes below that banner when there is one.
@@ -432,7 +447,24 @@ function showOverdueBanner(message: QueueMessage): void {
   placeBanner(banner, start)
 }
 
-/** The sign-in this build uses: the system browser in an app, the server's sign-in page in a browser. */
+/**
+ * Starts an app's sign-in: the server's own, which opens in the system browser and answers true. Where a login in front of
+ * the server, as a Companion Hub's, turns that one away, it is the Companion Account's, in its window over this page.
+ */
+async function signInFromApp(): Promise<boolean> {
+  // Loaded on the tap: shell-sign-in wraps the page's fetch as it loads, which is not something a notice should do.
+  const [{ beginShellSignIn }, { otherSignIns }] = await Promise.all([import('../shared/shell-sign-in.ts'), import('./scan-pair.ts')])
+  if ((await otherSignIns(undefined, 3000)).server) {
+    await beginShellSignIn()
+    return true
+  }
+  const { openPortalSignIn } = await import('./portal-sign-in-dialog.ts')
+  // Approved on another device, it brings nobody back to this page (startedSignIn), so the uploads are tried from here.
+  openPortalSignIn({ onChange: () => { globalThis.dispatchEvent(new Event(RETRY_HELD_EVENT)) } })
+  return false
+}
+
+/** The sign-in this build uses: signInFromApp() in an app, the server's sign-in page in a browser. */
 function signInControl(): HTMLElement {
   if (isNativeShell()) {
     const button = document.createElement('button')
@@ -441,13 +473,10 @@ function signInControl(): HTMLElement {
     button.textContent = 'Sign in'
     button.addEventListener('click', () => {
       startedSignIn()
-      // Loaded on the tap: that module wraps the page's fetch as it loads, which is not something a notice should do.
-      void import('../shared/shell-sign-in.ts')
-        .then(({ beginShellSignIn }) => beginShellSignIn())
-        .then(() => { button.textContent = 'Continue in your browser' }, (error: unknown) => {
-          console.warn('[queue] sign-in could not start:', error)
-          button.textContent = 'Sign-in failed. Try again.'
-        })
+      void signInFromApp().then((inBrowser) => { if (inBrowser) button.textContent = 'Continue in your browser' }, (error: unknown) => {
+        console.warn('[queue] sign-in could not start:', error)
+        button.textContent = 'Sign-in failed. Try again.'
+      })
     })
     return button
   }
@@ -482,6 +511,12 @@ function startedSignIn(): void {
   })
 }
 
+/** Home already has its own line while the scanner is waiting for its writer lock
+ * and the camera status line has not mounted yet. */
+function homeDeletionLine(): HTMLElement | null {
+  return document.getElementById('start-screen') ? document.getElementById('upload-video-progress') : null
+}
+
 /**
  * Frames kept from before the app was last opened have been deleted: says so. A page with no status line (the editor,
  * the agent setup, the VR editor) keeps the count for the next one that has, so that it is said once and not lost.
@@ -492,7 +527,7 @@ export function sayFramesFromBeforeLaunch(count: number): void {
   try {
     total += Number(localStorage.getItem(UNSAID_DELETED_FRAMES_KEY)) || 0
     if (total === 0) return
-    if (!document.getElementById('status-text')) {
+    if (!document.getElementById('status-text') && !homeDeletionLine()) {
       localStorage.setItem(UNSAID_DELETED_FRAMES_KEY, String(total))
       return
     }
@@ -527,9 +562,7 @@ export function showQueueNotice(message: QueueMessage): void {
   if (lines.status !== undefined) {
     writeStatus(document.getElementById('status-text'), lines.status, lines.priority)
     // Frames are let go of as the page loads, and the start screen covers the status line: its own line says it too.
-    const start = message.type === 'frames-dropped' && document.getElementById('start-screen')
-      ? document.getElementById('upload-video-progress')
-      : null
+    const start = message.type === 'frames-dropped' ? homeDeletionLine() : null
     if (start) start.textContent = lines.status
   }
 }
