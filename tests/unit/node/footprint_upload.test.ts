@@ -674,9 +674,12 @@ test("a room's Download waits for the server to have the scan's 3D file, which a
     delete (globalThis as { window?: unknown }).window
   }
   // Someone who can only look has nothing in More until there is a file to download.
-  const hidden = async (model: RoomModel): Promise<boolean> => ((await roomPage({ model, canEdit: false })).at('room-page-more') as unknown as { hidden: boolean }).hidden
-  assert.equal(await hidden(video), true)
-  assert.equal(await hidden(made), false)
+  const hidden = async (model: RoomModel): Promise<boolean[]> => {
+    const { at, fakeDoc } = await roomPage({ model, canEdit: false })
+    return [at('room-page-more'), fakeDoc.body.querySelector('#room-page-scans .fp-bar-btn')].map((more) => (more as unknown as { hidden: boolean }).hidden)
+  }
+  assert.deepEqual(await hidden(video), [true, true], "the room's More and the scan's")
+  assert.deepEqual(await hidden(made), [false, false])
 })
 
 test('the page of a shape-only room shows its photo in place of a plan, names nothing and puts Scan again at the foot', async () => {

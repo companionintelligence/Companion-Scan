@@ -74,8 +74,11 @@ export async function downloadFile(doc: Document, path: string, options: Downloa
   const waiting = say({ message: DOWNLOAD_COPY.preparing, stays: true, action: { label: SHARE_COPY.cancel, run: () => stop.abort() } })
   const most = isCapacitorShell() ? MOST_SHARED_BYTES : MOST_SAVED_BYTES
   const failed = async (status: number): Promise<void> => {
-    const said = status === 404 && options.missing ? options.missing : await failureText(status, status ? fileFailed(server) : cantReach(server))
-    say({ message: status === 401 ? signInAsked() : said, kind: 'err' })
+    // A 401 is said as it is, with no check of the server first.
+    const said = status === 401 ? signInAsked()
+      : status === 404 && options.missing ? options.missing
+      : await failureText(status, status ? fileFailed(server) : cantReach(server))
+    say({ message: said, kind: 'err' })
   }
   try {
     const file = await readFile(addAccessToken(path, memberToken(path, options.token)), most, stop.signal)

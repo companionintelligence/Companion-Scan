@@ -9506,6 +9506,9 @@ async function refreshScanStatus(scanId: string): Promise<void> {
     if (gen !== worldGen || !scan || !now || scan.status === now.status) return
     scan.status = now.status
     scheduleScanHealth()
+    // The room's More offers Download by this status (scanFileReady). The jobs read beside this one may have drawn the
+    // panel before it came. An open menu is left as it is (home-panel.ts).
+    homePanel?.refresh()
   } catch { /* the checklist keeps what it last read */ }
 }
 
