@@ -56,6 +56,19 @@ crop, registration, mask and capacity guards.
   a requested label, an unused slot and at most one selected crop per
   photo. CUDA can stage up to two crops before the masks determine which
   side to inspect.
+- A row of overhead cabinets can obscure the adjacent full-height cupboard
+  in a detector crop. The worker can start the crop below the top row. It
+  still requires a tall, distinct mask next to the refrigerator in the
+  original photo. A `detail:cabinet` result stays in photo review and
+  cannot count as a second unit. The [cabinet and contrast
+  tests](../../tests/unit/python/test_mask_recovery.py) exercise both the
+  pre-segmentation and post-segmentation paths.
+- When a small, weak towel detection appears near bathroom fixtures, the
+  worker can check for competing interpretations. A closely matched box for
+  a scale, bath mat, soap dish or bottle can flag `needs-another-view` if
+  the towel lacks corroboration. The original outline is preserved and no
+  competing label is added. This reuses the single context query budget.
+  Positive searches take priority. A real folded towel may need another shot.
 - A path or opening can have a more specific label in other photographs.
   The worker keeps the local outline and the original label under
   `alternative` if two distinct photos support the same interpretation
@@ -118,6 +131,23 @@ transfer and Hub queue time are excluded. The extra crops cost compute.
 Measure whole jobs on the intended pool before enabling this for every scan.
 
 ## Audit gains across two recovery runs
+
+To regenerate one side of the comparison, run this command in each checkout
+using the same source media, Python environment and accelerator. Point
+`$RUN` at a fresh folder outside the repository. The [rehearsal
+tests](../../tests/unit/python/test_field_rehearsals.py) check scene-local
+feature reuse and separate result snapshots.
+
+~~~sh
+python scripts/rehearse_field.py "$MEDIA" "$RUN" --recover-focus --device mps
+~~~
+
+The [runner](../../scripts/rehearse_field.py) renders the five views and
+runs fresh focused detection, retaining `initial.json` before recovery and
+`focus.json` afterward. It skips the broad pass. Both models have to fit
+in memory. Compare `focus.json` from one revision with `focus.json` from
+another, using either run's input folders as `$FIELD`. A queued CUDA job
+uses a different model staging order and needs its own checks.
 
 The [paired scorer](../../tests/support/compare_field_recovery.py) compares two
 complete focused passes on the same device backend. Give it the
