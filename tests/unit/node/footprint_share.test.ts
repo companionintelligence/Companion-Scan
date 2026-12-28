@@ -14,10 +14,10 @@ import {
   downloadFiles, helperLink, jobWatcher, keysInForce, linkMember, linkToken, placeWorld, queueFullWaitMs, roleLink, serverBase, stoppedKeys,
   WATCH_MISSES, type PlaceShare, type WatchedJob,
 } from '../../../src/project/share-model.ts'
-import { downloadFile } from '../../../src/shared/download-file.ts'
 import { helperPlace, placeSearch } from '../../../src/shared/place-link.ts'
 import { shareText, type ShareEnv } from '../../../src/shared/share-text.ts'
 import { contextText } from '../../../src/ui/fp/camera-copy.ts'
+import { downloadFile } from '../../../src/ui/fp/download-file.ts'
 import * as words from '../../../src/ui/fp/share-copy.ts'
 import type { WorldJob, WorldMember, WorldProject } from '../../../src/world/types.ts'
 
@@ -66,6 +66,15 @@ test('A30: the page\'s words are the design\'s', () => {
   assert.equal(words.ownerOnly('Home'), 'Only Home\'s owner can turn keys off. Each key stops on its end date.')
   // Where sign-in is off, nothing gives anyone the owner's link, so the line names sign-in instead of an owner.
   assert.equal(words.keysNeedSignIn('beta-red'), 'Turning keys off needs sign-in, which is off on beta-red. Each key stops on its end date.')
+  // A key made there with the editor link is turned off with that link (server/world/world_members.ts, `revokeMember`).
+  assert.equal(words.keysNeedSignIn('beta-red', true), 'Turning keys off needs sign-in, which is off on beta-red. Each key stops on its end date. It also stops if the editor link is turned off.')
+})
+
+test('turning off the editor link says the keys made with it stop too; the other links make no keys', () => {
+  for (const role of ['viewer', 'commenter'] as const) {
+    assert.equal(words.turnOffLinkBody('Home', role), 'Anyone with the link now loses access to Home. You can copy a new one.')
+  }
+  assert.equal(words.turnOffLinkBody('Home', 'editor'), 'Anyone with the link now loses access to Home. Keys made with this link stop working too. You can copy a new one.')
 })
 
 test('Memory not connected says where it gets connected: the Hub, the server\'s two settings, or who set the server up', () => {

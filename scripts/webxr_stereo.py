@@ -100,6 +100,18 @@ def load(folder, indices, rows=None):
     return selected, images
 
 
+def repeating_detail(rectified, search):
+    """Detect a distant copy of the dominant texture along the disparity search."""
+    # Sample at most 64 rows. Compare horizontal gradients so that a constant
+    # background and a common exposure offset cannot manufacture a peak.
+    sample = rectified[::(len(rectified)+63)//64]
+    gx = cv2.Sobel(sample, cv2.CV_32F, 1, 0, ksize=1, scale=.5)
+    # Equal overlap for every shift. A peak has to return after a real dip:
+    # a broad, smooth edge correlates with its neighbours but does not repeat.
+    scores = cv2.matchTemplate(gx, gx[:, :-search], cv2.TM_CCORR_NORMED)[0]
+    return bool(np.any((scores[4:] >= .8) & (np.minimum.accumulate(scores)[4:] < .55)))
+
+
 def stereo(anchor, mate, a, b):
     """One signed baseline. Return strong seeds and all candidates in the anchor image."""
     require(a.shape == b.shape, 'Mismatched dimensions')
@@ -122,6 +134,10 @@ def stereo(anchor, mate, a, b):
 
     u, v = rectify(a, k, left, p), rectify(b, lens, right, q)
     n = min(192, w // 64 * 16)
+    # A reciprocal search and even both baselines can lock onto the same
+    # wrong repetition. Refuse the sweep before any plane-recovery path.
+    if repeating_detail(u, n):
+        raise NoSupport('Repeating horizontal detail makes stereo depth ambiguous')
     matcher = cv2.StereoSGBM_create(0, n, 5, P1=200, P2=800, uniquenessRatio=12,
                                     speckleWindowSize=70, speckleRange=2, disp12MaxDiff=1,
                                     mode=cv2.STEREO_SGBM_MODE_SGBM_3WAY)

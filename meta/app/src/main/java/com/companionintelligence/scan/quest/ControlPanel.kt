@@ -2937,7 +2937,8 @@ class ControlPanel(
         column.addView(scan, ui.rowParams(Dimen.BUTTON, top = Dimen.GAP))
         val phoneChoice = LinearLayout(ui.context).apply {
             orientation = LinearLayout.VERTICAL
-            addView(ui.section("No computer?"))
+            // A Hub's own login turns a QR and a code away (WebPairing.LOGIN_IN_FRONT), so this says who should skip them.
+            addView(ui.section("Scan server on a Companion Hub, or no computer?"))
             addView(ui.text("Show a Companion Account code here and approve it on your phone.", Type.SMALL, Theme.BODY))
         }
         val phone = ui.button("Use phone", PanelIcon.ACCOUNT) {

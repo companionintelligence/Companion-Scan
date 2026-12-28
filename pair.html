@@ -27,10 +27,13 @@
         <a href="/pair.html?mode=portal" id="portal-mode" hidden>CI-Portal</a>
       </nav>
       <div id="steps" hidden>
-        <p><strong>Keep this tab open.</strong> Leaving this page, switching methods or getting a new code cancels this one.</p>
+        <p id="guarded" hidden>Another login guards this server, as on a Companion Hub. A QR code doesn't get an app past it.</p>
+        <p id="keep"><strong>Keep this tab open.</strong> Leaving this page, switching methods or getting a new code cancels this one.</p>
         <ol>
-          <li>On a phone open Companion Scan and choose <strong>Scan sign-in QR</strong>. On Quest open Scan for Quest and choose <strong>Scan QR</strong>.</li>
-          <li>On PICO, Android XR or XREAL open <strong>Scan WebXR</strong> and choose <strong>Enter code or scan QR</strong>. Use the server address and eight letters. No camera needed. If available, you can choose <strong>Scan QR code</strong> instead.</li>
+          <li id="by-account" hidden>On a phone open Companion Scan and choose <strong>Sign in with Companion Account</strong>. Choose the same in Scan WebXR on a headset. On Quest open Scan for Quest and choose <strong>Use phone</strong>.</li>
+          <li id="by-letters" hidden>In another browser open this server and sign in at its login. Then choose <strong>Enter sign-in code</strong> in <strong>Settings</strong> and type the letters shown here.</li>
+          <li id="by-qr">On a phone open Companion Scan and choose <strong>Scan sign-in QR</strong>. On Quest open Scan for Quest and choose <strong>Scan QR</strong>.</li>
+          <li id="by-webxr">On PICO, Android XR or XREAL open <strong>Scan WebXR</strong> and choose <strong>Enter code or scan QR</strong>. Use the server address and eight letters. No camera needed. If available, you can choose <strong>Scan QR code</strong> instead.</li>
           <li id="confirmation">Compare the six digits on both screens. If they match, approve here.</li>
         </ol>
       </div>
@@ -48,7 +51,7 @@
         <span id="qr-size">Enlarge QR code</span>
       </button>
       <div id="alternative">
-        <span>Or type these letters on your phone or headset</span>
+        <span id="letters-for">Or type these letters on your phone or headset</span>
         <strong id="fallback"></strong>
       </div>
     </aside>

@@ -21,10 +21,22 @@
  *
  * Run: npx playwright test --project=chromium-mock mock-project-store-upgrade
  */
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { ONBOARDING_KEY } from '../src/shared/storage-keys'
 
 const DB_NAME = 'ci-xr-projects'
+
+// The start button can become available before ProjectStore.open() finishes.
+// Opening the older DB ourselves in that window can even block the upgrade.
+// Observe its version without creating, upgrading or holding a connection.
+async function bootAndWaitForUpgrade(page: Page): Promise<void> {
+  await page.goto('/?mock=xr8')
+  await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
+  await expect.poll(
+    () => page.evaluate(async name => (await indexedDB.databases()).find(entry => entry.name === name)?.version, DB_NAME),
+    { timeout: 30_000, message: 'the app upgrades ci-xr-projects to v4' },
+  ).toBe(4)
+}
 
 /** A Place and a scan as v1 wrote them — the records that must survive. */
 const V1_PROJECT = {
@@ -92,13 +104,7 @@ test.describe('ci-xr-projects v1 → v4', () => {
 
     // Boot the app. `ProjectStore.open()` runs during startup and is what
     // performs the upgrade.
-    await page.goto('/?mock=xr8')
-    await page.locator('#start-ar-btn').waitFor({ state: 'attached', timeout: 30_000 })
-    await page.waitForFunction(
-      () => !(document.getElementById('start-ar-btn') as HTMLButtonElement | null)?.disabled,
-      null,
-      { timeout: 30_000 },
-    )
+    await bootAndWaitForUpgrade(page)
 
     const after = await page.evaluate(async (dbName) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -210,13 +216,7 @@ test.describe('ci-xr-projects v2 → v4', () => {
     }, { dbName: DB_NAME, project, scan: V1_SCAN, photoBytes })
     expect(seeded, 'fixture must really be at v2').toBe(2)
 
-    await page.goto('/?mock=xr8')
-    await page.locator('#start-ar-btn').waitFor({ state: 'attached', timeout: 30_000 })
-    await page.waitForFunction(
-      () => !(document.getElementById('start-ar-btn') as HTMLButtonElement | null)?.disabled,
-      null,
-      { timeout: 30_000 },
-    )
+    await bootAndWaitForUpgrade(page)
 
     const after = await page.evaluate(async (dbName) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -317,13 +317,7 @@ test.describe('ci-xr-projects v3 → v4', () => {
     }, { dbName: DB_NAME, project: V1_PROJECT, scan: V1_SCAN, photoBytes, waiting })
     expect(seeded, 'fixture must really be at v3').toBe(3)
 
-    await page.goto('/?mock=xr8')
-    await page.locator('#start-ar-btn').waitFor({ state: 'attached', timeout: 30_000 })
-    await page.waitForFunction(
-      () => !(document.getElementById('start-ar-btn') as HTMLButtonElement | null)?.disabled,
-      null,
-      { timeout: 30_000 },
-    )
+    await bootAndWaitForUpgrade(page)
 
     const after = await page.evaluate(async (dbName) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -359,4 +353,28 @@ test.describe('ci-xr-projects v3 → v4', () => {
     expect(after.waiting, 'the frame still waiting').toEqual(waiting)
     expect(after.thingsKeyPath).toBe('projectId')
   })
+})
+
+test('a late transaction abort is not a save and a forced close permits a retry', async ({ page }) => {
+  await page.goto('/camera-check.html')
+  const result = await page.evaluate(async () => {
+    const url = '/src/project/project-store.ts'
+    const { ProjectStore } = await import(/* @vite-ignore */ url) as typeof import('../src/project/project-store.ts')
+    const store = new ProjectStore()
+    await store.open()
+    const original = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args: Parameters<typeof original>) {
+      const req = original.apply(this, args)
+      req.addEventListener('success', () => this.transaction.abort())
+      return req
+    }
+    const aborted = await store.createProject('Incomplete').then(() => false, () => true)
+    IDBObjectStore.prototype.put = original
+    const db = (store as unknown as { db: IDBDatabase }).db
+    db.close()
+    db.dispatchEvent(new Event('close'))
+    const restored = await store.createProject('Kept').then(record => store.getProject(record.projectId)).catch(() => null)
+    return { aborted, restored: restored?.name }
+  })
+  expect(result).toEqual({ aborted: true, restored: 'Kept' })
 })

@@ -198,7 +198,7 @@ test('A33: one card at a time, the first that is true', () => {
   assert.deepEqual(problem({ failure: down, check: 'not-scan' }), { kind: 'wrong-server' })
   assert.deepEqual(problem({ failure: down, check: 'not-scan', addressCanChange: false }), { kind: 'not-answering', status: null, lastAnswerAt: null }, 'a browser has no address to check')
   assert.deepEqual(problem({ failure: down, check: 'redirected', lastAnswerAt: 5, waiting: 3 }), { kind: 'sign-in', redirected: true }, 'a Hub\'s login is in front of it, and it won\'t answer again by itself')
-  assert.deepEqual(problem({ failure: down, check: 'redirected', addressCanChange: false }), { kind: 'not-answering', status: null, lastAnswerAt: null }, 'a browser\'s page came through that login')
+  assert.deepEqual(problem({ failure: down, check: 'redirected', addressCanChange: false }), { kind: 'sign-in', redirected: true }, 'a browser asks with that login\'s cookie, so its session there has ended')
   assert.deepEqual(problem({ failure: { status: 503 }, check: 'ok' }), { kind: 'not-answering', status: 503, lastAnswerAt: null }, 'up and it can\'t list the places')
   assert.deepEqual(problem({ failure: down, online: false, check: null, waiting: 3 }), { kind: 'offline' })
   assert.deepEqual(problem({ online: false }), { kind: 'offline' }, 'the places were read before the phone went offline')
@@ -209,6 +209,8 @@ test('A33: one card at a time, the first that is true', () => {
 test('A33: a site that answers 404 and never had a server has none. A server that is away is only away', () => {
   const site: Partial<ServerReading> = { failure: { status: 404 }, check: 'not-scan', addressCanChange: false }
   assert.deepEqual(problem(site), { kind: 'site-without-server' })
+  assert.deepEqual(problem({ ...site, failure: { status: 405 } }), { kind: 'site-without-server' })
+  assert.deepEqual(problem({ ...site, failure: { status: 405 }, lastAnswerAt: 5 }), { kind: 'not-answering', status: 405, lastAnswerAt: 5 })
   assert.deepEqual(problem({ ...site, waiting: 2 }), { kind: 'site-without-server' }, 'nothing sends from here')
   // A Hub's proxy answers 404 for the app while it restarts. Its page is still open, or kept by the service worker.
   assert.deepEqual(problem({ ...site, lastAnswerAt: 5 }), { kind: 'not-answering', status: 404, lastAnswerAt: 5 })
@@ -223,6 +225,7 @@ test('A33: a 404 for the places is not the server\'s own answer. Every other one
   assert.equal(serverAnswered({ status: 401 }), true)
   assert.equal(serverAnswered({ status: 503 }), true)
   assert.equal(serverAnswered({ status: 404 }), false)
+  assert.equal(serverAnswered({ status: 405 }), false)
   assert.equal(serverAnswered({ status: null }), false)
 })
 

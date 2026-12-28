@@ -9,6 +9,7 @@
  */
 import { test, expect, type FileChooser, type Page, type Route } from '@playwright/test'
 import { ROOM_COPY } from '../src/ui/fp/room-copy'
+import { PLACE_ACCESS_ENDED } from '../src/shared/place-access'
 import { FILM_COPY, UPLOAD_COPY, UPLOAD_KIND_COPY } from '../src/ui/fp/upload-copy'
 
 test.use({
@@ -264,6 +265,21 @@ test.describe('Video and Photos', () => {
     await expect(page.locator('#home-place-meta')).toBeVisible()
   })
 
+  test('an offline video cannot follow the next account when connectivity returns', async ({ page, context }) => {
+    const state = await scanServer(page)
+    await openWay(page, 'video')
+    await choose(page, VIDEO)
+    await nameRoom(page, 'Kitchen')
+    await context.setOffline(true)
+    await page.locator('#upload-send').click()
+    await expect(page.locator('#upload-waiting')).toBeVisible()
+    await page.evaluate((event) => window.dispatchEvent(new Event(event)), PLACE_ACCESS_ENDED)
+    await expect(page.locator('#upload')).toHaveCount(0)
+    await context.setOffline(false)
+    await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(true)
+    expect(state.bodies).toHaveLength(0)
+  })
+
   test('offline it waits and it sends by itself once the phone is back online', async ({ page, context }) => {
     const state = await scanServer(page)
     await openWay(page, 'video')
@@ -318,6 +334,8 @@ test.describe('Video and Photos', () => {
   })
 
   test('on a page that isn\'t secure the places are never read: a video goes without one and Tripod opens too', async ({ page }) => {
+    await page.route('**/authenticate/whoami', route => route.fulfill({ status: 404, json: {} }))
+    await page.route('**/authenticate/status', route => route.fulfill({ json: { enabled: false } }))
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(String(error)))
     await page.addInitScript(() => Object.defineProperty(window, 'isSecureContext', { value: false }))
