@@ -2134,6 +2134,8 @@ async function main() {
       // photograph. Null only when capture.capture() itself threw, in which
       // case there is no frame to keep. Status is set synchronously, so the
       // record is correct before the HUD copy below runs.
+      // Whether this frame's image went just now, as too dark or too shiny to read: no line below may say it was kept.
+      let frameDropped = false
       if (pendingCaptureId) {
         const id = pendingCaptureId
         if (stillThisCapture(id)) await store.markCaptureFailed(id, e instanceof Error ? e.message : String(e))
@@ -2145,9 +2147,9 @@ async function main() {
         // captured during a server outage is discarded too. That is the intended
         // trade: an unreadable frame is not worth 140 KB of a user's quota.
         if (frameQuality) {
-          await frameQuality
+          frameDropped = (await frameQuality
             .then((q) => (isFrameUnusable(q) && stillThisCapture(id) ? store.discardFrame(id, 'quality') : undefined))
-            .catch(() => { /* frame could not be analysed — doubt keeps the photograph */ })
+            .catch(() => { /* frame could not be analysed — doubt keeps the photograph */ })) === true
         }
       }
       if (!report()) return
@@ -2164,8 +2166,11 @@ async function main() {
             // In a phone app with no server, or on a site that runs none (a 404), this is expected: the photo is kept, and
             // nothing is wrong. Sticky, because the refusal comes at once, inside the hold of this capture's own "Capturing…".
             // A 405 is such a site too (src/inference/server.ts). Any status here is the site's own answer.
-            if (appHasNoServer() || staticScanSite() || e.status !== undefined) overlay.setStatus('✓ Photo kept on this phone\n• Naming objects needs a Scan server', 'sticky')
-            else overlay.setStatus('✕ No Scan server set\n• Add it in the Place Scan Editor', 'sticky')
+            if (appHasNoServer() || staticScanSite() || e.status !== undefined) {
+              // A frame too dark or too shiny to read was dropped above. Its own line ("Low light", "Reflective surface")
+              // stays up, and nothing says it was kept.
+              if (!frameDropped) overlay.setStatus('✓ Photo kept on this phone\n• Naming objects needs a Scan server', 'sticky')
+            } else overlay.setStatus('✕ No Scan server set\n• Add it in the Place Scan Editor', 'sticky')
             break
           case 'timeout':
             overlay.setStatus('✕ Server timed out\n• Try again, or move closer', 'sticky')

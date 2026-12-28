@@ -12,7 +12,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { FIRST_ROOM_COPY } from '../src/ui/fp/first-run'
 import { SERVER_PROBLEM_COPY, serverProblemText } from '../src/ui/fp/problem-copy'
 import { SETTINGS_COPY } from '../src/ui/fp/settings-copy'
-import { KEYFRAME_CONSENT_KEY, ONBOARDING_KEY, SCAN_OUTBOX_DB_NAME, SERVER_ANSWERED_KEY } from '../src/shared/storage-keys'
+import { KEYFRAME_CONSENT_KEY, ONBOARDING_KEY, SCAN_DB_NAME, SCAN_OUTBOX_DB_NAME, SERVER_ANSWERED_KEY } from '../src/shared/storage-keys'
 import { saveWalk } from './support/finish.ts'
 
 test.use({
@@ -46,6 +46,21 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 const card = (page: Page) => page.locator('.fp-home-banner')
+
+/** How many of the walk's photos kept only their record: the image was dropped as too dark or too shiny to read. */
+const droppedPhotos = (page: Page) => page.evaluate((name) => new Promise<number>((resolve, reject) => {
+  const open = indexedDB.open(name)
+  open.onerror = () => reject(open.error)
+  open.onsuccess = () => {
+    const db = open.result
+    const rows = db.transaction('captures').objectStore('captures').getAll()
+    rows.onerror = () => { db.close(); reject(rows.error) }
+    rows.onsuccess = () => {
+      db.close()
+      resolve((rows.result as Array<{ frameDropped?: string }>).filter((row) => row.frameDropped === 'quality').length)
+    }
+  }
+}), SCAN_DB_NAME)
 
 async function startLocalWalk(page: Page): Promise<string[]> {
   const asked = await staticSite(page, 404)
@@ -129,8 +144,11 @@ for (const status of [404, 405]) test.describe('a site without a server · ' + s
       (JSON.parse(localStorage.getItem(consent!) ?? 'null') as { state?: string } | null)?.state, localStorage.getItem(onboarded!),
     ], [KEYFRAME_CONSENT_KEY, ONBOARDING_KEY])
     expect(kept, 'photos for 3D are a no, so the walk does not ask either').toEqual(['withdrawn', '1'])
-    // Each photo stays on the phone: there is nothing to try again.
-    await expect(page.locator('.fp-toast-msg', { hasText: 'Photo kept on this phone' })).toBeVisible({ timeout: 30_000 })
+    // The test camera's room reads as a reflective surface, so the phone drops each photo's image and keeps its record.
+    // The quality line says why. Nothing says the photo was kept, and there is nothing to try again.
+    await expect.poll(() => droppedPhotos(page), { timeout: 30_000 }).toBeGreaterThan(1)
+    await expect(page.locator('.fp-cam-status')).toContainText('Reflective surface')
+    await expect(page.getByText('Photo kept on this phone')).toHaveCount(0)
     await expect(page.getByText('Capture failed')).toHaveCount(0)
     await shot(page, 'camera')
 

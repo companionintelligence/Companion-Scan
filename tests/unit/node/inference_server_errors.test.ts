@@ -86,7 +86,16 @@ test('a 405 is a site that runs no Scan server too, as Cloudflare Pages refuses 
 test('the walk says a photo is kept on this phone for every site with no Scan server, not "Capture failed"', () => {
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
   const noServer = main.slice(main.indexOf("case 'no-server':"), main.indexOf("case 'timeout':"))
-  assert.match(noServer, /if \(appHasNoServer\(\) \|\| staticScanSite\(\) \|\| e\.status !== undefined\) overlay\.setStatus\('✓ Photo kept on this phone/)
+  assert.match(noServer, /if \(appHasNoServer\(\) \|\| staticScanSite\(\) \|\| e\.status !== undefined\) \{[^}]*if \(!frameDropped\) overlay\.setStatus\('✓ Photo kept on this phone/)
+})
+
+test('a photo dropped as too dark or too shiny on a site with no Scan server is not said to be kept on this phone', () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  const failed = main.slice(main.indexOf('async function captureFailed('), main.indexOf("case 'timeout':"))
+  // The image goes when the quality check flags the frame (discardFrame answers true): that answer is what the line reads.
+  assert.match(failed, /frameDropped = \(await frameQuality\s*\.then\(\(q\) => \(isFrameUnusable\(q\) && stillThisCapture\(id\) \? store\.discardFrame\(id, 'quality'\) : undefined\)\)/)
+  assert.match(failed, /\.catch\(\(\) => \{[^}]*\}\)\) === true/)
+  assert.ok(failed.indexOf('frameDropped = (await frameQuality') < failed.indexOf('if (!frameDropped)'), 'read before the line is chosen')
 })
 
 /** The page as a native shell has it: Capacitor's bridge, and what the person saved on the device. */
