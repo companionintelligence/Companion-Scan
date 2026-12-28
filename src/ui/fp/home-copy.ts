@@ -28,6 +28,8 @@ export const HOME_COPY = {
   scanRoom: 'Scan a room',
   useTripod: 'Use a tripod',
   noLiveScanning: 'This phone can\'t scan as you walk',
+  // A computer's, in the words of the page that sent it back to Home (cantStartWords in ./problem-copy.ts).
+  noLiveHere: 'Live scanning isn’t available here',
   // Why, over a plain http link: the page isn't secure, so the camera can't open on any phone. The same words as the
   // start screen's verdict for that page (`probeVerdict`, src/ar/preflight.ts).
   needsHttps: 'Camera and AR need HTTPS. Ask for the https:// link.',

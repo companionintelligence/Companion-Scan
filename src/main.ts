@@ -224,7 +224,7 @@ import { installKeyboardAvoidance } from './ui/keyboard'
 import { checkServer, loginAsks } from './ui/server-setting.ts'
 import { headsetImportsOnly } from './shared/pico.ts'
 import { appShell, headsetGuidance, isComputerBrowser, isPicoHeadset, picoBrowserUrl } from './ui/platform-advice.ts'
-import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, TRIPOD_SEEN_KEY, UPLOADED_TAGS_KEY, WALK_ENDED_SESSION_KEY } from './shared/storage-keys'
+import { AUTO_CAPTURE_KEY, NO_LIVE_HERE_SESSION_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, TRIPOD_SEEN_KEY, UPLOADED_TAGS_KEY, WALK_ENDED_SESSION_KEY } from './shared/storage-keys'
 import { foldedTagScans, keptFactsLine, sendTagEdit, tagEditOf, UploadedTags, type TagChange, type TagEditSender } from './scene/uploaded-tags.ts'
 import { hasDebugFlag } from './shared/debug-flags'
 import { formatPoseDelta, poseDelta } from './capture/pose-delta'
@@ -362,6 +362,11 @@ let cantStart: PageHandle | null = null
 const startTried: StartTried = { native: null, browser: false }
 /** An AR runtime was started here and failed. It can't be started twice, so the next walk begins on a page loaded again. */
 let startSpent = false
+/**
+ * A computer's browser that offers no immersive-ar session, as section 3 of main() finds. A walk is scanned on a phone, so
+ * once one of these has said "Live scanning isn't available here" it is held to that for the visit (NO_LIVE_HERE_SESSION_KEY).
+ */
+let computerBrowser = false
 /** What the address asked to open first (src/shared/open-first.ts), taken off it as the page loads. */
 const openFirst = takeOpenFirst()
 
@@ -1726,6 +1731,8 @@ async function main() {
   // isSessionSupported() is only trustworthy in the negative (probeVerdict): a yes is a reason to try WebXR first, and
   // the hand-over to 8th Wall covers the browser that says yes and then cannot.
   const immersiveArAdvertised = nativeActive ? false : await isImmersiveARSupported()
+  // A browser that offers an immersive-ar session is a phone or tablet whose desktop-site user agent reads as a computer.
+  computerBrowser = !immersiveArAdvertised && isComputerBrowser(document)
 
   if (nativeActive && nativeProbe) {
     // The chosen Place names the map the session starts from (a Place's world is `project-<id>`, as the server and the
@@ -1807,8 +1814,9 @@ async function main() {
     }
     provider = webRuntime
     // A computer's browser can load an engine and still give no walk: Home says to scan on a phone. Scan a room stays
-    // for a second try, as the device is not marked. The page that says a walk didn't start goes back to Home by loading
-    // the page again, so the line is written as the page loads, not when that page opens.
+    // for a second try until a walk has said live scanning isn't available here (section 3b). The page that says a walk
+    // didn't start goes back to Home by loading the page again, so the line is written as the page loads, not when that
+    // page opens.
     if (isComputerBrowser(document)) showPhoneAdvice()
   }
 
@@ -1851,6 +1859,11 @@ async function main() {
     // readers — deviceFromProbe() is where the reading happens, so the rule that
     // an advertised AR session is not a proven one lives in one tested place.
     setCaptureDevice(deviceFromProbe(probeEnv))
+    // A computer that has said "Live scanning isn't available here" in this tab is held to it, as a phone whose walk
+    // failed is: Home pins Use a tripod and sets Whole home and Object apart. That page went back to Home by loading the
+    // page again, so the mark is read here, after the probe it overrules. A phone or headset is not held to it, since a
+    // slow start there can work on a second try. A walk the address asked for (Try again, Scan again) still goes on.
+    if (computerBrowser && !startPressed && noLiveHereSaid()) setStartButtonState('unavailable')
   }
   // The start screen now says what the probe found. Onboarding opens before the probe (F-14), so for that moment the
   // screen reads every path as unknown; a test that measures the screen waits for this marker to read it settled.
@@ -5880,6 +5893,8 @@ function applyPreflightVerdict(
     const page = cantStart
     cantStart = null
     page?.close()
+    // A computer that tracks can walk after all.
+    rememberNoLiveHere(false)
     return
   }
   // 'sticky' because this is the answer to "why is nothing happening" and it
@@ -5915,6 +5930,8 @@ function showPhoneAdvice(): void {
  */
 function showCantStart(problem: StartProblem): void {
   if (problem === 'camera') reportFailure('camera_failed')
+  // "Live scanning isn't available here". The next load of the page reads this (section 3b of main()).
+  if (problem === 'no-live' && computerBrowser) rememberNoLiveHere(true)
   const homeStands = (): boolean => document.getElementById('start-screen') !== null
   if (homeStands()) cameraHud?.hide()
   settleFirstWalk(false)
@@ -5972,6 +5989,24 @@ function showCantStart(problem: StartProblem): void {
     cantStart = page
     document.addEventListener('visibilitychange', back)
   }, 0)
+}
+
+/** This tab's computer has said "Live scanning isn't available here" (NO_LIVE_HERE_SESSION_KEY). False when unreadable. */
+function noLiveHereSaid(): boolean {
+  try {
+    return sessionStorage.getItem(NO_LIVE_HERE_SESSION_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function rememberNoLiveHere(said: boolean): void {
+  try {
+    if (said) sessionStorage.setItem(NO_LIVE_HERE_SESSION_KEY, '1')
+    else sessionStorage.removeItem(NO_LIVE_HERE_SESSION_KEY)
+  } catch {
+    // Home then offers Scan a room again on the next load, as it did before the mark.
+  }
 }
 
 /** Loads the page again and opens something on it (src/shared/open-first.ts), in the place Home shows. */

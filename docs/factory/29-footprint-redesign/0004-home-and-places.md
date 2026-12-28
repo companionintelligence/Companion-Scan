@@ -87,6 +87,10 @@ Move for older scans that have no place. Scan a room starts the walk in the plac
   - Over a plain http link no phone can scan as you walk: the page isn't secure, so the camera can't open. The reason
     under Whole home and Object is then the start screen's own words for that page, "Camera and AR need HTTPS. Ask for
     the https:// link.", not "This phone can't scan as you walk". The desktop app keeps its line.
+  - On a computer, in a browser or in the desktop app, the reason is "Live scanning isn’t available here", the title of
+    the page that sends it back to Home, since it isn't a phone. A computer's browser that has shown that page keeps
+    the A06b1 order for the rest of the tab's visit, as a phone whose walk failed does
+    (`tests/unit/node/desktop_no_live_here.test.ts`). A phone or headset tries a walk again on the next load.
   - Photo-real on this iPhone is the row `mountSplatSolveCard` already shows on iOS.
   - With no server, Tripod, Video and Photos open the address sheet (A03), as the banner's Connect does.
 - `#start-screen` stays the container Home is drawn in and keeps its id, so the walk still removes it when AR
