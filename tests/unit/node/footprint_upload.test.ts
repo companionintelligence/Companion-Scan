@@ -725,3 +725,39 @@ test("with no picture to show the line stays and a person who can't scan here ge
   assert.equal(at('room-page-scan-again'), null)
   assert.equal((fakeDoc.body.querySelector('#room-page .fp-pinned') as unknown as { hidden: boolean }).hidden, true)
 })
+
+test("a walk too short to build offers no Download: the server skipped its solve and made it no 3D file", async () => {
+  // As the server leaves a five-frame headset walk: the name its file would have had, marked for a rescan, and the
+  // camera solve recorded as skipped.
+  const walk = scan('a', { sessionId: 'a', source: 'quest-passthrough', status: 'needs-rescan' })
+  const skipped: Partial<WorldJob> = {
+    jobId: 'j', scanId: 'a', type: 'colmap-poses', status: 'completed', outcome: 'skipped',
+    artifacts: [{ type: 'colmap-poses-skip', label: 'COLMAP run skipped', metadata: { skippedReason: 'only 5 camera frame(s)' } }],
+  }
+  const short = model([walk], [skipped])
+  assert.deepEqual([short.scans[0]!.built, short.scans[0]!.file], [true, false])
+  // A solve that wrote the file lists it, and a scan sent with its own file has it.
+  const solved: Partial<WorldJob> = { ...skipped, jobId: 'k', outcome: undefined, artifacts: [{ type: 'scan-glb', label: 'x', url: '/scans/a.glb' }] }
+  assert.equal(model([walk], [skipped, solved]).scans[0]!.file, true, 'a later solve wrote it')
+  assert.equal(model([{ ...walk, filename: '1800000000000_porch.glb' }], [skipped]).scans[0]!.file, true, 'sent with its file')
+  assert.equal(model([walk]).scans[0]!.file, true, 'another reason to scan again leaves the file that is there')
+  const words = (doc: FakeDocument): string[] => {
+    const menus = doc.body.querySelectorAll('[role="menu"]')
+    return menus[menus.length - 1]!.querySelectorAll('[role="menuitem"]').map((item) => item.textContent.replace(/\s+/g, ' ').trim())
+  }
+  // The menus open on the page's back stack, which is window.history's.
+  const history = new FakeHistory()
+  Object.assign(globalThis, { window: { history, addEventListener: history.addEventListener.bind(history), removeEventListener: () => {} } })
+  try {
+    const { at, fakeDoc } = await roomPage({ model: short })
+    at('room-page-more')!.click()
+    assert.deepEqual(words(fakeDoc), [ROOM_COPY.rename, ROOM_COPY.removeRoom], "the room's More")
+    fakeDoc.body.querySelector('#room-page-scans .fp-bar-btn')!.click()
+    assert.deepEqual(words(fakeDoc), [ROOM_COPY.deleteScan], "the scan's More")
+  } finally {
+    delete (globalThis as { window?: unknown }).window
+  }
+  // Someone who can only look has nothing in either More.
+  const { at, fakeDoc } = await roomPage({ model: short, canEdit: false })
+  assert.deepEqual([at('room-page-more'), fakeDoc.body.querySelector('#room-page-scans .fp-bar-btn')].map((more) => (more as unknown as { hidden: boolean }).hidden), [true, true])
+})

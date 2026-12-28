@@ -17,6 +17,7 @@ import { jobSkip } from '../shared/capture-review.ts'
 import { captureVerdict, type VerdictChip } from '../viewer/scan-health.ts'
 import { unassignedWorldWithNewestScan } from '../viewer/world-rules.ts'
 import type { Project, ScanManifest, WorldJob, WorldProject } from '../world/types.ts'
+import { scanFileNeverMade } from '../project/home-model.ts'
 import { canEditPlace, UNASSIGNED_PLACE_ID } from '../project/place-list.ts'
 import { readInventory, type InventoryThing } from '../project/room-model.ts'
 import { readRoomTiles, type RoomTiles } from '../project/room-plan.ts'
@@ -190,12 +191,11 @@ export function processingState(status: unknown, jobs: ReadonlyArray<Pick<WorldJ
 }
 
 /**
- * Why a headset walk has no 3D model, or null when it may have one. A walk too short to solve keeps the file name its
- * model would have had, is marked for a rescan, and its camera solve records why it was skipped.
+ * Why a headset walk has no 3D model, or null when it may have one or its solve gave no reason. A walk too short to solve
+ * keeps the file name its model would have had, is marked for a rescan, and its camera solve records why it was skipped.
  */
 function unsolvedWalk(scan: ScanManifest, jobs: readonly WorldJob[]): string | null {
-  if (scan.status !== 'needs-rescan' || scan.filename !== `${scan.sessionId}.glb`) return null
-  if (jobs.some((job) => job.artifacts?.some((artifact) => artifact.type === 'scan-glb'))) return null
+  if (!scanFileNeverMade(scan, jobs)) return null
   const why = jobs.flatMap((job) => job.type === 'colmap-poses' ? jobSkip(job)?.reason ?? [] : [])[0]
   return why ? why.charAt(0).toUpperCase() + why.slice(1) : null
 }
@@ -222,7 +222,7 @@ export function shapeScans(world: unknown, projectId: string): LibraryScan[] {
       objects,
       verdict: unsolved ? { state: 'problem', label: 'Scan again', detail: unsolved } : captureVerdict(scan.qualitySummary, scan.status),
       processing: processingState(scan.status, forScan),
-      hasModel: !unsolved && scan.status !== 'processing' && scan.status !== 'error',
+      hasModel: !scanFileNeverMade(scan, forScan) && scan.status !== 'processing' && scan.status !== 'error',
       worldSlug,
       projectId,
     })

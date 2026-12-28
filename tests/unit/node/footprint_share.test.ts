@@ -383,3 +383,11 @@ test('leaving the share sheet is no failure; a refusal lets the caller copy inst
   assert.equal(await shareText(SENT, { share: throws('AbortError', 'The user aborted a request.') }), 'closed')
   assert.equal(await shareText(SENT, { share: throws('NotAllowedError', 'Must be handling a user gesture.') }), 'unavailable')
 })
+
+test('a walk too short to build lists no 3D file of the room: the server skipped its solve and made none', () => {
+  const walk = { ...scan('s-porch'), sessionId: 's-porch', source: 'quest-passthrough', status: 'needs-rescan' } as WorldScan
+  const skipped = job('colmap-poses', 's-porch', { outcome: 'skipped', artifacts: [{ type: 'colmap-poses-skip', label: 'COLMAP run skipped' }] })
+  assert.deepEqual(downloadFiles(world([walk], [skipped]), 'home', 's-porch', true).map((file) => file.kind), ['place', 'summary'])
+  const solved = job('colmap-poses', 's-porch', { jobId: 'again', artifacts: [{ type: 'scan-glb', label: 'x', url: '/scans/s-porch.glb' }] })
+  assert.deepEqual(downloadFiles(world([walk], [skipped, solved]), 'home', 's-porch', true).map((file) => file.kind), ['room', 'place', 'summary'])
+})

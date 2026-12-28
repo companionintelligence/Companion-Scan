@@ -104,6 +104,20 @@ export function scanBuilding(scan: ScanManifest, jobs: readonly WorldJob[]): boo
 }
 
 /**
+ * Whether the server is done with the scan and made it no 3D file. A walk or a tripod's photos has no file until its
+ * camera solve (`colmap-poses`) writes one, under the name the scan has had since it was sent (`<session>.glb`), and that
+ * job then lists it (`scan-glb`). A scan marked for a rescan whose solve finished without listing it has none to come: a
+ * walk too short to solve is one, its solve skipped (queueWalkSolve in server/main.ts). A scan sent with its own file,
+ * or one with no finished solve the world still lists, may have its file.
+ */
+export function scanFileNeverMade(scan: ScanManifest, jobs: readonly WorldJob[]): boolean {
+  if (scan.status !== 'needs-rescan' || scan.filename !== `${scan.sessionId}.glb`) return false
+  const own = jobs.filter((job) => job.scanId === scan.scanId)
+  return !own.some((job) => job.artifacts?.some((artifact) => artifact.type === 'scan-glb'))
+    && own.some((job) => job.type === 'colmap-poses' && job.status === 'completed')
+}
+
+/**
  * The jobs whose result is a shape to look at. A scan made from pictures keeps the status `processing` until a job writes
  * its 3D file and not every one of these does.
  */
