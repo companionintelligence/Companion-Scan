@@ -36,6 +36,7 @@ import {
   type ScanOutboxStore,
 } from '../../../src/capture/scan-outbox.ts'
 import { HELD_RETRY_MS, type QueueNotice } from '../../../src/page-upload-queue.ts'
+import { sameDestination } from '../../../src/shared/scan-destination.ts'
 import type { NewRoom, RoomAnswer } from '../../../src/project/new-room.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -1294,4 +1295,26 @@ test('a scan the server answers for with another account, or one for another ser
   await moved.outbox.capture(scan())
   assert.equal((await moved.outbox.list())[0]!.reason, DESTINATION_WAIT, 'whatever the server the app uses now answers')
   assert.equal(answered.sent.length + moved.sent.length, 0)
+})
+
+test('Hub-only autosaves keep a refused GLB separate from a second login and from old unscoped jobs', async () => {
+  const h = harness({ online: false })
+  const guest = { server: original.server, subject: null }
+  const first = { ...guest, hubScope: 'login-a' }
+  const second = { ...guest, hubScope: 'login-b' }
+  await h.outbox.capture(scan('legacy', { autoSaved: true, destination: guest }))
+  h.setOnline(true)
+  h.answerWith(async () => json(403, {}))
+  await h.outbox.capture(scan('first', { autoSaved: true, destination: first }))
+  assert.equal(h.sent.length, 1)
+  h.setOnline(false)
+  await h.outbox.capture(scan('second', { autoSaved: true, destination: second }))
+  assert.equal(h.memory.bodies.size, 3)
+  h.env.verifyDestination = async d => sameDestination(d, second)
+  h.env.destinationCurrent = d => sameDestination(d, second)
+  h.answerWith(async () => json(200, { filename: 'second.glb' }))
+  h.setOnline(true)
+  await h.outbox.flush('retry')
+  assert.deepEqual(h.sent.map(s => s.filename), ['room-scan-first.glb', 'room-scan-second.glb'])
+  assert.equal(h.memory.bodies.size, 2)
 })

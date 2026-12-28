@@ -1684,7 +1684,7 @@ export interface ScanManifest {
 }
 
 /**
- * One credential of a world. A world is made with one member per role, its share links, which never expire. An agent
+ * One credential of a world. Share links never expire and are issued per role and, with sign-in, per account. An agent
  * key is one more viewer member, with an `expiresAt` and a `label` saying which agent it was made for
  * (server/world/world_members.ts). A revoked or expired member opens nothing (`activeMemberForToken`).
  */
@@ -1703,15 +1703,17 @@ export interface WorldMember {
    * The Companion Account this token answers to, as a scan or a capture session records the account that made it
    * (`ScanOwner`, server/scan_owner.ts): the account of the request that made it, or the one the member token that
    * request came with answers to. With sign-in on, a token whose account is no longer on the allowlist opens nothing
-   * (`creatorLeft`, server/world/world_members.ts). Absent on the tokens the server makes itself (`default`, a Place's
-   * own world), on those made with no account behind them and on every token made before the field existed. The
+   * (`creatorLeft`, server/world/world_members.ts). Absent on tokens issued without sign-in and
+   * on tokens made before the field existed. The
    * server's to keep: a world read never carries it (`redactWorldForCaller`).
    */
   createdBy?: { sub: string; email: string } | null
+  /** Server-only. Issued per account. Older links could have a creator but be handed out to every account. */
+  accountLink?: true
   /**
    * The share link an agent key was made through, by its `memberId`, when no Companion account was behind the request:
    * that link was all the key's maker held, so turning the link off turns the key off in the same write (`revokeMember`,
-   * server/world/world_members.ts). Absent on a key made by a signed-in account, on share links and on every key made
+   * server/world/world_members.ts). Null for a direct grant by a signed-in account. Absent on share links and on every key made
    * before the field existed. The server's to keep, as `createdBy` is.
    */
   madeWith?: string | null
@@ -2057,6 +2059,10 @@ export interface ThingObservation {
 }
 
 export interface WorldProject {
+  /** Private namespace. Two Scan servers may both call their first Place world-default. */
+  visitSource?: string
+  /** Private per-visit content digests and source revisions for reviewed transfers. */
+  visitVersions?: Record<string, { hash: string; revision: number }>
   /** Server-private publication receipt. Never grant access from this field. */
   memorySpace?: {source: string; revision: number; id?: string}
   /** Operator decisions. Geometry is rebuilt from current, visible observations. */

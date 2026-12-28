@@ -204,6 +204,10 @@ jobs:
         run: npm ci --prefix mobile
       - name: Check shell config
         run: npm run test:native --prefix mobile
+      - name: Test interrupted RoomPlan saves against the app's file store
+        run: |
+          xcrun swiftc mobile/ios/App/App/KeptModels.swift mobile/ios/Tests/KeptModelsTests.swift -o "$RUNNER_TEMP/check-kept"
+          "$RUNNER_TEMP/check-kept"
       - name: Build and sync web app
         run: npm run build --prefix mobile
       # The on-device splat solve (mobile/ios/SplatKit) links MLX, whose Metal kernels need the Metal compiler.

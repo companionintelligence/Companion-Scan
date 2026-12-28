@@ -52,9 +52,9 @@ internal fun jwt(claims: String): String {
 /**
  * The CI Portal device grant against a stand-in Portal speaking its routes at cd18f6b2 and the portal package's /me/apps:
  * each state the page shows, the polls and their timing, the tokens, their renewal, sign-out and discovery, and the Scan
- * server found asked for GET /health before it is used. The same test server stands in for the Portal and the Scan
- * servers (under their own paths). Polls run on the caller's thread here (a direct executor), and both clocks are set by
- * hand.
+ * server found asked for GET /health, with the token of the sign-in it was listed for, before it is used. The same test
+ * server stands in for the Portal and the Scan servers (under their own paths). Polls run on the caller's thread here (a
+ * direct executor), and both clocks are set by hand.
  */
 class PortalSignInTest {
     private val https = HttpsTestServer()
@@ -119,6 +119,37 @@ class PortalSignInTest {
             }
         }
         return asked
+    }
+
+    /** As [answer], answering by the token a request carried too (null for none), and noting that token. */
+    private fun answerByToken(reply: (path: String, token: String?) -> MockResponse): List<Pair<String, String?>> {
+        val asked = CopyOnWriteArrayList<Pair<String, String?>>()
+        https.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path ?: ""
+                val token = request.getHeader("Authorization")?.removePrefix("Bearer ")
+                asked += path to token
+                return reply(path, token)
+            }
+        }
+        return asked
+    }
+
+    /** The Portal's two lists: [scan] as the account's one Scan server, and no Memory. Null for any other [path]. */
+    private fun lists(path: String, scan: String): MockResponse? = when (path) {
+        "/api/users/me/apps?slug=ci-web-xr-scan&include=self-hosted" -> json(200, """{"apps":[${scanApp(scan, "public")}]}""")
+        "/api/users/me/apps?slug=ci-memory&include=self-hosted" -> json(200, """{"apps":[]}""")
+        else -> null
+    }
+
+    /**
+     * A Companion Hub's login in front of a healthy Scan server (docs/operations/COMPANION_HUB.md): it lets only [takes]
+     * through, sends a request without a token to its sign-in page, and answers any other token 401 with no body.
+     */
+    private fun hubLogin(token: String?, takes: String): MockResponse = when (token) {
+        takes -> healthy()
+        null -> MockResponse().setResponseCode(302).setHeader("Location", "/login")
+        else -> MockResponse().setResponseCode(401)
     }
 
     private fun pending() = json(400, """{"error":"authorization_pending"}""")
@@ -296,7 +327,7 @@ class PortalSignInTest {
         assertEquals("/api/users/me/apps?slug=ci-memory&include=self-hosted", https.server.takeRequest().path)
         val probe = https.server.takeRequest()
         assertEquals("GET /health", "${probe.method} ${probe.path}")
-        assertNull("asked without a token", probe.getHeader("Authorization"))
+        assertEquals("with the token of the sign-in the Portal listed it for", "Bearer $access", probe.getHeader("Authorization"))
         assertEquals("nothing else was asked", 5, https.server.requestCount)
         assertEquals("the https one on the appliance approved", scan, v.found!!.scan!!.url)
         assertEquals(scan, signIn.foundScanServer())
@@ -673,7 +704,9 @@ class PortalSignInTest {
         assertEquals("Couldn't ask the CI Portal for your servers (HTTP 500: internal).", signIn.view().discoveryProblem)
         https.server.takeRequest()
         https.server.takeRequest()
-        assertEquals("the server kept from before is asked", "/scan/health", https.server.takeRequest().path)
+        val probe = https.server.takeRequest()
+        assertEquals("the server kept from before is asked", "/scan/health", probe.path)
+        assertEquals("Bearer ${store.portalAccount!!.accessToken}", probe.getHeader("Authorization"))
         assertEquals(scan, signIn.foundScanServer())
     }
 
@@ -703,7 +736,7 @@ class PortalSignInTest {
         val found = signIn.discover()!!
         val probes = asked.filter { it.first.endsWith("/health") }
         assertEquals("public, tailnet, then one that does not say; never this-machine or a reach not known", listOf("/pub/health", "/vpn/health", "/plain/health"), probes.map { it.first })
-        assertTrue("no token goes with a probe", probes.none { it.second })
+        assertTrue("each with the token", probes.all { it.second })
         assertEquals(at("/plain/"), signIn.foundScanServer())
         assertEquals(at("/plain/"), found.scan!!.url)
         assertEquals(at("/plain/"), signIn.view().scanServer)
@@ -793,6 +826,168 @@ class PortalSignInTest {
         assertEquals(scan, signIn.foundScanServer())
     }
 
+    // ── A login in front of the Scan server, and whose token may go with GET /health ────────────────────────
+
+    @Test
+    fun aServerBehindAHubsLoginIsFoundWithTheSignInsToken() {
+        keepSignIn(expiresInMs = 3_600_000)
+        val token = store.portalAccount!!.accessToken
+        val scan = https.server.url("/scan/").toString()
+        val asked = answerByToken { path, sent ->
+            lists(path, scan) ?: if (path == "/scan/health") hubLogin(sent, takes = token) else MockResponse().setResponseCode(404)
+        }
+        signIn.discover()
+        assertEquals(scan, signIn.foundScanServer())
+        assertNull(signIn.view().scanServerProblem)
+        assertEquals("asked once, with the token", listOf("/scan/health" to token), asked.drop(2))
+    }
+
+    @Test
+    fun aLoginThatTurnsTheTokenAwayIsNoAnswerAndItsRedirectIsNotFollowed() {
+        keepSignIn(expiresInMs = 3_600_000)
+        val kept = store.portalAccount
+        val scan = https.server.url("/scan/").toString()
+        // A Hub from before v0.3.20 redirects a request with the token too; one the token is not addressed to answers 401.
+        for (status in listOf(302, 401, 403)) {
+            val asked = answerByToken { path, _ ->
+                lists(path, scan) ?: if (path == "/scan/health") {
+                    MockResponse().setResponseCode(status).setHeader("Location", "/login")
+                } else {
+                    // The page the redirect leads to would pass for an answer.
+                    healthy()
+                }
+            }
+            signIn.discover()
+            assertNull("$status", signIn.foundScanServer())
+            assertEquals("$status: asked once, and no redirect followed", listOf("/scan/health"), asked.drop(2).map { it.first })
+            assertEquals("$status: it says nothing about the sign-in", kept, store.portalAccount)
+        }
+    }
+
+    @Test
+    fun aServerAskedAgainAnHourLaterGetsTheTokenRenewedFirst() {
+        keepSignIn(expiresInMs = 3_600_000)
+        val first = store.portalAccount!!.accessToken
+        val fresh = jwt("""{"email":"ana@example.org","n":5}""")
+        val scan = https.server.url("/scan/").toString()
+        val asked = answerByToken { path, sent ->
+            lists(path, scan) ?: when (path) {
+                PortalSignIn.REFRESH_PATH -> tokens(fresh)
+                "/scan/health" -> if (sent == first) MockResponse().setResponseCode(502) else hubLogin(sent, takes = fresh)
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        signIn.discover()
+        assertNull("down at first", signIn.foundScanServer())
+        // Under a minute left on the first token.
+        wall += 3_550_000
+        now += 3_550_000
+        signIn.tick()
+        assertEquals(
+            "renewed, then asked with the new token",
+            listOf("/scan/health" to first, PortalSignIn.REFRESH_PATH to null, "/scan/health" to fresh),
+            asked.drop(2),
+        )
+        assertEquals(scan, signIn.foundScanServer())
+        assertEquals("refresh-2", store.portalAccount!!.refreshToken)
+    }
+
+    @Test
+    fun withNoTokenLeftToSendAServerWithNoLoginInFrontStillAnswers() {
+        keepSignIn(expiresInMs = 3_600_000)
+        val scan = https.server.url("/scan/").toString()
+        val up = AtomicBoolean(false)
+        val asked = answerByToken { path, _ ->
+            lists(path, scan) ?: if (path == "/scan/health" && up.get()) healthy() else MockResponse().setResponseCode(503)
+        }
+        signIn.discover()
+        // The token has run out, and the Portal cannot renew it now.
+        up.set(true)
+        wall += 3_600_000
+        now += PortalSignIn.REPROBE_MS
+        signIn.tick()
+        assertEquals("/scan/health" to null, asked.last())
+        assertEquals(scan, signIn.foundScanServer())
+    }
+
+    @Test
+    fun aCheckQueuedBeforeASignOutAsksNothingAfterIt() {
+        keepSignIn(expiresInMs = 3_600_000)
+        val scan = https.server.url("/scan/").toString()
+        val asked = answerByToken { path, _ -> lists(path, scan) ?: MockResponse().setResponseCode(502) }
+        val queued = mutableListOf<Runnable>()
+        val signIn = portalSignIn(store, io = Executor { it.run() }, probes = Executor { queued += it })
+        signIn.discover()
+        now += PortalSignIn.REPROBE_MS
+        signIn.tick()
+        signIn.signOut()
+        queued.single().run()
+        assertEquals("only the discovery's own", 1, asked.count { it.first == "/scan/health" })
+    }
+
+    @Test
+    fun aSignOutWhileOneServerIsAskedKeepsTheTokenFromTheNext() {
+        keepSignIn(expiresInMs = 3_600_000)
+        val first = https.server.url("/first/").toString()
+        val second = https.server.url("/second/").toString()
+        val asked = answerByToken { path, _ ->
+            when (path) {
+                "/api/users/me/apps?slug=ci-web-xr-scan&include=self-hosted" ->
+                    json(200, """{"apps":[${scanApp(first, "public")},${scanApp(second, "public")}]}""")
+                "/first/health" -> {
+                    signIn.signOut()
+                    MockResponse().setResponseCode(502)
+                }
+                "/second/health" -> healthy()
+                else -> json(200, """{"apps":[]}""")
+            }
+        }
+        assertNull(signIn.discover())
+        assertEquals(listOf("/first/health"), asked.map { it.first }.filter { it.endsWith("/health") })
+        assertNull(signIn.foundScanServer())
+    }
+
+    @Test
+    fun theTokenOfAnAccountBeingKeptGoesToNoServerOfTheLastOne() {
+        val ana = anasAccount()
+        val bob = jwt("""{"email":"bob@example.org"}""")
+        val anasServer = https.server.url("/ana/").toString()
+        val bobsServer = https.server.url("/bob/").toString()
+        val asked = answerByToken { path, sent ->
+            lists(path, if (sent == bob) bobsServer else anasServer) ?: when (path) {
+                PortalSignIn.CODE_PATH -> codeReply()
+                PortalSignIn.TOKEN_PATH -> tokens(bob)
+                "/bob/health" -> hubLogin(sent, takes = bob)
+                else -> MockResponse().setResponseCode(502)
+            }
+        }
+        lateinit var signIn: PortalSignIn
+        val foundWhenKept = mutableListOf<FoundServers?>()
+        val keeping = object : PortalStore {
+            override var foundServers: FoundServers? = null
+            override var portalAccount: PortalAccount? = ana
+                set(value) {
+                    foundWhenKept += foundServers
+                    field = value
+                    // The panel's tick comes now, before the sign-in thread goes on, and Ana's server is due to be asked again.
+                    now += PortalSignIn.REPROBE_MS
+                    signIn.tick()
+                }
+        }
+        signIn = portalSignIn(keeping)
+        signIn.discover()
+        assertEquals("Ana's server is listed, and does not answer yet", anasServer, keeping.foundServers!!.scan!!.url)
+        // Bob approves a code on his phone.
+        signIn.newCode()
+        now += 5_000
+        signIn.tick()
+        assertEquals("bob@example.org", signIn.account())
+        assertEquals("forgotten before Bob's token is kept", listOf<FoundServers?>(null), foundWhenKept)
+        val probes = asked.filter { it.first.endsWith("/health") }
+        assertEquals(listOf("/ana/health" to ana.accessToken, "/bob/health" to bob), probes)
+        assertEquals(bobsServer, signIn.foundScanServer())
+    }
+
     @Test
     fun aSignInTheKeystoreOpensLateIsSignedInAndItsServersLookedFor() {
         val late = LateStore(anasAccount())
@@ -817,7 +1012,7 @@ class PortalSignInTest {
         assertTrue(asked.isEmpty())
         signIn.tick()
         assertEquals(PortalSignIn.State.SIGNED_IN, signIn.view().state)
-        assertEquals("the lists, with its token, then the probe", listOf(true, true, false), asked.map { it.second })
+        assertEquals("the lists, then the probe, each with its token", listOf(true, true, true), asked.map { it.second })
         assertEquals(scan, signIn.foundScanServer())
         assertEquals("the deletes waiting go again", 2, signIn.view().discoveries)
         signIn.tick()
@@ -1185,6 +1380,45 @@ class SessionBearerPortalTest {
         https.server.enqueue(MockResponse().setResponseCode(401))
         get("/sessions")
         assertNull("not sent there again in this run", https.server.takeRequest().getHeader("Authorization"))
+    }
+
+    /** What a server with sign-in off, as on a Companion Hub by default, answers every room code (server/capture_rooms.ts). */
+    private fun signInOff() = MockResponse().setResponseCode(401).setBody("""{"error":"Sign in on both devices.","code":"sign-in"}""")
+
+    @Test
+    fun aRoomCodeOnAServerWithSignInOffNeitherRenewsTheTokenNorStopsIt() {
+        https.server.enqueue(signInOff())
+        val request = Request.Builder().url(https.server.url("/capture/rooms/join")).build()
+        client.newCall(request).execute().use {
+            assertEquals(401, it.code)
+            assertTrue("the caller still reads the answer", it.body!!.string().contains("Sign in on both devices."))
+        }
+        assertEquals("Bearer portal-1", sentWith())
+        assertEquals("not sent again", 1, https.server.requestCount)
+        assertEquals("nor renewed", "portal-1", portal.token)
+        assertTrue(portal.refused.isEmpty())
+        // A Hub's login needs the token on every request, so the scan that follows would not be saved without it.
+        https.server.enqueue(ok())
+        assertEquals(200, get("/sessions"))
+        assertEquals("Bearer portal-1", sentWith())
+    }
+
+    @Test
+    fun aRoomCodeSentAgainWithARenewedTokenDoesNotStopItEither() {
+        // A Hub's login refuses the first token, with no body; the second passes it, and the room route answers.
+        https.server.enqueue(MockResponse().setResponseCode(401))
+        https.server.enqueue(signInOff())
+        assertEquals(401, get("/capture/rooms/join"))
+        assertEquals(listOf("Bearer portal-1", "Bearer portal-2"), listOf(sentWith(), sentWith()))
+        assertTrue(portal.refused.isEmpty())
+    }
+
+    @Test
+    fun theSessionGuardsRefusalOfAFreshTokenStillCounts() {
+        // With sign-in on, the guard answers a refused token before any route does (server/portal_auth.ts).
+        repeat(2) { https.server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"Sign in","code":"needs-session"}""")) }
+        assertEquals(401, get("/capture/rooms/join"))
+        assertEquals(setOf(portal.found), portal.refused)
     }
 
     @Test

@@ -51,6 +51,8 @@ import type { Floor, Project, ProjectSpatialFrame, Room, ScanEntry } from '../wo
 import type { FrameReplaces } from '../world/frame-replacement.ts'
 import { placeFrameRevision } from '../world/spatial-frame.ts'
 import { placeVpsMapsVersion } from '../world/vps-maps.ts'
+import { captureDestination, pendingDestination } from '../shared/scan-destination.ts'
+import { isNativeShell } from '../shared/api-base.ts'
 import { PROJECTS_DB_NAME } from '../shared/storage-keys.ts'
 import { readThingsCopy, type ThingsCopy } from './home-things.ts'
 
@@ -230,12 +232,35 @@ function keepNewerFromServer(existing: Project, incoming: Project): Project {
 
 export class ProjectStore {
   private db: IDBDatabase | null = null
-  /**
-   * True once the browser has closed the connection under the store (see `open`). The rows are still on the phone and
-   * can't be read, so a read fails as it did on the closed connection: a check of what the phone holds for a Place
-   * (Delete place's) must not be told it holds nothing. A store that never had a database reads as empty.
-   */
-  private lost = false
+  private interrupted = false
+  private reconnecting: Promise<void> | null = null
+
+  // A forced close (quota, browser storage interruption) is recoverable on the
+  // next operation. Never reopen across a version upgrade from an older tab.
+  private async reconnect(): Promise<void> {
+    if (!this.interrupted) return
+    this.reconnecting ??= this.open().finally(() => { this.reconnecting = null })
+    await this.reconnecting
+    if (!this.db) throw new DOMException('Could not reopen local storage', 'InvalidStateError')
+  }
+
+  private readonly accountBound = !!globalThis.document || isNativeShell()
+
+  // Only local IndexedDB keys are partitioned. The spatial frame and its
+  // reference-photo keys retain the server's format, with no login information.
+  // A login-aware reader never adopts an older, unbound record, even if the
+  // project id matches. A store without an account resolver is local only.
+  private framePrefix(): string | null {
+    if (!this.accountBound) return ''
+    const owner = captureDestination()
+    return owner ? '@' + JSON.stringify([owner.server, owner.subject, owner.hubScope ?? null]) + ':' : null
+  }
+
+  private writingPrefix(): string {
+    const prefix = this.framePrefix()
+    if (prefix === null) throw new Error('A verified calibration owner is required')
+    return prefix
+  }
 
   async open(): Promise<void> {
     this.db = await new Promise<IDBDatabase | null>((resolve) => {
@@ -270,17 +295,15 @@ export class ProjectStore {
         const db = req.result
         // A later build that needs to upgrade must not be held up by this tab. This tab's store stops
         // working until it is reloaded, which is the lesser harm: it is running an older build.
-        db.onversionchange = () => {
-          db.close()
-          if (this.db === db) this.db = null
-        }
-        // The browser closes the connection itself when the storage under it fails (a full disk is one). A closed
-        // connection refuses every transaction, so the store goes on without a database until the page is reloaded:
-        // the scan entry is not kept (it is bookkeeping) and reads fail (`lost`).
+        this.interrupted = false
         db.onclose = () => {
           if (this.db !== db) return
           this.db = null
-          this.lost = true
+          this.interrupted = true
+        }
+        db.onversionchange = () => {
+          db.close()
+          if (this.db === db) this.db = null
         }
         if (settled) this.db = db
         else {
@@ -364,9 +387,10 @@ export class ProjectStore {
   }
 
   async deleteProject(projectId: string): Promise<void> {
+    const prefix = this.writingPrefix()
     const scans = await this.listScans(projectId)
     for (const s of scans) await this._delete(SCANS_STORE, s.scanId)
-    await this._delete(PENDING_FRAME_STORE, projectId)
+    await this._delete(PENDING_FRAME_STORE, prefix + projectId)
     await this.forgetProjectMirror(projectId)
   }
 
@@ -408,8 +432,9 @@ export class ProjectStore {
     }
     // Without a database (an upgrade another tab is holding up, or a browser that refused one) the entry is
     // not kept, and the scan still goes to the server: this is bookkeeping, and an export that waits on it
-    // would lose the scan to a store that is only a local list. A write that fails (a full phone) is the same.
-    if (this.db) {
+    // would lose the scan to a store that is only a local list. A write that fails (a full phone, or a connection
+    // the browser closed that can't be opened again) is the same.
+    if (this.db || this.interrupted) {
       await this._put(SCANS_STORE, scan).catch((error: unknown) => {
         console.warn('[projects] The scan entry could not be kept on this phone:', error)
       })
@@ -418,7 +443,7 @@ export class ProjectStore {
   }
 
   async updateScan(scan: ScanEntry): Promise<void> {
-    if (this.db) await this._put(SCANS_STORE, scan)
+    if (this.db || this.interrupted) await this._put(SCANS_STORE, scan)
   }
 
   async getScan(scanId: string): Promise<ScanEntry | null> {
@@ -426,7 +451,8 @@ export class ProjectStore {
   }
 
   async listScans(projectId: string | null): Promise<ScanEntry[]> {
-    if (!this.db) return this.unread([])
+    if (this.interrupted) await this.reconnect()
+    if (!this.db) return []
     // `null` is not a valid IndexedDB key: a scan with projectId: null never
     // gets an entry in the byProject index at all (the spec skips index entries
     // for invalid key-path values), so it can never be found through it, and
@@ -445,7 +471,8 @@ export class ProjectStore {
   }
 
   async getScanBySession(sessionId: string): Promise<ScanEntry | null> {
-    if (!this.db) return this.unread(null)
+    if (this.interrupted) await this.reconnect()
+    if (!this.db) return null
     return new Promise((resolve, reject) => {
       const tx = this.db!.transaction(SCANS_STORE, 'readonly')
       const req = tx.objectStore(SCANS_STORE).index('bySession').getAll(sessionId)
@@ -467,25 +494,34 @@ export class ProjectStore {
    * the Place and the marker's role rather than from a timestamp.
    */
   async putReferencePhoto(record: ReferencePhotoRecord): Promise<void> {
-    await this._put(REFERENCE_PHOTOS_STORE, record)
+    const prefix = this.writingPrefix()
+    await this._put(REFERENCE_PHOTOS_STORE, { ...record, localKey: prefix + record.localKey, projectId: prefix + record.projectId })
   }
 
   async getReferencePhoto(localKey: string): Promise<ReferencePhotoRecord | null> {
-    return this._get<ReferencePhotoRecord>(REFERENCE_PHOTOS_STORE, localKey)
+    const prefix = this.framePrefix()
+    if (prefix === null) return null
+    const row = await this._get<ReferencePhotoRecord>(REFERENCE_PHOTOS_STORE, prefix + localKey)
+    if (prefix && !captureDestination()) await pendingDestination()
+    if (!row || !row.projectId.startsWith(prefix) || prefix !== this.framePrefix()) return null
+    return { ...row, localKey, projectId: row.projectId.slice(prefix.length) }
   }
 
   async listReferencePhotos(projectId: string): Promise<ReferencePhotoRecord[]> {
-    if (!this.db) return this.unread([])
+    const prefix = this.framePrefix()
+    if (!this.db || prefix === null) return []
     return new Promise((resolve, reject) => {
       const tx = this.db!.transaction(REFERENCE_PHOTOS_STORE, 'readonly')
-      const req = tx.objectStore(REFERENCE_PHOTOS_STORE).index('byProject').getAll(projectId)
-      req.onsuccess = () => resolve(req.result as ReferencePhotoRecord[])
+      const req = tx.objectStore(REFERENCE_PHOTOS_STORE).index('byProject').getAll(prefix + projectId)
+      req.onsuccess = () => resolve(prefix === this.framePrefix() ? (req.result as ReferencePhotoRecord[])
+        .filter(row => row.localKey.startsWith(prefix))
+        .map(row => ({ ...row, projectId, localKey: row.localKey.slice(prefix.length) })) : [])
       req.onerror  = () => reject(req.error)
     })
   }
 
   async deleteReferencePhoto(localKey: string): Promise<void> {
-    await this._delete(REFERENCE_PHOTOS_STORE, localKey)
+    await this._delete(REFERENCE_PHOTOS_STORE, this.writingPrefix() + localKey)
   }
 
   // ── The phone's copy of a Place's things (Home's search, 0013) ─────────────────
@@ -504,15 +540,26 @@ export class ProjectStore {
 
   /** Records the intent to save a frame. A Place has one: a newer calibration replaces the row. */
   async putPendingFrame(record: PendingFrameRecord): Promise<void> {
-    await this._modify<PendingFrameRecord>(PENDING_FRAME_STORE, record.projectId, () => ({ write: record }))
+    const projectId = this.writingPrefix() + record.projectId
+    await this._modify<PendingFrameRecord>(PENDING_FRAME_STORE, projectId, () => ({ write: { ...record, projectId } }))
   }
 
   async getPendingFrame(projectId: string): Promise<PendingFrameRecord | null> {
-    return this._get<PendingFrameRecord>(PENDING_FRAME_STORE, projectId)
+    const prefix = this.framePrefix()
+    if (prefix === null) return null
+    const row = await this._get<PendingFrameRecord>(PENDING_FRAME_STORE, prefix + projectId)
+    if (prefix && !captureDestination()) await pendingDestination()
+    return row && prefix === this.framePrefix() ? { ...row, projectId } : null
   }
 
   async listPendingFrames(): Promise<PendingFrameRecord[]> {
-    return this._getAll<PendingFrameRecord>(PENDING_FRAME_STORE)
+    const prefix = this.framePrefix()
+    if (prefix === null) return []
+    const rows = await this._getAll<PendingFrameRecord>(PENDING_FRAME_STORE)
+    if (prefix && !captureDestination()) await pendingDestination()
+    if (prefix !== this.framePrefix()) return []
+    return rows.filter(row => typeof row.projectId === 'string' && (prefix ? row.projectId.startsWith(prefix) : !row.projectId.startsWith('@')))
+      .map(row => ({ ...row, projectId: row.projectId.slice(prefix.length) }))
   }
 
   /**
@@ -525,37 +572,35 @@ export class ProjectStore {
     frameCreatedAt: string,
     patch: Partial<PendingFrameRecord> | ((existing: PendingFrameRecord) => Partial<PendingFrameRecord>),
   ): Promise<boolean> {
-    return this._modify<PendingFrameRecord>(PENDING_FRAME_STORE, projectId, (existing) => {
+    const key = this.writingPrefix() + projectId
+    return this._modify<PendingFrameRecord>(PENDING_FRAME_STORE, key, (existing) => {
       if (!existing || existing.frame.createdAt !== frameCreatedAt) return undefined
-      const changes = typeof patch === 'function' ? patch(existing) : patch
-      return { write: { ...existing, ...changes, projectId } }
+      const changes = typeof patch === 'function' ? patch({ ...existing, projectId }) : patch
+      return { write: { ...existing, ...changes, projectId: key } }
     })
   }
 
   /** Removes the row only while it still holds the frame made at `frameCreatedAt`. Returns whether it did. */
   async clearPendingFrame(projectId: string, frameCreatedAt: string): Promise<boolean> {
-    return this._modify<PendingFrameRecord>(PENDING_FRAME_STORE, projectId, (existing) =>
+    const key = this.writingPrefix() + projectId
+    return this._modify<PendingFrameRecord>(PENDING_FRAME_STORE, key, (existing) =>
       existing && existing.frame.createdAt === frameCreatedAt ? { remove: true } : undefined,
     )
   }
 
   // ── Private IDB helpers ────────────────────────────────────────────────────────
 
-  /** A read with no database: `empty` when the store never had one, refused once the browser closed it (`lost`). */
-  private unread<T>(empty: T): Promise<T> {
-    return this.lost ? Promise.reject(new Error('the Places database was closed by the browser')) : Promise.resolve(empty)
-  }
-
   /**
    * Read, decide, write: one transaction. `decide` sees the record now stored (or null) and answers
    * with the record to write, `{ remove: true }`, or nothing for no change. Resolves with whether it
    * changed anything, once the transaction has committed rather than when its last request answered.
    */
-  private _modify<T>(
+  private async _modify<T>(
     store: string,
     key: string,
     decide: (existing: T | null) => { write: T } | { remove: true } | undefined,
   ): Promise<boolean> {
+    if (this.interrupted) await this.reconnect()
     return new Promise((resolve, reject) => {
       if (!this.db) { reject(new Error('DB not open')); return }
       const tx = this.db.transaction(store, 'readwrite')
@@ -570,24 +615,26 @@ export class ProjectStore {
         else objects.delete(key)
       }
       tx.oncomplete = () => resolve(changed)
-      tx.onerror = () => reject(tx.error ?? new Error('IndexedDB request failed'))
-      tx.onabort = () => reject(tx.error ?? new Error('transaction aborted'))
+      tx.onabort = () => reject(tx.error ?? new DOMException('Local save interrupted', 'AbortError'))
     })
   }
 
-  private _put(store: string, record: unknown): Promise<void> {
+  private async _put(store: string, record: unknown): Promise<void> {
+    if (this.interrupted) await this.reconnect()
     return new Promise((resolve, reject) => {
       if (!this.db) { reject(new Error('DB not open')); return }
       const tx = this.db.transaction(store, 'readwrite')
-      const req = tx.objectStore(store).put(record)
-      req.onsuccess = () => resolve()
-      req.onerror  = () => reject(req.error)
+      // A full disk can abort the transaction after a successful put request.
+      tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error ?? new DOMException('Local save interrupted', 'AbortError'))
+      tx.objectStore(store).put(record)
     })
   }
 
-  private _get<T>(store: string, key: string): Promise<T | null> {
+  private async _get<T>(store: string, key: string): Promise<T | null> {
+    if (this.interrupted) await this.reconnect()
     return new Promise((resolve, reject) => {
-      if (!this.db) { this.unread(null).then(resolve, reject); return }
+      if (!this.db) { resolve(null); return }
       const tx = this.db.transaction(store, 'readonly')
       const req = tx.objectStore(store).get(key)
       req.onsuccess = () => resolve((req.result ?? null) as T | null)
@@ -595,9 +642,10 @@ export class ProjectStore {
     })
   }
 
-  private _getAll<T>(store: string): Promise<T[]> {
+  private async _getAll<T>(store: string): Promise<T[]> {
+    if (this.interrupted) await this.reconnect()
     return new Promise((resolve, reject) => {
-      if (!this.db) { this.unread<T[]>([]).then(resolve, reject); return }
+      if (!this.db) { resolve([]); return }
       const tx = this.db.transaction(store, 'readonly')
       const req = tx.objectStore(store).getAll()
       req.onsuccess = () => resolve(req.result as T[])
@@ -605,13 +653,14 @@ export class ProjectStore {
     })
   }
 
-  private _delete(store: string, key: string): Promise<void> {
+  private async _delete(store: string, key: string): Promise<void> {
+    if (this.interrupted) await this.reconnect()
     return new Promise((resolve, reject) => {
       if (!this.db) { resolve(); return }
       const tx = this.db.transaction(store, 'readwrite')
-      const req = tx.objectStore(store).delete(key)
-      req.onsuccess = () => resolve()
-      req.onerror  = () => reject(req.error)
+      tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error ?? new DOMException('Local delete interrupted', 'AbortError'))
+      tx.objectStore(store).delete(key)
     })
   }
 }

@@ -64,7 +64,15 @@ async function transact<T>(
   try {
     return await new Promise<T | undefined>((resolve, reject) => {
       const tx = db.transaction(names, mode)
-      const request = work(tx)
+      let request: IDBRequest<T> | null
+      try {
+        request = work(tx)
+      } catch (error) {
+        // A synchronous failure (e.g. cloning the model) creates no failed
+        // request. Without an explicit abort, earlier writes can still commit.
+        try { tx.abort() } catch { /* Already finished. Keep the original error. */ }
+        throw error
+      }
       tx.oncomplete = () => resolve(request?.result)
       tx.onerror = () => reject(tx.error)
       tx.onabort = () => reject(tx.error ?? new Error('the scan outbox transaction was aborted'))

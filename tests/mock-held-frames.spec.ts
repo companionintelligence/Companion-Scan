@@ -16,13 +16,15 @@ import { APP_RUN_ID_KEY, APP_RUN_SESSION_KEY, HELD_FRAMES_DB_NAME, KEYFRAME_CONS
 import { KEYFRAME_CONSENT_COPY_VERSION } from '../src/capture/keyframe-consent'
 import { APP_OPEN_LOCK } from '../src/shared/app-launch'
 import { pressPhotosFor3d } from './support/scan-more'
-import { startArScan } from './support/start-scan'
+import { startArScan, withoutSavedPlaces } from './support/start-scan'
 import { openScanSheet } from './support/scan-sheet'
 
 test.use({ viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true })
 
 /** A yes on record, so that a scan streams on its own. */
 async function agreed(page: Page): Promise<void> {
+  // A Place another test saved would offer room calibration before automatic streaming starts.
+  await withoutSavedPlaces({ page })
   await page.addInitScript(([key, copyVersion]) => {
     if (window.localStorage.getItem(key as string)) return
     window.localStorage.setItem(key as string, JSON.stringify({ state: 'granted', at: '2026-12-12T09:00:00.000Z', copyVersion, server: window.location.origin }))
@@ -170,6 +172,7 @@ test.describe('camera frames refused for sign-in', () => {
     expect(after.accepted.filter((path) => path.endsWith('/keyframes')), `none of the ${frames} frames was sent`).toEqual([])
     await expect(next.locator('#queue-held-banner')).toHaveCount(0)
     await expect(next.locator('#upload-video-progress')).toHaveText(`Deleted ${frames} camera frames not sent before the app closed.`)
+    await expect(next.locator('#upload-video-progress')).toBeInViewport({ ratio: 1 })
     // Its finalize holds no picture: it is kept and sent, and counts what the server had.
     const record = await session(next, sessionId)
     expect(record.keyframeIndices).toEqual(taken)
