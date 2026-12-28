@@ -12,7 +12,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.io.IOException;
 
-/** Stage a simulation export in private cache. Capacitor Share grants the receiver read access through FileProvider. */
+/** Stage a file to share in private cache (src/shared/save-file.ts). Capacitor Share grants the receiver read access through FileProvider. */
 @CapacitorPlugin(name = "ScanExport")
 public class ScanExportPlugin extends Plugin {
     @PluginMethod
@@ -24,9 +24,9 @@ public class ScanExportPlugin extends Plugin {
             result.put("uri", Uri.fromFile(file).toString());
             call.resolve(result);
         } catch (IllegalArgumentException invalid) {
-            call.reject("Invalid simulation export.", "INVALID_EXPORT");
+            call.reject("Invalid export.", "INVALID_EXPORT");
         } catch (IOException | SecurityException failure) {
-            call.reject("Could not prepare the simulation export.", "EXPORT_FAILED");
+            call.reject("Could not prepare the export.", "EXPORT_FAILED");
         }
     }
 }

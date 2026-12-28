@@ -486,12 +486,14 @@ function describeError(status: number, body: string): string {
 
 /**
  * Asks the server's vision model about one object: `POST /infer` with the picture as `image`, `mode=describe` and the
- * object's label as a hint. `url` is the route with the page's token (the viewer's withAccessToken).
+ * object's label as a hint. `url` is the route with the page's token (the viewer's withAccessToken). `failed` gives what
+ * is said of a request that failed, from its status (0 for no answer) and the words here: ../ui/fp/failure-text.ts.
  */
 export async function describeObject(
   image: Blob,
   label: string,
   url: string,
+  failed: (status: number, words: string) => Promise<string>,
   fetcher: (url: string, init: RequestInit) => Promise<Response> = (u, init) => fetch(u, init),
   timeoutMs = DESCRIBE_TIMEOUT_MS,
 ): Promise<DescribeOutcome> {
@@ -505,9 +507,9 @@ export async function describeObject(
   } catch (error) {
     const name = (error as { name?: string } | null)?.name
     if (name === 'TimeoutError' || name === 'AbortError') return { ok: false, message: 'The server did not answer in time. Try again, or fill the fields by hand.' }
-    return { ok: false, message: 'Could not reach the server to ask the vision model.' }
+    return { ok: false, message: await failed(0, 'Could not reach the server to ask the vision model.') }
   }
-  if (!response.ok) return { ok: false, message: describeError(response.status, await response.text().catch(() => '')) }
+  if (!response.ok) return { ok: false, message: await failed(response.status, describeError(response.status, await response.text().catch(() => ''))) }
   let json: unknown
   try {
     json = await response.json()
