@@ -599,4 +599,8 @@ test('the Android app answers the WebView\'s permission questions with its own c
   }
   assert.match(client, /queue\.cancel\(request\)/, 'a question the WebView takes back is not answered')
   assert.match(client, /public void onGeolocationPermissionsHidePrompt\(\)[^}]*queue\.cancel\(locationAsked\)/, 'a location question the WebView takes back is not put to Android')
+  // WebView 124 doesn't take the old page's location question back when a new page starts. It shows only its first open
+  // location question, so a waiting one is answered no there: dropped, it would hold back every later one.
+  assert.match(client, /bridge\.addWebViewListener\(new WebViewListener\(\) \{\s+@Override\s+public void onPageStarted\(WebView webView\) \{\s+pageStarted\(\);/, 'a new page ends the old page\'s waiting location question')
+  assert.match(client, /private void pageStarted\(\) \{[^}]*queue\.withdraw\(callback\)[^}]*callback\.invoke\(origin, false, false\);/, 'answered no without asking Android, not dropped')
 })

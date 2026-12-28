@@ -11,7 +11,8 @@ import java.util.Map;
  * camera together had the camera's listener answer the location question. Its second grant() closed the app.
  *
  * Each question waits here for the one before it and gets its own answer, once. A question the WebView cancels
- * while it waits is dropped. One cancelled while Android shows it is never answered. Nothing here touches the
+ * while it waits is dropped. One cancelled while Android shows it is never answered. One withdrawn while it waits
+ * is taken out for the caller to answer itself. Nothing here touches the
  * Android framework, so the JVM unit tests (app/src/test) run every branch. ScanWebChromeClient asks through it.
  */
 final class WebPermissionQueue {
@@ -73,6 +74,20 @@ final class WebPermissionQueue {
         for (Iterator<Question> it = waiting.iterator(); it.hasNext(); ) {
             if (it.next().key == key) it.remove();
         }
+    }
+
+    /**
+     * Takes the question out if it still waits. Android then never shows it and its answer is the caller's to give.
+     * Returns whether it waited. One Android shows now stays and gets its answer as usual.
+     */
+    boolean withdraw(Object key) {
+        for (Iterator<Question> it = waiting.iterator(); it.hasNext(); ) {
+            if (it.next().key == key) {
+                it.remove();
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

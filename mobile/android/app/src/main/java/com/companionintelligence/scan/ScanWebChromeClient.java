@@ -4,10 +4,12 @@ import android.Manifest;
 import android.os.Build;
 import android.webkit.GeolocationPermissions;
 import android.webkit.PermissionRequest;
+import android.webkit.WebView;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeWebChromeClient;
+import com.getcapacitor.WebViewListener;
 import com.getcapacitor.util.PermissionHelper;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -36,12 +38,20 @@ public class ScanWebChromeClient extends BridgeWebChromeClient {
      * takes it back with onGeolocationPermissionsHidePrompt, which names none.
      */
     private GeolocationPermissions.Callback locationAsked;
+    /** The origin locationAsked was asked for, which its answer names. */
+    private String locationOrigin;
 
     /** Made in MainActivity.onCreate, while results can still be registered for. */
     public ScanWebChromeClient(Bridge bridge) {
         super(bridge);
         this.bridge = bridge;
         launcher = bridge.registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), queue::answered);
+        bridge.addWebViewListener(new WebViewListener() {
+            @Override
+            public void onPageStarted(WebView webView) {
+                pageStarted();
+            }
+        });
     }
 
     @Override
@@ -78,23 +88,45 @@ public class ScanWebChromeClient extends BridgeWebChromeClient {
         }
         // Set before ask(): Android can answer a dropped request from inside it.
         locationAsked = callback;
+        locationOrigin = origin;
         queue.ask(callback, LOCATION, (granted) -> {
             // Cleared before invoke(), which can put the WebView's next location question here at once.
-            if (locationAsked == callback) locationAsked = null;
+            if (locationAsked == callback) {
+                locationAsked = null;
+                locationOrigin = null;
+            }
             // Since Android 12 the person may allow approximate location only: the page then gets that.
             callback.invoke(origin, granted || approximateAllowed(), false);
         });
     }
 
     /**
-     * The WebView took its open location question back: the page went away or stopped asking. A question still waiting
-     * is dropped, so Android never shows it. If Android already shows it, its answer is dropped.
+     * The WebView took its open location question back. A question still waiting is dropped, so Android never shows it.
+     * If Android already shows it, its answer is dropped. WebView 124 doesn't call this when a new page starts:
+     * pageStarted covers that.
      */
     @Override
     public void onGeolocationPermissionsHidePrompt() {
         if (locationAsked != null) queue.cancel(locationAsked);
         locationAsked = null;
+        locationOrigin = null;
         super.onGeolocationPermissionsHidePrompt();
+    }
+
+    /**
+     * A new page started in the WebView. The WebView keeps the old page's location question open and shows only the
+     * first one it has open. So one still waiting here behind another question is answered no, without asking Android.
+     * Dropped, it would hold back every later location question of this WebView. One Android shows now keeps its
+     * answer.
+     */
+    private void pageStarted() {
+        GeolocationPermissions.Callback callback = locationAsked;
+        String origin = locationOrigin;
+        if (callback == null || !queue.withdraw(callback)) return;
+        // Cleared before invoke(), which can put the WebView's next location question here at once.
+        locationAsked = null;
+        locationOrigin = null;
+        callback.invoke(origin, false, false);
     }
 
     private boolean approximateAllowed() {

@@ -85,6 +85,27 @@ public class WebPermissionQueueTest {
         assertEquals(Arrays.asList("location=true"), answers);
     }
 
+    @Test public void aWaitingQuestionWithdrawnIsNeverAskedAndTheQueueGivesItNoAnswer() {
+        Object camera = new Object();
+        Object location = new Object();
+        queue.ask(camera, new String[] { CAMERA }, record("camera"));
+        queue.ask(location, LOCATION, record("location"));
+        assertTrue(queue.withdraw(location));
+        assertFalse("taken out once", queue.withdraw(location));
+        queue.answered(results(CAMERA, true));
+        assertEquals(Arrays.asList("camera=true"), answers);
+        assertEquals(Arrays.asList(CAMERA), launched);
+    }
+
+    @Test public void aQuestionAndroidShowsIsNotWithdrawnAndKeepsItsAnswer() {
+        Object location = new Object();
+        queue.ask(location, LOCATION, record("location"));
+        assertFalse(queue.withdraw(location));
+        assertFalse("a question never asked", queue.withdraw(new Object()));
+        queue.answered(results(COARSE, true, FINE, true));
+        assertEquals(Arrays.asList("location=true"), answers);
+    }
+
     @Test public void aQuestionAskedAfterTheLastAnswerIsLaunchedAtOnce() {
         queue.ask(new Object(), new String[] { CAMERA }, record("camera"));
         queue.answered(results(CAMERA, false));
