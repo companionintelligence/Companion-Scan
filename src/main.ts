@@ -2457,10 +2457,13 @@ async function main() {
         { download: false, upload: true, filenamePrefix: 'autosave-room-scan', autoSaved: true },
       )
       const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+      // The store is asked again here because the browser can close its database while the export runs. A scan the outbox
+      // kept (one the server refused included) is on this phone whatever the scan store holds.
+      const walkOnPhone = result.keptOnDevice === true || !store.lostDatabase
       // A walk the server took, or the outbox kept, still says so.
-      setAutosaveStatus(result.uploadedFilename || result.upload === 'queued-offline' ? autosaveOutcomeText(result, time) : onPhoneLine(autosaveOutcomeText(result, time), keptOnPhone))
+      setAutosaveStatus(result.uploadedFilename || result.upload === 'queued-offline' ? autosaveOutcomeText(result, time) : onPhoneLine(autosaveOutcomeText(result, time), walkOnPhone))
       // The sticky line says where the walk is too, so it takes the autosave line's words once the store lost its database.
-      if (result.upload === 'failed') overlay.setStatus(`⚠ Server did not take the scan\n• ${onPhoneLine('It is only on this phone', keptOnPhone)}`, 'sticky')
+      if (result.upload === 'failed') overlay.setStatus(`⚠ Server did not take the scan\n• ${onPhoneLine('It is only on this phone', walkOnPhone)}`, 'sticky')
 
       // Rotate the keyframe session, exactly as manual export does. Autosave
       // used to neither rotate nor finalize, so one server session accumulated
