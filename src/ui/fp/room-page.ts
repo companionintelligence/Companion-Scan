@@ -260,7 +260,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     const editable = view.canEdit && view.model.room.id !== NO_ROOM_ID
     const items = [
       ...(editable ? [{ label: ROOM_COPY.rename, icon: 'pencil' as const, run: () => { openRenameSheet() } }] : []),
-      ...(lead?.built ? [{ label: ROOM_COPY.download, icon: 'download' as const, run: () => handlers.download(lead) }] : []),
+      ...(lead?.file ? [{ label: ROOM_COPY.download, icon: 'download' as const, run: () => handlers.download(lead) }] : []),
       ...(editable ? [{ label: ROOM_COPY.removeRoom, icon: 'trash-2' as const, danger: true, separated: true, run: () => { void askRemoveRoom() } }] : []),
     ]
     if (items.length) openMenu(doc, moreButton, items)
@@ -520,7 +520,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
       ])
       more.addEventListener('click', () => {
         openMenu(doc, more, [
-          ...(scan.built ? [{ label: ROOM_COPY.download, icon: 'download' as const, run: () => handlers.download(scan) }] : []),
+          ...(scan.file ? [{ label: ROOM_COPY.download, icon: 'download' as const, run: () => handlers.download(scan) }] : []),
           ...(view.canEdit ? [{ label: ROOM_COPY.deleteScan, icon: 'trash-2' as const, danger: true, separated: true, run: () => { void askDeleteScan(scan) } }] : []),
         ])
       })
@@ -585,7 +585,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
 
   const draw = (): void => {
     heading.textContent = view.model.room.name ?? HOME_COPY.noRoom
-    if (moreButton) moreButton.hidden = !(view.canEdit && view.model.room.id !== NO_ROOM_ID) && !view.model.lead?.built
+    if (moreButton) moreButton.hidden = !(view.canEdit && view.model.room.id !== NO_ROOM_ID) && !view.model.lead?.file
     redrawKeepingFocus(doc, content, [...head(), ...thingRows(), ...makeRows(), ...scanRows(), ...noteRows()])
     if (!view.model.shapeOnly) {
       readTiles(view.model.lead)

@@ -5,7 +5,8 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { roomGlb } from './support/room-glb'
-import { openSampleHome, ROOMS, sampleHome, sampleHomeDrawn, WINDOWS } from './support/sample-home'
+import { homeWorld, hoursAgo, openSampleHome, ROOMS, sampleHome, sampleHomeDrawn, WINDOWS } from './support/sample-home'
+import { ROOM_COPY } from '../src/ui/fp/room-copy'
 
 test.use({ serviceWorkers: 'block' })
 
@@ -170,6 +171,38 @@ test.describe('in a laptop window', () => {
     await page.locator('dialog[open] button', { hasText: 'Remove' }).click()
     await expect(rows(page)).toHaveCount(4)
     expect(puts().at(-1)!.map((area) => area.areaId)).not.toContain('kids')
+  })
+
+  test('a room made from a video offers Download once the server has its 3D file and says when that file is missing', async ({ page }) => {
+    // Kids room's one scan is a video. Its LingBot-Map cloud is ready: a layer beside the scan's own 3D file, which the
+    // server hasn't made. The server keeps the scan processing and answers the file with 404.
+    const video: Record<string, unknown> = {
+      scanId: 's-kids', projectId: 'home', areaId: 'kids', filename: 'sess-kids.glb', name: 'Kids room', glbUrl: '/scans/sess-kids.glb',
+      source: 'video-ingest', capturedAt: hoursAgo(2), localToWorld: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], pointCount: 0,
+      detectionCount: 0, status: 'processing', layerIndex: [],
+    }
+    const cloud = { jobId: 'j-kids', worldId: 'w', type: 'lingbot-map-reconstruct', status: 'completed', scanId: 's-kids', capabilities: [], createdAt: hoursAgo(2), updatedAt: hoursAgo(1) }
+    await sampleHome(page, { world: { scans: [...homeWorld()['scans'] as unknown[], video], jobs: [cloud] } })
+    await page.route(/\/worlds\/project-home\/jobs$/, (route) => route.fulfill({ json: [cloud] }))
+    const menu = page.locator('#home-more button')
+    const more = async (): Promise<void> => {
+      await page.goto('/editor?project=home&mock=editor')
+      await expect(page.locator('#loading-overlay')).toBeHidden({ timeout: 60_000 })
+      await tabs(page).filter({ hasText: 'Rooms' }).click()
+      await row(page, 'Kids room').click()
+      await expect(head(page)).toHaveText('Kids room')
+      await page.locator('#home-here button', { hasText: 'More' }).click()
+    }
+    await more()
+    await expect(menu).toHaveText([ROOM_COPY.rename, ROOM_COPY.scanAgain, ROOM_COPY.removeRoom])
+
+    // The server calls the scan ready, but its file isn't there: Download says the file isn't ready, not that the server
+    // can't be reached.
+    video['status'] = 'ready'
+    await more()
+    await expect(menu).toHaveText([ROOM_COPY.rename, ROOM_COPY.scanAgain, ROOM_COPY.download, ROOM_COPY.removeRoom])
+    await menu.filter({ hasText: ROOM_COPY.download }).click()
+    await expect(page.locator('.fp-toast')).toContainText(ROOM_COPY.fileNotReady)
   })
 
   test('Add a room adds one by its name and goes to it, and a room\'s Scan has the ways to scan it', async ({ page }) => {

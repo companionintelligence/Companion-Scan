@@ -162,7 +162,7 @@ import { showToast } from './ui/fp/toast.ts'
 import { confirmSheet } from './ui/fp/confirm.ts'
 import { backStack } from './ui/fp/back-stack.ts'
 import { openTripodPage, type TripodPage } from './ui/fp/tripod.ts'
-import { buildingShape } from './ui/fp/room-copy.ts'
+import { buildingShape, ROOM_COPY } from './ui/fp/room-copy.ts'
 import { openUploadPage, readVideoLength, type UploadPage } from './ui/fp/upload-page.ts'
 import type { UploadKind } from './ui/fp/upload-copy.ts'
 import { canFilm, filmCamera } from './capture/film-camera.ts'
@@ -919,7 +919,8 @@ async function main() {
         walkRoomName = name
         homeWays.walk?.()
       },
-      download: (filename) => { void downloadFile(document, `/scans/${encodeURIComponent(filename)}`, { name: filename }) },
+      // A 404 is a file the server hasn't made yet, which the app says in place of a file it couldn't make.
+      download: (filename) => { void downloadFile(document, `/scans/${encodeURIComponent(filename)}`, { name: filename, missing: ROOM_COPY.fileNotReady }) },
       share: (place, scanId, canEdit) => openShareSheet(place, scanId, canEdit),
       loadPhoto: (url) => fetchPicture(apiUrl(url)),
       firstFrame: (projectId, scanId) => readFirstFrame(projectId, scanId),

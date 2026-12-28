@@ -11,6 +11,8 @@ export const ROOM_COPY = {
   more: 'More',
   rename: 'Rename',
   download: 'Download',
+  // Ours: a Download the server answered with 404. Its 3D file isn't made yet, which is not the server being away.
+  fileNotReady: 'This room\'s 3D file isn\'t ready yet.',
   removeRoom: 'Remove room',
   keepIt: 'Keep it',
   linedUp: 'Lined up',

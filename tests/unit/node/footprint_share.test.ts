@@ -304,6 +304,13 @@ test('Download lists the room\'s files from a room and the place\'s from a place
   assert.deepEqual(downloadFiles(home, 'home', 's-hall', true).map((file) => file.kind), ['room', 'place', 'summary'])
 })
 
+test('a room made from a video lists its 3D file once the server has made it, not once its LingBot-Map cloud is ready', () => {
+  const video = { ...scan('s-hall'), source: 'video-ingest', status: 'processing' } as WorldScan
+  const cloud = job('lingbot-map-reconstruct', 's-hall')
+  assert.deepEqual(downloadFiles(world([video], [cloud]), 'home', 's-hall', true).map((file) => file.kind), ['place', 'summary'])
+  assert.deepEqual(downloadFiles(world([{ ...video, status: 'ready' }], [cloud]), 'home', 's-hall', true).map((file) => file.kind), ['room', 'place', 'summary'])
+})
+
 test('a summary is of the world the sheet shows, which for scans in no place is not the place\'s own', () => {
   const home = world([scan('s-living')], [])
   assert.deepEqual(downloadFiles(home, 'home', 's-living', true, 'default').find((file) => file.kind === 'summary'),

@@ -13,9 +13,10 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { panelTabs } from '../../../src/viewer/home-panel.ts'
 import { panelRooms, roomHereLine } from '../../../src/viewer/home-panel-model.ts'
-import { homeModel, scanBuilt } from '../../../src/project/home-model.ts'
+import { homeModel, scanBuilt, scanFileReady } from '../../../src/project/home-model.ts'
 import { newRoomArea, withRoom } from '../../../src/project/new-room.ts'
-import type { Project, ScanManifest, WorldProject } from '../../../src/world/types.ts'
+import { ROOM_COPY } from '../../../src/ui/fp/room-copy.ts'
+import type { Project, ScanManifest, WorldJob, WorldProject } from '../../../src/world/types.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8')
@@ -106,16 +107,36 @@ test('in a place of two floors a scan the address names, or one whose page a rel
   assert.match(ready, /const box = scan && loadedScans\.get\(scan\.scanId\)\?\.loaded \? scansBox\(\[scan\.scanId\]\) : null/)
 })
 
-test("a room's More offers Download once its scan is built, whether or not the view could draw it, as the phone does", () => {
+test("a room's More offers Download once the server has its 3D file, whether or not the view could draw it, as the phone does", () => {
   const menu = functionBody(viewer, '\nfunction roomMenu(')
   assert.match(menu, /const file = lead \? world\?\.scans\.find\(\(one\) => one\.scanId === lead\) : undefined/)
-  assert.match(menu, /file && scanBuilt\(file, world\?\.jobs \?\? \[\]\) \? \[\{ word: ROOM_COPY\.download, icon: 'download' as const, run: \(\) => void downloadRoom\(file\) \}\]/)
+  assert.match(menu, /file && scanFileReady\(file\) \? \[\{ word: ROOM_COPY\.download, icon: 'download' as const, run: \(\) => void downloadRoom\(file\) \}\]/)
   assert.doesNotMatch(menu, /loadedScans/, 'what the view drew has no say in it')
   // The phone's room page asks the same of its lead scan.
-  assert.match(read('src/ui/fp/room-page.ts'), /\.\.\.\(lead\?\.built \? \[\{ label: ROOM_COPY\.download/)
+  assert.match(read('src/ui/fp/room-page.ts'), /\.\.\.\(lead\?\.file \? \[\{ label: ROOM_COPY\.download/)
   // A walk is built once it is sent, a video once the server has made its shape.
   assert.equal(scanBuilt({ scanId: 'w', status: 'processing' } as ScanManifest, []), true)
   assert.equal(scanBuilt({ scanId: 'v', source: 'video-ingest', status: 'processing' } as ScanManifest, []), false)
+  // A video's LingBot-Map cloud builds it, a layer beside the file Download reads. The server keeps the scan processing
+  // until that file is on disk.
+  const video = { scanId: 'v', source: 'video-ingest', status: 'processing' } as ScanManifest
+  const cloud = [{ jobId: 'j', scanId: 'v', type: 'lingbot-map-reconstruct', status: 'completed' }] as WorldJob[]
+  assert.equal(scanBuilt(video, cloud), true)
+  assert.equal(scanFileReady(video), false)
+  assert.equal(scanFileReady({ ...video, status: 'ready' }), true)
+  assert.equal(scanFileReady({ ...video, status: 'needs-rescan' }), true, 'a verdict on the capture, with its file')
+})
+
+test("a room's Download the server answers with 404 says its file isn't ready, not that the server can't be reached", () => {
+  const download = functionBody(viewer, '\nasync function downloadRoom(')
+  const missing = download.indexOf('if (response.status === 404) {')
+  assert.ok(missing >= 0 && missing < download.indexOf('if (!response.ok) throw'), 'before the failure that says it can\'t reach the server')
+  assert.match(download.slice(missing), /^if \(response\.status === 404\) \{\s*void response\.body\?\.cancel\(\)\s*say\(\{ message: ROOM_COPY\.fileNotReady, kind: 'err' \}\)\s*return\s*\}/)
+  // An app reads it through downloadFile, which says the same of a 404.
+  assert.match(download, /downloadFile\([^\n]*missing: ROOM_COPY\.fileNotReady \}\)/)
+  // So does the phone's room page, in the app.
+  assert.match(read('src/main.ts'), /download: \(filename\) => \{ void downloadFile\(document, `\/scans\/\$\{encodeURIComponent\(filename\)\}`, \{ name: filename, missing: ROOM_COPY\.fileNotReady \}\) \}/)
+  assert.equal(ROOM_COPY.fileNotReady, 'This room\'s 3D file isn\'t ready yet.')
 })
 
 test('a list opened over the view goes once a scan or a photo is picked from it, as it does for a thing', () => {
