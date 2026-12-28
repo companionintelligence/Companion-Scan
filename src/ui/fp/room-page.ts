@@ -304,8 +304,9 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     placeIt: (thing) => handlers.placeIt(thing),
     canEdit: () => view.canEdit,
     canPlace: () => view.model.lead !== null,
-    // Place it opens the 3D view, which reads the room from the server: offline it is left out, as Add a thing is.
-    hidePlace: () => view.offline,
+    // Place it opens the 3D view, which reads the room from the server: offline or signed out it is left out, as Add a
+    // thing is.
+    hidePlace: () => view.offline !== false,
     run,
     busy,
     redraw: () => draw(),
@@ -337,21 +338,26 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     if (news.length) {
       parts.push(h(doc, 'p', 'fp-room-news', { id: 'room-page-news', role: 'status' }, [iconEl(doc, 'info'), h(doc, 'span', 'fp-room-news-lines', {}, news)]))
     }
-    /** A warning with the button that settles it. */
-    const warn = (id: string, words: string, button: { id: string, label: string, run: () => void }): void => {
-      const act = keyed(smallButton(doc, button.label, button.run), button.id)
-      act.id = `room-page-${button.id}`
+    /** A warning with the button that settles it, or only the words while that button can't work. */
+    const warn = (id: string, words: string, button: { id: string, label: string, run: () => void } | null): void => {
+      let act: HTMLElement | null = null
+      if (button) {
+        act = keyed(smallButton(doc, button.label, button.run), button.id)
+        act.id = `room-page-${button.id}`
+      }
       parts.push(h(doc, 'div', 'fp-room-news is-warn', { id: `room-page-${id}` }, [
         iconEl(doc, 'triangle-alert'),
         h(doc, 'span', 'fp-room-news-lines', {}, [h(doc, 'span', '', {}, [words])]),
-        act,
+        ...(act ? [act] : []),
       ]))
     }
     if (view.offline === 'sign-in') {
       warn('signed-out', signInToRead(view.serverName, model.things !== null), { id: 'sign-in', label: SERVER_PROBLEM_COPY.signIn, run: () => handlers.signIn() })
     }
     if (model.lineUpNews && !model.shapeOnly) {
-      warn('not-lined-up', notLinedUpNews(view.placeName), { id: 'line-up', label: ROOM_COPY.lineUp, run: () => handlers.lineUp() })
+      // Line up is the 3D view's Edit tab: offline or signed out the line stays and the button waits for the room.
+      warn('not-lined-up', notLinedUpNews(view.placeName),
+        view.offline ? null : { id: 'line-up', label: ROOM_COPY.lineUp, run: () => handlers.lineUp() })
     }
     if (model.shapeOnly && model.lead) {
       drawPhoto(model.lead.scanId)

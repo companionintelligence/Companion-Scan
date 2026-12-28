@@ -717,6 +717,14 @@ test('offline the page has no way into the 3D view, as Home has none; Scan again
   assert.ok(away.at('room-page-not-lined-up'), 'the line stays')
   assert.equal(away.at('room-page-line-up') === null, true, "Line up is the 3D view's Edit tab")
   assert.ok(away.at('room-page-scan-again'), 'a walk can be kept on the phone')
+  // Signed out the page couldn't read the room either, so it is the same until Sign in.
+  const signedOut = await roomPage({ model: room, offline: 'sign-in' })
+  assert.ok(signedOut.at('room-page-sign-in'), 'the way back in')
+  assert.equal(signedOut.at('room-page-look') === null, true, 'no Look around in 3D signed out')
+  assert.equal(signedOut.at('room-page-scans')!.querySelector('.fp-room-scan-acts .fp-btn') === null, true, 'no Open signed out')
+  assert.equal(placeIt(signedOut).length, 0, 'no Place it signed out')
+  assert.ok(signedOut.at('room-page-not-lined-up'), 'the line stays signed out')
+  assert.equal(signedOut.at('room-page-line-up') === null, true, 'no Line up signed out')
 })
 
 test('a tripod room with a distance keeps its plan, says what is being built and names nothing', async () => {
