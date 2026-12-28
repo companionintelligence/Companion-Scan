@@ -31,6 +31,13 @@ interface Hooks {
 
 const shot = (page: Page, name: string) => page.screenshot({ path: test.info().outputPath(`${name}.png`), animations: 'disabled' })
 
+
+// Playwright can bind the same mock service to either loopback name. Still
+// verify the destination shown, including a numeric address in full.
+function expectedHost(page: Page) {
+  const host = new URL(page.url()).hostname
+  return host === '127.0.0.1' || host === '[::1]' ? host : host.split('.')[0]!
+}
 function place(page: Page, things: Parameters<Hooks['placeThings']>[0]): Promise<boolean> {
   return page.evaluate((list) => (window as unknown as { __playwright_hooks: Hooks }).__playwright_hooks.placeThings(list), things)
 }
@@ -210,7 +217,8 @@ test.describe('Finish, saving and sending', () => {
     // A17: the picture stays, the title is the save's and the bar has no buttons under it.
     await expect(sheet.locator('.fp-sheet-title')).toHaveText('Saving Living room')
     await expect(sheet.locator('.fp-progress')).toHaveAttribute('role', 'progressbar')
-    await expect(sheet.locator('.fp-progress-meta')).toHaveText(/^Sending to localhost\./)
+    const escaped = expectedHost(page).replace(/[.\[\]]/g, '\\$&')
+    await expect(sheet.locator('.fp-progress-meta')).toHaveText(new RegExp('^Sending to ' + escaped + '\\.'))
     await expect.poll(() => upload !== null, { timeout: 30_000 }).toBe(true)
     await shot(page, 'A17-saving')
 
@@ -295,7 +303,7 @@ test.describe('Finish, saving and sending', () => {
     await page.context().setOffline(true)
     await saveFrom(sheet)
     await expect(sheet.locator('.fp-sheet-title')).toHaveText('Saved on this phone', { timeout: 30_000 })
-    await expect(sheet.locator('.fp-finish-state-line')).toHaveText('It goes to localhost when you\'re back online.')
+    await expect(sheet.locator('.fp-finish-state-line')).toHaveText('It goes to ' + expectedHost(page) + ' when you\'re back online.')
     await expect(sheet.locator('.fp-sheet-actions button')).toHaveText(['Open Study'])
     expect(server.written, 'the place could not be written offline').toHaveLength(0)
     await shot(page, 'A17d-on-this-phone')
@@ -398,7 +406,8 @@ test.describe('Finish, saving and sending', () => {
     await expect(sheet.getByLabel('Room name')).toHaveValue('Kitchen')
     await saveFrom(sheet)
 
-    await expect(sheet.locator('.fp-sheet-title')).toHaveText('localhost didn\'t take the scan', { timeout: 30_000 })
+    const host = expectedHost(page)
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText(host + ' didn\'t take the scan', { timeout: 30_000 })
     await expect(sheet.locator('.fp-finish-state-line')).toHaveText('It\'s kept on this phone with its 3D dots, photos and things, until it\'s sent or you delete it.')
     const actions = sheet.locator('.fp-sheet-actions')
     await expect(actions.getByRole('button')).toHaveText(['Try again', 'Scans on this phone', 'Details'])
@@ -413,11 +422,11 @@ test.describe('Finish, saving and sending', () => {
     const outbox = page.locator('.fp-page.fp-outbox')
     await expect(outbox.locator('.fp-topbar')).toContainText('Home')
     await expect(outbox.locator('.fp-page-title')).toHaveText('Scans on this phone')
-    await expect(outbox.locator('.fp-outbox-intro')).toHaveText('Current server is localhost. Each scan waits on this phone for its original server and account. You can delete a local copy here.')
+    await expect(outbox.locator('.fp-outbox-intro')).toHaveText('Current server is ' + host + '. Each scan waits on this phone for its original server and account. You can delete a local copy here.')
     const row = outbox.locator('.fp-outbox-row')
     await expect(row).toHaveCount(1)
     await expect(row.locator('.fp-row-title')).toHaveText(/^Kitchen, today at \d{1,2}:\d{2}$/)
-    await expect(row.locator('.fp-row-meta')).toHaveText('Waiting to send. localhost refused it (500).')
+    await expect(row.locator('.fp-row-meta')).toHaveText('Waiting to send. ' + host + ' refused it (500).')
     await expect(row.getByRole('button')).toHaveText(['Try again', 'Delete'])
     // The walk's last toast (the skipped calibration's line) lasts its 4 s and goes.
     await expect(page.locator('.fp-toast')).toHaveCount(0, { timeout: 10_000 })
