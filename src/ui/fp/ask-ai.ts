@@ -116,11 +116,13 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     ],
     back: { label: SHARE_COPY.share },
     className: 'fp-ask-page',
-    onClose: () => {
+    onClose: (reason) => {
       key = null
       bridgeKey = null
       clearCopyFallback()
-      options.onBack?.()
+      // Share opens again for a Back only. The editor clears its sheets when it goes to another Place, and Share for the
+      // Place left must not open over the next one.
+      if (reason === 'back') options.onBack?.()
     },
   }, stack)
   page.element.id = 'ask-page'

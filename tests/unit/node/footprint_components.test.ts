@@ -10,7 +10,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { LUCIDE_STROKE } from '../../../src/ui/icons.ts'
-import { createBackStack, handleBackButton, type BackStack } from '../../../src/ui/fp/back-stack.ts'
+import { createBackStack, handleBackButton, type BackStack, type CloseReason } from '../../../src/ui/fp/back-stack.ts'
 import { fpButton, setButtonBusy, setButtonUnavailable } from '../../../src/ui/fp/button.ts'
 import { fpChip, fpChips, setChipSelected } from '../../../src/ui/fp/chip.ts'
 import { confirmSheet } from '../../../src/ui/fp/confirm.ts'
@@ -18,6 +18,7 @@ import { iconEl } from '../../../src/ui/fp/dom.ts'
 import { fpField, setFieldError } from '../../../src/ui/fp/field.ts'
 import { fpMark } from '../../../src/ui/fp/mark.ts'
 import { fpEmpty, fpErrorCard, fpPrimer } from '../../../src/ui/fp/notices.ts'
+import { openPage } from '../../../src/ui/fp/page.ts'
 import { fpPill } from '../../../src/ui/fp/pill.ts'
 import { fpList, fpRow } from '../../../src/ui/fp/row.ts'
 import { fpSegmented } from '../../../src/ui/fp/segmented.ts'
@@ -1001,6 +1002,67 @@ test('the question a layer asks can itself be a layer: Leave this scan? over the
   assert.equal(camera.open, false)
   assert.equal(p.history.depth, 0)
   assert.equal(p.stack.depth, 0)
+})
+
+// A page whose Back opens what it came from (Ask an AI opens Share again) must not do it when the editor clears its sheets.
+test('a layer is told whether a Back closed it or something else did', async () => {
+  const p = page()
+  const closed: string[] = []
+  const open = (name: string) => p.stack.push({ close: (reason: CloseReason) => closed.push(`${name} ${reason}`) })
+  const share = open('share')
+  open('code')
+  p.stack.back()
+  p.history.flush()
+  open('links')
+  share.dismiss()
+  p.history.flush()
+  assert.deepEqual(closed, ['code back', 'links closed', 'share closed'], 'Back, then a lower layer\'s Close under another')
+
+  closed.length = 0
+  open('share')
+  const ask = open('ask')
+  open('send')
+  ask.dismiss('back')
+  p.history.flush()
+  assert.deepEqual(closed, ['send closed', 'ask back'], 'a layer\'s own Back is a Back for it alone')
+
+  closed.length = 0
+  open('ask')
+  open('send')
+  p.history.go(-2)
+  p.history.flush()
+  assert.deepEqual(closed, ['send closed', 'ask back'], 'Back past two layers goes back from the lower one')
+
+  closed.length = 0
+  open('ask')
+  const cleared = p.stack.clear()
+  p.history.flush()
+  await cleared
+  assert.deepEqual(closed, ['ask closed', 'share closed'], 'clear is no Back')
+})
+
+test('a page tells its onClose whether its Back closed it', () => {
+  const p = page()
+  const reasons: CloseReason[] = []
+  const heading = () => p.doc.createElement('h1')
+  const open = () => {
+    const title = heading()
+    return openPage(p.doc, { heading: title, body: [title], back: { label: 'Share' }, onClose: (reason) => reasons.push(reason) }, p.stack)
+  }
+  const first = open()
+  click(fake(first.element).querySelector('.fp-bar-btn.is-back'))
+  p.history.flush()
+  open()
+  p.stack.back()
+  p.history.flush()
+  open().close()
+  p.history.flush()
+  open()
+  void p.stack.clear()
+  p.history.flush()
+  const root = heading()
+  openPage(p.doc, { heading: root, body: [root], onClose: (reason) => reasons.push(reason) }, p.stack).close()
+  assert.deepEqual(reasons, ['back', 'back', 'closed', 'closed', 'closed'])
 })
 
 test('the fake DOM\'s selectors match as a browser\'s do', () => {

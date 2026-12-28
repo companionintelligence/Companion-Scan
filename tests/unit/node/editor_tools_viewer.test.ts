@@ -250,6 +250,26 @@ test('Share has a name where its word is hidden', () => {
   assert.match(HTML, /<button [^>]*id="btn-share"[^>]*aria-label="Share"/)
 })
 
+// Another device deleting a scan reloads the Place. Share and the Ask an AI page over it, with a key just made, stay.
+test('a Place read again keeps Share\'s sheets and the Ask an AI page open, and another Place closes them', () => {
+  let closed = 0
+  const clearShareLinks = new Function('closeShareQrCodes', 'closeShare', 'renderScannerShare',
+    `let agentsHref = '/agents.html?world=home', scanRoom = 'kitchen'
+    ${viewerFunction('clearShareLinks')}return clearShareLinks`,
+  )(() => {}, () => { closed += 1 }, () => {}) as () => void
+  clearShareLinks()
+  assert.equal(closed, 0, 'every load clears Add a room\'s link, a load of the same Place too')
+
+  const load = viewerFunction('loadWorldProject')
+  // A switch: openPlace leaves placeRead null until the next Place's record is in. Closed before the scene is cleared.
+  assert.match(viewerFunction('openPlace'), /\n    placeRead = null\n[\s\S]*\n  void loadWorldProject\(\)\n/)
+  assert.match(load, /\n  if \(placeRead !== activeProjectId\) closeShare\(\)\n/)
+  assert.ok(load.indexOf('closeShare()') < load.indexOf('initWorldScene()'))
+  // The world read is another one, as where the editor follows the newest scan: closed before it is drawn.
+  assert.match(load, /\n    if \(world\?\.shareSlug !== scopedWorld\.shareSlug\) closeShare\(\)\n    world = scopedWorld\n/)
+  assert.equal(load.match(/closeShare\(\)/g)?.length, 2)
+})
+
 test('Ask an AI goes back to the plain setup page when a place is left or its links can\'t be read', async () => {
   const clearShareLinks = new Function('closeShareQrCodes', 'closeShare', 'renderScannerShare',
     `let agentsHref = '/agents.html?world=old&token=old-key'
