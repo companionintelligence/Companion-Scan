@@ -146,7 +146,7 @@ test('one record that can\'t be deleted stays and the others still go', async ()
 test('only the save that ends a walk marks its row and the scanner clears after a resume, a send and a Delete', () => {
   const main = read('src/main.ts')
   assert.equal((main.match(/walk: \{ sessionId: store\.sessionId, arRunId: store\.arRunId \}/g) ?? []).length, 1)
-  assert.match(main, /walk: \{ sessionId: store\.sessionId, arRunId: store\.arRunId \} \} : \{\}\) \},\n\s*\{ download: false, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false \}/)
+  assert.match(main, /walk: \{ sessionId: store\.sessionId, arRunId: store\.arRunId \} \} : \{\}\) \},\n\s*\{ download: false, upload: !noServer, filenamePrefix: noServer \? keptModelPrefix\(partial\) : 'room-scan', autoSaved: false \}/)
   const resumed = main.indexOf('await store.resumeLatestSession(')
   const cleared = main.indexOf('clearWalks = async (options) =>')
   assert.ok(resumed > 0 && cleared > resumed, 'the walk being gone on with is known before anything goes')

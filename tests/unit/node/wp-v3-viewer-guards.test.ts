@@ -110,3 +110,15 @@ test('V3-10: a box the exporter could only place is labelled as an estimate, not
   assert.equal(recordLines({ ...record, estimated: true })[0], 'Estimated size: 2 × 0.9 × 0.9 m.')
   assert.equal(recordLines({ ...record, estimated: false })[0], 'Size: 2 × 0.9 × 0.9 m.')
 })
+
+test('desktop navigation leaves a pending move for the save strip and only Cancel restores it', () => {
+  for (const name of ['openThingRow', 'goToRoom', 'openScan', 'openPlacePage']) {
+    assert.match(fnBody(name), /endMove\('leave'\)/, name)
+  }
+  assert.match(fnBody('cancelMove'), /endMove\('back'\)/)
+})
+
+test('a lost edit has a message outside the panel that just closed', () => {
+  assert.match(fnBody('showEditSaveState'), /state === 'conflict'[\s\S]*say\(\{ message: line.textContent/)
+  assert.match(fnBody('showEditSaveState'), /droppedEdits > 0[\s\S]*say\(\{ message: line.textContent/)
+})

@@ -30,6 +30,9 @@ export const UPLOAD_COPY = {
   discardTitle: 'Discard this video?',
   discardBody: "It hasn't been sent. It is deleted from this phone.",
   discard: 'Discard video',
+  chooseAgain: 'After signing in, choose the files again.',
+  signInBody: 'This recording is only here. Continuing will discard it without sending it.',
+  signInAction: 'Discard and sign in',
   keep: 'Keep it',
 } as const
 
