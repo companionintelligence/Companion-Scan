@@ -331,3 +331,34 @@ test('a page Share opens there, as Ask an AI in the apps, goes in that part and 
   assert.equal(fake(page.element).isConnected, false)
   assert.deepEqual([bar, panel].map((one) => one.hasAttribute('inert')), [false, false])
 })
+
+test('Ask an AI opened on a world by its name goes by the world\'s own Place for a private key, as the server does', async (t) => {
+  const { openAskPage } = await import('../../../src/ui/fp/ask-ai.ts')
+  // Agent access is on (a JSON-RPC answer from /api/mcp) and sign-in is off. Everything else is the host's.
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL) => String(input).endsWith('/api/mcp')
+    ? Response.json({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'No session' } }, { status: 400 })
+    : Response.json({ enabled: false }))
+  const named = 'Move the scan to a named Place before making a private key.'
+  const shown = async (projectId: string | null | undefined): Promise<{ steps: boolean, text: string }> => {
+    const fakeDoc = new FakeDocument()
+    const doc = asDocument(fakeDoc)
+    const world = { members: [], ...(projectId === undefined ? {} : { projectId }) }
+    const page = openAskPage(doc, {
+      // The editor on `?world=loose`: no Place in its address.
+      projectId: '', world: 'loose', placeName: 'Loose', serverName: 'scan', serverUrl: 'https://scan.example/', scanId: null,
+      canEdit: true, token: '', signIn: () => {},
+      request: async (_method, path) => path.endsWith('/share') ? Response.json({ role: 'owner', links: {}, agentPrivate: true }) : Response.json(world),
+    }, {}, innerBackStack(fakeDoc.body as unknown as HTMLElement))
+    const access = fake(page.element).querySelector('.fp-ask-access')!
+    const steps = fake(page.element).querySelector('.fp-ask-steps')!
+    for (let turn = 0; turn < 200 && access.querySelector('.fp-spin'); turn++) await new Promise((resolve) => setImmediate(resolve))
+    const result = { steps: !(steps as unknown as HTMLElement).hidden, text: access.textContent }
+    page.close()
+    return result
+  }
+  for (const loose of [null, 'proj-default']) {
+    assert.deepEqual(await shown(loose), { steps: false, text: named }, `a world filed in ${loose}`)
+  }
+  assert.equal((await shown('p-home')).steps, true, 'a world in a named Place')
+  assert.equal((await shown(undefined)).steps, true, 'a record that names no Place leaves it to the host, as before')
+})

@@ -90,3 +90,39 @@ for (const [app, window] of [['desktop', { width: 1440, height: 900 }], ['phone'
     expect(page.url()).toBe(editor)
   })
 }
+
+test('in the phone app, Android\'s Back closes Ask an AI over the editor and Share comes back', async ({ page }) => {
+  await page.setViewportSize({ width: 412, height: 860 })
+  const server = await startHubServer({ admitsPage: false })
+  hub = server
+  await actAsPhone(page, server)
+  // Android's Back as the App plugin hands it over. The editor has a page behind it, so the WebView could go back.
+  await page.addInitScript(() => {
+    const w = window as unknown as { Capacitor: { Plugins: Record<string, unknown> }, androidBack?: () => void }
+    w.Capacitor.Plugins['App'] = {
+      addListener: (name: string, listener: (event: { canGoBack: boolean }) => void) => {
+        if (name === 'backButton') w.androidBack = () => listener({ canGoBack: true })
+      },
+    }
+  })
+  await page.goto(`/viewer.html?world=${HUB_SLUG}&mock=editor`)
+  await expect(page.locator('.scan-item')).toHaveCount(1, { timeout: 30_000 })
+  await tinyPlaceLoaded(page)
+  const editor = page.url()
+
+  await page.locator('#btn-share').click()
+  await page.locator('#share-ask').click()
+  const ask = page.locator('#ask-page')
+  await expect(ask).toBeVisible()
+  await page.evaluate(() => (window as unknown as { androidBack(): void }).androidBack())
+  await expect(ask).toHaveCount(0)
+  const share = page.locator('#share-sheet:not(.is-closing)')
+  await expect(share).toBeVisible()
+  expect(page.url(), 'the editor was not left').toBe(editor)
+
+  // The next Back closes Share. The editor is still there under it.
+  await page.evaluate(() => (window as unknown as { androidBack(): void }).androidBack())
+  await expect(share).toHaveCount(0)
+  await expect(page.locator('.scan-item'), 'the Place is still open').toHaveCount(1)
+  expect(page.url()).toBe(editor)
+})
