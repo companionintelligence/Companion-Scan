@@ -203,7 +203,7 @@ const REQUEST_VALUES: Partial<Record<WorldJobType, ReadonlyArray<readonly [field
   'sensenova-vision': [['task', nonEmptyText], ['query', nonEmptyText]],
   'floor-plan': [['minWallM', fromZero]],
   // A label summary and a full media export have different consent and must never reuse one another.
-  'memory-push': [['memoryMode', nonEmptyText]],
+  'memory-push': [['memoryMode', nonEmptyText], ['roomReview', nonEmptyText]],
   'place-register': [['method', photoMethod]],
   // One keyframe goes to the service, and the Thing it shows is named in the report: another of either is another asset.
   'thing-interactive-asset': [['keyframe', nonEmptyText], ['thingId', nonEmptyText]],
@@ -415,6 +415,8 @@ export function parseJobRequest(body: unknown): ParsedJobRequest {
     const problem = meshRequestProblem(payload)
     if (problem) return refuse(problem)
   }
+  // A reviewed pair is created only by the comparison endpoint, never this generic jobs API.
+  if (type === 'memory-push' && 'roomReview' in payload) return refuse('Review both visits in the editor first.')
   if (type === 'memory-push' && payload['memoryMode'] !== undefined && payload['memoryMode'] !== 'summary') {
     return refuse('Use payload.memoryMode = "summary" for label counts or omit it for a full push.')
   }

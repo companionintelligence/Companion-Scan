@@ -145,6 +145,7 @@ test.describe('PICO browser window in front of the immersive card', () => {
     await expect.poll(async () => (await panel(page))?.placed).toBe(true)
     // A wearer using hands alone needs a recovery path if the OS hides the window.
     await hide.press('Enter')
+    await expect.poll(async () => (await panel(page))?.placed).toBe(false)
     await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }) })
     await expect.poll(async () => (await panel(page))?.placed).toBe(true)
     await page.evaluate(() => { Reflect.deleteProperty(document, 'hidden') })

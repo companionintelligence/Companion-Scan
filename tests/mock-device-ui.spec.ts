@@ -210,6 +210,7 @@ test('a saved server accepts the short code on Your first room without opening t
     const path = new URL(request.url()).pathname
     if (path === '/authenticate/whoami') return route.fulfill(request.headers()['authorization']
       ? { json: { sub: 'test', name: 'Ada' } } : { status: 401, json: {} })
+    if (path === '/authenticate/pair/status') return route.fulfill({ json: { enabled: true } })
     if (path === '/authenticate/pair/join') {
       joined.push(request.postDataJSON().invite)
       return route.fulfill({ json: { deviceCode: 'B'.repeat(43), match: '012345', expiresIn: 60 } })
@@ -242,7 +243,7 @@ test('retrying the saved server clears the offline message without requiring a n
     if (!online) return route.abort()
     const path = new URL(route.request().url()).pathname
     if (path === '/health') return route.fulfill({ json: { status: 'ok', model: 'test', engineLoadState: 'ready' } })
-    if (path === '/authenticate/status') return route.fulfill({ json: { enabled: true } })
+    if (path === '/authenticate/status' || path === '/authenticate/pair/status') return route.fulfill({ json: { enabled: true } })
     return route.fulfill({ status: 401 })
   })
   await page.goto('/?mock=xr8&onboarding=1')

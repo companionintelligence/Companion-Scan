@@ -54,8 +54,8 @@ test('the calibration pins of a georeferenced Place are drawn through the georef
 test('the scan list says "Placed by hand" for a scan a person placed, and refreshes when a move is saved or taken back', () => {
   assert.match(fn(viewer, 'buildScanItem'), /scanMetaHtmlFor\(scan, [^)]*escHtml, isHandPlaced\(world\?\.editPatches \?\? \[\], scan\)\)/)
   assert.match(fn(viewer, 'refreshScanMeta'), /redrawScanMeta\([\s\S]*isHandPlaced\(world\?\.editPatches \?\? \[\], scan as ScanManifest\)[\s\S]*\)/)
-  inOrder(fn(viewer, 'postEditPatch'), 'world = scopeWorldToActiveProject(payload.world)', 'refreshScanMeta()', 'a saved move redraws the scan list')
-  inOrder(fn(viewer, 'postPatchRevert'), 'world = scopeWorldToActiveProject(answered)', 'refreshScanMeta()', 'an undo redraws the scan list')
+  inOrder(fn(viewer, 'postEditPatch'), 'world = scopeWorldToActiveProject(payload.world, deletionRevision)', 'refreshScanMeta()', 'a saved move redraws the scan list')
+  inOrder(fn(viewer, 'postPatchRevert'), 'world = scopeWorldToActiveProject(answered, deletionRevision)', 'refreshScanMeta()', 'an undo redraws the scan list')
 })
 
 test('the flags know whether the Place\'s location is for an earlier alignment, from the Place the editor holds', () => {

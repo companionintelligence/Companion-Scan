@@ -9,6 +9,7 @@
  * Run: node --test tests/unit/server/splat_train_epochs.test.ts
  */
 import { test } from 'node:test'
+import { createHash } from 'node:crypto'
 import { rejects } from 'node:assert/strict'
 import * as fs from 'node:fs/promises'
 import { assertEquals, assertFalse, assertStringIncludes } from './assert.ts'
@@ -82,6 +83,31 @@ test('a frame with no pose of its own says nothing about tracking: the solver po
   await withWalk([null, null, null, 2, 2], async (dir) => {
     const ds = await buildBrushDataset({ sessionDir: dir })
     assertEquals([ds.frameCount, ds.droppedFrames, ds.otherEpochFrames], [2, 3, 0])
+  })
+})
+
+test('a cloudless or interrupted replacement cannot attach the previous solver seed', async () => {
+  await withWalk([null, null, null, null], async dir => {
+    const frames = [0, 1, 2, 3].map(i => ({
+      file: kf(i), cameraToWorld: [[1, 0, 0, i], [0, 1, 0, 0], [0, 0, 1, 0]],
+    }))
+    const save = (seedSha256: string | null) =>
+      fs.writeFile(`${dir}/colmap.poses.json`, JSON.stringify({ frames, seedSha256 }))
+    const cloud = `${dir}/colmap.point-cloud.ply`
+    await fs.writeFile(cloud, 'first')
+    await save(createHash('sha256').update('first').digest('hex'))
+    const paired = await buildBrushDataset({ sessionDir: dir })
+    assertEquals(await fs.readFile(paired.seedPlyPath!, 'utf8'), 'first')
+    await fs.writeFile(cloud, 'second')
+    assertEquals((await buildBrushDataset({ sessionDir: dir })).seedPlyPath, undefined)
+    await rejects(() => fs.stat(paired.seedPlyPath!), { code: 'ENOENT' })
+    // On the first replacement after upgrade the old JSON has no digest.
+    await fs.writeFile(`${dir}/colmap.poses.json`, JSON.stringify({ frames }))
+    const legacy = await buildBrushDataset({ sessionDir: dir })
+    assertEquals(legacy.frameCount, 4)
+    assertEquals(legacy.seedPlyPath, undefined)
+    await save(null)
+    assertEquals((await buildBrushDataset({ sessionDir: dir })).seedPlyPath, undefined)
   })
 })
 

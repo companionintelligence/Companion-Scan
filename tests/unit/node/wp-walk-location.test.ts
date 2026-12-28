@@ -236,3 +236,14 @@ test('the scanner wires first pose, review, exit and fail-closed native authoriz
   assert.doesNotMatch(manifest, /ACCESS_BACKGROUND_LOCATION|FOREGROUND_SERVICE_LOCATION/)
   assert.match(manifest, /ACCESS_FINE_LOCATION/)
 })
+
+test('the Android grant check is read-only and fails closed on unknown or revoked grants', async () => {
+  const { androidLocationGranted } = await import('../../../src/geo/walk-location.ts')
+  assert.equal(await androidLocationGranted(null), false)
+  assert.equal(await androidLocationGranted({}), false)
+  assert.equal(await androidLocationGranted({ locationGrant: async () => { throw Error('no bridge') } }), false)
+  const bridge = { granted: true, async locationGrant() { return { granted: this.granted } } }
+  assert.equal(await androidLocationGranted(bridge), true)
+  bridge.granted = false
+  assert.equal(await androidLocationGranted(bridge), false)
+})
