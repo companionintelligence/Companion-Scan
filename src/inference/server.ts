@@ -79,8 +79,9 @@ function classifyHttpError(status: number, bodyText: string, retryAfter: string 
   if (status === 504) {
     return { error: new InferServerError(`Inference server 504: ${message}`, 'timeout', status), retry: false }
   }
-  // 404: a Scan server always has this route, so nothing here is one. The static public site answers every path so.
-  if (status === 404) {
+  // 404/405: a Scan server always accepts POST here, so nothing here is one. The static public site
+  // answers GET paths with 404 and rejects POST with 405.
+  if (status === 404 || status === 405) {
     return { error: new InferServerError('No Scan server answers at this address', 'no-server', status), retry: false }
   }
   // The Scan route answered. Do not re-submit a photo repeatedly at Finish or blame the connection.
