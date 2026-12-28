@@ -9,6 +9,7 @@ import { REPO_ROOT } from './repo-root.ts'
 import { budgetFromEnv, KILL_GRACE_MS, runWithDeadline } from './run_with_deadline.ts'
 import { isMaskEngine, isCocoEngine, isOnnxEngine, maskEngineName } from '../src/shared/mask-engines.ts'
 import { MaskSetupNeeded, poolMasks, runMaskBatches } from './compute/masks.ts'
+import { retainMaskSeeds } from './compute/mask_identity.ts'
 import { REPO_WORKER } from './subprocess.ts'
 
 export const GROUNDED_MASKS = 'grounded-sam2.json'
@@ -245,9 +246,17 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
       instances += frame.instances.length
       for (const mask of frame.instances) if (mask.review?.includes('near-full-frame')) nearFullFrame++
     }
+    let bytes = stat.size
+    if (scanId && !wildlife && process.env.SCAN_MASK_SURFACE_ASSOCIATION === '1' &&
+        await retainMaskSeeds(sessionDir + '/' + GROUNDED_MASKS, data)) {
+      const encoded = JSON.stringify(data)
+      bytes = Buffer.byteLength(encoded)
+      if (bytes > 32 << 20) throw new Error('Invalid Grounded SAM 2 output size.')
+      await fs.writeFile(temp, encoded)
+    }
     signal?.throwIfAborted()
     await fs.rename(temp, sessionDir + '/' + (wildlife ? WILDLIFE_MASKS : GROUNDED_MASKS))
-    return { status: 'ok', frames: frames.length, instances, nearFullFrame, objects: data.objects.length, suggestions, engine: data.engine, device: data.device, bytes: stat.size,
+    return { status: 'ok', frames: frames.length, instances, nearFullFrame, objects: data.objects.length, suggestions, engine: data.engine, device: data.device, bytes,
       ...(focus.length ? { focused } : {}), ...(payload.species ? { speciesShortlists: ranked } : {}),
       medianFrameMs: medianMaskFrameMs(data.frames), ...(payload.preferForward || cross || attention ? { sampling } : {}), ...(pool ? { remoteFrames } : {}), ...(attention ? { attention } : {}) }
   } finally {

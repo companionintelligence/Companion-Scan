@@ -134,15 +134,30 @@ all use [the same association code](../../scripts/mask_geometry.py).
 - More than two repeated tracks can join together only with that same pair
   of witnesses across the whole set. Otherwise keep only mutually unique
   pairs. Two single sightings need 75% coverage within 1 cm in both directions.
-  A single sighting cannot extend a repeated track during reconciliation.
+- An image-edge crop gets a separate reprojection check when its label has
+  just one established track (at least three photos) and no photo contains
+  two instances. The broader mask must have at least twice the area and
+  match projected depths within 2.5 cm, with contact on the retained
+  surface. Two clipped views need the same broader witness. One crop needs
+  two broader witnesses. Cameras must be at least 5 cm apart and photo
+  digests must be unique. Already attached crops cannot supply evidence.
   Moving animals keep their separate single-frame path.
+- The [seed tests](../../tests/unit/server/mask_identity.test.ts) verify
+  that a new earlier photo or a changed mask index can preserve the same
+  scan's exported ID and mesh reference. The earlier result must belong to
+  the same scan, session and engine. Its first supporting photo, depth,
+  camera record, label, bounds and mask must survive in a unique match.
+  Splits, merges and changed evidence cannot transfer a seed. The new
+  result supplies every observation and measurement. Cross-visit identities
+  still require Place correspondence.
 
 The optional `trace` callback on `lift` receives local seed, comparison,
-split, witness and result events. Treat filenames and labels as private.
+split, witness, edge and result events. Treat filenames and labels as private.
 The [synthetic replay](../../tests/unit/python/test_virtual_mask_geometry.py)
-compares both settings with identical inputs. The opt-in limits are 17 groups
-with exact poses and 19 with recorded noise, retaining all 16 labels and
-every accepted mask exactly once. These are fixture limits only.
+compares both settings with identical inputs. With the option enabled,
+it requires one group for each of 16 labels with exact poses and with
+recorded noise, retaining every accepted mask exactly once. These are
+fixture limits only.
 
 ## Check geometry without model downloads
 

@@ -84,7 +84,7 @@ class VirtualKitchen(unittest.TestCase):
             subprocess.run(["node", "scripts/virtual-scan-run.ts", str(root), "kitchen", "--masks"],
                            cwd=ROOT, check=True, timeout=90)
             for recorded, refine, limit in [(False, False, 19), (True, False, 23),
-                                            (False, True, 17), (True, True, 19)]:
+                                            (False, True, 16), (True, True, 16)]:
                 with self.subTest(recorded=recorded, refine=refine):
                     objects, groups, rejected = replay(root, recorded, refine=refine)
                     print(json.dumps(dict(pose="recorded" if recorded else "exact", objects=len(objects),
@@ -94,6 +94,8 @@ class VirtualKitchen(unittest.TestCase):
                     self.assertEqual(set(groups), set(objects))
                     self.assertEqual(groups["refrigerator"], 1)
                     self.assertEqual(groups["cutting board"], 1)
+                    if refine:
+                        self.assertEqual(groups, Counter(objects))
                     self.assertLessEqual(sum(groups.values()), limit)
                     self.assertEqual(rejected, {"sparse-depth": 4, "discontinuous-depth": 1})
 

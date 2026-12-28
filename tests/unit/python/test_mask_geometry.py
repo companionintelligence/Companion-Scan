@@ -438,6 +438,55 @@ class GeometryTests(unittest.TestCase):
                     self.assertEqual(len(tags), 1 if case == "independent" else 2)
 
     @patch.dict(os.environ, SCAN_MASK_SURFACE_ASSOCIATION="1")
+    def test_clipped_mask_needs_independent_measured_projections(self):
+        # One crop at the edge of the frame, followed by larger views across a
+        # voxel boundary. The original seed must survive different frame order.
+        for case in ("match", "interior", "same-image", "static", "parallel", "one-view", "neighbor"):
+            with self.subTest(case=case):
+                self.frames = []
+                offset = 1 if case == "interior" else 0
+                self.add_frame(z=.002, image_sha="0"*64, spans=((offset, 6+offset),))
+                for i in (1, 2, 3):
+                    shift = 4 if case == "static" else 2*i+2
+                    spans = [(shift, shift+16)]
+                    if case == "neighbor" and i == 1:
+                        spans.append((shift+16, shift+24))
+                    # These views remain in the same 5 cm cells as the anchor,
+                    # but their surfaces are too far from the crop in depth.
+                    far = case == "parallel" or (case == "one-view" and i > 1)
+                    self.add_frame(x=1-shift*.05, z=-.04 if far else -.002,
+                                   image_sha=str(0 if case == "same-image" else i)*64, spans=spans)
+                for order in (self.frames, self.frames[::-1]):
+                    tags = lift(self.folder, order)
+                    first = next(tag for tag in tags if "kf-00000.jpg" in tag["views"])
+                    self.assertEqual(len(first["views"]), 4 if case == "match" else 1)
+                    self.assertEqual(next(iter(first["views"])), "kf-00000.jpg")
+                    if case == "match":
+                        self.assertEqual(len(tags), 1)
+                        self.assertEqual(sum(c[3] for c in first["cells5cm"]), 60+3*160)
+                        self.assertEqual(len(first["cells5cm"]), 60+160)
+
+    @patch.dict(os.environ, SCAN_MASK_SURFACE_ASSOCIATION="1")
+    def test_two_clipped_views_require_a_shared_witness_and_a_real_baseline(self):
+        for case in ("match", "static", "retry", "one-interior", "one-distant"):
+            with self.subTest(case=case):
+                self.frames = []
+                self.add_frame(z=.002, image_sha="0"*64, spans=((0, 6),))
+                self.add_frame(x=1 if case == "static" else 1.1, z=.042 if case == "one-distant" else .002,
+                               image_sha=("0" if case == "retry" else "1")*64,
+                               spans=((1 if case == "one-interior" else 0, 6),))
+                for i in range(3):
+                    shift = 4+i*2
+                    self.add_frame(x=1-shift*.05, z=-.002 if i == 0 else -.04,
+                                   image_sha=str(i+2)*64, spans=((shift, shift+16),))
+                trace = []
+                tags = lift(self.folder, self.frames, trace=trace.append)
+                self.assertEqual(len(tags), 1 if case == "match" else 2)
+                proof = [event for event in trace if event["stage"] == "edge"]
+                self.assertEqual(proof, [dict(stage="edge", crops=["kf-00000.jpg", "kf-00001.jpg"],
+                                              anchors=["kf-00002.jpg"])] if case == "match" else [])
+
+    @patch.dict(os.environ, SCAN_MASK_SURFACE_ASSOCIATION="1")
     def test_combined_mask_across_cell_boundary_stays_in_review(self):
         for shift in range(4):
             spans = ((6, 16), (24, 34)) if shift < 2 else ((6, 34),)
