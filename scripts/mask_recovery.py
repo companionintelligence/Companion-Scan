@@ -130,12 +130,39 @@ def _cabinet_side(appliance, box, width):
     return None
 
 
+def _extent(item):
+    """Use the same pixel bounds before and after segmentation."""
+    if "bboxPx" in item:
+        return item["bboxPx"]
+    x, y, w, h = item["bbox"]
+    return x, y, x + w - 1, y + h - 1
+
+
 def _cabinet_crops(items, width, height, staged):
     """Look on the opposite side of a tall refrigerator from a run of cabinets."""
     phrases = {"kitchen cabinet": "cabinet", "cupboard door": "cabinet",
                "pantry": None, "refrigerator": None}
-    crops = {"left": (0, 0, round(2 * width / 3), round(.75 * height)),
-             "right": (round(width / 3), 0, width, round(.75 * height))}
+    # When an overhead run continues past the appliance, it can dominate
+    # the close-up. Centre the query below the already identified doors.
+    # Keep two possible windows when staging before SAM, one per side.
+    direct = [it for it in items if not it.get("review") and not it.get("confirmation")]
+    tops = {"left": 0, "right": 0}
+    for fridge in direct:
+        if fridge["label"] != "refrigerator":
+            continue
+        x, y, a, _ = _extent(fridge)
+        for it in direct:
+            if it["label"] != "cabinet":
+                continue
+            left, top, right, bottom = _extent(it)
+            if top > .05 * height or not .15 * height <= bottom <= min(y, .30 * height):
+                continue
+            if abs(right - x) < .05 * width:
+                tops["left"] = round(height / 4)
+            if abs(left - a) < .05 * width:
+                tops["right"] = round(height / 4)
+    crops = {"left": (0, tops["left"], round(2 * width / 3), round(.75 * height)),
+             "right": (round(width / 3), tops["right"], width, round(.75 * height))}
     if staged:
         return [(box, phrases) for box in crops.values()]
     fridges = [it["bboxPx"] for it in items if it["label"] == "refrigerator" and
@@ -913,6 +940,43 @@ def project(target, frame, neighbours, cv2, *, pack=None, workers=None, resolve=
     return prompts
 
 
+def _small_towel(item, width, height):
+    if (item["label"] != "towel" or item.get("review") or item.get("confirmation") or
+            item.get("confidence", item.get("detectorScore", 1)) >= .45):
+        return False
+    x, y, right, bottom = _extent(item)
+    return (right + 1 - x) * (bottom + 1 - y) <= .015 * width * height
+
+
+def towel_query(labels, items, width, height):
+    """Budget a contrast check for a weak, small textile in a bathroom."""
+    if ("towel" in labels and any(it["label"] in {"bathtub", "toilet", "sink"}
+                                  and not it.get("review") for it in items) and
+            any(_small_towel(it, width, height) for it in items)):
+        return ("bath towel", "bathroom scale", "bath mat", "soap dish", "bottle")
+    return ()
+
+
+def _review_towels(frame, query, checks, threshold):
+    """Do not label the competing item. Ask for another view of a disputed towel."""
+    for item in frame["instances"]:
+        if not _small_towel(item, frame["width"], frame["height"]):
+            continue
+        x, y, right, bottom = item["bboxPx"]
+        box = (x, y, right + 1, bottom + 1)
+        competitors = []
+        for check in checks:
+            if check["label"] not in query or not threshold <= check["confidence"] <= 1:
+                continue
+            l, t, w, h = check["bbox"]
+            other = (l, t, l + w, t + h)
+            if min(_fraction(box, other), _fraction(other, box)) >= .8:
+                competitors.append(check)
+        if (competitors and not any(c["label"] == "bath towel" for c in competitors) and
+                max(c["confidence"] for c in competitors) >= item["detectorScore"] - .05):
+            item["review"] = ["needs-another-view"]
+
+
 def _review_glare(frame, checked):
     """Hold weak bathroom tags on nearly featureless highlights for a different exposure."""
     gray = None
@@ -952,6 +1016,13 @@ def _revisit(frames, load, detect, segment, labels, focus, threshold, limit, cv2
     # the photograph containing it appears later in the job.
     for frame in frames:
         _review_glare(frame, checked)
+        # A disputed label must never seed another view. Keep the one
+        # whole-photo retry budget and give positive recovery priority.
+        query = towel_query(labels, frame["instances"], frame["width"], frame["height"])
+        if query and not retry_queries(labels, frame["instances"]):
+            started = time.monotonic()
+            _review_towels(frame, query, detect(checked(frame), frame["file"], query), threshold)
+            frame["elapsedMs"] += round((time.monotonic() - started) * 1000)
     originals = [dict(f, instances=list(f["instances"])) for f in frames]
 
     # Bounded to the current job and the nine-photo registration window.
