@@ -92,6 +92,7 @@ interface RigOptions {
   canWalk?: boolean
   film?: boolean
   place?: Project | null
+  room?: string
   /** Holds the room being made until the test lets it. */
   holdTarget?: boolean
   noTarget?: boolean
@@ -152,6 +153,7 @@ function rig(options: RigOptions = {}): Rig {
     canBuild: () => (options.canBuild === undefined ? true : options.canBuild),
     canWalk: () => options.canWalk ?? true,
     place: () => (options.place === undefined ? HOME : options.place),
+    ...(options.room ? { room: options.room } : {}),
     pickPlace: async () => WORKSHOP,
     signIn: (done) => done(),
     target: async (place, name): Promise<SaveTarget | null> => {
@@ -315,6 +317,26 @@ test('Saves as names the room and the place and Send asks for the room when none
   assert.equal(request.route, '/ingest-video')
   assert.deepEqual(request.files.map((one) => [one.field, one.name]), [['video', 'living-room.mp4']])
   assert.deepEqual(request.fields, { name: 'Living room', projectId: 'p-work', areaId: 'room-1' })
+})
+
+test('opened for a room, it saves into that room without asking for its name again', async () => {
+  // A Room page's Scan again where live scanning couldn't start: Video and Photos come in its place, for that room.
+  const r = rig({ room: 'Hall' })
+  const ui = open(r)
+  assert.equal(ui.at('upload-saves')!.querySelector('.fp-row-title')!.textContent, 'Hall in Home')
+  ui.tap('upload-choose')
+  r.pick([VIDEO()])
+  await settle()
+  ui.tap('upload-send')
+  await settle()
+  assert.equal(ui.at('upload-saves-sheet'), null, 'Send asks for nothing')
+  assert.deepEqual(r.targets.map((one) => [one.place?.name, one.name]), [['Home', 'Hall']])
+  assert.deepEqual(r.sends[0]!.request.fields, { name: 'Hall', projectId: 'p-home', areaId: 'room-1' })
+  // The room is a start: Change still names another.
+  const other = rig({ room: 'Hall' })
+  const page = open(other)
+  page.tap('upload-change-saves')
+  assert.equal((page.at('upload-room-name') as unknown as { value: string }).value, 'Hall')
 })
 
 test('sending says the bytes; sent, the page closes and the room opens', async () => {

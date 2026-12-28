@@ -150,6 +150,21 @@ test('a page loaded again opens what was asked for, in the same place and only o
   assert.match(read('src/main.ts'), /history\.replaceState\(history\.state, '', read\.rest\)/)
 })
 
+test('Video and Photos in place of a walk that couldn\'t start send into the room it was asked for, also on a page loaded again', () => {
+  const main = read('src/main.ts')
+  assert.match(main, /video: round\('video', \(\) => homeWays\.upload\?\.\('video', walkRoomName\)\)/)
+  assert.match(main, /photos: round\('photos', \(\) => homeWays\.upload\?\.\('photos', walkRoomName\)\)/)
+  // The page loaded again (A32's round, when Home is gone) is asked for them with the room's name. It opens them on that room.
+  const again = main.slice(main.indexOf('async function reopenAt('))
+  assert.match(again.slice(0, again.indexOf('\n}\n')), /request\.open === 'video' \|\| request\.open === 'photos' \? room : \{\}/)
+  assert.match(main, /homeWays\.upload\(openFirst\.open, openFirst\.name\)/)
+  const href = openFirstHref('https://scan.example/?project=home', { open: 'video', name: 'Hall' })
+  assert.deepEqual(readOpenFirst(href)?.request, { open: 'video', name: 'Hall' })
+  // The upload page is given it. Home's own Video and Photos give none (runWay).
+  assert.match(main, /homeWays\.upload = \(kind, room\) => openWay\(\(\) => openUpload\(kind, room\)\)/)
+  assert.match(main, /kind,\n\s*\.\.\.\(room \? \{ room \} : \{\}\),/)
+})
+
 test('the camera is allowed only when the phone or the browser says so', async () => {
   const plugin = (camera: string) => ({ checkPermissions: async () => ({ camera }) }) as never
   const browser = (state: string) => ({ query: async () => ({ state }) }) as never

@@ -238,7 +238,7 @@ test('source shape: MAIN10-6: main awaits the role decision before the write pat
   const decided = main.indexOf('await acquireScannerRole(navigator)', start)
   assert.ok(decided > start, 'the decision is awaited inside main')
   for (const [name, call] of [
-    ['homeWays.upload', /^  homeWays\.upload = \(kind\) => openWay\(\(\) => openUpload\(kind\)\)$/m],
+    ['homeWays.upload', /^  homeWays\.upload = \(kind, room\) => openWay\(\(\) => openUpload\(kind, room\)\)$/m],
     ['homeWays.tripod', /^  homeWays\.tripod = \(\) => openWay\(headsetImportsOnly\(\) \? showWays : openTripod\)$/m],
   ] as const) {
     const at = main.slice(start).search(call)
