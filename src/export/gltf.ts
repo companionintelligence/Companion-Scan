@@ -980,6 +980,7 @@ async function uploadToServer(
         ...(data.walk ? { walk: data.walk } : {}),
         ...(data.reviewedSync ? { syncPointRequested: true } : {}),
         ...(scanEntry?.projectId && scanEntry.newArea ? { newRoom: { projectId: scanEntry.projectId, area: scanEntry.newArea } } : {}),
+        ...(scanEntry?.projectId ? { projectId: scanEntry.projectId } : {}),
         body: {
           glb: new Uint8Array(buffer),
           metadata,

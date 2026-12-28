@@ -112,6 +112,8 @@ export interface ScanOutboxRecord {
   syncPointRequested?: boolean
   /** The room this scan brings (CapturedScan.newRoom). Absent on a scan with none to add and on a row an older build wrote. */
   newRoom?: NewRoom
+  /** The Place the scan is saved into (CapturedScan.projectId). Absent for none and on a row an older build wrote. */
+  projectId?: string
   /**
    * The room the scan is filed in, once the place has answered for `newRoom`: that one, the place's own room of the same
    * name, or null for none. Absent until then. Set before the scan is first sent, so every try sends the same bytes.
@@ -297,6 +299,15 @@ export function rowRoom(row: Pick<ScanOutboxRecord, 'newRoom' | 'filedIn'>): str
   return row.filedIn !== undefined ? row.filedIn : row.newRoom?.area.areaId
 }
 
+/**
+ * The Place a kept scan is saved into: its scan entry's when the phone kept one, else the one the row was captured with.
+ * A row an older build wrote names its Place only when it brings a room. Null for none.
+ */
+export function rowPlace(row: Pick<ScanOutboxRecord, 'projectId' | 'newRoom'>, entry: { projectId?: string | null } | null): string | null {
+  if (entry) return entry.projectId ?? null
+  return row.projectId ?? row.newRoom?.projectId ?? null
+}
+
 /** The rooms that go to the server with a scan this phone still holds. */
 export function waitingRoomsOf(rows: readonly ScanOutboxRecord[]): NewRoom[] {
   return rows.flatMap((row) => (row.newRoom && row.state !== 'synced' && rowRoom(row) === row.newRoom.area.areaId ? [row.newRoom] : []))
@@ -344,6 +355,11 @@ export interface CapturedScan {
   syncPointRequested?: boolean
   /** The room the scan is saved into, when its place may not have it yet. The sidecar names its id. */
   newRoom?: NewRoom
+  /**
+   * The Place the scan is saved into, as its sidecar names it. Kept on the row, so the scan counts for its Place while it
+   * waits even when the phone kept no scan entry for it (a Places store that couldn't be opened keeps none).
+   */
+  projectId?: string
   body: ScanBody
   /**
    * The bytes of this capture's own upload as they go (Finish's progress bar, src/ui/fp/finish-sheet.ts): only the try
@@ -741,6 +757,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       ...(scan.walk ? { walk: { ...scan.walk } } : {}),
       ...(scan.syncPointRequested ? { syncPointRequested: true } : {}),
       ...(scan.newRoom ? { newRoom: { projectId: scan.newRoom.projectId, area: { ...scan.newRoom.area } } } : {}),
+      ...(scan.projectId ? { projectId: scan.projectId } : {}),
       uploadKey,
       state: online ? 'queued' : 'local',
       attempts: 0,

@@ -24,6 +24,7 @@ import {
   backoffMs,
   createScanOutbox,
   nextRecord,
+  rowPlace,
   rowRoom,
   scanOutboxStateText,
   uploadKeyOf,
@@ -1151,6 +1152,31 @@ test('with no copy on the phone, the room is asked for and the one upload follow
   broken.placeAnswers(async () => ({ kind: 'not-written', status: 500 }))
   assert.equal((await broken.outbox.capture(roomScan())).outcome, 'uploaded', 'the only copy is never held back for a room')
   assert.equal(sentRoom(broken.sent[0]!), null)
+})
+
+test('a kept scan names its Place, so it counts for that Place while it waits even with no scan entry on the phone', async () => {
+  // A Places store that couldn't be opened keeps no scan entry. Home and Delete place then read the Place from the row.
+  const h = harness({ online: false })
+  assert.equal((await h.outbox.capture(scan('a', { projectId: 'garage', scanKey: 'entry-never-kept' }))).outcome, 'queued')
+  const [kept] = await h.outbox.list()
+  assert.equal(kept!.projectId, 'garage')
+  assert.equal(rowPlace(kept!, null), 'garage')
+  // A scan entry the phone kept still says where the scan is.
+  assert.equal(rowPlace(kept!, { projectId: 'kitchen-place' }), 'kitchen-place')
+  assert.equal(rowPlace(kept!, { projectId: null }), null)
+  // A row an older build wrote names its Place only when it brings a room.
+  assert.equal(rowPlace(row({ newRoom: STUDY }), null), 'home')
+  assert.equal(rowPlace(row(), null), null)
+  const none = harness({ online: false })
+  await none.outbox.capture(scan('b'))
+  assert.equal('projectId' in (await none.outbox.list())[0]!, false, 'a scan saved into no Place names none')
+})
+
+test('the export names the scan entry\'s Place on the row and Home counts a waiting scan by rowPlace', () => {
+  assert.match(readFileSync(join(ROOT, 'src/export/gltf.ts'), 'utf8'), /\.\.\.\(scanEntry\?\.projectId \? \{ projectId: scanEntry\.projectId \} : \{\}\),\n\s*body: \{/)
+  const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8')
+  const unsent = main.slice(main.indexOf('\nasync function unsentScans('), main.indexOf('\n}\n', main.indexOf('\nasync function unsentScans(')))
+  assert.match(unsent, /return \{ projectId: rowPlace\(row, entry\), areaId:/)
 })
 
 test('a row is filed once, while it is being sent and only when it brings a room', () => {
