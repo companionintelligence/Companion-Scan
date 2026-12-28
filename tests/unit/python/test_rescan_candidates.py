@@ -131,6 +131,29 @@ class Replay(unittest.TestCase):
         sky[:, 160:] = 0
         self.assertIsNone(depth.next_view(sky, k, z)['suggestion'])
 
+    def test_paired_fallback_crosses_a_gap_only_with_two_sided_support(self):
+        z = np.ones((240, 320), dtype=np.float32)
+        z[:, 160:] = 2.
+        masked = z.copy()
+        masked[:, 146:174] = 0
+        self.assertIsNone(depth.next_view(masked, pose.st.camera(self.rows[0])[0], z)['suggestion'])
+        saved = z.copy()
+        for source, reference, side in ((masked, z, 'right'), (masked[:, ::-1], z[:, ::-1], 'left')):
+            offer = depth.wider_hint(source, reference)
+            self.assertEqual(offer['side'], side)
+            self.assertTrue(offer['requiresNewPhoto'])
+            self.assertFalse(offer['measured'])
+        np.testing.assert_array_equal(z, saved)
+        ramp = np.tile(np.linspace(1, 4, 320), (240, 1))
+        isolated = np.zeros_like(z)
+        isolated[120] = z[120]
+        for candidate, stereo in ((masked, z[:, ::-1]), (masked, isolated), (ramp, ramp),
+                                  (masked, np.zeros_like(z)), (masked, np.ones_like(z)),
+                                  (masked, np.full_like(z, np.nan))):
+            self.assertIsNone(depth.wider_hint(candidate, stereo))
+        with self.assertRaisesRegex(ValueError, 'registered'):
+            depth.wider_hint(masked, z[:-1])
+
     def test_depth_validity_and_lens(self):
         z = np.array([[1., np.inf, -1, np.nan, 5, 40]])
         ok = np.array([[True, True, True, True, False, True]])

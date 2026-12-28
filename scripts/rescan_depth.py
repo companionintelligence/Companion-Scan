@@ -95,6 +95,90 @@ def next_view(depth, k, stereo=None):
     return result
 
 
+def wider_hint(depth, stereo):
+    """A proposed second look only. Require independent stereo support on
+    two stable faces, never fill a hole or promote a prediction to depth."""
+    require(stereo.shape == depth.shape and depth.ndim == 2, 'Need registered stereo')
+    h, w = depth.shape
+    if min(h, w) < 96:
+        return None
+    good = np.isfinite(stereo) & (stereo > .15) & (stereo <= 20)
+    if good.sum() < 32:
+        return None
+    def box(array, window=(9, 9)):
+        return cv2.boxFilter(array.astype('float32'), -1, window, normalize=False, borderType=cv2.BORDER_CONSTANT)
+    count = box(good)
+    raw = np.where(good, stereo, 0.)
+    observed = box(raw)/np.maximum(count, 1)
+    variance = box(raw*raw)/np.maximum(count, 1) - observed**2
+    stable = (count >= 8) & (variance <= .035**2)
+    z = masked_z(depth, depth > .15)
+    # Reject smooth predicted ramps. Compare a shorter inner span with
+    # the endpoints and require a persistent step in the same direction.
+    best, result = 0, None
+    for span in sorted({max(6, w//d) for d in (64, 32, 24, 16, 12, 10, 8)}):
+        left, right = z[:, :-2*span], z[:, 2*span:]
+        u, v = observed[:, :-2*span], observed[:, 2*span:]
+        diff, delta = right-left, v-u
+        third = span//3
+        inner_left, inner_right = z[:, third:third-2*span], z[:, 2*span-third:-third]
+        # Compare the inward slopes against the slope across the full span.
+        # An absent inner sample may indicate a masked silhouette. Keep it
+        # only when both independently backed endpoints have clear depth.
+        bound = .42*third/span*np.abs(diff)
+        edge = ((np.minimum(left, right) > .15) &
+                ((inner_left == 0) | (np.abs(inner_left-left) < bound)) &
+                ((inner_right == 0) | (np.abs(inner_right-right) < bound)) &
+                (np.abs(diff) > np.maximum(.15, .10*np.minimum(left, right))))
+        valid = (stable[:, :-2*span] & stable[:, 2*span:] &
+                 (np.abs(delta) > .18) & (np.abs(right*u-left*v) < .1*np.maximum(right*u, left*v)))
+        for direction, sign in (('left', -1), ('right', 1)):
+            jumps = edge & (sign*diff > 0)
+            hits = valid & jumps & (sign*delta > 0)
+            if not hits.any():
+                continue
+            support = box(jumps, (5, 21))
+            # A lone pair of windows cannot establish a vertical boundary.
+            nearby = box(hits, (5, 31)) - box(hits, (5, 17))
+            support[~hits | (nearby < 1)] = 0
+            support[:h//10] = support[-(h//10):] = 0
+            support[:, :w//10] = support[:, -(w//10):] = 0
+            y, x = np.unravel_index(support.argmax(), support.shape)
+            if support[y, x] < 80 or support[y, x] <= best:
+                continue
+            best = int(support[y, x])
+            result = dict(pixel=[int(x)+span, int(y)], side=direction, supportPixels=best, span=span,
+                          reason='paired-stereo-edge', stereoChecked=True, requiresNewPhoto=True, measured=False)
+    return result
+
+
+def read_moge(predictions, sources):
+    """Optional frozen local predictions, bound to the exact posed RGB inputs.
+    No model import, weight lookup or inference is performed by this reader."""
+    raw = st.read(predictions/'predictions.json', limit=1 << 20)
+    info = json.loads(raw)
+    model = info.get('model')
+    require(info.get('schemaVersion') == 1 and model in CHECKPOINTS, 'Expected pinned MoGe predictions')
+    pin = model_identity(model)
+    require(all(info.get(k) == v and type(info[k]) is type(v) for k, v in pin.items()),
+            'Unexpected MoGe identity')
+    frames = info['frames']
+    require(len(frames) == len(sources) == 12, 'Expected four complete triplets')
+    depths = {}
+    for source, frame in zip(sources, frames):
+        i = source['index']
+        name = f'kf-{i:05d}'
+        require(source['file'] == name+'.jpg' and 'inputDepthSha256' not in frame and
+                all(frame.get(k) == source[k] for k in ('file', 'imageSha256', 'captureSha256')),
+                'Mixed, stale or depth-conditioned MoGe input')
+        values = st.read(predictions/(name+'.f32'), limit=4 << 20)
+        require(sha256(values).hexdigest() == frame['depthSha256'], 'Stale MoGe prediction')
+        depth = np.frombuffer(values, '<f4').reshape(source['height'], source['width'])
+        require(np.isfinite(depth).all() and depth.min() >= 0 and depth.max() <= 20, 'Invalid MoGe depth')
+        depths[i] = depth
+    return depths, dict(**pin, predictionsSha256=sha256(raw).hexdigest())
+
+
 def rank_views(rows, depths, anchors, groups):
     """Shadow evaluation only. Estimate reobservable gaps, never depth or safe travel.
 
@@ -161,10 +245,18 @@ def rank_views(rows, depths, anchors, groups):
     return sorted(choices, key=lambda c: (-c['expectedVisibleFraction'], -c['baselineM'], c['index'], c['side']))
 
 
-def guide(session, predictions, *, include_model_only=False, rank=False):
+def guide(session, predictions, *, include_model_only=False, rank=False, advisor=False, moge=None):
     from mapanything_support import load_inputs
-    groups, depths, _, fingerprint = load_inputs(session, predictions)
+    from mapanything_worker import MODEL
+    groups, depths, sources, fingerprint = load_inputs(session, predictions)
     rows = st.records(session)
+    shadow = None
+    comparison = dict(status='unrun')
+    if moge is not None:
+        for source in sources:
+            field_of_view(rows[source['index']]['intrinsics'])
+        shadow, identity = read_moge(moge, sources)
+        comparison = dict(status='recorded', **identity)
     try:
         accepted, _ = st.solve_sweeps(session, groups, precision=True)
     except st.NoSupport:
@@ -173,11 +265,20 @@ def guide(session, predictions, *, include_model_only=False, rank=False):
     frames = []
     for i, z in depths.items():
         k = st.camera(rows[i])[0]
-        item = dict(index=i, **next_view(z, k, anchors.get(i, np.zeros_like(z))))
+        stereo = anchors.get(i, np.zeros_like(z))
+        item = dict(index=i, **next_view(z, k, stereo))
         if include_model_only:
             item["modelOnly"] = next_view(z, k)["suggestion"]
+        # Lock the abstention cohort before comparing either advisor.
+        # Neither arm changes the first-pass response or certifies a target.
+        if (advisor or shadow is not None) and item['suggestion'] is None:
+            item['mapAdvisor'] = wider_hint(z, stereo)
+            if shadow is not None:
+                item['mogeAdvisor'] = wider_hint(shadow[i], stereo)
         frames.append(item)
     report = dict(predictionsSha256=fingerprint, frames=frames)
+    if advisor or shadow is not None:
+        report.update(model=MODEL, measured=False, moge=comparison)
     if rank:
         selected = [rows[i] for group in groups for i in group]
         report["shadowViews"] = rank_views(selected, depths, anchors, groups)
@@ -237,6 +338,8 @@ if __name__ == "__main__":
     hints.add_argument("predictions", type=Path)
     hints.add_argument("--rank-views", action="store_true",
                        help="Offline only, rank hypothetical photo offsets by projected stereo gaps")
+    hints.add_argument("--advisor", action="store_true", help="Evaluate paired edges on abstained views only")
+    hints.add_argument("--moge", type=Path, help="Compare frozen MoGe predictions for this same session")
     infer = subs.add_parser("moge")
     infer.add_argument("session", type=Path)
     infer.add_argument("out", type=Path)
@@ -245,6 +348,7 @@ if __name__ == "__main__":
     infer.add_argument("--device", choices=["cpu", "mps", "cuda"], default="cpu")
     args = cli.parse_args()
     if args.command == "guide":
-        print(json.dumps(guide(args.session, args.predictions, rank=args.rank_views), allow_nan=False))
+        print(json.dumps(guide(args.session, args.predictions, rank=args.rank_views,
+                               advisor=args.advisor, moge=args.moge), allow_nan=False))
     else:
         predict_sweep(args.session, args.out, args.model, args.checkpoint, args.device)
