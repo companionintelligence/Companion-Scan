@@ -1298,7 +1298,7 @@ body.page-scan.is-recording-person #scan-more-btn::after {
 .scan-no-server .page-scan .no-server-only:not([hidden]) { display: block; }
 
 /* The apps' privacy policy, last on the start screen (src/ui/legal-notices.ts), a finger's height to tap. */
-.page-scan #start-privacy-link { flex-shrink: 0; padding: 0 12px; line-height: 44px; font-size: 12px; color: var(--ci-muted); }
+.page-scan #start-privacy-link { flex-shrink: 0; padding: 0 12px; line-height: 44px; font-size: 12px; color: var(--muted-foreground); }
 
 /* The models kept on the phone (src/ui/kept-models.ts): the way to them, and each in the list. */
 .page-scan #kept-models-btn { min-height: 44px; font-size: 13px; }
@@ -1836,6 +1836,8 @@ body.page-scan.is-recording-person #scan-more-btn::after {
 .page-scan .scan-signal-desc { color: rgba(255,255,255,0.55); font-size: 12px; line-height: 1.4; margin: 0; }
 .page-scan .scan-signal-pos { color: rgba(255,255,255,0.25); font-size: 10px; font-family: monospace; }
 .page-scan .scan-signal-hint { text-align: center; padding: 6px 0 2px; color: rgba(255,255,255,0.25); font-size: 10px; }
+/* The photo's result says it in its header, beside Close, where the list's scroll and the toast leave it in view. */
+.page-scan #infer-dialog-hint { margin-left: auto; padding: 0 4px; color: rgba(255, 255, 255, 0.6); }
 .page-scan .scan-signal-text { color: rgba(255,255,255,0.8); font-size: 13px; line-height: 1.6; white-space: pre-wrap; }
 
 /* ===== COMPONENT: scan-geo-marker (Leaflet divIcons) ===== */
@@ -2380,6 +2382,15 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-found-host { margin: 2px 0 0; }
 .page-scan .fp-found-what { margin: 12px 0 0; text-wrap: pretty; }
 
+/* On a short viewport, pinned sign-in actions can squeeze the Hub explanation down to half a line.
+   Let this sheet use the space above the keyboard and scroll as one when all the choices cannot fit. */
+.page-scan .fp-sheet.fp-server-sign-in {
+        max-height: calc(var(--vv-h, 100dvh) - max(8px, env(safe-area-inset-top, 0px)));
+        overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere;
+      }
+.page-scan .fp-server-sign-in .fp-sheet-body { flex: none; overflow: visible; }
+.page-scan .fp-server-sign-in .fp-btn { white-space: normal; }
+
 /* Type the address (A03): the sheet sits on the keyboard with the field in view. While Connect is busy the field is
    locked, in the unavailable look: a dashed line and Muted text. */
 .page-scan .fp-address .fp-sheet-body { padding-bottom: 12px; }
@@ -2438,6 +2449,10 @@ html:has(> body.page-scan) .fp-stage {
 /* What the phone kept or couldn't send (src/ui/seen-notice.ts): cards under the server's, newest first. */
 .page-scan .fp-home-notices { display: grid; gap: 8px; margin: 8px 0 4px; }
 .page-scan .fp-home-notices[hidden] { display: none; }
+/* Leave the empty live region in the accessibility tree without reserving space. */
+.page-scan #home-body > .scan-upload-progress:not(:empty) {
+        margin: 8px 0 4px; max-width: none; text-align: left; font: var(--scan-type-secondary); color: var(--foreground);
+      }
 .page-scan .fp-place-head { display: flex; align-items: center; gap: 4px; min-height: 48px; margin-top: 4px; }
 .page-scan .fp-place-title { min-width: 0; margin: 0; font: inherit; }
 .page-scan .fp-place-switch {
@@ -2524,7 +2539,7 @@ html:has(> body.page-scan) .fp-stage {
 /* Photo-real on this iPhone is last and hidden on every other phone, so the row above it closes the list. */
 .page-scan #home-ways > .fp-list-item:not(:has(~ .fp-list-item > .fp-row:not([hidden]))) > .fp-row::after { content: none; }
 /* What Home keeps from the start screen until its own pages take them over: the LiDAR switch, the scans and models kept on
-   this phone, the upload's progress, the help line and the privacy link. */
+   this phone, the help line and the privacy link. */
 .page-scan .fp-home-extras { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 16px; }
 /* The help line in Home's words and colours: the start screen's own (above) was light text for a dark screen. */
 .page-scan .fp-home-extras > .scan-ar-help { max-width: none; text-align: left; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
@@ -4892,8 +4907,10 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
   width: min(46vw, 46rem, max(21rem, 100dvh - 16rem), max(12rem, 100dvh - 7rem));
   align-self: start;
 }
+/* Behind another login the letters stand alone until a QR is asked for. */
+.page-pair aside:has(#qr-zoom[hidden]) { width: min(100%, 21rem); align-self: center; }
+.page-pair #qr-zoom:not([hidden]) { display: block; }
 .page-pair #qr-zoom {
-  display: block;
   width: 100%;
   padding: 0;
   border: 0;
@@ -4952,6 +4969,7 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
 @media (max-width: 740px) {
   .page-pair main { grid-template-columns: minmax(0, 1fr); padding-top: 1rem; }
   .page-pair aside { width: min(100%, 32rem, max(12rem, 100dvh - 11rem)); grid-row: 1; margin-bottom: 1.5rem; }
+  .page-pair main:has(#guarded:not([hidden])) aside { grid-row: auto; margin-block: 1.5rem 0; }
   .page-pair ol { margin-top: 1rem; font-size: 1rem; }
   .page-pair li { margin-block: .85rem; }
   .page-pair header { gap: .3rem 1rem; }
@@ -5547,6 +5565,8 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .photo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 4px 16px 12px; }
 .page-viewer .photo-card { position: relative; aspect-ratio: 1; padding: 0; border: 0; border-radius: 8px; background: var(--card); overflow: hidden; cursor: pointer; }
 .page-viewer .photo-card img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* An app reads a photo before its image has an address (src/shared/server-picture.ts). Its words show only once there is no photo. */
+.page-viewer :is(.photo-card, .pv-stage, .frame-tags-stage) img:not([src]) { color: transparent; }
 .page-viewer .photo-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .page-viewer .photo-card.active { outline: 2px solid var(--primary); outline-offset: 2px; }
 
@@ -5634,6 +5654,13 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .ed-strip { position: relative; flex: none; display: flex; align-items: center; gap: 8px; max-width: 100%; box-sizing: border-box; padding: 4px; border-radius: 12px; background: var(--popover); box-shadow: var(--ed-lift); pointer-events: auto; }
 .page-viewer .ed-strip .ed-btn:not(.is-fill):hover { background: var(--card); }
 .page-viewer .ed-strip .ed-say { padding: 0 10px 0 4px; }
+.page-viewer .pv-strip { flex-wrap: wrap; justify-content: center; }
+.page-viewer .pv-strip .pv-note { flex: 1 1 144px; min-width: 0; }
+.page-viewer .pv-strip .ed-btn { min-height: 44px; }
+@media (max-width: 520px) {
+  .page-viewer .pv-strip .pv-note { flex-basis: 100%; order: 1; text-align: center; }
+  .page-viewer .pv-strip .ed-btn:last-child { width: 100%; }
+}
 .page-viewer .pv-count { font: var(--ed-control); white-space: nowrap; }
 .page-viewer #viewport:has(#photo-viewer:not([hidden])) :is(#view-dock, #room-here) { display: none; }
 
@@ -6063,6 +6090,9 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   .page-viewer :is(#sidebar-reopen-tab, #details-reopen-tab), .page-viewer #details-drawer.collapsed + #details-reopen-tab:not([hidden]) { display: inline-flex; top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); width: calc(50% - 16px); height: 48px; }
   .page-viewer #sidebar-reopen-tab { left: 12px; }
   .page-viewer #details-reopen-tab { right: 12px; }
+  /* Leave the two sheet handles accessible below the photo actions. */
+  .page-viewer #photo-viewer { padding-bottom: calc(68px + env(safe-area-inset-bottom)); }
+  .page-viewer .pv-strip .pv-note:empty { display: none; }
   /* The map dialog: the map over its form. */
   .page-viewer .geo-placement-body { flex-direction: column; }
   .page-viewer .geo-placement-map { flex: 0 0 42%; min-height: 160px; }

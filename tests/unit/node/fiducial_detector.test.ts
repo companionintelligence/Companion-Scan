@@ -16,6 +16,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { getHeapStatistics } from 'node:v8'
 import { CSCAN5_V1, createDictionary } from '../../../src/ar/fiducial/dictionary.ts'
 import { searchFamily } from '../../../src/ar/fiducial/dictionary-search.ts'
 import {
@@ -567,6 +568,26 @@ test('random frames of every size and kind never throw, never give a non-finite 
   assert.ok(chanceReads <= 4, `${chanceReads} random grids were read as tags at two bits`)
 })
 
+/**
+ * What the cheapest of a few frames costs, in CPU milliseconds of this thread and bytes allocated on
+ * the JavaScript heap. Wall-clock time also counts the wait for a core, which on a busy machine is
+ * most of it; neither of these does. Call it on a warmed-up detector: code the JIT has not optimised
+ * yet allocates many times as much.
+ */
+function cheapestFrame(det: FiducialDetector, img: FiducialImage, runs: number): { cpuMs: number; allocatedBytes: number } {
+  let cpuMs = Infinity
+  let allocatedBytes = Infinity
+  for (let i = 0; i < runs; i++) {
+    const heap = getHeapStatistics().total_allocated_bytes
+    const cpu = process.threadCpuUsage()
+    det.detect(img)
+    const { user, system } = process.threadCpuUsage(cpu)
+    cpuMs = Math.min(cpuMs, (user + system) / 1000)
+    allocatedBytes = Math.min(allocatedBytes, getHeapStatistics().total_allocated_bytes - heap)
+  }
+  return { cpuMs, allocatedBytes }
+}
+
 test('detector cost per frame (reported, bounded loosely)', (t) => {
   const det = new FiducialDetector(CSCAN5_V1)
   const frames: Array<[string, FiducialImage]> = [
@@ -581,9 +602,13 @@ test('detector cost per frame (reported, bounded loosely)', (t) => {
     const cost = measureDetectorCost(det, img, { warmup: 30, runs: 60 })
     assert.equal(cost.runs, 60)
     assert.ok(cost.minMs <= cost.medianMs && cost.medianMs <= cost.p95Ms)
-    lines.push(`${name}: median ${cost.medianMs.toFixed(2)} ms, p95 ${cost.p95Ms.toFixed(2)} ms`)
-    // A gross regression (an accidental O(n^2), a per-pixel allocation) shows up long before this bound; a slow CI box does not reach it.
-    assert.ok(cost.medianMs < 80, `${name}: median ${cost.medianMs} ms`)
+    const { cpuMs, allocatedBytes } = cheapestFrame(det, img, 10)
+    lines.push(`${name}: median ${cost.medianMs.toFixed(2)} ms, p95 ${cost.p95Ms.toFixed(2)} ms, cheapest ${cpuMs.toFixed(2)} ms CPU and ${(allocatedBytes / 1e6).toFixed(2)} MB`)
+    // Wall-clock times are reported, not bounded. A gross slowdown, such as summing each threshold window by hand in place of the
+    // integral image, is over the CPU bound. A per-pixel allocation costs too little time for that and shows in the bytes: one small
+    // object per pixel is 16 MB a frame, where the detector allocates under 3 MB.
+    assert.ok(cpuMs < 80, `${name}: ${cpuMs} ms of CPU`)
+    assert.ok(allocatedBytes < 8e6, `${name}: ${allocatedBytes} bytes allocated`)
   }
   t.diagnostic(lines.join(' | '))
 })

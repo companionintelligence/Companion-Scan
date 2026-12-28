@@ -396,9 +396,11 @@ export function ftueStatusWordsMax(shell = false): number {
         { origin: null, phone: true }, { origin: 'https://scan.example.ts.net:8443', phone: true },
       ]
     : [undefined]
+  // A login in front of the server, as a Companion Hub's, asks first.
+  const logins: Array<Pick<FtueSnapshot, 'behind'>> = [{}, { behind: 'scan.example.ts.net:8443' }]
   let worst = 0
-  for (const server of servers) for (const m of memory) for (const e of engine) for (const s of signIn) {
-    const snap: FtueSnapshot = { memory: m, engine: e, signIn: s }
+  for (const server of servers) for (const m of memory) for (const e of engine) for (const s of signIn) for (const login of logins) {
+    const snap: FtueSnapshot = { memory: m, engine: e, signIn: s, ...login }
     worst = Math.max(worst, ftueRows(snap, server).reduce((a, row) => a + countWords(ftueRowText(row)), 0))
   }
   return worst
@@ -686,6 +688,7 @@ export const SHOW_AR_HELP_LINES: ReadonlyArray<{ line: string, anchor: string }>
   // Written when the reason has no next step of its own: one line per platform.
   { line: 'To capture live in Safari, use the main scanner, or install HelloXR.', anchor: 'To capture live in Safari, use the main scanner, or install HelloXR.' },
   { line: 'Live capture needs Chrome with Play Services for AR.', anchor: 'Live capture needs Chrome with Play Services for AR.' },
+  { line: 'On your phone, open the HTTPS address of your Scan server.', anchor: 'On your phone, open the HTTPS address of your Scan server.' },
   { line: 'To capture live, open this on a phone: https://scanner.invalid', anchor: 'To capture live, open this on a phone:' },
   { line: 'The desktop app cannot capture. Scan on a phone.', anchor: 'The desktop app cannot capture. Scan on a phone.' },
   // The reasons that carry a next step: the step replaces the platform line.

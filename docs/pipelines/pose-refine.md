@@ -54,8 +54,9 @@ Into the session directory. `keyframes.jsonl` is never changed, and `colmap.pose
 | `pose-refine.poses.json` | Accepted runs only: one `pose` per inlier frame, in the shape and frame of a keyframe's `pose`, and the solved lens when it was solved |
 | `pose-refine.point-cloud.ply` | Accepted runs only: the triangulated cloud in the capture frame |
 
-A new solve removes the two output files first, so a refused or failed run leaves no refined pose behind. A run
-skipped because COLMAP is missing leaves an earlier result in place.
+A quality refusal clears the previous refinement. A failed or cancelled retry preserves the previously accepted
+poses while their input fingerprint still matches. The trainer skips an incomplete or mismatched seed cloud.
+See the retry, refusal and damaged-cloud cases in [pose_refine.test.ts](../../tests/unit/server/pose_refine.test.ts).
 
 ## The gate
 

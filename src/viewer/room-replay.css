@@ -1,0 +1,88 @@
+.room-replay {
+  box-sizing: border-box;
+  width: min(1130px, 96vw);
+  max-width: 96vw;
+  max-height: 95dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #395459;
+  border-radius: 22px;
+  padding: clamp(14px, 2vw, 28px);
+  margin: auto;
+  background: #091c21;
+  color: #f4faf9;
+  font: 15px/1.45 system-ui, sans-serif;
+  color-scheme: dark;
+  box-shadow: 0 20px 100px #0007;
+  overflow-wrap: anywhere;
+}
+.room-replay::backdrop { background: #031316df; }
+.room-replay :is(p,h2,h3) { margin: 0; color: inherit; }
+.room-replay header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+.room-replay h2 { font: 600 clamp(22px, 3vw, 32px)/1.24 system-ui, sans-serif; letter-spacing: -.025em; }
+.room-replay h3, .room-replay .rr-eyebrow {
+  font: 650 11px/1.6 system-ui, sans-serif;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: #9bbcbf;
+  margin-bottom: 6px;
+}
+.room-replay .rr-eyebrow { color: #72e1ca; }
+.room-replay button {
+  border: 1px solid #365457;
+  border-radius: 10px;
+  background: #10292f;
+  color: #e8f9fa;
+  padding: 9px 14px;
+  min-height: 40px;
+  cursor: pointer;
+  font: 600 13px/1.4 system-ui, sans-serif;
+  white-space: normal;
+}
+.room-replay button:hover { background: #183e44; }
+.room-replay button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.room-replay button[aria-pressed=true] { background: #103a37; color: #89f3d6; border-color: #58cfb2; }
+.rr-grid { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(308px, 1fr); gap: clamp(16px, 2vw, 26px); }
+.rr-left, .rr-side { min-width: 0; }
+.rr-left { display: flex; flex-direction: column; gap: 10px; }
+.rr-tabs { display: grid; grid-template-columns: .8fr repeat(2, 1.2fr); gap: 6px; }
+.rr-tabs button { padding: 8px 3px; }
+.rr-tabs span { display: block; font-size: 12px; font-weight: 450; color: #b3cbce; margin-top: 2px; }
+.rr-scene {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 1 0 clamp(310px, 48vh, 470px);
+  border-radius: 14px;
+  overflow: hidden;
+  color: #d4e4e5;
+  background: radial-gradient(ellipse at 42% 65%, #1e4851, #0d2a33 70%);
+}
+.rr-scene canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.rr-scene canvas:active { cursor: grabbing; }
+.rr-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; font-size: 13px; }
+.rr-controls button { font-size: 12px; padding: 6px 10px; }
+.rr-scale { margin-right: auto; color: #bed5d7; }
+.rr-key { display: inline-flex; gap: 7px; align-items: center; }
+.rr-key::before { content: ''; width: 9px; height: 9px; flex: none; border-radius: 50%; background: #50e4c0; }
+.rr-first::before { background: #ffb562; }
+.rr-hint { font-size: 13px; color: #a8c6c8; }
+.rr-agent { padding: 16px; background: #102d31; border-radius: 14px; display: flex; gap: 14px; margin-bottom: 18px; }
+.rr-answer strong { display: block; margin-bottom: 4px; color: #8de9c7; font-size: 13px; }
+.rr-answer button { margin-top: 10px; }
+.rr-objects { display: grid; gap: 6px; max-height: 220px; overflow: auto; }
+.rr-objects button { display: grid; grid-template-columns: 24px auto 1fr; align-items: center; gap: 9px; text-align: left; min-height: 50px; }
+.rr-objects b { color: #9ab7bc; font: 12px ui-monospace, monospace; }
+.rr-objects strong { text-transform: capitalize; font-size: 15px; }
+.rr-objects span { color: #bbd2d6; font-weight: 450; text-align: right; font-size: 12px; }
+.rr-evidence { margin-top: 18px; }
+.rr-evidence > div { color: #c6dddf; font-size: 13px; padding: 8px 0; border-top: 1px solid #244045; }
+.rr-evidence p { font: 13px/1.55 ui-monospace, monospace; padding-left: 16px; color: white; }
+@media (max-width: 800px) {
+  .rr-grid { grid-template-columns: minmax(0, 1fr); }
+  .rr-scene { flex-basis: clamp(245px, 34vh, 370px); }
+  .rr-tabs span { font-size: 11px; }
+  .rr-controls { gap: 8px; font-size: 12px; }
+  .rr-agent { padding: 12px; gap: 10px; font-size: 14px; }
+  .rr-objects button { padding: 8px; }
+}
