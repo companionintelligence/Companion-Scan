@@ -287,3 +287,75 @@
     flex-basis: 100%;
   }
 }
+
+.wr-evidence {
+  color: var(--ink);
+  margin: 0 0 14px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+  font-size: 14px;
+}
+.wr-evidence summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-weight: 600;
+  padding: 8px 0;
+}
+.wr-evidence label {
+  display: block;
+}
+.wr-evidence select {
+  width: 100%;
+  margin: 5px 0;
+}
+.wr-evidence .wr-whole {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 38px;
+  cursor: pointer;
+}
+.wr-evidence input {
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  margin: 0;
+}
+.wr-evidence p {
+  margin: 2px 0 8px;
+}
+.wr-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.wr-sources button {
+  font-size: 14px;
+  padding: 8px 10px;
+}
+.wr-sources button[aria-current] {
+  border-color: var(--accent);
+}
+.wr-panel:has(.wr-evidence[open]) > :not(.wr-evidence) {
+  display: none;
+}
+@media (max-width: 860px) {
+  .wr-panel {
+    max-height: 36dvh;
+  }
+  .wr-evidence {
+    margin: 0;
+    padding-bottom: 0;
+    border: 0;
+  }
+  .wr-evidence label:first-of-type {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .wr-evidence select {
+    min-width: 0;
+    flex: 1;
+  }
+}

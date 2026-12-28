@@ -285,11 +285,16 @@ function startLocar(): void {
   })
 
   // App starts the camera in its constructor, so listen to the webcam before any of its events can fire.
+  // Capacitor shares one permission callback for camera and location.
+  let cameraAnswered!: () => void
+  const cameraReady = new Promise<void>(resolve => { cameraAnswered = resolve })
   app.webcam.on('webcamstarted', (event: WebcamStartedEvent) => {
+    cameraAnswered()
     flags.camera = `running ${event.videoWidth}x${event.videoHeight}`
     render()
   })
   app.webcam.on('webcamerror', (error: { code: string; message: string }) => {
+    cameraAnswered()
     flags.camera = `error ${error.code}: ${error.message}`
     render()
   })
@@ -386,7 +391,7 @@ function startLocar(): void {
         renderList(latitude, longitude)
         render()
       })
-      locar.startGps().then((started: boolean) => {
+      cameraReady.then(() => locar.startGps()).then((started: boolean) => {
         if (!started) flags.gps = 'not started'
         render()
       })

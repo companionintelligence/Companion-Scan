@@ -7,11 +7,11 @@
  * Schema (IndexedDB):
  *   DB: 'ci-xr-scan'  version: 3
  *   objectStore: 'sessions'  keyPath: 'sessionId'
- *     Each record: { sessionId, startedAt, detections: StoredDetection[] }
+ *     Each record: { sessionId, startedAt, detections: StoredDetection[], destination?: ScanDestination | null }
  *   objectStore: 'captures'  keyPath: 'captureId'
  *     Each record: CaptureRecord — one captured frame, see below
  *   objectStore: 'tripod'  keyPath: 'id'
- *     One 'meta' record plus one record per finished tripod spot — see
+ *     Per destination, one 'meta' record plus one record per finished tripod spot — see
  *     src/capture/tripod-persistence.ts for what is kept and what is not.
  *
  * Captures live in their own object store rather than on the session record
@@ -31,6 +31,7 @@
  * every view and export that would put it under this page's calibration.
  */
 import type { WorldDetection } from '../spatial/resolver'
+import type { ScanDestination } from '../shared/scan-destination.ts'
 import type { ObjectFactsPatch } from '../world/types'
 // Explicit .ts extension so Node's ESM loader can resolve this when detection_store.test.ts
 // imports the store directly — the same reason src/shared/test-homes.ts:10 carries one.
@@ -329,6 +330,49 @@ export interface DetectionStoreOptions {
 }
 
 export class DetectionStore {
+  // Account-bound walks keep only the destination used by the outbox. No
+  // token, photo, or label goes into the access check. Missing on standalone
+  // and older device-local records, which remain recoverable on this device.
+  private owner?: ScanDestination | null
+  private historyAccess?: {
+    ready(): Promise<unknown>
+    current(destination: ScanDestination): boolean
+    local(): boolean
+  }
+
+  guardHistory(ready: () => Promise<unknown>, current: (destination: ScanDestination) => boolean, local: () => boolean): void {
+    this.historyAccess = { ready, current, local }
+  }
+
+  private readable(row: { destination?: ScanDestination | null }): boolean {
+    if (row.destination === undefined) return this.historyAccess?.local() ?? true
+    return row.destination !== null && this.historyAccess?.current(row.destination) === true
+  }
+
+  /**
+   * undefined is a standalone walk. null is a server walk awaiting identity,
+   * never a standalone or legacy row. Do not mix unbound previous runs into a
+   * new account's session. An answer arriving after the first tag updates
+   * the record even if no other change is made.
+   */
+  bindWalk(initial: ScanDestination | null | undefined, resolved: Promise<ScanDestination | null>): void {
+    if (this.onDisk.has(this._sessionId) && this.owner === undefined && initial !== undefined) this.beginSession()
+    if (this.owner) return
+    this.owner = initial ? { server: initial.server, subject: initial.subject } : initial
+    if (initial !== null) return
+    const id = this._sessionId
+    void resolved.then(destination => {
+      if (!destination || this.owner !== null || id !== this._sessionId || !this.historyAccess?.current(destination)) return
+      this.owner = { server: destination.server, subject: destination.subject }
+      if (this.onDisk.has(id) || this._detections.size > 0) return this.persist()
+    }).catch(() => { /* Keep the pending row private on failure. */ })
+  }
+
+  /** Leave the previous owner's record and photos in storage, never in a new user's live session. */
+  leaveAccount(): void {
+    if (!this._arRunId && this.onDisk.has(this._sessionId) && this.beginSession()) this.owner = undefined
+  }
+
   private _sessionId: string
   private _startedAt: number
   private _detections: Map<string, StoredDetection> = new Map()
@@ -1435,9 +1479,10 @@ export class DetectionStore {
     // A superseded or read-only store does not take on another session, so nothing is resumed and this is 0.
     if (!this.db || !this.writable) return 0
     const sessions = await getAllSessions(this.db)
+    if (sessions.length) await this.historyAccess?.ready()
     // `startedAfter` is when the person last ended a scan: nothing begun before then is resumed.
     const latest = sessions
-      .filter((s) => !this.isErased(s.sessionId) && s.startedAt > startedAfter)
+      .filter((s) => this.readable(s) && !this.isErased(s.sessionId) && s.startedAt > startedAfter)
       .sort((a, b) => b.startedAt - a.startedAt)[0]
     if (!latest) return 0
 
@@ -1458,7 +1503,7 @@ export class DetectionStore {
   async readSession(sessionId: string): Promise<Map<string, StoredDetection> | null> {
     if (!this.db) return null
     const sessions = await getAllSessions(this.db)
-    const record = sessions.find((s) => s.sessionId === sessionId)
+    const record = sessions.find((s) => s.sessionId === sessionId && this.readable(s))
     if (!record) return null
     return new Map(
       (record.detections as Array<[string, StoredDetection]>)
@@ -1470,7 +1515,7 @@ export class DetectionStore {
   async allSessions(): Promise<Array<{ sessionId: string; startedAt: number; count: number }>> {
     if (!this.db) return []
     const sessions = await getAllSessions(this.db)
-    return sessions.map((s) => ({
+    return sessions.filter(s => this.readable(s)).map((s) => ({
       sessionId: s.sessionId,
       startedAt: s.startedAt,
       count: (s.detections as unknown[]).length,
@@ -1499,7 +1544,7 @@ export class DetectionStore {
     const sessions = await getAllSessions(this.db)
     // Erased while the read was in flight: the record it returned may already be gone.
     if (this.isErased(sessionId)) return false
-    const record = sessions.find((s) => s.sessionId === sessionId)
+    const record = sessions.find((s) => s.sessionId === sessionId && this.readable(s))
     if (!record) return false
     this.adopt(record)
     this._selected.clear()
@@ -1704,7 +1749,8 @@ export class DetectionStore {
   }
 
   /** Take over a stored record's data and identity. Callers notify(). */
-  private adopt(record: { sessionId: string; startedAt: number; detections: unknown }): void {
+  private adopt(record: { sessionId: string; startedAt: number; detections: unknown; destination?: ScanDestination | null }): void {
+    this.owner = record.destination
     this._sessionId = record.sessionId
     this.onDisk.add(record.sessionId)
     this._startedAt = record.startedAt
@@ -1751,6 +1797,7 @@ export class DetectionStore {
     const record = {
       sessionId: id,
       startedAt: this._startedAt,
+      ...(this.owner !== undefined ? { destination: this.owner } : {}),
       detections: [...this._detections.entries()],
     }
     // A record this store has seen on disk is written only while it is still there.
@@ -1805,19 +1852,6 @@ function openDB(): Promise<IDBDatabase> {
       }
     }
     req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
-  })
-}
-
-// These three take the object store by name rather than closing over
-// STORE_NAME, so 'captures' reuses them instead of getting a second, near
-// identical set of helpers alongside.
-
-function idbPut(db: IDBDatabase, storeName: string, record: unknown): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName, 'readwrite')
-    const req = tx.objectStore(storeName).put(record)
-    req.onsuccess = () => resolve()
     req.onerror = () => reject(req.error)
   })
 }
@@ -1956,19 +1990,19 @@ function idbDeleteCaptureRow(db: IDBDatabase, captureId: string, sessionId: stri
   })
 }
 
-function idbGetAll<T>(db: IDBDatabase, storeName: string): Promise<T[]> {
+function idbGetAll<T>(db: IDBDatabase, storeName: string, range?: IDBKeyRange): Promise<T[]> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, 'readonly')
-    const req = tx.objectStore(storeName).getAll()
+    const req = tx.objectStore(storeName).getAll(range)
     req.onsuccess = () => resolve(req.result as T[])
     req.onerror = () => reject(req.error)
   })
 }
 
 function getAllSessions(db: IDBDatabase): Promise<
-  Array<{ sessionId: string; startedAt: number; detections: unknown[] }>
+  Array<{ sessionId: string; startedAt: number; detections: unknown[]; destination?: ScanDestination | null }>
 > {
-  return idbGetAll<{ sessionId: string; startedAt: number; detections: unknown[] }>(db, STORE_NAME)
+  return idbGetAll<{ sessionId: string; startedAt: number; detections: unknown[]; destination?: ScanDestination | null }>(db, STORE_NAME)
 }
 
 function idbDelete(db: IDBDatabase, storeName: string, key: string): Promise<void> {
@@ -2051,10 +2085,10 @@ function idbDropSessionRows(db: IDBDatabase, sessionId: string, alsoRecord: bool
 // ─── The tripod path's in-progress capture ────────────────────────────────────
 //
 // Free functions rather than a second class: there is exactly one in-progress
-// tripod capture per browser, it has no subscribers, and DetectionStore is
+// tripod capture per destination, it has no subscribers, and DetectionStore is
 // about detections in a scan session — which a tripod capture is not. They
 // share this file only because they share the database, which is the point
-// (ADR 0001) and the reason `openDB`, `idbPut`, `idbGetAll` and `idbDelete`
+// (ADR 0001) and the reason `openDB`, `idbGetAll` and `idbDelete`
 // above are reused untouched.
 //
 // Every one of these swallows its own failure and reports it in the return
@@ -2086,27 +2120,47 @@ async function openTripodDB(): Promise<IDBDatabase | null> {
   }
 }
 
+// Keep the version-3 store. Even an account-free server has its own namespace.
+// Original, unscoped rows remain intact for owner-assisted local recovery.
+// Only the stable server and subject enter a key, never the current credential.
+function tripodPrefix(owner: ScanDestination): string {
+  return '@' + JSON.stringify([owner.server, owner.subject]) + ':'
+}
+
+async function tripodRows(db: IDBDatabase, prefix: string) {
+  // Restrict IndexedDB itself so opening Home does not clone other users' files.
+  const range = typeof IDBKeyRange === 'undefined' ? undefined : IDBKeyRange.bound(prefix + 'meta', prefix + 'spot-\uffff')
+  const rows = await idbGetAll<{ id: string, files?: File[] }>(db, TRIPOD_STORE, range)
+  return rows.filter(row => typeof row?.id === 'string' && (row.id === prefix + 'meta' || row.id.startsWith(prefix + 'spot-')))
+}
+
 /**
  * Write the capture's shape, and one spot's photos if any are given.
  *
- * `spot` is written first: if the two writes come apart — the tab dies between
- * them — a photo record with no meta pointing at it is invisible and harmless,
- * where meta naming a spot whose photos never landed is a capture that claims a
- * spot it cannot upload. `restoreTripodCapture` refuses that shape anyway; this
- * makes it not happen.
+ * Save both records in one transaction. An older spot write must not race
+ * a later room-name change or leave a half-written capture on interruption.
  *
  * Returns false when nothing was written, so the caller can stop promising the
  * operator that closing the app is safe.
  */
 export async function saveTripodCapture(
+  owner: ScanDestination,
   meta: unknown,
   spot?: { id: string, files: File[] },
 ): Promise<boolean> {
   const db = await openTripodDB()
   if (!db) return false
   try {
-    if (spot) await idbPut(db, TRIPOD_STORE, { id: spot.id, files: spot.files })
-    await idbPut(db, TRIPOD_STORE, meta)
+    const prefix = tripodPrefix(owner)
+    if (spot && !spot.id.startsWith('spot-')) return false
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(TRIPOD_STORE, 'readwrite')
+      tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error)
+      const store = tx.objectStore(TRIPOD_STORE)
+      if (spot) store.put({ id: prefix + spot.id, files: spot.files })
+      store.put({ ...meta as object, id: prefix + 'meta' })
+    })
     return true
   } catch {
     return false
@@ -2116,16 +2170,18 @@ export async function saveTripodCapture(
 }
 
 /** Everything stored for the in-progress capture: the meta record and the spots. */
-export async function loadTripodCapture(): Promise<{ meta: unknown, banks: Array<{ id: string, files: File[] }> } | null> {
+export async function loadTripodCapture(owner: ScanDestination): Promise<{ meta: unknown, banks: Array<{ id: string, files: File[] }> } | null> {
   const db = await openTripodDB()
   if (!db) return null
   try {
-    const rows = await idbGetAll<{ id: string, files?: File[] }>(db, TRIPOD_STORE)
-    const meta = rows.find(row => row?.id === 'meta') ?? null
+    const prefix = tripodPrefix(owner)
+    const rows = await tripodRows(db, prefix)
+    const meta = rows.find(row => row.id === prefix + 'meta')
     if (!meta) return null
     const banks = rows
-      .filter((row): row is { id: string, files: File[] } => row?.id !== 'meta' && Array.isArray(row?.files))
-    return { meta, banks }
+      .filter((row): row is { id: string, files: File[] } => row !== meta && Array.isArray(row.files))
+      .map(row => ({ id: row.id.slice(prefix.length), files: row.files }))
+    return { meta: { ...meta, id: 'meta' }, banks }
   } catch {
     return null
   } finally {
@@ -2134,11 +2190,12 @@ export async function loadTripodCapture(): Promise<{ meta: unknown, banks: Array
 }
 
 /** Drop one spot's photos. Called when a spot is discarded, and only then. */
-export async function deleteTripodSpot(id: string): Promise<void> {
+export async function deleteTripodSpot(owner: ScanDestination, id: string): Promise<void> {
+  if (!id.startsWith('spot-')) return
   const db = await openTripodDB()
   if (!db) return
   try {
-    await idbDelete(db, TRIPOD_STORE, id)
+    await idbDelete(db, TRIPOD_STORE, tripodPrefix(owner) + id)
   } catch {
     // Nothing to do about it and nothing to say: the photos are already out of
     // the capture, and an orphan record is dropped by the next clear.
@@ -2155,11 +2212,11 @@ export async function deleteTripodSpot(id: string): Promise<void> {
  * every tripod capture it has ever started, forever, in a database whose other
  * two stores are carefully bounded.
  */
-export async function clearTripodCapture(): Promise<void> {
+export async function clearTripodCapture(owner: ScanDestination): Promise<void> {
   const db = await openTripodDB()
   if (!db) return
   try {
-    const rows = await idbGetAll<{ id: string }>(db, TRIPOD_STORE)
+    const rows = await tripodRows(db, tripodPrefix(owner))
     for (const row of rows) {
       if (typeof row?.id === 'string') await idbDelete(db, TRIPOD_STORE, row.id)
     }
