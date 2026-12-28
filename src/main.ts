@@ -1015,7 +1015,7 @@ async function main() {
   const qualityMonitor = new ScanQualityMonitor()
   const roomSweep = new RoomSweep()
   const roomPhotoViews = new RoomPhotoViews()
-  /** What a walk with no Scan server has said of its photos: why one is dropped is said once a walk. */
+  /** What a walk with no Scan server has said of its photos: on auto, why one is dropped is said once a walk. */
   const noServerPhotoLines = new NoServerPhotoLines()
   /**
    * What this scan has seen of the provider's frame epochs (src/ar/frame-epoch.ts): how many
@@ -1907,6 +1907,9 @@ async function main() {
     const photoEngine = router.path
     const photoProfile = captureProfile
     const photoRun = store.arRunId
+    // The person pressed the shutter for this photo: auto-capture is off. Read now, as Finish turns auto off while a
+    // photo it took may still be on its way. A dropped one then says why on every tap (NoServerPhotoLines).
+    const photoTapped = !autoCapture.enabled
     setCaptureBusy(true)
     followRoomScene()
 
@@ -1998,7 +2001,8 @@ async function main() {
         throw new Error('Camera frame is uniform; the photo was not sent to be named')
       }
       // No toast for these two: the coach line says them, once, for as long as they last (src/ui/fp/coach.ts). With
-      // no Scan server a photo they drop says why once a walk, with a toast (captureFailed, NoServerPhotoLines).
+      // no Scan server a photo they drop says why with a toast, once a walk on auto and on each tap of the shutter
+      // (captureFailed, NoServerPhotoLines).
       if (quality.lowLight)   overlay.setStatus('⚠ Low light\n• Add lighting', 'sticky', { toast: false })
       if (quality.reflective) overlay.setStatus('⚠ Reflective surface\n• Shift the angle', 'sticky', { toast: false })
 
@@ -2174,9 +2178,10 @@ async function main() {
             const awayServer = e.status !== undefined && (isNativeShell() || serverAnsweredAt(scanServerOrigin()) !== null)
             if (appHasNoServer() || staticScanSite() || (e.status !== undefined && !awayServer)) {
               // A photo the quality check found too dark or too shiny lost its image above, so it isn't kept. It says
-              // why instead, once a walk for each reason (NoServerPhotoLines): nothing else on the camera says it.
+              // why instead, as nothing else on the camera says it (NoServerPhotoLines): once a walk for each reason
+              // on auto, every time for a tap of the shutter.
               const quality = frameQuality ? await frameQuality.catch(() => null) : null
-              const said = noServerPhotoLines.line(quality)
+              const said = noServerPhotoLines.line(quality, photoTapped)
               if (said) overlay.setStatus(said, 'sticky')
             } else if (awayServer) {
               const server = new URL(apiUrl('/'), location.href).href

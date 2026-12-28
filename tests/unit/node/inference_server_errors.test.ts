@@ -96,59 +96,97 @@ const DIM: FrameQuality = { lowLight: true, lighting: 'dim', reflective: false, 
 const DARK: FrameQuality = { lowLight: true, lighting: 'too-dark', reflective: false, uniformFrame: false, meanLuminance: 0.03, luminanceStddev: 0.02 }
 /** A frame the check passes. */
 const CLEAR: FrameQuality = { lowLight: false, lighting: 'ok', reflective: false, uniformFrame: false, meanLuminance: 0.5, luminanceStddev: 0.1 }
+/** A photo the walk took by itself, with auto-capture on. */
+const AUTO = false
+/** A photo the person took with the shutter, with auto-capture off. */
+const TAPPED = true
 
 test('with no Scan server every photo whose image stays says it is kept on this phone', () => {
   const lines = new NoServerPhotoLines()
-  for (let photo = 0; photo < 3; photo++) assert.equal(lines.line(CLEAR), KEPT)
-  assert.equal(lines.line(null), KEPT, 'a photo that could not be analysed keeps its image')
-  lines.line(SHINY)
-  assert.equal(lines.line(CLEAR), KEPT, 'a dropped photo before it changes nothing')
+  for (let photo = 0; photo < 3; photo++) assert.equal(lines.line(CLEAR, AUTO), KEPT)
+  assert.equal(lines.line(null, AUTO), KEPT, 'a photo that could not be analysed keeps its image')
+  lines.line(SHINY, AUTO)
+  assert.equal(lines.line(CLEAR, AUTO), KEPT, 'a dropped photo before it changes nothing')
+  assert.equal(lines.line(CLEAR, TAPPED), KEPT)
+  assert.equal(lines.line(null, TAPPED), KEPT)
 })
 
-test('only the first photo of a walk dropped as reflective says why', () => {
+test('on auto only the first photo of a walk dropped as reflective says why', () => {
   const lines = new NoServerPhotoLines()
-  assert.equal(lines.line(SHINY), REFLECTIVE)
-  assert.equal(lines.line(SHINY), null)
-  assert.equal(lines.line(CLEAR), KEPT)
-  assert.equal(lines.line(SHINY), null)
+  assert.equal(lines.line(SHINY, AUTO), REFLECTIVE)
+  assert.equal(lines.line(SHINY, AUTO), null)
+  assert.equal(lines.line(CLEAR, AUTO), KEPT)
+  assert.equal(lines.line(SHINY, AUTO), null)
 })
 
-test('only the first photo of a walk dropped for low light says why', () => {
+test('on auto only the first photo of a walk dropped for low light says why', () => {
   const lines = new NoServerPhotoLines()
-  assert.equal(lines.line(DIM), LOW_LIGHT)
-  assert.equal(lines.line(DIM), null)
-  assert.equal(lines.line(SHINY), REFLECTIVE, 'each reason is said once, apart from the other')
-  assert.equal(lines.line(DIM), null)
+  assert.equal(lines.line(DIM, AUTO), LOW_LIGHT)
+  assert.equal(lines.line(DIM, AUTO), null)
+  assert.equal(lines.line(SHINY, AUTO), REFLECTIVE, 'each reason is said once, apart from the other')
+  assert.equal(lines.line(DIM, AUTO), null)
 })
 
 test('a photo dropped as too dark gets no line (the coach blocks on it) and leaves the low light line for a dim one', () => {
   const lines = new NoServerPhotoLines()
-  assert.equal(lines.line(DARK), null)
-  assert.equal(lines.line(DIM), LOW_LIGHT)
+  assert.equal(lines.line(DARK, AUTO), null)
+  assert.equal(lines.line(DIM, AUTO), LOW_LIGHT)
 })
 
 test('a photo both shiny and dim says the reflective line first and the low light line the next time', () => {
   const lines = new NoServerPhotoLines()
   const both: FrameQuality = { ...DIM, reflective: true }
-  assert.equal(lines.line(both), REFLECTIVE)
-  assert.equal(lines.line(both), LOW_LIGHT)
-  assert.equal(lines.line(both), null)
+  assert.equal(lines.line(both, AUTO), REFLECTIVE)
+  assert.equal(lines.line(both, AUTO), LOW_LIGHT)
+  assert.equal(lines.line(both, AUTO), null)
 })
 
 test('a new walk says why a photo is dropped again', () => {
   const lines = new NoServerPhotoLines()
-  lines.line(SHINY)
-  lines.line(DIM)
+  lines.line(SHINY, AUTO)
+  lines.line(DIM, AUTO)
   lines.reset()
-  assert.equal(lines.line(SHINY), REFLECTIVE)
-  assert.equal(lines.line(DIM), LOW_LIGHT)
+  assert.equal(lines.line(SHINY, AUTO), REFLECTIVE)
+  assert.equal(lines.line(DIM, AUTO), LOW_LIGHT)
+})
+
+test('every tap of the shutter whose photo is dropped as reflective says why', () => {
+  const lines = new NoServerPhotoLines()
+  for (let tap = 0; tap < 3; tap++) assert.equal(lines.line(SHINY, TAPPED), REFLECTIVE, `tap ${tap + 1}`)
+  assert.equal(lines.line(CLEAR, TAPPED), KEPT)
+  assert.equal(lines.line(SHINY, TAPPED), REFLECTIVE)
+  assert.equal(lines.line(SHINY, AUTO), null, 'a photo on auto after it follows the once a walk rule')
+})
+
+test('every tap of the shutter whose photo is dropped for low light says why', () => {
+  const lines = new NoServerPhotoLines()
+  for (let tap = 0; tap < 3; tap++) assert.equal(lines.line(DIM, TAPPED), LOW_LIGHT, `tap ${tap + 1}`)
+  const both: FrameQuality = { ...DIM, reflective: true }
+  assert.equal(lines.line(both, TAPPED), REFLECTIVE, 'shiny and dim says the reflective line, as on auto')
+  assert.equal(lines.line(both, TAPPED), REFLECTIVE)
+})
+
+test('a tap of the shutter on a photo too dark gets no line either: the coach blocks on it ("Too dark to scan")', () => {
+  const lines = new NoServerPhotoLines()
+  for (let tap = 0; tap < 3; tap++) assert.equal(lines.line(DARK, TAPPED), null, `tap ${tap + 1}`)
+  assert.equal(lines.line(DIM, TAPPED), LOW_LIGHT, 'once the light is only dim, the tap says so')
 })
 
 test('the walk takes its line for every site with no Scan server from NoServerPhotoLines, with its toast, not "Capture failed"', () => {
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
   const noServer = main.slice(main.indexOf("case 'no-server':"), main.indexOf("case 'timeout':"))
-  assert.match(noServer, /if \(appHasNoServer\(\) \|\| staticScanSite\(\) \|\| \(e\.status !== undefined && !awayServer\)\) \{[^}]*const said = noServerPhotoLines\.line\(quality\)\n\s+if \(said\) overlay\.setStatus\(said, 'sticky'\)\n/)
+  assert.match(noServer, /if \(appHasNoServer\(\) \|\| staticScanSite\(\) \|\| \(e\.status !== undefined && !awayServer\)\) \{[^}]*const said = noServerPhotoLines\.line\(quality, photoTapped\)\n\s+if \(said\) overlay\.setStatus\(said, 'sticky'\)\n/)
   assert.doesNotMatch(noServer, /Photo kept on this phone/, 'the line is NoServerPhotoLines\'s alone')
+})
+
+test('whether the person pressed the shutter is read as the photo is taken, not when it fails', () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  const capture = main.slice(main.indexOf('async function doCapture()'), main.indexOf('async function captureFailed('))
+  // Finish turns auto-capture off (autoCapture.disable()) while a photo it took may still be on its way. Read when that
+  // photo fails, it would count as a tap.
+  const read = capture.indexOf('const photoTapped = !autoCapture.enabled')
+  assert.ok(read > 0 && read < capture.indexOf('await '), 'read before the first await, as the shutter fires')
+  assert.equal(main.match(/photoTapped/g)?.length, 2, 'bound once and read once, by the no-server line')
 })
 
 test('a new walk starts NoServerPhotoLines over where the camera\'s walk begins', () => {
@@ -172,7 +210,7 @@ test('the line reads the same quality verdict that drops the image, after the im
   const drop = failed.indexOf("isFrameUnusable(q) && stillThisCapture(id) ? store.discardFrame(id, 'quality') : undefined")
   const read = failed.indexOf('const quality = frameQuality ? await frameQuality.catch(() => null) : null')
   assert.ok(drop > 0 && read > drop, 'read after the drop')
-  assert.ok(read < failed.indexOf('noServerPhotoLines.line(quality)'), 'read before the line is chosen')
+  assert.ok(read < failed.indexOf('noServerPhotoLines.line(quality, photoTapped)'), 'read before the line is chosen')
 })
 
 /** The page as a native shell has it: Capacitor's bridge, and what the person saved on the device. */
