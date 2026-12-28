@@ -2628,7 +2628,7 @@ async function main() {
   // Held while the choice about the scan's frame is open, and while Pause photos is on.
   // The shutter follows the setting, not whether photos are being taken now: the camera is drawn before they start and
   // Finish stops them with its sheet up.
-  const testerShutter = !autoCaptureWanted()
+  const testerShutter = () => !autoCaptureWanted()
   const autoCapture = new AutoCapture(provider, doCapture, { hold: () => reanchor.recordingHeld || photosPaused || cameraTimedOut() })
   autoCapture.busy = () => unread >= MAX_UNREAD_PHOTOS
   autoCapture.onStatusChange = (status) => {
@@ -4747,7 +4747,7 @@ async function main() {
       verdict: verdictShown,
       points: pointCloud.count,
       // Photos are taken as you walk; a tester who turned Auto photos off in Developer tools gets the shutter (decision 6).
-      shutter: testerShutter && !trackingOnly && !timeoutAtLastFrame,
+      shutter: testerShutter() && !trackingOnly && !timeoutAtLastFrame,
     })
   }
 
