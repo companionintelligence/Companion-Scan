@@ -36,6 +36,13 @@ crop, registration, mask and capacity guards.
   smaller region and segment the original photo. A trunk repair combines
   only pixels supported by SAM. Its quality field keeps the lower component
   estimate. A competing stone requires a second registered observation.
+  A stump crossing the boundary between two crops can get one centred
+  close-up. Changing its label requires a rock in another photo, at
+  least 12 matching features, local tracks, strong texture agreement
+  and a new SAM outline matching the old one. A registered result stays
+  photo-only. Two registered photos can also separate touching tree
+  trunks when they agree on both stems. The split preserves the exact
+  set of original mask pixels. Check the filenames in `witnesses`.
   The worker skips a close-up when it sees no competing stump or visibly
   incomplete trunk in the crop. This avoids some second detector calls
   but can miss small gaps in otherwise solid trunks.
@@ -56,6 +63,22 @@ crop, registration, mask and capacity guards.
   a requested label, an unused slot and at most one selected crop per
   photo. CUDA can stage up to two crops before the masks determine which
   side to inspect.
+- A weak forest path spanning both sides can hide a stump or moss.
+  The worker may request one more ground crop and segment it on the
+  original image. CUDA can stage both sides for moss. A full frame can
+  replace a weak path only when a smaller overlapping path remains.
+  Focused and held paths stay untouched. Stump and moss details cannot
+  create independent 3D tags.
+- A checkout counter may first appear as a shelf or door. The worker can
+  revisit an unfocused, weak label even at capacity. It requires display
+  case and stool detections, a specific counter prompt and matching SAM
+  pixels. A weaker replacement needs a second matching desk description.
+  The old label and score remain available under `alternative`.
+- For uncertain stool or pond outlines, the worker can give SAM more
+  context around the original box. It retains only additional pixels
+  within that box and requires the new SAM estimate to improve by at
+  least five percentage points. The original quality estimate stays
+  on the combined mask. The new estimate is in `detail.componentIoU`.
 - A row of overhead cabinets can obscure the adjacent full-height cupboard
   in a detector crop. The worker can start the crop below the top row. It
   still requires a tall, distinct mask next to the refrigerator in the
@@ -89,6 +112,33 @@ crop, registration, mask and capacity guards.
   to the host. The worker avoids scheduling views in parallel when OpenCV
   reports multiple threads. Detector calls, SAM calls, file reads and mask
   decisions stay serial.
+
+## Full-frame and registered detail replay
+
+On the 44-scene field deck, a fresh Apple MPS pass matched 590 of 600
+positive points, up from 580 on `6695ac50`. Both sides ran from the same
+220 JPEGs. The initial masks, scores and review flags agreed exactly.
+No previous positive check was lost. Distinct landmark groups rose from
+173 to 174 of 176.
+
+| Additional matches | Checks |
+| --- | ---: |
+| Snowy Forest stump | 3 |
+| Mossy Forest detail | 2 |
+| Rainforest Trail rock and touching stems | 2 |
+| Gym Entrance counter | 2 |
+| Pond reflection | 1 |
+
+The nine existing outline checks retained mean IoU 0.8549. Both runs
+passed 15 selected negative checks. These small, known samples cannot
+establish precision elsewhere. In particular, the pond mask still includes
+part of the rim. Four marks labelled crate sit on a cardboard box, and one
+window mark sits on a curtain. The scorer still counts all five as misses.
+Additional misses cover a pipe, chair, stool, moss and stump.
+
+Detector calls rose from 578 to 586 and follow-up SAM batches from 83
+to 98. Initial detection used 521 calls in each run. Heavy concurrent
+work on the Mac prevents a useful latency comparison.
 
 ## Vegetation replay
 

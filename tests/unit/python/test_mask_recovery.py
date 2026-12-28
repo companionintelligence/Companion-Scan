@@ -14,6 +14,8 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 from grounded_sam2_worker import PhotoEmbeddings, _configure_registration, detect_batch, encode_instance, staged_detail
 from mask_recovery import (_can_add, _can_refine, _can_segment, _detail, _foliage, _local_tracks, _packed,
+                           _central_rock, _confirm_rock, _counter_recheck, _ground_crop, _ground_detail,
+                           _recheck_outline, _split_trunks,
                            _refine, _resolve_shape, _terrain_needed, apply, bitmap, detail_crops,
                            foliage_crop, inspect_crop, retry_queries, revisit, select,
                            staged_foliage_crops, terrain_crop, towel_query)
@@ -31,6 +33,110 @@ def frame(name, raw, *items):
 
 
 class MaskRecoveryTests(unittest.TestCase):
+    def test_crossing_stone_requires_independent_local_tracks_and_a_tight_new_outline(self):
+        try:
+            import cv2
+        except ImportError:
+            self.skipTest("Needs OpenCV")
+        stump = item("tree stump", 132, 80, 50, 40, .53)
+        photo = np.random.default_rng(2).integers(0, 255, size=(200, 320), dtype=np.uint8)
+        proposal = dict(label="rock", confidence=.6, bbox=[132, 80, 50, 40])
+        candidate = item("rock", 132, 80, 50, 40, .60)
+        misplaced = item("rock", 100, 90, 50, 40, .60)
+        crop = _central_rock(["tree stump", "rock"], [stump], 320, 200)
+        self.assertEqual(crop[0], (80, 50, 240, 150))
+        self.assertIsNone(_central_rock(["tree stump"], [stump], 320, 200))
+        witness = frame("other", b"other", candidate)
+        seeds = np.array([(x, y) for x in range(145, 149) for y in range(100, 104)])
+        for tracked, mask, focus, expected in [(True, candidate, [], "rock"), (False, candidate, [], "tree stump"),
+                                                (True, misplaced, [], "tree stump"),
+                                                (True, candidate, ["tree stump"], "tree stump")]:
+            target = frame("one", b"", stump)
+            with patch("mask_recovery._alignment", return_value=(np.eye(3), seeds)), \
+                    patch("mask_recovery._local_tracks", return_value=tracked):
+                _confirm_rock(target, b"", crop, (photo,), [(witness, (photo,))], cv2,
+                              Mock(return_value=[proposal]), Mock(return_value=(320, 200, [mask])), .30, focus)
+            self.assertEqual(target["instances"][0]["label"], expected)
+            if expected == "rock":
+                self.assertEqual(target["instances"][0]["confirmation"], "registered:other")
+
+    def test_subtle_stumps_need_terrain_context_and_an_uncontested_sam_outline(self):
+        trunks = [item("tree trunk", x, 0, 14, 145) for x in (5, 80, 285)]
+        ground = item("forest path", 0, 106, 320, 94, .35)
+        subjects = [ground, *trunks]
+        labels = ["tree stump"]
+        self.assertFalse(_ground_crop(labels, trunks, 320, 200))
+        self.assertFalse(_ground_crop([], subjects, 320, 200))
+        crop, = _ground_crop(labels, subjects, 320, 200)
+        self.assertIn(crop, _ground_crop(labels, subjects, 320, 200, staged=True))
+        proposal = dict(label="tree stump", bbox=[130, 150, 25, 20], confidence=.36)
+        actual = item("tree stump", 130, 150, 25, 20, .36)
+        detail = Mock(return_value=[proposal])
+        for extra, mask, expected in [([], actual, True), ([], dict(actual, predictedIoU=.53), False),
+                                      ([item("rock", 130, 150, 24, 20)], actual, False),
+                                      ([], item("tree stump", 130, 155, 16, 45), False)]:
+            target = frame("one", b"", *subjects, *extra)
+            _ground_detail(target, b"", crop, .30, None, detail, Mock(return_value=(320, 200, [mask])),
+                           encode_instance, [], 12)
+            self.assertEqual(any(m["label"] == "tree stump" for m in target["instances"]), expected)
+        target = frame("one", b"", *subjects)
+        segment = Mock()
+        _ground_detail(target, b"", crop, .30, None, detail, segment, encode_instance, [], len(subjects))
+        segment.assert_not_called()
+
+    def test_counter_needs_context_and_avoids_stealing_focused_or_stronger_masks(self):
+        shelf = item("shelf", 40, 65, 80, 80, .39)
+        mask = dict(shelf, label="counter", detectorScore=.37)
+        checks = [dict(label=name, confidence=score, bbox=[40, 65, 80, 80])
+                  for name, score in [("glass display case", .6), ("bar stool", .43),
+                                      ("checkout counter", .37), ("reception desk", .35)]]
+        for focus, others, evidence, expected in [([], [], checks, True), (["shelf"], [], checks, False),
+                                                  ([], [mask], checks, False), ([], [], checks[:-1], False),
+                                                  ([], [], checks[1:], False)]:
+            target = frame("one", b"", shelf, *others)
+            _counter_recheck(target, b"", evidence, Mock(return_value=(320, 200, [mask])), focus, .30)
+            self.assertEqual(target["instances"][0]["label"], "counter" if expected else "shelf")
+            if expected:
+                self.assertEqual(target["instances"][0]["alternative"]["label"], "shelf")
+
+    def test_outline_padding_preserves_occupied_pixels_and_needs_sam_improvement(self):
+        original = item("stool", 60, 60, 40, 90, .6)
+        support = bitmap(original).copy()
+        support[64:84, 65:90] = False
+        old = encode_instance(dict(label="stool", confidence=.6), support, .71)
+        neighbour = item("stool", 65, 64, 10, 20)
+        for candidate, expected in [(original, True), (dict(original, predictedIoU=.74), False),
+                                     (item("stool", 70, 60, 40, 90), False)]:
+            target = frame("one", b"", old, neighbour)
+            _recheck_outline(target, b"", Mock(return_value=(320, 200, [candidate])), encode_instance)
+            pixels = bitmap(target["instances"][0])
+            self.assertEqual(bool(pixels[70, 80]), expected)
+            self.assertFalse(pixels[70, 70])
+            self.assertTrue(pixels[support].all())
+
+    def test_split_needs_two_independent_registered_stem_pairs_and_room_for_both(self):
+        try:
+            import cv2
+        except ImportError:
+            self.skipTest("Needs OpenCV")
+        photo = np.random.default_rng(1).integers(0, 255, size=(200, 320), dtype=np.uint8)
+        left = item("tree trunk", 70, 10, 12, 185, .55)
+        right = item("tree trunk", 84, 10, 12, 185, .55)
+        joined = item("tree trunk", 70, 10, 26, 185, .52)
+        def pair(sha):
+            return [(.4, stem, photo, (np.eye(3), None), {"file": sha, "sha256": sha}, j)
+                    for j, stem in enumerate((left, right))]
+        for second, limit, expected in [("b", 2, 2), ("b", 1, 1), ("a", 2, 1)]:
+            target = frame("one", b"", joined)
+            with patch("mask_recovery._local_tracks", return_value=True):
+                _split_trunks(target, photo, pair("a") + pair(second), cv2, encode_instance, limit)
+            self.assertEqual(len(target["instances"]), expected)
+            if expected == 2:
+                a, b = target["instances"]
+                self.assertTrue(a["confirmation"].startswith("registered:"))
+                np.testing.assert_array_equal(bitmap(a) | bitmap(b), bitmap(joined))
+                self.assertFalse(np.any(bitmap(a) & bitmap(b)))
+
     def test_dedicated_worker_disables_nested_threads_but_respects_user_setting(self):
         cv2 = Mock()
         with patch.dict(os.environ, {"OPENCV_FOR_THREADS_NUM": "2"}):
