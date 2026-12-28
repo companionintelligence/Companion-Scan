@@ -117,12 +117,54 @@ def staged_foliage_crops(labels, items, width, height):
     return crops
 
 
+def _cabinet_side(appliance, box, width):
+    """Return the side of an appliance an adjacent, vertically overlapping panel occupies."""
+    x, y, a, b = appliance
+    l, t, r, u = box
+    if min(b, u) - max(t, y) < .4 * (u - t + 1):
+        return None
+    if abs(r - x) < .05 * width:
+        return "left"
+    if abs(l - a) < .05 * width:
+        return "right"
+    return None
+
+
+def _cabinet_crops(items, width, height, staged):
+    """Look on the opposite side of a tall refrigerator from a run of cabinets."""
+    phrases = {"kitchen cabinet": "cabinet", "cupboard door": "cabinet",
+               "pantry": None, "refrigerator": None}
+    crops = {"left": (0, 0, round(2 * width / 3), round(.75 * height)),
+             "right": (round(width / 3), 0, width, round(.75 * height))}
+    if staged:
+        return [(box, phrases) for box in crops.values()]
+    fridges = [it["bboxPx"] for it in items if it["label"] == "refrigerator" and
+               not it["review"] and not it.get("confirmation") and it["predictedIoU"] >= .8]
+    if len(fridges) != 1:
+        return []
+    x, y, a, b = fridges[0]
+    if b - y < height / 2:
+        return []
+    free = {"left", "right"}
+    for it in items:
+        if it["label"] == "cabinet":
+            free.discard(_cabinet_side(fridges[0], it["bboxPx"], width))
+    if len(free) != 1:
+        return []
+    side, = free
+    if (x if side == "left" else width - a) < width / 6:
+        return []
+    return [(crops[side], phrases)]
+
+
 def detail_crops(labels, items, width, height, *, staged=False):
     """Choose at most one close-up from the utility or landscape context."""
     if min(width, height) < 128 or max(width, height) > 1600:
         return []
     subjects = [it for it in items if not it.get("review") and not it.get("confirmation")]
     kinds = [it["label"] for it in subjects]
+    if "cabinet" in labels and "refrigerator" in kinds and "cabinet" in kinds:
+        return _cabinet_crops(items, width, height, staged)
     if "railing" in labels and kinds.count("railing") == 1:
         # A cropped foreground rail can hide a second run at eye level.
         rail = next(it for it in subjects if it["label"] == "railing")
@@ -274,7 +316,18 @@ def _detail(frame, raw, crop, threshold, cv2, detail, segment, encode, limit):
         if (not proposal or mask["review"] or not .65 <= mask["predictedIoU"] <= 1 or
                 len(evidence) >= limit):
             continue
-        if label == "pipe":
+        if label == "cabinet":
+            # A front panel is evidence of a surface, not an additional
+            # unit. Do not count it as a second 3D object.
+            fridge = next((it["bboxPx"] for it in evidence if it["label"] == "refrigerator"
+                           and not it["review"] and not it.get("confirmation") and it["predictedIoU"] >= .8), None)
+            side = "left" if crop[0][0] == 0 else "right"
+            x, y, a, b = mask["bboxPx"]
+            if (not fridge or mask["predictedIoU"] < .8 or b - y < max(.32 * height, 1.3 * (a - x)) or
+                    _cabinet_side(fridge, mask["bboxPx"], width) != side):
+                continue
+            apply(frame, [mask], [dict(proposal, confirmation="detail:cabinet")], (), limit)
+        elif label == "pipe":
             x, y, a, b = mask["bboxPx"]
             if max(a - x, b - y) < 4 * min(a - x + 1, b - y + 1):
                 continue
@@ -353,6 +406,8 @@ def inspect_crop(raw, region, detector, threshold):
         if label == "tree trunk" and (h < 1.6 * w or h < .25 * (bottom - top)):
             continue
         if label == "hedge" and y + h >= bottom - top - 2:
+            continue
+        if label == "cabinet" and (h < 1.3 * w or h < .4 * (bottom - top)):
             continue
         if label == "pipe" and (max(w, h) < 4 * min(w, h) or candidate["confidence"] < .35):
             continue
@@ -858,6 +913,20 @@ def project(target, frame, neighbours, cv2, *, pack=None, workers=None, resolve=
     return prompts
 
 
+def _review_glare(frame, checked):
+    """Hold weak bathroom tags on nearly featureless highlights for a different exposure."""
+    gray = None
+    for item in frame["instances"]:
+        if item["review"] or item["label"] not in {"towel", "sink"} or item["detectorScore"] >= .4:
+            continue
+        if gray is None:
+            with Image.open(io.BytesIO(checked(frame))) as image:
+                gray = np.asarray(image.convert("L"))
+        values = gray[bitmap(item)]
+        if values.size and np.mean(values >= 240) >= .90:
+            item["review"] = ["needs-another-view"]
+
+
 def revisit(frames, load, detect, segment, labels, focus, threshold, limit, *, cv2=None, detail=None, encode=None):
     """Bound photo memory and prohibit chaining a recovery into another photo."""
     from contextlib import nullcontext
@@ -873,13 +942,17 @@ def _revisit(frames, load, detect, segment, labels, focus, threshold, limit, cv2
     import hashlib
     import time
 
-    originals = [dict(f, instances=list(f["instances"])) for f in frames]
-
     def checked(frame):
         raw = load(frame["file"])
         if hashlib.sha256(raw).hexdigest() != frame["sha256"]:
             raise ValueError("Keyframe changed before mask recovery")
         return raw
+
+    # A suspect highlight must never become a registered prompt, even if
+    # the photograph containing it appears later in the job.
+    for frame in frames:
+        _review_glare(frame, checked)
+    originals = [dict(f, instances=list(f["instances"])) for f in frames]
 
     # Bounded to the current job and the nine-photo registration window.
     from functools import lru_cache

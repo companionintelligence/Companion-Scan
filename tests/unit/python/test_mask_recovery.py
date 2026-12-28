@@ -112,6 +112,54 @@ class MaskRecoveryTests(unittest.TestCase):
         self.assertEqual(photo["instances"][:-1], trees)
         self.assertFalse(detail_crops(["tree"], photo["instances"], 320, 200))
 
+    def test_kitchen_crop_requires_a_clear_unoccupied_side_of_a_tall_appliance(self):
+        labels = ["refrigerator", "cabinet"]
+        fridge = item("refrigerator", 99, 18, 75, 154, .75)
+        left = item("cabinet", 25, 90, 70, 78, .74)
+        right = item("cabinet", 179, 10, 65, 125, .70)
+        crops = detail_crops(labels, [fridge, left], 320, 200)
+        self.assertEqual(len(crops), 1)
+        self.assertIn(crops[0], detail_crops(labels, [fridge, left], 320, 200, staged=True))
+        self.assertFalse(detail_crops(["refrigerator"], [fridge, left], 320, 200))
+        self.assertFalse(detail_crops(labels, [fridge], 320, 200))
+        self.assertFalse(detail_crops(labels, [fridge, left, right], 320, 200))
+        self.assertFalse(detail_crops(labels, [dict(fridge, review=["needs-another-view"]), left], 320, 200))
+        self.assertFalse(detail_crops(labels, [dict(fridge, confirmation="registered:a"), left], 320, 200))
+        self.assertFalse(detail_crops(labels, [item("refrigerator", 99, 10, 60, 44), left], 320, 200))
+
+    def test_cabinet_front_must_be_adjacent_distinct_and_photo_only(self):
+        fridge = item("refrigerator", 99, 18, 75, 154, .75)
+        left = item("cabinet", 25, 90, 70, 78, .74)
+        right = item("cabinet", 179, 10, 65, 125, .70)
+        crop, = detail_crops(["cabinet"], [fridge, left], 320, 200)
+        for candidate, limit, gain in [(right, 3, 1), (right, 2, 0), (left, 3, 0),
+                                       (dict(right, predictedIoU=.63), 3, 0),
+                                       (item("cabinet", 252, 10, 65, 125), 3, 0),
+                                       (item("cabinet", 110, 50, 65, 125), 3, 0)]:
+            photo = frame("one", b"x", fridge, left)
+            detail = Mock(return_value=[dict(label="cabinet", bbox=[179, 10, 65, 125],
+                                              confidence=candidate["detectorScore"], confirmation="crop:cabinet door")])
+            segment = Mock(return_value=(320, 200, [candidate]))
+            _detail(photo, b"x", crop, .30, None, detail, segment, encode_instance, limit)
+            self.assertEqual(len(photo["instances"]), 2 + gain)
+            if gain:
+                self.assertEqual(photo["instances"][-1]["confirmation"], "detail:cabinet")
+
+    def test_overexposed_weak_sightings_need_another_view(self):
+        buf = io.BytesIO()
+        pixels = np.zeros((200, 320), dtype=np.uint8)
+        pixels[20:110, 30:140] = 250
+        Image.fromarray(pixels).save(buf, format="PNG")
+        raw = buf.getvalue()
+        towel = item("towel", 30, 20, 110, 90, .34)
+        for tag, held in [(towel, True), (dict(towel, detectorScore=.8), False),
+                          (dict(towel, label="window"), False), (item("sink", 180, 20, 110, 90, .34), False)]:
+            photo = frame("one", raw, dict(tag))
+            revisit([photo], lambda _: raw, None, None, [tag["label"]], [tag["label"]], .3, 12)
+            result, = photo["instances"]
+            self.assertEqual(result["review"], ["needs-another-view"] if held else [])
+            self.assertEqual(result["maskPng"], tag["maskPng"])
+
     def test_terrain_skips_a_filled_trunk_but_not_a_competing_stump(self):
         trunk = item("tree trunk", 20, 15, 60, 150)
         crop = ((0, 50, 160, 160), {"rock": "rock", "tree trunk": "tree trunk"})
