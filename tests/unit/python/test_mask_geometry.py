@@ -3,6 +3,7 @@ import base64
 import hashlib
 import io
 from itertools import permutations
+import os
 from pathlib import Path
 import tempfile
 import sys
@@ -32,7 +33,7 @@ class GeometryTests(unittest.TestCase):
         self.pose = dict(position=dict(x=1, y=0, z=0), rotation=dict(x=0, y=0, z=0, w=1))
 
     def add_frame(self, x=1, epoch=0, sensor=False, registration="color-frame", bad=False,
-                  spans=((6, 16), (24, 34)), image_sha="a"*64):
+                  spans=((6, 16), (24, 34)), image_sha="a"*64, z=0):
         name = f"kf-{len(self.frames):05d}"
         depth = np.full((40,40), 2000, dtype="<u2")
         if bad:
@@ -47,7 +48,7 @@ class GeometryTests(unittest.TestCase):
             path.write_bytes(zlib.compress(depth.tobytes()))
             record = dict(file=path.name, width=40, height=40, unit="millimetre", type="uint16le",
                           registration=registration, encoding="deflate", intrinsics=self.lens)
-        row = dict(file=name+".jpg", depth=record, epoch=epoch, pose={**self.pose, "position":dict(x=x, y=0, z=0)},
+        row = dict(file=name+".jpg", depth=record, epoch=epoch, pose={**self.pose, "position":dict(x=x, y=0, z=z)},
                    depthSha256=hashlib.sha256(path.read_bytes()).hexdigest(), intrinsics=self.lens, imageSha256=image_sha)
         with (self.folder / "keyframes.jsonl").open("a") as f:
             print(json.dumps(row), file=f)
@@ -402,6 +403,54 @@ class GeometryTests(unittest.TestCase):
             self.assertAlmostEqual(obj["worldPos"]["x"], x, places=4)
             self.assertEqual(obj["worldPos"]["z"], -2)
             self.assertTrue(any(cell[3] == 2 for cell in obj["cells5cm"]))
+
+    def test_surface_refinement_preserves_two_neighbors_and_unmodified_depth_votes(self):
+        # Distinct, touching chairs and 2 mm of registration jitter about a voxel face.
+        for i, z in enumerate((-.002, -.002, .002, .002)):
+            shift = 2*i
+            self.add_frame(x=1+shift*.05, z=z, image_sha=str(i)*64,
+                           spans=((8-shift, 18-shift), (18-shift, 28-shift)))
+        with patch.dict(os.environ, SCAN_MASK_SURFACE_ASSOCIATION="0"):
+            baseline = lift(self.folder, self.frames)
+        self.assertEqual(len(baseline), 4)
+        with patch.dict(os.environ, SCAN_MASK_SURFACE_ASSOCIATION="1"):
+            for order in permutations(self.frames):
+                tags = lift(self.folder, order)
+                self.assertEqual(len(tags), 2)
+                for index, tag in enumerate(tags):
+                    self.assertEqual(tag["views"], {f["file"]:index for f in self.frames})
+                    self.assertEqual(tag["cells5cm"], sorted(cell for old in baseline
+                        if index in old["views"].values() for cell in old["cells5cm"]))
+
+    @patch.dict(os.environ, SCAN_MASK_SURFACE_ASSOCIATION="1")
+    def test_surface_refinement_rejects_retry_static_and_parallel_surfaces(self):
+        for count in (2, 4):
+            for case in ("independent", "same-image", "static", "separate-depth"):
+                with self.subTest(count=count, case=case):
+                    self.frames.clear()
+                    for i in range(count):
+                        shift = 0 if case == "static" else 2*i
+                        digest = 0 if case == "same-image" else i
+                        delta = .02 if case == "separate-depth" else .002
+                        self.add_frame(x=1+shift*.05, z=delta if i < count//2 else -delta,
+                                       image_sha=str(digest)*64, spans=((8-shift, 18-shift),))
+                    tags = lift(self.folder, self.frames)
+                    self.assertEqual(len(tags), 1 if case == "independent" else 2)
+
+    @patch.dict(os.environ, SCAN_MASK_SURFACE_ASSOCIATION="1")
+    def test_combined_mask_across_cell_boundary_stays_in_review(self):
+        for shift in range(4):
+            spans = ((6, 16), (24, 34)) if shift < 2 else ((6, 34),)
+            self.add_frame(x=1+shift*.05, z=.002 if shift < 2 else -.002, image_sha=str(shift)*64,
+                           spans=[(l-shift, r-shift) for l, r in spans])
+        trace = []
+        tags = lift(self.folder, self.frames, trace=trace.append)
+        self.assertEqual([t["worldPos"]["x"] for t in tags], [.55, 1.45])
+        self.assertTrue(all(len(t["views"]) == 2 for t in tags))
+        self.assertEqual([f["instances"][0]["review"] for f in self.frames[2:]],
+                         [["spans-multiple-instances"]] * 2)
+        self.assertEqual(sum(e["stage"] == "result" for e in trace), 2)
+        self.assertNotIn("maskPng", json.dumps(trace))
 
     def test_joined_masks_do_not_swallow_neighbors_or_tag_the_gap(self):
         # Two cameras see each chair, two return one continuous mask across the gap.
