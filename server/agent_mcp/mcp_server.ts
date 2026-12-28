@@ -50,6 +50,7 @@ import {
   type PlaceObject,
   placeObjects,
   scanLabel,
+  scansNamed,
   scanUnits,
   sessionUnitNotes,
   type ScanInput,
@@ -516,9 +517,10 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     if (typeof world === 'string') return refusal(world)
     const scans = await source.scans(world)
     const { objects } = placeObjects(world, scans)
-    // The scan asked for, matched as its frames are looked up: by its id, its file or its name. The object colours do not
-    // depend on it, so a scan that is none of this Place's leaves only the palette out, and the notes say why.
-    const named = scan ? scans.find((input) => input.scan.scanId === scan || input.scan.filename === scan || input.scan.name === scan || scanLabel(input) === scan) ?? null : null
+    // The scan asked for, matched as its frames are looked up (scansNamed): by its id, its file or its name. The object
+    // colours do not depend on it, so a scan that is none of this Place's leaves only the palette out, and the notes say why.
+    const named = scan ? scansNamed(scans, scan)[0] ?? null : null
+    const several = !!scan && !named && scans.filter((input) => scanLabel(input) === scan).length > 1
     const palette = scan && !named ? null : await source.palette(world, scan)
     return answer(source, [world], {
       place: world.shareSlug,
@@ -536,7 +538,8 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       notes: [
         'framePalette is the share of pixels in the sampled camera frames. The upper part of a frame is mostly wall and ceiling and the lower part floor and furniture, but neither is measured per surface. Dim frames are brightened first; warm lamplight still tints colours towards brown and amber.',
         ...(palette ? [] : [
-          scan && !named ? `No scan "${scan}" is in this Place, so there is no frame palette: describe_place lists its scans.`
+          several ? `Several scans go by "${scan}", so there is no frame palette: ask for one by its id, as describe_place lists them.`
+            : scan && !named ? `No scan "${scan}" is in this Place, so there is no frame palette: describe_place lists its scans.`
             : named ? `No camera frames are kept for "${scanLabel(named)}", so there is no frame palette.`
             : 'No camera frames are kept for this Place\'s scans, so there is no frame palette.',
         ]),

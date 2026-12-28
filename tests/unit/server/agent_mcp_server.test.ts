@@ -1210,6 +1210,19 @@ test('room_colors with a scan id that is none of the Place\'s says so, and does 
   await client.close()
 })
 
+test('room_colors asked for a room\'s name two unnamed scans go by takes neither and says to ask by id', async () => {
+  // Both were sent into Kitchen with no name, so both go by the room's name (scanLabel).
+  const sent = (scanId: string) => ({ ...scan(scanId, `sess-photo-20261225-12545${scanId.length}-6e580e31`), source: 'photo-ingest' }) as ScanManifest
+  const inputs = [sent('scan-a'), sent('scan-bb')].map((one) => ({ scan: one, meta: {}, nameAbout: { room: 'Kitchen', saved: false } }))
+  const flat = world('flat', 'Test flat', inputs.map((input) => input.scan))
+  const client = await connect({ source: { ...fakeSource([flat]), scans: async () => inputs } })
+  const answer = structured(await client.callTool({ name: 'room_colors', arguments: { scan: 'Kitchen' } }))
+  assertEquals(answer['framePalette'], null)
+  const notes = answer['notes'] as string[]
+  assert(notes.some((n) => n.includes('Several scans go by "Kitchen"') && n.includes('describe_place')), notes.join(' | '))
+  await client.close()
+})
+
 test('photo-only Quest observations are searchable and linked but never counted as positioned objects', async () => {
   const { savedFrameTags, frameTagRevision } = await import('../../../src/shared/quest-frame-tags.ts')
   const labels = ['chair', 'clock', 'cup', 'book', 'backpack']

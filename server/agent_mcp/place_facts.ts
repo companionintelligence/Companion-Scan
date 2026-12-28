@@ -759,6 +759,17 @@ export function scanLabel(input: Pick<ScanInput, 'scan' | 'nameAbout'>): string 
 }
 
 /**
+ * The scans a question names (`asked`): by id, file or stored name, else by the name an answer gives it (scanLabel) when
+ * only one scan goes by it. The scans of one room with no names of their own all go by the room's name, which names none.
+ */
+export function scansNamed<T extends Pick<ScanInput, 'scan' | 'nameAbout'>>(inputs: readonly T[], asked: string): T[] {
+  const stored = inputs.filter(({ scan }) => scan.scanId === asked || scan.filename === asked || scan.name === asked)
+  if (stored.length > 0) return stored
+  const shown = inputs.filter((input) => scanLabel(input) === asked)
+  return shown.length === 1 ? shown : []
+}
+
+/**
  * A floor plan's area as a figure, in the units the plan is in (FloorPlanUnits), else its scan's. A plan in the point
  * cloud's own units is no area at all. The plan is derived, not surveyed, so it is never high.
  */

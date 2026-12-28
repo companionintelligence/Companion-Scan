@@ -30,7 +30,7 @@ import { photoSessionMatches } from '../photo_session.ts'
 import { receiptReader } from './capture_diagnostics.ts'
 import { readPhotoCandidates } from './spatial_candidates.ts'
 import { oneLine } from './answer_contract.ts'
-import { brightenFrame, type ColorSwatch, dominantColors, type FloorOutlines, scanLabel, type ScanInput } from './place_facts.ts'
+import { brightenFrame, type ColorSwatch, dominantColors, type FloorOutlines, scanLabel, scansNamed, type ScanInput } from './place_facts.ts'
 import type { ModelLink, PlacePhoto, PlaceSource, StoredModel } from './mcp_server.ts'
 
 export interface FilePlaceSourceDeps {
@@ -367,7 +367,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
   async function framesFor(world: WorldProject, scanId?: string) {
     const own = await scanInputsCached(world)
     const candidates = scanId
-      ? own.filter((input) => input.scan.scanId === scanId || input.scan.filename === scanId || input.scan.name === scanId || scanLabel(input) === scanId)
+      ? scansNamed(own, scanId)
       : [...own].sort((a, b) => (b.scan.capturedAt ?? '').localeCompare(a.scan.capturedAt ?? ''))
     for (const input of candidates) {
       const {scan, meta} = input

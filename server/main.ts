@@ -7156,8 +7156,11 @@ async function exportSourceRevision(world: WorldProject, includeLayers: boolean)
     const stamps = await Promise.all(files.map(exportFileStamp))
     const meta = await readScanSidecar(scan.filename)
     if ((stamps[1] && !meta) || !belongsToWorldProject(world.projectId ?? null, scanProjectId(meta ?? {}))) return null
+    // The node's name goes in only where it is not the stored name the node always had, so an export built before scans
+    // were named by their rooms stays current where its nodes' names are unchanged.
+    const label = exportScanName(scan, world, areas)
     hash.update(JSON.stringify([scan.scanId, scan.filename, scan.name, scan.capturedAt, scan.localToWorld, scan.areaId,
-      scan.sessionId, scan.scaleMode, scan.scaleKind, stamps, exportScanName(scan, world, areas)]))
+      scan.sessionId, scan.scaleMode, scan.scaleKind, stamps, ...(label === (scan.name || scan.filename) ? [] : [label])]))
   }
   return hash.digest('hex')
 }
