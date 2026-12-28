@@ -3,7 +3,9 @@ package com.companionintelligence.scan.quest.upload
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -114,6 +116,28 @@ class ScanServerClientTest {
         assertTrue(tooLarge.reason.contains("would exceed"))
         assertEquals(FailKind.NOT_FOUND, (ScanServerClient.classify(404, "") as CallResult.Fail).kind)
         assertEquals(FailKind.REJECTED, (ScanServerClient.classify(400, "") as CallResult.Fail).kind)
+    }
+
+    @Test
+    fun aRedirectIsNotFollowedAndAsksForASignIn() {
+        // A Companion Hub's login sends a request without a token to its sign-in page, which answers 200 and keeps nothing.
+        https.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.path == "/login") {
+                    MockResponse().setBody("<html>Sign in</html>")
+                } else {
+                    MockResponse().setResponseCode(302).setHeader("Location", "/login")
+                }
+        }
+        val client = https.scanClient()
+        val redirected = CallResult.Fail(ScanServerClient.REDIRECTED_MESSAGE, 302, FailKind.SIGN_IN_REQUIRED)
+        assertEquals(redirected, client.openSession())
+        assertEquals(redirected, client.postKeyframe("sess-abc", 3, byteArrayOf(1), """{"index":3}"""))
+        assertEquals(redirected, client.finalizeSession("sess-abc"))
+        assertEquals("each sent once, and none to the sign-in page", 3, https.server.requestCount)
+        for (status in listOf(301, 307, 308)) {
+            assertEquals(FailKind.SIGN_IN_REQUIRED, (ScanServerClient.classify(status, "") as CallResult.Fail).kind)
+        }
     }
 
     @Test

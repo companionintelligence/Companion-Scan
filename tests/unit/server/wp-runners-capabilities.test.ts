@@ -143,6 +143,14 @@ test('capabilities: the default Ollama address is not found until something answ
   assertEquals([engine.found, engine.reachable, engine.via], [true, true, 'fallback'])
 })
 
+test('capabilities: an OLLAMA_HOST that is no address is a row that says so, not a report that fails', async () => {
+  const report = await probe({ OLLAMA_HOST: 'not a url' })
+  const engine = row(report, 'inference-engine')
+  assertEquals([engine.found, engine.path, engine.searched], [false, undefined, ['env:OLLAMA_HOST']])
+  assertEquals(engine.remediation, 'OLLAMA_HOST is not a usable address. Set it to host:port or a URL.')
+  assertStringIncludes(formatCapabilityReport(report), 'OLLAMA_HOST is not a usable address')
+})
+
 test('capabilities: with OLLAMA_API_KEY the pool is asked with it, no redirect is followed, and the report holds no key', async () => {
   const seen: Array<{ url: string; auth: string | null; redirect: RequestRedirect | undefined }> = []
   const report = await probe({ OLLAMA_HOST: 'https://hub.example.ts.net/api/inference/pool', OLLAMA_API_KEY: ' pool-key ' }, {

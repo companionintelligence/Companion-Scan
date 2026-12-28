@@ -68,7 +68,8 @@ test('the scanner hands the saved room and its toast to Home and the sheet names
   assert.match(main, /const saved = takeSavedScan\(\)/)
   assert.match(main, /savedNews: saved \? savedNews\(saved\) : null/)
   assert.match(main, /const roomToOpen = \(end: WalkEnd\): string => \(end\.areaId \? end\.name : ''\)/)
-  assert.equal(main.match(/kind: '(?:kept-model|offline)', name: roomToOpen\(end\)/g)?.length, 3)
+  assert.equal(main.match(/kind: 'offline', name: roomToOpen\(end\)/g)?.length, 2)
+  assert.equal(main.match(/kind: 'kept-model', partialRoom: savedPartialRoom, name: roomToOpen\(end\)/g)?.length, 1)
 })
 
 test('a completed save still warns about photos that failed recognition', () => {
@@ -103,7 +104,13 @@ test('a scan the server took that the phone had no room to keep says so and asks
 
 test('Finish\'s save takes the outbox\'s not-kept word while it sends and only an upload carries it to the toast', () => {
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
-  assert.match(main, /const sending = \{ notKept: false \}\n\s*finishSending = sending\n\s*let outcome: FinishOutcome\n\s*try \{\n\s*outcome = await sendWalk\(sheet, \(\) => \{ void leaveSending\(ended\) \}, review\)\n\s*\} finally \{\n\s*finishSending = null\n\s*\}\n\s*ended\.notKept = sending\.notKept\n/)
+  assert.match(main, /const sending = \{ notKept: false \}\n\s*finishSending = sending\n\s*let outcome: FinishOutcome\n\s*try \{\n\s*outcome = await sendWalk\(sheet, \(\) => \{ void leaveSending\(ended\) \}, review, answer\.partialRoom\)\n\s*\} finally \{\n\s*finishSending = null\n\s*\}\n\s*ended\.notKept = sending\.notKept\n/)
   assert.match(main, /\.\.\.\(end\.notKept && where === 'uploaded' \? \{ notKept: true \} : \{\}\),/)
   assert.match(main, /if \(finishSending && notice\.type === 'offline-queue-failed'\) finishSending\.notKept = true\n\s*else sayOutboxNews\(notice\)/)
+})
+
+test('retry keeps the partial save the walker reviewed', () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  assert.match(main, /const ended: WalkEnd = .*partialRoom: answer\.partialRoom/)
+  assert.match(main, /saveWalk\(sheet, \{ name, includeSync: end\.includeSync, partialRoom: end\.partialRoom \}/)
 })
