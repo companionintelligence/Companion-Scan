@@ -10043,12 +10043,12 @@ function initStitchTools(): void {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
-    // A scan as the Scans tab lists it (scanListTitle): a name of its own is quoted. A scan listed by its time is "the scan
-    // from today at 2:16".
+    // A scan as the Scans tab lists it (scanListTitle, with what tells its own name from its room's): a name of its own is
+    // quoted. A scan listed by its time is "the scan from today at 2:16".
     scanName: (scan) => {
       const now = Date.now()
       const at = Date.parse(scan.capturedAt ?? '')
-      return scanInSentence(scanListTitle(scan, now), Number.isFinite(at) ? scanWhen(at, now) : null)
+      return scanInSentence(scanListTitle(scan, now, scanNameAbout(scan)), Number.isFinite(at) ? scanWhen(at, now) : null)
     },
   }))
 }

@@ -8841,7 +8841,7 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
       if (!pushed.revisionSaved) currentJob.result += warning
       currentJob.artifacts = [{
         type: 'memory-event',
-        label: `${memoryScanName(scan, snapshot.room)} in Companion Memory`,
+        label: `${memoryScanName(scan, snapshot.room, snapshot.nameAbout)} in Companion Memory`,
         metadata: {
           sourceSystem: memoryPushCfg.sourceSystem,
           sourceId: pushed.sourceId,

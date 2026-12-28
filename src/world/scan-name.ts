@@ -8,6 +8,7 @@
  *
  * Node-API-free on purpose (ADR 0002): the editor, the phone's pages and the server all read it.
  */
+import { isWalkFileName } from '../shared/scan-name.ts'
 import { isServerSessionId } from '../shared/session-id.ts'
 import type { EditPatch, PlaceArea, ScanManifest, ScanSource } from './types.ts'
 
@@ -71,7 +72,7 @@ export function ownScanName(scan: Pick<ScanManifest, 'name' | 'source'>, about: 
   const name = scan.name
   if (!name) return null
   if (about.saved) return name
-  if (/^(autosave-)?room-scan-\d{4}-\d\d-\d\dT/.test(name) || isServerSessionId(name)) return null
+  if (isWalkFileName(name) || isServerSessionId(name)) return null
   return about.room && fromPictures(scan) && isRoomName(name, about.room) ? null : name
 }
 

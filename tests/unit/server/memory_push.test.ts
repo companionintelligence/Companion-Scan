@@ -2305,6 +2305,18 @@ test('push: a walk filed under a room goes by the room\'s name; a name a person 
   assertEquals(memoryScanName(walk, { areaId: 'area-x' } as unknown as { name: string }), 'room-scan-2026-12-25T01-59-30')
 })
 
+test('push: the job\'s artifact names a scan as its event does, by the rule the editor names it with', async () => {
+  const kitchen = { areaId: 'area-kitchen', name: 'Kitchen' }
+  // A scan sent from the phone's upload page into a room: stored under its session's id, or named after the room.
+  const sent = { ...SCAN, name: 'sess-photo-20261225-125459-6e580e31', source: 'photo-ingest' } as ScanManifest
+  assertEquals(memoryScanName(sent, kitchen), 'Kitchen', 'a session\'s id is no name of its own')
+  assertEquals(memoryScanName({ ...sent, name: 'kitchen' } as ScanManifest, kitchen), 'Kitchen', 'nor is the room\'s name the upload page sent')
+  assertEquals(memoryScanName({ ...sent, name: 'kitchen' } as ScanManifest, kitchen, { saved: true }), 'kitchen', 'unless a person saved it')
+  assertEquals(memoryScanName(sent, null, { room: 'Kitchen' }), 'Kitchen', 'the room from what tells its name, when the push names none')
+  const main = await fs.readFile(new URL('../../../server/main.ts', import.meta.url), 'utf8')
+  assert(/label: `\$\{memoryScanName\(scan, snapshot\.room, snapshot\.nameAbout\)\} in Companion Memory`/.test(main), 'the artifact label reads the snapshot\'s nameAbout')
+})
+
 test('push: a walk whose room is renamed, or that is filed under another, is a new event; pushed again as it is, a duplicate', async () => {
   const walk = { ...SCAN, name: 'room-scan-2026-12-25T01-59-30', geoPose: null } as unknown as ScanManifest
   const srv = await stubServer()

@@ -174,17 +174,22 @@ test('the other scan is named as the editor lists it: a scan listed by its time 
 
 test('the editor names a match\'s scan by the Scans tab\'s title: a name of its own in quotes, else the scan from when it was made', () => {
   const viewer = readFileSync(join(ROOT, 'src/viewer/viewer.ts'), 'utf8')
-  assert.match(viewer, /scanName: \(scan\) => \{\s*const now = Date\.now\(\)\s*const at = Date\.parse\(scan\.capturedAt \?\? ''\)\s*return scanInSentence\(scanListTitle\(scan, now\), Number\.isFinite\(at\) \? scanWhen\(at, now\) : null\)/)
+  assert.match(viewer, /scanName: \(scan\) => \{\s*const now = Date\.now\(\)\s*const at = Date\.parse\(scan\.capturedAt \?\? ''\)\s*return scanInSentence\(scanListTitle\(scan, now, scanNameAbout\(scan\)\), Number\.isFinite\(at\) \? scanWhen\(at, now\) : null\)/)
   // The same words as viewer.ts's scanName, for the scans the Scans tab lists by a name and by when they were made.
   const now = new Date(2026, 11, 25, 15, 0).getTime()
   const capturedAt = new Date(2026, 11, 25, 2, 16).toISOString()
-  const named = (scan: { name: string; filename: string; capturedAt: string | null }) => {
+  const named = (scan: Pick<ScanManifest, 'name' | 'filename' | 'capturedAt' | 'source'>, about: { room?: string | null, saved?: boolean } = {}) => {
     const at = Date.parse(scan.capturedAt ?? '')
-    return scanInSentence(scanListTitle(scan, now), Number.isFinite(at) ? scanWhen(at, now) : null)
+    return scanInSentence(scanListTitle(scan, now, about), Number.isFinite(at) ? scanWhen(at, now) : null)
   }
   assert.equal(named({ name: 'Kitchen corner', filename: 'k.glb', capturedAt }), '"Kitchen corner"', 'a name someone gave')
   assert.equal(named({ name: 'room-scan-2026-12-25T02-16-48', filename: 'room-scan-2026-12-25T02-16-48.glb', capturedAt }), 'the scan from today at 2:16')
   assert.equal(named({ name: 'room-scan-2026-12-25T02-16-48', filename: 'room-scan-2026-12-25T02-16-48.glb', capturedAt: null }), '"room-scan-2026-12-25T02-16-48"', 'nothing says when')
+  // A scan sent from the phone's upload page is stored under its session's id, or was named after its room: no name of its own.
+  const sent = { name: 'sess-photo-20261225-021648-6e580e31', filename: 's.glb', capturedAt, source: 'photo-ingest' as const }
+  assert.equal(named(sent), 'the scan from today at 2:16')
+  assert.equal(named({ ...sent, name: 'Kitchen' }, { room: 'Kitchen' }), 'the scan from today at 2:16')
+  assert.equal(named({ ...sent, name: 'Kitchen' }, { room: 'Kitchen', saved: true }), '"Kitchen"', 'a name a person saved is its own')
 })
 
 // ─── The request ─────────────────────────────────────────────────────────────
