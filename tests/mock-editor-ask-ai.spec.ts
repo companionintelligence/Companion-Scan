@@ -58,6 +58,7 @@ for (const [app, window] of [['desktop', { width: 1440, height: 900 }], ['phone'
     await expect(page.locator('#share-sheet')).toBeVisible()
     // The editor's line says "here" in the apps too, as it does in a browser: the desktop app is not a phone.
     await expect(page.locator('#share-sheet .fp-caution:not(.fp-share-open)')).toHaveText(SHARE_COPY.cantSwitchOffHere)
+    const before = server.asked.length
     await page.locator('#share-ask').click()
     const ask = page.locator('#ask-page')
     await expect(ask).toBeVisible()
@@ -66,6 +67,10 @@ for (const [app, window] of [['desktop', { width: 1440, height: 900 }], ['phone'
     await shot(page, `ask-${app}`)
     expect(page.url(), 'the editor was not left').toBe(editor)
     expect(tabs, 'no other window or tab').toEqual([])
+    // It asks about the Place on screen, which the editor opened by its world's name.
+    const asked = (): string[] => server.asked.slice(before).map(({ path }) => path).filter((path) => path.startsWith('/worlds/'))
+    await expect.poll(asked).toContain(`/worlds/${HUB_SLUG}/share`)
+    expect(asked().filter((path) => !path.startsWith(`/worlds/${HUB_SLUG}`))).toEqual([])
     // It is drawn as the scanner draws its pages: over the whole window, on the page's own ground.
     const ground = await ask.evaluate((element) => {
       const style = getComputedStyle(element)

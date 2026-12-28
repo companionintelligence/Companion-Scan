@@ -85,7 +85,9 @@ export interface AskOptions {
 export function openAskPage(doc: Document, host: ShareHost, options: AskOptions = {}, stack: BackStack = backStack()): PageHandle {
   const { placeName, serverName } = host
   const now = options.now ?? (() => Date.now())
-  const world = encodeURIComponent(placeWorld(host.projectId))
+  // The world Share reads too: the editor names its own, which a Place opened by a link may have under another name.
+  const place = host.world ?? placeWorld(host.projectId)
+  const world = encodeURIComponent(place)
   // Only the web deployment can nominate a private listener. A native shell keeps its selected server.
   const testEndpoint = agentEndpoint(apiBase(), host.serverUrl)
 
@@ -134,7 +136,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
   const privateMode = (): boolean => share?.agentPrivate === true
   const setup = (): AgentSetup => agentSetup(client, {
     url: endpoint(), key: client === 'chatgpt' ? AGENT_KEY_PLACEHOLDER : key?.token ?? AGENT_KEY_PLACEHOLDER,
-    place: placeWorld(host.projectId),
+    place,
   })
 
   // ── 1 Make a key ───────────────────────────────────────────────────────────
@@ -297,7 +299,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     result = null
     testResult.replaceChildren()
     setButtonBusy(doc, testButton, ASK_COPY.testing)
-    const answer = await testAgentKey(testEndpoint, tested.token, placeWorld(host.projectId))
+    const answer = await testAgentKey(testEndpoint, tested.token, place)
     setButtonBusy(doc, testButton, null)
     if (!page.open || key !== tested) return
     result = answer
