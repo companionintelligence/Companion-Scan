@@ -8847,7 +8847,8 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
           promotionRequested: pushed.observationPromotion.ok,
           meshObjectCount: pushed.meshObjectCount,
           glbFileId: pushed.glbFileId,
-          glbSkippedReason: pushed.glbSkippedReason ?? null,
+          // Read by anyone who may list the world's jobs (the Share sheet's modelLeftOut): a read error can name a server path.
+          glbSkippedReason: pushed.glbSkippedReason ? withoutServerPaths(pushed.glbSkippedReason) : null,
           detectionCount: pushed.detectionCount,
           extentCount: pushed.extentCount,
           ingested: pushed.eventIngested,

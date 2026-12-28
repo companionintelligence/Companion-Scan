@@ -3,7 +3,7 @@
  * into it with, the files there are to download, and the keys in force. No new kind of any of them (ADR 0001): the
  * links are `GET /worlds/:slug/share`'s, a key is a member of the world that ends (server/world/world_members.ts).
  */
-import type { MemberRole, WorldJob, WorldMember, WorldProject } from '../world/types.ts'
+import type { MemberRole, ScanManifest, WorldJob, WorldMember, WorldProject } from '../world/types.ts'
 import { HELPER_PARAM } from '../shared/place-link.ts'
 import { scanArtifactBaseOf } from '../shared/place-scan-files.ts'
 import { phoneScanLink } from '../viewer/device-link.ts'
@@ -214,9 +214,12 @@ export type ModelLeftOut = 'too-big' | 'missing' | 'refused' | 'failed'
  * Why a Memory push went without the scan's 3D model, from the reason the server gives (server/memory_push.ts
  * `glbSkippedReason`, which main.ts keeps in the job's `memory-event` artifact): the model was over the size the server
  * sends (MEMORY_PUSH_MAX_UPLOAD_BYTES), its file was gone, Memory refused the upload, or the server could not read or
- * send it. Null when the model went with the push or the job is not a push.
+ * send it. Null when the model went with the push or the job is not a push. Null too for a `scan` with no GLB of its own:
+ * a scan made from a video, photos or a tripod is named `<sessionId>.glb`, a file that never lands on disk
+ * (server/world/world_prune.ts isFileBackedScan), so its push always says the GLB was not found and leaves nothing out.
  */
-export function modelLeftOut(job: WatchedJob): ModelLeftOut | null {
+export function modelLeftOut(job: WatchedJob, scan?: Pick<ScanManifest, 'filename' | 'sessionId'>): ModelLeftOut | null {
+  if (scan?.sessionId && scan.filename === `${scan.sessionId}.glb`) return null
   const metadata = job.artifacts?.find((artifact) => artifact.type === 'memory-event')?.metadata
   const reason = metadata?.['glbSkippedReason']
   if (typeof reason !== 'string' || reason === '' || metadata?.['glbFileId']) return null

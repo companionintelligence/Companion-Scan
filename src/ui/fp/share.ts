@@ -254,7 +254,7 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     // No button to open Memory: the server knows only Memory's API address (CI_SERVER_URL), not a page to show the scan on.
     const sent = ended.filter((job) => job !== null)
     // A push records the scan in Memory even when its 3D model stays behind (server/memory_push.ts). The toast says so.
-    const leftOut = sent.map(modelLeftOut).filter((why) => why !== null)
+    const leftOut = ended.map((job, at) => job === null ? null : modelLeftOut(job, scans[at])).filter((why) => why !== null)
     if (sent.length < ended.length) {
       showToast(doc, { message: memoryFailed(placeName, serverName), kind: 'err' })
     } else if (leftOut.length > 0) {

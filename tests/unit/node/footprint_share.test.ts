@@ -292,6 +292,10 @@ test('a push that went without the 3D model is told apart by the reason the serv
   assert.equal(modelLeftOut(pushed('p', { glbFileId: null, glbSkippedReason: 'glb not found on disk' })), 'missing')
   assert.equal(modelLeftOut(pushed('p', { glbFileId: null, glbSkippedReason: 'upload failed (HTTP 413)' })), 'refused')
   assert.equal(modelLeftOut(pushed('p', { glbFileId: null, glbSkippedReason: 'upload returned no file id' })), 'failed')
+  // A scan made from a video, photos or a tripod has no GLB of its own. Its push never finds one. Nothing is left out.
+  const noGlb = pushed('p', { glbFileId: null, glbSkippedReason: 'glb not found on disk' })
+  assert.equal(modelLeftOut(noGlb, { filename: 'sess-video-1.glb', sessionId: 'sess-video-1' }), null, 'a session-backed scan')
+  assert.equal(modelLeftOut(noGlb, { filename: '1700000000000_kitchen.glb', sessionId: 'sess-video-1' }), 'missing', 'an upload whose file went')
   // What a server before the 2 GiB read fix said for a scan that size.
   const tooLarge = 'upload error: RangeError [ERR_FS_FILE_TOO_LARGE]: File size (2306867200) is greater than 2 GiB'
   assert.equal(modelLeftOut(pushed('p', { glbFileId: null, glbSkippedReason: tooLarge })), 'failed')
