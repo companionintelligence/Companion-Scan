@@ -126,6 +126,13 @@ test("a room's More offers Download once its scan is built, whether or not the v
   assert.equal(scanFileNeverMade(short, [{ ...skipped, status: 'processing' }]), false, 'a solve still running may write it')
   assert.equal(scanFileNeverMade({ ...short, status: 'ready' }, [skipped]), false)
   assert.equal(scanFileNeverMade({ ...short, filename: '1800000000000_porch.glb' }, [skipped]), false, 'sent with its own file')
+  // A walk the server still calls processing has no file on disk: a solve skipped for want of COLMAP, one that failed,
+  // or a later job that set a short walk back to processing.
+  const waiting = { ...short, status: 'processing' } as ScanManifest
+  assert.equal(scanFileNeverMade(waiting, [{ ...skipped, artifacts: [{ type: 'colmap-poses-skip', label: 'x', metadata: { skippedReason: 'COLMAP was not found' } }] }]), true)
+  assert.equal(scanFileNeverMade(waiting, [{ ...skipped, status: 'failed', outcome: undefined, artifacts: undefined }]), true, 'a solve that failed')
+  assert.equal(scanFileNeverMade(waiting, [{ ...skipped, status: 'queued', outcome: undefined, artifacts: undefined }]), false, 'a solve still to run may write it')
+  assert.equal(scanFileNeverMade({ ...short, status: 'needs-review' }, [skipped]), false)
 })
 
 test('a list opened over the view goes once a scan or a photo is picked from it, as it does for a thing', () => {

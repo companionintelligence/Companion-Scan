@@ -195,7 +195,8 @@ export function processingState(status: unknown, jobs: ReadonlyArray<Pick<WorldJ
  * keeps the file name its model would have had, is marked for a rescan, and its camera solve records why it was skipped.
  */
 function unsolvedWalk(scan: ScanManifest, jobs: readonly WorldJob[]): string | null {
-  if (!scanFileNeverMade(scan, jobs)) return null
+  // A walk still processing has no file either (scanFileNeverMade), but nothing says to walk it again.
+  if (scan.status !== 'needs-rescan' || !scanFileNeverMade(scan, jobs)) return null
   const why = jobs.flatMap((job) => job.type === 'colmap-poses' ? jobSkip(job)?.reason ?? [] : [])[0]
   return why ? why.charAt(0).toUpperCase() + why.slice(1) : null
 }

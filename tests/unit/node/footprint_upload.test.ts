@@ -741,6 +741,8 @@ test("a walk too short to build offers no Download: the server skipped its solve
   assert.equal(model([walk], [skipped, solved]).scans[0]!.file, true, 'a later solve wrote it')
   assert.equal(model([{ ...walk, filename: '1800000000000_porch.glb' }], [skipped]).scans[0]!.file, true, 'sent with its file')
   assert.equal(model([walk]).scans[0]!.file, true, 'another reason to scan again leaves the file that is there')
+  // A server without COLMAP skips the solve of every walk and leaves it processing, with no file either.
+  assert.equal(model([{ ...walk, status: 'processing' }], [{ ...skipped, artifacts: [{ type: 'colmap-poses-skip', label: 'COLMAP run skipped' }] }]).scans[0]!.file, false, 'no COLMAP')
   const words = (doc: FakeDocument): string[] => {
     const menus = doc.body.querySelectorAll('[role="menu"]')
     return menus[menus.length - 1]!.querySelectorAll('[role="menuitem"]').map((item) => item.textContent.replace(/\s+/g, ' ').trim())
