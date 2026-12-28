@@ -68,7 +68,9 @@ test('a signed-in capture has owner-only durable receipts and an operator-only c
   const admin = await get('/capture/admin')
   assert.equal(admin.status, 200)
   assert.doesNotMatch(admin.text, /example\.com|127\.0\.0|https?:|\.pem|[\\/]Users[\\/]/i)
-  const { sessionId } = (await s.post('/sessions', {}, me)).json<{ sessionId: string }>()
+  const opened = (await s.post('/sessions', { frameReceipt: 1 }, me)).json<{ sessionId: string }>()
+  assert.ok(!('frameReceipt' in opened), 'a client cannot enable receipts')
+  const { sessionId } = opened
   const url = '/capture/receipts/' + sessionId
   assert.equal((await get(url)).status, 200)
   assert.equal((await s.get(url, stranger)).status, 404)
@@ -199,4 +201,96 @@ test('codes expire and become unusable when the reference frame changes', async 
   assert.equal((await post('/join', { code: third.code })).status, 200)
   for (let i = 0; i < 25; i++) await post('/join', { code: '12345678' })
   assert.equal((await post('/join', { code: '00000000' })).status, 429)
+})
+
+test('lost frame reply recovers the accepted image and segment once after a restart', async (t) => {
+  const { createHash } = await import('node:crypto')
+  const { mkdtemp, readFile, rm, writeFile } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const appDir = await mkdtemp(join(tmpdir(), 'frame-receipt-'))
+  const other = 'other@example.com'
+  const start = () => startServer({
+    ...SIGN_IN_ON,
+    PORTAL_OIDC_ALLOWED_EMAILS: [TEST_EMAIL, other].join(','),
+    SCAN_CAPTURE_FRAME_RECEIPTS: '1',
+  }, undefined, { appDir })
+  let s = await start()
+  t.after(async () => {
+    await s.stop()
+    await rm(appDir, { recursive: true, force: true })
+  })
+  const me = { bearer: await companionSession() }
+  const stranger = { bearer: await companionSession(other) }
+  const { sessionId, frameReceipt } = (await s.post('/sessions', {}, me)).json<{ sessionId: string; frameReceipt: number }>()
+  assert.equal(frameReceipt, 1)
+  assert.ok(!('frameReceipt' in JSON.parse(await readFile(join(s.sessionsDir, sessionId, 'session.json'), 'utf8'))))
+  const { meta, finalize } = JSON.parse(await readFile(new URL('../../fixtures/quest-room.json', import.meta.url), 'utf8'))
+  const discovery = (await s.get('/api/scan/v1')).json<{ captureProtocol: { frameReceipt: number } }>()
+  assert.equal(discovery.captureProtocol.frameReceipt, 1)
+  const base = '/capture/receipts/' + sessionId
+  const lookup = base + '?frameIndex=3'
+  const image = (value: number) => new Uint8Array(600).fill(value)
+  const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex')
+  const send = (epoch: number, pixel: number) => {
+    const body = new FormData()
+    body.append('image', new Blob([image(pixel)], { type: 'image/jpeg' }), 'frame.jpg')
+    body.append('meta', JSON.stringify({
+      ...meta, index: 3, epoch, arRunId: 'private-run', imageSha256: '0'.repeat(64), receivedAt: 1,
+    }))
+    return s.request('POST', '/sessions/' + sessionId + '/keyframes', { ...me, body })
+  }
+  const check = async (epoch: number, pixel: number) => {
+    const response = await s.get(lookup, me)
+    assert.equal(response.status, 200, response.text)
+    assert.match(response.headers.get('cache-control') ?? '', /no-store/)
+    assert.doesNotMatch(response.text, /private-run|example\.com|\.jpg|owner|"pose"|position/i)
+    const receipt = response.json<{ id: string; photos: number; acceptedFrame: unknown }>()
+    assert.equal(receipt.id, sessionId)
+    assert.equal(receipt.photos, 1)
+    assert.deepEqual(receipt.acceptedFrame, {
+      index: 3, epoch, imageSha256: digest(image(pixel)), arRunSha256: digest('private-run'),
+    })
+  }
+  // Ignore the response body, retry the same logical frame, then reconnect.
+  assert.equal((await send(7, 1)).status, 200)
+  assert.equal((await send(7, 1)).status, 200)
+  await s.stop()
+  s = await start()
+  await check(7, 1)
+  assert.equal((await s.get(lookup)).status, 401)
+  assert.equal((await s.get(lookup, stranger)).status, 404)
+  assert.equal((await s.get(base + '?frameIndex=0', me)).status, 404)
+  assert.equal((await s.get(lookup + '&frameIndex=1', me)).status, 400)
+  assert.equal((await s.get(base + '?frameIndex=-1', me)).status, 400)
+  assert.ok(!('acceptedFrame' in (await s.get(base, me)).json<object>()))
+  const walks = (await s.get('/capture/receipts', me)).json<{ id: string }[]>()
+  assert.deepEqual(walks.map(w => w.id), [sessionId])
+  // A replacement at the same index changes both pieces of evidence together.
+  assert.equal((await send(8, 2)).status, 200)
+  await check(8, 2)
+  const finish = async () => (await s.post('/sessions/' + sessionId + '/finalize', finalize, me))
+    .json<{ roomPlaneStatus: string; registeredScanId: string }>()
+  assert.equal((await finish()).roomPlaneStatus, 'epoch-mismatch')
+  finalize.room.epoch = 8
+  const saved = await finish()
+  assert.equal(saved.roomPlaneStatus, 'saved')
+  assert.ok(saved.registeredScanId)
+  assert.equal((await finish()).registeredScanId, saved.registeredScanId)
+  assert.equal((await send(7, 1)).status, 409)
+  await check(8, 2)
+  const proof = (await s.get(lookup, me)).json<{ registered: boolean; measuredEpoch: number }>()
+  assert.equal(proof.registered, true)
+  assert.equal(proof.measuredEpoch, 8)
+  const log = join(s.sessionsDir, sessionId, 'keyframes.jsonl')
+  const original = await readFile(log, 'utf8')
+  const savedFrame = JSON.parse(original)
+  await writeFile(log, original + original)
+  assert.equal((await s.get(lookup, me)).status, 404, 'duplicate records are ambiguous')
+  delete savedFrame.imageSha256
+  await writeFile(log, JSON.stringify(savedFrame) + '\n')
+  assert.equal((await s.get(lookup, me)).status, 404, 'a legacy record cannot vouch for the current photo')
+  await writeFile(log, original)
+  await writeFile(join(s.sessionsDir, sessionId, 'kf-00003.jpg'), image(3))
+  assert.equal((await s.get(lookup, me)).status, 404, 'a same-size replacement cannot reuse the receipt')
 })

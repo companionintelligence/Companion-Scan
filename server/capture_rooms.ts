@@ -5,12 +5,14 @@ import type { Context, Hono } from 'hono'
 import type { Project } from '../src/world/types.ts'
 import { isJsonContentType, readTextCapped } from './wp-a-body.ts'
 import type { ScanOwner } from './scan_owner.ts'
+import { FRAME_RECEIPTS_ENABLED } from './wp-a-keyframes.ts'
 
 export const captureProtocol = {
   syncPointReceipt: 1,
   questRoom: 'companion-scan-room-v1',
   captureRooms: 1,
   receipt: 1,
+  ...(FRAME_RECEIPTS_ENABLED ? { frameReceipt: 1 } : {}),
   discovery: '/api/scan/v1',
 } as const
 

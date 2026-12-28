@@ -40,6 +40,9 @@ import {
 } from './keyframe_depth.ts'
 import { SENSOR_DEPTH_FILE_RE, checkSensorDepth, sensorDepthFileName } from './keyframe_sensor_depth.ts'
 
+/** Keep the original depth-free log format unless per-frame receipts are enabled. */
+export const FRAME_RECEIPTS_ENABLED = process.env.SCAN_CAPTURE_FRAME_RECEIPTS === '1'
+
 /** A session may hold this many bytes of keyframes when KEYFRAME_SESSION_MAX_BYTES is unset: 2 GiB. */
 export const KEYFRAME_SESSION_DEFAULT_MAX_BYTES = 2 * 1024 * 1024 * 1024
 
@@ -269,7 +272,7 @@ export function writeKeyframe(sessionDir: string, frame: KeyframeWrite): Promise
       ...meta,
       ...(kept === null ? {} : kept.ok ? { depth: { ...kept.record, file: kept.name, bytes: kept.bytes.byteLength } } : { depthDropped: kept.reason }),
       file: frame.name, bytes: frame.bytes.byteLength, receivedAt,
-      imageSha256: kept?.ok ? createHash('sha256').update(frame.bytes).digest('hex') : undefined,
+      imageSha256: FRAME_RECEIPTS_ENABLED || kept?.ok ? createHash('sha256').update(frame.bytes).digest('hex') : undefined,
       depthSha256: kept?.ok ? createHash('sha256').update(kept.bytes).digest('hex') : undefined,
     })
     let record = recordOf(depth)
