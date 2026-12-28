@@ -171,6 +171,26 @@ test('a waiting room the place has no room of that name for is counted', () => {
   assert.equal(roomsText(phoneSettings(phone, world, { waiting: HALL_WALK, owed: [PHONE_HALL] }).rooms), '3 rooms')
 })
 
+test('a floor of the waiting room\'s name leaves it counted, as the panel lists no floor nobody has scanned', () => {
+  const { place: flat, world } = testFlat(false)
+  const place = { ...flat, areas: [...(flat.areas ?? []), { areaId: 'hall-floor', name: 'Hall', kind: 'floor', parentAreaId: 'site' }] } as Project
+  const phone = withWaitingRooms(place, [PHONE_HALL])
+  const counted = roomsText(phoneSettings(phone, world, { waiting: HALL_WALK, owed: [PHONE_HALL] }).rooms)
+  assert.equal(counted, '3 rooms')
+  // Sent, the walk is filed in the floor of that name (addRoomToPlace), which the panel then lists with its scan.
+  const sent = { ...world, scans: [...world.scans, { ...world.scans[0]!, scanId: 'scan-hall', areaId: 'hall-floor' }] } as WorldProject
+  assert.equal(roomsText(panelModel.panelRoomCount(place, homeModel(place, sent))), counted)
+})
+
+test('two waiting rooms of one name are counted once, as the second walk sent is filed in the first one\'s room', () => {
+  const { place, world } = testFlat(false)
+  const again: NewRoom = { projectId: 'p1', area: { areaId: 'area-phone-2', name: 'Hall', kind: 'room', parentAreaId: null } }
+  const walks: WaitingScan[] = [...HALL_WALK, { projectId: 'p1', areaId: 'area-phone-2', waits: true }]
+  const phone = withWaitingRooms(place, [PHONE_HALL, again])
+  assert.equal(roomsText(phoneSettings(phone, world, { waiting: walks, owed: [PHONE_HALL, again, PHONE_HALL] }).rooms), '3 rooms')
+  assert.deepEqual([...waitingRoomsNamedTwice(phone, [PHONE_HALL, again])], ['area-phone-2'])
+})
+
 test('Home keeps the waiting rooms it read the places with, for Place settings', () => {
   // refresh() hands listPlaces the reader and keeps what it read once the run is still the latest; signing out clears it.
   assert.match(HOME_SCREEN, /const listing = await listPlaces\(store, undefined, readRooms && \(async \(\) => \(owed = await readRooms\(\)\)\)\)\n\s*if \(run !== reading\) return\n/)

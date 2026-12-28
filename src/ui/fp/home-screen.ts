@@ -338,9 +338,9 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       onMap: Boolean(place.georeference || place.geoPose),
       parent,
       // The rooms the editor's panel lists, the ones nobody has scanned yet included, as its Place settings counts them.
-      // A room a walk waits on this phone to bring is counted once when the place has since got one of that name. The
-      // walk is filed in that room when it is sent.
-      rooms: panelRoomCount(place, model, waitingRoomsNamedTwice(place, owedRooms)),
+      // A room a walk waits on this phone to bring is counted once when another room listed has its name. The walk is
+      // filed in that room when it is sent.
+      rooms: panelRoomCount(place, model, (listed) => waitingRoomsNamedTwice(place, owedRooms, listed)),
       marks: placeMarks(place, world),
       fixes: world ? suggestedFixes(world) : null,
       canEdit: canEditPlace(place),
