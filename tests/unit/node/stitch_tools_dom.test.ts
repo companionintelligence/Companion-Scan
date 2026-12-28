@@ -7,8 +7,8 @@
  * lookup cannot slip past unexercised. A separate test checks every id and selector the tools look up
  * against viewer.html, so the markup and the code cannot drift apart. What is left to a real browser is
  * layout, the gizmo's own pointer handling and the look of the page: tests/mock-editor-stitching.spec.ts.
- * Also here: what else takes a move back or counts it as unsaved, in viewer.ts and src/viewer/editor.ts, and Line up's 15°
- * buttons, viewer.ts's own functions over the real tools.
+ * Also here: what else takes a move back or counts it as unsaved, in viewer.ts and src/viewer/editor.ts. Line up's 15°
+ * buttons are here too: viewer.ts's own functions run over the real tools.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/stitch_tools_dom.test.ts
  */
