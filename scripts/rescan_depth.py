@@ -95,7 +95,73 @@ def next_view(depth, k, stereo=None):
     return result
 
 
-def guide(session, predictions, *, include_model_only=False):
+def rank_views(rows, depths, anchors, groups):
+    """Shadow evaluation only. Estimate reobservable gaps, never depth or safe travel.
+
+    Project the anchor into two virtual cameras one more lateral baseline
+    beyond the sweep. Score only pixels lacking precision stereo near a
+    supported patch. Unknown regions and newly revealed surfaces earn no credit.
+    """
+    if not anchors:
+        return []
+    require(len({(r['arRunId'], r['epoch']) for r in rows}) == 1 and
+            all(r['scaleMode'] == 'webxr-metric' and not r.get('poseUnavailable') for r in rows),
+            'Expected one metric tracking frame')
+    cameras = {r['index']: st.camera(r) for r in rows}
+    choices = []
+    for a, i, b in groups:
+        if i not in anchors:
+            continue
+        k, pos, rot = cameras[i]
+        lateral = {j: float((p-pos) @ rot[:, 0]) for j, (_, p, r) in cameras.items()
+                   if r[:, 2] @ rot[:, 2] > .8}
+        if lateral.get(a, 0) * lateral.get(b, 0) >= 0:
+            continue
+        depth, stereo = depths[i], anchors[i]
+        require(depth.shape == stereo.shape, 'Need registered stereo')
+        common = (depth > .15) & (stereo > .15) & (stereo <= 20)
+        if common.sum() < 128:
+            continue
+        scale = float(np.median(stereo[common] / depth[common]))
+        if not .5 <= scale <= 2:
+            continue
+        z = masked_z(depth * scale, depth > .15)
+        reliable = common & (np.abs(z-stereo) <= .1 * stereo)
+        if reliable.sum() < max(128, .5 * common.sum()):
+            continue
+        # Stay close to trusted samples, outside their 7x7 footprints,
+        # and exclude holes and depth breaks in the predicted surface.
+        near = cv2.dilate(reliable.astype('uint8'), np.ones((41, 41), 'uint8'))
+        covered = cv2.dilate((stereo > 0).astype('uint8'), np.ones((7, 7), 'uint8'))
+        kernel = np.ones((5, 5), 'uint8')
+        smooth = cv2.dilate(z, kernel) - cv2.erode(z, kernel) < .04 * z
+        gap = (near > 0) & (covered == 0) & smooth
+        y, x = np.nonzero(z > .15)
+        values = z[y, x]
+        h, w = z.shape
+        for j in (a, b):
+            shift = 2 * lateral[j]
+            baseline = min(abs(shift-other) for other in lateral.values())
+            if baseline < .055 or abs(shift) > .5:
+                continue
+            # Pure horizontal translation leaves row and camera Z unchanged.
+            # Z-buffer every surface before counting a projected gap once.
+            u = np.rint(x - k[0, 0] * shift / values).astype(int)
+            inside = (u >= 0) & (u < w)
+            dest = y*w + u
+            front = np.full(h*w, np.inf, dtype=values.dtype)
+            np.minimum.at(front, dest[inside], values[inside])
+            keep = inside & gap[y, x] & (k[0, 0] * baseline / values >= 2)
+            pixels = dest[keep]
+            visible = np.unique(pixels[values[keep] == front[pixels]]).size
+            if visible:
+                choices.append(dict(index=i, side='right' if shift > 0 else 'left',
+                    offsetM=abs(shift), baselineM=baseline, expectedVisibleFraction=visible/(h*w),
+                    requiresNewPhoto=True, measured=False))
+    return sorted(choices, key=lambda c: (-c['expectedVisibleFraction'], -c['baselineM'], c['index'], c['side']))
+
+
+def guide(session, predictions, *, include_model_only=False, rank=False):
     from mapanything_support import load_inputs
     groups, depths, _, fingerprint = load_inputs(session, predictions)
     rows = st.records(session)
@@ -111,7 +177,11 @@ def guide(session, predictions, *, include_model_only=False):
         if include_model_only:
             item["modelOnly"] = next_view(z, k)["suggestion"]
         frames.append(item)
-    return dict(predictionsSha256=fingerprint, frames=frames)
+    report = dict(predictionsSha256=fingerprint, frames=frames)
+    if rank:
+        selected = [rows[i] for group in groups for i in group]
+        report["shadowViews"] = rank_views(selected, depths, anchors, groups)
+    return report
 
 
 def load_model(name, path, device):
@@ -165,6 +235,8 @@ if __name__ == "__main__":
     hints = subs.add_parser("guide")
     hints.add_argument("session", type=Path)
     hints.add_argument("predictions", type=Path)
+    hints.add_argument("--rank-views", action="store_true",
+                       help="Offline only, rank hypothetical photo offsets by projected stereo gaps")
     infer = subs.add_parser("moge")
     infer.add_argument("session", type=Path)
     infer.add_argument("out", type=Path)
@@ -173,6 +245,6 @@ if __name__ == "__main__":
     infer.add_argument("--device", choices=["cpu", "mps", "cuda"], default="cpu")
     args = cli.parse_args()
     if args.command == "guide":
-        print(json.dumps(guide(args.session, args.predictions), allow_nan=False))
+        print(json.dumps(guide(args.session, args.predictions, rank=args.rank_views), allow_nan=False))
     else:
         predict_sweep(args.session, args.out, args.model, args.checkpoint, args.device)
