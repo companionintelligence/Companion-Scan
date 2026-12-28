@@ -471,7 +471,12 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   const waysHeading = h(doc, 'h2', 'fp-t-heading fp-h-section', { id: 'home-ways-heading' }, [HOME_COPY.ways])
   const rows = new Map<WayId, HTMLButtonElement>()
   for (const way of WAYS) {
-    rows.set(way.id, wayRow(doc, way, () => {
+    if (handlers.picoOptions && way.id === 'tripod') continue
+    const display = !handlers.picoOptions ? way
+      : way.id === 'video' ? { ...way, title: 'Import video', line: 'Choose a room recording from your files.' }
+      : way.id === 'photos' ? { ...way, title: 'Import photos', line: 'Choose 20 or more overlapping photos from your files.' }
+      : way
+    rows.set(way.id, wayRow(doc, display, () => {
       const row = rows.get(way.id)
       if (row?.getAttribute('aria-disabled') === 'true') return
       // Photo-real on this iPhone is wired by its own module.
@@ -761,7 +766,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     vr.hidden = look.hidden || !state.vrEditor
     if (state.vrEditor) vr.setAttribute('href', state.vrEditor)
     else vr.removeAttribute('href')
-    drawPaused(state.noServer ? 0 : state.tripodKept ?? 0)
+    drawPaused(state.noServer || handlers.picoOptions ? 0 : state.tripodKept ?? 0)
 
     drawRooms(state)
     drawWays(state)

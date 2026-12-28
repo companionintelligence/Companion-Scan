@@ -1,5 +1,6 @@
 /** The production editor and two generated GLBs. Only Scan's HTTP boundary is mocked. */
 import { test, expect, type Page } from '@playwright/test'
+import sharp from 'sharp'
 import { homeWorld, openSampleHome, ROOMS, sampleHome } from './support/sample-home'
 import { openEditorTab } from './support/editor-page'
 import { roomGlb } from './support/room-glb'
@@ -122,7 +123,7 @@ test('a stale sighting or revoked read loses its controls before any selection',
   await expect(fold).toContainText('Later only')
   await page.route('**' + path, route => route.fulfill({ status: 403, json: {} }))
   await fold.getByRole('button', { name: 'Later · Table' }).click()
-  await expect(fold).toContainText('editor access')
+  await expect(fold).toContainText('Can edit')
   await expect(fold.locator('article')).toHaveCount(0)
   await expect(page.locator('.label3d.is-picked:visible')).toHaveCount(0)
 })
@@ -151,4 +152,170 @@ test('a second page keeps its revision and wraps a long name in the narrow drawe
   await fold.getByRole('button', { name: 'Previous', exact: true }).click()
   await expect(fold).toContainText('Sighting 0')
   expect(writes.at(-1)?.body).toMatchObject({ revision, offset: 0 })
+})
+
+test('an empty unaligned revisit keeps the earlier visit with named objects in view', async ({ page }) => {
+  const scans = homeWorld().scans as Record<string, unknown>[]
+  const previous = scans.find(s => s.scanId === laterScan)!
+  previous.calibrationStatus = 'uncalibrated'
+  scans.unshift({ ...previous, scanId: 's-empty', name: 'Walk without tags', filename: 's-empty.glb',
+    glbUrl: '/scans/s-empty.glb', detectionCount: 0, capturedAt: new Date().toISOString() })
+  await sampleHome(page, { world: { scans } })
+  await page.route('**/scans/s-empty.glb', route => route.fulfill({ contentType: 'model/gltf-binary', body: roomGlb([]) }))
+  await openSampleHome(page)
+  await openEditorTab(page, 'things', { room: 'Kitchen' })
+  await expect(page.locator('.label3d:not(.is-hidden)').filter({ hasText: /^Table$/i })).toHaveCount(1)
+  await expect(page.locator('.scan-item.active')).toHaveAttribute('data-scan-id', laterScan)
+})
+
+test('private transfer requires a review, rechecks access and excludes location by default', async ({ page }) => {
+  const { fold } = await kitchen(page)
+  const requests: unknown[] = []
+  await page.route('**/worlds/project-home/visit-transfer', async route => {
+    requests.push(route.request().postDataJSON())
+    if (requests.length === 2) return route.fulfill({ status: 403, json: {} })
+    return route.fulfill({ headers: { 'X-Companion-Memory-Origin': 'https://memory.example' }, json: { schema: 'companion.visits.v1', visits: [0,1].map(i => ({
+      visitId: String(i).repeat(32), roomName: 'Kitchen', observedAt: '2026-11-1' + i + 'T18:00:00Z',
+      revision: 1, objects: [{ label: 'Table', earth: null, accuracyM: 0.08 }],
+    })) } })
+  })
+  const prepare = fold.getByRole('button', {name:'Review for Memory'})
+  await prepare.click()
+  const download = fold.getByRole('button', {name:'Download private visit file'})
+  await expect(download).toBeDisabled()
+  if (!process.env.VITE_MEMORY_WEB_ORIGIN) {
+    await expect(fold.getByRole('button', { name: 'Open Memory at https://memory.example' })).toBeDisabled()
+  }
+  await fold.getByLabel('I checked the matches', {exact:false}).check()
+  await download.click()
+  await expect(fold).toContainText('Access or evidence changed')
+  await expect(download).toHaveCount(0)
+  await prepare.click()
+  await fold.getByLabel('I checked the matches', {exact:false}).check()
+  const result = page.waitForEvent('download')
+  await download.click()
+  expect((await result).suggestedFilename()).toBe('companion-visits.json')
+  expect(requests).toEqual(Array(4).fill({ earlierScan, laterScan, revision, includeEarth: false }))
+  await fold.getByLabel('Include available Earth coordinates').check()
+  await expect(download).toHaveCount(0)
+})
+
+test('missing capture time explains why a Place cannot be transferred', async ({ page }) => {
+  const { fold } = await kitchen(page)
+  await page.route('**/worlds/project-home/visit-transfer', route => route.fulfill({ status: 422, json: {} }))
+  await fold.getByRole('button', {name:'Review for Memory'}).click()
+  await expect(fold).toContainText('capture time')
+  await expect(fold.getByRole('button', {name:'Download private visit file'})).toHaveCount(0)
+  await expect(fold.getByRole('button', {name:/Open Memory at/})).toHaveCount(0)
+})
+
+test('local replay checks access, changes visits, and tears down without exporting', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { fold } = await kitchen(page)
+  let reads = 0
+  await page.route('**/worlds/project-home/visit-transfer', route => {
+    if (++reads > 2) return route.fulfill({ status: 403, json: {} })
+    const sighting = (id: string, x: number) => ({ objectId: id, label: id, confirmed: true,
+      earth: null, positionM: [x, 1, 0], accuracyM: 0.07, evidenceId: null })
+    return route.fulfill({ json: { schema: 'companion.visits.v1', visits: [0, 1].map(i => ({
+      placeId: 'home', roomId: 'kitchen', frameId: 'fixed', aligned: true,
+      visitId: String(i).repeat(32), roomName: 'Kitchen', observedAt: '2026-11-1' + i + 'T18:00:00Z',
+      revision: 1, objects: i ? [sighting('lamp', 0.5)] : [sighting('lamp', 0), sighting('drill', -0.3)],
+    })) } })
+  })
+  await fold.getByRole('button', { name: 'Review for Memory' }).click()
+  const preview = fold.getByRole('button', { name: 'Explore in 3D' })
+  await preview.click()
+  const dialog = page.getByRole('dialog', { name: 'Room replay' })
+  await expect(dialog).toContainText('0.50 m apart')
+  const canvas = dialog.locator('canvas')
+  await expect(canvas).toBeVisible()
+  // A restored context can have a full-size canvas but zero visible markers.
+  const markers = async () => {
+    const pixels = await sharp(await canvas.screenshot()).removeAlpha().raw().toBuffer()
+    let gold = 0, mint = 0
+    for (let i = 0; i < pixels.length; i += 3) {
+      const r = pixels[i]!, g = pixels[i + 1]!, b = pixels[i + 2]!
+      if (r > 200 && g > 115 && b < 150) gold++
+      if (r < 170 && g > 190 && b > 125) mint++
+    }
+    return Math.min(gold, mint)
+  }
+  await expect.poll(markers).toBeGreaterThan(15)
+  await canvas.evaluate(async el => {
+    const ctx = (el as HTMLCanvasElement).getContext('webgl2')!
+    const extension = ctx.getExtension('WEBGL_lose_context')!
+    await new Promise<void>(resolve => {
+      el.addEventListener('webglcontextrestored', () => resolve(), { once: true })
+      el.addEventListener('webglcontextlost', () => setTimeout(() => extension.restoreContext(), 100), { once: true })
+      extension.loseContext()
+    })
+  })
+  await expect.poll(markers).toBeGreaterThan(15)
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  for (const name of [/^Earlier/, /^Later/]) {
+    const button = dialog.getByRole('button', { name })
+    await button.click()
+    await expect(button).toHaveAttribute('aria-pressed', 'true')
+  }
+  await dialog.getByRole('button', { name: /drill/i }).click()
+  await expect(dialog).toContainText('may have missed')
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(page.locator('.room-replay')).toHaveCount(0)
+  await expect(fold.getByRole('button', {name:'Download private visit file'})).toBeDisabled()
+  await preview.click()
+  await expect(fold).toContainText('Access or evidence changed')
+  await expect(dialog).toHaveCount(0)
+  expect(reads).toBe(3)
+})
+
+test('Memory sharing requires a second review on permission change and reports partial delivery', async ({page}) => {
+  const {fold, writes} = await kitchen(page)
+  const receipts = [earlierScan, laterScan].map(scanId => ({jobId:'job-' + scanId, scanId, revision:'revision-' + scanId}))
+  await page.route('**' + path + '/memory', route => {
+    const {includeOrigin, roomReview} = route.request().postDataJSON()
+    return roomReview ? route.fulfill({status:202, json:{receipts}}) : route.fulfill({json:{
+      roomReview:(includeOrigin ? 'a' : 'b').repeat(64), room:'Kitchen', simulated:false,
+      earlier:1, later:2, shared:1, originAccuracyM:0.05,
+    }})
+  })
+  await page.route('**/worlds/project-home/jobs', route => route.fulfill({json:receipts.map(receipt => ({
+    ...receipt, type:'memory-push', status:receipt.scanId === earlierScan ? 'completed' : 'failed',
+    artifacts:[{type:'memory-event', metadata:{roomVisitRevision:receipt.revision, ingested:1, sourceId:'received', glbFileId:'file'}}],
+  }))}))
+  await fold.getByRole('button', {name:'Review full scan upload'}).click()
+  await expect(fold).toContainText('Both full scans share')
+  expect(writes.at(-1)?.body).toEqual({earlierScan, laterScan, revision, includeOrigin:false})
+  await fold.getByRole('checkbox', {name:/confirmed map coordinates/}).check()
+  await fold.getByRole('button', {name:'Review sharing again'}).click()
+  await expect(fold).toContainText('0.05 m')
+  expect(writes.at(-1)?.body).toEqual({earlierScan, laterScan, revision, includeOrigin:true})
+  await fold.getByRole('button', {name:'Send both full scans'}).click()
+  await expect(fold).toContainText('Earlier visit received. Later visit unconfirmed.')
+  expect(writes.at(-1)?.body).toEqual({earlierScan, laterScan, revision, includeOrigin:true,roomReview:'a'.repeat(64)})
+})
+
+test('alignment review uses the chosen visit even with another overlapping walk and never saves a refusal', async ({ page }) => {
+  const { fold, writes } = await kitchen(page, false, true)
+  await page.route('**' + path, route => route.fulfill({ json: {
+    status: 'unknown', needsAlignment: true, notes: ['Check alignment and calibration in the editor.'],
+  } }))
+  await page.route('**/neighbour-match', route => route.fulfill({ json: {
+    status: 'refused', referenceName: 'Before remodel', message: 'Too few overlapping walls.',
+  } }))
+  await fold.getByLabel('Earlier visit').selectOption('s-old')
+  await fold.getByRole('button', { name: 'Compare', exact: true }).click()
+  await expect(fold).toContainText('verified calibration')
+  await expect(fold.getByRole('button', { name: 'Review full scan upload' })).toHaveCount(0)
+  await fold.getByRole('button', { name: 'Review alignment' }).click()
+  const panel = page.locator('#picked-lineup')
+  await expect(panel).toBeVisible()
+  const match = page.locator('#stitch-match')
+  if (!await match.isVisible()) await panel.locator('summary').first().click()
+  const request = page.waitForRequest(r => r.url().endsWith('/neighbour-match'))
+  await match.click()
+  expect((await request).postDataJSON()).toMatchObject({ scanId: laterScan, referenceScanId: 's-old' })
+  await expect(panel).toContainText('Too few overlapping walls.')
+  await expect(page.locator('#stitch-proposal')).toBeHidden()
+  expect(writes.every(w => w.path === path || w.path.endsWith('/neighbour-match'))).toBe(true)
 })

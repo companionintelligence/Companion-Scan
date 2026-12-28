@@ -90,7 +90,7 @@ import {
 // `measureSessionBaseline` take an option for that layout and nothing else here knows about it.
 import { keyedRecords } from '../register/session_priors.ts'
 import * as fs from 'node:fs/promises'
-import { readBytes } from '../fs_util.ts'
+import { isNotFound, readBytes, writeWhole } from '../fs_util.ts'
 
 export interface ColmapPosesRunOptions {
   /** Absolute path to the session directory (scans/sessions/<id>). */
@@ -1251,11 +1251,16 @@ export async function runColmapPoses(opts: ColmapPosesRunOptions): Promise<Colma
     return finish(manifestPath, { ...base, status: 'error', error: 'model contains no registered images' }, 2, logs.join('\n'), started)
   }
 
+  const offered = new Set(frameNames)
+  if (images.some(image => !offered.has(image.name))) {
+    return finish(manifestPath, { ...base, status: 'error', error: 'model refers to an unoffered frame' }, 2, logs.join('\n'), started)
+  }
   let pts: ReturnType<typeof parsePoints3DBin> = []
   try {
     pts = parsePoints3DBin(await readBytes(`${modelDir}/points3D.bin`))
-  } catch {
-    // No cloud is survivable — Brush random-inits inside the camera frustums.
+  } catch (error) {
+    // Missing optional cloud permits random initialization. A partially written model does not.
+    if (!isNotFound(error)) return finish(manifestPath, { ...base, status: 'error', error: 'invalid COLMAP point data' }, 2, logs.join('\n'), started)
   }
 
   // Gravity-align the whole reconstruction before anything consumes it.
@@ -1285,25 +1290,27 @@ export async function runColmapPoses(opts: ColmapPosesRunOptions): Promise<Colma
   // on 8th Wall's `?camerafit=cover` path that FOV describes a different frustum
   // than the uploaded pixels. Reading the solved values is strictly better.
   //
-  // Absent or unparseable cameras.bin is not fatal: omitting the block puts
-  // consumers back on the old fallback rather than failing a good reconstruction.
+  // Only a missing optional table may use the old capture-time fallback.
   let cameras: ColmapCamera[] = []
   try {
-    cameras = parseCamerasBin(await readBytes(`${modelDir}/cameras.bin`))
-  } catch {
-    // No lens is recorded.
+    cameras = parseCamerasBin(await readBytes(`${modelDir}/cameras.bin`), true)
+    const ids = new Set(cameras.map(camera => camera.cameraId))
+    if (images.some(image => !ids.has(image.cameraId))) throw Error('Unknown camera')
+  } catch (error) {
+    if (!isNotFound(error)) return finish(manifestPath, { ...base, status: 'error', error: 'invalid COLMAP camera data' }, 2, logs.join('\n'), started)
   }
 
+  // Commit the pose document last. Readers verify the seed hash before using it,
+  // including during an interrupted replacement and a subsequent cloudless solve.
   const posesPath = `${sessionDir}/colmap.poses.json`
-  await fs.writeFile(posesPath, JSON.stringify(buildPosesJson(images, 'colmap', cameras), null, 2))
-
-  let pointCloudPath: string | undefined
-  let pointCount = 0
-  if (pts.length > 0) {
-    pointCloudPath = `${sessionDir}/colmap.point-cloud.ply`
-    await fs.writeFile(pointCloudPath, pointsToPly(pts))
-    pointCount = pts.length
-  }
+  const poses = buildPosesJson(images, 'colmap', cameras)
+  const cloud = pts.length ? pointsToPly(pts) : null
+  const pointCount = pts.length
+  const pointCloudPath = cloud ? `${sessionDir}/colmap.point-cloud.ply` : undefined
+  const seedSha256 = cloud ? await sha256Hex(cloud) : null
+  opts.signal?.throwIfAborted()
+  if (cloud && pointCloudPath) await writeWhole(pointCloudPath, cloud)
+  await writeWhole(posesPath, JSON.stringify({ ...poses, seedSha256 }, null, 2))
 
   // Turn that seed cloud into the scan's GLB, in the run that produced it.
   //
@@ -1326,12 +1333,12 @@ export async function runColmapPoses(opts: ColmapPosesRunOptions): Promise<Colma
   let glbPath: string | undefined
   let glbPointCount: number | undefined
   let glbError: string | undefined
-  if (opts.glbOutPath && pointCloudPath) {
+  if (opts.glbOutPath && pointCloudPath && cloud) {
     try {
       const build = opts._buildScanGlb ??
         (await import('../lingbot-map/lingbot_map_glb.ts')).buildLingBotMapGlb
       const built = await build(
-        await readBytes(pointCloudPath),
+        cloud,
         {
           source: 'colmap',
           pointCount,
@@ -1347,9 +1354,7 @@ export async function runColmapPoses(opts: ColmapPosesRunOptions): Promise<Colma
       )
       // Write via a temp + rename so a reader mid-build never sees a truncated
       // GLB at the URL the scan has been advertising all along.
-      const tmp = `${opts.glbOutPath}.${crypto.randomUUID()}.tmp`
-      await fs.writeFile(tmp, built.bytes)
-      await fs.rename(tmp, opts.glbOutPath)
+      await writeWhole(opts.glbOutPath, built.bytes)
       glbPath = opts.glbOutPath
       glbPointCount = built.pointCount
     } catch (e) {

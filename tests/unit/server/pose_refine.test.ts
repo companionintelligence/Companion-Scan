@@ -304,6 +304,35 @@ test('a frame COLMAP triangulated nothing for is not an inlier, although it stil
   })
 })
 
+test('unknown point error cannot pass the quality gate or publish a refined pose', async () => {
+  await withSession(async ({ run, sessionDir }) => {
+    const { result } = await run({ reprojectionPx: -1 })
+    assertEquals(result.manifest.refusal?.reason, 'reprojection-too-high')
+    assertFalse((await loadRefinedPoses(sessionDir)).ok)
+  })
+})
+
+test('an accepted refinement cannot be reused for another session or with broken rotations or seed bytes', async () => {
+  await withSession(async ({ run, sessionDir }) => {
+    await run({})
+    const path = `${sessionDir}/${POSE_REFINE_POSES_FILE}`
+    const original = JSON.parse(await fs.readFile(path, 'utf8'))
+    for (const edit of [
+      { sessionId: 'sess-other' },
+      { frames: [...original.frames, original.frames[0]] },
+      { frames: [{ ...original.frames[0], pose: { ...original.frames[0].pose, rotation: { x: 0, y: 0, z: 0, w: 0 } } }] },
+    ]) {
+      await fs.writeFile(path, JSON.stringify({ ...original, ...edit }))
+      assertFalse((await loadRefinedPoses(sessionDir)).ok)
+    }
+    await fs.writeFile(path, JSON.stringify(original))
+    await fs.writeFile(`${sessionDir}/${original.pointCloud}`, 'partial')
+    const loaded = await loadRefinedPoses(sessionDir)
+    assert(loaded.ok)
+    assertEquals(loaded.set.seedCloudPath, null)
+  })
+})
+
 test('a diverged bundle adjustment, too few points and too few placed frames are each refused by name', async () => {
   await withSession(async ({ run }) => {
     const reasons = []
@@ -509,16 +538,34 @@ test('a session in an arbitrary unit, and one with no capture poses, are skipped
   }, { record: { pose: null } })
 })
 
-test('a COLMAP step that fails is an error that keeps nothing: no poses, no work folder', async () => {
+test('a failed or cancelled retry leaves the accepted refinement intact and clears scratch files', async () => {
   await withSession(async ({ sessionDir, run }) => {
     await run()
+    const poses = `${sessionDir}/${POSE_REFINE_POSES_FILE}`
+    const previous = await fs.readFile(poses, 'utf8')
     const { result } = await run({ failOn: { command: 'bundle_adjuster', stderr: 'E ceres gave up' } })
     assertEquals([result.status, result.exitCode], ['error', 2])
     assertStringIncludes(result.manifest.error!, 'bundle_adjuster(1) failed')
     assertStringIncludes(result.manifest.error!, 'ceres gave up')
-    assertFalse(await exists(`${sessionDir}/${POSE_REFINE_POSES_FILE}`))
+    assertEquals(await fs.readFile(poses, 'utf8'), previous)
+    const cancelled = await run({}, { signal: AbortSignal.abort() })
+    assertEquals(cancelled.result.status, 'error')
+    assertEquals(await fs.readFile(poses, 'utf8'), previous)
+    const loaded = await loadRefinedPoses(sessionDir)
+    assert(loaded.ok && loaded.set.seedCloudPath !== null)
     assertFalse(await exists(`${sessionDir}/${POSE_REFINE_WORK_DIR}`))
   })
+})
+
+test('the same epoch number in two AR runs cannot be refined together', () => {
+  const records = Array.from({ length: 10 }, (_, index) => ({
+    index, file: fileOf(index), epoch: 0, arRunId: index < 5 ? 'a' : 'b',
+    pose: { position: { x: index / 10, y: 1, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+    intrinsics: { fovYDeg: 49 },
+  }))
+  const plan = planPoseRefine(SESSION, records, new Map(records.map(r => [r.file, { width: 640, height: 480 }])))
+  assert(!plan.ok)
+  assertStringIncludes(plan.skippedReason, 'tracking runs')
 })
 
 test('planning: one tracking epoch and one image size are offered, and the rest are counted', () => {

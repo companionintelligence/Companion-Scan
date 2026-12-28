@@ -4,6 +4,8 @@
  * coach says it (beta-red).
  */
 
+import { addressReach, type AddressReach } from '../../agents/agent-setup.ts'
+
 export const WALK_COPY = {
   // A13, Things
   missing: 'Something missing?',
@@ -74,9 +76,28 @@ export function photosWaiting(count: number): string {
   return count === 1 ? '1 photo is still being read.' : `${count} photos are still being read.`
 }
 
-/** A13, while the server can't be reached. */
-export function thingsOffline(server: string): string {
-  return `Things get named when ${server} is back.`
+/** A13, while the server can't be reached. `signIn`: because it wants one first. */
+export function thingsOffline(server: string, signIn = false): string {
+  return signIn ? `Things get named once you sign in to ${server} again.` : `Things get named when ${server} is back.`
+}
+
+/**
+ * The toast when a photo gets no answer from the Scan server while the phone is online: `name` is the server's name and
+ * `address` its address. Tailscale is named only for a tailnet address, the one kind that needs it to be on. Even then
+ * it is named only when nothing answered. `proxyAnswered` is a proxy in front of the server answering for it (a bare
+ * 502), so the phone reached the address and the server is what to check.
+ */
+export function serverNotAnswering(name: string, address: string, proxyAnswered = false): string {
+  let reach: AddressReach | null = null
+  try {
+    reach = addressReach(address)
+  } catch { /* not an http or https address: nothing to say about how it is reached */ }
+  return reach === 'tailnet' && !proxyAnswered ? `✕ Can't reach ${name}\n• Check Tailscale is on` : `✕ Can't reach ${name}\n• Check that it's running`
+}
+
+/** The same toast where a login in front of the server asks for a sign-in. A walk has no button for one, and Home has. */
+export function signInAfterWalk(name: string): string {
+  return `✕ ${name} asks you to sign in again\n• Finish the walk, then sign in`
 }
 
 /** A14's Photos for 3D while it sends. */

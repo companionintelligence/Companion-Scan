@@ -104,7 +104,7 @@ import { serve } from '@hono/node-server'
 import { createNodeWebSocket } from '@hono/node-ws'
 import { createServer as createHttpsServer } from 'node:https'
 import { startWsHeartbeat } from './ws_heartbeat.ts'
-import { type Context, Hono } from 'hono'
+import { type Context, Hono, type MiddlewareHandler } from 'hono'
 import { registerCaptureDiscovery } from './capture_discovery.ts'
 import { canRetry, registerCaptureReceipts } from './capture_receipts.ts'
 import { captureProtocol, registerCaptureRooms } from './capture_rooms.ts'
@@ -261,7 +261,7 @@ import {
   sendAll,
   WS_OPEN,
 } from './world/rtc_rooms.ts'
-import { pruneScansMissingFromDisk } from './world/world_prune.ts'
+import { isFileBackedScan, pruneScansMissingFromDisk } from './world/world_prune.ts'
 import {
   accountId,
   accountRole,
@@ -269,7 +269,7 @@ import {
   effectiveRole,
   heldRole,
   INVALID_WORLD_TOKEN,
-  madeThroughLink,
+  mintAgentKeyForCaller,
   PRIVATE_KEYS_ONLY,
   redactWorldForCaller,
   ROLE_RANK,
@@ -279,7 +279,7 @@ import {
   worldRequestTokens,
   worldRoleDenial,
 } from './world/world_access.ts'
-import { creatorLeft, linkTokensByRole, memberRecord, mintAgentKey, parseAgentKeyRequest, revokeMember, useCreatorCheck } from './world/world_members.ts'
+import { creatorLeft, linkTokensByRole, memberRecord, parseAgentKeyRequest, retireSharedLinks, revokeMember, useCreatorCheck } from './world/world_members.ts'
 import { createWorldTokenIndex } from './world/world_token_index.ts'
 import {
   credentialRequiredMessage,
@@ -395,6 +395,7 @@ import {
 } from './origin.ts'
 import {
   configFromEnv as memoryPushConfig,
+  memoryScanName,
   pushScanToMemory,
   probeMemory,
   pushMemorySummary,
@@ -418,6 +419,7 @@ import {
 import { storeUploadedScan } from './world/scan_store.ts'
 import { baseRevisionOf, currentPatchRevision, expectedVersionOf, newerConflicts, nextUpdatedAt, stampPatchRevision } from '../src/world/patch-revision.ts'
 import { memorySnapshot } from './memory_snapshot.ts'
+import { reviewedVisits, roomReviewRequest, type VisitSelection } from './room_replay.ts'
 import { namesObjectPatch, planObjectRevert } from '../src/world/object-revert.ts'
 import { planScanTagEdit } from './world/scan_tag_edit.ts'
 import { ScanReplacements, mergeReplacementSidecar, scanReplacedByUpload } from './world/scan_replace.ts'
@@ -531,6 +533,7 @@ import { photoSessionMatches } from './photo_session.ts'
 import { readPhotoCandidates } from './agent_mcp/spatial_candidates.ts'
 import { createFilePlaceSource } from './agent_mcp/place_source.ts'
 import { registerSceneAgent } from './scene_agent/routes.ts'
+import { transferRequest, visitPair, versionPair } from './scene_agent/visit_transfer.ts'
 import { sceneHubConfigured } from './scene_agent/hub.ts'
 import { resolvePlacesFile } from './places_file.ts'
 
@@ -628,6 +631,8 @@ if (ON_HUB) console.log(`[server] On a Companion Hub: phones reach Scan through 
 const ALLOWED_ORIGIN_PREFIX = process.env.ALLOWED_ORIGIN_PREFIX ?? `https://${TAILSCALE_HOSTNAME}`
 
 const SCANS_DIR    = process.env.SCANS_DIR    ?? './scans'
+/** The mark a scans folder keeps once it has held a stored scan (markScansFolderHeld). */
+const SCANS_HELD_MARK = '.held-a-scan'
 // Companion Memory (CI-Server) target. Read once at boot so the memory-push job and
 // the status route agree on whether the integration is wired.
 const memoryPushCfg = memoryPushConfig()
@@ -763,6 +768,8 @@ function isAllowedOrigin(origin: string): boolean {
 // Before the loop below, which would make these unseen (openScansDir). The scans folder first: the sessions folder is in
 // it unless SESSIONS_DIR says otherwise, and making that one would make it.
 const SCANS = await openScansDir(SCANS_DIR)
+// A scans folder that holds a scan at start is this install's own from then on (markScansFolderHeld).
+if ((await storedScanNames()).length > 0) await markScansFolderHeld()
 const SESSIONS = await openSessionsDir(SESSIONS_DIR)
 for (const dir of [SCANS_DIR, SUMMARIES_DIR, SESSIONS_DIR, WORLDS_DIR]) {
   try { await fs.mkdir(dir, { recursive: true }) } catch { /* already exists */ }
@@ -1110,7 +1117,7 @@ const scanAuthCfg = portalAuthConfig()
 // With sign-in on, a world's member token made by an account answers to it (WorldMember.createdBy): once the account is
 // off the allowlist the token opens nothing, as a revoked one, wherever it is presented. The server's own tokens and
 // those made with no account behind them answer to nobody (server/world/world_members.ts).
-if (signInEnabled(scanAuthCfg)) useCreatorCheck((creator) => isAllowedEmail(scanAuthCfg, creator.email))
+if (signInEnabled(scanAuthCfg)) useCreatorCheck((creator) => isAllowedEmail(scanAuthCfg, creator.email), true)
 // The off-box 4d-capture service has no Companion Account. It fetches a take's clips and pose tracks with this token,
 // and the guard admits it on exactly those two GET routes (portal_auth.ts isPersonClipFetch). server/person4d sends the
 // same token to the service.
@@ -1798,6 +1805,7 @@ app.post('/upload-scan', async (c) => {
       room: room && 'text' in room ? room.text : null,
     })
     await SCANS.made(filename)
+    await markScansFolderHeld()
     console.log(`[scan] Saved ${filename} (${(buffer.byteLength / 1024).toFixed(0)} KB${crops.size > 0 ? `, ${crops.size} crop(s)` : ''})`)
     if (sanitised) console.log(`[scan] Saved metadata for ${filename}`)
     if (projectTransformRejected) console.warn(`[scan] Set aside the projectTransform of ${filename}: ${projectTransformRejected}`)
@@ -2595,6 +2603,8 @@ function scanDeletionDeps(
  */
 function deleteScanAndReplaced(filename: string, deps: ScanDeletionDeps = scanDeletionDeps()): Promise<ScanDeleteReply> {
   return scanReplacements.exclusive(filename, async () => {
+    // Before any of its files goes: a try that stops after them is finished when asked again (markScansFolderHeld).
+    if (await fs.lstat(`${SCANS_DIR}/${filename}`).then(() => true, () => false)) await markScansFolderHeld()
     const reply = await deleteScan(filename, deps)
     if (reply.status !== 400 && reply.status !== 500) await scanReplacements.forgetHeld(filename)
     if (reply.status === 200) await scanUploads.forget(filename)
@@ -2615,8 +2625,9 @@ function sessionDeletionJobs(
 
 // DELETE /scans/:filename answers 200, 202 (a job was still working on the scan: it was asked to stop, and the deletion
 // finishes as soon as it has ended), 404 (nothing of it is here), 500 or 503 (the scan is not found, and the scans folder
-// cannot tell that it is gone). Never 409 for a running job (C-01). Before any of them, 401 or 403 for a caller that is not
-// an editor of the scan's world (scanWorldsDenial).
+// cannot tell that it is gone, or holds no scan and never has while a world still lists this one). Never 409 for a running
+// job (C-01).
+// Before any of them, 401 or 403 for a caller that is not an editor of the scan's world (scanWorldsDenial).
 // A scan an upload replaced in the last few minutes (server/world/scan_replace.ts) gets its earlier copy back instead: the
 // Quest app takes back a resave whose finalize failed by deleting "the new copy". The scan is not gone then, so the answer
 // is 409 with `restored`: the withdrawal contract's `reply.restored`, neither gone (`status`: 200, 404) nor taken on
@@ -2637,8 +2648,9 @@ app.delete('/scans/:filename', async (c) => {
     : await worldsDenial(c, await worldsListingScan(filename))
   if (denied) return denied
   // A 404, and a 200 that removed nothing of the scan itself, tell the app that it is deleted. So with neither its GLB nor
-  // its sidecar here, the folder has to be able to tell (openScansDir). Asked before anything, a world's row too, is touched.
-  const why = held.includes(true) ? null : await SCANS.whyCannotTell(filename)
+  // its sidecar here, the folder has to be able to tell (openScansDir) and must not look stale (whyScansFolderLooksStale).
+  // Asked before anything, a world's row too, is touched.
+  const why = held.includes(true) ? null : await SCANS.whyCannotTell(filename) ?? await whyScansFolderLooksStale(filename)
   if (why !== null) {
     console.error(`[scan delete] ${escapeControlChars(filename)} is answered 503, not as deleted: ${why}`)
     return c.json({ error: 'The server cannot read this scan at the moment. Try again later.' }, 503)
@@ -2698,12 +2710,16 @@ app.delete('/scans', async (c) => {
   // This answers that everything is deleted: not from a folder that cannot tell what it should hold. A sessions folder
   // directly in such a scans folder has only to be there, the one from the start: it may count as new just because nothing
   // was ever streamed to it (an install that only uploads). One set apart (SESSIONS_DIR) may be on a disk that was away.
+  // Nor from a scans folder that holds no scan and never has while a world still lists one (whyScansFolderLooksStale).
   const inScans = dirname(resolve(SESSIONS_DIR)) === resolve(SCANS_DIR)
   const why = await SCANS.whyCannotTell() ?? await (inScans ? SESSIONS.whyNotThere() : SESSIONS.whyCannotTell())
+    ?? (names.length === 0 ? await whyScansFolderLooksStale() : null)
   if (why !== null) {
-    console.error(`[scans clear] answered 503, and nothing was deleted: ${why}`)
+    console.error(`[scans clear] answered 503 and deleted nothing: ${why}`)
     return c.json({ error: 'The server cannot read its scans and camera frames at the moment, so nothing was deleted. Try again later.' }, 503)
   }
+  // Before any scan goes, as for one scan: a try that stops after the files is finished when asked again.
+  if (names.length > 0) await markScansFolderHeld()
   const reply = await deleteAllScans({
     scansDir: SCANS_DIR,
     sessionsDir: SESSIONS_DIR,
@@ -5110,9 +5126,32 @@ function registerSessionScan(
   return manifest
 }
 
-function createWorldMembers(): WorldMember[] {
+// A signed-in account receives only its own share links, up to the role it holds without a URL token.
+// Never turn a borrowed owner link into permanent owner authority for another account.
+async function worldWithLinks(world: WorldProject, caller: WorldCaller): Promise<WorldProject> {
+  const account = caller.accountOwner
+  if (!account || !caller.account) return world
+  const roles = shareableRoles({ ...caller, member: null }, true)
+  const missing = (w: WorldProject) => {
+    const active = linkTokensByRole(w, account)
+    return roles.filter(role => !active.has(role))
+  }
+  if (!missing(world).length) return world
+  return withWorldLock(world.shareSlug, async () => {
+    const current = await readWorldUnlocked(world.shareSlug, false)
+    const needed = missing(current)
+    if (needed.length) {
+      current.members.push(...createWorldMembers(account).filter(m => needed.includes(m.role)))
+      await writeWorldUnlocked(current)
+    }
+    return current
+  })
+}
+
+function createWorldMembers(account?: ScanOwner): WorldMember[] {
   const now = new Date().toISOString()
   return (['owner', 'editor', 'commenter', 'viewer', 'scanner'] as const).map((role) => ({
+    ...(account ? { createdBy: account, accountLink: true as const } : {}),
     memberId: `${role}-${crypto.randomUUID()}`,
     role,
     token: `${role}-${crypto.randomUUID()}`,
@@ -5204,7 +5243,7 @@ async function synthesizeWorld(slug: string, projectId: string | null = null): P
     scans: [],
     things: [],
     thingObservations: [],
-    members: createWorldMembers(),
+    members: signInEnabled(scanAuthCfg) ? [] : createWorldMembers(),
     comments: [],
     jobs: [],
     editPatches: [],
@@ -5958,10 +5997,13 @@ function shareLinks(
   c: ForwardedRequestLike,
   world: WorldProject,
   roles: readonly MemberRole[],
+  caller: WorldCaller,
 ): Partial<Record<MemberRole, string>> {
   const base = clientBaseUrl(c)
   // Each role's share link, never an agent key (server/world/world_members.ts).
-  const byRole = linkTokensByRole(world)
+  const byRole = linkTokensByRole(world, creatorFor(caller))
+  // An editor arriving via an explicit owner invitation already holds that exact link.
+  if (caller.member?.role === 'owner' && !byRole.has('owner')) byRole.set('owner', caller.member.token)
   const links: Partial<Record<MemberRole, string>> = {}
   for (const role of roles) {
     // A role with no link in force, such as one whose link answers to an account that has left, gets none: a link with an
@@ -6293,6 +6335,46 @@ async function placeWorldsOrUnknown(projectId: string): Promise<Array<string | n
  * cannot be read is asked about as a world with no members (null), since it may list the scan.
  */
 async function worldsListingScan(filename: string): Promise<Array<string | null>> {
+  return await worldsWithRow((row) => row.filename === filename)
+}
+
+/**
+ * world_prune.ts's `empty-listing` rule, for a deletion that finds no file of what it deletes: a scans folder that holds no
+ * scan and never has (markScansFolderHeld) while a world still lists one with a file of its own (isFileBackedScan) is read
+ * as the stale side, as a world refresh reads it. Nothing is answered as deleted then. A container started on another, empty
+ * volume (a mistyped volume name) has that folder at start, so openScansDir takes it as one that can tell. An install that
+ * has never stored a scan lists none. A walk with only its camera frames has no file. Neither sees a change, nor does a
+ * folder that has held a scan, where a deletion that stopped after the files is asked again. Null when the deletion may go
+ * on; otherwise why not, for the log. `filename` is the scan asked about; left out, any scan.
+ */
+async function whyScansFolderLooksStale(filename?: string): Promise<string | null> {
+  if ((await storedScanNames()).length > 0 || await scansFolderHasHeldAScan()) return null
+  const listing = await worldsWithRow((row) => (filename === undefined || row.filename === filename) && isFileBackedScan(row))
+  if (listing.length === 0) return null
+  const what = filename === undefined ? 'one' : 'it'
+  return `the scans folder holds no scan while a world still lists ${what}: check SCANS_DIR and what is mounted there`
+}
+
+/**
+ * Marks the scans folder as one that has held a stored scan, so this install's own and not an empty volume a container was
+ * started on by mistake (whyScansFolderLooksStale). Written at start when a scan is there, when an upload is stored and
+ * before a deletion takes a scan out. Kept from then on: a deletion leaves it, so one that stopped after a scan's files is
+ * finished when asked again, also after a restart. One that cannot be written is tried again the next time.
+ */
+async function markScansFolderHeld(): Promise<void> {
+  await fs.writeFile(`${SCANS_DIR}/${SCANS_HELD_MARK}`, '').catch(() => undefined)
+}
+
+/** Whether the scans folder has the mark markScansFolderHeld writes. One that cannot be looked for counts as not there. */
+async function scansFolderHasHeldAScan(): Promise<boolean> {
+  return await fs.lstat(`${SCANS_DIR}/${SCANS_HELD_MARK}`).then(() => true, () => false)
+}
+
+/** A row of a world file as it is read, before anything says what it holds. */
+type StoredWorldRow = { filename?: unknown; sessionId?: unknown }
+
+/** worldsListingScan for any row `matches`. */
+async function worldsWithRow(matches: (row: StoredWorldRow) => boolean): Promise<Array<string | null>> {
   let names: string[]
   try {
     names = (await fs.readdir(WORLDS_DIR, { withFileTypes: true }))
@@ -6306,7 +6388,7 @@ async function worldsListingScan(filename: string): Promise<Array<string | null>
     try {
       const stored: unknown = JSON.parse(await fs.readFile(`${WORLDS_DIR}/${name}`, 'utf8'))
       const rows = stored && typeof stored === 'object' ? (stored as { scans?: unknown }).scans : undefined
-      if (Array.isArray(rows) && rows.some((row) => (row as { filename?: unknown } | null)?.filename === filename)) {
+      if (Array.isArray(rows) && rows.some((row) => !!row && typeof row === 'object' && matches(row as StoredWorldRow))) {
         slugs.push(name.slice(0, -'.json'.length))
       }
     } catch (error) {
@@ -8689,7 +8771,8 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
     const claimed = await claimJobScan(slug, jobId)
     if (!claimed) return
     const mode = claimed.payload?.['memoryMode']
-    if (mode !== undefined && mode !== 'summary') throw new Error('Unsupported Memory sharing mode.')
+    const roomReplay = mode === 'room-visit'
+    if (mode !== undefined && mode !== 'summary' && !roomReplay) throw new Error('Unsupported Memory sharing mode.')
     const summary = mode === 'summary'
 
     // No Companion Memory on this install is a configuration state, not a failure of the scan: a completed job with
@@ -8712,9 +8795,10 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
     const snapshot = await memorySnapshot({
       scan: claimed.scan,
       jobId,
-      summary,
+      summary, roomReplay,
       scansDir: SCANS_DIR,
       readWorld: () => loadWorld(slug),
+      readPlace: async (projectId) => (await loadProjects()).find(project => project.projectId === projectId) ?? null,
       sessionDir: resolveSessionDirFor,
       scanIsBeingDeleted,
       sessionIsBeingDeleted,
@@ -8735,7 +8819,14 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
       return
     }
 
-    const pushed = await pushScanToMemory(memoryPushCfg, scan, deps)
+    const approved = roomReplay ? await reviewedMemoryDelivery(slug, scan, claimed.payload) : null
+    const pushed = await pushScanToMemory(memoryPushCfg, scan, approved ? {
+      ...deps, replay: { visit: approved.visit, pairId: approved.pairId },
+      assertCurrent: async () => {
+        await approved.check()
+        await snapshot.assertCurrent()
+      },
+    } : deps)
     await commitWorldJob(slug, jobId, (currentJob) => {
       currentJob.progress = 1
       currentJob.status = 'completed'
@@ -8748,10 +8839,11 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
       if (!pushed.revisionSaved) currentJob.result += warning
       currentJob.artifacts = [{
         type: 'memory-event',
-        label: `${scan.name} in Companion Memory`,
+        label: `${memoryScanName(scan, snapshot.room)} in Companion Memory`,
         metadata: {
           sourceSystem: memoryPushCfg.sourceSystem,
           sourceId: pushed.sourceId,
+          ...(approved ? { roomVisitRevision: approved.visit.revision } : {}),
           revisionSaved: pushed.revisionSaved,
           promotionRequested: pushed.observationPromotion.ok,
           meshObjectCount: pushed.meshObjectCount,
@@ -9968,6 +10060,53 @@ async function readSavedScene(slug: string): Promise<WorldProject | null> {
   }
 }
 
+// Prepare the exact reviewed pair as its owner. No URL tokens, media, remote writes or shared Memory API key.
+app.post('/worlds/:slug/visit-transfer', async c => {
+  c.header('Cache-Control', 'private, no-store')
+  const slug = c.req.param('slug')
+  if (!slug || safeSlug(slug) !== slug || c.req.query('token') !== undefined) return c.json({ error: 'Invalid request.' }, 400)
+  if (!isJsonContentType(c.req.raw.headers.get('content-type'))) return c.json({ error: 'Expected JSON.' }, 415)
+  const text = await readTextCapped(c.req.raw, 4096).catch(() => '')
+  if (text === null) return c.json({ error: 'Too large.' }, 413)
+  const parsed = transferRequest.safeParse(parseVisitRequest(text))
+  if (!parsed.success) return c.json({ error: 'Choose two dated visits and compare first.' }, 400)
+  return withWorldLock(slug, async () => {
+    const world = await readSavedScene(slug)
+    if (!world) return c.json(WORLD_NOT_FOUND, 404)
+    const canRead = async (record: WorldProject) => {
+      const { caller, denied } = await worldAccess(c, record, 'owner')
+      return !denied && heldRole(caller) === 'owner' && record.worldId === world.worldId && record.shareSlug === slug
+    }
+    if (!await canRead(world)) return c.json({ error: 'Only the Place owner can transfer visits.' }, 403)
+    const source = createFilePlaceSource({
+      worldsDir: WORLDS_DIR, scansDir: SCANS_DIR, findWorld: readSavedScene, canRead,
+      sessionDir: resolveSessionDirFor, readPlaces: () => readRegistry(PROJECTS_FILE),
+      presentedTokens: worldRequestTokens(null, c.req.header('authorization')), beingDeleted: whatOfScanIsBeingDeleted,
+    })
+    const scans = await source.scans(world)
+    const pair = visitPair(world, scans, await source.areas(world), parsed.data)
+    if (pair === 'capture-time-required') return c.json({ error: 'Both source scans need a matching capture time.' }, 422)
+    if (!pair) return c.json({ error: 'Recheck the visits, their shared frame and measured objects (1–200 per visit).' }, 409)
+    const safe = await source.redact(pair, [world])
+    if (!await source.observationsCurrent?.(world, scans) || !await canRead(world)) return c.json({ error: 'Review the changes again.' }, 409)
+    const transfer = versionPair(world, safe)
+    await writeWorldUnlocked(world)
+    // One public web origin per installation. Never derive it from the request or the Memory API endpoint.
+    const receiver = process.env.CI_MEMORY_WEB_ORIGIN?.trim()
+    if (receiver) {
+      try {
+        const destination = new URL(receiver)
+        if (destination.protocol === 'https:' && destination.origin === receiver) c.header('X-Companion-Memory-Origin', receiver)
+      } catch { /* Missing or invalid configuration leaves the private file available. */ }
+    }
+    return c.json(transfer)
+  })
+})
+
+function parseVisitRequest(text: string): unknown {
+  try { return JSON.parse(text) } catch { return null }
+}
+
 // Questions spend Hub capacity and disclose scene facts. Even on an open
 // installation, require a signed-in person or a saved Place's editing grant.
 registerSceneAgent(app, {
@@ -9986,6 +10125,7 @@ registerSceneAgent(app, {
 })
 
 app.get('/worlds', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const worlds = await listWorlds()
   const stored = await listedStoredScans().catch(() => [])
   // Counted as GET /worlds/:slug lists them: a scan being deleted is not one.
@@ -10002,6 +10142,7 @@ app.get('/worlds', async (c) => {
 })
 
 app.post('/worlds', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const body = await jsonBody(c) as { name?: string; shareSlug?: string; projectId?: string | null }
   const slug = safeSlug(body.shareSlug ?? body.name ?? `world-${Date.now()}`)
   // Made here under one of the server's names, a world would be read as that Place's own or as `default`. Whoever made it
@@ -10037,7 +10178,7 @@ app.post('/worlds', async (c) => {
     const made = await synthesizeWorld(slug)
     if (body.name?.trim()) made.name = body.name.trim()
     if (body.projectId !== undefined) made.projectId = body.projectId
-    if (creator) for (const member of made.members) member.createdBy = creator
+    if (creator) made.members = createWorldMembers(creator)
     await writeWorldUnlocked(made)
     return made
   })
@@ -10059,17 +10200,19 @@ function listedWorld(world: WorldProject): WorldProject {
 }
 
 app.get('/worlds/:slug', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const world = await findWorld(c.req.param('slug'))
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { caller, denied } = await worldAccess(c, world, 'viewer', { allowAnonymous: true })
   if (denied) return denied
-  return c.json(redactWorldForCaller(listedWorld(world), caller))
+  return c.json(redactWorldForCaller(listedWorld(await worldWithLinks(world, caller)), caller))
 })
 
 // The links carry tokens, so a caller gets those at or below its own role (F-02): an editor never gets the owner's.
 // `role` says which role the links were cut for. `openInstall` says the world routes take a caller with no token at all
 // (sign-in off and no strict flag), so Share can say a link is not what keeps the Place from being changed.
 app.get('/worlds/:slug/share', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const world = await findWorld(c.req.param('slug'))
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { caller, denied } = await worldAccess(c, world, 'editor')
@@ -10081,7 +10224,7 @@ app.get('/worlds/:slug/share', async (c) => {
     agentUrlKeys: AGENT_MCP_URL_KEYS,
     agentPrivate: PRIVATE_AGENT_MCP,
     openInstall: !WORLD_STRICT_AUTH,
-    links: shareLinks(c, world, shareableRoles(caller, WORLD_STRICT_AUTH)),
+    links: shareLinks(c, await worldWithLinks(world, caller), shareableRoles(caller, WORLD_STRICT_AUTH), caller),
   })
 })
 
@@ -10116,6 +10259,8 @@ app.get('/worlds/:slug/members', async (c) => {
   const inventory = await previewAgentScans(world)
   c.header('Cache-Control', 'no-store')
   return c.json({ canRevoke: heldRole(caller) === 'owner', enabled: AGENT_MCP,
+    // Only private keys open /api/mcp (AGENT_MCP_PRIVATE=1), as GET /worlds/:slug/share tells the same editor.
+    agentPrivate: PRIVATE_AGENT_MCP,
     scans: inventory.length, inventory, canFile: !!caller.account,
     assigned: !!world.projectId && world.projectId !== 'proj-default',
     // A key whose account has left is refused wherever it is presented (creatorLeft) and comes back with the account:
@@ -10127,7 +10272,7 @@ app.get('/worlds/:slug/members', async (c) => {
 
 // Agent keys (server/world/world_members.ts, docs/operations/AGENT_MCP.md "Keys"): one more viewer token, made for one
 // agent, that expires. An editor may make one, as an editor may already copy the view-only link, which never expires.
-// The token is in this answer; afterwards only the owner sees it (GET /worlds/:slug), anyone else only the record.
+// An account receives a new key only in this answer. Subsequent reads show metadata only.
 app.post('/worlds/:slug/members', async (c) => {
   const slug = c.req.param('slug')
   const world = await findWorld(slug)
@@ -10145,16 +10290,13 @@ app.post('/worlds/:slug/members', async (c) => {
   if (scope && !AGENT_MCP) return c.json({ error: 'Enable Scan MCP on this server before creating a connection.' }, 409)
   // The key answers to the account behind the request (WorldMember.createdBy), or to the one its token answers to. Made
   // with a share link and no account, it is turned off with that link (WorldMember.madeWith).
-  const creator = creatorFor(caller)
-  const link = madeThroughLink(caller)
   const { value } = await updateWorld(slug, (w) => {
-    const result = mintAgentKey(w, request.value)
-    if ('error' in result) return result
-    if (creator) result.member.createdBy = creator
-    if (link) result.member.madeWith = link
+    const result = mintAgentKeyForCaller(w, caller, request.value)
+    if (!result || 'error' in result) return result
     const token = scope ? issueGrant(result.member, scope) : result.member.token
     return { member: result.member, token }
   }, { create: false })
+  if (value === null) return c.json(INVALID_WORLD_TOKEN, 403)
   if ('error' in value) return c.json({ error: value.error }, 409)
   c.header('Cache-Control', 'no-store')
   return c.json({ member: memberRecord(value.member), token: value.token }, 201)
@@ -10179,7 +10321,10 @@ app.post('/worlds/:slug/members/:memberId/revoke', async (c) => {
   const creator = creatorFor(caller)
   const { value } = await updateWorld(slug, (w) => {
     const result = revokeMember(w, memberId)
-    if (result.status === 'revoked' && result.replacement && creator) result.replacement.createdBy = creator
+    if (result.status === 'revoked' && result.replacement && creator) {
+      result.replacement.createdBy = creator
+      result.replacement.accountLink = true
+    }
     return result
   }, { create: false })
   if (value.status === 'not-found') return c.json({ error: 'No such member in this Place' }, 404)
@@ -10234,6 +10379,7 @@ app.get('/worlds/:slug/photo-candidates/:scanId', async (c) => {
 })
 
 app.post('/worlds/:slug/patches', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const slug = c.req.param('slug')
   const authWorld = await findWorld(slug)
   if (!authWorld) return c.json(WORLD_NOT_FOUND, 404)
@@ -10359,6 +10505,7 @@ function announcePatch(world: WorldProject, patch: EditPatch): void {
 // refused with 409 if another move came after it, which also makes a request replayed later from the offline queue
 // harmless. A body that is not a JSON object, or an id that is not text, is a 400: it is never read as "not given".
 app.post('/worlds/:slug/patches/revert', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const slug = c.req.param('slug')
   const authWorld = await findWorld(slug)
   if (!authWorld) return c.json(WORLD_NOT_FOUND, 404)
@@ -10542,6 +10689,112 @@ if (process.env.SCAN_RECONSTRUCTION_GRANTS === '1') {
     },
   }))
 }
+
+// A room replay is two ordinary full exports with separately acknowledged events. Only this
+// path may mint a pair request. A generic job cannot attach operator-supplied geometry.
+async function reviewRoom(world: WorldProject, selection: VisitSelection, requester?: Context) {
+  const ids = [selection.earlierScan, selection.laterScan]
+  const pair = world.scans.filter(scan => ids.includes(scan.scanId))
+  if (pair.length !== 2 || !world.projectId || pair.some(s => !safeScanName(s.filename))) return null
+  const owners = await Promise.all(pair.map(async s => ownerFromRecord(await scanOwnershipRecord(s.filename))))
+  if (SESSION_GUARD_ON || owners.some(Boolean)) {
+    if (!owners[0] || !owners[1] || owners[0].sub !== owners[1].sub) return null
+    if (requester && !isOwnedBy(owners[0], await requestOwner(requester))) return null
+  }
+  const source = createFilePlaceSource({
+    worldsDir: WORLDS_DIR, scansDir: SCANS_DIR, findWorld: readSavedScene,
+    canRead: async current => current.worldId === world.worldId && current.shareSlug === world.shareSlug &&
+      JSON.stringify(current.localFrame) === JSON.stringify(world.localFrame) &&
+      JSON.stringify(current.georeference) === JSON.stringify(world.georeference),
+    sessionDir: resolveSessionDirFor, readPlaces: () => readRegistry(PROJECTS_FILE),
+    presentedTokens: [], beingDeleted: whatOfScanIsBeingDeleted,
+  })
+  const inputs = await source.scans(world)
+  const reviewed = reviewedVisits(world, inputs, await source.areas(world), selection)
+  if (!reviewed) return null
+  const stillFiled = async () => {
+    const places = await readRegistry(PROJECTS_FILE)
+    const place = places?.find(p => p.projectId === world.projectId)
+    const rooms = place?.areas?.filter(a => a.areaId === reviewed.earlier.areaId)
+    return !!place && rooms?.length === 1 && rooms[0]?.kind === 'room' &&
+      rooms[0].name.trim() === reviewed.earlier.room &&
+      frameIdOf(place.spatialFrame) === pair[0]?.calibrationFrameId
+  }
+  if (!await stillFiled()) return null
+  const files = async () => Promise.all(pair.map(async scan => {
+    const file = await exportFileStat(SCANS_DIR + '/' + scan.filename)
+    return file && exportFileGeneration(file)
+  }))
+  const generations = await files()
+  if (generations.some(v => !v)) return null
+  const roomReview = createHash('sha256').update(JSON.stringify([
+    reviewed.review, owners.map(o => o?.sub), generations, memoryPushCfg.baseUrl, memoryPushCfg.sourceSystem,
+  ])).digest('hex')
+  const check = async () => {
+    if (!await source.observationsCurrent?.(world, inputs) || !await stillFiled() ||
+        JSON.stringify(generations) !== JSON.stringify(await files())) {
+      throw new Error('Visits changed. Review them again.')
+    }
+  }
+  await check()
+  return { ...reviewed, roomReview, check }
+}
+
+async function reviewedMemoryDelivery(slug: string, scan: ScanManifest, payload: WorldJob['payload']) {
+  const { memoryMode: _mode, ...request } = payload ?? {}
+  const selection = roomReviewRequest.parse(request)
+  const world = await readSavedScene(slug)
+  const review = world && await reviewRoom(world, selection)
+  const visit = review && [review.earlier, review.later].find(v => v.scanId === scan.scanId)
+  if (!review || review.roomReview !== selection.roomReview || !visit || visit.sessionId !== scan.sessionId ||
+      visit.areaId !== scan.areaId) throw new Error('The reviewed room changed. Compare both visits again before sending.')
+  return { visit, pairId: review.pairId, check: review.check }
+}
+
+app.post('/worlds/:slug/visit-comparison/memory', async c => {
+  c.header('Cache-Control', 'private, no-store')
+  const slug = c.req.param('slug')
+  if (c.req.query('token') !== undefined || !isJsonContentType(c.req.raw.headers.get('Content-Type'))) {
+    return c.json({error:'Use an authenticated JSON request.'}, 400)
+  }
+  const raw = await readTextCapped(c.req.raw, 4096).catch(() => null)
+  let body: unknown
+  try { body = JSON.parse(raw ?? '') } catch { return c.json({error:'Use a JSON request.'}, 400) }
+  const request = roomReviewRequest.safeParse(body)
+  if (!request.success) return c.json({error:'Choose and review two visits.'}, 400)
+  const world = await readSavedScene(slug)
+  if (!world) return c.json(WORLD_NOT_FOUND, 404)
+  const canSend = async (w: WorldProject) => {
+    const { caller, denied } = await worldAccess(c, w, 'editor')
+    const role = heldRole(caller)
+    return !denied && (role === 'editor' || role === 'owner')
+  }
+  if (!await canSend(world)) return c.json({error:'Sign in as the editor who captured these scans.'}, 403)
+  if (!memoryPushCfg.enabled) return c.json({error:'Connect Companion Memory on the Hub first.'}, 503)
+  const selection = request.data
+  const stale = {error:'Use two of your own aligned walks in the same room. Run Understand, check the matches and compare again.'}
+  const preview = await reviewRoom(world, selection, c)
+  if (!preview) return c.json(stale, 409)
+  if (!selection.roomReview) {
+    return c.json({ roomReview: preview.roomReview, room: preview.earlier.room, simulated: preview.earlier.simulated,
+      originAccuracyM: preview.originAccuracyM, earlier: preview.earlier.objects.length, later: preview.later.objects.length, shared: preview.shared })
+  }
+  if (preview.roomReview !== selection.roomReview) return c.json(stale, 409)
+  const {value: receipts} = await updateWorld(slug, async current => {
+    if (!await canSend(current)) return null
+    const approved = await reviewRoom(current, selection, c)
+    if (!approved || approved.roomReview !== selection.roomReview) return null
+    return [approved.earlier, approved.later].map(visit => {
+      const full = jobQueueIsFull(current.jobs, j => isLostWorldJob(j, worldJobPump))
+      const queued = findOrCreateWorldJob(current, 'memory-push', visit.scanId, {memoryMode:'room-visit', ...selection})
+      if (queued.created && full) throw new JobQueueFullError()
+      return {jobId:queued.job.jobId, scanId:visit.scanId, revision:visit.revision}
+    })
+  }, { create:false })
+  if (!receipts) return c.json(stale, 409)
+  for (const receipt of receipts) await completeJobSoon(slug, receipt.jobId)
+  return c.json({receipts}, 202)
+})
 
 app.get('/worlds/:slug/jobs', async (c) => {
   const world = await findWorld(c.req.param('slug'))
@@ -11368,13 +11621,14 @@ app.post('/projects', async (c) => {
 })
 
 app.get('/projects/:id/world', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const projectId = c.req.param('id')
   const project = (await loadProjects()).find(item => item.projectId === projectId)
   if (!project) return c.json({ error: 'Project not found' }, 404)
   const world = await loadProjectWorld(projectId)
   const { caller, denied } = await worldAccess(c, world, 'viewer', { allowAnonymous: true })
   if (denied) return denied
-  return c.json(redactWorldForCaller(listedWorld(world), caller))
+  return c.json(redactWorldForCaller(listedWorld(await worldWithLinks(world, caller)), caller))
 })
 
 app.get('/projects/:id', async (c) => {
@@ -11487,10 +11741,19 @@ app.patch('/projects/:id/scans/:scanId', async (c) => {
   return c.json({ ok: true, ...handOverAnswer(handOver) })
 })
 
-app.put('/projects/:id', async (c) => {
+// A calibration may retry its photos after the frame itself was saved. Check
+// each independent write before reading the body, even for older Places whose
+// reference photos use the route without a frame id.
+const requireOriginalAccount: MiddlewareHandler = async (c, next) => {
   if (c.req.header('X-Scan-Owner') !== undefined && !destinationMatches(c, await requestOwner(c))) {
     return c.json({ error: 'Return to the original scan account.' }, 403)
   }
+  await next()
+}
+app.on('PUT', ['/projects/:id', '/projects/:id/spatial-frame'], requireOriginalAccount)
+app.on('POST', ['/projects/:id/reference-photos', '/projects/:id/frames/:frameId/reference-photos'], requireOriginalAccount)
+
+app.put('/projects/:id', async (c) => {
   const id = c.req.param('id')
   // An editor of the Place's own world, before the body is read (worldEditorDenial).
   const denied = await worldEditorDenial(c, projectWorldSlug(id))
@@ -12074,7 +12337,16 @@ async function rewriteScanProject(
   for (const filename of filenames) {
     const path = scanMetaPath(filename)
     try {
-      const meta = JSON.parse(await fs.readFile(path, 'utf8')) as Record<string, unknown>
+      let meta: Record<string, unknown>
+      try {
+        meta = JSON.parse(await fs.readFile(path, 'utf8')) as Record<string, unknown>
+      } catch (error) {
+        // A scan sent with only its file and no account to own it has no sidecar (the upload route): its Place starts
+        // one. A scan that is going, or gone, gets none.
+        if (!isNotFound(error) || scanIsBeingDeleted(filename)) throw error
+        await fs.lstat(`${SCANS_DIR}/${filename}`)
+        meta = {}
+      }
       meta['projectId'] = projectId
       meta['floorId'] = floorId
       meta['roomId'] = roomId
@@ -12581,6 +12853,34 @@ const interrupted = [
 const interruptedCount = (key: 'removed' | 'failed'): number => interrupted.reduce((sum, run) => sum + run[key], 0)
 if (interruptedCount('removed') > 0) console.log(`[boot] removed ${interruptedCount('removed')} file(s) left by interrupted uploads and writes`)
 if (interruptedCount('failed') > 0) console.warn(`[boot] could not remove ${interruptedCount('failed')} file(s) left by interrupted uploads and writes`)
+// Older share links cannot be attributed to the accounts that copied them. Retire them before serving.
+// Each completed rename stands on its own. A failed write stops startup and the next boot resumes.
+async function prepareShareLinks(): Promise<void> {
+  for (const entry of await fs.readdir(WORLDS_DIR, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.json')) continue
+    const slug = entry.name.slice(0, -5)
+    if (slug !== safeSlug(slug)) continue
+    await withWorldLock(slug, async () => {
+      const path = worldPath(slug)
+      const raw = await fs.readFile(path, 'utf8')
+      let world: WorldProject
+      try { world = JSON.parse(raw) } catch { return } // Unreadable worlds cannot authorize a request.
+      if (world?.shareSlug !== slug || !Array.isArray(world.scans) || !Array.isArray(world.members)) return
+      if (signInEnabled(scanAuthCfg)) {
+        if (!retireSharedLinks(world)) return
+      } else {
+        // A switch to an open server must never expose a link that would survive re-enabling sign-in.
+        if (!world.members.some(m => m.accountLink)) return
+        const existing = linkTokensByRole(world)
+        const needed = createWorldMembers().filter(m => !existing.has(m.role))
+        if (!needed.length) return
+        world.members.push(...needed)
+      }
+      await writeJsonAtomic(path, world)
+    })
+  }
+}
+await prepareShareLinks()
 // A replaced scan's window outlives a restart: its earlier copy stays aside until the window ends, so the Quest app's
 // take-back still puts it back instead of deleting the scan. Copies whose window ended are removed (server/world/scan_replace.ts).
 await scanReplacements.resume()

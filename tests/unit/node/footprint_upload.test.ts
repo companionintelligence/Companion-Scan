@@ -153,6 +153,7 @@ function rig(options: RigOptions = {}): Rig {
     canWalk: () => options.canWalk ?? true,
     place: () => (options.place === undefined ? HOME : options.place),
     pickPlace: async () => WORKSHOP,
+    signIn: (done) => done(),
     target: async (place, name): Promise<SaveTarget | null> => {
       r.targets.push({ place, name })
       await held
@@ -361,6 +362,44 @@ test('a send cancelled while its room is being made starts no request', async ()
   await settle()
   assert.equal(r.sends.length, 0)
   assert.deepEqual(ui.pins(), ['Send to beta-red'])
+})
+
+test('closing an import on an account change ignores a queued online callback and pending place lookup', async () => {
+  const r = rig({ kind: 'photos' })
+  const ui = open(r)
+  await ready(r, ui)
+  r.online.now = false
+  ui.tap('upload-send')
+  const queued = r.online.listeners[0]!
+  ui.page.close()
+  assert.equal(r.online.listeners.length, 0)
+  r.online.now = true
+  queued()
+  await settle()
+  assert.equal(r.targets.length, 0)
+  assert.equal(r.sends.length, 0)
+
+  const held = rig({ holdTarget: true })
+  const video = open(held)
+  await ready(held, video)
+  video.tap('upload-send')
+  video.page.close()
+  held.letTarget()
+  await settle()
+  assert.equal(held.sends.length, 0)
+})
+
+test('a successful upload racing an account change cannot reopen the previous room', async () => {
+  const r = rig()
+  const ui = open(r)
+  await ready(r, ui)
+  ui.tap('upload-send')
+  await settle()
+  r.sends[0]!.answer(sentAnswer)
+  ui.page.close()
+  await settle()
+  assert.equal(r.sends[0]!.cancelled, true)
+  assert.equal(r.sent.length, 0)
 })
 
 test('offline it waits and sends by itself once the phone is back online', async () => {
@@ -639,6 +678,21 @@ test('the page of a shape-only room shows its photo in place of a plan, names no
   assert.ok(at('room-page-plan'))
   assert.equal(at('room-page-photo'), null)
   assert.equal((foot as unknown as { hidden: boolean }).hidden, true)
+})
+
+test('offline, the page that still shows its things from the last visit says so and one with no copy says they show later', async () => {
+  // The page read the room once: it keeps that copy of its things and Add a thing while the server is away.
+  const copy = model([scan('a', { status: 'ready' })])
+  assert.notEqual(copy.things, null)
+  const { at } = await roomPage({ model: copy, offline: true })
+  assert.equal(at('room-page-news')!.textContent, "Can't reach beta-red now. What you see is from your last visit and may have changed. Notes and what it can make show when it's back.")
+  assert.ok(at('room-page-things'), 'the copy is still shown')
+  // Never read: nothing is shown, so the things are among what shows when the server is back.
+  const none = roomModel({ place: ROOMS, world: null, roomId: 'living' })!
+  assert.equal(none.things, null)
+  const empty = await roomPage({ model: none, offline: true })
+  assert.equal(empty.at('room-page-news')!.textContent, "Can't reach beta-red now. Its things, notes and what it can make show when it's back.")
+  assert.equal(empty.at('room-page-things'), null)
 })
 
 test('a tripod room with a distance keeps its plan, says what is being built and names nothing', async () => {

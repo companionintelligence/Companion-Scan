@@ -10,13 +10,15 @@
  *
  * Node-API-free (ADR 0002).
  */
+import { capturePlaceRequest } from '../shared/api-base.ts'
+import { captureDestination, destinationCurrent, type ScanDestination } from '../shared/scan-destination.ts'
 import type { Project } from '../world/types.ts'
 
 /** A whole Place to write, with the `updatedAt` of the Place it was made on. */
 export type PlaceUpdate = Project & { expectedUpdatedAt?: number }
 
 /** Sends one whole Place as the JSON body of PUT /projects/:id. Null when it could not be sent at all. */
-export type PlaceSend = (update: PlaceUpdate) => Promise<Response | null>
+export type PlaceSend = (update: PlaceUpdate, owner?: ScanDestination | null) => Promise<Response | null>
 
 /**
  * Writes `change(place)`, naming the version `place` is, and when the server says the Place changed since, writes
@@ -27,12 +29,19 @@ export async function putPlaceChange(
   place: Project,
   change: (place: Project) => Project,
 ): Promise<Response | null> {
+  const active = capturePlaceRequest()
+  const owner = captureDestination()
+  const valid = () => active() && (!owner || destinationCurrent(owner))
   const updateOf = (base: Project): PlaceUpdate => ({ ...change(base), expectedUpdatedAt: base.updatedAt })
-  const first = await send(updateOf(place))
+  if (!valid()) return null
+  const first = await send(updateOf(place), owner)
+  if (!valid()) return null
   if (first?.status !== 409) return first
   // Read from a copy, so the caller can still read the answer it is handed.
   const answer = await first.clone().json().catch(() => null) as { current?: Project } | null
+  if (!valid()) return null
   const current = answer?.current
   if (!current || current.projectId !== place.projectId) return first
-  return send(updateOf(current))
+  const second = await send(updateOf(current), owner)
+  return valid() ? second : null
 }
