@@ -8,8 +8,8 @@
  * and jobs to editors. Ticket: docs/factory/29-footprint-redesign/0015-share-and-ask-an-ai.md.
  */
 import {
-  downloadFiles, helperLink, jobWatcher, linkMember, linkToken, placeWorld, queueFullWaitMs, roleLink, type DownloadFile, type JobWatch,
-  type PlaceShare,
+  downloadFiles, helperLink, jobWatcher, linkMember, linkToken, modelLeftOut, placeWorld, queueFullWaitMs, roleLink,
+  type DownloadFile, type JobWatch, type PlaceShare,
 } from '../../project/share-model.ts'
 import type { WorldJob, WorldJobType, WorldProject } from '../../world/types.ts'
 import { loginAsks } from '../server-setting.ts'
@@ -37,6 +37,7 @@ import {
   memoryFailed,
   memoryLine,
   memoryNotConnected,
+  memorySentWithoutModels,
   openInstallLine,
   roleLine,
   SHARE_COPY,
@@ -245,16 +246,22 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     // Every scan's push is queued at once, so the server holds them all as soon as the tap is answered and sends them
     // even if this page is then closed or the phone locked. One read of the job list at a time follows them all.
     const watcher = watchJobs(host)
-    const sent = await Promise.all(scans.map(async (scan) => {
+    const ended = await Promise.all(scans.map(async (scan) => {
       const jobId = await queueJob(host, 'memory-push', scan.scanId, token, { renew })
-      return jobId !== null && await watcher.watch(jobId)
+      return jobId === null ? null : await watcher.ended(jobId)
     }))
     sending = false
     // No button to open Memory: the server knows only Memory's API address (CI_SERVER_URL), not a page to show the scan on.
-    if (sent.every(Boolean)) {
-      showToast(doc, { message: SHARE_COPY.memorySent, kind: 'ok' })
-    } else {
+    const sent = ended.filter((job) => job !== null)
+    // A push records the scan in Memory even when its 3D model stays behind (server/memory_push.ts). The toast says so.
+    const leftOut = sent.map(modelLeftOut).filter((why) => why !== null)
+    if (sent.length < ended.length) {
       showToast(doc, { message: memoryFailed(placeName, serverName), kind: 'err' })
+    } else if (leftOut.length > 0) {
+      const why = leftOut.every((each) => each === leftOut[0]) ? leftOut[0]! : 'failed'
+      showToast(doc, { message: memorySentWithoutModels(leftOut.length, ended.length, why, serverName), kind: 'warn' })
+    } else {
+      showToast(doc, { message: SHARE_COPY.memorySent, kind: 'ok' })
     }
     draw()
   }

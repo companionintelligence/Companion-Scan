@@ -11,8 +11,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { AGENT_CLIENTS, AGENT_KEY_PLACEHOLDER, agentSetup, maskKey, setupToCopy, setupToSend } from '../../../src/agents/agent-setup.ts'
 import {
-  downloadFiles, helperLink, jobWatcher, keysInForce, linkMember, linkToken, placeWorld, queueFullWaitMs, roleLink, serverBase, stoppedKeys,
-  WATCH_MISSES, type PlaceShare, type WatchedJob,
+  downloadFiles, helperLink, jobWatcher, keysInForce, linkMember, linkToken, modelLeftOut, placeWorld, queueFullWaitMs, roleLink, serverBase,
+  stoppedKeys, WATCH_MISSES, type PlaceShare, type WatchedJob,
 } from '../../../src/project/share-model.ts'
 import { helperPlace, placeSearch } from '../../../src/shared/place-link.ts'
 import { shareText, type ShareEnv } from '../../../src/shared/share-text.ts'
@@ -267,6 +267,41 @@ test(`a watched job is taken for lost after ${WATCH_MISSES} reads in a row with 
   await left.tick()
   assert.equal(await pending, false)
   assert.equal(left.state.reads, 0, 'nothing is read once the page has left')
+})
+
+/** A memory-push job's row as the server lists it once done (server/main.ts), with what its push said about the model. */
+const pushed = (jobId: string, metadata: Record<string, unknown>): WatchedJob =>
+  ({ ...row(jobId, 'completed'), artifacts: [{ type: 'memory-event', label: 'Bedroom in Companion Memory', metadata }] })
+
+test('a watched job that ended is handed back as its row; one that failed, was skipped or is gone is not', async () => {
+  const sent = pushed('a', { glbFileId: null, glbSkippedReason: 'glb is 2306867200 bytes, over the 536870912 limit' })
+  const list = jobList([[sent, row('b', 'failed'), row('c', 'completed', 'skipped')]])
+  const watcher = jobWatcher(list.read, list.wait)
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((id) => watcher.ended(id))
+  await list.tick()
+  assert.deepEqual(await a, sent)
+  assert.equal(await b, null)
+  assert.equal(await c, null)
+  assert.equal(await d, null)
+})
+
+test('a push that went without the 3D model is told apart by the reason the server gave', () => {
+  assert.equal(modelLeftOut(pushed('p', { glbFileId: 'file-1', glbSkippedReason: null })), null, 'the model went with it')
+  assert.equal(modelLeftOut(row('o', 'completed')), null, 'a job that is not a push')
+  assert.equal(modelLeftOut(pushed('p', { glbFileId: null, glbSkippedReason: 'glb is 2306867200 bytes, over the 536870912 limit' })), 'too-big')
+  assert.equal(modelLeftOut(pushed('p', { glbFileId: null, glbSkippedReason: 'glb not found on disk' })), 'missing')
+  assert.equal(modelLeftOut(pushed('p', { glbFileId: null, glbSkippedReason: 'upload failed (HTTP 413)' })), 'refused')
+  assert.equal(modelLeftOut(pushed('p', { glbFileId: null, glbSkippedReason: 'upload returned no file id' })), 'failed')
+  // What a server before the 2 GiB read fix said for a scan that size.
+  const tooLarge = 'upload error: RangeError [ERR_FS_FILE_TOO_LARGE]: File size (2306867200) is greater than 2 GiB'
+  assert.equal(modelLeftOut(pushed('p', { glbFileId: null, glbSkippedReason: tooLarge })), 'failed')
+})
+
+test('Sent to your Memory without a 3D model says how many went without and why', () => {
+  assert.equal(words.memorySentWithoutModels(1, 1, 'too-big', 'beta-red'), 'Sent to your Memory without the scan\'s 3D model. It\'s bigger than beta-red sends to Memory.')
+  assert.equal(words.memorySentWithoutModels(2, 2, 'refused', 'beta-red'), 'Sent to your Memory without the scans\' 3D models. Memory didn\'t take them.')
+  assert.equal(words.memorySentWithoutModels(2, 3, 'missing', 'beta-red'), 'Sent to your Memory without 2 of the 3 scans\' 3D models. beta-red no longer has their files.')
+  assert.equal(words.memorySentWithoutModels(1, 3, 'failed', 'beta-red'), 'Sent to your Memory without 1 of the 3 scans\' 3D models. beta-red couldn\'t send it.')
 })
 
 test('a full queue is asked again after the wait it names; any other refusal is not', () => {
