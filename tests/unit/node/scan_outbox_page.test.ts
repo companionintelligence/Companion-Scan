@@ -74,7 +74,8 @@ function fakeIndexedDb() {
   function transaction(stores: Map<string, Store>, names: string | string[], mode: 'readonly' | 'readwrite') {
     const list = Array.isArray(names) ? names : [names]
     const staged = new Map<string, Store>(list.map((name) => [name, new Map(stores.get(name)!)]))
-    const tx: { oncomplete?: () => void; onerror?: () => void; onabort?: () => void; error?: unknown; objectStore: (name: string) => unknown } = {
+    const tx: { oncomplete?: () => void; onerror?: () => void; onabort?: () => void; error?: unknown; abort: () => void; objectStore: (name: string) => unknown } = {
+      abort: () => abort(new DOMException('Transaction aborted', 'AbortError')),
       objectStore: (name: string) => objectStore(name),
     }
     let outstanding = 0
@@ -114,12 +115,16 @@ function fakeIndexedDb() {
         return req
       }
       return {
-        add: (value: Record<string, unknown>) => request(() => {
-          const key = String(value[keyPath])
-          if (store.has(key)) throw new Error('ConstraintError')
-          store.set(key, structuredClone(value))
-          return key
-        }),
+        add: (value: Record<string, unknown>) => {
+          // IndexedDB clones synchronously, before it can return a request.
+          const copy = structuredClone(value)
+          return request(() => {
+            const key = String(copy[keyPath])
+            if (store.has(key)) throw new Error('ConstraintError')
+            store.set(key, copy)
+            return key
+          })
+        },
         put: (value: Record<string, unknown>) => request(() => {
           const key = String(value[keyPath])
           store.set(key, structuredClone(value))
@@ -206,6 +211,19 @@ test('a refused add leaves neither the row nor the body behind', async () => {
   assert.equal((await store.list()).length, 1)
   await store.add(sampleRecord('scan-2'), sampleBody())
   assert.deepEqual((await store.list()).map((r) => r.localId).sort(), ['scan-1', 'scan-2'])
+})
+
+test('a synchronous model clone failure rolls back the pending row and permits a retry under the same id', async () => {
+  const store = indexedDbOutboxStore(fakeIndexedDb().factory)
+  const record = sampleRecord('interrupted')
+  const glb = new Uint8Array(4)
+  structuredClone(glb.buffer, { transfer: [glb.buffer] })
+  await assert.rejects(store.add(record, { ...sampleBody(), glb }), { name: 'DataCloneError' })
+  assert.deepEqual(await store.list(), [])
+  assert.equal(await store.body(record.localId), null)
+  await store.add(record, sampleBody())
+  assert.deepEqual(await store.list(), [record])
+  assert.deepEqual(await store.body(record.localId), sampleBody())
 })
 
 test('a body can be dropped once the server holds the scan, and the row stays', async () => {

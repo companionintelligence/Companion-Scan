@@ -633,12 +633,18 @@ test('a direct /authenticate/oidc sign-in ends in the editor with no token in th
         const opts = { cookie: first.cookie }
         const record = await server.get('/worlds/default', opts)
         assertEquals(record.status, 200, why('read'))
-        for (const [role, token] of Object.entries(tokens)) assert(record.text.includes(token), `the owner sees the ${role} token`)
+        // The harness bearer and Portal cookie use the same email with different subjects.
+        for (const token of Object.values(tokens)) assertFalse(record.text.includes(token), 'no links of another subject')
         const renamed = await server.post('/worlds/default/patches', { scope: 'object', targetId: 'scan-a:chair_1', label: 'Couch' }, opts)
         assertEquals(renamed.status, 200, why('save a rename'))
         assertEquals((await server.get('/worlds/default/patches', opts)).text.includes('Couch'), true, 'the rename is stored')
         const share = (await server.get('/worlds/default/share', opts)).json<ShareReply>()
         assertEquals(share.role, 'owner')
+        assertEquals(Object.keys(share.links).length, 5)
+        for (const link of Object.values(share.links)) {
+          const token = new URL(link).searchParams.get('token')
+          assert(token && record.text.includes(token), 'the owner sees each of their own links')
+        }
         assert('owner' in share.links, 'the owner link is offered, by the share route, to the owner account')
         const made = await server.post('/worlds/default/members', { days: 7, label: 'an agent' }, opts)
         assertEquals(made.status, 201, why('make an agent key'))

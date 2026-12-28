@@ -149,10 +149,12 @@ it where it is.
 
 Then open `https://<this machine's address>:8443/` on the phone and accept the warning the first time.
 The certificate is self-signed and lasts a year; the volume keeps it, so the phone's exception holds
-across restarts. For one a browser trusts, set `TLS_CERT_FILE` and `TLS_KEY_FILE` and restart after
-renewing them. A page served on this port may open the server's WebSockets; the Host check
-(**Which names the API answers to**, below) applies to it as to the plain port. With sign-in off,
-anyone who reaches the port can read, change and delete every scan, and the start log says so. Tests:
+across restarts. One kept from before that writes its curve out instead of naming it (macOS's `openssl`
+made such ones, and Chrome and Android refuse them) is made again at the next start, so a phone warns once
+more. For one a browser trusts, set `TLS_CERT_FILE` and `TLS_KEY_FILE` and restart after renewing them.
+A page served on this port may open the server's WebSockets; the Host check (**Which names the API
+answers to**, below) applies to it as to the plain port. With sign-in off, anyone who reaches the port
+can read, change and delete every scan, and the start log says so. Tests:
 `tests/unit/server/https_listen.test.ts`, `tests/unit/server/https_server.test.ts`.
 
 **The detection service (optional).** `scripts/install-services.sh --with-gdino` also installs

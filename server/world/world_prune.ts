@@ -47,6 +47,20 @@ export interface PruneResult<T> {
 }
 
 /**
+ * Whether a world's row stands for a scan with a file of its own in the scans folder, so that a row with no such file is
+ * one the folder has lost or never had.
+ *
+ * registerSessionScan() (main.ts) gives a session-only scan (video/photo-ingest, no uploaded .glb yet) the synthetic filename
+ * `<sessionId>.glb`, which never lands on disk by design. The real upload path (/upload-scan) always prefixes with a numeric
+ * Date.now() timestamp, so this exact name can never collide with a real file. Such a row is no more file-backed than one
+ * with no filename at all. The deletion routes in main.ts ask this too, for the same rule as an `empty-listing` prune.
+ */
+export function isFileBackedScan(scan: { filename?: unknown; sessionId?: unknown }): boolean {
+  if (typeof scan.filename !== 'string' || scan.filename === '') return false
+  return !(typeof scan.sessionId === 'string' && scan.sessionId !== '' && scan.filename === `${scan.sessionId}.glb`)
+}
+
+/**
  * Remove manifest entries whose file is absent from disk — but only when the
  * listing is credible enough to be treated as authoritative.
  *
@@ -64,15 +78,8 @@ export function pruneScansMissingFromDisk<T extends { filename?: string; session
   onDisk: ReadonlySet<string>,
   eligibleOnDisk: number,
 ): PruneResult<T> {
-  // registerSessionScan() (main.ts) gives a session-only scan (video/photo-ingest,
-  // no uploaded .glb yet) the synthetic filename `<sessionId>.glb`, which never
-  // lands on disk by design — the real upload path (/upload-scan) always prefixes
-  // with a numeric Date.now() timestamp, so this exact name can never collide with
-  // a real file. Such an entry is no more file-backed than one with no filename at
-  // all, and must never be treated as a prune candidate on that basis.
-  const isSessionOnly = (scan: T): boolean =>
-    !!scan.sessionId && scan.filename === `${scan.sessionId}.glb`
-  const isPruneCandidate = (scan: T): boolean => !!scan.filename && !isSessionOnly(scan)
+  // A session-only row is never treated as a prune candidate (isFileBackedScan).
+  const isPruneCandidate = (scan: T): boolean => isFileBackedScan(scan)
 
   const missing = scans.filter(scan => isPruneCandidate(scan) && !onDisk.has(scan.filename!)).length
 

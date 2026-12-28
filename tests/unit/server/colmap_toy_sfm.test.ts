@@ -226,38 +226,49 @@ test('COLMAP_E2E: a session COLMAP cannot tie to the others is not registered, w
       for (const spec of specs) {
         sessionDirs[spec.sessionId] = (await writeToySession(`${dir}/sessions`, spec, { mirrorImages: spec === mirrored })).sessionDir
       }
-      const result = await runColmapJointPoses({
-        outDir: `${dir}/joint`,
-        sessions: specs.map((spec) => ({
-          sessionDir: sessionDirs[spec.sessionId]!,
-          placement: { sessionToProject: sim3ToColumnMajor(storedCalibration(spec)), epoch: 0 },
-        })),
-        colmapBin: located.bin!,
-      })
-      assertEquals(result.status, 'ok', result.manifest.error ?? result.manifest.skippedReason)
+      const check = async (outDir: string, ordered: ToySessionSpec[]) => {
+        const result = await runColmapJointPoses({
+          outDir,
+          sessions: ordered.map((spec) => ({
+            sessionDir: sessionDirs[spec.sessionId]!,
+            placement: { sessionToProject: sim3ToColumnMajor(storedCalibration(spec)), epoch: 0 },
+          })),
+          colmapBin: located.bin!,
+        })
+        assertEquals(result.status, 'ok', result.manifest.error ?? result.manifest.skippedReason)
 
-      const report = result.sessions.find((s) => s.sessionId === 'sess-toy-m')!
-      assertEquals(report.registered + report.inOtherModels + report.unregistered, VIEWS, 'every frame is somewhere')
-      assert(report.registered < VIEWS, `${report.registered} of ${VIEWS} mirrored frames registered: they cannot match`)
+        const report = result.sessions.find((s) => s.sessionId === 'sess-toy-m')!
+        assertEquals(report.registered + report.inOtherModels + report.unregistered, VIEWS, 'every frame is somewhere')
+        assert(report.registered < VIEWS, `${report.registered} of ${VIEWS} mirrored frames registered: they cannot match`)
 
-      const solved = await readSolvedPoses(`${dir}/joint`)
-      assert(solved)
-      const solverCentres = sfmCentresFromPoses(solved)
-      const fits = []
-      for (const spec of specs) {
-        const records = await readKeyframes(sessionDirs[spec.sessionId]!)
-        const centres = sessionCentres(records, spec.sessionId, chooseSessionEpoch(records, 0).epoch)
-        fits.push({ spec, fit: fitSessionToSolver({ sessionId: spec.sessionId, sessionCentres: centres, solverCentres }) })
+        const solved = await readSolvedPoses(outDir)
+        assert(solved)
+        const solverCentres = sfmCentresFromPoses(solved)
+        const fits = []
+        for (const spec of specs) {
+          const records = await readKeyframes(sessionDirs[spec.sessionId]!)
+          const centres = sessionCentres(records, spec.sessionId, chooseSessionEpoch(records, 0).epoch)
+          fits.push({ spec, fit: fitSessionToSolver({ sessionId: spec.sessionId, sessionCentres: centres, solverCentres }) })
+        }
+        const [reference, joined, stranger] = fits
+        assert(reference!.fit.ok, reference!.fit.ok ? '' : reference!.fit.message)
+        assert(joined!.fit.ok, joined!.fit.ok ? '' : joined!.fit.message)
+        const registrations = registerSessionsToReference(
+          { sessionId: reference!.spec.sessionId, sessionToProject: sim3ToColumnMajor(storedCalibration(reference!.spec)), fit: reference!.fit },
+          [joined!, stranger!].map((s) => ({ sessionId: s.spec.sessionId, fit: s.fit })),
+        )
+        assert(registrations[0]!.ok, 'the session that matched is registered')
+        assert(!registrations[1]!.ok, `the session of mirrored pictures was registered: ${registrations[1]!.ok ? 'sessionToPlace given' : ''}`)
+        return { frames: [...solved.keys()].sort(), controls: result.manifest.jointControls }
       }
-      const [reference, joined, stranger] = fits
-      assert(reference!.fit.ok, 'the reference fits')
-      assert(joined!.fit.ok, 'so does the session that matched')
-      const registrations = registerSessionsToReference(
-        { sessionId: reference!.spec.sessionId, sessionToProject: sim3ToColumnMajor(storedCalibration(reference!.spec)), fit: reference!.fit },
-        [joined!, stranger!].map((s) => ({ sessionId: s.spec.sessionId, fit: s.fit })),
-      )
-      assert(registrations[0]!.ok, 'the session that matched is registered')
-      assert(!registrations[1]!.ok, `the session of mirrored pictures was registered: ${registrations[1]!.ok ? 'sessionToPlace given' : ''}`)
+
+      const first = await check(`${dir}/joint`, specs)
+      // A cold workspace and reverse request order exercise extraction, verification and both
+      // mapper passes again. Check both decisions on every run, even on older COLMAP versions.
+      const again = await check(`${dir}/reversed`, [...specs].reverse())
+      if (first.controls?.feature_extractor && first.controls.matches_importer && first.controls.mapper?.length === 4) {
+        assertEquals(again.frames, first.frames, 'the same photographs must register across cold solves')
+      }
     } finally {
       await fs.rm(dir, { recursive: true })
     }

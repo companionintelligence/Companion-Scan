@@ -7,6 +7,12 @@
  */
 export const overArSession = (doc: Document): boolean => !!doc.body && doc.fullscreenElement === doc.body
 
+/** The last dialog still open, including dialogs drawn over an AR session. */
+export function topDialog(doc: Document): HTMLDialogElement | null {
+  const open = doc.querySelectorAll<HTMLDialogElement>('dialog[open]:not(.is-closing)')
+  return open.length > 0 ? open[open.length - 1]! : null
+}
+
 /** The classes a dialog drawn in the page gets, with its shade's and what a tap on the shade does. */
 export interface InPage {
   shade: string

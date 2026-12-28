@@ -129,6 +129,23 @@ class RoomJoinTest {
     }
 
     @Test
+    fun aServerWithSignInOffIsNotAnsweredWithAnotherSignIn() {
+        val https = HttpsTestServer()
+        try {
+            val base = https.server.url("/")
+            val store = Store().apply { session = ShellSession("test-session", base.toString(), user.account) }
+            val client = ScanServerClient(base, https.client.newBuilder().addInterceptor(SessionBearer(store)).build())
+            // server/capture_rooms.ts, whatever token comes.
+            https.server.enqueue(MockResponse().setResponseCode(401)
+                .setBody("""{"error":"Sign in on both devices.","code":"sign-in"}"""))
+            val failed = client.scanAs(user.account).joinRoom(code) as JoinResult.Error
+            assertEquals("Shared rooms need a server with sign-in enabled.", failed.message)
+        } finally {
+            https.close()
+        }
+    }
+
+    @Test
     fun photosOnlyAndRetriesKeepExactlyTheJoinedPlaceIncludingOptionalArea() {
         val https = HttpsTestServer()
         try {

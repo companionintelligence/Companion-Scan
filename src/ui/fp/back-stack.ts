@@ -15,6 +15,8 @@
  * those of any layers above it) is taken off the history after it in one step, without asking.
  */
 
+import { topDialog } from '../top-layer.ts'
+
 export interface BackLayer {
   /** Takes the layer off the screen. Called once. */
   close(): void
@@ -228,8 +230,15 @@ export interface BackButtonSource {
  * a page opened when the server answered, the room's page after a save, a second sheet after a first Back (seen on a
  * Fold7). Going back from the page passes over nothing. With no layer open Back goes where the WebView could, or nowhere.
  */
-export function handleBackButton(stack: BackStack, history: Pick<HistoryLike, 'back'>, app: BackButtonSource | undefined): void {
+export function handleBackButton(stack: BackStack, history: Pick<HistoryLike, 'back'>, app: BackButtonSource | undefined, doc?: Document): void {
   app?.addListener?.('backButton', ({ canGoBack }) => {
+    // A shell dialog can be above the current page without a history entry, even on Home. Give only the
+    // top dialog the equivalent of its Close button. In particular, closing a Delete question means Keep.
+    const top = doc && topDialog(doc)
+    if (top?.classList.contains('cs-dialog')) {
+      top.close()
+      return
+    }
     if (stack.depth > 0) stack.back()
     else if (canGoBack) history.back()
   })
@@ -241,7 +250,7 @@ let shared: BackStack | null = null
 export function backStack(): BackStack {
   if (!shared) {
     shared = createBackStack(window.history, window)
-    handleBackButton(shared, window.history, (globalThis as { Capacitor?: { Plugins?: { App?: BackButtonSource } } }).Capacitor?.Plugins?.App)
+    handleBackButton(shared, window.history, (globalThis as { Capacitor?: { Plugins?: { App?: BackButtonSource } } }).Capacitor?.Plugins?.App, window.document)
   }
   return shared
 }
