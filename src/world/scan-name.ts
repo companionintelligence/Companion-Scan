@@ -60,19 +60,20 @@ export function aboutScanName(scan: Pick<ScanManifest, 'scanId' | 'filename' | '
 }
 
 /**
- * The name a person gave a scan, or null when it has none of its own. One saved in Name and notes (`saved`, nameSaved) is
- * its own whatever it reads. Otherwise the name a walk's file gets ("room-scan-2026-12-16T08-44-33", or
- * "autosave-room-scan-...") is not one. Nor is the session id the server names a scan from a headset, a video or photos by
- * when it came with no name ("sess-photo-20261225-015700-1a2b3c4d", scanNameFor in server/main.ts). Nor is the name of the
- * room a video, photos or tripod scan is in (`room`): the phone's upload page and tripod sent the room's name as the
- * scan's, so a scan sent from them into a room is named after it. A scan with a name goes by it, with when it was made
- * beside it; one without goes by when it was made.
+ * The name a person gave a scan, or null when it has none of its own. The name a walk's file gets
+ * ("room-scan-2026-12-16T08-44-33", or "autosave-room-scan-...") is not one. Nor is the session id the server names a scan
+ * from a headset, a video or photos by when it came with no name ("sess-photo-20261225-015700-1a2b3c4d", scanNameFor in
+ * server/main.ts). Those two stay what the scan is stored under even when a details patch holds them: Undo of a rename in
+ * Name and notes saves the name the scan had before. Nor is the name of the room a video, photos or tripod scan is in
+ * (`room`): the phone's upload page and tripod sent the room's name as the scan's, so a scan sent from them into a room is
+ * named after it. One saved in Name and notes (`saved`, nameSaved) is its own even when it reads as its room's. A scan
+ * with a name goes by it, with when it was made beside it; one without goes by when it was made.
  */
 export function ownScanName(scan: Pick<ScanManifest, 'name' | 'source'>, about: ScanNameAbout = {}): string | null {
   const name = scan.name
   if (!name) return null
-  if (about.saved) return name
   if (isWalkFileName(name) || isServerSessionId(name)) return null
+  if (about.saved) return name
   return about.room && fromPictures(scan) && isRoomName(name, about.room) ? null : name
 }
 

@@ -223,7 +223,7 @@ export interface PushDeps {
   /**
    * Whether a person saved the scan's name, and the room it is filed in when `room` names none (ScanNameAbout,
    * src/world/scan-name.ts). The event's title names a scan with no name of its own after its room (memoryScanName). Absent,
-   * a saved name that reads like a file's or a room's is not kept.
+   * a saved name that reads like its room's is not kept.
    */
   nameAbout?: ScanNameAbout
   /**
@@ -1161,7 +1161,7 @@ function hasLocation(geo: GeoPose): boolean {
  * What Memory calls a scan: the name it goes by (shownScanName, src/world/scan-name.ts). That is the name a person gave it,
  * else the room it is filed under (`room`, else `about.room`), else its own name, file or id. A walk's file name, a
  * session's id and a video, photos or tripod scan named after its room are no name a person gave it, so the room's name
- * comes first. One a person saved in Name and notes (`about.saved`) is kept whatever it reads.
+ * comes first. One a person saved in Name and notes (`about.saved`) is kept even when it reads as its room's.
  */
 export function memoryScanName(scan: Pick<ScanManifest, 'name' | 'source' | 'scanId'>, room: { name: string } | null | undefined, about: ScanNameAbout = {}): string {
   const roomName = typeof room?.name === 'string' ? room.name.trim() : ''

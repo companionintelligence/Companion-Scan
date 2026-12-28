@@ -7611,7 +7611,7 @@ function renderJobTypeHint(): void {
   const scan = selectedScanId ? world?.scans.find(candidate => candidate.scanId === selectedScanId) ?? null : null
   // Hidden while nothing is selected: the buttons then ask for a scan.
   for (const target of document.querySelectorAll<HTMLElement>('.job-target')) {
-    target.textContent = scan ? `Runs on the selected scan, ${scan.name || scan.scanId}.` : ''
+    target.textContent = scan ? `Runs on the selected scan, ${shownScanName(scan, scanNameAbout(scan))}.` : ''
     target.hidden = !scan
   }
   const select = document.getElementById('job-type') as HTMLSelectElement | null
@@ -7629,7 +7629,7 @@ function renderJobTypeHint(): void {
     hint.textContent = 'Runs for the whole Place.'
     hint.dataset['tone'] = 'plain'
   } else if (scan) {
-    hint.textContent = `Runs on the selected scan, ${scan.name || scan.scanId}.`
+    hint.textContent = `Runs on the selected scan, ${shownScanName(scan, scanNameAbout(scan))}.`
     hint.dataset['tone'] = 'plain'
   } else {
     hint.textContent = 'Needs a selected scan. Select one under Scans first.'
@@ -10244,7 +10244,8 @@ const photoInventory = createPhotoInventory({
   scans: () => [...inventoryFrames].flatMap(([scanId, frames]) => {
     const loaded = loadedScans.get(scanId)
     if (!loaded?.loaded || !scanRendered(loaded)) return []
-    return [{ scanId, sessionId: loaded.manifest.sessionId, name: loaded.manifest.name || loaded.manifest.filename, room: roomNameOf(loaded.manifest), root: loaded.root, frames }]
+    // The name a tag's "in ..." says it was seen in: the one the scan goes by, not a session's id it is stored under.
+    return [{ scanId, sessionId: loaded.manifest.sessionId, name: shownScanName(loaded.manifest, scanNameAbout(loaded.manifest)), room: roomNameOf(loaded.manifest), root: loaded.root, frames }]
   }),
   listedScans: () => (homePicked === null ? null : new Set((world?.scans ?? []).map((scan) => scan.scanId).filter(inRoomHere))),
   listShown: photosTabOpen,

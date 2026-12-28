@@ -3,7 +3,8 @@
  * title of its page, Delete scan's question and Show's list of scans (scanTitle in viewer.ts) and the phone's room page.
  * A walk's file name ("room-scan-2026-12-16T08-44-33") is not a name of its own. Nor is the session id a scan sent with
  * no name is named by, nor the room's name the phone's upload page and tripod sent with a scan: those scans go by when
- * they were made. A name saved in Name and notes is the scan's own whatever it reads.
+ * they were made. A name saved in Name and notes is the scan's own even when it reads as its room's, but a walk's file
+ * name or a session's id saved back by Undo is still only what the scan is stored under.
  *
  * viewer.ts runs its DOM code when imported, so node cannot load it. Its functions are taken from the source and run with
  * what they call, as picked_panel_wiring.test.ts does.
@@ -264,7 +265,7 @@ test('the editor names a scan\'s downloads by its own name, else its room\'s, el
   // One sent before, with the room's name as the scan's, is named the same; a walk in no room keeps its file's name.
   assert.deepEqual(downloadNames(UPLOAD), namedAs('Living room'))
   assert.deepEqual(downloadNames(scan('w', { areaId: undefined })), namedAs('room-scan-2026-12-25T01-57-10'))
-  // A name saved in Name and notes is the scan's whatever it reads.
+  // A name saved in Name and notes is the scan's even when it reads as its room's.
   WORLD.editPatches = [detailsPatch(sent, { name: 'living room' })]
   assert.deepEqual(downloadNames({ ...sent, name: 'living room' }), namedAs('living room'))
 })
@@ -280,4 +281,18 @@ test('what a scan goes by to a person or a tool: its own name, else its room\'s,
   // The Place's own area is no room, as Home has none for it.
   const site = [...PLACE.areas!, { areaId: 'whole', name: 'Test flat', kind: 'site' as const }]
   assert.deepEqual(aboutScanName({ ...sent, areaId: 'whole' }, [], site), { room: null, saved: false })
+})
+
+test('a walk\'s file name or a session\'s id put back by Undo of a rename is still no name of its own', () => {
+  // Undo of a rename saves the name the scan had before (putScanFieldBack in viewer.ts), as a details patch.
+  const walk = scan('w')
+  const sent = scan('s', { name: SESSION, filename: `${SESSION}.glb`, source: 'photo-ingest' })
+  WORLD.editPatches = [detailsPatch(walk, { name: walk.name }), detailsPatch(sent, { name: SESSION })]
+  for (const one of [walk, sent]) {
+    assert.deepEqual(scanNameAbout(one), { room: 'Living room', saved: true })
+    assert.equal(ownScanName(one, scanNameAbout(one)), null, one.name)
+    assert.equal(scanTitle(one), WHEN, one.name)
+    assert.equal(shownScanName(one, scanNameAbout(one)), 'Living room', one.name)
+  }
+  assert.deepEqual(roomOf([walk, sent], WORLD.editPatches).scans.map((one) => one.name), [null, null])
 })

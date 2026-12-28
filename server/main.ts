@@ -11221,9 +11221,13 @@ app.get('/worlds/:slug/scans/:scanId/mesh-inputs', async (c) => {
   return c.json({engines: meshEngines(), inputs})
 })
 
-/** The areas of the Place `projectId` names, as GET /projects serves them: a scan with no name of its own is named after its room. */
+/**
+ * The areas of the Place `projectId` names, as GET /projects serves them: a scan with no name of its own is named after its room.
+ * A Places registry that cannot be read names no room, as the world's read and the Memory snapshot have it, so the file still goes.
+ */
 async function placeAreasOf(projectId: string): Promise<readonly PlaceArea[] | undefined> {
-  return (await loadProjects()).find((project) => project.projectId === projectId)?.areas
+  const projects = await loadProjects().catch(() => null)
+  return projects?.find((project) => project.projectId === projectId)?.areas
 }
 
 // The GeoJSON and both GLBs use the same resolved, edited object centres.

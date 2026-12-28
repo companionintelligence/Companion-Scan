@@ -30,7 +30,7 @@ test('a scan with no name of its own is named after its room, or by what it is s
   // One sent before with the room's name as its own is named the same way. So is a walk.
   assert.equal(scanDownloadName({ ...sent, name: 'kitchen' }, 'tagged.glb', inKitchen), 'Kitchen.tagged.glb')
   assert.equal(scanDownloadName({ scanId: 'scan-1', name: 'room-scan-2026-12-23T17-06-01' }, 'geojson', inKitchen), 'Kitchen.geojson')
-  // A name a person saved is the scan's whatever it reads.
+  // A name a person saved is the scan's even when it reads as its room's.
   assert.equal(scanDownloadName({ ...sent, name: 'kitchen' }, 'tagged.glb', { room: 'Kitchen', saved: true }), 'kitchen.tagged.glb')
 })
 

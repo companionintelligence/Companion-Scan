@@ -219,7 +219,7 @@ test('a scan with no name of its own is named after its room in every answer, or
   Object.assign(flat.scans[0]!, { name: sent, source: 'photo-ingest', areaId: 'area-kitchen', capturedAt: '2026-11-30T01:58:00.000Z' })
   Object.assign(flat.scans[1]!, { name: 'Kitchen corner', areaId: 'area-kitchen' })
   Object.assign(flat.scans[2]!, { name: loose, source: 'photo-ingest' })
-  // A name a person saved in Name and notes is the scan's whatever it reads (the details patch, server/world/scan_details.ts).
+  // A name a person saved in Name and notes is the scan's even when it reads as its room's (the details patch, server/world/scan_details.ts).
   Object.assign(flat.scans[3]!, { name: 'kitchen', source: 'photo-ingest', areaId: 'area-kitchen' })
   flat.editPatches = [{ patchId: 'details-1', worldId: flat.worldId, scanId: 'scan-saved', targetId: 'scan-saved.glb', scope: 'scan', actorId: 'a',
     scanDetails: { name: 'kitchen' }, createdAt: '2026-11-30T02:00:00.000Z' } as WorldProject['editPatches'][number]]
