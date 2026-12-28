@@ -151,6 +151,17 @@ public class ScanARPlugin extends Plugin {
         return result;
     }
 
+    /** Do not launch another permission request alongside the camera. */
+    @PluginMethod
+    public void locationGrant(PluginCall call) {
+        Context context = getContext();
+        int granted = android.content.pm.PackageManager.PERMISSION_GRANTED;
+        JSObject result = new JSObject();
+        result.put("granted", context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == granted
+                || context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == granted);
+        call.resolve(result);
+    }
+
     @PluginMethod
     public void writeKeptFile(PluginCall call) {
         try {

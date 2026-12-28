@@ -90,6 +90,37 @@ function canvas(scanner = false): HTMLCanvasElement {
   } as unknown as HTMLCanvasElement
 }
 
+test('Android fallback stops on the first camera refusal before the engine can ask again', async (t) => {
+  const host = globalThis as { Capacitor?: unknown; XR8?: unknown }
+  const saved = host.Capacitor
+  t.after(() => { host.Capacitor = saved })
+  let requests = 0
+  let runs = 0
+  let state = 'prompt'
+  t.mock.method(host.XR8 as { run(): void }, 'run', () => { runs++ })
+  host.Capacitor = {
+    isNativePlatform: () => true,
+    getPlatform: () => 'android',
+    Plugins: { ScanAR: {
+      checkPermissions: async () => ({ camera: state }),
+      requestPermissions: async (options: unknown) => {
+        assert.deepEqual(options, { permissions: ['camera'] })
+        requests++
+        return { camera: 'prompt-with-rationale' }
+      },
+    } },
+  }
+  const provider = new EighthWallProvider()
+  await assert.rejects(provider.start(canvas()), /Camera permission was not granted/)
+  assert.equal(requests, 1)
+  assert.equal(runs, 0)
+  state = 'granted'
+  await provider.start(canvas())
+  assert.equal(requests, 1, 'a grant in Settings needs no second prompt')
+  assert.equal(runs, 1)
+  provider.stop()
+})
+
 // ─── A session, and frames to play into it ─────────────────────────────────
 
 const FRAME_MS = 1000 / 30
