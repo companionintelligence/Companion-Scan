@@ -120,6 +120,16 @@ test('at most the solver\'s cap, spread evenly, with the first and last', () => 
   assert.ok(planMacSolve({ frames: Array.from({ length: 5000 }, (_, i) => frame(i)) }, SESSION).frames.every((f) => f.index < 2000))
 })
 
+test('a long pause cannot consume the Mac solve budget when distinct viewpoints are available', () => {
+  const capture = frames(100, i => i < 75 ? { pose: frame(0).pose } : {})
+  const plan = planMacSolve(capture, SESSION, { maxFrames: 12 })
+  assert.equal(plan.frames.length, 12)
+  assert.equal(plan.frames[0]!.index, 0)
+  assert.equal(plan.frames.at(-1)!.index, 99)
+  assert.equal(new Set(plan.frames.map(f => f.pose.position.x)).size, 12)
+  refusal(frames(20, i => ({ pose: { position: { x: i, y: 0, z: 0 }, rotation: { x:0, y:0, z:0, w:1.8 } } })), /where the camera was/)
+})
+
 // ── The controller, with the desktop app's commands and the server stood in ──
 
 interface Call { command: string, args: unknown, headers?: Record<string, string> }

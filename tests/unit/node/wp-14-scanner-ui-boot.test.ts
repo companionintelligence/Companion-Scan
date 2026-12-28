@@ -26,10 +26,11 @@ import { webRuntimeOrder } from '../../../src/ar/runtime-select.ts'
 import { isClientId, isTakeId, newClientId, newTakeId } from '../../../src/shared/take-id.ts'
 import {
   appShell,
+  isComputerBrowser,
   isPicoHeadset,
   picoBrowserUrl,
 } from '../../../src/ui/platform-advice.ts'
-import { showArHelpWordsMax } from '../../support/startup-budget.ts'
+import { SHOW_AR_HELP_LINES, showArHelpWordsMax } from '../../support/startup-budget.ts'
 
 const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8')
 const main = read('src/main.ts')
@@ -251,18 +252,18 @@ test('FN-019: the desktop app keeps its own start-screen line when the runtime c
 
 // ── The start screen's help line, per app ────────────────────────────────────────────────────────
 
-function showArHelp(reason: string, shell: string | null, userAgent = 'Mozilla/5.0', buildRuntime: string | null = null) {
+function showArHelp(reason: string, shell: string | null, userAgent = 'Mozilla/5.0', buildRuntime: string | null = null, origin = 'https://scanner.invalid') {
   const help = { textContent: '', innerHTML: '', hidden: true }
   const labels: Array<string | undefined> = []
   new Function(
     'reason', 'buildRuntime', 'setStartButtonState', 'navigator', 'location', 'document', 'appShell', 'isPicoHeadset',
-    stripTypeScriptTypes(`${topLevelFunction('showArHelp')}\nshowArHelp(reason, buildRuntime)`),
+    stripTypeScriptTypes(`${topLevelFunction('phoneCaptureHint')}\n${topLevelFunction('showArHelp')}\nshowArHelp(reason, buildRuntime)`),
   )(
     reason,
     buildRuntime,
     (_state: string, label?: string) => { labels.push(label) },
     { userAgent },
-    { origin: 'https://scanner.invalid' },
+    new URL(origin),
     { getElementById: (id: string) => (id === 'ar-help' ? help : null) },
     () => shell,
     isPicoHeadset,
@@ -311,6 +312,59 @@ test("the Android app's WebXR-only build sends the reader to the browser, not to
   assert.equal(showArHelp('AR not available on this device', 'android', ANDROID, '8thwall').text, 'Live capture needs Google Play Services for AR on this phone.')
   // The call site passes the build's runtime.
   assert.ok(main.includes('if (!desktopApp && !noLoad) showArHelp(reason, buildRuntime)'), 'main() hands showArHelp the build runtime')
+})
+
+// ── A computer whose browser could not scan as you walk ──────────────────────────────────────────
+
+/** showPhoneAdvice() of main.ts on a page whose #ar-help starts as `help`. */
+function showPhoneAdvice(help = { textContent: '', hidden: true }, origin = 'https://scanner.invalid') {
+  new Function('document', 'location', `${stripTypeScriptTypes(topLevelFunction('phoneCaptureHint') + '\n' + topLevelFunction('showPhoneAdvice'))}\nshowPhoneAdvice()`)(
+    { getElementById: (id: string) => (id === 'ar-help' ? help : null) },
+    new URL(origin),
+  )
+  return help
+}
+
+const LINUX_CHROME = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36'
+const MAC_SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'
+
+test('a computer is a desktop browser with no app around it; a phone, a tablet and a headset are not', () => {
+  const page = (userAgent: string, maxTouchPoints = 0) => ({ defaultView: { navigator: { userAgent, maxTouchPoints } } }) as unknown as Document
+  assert.equal(isComputerBrowser(page(LINUX_CHROME)), true)
+  assert.equal(isComputerBrowser(page(MAC_SAFARI)), true)
+  assert.equal(isComputerBrowser(page('Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0')), true)
+  assert.equal(isComputerBrowser(page(MAC_SAFARI, 5)), false, 'an iPad that reports a Mac')
+  assert.equal(isComputerBrowser(page(IPHONE)), false)
+  assert.equal(isComputerBrowser(page(ANDROID)), false)
+  assert.equal(isComputerBrowser(page('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 OculusBrowser/40.0 Chrome/138.0 VR Safari/537.36')), false, 'a headset')
+})
+
+test('Home and AR help never send a phone to the desktop loopback address', () => {
+  for (const origin of ['http://localhost:5173', 'https://scan.localhost', 'https://127.0.0.3', 'https://[::1]', 'https://0.0.0.0', 'http://192.168.1.5']) {
+    const hint = showPhoneAdvice(undefined, origin)
+    assert.equal(hint.hidden, false)
+    assert.equal(hint.textContent, 'On your phone, open the HTTPS address of your Scan server.')
+    assert.equal(showArHelp('No tracking', null, LINUX_CHROME, null, origin).text, hint.textContent)
+  }
+  const origin = 'https://scan.example:8443'
+  assert.ok(showPhoneAdvice(undefined, origin).textContent.endsWith(origin))
+  assert.ok(showArHelp('No tracking', null, LINUX_CHROME, null, origin).text.endsWith(origin))
+})
+
+test('on a computer, Home says to open Scan on a phone as the page loads and Scan a room stays', () => {
+  assert.deepEqual(showPhoneAdvice(), { textContent: 'To capture live, open this on a phone: https://scanner.invalid', hidden: false })
+  assert.deepEqual(showPhoneAdvice({ textContent: 'Reload the page to try again', hidden: false }), { textContent: 'Reload the page to try again', hidden: false }, 'a line already there stays')
+  assert.doesNotMatch(topLevelFunction('showPhoneAdvice'), /setStartButtonState|setCaptureDevice/, 'the device is not marked: a slow start can work next time')
+  // Once a browser engine is chosen. "Live scanning isn't available here" goes back to Home by loading the page again,
+  // so a line written only when that page opened would be gone by then.
+  assert.match(mainBody, /    provider = webRuntime\n(?:    \/\/[^\n]*\n)+    if \(isComputerBrowser\(document\)\) showPhoneAdvice\(\)\n  \}/)
+  assert.doesNotMatch(topLevelFunction('applyPreflightVerdict'), /showPhoneAdvice/, 'the first-frame watchdog still leaves the start screen alone')
+  for (const origin of ['https://scanner.invalid', 'http://localhost:5173']) {
+    const shown = showPhoneAdvice(undefined, origin).textContent
+    assert.ok(SHOW_AR_HELP_LINES.some(({ line }) => line === shown), 'the line is the one the start screen budget counts')
+  }
+  // Home keeps the line among its extras, in its own colours: the start screen's light text was white on Home's white.
+  assert.match(read('public/styles/app.css'), /\.page-scan \.fp-home-extras > \.scan-ar-help \{[^}]*color: var\(--muted-foreground\)/)
 })
 
 test('FN-009: a browser is still told by its user agent', () => {

@@ -18,6 +18,7 @@ import {
   buildJointPosesJson,
   type ColmapCamera,
   type JointCameraRecord,
+  meanReprojectionError,
   parseCamerasBin,
   parseImagesBin,
   parsePoints3DBin,
@@ -44,7 +45,7 @@ import {
   sha256Hex,
   type StationBaseline,
 } from './colmap_poses.ts'
-import { colmapOptionsFor, colmapOptionsProblem, type HelpReader, spellParams, STAGE_COMMANDS } from './colmap_options.ts'
+import { colmapOptionsFor, colmapOptionsProblem, type ColmapOptions, type HelpReader, spellParams, STAGE_COMMANDS } from './colmap_options.ts'
 import {
   countSessionModels,
   deriveSessionCameraPrior,
@@ -74,7 +75,7 @@ import {
 import { type KeyframeRecord, readJpegDimensions, readKeyframes } from '../splat/splat_train_dataset.ts'
 import * as fs from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
-import { readBytes } from '../fs_util.ts'
+import { isNotFound, readBytes, writeWhole } from '../fs_util.ts'
 
 /** One session of a joint solve. */
 export interface ColmapJointSession {
@@ -179,6 +180,8 @@ export interface ColmapJointManifest extends PipelineManifestBase {
   pairStats?: PairListStats
   sessions: JointSessionReport[]
   params: { colmapBin: string; featureType: string; matcherType: string; maxImageSize: number }
+  solverVersion?: string | null
+  jointControls?: ColmapOptions['jointControls']
   inputFingerprint?: string
   reusedWorkspace?: boolean
 }
@@ -491,7 +494,12 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
     })
   }
   sessionFingerprints.sort((a, b) => nameOrder(a.id, b.id))
+  // Older databases may have assigned image IDs in a different order or
+  // verified matches with a random seed. Do not reuse them after an upgrade.
+  const solverVersion = colmapOptions.version
+  const jointControls = colmapOptions.jointControls ?? {}
   const fingerprint = await sha256Hex(new TextEncoder().encode(JSON.stringify({
+    solverVersion, jointControls,
     sessions: sessionFingerprints,
     matching: { kind: plan.kind, pairs: await sha256Hex(new TextEncoder().encode(matchList)) },
     params: { featureType: params.featureType, matcherType: params.matcherType, maxImageSize: params.maxImageSize },
@@ -551,6 +559,7 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
     matching,
     pairStats: plan.stats,
     sessions: reportSkeleton(),
+    solverVersion, jointControls,
     inputFingerprint: fingerprint,
     reusedWorkspace,
   }
@@ -560,7 +569,8 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
   for (const session of withFrames) {
     err = await step(
       `feature_extractor(${session.sessionId})`,
-      featureExtractorArgs(spelled, db, imagesDir, jointReaderArgs(`${listsDir}/${session.sessionId}.txt`, session.prior)),
+      [...featureExtractorArgs(spelled, db, imagesDir, jointReaderArgs(`${listsDir}/${session.sessionId}.txt`, session.prior)),
+        ...(jointControls.feature_extractor ?? [])],
     )
     if (err) return await finishJoint(manifestPath, { ...soFar, status: 'error', error: err }, 2, logs.join('\n'), started)
   }
@@ -569,9 +579,9 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
   if (plan.kind === 'pairs') {
     const pairsPath = `${work}/pairs.txt`
     await fs.writeFile(pairsPath, matchList)
-    err = await step('matches_importer', matchesImporterArgs(spelled, db, pairsPath))
+    err = await step('matches_importer', [...matchesImporterArgs(spelled, db, pairsPath), ...(jointControls.matches_importer ?? [])])
   } else {
-    err = await step('exhaustive_matcher', exhaustiveMatcherArgs(spelled, db))
+    err = await step('exhaustive_matcher', [...exhaustiveMatcherArgs(spelled, db), ...(jointControls.exhaustive_matcher ?? [])])
   }
   if (err) return await finishJoint(manifestPath, { ...soFar, status: 'error', error: err }, 2, logs.join('\n'), started)
 
@@ -588,7 +598,7 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
     }
   }
   await fs.mkdir(sparse, { recursive: true })
-  err = await step('mapper', mapperArgs(db, imagesDir, sparse))
+  err = await step('mapper', [...mapperArgs(db, imagesDir, sparse), ...(jointControls.mapper ?? [])])
   if (err) return await finishJoint(manifestPath, { ...soFar, status: 'error', error: err }, 2, logs.join('\n'), started)
 
   // By directory name, so the same models are always listed in the same order whatever order the listing gives them.
@@ -609,27 +619,36 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
   // Second pass, seeded from the largest first-pass model, for the reason in colmap_poses.ts's header. A session COLMAP
   // built as a model of its own may still attach here, so "did it join" is read from the model that comes out of this.
   await fs.mkdir(grown, { recursive: true })
-  const growErr = await step('mapper(grow)', growMapperArgs(db, imagesDir, largest.dir, grown))
+  const growErr = await step('mapper(grow)', [...growMapperArgs(db, imagesDir, largest.dir, grown), ...(jointControls.mapper ?? [])])
   const modelDir = growErr ? largest.dir : await bestOf(grown, largest.dir)
 
-  const images = parseImagesBin(await readBytes(`${modelDir}/images.bin`))
+  const invalidModel = (error: string) =>
+    finishJoint(manifestPath, { ...soFar, status: 'error', error }, 2, logs.join('\n'), started)
+  let images: ReturnType<typeof parseImagesBin>
+  try {
+    images = parseImagesBin(await readBytes(`${modelDir}/images.bin`))
+  } catch {
+    return await invalidModel('invalid COLMAP image data')
+  }
   if (images.length === 0) {
     return await finishJoint(manifestPath, { ...soFar, status: 'error', error: 'model contains no registered images' }, 2, logs.join('\n'), started)
   }
   let pointCount = 0
-  let reprojectionSum = 0
+  let meanReprojectionErrorPx: number | null = null
   try {
     const points = parsePoints3DBin(await readBytes(`${modelDir}/points3D.bin`))
     pointCount = points.length
-    for (const point of points) reprojectionSum += point.error
-  } catch {
-    // No cloud is survivable: the poses are what the registration reads.
+    meanReprojectionErrorPx = meanReprojectionError(points)
+  } catch (error) {
+    if (!isNotFound(error)) return await finishJoint(manifestPath, { ...soFar, status: 'error', error: 'invalid COLMAP point data' }, 2, logs.join('\n'), started)
   }
   let cameras: ColmapCamera[] = []
   try {
-    cameras = parseCamerasBin(await readBytes(`${modelDir}/cameras.bin`))
-  } catch {
-    // Without cameras.bin the lens of each session is simply not recorded.
+    cameras = parseCamerasBin(await readBytes(`${modelDir}/cameras.bin`), true)
+    const ids = new Set(cameras.map(camera => camera.cameraId))
+    if (images.some(image => !ids.has(image.cameraId))) return await invalidModel('unknown COLMAP camera')
+  } catch (error) {
+    if (!isNotFound(error)) return await finishJoint(manifestPath, { ...soFar, status: 'error', error: 'invalid COLMAP camera data' }, 2, logs.join('\n'), started)
   }
   const cameraById = new Map(cameras.map((camera) => [camera.cameraId, camera]))
 
@@ -637,6 +656,8 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
   const offeredNames = new Map<string, string[]>(
     withFrames.map((session) => [session.sessionId, session.kept.map((frame) => frameKey(session.sessionId, frame.file))]),
   )
+  const allowed = new Set([...offeredNames.values()].flat())
+  if (images.some(image => !allowed.has(image.name))) return await invalidModel('unoffered COLMAP image')
   const finalNames = new Set(images.map((image) => image.name))
   const counts = countSessionModels(offeredNames, finalNames, firstPass.map((model) => model.names))
   const reports: JointSessionReport[] = []
@@ -666,8 +687,15 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
     })
   }
 
+  // Recheck the participating bytes even when the mapper ran on links or a copied workspace.
+  const snapshots = new Map(sessionFingerprints.map(s => [s.id, s.frames]))
+  for (const session of withFrames) {
+    const names = session.kept.map(frame => frame.file)
+    const now = await frameFingerprint(session.sessionDir, names).catch(() => null)
+    if (now !== snapshots.get(session.sessionId)) return await invalidModel('joint keyframes changed during solve')
+  }
   const posesPath = `${outDir}/colmap.poses.json`
-  await fs.writeFile(posesPath, JSON.stringify(buildJointPosesJson(images, lenses), null, 2))
+  await writeWhole(posesPath, JSON.stringify(buildJointPosesJson(images, lenses), null, 2))
 
   return await finishJoint(manifestPath, {
     ...soFar,
@@ -675,7 +703,7 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
     posesPath: 'colmap.poses.json',
     registeredImages: images.length,
     pointCount,
-    ...(pointCount > 0 ? { meanReprojectionErrorPx: reprojectionSum / pointCount } : {}),
+    ...(meanReprojectionErrorPx !== null ? { meanReprojectionErrorPx } : {}),
     models: firstPass
       .map((model) => ({
         images: model.count,

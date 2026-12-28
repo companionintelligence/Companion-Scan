@@ -433,6 +433,26 @@ test('PICO world-space sessions reach the renderer without waiting for a second 
   assert.equal(provider.trackingOnly, false)
 })
 
+test('generic Android WebXR APK starts a pose preview without a separate camera prompt', async () => {
+  reset()
+  Object.assign(globalThis, { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android' } })
+  Object.assign(document, {
+    querySelector: (name: string) => name === 'meta[name="scan-ar-runtime"]' ? { getAttribute: () => 'webxr' } : null,
+  })
+  Object.assign(world.session, { interactionMode: 'world-space', enabledFeatures: ['local', 'viewer'] })
+  const provider = new WebXRProvider()
+  try {
+    await settledWithin(provider.start(canvasWithGl()), 'headset renderer')
+    assert.equal(world.cameraAsked, 0)
+    assert.equal(provider.trackingOnly, true)
+    await assert.rejects(provider.captureFrame(), /Camera images unavailable/)
+  } finally {
+    provider.stop()
+    Reflect.deleteProperty(document, 'querySelector')
+    Reflect.deleteProperty(globalThis, 'Capacitor')
+  }
+})
+
 for (const [mode, failure, preview] of [
   ['world-space', 'NotFoundError', true],
   ['world-space', 'NotAllowedError', false],

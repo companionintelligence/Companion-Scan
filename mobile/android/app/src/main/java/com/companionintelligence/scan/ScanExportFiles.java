@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 final class ScanExportFiles {
     private static final int MAX_BYTES = 32 * 1024 * 1024;
     private static final int CHUNK = 64 * 1024; // Always a whole number of Base64 quartets.
-    private static final Pattern NAME = Pattern.compile("[A-Za-z0-9_-]{1,180}\\.(glb|json)");
+    private static final Pattern NAME = Pattern.compile("[A-Za-z0-9_-]{1,180}\\.(glb|json|geojson|las|svg|ifc|dxf|ply|sog|zip|md)");
     private static final Pattern DIRECTORY = Pattern.compile("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}");
     private static final Pattern DATA = Pattern.compile("[A-Za-z0-9+/]+={0,2}");
     private static final String ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

@@ -42,6 +42,7 @@ The library offers five read tools plus a sixth when photos are enabled and appr
 
 ## When an answer looks wrong
 
+- **No approval alert or a link has expired.** Library approval opens in your browser. Use the same browser profile for the entire connection and choose **Connect library** within five minutes. If you see an expired link, start a fresh connection in ChatGPT. Other pending tabs keep their own approvals. [Browser regression](../../tests/mock-scan-library-consent.spec.ts) · [Timeout and retry tests](../../tests/unit/server/library_login.test.ts)
 - **Only generic labels.** Check the selected connection. The [inventory bridge](CHATGPT_BRIDGE.md) and [evidence export](SCAN_EVIDENCE.md) have their own permissions. Library access is a separate sign-in.
 - **No photo tool.** Verify that the operator offers photos and that the account holder opted in. Reconnect to change the choice. An empty list of frames can also mean that a walk has no linked images.
 - **No positions or distances.** Check for a tracking warning. After a tracking change, raw tags may no longer share a measured frame. See [reviewed landmarks](#compare-two-reviewed-landmarks) before comparing visits.
