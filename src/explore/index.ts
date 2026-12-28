@@ -37,6 +37,7 @@ function button(text: string, fn: () => void, active?: boolean) {
 const layers = {
   room: '3D room',
   points: 'Point cloud',
+  fusion: 'Fused depth',
   video: 'NeRF tour',
   live: 'Look around',
   plan: 'Floor plan',
@@ -105,6 +106,7 @@ function setBundle(s: Space, bytes: ArrayBuffer) {
 }
 function canShow(s: Space, k: Mode) {
   if (k === 'plan') return true
+  if (k === 'fusion') return !s.path && s.bundle?.scenes.fusion !== undefined
   if (!s.path) {
     if (!s.bundle) return k === 'room' && !!(s.source || s.file)
     if (k === 'live') return !!s.bundle.hasField
@@ -119,6 +121,7 @@ let release: (() => void) | undefined
 let pending: AbortController | undefined
 let lastCamera: Parameters<typeof locateCamera>[0] | undefined
 let detailField = false
+let showSamples = true
 let direct = false,
   stillNumber = 0
 let mode: Mode = 'room',
@@ -130,7 +133,7 @@ let mode: Mode = 'room',
   openRoof = false,
   section: Section = 'open'
 // Reveal the selected ceiling without changing the user's normal cutaway preference.
-const roofHidden = () => mode === 'room' && openRoof && selected?.tag !== 'CEILING'
+const roofHidden = () => (mode === 'room' || mode === 'fusion') && openRoof && selected?.tag !== 'CEILING'
 const facts = (s: Space) =>
   [
     s.bundle?.scale === 'relative'
@@ -356,7 +359,7 @@ function choose(a?: Anchor) {
   if (mode === 'points' && room.height && a?.tag === 'CEILING') section = 'ceiling'
   else if (section === 'ceiling' && a?.tag !== 'CEILING') section = 'open'
   if (scene) {
-    if (mode === 'room') scene.cut(frontCut, roofHidden())
+    if (mode === 'room' || mode === 'fusion') scene.cut(frontCut, roofHidden())
     scene.section(section)
     scene.select(a)
     if (section === 'ceiling') scene.reset(true)
@@ -452,8 +455,8 @@ function viewControls() {
   controls.replaceChildren()
   const s = room
   if (!s) return
-  if (mode === 'room' || mode === 'points' || mode === 'bounds') {
-    if (mode === 'room') {
+  if (mode === 'room' || mode === 'points' || mode === 'bounds' || mode === 'fusion') {
+    if (mode === 'room' || mode === 'fusion') {
       const style = element('select')
       style.setAttribute('aria-label', 'Surface style')
       style.add(new Option('Original', 'original'))
@@ -489,8 +492,15 @@ function viewControls() {
       button('Top', () => scene?.reset(true)),
       reset,
     )
-    if (mode === 'room' && (s.joint || s.bundle)) {
-      if (s.bundle?.reconstructed && s.height)
+    if (mode === 'fusion' && s.bundle?.pointCount) {
+      controls.append(button('Show samples', () => {
+        showSamples = !showSamples
+        scene?.showSamples(showSamples)
+        viewControls()
+      }, showSamples))
+    }
+    if ((mode === 'room' && (s.joint || s.bundle)) || mode === 'fusion') {
+      if ((s.bundle?.reconstructed || mode === 'fusion') && s.height)
         controls.append(
           button(
             'Hide ceiling',
@@ -792,9 +802,10 @@ async function view(keepPose = false, planFallback = false) {
       section = 'full'
       viewControls()
     }
-    if (mode === 'room') scene.shade(shading)
+    if (mode === 'room' || mode === 'fusion') scene.shade(shading)
+    scene.showSamples(showSamples)
     scene.size(dots)
-    scene.cut(mode === 'room' && frontCut, roofHidden())
+    scene.cut((mode === 'room' || mode === 'fusion') && frontCut, roofHidden())
     scene.section(section)
     scene.select(selected)
     if (section === 'ceiling') scene.reset(true)
@@ -815,7 +826,9 @@ async function view(keepPose = false, planFallback = false) {
           ? 'No trained NeRF in this file. ' + (s.file && b.fieldNote ? b.fieldNote + ' ' : '')
           : ''
       hint.textContent =
-        (mode === 'points'
+        (mode === 'fusion'
+          ? 'Surface estimated from overlapping depth samples. Check gaps against the point cloud. '
+          : mode === 'points'
           ? b.pointCount.toLocaleString() +
             (b.pointCount === 1 ? ' point. ' : ' points. ') +
             (b.pointSource ? 'Source · ' + b.pointSource + '. ' : '')

@@ -8,7 +8,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { outline, type Space, type Anchor } from './model'
 
 export type Shading = 'original' | 'clay' | 'wire'
-export type Style = 'room' | 'points' | 'bounds'
+export type Style = 'fusion' | 'room' | 'points' | 'bounds'
 export type Section = 'open' | 'full' | 'ceiling'
 const vector = (xyz: number[]) => new T.Vector3().fromArray(xyz)
 
@@ -148,6 +148,7 @@ export class Scene {
   private clipped = false
   private wallCuts: NonNullable<ReturnType<typeof roomCutaway>>[] = []
   private roof?: T.Plane
+  private samples?: T.Group
   private pickAt = new T.Vector2()
   private floor = 0
   private view: T.Object3D | null = null
@@ -293,8 +294,26 @@ export class Scene {
         box.getSize(this.extent)
       }
     }
+    const points = this.space.bundle?.scenes.points
+    if (style === 'fusion' && points !== undefined && points !== layer) {
+      // Preserve the same sparse returns at depth discontinuities where no
+      // triangle can be justified. Never change the source cloud itself.
+      this.samples = gltf.scenes[points]
+      this.samples.traverse(o => {
+        if (o instanceof T.Points && o.material instanceof T.PointsMaterial) {
+          o.material.size = 2
+          o.material.sizeAttenuation = false
+        } else if (o instanceof T.Mesh || o instanceof T.Line) o.visible = false
+      })
+      this.scene.add(this.samples)
+    }
     this.scene.add(model)
     this.resize()
+  }
+  showSamples(visible: boolean) {
+    if (!this.samples) return
+    this.samples.visible = visible
+    this.draw()
   }
   shade(style: Shading) {
     this.sun.visible = style === 'clay'

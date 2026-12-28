@@ -7,7 +7,12 @@ or an arbitrary-scale reconstruction does not qualify.
 
 In **World → Advanced queue → Export one object (GLB)** choose an object
 and geometry source. After recomputing masks, select **Refresh objects**.
-Select **Queue Job** and then **Download object GLB** in the completed job.
+Select **Queue Job** and then **Review object** in the completed job.
+Drag to orbit and switch between Original, Clay and Wireframe. Check the source
+frame, supporting view count and depth coverage. Each asset uses one input
+view even when several sightings support the tag. A different scan, tag,
+engine or basis blocks the preview. Closing it leaves the room unchanged.
+Use **Download object GLB** to save the file.
 See the [editor test](../../tests/mock-editor-inventory.spec.ts) and
 [signed-in server test](../../tests/unit/server/scan_tags.test.ts).
 
