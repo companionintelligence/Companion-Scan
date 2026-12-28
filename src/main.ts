@@ -2459,7 +2459,8 @@ async function main() {
       const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
       // A walk the server took, or the outbox kept, still says so.
       setAutosaveStatus(result.uploadedFilename || result.upload === 'queued-offline' ? autosaveOutcomeText(result, time) : onPhoneLine(autosaveOutcomeText(result, time), keptOnPhone))
-      if (result.upload === 'failed') overlay.setStatus('⚠ Server did not take the scan\n• It is only on this phone', 'sticky')
+      // The sticky line says where the walk is too, so it takes the autosave line's words once the store lost its database.
+      if (result.upload === 'failed') overlay.setStatus(`⚠ Server did not take the scan\n• ${onPhoneLine('It is only on this phone', keptOnPhone)}`, 'sticky')
 
       // Rotate the keyframe session, exactly as manual export does. Autosave
       // used to neither rotate nor finalize, so one server session accumulated

@@ -1001,6 +1001,14 @@ test('once the scan store lost its database, autosave never says the walk is on 
   }
   // An upload that failed says the walk is only on this phone, so it goes through it too. One the server took does not.
   assert.match(body, /result\.uploadedFilename \|\| result\.upload === 'queued-offline' \? autosaveOutcomeText\(result, time\) : onPhoneLine\(autosaveOutcomeText\(result, time\), keptOnPhone\)/)
+  // So does the sticky line a failed upload leaves on the scanner.
+  const sticky = body.match(/if \(result\.upload === 'failed'\) overlay\.setStatus\(`([^`]*)`, 'sticky'\)/)
+  assert.ok(sticky, 'a failed autosave upload leaves a sticky line')
+  const stickyLine = (keptOnPhone: boolean) => sticky[1]!.replaceAll('\\n', '\n')
+    .replace(/\$\{onPhoneLine\('([^']*)', keptOnPhone\)\}/, (_all, line: string) => onPhoneLine(line, keptOnPhone))
+  assert.equal(stickyLine(true), '⚠ Server did not take the scan\n• It is only on this phone')
+  assert.equal(stickyLine(false), "⚠ Server did not take the scan\n• Phone storage is full. This walk isn't kept on the phone.")
+  assert.doesNotMatch(body, /'[^'\n]*It is only on this phone'(?!, keptOnPhone\))/, 'no line says only on this phone without asking the store')
 })
 
 test('an upload kept for a server with sign-in off goes with the token this phone holds there, and with an empty header when it holds none', async () => {
