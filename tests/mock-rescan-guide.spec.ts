@@ -90,7 +90,30 @@ test('review before saving leaves the camera running and does not contact Ask or
   expect(requests).toEqual([])
 })
 
-test('a Guide tap can cross a tracking reset, but cannot cross walks', async ({ page }) => {
+test('a Check tap across a tracking reset cannot start a different guide', { tag: '@rescan-replay' }, async ({ page }) => {
+  await mountDraftHost(page)
+  const actions = await page.evaluate(async () => {
+    const path = '/src/agents/scene-companion.ts'
+    const { mountSceneCompanion } = await import(/* @vite-ignore */ path) as typeof import('../src/agents/scene-companion')
+    let key = 'room/1'
+    const calls: string[] = []
+    const companion = mountSceneCompanion({
+      host: document.body, surface: 'scanner', scope: () => ({ key, walkKey:'room', label:'Room' }),
+      walkLabels: () => ['cabinet'], guiding: () => key === 'room/1',
+      ask: async () => { calls.push('ask'); return { answer: '' } }, onAction: id => calls.push(id),
+    })
+    try {
+      companion.open()
+      const button = document.querySelector<HTMLButtonElement>('.sc-walk-tools [aria-label="Check rescan"]')!
+      key = 'room/2'
+      button.click()
+      return calls
+    } finally { companion.destroy() }
+  })
+  expect(actions).toEqual([])
+})
+
+test('a Guide tap can cross a tracking reset, but cannot cross walks', { tag: '@rescan-replay' }, async ({ page }) => {
   await page.goto('/?onboarding=0')
   const actions = await page.evaluate(async () => {
     const path = '/src/agents/scene-companion.ts'
@@ -532,4 +555,128 @@ test('review an uncertain tag in Things, remove it and undo without losing confi
   await expect(things).toHaveAttribute('aria-label', 'Things, 2')
   await things.tap()
   await expect(check).toContainText('Chair?')
+})
+
+test('a shutter already encoding when the guide starts cannot satisfy the pin', { tag: '@rescan-replay' }, async ({ page }) => {
+  await startArScan(page)
+  // Delay the first JPEG at the CaptureModule boundary. Keep the production
+  // shutter, counter, update and command paths in place. The sighting is scripted.
+  await page.evaluate(async () => {
+    const path = '/src/capture/capture.ts'
+    const { CaptureModule } = await import(/* @vite-ignore */ path) as typeof import('../src/capture/capture')
+    const original = CaptureModule.prototype.capture
+    CaptureModule.prototype.capture = async function (deadline) {
+      const photo = await original.call(this, deadline)
+      document.body.dataset['encoding'] = 'true'
+      await new Promise<void>(resolve => window.addEventListener('release-photo', () => resolve(), { once: true }))
+      CaptureModule.prototype.capture = original
+      return photo
+    }
+  })
+  const sighting = (index: number) => page.evaluate(async captureIndex => {
+    type Hooks = { placeThings(rows: Array<{ label: string, x: number, y: number, z: number, captureIndex: number }>): Promise<boolean> }
+    await (window as unknown as { __playwright_hooks: Hooks }).__playwright_hooks.placeThings(
+      [{ label: 'cabinet', x: 0, y: 1.3, z: -8, captureIndex }])
+  }, index)
+  await sighting(0)
+  await page.locator('#capture-btn').tap()
+  await expect(page.locator('body')).toHaveAttribute('data-encoding', 'true')
+  const chat = page.getByRole('dialog', { name: 'Ask Companion' })
+  const guide = page.getByRole('region', { name: 'Companion guide' })
+  await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
+  await chat.getByRole('textbox', { name: 'Question' }).fill('Rescan the cabinet')
+  await chat.getByRole('button', { name: 'Send question' }).tap()
+  await expect(guide).toContainText('Waiting for a new sighting')
+  await page.evaluate(() => window.dispatchEvent(new Event('release-photo')))
+  await sighting(1)
+  await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
+  await chat.getByRole('button', { name: 'Check rescan' }).tap()
+  // The mock detector can briefly occlude the ring with another tag. Both
+  // outcomes require another photo and neither should confirm this cabinet.
+  await expect(chat.getByRole('log')).toContainText(/Waiting for a new sighting|No ring in view/)
+  await expect(chat.getByRole('log')).not.toContainText('tag is confirmed')
+  await sighting(2)
+  await expect(guide).toContainText('Tag confirmed')
+})
+
+test('Ask pins a cabinet, checks for new evidence and stops locally without ending the walk', { tag: '@rescan-replay' }, async ({ page }, info) => {
+  const requests: string[] = []
+  page.on('request', r => { if (r.url().endsWith('/capture/ask')) requests.push(r.url()) })
+  await startArScan(page)
+  const put = (index: number, count = 1) => page.evaluate(async ({index, count}) => {
+    type Hooks = { placeThings(rows: Array<{ label: string, x: number, y: number, z: number, captureIndex: number }>): Promise<boolean> }
+    return (window as unknown as { __playwright_hooks: Hooks }).__playwright_hooks.placeThings(
+      Array.from({length:count}, (_, i) => ({ label:'cabinet', x:i * 2.5, y:1.3, z:-8, captureIndex:index })))
+  }, {index, count})
+  await put(1)
+  const chat = page.getByRole('dialog', {name:'Ask Companion'})
+  const guide = page.getByRole('region', {name:'Companion guide'})
+  async function send(q:string) {
+    if (!(await chat.isVisible())) await page.locator('.walk-companion').getByRole('button',{name:'Ask Companion'}).tap()
+    await chat.getByRole('textbox', {name:'Question'}).fill(q)
+    await chat.getByRole('button', {name:'Send question'}).tap()
+  }
+  await expect(page.locator('#things-btn')).toHaveAttribute('aria-label','Things, 1')
+  await send('Could you please rescan the cabinet?')
+  await expect(guide).toContainText('Waiting for a new sighting')
+  await expect(page.locator('.fp-ar.is-companion-match[aria-label="cabinet"]')).toHaveCount(1)
+  await page.screenshot({path:info.outputPath('cabinet-wait.png')})
+  await page.locator('.walk-companion').getByRole('button',{name:'Ask Companion'}).tap()
+  await chat.getByRole('button',{name:'Check rescan'}).tap()
+  await expect(chat).toContainText('Waiting for a new sighting')
+  await put(2)
+  await expect(guide).toContainText('Tag confirmed')
+  await send('Did you get the cabinet?')
+  await expect(chat).toContainText('dimensions are still unverified')
+  await page.screenshot({path:info.outputPath('cabinet-answer.png')})
+  await send('Stop guiding')
+  await expect(chat).toBeHidden()
+  await expect(guide).toBeHidden()
+  await expect(page.locator('.is-companion-match')).toHaveCount(0)
+  await put(3, 2)
+  await expect(page.locator('#things-btn')).toHaveAttribute('aria-label','Things, 2')
+  await send('Rescan my cabinet')
+  await expect(chat).toContainText('2 matching tags')
+  await expect(guide).toBeHidden()
+  await expect(chat.getByRole('button',{name:'Show matches'})).toBeVisible()
+  await page.screenshot({path:info.outputPath('cabinet-pick.png')})
+  await chat.getByRole('button',{name:'Show matches'}).tap()
+  await guide.getByRole('button',{name:'List'}).tap()
+  const menu = page.getByRole('button',{name:'More for Cabinet'})
+  await expect(menu).toHaveCount(2)
+  await menu.last().tap()
+  await page.getByText('Rescan this one', {exact:true}).filter({visible:true}).last().tap()
+  await expect(guide).toContainText('Waiting for a new sighting')
+  await expect(page.locator('.fp-ar.is-companion-match[aria-label="cabinet"]')).toHaveCount(1)
+  await page.screenshot({path:info.outputPath('cabinet-single.png')})
+  expect(requests).toEqual([])
+})
+
+test('a stalled turn releases the composer, preserves the question and cannot act after timeout', { tag: '@rescan-replay' }, async ({page}) => {
+  await mountDraftHost(page)
+  await page.clock.install()
+  await page.evaluate(async () => {
+    const path = '/src/agents/scene-companion.ts'
+    const { mountSceneCompanion } = await import(/* @vite-ignore */ path) as typeof import('../src/agents/scene-companion')
+    const companion = mountSceneCompanion({
+      host:document.body, surface:'scanner', scope:() => ({key:'a', label:'Local test'}),
+      ask: (_, __, signal) => new Promise(resolve => {
+        signal.addEventListener('abort', () => {
+          document.body.dataset['cancelled'] = 'yes'
+          resolve({answer:'Should never arrive',local:true, cameraAction:'find:cup'})
+        })
+      }),
+      onAction: () => { document.body.dataset['acted'] = 'yes' },
+    })
+    companion.open('Are there any cups?')
+    document.querySelector('form')!.requestSubmit()
+  })
+  await page.clock.fastForward(6000)
+  await expect(page.getByRole('status')).toContainText('Waiting for Companion')
+  await page.clock.fastForward(40000)
+  await expect(page.getByRole('status')).toContainText('Answer timed out')
+  await expect(page.getByRole('textbox')).toHaveValue('Are there any cups?')
+  await expect(page.locator('body')).toHaveAttribute('data-cancelled','yes')
+  await expect(page.locator('body')).not.toHaveAttribute('data-acted','yes')
+  await expect(page.getByRole('log')).not.toContainText('Should never arrive')
 })

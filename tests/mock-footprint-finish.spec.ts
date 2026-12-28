@@ -26,7 +26,7 @@ test.use({
 
 interface Hooks {
   holdCamera(held: { lighting?: string, verdict?: string } | null): void
-  placeThings(things: Array<{ label: string, x: number, y: number, z: number, confidence?: number, fallback?: boolean }>): Promise<boolean>
+  placeThings(things: Array<{ label: string, x: number, y: number, z: number, confidence?: number, fallback?: boolean, captureIndex?: number }>): Promise<boolean>
 }
 
 const shot = (page: Page, name: string) => page.screenshot({ path: test.info().outputPath(`${name}.png`), animations: 'disabled' })
@@ -359,7 +359,91 @@ test.describe('Finish, saving and sending', () => {
     expect(uploads).toBe(0)
   })
 
-  test('A17d: saved with no connection into a room the place has, Open Kitchen opens the room\'s page', async ({ page }) => {
+  test('a pinned cabinet stays distinct through an offline save, reload and GLB replay', { tag: '@rescan-replay' }, async ({ page }) => {
+    await places(page, [placeOf('home', 'Home', [{ areaId: 'kitchen', name: 'Kitchen' }])])
+    await remember(page, 'home')
+    await startArScan(page)
+    await skipCalibration(page)
+    const observe = (left: number, right: number) => place(page, [left, right].map((captureIndex, i) =>
+      ({ label: 'cabinet', x: i * 2.5, y: 1.3, z: -8, captureIndex })))
+    await observe(1, 1)
+    const chat = page.getByRole('dialog', { name: 'Ask Companion' })
+    const guide = page.getByRole('region', { name: 'Companion guide' })
+    const ask = async (question: string) => {
+      await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
+      await chat.getByRole('textbox', { name: 'Question' }).fill(question)
+      await chat.getByRole('button', { name: 'Send question' }).tap()
+    }
+    await ask('Rescan the cabinet')
+    await expect(chat).toContainText('2 matching tags')
+    await chat.getByRole('button', { name: 'Show matches' }).tap()
+    await guide.getByRole('button', { name: 'List' }).tap()
+    await page.getByRole('button', { name: 'More for Cabinet' }).last().tap()
+    await page.getByText('Rescan this one', { exact: true }).filter({ visible: true }).last().tap()
+    await expect(guide).toContainText('Waiting for a new sighting')
+    // The WebKit camera HUD redraw can follow the guide text by one frame.
+    const ring = page.locator('.fp-ar.is-companion-match[aria-label="cabinet"]')
+    await expect(ring).toHaveCount(1)
+    const selected = await ring.getAttribute('data-key')
+    expect(selected).toMatch(/^cabinet:[01]$/)
+    const left = selected === 'cabinet:0'
+    await observe(left ? 1 : 2, left ? 2 : 1)
+    await ask('Did you get it?')
+    await expect(chat).toContainText('Waiting for a new sighting')
+    await observe(left ? 3 : 2, left ? 2 : 3)
+    await expect(guide).toContainText('Tag confirmed')
+    await chat.getByRole('button', { name: 'Check rescan' }).tap()
+    await expect(chat).toContainText('dimensions are still unverified')
+    await shot(page, 'cabinet-verified')
+    await chat.getByRole('textbox', { name: 'Question' }).fill('Stop guiding')
+    await chat.getByRole('button', { name: 'Send question' }).tap()
+    await expect(chat).toBeHidden()
+    const sheet = await openFinish(page)
+    await sheet.getByLabel('Room name').fill('Kitchen')
+    await page.context().setOffline(true)
+    await saveFrom(sheet)
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText('Saved on this phone', { timeout: 30_000 })
+    await expect(sheet.locator('.fp-sheet-actions button')).toHaveText(['Open Kitchen'])
+    await shot(page, 'cabinet-offline')
+    await page.route('**/upload-scan', route => route.abort())
+    await page.context().setOffline(false)
+    await sheet.locator('.fp-sheet-actions button').click()
+    await expect(page.locator('#room-page-title')).toHaveText('Kitchen', { timeout: 30_000 })
+    // Reopen the actual outbox, then check the binary export and sidecar independently.
+    const saved = await page.evaluate(async module => {
+      const { indexedDbOutboxStore } = await import(/* @vite-ignore */ module) as typeof import('../src/capture/scan-outbox-page.ts')
+      const outbox = indexedDbOutboxStore(indexedDB)
+      const rows = (await outbox.list()).filter(row => !row.autoSaved)
+      if (rows.length !== 1) throw Error('Expected one retained walk')
+      const body = await outbox.body(rows[0]!.localId)
+      if (!body) throw Error('Missing export')
+      const binary = body.glb
+      const size = new DataView(binary.buffer, binary.byteOffset, binary.byteLength).getUint32(12, true)
+      const json = JSON.parse(new TextDecoder().decode(binary.subarray(20, 20 + size)))
+      const nodes = (json.nodes as Array<{extras?: Record<string, unknown>}>)
+        .flatMap(node => node.extras?.['label'] === 'cabinet' ? [node.extras] : [])
+      return { nodes, detections: JSON.parse(body.metadata).detections as Array<{objectId: string, captureIndex: number, worldPos: {x: number}}> }
+    }, '/src/capture/scan-outbox-page.ts')
+    expect(saved.nodes).toHaveLength(2)
+    expect(new Set(saved.detections.map(d => d.objectId)).size).toBe(2)
+    for (const d of saved.detections) {
+      expect(d.captureIndex).toBe((d.worldPos.x === 0) === left ? 3 : 2)
+      expect(saved.nodes.find(row => row['objectId'] === d.objectId))
+        .toMatchObject({ captureIndex: d.captureIndex, dimensionsEstimated: true })
+    }
+    const uploads: Buffer[] = []
+    await page.unroute('**/upload-scan')
+    await page.route('**/upload-scan', route => {
+      uploads.push(route.request().postDataBuffer()!)
+      return route.fulfill({ json: { filename: 'room-scan-cabinets.glb' } })
+    })
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect.poll(() => walksKept(page), { timeout: 15_000 }).toBe(0)
+    expect(uploads).toHaveLength(1)
+    expect(metadataOf(uploads[0]!)['detections']).toEqual(saved.detections)
+  })
+
+  test('A17d: saved with no connection into a room the place has, Open Kitchen opens the room\'s page', { tag: '@rescan-replay' }, async ({ page }) => {
     await places(page, [placeOf('home', 'Home', [{ areaId: 'kitchen', name: 'Kitchen' }])])
     await remember(page, 'home')
     await startArScan(page)

@@ -49,7 +49,7 @@ export function registeredDepth(depth, mask) {
   return packed
 }
 
-export async function confirm(page, folder, room, input, rows, registered, recover = false) {
+export async function confirm(page, folder, room, input, rows, registered, recover = false, upper = false) {
   const { seed, view, key, walls } = input
   const run = seed.arRunId
   const source = rescanPatches(walls, [{ ...seed, requested: 1 }], 0, run, 1, seed.pose)
@@ -146,6 +146,7 @@ export async function confirm(page, folder, room, input, rows, registered, recov
     followUp = { ...result, inspection: retry.counts, offsetM: -0.45 }
   }
   let recovery
+  let upperRecovery
   if (recover && followUp && !followUp.done) {
     // Add the newly available opening polygons after replaying the unchanged
     // registered branch. The guide sees only measured planes and past receipts.
@@ -181,7 +182,38 @@ export async function confirm(page, folder, room, input, rows, registered, recov
         reason: revised.detail, offer: offer.detail, originalPoint: target,
         candidate, inspection:capture.counts, outcome,
       }
-    } else recovery = { mode:'abstained', reason:revised.detail, title:offer.title, detail:offer.detail }
+    } else {
+      recovery = { mode:'abstained', reason:revised.detail, title:offer.title, detail:offer.detail }
+      if (upper && !candidate) {
+        // Keep the last pan's location and heading. Tilt to 30 degrees above
+        // horizontal in every unresolved room. The renderer and inspector
+        // have no say in which point (if any) the scanner proposes.
+        const tilt = new Quaternion().setFromAxisAngle(up,Math.PI).multiply(opposite.rotation)
+        const pitch = Math.asin(new Vector3(0,0,-1).applyQuaternion(tilt).y)
+        tilt.multiply(new Quaternion().setFromAxisAngle(new Vector3(1,0,0),Math.PI/6-pitch))
+        const look = await frame(opposite.position,tilt,7)
+        const control = await present('upper',look)
+        assert(!control.done && !control.pinned && !control.evidence)
+        await writeFile(join(folder,'upper.json'),JSON.stringify({...look.row,file:'upper.jpg'},null,2)+'\n')
+        const choice = await page.evaluate(() => window.reviseMap([],true))
+        await page.screenshot({path:join(folder,'upper-offer.png')})
+        assert(!choice.done)
+        const spot = choice.patch
+        upperRecovery = { mode:'abstained', pitchDeg:30, control, offer:choice.detail }
+        if (spot?.nearby) {
+          assert(spot.run===patch.run && spot.epoch===patch.epoch && spot.key!==key)
+          assert.equal(!!spot.otherWall,spot.planeId!==patch.planeId)
+          assert(spot.since>=look.row.index+1)
+          const lookAt = new Matrix4().lookAt(opposite.position,new Vector3().copy(spot.point),up)
+          const shot = await frame(opposite.position,new Quaternion().setFromRotationMatrix(lookAt),8,spot.point)
+          assert(shot.hit && shot.packed)
+          const outcome = await present('upper-recovery',shot)
+          if (outcome.done) assert(outcome.evidence==='depth' && outcome.state==='support')
+          await writeFile(join(folder,'upper-recovery.json'),JSON.stringify({...shot.row,file:'upper-recovery.jpg'},null,2)+'\n')
+          upperRecovery = {...upperRecovery,mode:'new-spot',originalPoint:target,candidate:spot,inspection:shot.counts,outcome}
+        }
+      }
+    }
   }
   await writeFile(join(folder, 'first.jpg'), first.bytes)
   await writeFile(
@@ -214,5 +246,6 @@ export async function confirm(page, folder, room, input, rows, registered, recov
     bothSupported: first.counts.matched >= 20 && next.counts.matched >= 20,
     ...(registered ? { followUp } : {}),
     ...(recover ? { recovery } : {}),
+    ...(upperRecovery ? { upperRecovery } : {}),
   }
 }

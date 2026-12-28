@@ -109,6 +109,20 @@ export default defineConfig({
       },
     },
 
+    // Network loss in WebKit can interrupt even a local FileReader. Exercise
+    // a full rescan and reload without granting a real camera or using a phone.
+    {
+      name: 'webkit-rescan',
+      testMatch: /mock-(?:footprint-finish|rescan-guide)\.spec\.ts/,
+      grep: /@rescan-replay/,
+      use: {
+        ...devices['iPhone 15'],
+        baseURL: BASE_URL,
+        ignoreHTTPSErrors: true,
+        serviceWorkers: 'block',
+      },
+    },
+
     // ── Desktop Safari simulation (default, no device needed) ──────────────
     {
       name: 'webkit-desktop',
