@@ -165,3 +165,14 @@ test('pointing at a different tag overrides a former guide ring, an explicit sel
   assert(ask({action:'pin',point:'selection'}, aim).applyGuide?.())
   assert.deepEqual(view()?.keys,[right.key])
 })
+
+test('pointed checks and skips require a target even after confirming the pinned cabinet', () => {
+  const {ask, sample, left, status} = kitchen()
+  assert(ask({action:'pin', name:'cabinet'}, {selectedKey:left.key}).applyGuide?.())
+  left.observedIndex = 12
+  assert.match(status(), /tag is confirmed/)
+  sample.visibleFocus = new Set()
+  assert.match(ask({action:'status', pointed:true}).answer, /isn’t the pinned tag/)
+  assert(!ask({action:'skip', pointed:true, name:'cabinet'}).applyGuide)
+  assert.match(status(), /tag is confirmed/)
+})

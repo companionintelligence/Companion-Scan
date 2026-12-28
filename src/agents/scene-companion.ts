@@ -461,9 +461,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     const ok = await onSighting(citation, view, controller.signal).catch(() => false)
     if (controller.signal.aborted || !log.contains(entry)) return
     checking = undefined
-    status.textContent = ok ? '' : view === 'pair'
-      ? 'Sighting unavailable. Clear Find, show both scans and their labels, then retry.'
-      : 'Sighting unavailable. Check your access and visible scans, then ask again.'
+    status.textContent = ok ? '' : 'Sighting unavailable. Check your access and visible scans, then ask again.'
     if (ok) close()
     else status.scrollIntoView({ block: 'nearest' })
   }

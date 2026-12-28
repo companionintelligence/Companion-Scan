@@ -76,7 +76,7 @@ export function prepareRescan(intent: RescanIntent, pointing: Pointing, read: ()
       return { answer: 'That isn’t the current target. Point at it and ask me to rescan it first.' }
     }
     const pointingAt = pointing.centeredKey ?? pointing.selectedKey
-    if ('pointed' in intent && intent.pointed && pointingAt && view.target?.mode === 'check' && !view.target.keys.includes(pointingAt)) {
+    if ('pointed' in intent && intent.pointed && view.target?.mode === 'check' && (!pointingAt || !view.target.keys.includes(pointingAt))) {
       return { answer: 'That isn’t the pinned tag. Say “Did you get it?” for the pinned one, or “Rescan this one” to switch.' }
     }
     const marked = active.markedSpot()
