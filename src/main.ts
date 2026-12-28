@@ -3219,7 +3219,9 @@ async function main() {
     ended.notKept = sending.notKept
     if (review?.invalid || (review && outcome === 'empty')) return recheck()
     if (review?.receipt) ended.syncPointStatus = review.receipt
-    await showOutcome(ended, outcome)
+    // A save the scan store refused because its database is gone and won't open again failed on this phone, before the
+    // server was asked, so the sheet says so instead of naming the server.
+    await showOutcome(ended, outcome, outcome === 'failed' && store.lostDatabase ? 'storage' : undefined)
   }
 
   /** What a save needs once it has ended: the sheet, the name, the server and the walk's end once it began. */

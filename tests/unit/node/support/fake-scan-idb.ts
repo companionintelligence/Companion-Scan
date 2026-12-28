@@ -3,8 +3,8 @@
  * stores it creates, requests that take effect when they are made and report on a later task, transactions that commit
  * once every request has reported and undo their writes if one fails, and records copied in and out so no store can
  * reach another's objects. The same shape as the one in wp-store-erase.test.ts and wp-ar-run-reload.test.ts, without the
- * holds and injected failures those use to reach interleavings between two tabs: the tests that use this one ask only
- * what was written.
+ * holds and injected failures those use to reach interleavings between two tabs: the tests that use this one ask what
+ * was written and what the store does once the browser closes or deletes its database (`lose`, `refuseOpens`).
  *
  * Not a test file: it has no `.test.ts` name, so no runner collects it.
  */
@@ -36,11 +36,20 @@ export interface FakeScanIdb {
   factory: unknown
   /** Copies of the rows now in an object store, for checking what was written. */
   rows(storeName: string): Row[]
+  /**
+   * The browser closing the open connection itself, as it does when the storage under it fails: `close` fires. That
+   * connection refuses every transaction from then on. With `deleted` the database goes too, as DevTools' Delete
+   * database does, so the next open makes it anew.
+   */
+  lose(options?: { deleted?: boolean }): void
+  /** While true, every open fails, as one does while the storage is still failing. */
+  refuseOpens: boolean
 }
 
 export function fakeScanIdb(): FakeScanIdb {
   const stores = new Map<string, Map<unknown, Row>>()
   for (const name of Object.keys(KEY_PATHS)) stores.set(name, new Map())
+  const state = { refuseOpens: false }
 
   function settle(tx: FakeTx): void {
     if (tx.state !== 'active' || tx.pending > 0) return
@@ -144,26 +153,39 @@ export function fakeScanIdb(): FakeScanIdb {
     return req
   }
 
-  const database = {
-    objectStoreNames: { contains: (name: string) => stores.has(name) },
-    createObjectStore: (name: string) => {
-      if (!stores.has(name)) stores.set(name, new Map())
-      return {}
-    },
-    transaction: () => {
-      const tx: FakeTx = {
-        pending: 0,
-        state: 'active',
-        undo: [],
-        error: null,
-        oncomplete: null,
-        onabort: null,
-        objectStore: (name: string) => storeOf(tx, name),
-      }
-      settle(tx)
-      return tx
-    },
-    close: () => {},
+  /** One connection: its own `closed`, the database's stores. */
+  const connect = () => {
+    const connection = {
+      closed: false,
+      onclose: null as (() => void) | null,
+      objectStoreNames: { contains: (name: string) => stores.has(name) },
+      createObjectStore: (name: string) => {
+        if (!stores.has(name)) stores.set(name, new Map())
+        return {}
+      },
+      transaction: () => {
+        // As a real connection does once it is closing.
+        if (connection.closed) throw new DOMException('The database connection is closing.', 'InvalidStateError')
+        return newTransaction()
+      },
+      close: () => { connection.closed = true },
+    }
+    return connection
+  }
+  let current = connect()
+
+  function newTransaction(): FakeTx {
+    const tx: FakeTx = {
+      pending: 0,
+      state: 'active',
+      undo: [],
+      error: null,
+      oncomplete: null,
+      onabort: null,
+      objectStore: (name: string) => storeOf(tx, name),
+    }
+    settle(tx)
+    return tx
   }
 
   return {
@@ -171,7 +193,13 @@ export function fakeScanIdb(): FakeScanIdb {
       open: (): FakeRequest => {
         const req: FakeRequest = { result: undefined, error: null, onsuccess: null, onerror: null, onupgradeneeded: null }
         setTimeout(() => {
-          req.result = database
+          if (state.refuseOpens) {
+            req.error = new DOMException('Internal error opening backing store for indexedDB.open.', 'UnknownError')
+            req.onerror?.()
+            return
+          }
+          if (current.closed) current = connect()
+          req.result = current
           req.onupgradeneeded?.()
           req.onsuccess?.()
         }, 0)
@@ -179,5 +207,12 @@ export function fakeScanIdb(): FakeScanIdb {
       },
     },
     rows: (name: string) => [...(stores.get(name)?.values() ?? [])].map((row) => structuredClone(row)),
+    lose: (options = {}) => {
+      if (options.deleted) stores.clear()
+      current.closed = true
+      current.onclose?.()
+    },
+    get refuseOpens() { return state.refuseOpens },
+    set refuseOpens(on: boolean) { state.refuseOpens = on },
   }
 }
