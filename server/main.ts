@@ -7138,6 +7138,9 @@ async function exportSourceRevision(world: WorldProject, includeLayers: boolean)
     world.patchRevision, world.things, world.thingObservations, includeLayers,
     world.jobs.filter(j => j.type === 'sensenova-vision' && j.status === 'completed').map(j => j.jobId),
   ]))
+  // Each scan's node is named as the scan goes by (exportScanName), which can be its room's name: renaming the room
+  // makes a built export stale, as renaming the scan does.
+  const areas = world.projectId ? await placeAreasOf(world.projectId) : null
   for (const scan of world.scans) {
     if (!safeScanName(scan.filename) || !scan.filename.endsWith('.glb') || whatOfScanIsBeingDeleted(scan)) return null
     const base = SCANS_DIR + '/' + scan.filename.slice(0, -4)
@@ -7154,7 +7157,7 @@ async function exportSourceRevision(world: WorldProject, includeLayers: boolean)
     const meta = await readScanSidecar(scan.filename)
     if ((stamps[1] && !meta) || !belongsToWorldProject(world.projectId ?? null, scanProjectId(meta ?? {}))) return null
     hash.update(JSON.stringify([scan.scanId, scan.filename, scan.name, scan.capturedAt, scan.localToWorld, scan.areaId,
-      scan.sessionId, scan.scaleMode, scan.scaleKind, stamps]))
+      scan.sessionId, scan.scaleMode, scan.scaleKind, stamps, exportScanName(scan, world, areas)]))
   }
   return hash.digest('hex')
 }

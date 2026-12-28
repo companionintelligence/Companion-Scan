@@ -1131,8 +1131,8 @@ class HeadsetWorldEditor {
     // room here, as the editor leaves it out until someone turns it on.
     hideDepthLayer(gltf.scene)
     root.add(gltf.scene)
-    // Its switch, when the scan has one, is among the scan layers' (./xr-scan-layers.ts).
-    this.layers.addPhonePoints(scan, gltf.scene)
+    // Its switch, when the scan has one, is among the scan layers' (./xr-scan-layers.ts), under the same name as its others.
+    this.layers.addPhonePoints({ ...scan, name }, gltf.scene)
     this.roots.set(scan.scanId, root)
     this.editBoxes(scan.scanId, root)
   }
