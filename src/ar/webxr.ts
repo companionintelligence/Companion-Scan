@@ -68,7 +68,7 @@ import {
   type PendingCapture,
 } from './provider-plumbing.ts'
 import { CameraFrameFeed, unsupportedCameraFeed, type CameraFrame, type CameraFrameOptions, type CameraFrameSubscription } from './camera-frame-feed.ts'
-import { isPicoHeadset } from '../shared/pico.ts'
+import { headsetImportsOnly, isPicoHeadset } from '../shared/pico.ts'
 import { CameraImageReader } from './webxr-camera-image.ts'
 import { intrinsicsFromProjection, intrinsicsProblem } from './fiducial/tag-pose.ts'
 import { XrSessionPanel, shouldShowSessionPanel } from './xr-session-panel.ts'
@@ -326,9 +326,9 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     // contend for the camera.
     const granted = this.liveSession()
     const ownPicture = cameraImageGranted(granted)
-    // PICO Browser can leave a second getUserMedia prompt behind the immersive display indefinitely.
-    // Render the session immediately. Keep its own camera when granted and any scene features it supplies.
-    this._trackingOnly = !ownPicture && granted.interactionMode === 'world-space' && isPicoHeadset(navigator.userAgent)
+    // A second camera prompt can hang behind the immersive display. The dedicated headset APK
+    // may hide its brand. Preserve any XR images granted by the session, otherwise preview poses.
+    this._trackingOnly = !ownPicture && granted.interactionMode === 'world-space' && headsetImportsOnly()
     if (!ownPicture && !this._trackingOnly) {
       const camera = await this.openCompanionCamera(granted)
       this.liveSession(granted)
@@ -760,10 +760,13 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     // released the session before its GPU resources are torn down — end()'s
     // rejection (e.g. a session already ending elsewhere) is swallowed since
     // teardown should proceed regardless of how it settles.
-    const endPromise = this.session?.end().catch(() => {})
+    // A runtime can dispatch 'end' synchronously inside end(). Detach the
+    // session first so that event cannot start teardown again.
+    const session = this.session
+    this.session = null
+    const endPromise = session?.end().catch(() => {})
     if (endPromise) void endPromise.then(() => renderer?.dispose())
     else renderer?.dispose()
-    this.session = null
     this._trackingOnly = false
     this.hitTestSources = []
     this.hitTestGridState = 'idle'

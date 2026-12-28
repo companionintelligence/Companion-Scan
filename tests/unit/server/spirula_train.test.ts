@@ -23,6 +23,7 @@ import {
 } from '../../../server/splat/spirula_train.ts'
 import { DEFAULT_MAX_SPLATS } from '../../../server/splat/splat_train.ts'
 import { assertStringIncludes } from './assert.ts'
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 import { makeTempDir, readBytes } from '../../../server/fs_util.ts'
@@ -190,6 +191,7 @@ async function writeTinySession(sessionDir: string, colmapCloud?: Uint8Array): P
   if (!colmapCloud) return
   await fs.writeFile(`${sessionDir}/colmap.point-cloud.ply`, colmapCloud)
   await fs.writeFile(`${sessionDir}/colmap.poses.json`, JSON.stringify({
+      seedSha256: createHash('sha256').update(colmapCloud).digest('hex'),
       frames: [{ file: 'kf-00000.jpg', cameraToWorld: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]] }],
     }))
 }
