@@ -983,14 +983,14 @@ test('the room\'s name typed into an empty Name is saved as the scan\'s own, onc
   assert.equal(sent.objectUndo.newest()?.what, UNDO_COPY.scanName)
 })
 
-test('Undo of the first name saved for a scan puts back the name it was stored under as none of its own, and a later one as it was', async () => {
+test('Undo of the first name saved for a scan puts back the name it was stored under as none of its own, Undo of a later one as it was', async () => {
   // The server says no name is saved for these photos, stored under the room's name.
   const sent = await scanForm({ ...SENT_READ, own: false }, [], { scans: [SENT], areas: ROOMS })
   await sent.type('name', 'Big kitchen')
   assert.equal(sent.objectUndo.newest()?.what, UNDO_COPY.scanName)
   await sent.objectUndo.newest()!.back!()
   assert.deepEqual(sent.putBacks.at(-1), ['home', 's2', 'name', 'Kitchen', 'Big kitchen', false])
-  // Renamed again, the name it had was one a person saved, and Undo puts it back as one. So do notes.
+  // Renamed again, the name it had was one a person saved. Undo puts it back as one, as it does notes.
   await sent.type('name', 'Kitchen corner')
   await sent.objectUndo.newest()!.back!()
   assert.deepEqual(sent.putBacks.at(-1), ['home', 's2', 'name', 'Big kitchen', 'Kitchen corner', true])

@@ -69,7 +69,7 @@ export function aboutScanName(scan: Pick<ScanManifest, 'scanId' | 'filename' | '
  * ("room-scan-2026-12-16T08-44-33", or "autosave-room-scan-...") is not one. Nor is the session id the server names a scan
  * from a headset, a video or photos by when it came with no name ("sess-photo-20261225-015700-1a2b3c4d", scanNameFor in
  * server/main.ts). Those two stay what the scan is stored under even when a details patch holds them: Undo of a rename in
- * Name and notes saves the name the scan had before, and one sent to a server that takes no `own: false` (nameSaved) is a
+ * Name and notes saves the name the scan had before. One sent to a server that takes no `own: false` (nameSaved) is a
  * plain save. Nor is the name of the room a video, photos or tripod scan is in
  * (`room`): the phone's upload page and tripod send the room's name as the scan's, so a scan sent from them into a room is
  * named after it. Moved to no room or to another room, it goes by that name again. One saved in Name and notes (`saved`,

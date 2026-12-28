@@ -18,7 +18,7 @@ test('a download is named after the scan, or its id when it has no name, as the 
   assert.equal(attachmentDisposition('room-scan-2026-12-23T17-06-01.tagged.glb'), 'attachment; filename="room-scan-2026-12-23T17-06-01.tagged.glb"')
 })
 
-test('two walks of one room with no name typed save under their own file names, and a scan sent with none under its session', () => {
+test('two walks of one room with no name typed save under their own file names, a scan sent with none under its session', () => {
   // Both in Kitchen, each stored under its walk's file name. Named after the room, both would save as Kitchen.tagged.glb.
   const walks = [
     { scanId: 'scan-1798446060000_room-scan-2026-12-28t09-01-00', name: 'room-scan-2026-12-28T09-01-00' },

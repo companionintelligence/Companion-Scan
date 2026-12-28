@@ -131,7 +131,7 @@ test('a first name in the words the scan already holds is stored as a person\'s,
   assertEquals(held.world.editPatches.length, 1)
 })
 
-test('Undo of a first name puts back the name the scan was stored under as none of its own, and the same Undo again is unchanged', async () => {
+test('Undo of a first name puts back the name the scan was stored under as none of its own, the same Undo again is unchanged', async () => {
   // Photos the phone sent into Kitchen, stored under the room's name, renamed by a person and then Undo pressed.
   const held = { world: world() }
   held.world.scans[0] = { ...held.world.scans[0]!, name: 'Kitchen', source: 'photo-ingest' }

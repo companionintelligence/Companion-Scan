@@ -16,7 +16,7 @@
  * room is stored under the room's name, which is not its own until a person saves it (ownScanName, src/world/scan-name.ts), so
  * a name saved for a scan with none saved yet is stored even when it reads as the one the scan holds. Undo of that first name
  * sends the name the scan had before with `own: false`: the patch says the name is not one a person gave, so the scan has
- * none saved again (nameSaved), and the reply's `own` says whether it has.
+ * none saved again (nameSaved). The reply's `own` says whether it has.
  *
  * A scan whose deletion has been asked for is not found here, as GET /worlds/:slug no longer lists it (C-01,
  * server/scan_job_guard.ts). A stored save takes the world's next patch revision (`stampPatchRevision`) and is handed to
@@ -233,7 +233,7 @@ export function registerScanDetailsRoutes(app: Hono, deps: ScanDetailsRouteDeps)
         const current = detailsReply(world, scan)
         const wantName = request.name ?? current.name
         const wantNotes = request.notes === undefined ? current.notes : request.notes
-        // A person's first name for the scan makes it the scan's own, also in the words it already holds, and an Undo of it
+        // A person's first name for the scan makes it the scan's own, also in the words it already holds. An Undo of it
         // (`own: false`) makes it no longer so.
         const wantOwn = request.name === undefined ? current.own : request.own !== false
         if (wantName === current.name && wantNotes === current.notes && wantOwn === current.own) return { kind: 'unchanged', reply: current }

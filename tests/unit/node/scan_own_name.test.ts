@@ -4,7 +4,7 @@
  * A walk's file name ("room-scan-2026-12-16T08-44-33") is not a name of its own. Nor is the session id a scan sent with
  * no name is named by, nor the room's name the phone's upload page and tripod sent with a scan: those scans go by when
  * they were made. A name saved in Name and notes is the scan's own even when it reads as its room's, but a walk's file
- * name or a session's id saved back by Undo is still only what the scan is stored under, and Undo of the first name saved
+ * name or a session's id saved back by Undo is still only what the scan is stored under. Undo of the first name saved
  * leaves the scan with none saved again.
  *
  * viewer.ts runs its DOM code when imported, so node cannot load it. Its functions are taken from the source and run with
@@ -321,7 +321,7 @@ test('Undo of the first name saved for an upload in its room leaves it going by 
   // What the server names it by is what it was before the rename too: the room's, also once it leaves the room.
   assert.equal(memoryScanName(UPLOAD, { name: 'Living room' }, aboutScanName(UPLOAD, undone, PLACE.areas)), 'Living room')
   assert.equal(ownScanName({ ...UPLOAD, areaId: undefined }, aboutScanName({ ...UPLOAD, areaId: undefined }, undone, PLACE.areas)), 'Living room')
-  // A name typed after that is saved again, and Undo of a later rename puts a saved name back as saved.
+  // A name typed after that is saved again. Undo of a later rename puts a saved name back as saved.
   for (const later of [[...undone, detailsPatch(UPLOAD, { name: 'Living room' })], [...undone, detailsPatch(UPLOAD, { name: 'Den' }), detailsPatch(UPLOAD, { name: 'Living room' })]]) {
     WORLD.editPatches = later
     assert.equal(nameSaved(later, UPLOAD), true)
