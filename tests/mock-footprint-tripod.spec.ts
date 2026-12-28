@@ -54,6 +54,8 @@ const scan = (scanId: string, areaId: string | null, detectionCount: number | nu
 })
 
 async function scanServer(page: Page, options: { tripods?: boolean } = {}): Promise<ServerState> {
+  await page.route('**/authenticate/whoami', route => route.fulfill({ status: 404, json: {} }))
+  await page.route('**/authenticate/status', route => route.fulfill({ json: { enabled: false } }))
   const state: ServerState = {
     places: [
       { projectId: 'home', name: 'Home', floors: [], areas: [{ areaId: 'kitchen', name: 'Kitchen', kind: 'room' }], createdAt: 1, updatedAt: 1, revision: 1 },
@@ -313,4 +315,58 @@ test.describe('Tripod', () => {
     await expect(page.locator('#tripod-start')).toHaveAttribute('aria-disabled', 'true')
     await shot(page, 'a27-cant-build')
   })
+})
+
+test('a kept Tripod draft survives sign-out but only its original account can resume it', async ({ page }) => {
+  let user = 'user-a'
+  const state = await scanServer(page)
+  const places = state.places
+  places[0]!.name = 'Room A Private'
+  await page.route('**/authenticate/whoami', route => route.fulfill(user ? { json: { sub: user } } : { status: 401, json: {} }))
+  await page.route('**/authenticate/logout', route => {
+    user = ''
+    state.places = []
+    return route.fulfill({ json: {} })
+  })
+  await openTripod(page)
+  await threeSpots(page)
+  await page.locator('#tripod-room-name').fill('Local mock pantry')
+  await page.goBack()
+  await expect(page.locator('#tripod')).toHaveCount(0)
+  await expect(page.locator('#home-carry-on')).toBeVisible()
+  await page.locator('#home-topbar').getByRole('button', { name: 'Settings' }).click()
+  await page.locator('.fp-page.fp-settings').last().locator('.fp-row-title').getByText('Account', { exact: true }).click()
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect.poll(() => user).toBe('')
+  await expect(page.locator('#home-carry-on')).toHaveCount(0)
+  await page.reload()
+  await expect(page.locator('#start-screen')).toHaveAttribute('data-probe', 'settled')
+  await page.locator('#home-way-tripod').click()
+  await expect(page.getByText(/Reconnect to your Scan server to open Tripod/)).toBeVisible()
+  await expect(page.locator('#tripod')).toHaveCount(0)
+
+  user = 'user-b'
+  await page.reload()
+  await expect(page.locator('#start-screen')).toHaveAttribute('data-probe', 'settled')
+  await expect(page.locator('#home-carry-on')).toHaveCount(0)
+  await page.locator('#home-way-tripod').click()
+  await expect(page.locator('#tripod-start')).toBeVisible()
+  await expect(page.locator('#tripod-room-name')).toHaveCount(0)
+  await expect(page.locator('#tripod')).not.toContainText('Room A Private')
+  await shot(page, 'tripod-other-account')
+
+  state.places = places
+  user = 'user-a'
+  await page.reload()
+  await page.locator('#home-carry-on').click()
+  await expect(page.locator('#tripod-room-name')).toHaveValue('Local mock pantry')
+  await expect(page.locator('#tripod-spots .fp-row')).toHaveCount(3)
+  await shot(page, 'tripod-owner-returned')
+
+  // A stale open tab must never send the private room or photos to a new account.
+  user = 'user-b'
+  await page.locator('#tripod-send').click()
+  await expect(page.locator('#tripod')).toHaveCount(0)
+  await expect(page.getByText(/Sign in with the original account to resume/)).toBeVisible()
+  expect(state.bodies).toHaveLength(0)
 })

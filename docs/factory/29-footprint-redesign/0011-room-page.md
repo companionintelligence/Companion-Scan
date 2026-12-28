@@ -76,8 +76,8 @@ the tap opens the editor on the room's newest scan (`openEditorOn`, `src/main.ts
   Delete scan names one file and checks the latest room before sending the global delete. A pending deletion
   has its own status (`tests/mock-footprint-room.spec.ts`).
 - **States**: offline (no world: the head, the plan and the empty lists' words; the rest says it can't be read now),
-  just saved (Building), not lined up, a room with no scans yet and the light theme (the page follows the phone, as
-  every page does since 0001).
+  signed out (the same, but it says "beta-red asks you to sign in again." with Sign in), just saved (Building), not
+  lined up, a room with no scans yet and the light theme (the page follows the phone, as every page does since 0001).
 - Every id the page sets starts with `room-page-`. Home's rows keep theirs.
 - ADR 0001: no new type, field, config or route. A room is a `PlaceArea` and its scans the `ScanManifest`s with its
   `areaId`; things are the inventory's rows; notes are `ReviewComment`s; jobs are `WorldJob`s.

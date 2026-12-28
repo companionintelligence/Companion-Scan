@@ -18,6 +18,7 @@ export interface CantStartOptions {
   problem: StartProblem
   shell: AppShell
   pico?: {
+    browser?: string
     url: string | null
     open: ((url: string) => Promise<void>) | null
     connect(): void
@@ -39,13 +40,14 @@ export interface CantStartOptions {
 export function openCantStart(doc: Document, options: CantStartOptions, stack: BackStack = backStack()): PageHandle {
   const { problem, pico } = options
   const words = cantStartWords(problem, options.shell, doc.defaultView?.navigator?.platform ?? '')
+  const browser = pico?.browser ?? 'PICO Browser'
   if (pico) {
-    words.title = 'Live tracking unavailable'
+    words.title = problem === 'camera' ? 'Camera access unavailable' : 'Live tracking unavailable'
     words.body = options.shell !== 'android'
       ? 'This browser couldn’t start AR. Choose a recording or explore a simulated room without the camera.'
       : pico.url
-        ? 'The app couldn’t start AR. Try this server in PICO Browser and sign in there to save scans.'
-        : 'The app couldn’t start AR. Connect a Scan server to try PICO Browser, or explore a simulated room without the camera.'
+        ? `Try this server in ${browser}, import a saved recording or explore a simulated room without the camera.`
+        : `Connect a Scan server to try ${browser}, or explore a simulated room without the camera.`
   }
   const heading = h(doc, 'h1', 'fp-t-title', {}, [words.title])
   const button = (id: string, label: string, onClick: () => void, primary = false, icon?: 'rotate-3d' | 'video' | 'images'): HTMLButtonElement => {
@@ -55,14 +57,14 @@ export function openCantStart(doc: Document, options: CantStartOptions, stack: B
   }
 
   const foot: Child[] = []
-  if (problem === 'camera' || problem === 'motion') {
+  if (!pico && (problem === 'camera' || problem === 'motion')) {
     foot.push(
       options.openSettings
         ? button('settings', CANT_START_COPY.openSettings, options.openSettings, true)
         : button('again', CANT_START_COPY.tryAgain, options.tryAgain, true),
       button('other', CANT_START_COPY.uploadInstead, options.otherWays),
     )
-  } else if (problem === 'didnt-start') {
+  } else if (!pico && problem === 'didnt-start') {
     foot.push(
       button('again', CANT_START_COPY.tryAgain, options.tryAgain, true),
       button('tripod', CANT_START_COPY.tripodInstead, options.tripod, false, 'rotate-3d'),
@@ -70,8 +72,9 @@ export function openCantStart(doc: Document, options: CantStartOptions, stack: B
   } else {
     if (pico) {
       const { url, open } = pico
+      if (problem !== 'no-live') foot.push(button('again', CANT_START_COPY.tryAgain, options.tryAgain))
       if (url) {
-        const manual = 'Open this address in PICO Browser: ' + url
+        const manual = `Open this address in ${browser}: ${url}`
         const address = h(doc, 'p', 'fp-t-body', { role: 'status' }, [open ? url : manual])
         address.style.overflowWrap = 'anywhere'
         foot.push(address)

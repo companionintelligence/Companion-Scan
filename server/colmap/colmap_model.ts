@@ -117,13 +117,14 @@ export function colmapCameraModelParamCount(modelId: number): number | null {
  * what it has, rather than walking off into misaligned bytes and inventing
  * plausible-looking focal lengths.
  */
-export function parseCamerasBin(buf: Uint8Array): ColmapCamera[] {
+export function parseCamerasBin(buf: Uint8Array, requireComplete = false): ColmapCamera[] {
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
   let o = 0
   const count = Number(dv.getBigUint64(o, true))
   o += 8
 
   const out: ColmapCamera[] = []
+  const ids = new Set<number>()
   for (let i = 0; i < count; i++) {
     const cameraId = dv.getUint32(o, true)
     o += 4
@@ -143,8 +144,14 @@ export function parseCamerasBin(buf: Uint8Array): ColmapCamera[] {
       o += 8
     }
     const { fx, fy, cx, cy } = model.read(params)
+    if (ids.has(cameraId) || !params.every(Number.isFinite) || fx <= 0 || fy <= 0 ||
+        ![width, height].every(v => Number.isSafeInteger(v) && v > 0)) {
+      throw Error('Invalid COLMAP camera')
+    }
+    ids.add(cameraId)
     out.push({ cameraId, modelId, width, height, fx, fy, cx, cy })
   }
+  if (requireComplete && (out.length !== count || o !== buf.length)) throw Error('Incomplete or unsupported COLMAP camera table')
   return out
 }
 
@@ -180,6 +187,8 @@ export function parseImagesBin(buf: Uint8Array): ColmapImage[] {
   o += 8
 
   const out: ColmapImage[] = []
+  const ids = new Set<number>()
+  const names = new Set<string>()
   for (let i = 0; i < count; i++) {
     const imageId = dv.getInt32(o, true)
     o += 4
@@ -203,7 +212,13 @@ export function parseImagesBin(buf: Uint8Array): ColmapImage[] {
     // COLMAP passes the filesystem path through unchanged.
     const start = o
     while (o < buf.length && buf[o] !== 0) o++
-    const name = new TextDecoder().decode(buf.subarray(start, o))
+    const name = new TextDecoder('utf-8', { fatal: true }).decode(buf.subarray(start, o))
+    if (!name || o === buf.length || ids.has(imageId) || names.has(name) ||
+        !tvec.every(Number.isFinite) || !(Math.abs(Math.hypot(...qvec) - 1) <= 1e-5)) {
+      throw Error('Invalid or duplicate COLMAP image')
+    }
+    ids.add(imageId)
+    names.add(name)
     o++ // consume the NUL
 
     const numPoints2D = Number(dv.getBigUint64(o, true))
@@ -211,12 +226,18 @@ export function parseImagesBin(buf: Uint8Array): ColmapImage[] {
     // (x, y, point3D_id) each. Only whether a point is tied to a 3D point is read: COLMAP writes all ones for "none".
     let observations = 0
     for (let p = 0; p < numPoints2D; p++) {
-      if (dv.getBigUint64(o + 16, true) !== NO_POINT3D) observations++
+      if (dv.getBigUint64(o + 16, true) !== NO_POINT3D) {
+        if (!Number.isFinite(dv.getFloat64(o, true)) || !Number.isFinite(dv.getFloat64(o + 8, true))) {
+          throw Error('Invalid COLMAP observation')
+        }
+        observations++
+      }
       o += 24
     }
 
     out.push({ imageId, qvec, tvec, cameraId, name, observations })
   }
+  if (o !== buf.length) throw Error('Inconsistent COLMAP image count')
   return out
 }
 
@@ -254,11 +275,27 @@ export function parsePoints3DBin(buf: Uint8Array): ColmapPoint3D[] {
     o += 8
     const trackLength = Number(dv.getBigUint64(o, true))
     o += 8
+    // Even the final track must fit. No later DataView read would catch a truncated tail.
+    if (trackLength > (buf.length - o) / 8 || !xyz.every(v => Number.isFinite(Math.fround(v)))) {
+      throw Error('Incomplete COLMAP track or invalid point coordinates')
+    }
     o += trackLength * 8 // track entries
 
     out.push({ xyz, rgb, error, trackLength })
   }
+  if (o !== buf.length) throw Error('Inconsistent COLMAP point count')
   return out
+}
+
+/** Unknown residuals (including COLMAP's -1 sentinel) invalidate the entire statistic.
+ * Filtering them out or averaging them with valid points would reward missing evidence. */
+export function meanReprojectionError(points: readonly ColmapPoint3D[]): number | null {
+  let total = 0
+  for (const { error } of points) {
+    if (!Number.isFinite(error) || error < 0) return null
+    total += error
+  }
+  return points.length && Number.isFinite(total) ? total / points.length : null
 }
 
 
@@ -405,7 +442,7 @@ export function rotationToQuat(R: number[][]): [number, number, number, number] 
  * (Brush's PLY importer treats a plain coloured cloud as SfM init), so the
  * COLMAP cloud drops into the same slot LingBot-Map's cloud occupies.
  */
-export function pointsToPly(points: ColmapPoint3D[]): Uint8Array {
+export function pointsToPly(points: ColmapPoint3D[]): Uint8Array<ArrayBuffer> {
   const header =
     'ply\n' +
     'format binary_little_endian 1.0\n' +
@@ -419,6 +456,7 @@ export function pointsToPly(points: ColmapPoint3D[]): Uint8Array {
   const body = new Uint8Array(points.length * stride)
   const dv = new DataView(body.buffer)
   points.forEach((p, i) => {
+    if (!p.xyz.every(v => Number.isFinite(Math.fround(v)))) throw Error('Point cannot be represented in a PLY')
     const o = i * stride
     dv.setFloat32(o, p.xyz[0], true)
     dv.setFloat32(o + 4, p.xyz[1], true)
@@ -496,6 +534,9 @@ export function buildPosesJson(images: ColmapImage[], tool = 'colmap', cameras: 
     cameraToWorld: worldToCamera3x4(img),
     ...(multiple ? { cameraIndex: slots.get(img.cameraId) ?? null } : {}),
   }))
+  if (new Set(frames.map(frame => frame.file)).size !== frames.length) {
+    throw Error('Ambiguous COLMAP frame basenames')
+  }
   const [camera, ...otherCameras] = ranked
     .map(({ fx, fy, cx, cy, width, height }) => ({ fx, fy, cx, cy, width, height }))
   return { tool, ...(camera ? { camera } : {}), ...(otherCameras.length > 0 ? { otherCameras } : {}), frames }

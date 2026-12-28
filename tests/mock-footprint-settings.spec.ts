@@ -3,7 +3,8 @@
  * and Back to Home, Your server with Details, the server's warning states, Photos for 3D and Delete photos this phone
  * sent, Location, Appearance (Light at once and after a reload), Other devices and About's Developer tools and the AI
  * model a browser downloads to name things itself. Then Home's
- * More and Place settings: each row's value, Name and Type saved, Delete place asked and done. Settings, Your server,
+ * More and Place settings: each row's value, Place settings again on Back from the editor (not over what a tap opened
+ * first), Name and Type saved, Delete place asked and done. Settings, Your server,
  * More and Place settings are drawn in the dark and the light theme. The words and each row's state are unit-tested in
  * tests/unit/node/footprint_settings.test.ts and tests/unit/node/footprint_place_settings.test.ts.
  *
@@ -323,6 +324,66 @@ test.describe('Settings', () => {
   })
 })
 
+test.describe('Settings behind a Companion Hub\'s login', () => {
+  // The page's service worker would send the reload itself, past the login that is stood in for here.
+  test.use({ serviceWorkers: 'block' })
+  const LOGIN = 'https://hub.example.invalid/sign-in'
+
+  /** The login is in front of every path of the site. A request with its cookie passes, and any other is sent to its page. */
+  async function openPastLogin(page: Page, baseURL: string): Promise<void> {
+    await scanServer(page)
+    const site = new URL(baseURL).origin
+    await page.route((url) => url.origin === site, (route) => (
+      route.request().headers()['cookie']?.includes('made-up-hub-session') ? route.fallback() : route.fulfill({ status: 302, headers: { location: LOGIN } })
+    ))
+    await page.context().addCookies([{ name: 'made-up-hub-session', value: '1', url: site }])
+    await openHome(page)
+    await openSettings(page)
+  }
+  /** The page loads again, and the login answers that with its own. */
+  const loadsThroughLogin = (page: Page) => page.waitForRequest((request) => request.url() === LOGIN && request.isNavigationRequest())
+
+  test('a browser asks with its cookie. Once that session ends, Home and Settings say so and Sign in loads the page through the login', async ({ page, context, baseURL }) => {
+    await openPastLogin(page, baseURL!)
+    const server = settings(page).locator('.fp-set-server')
+    await expect(server.locator('.fp-pill')).toHaveText('Connected')
+    await settings(page).locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
+
+    await context.clearCookies()
+    // Home reads its server again when the browser is back online.
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    const card = page.locator('.fp-home-banner')
+    await expect(card).toContainText('localhost asks you to sign in again.', { timeout: 15_000 })
+    await expect(card.getByRole('button')).toHaveText(['Sign in'])
+    await openSettings(page)
+    await expect(server).toContainText('localhost asks you to sign in again.')
+    await expect(row(page, 'Try again')).toHaveCount(0)
+    const again = loadsThroughLogin(page)
+    await row(page, 'Sign in').click()
+    await again
+  })
+
+  test('Help and tips and Check capture setup say so too', async ({ page, context, baseURL }) => {
+    await openPastLogin(page, baseURL!)
+    await context.clearCookies()
+    await row(page, 'Help and tips').click()
+    const next = page.locator('#onboard-next-btn')
+    await next.click()
+    const help = page.locator('#ftue-status')
+    await expect(help).toContainText('asks you to sign in again.')
+    await expect(help.locator('.ftue-signin')).toHaveText('Sign in')
+    await next.click()
+
+    await openSettings(page)
+    await row(page, 'Check capture setup').click()
+    const setup = page.locator('.fp-pair-sheet')
+    await expect(setup).toContainText('localhost asks you to sign in again.')
+    const again = loadsThroughLogin(page)
+    await setup.getByRole('button', { name: 'Sign in' }).click()
+    await again
+  })
+})
+
 test.describe('Appearance', () => {
   test.use({ colorScheme: 'dark' })
   test.setTimeout(90_000)
@@ -558,6 +619,62 @@ test.describe('Place settings', () => {
     await placeSettings(page).locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
     await expect(placeSettings(page)).toHaveCount(0)
     await expect(page.locator('#home-place-name')).toHaveText('Home')
+  })
+
+  test('Back from the editor opens Place settings again. A reload after a switch opens the place switched to', async ({ page }) => {
+    await placeServer(page)
+    // The editor isn't under test here: a page in its place, for Back to leave.
+    await page.route(/\/editor\?/, (route: Route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Editor</title>' }))
+    await openPlace(page)
+    await openPlaceSettings(page)
+    await placeRow(page, 'Address').click()
+    await page.waitForURL(/\/editor\?/)
+    await page.goBack()
+    await expect(page.getByRole('heading', { level: 1, name: 'Place settings' })).toBeVisible({ timeout: 30_000 })
+    // Both are taken off as Home reads them: `project=` left on would open Home on every later reload.
+    const query = new URL(page.url()).searchParams
+    expect.soft(query.has('placeSettings')).toBe(false)
+    expect.soft(query.has('project')).toBe(false)
+    await placeSettings(page).locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
+    await expect(placeSettings(page)).toHaveCount(0)
+    await page.locator('#home-place-name').click()
+    await page.getByRole('dialog', { name: 'Your places' }).locator('.fp-place', { hasText: 'Workshop' }).click()
+    await expect(page.locator('#home-place-name')).toHaveText('Workshop')
+    await page.reload()
+    await expect(page.locator('#home-place-name')).toHaveText('Workshop', { timeout: 30_000 })
+    await expect(placeSettings(page)).toHaveCount(0)
+  })
+
+  test('A tap while Home still reads its place keeps Place settings from opening over what the tap opened', async ({ page }) => {
+    await placeServer(page)
+    // The place's world comes 3 s late, so Home is drawn and still reading when the tap lands.
+    await page.route(/\/projects\/home\/world$/, async (route: Route) => {
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+      return route.fallback()
+    })
+    // The address Back from the editor loads (markPlaceSettingsBack).
+    await page.goto('/?mock=xr8&project=home&placeSettings=1')
+    await expect(page.locator('#home-place-name')).toHaveText('Home', { timeout: 30_000 })
+    expect(await page.locator('#home-place-meta').textContent()).not.toBe('4 rooms. 44 things.')
+    await page.locator('#home-place-name').tap()
+    const places = page.getByRole('dialog', { name: 'Your places' })
+    await expect(places).toBeVisible()
+    // The read lands. Place settings would have opened by now, over Your places.
+    await expect(page.locator('#home-place-meta')).toHaveText('4 rooms. 44 things.', { timeout: 30_000 })
+    await page.waitForTimeout(1000)
+    await expect(placeSettings(page)).toHaveCount(0)
+    await expect(places).toBeVisible()
+  })
+
+  test('Back from the editor to Place settings skips Your first room on a phone that has not scanned yet', async ({ page }) => {
+    await placeServer(page)
+    // No mock and no walk yet: Home loaded any other way opens the first run over it.
+    await page.goto('/?project=home')
+    await expect(page.locator('.fp-page.fp-first-room')).toBeVisible({ timeout: 30_000 })
+    // The address Back from the editor loads (markPlaceSettingsBack).
+    await page.goto('/?project=home&placeSettings=1')
+    await expect(page.getByRole('heading', { level: 1, name: 'Place settings' })).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('.fp-page.fp-first-room')).toHaveCount(0)
   })
 
   test('Name saves the new name on the version it read. Home shows it', async ({ page }) => {

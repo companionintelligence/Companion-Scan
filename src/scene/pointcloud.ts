@@ -1,3 +1,5 @@
+import { spansWithinEpoch } from './point-span.ts'
+
 /**
  * PointCloud — growing Float32Array of 3D world positions accumulated from
  * SLAM feature-point hit-tests during room scanning.
@@ -254,6 +256,10 @@ export class PointCloud {
   /** The newest epoch any point has been added in; 0 for an empty cloud. */
   get currentEpoch(): number {
     return this._currentEpoch
+  }
+
+  hasSpan(metres: number): boolean {
+    return spansWithinEpoch(this._data, this._count, metres, this._epochs)
   }
 
   /** O(1) camera guide read. Never borrow points from an earlier coordinate frame. */
