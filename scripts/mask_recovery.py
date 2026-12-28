@@ -1243,6 +1243,144 @@ def _review_glare(frame, checked):
             item["review"] = ["needs-another-view"]
 
 
+def _clipped_stump(frame, focus):
+    """Only contest a weak, unconfirmed edge fragment outside the user's focus."""
+    if "tree stump" in focus:
+        return None
+    candidates = [it for it in frame["instances"] if it["label"] == "tree stump"]
+    if len(candidates) != 1:
+        return None
+    it = candidates[0]
+    left, _, right, _ = it["bboxPx"]
+    if (not it.get("confirmation") and not it["review"] and not it.get("focusLabel")
+            and it["detectorScore"] < .40 and (left == 0 or right == frame["width"] - 1)):
+        return it
+
+
+def _terrain_witnesses(frame, local, target, sources, cv2):
+    """Two distinct originals must contradict the fragment at its actual location."""
+    gray = target[0]
+    shape = (frame["width"], frame["height"])
+    fragment = bitmap(local)
+    votes = {}
+    for photo, features in sources:
+        key = photo["sha256"]
+        if (features is None or features[0].shape != gray.shape or
+                (photo["width"], photo["height"]) != shape or key == frame["sha256"] or key in votes):
+            continue
+        pair = _alignment(features, target, cv2)
+        if pair is None:
+            continue
+        h, _ = pair
+        aligned = cv2.warpPerspective(features[0], h, shape)
+        if not _correlated(gray, aligned, fragment):
+            continue
+        for item in photo["instances"]:
+            if (item["label"] not in {"tree trunk", "rock", "tree stump"} or item["review"] or
+                    item.get("confirmation") or not .65 <= (item.get("predictedIoU") or 0) <= 1):
+                continue
+            region = cv2.warpPerspective(bitmap(item).astype(np.uint8), h, shape,
+                                         flags=cv2.INTER_NEAREST).astype(bool)
+            if np.count_nonzero(fragment & region) < .60 * np.count_nonzero(fragment | region):
+                continue
+            if item["label"] == "tree stump" or any(item["label"] != v[0] for v in votes.values()):
+                return []
+            votes[key] = (item["label"], photo, h, aligned)
+    return list(votes.values())[:2] if len(votes) >= 2 else []
+
+
+def _correlated(a, b, pixels):
+    x, y = a[pixels], b[pixels]
+    return x.size >= 64 and min(x.std(), y.std()) >= 5 and np.corrcoef(x, y)[0, 1] >= .90
+
+
+def _terrain_projection(witness, target, label, labels, checked, detail, segment, threshold, cv2):
+    """Independently detect on the source JPEG. A propagated mask can never seed a prompt."""
+    _, source, h, aligned = witness
+    shape = (source["width"], source["height"])
+    crops = _ground_crop(labels, source["instances"], *shape, staged=True)
+    raw = checked(source)
+    for region in crops:
+        if label not in region[1].values():
+            continue
+        candidates = [p for p in detail(raw, source["file"], region)
+                      if p["label"] == label and threshold <= p["confidence"] <= 1]
+        if len(candidates) != 1:
+            continue
+        masks = segment(raw, (*shape, candidates))[2]
+        if (len(masks) != 1 or masks[0]["review"] or masks[0]["label"] != label or
+                not .60 <= (masks[0].get("predictedIoU") or 0) <= 1):
+            continue
+        region_mask = cv2.warpPerspective(bitmap(masks[0]).astype(np.uint8), h, shape,
+                                         flags=cv2.INTER_NEAREST).astype(bool)
+        if _correlated(target[0], aligned, region_mask):
+            return region_mask, candidates[0]["confidence"], _local_tracks(target[0], aligned, region_mask, cv2)
+
+
+def _verify_terrain(frame, raw, target, sources, labels, focus, checked, detail, segment, encode, threshold, cv2):
+    local = _clipped_stump(frame, focus)
+    if local is None or target is None:
+        return
+    votes = _terrain_witnesses(frame, local, target, sources, cv2)
+    if not votes:
+        return
+    # A trunk at the edge can obscure a separate, short stump. On a rocky
+    # floor, moss may have been absorbed into a general rock mask.
+    label = "tree stump" if votes[0][0] == "tree trunk" else "moss"
+    items = frame["instances"]
+    if label not in labels or any(m is not local and m["label"] == label for m in items):
+        return
+    evidence = [_terrain_projection(v, target, label, labels, checked, detail, segment, threshold, cv2)
+                for v in votes]
+    if any(e is None for e in evidence) or not any(e[2] for e in evidence):
+        return
+    a, b = (e[0] for e in evidence)
+    if np.count_nonzero(a & b) < .45 * np.count_nonzero(a | b):
+        return
+    strongest = max(evidence, key=lambda e: e[1])
+    prompt = dict(label=label, confidence=min(e[1] for e in evidence),
+                  bbox=list(cv2.boundingRect(strongest[0].astype(np.uint8))))
+    result = segment(raw, (frame["width"], frame["height"], [prompt]))[2]
+    if (len(result) != 1 or result[0]["review"] or result[0]["label"] != label or
+            not .75 <= (result[0].get("predictedIoU") or 0) <= 1):
+        return
+    mask = result[0]
+    pixels = bitmap(mask).copy()
+    if (np.count_nonzero(pixels & strongest[0]) < .75 * np.count_nonzero(pixels | strongest[0]) or
+            np.count_nonzero(pixels & a & b) < .65 * pixels.sum() or np.any(pixels & bitmap(local))):
+        return
+    if label == "moss":
+        image = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+        if image is None or image.shape[:2] != pixels.shape:
+            return
+        # Measure colour support before removing other subjects, then
+        # score only the common visible footprint. A leaf already assigned
+        # to a shrub cannot be reused as evidence for the exposed rock.
+        green = cv2.inRange(cv2.cvtColor(image, cv2.COLOR_BGR2HSV), (28, 35, 20), (55, 255, 245)) != 0
+        if np.count_nonzero(pixels & green) < .15 * mask["areaPx"]:
+            return
+        pixels &= a & b
+        for it in items:
+            if it["label"] != "rock":
+                pixels &= ~bitmap(it)
+        available = np.count_nonzero(pixels)
+        pixels &= green
+        if np.count_nonzero(pixels) < max(.009 * pixels.size, .15 * available):
+            return
+        mask = encode(prompt, pixels, mask["predictedIoU"])
+        if not mask or mask["review"]:
+            return
+    else:
+        x, y, right, bottom = mask["bboxPx"]
+        if (not .002 <= pixels.mean() <= .04 or not .6 <= (right - x + 1) / (bottom - y + 1) <= 1.8 or
+                any(np.count_nonzero(pixels & bitmap(it)) > .45 * min(it["areaPx"], mask["areaPx"])
+                    for it in items if it["label"] != "forest path" or it["areaPx"] < mask["areaPx"] * 8)):
+            return
+    names = [v[1]["file"] for v in votes]
+    items[items.index(local)] = dict(mask, confirmation="registered:" + names[0], witnesses=names,
+                                      alternative={k: local[k] for k in ("label", "bboxPx", "detectorScore")})
+
+
 def revisit(frames, load, detect, segment, labels, focus, threshold, limit, *, cv2=None, detail=None, encode=None):
     """Bound photo memory and prohibit chaining a recovery into another photo."""
     from contextlib import nullcontext
@@ -1309,7 +1447,9 @@ def _revisit(frames, load, detect, segment, labels, focus, threshold, limit, cv2
         sources = []
         target = None
         slot_available = _can_add(frame, focus, limit)
-        if cv2 is not None and max(shape) <= 1600 and (slot_available or terrain or central):
+        contest = (detail and encode and "forest path" in labels and
+                   _clipped_stump(frame, focus) is not None)
+        if cv2 is not None and max(shape) <= 1600 and (slot_available or terrain or central or contest):
             nearby = range(max(0, index - 4), min(len(frames), index + 5))
             cache = {i: v for i, v in cache.items() if i in nearby}
             missing = [i for i in nearby if i not in cache and
@@ -1354,4 +1494,7 @@ def _revisit(frames, load, detect, segment, labels, focus, threshold, limit, cv2
             _recheck_outline(frame, raw, segment, encode)
             for crop in _ground_crop(labels, frame["instances"], *shape):
                 _ground_detail(frame, raw, crop, threshold, cv2, detail, segment, encode, focus, limit)
+        if contest and target is not None:
+            _verify_terrain(frame, raw, target, sources, labels, focus, checked, detail, segment,
+                            encode, threshold, cv2)
         frame["elapsedMs"] += round((time.monotonic() - start) * 1000)
