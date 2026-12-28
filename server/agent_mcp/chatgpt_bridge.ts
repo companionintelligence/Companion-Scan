@@ -16,6 +16,11 @@ const inventoryScope = 'scan.inventory'
 const random = () => randomBytes(32).toString('base64url')
 const digest = (s: string) => createHash('sha256').update(s).digest('base64url')
 const valid = (s: string) => /^[A-Za-z0-9._~-]{43,128}$/.test(s)
+// Public Library cookies belong to individual approvals. Their names use the server's ticket digest,
+// never an account identifier. An ordinary browser may retry without overwriting a pending tab.
+const libraryCookiePrefix = '__Host-ScanLink-'
+const libraryCookies = (req: Request) =>
+  req.headers.get('cookie')?.split(/;\s*/).filter((cookie) => cookie.startsWith(libraryCookiePrefix)) ?? []
 const noStore = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' }
 const json = (body: unknown, status = 200, headers = {}) =>
   Response.json(body, { status, headers: { ...noStore, ...headers } })
@@ -48,6 +53,7 @@ export interface AccountAccess {
 export interface AccountLink {
   scope: 'scan.library'
   start(link: string): string
+  pendingLink(receipt: string): string | undefined
   redeem(link: string, receipt: string): AccountAccess | false | undefined
   clear(): void
 }
@@ -414,7 +420,7 @@ export function createChatBridge(config: BridgeConfig) {
     return json({ access_token: access, token_type: 'Bearer', expires_in: ttl, scope, refresh_token: refresh })
   }
 
-  function authorize(q: URLSearchParams) {
+  function authorize(req: Request, q: URLSearchParams) {
     const challenge = q.get('code_challenge') ?? ''
     const state = q.get('state') ?? ''
     if (
@@ -430,6 +436,12 @@ export function createChatBridge(config: BridgeConfig) {
       !supported(q, 'scope', scope)
     )
       return error('invalid_request')
+    if (account && libraryCookies(req).length >= 8) {
+      return new Response('Finish a pending Library connection or wait five minutes and retry from ChatGPT.', {
+        status: 429,
+        headers: noStore,
+      })
+    }
     if (tickets.size >= 64) return error('temporarily_unavailable', 429)
     const nonce = random(),
       match = randomBytes(6).toString('hex').toUpperCase()
@@ -446,7 +458,7 @@ export function createChatBridge(config: BridgeConfig) {
         headers: {
           ...noStore,
           Location: account.start(digest(nonce)),
-          'Set-Cookie': '__Host-ScanLink=' + nonce + '; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=300',
+          'Set-Cookie': `${libraryCookiePrefix}${digest(nonce)}=${nonce}; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=300`,
         },
       })
     }
@@ -502,17 +514,26 @@ export function createChatBridge(config: BridgeConfig) {
     return redirect(ticket, nonce, params.get('choice') === 'allow')
   }
   function connected(req: Request, url: URL) {
-    const cookies =
-      req.headers
-        .get('cookie')
-        ?.split(/;\s*/)
-        .filter((c) => c.startsWith('__Host-ScanLink=')) ?? []
-    if (!account || cookies.length !== 1 || url.searchParams.size !== 1) return error('invalid_request', 403)
-    const nonce = cookies[0]!.slice('__Host-ScanLink='.length)
-    const ticket = tickets.get(digest(nonce))
-    if (!ticket) return error('invalid_request', 403)
-    const permission = account.redeem(digest(nonce), url.searchParams.get('receipt') ?? '')
-    if (permission === undefined) return error('invalid_request', 403)
+    const invalid = () => {
+      const message = 'Link unavailable. Reconnect from ChatGPT in the same browser within five minutes.'
+      return req.headers.get('accept')?.includes('text/html')
+        ? new Response(message, { status: 403, headers: noStore })
+        : json({ error: 'invalid_request', error_description: message }, 403)
+    }
+    if (!account || url.searchParams.size !== 1) return invalid()
+    // The private consent listener selected this ticket before handing the receipt to the browser.
+    // Look up only that cookie. A receipt alone, another tab's nonce or duplicate cookies cannot claim it.
+    const receipt = url.searchParams.get('receipt') ?? ''
+    const link = account.pendingLink(receipt)
+    if (!link) return invalid()
+    const prefix = libraryCookiePrefix + link + '='
+    const cookies = libraryCookies(req).filter((cookie) => cookie.startsWith(prefix))
+    if (cookies.length !== 1) return invalid()
+    const nonce = cookies[0]!.slice(prefix.length)
+    const ticket = tickets.get(link)
+    if (!ticket || digest(nonce) !== link) return invalid()
+    const permission = account.redeem(link, receipt)
+    if (permission === undefined) return invalid()
     if (permission) {
       ticket.access = permission
       ticket.approved = true
@@ -533,13 +554,15 @@ export function createChatBridge(config: BridgeConfig) {
       codes.set(digest(code), { ...ticket, expires: now() + 60_000 })
       callback.searchParams.set('code', code)
     } else callback.searchParams.set('error', 'access_denied')
-    tickets.delete(digest(nonce))
+    const link = digest(nonce)
+    tickets.delete(link)
+    const cookie = account ? libraryCookiePrefix + link : '__Host-ScanLink'
     return new Response(null, {
       status: 303,
       headers: {
         ...noStore,
         Location: callback.href,
-        'Set-Cookie': '__Host-ScanLink=; Secure; HttpOnly; Path=/; Max-Age=0',
+        'Set-Cookie': cookie + '=; Secure; HttpOnly; Path=/; Max-Age=0',
       },
     })
   }
@@ -620,7 +643,7 @@ export function createChatBridge(config: BridgeConfig) {
           scopes_supported: [scope],
           bearer_methods_supported: ['header'],
         })
-      if (path === '/authorize') return authorize(url.searchParams)
+      if (path === '/authorize') return authorize(req, url.searchParams)
     }
     if (path === '/mcp') {
       const origin = req.headers.get('origin')

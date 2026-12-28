@@ -4,7 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
-use tauri::{Manager, Runtime, Url};
+use tauri::{Manager, Runtime, Url, WebviewWindowBuilder};
 
 mod phone_server;
 // "Solve on this Mac": macOS only. The checks on what it takes from the page also compile into the tests everywhere.
@@ -66,18 +66,26 @@ fn main() {
         .plugin(external_links())
         // Off until the editor starts it (src/viewer/phone-server.ts).
         .manage(phone_server::PhoneServer::default())
-        .setup(|_app| {
+        .setup(|app| {
             // A solve's frames left by a crash, or a quit during one, go at the next launch.
             #[cfg(target_os = "macos")]
-            splat_solve::purge(_app.handle());
+            splat_solve::purge(app.handle());
             // The installers register the URL scheme (NSIS, MSI, deb and rpm; Info.plist on macOS).
             // A debug run from the source tree was never installed, so it registers itself for the
             // current user instead.
             #[cfg(all(debug_assertions, any(windows, target_os = "linux")))]
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
-                _app.deep_link().register_all()?;
+                app.deep_link().register_all()?;
             }
+            // tauri.conf.json describes the window and leaves making it to this ("create": false), because a download
+            // handler can only be given here. The editor saves a file by following a blob: link to it
+            // (src/shared/save-file.ts). WebKit on macOS saves none without a handler. With one it saves to Downloads.
+            // The web views on Windows and Linux do that by themselves.
+            let window = WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?;
+            #[cfg(target_os = "macos")]
+            let window = window.on_download(|_webview, _event| true);
+            window.build()?;
             Ok(())
         });
     // A builder takes one invoke_handler: on macOS splat_solve::register names these beside its own.

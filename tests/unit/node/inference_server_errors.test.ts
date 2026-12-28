@@ -86,7 +86,7 @@ test('a 405 is a site that runs no Scan server too, as Cloudflare Pages refuses 
 test('the walk says a photo is kept on this phone for every site with no Scan server, not "Capture failed"', () => {
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
   const noServer = main.slice(main.indexOf("case 'no-server':"), main.indexOf("case 'timeout':"))
-  assert.match(noServer, /if \(appHasNoServer\(\) \|\| e\.status !== undefined\) overlay\.setStatus\('✓ Photo kept on this phone/)
+  assert.match(noServer, /if \(appHasNoServer\(\) \|\| staticScanSite\(\) \|\| e\.status !== undefined\) overlay\.setStatus\('✓ Photo kept on this phone/)
 })
 
 /** The page as a native shell has it: Capacitor's bridge, and what the person saved on the device. */

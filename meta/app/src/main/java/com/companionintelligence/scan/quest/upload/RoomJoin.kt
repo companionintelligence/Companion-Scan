@@ -131,6 +131,8 @@ internal class RoomJoin {
 
     companion object {
         const val SIGN_IN = "Sign in to the same Scan server as your phone."
+        /** The server's own sign-in is off, so it knows nobody to share a room with. In the web app's words (fp/shared-room.ts). */
+        const val SIGN_IN_OFF = "Shared rooms need a server with sign-in enabled."
         const val CHECK_DIGITS = "Enter all 8 digits from your phone."
         const val CHANGED = "Server or account changed. Join the room again."
         const val UNAVAILABLE = "Could not join. Check the server and try again."

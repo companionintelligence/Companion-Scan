@@ -457,6 +457,7 @@ world, and the capture review route needs a session, which is not tied to a Plac
 
 - They take the **viewer** member token of a Place's own `project-<id>` world, as a Bearer header, on every install.
   Every other credential and no credential are refused, and a world that does not exist reads like a wrong token.
+  Unassigned's `project-proj-default` is not a Place and is refused, as the agent MCP server's private keys refuse it.
 - They only read. The world file is read as it lies, so a scan uploaded since the world was last saved is not listed
   yet; `worldUpdatedAt` says when that was.
 - A sign-in install admits them with the viewer token alone, as it does the frames and export routes.

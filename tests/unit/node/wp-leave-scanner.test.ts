@@ -166,7 +166,7 @@ test('when ARKit stops the session under a scan, the scanner says why, and its a
   // Keep scanning after AR stopped under Finish goes back paused, and Keep the scan open after AR stopped while the scan was
   // saving says so then, since the handler said nothing.
   const stopScan = code(main.slice(main.indexOf('async function stopScan(): Promise<void> {'), stopButton))
-  assert.match(stopScan, /closed: \(\) => \{\n\s*if \(finishSheet === sheet\) finishSheet = null\n\s*if \(!endingScan && !arStopped\) locationWatch\.review\(false\)\n\s*if \(!endingScan\) autoCapture\.paused = arStopped\n/)
+  assert.match(stopScan, /closed: \(draft\) => \{\n\s*if \(finishSheet === sheet\) finishSheet = null\n\s*if \(!endingScan && draft\) finishDraft = \{ name: draft\.name, place \}\n\s*if \(!endingScan && !arStopped\) locationWatch\.review\(false\)\n\s*if \(!endingScan\) autoCapture\.paused = arStopped\n/)
   const reopen = code(main.slice(main.indexOf('function reopenWalk(): void {'), main.indexOf('\n  }\n', main.indexOf('function reopenWalk(): void {'))))
   for (const part of [stopScan, reopen]) assert.doesNotMatch(part, /autoCapture\.paused = false/, 'nothing in the ending unpauses auto-capture under a stopped AR')
   assert.match(reopen, /autoCapture\.paused = arStopped\n\s*if \(arStopped\) overlay\.setStatus\(AR_STOPPED_TEXT, 'sticky'\)/)

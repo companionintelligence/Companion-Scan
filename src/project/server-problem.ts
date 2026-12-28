@@ -10,6 +10,12 @@ import type { PlaceListFailure } from './frame-sync.ts'
 import type { ServerCheck } from '../ui/server-setting.ts'
 import { SERVER_ANSWERED_KEY } from '../shared/storage-keys.ts'
 
+// Both answers are common on hosts that serve files but have no Scan API.
+// A gateway failure or timeout cannot establish that an origin is static.
+export function missingScanRoute(status: number | null | undefined): boolean {
+  return status === 404 || status === 405
+}
+
 export type ServerProblem =
   | { kind: 'no-server' }
   /** The page's own site runs no Scan server (the static public site). A browser has no address to change. */
@@ -48,12 +54,12 @@ export function serverProblem(read: ServerReading): ServerProblem | null {
     // A phone with no connection can't say anything of the server.
     if (!read.online) return { kind: 'offline' }
     if (read.check === null) return null
-    // An app's server on a Companion Hub, once the sign-in that passes the Hub's login is gone. It won't answer again
-    // without one. A browser passes that login by loading the page.
-    if (read.check === 'redirected' && read.addressCanChange) return { kind: 'sign-in', redirected: true }
+    // A server on a Companion Hub, once the sign-in that passes the Hub's login is gone: an app's token, or the cookie a
+    // browser got from that login. It won't answer again without one.
+    if (read.check === 'redirected') return { kind: 'sign-in', redirected: true }
     if (read.check === 'not-scan' && read.addressCanChange) return { kind: 'wrong-server' }
     // A server that has answered here before is away, whatever its proxy says: a Hub's answers 404 while the app restarts.
-    if (read.check === 'not-scan' && read.failure.status === 404 && read.lastAnswerAt === null) return { kind: 'site-without-server' }
+    if (read.check === 'not-scan' && missingScanRoute(read.failure.status) && read.lastAnswerAt === null) return { kind: 'site-without-server' }
     return { kind: 'not-answering', status: read.failure.status, lastAnswerAt: read.lastAnswerAt }
   }
   if (!read.online) return { kind: 'offline' }
@@ -64,10 +70,10 @@ type Store = Pick<Storage, 'getItem' | 'setItem'>
 
 /**
  * Whether what came back for the places is a Scan server's own answer, a refused sign-in's too. No answer isn't, nor is
- * a 404: a Scan server always has the places, so that one is a site with no server or a proxy in front of one.
+ * a 404 or 405: a Scan server always has the places, so that one is a site with no server or a proxy in front of one.
  */
 export function serverAnswered(failure: PlaceListFailure | null): boolean {
-  return !failure || (failure.status !== null && failure.status !== 404)
+  return !failure || (failure.status !== null && !missingScanRoute(failure.status))
 }
 
 /** Keeps when this phone's server last answered, for that server alone. */
