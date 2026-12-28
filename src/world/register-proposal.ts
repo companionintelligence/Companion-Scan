@@ -922,9 +922,16 @@ function percent(fraction: number): string {
 }
 
 /** The lines the editor shows for one result. No claim here goes past what the matcher measured. */
-export function describeRegisterResult(result: PlaceRegisterResult): { headline: string; lines: string[] } {
+/** What a card calls a scan by default: the name the job stored for it, else its file. */
+const storedRefName = (ref: PlaceRegisterScanRef): string => ref.name || ref.filename
+
+/**
+ * `nameOf` is what the card calls a scan: the editor's is the name the scan goes by now (shownScanName), so one sent into a room
+ * with no name of its own is called by the room, not by the session id the job stored.
+ */
+export function describeRegisterResult(result: PlaceRegisterResult, nameOf: (ref: PlaceRegisterScanRef) => string = storedRefName): { headline: string; lines: string[] } {
   const { proposal, reference } = result
-  const lines: string[] = [`Compared with ${reference.name || reference.filename}.`]
+  const lines: string[] = [`Compared with ${nameOf(reference)}.`]
 
   if (proposal.status !== 'proposed') {
     lines.unshift(refusalText(proposal.reason))
@@ -1002,13 +1009,13 @@ export function sfmWasSkipped(sfm: SfmResult | undefined): boolean {
  * The lines the editor shows for the photo method, or null when the artifact has no photo block (a record an earlier build
  * wrote). A skip is one line and no headline; a refusal and a proposal have the same shape as the wall match's.
  */
-export function describeSfmResult(result: PlaceRegisterResult): { headline: string | null; lines: string[] } | null {
+export function describeSfmResult(result: PlaceRegisterResult, nameOf: (ref: PlaceRegisterScanRef) => string = storedRefName): { headline: string | null; lines: string[] } | null {
   const { sfm } = result
   if (!sfm) return null
   if (sfm.status === 'skipped') return { headline: null, lines: [sfmReasonText(sfm.reason)] }
 
   const lines: string[] = []
-  if (sfm.reference) lines.push(`Compared with ${sfm.reference.name || sfm.reference.filename}.`)
+  if (sfm.reference) lines.push(`Compared with ${nameOf(sfm.reference)}.`)
   if (sfm.status !== 'proposed') {
     lines.unshift(sfmReasonText(sfm.reason))
     if (sfm.offeredImages > 0) lines.push(`${sfm.registeredImages} of ${sfm.offeredImages} photos found their place.`)

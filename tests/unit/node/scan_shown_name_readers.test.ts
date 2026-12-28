@@ -117,6 +117,15 @@ test('the job list, the Move banner, the Mac\'s splat panel, an anchor pin and t
   assert.doesNotMatch(paired, /\.name \|\| /)
 })
 
+test('the alignment check card names its scans as the editor does, not by the names the job stored', () => {
+  assert.match(VIEWER, /const registerProposalHost = \{\n\s+world: \(\) => world,\n\s+\/\/[^\n]*\n\s+scanName: \(scanId: string\) => \{\n\s+const scan = world\?\.scans\.find\(\(one\) => one\.scanId === scanId\)\n\s+return scan \? scanShownName\(scan\) : null/)
+  const card = source('src/viewer/register-proposal.ts')
+  assert.match(card, /const named = \(ref: PlaceRegisterScanRef\): string => host\.scanName\?\.\(ref\.scanId\) \?\? \(ref\.name \|\| ref\.filename\)/)
+  assert.match(card, /describeRegisterResult\(result, named\)/)
+  assert.match(card, /describeSfmResult\(result, named\)/)
+  assert.match(card, /register-title', named\(result\.moving\)\)/)
+})
+
 test('a scan in no room is named by its own name or when it was made where the editor would give its room', () => {
   const roomOrScan = new Function('roomNameOf', 'HOME_COPY', 'scanShownName', `${stripTypeScriptTypes(viewerFunction('roomOrScan'))}\nreturn roomOrScan`)(
     (one: ScanManifest) => one.areaId === 'kitchen' ? 'Kitchen' : HOME_COPY.noRoom, HOME_COPY, viewer().scanShownName,

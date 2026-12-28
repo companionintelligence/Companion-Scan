@@ -183,6 +183,21 @@ test('a proposal gets a card with Show and Apply, and the section appears', () =
   assert.doesNotMatch(text, /aligned|verified/i)
 })
 
+test('the card names each scan as the editor does, else by the name the check stored', () => {
+  // A scan sent into a room is stored under its session id: the job's result keeps that, the editor calls it by its room.
+  const { host } = editor()
+  const names: Record<string, string> = { 'scan-b': 'Kitchen', 'scan-a': 'Living room' }
+  mountRegisterProposals({ ...host, scanName: (scanId: string) => names[scanId] ?? null }).render()
+  const text = list.text()
+  assert.equal(list.children[0]!.children[0]!.textContent, 'Kitchen')
+  assert.match(text, /Compared with Living room\./)
+  assert.doesNotMatch(text, /Second visit|First visit/)
+  // A scan the editor's world no longer holds keeps the name the check stored.
+  mountRegisterProposals({ ...host, scanName: () => null }).render()
+  assert.equal(list.children[0]!.children[0]!.textContent, 'Second visit')
+  assert.match(list.text(), /Compared with First visit\./)
+})
+
 test('a refusal is a card with its reason and no way to apply it', () => {
   editor(proposed({ status: 'refused', transform: null, reason: 'ambiguous', score: 0.1, overlapFraction: 0.5 }))
   const card = list.children[0]!

@@ -7209,6 +7209,11 @@ function renderWorldPanel(): void {
 let registerProposals: RegisterProposals | null = null
 const registerProposalHost = {
   world: () => world,
+  // The card names a scan as the editor does: by its room when it has no name of its own, not by the session id the job kept.
+  scanName: (scanId: string) => {
+    const scan = world?.scans.find((one) => one.scanId === scanId)
+    return scan ? scanShownName(scan) : null
+  },
   postPatch: async (body: Parameters<typeof postEditPatch>[0]) => {
     const gen = worldGen
     const scan = body.scanId && loadedScans.get(body.scanId)

@@ -42,6 +42,7 @@ import {
   notCheckedText,
   NOTHING_MOVES_LINE,
   type PlaceRegisterResult,
+  type PlaceRegisterScanRef,
   proposedMethods,
   readPlaceRegisterResult,
   type RegisterPatchBody,
@@ -66,6 +67,11 @@ export interface RegisterProposalHost {
    * `'sfm'`). Optional: a host that cannot queue jobs shows no such button. Rejects when the server refuses.
    */
   queuePhotoCheck?(scanId: string): Promise<{ payload?: Record<string, unknown> } | void>
+  /**
+   * What the card calls a scan of the Place: the name it goes by (shownScanName), or null for one the world no longer holds.
+   * Optional: without it, or for such a scan, the card says the name the job stored, else the file's.
+   */
+  scanName?(scanId: string): string | null
 }
 
 export interface RegisterProposals {
@@ -241,8 +247,9 @@ export function mountRegisterProposals(host: RegisterProposalHost): RegisterProp
     const states = new Map(
       (['scan-match', 'sfm', 'open3d'] as const).map((method) => [method, registerApplyState(result, jobId, scans, patches, method)] as const),
     )
-    const wall = describeRegisterResult(result)
-    const photo = describeSfmResult(result)
+    const named = (ref: PlaceRegisterScanRef): string => host.scanName?.(ref.scanId) ?? (ref.name || ref.filename)
+    const wall = describeRegisterResult(result, named)
+    const photo = describeSfmResult(result, named)
     // The photo method gets a section of its own when it ran or has something to say. A skip because the wall match proposed and nobody
     // asked is not something to say: the card offers the check instead.
     const photoShown = photo !== null && !(result.sfm?.status === 'skipped' && result.sfm.reason === 'not-needed')
@@ -250,7 +257,7 @@ export function mountRegisterProposals(host: RegisterProposalHost): RegisterProp
 
     const root = element('div', 'register-card')
     root.dataset['jobId'] = jobId
-    root.append(element('div', 'job-title register-title', result.moving.name || result.moving.filename))
+    root.append(element('div', 'job-title register-title', named(result.moving)))
 
     if (!photoShown && !result.surfaceFit) {
       // The card as it was before the photo method: one headline, its lines, Show and Apply.
