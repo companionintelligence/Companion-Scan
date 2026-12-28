@@ -1207,15 +1207,20 @@ export async function pushScanToMemory(
   let glbSkippedReason: string | undefined
   const glbPath = `${deps.scansDir}/${scan.filename}`
   try {
-    const bytes = await readFile(glbPath)
-    const uploaded = await uploadFile(cfg, doFetch, {
-      name: scan.filename,
-      label: 'glb',
-      bytes,
-      mime: 'model/gltf-binary',
-    })
-    glbFileId = uploaded.id
-    glbSkippedReason = uploaded.skippedReason
+    // A file over the cap is not read at all. A scan can be gigabytes. Its size alone says it stays here.
+    const size = (await statFile(glbPath)).size
+    if (size > cfg.maxUploadBytes) {
+      glbSkippedReason = overLimitReason('glb', size, cfg)
+    } else {
+      const uploaded = await uploadFile(cfg, doFetch, {
+        name: scan.filename,
+        label: 'glb',
+        bytes: await readFile(glbPath),
+        mime: 'model/gltf-binary',
+      })
+      glbFileId = uploaded.id
+      glbSkippedReason = uploaded.skippedReason
+    }
   } catch (err) {
     glbSkippedReason = isNotFound(err)
       ? 'glb not found on disk'

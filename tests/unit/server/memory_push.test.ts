@@ -578,6 +578,29 @@ test('push: an oversized GLB is skipped but the event still lands', async () => 
   }
 })
 
+test('push: a GLB over the cap is not read, only its size is looked at', async () => {
+  // A scan can be gigabytes. Reading it whole only to find it too big cost the memory and the time of the read.
+  const srv = await stubServer()
+  const dir = await tempScans('none')
+  const read: string[] = []
+  try {
+    const cfg = { ...cfgFor(srv.base), maxUploadBytes: 4 } // file is 8 bytes
+    const result = await pushScanToMemory(cfg, SCAN, {
+      scansDir: dir,
+      readFile: (path) => {
+        read.push(path)
+        return fs.readFile(path)
+      },
+    })
+    assertEquals(result.glbSkippedReason, 'glb is 8 bytes, over the 4 limit')
+    assert(!read.includes(`${dir}/${SCAN.filename}`), `the GLB was read: ${read.join(', ')}`)
+    assertEquals(result.eventIngested, 1)
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
 test('push: a failed upload degrades to event-only rather than losing the capture', async () => {
   const srv = await stubServer({ uploadStatus: 500 })
   const dir = await tempScans('none')
