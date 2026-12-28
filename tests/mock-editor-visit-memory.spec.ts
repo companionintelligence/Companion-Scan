@@ -176,11 +176,16 @@ test('private transfer requires a review, rechecks access and excludes location 
     if (requests.length === 2) return route.fulfill({ status: 403, json: {} })
     return route.fulfill({ headers: { 'X-Companion-Memory-Origin': 'https://memory.example' }, json: { schema: 'companion.visits.v1', visits: [0,1].map(i => ({
       visitId: String(i).repeat(32), roomName: 'Kitchen', observedAt: '2026-11-1' + i + 'T18:00:00Z',
-      revision: 1, objects: [{ label: 'Table', earth: null, accuracyM: 0.08 }],
+      placeId: 'home', roomId: 'kitchen', frameId: 'fixed', aligned: true,
+      revision: 1, objects: [{ objectId: 'table', label: 'Table', confirmed: true,
+        positionM: [i, 0, 1], earth: null, accuracyM: 0.08 }],
     })) } })
   })
   const prepare = fold.getByRole('button', {name:'Review for Memory'})
   await prepare.click()
+  const comparison = fold.getByRole('region', { name: 'Position comparison' })
+  await expect(comparison).toContainText('Shared frame')
+  await expect(comparison).toContainText('Table · 1.00 m apart')
   const download = fold.getByRole('button', {name:'Download private visit file'})
   await expect(download).toBeDisabled()
   if (!process.env.VITE_MEMORY_WEB_ORIGIN) {
@@ -189,6 +194,7 @@ test('private transfer requires a review, rechecks access and excludes location 
   await fold.getByLabel('I checked the matches', {exact:false}).check()
   await download.click()
   await expect(fold).toContainText('Access or evidence changed')
+  await expect(comparison).toHaveCount(0)
   await expect(download).toHaveCount(0)
   await prepare.click()
   await fold.getByLabel('I checked the matches', {exact:false}).check()
@@ -198,6 +204,45 @@ test('private transfer requires a review, rechecks access and excludes location 
   expect(requests).toEqual(Array(4).fill({ earlierScan, laterScan, revision, includeEarth: false }))
   await fold.getByLabel('Include available Earth coordinates').check()
   await expect(download).toHaveCount(0)
+})
+
+test('a local fit stays out of exports and its 3D view labels the estimated positions', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { fold } = await kitchen(page)
+  let count = 0
+  const points = [[0, 0, 0], [-1, 1, 0], [2, 0, 2], [2, 0, -2], [0, 2, -1]]
+  await page.route('**/worlds/project-home/visit-transfer', route => {
+    count++
+    return route.fulfill({ headers: { 'X-Companion-Memory-Origin': 'https://memory.example' },
+      json: { schema: 'companion.visits.v1', visits: [0, 1].map(i => ({
+        placeId: 'home', roomId: 'kitchen', frameId: null, aligned: false,
+        visitId: String(i).repeat(32), roomName: 'Kitchen', observedAt: '2026-11-1' + i + 'T18:00:00Z',
+        revision: 1, objects: points.slice(0, count > 2 ? 3 : 5).map(([x, y, z], index) => ({
+          objectId: 'thing' + index, label: index ? 'Reference ' + index : 'Lamp', confirmed: true,
+          positionM: i ? [4 - y!, z! - 1, 2 - x! - (index === 0 ? 0.6 : 0)] : [x, y, z], earth: null, accuracyM: 0.01,
+        })),
+      })) },
+    })
+  })
+  const prepare = fold.getByRole('button', { name: 'Review for Memory' })
+  await prepare.click()
+  const comparison = fold.getByRole('region', { name: 'Position comparison' })
+  await expect(comparison).toContainText('Local estimate using 4 of 5 matches')
+  await expect(comparison).toContainText('Lamp · Estimate · 0.60 m apart')
+  await expect(fold.getByRole('button', { name: /Download private|Open Memory/ })).toHaveCount(0)
+  await expect(fold.getByLabel('I checked the matches', {exact:false})).toHaveCount(0)
+  const explore = fold.getByRole('button', { name: 'Explore in 3D' })
+  await explore.click()
+  const dialog = page.getByRole('dialog', { name: 'Room replay' })
+  await expect(dialog).toContainText('I estimate')
+  await expect(dialog).toContainText('Estimated alignment in earlier frame')
+  await expect(dialog).toContainText('0.6 / 0 / 0 m · estimate')
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await prepare.click()
+  await expect(fold).toContainText('Match at least four fixed landmarks')
+  await expect(explore).toHaveCount(0)
+  await expect(fold.getByRole('button', { name: /Download private|Open Memory/ })).toHaveCount(0)
+  expect(count).toBe(3)
 })
 
 test('missing capture time explains why a Place cannot be transferred', async ({ page }) => {

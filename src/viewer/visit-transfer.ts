@@ -1,7 +1,7 @@
 import { apiCredentials, apiUrl } from '../shared/api-base.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
 import { h } from '../ui/fp/dom.ts'
-import type { Pair } from './replay-model.ts'
+import { reviewReplay, type Pair } from './replay-model.ts'
 
 type Selection = { slug: string; token: string | null; earlierScan: string; laterScan: string; revision: string }
 
@@ -55,6 +55,11 @@ export function transferControl(doc: Document, selection: Selection, signal: Abo
     try {
       const { pair, origin } = await load()
       if (!active()) return
+      const { note, rows, transferable } = reviewReplay(pair)
+      if (!rows.length) {
+        status.textContent = note
+        return
+      }
       const json = JSON.stringify(pair)
       const confirmed = h(doc, 'input', '', { type: 'checkbox' })
       const download = button('Download private visit file')
@@ -65,27 +70,28 @@ export function transferControl(doc: Document, selection: Selection, signal: Abo
       ]))
       const objects = pair.visits.flatMap(v => v.objects)
       status.textContent = ''
+      const differences = h(doc, 'section', 'visit-differences', { 'aria-label': 'Position comparison' }, [
+        h(doc, 'strong', '', {}, ['Position comparison']),
+        h(doc, 'p', 'ed-say', {}, [note]),
+        h(doc, 'ul', '', {}, rows.map(row => h(doc, 'li', '', { 'data-state': row.status }, [
+          h(doc, 'b', '', {}, [row.label]), ' · ' + row.summary,
+        ]))),
+      ])
+      output.replaceChildren(...review, differences)
       const enable = () => {
-        download.disabled = !confirmed.checked
-        if (send) send.disabled = !confirmed.checked
+        download.disabled = !transferable || !confirmed.checked
+        if (send) send.disabled = download.disabled
       }
       confirmed.onchange = () => { stop(); enable() }
       enable()
-      output.replaceChildren(...review, h(doc, 'p', 'ed-say', {}, [
-        'Includes dates, names, measured positions and evidence IDs. ' +
-        objects.filter(o => o.earth).length + ' Earth positions. No photos or models. ' +
-        (objects.some(o => o.accuracyM === null) ? 'Missing accuracy may prevent a movement estimate. ' : '') +
-        'Check the room, dates and object matches first. Memory keeps its own copy. Changing a room assignment ' +
-        'or capture time can block updates. Import from Places in Memory and keep the file private.',
-      ]), h(doc, 'label', '', {}, [confirmed, 'I checked the matches and approve these two visits.']), download)
-      if (send) output.append(send)
       // Recheck the owner and the complete pair, including revisions, immediately before disclosure.
       const check = async (exporting = true) => {
         try {
           const fresh = await load()
-          if (active() && confirmed.isConnected && (!exporting || confirmed.checked) && fresh.origin === origin && JSON.stringify(fresh.pair) === json) return true
+          if (active() && differences.isConnected && (!exporting || (transferable && confirmed.checked)) &&
+            fresh.origin === origin && JSON.stringify(fresh.pair) === json) return true
         } catch { /* fail closed */ }
-        if (active() && confirmed.isConnected) {
+        if (active() && differences.isConnected) {
           clear()
           status.textContent = 'Access or evidence changed. Review the visits again.'
         }
@@ -102,7 +108,19 @@ export function transferControl(doc: Document, selection: Selection, signal: Abo
           if (active() && preview.isConnected) status.textContent = 'Unable to open the 3D view. Review the measurements here.'
         } finally { preview.disabled = false }
       }
-      output.prepend(preview)
+      output.append(preview)
+      if (!transferable) {
+        status.textContent = 'Local preview only. Verify a shared frame and confirm all matches before transferring.'
+        return
+      }
+      output.append(h(doc, 'p', 'ed-say', {}, [
+        'Includes dates, names, measured positions and evidence IDs. ' +
+        objects.filter(o => o.earth).length + ' Earth positions. No photos or models. ' +
+        (objects.some(o => o.accuracyM === null) ? 'Missing accuracy may prevent a movement estimate. ' : '') +
+        'Check the room, dates and object matches first. Memory keeps its own copy. Changing a room assignment ' +
+        'or capture time can block updates. Import from Places in Memory and keep the file private.',
+      ]), h(doc, 'label', '', {}, [confirmed, 'I checked the matches and approve these two visits.']), download)
+      if (send) output.append(send)
       download.onclick = async () => {
         if (!await check()) return
         const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }))

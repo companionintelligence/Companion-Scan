@@ -269,7 +269,9 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
             if (!host.align(query.laterScan, query.earlierScan)) message.textContent = 'Finish any edits and show both visits on this floor.'
           }
           results.append(h(doc, 'p', 'ed-say', {}, [
-            'Line up the later visit with the earlier one. Inspect the wall overlap and error before saving. A move changes the Place layout. Comparing distances still requires verified calibration.',
+            'Line up the later visit with the earlier one. Check overlapping walls and fixed features across the room. ' +
+            'Matching names alone cannot identify the same object. Inspect the error before saving. A move changes the Place layout. ' +
+            'Comparing distances still requires verified calibration. Run Understand after alignment to match the visits.',
           ]), open)
         }
         return

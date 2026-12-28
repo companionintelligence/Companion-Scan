@@ -118,7 +118,9 @@ export function roomStage(host: HTMLElement, rows: Row[], select: (row: Row) => 
       const selected = current === row
       const a = row.before?.positionM, b = row.after?.positionM
       const merged = view === 'both' && a && b && !row.moved && toScene(a).distanceTo(toScene(b)) < 0.003
-      if (selected && row.moved && view === 'both' && a && b) line(toScene(a), toScene(b), 0xf1eee0, true)
+      if (selected && (row.moved || row.status === 'estimated') && view === 'both' && a && b) {
+        line(toScene(a), toScene(b), 0xf1eee0, true)
+      }
       for (const side of ['before', 'after'] as const) {
         if ((view !== 'both' && view !== side) || (side === 'before' && merged)) continue
         const xyz = row[side]?.positionM
