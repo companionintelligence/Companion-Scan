@@ -36,12 +36,17 @@ export interface ScanNameAbout {
 
 /**
  * Whether a person saved a name for the scan in Name and notes: a details patch that gives it one (the scope-'scan' patch
- * with no matrix that server/world/scan_details.ts writes). The row's name is then the last one saved.
+ * with no matrix that server/world/scan_details.ts writes). The row's name is then the last one saved. The last of them
+ * decides: Undo of the scan's first name puts back the name it was stored under with `own: false`, so it has none saved again.
  */
 export function nameSaved(patches: readonly EditPatch[] | null | undefined, scan: Pick<ScanManifest, 'scanId' | 'filename'>): boolean {
-  return (patches ?? []).some((patch) => patch.scope === 'scan' && !Array.isArray(patch.transform?.matrix)
-    && (patch.scanId === scan.scanId || patch.targetId === scan.filename)
-    && typeof patch.scanDetails?.name === 'string' && patch.scanDetails.name.length > 0)
+  let saved = false
+  for (const patch of patches ?? []) {
+    if (patch.scope === 'scan' && !Array.isArray(patch.transform?.matrix)
+      && (patch.scanId === scan.scanId || patch.targetId === scan.filename)
+      && typeof patch.scanDetails?.name === 'string' && patch.scanDetails.name.length > 0) saved = patch.scanDetails.own !== false
+  }
+  return saved
 }
 
 /**
@@ -64,7 +69,8 @@ export function aboutScanName(scan: Pick<ScanManifest, 'scanId' | 'filename' | '
  * ("room-scan-2026-12-16T08-44-33", or "autosave-room-scan-...") is not one. Nor is the session id the server names a scan
  * from a headset, a video or photos by when it came with no name ("sess-photo-20261225-015700-1a2b3c4d", scanNameFor in
  * server/main.ts). Those two stay what the scan is stored under even when a details patch holds them: Undo of a rename in
- * Name and notes saves the name the scan had before. Nor is the name of the room a video, photos or tripod scan is in
+ * Name and notes saves the name the scan had before, and one sent to a server that takes no `own: false` (nameSaved) is a
+ * plain save. Nor is the name of the room a video, photos or tripod scan is in
  * (`room`): the phone's upload page and tripod send the room's name as the scan's, so a scan sent from them into a room is
  * named after it. Moved to no room or to another room, it goes by that name again. One saved in Name and notes (`saved`,
  * nameSaved) is its own even when it reads as its room's. A scan with a name goes by it, with when it was made beside it;

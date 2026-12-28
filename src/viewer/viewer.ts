@@ -3264,21 +3264,29 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
     status.textContent = 'Could not read this scan\'s name and notes. Check the connection and try again.'
     return
   }
-  let kept: Pick<ScanDetailsAnswer, 'name' | 'notes' | 'revision'> = read
+  let kept: Pick<ScanDetailsAnswer, 'name' | 'notes' | 'revision' | 'own'> = read
   type Field = keyof typeof inputs
   /** Whether this form saved a name for the scan, which the world the editor holds shows only once it is read again. */
   let namedHere = false
+  /**
+   * Whether the name the server has is one a person saved: as the server says (`own`), else (a server older than that) as the
+   * world the editor holds has it, or once this form saved one.
+   */
+  const savedName = (details: Pick<ScanDetailsAnswer, 'own'>): boolean => {
+    if (details.own !== undefined) return details.own
+    const scan = world?.scans.find((one) => one.scanId === scanId)
+    return namedHere || (scan ? scanNameAbout(scan).saved === true : false)
+  }
   /**
    * What a field shows of what the server has. The name is the scan's own (ownScanName), as its page's title reads it, or
    * nothing until one is typed: a session's id, a walk's file name or the room's name a scan from the phone was sent with
    * is only what the scan is stored under. Done sends a field only when it differs from what it showed.
    */
-  const shown = (field: Field, details: Pick<ScanDetailsAnswer, 'name' | 'notes'>): string => {
+  const shown = (field: Field, details: Pick<ScanDetailsAnswer, 'name' | 'notes' | 'own'>): string => {
     if (field === 'notes') return details.notes ?? ''
     const scan = world?.scans.find((one) => one.scanId === scanId)
     if (!scan) return details.name
-    const about = scanNameAbout(scan)
-    return ownScanName({ ...scan, name: details.name }, namedHere ? { ...about, saved: true } : about) ?? ''
+    return ownScanName({ ...scan, name: details.name }, { ...scanNameAbout(scan), saved: savedName(details) }) ?? ''
   }
   inputs.name.value = shown('name', read)
   inputs.notes.value = shown('notes', read)
@@ -3328,12 +3336,14 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
     }
     status.textContent = 'Saving…'
     const before = kept[field] ?? ''
+    // Undo of the first name a person saves puts back the name the scan was stored under, which wasn't one of its own.
+    const ownBefore = field === 'notes' || savedName(kept)
     const outcome = await saveScanField(slug, scanId, kept.revision, field, value)
     if (outcome.status === 'saved') {
       // Undo belongs to the Place on screen: a save answered after a switch to another one isn't put on its stack.
       if (world?.shareSlug === slug) {
         const saved = outcome.details[field]
-        objectUndo.putBack(field === 'name' ? UNDO_COPY.scanName : UNDO_COPY.scanNotes, () => putScanFieldBack(slug, scanId, field, before, saved))
+        objectUndo.putBack(field === 'name' ? UNDO_COPY.scanName : UNDO_COPY.scanNotes, () => putScanFieldBack(slug, scanId, field, before, saved, ownBefore))
         renderObjectUndo()
       }
       answered(field, null)
@@ -3393,9 +3403,12 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
   })
 }
 
-/** Saves a scan's name or its notes and shows what the server has now, also where somebody else's newer one stays. */
-async function saveScanField(slug: string, scanId: string, revision: number, field: 'name' | 'notes', value: string): Promise<ScanDetailsSaveOutcome> {
-  const change = field === 'name' ? { name: value } : { notes: value === '' ? null : value }
+/**
+ * Saves a scan's name or its notes and shows what the server has now, also where somebody else's newer one stays. `notOwn`
+ * sends the name as one no person gave the scan (`own: false`, nameSaved in src/world/scan-name.ts).
+ */
+async function saveScanField(slug: string, scanId: string, revision: number, field: 'name' | 'notes', value: string, notOwn = false): Promise<ScanDetailsSaveOutcome> {
+  const change = field === 'name' ? { name: value, ...(notOwn ? { own: false as const } : {}) } : { notes: value === '' ? null : value }
   const outcome = await savingSetting(() => saveScanDetails(slug, scanId, revision, change, scanGeoEnv()))
   const now = outcome.status === 'saved' ? outcome.details : outcome.status === 'conflict' ? outcome.current : null
   if (now && world?.shareSlug === slug) {
@@ -3408,13 +3421,15 @@ async function saveScanField(slug: string, scanId: string, revision: number, fie
 
 /**
  * Undo of a scan's name or notes: what was there before (`value`) is saved again, while the scan still has what this editor
- * saved (`saved`). Somebody else's change since is theirs, as it is for a thing (src/world/object-revert.ts).
+ * saved (`saved`). Somebody else's change since is theirs, as it is for a thing (src/world/object-revert.ts). `own` false
+ * puts back a name that wasn't one a person gave the scan, so it has none saved again and goes by its time where it did. A
+ * server that doesn't say whether a name is saved (no `own` in its answer) takes no `own` either and gets the name alone.
  */
-async function putScanFieldBack(slug: string, scanId: string, field: 'name' | 'notes', value: string, saved: string | null): Promise<string | null> {
+async function putScanFieldBack(slug: string, scanId: string, field: 'name' | 'notes', value: string, saved: string | null, own = true): Promise<string | null> {
   const now = await fetchScanDetails(slug, scanId, scanGeoEnv())
   if (!now) return ROOM_COPY.notSaved
   if ((now[field] ?? '') !== (saved ?? '')) return SETTING_CHANGED_SINCE
-  const outcome = await saveScanField(slug, scanId, now.revision, field, value)
+  const outcome = await saveScanField(slug, scanId, now.revision, field, value, !own && now.own !== undefined)
   if (outcome.status === 'conflict') return ROOM_COPY.notSaved
   if (outcome.status === 'invalid' || (outcome.status === 'failed' && refusedForGood(outcome.httpStatus))) return REFUSED_COPY
   if (outcome.status !== 'saved') return outcome.reason

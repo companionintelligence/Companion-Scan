@@ -131,6 +131,31 @@ test('a first name in the words the scan already holds is stored as a person\'s,
   assertEquals(held.world.editPatches.length, 1)
 })
 
+test('Undo of a first name puts back the name the scan was stored under as none of its own, and the same Undo again is unchanged', async () => {
+  // Photos the phone sent into Kitchen, stored under the room's name, renamed by a person and then Undo pressed.
+  const held = { world: world() }
+  held.world.scans[0] = { ...held.world.scans[0]!, name: 'Kitchen', source: 'photo-ingest' }
+  const app = routes(held)
+  assertEquals(((await (await app.request(URL)).json()) as ScanDetailsReply).own, false)
+  const renamed = await (await put(app, { expectedRevision: 0, name: 'Big kitchen' })).json() as ScanDetailsReply
+  assertEquals([renamed.name, renamed.own], ['Big kitchen', true])
+  const undone = await put(app, { expectedRevision: 1, name: 'Kitchen', own: false })
+  assertEquals(undone.status, 200)
+  const reply = await undone.json() as ScanDetailsReply & { unchanged?: boolean }
+  assertEquals([reply.unchanged, reply.revision, reply.name, reply.own], [undefined, 2, 'Kitchen', false])
+  assertEquals(held.world.editPatches.map((patch) => patch.scanDetails), [{ name: 'Big kitchen' }, { name: 'Kitchen', own: false }])
+  assertEquals(held.world.scans[0]!.name, 'Kitchen')
+  assert(!nameSaved(held.world.editPatches, held.world.scans[0]!), 'no name is saved, as before the rename')
+  const again = await put(app, { expectedRevision: 2, name: 'Kitchen', own: false })
+  assertEquals(((await again.json()) as { unchanged?: boolean }).unchanged, true)
+  // The room's name typed into the empty box after that is a person's again.
+  const typed = await (await put(app, { expectedRevision: 2, name: 'Kitchen' })).json() as ScanDetailsReply
+  assertEquals([typed.revision, typed.own], [3, true])
+  assertEquals(held.world.editPatches.at(-1)!.scanDetails, { name: 'Kitchen' })
+  assertEquals(parseScanDetailsRequest({ expectedRevision: 0, name: 'Kitchen', own: 'no' }).ok, false)
+  assertEquals(parseScanDetailsRequest({ expectedRevision: 0, notes: 'x', own: false }).ok, false)
+})
+
 test('a stored save is announced once with the patch the world holds; a scan being deleted is not found and not written', async () => {
   const held = { world: world() }
   const deleting = new Set<string>()

@@ -4,7 +4,8 @@
  * A walk's file name ("room-scan-2026-12-16T08-44-33") is not a name of its own. Nor is the session id a scan sent with
  * no name is named by, nor the room's name the phone's upload page and tripod sent with a scan: those scans go by when
  * they were made. A name saved in Name and notes is the scan's own even when it reads as its room's, but a walk's file
- * name or a session's id saved back by Undo is still only what the scan is stored under.
+ * name or a session's id saved back by Undo is still only what the scan is stored under, and Undo of the first name saved
+ * leaves the scan with none saved again.
  *
  * viewer.ts runs its DOM code when imported, so node cannot load it. Its functions are taken from the source and run with
  * what they call, as picked_panel_wiring.test.ts does.
@@ -26,7 +27,7 @@ import { scanWhen } from '../../../src/ui/fp/room-copy.ts'
 import { openRoomPage, type RoomPageHandlers, type RoomPageView } from '../../../src/ui/fp/room-page.ts'
 import { openUploadPage, type UploadHost } from '../../../src/ui/fp/upload-page.ts'
 import { scanRowWords } from '../../../src/viewer/picked-panel-model.ts'
-import { aboutScanName, ownScanName, shownScanName } from '../../../src/world/scan-name.ts'
+import { aboutScanName, nameSaved, ownScanName, shownScanName } from '../../../src/world/scan-name.ts'
 import type { EditPatch, PlaceArea, Project, ScanManifest, WorldProject } from '../../../src/world/types.ts'
 import { asDocument, FakeDocument, FakeEvent, FakeHistory } from '../../support/fake-dom.ts'
 
@@ -66,7 +67,7 @@ const scanTitle = new Function('ownScanName', 'scanWhen', 'Date', 'scanNameAbout
 ) as (scan: Partial<ScanManifest>) => string
 
 /** The patch the scan details route stores when a person saves a scan's name or notes (server/world/scan_details.ts). */
-function detailsPatch(scan: ScanManifest, scanDetails: { name?: string, notes?: string | null }): EditPatch {
+function detailsPatch(scan: ScanManifest, scanDetails: NonNullable<EditPatch['scanDetails']>): EditPatch {
   return { patchId: `p-${scan.scanId}`, worldId: 'w', scanId: scan.scanId, targetId: scan.filename, scope: 'scan', actorId: 'a', scanDetails, createdAt: AT } as EditPatch
 }
 
@@ -300,6 +301,28 @@ test('a walk\'s file name or a session\'s id put back by Undo of a rename is sti
     assert.equal(shownScanName(one, scanNameAbout(one)), 'Living room', one.name)
   }
   assert.deepEqual(roomOf([walk, sent], WORLD.editPatches).scans.map((one) => one.name), [null, null])
+})
+
+test('Undo of the first name saved for an upload in its room leaves it going by its time again, as the scan beside it does', async () => {
+  // Renamed "Big kitchen", then Undo: putScanFieldBack saves the room's name the upload was stored under with own: false.
+  const undone = [detailsPatch(UPLOAD, { name: 'Big kitchen' }), detailsPatch(UPLOAD, { name: 'Living room', own: false })]
+  WORLD.editPatches = undone
+  assert.equal(nameSaved(undone, UPLOAD), false)
+  assert.deepEqual(scanNameAbout(UPLOAD), { room: 'Living room', saved: false })
+  assert.equal(scanTitle(UPLOAD), WHEN)
+  assert.ok((await deleteQuestion(UPLOAD)).startsWith(`Delete "${WHEN}" from your Companion Server?`))
+  assert.equal(showRow(UPLOAD), `Living room, ${WHEN}`)
+  assert.deepEqual(scanRowWords(UPLOAD, 4, false, NOW, scanNameAbout(UPLOAD)), scanRowWords(TRIPOD, 4, false, NOW, scanNameAbout(TRIPOD)))
+  assert.deepEqual(roomOf([UPLOAD, TRIPOD], undone).scans.map((one) => one.name), [null, null])
+  // What the server names it by is what it was before the rename too: the room's, also once it leaves the room.
+  assert.equal(memoryScanName(UPLOAD, { name: 'Living room' }, aboutScanName(UPLOAD, undone, PLACE.areas)), 'Living room')
+  assert.equal(ownScanName({ ...UPLOAD, areaId: undefined }, aboutScanName({ ...UPLOAD, areaId: undefined }, undone, PLACE.areas)), 'Living room')
+  // A name typed after that is saved again, and Undo of a later rename puts a saved name back as saved.
+  for (const later of [[...undone, detailsPatch(UPLOAD, { name: 'Living room' })], [...undone, detailsPatch(UPLOAD, { name: 'Den' }), detailsPatch(UPLOAD, { name: 'Living room' })]]) {
+    WORLD.editPatches = later
+    assert.equal(nameSaved(later, UPLOAD), true)
+    assert.equal(scanTitle(UPLOAD), 'Living room')
+  }
 })
 
 /** The fields the phone's upload page sends photos into Living room with, from the page itself over a stand-in server. */

@@ -14,7 +14,9 @@
  * is refused with 409 and what the scan holds now, as the georeference write is (server/world/georef_write.ts). Saving what the
  * scan already holds is not a conflict: a retry is the same save. A first name is the exception. A scan the phone sent into a
  * room is stored under the room's name, which is not its own until a person saves it (ownScanName, src/world/scan-name.ts), so
- * a name saved for a scan with none saved yet is stored even when it reads as the one the scan holds.
+ * a name saved for a scan with none saved yet is stored even when it reads as the one the scan holds. Undo of that first name
+ * sends the name the scan had before with `own: false`: the patch says the name is not one a person gave, so the scan has
+ * none saved again (nameSaved), and the reply's `own` says whether it has.
  *
  * A scan whose deletion has been asked for is not found here, as GET /worlds/:slug no longer lists it (C-01,
  * server/scan_job_guard.ts). A stored save takes the world's next patch revision (`stampPatchRevision`) and is handed to
@@ -105,19 +107,20 @@ export function settleScanDetails(world: Pick<WorldProject, 'scans' | 'editPatch
 }
 
 export type ScanDetailsRequest =
-  | { ok: true; expectedRevision: number; name?: string; notes?: string | null }
+  | { ok: true; expectedRevision: number; name?: string; notes?: string | null; own?: boolean }
   | { ok: false; error: string }
 
 /**
  * A save as sent: `expectedRevision`, and a `name` (trimmed, 1 to {@link SCAN_NAME_MAX_LENGTH} characters, on one line), `notes`
- * (up to {@link SCAN_NOTES_MAX_LENGTH} characters, null or empty to clear), or both. Anything else is a reason in plain words.
+ * (up to {@link SCAN_NOTES_MAX_LENGTH} characters, null or empty to clear), or both. A name may come with `own`: false when it is
+ * not one a person gave the scan (Undo of its first name). Anything else is a reason in plain words.
  */
 export function parseScanDetailsRequest(body: unknown): ScanDetailsRequest {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, error: 'Body must be a JSON object' }
   const request = body as Record<string, unknown>
   if (!isFrameRevision(request['expectedRevision'])) return { ok: false, error: 'expectedRevision must be a whole number, 0 or more' }
   for (const key of Object.keys(request)) {
-    if (key !== 'expectedRevision' && key !== 'name' && key !== 'notes') return { ok: false, error: `${key} is not a detail of a scan` }
+    if (key !== 'expectedRevision' && key !== 'name' && key !== 'notes' && key !== 'own') return { ok: false, error: `${key} is not a detail of a scan` }
   }
   if (request['name'] === undefined && request['notes'] === undefined) return { ok: false, error: 'Send a name, notes, or both.' }
   const out: Extract<ScanDetailsRequest, { ok: true }> = { ok: true, expectedRevision: request['expectedRevision'] }
@@ -128,6 +131,11 @@ export function parseScanDetailsRequest(body: unknown): ScanDetailsRequest {
     if (name.length > SCAN_NAME_MAX_LENGTH) return { ok: false, error: `A name can be at most ${SCAN_NAME_MAX_LENGTH} characters.` }
     if (NAME_CONTROL.test(name)) return { ok: false, error: 'A name must be on one line.' }
     out.name = name
+  }
+  if (request['own'] !== undefined) {
+    if (typeof request['own'] !== 'boolean') return { ok: false, error: 'own must be true or false' }
+    if (request['name'] === undefined) return { ok: false, error: 'own goes with a name.' }
+    out.own = request['own']
   }
   if (request['notes'] !== undefined) {
     if (request['notes'] !== null && typeof request['notes'] !== 'string') return { ok: false, error: 'notes must be text or null' }
@@ -143,6 +151,8 @@ export interface ScanDetailsReply extends ScanDetails {
   scanId: string
   filename: string
   revision: number
+  /** Whether the name is one a person saved (nameSaved): what an Undo of the first name a person saves puts back. */
+  own: boolean
 }
 
 function detailsReply(world: WorldProject, scan: ScanManifest): ScanDetailsReply {
@@ -152,6 +162,7 @@ function detailsReply(world: WorldProject, scan: ScanManifest): ScanDetailsReply
     revision: scanDetailsRevision(world.editPatches ?? [], scan),
     name: scan.name,
     notes: typeof scan.notes === 'string' && scan.notes.length > 0 ? scan.notes : null,
+    own: nameSaved(world.editPatches, scan),
   }
 }
 
@@ -222,12 +233,14 @@ export function registerScanDetailsRoutes(app: Hono, deps: ScanDetailsRouteDeps)
         const current = detailsReply(world, scan)
         const wantName = request.name ?? current.name
         const wantNotes = request.notes === undefined ? current.notes : request.notes
-        // A person's first name for the scan makes it the scan's own, also in the words it already holds.
-        const naming = request.name !== undefined && !nameSaved(world.editPatches, scan)
-        if (!naming && wantName === current.name && wantNotes === current.notes) return { kind: 'unchanged', reply: current }
+        // A person's first name for the scan makes it the scan's own, also in the words it already holds, and an Undo of it
+        // (`own: false`) makes it no longer so.
+        const wantOwn = request.name === undefined ? current.own : request.own !== false
+        if (wantName === current.name && wantNotes === current.notes && wantOwn === current.own) return { kind: 'unchanged', reply: current }
         if (request.expectedRevision !== current.revision) return { kind: 'conflict', current }
-        const scanDetails: { name?: string; notes?: string | null } = {}
+        const scanDetails: NonNullable<EditPatch['scanDetails']> = {}
         if (request.name !== undefined) scanDetails.name = request.name
+        if (request.name !== undefined && !wantOwn) scanDetails.own = false
         if (request.notes !== undefined) scanDetails.notes = request.notes
         const patch: EditPatch = {
           patchId: newPatchId(),
