@@ -9,6 +9,8 @@
  *
  * Node-API-free (ADR 0002): the network comes in as an argument.
  */
+import { capturePlaceRequest } from '../shared/api-base.ts'
+import { captureDestination, destinationCurrent, placeOwnerHeaders } from '../shared/scan-destination.ts'
 import { isQueuedOffline } from '../shared/offline-queue.ts'
 import type { PlaceArea, Project } from '../world/types.ts'
 import { roomNamed } from '../ui/fp/room-name.ts'
@@ -75,24 +77,33 @@ export function roomForSave(place: Project, name: string, waiting: readonly NewR
  * the id is the phone's, so a write whose reply was lost is found by the next ask. Never throws.
  */
 export async function addRoomToPlace(room: NewRoom, env: FrameSyncEnv = browserFrameSyncEnv()): Promise<RoomAnswer> {
+  const active = capturePlaceRequest()
+  const owner = env.bindOwner ? captureDestination() : null
+  const current = () => active() && (!owner || destinationCurrent(owner)) && (!env.current || env.current())
+  const stale = { kind: 'not-now', status: 0 } as const
+  if (!current()) return stale
   const url = env.url(`/projects/${encodeURIComponent(room.projectId)}`)
   const has = (place: Project): string | null =>
     rooms(place).find((area) => area.areaId === room.area.areaId)?.areaId ?? roomNamed(rooms(place), room.area.name)?.areaId ?? null
   try {
     const read = await fetchWithin(env, url, {})
+    if (!current()) return stale
     if (read.status === 404) return { kind: 'none' }
     if (!read.ok) return { kind: 'not-now', status: read.status }
     const place = await read.json() as Project
+    if (!current() || place.projectId !== room.projectId) return stale
     const there = has(place)
     if (there) return { kind: 'room', areaId: there }
     const response = await putPlaceChange((update) => fetchWithin(env, url, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', ...env.noQueue?.() },
+      headers: { 'Content-Type': 'application/json', ...env.noQueue?.(), ...placeOwnerHeaders(owner) },
+      redirect: 'error',
       body: JSON.stringify(update),
     }), place, (base) => (has(base) ? base : withRoom(base, room.area)))
-    if (!response || isQueuedOffline(response)) return { kind: 'not-now', status: 0 }
+    if (!current() || !response || isQueuedOffline(response)) return stale
     if (response.ok) {
       const saved = await readCreatedPlace(response)
+      if (!current()) return stale
       const added = saved.ok ? has(saved.place) : null
       return added ? { kind: 'room', areaId: added } : { kind: 'none' }
     }

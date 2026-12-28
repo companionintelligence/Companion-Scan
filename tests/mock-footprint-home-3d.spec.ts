@@ -12,6 +12,7 @@ import { test, expect, type Page, type Route } from '@playwright/test'
 import { join } from 'node:path'
 import { SHARE_COPY, shareTitle } from '../src/ui/fp/share-copy'
 import { HOME_VIEW_COPY, notShown, openingPlace, openRoom, placeIn3d, roomThings, VIEW_COPY } from '../src/ui/fp/view-copy'
+import type { Thing } from '../src/world/types'
 import { roomGlb, type GlbThing } from './support/room-glb'
 import { pageZoom, pinch } from './support/touch'
 
@@ -20,6 +21,10 @@ test.use({
   deviceScaleFactor: 2,
   isMobile: true,
   hasTouch: true,
+})
+
+test.afterEach(async ({ page }) => {
+  expect((await page.pageErrors({ filter: 'all' })).map((error) => error.message)).toEqual([])
 })
 
 const NOW = Date.now()
@@ -52,8 +57,11 @@ const place = () => ({
 
 /** Home's counts, as A07 has them: 18, 13, 4 and 9 things. */
 const COUNTS: Record<string, number> = { living: 18, kitchen: 13, hall: 4, bedroom: 9 }
-const things = ROOMS.flatMap((room) => Array.from({ length: COUNTS[room.areaId]! }, (_, i) => ({
+const things = ROOMS.flatMap((room) => Array.from({ length: COUNTS[room.areaId]! }, (_, i): Thing => ({
   thingId: `${room.areaId}-${i}`, areaId: room.areaId, firstSeenScanId: room.scanId, lastSeenScanId: room.scanId,
+  worldId: 'w', canonicalLabel: `${room.name} item ${i}`, representativeTargetId: `${room.scanId}:item-${i}`,
+  position: { x: room.matrix[12]! + (i % 5) * 0.3, y: 0.5, z: room.matrix[14]! + Math.floor(i / 5) * 0.3 },
+  observationIds: [], createdAt: at(room.hours), updatedAt: at(room.hours), origin: 'user',
 })))
 
 async function scanServer(page: Page): Promise<void> {
@@ -71,6 +79,7 @@ async function scanServer(page: Page): Promise<void> {
   await page.route(/\/projects\/home$/, (route: Route) => (route.request().method() === 'GET' ? route.fulfill({ json: place() }) : route.fallback()))
   await page.route(/\/projects\/home\/world$/, (route: Route) => route.fulfill({ json: world }))
   await page.route('**/worlds/default', (route: Route) => route.fulfill({ status: 404, json: {} }))
+  await page.route('**/worlds/project-home/jobs', (route: Route) => route.fulfill({ json: [] }))
   await page.route('**/worlds/project-home/inventory', (route: Route) => route.fulfill({ json: [] }))
   await page.route(/\/scans\/(s-[a-z]+)\.glb(\?.*)?$/, (route: Route) => {
     const id = /\/scans\/(s-[a-z]+)\.glb/.exec(route.request().url())?.[1] ?? ''
@@ -171,6 +180,32 @@ test.describe('Home in 3D', () => {
     await openHome3d(page)
     await page.locator('#room-view-line-up').click()
     await page.waitForURL(/\/editor\?project=home&scan=s-bedroom&edit=1$/)
+  })
+
+  test('A24: a dropped editor dependency on first opening still brings up Home once', async ({ page }) => {
+    await scanServer(page)
+    let requests = 0
+    await page.route('**/src/viewer/scan-health.ts*', (route) => ++requests === 1 ? route.abort('connectionreset') : route.fallback())
+    await openHome3d(page)
+    await expect(labels(page)).toHaveText(['Living room', 'Kitchen', 'Hall'])
+    expect(requests).toBe(2)
+    expect(await page.evaluate(() => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming).type)).toBe('reload')
+    await expect(page).toHaveURL(/\/editor\?project=home&view=home$/)
+  })
+
+  test('A24: a second interrupted opening stops at Try again, which opens the same Home', async ({ page }) => {
+    await scanServer(page)
+    let requests = 0
+    await page.route('**/src/viewer/viewer.ts*', (route) => ++requests <= 2 ? route.abort('connectionreset') : route.fallback())
+    await page.goto('/editor?project=home&view=home')
+    const opening = page.locator('#loading-overlay')
+    await expect(opening.locator('#loading-text')).toHaveText('The editor could not open.')
+    await expect(opening.locator('.spinner')).toBeHidden()
+    expect(requests).toBe(2)
+    await opening.getByRole('button', { name: 'Try again' }).click()
+    await expect(labels(page)).toHaveText(['Living room', 'Kitchen', 'Hall'], { timeout: 30_000 })
+    await expect(page).toHaveURL(/\/editor\?project=home&view=home$/)
+    expect(requests).toBe(3)
   })
 
   test('A24: Plan draws the rooms at one scale and Show switches a room off', async ({ page }) => {

@@ -14,6 +14,7 @@ import { notOnServer, ROOM_COPY, scanLine, scanWhen } from '../ui/fp/room-copy.t
 import type { LucideName } from '../ui/icons.ts'
 import { thingQuestion, thingRows, viewThingUnsure, type ViewThing } from './room-view-model.ts'
 import { VIEW_COPY } from '../ui/fp/view-copy.ts'
+import { isWalkFileName } from '../shared/scan-name.ts'
 
 export type PickedPage = 'thing' | 'move' | 'lineup' | 'scan' | 'photo' | 'place'
 
@@ -110,15 +111,27 @@ export function scanWhereLine(room: string | null, things: number): string {
   return `${room === null ? 'A scan in no room' : `A scan of ${room}`}. ${things} ${things === 1 ? 'thing' : 'things'}.`
 }
 
+type ListedScan = { name: string; filename: string; capturedAt: string | null | undefined }
+
 /**
- * A row of a room's Scans: "15 Jan at 21:19" and "8 things. Not lined up." One with a name of its own goes by that, with
- * when it was made in the second line. The name a walk's file gets ("room-scan-2026-12-16T08-44-33") is not one.
+ * A scan's title in a room's Scans: its own name, else when it was made ("15 Jan at 21:19"), else its name or file name.
+ * The name a walk's file gets ("room-scan-2026-12-16T08-44-33") is not a name of its own.
  */
-export function scanRowWords(scan: { name: string; filename: string; capturedAt: string | null | undefined }, things: number, linedUp: boolean, now: number): { title: string; line: string } {
+export function scanListTitle(scan: ListedScan, now: number): string {
   const at = Date.parse(scan.capturedAt ?? '')
   const when = Number.isFinite(at) ? scanWhen(at, now) : null
-  const own = /^(autosave-)?room-scan-\d{4}-\d\d-\d\dT/.test(scan.name) ? '' : scan.name
-  const title = own || when || scan.name || scan.filename
+  const own = isWalkFileName(scan.name) ? '' : scan.name
+  return own || when || scan.name || scan.filename
+}
+
+/**
+ * A row of a room's Scans: "15 Jan at 21:19" and "8 things. Not lined up." One with a name of its own goes by that, with
+ * when it was made in the second line (`scanListTitle`).
+ */
+export function scanRowWords(scan: ListedScan, things: number, linedUp: boolean, now: number): { title: string; line: string } {
+  const at = Date.parse(scan.capturedAt ?? '')
+  const when = Number.isFinite(at) ? scanWhen(at, now) : null
+  const title = scanListTitle(scan, now)
   const state = linedUp ? ROOM_COPY.linedUp : ROOM_COPY.notLinedUp
   return { title, line: [...(when && when !== title ? [`${when}.`] : []), scanLine(things), `${state}.`].join(' ') }
 }

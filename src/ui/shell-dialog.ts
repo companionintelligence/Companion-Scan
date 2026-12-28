@@ -10,6 +10,7 @@
  * nothing there can restyle the page around it.
  */
 
+import type { BackStack } from './fp/back-stack.ts'
 import { publishVisibleViewport } from './keyboard.ts'
 import { showDialog } from './top-layer.ts'
 
@@ -21,8 +22,12 @@ let dialogCount = 0
 /**
  * Opens a modal dialog titled `title`, with `body` inside it, and returns it. The
  * dialog is removed from the page when it closes, by its button, Escape, or code.
+ *
+ * Given the page's back stack (src/ui/fp/back-stack.ts), the dialog is a layer on
+ * it, as a sheet is: Back closes it before anything under it, so Back on Help
+ * during a walk closes Help and does not ask to leave the scan.
  */
-export function openShellDialog(title: string, body: Node[], doc: Document = document): HTMLDialogElement {
+export function openShellDialog(title: string, body: Node[], doc: Document = document, stack?: BackStack): HTMLDialogElement {
   ensureShellStyles(doc)
   if (doc.defaultView) publishVisibleViewport(doc.defaultView, doc)
   dialogCount += 1
@@ -52,5 +57,10 @@ export function openShellDialog(title: string, body: Node[], doc: Document = doc
   dialog.addEventListener('close', () => dialog.remove())
   doc.body.append(dialog)
   showDialog(dialog, doc, { shade: 'cs-shade', dialog: 'cs-in-page' })
+  if (stack) {
+    const layer = stack.push({ close: () => dialog.close() })
+    // Its own Close, Escape or code: the entry comes off the history too, so the next Back is not spent on nothing.
+    dialog.addEventListener('close', () => layer.dismiss())
+  }
   return dialog
 }

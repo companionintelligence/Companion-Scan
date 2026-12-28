@@ -3,6 +3,8 @@ import type { ScanManifest } from '../world/types.ts'
 import { apiCredentials, apiUrl } from '../shared/api-base.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
+import { transferControl } from './visit-transfer.ts'
+import { visitExport } from './visit-export.ts'
 import './visit-memory.css'
 
 type Visit = Pick<ScanManifest, 'scanId' | 'sessionId' | 'name' | 'capturedAt' | 'areaId'>
@@ -32,6 +34,7 @@ interface Comparison {
 }
 interface Host {
   scene(): Scene | null
+  align(laterScan: string, earlierScan: string): boolean
   highlight(scanId: string, targetId: string): boolean
   preview(scanId: string | null, scans: readonly Visit[]): boolean
 }
@@ -85,6 +88,13 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
   let dates: Visit[] = []
   let isolated: string | null = null
   let pending: AbortController | undefined
+  let review: AbortController | undefined
+  let sharing: ReturnType<typeof visitExport> | undefined
+  function stopSharing() {
+    sharing?.dispose()
+    sharing?.container.remove()
+    sharing = undefined
+  }
 
   function describe(index: number, action: string) {
     const entry = dates[index]
@@ -97,6 +107,8 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
     newer.disabled = index === dates.length - 1
   }
   function release() {
+    review?.abort()
+    stopSharing()
     pending?.abort()
     pending = undefined
     compare.disabled = false
@@ -171,6 +183,8 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
   }
 
   function draw(data: Comparison, offset: number) {
+    review?.abort()
+    review = new AbortController()
     const counts = [data.differenceCount === 1 ? '1 position differs' : data.differenceCount + ' positions differ',
       data.singleCount + ' seen on one visit']
     if (data.reviewCount) counts.push(data.reviewCount + ' to check')
@@ -212,6 +226,15 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
       }
       results.append(h(doc, 'p', 'ed-say', {}, [(offset + 1) + '–' + (offset + data.rows.length) + ' of ' + data.total]), nav)
     }
+    const scene = host.scene()
+    if (scene && !data.legacyFrame) results.append(transferControl(doc, {
+      slug: scene.slug, token: scene.token, earlierScan: data.earlier.scan, laterScan: data.later.scan, revision: data.revision,
+    }, review.signal))
+    if (scene && !data.legacyFrame && data.total > data.singleCount) {
+      stopSharing()
+      sharing = visitExport(doc, scene, { earlierScan: data.earlier.scan, laterScan: data.later.scan, revision: data.revision })
+      results.append(sharing.container)
+    }
   }
 
   async function read(offset = 0, revision?: string, pick?: { entry: Entry, side: Side, button: HTMLButtonElement }, preview?: string) {
@@ -222,7 +245,7 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
     pending = controller
     const current = () => !controller.signal.aborted && fold.open && host.scene()?.key === scene.key
     const query = { earlierScan: earlier.value, laterScan: later.value, offset, limit, revision }
-    if (!pick) results.replaceChildren()
+    if (!pick) { review?.abort(); stopSharing(); results.replaceChildren() }
     compare.disabled = true
     message.textContent = pick ? 'Checking sighting…' : 'Comparing visits…'
     try {
@@ -232,12 +255,25 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
           ...(scene.token ? { Authorization: 'Bearer ' + scene.token } : {}) }, body: JSON.stringify(query),
       })
       if (!current()) return
-      if (response.status === 403 || response.status === 401) return reset('Open this Place with editor access.')
+      if (response.status === 403 || response.status === 401) return reset('Compare visits needs editor access. Sign in as an editor or open the Place’s “Can edit” link, even if other edits work without signing in.')
       if (response.status === 409) return reset(changed)
       if (!response.ok) throw new Error()
-      const data: Comparison | { status: 'unknown', notes: string[] } = await response.json()
+      const data: Comparison | { status: 'unknown', notes: string[], needsAlignment?: boolean } = await response.json()
       if (!current()) return
-      if (data.status !== 'available') return reset(revision ? changed : data.notes[0] ?? 'Check alignment in this room.')
+      if (data.status !== 'available') {
+        reset(revision ? changed : data.notes[0] ?? 'Check alignment in this room.')
+        if (!revision && data.needsAlignment === true) {
+          const open = h(doc, 'button', 'ed-btn is-line', { type: 'button' }, ['Review alignment'])
+          open.onclick = () => {
+            if (host.scene()?.key !== scene.key || query.laterScan !== later.value || query.earlierScan !== earlier.value) return reset(changed)
+            if (!host.align(query.laterScan, query.earlierScan)) message.textContent = 'Finish any edits and show both visits on this floor.'
+          }
+          results.append(h(doc, 'p', 'ed-say', {}, [
+            'Line up the later visit with the earlier one. Inspect the wall overlap and error before saving. A move changes the Place layout. Comparing distances still requires verified calibration.',
+          ]), open)
+        }
+        return
+      }
       if (!data.revision || (revision && data.revision !== revision) ||
         data.earlier.scan !== query.earlierScan || data.later.scan !== query.laterScan) return reset(changed)
       if (!pick) {
