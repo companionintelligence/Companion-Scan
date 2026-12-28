@@ -5,6 +5,8 @@
  */
 
 export const CAMERA_COPY = {
+  /** The photo's result card (#infer-dialog), in its header. */
+  tapToDismiss: 'tap to dismiss',
   things: 'Things',
   finish: 'Finish',
   more: 'More',

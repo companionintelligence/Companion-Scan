@@ -49,6 +49,66 @@ const pointCloud = {
 
 const exportOnce = () => exportToGLB({ store, pointCloud, poseHistory: [] }, { download: true, upload: true })
 
+test('an interrupted or truncated final read never downloads or sends a broken model', async () => {
+  const fetch = globals.fetch
+  let sends = 0
+  globals.fetch = async () => { sends++; return new Response(null, { status: 500 }) }
+  clicks = 0
+  try {
+    for (const broken of ['aborted', 'truncated'] as const) {
+      let reads = 0
+      globals.FileReader = class extends NodeFileReader {
+        override readAsArrayBuffer(blob: Blob): void {
+          if (++reads === 1) return super.readAsArrayBuffer(blob)
+          // FileReader fires loadend on abort too. Three forwards the final result to onDone.
+          void blob.arrayBuffer().then(bytes => {
+            this.result = broken === 'aborted' ? null : bytes.slice(0, -4)
+            this.onloadend?.()
+          })
+        }
+      }
+      await assert.rejects(exportOnce(), /incomplete GLB/i, broken)
+      assert.equal(reads, 2)
+      assert.equal(clicks, 0)
+      assert.equal(sends, 0)
+    }
+  } finally {
+    globals.FileReader = NodeFileReader
+    globals.fetch = fetch
+  }
+})
+
+test('a stalled export releases the walk for retry and ignores late completion', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let resume!: () => void
+  let started!: () => void
+  const waiting = new Promise<void>(resolve => { started = resolve })
+  const fetch = globals.fetch
+  let sends = 0
+  globals.fetch = async () => { sends++; return new Response(null, { status: 500 }) }
+  clicks = 0
+  globals.FileReader = class extends NodeFileReader {
+    override readAsArrayBuffer(blob: Blob): void {
+      resume = () => super.readAsArrayBuffer(blob)
+      started()
+    }
+  }
+  try {
+    const pending = exportOnce()
+    await waiting
+    t.mock.timers.tick(60_000)
+    await assert.rejects(pending, /timed out preparing the GLB/i)
+    globals.FileReader = NodeFileReader
+    resume()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(clicks, 0)
+    assert.equal(sends, 0)
+  } finally {
+    globals.FileReader = NodeFileReader
+    globals.fetch = fetch
+  }
+})
+
 test('the phone apps write no download, and a refused upload says no copy was saved there', async () => {
   for (const platform of ['ios', 'android']) {
     globals.Capacitor = { isNativePlatform: () => true, getPlatform: () => platform }
