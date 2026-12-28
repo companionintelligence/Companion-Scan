@@ -8,16 +8,22 @@ test('with sign-in off a refused comparison names the link that lets it compare 
   assert.match(words, /sign-in off/)
   assert.match(words, /Can edit link/)
   assert.match(words, /from Share/)
+  assert.doesNotMatch(words, /[Ss]ign in as/, 'nobody can sign in there')
 })
 
-test('with sign-in on, or not known, it asks for editor access as before', () => {
+test('with sign-in on, or not known, it names both ways to editor access', () => {
   for (const signIn of ['signed-out', { account: 'tester' }, null] as const) {
-    assert.equal(compareRefused(signIn, false), 'Open this Place with editor access.')
+    for (const link of [false, true]) {
+      assert.equal(compareRefused(signIn, link),
+        'Compare visits needs editor access. Sign in as an editor or open the Place’s “Can edit” link, even if other edits work without signing in.')
+    }
   }
 })
 
-test('with sign-in off a page opened by a link that was refused asks for editor access, as it has no Share', () => {
-  assert.equal(compareRefused('off', true), 'Open this Place with editor access.')
+test('with sign-in off a page opened by a link that was refused asks for the Can edit link, with no Share and no sign-in', () => {
+  const words = compareRefused('off', true)
+  assert.equal(words, 'Compare visits needs editor access. Open the Place’s “Can edit” link.')
+  assert.doesNotMatch(words, /Share|[Ss]ign in/)
 })
 
 test('Compare visits asks the server whether sign-in is on before it words a refusal', () => {
@@ -27,5 +33,5 @@ test('Compare visits asks the server whether sign-in is on before it words a ref
   const branch = panel.slice(refused, panel.indexOf('response.status === 409', refused))
   assert.match(branch, /await readWhoAmI\(\)/)
   assert.match(branch, /compareRefused\(signIn, Boolean\(scene\.token\)\)/)
-  assert.doesNotMatch(branch, /reset\('Open this Place with editor access\.'\)/)
+  assert.doesNotMatch(branch, /reset\('/, 'the words come from compareRefused')
 })
