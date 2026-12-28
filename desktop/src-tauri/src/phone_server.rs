@@ -15,7 +15,8 @@ use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use tokio::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use http_body_util::{combinators::BoxBody, BodyExt, Full};
@@ -55,6 +56,15 @@ pub struct Status {
 struct Running {
     status: Status,
     stop: watch::Sender<bool>,
+    listener: tokio::task::JoinHandle<()>,
+}
+
+impl Running {
+    async fn shutdown(self) {
+        let _ = self.stop.send(true);
+        // Wait until accept_loop has dropped its socket before probing the same port.
+        let _ = self.listener.await;
+    }
 }
 
 #[derive(Default)]
@@ -590,9 +600,9 @@ async fn start(web: PathBuf, certificates: PathBuf, server: &str, port: u16) -> 
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let state = Arc::new(State { web, upstream: upstream.clone(), names, client: upstream_client()? });
     let (stop, stopped) = watch::channel(false);
-    tokio::spawn(accept_loop(listener, tls, state, stopped));
+    let listener = tokio::spawn(accept_loop(listener, tls, state, stopped));
     let urls = addresses.iter().map(|address| format!("https://{address}:{port}")).collect();
-    Ok(Running { status: Status { urls, port, server: upstream.origin().ascii_serialization() }, stop })
+    Ok(Running { status: Status { urls, port, server: upstream.origin().ascii_serialization() }, stop, listener })
 }
 
 // ── The editor's commands ──────────────────────────────────────────────────
@@ -601,29 +611,30 @@ async fn start(web: PathBuf, certificates: PathBuf, server: &str, port: u16) -> 
 pub async fn phone_server_start(app: tauri::AppHandle, server: String) -> Result<Status, String> {
     let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
     let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    phone_server_stop(app.state::<PhoneServer>());
+    let state = app.state::<PhoneServer>();
+    // Serialize concurrent re-pairing and Stop calls, including the actual socket close.
+    let mut slot = state.0.lock().await;
+    if let Some(previous) = slot.take() {
+        previous.shutdown().await;
+    }
     let running = start(resources.join("web"), data.join("phone-server"), &server, PORT).await?;
     let status = running.status.clone();
-    let state = app.state::<PhoneServer>();
-    let mut slot = state.0.lock().map_err(|_| "The phone server is in a bad state.".to_string())?;
-    if let Some(previous) = slot.replace(running) {
-        let _ = previous.stop.send(true);
-    }
+    *slot = Some(running);
     Ok(status)
 }
 
 #[tauri::command]
-pub fn phone_server_stop(state: tauri::State<'_, PhoneServer>) {
-    if let Ok(mut slot) = state.0.lock() {
-        if let Some(running) = slot.take() {
-            let _ = running.stop.send(true);
-        }
+pub async fn phone_server_stop(state: tauri::State<'_, PhoneServer>) -> Result<(), String> {
+    let mut slot = state.0.lock().await;
+    if let Some(running) = slot.take() {
+        running.shutdown().await;
     }
+    Ok(())
 }
 
 #[tauri::command]
-pub fn phone_server_status(state: tauri::State<'_, PhoneServer>) -> Option<Status> {
-    state.0.lock().ok()?.as_ref().map(|running| running.status.clone())
+pub async fn phone_server_status(state: tauri::State<'_, PhoneServer>) -> Result<Option<Status>, String> {
+    Ok(state.0.lock().await.as_ref().map(|running| running.status.clone()))
 }
 
 #[cfg(test)]
@@ -938,7 +949,9 @@ mod tests {
             let rebound = ask("GET / HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n".into()).await;
             assert!(rebound.starts_with("HTTP/1.1 421"), "{rebound}");
 
-            let _ = running.stop.send(true);
+            running.shutdown().await;
+            let replacement = bind(port, &[Ipv4Addr::LOCALHOST]).await.unwrap();
+            assert_eq!(replacement.local_addr().unwrap().port(), port, "restarting must preserve the phone origin");
             std::fs::remove_dir_all(dir).unwrap();
         });
     }

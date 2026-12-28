@@ -76,10 +76,11 @@ To read a second Place, register a second server with its own id and token.
 - **Viewer token only.** The MCP server will not start with anything else, so an owner or editor token or a Companion
   session is never sent by it. The Scan server checks again, on every install, with strict world auth on or off: no
   token, `?token=`, a session, another Place's token, a revoked or expired token and every other role are refused.
-- **One Place.** The world must be `project-<id>` of the configured Place. A scan is listed only while its own sidecar
-  or session files it under that Place. A capture session that a scan of another Place also names, or whose record names
-  another Place, is not read: the review reports its stages and frames as unavailable. A session record usually names
-  no Place, so a session that no other Place's scan names is taken as this one's.
+- **One Place.** The world must be `project-<id>` of the configured Place. Unassigned (`project-proj-default`), which
+  holds the walks nobody filed in a Place, is refused like the legacy `default` world. A scan is listed only while its
+  own sidecar or session files it under that Place. A capture session that a scan of another Place also names, or whose
+  record names another Place, is not read: the review reports its stages and frames as unavailable. A session record
+  usually names no Place, so a session that no other Place's scan names is taken as this one's.
 - **Any viewer of the Place.** The token is the ordinary viewer share link's, or an agent key. Once `SCAN_ASSIST=1` is set, anyone who
   holds a viewer link of a Place can use these reads, including people it was shared with earlier, and can point their
   own model at them. An editor, and anyone on an install without strict world auth, can obtain that link.

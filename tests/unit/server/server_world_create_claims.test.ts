@@ -205,7 +205,7 @@ test('sign-in on: the tokens an account made stop working once it is off the all
   assertEquals(file.members.find((member) => member.token === keyViaToken)?.createdBy?.email, LEFT_EMAIL, 'a key made with its token answers to it too')
   const placeFile = await worldFile(server, placeSlug)
   assertEquals(placeFile.members.find((member) => member.token === theirKey)?.createdBy?.email, LEFT_EMAIL)
-  assert(placeFile.members.filter((member) => member.expiresAt === null).every((member) => !member.createdBy), 'the Place\'s links answer to nobody')
+  assert(placeFile.members.filter((member) => member.expiresAt === null).every((member) => member.createdBy?.email === TEST_EMAIL), 'the Place links answer to their issuer')
   const read = await server.get('/worlds/their-world', { token: their['owner'] })
   assertEquals(read.status, 200, why('their world, by its owner token'))
   assertFalse(read.text.includes(LEFT_EMAIL) || read.text.includes('createdBy'), 'a world read names no account')
@@ -228,11 +228,12 @@ test('sign-in on: the tokens an account made stop working once it is off the all
   }
   assertEquals((await worldFile(server, 'their-world')).members.filter((member) => member.revokedAt).map((member) => member.memberId), [commenterId],
     'nothing was revoked in the file: the refusal is made where a token is read')
-  // The owner account's share panel offers none of their links, not even one with an empty token, only the one it made.
+  // The owner account's share panel offers fresh links under its own account and keeps its replacement.
   const panel = await server.get('/worlds/their-world/share', { bearer: owner })
   assertEquals(panel.status, 200, why('the owner account\'s share panel'))
   const offered = panel.json<{ links: Record<string, string> }>().links
-  assertEquals(Object.keys(offered), ['commenter'], `only the link the owner account made is offered: ${JSON.stringify(offered)}`)
+  assertEquals(Object.keys(offered).sort(), ['commenter', 'editor', 'owner', 'scanner', 'viewer'])
+  for (const token of Object.values(their)) assertFalse(panel.text.includes(token))
   assertEquals(new URL(offered['commenter']!).searchParams.get('token'), replacement.token)
 
   for (const [what, path, token] of [

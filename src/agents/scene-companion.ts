@@ -1,4 +1,5 @@
 import { lucideIcon, type LucideName } from '../ui/icons.ts'
+import { failureText } from '../ui/fp/failure-text.ts'
 import { publishVisibleViewport } from '../ui/keyboard.ts'
 import { overArSession } from '../ui/top-layer.ts'
 import { makeOrb, localReader } from './scene-orb.ts'
@@ -576,13 +577,13 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
         useTool(reply.cameraAction)
       }
     } catch (error) {
+      const message = error instanceof SceneRequestError ? error.message
+        : await failureText(0, 'Companion couldn’t answer. Check your connection to the Hub and try again.')
       if (request.signal.aborted) return
       refresh()
       if (request !== active) return
       row.remove()
       if (!immersive) input.value = question
-      const message = error instanceof SceneRequestError ? error.message
-        : 'Companion couldn’t answer. Check your connection to the Hub and try again.'
       if (immersive) xr?.error(message)
       status.textContent = immersive ? '' : message
       scroller.scrollTop = scroller.scrollHeight

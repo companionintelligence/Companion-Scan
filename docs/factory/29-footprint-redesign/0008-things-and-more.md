@@ -37,7 +37,8 @@ panel's Objects tab go.
 - The Things sheet (A13) is a 0002 sheet over the running camera, half the screen's height. Its title is
   "N things so far" (the live run's detections, `store.currentRunDetections()`). Under it, while photos wait to be
   identified (`unread`), "3 photos are still being read."; while the server can't be reached, "Things get named when
-  beta-red is back." (the server's name as 0007's coach names it). Then "Something missing?" with Add a thing.
+  beta-red is back." (the server's name as 0007's coach names it), or "Things get named once you sign in to beta-red
+  again." when it wants a sign-in. Then "Something missing?" with Add a thing.
   - Rows (0002's list row with a 48 px photo crop, `thumbnailDataUrl`, or the 20 px box icon): the name with a capital
     first letter, then the detection's description on one line. Newest first. A row's menu holds Rename and Remove.
   - Check these: finds under `LOW_CONFIDENCE` that no person named or confirmed, the same ones whose camera name has a

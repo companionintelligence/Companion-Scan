@@ -299,15 +299,22 @@ test.describe('the first run', () => {
 
   test('Android private models survive relaunch, share only by request and delete only after confirmation', async ({ page, baseURL }) => {
     await page.addInitScript(() => {
-      const files = [{ name: 'walk.glb', bytes: 1024, createdAt: '2026-12-16T08:00:00Z' }]
+      let files = [
+        { name: 'walk.glb', bytes: 1024, createdAt: '2026-12-16T08:00:00Z' },
+        { name: 'room-scan-partial-abc-20261216.glb', bytes: 6372, createdAt: '2026-12-16T08:00:10Z' },
+      ]
       const calls: string[][] = []
       Object.assign(window, { modelActions: calls, Capacitor: {
         isNativePlatform: () => true, getPlatform: () => 'android',
-        Plugins: { ScanAR: {
+        Plugins: { App: {
+          addListener: (name: string, listener: (event: { canGoBack: boolean }) => void) => {
+            if (name === 'backButton') Object.assign(window, { androidBack: () => listener({ canGoBack: false }) })
+          },
+        }, ScanAR: {
           writeKeptFile: async () => { throw new Error('No new scan in this test') },
           listKeptFiles: async () => ({ files: [...files] }),
           shareKeptFiles: async ({ names }: { names: string[] }) => { calls.push(['share', ...names]) },
-          deleteKeptFiles: async ({ names }: { names: string[] }) => { calls.push(['delete', ...names]); files.length = 0 },
+          deleteKeptFiles: async ({ names }: { names: string[] }) => { calls.push(['delete', ...names]); files = files.filter((file) => !names.includes(file.name)) },
         } },
       } })
     })
@@ -327,24 +334,46 @@ test.describe('the first run', () => {
     await page.getByRole('button', { name: 'No server yet?' }).click()
     await expect(page.getByText('Scan without a server', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Try it without a server' }).click()
-    const models = page.getByRole('button', { name: '3D models on this phone (1)' })
+    const models = page.getByRole('button', { name: 'Saved scans on this phone (2)' })
     await expect(models).toBeVisible()
     await page.goto('https://localhost/?mock=xr8')
     await bootReady(page)
     await models.click()
     const row = page.locator('.kept-model')
-    await expect(row).toHaveCount(1)
-    expect(await actions()).toEqual([])
-    await row.getByRole('button', { name: 'Share' }).click()
-    await row.getByRole('button', { name: 'Delete' }).click()
-    await page.getByRole('button', { name: 'Keep it' }).click()
-    await expect(row).toBeVisible()
-    expect(await actions()).toEqual([['share', 'walk.glb', 'walk.roomplan.json']])
-    await row.getByRole('button', { name: 'Delete' }).click()
-    await page.locator('#sheet-confirm').click()
-    await expect(models).toBeHidden()
+    await expect(row).toHaveCount(2)
+    await expect(row.first()).toContainText('Partial scan')
+    await expect(row.first()).toContainText('6.2 KiB')
+    await expect(row.last()).not.toContainText('Partial scan')
+    await expect(row.last()).toContainText('1.0 KiB')
+    const legacy = row.last()
+    const back = () => page.evaluate(() => (window as unknown as { androidBack: () => void }).androidBack())
+    await legacy.getByRole('button', { name: 'Delete' }).click()
+    await expect(page.locator('#sheet-confirm')).toBeVisible()
+    await back()
+    await expect(page.locator('#sheet-confirm')).toHaveCount(0)
+    await expect(legacy).toBeVisible()
+    await back()
     await expect(row).toHaveCount(0)
+    await expect(models).toBeVisible()
+    await models.click()
+    await expect(row).toHaveCount(2)
+    expect(await actions()).toEqual([])
+    await legacy.getByRole('button', { name: 'Share' }).click()
+    await legacy.getByRole('button', { name: 'Delete' }).click()
+    await page.getByRole('button', { name: 'Keep it' }).click()
+    await expect(legacy).toBeVisible()
+    expect(await actions()).toEqual([['share', 'walk.glb', 'walk.roomplan.json']])
+    await legacy.getByRole('button', { name: 'Delete' }).click()
+    await page.locator('#sheet-confirm').click()
+    await expect(row).toHaveCount(1)
+    await expect(row).toContainText('Partial scan')
     expect(await actions()).toEqual([['share', 'walk.glb', 'walk.roomplan.json'], ['delete', 'walk.glb', 'walk.roomplan.json']])
+    await row.getByRole('button', { name: 'Delete' }).click()
+    await expect(page.getByText('Delete this partial scan?')).toBeVisible()
+    await page.locator('#sheet-confirm').click()
+    await expect(page.getByRole('button', { name: /(3D models|Saved scans) on this phone/ })).toBeHidden()
+    await expect(row).toHaveCount(0)
+    expect((await actions()).at(-1)).toEqual(['delete', 'room-scan-partial-abc-20261216.glb', 'room-scan-partial-abc-20261216.roomplan.json'])
     expect(uploads).toEqual([])
   })
 
@@ -499,6 +528,61 @@ test.describe('the first run', () => {
     expect(opened, 'a no sends nothing').toEqual([])
   })
 
+  test('the Hub sign-in explanation and both actions fit in landscape', async ({ page }) => {
+    await androidApp(page)
+    await scanServer(page)
+    await hubLogin(page)
+    await typeHost(page)
+    const sheet = page.getByRole('dialog', { name: 'Sign in to connect to beta-red' })
+    await expect(sheet).toHaveAccessibleDescription(CHECK_TEXT.redirected)
+    await page.setViewportSize({ width: 720, height: 360 })
+    await expect(sheet.getByText(HOST, { exact: true })).toBeInViewport({ ratio: 1 })
+    await expect(sheet.getByText(CHECK_TEXT.redirected)).toBeInViewport({ ratio: 1 })
+    await expect(sheet.getByRole('button', { name: 'Sign in with Companion Account' })).toBeInViewport({ ratio: 1 })
+    await sheet.getByRole('button', { name: 'Cancel' }).click()
+    await expect(sheet).toHaveCount(0)
+    await expect(page.locator('.fp-welcome')).toBeVisible()
+    expect(await stored(page, SCAN_SERVER_KEY)).toBeNull()
+  })
+
+  test('signing in from a refused video keeps Connect open and leaves the old selection behind', async ({ page }) => {
+    await androidApp(page, { [SCAN_SERVER_KEY]: ORIGIN, [SHELL_SESSION_KEY]: 'old-sign-in', [ONBOARDING_KEY]: '1' })
+    await scanServer(page)
+    await hubLogin(page)
+    const approval = await portal(page)
+    const home = { projectId: 'home', name: 'Home', floors: [], areas: [{ areaId: 'kitchen', name: 'Kitchen', kind: 'room' }], createdAt: 1, updatedAt: 1, revision: 1 }
+    await page.route(`${ORIGIN}/projects`, (route) => answer(route, 200, [home]))
+    await page.route(`${ORIGIN}/projects/home`, (route) => answer(route, 200, home))
+    await page.route(`${ORIGIN}/projects/home/world`, (route) => answer(route, 200, { scans: [], things: [], jobs: [], editPatches: [], comments: [] }))
+    await page.route(`${ORIGIN}/health`, (route) => route.request().headers()['authorization'] === 'Bearer old-sign-in'
+      ? route.abort('failed') : route.fallback())
+    let attempted = 0
+    await page.route(`${ORIGIN}/ingest-video`, (route) => {
+      attempted++
+      return route.abort('failed')
+    })
+    await page.goto('/?mock=xr8&project=home')
+    await page.locator('#home-way-video').click()
+    const picking = page.waitForEvent('filechooser')
+    await page.locator('#upload-choose').click()
+    await (await picking).setFiles({ name: 'kitchen.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(2048) })
+    await page.locator('#upload-change-saves').click()
+    await page.locator('#upload-room-name').fill('Kitchen')
+    await page.locator('#upload-saves-done').click()
+    await page.locator('#upload-send').click()
+    const card = page.locator('#upload-sign-in')
+    await expect(card).toContainText('choose the files again.')
+    await card.getByRole('button', { name: 'Sign in' }).click()
+    await page.locator('.fp-server-sign-in').getByRole('button', { name: 'Sign in with Companion Account' }).click()
+    await expect(page.locator('.fp-signin-code')).toBeVisible()
+    approval.decide()
+    await page.locator('.fp-found').getByRole('button', { name: 'Connect' }).click({ timeout: 15_000 })
+    await expect(page.locator('#upload')).toHaveCount(0)
+    await expect.poll(() => stored(page, SHELL_SESSION_KEY)).toBeNull()
+    await expect.poll(async () => JSON.parse((await stored(page, PORTAL_SESSION_KEY)) ?? '{}').scan).toBe(ORIGIN)
+    expect(attempted).toBe(1)
+  })
+
   test('on a Companion Hub with its defaults, a typed address leads to the account, which connects. Once that sign-in is gone, Home asks for it', async ({ page }) => {
     await androidApp(page)
     await scanServer(page)
@@ -528,6 +612,86 @@ test.describe('the first run', () => {
     await expect(card).toContainText(serverProblemText({ kind: 'sign-in' }, 'beta-red'), { timeout: 20_000 })
     await card.getByRole('button', { name: SERVER_PROBLEM_COPY.signIn }).click()
     await expect(asks.getByRole('button')).toHaveText(['Sign in with Companion Account', 'Cancel'])
+  })
+
+  test('on a Companion Hub with its defaults, Settings names the account and signs it out, with no QR or code, which that login turns away', async ({ page }) => {
+    await androidApp(page, {
+      [SCAN_SERVER_KEY]: ORIGIN,
+      [ONBOARDING_KEY]: '1',
+      [PORTAL_SESSION_KEY]: JSON.stringify({
+        portal: PORTAL, accessToken: accessToken(), refreshToken: 'made-up-refresh', expiresAt: Date.now() + 3_600_000, device: DEVICE,
+        scan: ORIGIN, scanName: 'beta-red', account: 'Ada',
+      }),
+    })
+    await scanServer(page)
+    const hub = await hubLogin(page)
+    await portal(page)
+    await page.route(`${PORTAL}/api/auth/oauth2/revoke`, (route) => answer(route, 200, {}))
+    await page.goto('/?mock=xr8')
+    await page.locator('#home-topbar').getByRole('button', { name: 'Settings' }).click({ timeout: 30_000 })
+    const settings = page.locator('.fp-page.fp-settings')
+    await expect(settings.locator('.fp-set-server .fp-pill')).toHaveText('Connected')
+    const row = settings.locator('.fp-row').filter({ has: page.locator('.fp-row-title', { hasText: /^Account$/ }) })
+    await expect(row).toHaveText('Account')
+    expect(hub.native, 'asked by the app itself, as pairing would ask').toEqual(['GET /authenticate/pair/status stays no token'])
+
+    await row.click()
+    const account = page.locator('.fp-page.fp-set-account')
+    await expect(account.getByText('Signed in as Ada.')).toBeVisible()
+    await expect(account.getByRole('button')).toHaveText(['Settings', /^Manage or delete account/, 'Sign out'])
+    await account.getByRole('button', { name: 'Sign out' }).click()
+
+    // The way back in is the account alone.
+    await expect(account.getByRole('button')).toHaveText(['Settings', 'Sign in with Companion Account', /^Manage or delete account/])
+    expect(await stored(page, PORTAL_SESSION_KEY)).toBeNull()
+    await account.getByRole('button', { name: 'Sign in with Companion Account' }).click()
+    await page.locator('.fp-sheet.fp-server-sign-in').getByRole('button', { name: 'Sign in with Companion Account' }).click()
+    await expect(page.locator('.fp-signin-code')).toHaveText('WDJB-MJHT')
+    await expect(page.locator('.fp-signin').getByRole('button', { name: 'Scan sign-in QR' })).toHaveCount(0)
+  })
+
+  test('on a Companion Hub with its defaults, Help and Check capture setup name the account, then ask for it once it is gone, with no QR or code', async ({ page }) => {
+    await androidApp(page, {
+      [SCAN_SERVER_KEY]: ORIGIN,
+      [ONBOARDING_KEY]: '1',
+      [PORTAL_SESSION_KEY]: JSON.stringify({
+        portal: PORTAL, accessToken: accessToken(), refreshToken: 'made-up-refresh', expiresAt: Date.now() + 3_600_000, device: DEVICE,
+        scan: ORIGIN, scanName: 'beta-red', account: 'Ada',
+      }),
+    })
+    await scanServer(page)
+    await hubLogin(page)
+    await portal(page)
+    await page.route(`${PORTAL}/api/auth/oauth2/revoke`, (route) => answer(route, 200, {}))
+    await page.goto('/?mock=xr8')
+    const open = async (row: string) => {
+      await page.locator('#home-topbar').getByRole('button', { name: 'Settings' }).click({ timeout: 30_000 })
+      await page.locator('.fp-page.fp-settings .fp-row').filter({ hasText: row }).click()
+    }
+    const capture = page.locator('.fp-pair-sheet')
+    const account = capture.locator('.fp-pair-facts > div').filter({ has: page.locator('dt', { hasText: /^Account$/ }) }).locator('dd')
+    await open('Check capture setup')
+    await expect(account).toHaveText('Ada')
+    await capture.getByRole('button', { name: 'Close' }).click()
+
+    await open('Help and tips')
+    await page.locator('#onboard-next-btn').click()
+    const help = page.locator('#ftue-status')
+    await expect(help.locator('li').filter({ hasText: 'Sign-in' })).toContainText('Signed in.')
+    await help.getByRole('button', { name: 'Sign out' }).click()
+    await expect(help).toContainText(serverProblemText({ kind: 'sign-in' }, HOST))
+    await expect(help.getByRole('button')).toHaveText(['Change', 'Legal notices'])
+    await help.getByText('Sign in with Companion Account').click()
+    const window = page.locator('.cs-portal')
+    await expect(window.locator('[data-part="code"]')).toHaveText('WDJB-MJHT')
+    await expect(window.getByRole('button')).toHaveText(['Open sign-in page', 'Copy code', 'New code', 'Cancel'])
+    await window.getByRole('button', { name: 'Cancel' }).click()
+    await page.locator('#onboard-next-btn').click()
+
+    await open('Check capture setup')
+    await expect(capture).toContainText(serverProblemText({ kind: 'sign-in' }, 'beta-red'))
+    await capture.getByRole('button', { name: 'Sign in' }).click()
+    await expect(page.locator('.fp-sheet.fp-server-sign-in').getByRole('button')).toHaveText(['Sign in with Companion Account', 'Cancel'])
   })
 
   for (const [status, explanation] of [
