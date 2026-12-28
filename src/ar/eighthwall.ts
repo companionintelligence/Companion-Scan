@@ -456,6 +456,9 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
   private _epochs = new FrameEpochTracker({}, { deferNotify: true })
   /** When the pose in `latestPose` was read, on the engine's frame clock (ms). Null before the first. */
   private _poseAtMs: number | null = null
+  private trackedAt: number | null = null
+
+  getPoseAgeMs() { return this.trackedAt === null ? null : performance.now() - this.trackedAt }
   /** The frame clock (ms) of the last reality frame seen, whatever it carried. Null before the first. */
   private _frameMs: number | null = null
   /**
@@ -633,6 +636,8 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     // camera slower than the page reads a plain turn of 120 degrees a second as a shift.
     this._frameMs = tMs
     const usable = trackingIsUsable(status) && !isUnstableTrackingReason(reason)
+    if (!usable) this.trackedAt = null
+    else if (!repeatFrame) this.trackedAt = performance.now()
     if (!usable) this._clearMap()
     if (!repeatFrame) {
       const shift = this._epochs.observe({ tMs, pose, status, reason })
@@ -1364,6 +1369,7 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     // instead of being compared with a pose from this session.
     this._epochs.noteSessionEnd()
     this._poseAtMs = null
+    this.trackedAt = null
     this._frameMs = null
     this._poseHeld = false
     this._pageVisibility.reset()

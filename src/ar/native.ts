@@ -1186,6 +1186,11 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     return this.scene
   }
 
+  getPoseAgeMs() {
+    if (this.delegate) return this.delegate.getPoseAgeMs?.() ?? null
+    return this.floorPoseAt === null ? null : this.now() - this.floorPoseAt
+  }
+
   getTrackingDiagnostics(): TrackingDiagnostics {
     if (this.delegate?.getTrackingDiagnostics) return this.delegate.getTrackingDiagnostics()
     if (this.delegate) return { status: this.delegate.trackingStatus(), poseJumps: 0, lastJumpM: 0 }

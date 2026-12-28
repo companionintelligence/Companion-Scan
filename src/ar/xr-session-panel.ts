@@ -789,7 +789,7 @@ export class XrSessionPanel {
       this.walkPage = 'chat'
       this.chat.open(id => {
         if (this.walkPage !== 'chat' || this.chat !== conversation(hud) || this.leaving || !hud.isConnected) return
-        if (id !== 'guide' && (!id.startsWith('find:') || hud.dispatchEvent(new CustomEvent('scan:xr-find',
+        if (id !== 'guide' && id !== 'show-guide' && (!id.startsWith('find:') || hud.dispatchEvent(new CustomEvent('scan:xr-find',
           { detail: id.slice(5), cancelable: true })))) return
         this.walkPage = 'walk'
         this.note = null

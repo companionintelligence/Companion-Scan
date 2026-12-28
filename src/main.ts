@@ -730,7 +730,6 @@ async function main() {
   let guideGrid: FootprintSnapshot | undefined
   /** When the camera started: the Recording timer's zero. Null until AR runs. */
   let walkStartedAt: number | null = null
-  let lastUsablePose: { epoch: number; at: number } | undefined
   let walkCompanion: ReturnType<typeof mountSceneCompanion> | undefined
   let rescanGuide: ReturnType<typeof mountRescanGuide> | undefined
   /** The floor the tiles are seen on, from the scanner tick's ground estimate. */
@@ -1291,6 +1290,8 @@ async function main() {
   let pendingAutosaveEntry: Promise<ScanEntry> | null = null
   let autoSaveQueued = false
   let captureInFlight = false
+  // The camera can have captured the pixels while its JPEG still has no index.
+  let awaitingPhotoIndex = false
   // Server recognition can overlap. Finish follows every outstanding photo, including its writes and failure handling.
   const recognition = new PhotoRecognition()
   const previewPhoto = createPhotoPreview()
@@ -1930,6 +1931,7 @@ async function main() {
     let storedCapture: CaptureRecord | undefined
     const stillThisCapture = (captureId: string) => isSameRecord(store.getCapture(captureId), storedCapture)
     try {
+      awaitingPhotoIndex = true
       const { blob, pose, timestamp, frameWidth, frameHeight, frameEpoch = 0 } = await capture.capture(CAPTURE_FRAME_TIMEOUT_MS)
       console.log(`[main] Captured blob: ${blob.size} bytes, type=${blob.type}, pose=`, pose)
 
@@ -1960,6 +1962,7 @@ async function main() {
       // an erase leaves none and the capture below starts a new one.
       followCaptureSession()
       const captureIndex = ++captureCount
+      awaitingPhotoIndex = false
       pendingCaptureId = store.captureIdFor(captureIndex)
       captureCountSession = store.sessionId
       // Not awaited: the write stays off the shutter's critical path, which
@@ -2120,6 +2123,7 @@ async function main() {
       ).catch((error: unknown) => console.error('[capture] the queue could not settle a photo', error))
       identification = Promise.all([identification, settled]).then(() => {})
     } catch (e) {
+      awaitingPhotoIndex = false
       await captureFailed(e)
     } finally {
       overlay.setProgress(null)
@@ -3704,14 +3708,33 @@ async function main() {
     confirm: confirmThing,
     remove: removeThing,
   }
-  walkActions.things = () => { openThingsSheet(document, thingsDeps) }
-  walkActions.bubble = (keys) => { openThingsSheet(document, thingsDeps, keys) }
+  // Capture the coordinate frame when the menu opens. Never apply a tap on
+  // a stale row to a matching label in a different walk.
+  function rescanAction() {
+    const guide = rescanGuide
+    if (!guide || headsetPreview(provider)) return
+    const epoch = scanFrameEpochs.currentEpoch, walk = store.arRunId, session = store.sessionId
+    const ids = new Map([...walkDetections()].map(([key, row]) => [key, row.detectionId]))
+    return (key: string, label: string) => {
+      const current = walkDetections().get(key)
+      if (guide !== rescanGuide || epoch !== scanFrameEpochs.currentEpoch || walk !== store.arRunId ||
+          session !== store.sessionId || !current || current.label !== label || ids.get(key) !== current.detectionId) {
+        walkToast('The view changed. Select the tag again.', 'scan-line')
+        return
+      }
+      const answer = guide.talk({ action: 'pin', point: 'selection' }, { selectedKey: key })
+      if (!answer.applyGuide?.()) walkToast(answer.applyGuide ? 'Select the tag again.' : answer.answer, 'scan-line')
+    }
+  }
+  walkActions.things = () => { openThingsSheet(document, { ...thingsDeps, rescan: rescanAction() }) }
+  walkActions.bubble = (keys) => { openThingsSheet(document, { ...thingsDeps, rescan: rescanAction() }, keys) }
   walkActions.thing = (key) => {
     const det = walkDetections().get(key)
     if (!det) return
     const lost = det.placement === 'fallback'
     const at = provider.getPose().position
     const metres = Math.hypot(det.worldPos.x - at.x, det.worldPos.y - at.y, det.worldPos.z - at.z)
+    const rescan = rescanAction(), label = det.label
     openThingCard(document, {
       label: det.label,
       confidence: det.confidence,
@@ -3719,6 +3742,7 @@ async function main() {
       lost,
       distance: detectionDistanceText(det, metres) || null,
     }, {
+      rescan: rescan ? () => rescan(key, label) : undefined,
       rename: () => { void renameThing(key) },
       confirm: () => confirmThing(key),
       remove: () => removeThing(key),
@@ -4061,11 +4085,15 @@ async function main() {
       () => provider.getPose())
     const webMapPoints = () => probeRuntimeLabel(provider, use8thWall) === '8thwall'
       ? pointCloud.pointsInEpoch(scanFrameEpochs.currentEpoch) : undefined
+    // The 750 ms point-cloud poll is independent of actual camera frame arrival.
+    const poseAge = () => (provider.getFrameEpoch?.() ?? scanFrameEpochs.currentEpoch) === scanFrameEpochs.currentEpoch
+      ? provider.getPoseAgeMs?.() ?? null : null
     rescanGuide = mountRescanGuide(cameraHud!.element, () => {
       const scope = liveScope()
       if (!scope) return null
       const tags = [...walkDetections()].map(([key, d]) => ({
-        key, kind: d.label.trim().toLowerCase(), unsure: thingIsUnsure(d, LOW_CONFIDENCE), unplaced: d.placement === 'fallback',
+        key, identity: d.detectionId, manual: d.labelSource === 'user' || d.origin === 'user',
+        kind: d.label.trim().toLowerCase(), unsure: thingIsUnsure(d, LOW_CONFIDENCE), unplaced: d.placement === 'fallback',
         observedIndex: d.labelSource === 'user' || d.origin === 'user' ? 0
           : d.observations.reduce((index, view) => view.sessionId === store.sessionId &&
               view.label.trim().toLowerCase() === d.label.trim().toLowerCase() &&
@@ -4074,7 +4102,9 @@ async function main() {
             ? Math.max(index, view.captureIndex ?? 0) : index, d.observations.length ? 0 : d.captureIndex ?? 0),
       }))
       return {
-        scope: scope.key, walkKey: scope.walkKey, ...liveCoverage(true), tags, captureIndex: captureCount, seen: footprintSeen,
+        scope: scope.key, walkKey: scope.walkKey, ...liveCoverage(true), tags, seen: footprintSeen,
+        captureIndex: captureCount + Number(awaitingPhotoIndex),
+        poseAgeMs: poseAge(),
         footprint: !use8thWall && walkKind !== 'object' && footprintFloor !== null && footprintEpoch === scanFrameEpochs.currentEpoch
           ? guideGrid : undefined,
         trackingOnly: headsetPreview(provider), cameraTimedOut: cameraTimedOut(),
@@ -4097,6 +4127,7 @@ async function main() {
     walkCompanion = mountSceneCompanion({
       host, surface: 'scanner', stack: backStack(),
       immersiveHost: cameraHud!.element, focus,
+      guiding: rescanGuide.guiding,
       walkLabels,
       scope: () => {
         const current = liveScope()
@@ -4125,11 +4156,14 @@ async function main() {
         const now = performance.now()
         const capture: CaptureDiagnostic = {
           epoch, ...roomPhotoViews.receipts(epoch, store.arRunId, now),
-          poseAgeMs: tracking && lastUsablePose?.epoch === epoch ? Math.round(now - lastUsablePose.at) : null,
+          poseAgeMs: tracking ? poseAge() : null,
           target: progress?.target ?? null, state: progress?.state ?? 'unknown',
           ...(progress?.repeatedBlock ? { repeatedBlock: true } : {}),
         }
-        return { ...review, capture, walkLabels, beforeSave, spatial: tracking ? focus.snapshot().spatial : {} }
+        const pointing = tracking ? focus.snapshot() : undefined
+        const guide = rescanGuide
+        return { ...review, capture, walkLabels, beforeSave, spatial: pointing?.spatial ?? {}, guiding: guide?.guiding(),
+          rescan: guide ? intent => guide.talk(intent, pointing ?? {}) : undefined }
       },
       onAction: id => {
         if (id === 'things') walkActions.things()
@@ -4220,9 +4254,8 @@ async function main() {
     // Keep the frame boundary with the pose. The provider may still report
     // isTracking() during a loss, before the next origin has been recovered.
     if (trackingUsable && provider.isTracking() && poseIsFinite(frame.pose) && !held) {
-      lastUsablePose = { epoch: frame.epoch, at: performance.now() }
       poseHistory.push({ ...frame.pose, epoch: frame.epoch })
-    } else lastUsablePose = undefined
+    }
     const firstPose = geoSession.startedAt === null
     geoSession.onFrame(frame.pose, trackingUsable && !held)
     if (firstPose && geoSession.startedAt !== null && !readOnlyScanner && !endingScan && !arStopped) locationWatch.begin(geoSession.startedAt)
