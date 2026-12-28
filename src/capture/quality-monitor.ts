@@ -126,6 +126,40 @@ export function uniformFrameStatus(q: FrameQuality): { text: string, toast: bool
 }
 
 /**
+ * What a walk on a site or in a phone app with no Scan server says of each photo, which nothing there names. A photo
+ * whose image stays is kept on this phone. A photo whose image the quality check dropped (isFrameUnusable) is not kept.
+ * Its low light or reflective line says why, but the capture path writes that line without a toast, the status line is
+ * hidden on the camera and the coach's mirrors line comes once a minute below the sweep and gap lines. So here the line
+ * gets its toast, by uniformFrameStatus's rule for a dim dropped frame. As there, too dark gets none: the coach blocks
+ * on it ("Too dark to scan"). Each reason is said once a walk. In a room the check reads as shiny most photos are
+ * dropped. A toast for each would cover the camera every few seconds. `reset` as each walk starts.
+ */
+export class NoServerPhotoLines {
+  private readonly said = new Set<'reflective' | 'low-light'>()
+
+  reset(): void {
+    this.said.clear()
+  }
+
+  /**
+   * The line to show, with its toast, for a photo with this verdict, or null to say nothing. A photo with no verdict,
+   * which could not be analysed, keeps its image, as the capture path keeps it.
+   */
+  line(quality: FrameQuality | null): string | null {
+    if (!quality || !isFrameUnusable(quality)) return '✓ Photo kept on this phone\n• Naming objects needs a Scan server'
+    if (quality.reflective && !this.said.has('reflective')) {
+      this.said.add('reflective')
+      return '⚠ Reflective surface\n• Shift the angle'
+    }
+    if (quality.lowLight && quality.lighting !== 'too-dark' && !this.said.has('low-light')) {
+      this.said.add('low-light')
+      return '⚠ Low light\n• Add lighting'
+    }
+    return null
+  }
+}
+
+/**
  * Which lighting tier a measured mean luminance falls in.
  *
  * Pure and exported so the thresholds can be tested without a camera — the

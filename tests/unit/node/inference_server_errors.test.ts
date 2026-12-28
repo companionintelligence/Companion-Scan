@@ -2,13 +2,15 @@
  * How the server inference client names a failed /infer call (src/inference/server.ts).
  * A plain proxy 502 means it could not reach the server, which the person reads as
  * "Server unreachable", so it must come out as a network failure, not a generic
- * HTTP error.
+ * HTTP error. Then what the walk says of each photo where no Scan server answers
+ * (NoServerPhotoLines in src/capture/quality-monitor.ts, read by src/main.ts).
  *
  * Run: npm run test:inference-errors
  */
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { NoServerPhotoLines, type FrameQuality } from '../../../src/capture/quality-monitor.ts'
 import { inferViaServer } from '../../../src/inference/server.ts'
 import { SCAN_SERVER_KEY } from '../../../src/shared/storage-keys.ts'
 
@@ -83,10 +85,76 @@ test('a 405 is a site that runs no Scan server too, as Cloudflare Pages refuses 
   }
 })
 
-test('the walk says a photo is kept on this phone for every site with no Scan server, not "Capture failed"', () => {
+const KEPT = '✓ Photo kept on this phone\n• Naming objects needs a Scan server'
+const REFLECTIVE = '⚠ Reflective surface\n• Shift the angle'
+const LOW_LIGHT = '⚠ Low light\n• Add lighting'
+/** A frame the quality check reads as too shiny, with light enough: what the test camera's room gives. */
+const SHINY: FrameQuality = { lowLight: false, lighting: 'ok', reflective: true, uniformFrame: false, meanLuminance: 0.5, luminanceStddev: 0.4 }
+/** A frame at the 'dim' tier: the coach's "It's a bit dark" line is a low one that others outrank. */
+const DIM: FrameQuality = { lowLight: true, lighting: 'dim', reflective: false, uniformFrame: false, meanLuminance: 0.15, luminanceStddev: 0.1 }
+/** A frame at the 'too-dark' tier: the coach blocks on it ("Too dark to scan"). */
+const DARK: FrameQuality = { lowLight: true, lighting: 'too-dark', reflective: false, uniformFrame: false, meanLuminance: 0.03, luminanceStddev: 0.02 }
+/** A frame the check passes. */
+const CLEAR: FrameQuality = { lowLight: false, lighting: 'ok', reflective: false, uniformFrame: false, meanLuminance: 0.5, luminanceStddev: 0.1 }
+
+test('with no Scan server every photo whose image stays says it is kept on this phone', () => {
+  const lines = new NoServerPhotoLines()
+  for (let photo = 0; photo < 3; photo++) assert.equal(lines.line(CLEAR), KEPT)
+  assert.equal(lines.line(null), KEPT, 'a photo that could not be analysed keeps its image')
+  lines.line(SHINY)
+  assert.equal(lines.line(CLEAR), KEPT, 'a dropped photo before it changes nothing')
+})
+
+test('only the first photo of a walk dropped as reflective says why', () => {
+  const lines = new NoServerPhotoLines()
+  assert.equal(lines.line(SHINY), REFLECTIVE)
+  assert.equal(lines.line(SHINY), null)
+  assert.equal(lines.line(CLEAR), KEPT)
+  assert.equal(lines.line(SHINY), null)
+})
+
+test('only the first photo of a walk dropped for low light says why', () => {
+  const lines = new NoServerPhotoLines()
+  assert.equal(lines.line(DIM), LOW_LIGHT)
+  assert.equal(lines.line(DIM), null)
+  assert.equal(lines.line(SHINY), REFLECTIVE, 'each reason is said once, apart from the other')
+  assert.equal(lines.line(DIM), null)
+})
+
+test('a photo dropped as too dark gets no line (the coach blocks on it) and leaves the low light line for a dim one', () => {
+  const lines = new NoServerPhotoLines()
+  assert.equal(lines.line(DARK), null)
+  assert.equal(lines.line(DIM), LOW_LIGHT)
+})
+
+test('a photo both shiny and dim says the reflective line first and the low light line the next time', () => {
+  const lines = new NoServerPhotoLines()
+  const both: FrameQuality = { ...DIM, reflective: true }
+  assert.equal(lines.line(both), REFLECTIVE)
+  assert.equal(lines.line(both), LOW_LIGHT)
+  assert.equal(lines.line(both), null)
+})
+
+test('a new walk says why a photo is dropped again', () => {
+  const lines = new NoServerPhotoLines()
+  lines.line(SHINY)
+  lines.line(DIM)
+  lines.reset()
+  assert.equal(lines.line(SHINY), REFLECTIVE)
+  assert.equal(lines.line(DIM), LOW_LIGHT)
+})
+
+test('the walk takes its line for every site with no Scan server from NoServerPhotoLines, with its toast, not "Capture failed"', () => {
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
   const noServer = main.slice(main.indexOf("case 'no-server':"), main.indexOf("case 'timeout':"))
-  assert.match(noServer, /if \(appHasNoServer\(\) \|\| staticScanSite\(\) \|\| \(e\.status !== undefined && !awayServer\)\) \{[^}]*if \(!frameDropped\) overlay\.setStatus\('✓ Photo kept on this phone/)
+  assert.match(noServer, /if \(appHasNoServer\(\) \|\| staticScanSite\(\) \|\| \(e\.status !== undefined && !awayServer\)\) \{[^}]*const said = noServerPhotoLines\.line\(quality\)\n\s+if \(said\) overlay\.setStatus\(said, 'sticky'\)\n/)
+  assert.doesNotMatch(noServer, /Photo kept on this phone/, 'the line is NoServerPhotoLines\'s alone')
+})
+
+test('a new walk starts NoServerPhotoLines over where the camera\'s walk begins', () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  assert.equal(main.match(/new NoServerPhotoLines\(\)/g)?.length, 1)
+  assert.match(main, /store\.startArRun\(\)[\s\S]{0,700}roomSweep\.reset\(\)\n\s+roomPhotoViews\.reset\(\)\n\s+noServerPhotoLines\.reset\(\)\n\s+walkStartedAt = performance\.now\(\)/)
 })
 
 test('a 404 or 405 from a server that has answered here before, or from a server saved in an app, says the server is away', () => {
@@ -96,13 +164,15 @@ test('a 404 or 405 from a server that has answered here before, or from a server
   assert.match(noServer, /\} else if \(awayServer\) \{[^}]*overlay\.setStatus\(serverNotAnswering\(serverName\(server\), server, true\), 'sticky'\)/)
 })
 
-test('a photo dropped as too dark or too shiny on a site with no Scan server is not said to be kept on this phone', () => {
+test('the line reads the same quality verdict that drops the image, after the image is dropped', () => {
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
   const failed = main.slice(main.indexOf('async function captureFailed('), main.indexOf("case 'timeout':"))
-  // The image goes when the quality check flags the frame (discardFrame answers true): that answer is what the line reads.
-  assert.match(failed, /frameDropped = \(await frameQuality\s*\.then\(\(q\) => \(isFrameUnusable\(q\) && stillThisCapture\(id\) \? store\.discardFrame\(id, 'quality'\) : undefined\)\)/)
-  assert.match(failed, /\.catch\(\(\) => \{[^}]*\}\)\) === true/)
-  assert.ok(failed.indexOf('frameDropped = (await frameQuality') < failed.indexOf('if (!frameDropped)'), 'read before the line is chosen')
+  // The verdict decides, not whether this write was the one that dropped the image: one released for room a moment
+  // before is gone too. A photo too shiny to keep is never said to be kept.
+  const drop = failed.indexOf("isFrameUnusable(q) && stillThisCapture(id) ? store.discardFrame(id, 'quality') : undefined")
+  const read = failed.indexOf('const quality = frameQuality ? await frameQuality.catch(() => null) : null')
+  assert.ok(drop > 0 && read > drop, 'read after the drop')
+  assert.ok(read < failed.indexOf('noServerPhotoLines.line(quality)'), 'read before the line is chosen')
 })
 
 /** The page as a native shell has it: Capacitor's bridge, and what the person saved on the device. */

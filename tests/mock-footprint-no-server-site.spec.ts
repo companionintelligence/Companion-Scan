@@ -47,8 +47,8 @@ async function shot(page: Page, name: string): Promise<void> {
 
 const card = (page: Page) => page.locator('.fp-home-banner')
 
-/** How many of the walk's photos kept only their record: the image was dropped as too dark or too shiny to read. */
-const droppedPhotos = (page: Page) => page.evaluate((name) => new Promise<number>((resolve, reject) => {
+/** Why each of the walk's photos lost its image, or null: 'quality' is too dark or too shiny to read. */
+const photoImages = (page: Page) => page.evaluate((name) => new Promise<Array<string | null>>((resolve, reject) => {
   const open = indexedDB.open(name)
   open.onerror = () => reject(open.error)
   open.onsuccess = () => {
@@ -57,10 +57,32 @@ const droppedPhotos = (page: Page) => page.evaluate((name) => new Promise<number
     rows.onerror = () => { db.close(); reject(rows.error) }
     rows.onsuccess = () => {
       db.close()
-      resolve((rows.result as Array<{ frameDropped?: string }>).filter((row) => row.frameDropped === 'quality').length)
+      resolve((rows.result as Array<{ frameDropped?: string }>).map((row) => row.frameDropped ?? null))
     }
   }
 }), SCAN_DB_NAME)
+/** How many of the walk's photos kept only their record: the image was dropped as too dark or too shiny to read. */
+const droppedPhotos = async (page: Page) => (await photoImages(page)).filter((why) => why === 'quality').length
+
+/** Records the words of every toast the page shows from now on, in order, for `toastsSaid`. A toast that moves counts once. */
+const recordToasts = (page: Page) => page.addInitScript(() => {
+  const said: string[] = []
+  const seen = new WeakSet<Element>()
+  ;(globalThis as unknown as { __toastsSaid: string[] }).__toastsSaid = said
+  new MutationObserver((changes) => {
+    for (const change of changes) {
+      for (const node of change.addedNodes) {
+        if (!(node instanceof Element)) continue
+        for (const message of [node, ...node.querySelectorAll('.fp-toast-msg')]) {
+          if (!message.matches('.fp-toast-msg') || seen.has(message)) continue
+          seen.add(message)
+          said.push(message.textContent ?? '')
+        }
+      }
+    }
+  }).observe(document, { childList: true, subtree: true })
+})
+const toastsSaid = (page: Page) => page.evaluate(() => (globalThis as unknown as { __toastsSaid: string[] }).__toastsSaid)
 
 async function startLocalWalk(page: Page): Promise<string[]> {
   const asked = await staticSite(page, 404)
@@ -127,6 +149,7 @@ for (const status of [404, 405]) test.describe('a site without a server · ' + s
 
   test('the first run says so, asks for no photos and the scan is kept on the phone', async ({ page }) => {
     const asked = await staticSite(page, status)
+    await recordToasts(page)
     await page.goto('/?mock=xr8&firstrun=1')
     const room = page.locator('.fp-page.fp-first-room')
     await expect(room.getByRole('status')).toHaveText('No server here', { timeout: 20_000 })
@@ -145,13 +168,21 @@ for (const status of [404, 405]) test.describe('a site without a server · ' + s
     ], [KEYFRAME_CONSENT_KEY, ONBOARDING_KEY])
     expect(kept, 'photos for 3D are a no, so the walk does not ask either').toEqual(['withdrawn', '1'])
     // The test camera's room reads as a reflective surface, so the phone drops each photo's image and keeps its record.
-    // The walk's last line stays the reflective one, which the coach says. Nothing says the photo was kept. There is
-    // nothing to try again either.
-    await expect.poll(() => droppedPhotos(page), { timeout: 30_000 }).toBeGreaterThan(1)
-    await expect(page.locator('.fp-cam-status')).toContainText('Reflective surface')
-    await expect(page.getByText('Photo kept on this phone')).toHaveCount(0)
-    await expect(page.getByText('Capture failed')).toHaveCount(0)
+    // The first such photo of the walk says why in a toast. The ones after it say nothing more, so the walk isn't
+    // covered in toasts. None says the photo was kept. Under load the test camera can hand over a frame the check
+    // passes. Only such a photo says it is kept. There is nothing to try again either.
+    const reflective = page.locator('.fp-toast-msg', { hasText: 'Reflective surface' })
+    await expect(reflective).toBeVisible({ timeout: 30_000 })
+    await expect(reflective).toHaveText('Reflective surface. Shift the angle')
     await shot(page, 'camera')
+    await expect.poll(() => droppedPhotos(page), { timeout: 60_000 }).toBeGreaterThan(3)
+    const said = await toastsSaid(page)
+    const images = await photoImages(page)
+    expect(said.filter((text) => text.includes('Reflective surface')), 'said once a walk').toEqual(['Reflective surface. Shift the angle'])
+    const passed = images.filter((why) => why !== 'quality').length
+    expect(said.filter((text) => text.startsWith('Photo kept')).length, 'only a photo the check passed is kept').toBeLessThanOrEqual(passed)
+    expect(said.filter((text) => text.includes('Capture failed'))).toEqual([])
+    await expect(page.getByText('Capture failed')).toHaveCount(0)
 
     const sheet = await saveWalk(page, { name: 'Office' })
     await expect(sheet).toContainText('It\'s kept on this phone', { timeout: 30_000 })

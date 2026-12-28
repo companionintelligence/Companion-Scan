@@ -72,7 +72,7 @@ import { logLaunchTiming } from './shared/launch-timing'
  * start and keep a dead page lit.
  */
 const screenWakeLock = createScreenWakeLock()
-import { ScanQualityMonitor, isFrameUnusable, uniformFrameStatus } from './capture/quality-monitor'
+import { NoServerPhotoLines, ScanQualityMonitor, isFrameUnusable, uniformFrameStatus } from './capture/quality-monitor'
 import type { FrameQuality, LightingLevel, QualitySnapshot } from './capture/quality-monitor'
 import { cameraAllowed } from './ar/camera-access.ts'
 import { probeVerdict, startFailureVerdict, type PreflightVerdict, type StartProblem } from './ar/preflight'
@@ -1015,6 +1015,8 @@ async function main() {
   const qualityMonitor = new ScanQualityMonitor()
   const roomSweep = new RoomSweep()
   const roomPhotoViews = new RoomPhotoViews()
+  /** What a walk with no Scan server has said of its photos: why one is dropped is said once a walk. */
+  const noServerPhotoLines = new NoServerPhotoLines()
   /**
    * What this scan has seen of the provider's frame epochs (src/ar/frame-epoch.ts): how many
    * times tracking was interrupted or the runtime's origin moved since the scan began, and the
@@ -1995,7 +1997,8 @@ async function main() {
         overlay.setStatus(said.text, 'sticky', { toast: said.toast })
         throw new Error('Camera frame is uniform; the photo was not sent to be named')
       }
-      // No toast for these two: the coach line says them, once, for as long as they last (src/ui/fp/coach.ts).
+      // No toast for these two: the coach line says them, once, for as long as they last (src/ui/fp/coach.ts). With
+      // no Scan server a photo they drop says why once a walk, with a toast (captureFailed, NoServerPhotoLines).
       if (quality.lowLight)   overlay.setStatus('⚠ Low light\n• Add lighting', 'sticky', { toast: false })
       if (quality.reflective) overlay.setStatus('⚠ Reflective surface\n• Shift the angle', 'sticky', { toast: false })
 
@@ -2135,8 +2138,6 @@ async function main() {
       // photograph. Null only when capture.capture() itself threw, in which
       // case there is no frame to keep. Status is set synchronously, so the
       // record is correct before the HUD copy below runs.
-      // Whether this frame's image went just now, as too dark or too shiny to read: no line below may say it was kept.
-      let frameDropped = false
       if (pendingCaptureId) {
         const id = pendingCaptureId
         if (stillThisCapture(id)) await store.markCaptureFailed(id, e instanceof Error ? e.message : String(e))
@@ -2148,9 +2149,9 @@ async function main() {
         // captured during a server outage is discarded too. That is the intended
         // trade: an unreadable frame is not worth 140 KB of a user's quota.
         if (frameQuality) {
-          frameDropped = (await frameQuality
+          await frameQuality
             .then((q) => (isFrameUnusable(q) && stillThisCapture(id) ? store.discardFrame(id, 'quality') : undefined))
-            .catch(() => { /* frame could not be analysed — doubt keeps the photograph */ })) === true
+            .catch(() => { /* frame could not be analysed — doubt keeps the photograph */ })
         }
       }
       if (!report()) return
@@ -2172,9 +2173,11 @@ async function main() {
             // none saved never gets a status here (inferViaServer).
             const awayServer = e.status !== undefined && (isNativeShell() || serverAnsweredAt(scanServerOrigin()) !== null)
             if (appHasNoServer() || staticScanSite() || (e.status !== undefined && !awayServer)) {
-              // A frame too dark or too shiny to read was dropped above. Nothing is said of it here, as no line may say the
-              // photo was kept. The coach line says why ("Low light", "Reflective surface").
-              if (!frameDropped) overlay.setStatus('✓ Photo kept on this phone\n• Naming objects needs a Scan server', 'sticky')
+              // A photo the quality check found too dark or too shiny lost its image above, so it isn't kept. It says
+              // why instead, once a walk for each reason (NoServerPhotoLines): nothing else on the camera says it.
+              const quality = frameQuality ? await frameQuality.catch(() => null) : null
+              const said = noServerPhotoLines.line(quality)
+              if (said) overlay.setStatus(said, 'sticky')
             } else if (awayServer) {
               const server = new URL(apiUrl('/'), location.href).href
               overlay.setStatus(serverNotAnswering(serverName(server), server, true), 'sticky')
@@ -4034,6 +4037,7 @@ async function main() {
   // The camera's walk begins: the Recording timer starts now and the coach takes over from the loading line (A09).
   roomSweep.reset()
   roomPhotoViews.reset()
+  noServerPhotoLines.reset()
   walkStartedAt = performance.now()
   cameraHud?.show()
   const cameraBar = cameraHud?.element.querySelector('.fp-cam-top')
