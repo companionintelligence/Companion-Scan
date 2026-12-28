@@ -1088,6 +1088,12 @@ class ControlPanel(
             update()
         }
         private val ideas = ui.button("Ideas", PanelIcon.COMPANION) {
+            if (actions.hasPinnedRescan()) {
+                draft.setText("Rescan it")
+                draft.setSelection(0)
+                update()
+                return@button
+            }
             val tags = liveFrame()?.objects.orEmpty().filterNot { it.uncertain }
                 .mapNotNull { NanoDet.knownKind(it.kind) }.toSet()
             val suggestion = WalkIdeas.next(tags, if (tags == ideaTags) draft.text.toString() else "")
@@ -1329,7 +1335,8 @@ class ControlPanel(
             }
             inventory.isEnabled = free && s.scanning
             next.isEnabled = free && s.scanning
-            ideas.isEnabled = free && s.scanning && scene.canAsk
+            ideas.set(if (pinned) "Retry pin" else "Ideas", PanelIcon.COMPANION, ButtonFill.NORMAL)
+            ideas.isEnabled = free && s.scanning && (pinned || scene.canAsk)
             draft.isEnabled = free
             stop.visibility = if (s.scanning) View.VISIBLE else View.GONE
             voice.set(when {
@@ -1365,7 +1372,7 @@ class ControlPanel(
                 listening && !micReady -> "Preparing offline dictation… Tap Cancel mic to stop."
                 listening -> "Listening on this headset… Tap Cancel mic to stop."
                 local -> "Ask locally keeps this request on the headset."
-                pinned && draft.text.isBlank() && !reading -> "Tap Check view for progress. Stop guide keeps the scan running."
+                pinned && draft.text.isBlank() && !reading -> "Check view gives directions. Retry pin asks for another photo of the same target."
                 localRescanReply && !reading -> "This request stayed on the headset."
                 !scene.canAsk && s.scanning && !hasTags -> "Send unavailable. Guide works on this headset."
                 !scene.canAsk && s.scanning -> "Send unavailable. Count tag and Guide work on this headset."

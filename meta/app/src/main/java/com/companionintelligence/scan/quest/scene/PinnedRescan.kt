@@ -11,6 +11,7 @@ internal sealed interface RescanCommand {
     data class Pin(val subject: String? = null) : RescanCommand
     data class Status(val subject: String? = null, val pointed: Boolean = false) : RescanCommand
     data object Stop : RescanCommand
+    data object Retry : RescanCommand
     data object Clarify : RescanCommand
 }
 
@@ -21,7 +22,9 @@ private val requestPrefix = Regex("""^(?:(?:please|(?:can|could|would) you)$SEPA
 private val requestEnd = Regex(""",? please$""")
 private val stopGuide = Regex("""stop guiding(?: me)?|(?:stop|dismiss|cancel|close) (?:the )?(?:guide|rescan)""")
 private val statusQuery = Regex(
-    """(?:did that work|how about now|what about now|rescan status|check this rescan|what (?:else )?do you need)(?: yet| now)?""")
+    """(?:did that work|how about now|what about now|rescan (?:status|help)|check this rescan|what (?:else )?do you (?:still )?need|where (?:do|should) i (?:aim|point|look)(?: the camera)?|why (?:isn['’]t it|is it not) (?:confirmed|verified|working))(?: yet| now)?""")
+private val retryGuide = Regex(
+    """(?:re[- ]?scan (?:it|the same (?:spot|one|tag|object))(?: again)?|try the same (?:spot|one) again|retry (?:the )?rescan)""")
 private val namedStatus = Regex(
     """(?:did (?:you|we) (?:get|capture|verify) (.+?)|is (.+?) (?:done|verified|confirmed|enough))(?: yet| now)?""")
 private val pinRequest = Regex(
@@ -37,6 +40,7 @@ internal fun rescanCommand(text: String): RescanCommand? {
     val words = text.trim().lowercase(Locale.ROOT).replace(whitespace, " ").trimEnd('.', '?', '!', ' ')
         .replaceFirst(requestPrefix, "").replaceFirst(requestEnd, "")
     if (stopGuide.matches(words)) return RescanCommand.Stop
+    if (retryGuide.matches(words)) return RescanCommand.Retry
     if (statusQuery.matches(words)) return RescanCommand.Status()
     fun subject(raw: String): String? {
         val kind = raw.replaceFirst(article, "")
@@ -47,6 +51,7 @@ internal fun rescanCommand(text: String): RescanCommand? {
     }
     pinRequest.matchEntire(words)?.let {
         val raw = it.groupValues[1]
+        if (raw == "it") return RescanCommand.Retry
         if (selection.matches(raw)) return RescanCommand.Pin()
         return RescanCommand.Pin(subject(raw) ?: return RescanCommand.Clarify)
     }
@@ -88,7 +93,7 @@ internal class PinnedRescan {
             return say("I can’t identify that by name. Select one box or surface and tap Rescan.", answered = false)
         if (camera == null || !camera.isFinite() || camera.rotation.norm() !in .95..1.05)
             return say("I need camera calibration and tracking. Check the live view and ask again.")
-        if (command is RescanCommand.Status) {
+        if (command is RescanCommand.Status || command == RescanCommand.Retry) {
             val pin = target ?: return say("No active rescan. Select one box or surface and tap Rescan.")
             if (pin.map != planes) {
                 clear()
@@ -96,18 +101,34 @@ internal class PinnedRescan {
             }
             // “It” follows the pin. “This one” also requires the current selection,
             // since the wearer may have switched to another box with the same name.
-            if (command.pointed && selected == null)
+            if (command is RescanCommand.Status && command.pointed && selected == null)
                 return say("Select a box or surface first. Ask “Did you get it?” to check the pinned target.")
             // Keep the Rescan control available instead of offering to read a non-answer.
-            if ((command.pointed && selected != pin.id) || (command.subject != null && command.subject != pin.name))
+            if (command is RescanCommand.Status &&
+                ((command.pointed && selected != pin.id) || (command.subject != null && command.subject != pin.name)))
                 return say("That’s a different target. Select it and tap Rescan to switch, or ask “Did you get it?” for the pinned one.",
                     answered = false)
             if (pin.id > 0 && tags.singleOrNull { it.id == pin.id }?.let {
                     !it.uncertain && name(it) == pin.name && (it.center - pin.point).length() <= .10
                 } != true) return say("I can’t match the original box. Bring it back into view or select it again.")
+            if (command == RescanCommand.Retry) {
+                // A retry must never be satisfied by an upload already in flight.
+                target = Target(pin.id, pin.name, pin.point, pin.epoch, maxOf(pin.after, nowNs), pin.origin, pin.map)
+                return say("Checking the same ${pin.name} again. Keep it in view for a new photo.")
+            }
             if (pin.saved) return say("Photo saved from another angle toward the pinned ${pin.name}. " +
                 "The outline and dimensions are still unverified.")
-            return say("Keep the pinned ${pin.name} in view from another angle. Pause for a photo.")
+            val ray = pin.point - camera.position
+            val local = camera.rotation.inverse().rotate(ray)
+            val cue = when {
+                local.z <= 0 -> "Turn slowly until it comes back into view."
+                kotlin.math.abs(local.x) > .25 * local.z -> if (local.x > 0) "Turn right slowly." else "Turn left slowly."
+                kotlin.math.abs(local.y) > .2 * local.z -> if (local.y > 0) "Tilt up slowly." else "Tilt down slowly."
+                pin.map.blocks(camera.position, pin.point) -> "The room map blocks this view. Find a clear angle."
+                !changedBearing(pin, ray) -> "If clear, move the camera sideways for another angle."
+                else -> "Hold this angle steady."
+            }
+            return say("Keep the pinned ${pin.name} in view. $cue Pause for a photo.")
         }
         val pick = say("Select one visible box or mapped wall, then ask me to rescan it.", answered = false)
         val id = selected ?: return pick
@@ -141,16 +162,20 @@ internal class PinnedRescan {
             lens.width <= 0 || lens.height <= 0 || lens.fx / lens.width !in .1..10.0 ||
             lens.fy / lens.height !in .1..10.0 || lens.cx !in 0.0..lens.width.toDouble() ||
             lens.cy !in 0.0..lens.height.toDouble()) return
-        val original = pin.point - pin.origin
         val delta = pin.point - camera.position
         if (delta.length() !in .12..10.0 || pin.map.blocks(camera.position, pin.point)) return
-        // Require both a sideways baseline and a changed bearing (at least five degrees).
-        val lateral = original.cross(delta).length() / original.length()
-        if (lateral < .12 || lateral / delta.length() < .0872) return
+        if (!changedBearing(pin, delta)) return
         val local = camera.rotation.inverse().rotate(delta)
         if (local.z <= 0) return
         val u = (lens.cx + local.x * lens.fx / local.z) / lens.width
         val v = (lens.cy - local.y * lens.fy / local.z) / lens.height
         if (u in 0.05..0.95 && v in 0.05..0.95) pin.saved = true
+    }
+
+    // Use the same baseline and five-degree bearing check in the prompt and the receipt.
+    private fun changedBearing(pin: Target, delta: Vec3): Boolean {
+        val original = pin.point - pin.origin
+        val lateral = original.cross(delta).length() / original.length()
+        return lateral >= .12 && lateral / delta.length() >= .0872
     }
 }

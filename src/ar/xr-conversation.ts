@@ -154,6 +154,13 @@ export function connectConversation(host: HTMLElement, opts: Options) {
       case 'chat-guide': return camera?.('guide')
       case 'chat-rescan': return void send('Rescan this one')
       case 'chat-check': return void send('Did you get it?')
+      case 'chat-retry-pin':
+      case 'chat-aim-help':
+        if (mode === 'reply' && reply?.local && opts.guiding?.() && !pending && !listening && !draft) {
+          if (action === 'chat-retry-pin' && reply.guidePrompt === 'retry') void send('Rescan it')
+          if (action === 'chat-aim-help' && reply.guidePrompt === 'help') void send('Rescan help')
+        }
+        return
       case 'chat-ready': return void send('Am I ready to save?')
       case 'chat-change': return void send('What changed since my last question?')
       case 'chat-overview': return void send('What can you tell me about this space from my scan? What should I check next?')
@@ -213,6 +220,8 @@ export function connectConversation(host: HTMLElement, opts: Options) {
       if (target) choices.push({ action: 'chat-find', label: 'Find ' + target })
       else if (reply.actions?.some(a => a.id === 'guide')) choices.push({ action: 'chat-guide', label: 'Guide rescan' })
       if (!reply.local) choices.push({ action: 'chat-follow', label: 'More detail' })
+      else if (reply.guidePrompt && opts.guiding?.()) choices.push(reply.guidePrompt === 'retry'
+        ? { action: 'chat-retry-pin', label: 'Rescan it' } : { action: 'chat-aim-help', label: 'Help aiming' })
       if (opts.reader.playing()) choices.push({ action: 'chat-stop', label: 'Stop reading' })
       else if (opts.reader.available()) choices.push({ action: 'chat-read', label: 'Read aloud' })
       tools.push(more)

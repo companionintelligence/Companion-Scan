@@ -110,6 +110,44 @@ test('a recycled position key cannot impersonate the object or revive a retired 
   assert.match(status(), /Tag changed/)
 })
 
+test('this wall requires a live match to the actual point, even after the reticle closes', () => {
+  const { ask, sample, status, view } = kitchen()
+  let x = 1, mapped = true
+  sample.requested = 20
+  sample.patches = {
+    choose: () => undefined,
+    aim: (label, since) => ({ key: 'wall-' + x, planeId: 'west', label, epoch: 1, run: 'walk',
+      point:{x, y:1, z:-4}, since, need:'frame' }),
+    check(patch) {
+      assert.equal(patch.point.x, 1)
+      return !mapped ? { title:'Room map changed', detail:'Select again', changed:true }
+        : patch.since < 21 ? { title:'Photo saved', detail:'wall', evidence:'depth', done:true }
+        : { title:'Hold still', detail:'need photo' }
+    },
+  }
+  assert(ask({action:'pin',name:'wall'}).applyGuide?.())
+  sample.requested = 21
+  assert(view()?.done)
+  assert(!view()?.patch)
+  const pointed = () => ask({action:'status',name:'wall',pointed:true}).answer
+  x = 1.04
+  assert.match(pointed(), /Depth matches/)
+  x = 1.5
+  assert.match(pointed(), /isn’t the marked spot/)
+  assert.match(status(), /Depth matches/)
+  const pending = ask({action:'retry'})
+  sample.requested = 22
+  assert(pending.applyGuide?.())
+  assert.equal(view()?.patch?.since, 22)
+  assert.equal(view()?.patch?.key, 'wall-1')
+  assert.match(status(), /need photo/i)
+  assert(!ask({action:'skip', name:'wall',pointed:true}).applyGuide)
+  const stale = ask({action:'retry'})
+  mapped = false
+  assert.equal(stale.applyGuide?.(), false)
+  assert.match(status(), /map changed/)
+})
+
 test('a second pending skip cannot advance the next target', () => {
   const { ask, sample, left } = kitchen()
   sample.planes = {floors:0, ceilings:0, walls:0}

@@ -10,6 +10,21 @@
 4. Say “Stop guiding” or dismiss the guide. The scan continues. Name the room and save. In the [offline replay](../../tests/mock-footprint-finish.spec.ts), the interrupted upload stays in the outbox through reload. The binary GLB and metadata must agree about the two IDs, observation indices and estimated dimensions before retry. This fixture scripts sightings and checks saved records. It does not establish that a real photo was stored.
 5. On Quest select the tag or surface before requesting a rescan. A [Quest pin](../../meta/app/src/main/java/com/companionintelligence/scan/quest/scene/PinnedRescan.kt) needs a later acknowledged camera view with a changed bearing, enough baseline and a clear projection in the same tracking segment. The [native tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/PinnedRescanTest.kt) use simulated poses. Check speech recognition, physical gestures and alignment separately.
 
+## Return to the same spot
+
+Use [Help aiming](../../tests/mock-rescan-guide.spec.ts) or ask “Where should I point?” while a tag or surface is pinned. On WebXR the [gold tab](../../tests/mock-webxr-conversation.spec.ts) marks a placed object. On Quest use [Check view](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) to request the next cue.
+
+“Did you get it?” checks the existing pin even after turning away. “Did you get this wall?” also checks where the camera points. A [second spot](../../tests/unit/node/rescan_conversation.test.ts) on the same plane can be different. The 10 cm aiming tolerance only resolves what you mean. A verified depth sample must still support the original point.
+
+Choose **Retry same target** on the phone, **Rescan it** in WebXR or **Retry pin** on Quest to request another check. Only a later view can satisfy the retry. To switch, select a different object and ask “Rescan selected”. See the [two-cabinet cases](../../tests/unit/node/rescan_command_scenarios.test.ts) and [native timing controls](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/PinnedRescanTest.kt).
+
+After the [registered upper recovery replay](continuous-walk.md), compare the same recorded side view and 90° turn on two builds. The [follow-up test](../../tests/support/replay-guided-walk.mjs) writes a sibling `-follow-ups.json` report and a `retry.png` in each room. The strict run fails on ambiguous credit, stale evidence, a changed point or missing directions. Recovery on a different wall cannot verify the first mark.
+
+~~~sh
+node tests/support/replay-guided-walk.mjs "$ROOMS" "$WORK/walks" "$WORK/before" --follow-ups "$OLD_LOCAL_VITE"
+node tests/support/replay-guided-walk.mjs "$ROOMS" "$WORK/walks" "$WORK/after" --require-follow-ups "$NEW_LOCAL_VITE"
+~~~
+
 ## What counts as evidence
 
 | Check | Required evidence | If missing |

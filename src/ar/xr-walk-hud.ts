@@ -53,7 +53,9 @@ export function readWalk(hud: HTMLElement, page: PanelWalk['page'], labels: stri
   const blocked = !!hud.querySelector('.fp-coach.is-block')
   const hint = text('.fp-coach-hint:not([hidden])')
   const guiding = card && !card.hidden && !blocked && !hint
-  const target = guiding && tabs ? guideTarget(card) : undefined
+  // The generic gold-tab cue must never mask a completed rescan. Show
+  // the actual acknowledgement and evidence instead of asking again.
+  const target = guiding && tabs && !card.classList.contains('is-done') ? guideTarget(card) : undefined
   // Same-name tags all highlight together. Count sightings without claiming unique objects.
   const counts = new Map<string, number>()
   if (page === 'ask' || page === 'things') for (const label of labels) {

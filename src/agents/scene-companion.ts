@@ -33,6 +33,7 @@ export interface SceneReply {
   /** Local camera intent only. Never hydrate this field from a server response. */
   cameraAction?: string
   applyGuide?: () => boolean
+  guidePrompt?: 'help' | 'retry'
 }
 
 export type SceneCompanionOptions = {
@@ -169,6 +170,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   let limitedMs: number | undefined
   function forgetComparison() {
     continuity++
+    log.querySelector('.sc-rescan-follow')?.remove()
     if (!previous) return
     previous = undefined
     log.querySelector('.sc-compare')?.remove()
@@ -529,7 +531,23 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     reader.attach(source, reply.answer)
     entry.append(source)
     log.append(entry)
-    if (canCompare) {
+    if (reply.local && reply.guidePrompt && guiding?.()) {
+      const retry = reply.guidePrompt === 'retry'
+      const label = retry ? 'Retry same target' : 'Help aiming'
+      const follow = control(label, 'scan-line')
+      follow.append(label)
+      follow.className = 'sc-rescan-follow'
+      follow.onclick = () => {
+        refresh()
+        if (!key || !log.contains(follow) || !guiding?.() || active || listening) return
+        if (input.value.trim()) {
+          status.textContent = 'Send or clear your draft before checking the guide.'
+          return
+        }
+        prefill(retry ? 'Rescan it' : 'Rescan help')
+      }
+      entry.insertBefore(follow, source)
+    } else if (canCompare) {
       const check = control('What changed?', 'scan-line')
       check.append('What changed?')
       check.onclick = () => prefill('What changed since my last question?')

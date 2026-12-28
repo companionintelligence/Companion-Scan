@@ -29,7 +29,7 @@ function walk(t: TestContext) {
     const live = summarizeWalk(tags.map(row => ({ ...row, label: row.kind })), row => row.unsure,
       sample.tracking, sample.captureIndex)
     const reply = await askScene({
-      live, walkLabels: () => tags.map(row => row.kind),
+      live, guiding: !!guide?.subject(), walkLabels: () => tags.map(row => row.kind),
       rescan: intent => prepareRescan(intent, pointing, () => sample, () => guide, next => { guide = next }),
     }, question, [], signal)
     assert.equal(reply.local, true, question)
@@ -113,6 +113,42 @@ test('another cabinet, pre-pin frame, unknown depth and weak sighting cannot fin
   right.observedIndex = ++sample.captureIndex
   right.unsure = false
   await read('Did you capture my cabinet?', /tag is confirmed.*dimensions.*unverified/i)
+})
+
+test('retry keeps the original cabinet and requires a fresh sighting, even after a turn', async t => {
+  const { apply, read, left, right, sample, view } = walk(t)
+  await apply('Rescan selected', { selectedKey:left.key })
+  left.observedIndex = ++sample.captureIndex
+  await read('Did you get it?', /tag is confirmed/i)
+  await read('Why?', /dimensions are still unverified/i)
+  const other = { centeredKey:right.key }
+  await apply('Could you rescan it?', other)
+  assert.deepEqual(view()?.keys,[left.key])
+  right.observedIndex = ++sample.captureIndex
+  await read('Where should I point?', /waiting for a new sighting/i, other)
+  await read('Why isn’t it confirmed?', /same tag/i, other)
+  left.observedIndex = ++sample.captureIndex
+  await read('Did that work?', /tag is confirmed/i)
+  await apply('Try the same spot again', other)
+  assert.equal(view()?.done, false)
+  await apply('Stop guiding')
+  await read('Rescan it', /no active rescan/i, other)
+})
+
+test('a pending retry cannot follow a recycled key, a new walk or a replaced guide', async t => {
+  const { ask, apply, read, left, view } = walk(t)
+  await apply('Rescan selected', { selectedKey:left.key })
+  const retry = await ask('Try that again')
+  assert.ok(retry.applyGuide)
+  left.identity = 'fixture-new-track'
+  assert.equal(retry.applyGuide(),false)
+  await read('Rescan it', /tag changed/i)
+  await apply('Rescan selected', { selectedKey:left.key })
+  const previous = await ask('Rescan the same one')
+  assert.ok(previous.applyGuide)
+  await apply('Rescan the chair')
+  assert.equal(previous.applyGuide(),false)
+  assert.match(view()!.title,/chair/i)
 })
 
 test('pointing at another cabinet cannot confirm it or skip a different target', async t => {

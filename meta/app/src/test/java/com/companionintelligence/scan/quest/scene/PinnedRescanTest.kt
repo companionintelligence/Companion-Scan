@@ -155,6 +155,30 @@ class PinnedRescanTest {
         assertTrue(ask("Did you get this cabinet?", 2).contains("Photo saved"))
     }
 
+    @Test fun sameTargetRetryKeepsTheFirstBoxAndDiscardsOldProof() {
+        ask("Rescan selected", 1)
+        assertTrue(ask("Where should I point?", 2).contains("sideways"))
+        guide.accept(160L, 4, side, lens)
+        assertTrue(ask("Did you get it?", 2).contains("Photo saved"))
+        val command = requireNotNull(rescanCommand("Please rescan it"))
+        assertTrue(guide.answer(command, 200L, 4, start, 2, boxes, listOf(wall)).text.contains("same cabinet"))
+        guide.accept(170L, 4, side, lens)
+        assertFalse(ask("Did you get it?", 2).contains("Photo saved"))
+        guide.accept(250L, 4, side, lens)
+        assertTrue(ask("Did you get this cabinet?", 2).contains("different target"))
+        assertTrue(ask("Did you get this cabinet?", 1).contains("Photo saved"))
+        assertTrue(ask("Try the same spot again", 2, epoch = 5).contains("No active"))
+        assertFalse(guide.active)
+    }
+
+    @Test fun guidingReportsTheCameraTurnBeforeRequestingASideView() {
+        ask("Rescan this wall", -1)
+        val turned = start.copy(rotation = Quat.fromAxisAngle(Vec3.Y, 3.14))
+        assertTrue(ask("Rescan help", -1, turned).contains("Turn"))
+        assertTrue(ask("What do you still need?", -1, side).contains("Pause for a photo"))
+        assertFalse(ask("Did you get it?", -1, side).contains("Photo saved"))
+    }
+
     @Test fun aChangedMapOrAnOccluderInvalidatesSurfaceEvidence() {
         assertTrue(ask("Rescan this wall", -1).contains("pinned"))
         guide.accept(160L, 4, side, lens)

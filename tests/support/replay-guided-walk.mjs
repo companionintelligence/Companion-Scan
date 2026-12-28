@@ -15,7 +15,9 @@ import { rescanPatches } from '../../src/capture/rescan-patches.ts'
 const [rooms, walks, out, before, after] = process.argv.slice(2)
 // Candidate only. Reuse an existing registered replay folder and write a
 // sibling -conversation.json without changing the paired scores or photos.
-const conversation = before === '--conversation'
+const requireFollowUps = before === '--require-follow-ups'
+const followUps = requireFollowUps || before === '--follow-ups'
+const conversation = followUps || before === '--conversation'
 // --recover-upper preserves the --recover report and adds one fixed tilt
 // and an explicit Skip only for cases still paused at the map check.
 const upper = before === '--recover-upper'
@@ -195,11 +197,20 @@ async function show(page, base, input, output) {
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     overlay.frame()
     const card = document.querySelector('.fp-guide')
+    window.turnAway = async (pose, jpeg) => {
+      img.src = jpeg
+      await img.decode()
+      document.querySelector('canvas').getContext('2d').drawImage(img, 0, 0)
+      view = { ...view, pose }
+      guide.update()
+      overlay.frame()
+    }
     window.rescanTurn = async (question, pose) => {
       const { askScene } = await mod('agents/scene-client.ts')
       if (pose) view = { ...view, pose } // tracking event, no saved photo
       const target = {
         live: { tracking:true, observations:[] },
+        guiding: guide.guiding(),
         rescan: intent => guide.talk(intent, {}),
       }
       const reply = await askScene(target, question, [], new AbortController().signal)
@@ -297,9 +308,38 @@ async function converse(page, input, folder, expected) {
   assert.equal(state,expected.guidedDone ? 'support' : 'pending')
   const reply = await ask('Did you get it?')
   assert.equal(/Depth matches/.test(reply.answer),state === 'support')
+  let follow
+  if (followUps) {
+    // Now turn away again, without saving another frame. "This wall" and
+    // "it" refer to different things. An explicit retry must preserve the
+    // original coordinates but require a new exposure, even after success.
+    const bytes = await readFile(join(folder,'wrong.jpg'))
+    await page.evaluate(([pose,image]) => window.turnAway(pose,image),
+      [wrong.pose,'data:image/jpeg;base64,'+bytes.toString('base64')])
+    const other = await ask('Did you get this wall?')
+    const original = await ask('Did you get it?')
+    const retry = await ask('Rescan it')
+    const help = await ask('Rescan help')
+    const recheck = await ask('Did you get it?')
+    follow = {
+      pointedRefused: /isn’t the marked spot/i.test(other.answer),
+      wrongDepthClaim: /Depth matches/.test(other.answer),
+      originalDepth: /Depth matches/.test(original.answer),
+      sameSpotRestarted: retry.patch?.key === pin.patch.key && retry.patch?.since === side.index+1,
+      recoveryCue: /turn (left|right|around)/i.test(help.answer),
+      staleDepthAfterRetry: /Depth matches/.test(recheck.answer),
+    }
+    assert.equal(follow.originalDepth, state === 'support')
+    if (requireFollowUps) {
+      assert(follow.pointedRefused && !follow.wrongDepthClaim, 'Credited the wrong wall in ' + folder)
+      assert(follow.sameSpotRestarted && !follow.staleDepthAfterRetry, 'Reused old evidence in ' + folder)
+      assert(follow.recoveryCue, 'No return direction in ' + folder)
+    }
+    await page.screenshot({path:join(folder,'retry.png')})
+  }
   const stop = await ask('Stop guiding me')
   assert(!stop.guiding && !stop.patch)
-  return {state,chat}
+  return {state,chat,follow}
 }
 
 const browser = await chromium.launch()
@@ -368,7 +408,7 @@ try {
   if (conversation) {
     assert.deepEqual(nonGetRequests,[])
     assert.deepEqual(Object.keys(summary).sort(),Object.keys(expected).sort())
-    await writeFile(out+'-conversation.json',JSON.stringify({nonGetRequests,rooms:summary},null,2)+'\n')
+    await writeFile(out+(followUps ? '-follow-ups' : '-conversation')+'.json',JSON.stringify({nonGetRequests,rooms:summary},null,2)+'\n')
   } else await writeFile(confirmMode ? out + '.json' : join(out, 'result.json'), JSON.stringify(summary, null, 2) + '\n')
 } finally {
   await browser.close()

@@ -174,6 +174,14 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
     }
     if (/^(?:stop guiding(?: me)?|(?:stop|dismiss|cancel|close) (?:the )?(?:guide|rescan))$/.test(command))
       return local({ action: 'stop' })
+    // "It" belongs to the guide across turns, even when a different tag
+    // moves into the centre. Only an explicit new selection can replace it.
+    if (/^(?:re[- ]?scan (?:it|the same (?:spot|one|tag|object))(?: again)?|try the same (?:spot|one) again|retry (?:the )?rescan)$/.test(command) ||
+        (target.guiding && /^(?:try (?:it |that )?again|check (?:it |that )?again|one more time)$/.test(command)))
+      return local({ action: 'retry' })
+    if (command === 'rescan help' || (target.guiding &&
+        /^(?:why|why not|why (?:isn['’]t it|is it not) (?:confirmed|verified|working)|where (?:do|should) i (?:point|aim|look)(?: (?:the )?camera| now)?|what (?:am i|are we) missing|what do you still need|how (?:do|can) i (?:fix this|try again|help))$/.test(command)))
+      return local({ action: 'help' })
     if (target.guiding && (command === removeRequestEnding(GUIDE_QUESTION.toLowerCase()) ||
         /^(?:what should i (?:re)?scan next|what next|what should i do next|what do i (?:need to )?rescan)$/.test(command)))
       return local({ action: 'next' })
@@ -184,7 +192,7 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
     }
     if (/^(?:next (?:spot|target)|show me the next spot)$/.test(command)) return local({ action: 'next' })
     if (/^(?:did (?:you|we) (?:get|capture|verify) (?:it|that|this one)|is (?:it|that) (?:done|verified|enough)|did that work|how about now|what about now|rescan status|what (?:else )?do you need)(?: yet| now)?$/.test(command))
-      return local({ action: 'status', pointed: /\b(?:this|that)\b/.test(command) })
+      return local({ action: 'status', pointed: command !== 'did that work' && /\b(?:this|that)\b/.test(command) })
     const status = /^(?:did (?:you|we) (?:get|capture|verify) (?:the |that |this |my )?(.+?)|is (?:the |that |this |my )?(.+?) (?:verified|confirmed))(?: yet| now)?$/.exec(command)
     if (status) return local({ action: 'status', name: status[1] ?? status[2], pointed: /\b(?:this|that)\b/.test(command) })
     const rescan = /^(?:help me |guide me (?:to |through )?)?(?:re[- ]?scan|check again|take another look at)(?:[,.:]\s*|\s+)(?:please[,.:]?\s+)?(.+)$/.exec(command)
@@ -193,7 +201,8 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
       if (/^(?:the )?selected(?: one| tag| object)?$/.test(what)) return local({ action: 'pin', point: 'selection' })
       if (/^(?:what i(?:’m|'m| am) (?:looking|pointing) at|the one in (?:the )?cent(?:er|re))$/.test(what))
         return local({ action: 'pin', point: 'center' })
-      if (/^(?:it|(?:this|that)(?: one| tag| object)?)$/.test(what)) return local({ action: 'pin', point: 'either' })
+      if (what === 'it') return local({ action: 'retry' })
+      if (/^(?:this|that)(?: one| tag| object)?$/.test(what)) return local({ action: 'pin', point: 'either' })
       const noun = what.replace(/^(?:this|that|the|my|a) /, '')
       const names = new Map((walkLabels?.() ?? []).map(label => [squeezeText(label).toLowerCase(), label]))
       const kind = names.get(what) ?? names.get(noun) ?? lookupKind(requestedKind(noun) ?? noun, name => names.get(name))
