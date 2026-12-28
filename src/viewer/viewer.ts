@@ -248,7 +248,7 @@ import type {
   WorldJobType,
   WorldProject,
 } from '../world/types'
-import { apiBase, apiCredentials, apiUrl, capturePlaceRequest, captureSession, isDesktopShell, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
+import { apiBase, apiCredentials, apiUrl, capturePlaceRequest, captureSession, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
 import { mountSceneCompanion } from '../agents/scene-companion.ts'
 import { resolveSighting } from '../agents/scene-evidence.ts'
 import { askScene } from '../agents/scene-client.ts'
@@ -9249,8 +9249,7 @@ document.getElementById('bar-sign-in')!.addEventListener('click', goSignIn)
 document.getElementById('btn-share')!.addEventListener('click', () => {
   void openShareSheet({
     scanId: homePicked === null ? null : deskRooms().find((entry) => entry.room.id === homePicked)?.scanIds[0] ?? null,
-    // Tauri has no browser window for a relative agents link. Use the in-page Ask dialog.
-    ...(isDesktopShell() ? {} : { askHref: agentsHref }),
+    askHref: agentsHref,
   }, deskSheets)
 })
 

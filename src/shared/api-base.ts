@@ -255,16 +255,6 @@ export function editorPath(search = ''): string {
 }
 
 /**
- * Opens a page of the bundle beside the one on screen, as Share > Ask an AI opens agents.html. A browser opens it in a
- * tab of its own. A shell's window opens no second window (`window.open` does nothing in the desktop app), so there the
- * page takes this one's place. That page's own Back link has to bring this one back.
- */
-export function openBundlePage(view: Pick<Window, 'open' | 'location'> | null | undefined, href: string): void {
-  if (isNativeShell()) view?.location.assign(href)
-  else view?.open(href, '_blank', 'noopener')
-}
-
-/**
  * The keys a shell keeps its Companion sign-in under: the session token (src/shared/shell-sign-in.ts keeps it, in the
  * Keychain item of that name on iOS and in localStorage elsewhere: src/shared/shell-session-store.ts), the PKCE verifier
  * of a sign-in it started, and the one-time codes of the latest sign-in returns it was handed. They are declared once,

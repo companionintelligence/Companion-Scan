@@ -11,7 +11,7 @@ import {
   downloadFiles, helperLink, jobWatcher, linkMember, linkToken, placeWorld, queueFullWaitMs, roleLink, type DownloadFile, type JobWatch,
   type PlaceShare,
 } from '../../project/share-model.ts'
-import { openBundlePage } from '../../shared/api-base.ts'
+import { isNativeShell } from '../../shared/api-base.ts'
 import type { WorldJob, WorldJobType, WorldProject } from '../../world/types.ts'
 import { loginAsks } from '../server-setting.ts'
 import { openAskPage } from './ask-ai.ts'
@@ -69,7 +69,10 @@ export interface ShareHost {
   request(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Response | null>
   /** Signs an app in again where a login in front of the server asks for it (`loginAsks`). */
   signIn(): void
-  /** On a computer, the page that sets up an assistant. A phone shows that itself (./ask-ai.ts). */
+  /**
+   * The editor's page that sets up an assistant (agents.html), which a browser opens in a tab of its own. The desktop and
+   * phone apps have one window, so there Share shows the in-page one (./ask-ai.ts) over the editor, as Home does.
+   */
   askHref?: string
 }
 
@@ -282,9 +285,11 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
       helper.id = 'share-helper'
       const ask = fpRow(doc, { title: askTitle(placeName), icon: 'message-circle-question', trailing: { kind: 'chevron' }, onClick: () => {
         sheet.close()
-        if (host.askHref) {
-          // In the app the page opens in the editor's place. Its Back link opens the editor again (agents-page.ts).
-          openBundlePage(doc.defaultView, host.askHref)
+        // A browser opens agents.html in a tab of its own. The apps have one window: window.open does nothing in the
+        // desktop app and loads the page in the editor's place on Android. So there the Ask page opens over the editor,
+        // which keeps its unsent edits, a solve running on this Mac and the Place it shows.
+        if (host.askHref && !isNativeShell()) {
+          doc.defaultView?.open(host.askHref, '_blank', 'noopener')
           return
         }
         // Opened again once the page's own step back is done: a layer opened inside it would be closed by it.
