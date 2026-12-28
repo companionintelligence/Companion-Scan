@@ -157,7 +157,7 @@ import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './mult
 import { createIngestSlots, INGEST_MAX_CONCURRENT_ENV, ingestSlotGuard, ingestSlotLimit } from './ingest_slots.ts'
 import { API_SERVER_OPTIONS } from './http_server_options.ts'
 import { escapeControlChars, jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
-import { staticCacheControl, staticFilePath, staticFrameHeaders, staticHandlerServes } from './wp-a-static.ts'
+import { dropCorsHeaders, staticCacheControl, staticFilePath, staticFrameHeaders, staticHandlerServes } from './wp-a-static.ts'
 import {
   appendClientLog,
   CLIENT_LOG_DEFAULT_MAX_ENTRIES,
@@ -1066,6 +1066,14 @@ if (TRUSTED_PROXIES.ranges.length > 0) {
   console.log(`[server] Forwarded headers are believed from this machine and from ${TRUSTED_PROXIES_VARIABLE}: ${TRUSTED_PROXIES.ranges.join(', ')}`)
 }
 const FORWARDED = forwardedView({ proxies: TRUSTED_PROXIES, hosts: HOST_ALLOWLIST, warn: (line) => console.warn(`[server] ${line}`) })
+// A file of the bundle, as the static handler at the end of this file serves it, goes out without the headers the CORS
+// layer below adds to every answer (dropCorsHeaders in server/wp-a-static.ts says why). This runs ahead of the layer, so
+// it sees the answer after the layer has added them.
+const STATIC_FILE_REQUESTS = new WeakSet<Request>()
+app.use(async (c, next) => {
+  await next()
+  if (STATIC_FILE_REQUESTS.has(c.req.raw)) dropCorsHeaders(c.res.headers)
+})
 app.use(
   cors({
     origin: (origin, c) => {
@@ -12673,6 +12681,7 @@ if (staticAvailable) {
     try {
       const bytes = await readBytes(file)
       const ext = p.slice(p.lastIndexOf('.'))
+      STATIC_FILE_REQUESTS.add(c.req.raw)
       return new Response(bytes, {
         headers: {
           'Content-Type': STATIC_MIME[ext] ?? 'application/octet-stream',
