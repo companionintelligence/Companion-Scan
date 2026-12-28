@@ -189,6 +189,10 @@ function loadFetchHandler(origin = 'https://scan.test') {
     keep: (path: string, body: string, contentType?: string) => {
       cached.set(keyOf(path), new Response(body, contentType ? { headers: { 'Content-Type': contentType } } : {}))
     },
+    /** Keeps `body` under `path` with these response headers, as install's precache keeps the server's answer. */
+    keepAs: (path: string, body: string, headers: Record<string, string>) => {
+      cached.set(keyOf(path), new Response(body, { headers }))
+    },
     setNetwork: (fn: (request: Request) => Promise<Response>) => {
       network = fn
     },
@@ -294,6 +298,26 @@ test('the bundle files a first visit fetched before the worker served it are kep
   await worker.message({ type: 'keepFiles', urls: 'https://scan.test/assets/x.js' })
   await worker.message({ type: 'keepFiles' })
   assert.equal(worker.keys().length, 3)
+})
+
+test('a bundle file install kept with the server\'s Vary: Origin is kept again without it, from the kept copy', async () => {
+  const worker = loadFetchHandler()
+  // As install's precache keeps the scanner's entry (BUILD_SCANNER_SHELL): the server's answer as it came.
+  worker.keepAs('/assets/main-B0nuhtr8.js', 'entry', { 'Content-Type': 'text/javascript', Vary: 'Origin' })
+  worker.keepAs('/assets/plain-4b4b.js', 'plain', { 'Content-Type': 'text/javascript' })
+  const asked: string[] = []
+  worker.setNetwork(async (request) => {
+    asked.push(new URL(request.url).pathname)
+    throw new TypeError('Failed to fetch')
+  })
+  await worker.message({ type: 'keepFiles', urls: ['https://scan.test/assets/main-B0nuhtr8.js', 'https://scan.test/assets/plain-4b4b.js'] })
+  assert.deepEqual(asked, [], 'each copy is already in the cache: nothing is asked of the network')
+  const kept = worker.kept('/assets/main-B0nuhtr8.js')!
+  assert.equal(kept.headers.get('Vary'), null, 'the page asks with an Origin header: a copy that varies on it never matches')
+  assert.equal(kept.headers.get('Content-Type'), 'text/javascript')
+  assert.equal(await kept.clone().text(), 'entry')
+  assert.equal(await worker.kept('/assets/plain-4b4b.js')!.clone().text(), 'plain')
+  assert.equal(await worker.answer('/assets/main-B0nuhtr8.js'), 'entry')
 })
 
 test('a file named again while the worker is still fetching it is fetched once', async () => {

@@ -380,7 +380,8 @@ async function forgetCredentialEntries() {
 /**
  * Keeps the bundle's files a page fetched before this worker served it (src/shared/first-visit-files.ts), as
  * staleWhileRevalidate keeps one it answers. Only a hashed file of the bundle on this origin, with no credential in its
- * address and not kept yet. The browser's own cache answers most of these fetches: the page has just made them.
+ * address and not kept yet in a copy the page's request matches. The browser's own cache answers most of these fetches:
+ * the page has just made them.
  */
 async function keepFiles(urls) {
   if (!Array.isArray(urls)) return
@@ -411,8 +412,11 @@ async function keepFiles(urls) {
 const filesBeingKept = new Set()
 
 async function keepFile(cache, href) {
-  if (await cache.match(href)) return
-  const response = await fetch(href).catch(() => null)
+  // Install keeps the scanner's entry files as the server answered them (BUILD_SCANNER_SHELL), so a copy there can still
+  // carry `Vary: Origin`. That copy never matches the page's request (below). It is kept again without it, from itself.
+  const kept = await cache.match(href)
+  if (kept && !kept.headers.has('Vary')) return
+  const response = kept ?? await fetch(href).catch(() => null)
   if (!response?.ok) return
   // A login in front of the app (a Companion Hub's) can answer with its own page after a redirect. A bundle file is
   // never a page. One kept under the file's address would be answered from the cache first on every later load.
