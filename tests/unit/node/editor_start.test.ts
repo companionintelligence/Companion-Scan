@@ -45,6 +45,34 @@ const KEPT: ReadonlyArray<string | null> = [
   '{"drawers":{"details-drawer":"open"}}', 'not json', '5', 'null',
 ]
 
+test('only a failed local editor entry may restart the page, and only before the editor runs', () => {
+  const origin = 'https://scan.example'
+  const entry = { tagName: 'SCRIPT', type: 'module', src: origin + '/assets/viewer-a_B-321.js' }
+  let reloads = 0
+  const start = () => {
+    const doc = new FakeDocument()
+    new Function('window', 'document', START)({
+      ...win([SHEET_LAYOUT_QUERY], null),
+      location: { origin, reload: () => reloads++ },
+      performance: { getEntriesByType: () => [{ type: 'navigate' }] },
+    }, doc)
+    return doc
+  }
+  const doc = start()
+  doc.fire('error', { isTrusted: false, target: entry })
+  doc.fire('error', { isTrusted: true, target: { ...entry, src: 'https://elsewhere.example/assets/viewer-a_B-321.js' } })
+  doc.fire('error', { isTrusted: true, target: { ...entry, src: origin + '/@vite/client' } })
+  doc.fire('error', { isTrusted: true, target: { ...entry, type: 'text/javascript' } })
+  assert.equal(reloads, 0)
+  doc.fire('error', { isTrusted: true, target: entry })
+  doc.fire('error', { isTrusted: true, target: entry })
+  assert.equal(reloads, 1)
+  const loaded = start()
+  loaded.fire('DOMContentLoaded')
+  loaded.fire('error', { isTrusted: true, target: entry })
+  assert.equal(reloads, 1)
+})
+
 test('the first paint opens the left panel exactly where the editor will', () => {
   for (const queries of WINDOWS) {
     for (const kept of KEPT) {

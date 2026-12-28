@@ -63,6 +63,13 @@ for (const name of Object.keys(SCREENS) as ScreenName[]) {
     await openSampleHome(page)
     await SCREENS[name](page)
     const controls = ON_SCREEN[name].flatMap(pair).map(([, now]) => now)
+    // Prepare is a placeholder. Keep it out of normal builds and verify the preview path too.
+    if (name === 'A scan' && process.env.VITE_ENABLE_PLACEHOLDER_JOBS !== 'true') {
+      const selector = '[data-workflow="prepare"]'
+      expect(controls).toContain(selector)
+      await expect(page.locator(selector)).toHaveCount(0)
+      controls.splice(controls.indexOf(selector), 1)
+    }
     await expect(async () => { expect(await notReached(page, controls)).toEqual([]) }).toPass({ timeout: 10_000 })
   })
 }
@@ -85,4 +92,31 @@ test('an upload elsewhere does not erase a Place hierarchy draft', async ({ page
   await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
   await expect(page.locator('#project-place-type')).toHaveValue('room')
   await expect(field).toHaveValue('Upstairs')
+})
+
+test('a deletion elsewhere leaves the active Place and its draft open', async ({ page }) => {
+  let announce: (() => void) | undefined
+  await page.routeWebSocket('**/events', socket => {
+    announce = () => {
+      socket.send(JSON.stringify({ type: 'scan-deleted', filename: 'elsewhere.glb' }))
+      // An ordered follow-up gives us a read to wait for even when the deletion is ignored.
+      socket.send(JSON.stringify({ type: 'scan-added', filename: 'new.glb', size: 100 }))
+    }
+  })
+  await sampleHome(page)
+  await openSampleHome(page)
+  await SCREENS['Place settings'](page)
+  const field = page.locator('#project-floor-name')
+  await field.fill('Upstairs')
+  await expect.poll(() => typeof announce).toBe('function')
+  const reloads: string[] = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/project-locations') reloads.push(request.url())
+  })
+  const projects = page.waitForResponse(response => new URL(response.url()).pathname === '/projects')
+  announce!()
+  await (await projects).finished()
+  await expect(field).toBeFocused()
+  await expect(field).toHaveValue('Upstairs')
+  expect(reloads, 'no full reload when another Place loses a scan').toEqual([])
 })

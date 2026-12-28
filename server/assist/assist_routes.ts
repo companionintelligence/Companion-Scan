@@ -166,7 +166,9 @@ async function open(c: Context, deps: AssistRouteDeps): Promise<Opened | Respons
     return c.json({ error: 'An assist read takes a viewer token only, never one that can write or share.' }, 403)
   }
   const projectId = file.world.projectId
-  if (!projectId || slug !== deps.projectWorldSlug(projectId)) {
+  // Unassigned (`proj-default`, DEFAULT_PROJECT in main.ts) holds the walks nobody filed in a Place, so it is not one
+  // either, as the agent MCP server's private keys refuse it (main.ts, POST /worlds/:slug/members).
+  if (!projectId || projectId === 'proj-default' || slug !== deps.projectWorldSlug(projectId)) {
     return c.json({ error: 'This world is not one Place\'s own project world, so an assist read cannot be limited to a Place.' }, 403)
   }
   const world = { ...file.world, projectId }

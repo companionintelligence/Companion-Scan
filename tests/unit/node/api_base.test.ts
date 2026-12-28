@@ -26,8 +26,10 @@ import {
   resolveWsUrl,
   saveServerAddress,
   savedServerAddress,
+  staticScanSite,
   wsUrl,
 } from '../../../src/shared/api-base.ts'
+import { PLACE_ACCESS_ENDED } from '../../../src/shared/place-access.ts'
 import { SCAN_SERVER_KEY } from '../../../src/shared/storage-keys.ts'
 
 const PAGE = { protocol: 'https:', host: 'scan.ci.computer' }
@@ -118,6 +120,28 @@ test('parseServerAddress: a bare host or host:port reads as https, and the resul
   assert.deepEqual(parseServerAddress('198.51.100.20:8443'), { ok: true, origin: 'https://198.51.100.20:8443' })
 })
 
+test('parseServerAddress: a space in the host is refused where the URL parser keeps it, as Chromium\'s does', () => {
+  const NodeURL = globalThis.URL
+  // Chromium reads `https://scan example` as the host `scan%20example`, where Node's parser throws.
+  function ChromiumURL(input: string | URL) {
+    const host = /^https:\/\/([^/?#]*)$/.exec(String(input))?.[1]
+    if (!host?.includes(' ')) return new NodeURL(input)
+    const escaped = host.replaceAll(' ', '%20')
+    return { protocol: 'https:', hostname: escaped, host: escaped, username: '', password: '', pathname: '/', search: '', hash: '', origin: `https://${escaped}` }
+  }
+  globalThis.URL = ChromiumURL as unknown as typeof URL
+  try {
+    assert.deepEqual(parseServerAddress('scan example'), { ok: false, problem: 'not-a-url' })
+    assert.deepEqual(parseServerAddress('https://scan example.ts.net'), { ok: false, problem: 'not-a-url' })
+    assert.deepEqual(parseServerAddress('scan.example.ts.net'), { ok: true, origin: 'https://scan.example.ts.net' })
+  } finally {
+    globalThis.URL = NodeURL
+  }
+  assert.deepEqual(parseServerAddress('[2001:db8::20]:8443'), { ok: true, origin: 'https://[2001:db8::20]:8443' })
+  assert.deepEqual(parseServerAddress('scan_box.local'), { ok: true, origin: 'https://scan_box.local' })
+  assert.deepEqual(parseServerAddress('xn--bcher-kva.example'), { ok: true, origin: 'https://xn--bcher-kva.example' })
+})
+
 test('parseServerAddress: only https, and only an origin, is accepted', () => {
   const problem = (input: string, own?: string) => {
     const parsed = parseServerAddress(input, own)
@@ -148,6 +172,32 @@ test('a browser never reads a saved address: the public site keeps its page-rela
     assert.equal(wsUrl('/events'), 'wss://localhost/events')
     assert.equal(editorPath('?project=p1'), '/editor?project=p1', 'the server and Pages rewrite /editor')
   })
+})
+
+test('a static bundle stays local before any health probe, without changing a Hub or native app', () => {
+  const g = globalThis as unknown as Record<string, unknown>
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  let marked = true
+  const head = { querySelector: (selector: string) =>
+    marked && selector === 'meta[name="scan-static-site"][content="1"]' ? {} : null }
+  try {
+    Object.defineProperty(globalThis, 'document', { value: { head }, configurable: true })
+    asPage('browser', () => {
+      g.location = new URL('https://preview.example.org/?source=pwa')
+      assert.equal(staticScanSite(), true)
+      marked = false
+      assert.equal(staticScanSite(), false, 'unknown origins can still run a Scan server')
+      g.location = new URL('https://scan.ci.computer/')
+      assert.equal(staticScanSite(), true, 'older public bundles still stay local')
+    })
+    marked = true
+    for (const platform of ['android', 'ios', 'tauri'] as const) asPage(platform, () => {
+      assert.equal(staticScanSite(), false)
+    })
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'document', saved)
+    else delete g.document
+  }
 })
 
 for (const shell of ['capacitor', 'tauri'] as const) {
@@ -212,7 +262,11 @@ test('saving a different server drops the old session and any sign-in in progres
     assert.equal(storage.get(SCAN_SERVER_KEY), 'https://b.example.ts.net')
     assert.equal(storage.has(SHELL_SESSION_KEY), false, "server a's token must never reach server b")
     assert.equal(storage.has(SHELL_SIGN_IN_PENDING_KEY), false)
-    assert.deepEqual(events, [SCAN_SERVER_CHANGE_EVENT, SCAN_SERVER_CHANGE_EVENT, SCAN_SERVER_CHANGE_EVENT])
+    assert.deepEqual(events, [
+      PLACE_ACCESS_ENDED, SCAN_SERVER_CHANGE_EVENT,
+      SCAN_SERVER_CHANGE_EVENT, // saving the current server again keeps its access grant
+      PLACE_ACCESS_ENDED, SCAN_SERVER_CHANGE_EVENT,
+    ])
   })
 })
 
