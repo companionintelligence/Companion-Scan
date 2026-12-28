@@ -24,6 +24,9 @@ import {
 } from '../../../server/agent_mcp/mcp_server.ts'
 import type { ScanInput } from '../../../server/agent_mcp/place_facts.ts'
 import { compareVisits } from '../../../server/agent_mcp/compare_visits.ts'
+import { savedMemoryAnswer } from '../../../server/scene_agent/saved_memory.ts'
+import { savedSightings } from '../../../server/scene_agent/saved_sightings.ts'
+import { analyzeAlignment } from '../../../src/viewer/visit-alignment.ts'
 import { placementTransform } from '../../../src/world/scan-placement.ts'
 import { sceneBrief, SCENE_TASKS, briefKind } from '../../../server/agent_mcp/scene_brief.ts'
 import { CONCLUSIONS, evaluatePractice } from '../../../src/shared/scene-practice.ts'
@@ -1410,6 +1413,40 @@ test('compare_visits pages current matched IDs and cites both observations witho
   assertEquals((await call({ ...more, revision: '0'.repeat(32) }))['status'], 'unknown')
   for (const args of [{ earlierScan: 'another-place' }, { laterScan: 'flat-1' }, { earlierScan: 'flat-2' }, { area: 'area-study' }]) {
     assertEquals((await call(args))['rows'], [])
+  }
+  await client.close()
+})
+
+test('saved Ask, compare_visits and the editor apply the same displacement and uncertainty gates', async () => {
+  const inputs = structuredClone(INPUTS['flat']!)
+  const client = await connect({ source: { ...fakeSource([FLAT]), scans: async () => inputs } })
+  for (const input of inputs) input.scan.calibrationFrameId = 'same'
+  const snapshot = (index:number, accuracyM:number|null) => ({
+    placeId:'flat', roomId:'living', visitId:String(index), aligned:true, frameId:'same',
+    objects:[{ objectId:'lamp-1', label:'lamp', confirmed:true, positionM:[3+index*.5,.4,1], accuracyM }],
+  })
+  let prior
+  for (const [tolerance, residual, error, status] of [
+    [null, 0, null, 'unverified'], [0, 0, null, 'unverified'],
+    [.1, 0, .1, 'moved'], [.25, 0, .25, 'within_error'], [.1, -.3, .3, 'within_error'],
+  ] as const) {
+    for (const { scan } of inputs) Object.assign(scan,{ calibrationToleranceM:tolerance, calibrationResidualM:residual })
+    const memory = savedSightings(FLAT,inputs,HOME_AREAS)
+    const answer = savedMemoryAnswer(memory,'Did the lamp move?')!
+    const citation = answer.citations[0]!
+    assertEquals(citation.fromReference,answer.citations.at(-1)!.reference)
+    if (prior && tolerance) assert(prior !== citation.reference)
+    prior = citation.reference
+    const replay = analyzeAlignment(snapshot(0,error),snapshot(1,error)).points[0]!
+    const result = structured(await client.callTool({name:'compare_visits',arguments:{}}))
+    const lamp = (result['rows'] as Structured[]).find(r=>r['label']==='lamp')!
+    assertEquals(citation.displacement?.status,status)
+    assertEquals(citation.displacement,replay.displacement)
+    assertEquals(lamp['displacement'],replay.displacement)
+    assertEquals(citation.displacement?.uncertaintyM,error === null ? null : 2*error)
+    assertEquals(citation.displacement?.distanceM,error === null ? null : .5)
+    assert(status === 'unverified' ? /can’t verify/i.test(answer.answer)
+      : status === 'within_error' ? /within/i.test(answer.answer) : /exceeds/i.test(answer.answer))
   }
   await client.close()
 })

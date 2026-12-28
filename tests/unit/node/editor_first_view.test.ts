@@ -363,7 +363,7 @@ test('the editor marks a placed object as it marks a thing, and leaves other chi
   marker.userData = { label: 'sofa', panopticTier: 'firm' }
   // A splat detection's box (./splat-detect-layer.ts) is no object of the scan: its chip follows the boxes' switch.
   const detected = new THREE.LineSegments()
-  const view = (desk: boolean) => new Function('scanForObject', `
+  const view = (desk: boolean, source?: THREE.Object3D) => new Function('scanForObject', 'sightingSource', `
     const DESK_ON = ${desk}, selectedTransformTarget = null, objectFilter = { isEmpty: true }, globalLayerVisible = { detections: false }
     const homeLabels = [{ id: 'kitchen' }], deskRoomScans = new Set(['s-new']), deskOtherCopies = new Set()
     let homePicked = null
@@ -371,8 +371,10 @@ test('the editor marks a placed object as it marks a thing, and leaves other chi
     ${viewerFunction('thingMarked')}
     ${viewerFunction('otherWalksCopy')}
     return { markedThing, thingMarked, goTo: (room) => { homePicked = room } }`,
-  )(() => ({ manifest: { scanId: 's-new' } })) as { markedThing(label: object): THREE.Object3D | undefined, thingMarked(target: THREE.Object3D): boolean, goTo(room: string | null): void }
+  )(() => ({ manifest: { scanId: 's-new' } }), source && {node: source}) as { markedThing(label: object): THREE.Object3D | undefined, thingMarked(target: THREE.Object3D): boolean, goTo(room: string | null): void }
   const desk = view(true)
+  assert.equal(view(true, marker).thingMarked(marker), true, 'the second authorized endpoint also gets a visible mark')
+  assert.equal(view(true, detected).thingMarked(marker), false, 'other objects are not part of this comparison')
   assert.equal(desk.markedThing({ object: marker }), marker)
   assert.equal(desk.markedThing({ object: detected }), undefined)
   assert.equal(desk.thingMarked(marker), false, 'the whole home shows its rooms\' names alone')

@@ -4,6 +4,9 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { ThingObservation, WorldProject } from '../../src/world/types.ts'
 import { isFiniteVec3 } from '../../src/ar/scene-geometry.ts'
+import {
+  combinedErrorM, displacementClaim, displacementReasons, displacementStatuses, registrationAccuracyM,
+} from '../../src/shared/displacement.ts'
 import { comparable, measuredMemory, nearbySightings } from './nearby_memory.ts'
 import { THING_MOVED_MIN_M } from '../thing_match.ts'
 import { figureSchema, lowestConfidence, pageOf, round, weakestBasis } from './answer_contract.ts'
@@ -33,6 +36,11 @@ const result = z.object({
     id: z.string(), label: z.string(),
     comparison: z.enum(['unobserved-earlier', 'unobserved-later', 'observed-in-both', 'position-differs', 'needs-review']),
     earlier: sighting.nullable(), later: sighting.nullable(), lastObserved: sighting, distance: figureSchema.nullable(),
+    displacement: z.object({
+      kind:z.literal('displacement'), version:z.literal(1), unit:z.literal('m'),
+      status:z.enum(displacementStatuses), reason:z.enum(displacementReasons),
+      distanceM:z.number().nonnegative().nullable(), uncertaintyM:z.number().nonnegative().nullable(),
+    }).nullable(),
   })),
 })
 
@@ -72,6 +80,8 @@ export function compareVisits(world: WorldProject, inputs: ScanInput[], args: Qu
   const pair = new Set([a.scan.scanId, b.scan.scanId])
   if (objects.scansNotMatched.some(id => pair.has(id))) return unavailable('Run Understand in the editor to match the new visit before comparing it.')
   const rows = []
+  const uncertaintyM = combinedErrorM(registrationAccuracyM(a.scan),registrationAccuracyM(b.scan))
+  const frame = a.scan.calibrationFrameId && areaOf(a) ? 'shared' : 'unverified'
   for (const { object, sightings, hidden } of objects.things) {
     if (object.position.frame !== 'place' || hidden?.some(s => pair.has(s.scanId))) continue
     const left = sightings.filter(s => s.scanId === a.scan.scanId)
@@ -81,6 +91,7 @@ export function compareVisits(world: WorldProject, inputs: ScanInput[], args: Qu
     if (!last) continue
     let comparison = !first ? 'unobserved-earlier' : !second ? 'unobserved-later' : 'observed-in-both'
     let distance = null
+    let displacement = null
     if (object.needsReview || left.length > 1 || right.length > 1 || object.position.method === 'manual') {
       comparison = 'needs-review'
     } else if (first && second) {
@@ -90,12 +101,14 @@ export function compareVisits(world: WorldProject, inputs: ScanInput[], args: Qu
         comparison = 'needs-review'
       } else {
         const delta = Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z)
+        // Keep the historical point-separation flag separate from a movement claim.
+        displacement = displacementClaim(delta,uncertaintyM,frame)
         if (delta >= THING_MOVED_MIN_M) comparison = 'position-differs'
         distance = lengthFigure('m', round(delta), weakestBasis([from.basis, to.basis]), 'between-sightings',
           lowestConfidence([from.confidence, to.confidence]), [first.observationId, second.observationId])
       }
     }
-    rows.push({ id: object.id, label: object.label, comparison, distance, lastObserved: evidence(last),
+    rows.push({ id: object.id, label: object.label, comparison, distance, displacement, lastObserved: evidence(last),
       earlier: first ? endpoint(first) : null, later: second ? endpoint(second) : null })
   }
   if (!rows.length) return unavailable(editor ? 'Neither visit has comparable 3D sightings. Review the original photos for unmatched objects.'
@@ -120,7 +133,7 @@ export function compareVisits(world: WorldProject, inputs: ScanInput[], args: Qu
     nextOffset: offset + page.length < rows.length ? offset + page.length : null,
     notes: [
       'Last observed means within these two visits. A missed observation cannot establish removal, arrival or absence.',
-      'Distances compare measured sightings of one matched Thing. Position differences can reflect registration or matching error. Verify before concluding an object moved.',
+      'Distance and position-differs compare recorded points. Only a moved displacement reaches 15 cm and exceeds the combined error in a shared frame. Missing accuracy leaves movement unverified.',
       ...(a.scan.calibrationFrameId && b.scan.calibrationFrameId ? [] : ['One or both scans predate a recorded frame generation. Confirm their shared reference in the editor.']),
       ...(world.things.length ? [] : ['Matches were computed from the current scans. Run Understand in the editor to save them.']),
     ],

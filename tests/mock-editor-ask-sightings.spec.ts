@@ -14,7 +14,7 @@ test('Ask leads from a saved measurement to its object and recorded frame, then 
   await page.route('**/scans/s-living.glb', route => route.fulfill({ contentType: 'model/gltf-binary', body: model }))
   const sofa = { reference: 'a'.repeat(32), kind: 'sofa', area: 'Living room', capturedAt: '2026-11-10T18:00:00.000Z',
     device: 'Quest', confidence: 'high', measured: true, needsReview: false }
-  const lamp = { ...sofa, reference: 'b'.repeat(32), kind: 'lamp', from: 'sofa', distanceM: 1.62 }
+  const lamp = { ...sofa, reference: 'b'.repeat(32), kind: 'lamp', from: 'sofa', fromReference: sofa.reference, distanceM: 1.62 }
   await page.route('**/worlds/project-home/ask', route => route.fulfill({ json: {
     answer: 'The nearest measured point to the sofa was a lamp, 1.62 m away. Check the recorded view.',
     mode: 'evidence', citations: [sofa, lamp, { ...lamp, reference: 'editor:1' }, { ...lamp, kind: 'Untrusted' }],
@@ -24,6 +24,8 @@ test('Ask leads from a saved measurement to its object and recorded frame, then 
   await page.route('**' + path, route => {
     const query = route.request().postDataJSON()
     queries.push(query)
+    if (query.fromReference) return route.fulfill({ json: { reference: query.reference, scanId: 's-living',
+      targetId: 's-living:lamp:lod', from: {reference: sofa.reference, scanId: 's-living', targetId: 's-living:sofa:lod'} } })
     return route.fulfill({ json: { reference: query.reference, scanId: 's-living', targetId: 's-living:sofa:lod' } })
   })
   await openSampleHome(page)
@@ -50,7 +52,22 @@ test('Ask leads from a saved measurement to its object and recorded frame, then 
   await chat.getByRole('button', { name: /^Show in 3D · lamp/ }).click()
   await expect(chat).toContainText('Sighting unavailable')
   await expect(page.locator('.label3d.is-picked:visible')).toHaveText('Sofa')
+  const both = chat.getByRole('button', { name: /^Show both · lamp/ })
+  await page.route('**' + path, route => route.fulfill({json:{reference:lamp.reference, scanId:'s-living',targetId:'s-living:lamp:lod',
+    from:{reference:sofa.reference,scanId:'foreign',targetId:'s-living:sofa:lod'}}}), {times:1})
+  await both.click()
+  await expect(both).toBeEnabled()
+  await expect(chat).toContainText('Sighting unavailable')
+  await expect(page.locator('.label3d.is-evidence-source:visible')).toHaveCount(0)
+  await both.click()
+  await expect(chat).toBeHidden()
+  await expect(page.locator('.label3d.is-picked:visible')).toHaveText(/lamp/i)
+  await expect(page.locator('.label3d.is-evidence-source:visible')).toHaveText('Sofa')
+  expect(queries.at(-1)).toEqual({reference: lamp.reference, fromReference:sofa.reference, scanIds:['s-living']})
+  await page.screenshot({path: test.info().outputPath('Ask-pair.png')})
+  await trigger.click()
   await chat.getByRole('button', { name: /^Check photos · sofa/ }).click()
+  await expect(page.locator('.label3d.is-evidence-source:visible')).toHaveCount(0)
   await expect(page.locator('#photos-summary')).toContainText('Recorded photo for sofa')
   await expect(page.locator('#photo-viewer')).toBeVisible()
   await expect(page.locator('.photo-card.active')).toHaveAttribute('data-frame-id', 'sess-living-00001')

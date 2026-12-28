@@ -1,3 +1,10 @@
+.page-viewer .label3d.is-mark.is-evidence-source {
+  outline: 2px dashed var(--primary);
+  outline-offset: 2px;
+  background: var(--scan-sheet);
+  color: var(--foreground);
+}
+
 /* The same selected marker is used by the human picker and Ask Companion. Keep its
    anchor and measured chip width intact so the label placement pass still fits. */
 .page-viewer .label3d.is-mark.is-picked:not(.label3d-dot) {
