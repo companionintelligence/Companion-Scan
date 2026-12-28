@@ -11,6 +11,7 @@
 import { appHasNoServer, isCapacitorShell, isDesktopShell } from '../shared/api-base.ts'
 import { PERSON_CAPTURE_ENABLED } from '../capture/person-capture-feature.ts'
 import { headsetGuidance } from './platform-advice.ts'
+import type { BackStack } from './fp/back-stack.ts'
 import { openShellDialog } from './shell-dialog.ts'
 
 /** The page Help is opened from. */
@@ -171,8 +172,8 @@ export const EDITOR_ACCOUNT_ID = 'account-chip'
 
 /**
  * Whether the page Help opens over offers sign-in. The scanner's state is `hidden` where there is nothing to sign in to
- * (./account-chip.ts), and the editor removes its chip when the server has sign-in off (src/viewer/viewer.ts). A state
- * not read yet counts as offered.
+ * (./account-chip.ts), and the editor removes its chip when the server has sign-in off and the app holds no account for it
+ * (src/viewer/viewer.ts). A state not read yet counts as offered.
  */
 export function signInOffered(
   surface: HelpSurface,
@@ -182,8 +183,8 @@ export function signInOffered(
   return doc.body?.dataset?.[SCANNER_ACCOUNT_DATA] !== 'hidden'
 }
 
-/** Opens the help page over `surface`. */
-export function openHelp(surface: HelpSurface, doc: Document = document): HTMLDialogElement {
+/** Opens the help page over `surface`. With the page's back stack, Back closes it (`openShellDialog`). */
+export function openHelp(surface: HelpSurface, doc: Document = document, stack?: BackStack): HTMLDialogElement {
   const nodes: Node[] = []
   for (const section of helpSections(surface, helpPlace(), signInOffered(surface, doc), !appHasNoServer(), headsetGuidance(doc))) {
     const heading = doc.createElement('h3')
@@ -201,5 +202,5 @@ export function openHelp(surface: HelpSurface, doc: Document = document): HTMLDi
       nodes.push(paragraph)
     }
   }
-  return openShellDialog('Help', nodes, doc)
+  return openShellDialog('Help', nodes, doc, stack)
 }

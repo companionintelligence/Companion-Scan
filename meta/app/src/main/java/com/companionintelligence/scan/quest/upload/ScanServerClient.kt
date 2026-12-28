@@ -35,7 +35,10 @@ sealed interface CallResult<out T> {
 }
 
 enum class FailKind {
-    /** 401 or 403: the server has sign-in on and wants a Companion Account session (auth/QuestSignIn), or refused this one. */
+    /**
+     * 401 or 403: the server has sign-in on and wants a Companion Account session (auth/QuestSignIn), or refused this one.
+     * Or a redirect: a login in front of the server, such as a Companion Hub's, sends a request without a token elsewhere.
+     */
     SIGN_IN_REQUIRED,
 
     /**
@@ -107,7 +110,11 @@ class ScanServerClient(
         fun ended(call: Call)
     }
 
-    /** The deletes follow no redirect: a DELETE followed as a GET (OkHttp does that for 301 to 303) deletes nothing. */
+    /**
+     * What a scan sends, its deletes and a room code follow no redirect. Consent names one server, and none of these routes
+     * redirects, so a redirect comes from something in front of it. Followed, OkHttp makes a POST or a DELETE a GET (301 to
+     * 303): a scan would go on while the login page it ends on keeps none of its frames, and a delete would delete nothing.
+     */
     private val noRedirects: OkHttpClient by lazy { http.newBuilder().followRedirects(false).followSslRedirects(false).build() }
 
     /** An authenticated, interactive request only. Never follow redirects, queue a code or
@@ -141,7 +148,7 @@ class ScanServerClient(
                         else JoinResult.Error("Could not verify the room. Check the server on both devices.")
                     }
                     400 -> JoinResult.Error(RoomJoin.CHECK_DIGITS)
-                    401 -> JoinResult.Error(RoomJoin.SIGN_IN)
+                    401 -> JoinResult.Error(if (SessionBearer.signInOff(response)) RoomJoin.SIGN_IN_OFF else RoomJoin.SIGN_IN)
                     403 -> JoinResult.Error("This account cannot join that room. Check your sign-in.")
                     404 -> JoinResult.Error("Room not found. Check the code, server and account.")
                     410 -> JoinResult.Error("That code expired. Get a new code on your phone.")
@@ -361,7 +368,7 @@ class ScanServerClient(
     }
 
     private fun <T> call(request: Request, watcher: CallWatcher?, onSuccess: (String) -> CallResult<T>): CallResult<T> {
-        val call = http.newCall(request)
+        val call = noRedirects.newCall(request)
         watcher?.sending(call)
         return try {
             call.execute().use { response ->
@@ -390,6 +397,11 @@ class ScanServerClient(
         const val SIGN_IN_MESSAGE =
             "The server asks for sign-in (HTTP 401). Sign in with your Companion Account on the panel, then start again."
 
+        /** What the panel says when a redirect answers in the server's place, in the web app's words (server-setting.ts). */
+        const val REDIRECTED_MESSAGE =
+            "This address sends the app to another page first. A Companion Hub does that until you sign in with your " +
+                "Companion Account. Sign in on the panel, then start again."
+
         /** What the panel says when the server refuses the account that signed in (403). */
         const val NOT_ALLOWED_MESSAGE =
             "The server refused this Companion Account (HTTP 403). It may not be on the server's list of allowed accounts."
@@ -401,6 +413,7 @@ class ScanServerClient(
         fun classify(code: Int, body: String): CallResult<Nothing> {
             val detail = errorText(body)
             return when {
+                code in 300..399 -> CallResult.Fail(REDIRECTED_MESSAGE, code, FailKind.SIGN_IN_REQUIRED)
                 code == 401 -> CallResult.Fail(SIGN_IN_MESSAGE, code, FailKind.SIGN_IN_REQUIRED)
                 code == 403 -> CallResult.Fail(NOT_ALLOWED_MESSAGE, code, FailKind.SIGN_IN_REQUIRED)
                 code == 408 || code == 429 || code >= 500 -> CallResult.Retry("HTTP $code${detail?.let { ": $it" } ?: ""}")
@@ -443,7 +456,7 @@ class ScanServerClient(
 
         /**
          * An OkHttp client that cannot speak plain HTTP: TLS connection specs only (no CLEARTEXT), and no redirect
-         * that changes scheme. The manifest also sets usesCleartextTraffic="false". [deleteSession] follows no redirect at all.
+         * that changes scheme. The manifest also sets usesCleartextTraffic="false". [noRedirects] follows none at all.
          */
         fun httpsOnlyClientBuilder(): OkHttpClient.Builder = OkHttpClient.Builder()
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))

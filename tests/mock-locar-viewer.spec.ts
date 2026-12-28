@@ -277,3 +277,22 @@ test.describe('locar.js viewer', () => {
     expect(problems).toEqual([])
   })
 })
+
+test('Android waits for the camera permission answer before asking for GPS', async ({ page }) => {
+  await emulateShell(page, 'android')
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = () => {
+      document.documentElement.dataset.cameraAsked = 'yes'
+      return new Promise(() => {})
+    }
+    navigator.geolocation.watchPosition = () => {
+      document.documentElement.dataset.gpsAsked = 'yes'
+      return 1
+    }
+  })
+  await page.goto('/locar-viewer.html')
+  await expect(page.locator('html')).toHaveAttribute('data-camera-asked', 'yes')
+  await expect(page.locator('#viewer-server')).toBeVisible()
+  await page.waitForTimeout(600)
+  expect(await page.locator('html').getAttribute('data-gps-asked')).toBeNull()
+})

@@ -615,7 +615,11 @@ test.describe('native AR runtime', () => {
       // A new Place has no marks. Only room walks offer to establish them.
       const marks = page.locator('#project-calibration-offer')
       if (kind === 'object') await expect(marks).toBeHidden()
-      else await expect(marks).toBeVisible()
+      else {
+        await expect(marks).toBeVisible()
+        // Dismiss the real calibration offer before tapping the controls beneath it.
+        await skipMarks(page)
+      }
       await openScanMore(page)
       const room = page.locator('#room-model-btn')
       if (kind === 'room') {

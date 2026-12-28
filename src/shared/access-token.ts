@@ -13,17 +13,19 @@
  * that ask for an editor of the world they change: a Place's rename, location and deletion,
  * moving a scan into it and deleting a scan.
  *
- *  - **A fetch** (and a loader that fetches: GLTFLoader, a SplatMesh URL). The token
+ *  - **A fetch** (and a loader that fetches, such as GLTFLoader). The token
  *    rides in the query, once. The `Authorization` header is left to the session: in a
  *    native shell it carries the Companion session that src/shared/shell-sign-in.ts adds
  *    to every fetch, and the server's session guard reads it there. Before, the editor set
  *    `Authorization: Bearer <access token>` itself, which stopped the shell from adding
  *    its own, so a shell opened with `?token=` failed the guard on every session-guarded
  *    read.
- *  - **An element that loads a URL by itself** (an `<img>` texture, a download link). It
- *    cannot send a header, so its one credential is the `token` parameter:
- *    {@link mediaUrl}. In a native shell that is a URL token for the path, never the
- *    session itself (A-03, src/shared/url-token.ts).
+ *  - **What loads a URL by itself** (an `<img>` texture, a download link, SparkJS's
+ *    worker). It cannot send a header, so its one credential is the `token` parameter:
+ *    {@link mediaUrl}. A native shell reads such a file with a fetch of its own instead
+ *    (`needsShellFetch` in src/shared/api-base.ts). A link it opens in the person's
+ *    browser gets a URL token for the path, never the session itself (A-03,
+ *    src/shared/url-token.ts).
  *
  * A URL never carries two `token` parameters. Hono's `query('token')` reads the first,
  * so a second one is never read.

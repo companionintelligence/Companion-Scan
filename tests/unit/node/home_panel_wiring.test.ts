@@ -124,6 +124,6 @@ test('a list opened over the view goes once a scan or a photo is picked from it,
   assert.ok(go >= 0 && go < open.indexOf("pickPage('scan', true)"), 'before the scan page opens')
   // A photo card tells the editor it was chosen, and the panel over the view would lie over the photo.
   assert.match(read('src/viewer/photo-inventory.ts'), /card\.addEventListener\('click', \(\) => \{\s*host\.chosen\(\)/)
-  assert.match(viewer, /chosen: \(\) => \{\s*\/\/[^\n]*\n\s*panels\.letGo\(\)\s*dropPicked\(\)/)
+  assert.match(viewer, /chosen: \(\) => \{\s*\/\/[^\n]*\n\s*if \(sheetLayout\(\)\) panels\.setLeft\('rail'\)\s*else panels\.letGo\(\)\s*dropPicked\(\)/)
   assert.match(functionBody(viewer, '\nfunction openThingRow('), /panels\.letGo\(\)/)
 })

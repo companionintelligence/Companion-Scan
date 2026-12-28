@@ -76,8 +76,11 @@ test('the line by the job buttons follows a thing picked in another scan', async
   await page.evaluate(() => (window as unknown as { __editorTest: { selectFirstMesh: (scanId: string) => unknown } }).__editorTest.selectFirstMesh('kitchen'))
   await openScanPanel(page)
   await expect(page.locator('#job-target-guided')).toHaveText('Runs on the selected scan, Kitchen.')
-  await expect(page.locator('[data-workflow="prepare"]')).toHaveCount(0)
-  await expect(page.locator('#job-type option:is([value="ingest"],[value="semantic-pass"])')).toHaveCount(0)
+  const preview = process.env.VITE_ENABLE_PLACEHOLDER_JOBS === 'true'
+  await expect(page.locator('[data-workflow="prepare"]')).toHaveCount(preview ? 1 : 0)
+  for (const type of ['ingest', 'semantic-pass']) {
+    await expect(page.locator(`#job-type option[value="${type}"]`)).toHaveCount(preview ? 1 : 0)
+  }
   const request = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/jobs'))
   await page.click('[data-workflow="understand"]')
   expect((await request).postDataJSON()).toMatchObject({ type: 'thing-correspondence', scanId: 'kitchen' })
@@ -161,4 +164,37 @@ test('Send summary says why the server refused it: a scan gone since it was pick
   await expect(page.locator('#processing-flow-status')).toHaveText('Scan not found')
   await page.click('#btn-memory-summary')
   await expect(page.locator('#processing-flow-status')).toHaveText(full)
+})
+
+test('a delayed patch read cannot bring back a scan deleted before it first appeared', async ({ page }) => {
+  let send: ((event: object) => void) | undefined
+  await page.routeWebSocket('**/events*', socket => {
+    send = event => socket.send(JSON.stringify(event))
+  })
+  const scans = [KITCHEN]
+  await mockTinyPlace(page, scans)
+  const url = '**/worlds/' + TINY_SLUG
+  const initial = page.waitForResponse(url)
+  await openTinyPlace(page, 1)
+  await tinyPlaceLoaded(page)
+  await expect.poll(() => typeof send).toBe('function')
+  const stale = await (await initial).json()
+  stale.scans.push({ ...stale.scans[0], scanId: 'bathroom', filename: 'bathroom.glb', name: 'Bathroom' })
+  const patch = { type: 'world-patched', worldId: 'world-tiny', scanId: 'kitchen' }
+  let hold!: (release: () => Promise<void>) => void
+  const held = new Promise<() => Promise<void>>(resolve => { hold = resolve })
+  await page.route(url, route => hold(() => route.fulfill({ json: stale })), { times: 1 })
+  send!({ ...patch, patchId: 'first' })
+  const release = await held
+  // Another patch acknowledges the ordered deletion before we let the older read finish.
+  const newer = page.waitForResponse(url)
+  send!({ type: 'scan-deleted', filename: 'bathroom.glb' })
+  send!({ ...patch, patchId: 'second' })
+  await (await newer).finished()
+  // The follow-up read must see the current list, including a different new scan.
+  scans.push(HALLWAY)
+  await release()
+  await expect(row(page, 'Hallway')).toHaveCount(1)
+  await expect(row(page, 'Bathroom')).toHaveCount(0)
+  await expect(selected(page)).toHaveText('Kitchen')
 })
