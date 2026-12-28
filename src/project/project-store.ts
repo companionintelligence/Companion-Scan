@@ -508,6 +508,9 @@ export class ProjectStore {
   }
 
   async listReferencePhotos(projectId: string): Promise<ReferencePhotoRecord[]> {
+    // As every other read: a connection the browser closed is opened again first, and while that fails the read
+    // fails. What the phone holds for a Place must not read as nothing.
+    if (this.interrupted) await this.reconnect()
     const prefix = this.framePrefix()
     if (!this.db || prefix === null) return []
     return new Promise((resolve, reject) => {

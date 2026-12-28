@@ -368,28 +368,48 @@ test('a scan entry the phone has no room for is not kept: the save goes on to se
   }
 })
 
-test('a connection the browser closed is let go: later scans skip the database instead of failing on a closing one', async () => {
+test('a connection the browser closed is opened again on the next use: a later scan entry is kept', async () => {
+  const { fake, store } = await opened()
+  await store.addScan({ projectId: 'proj-1', areaId: null, sessionId: 'sess-1', name: 'one', status: 'draft', capturedAt: 1 } as never)
+  const [connection] = fake.connections.get(DB) ?? []
+  assert.ok(connection)
+  connection.lose()
+  await store.addScan({ projectId: 'proj-1', areaId: null, sessionId: 'sess-2', name: 'two', status: 'draft', capturedAt: 2 } as never)
+  assert.equal(fake.rows(DB, 'scans').length, 2)
+  assert.equal((await store.listScans('proj-1')).length, 2)
+})
+
+test('while the browser refuses to open the database again, a scan is still sent and reads fail, so Delete place keeps the Place', async () => {
   const { fake, store } = await opened()
   const kept = await store.addScan({ projectId: 'proj-1', areaId: null, sessionId: 'sess-1', name: 'one', status: 'draft', capturedAt: 1 } as never)
   const [connection] = fake.connections.get(DB) ?? []
   assert.ok(connection)
-  connection.lose()
-  const entry = await store.addScan({ projectId: 'proj-1', areaId: null, sessionId: 'sess-2', name: 'two', status: 'draft', capturedAt: 2 } as never)
-  assert.match(entry.scanId, /^scan-/)
-  await store.updateScan({ ...kept, status: 'ready' })
-  assert.equal(fake.rows(DB, 'scans').length, 1, 'what was kept before stays')
-  // The rows are still on the phone and can't be read. A read fails as it did on the closed connection. It is not an
-  // empty list.
-  await assert.rejects(() => store.listScans('proj-1'), /closed by the browser/)
-  await assert.rejects(() => store.getPendingFrame('proj-1'), /closed by the browser/)
-  // So Delete place, which asks what this phone has not sent for the Place, keeps the Place.
-  const sent: string[] = []
-  const outcome = await deletePlace('proj-1', async (_method, path) => {
-    sent.push(path)
-    return new Response(JSON.stringify({ ok: true }), { status: 200 })
-  }, async () => (await store.getPendingFrame('proj-1')) !== null)
-  assert.deepEqual(outcome, { ok: false, reason: 'pending' })
-  assert.deepEqual(sent, [])
+  const warn = mock.method(console, 'warn', () => {})
+  try {
+    fake.refuseOpen(DB)
+    connection.lose()
+    const entry = await store.addScan({ projectId: 'proj-1', areaId: null, sessionId: 'sess-2', name: 'two', status: 'draft', capturedAt: 2 } as never)
+    assert.match(entry.scanId, /^scan-/, 'the entry exists for the export to use')
+    assert.equal(fake.rows(DB, 'scans').length, 1, 'what was kept before stays')
+    // The rows are still on the phone and can't be read. A read fails. It is not an empty list.
+    await assert.rejects(() => store.listScans('proj-1'), /Could not reopen local storage/)
+    await assert.rejects(() => store.getPendingFrame('proj-1'), /Could not reopen local storage/)
+    await assert.rejects(() => store.listReferencePhotos('proj-1'), /Could not reopen local storage/)
+    // So Delete place, which asks what this phone has not sent for the Place, keeps the Place.
+    const sent: string[] = []
+    const outcome = await deletePlace('proj-1', async (_method, path) => {
+      sent.push(path)
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    }, async () => (await store.getPendingFrame('proj-1')) !== null)
+    assert.deepEqual(outcome, { ok: false, reason: 'pending' })
+    assert.deepEqual(sent, [])
+    // Once the browser opens it again, so does the store.
+    fake.refuseOpen(DB, false)
+    await store.updateScan({ ...kept, status: 'ready' })
+    assert.deepEqual((await store.listScans('proj-1')).map((scan) => scan.status), ['ready'])
+  } finally {
+    warn.mock.restore()
+  }
 })
 
 test('a store that never opened a database still reads as empty', async () => {
