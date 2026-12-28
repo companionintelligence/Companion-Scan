@@ -981,6 +981,26 @@ test('the scanner says a held scan waits for a sign-in, not for the network', ()
   assert.match(main, /savedScanNeedsSignIn = result\.heldForSignIn === true/)
 })
 
+test('once the scan store lost its database, autosave never says the walk is on this phone', () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  const from = main.indexOf('\nfunction onPhoneLine(')
+  assert.notEqual(from, -1, 'main.ts declares onPhoneLine')
+  const source = stripTypeScriptTypes(main.slice(from + 1, main.indexOf('\n}\n', from) + 3))
+  const onPhoneLine = new Function(`${source}\nreturn onPhoneLine`)() as (line: string, keptOnPhone: boolean) => string
+  assert.equal(onPhoneLine('On phone. Saves when you stop', true), 'On phone. Saves when you stop')
+  assert.equal(onPhoneLine('On phone. Saves when you stop', false), "Phone storage is full. This walk isn't kept on the phone.")
+  const start = main.indexOf('async function runAutoSave(')
+  const body = main.slice(start, main.indexOf('\n  arOverlay.mount(', start))
+  assert.match(body, /const keptOnPhone = !store\.lostDatabase/)
+  for (const line of ['On phone. Saves when you stop', 'Photos kept on this phone', 'Autosaved locally']) {
+    const said = body.split(`'${line}'`).length - 1
+    assert.ok(said > 0, `runAutoSave says '${line}'`)
+    assert.equal(body.split(new RegExp(`onPhoneLine\\([^\\n]*'${line}'`)).length - 1, said, `every '${line}' goes through onPhoneLine`)
+  }
+  // An upload that failed says the walk is only on this phone, so it goes through it too. One the server took does not.
+  assert.match(body, /result\.uploadedFilename \|\| result\.upload === 'queued-offline' \? autosaveOutcomeText\(result, time\) : onPhoneLine\(autosaveOutcomeText\(result, time\), keptOnPhone\)/)
+})
+
 test('an upload kept for a server with sign-in off goes with the token this phone holds there, and with an empty header when it holds none', async () => {
   // Such a server reads no token. The login a Companion Hub puts in front of it lets nothing in without one.
   const saved = new Map([[SCAN_SERVER_KEY, SERVER], [SHELL_SESSION_KEY, 'synthetic-first']])

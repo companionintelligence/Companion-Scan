@@ -2252,22 +2252,25 @@ async function main() {
     try {
       await store.saveSnapshot()
       void checkStorageQuota(store, overlay)
+      // Once the browser has closed the scan store's database (a full disk), the snapshot went nowhere, so no line may
+      // say the walk is on this phone. The upload still goes on.
+      const keptOnPhone = !store.lostDatabase
       // While auto-capture runs, photos are kept on the phone and the walk goes up once, when it is stopped: an upload
       // after every photo made a new copy of the scan, and a new camera-frame set, each time. A save already running
       // when Stop is tapped holds back too, so the walk is not uploaded twice.
       // Nor with no Scan server: there is nowhere to send it, and Stop keeps the model.
       if (autoCapture.enabled || endingScan || appHasNoServer()) {
-        setAutosaveStatus(appHasNoServer() && !canKeepModels() ? 'Photos kept on this phone' : 'On phone. Saves when you stop')
+        setAutosaveStatus(onPhoneLine(appHasNoServer() && !canKeepModels() ? 'Photos kept on this phone' : 'On phone. Saves when you stop', keptOnPhone))
         return
       }
       if (pointCloud.count === 0 && store.currentRunDetections().size === 0 && poseHistory.length === 0) {
-        setAutosaveStatus('Autosaved locally')
+        setAutosaveStatus(onPhoneLine('Autosaved locally', keptOnPhone))
         return
       }
       // Only the writer's outbox can cancel an unsent autosave on Discard. Leave the snapshot on the phone if the
       // outbox could not open. An explicit Save still has the direct upload path.
       if (!scanOutbox) {
-        setAutosaveStatus('Autosaved locally')
+        setAutosaveStatus(onPhoneLine('Autosaved locally', keptOnPhone))
         return
       }
       pendingAutosaveEntry = ensureSessionScanEntry()
@@ -2278,7 +2281,8 @@ async function main() {
         { download: false, upload: true, filenamePrefix: 'autosave-room-scan', autoSaved: true },
       )
       const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-      setAutosaveStatus(autosaveOutcomeText(result, time))
+      // A walk the server took, or the outbox kept, still says so.
+      setAutosaveStatus(result.uploadedFilename || result.upload === 'queued-offline' ? autosaveOutcomeText(result, time) : onPhoneLine(autosaveOutcomeText(result, time), keptOnPhone))
       if (result.upload === 'failed') overlay.setStatus('⚠ Server did not take the scan\n• It is only on this phone', 'sticky')
 
       // Rotate the keyframe session, exactly as manual export does. Autosave
@@ -4728,6 +4732,11 @@ function noticePlaces(): NoticePlaces {
 function sayOutboxNews(notice: QueueNotice): void {
   const news = outboxNews(notice, () => openOutboxPage())
   if (news) sayWhereSeen(news, noticePlaces())
+}
+
+/** An autosave line that says the walk is on this phone, or what is true once the scan store lost its database. */
+function onPhoneLine(line: string, keptOnPhone: boolean): string {
+  return keptOnPhone ? line : "Phone storage is full. This walk isn't kept on the phone."
 }
 
 /** The autosave line after an upload: it names what happened, so a scan that never reached the server does not read as saved. */

@@ -342,6 +342,8 @@ export class DetectionStore {
   /** Told of each record a merge folded into another. See onDetectionFolded. */
   private readonly foldedListeners = new Set<(gone: StoredDetection, into: StoredDetection) => void>()
   private db: IDBDatabase | null = null
+  /** Whether the browser closed `db` under this store (see {@link lostDatabase}). */
+  private _lostDatabase = false
   /** Fixed at construction. A read-only store writes nothing: see the constructor. */
   private readonly readOnly: boolean
   /**
@@ -531,6 +533,15 @@ export class DetectionStore {
   }
 
   /**
+   * True once the browser has closed this store's database during the session (a full disk does). From then on the
+   * store keeps the scan in memory only, so nothing of the walk is on the phone. A store that never opened one is not
+   * counted: it says so when it starts.
+   */
+  get lostDatabase(): boolean {
+    return this._lostDatabase
+  }
+
+  /**
    * False when this store may write nothing: it is read-only, or superseded. Each write method checks
    * this first, so a refused write changes nothing, in memory or on disk.
    */
@@ -567,7 +578,9 @@ export class DetectionStore {
     const db = this.db
     if (db) {
       db.onclose = () => {
-        if (this.db === db) this.db = null
+        if (this.db !== db) return
+        this.db = null
+        this._lostDatabase = true
       }
     }
     if (this.db) await this.loadCaptures()

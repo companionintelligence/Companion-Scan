@@ -226,6 +226,18 @@ test('a connection the browser closed (a full disk) is let go: the store goes on
   assert.equal(sessionRows().length, kept)
 })
 
+test('a store says when the browser closed its database, so the scanner does not say the walk is on the phone', async () => {
+  const store = await openStore()
+  store.startArRun('run-a')
+  assert.equal(store.lostDatabase, false)
+  idb.lose()
+  assert.equal(store.lostDatabase, true)
+  const [key, sofa] = placed('sofa', 0)
+  await store.upsert(new Map([[key, sofa]]), new Map())
+  assert.equal(await store.saveSnapshot(), true)
+  assert.equal(store.lostDatabase, true, 'a save in memory does not bring it back')
+})
+
 test('a session started after an erase has no live id to save: beginning one still works', async () => {
   const store = await openStore()
   store.startArRun('run-a')
