@@ -74,11 +74,22 @@ crop, registration, mask and capacity guards.
   case and stool detections, a specific counter prompt and matching SAM
   pixels. A weaker replacement needs a second matching desk description.
   The old label and score remain available under `alternative`.
-- For uncertain stool or pond outlines, the worker can give SAM more
-  context around the original box. It retains only additional pixels
-  within that box and requires the new SAM estimate to improve by at
-  least five percentage points. The original quality estimate stays
-  on the combined mask. The new estimate is in `detail.componentIoU`.
+- For overlapping stools the worker can inspect the original box on
+  a native-resolution image tile. It requires a better SAM estimate,
+  keeps new pixels inside the original bounds and excludes other seats.
+  The original quality estimate stays on the combined mask. The new
+  estimate is in `detail.componentIoU`.
+- At capacity, the worker can preserve a window and its nested pane
+  together when the main mask already covers at least 99.9% of the
+  pane. It needs two distinct pane detections. The window keeps the
+  exact pixel union and the full nested observation under `pane`. A
+  consolidation happens only after a projected pipe passes registration,
+  local SAM and duplicate checks. The pipe stays photo-only.
+- Overexposure can cause a pond mask to include the surrounding path.
+  The worker can equalize grayscale images for feature matching, then
+  use a registered prompt on the original colour photograph. A replacement
+  must be smaller, have SAM quality of at least 0.85 and agree with the
+  registered silhouette at IoU 0.8 or better. It stays photo-only.
 - A row of overhead cabinets can obscure the adjacent full-height cupboard
   in a detector crop. The worker can start the crop below the top row. It
   still requires a tall, distinct mask next to the refrigerator in the
@@ -136,8 +147,16 @@ part of the rim. Four marks labelled crate sit on a cardboard box, and one
 window mark sits on a curtain. The scorer still counts all five as misses.
 Additional misses cover a pipe, chair, stool, moss and stump.
 
+A second iteration reused the exact initial masks. It reran affected
+photos and rescored all 44 scenes. Original-box SAM tiles recovered
+the shaded pipe and a stool. Contrast-normalized registration kept the
+pond hit and excluded four sample points on the rim that the previous
+outline included. The revised pass matched 592 of 600 points, kept all
+580 baseline hits, and left eight misses. Separate tile and exposure
+probes consistently excluded the café chair mark near its contour.
+
 Detector calls rose from 578 to 586 and follow-up SAM batches from 83
-to 98. Initial detection used 521 calls in each run. Heavy concurrent
+to 94. Initial detection used 521 calls in each run. Heavy concurrent
 work on the Mac prevents a useful latency comparison.
 
 ## Checking a disputed edge detection

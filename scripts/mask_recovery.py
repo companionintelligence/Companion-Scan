@@ -216,6 +216,9 @@ def _confirm_rock(frame, raw, crop, target, sources, cv2, detail, segment, thres
                 if m["label"] != "rock" or m["review"] or m["predictedIoU"] < .8:
                     continue
                 new = bitmap(m)
+                if any(other["label"] == "rock" and np.count_nonzero(new & bitmap(other)) > .50 *
+                       min(other["areaPx"], m["areaPx"]) for other in frame["instances"]):
+                    continue
                 if np.count_nonzero(new & pixels) >= .9 * np.count_nonzero(new | pixels):
                     frame["instances"][index] = dict(
                         m, confirmation="registered:" + witness, witness=witness,
@@ -236,18 +239,21 @@ def _ground_crop(labels, items, width, height, *, staged=False):
                               it["bboxPx"][2] - it["bboxPx"][0] > .95 * width and
                               it["detectorScore"] < .40 for it in paths):
         return []
+    crops = []
     if "moss" in labels and found.count("rock") >= 2 and "bush" in found and "moss" not in found:
         sides = (0, width // 2)
         if not staged:
             bush = max((it for it in subjects if it["label"] == "bush"), key=lambda it: it["areaPx"])
             sides = (0 if sum(bush["bboxPx"][::2]) < width else width // 2,)
-        return [((left, round(height / 4), left + width // 2, height),
-                 {"green moss on rocks": "moss", "moss": "moss", "fern": None}) for left in sides]
+        crops = [((left, round(height / 4), left + width // 2, height),
+                  {"green moss on rocks": "moss", "moss": "moss", "fern": None}) for left in sides]
+        if not staged:
+            return crops
     if ("tree stump" in labels and found.count("tree trunk") >= 3 and
             not any(it["label"] == "tree stump" and it.get("detectorScore", 0) > .4 for it in subjects)):
-        return [((round(.275 * width), round(.55 * height), round(.725 * width), height),
-                 {"moss covered tree stump": "tree stump", "tree trunk": None, "log": None, "roots": None})]
-    return []
+        crops.append(((round(.275 * width), round(.55 * height), round(.725 * width), height),
+                      {"moss covered tree stump": "tree stump", "tree trunk": None, "log": None, "roots": None}))
+    return crops
 
 
 def _ground_detail(frame, raw, crop, threshold, cv2, detail, segment, encode, focus, limit):
@@ -901,6 +907,10 @@ def _features(raw, cv2):
     gray = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_GRAYSCALE | cv2.IMREAD_IGNORE_ORIENTATION)
     if gray is None:
         return None
+    return _describe(gray, cv2)
+
+
+def _describe(gray, cv2):
     scale = min(1, 640 / max(gray.shape))
     small = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     features = cv2.SIFT_create(nfeatures=1024, contrastThreshold=.025)
@@ -1069,45 +1079,165 @@ def _split_trunks(frame, gray, candidates, cv2, encode, limit):
             return
 
 
-def _recheck_outline(frame, raw, segment, encode):
-    """Use modest prompt padding to revisit weak SAM outlines, never dilate masks."""
+def _tile_mask(frame, raw, proposal, segment, encode, *, quadrant=False):
+    """Run SAM on a native-resolution tile with the unchanged prompt."""
+    width, height = frame["width"], frame["height"]
+    x, y, w, h = proposal["bbox"]
+    tw, th = max(width // 2, w), max(height // 2, h)
+    if quadrant:
+        left = width - tw if x >= width // 2 else 0
+        top = height - th if y >= height // 2 else 0
+    else:
+        left = max(0, min(width - tw, round(x + (w - 1 - tw) / 2)))
+        top = max(0, min(height - th, round(y + (h - 1 - th) / 2)))
+    if (x < left or y < top or x + w > left + tw or y + h > top + th or
+            tw > width or th > height or min(tw, th) < 64):
+        return None
+    with Image.open(io.BytesIO(raw)) as image:
+        if image.size != (width, height):
+            return None
+        buf = io.BytesIO()
+        image.crop((left, top, left + tw, top + th)).convert("RGB").save(buf, format="PNG", compress_level=1)
+    query = dict(label=proposal["label"], confidence=proposal["confidence"], bbox=[x-left, y-top, w, h])
+    for local in segment(buf.getvalue(), (tw, th, [query]))[2]:
+        if (local["label"] != proposal["label"] or local["review"] or
+                not .7 <= local["predictedIoU"] <= 1):
+            continue
+        mask = np.zeros((height, width), dtype=bool)
+        mask[top:top+th, left:left+tw] = bitmap(local)
+        return encode(query, mask, local["predictedIoU"])
+    return None
+
+
+def _nested_pane(items):
+    """A single window recorded as a unit and its two separate panes."""
+    windows = [(i, m) for i, m in enumerate(items) if m["label"] == "window" and
+               not m["review"] and not m.get("confirmation") and m["predictedIoU"] >= .8]
+    if len(windows) < 3:
+        return None
+    for index, parent in windows:
+        x, y, a, b = parent["bboxPx"]
+        parts = [(j, m) for j, m in windows if m["detectorScore"] <= parent["detectorScore"] - .10 and
+                 m["detectorScore"] < .40 and .30 <= m["areaPx"] / parent["areaPx"] <= .60 and
+                 m["bboxPx"][2] - m["bboxPx"][0] >= .90 * (a-x) and
+                 _fraction(m["bboxPx"], parent["bboxPx"]) >= .98]
+        if len(parts) != 2 or _fraction(parts[0][1]["bboxPx"], parts[1][1]["bboxPx"]) > 0:
+            continue
+        full = bitmap(parent)
+        matches = [(np.count_nonzero(bitmap(m) & full), j, m) for j, m in parts]
+        if (sum(count for count, _, _ in matches) < .80 * parent["areaPx"] or
+                any(count < .80 * m["areaPx"] for count, _, m in matches)):
+            continue
+        for count, j, m in matches:
+            if count >= .999 * m["areaPx"]:
+                return index, j
+    return None
+
+
+def _recover_pipe(frame, raw, pair, prompts, segment, encode, focus, limit):
+    """Consolidate a duplicate pane only after an independently confirmed pipe."""
+    items = frame["instances"]
+    for p in prompts:
+        if p["label"] != "pipe" or "projection" not in p:
+            continue
+        _, _, w, h = p["bbox"]
+        if max(w, h) < 10 * min(w, h):
+            continue
+        pipe = _tile_mask(frame, raw, p, segment, encode)
+        if not pipe:
+            return
+        parent_index, pane_index = pair
+        parent, pane = items[parent_index], items[pane_index]
+        # Keep the exact union and all supporting evidence of the window.
+        merged = encode(dict(label="window", confidence=parent["detectorScore"]), bitmap(parent) | bitmap(pane),
+                        min(parent["predictedIoU"], pane["predictedIoU"]))
+        if not merged or merged["review"]:
+            return
+        trial = items.copy()
+        trial[parent_index] = dict(parent, **merged, pane=pane)
+        trial.pop(pane_index)
+        apply(dict(frame, instances=trial), [pipe], [p], focus, limit)
+        if len(trial) == len(items):
+            items[:] = trial
+        return
+
+
+def _recheck_seat(frame, raw, segment, encode):
+    """Overlapping seats can hide the second seat back in a whole-frame mask."""
     width, height = frame["width"], frame["height"]
     items = frame["instances"]
-    for idx, old in enumerate(items):
-        if old.get("confirmation") or old["review"] or old["predictedIoU"] >= .75:
-            continue
-        label = old["label"]
+    seats = [(i, m) for i, m in enumerate(items) if m["label"] == "stool" and
+             not m.get("confirmation") and not m["review"]]
+    if len(seats) < 2:
+        return
+    for idx, old in sorted(seats, key=lambda pair: pair[1]["predictedIoU"]):
         x, y, a, b = old["bboxPx"]
-        w, h = a - x + 1, b - y + 1
-        if label == "stool" and old["detectorScore"] >= .4 and h > w and h > .2 * height:
-            pad = .10
-        elif label == "pond" and old["detectorScore"] >= .55 and w >= .8 * width and y > height / 2:
-            pad = .18
-        else:
+        w, h = a-x+1, b-y+1
+        if (old["detectorScore"] < .4 or old["predictedIoU"] >= .75 or h <= w or
+                not .2 * height <= h <= .5 * height or w > width / 2):
             continue
-        u, v = max(0, x - pad*w), max(0, y - pad*h)
-        box = [round(u), round(v), round(min(width, a+1+pad*w)-u), round(min(height, b+1+pad*h)-v)]
-        proposal = dict(label=label, confidence=old["detectorScore"], bbox=box)
-        for new in segment(raw, (width, height, [proposal]))[2]:
-            if (new["label"] != label or new["review"] or
-                    not old["predictedIoU"] + .05 <= new["predictedIoU"] <= 1):
+        original = bitmap(old)
+        others = [bitmap(m) for j, m in seats if j != idx]
+        if not any(np.count_nonzero(mask & original) >= .25 * old["areaPx"] for mask in others):
+            continue
+        proposal = dict(label="stool", confidence=old["detectorScore"], bbox=[x, y, w, h])
+        new = _tile_mask(frame, raw, proposal, segment, encode, quadrant=True)
+        if not new:
+            continue
+        if new["predictedIoU"] < old["predictedIoU"] + .05:
+            return
+        pixels = bitmap(new)
+        if np.count_nonzero(original & pixels) < .9 * old["areaPx"]:
+            return
+        more = np.zeros_like(pixels)
+        more[y:b+1, x:a+1] = pixels[y:b+1, x:a+1]
+        for mask in others:
+            more &= ~mask
+        if .04 <= np.count_nonzero(more & ~original) / old["areaPx"] <= .4:
+            merged = encode(proposal, original | more, old["predictedIoU"])
+            if merged and not merged["review"]:
+                items[idx] = dict(old, **merged, detail=dict(prompt=proposal["bbox"], componentIoU=new["predictedIoU"]))
+        return
+
+
+def _recheck_water(frame, raw, target, sources, segment, cv2):
+    """Try contrast-normalized registration when glare obscures the waterline."""
+    items = frame["instances"]
+    local = [(j, m) for j, m in enumerate(items) if m["label"] == "pond"]
+    if len(local) != 1 or target is None:
+        return
+    index, old = local[0]
+    x, _, a, _ = old["bboxPx"]
+    width, height = frame["width"], frame["height"]
+    if (old["review"] or old.get("confirmation") or old["predictedIoU"] >= .75 or
+            old["detectorScore"] < .55 or a - x < .8 * width or np.median(target[0]) < 180):
+        return
+    # Equalize for keypoints only. Photos and SAM inputs stay untouched.
+    registered = []
+    for other, features in sources:
+        if features is None or other["sha256"] == frame["sha256"]:
+            continue
+        water = [m for m in other["instances"] if m["label"] == "pond" and not m["review"]
+                 and not m.get("confirmation") and m["predictedIoU"] >= .80]
+        if water:
+            registered.append((dict(other, instances=water), _describe(cv2.equalizeHist(features[0]), cv2)))
+    if not registered:
+        return
+    enhanced = _describe(cv2.equalizeHist(target[0]), cv2)
+    trial = dict(frame, instances=[m for m in items if m is not old])
+    for prompt in project(enhanced, trial, registered, cv2):
+        for new in segment(raw, (width, height, [prompt]))[2]:
+            # Use the compact-subject registration gate, with a stricter
+            # SAM requirement. The new outline must reduce the original spill.
+            if (new["label"] != "pond" or new["review"] or new["areaPx"] >= old["areaPx"] or
+                    not .85 <= new["predictedIoU"] <= 1):
                 continue
-            original = bitmap(old)
-            pixels = bitmap(new)
-            if np.count_nonzero(original & pixels) < .9 * old["areaPx"]:
+            pixels, expected = bitmap(new), prompt["projection"]
+            if (np.count_nonzero(pixels & bitmap(old)) < .25 * min(old["areaPx"], new["areaPx"]) or
+                    np.count_nonzero(pixels & expected) < .80 * np.count_nonzero(pixels | expected)):
                 continue
-            # Keep the original box and exclude other instances of this class.
-            more = np.zeros_like(pixels)
-            more[y:b+1, x:a+1] = pixels[y:b+1, x:a+1]
-            for other in items:
-                if other is not old and (other["label"] == label or label == "pond"):
-                    more &= ~bitmap(other)
-            added = np.count_nonzero(more & ~original)
-            if .04 <= added / old["areaPx"] <= .4:
-                merged = encode(proposal, original | more, old["predictedIoU"])
-                if merged and not merged["review"]:
-                    items[idx] = dict(old, **merged, detail=dict(prompt=box, componentIoU=new["predictedIoU"]))
-                    return
+            items[index] = dict(new, confirmation=prompt["confirmation"])
+            return
 
 
 def project(target, frame, neighbours, cv2, *, pack=None, workers=None, resolve=None, encode=None, limit=12):
@@ -1463,7 +1593,9 @@ def _revisit(frames, load, detect, segment, labels, focus, threshold, limit, cv2
         slot_available = _can_add(frame, focus, limit)
         contest = (detail and encode and "forest path" in labels and
                    _clipped_stump(frame, focus) is not None)
-        if cv2 is not None and max(shape) <= 1600 and (slot_available or terrain or central or contest):
+        pane = (_nested_pane(frame["instances"]) if encode and "pipe" in labels and
+                len(frame["instances"]) == limit and not slot_available else None)
+        if cv2 is not None and max(shape) <= 1600 and (slot_available or terrain or central or pane or contest):
             nearby = range(max(0, index - 4), min(len(frames), index + 5))
             cache = {i: v for i, v in cache.items() if i in nearby}
             missing = [i for i in nearby if i not in cache and
@@ -1482,6 +1614,9 @@ def _revisit(frames, load, detect, segment, labels, focus, threshold, limit, cv2
             sources = [(originals[i], cache[i]) for i in nearby if i != index and i in cache
                        and shape == (originals[i]["width"], originals[i]["height"])]
             target = cache[index]
+            if pane:
+                projected = project(target, originals[index], sources, cv2, pack=pack, workers=workers)
+                _recover_pipe(frame, raw, pane, projected, segment, encode, focus, limit)
             prompts = project(target, originals[index], sources, cv2, pack=pack, workers=workers,
                               resolve=frame, encode=encode, limit=limit) if slot_available else []
             if _can_segment(frame, prompts, focus, limit):
@@ -1506,7 +1641,8 @@ def _revisit(frames, load, detect, segment, labels, focus, threshold, limit, cv2
             for crop in detail_crops(labels, frame["instances"], *shape):
                 _detail(frame, raw, crop, threshold, cv2, detail, segment, encode, limit)
         if detail and encode and cv2 is not None:
-            _recheck_outline(frame, raw, segment, encode)
+            _recheck_seat(frame, raw, segment, encode)
+            _recheck_water(frame, raw, target, sources, segment, cv2)
             for crop in _ground_crop(labels, frame["instances"], *shape):
                 _ground_detail(frame, raw, crop, threshold, cv2, detail, segment, encode, focus, limit)
         if contest and target is not None:

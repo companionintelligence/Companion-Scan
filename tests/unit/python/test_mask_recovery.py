@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 from grounded_sam2_worker import PhotoEmbeddings, _configure_registration, detect_batch, encode_instance, staged_detail
 from mask_recovery import (_can_add, _can_refine, _can_segment, _detail, _foliage, _local_tracks, _packed,
                            _central_rock, _confirm_rock, _counter_recheck, _ground_crop, _ground_detail,
-                           _recheck_outline, _split_trunks,
+                           _nested_pane, _recheck_seat, _recheck_water, _recover_pipe, _split_trunks,
                            _refine, _resolve_shape, _terrain_needed, apply, bitmap, detail_crops,
                            foliage_crop, inspect_crop, retry_queries, revisit, select,
                            staged_foliage_crops, terrain_crop, towel_query)
@@ -60,6 +60,12 @@ class MaskRecoveryTests(unittest.TestCase):
             if expected == "rock":
                 self.assertEqual(target["instances"][0]["confirmation"], "registered:other")
 
+        target = frame("one", b"", stump, candidate)
+        with patch("mask_recovery._supports_rock", return_value="other"):
+            _confirm_rock(target, b"", crop, (photo,), [], cv2, Mock(return_value=[proposal]),
+                          Mock(return_value=(320, 200, [candidate])), .30, [])
+        self.assertEqual(target["instances"][0]["label"], "tree stump")
+
     def test_subtle_stumps_need_terrain_context_and_an_uncontested_sam_outline(self):
         trunks = [item("tree trunk", x, 0, 14, 145) for x in (5, 80, 285)]
         ground = item("forest path", 0, 106, 320, 94, .35)
@@ -99,20 +105,75 @@ class MaskRecoveryTests(unittest.TestCase):
             if expected:
                 self.assertEqual(target["instances"][0]["alternative"]["label"], "shelf")
 
-    def test_outline_padding_preserves_occupied_pixels_and_needs_sam_improvement(self):
-        original = item("stool", 60, 60, 40, 90, .6)
-        support = bitmap(original).copy()
-        support[64:84, 65:90] = False
+    def test_seat_tile_keeps_the_original_box_and_avoids_other_seats(self):
+        mask = item("stool", 60, 105, 40, 90, .6)
+        support = bitmap(mask).copy()
+        support[110:130, 65:90] = False
         old = encode_instance(dict(label="stool", confidence=.6), support, .71)
-        neighbour = item("stool", 65, 64, 10, 20)
-        for candidate, expected in [(original, True), (dict(original, predictedIoU=.74), False),
-                                     (item("stool", 70, 60, 40, 90), False)]:
+        neighbour = item("stool", 50, 105, 25, 90)
+        buf = io.BytesIO()
+        Image.new("RGB", (320, 200)).save(buf, format="PNG")
+        tile = encode_instance(dict(label="stool", confidence=.6), bitmap(mask)[100:, :160], .85)
+        for candidate, expected in [(tile, True), (dict(tile, predictedIoU=.74), False)]:
             target = frame("one", b"", old, neighbour)
-            _recheck_outline(target, b"", Mock(return_value=(320, 200, [candidate])), encode_instance)
+            segment = Mock(return_value=(160, 100, [candidate]))
+            _recheck_seat(target, buf.getvalue(), segment, encode_instance)
+            self.assertEqual(segment.call_args.args[1][2][0]["bbox"], [60, 5, 40, 90])
             pixels = bitmap(target["instances"][0])
-            self.assertEqual(bool(pixels[70, 80]), expected)
-            self.assertFalse(pixels[70, 70])
+            self.assertEqual(bool(pixels[115, 80]), expected)
+            self.assertFalse(pixels[115, 70])
             self.assertTrue(pixels[support].all())
+
+    def test_consolidate_pane_only_with_a_second_pane_and_a_distinct_registered_pipe(self):
+        parent = item("window", 180, 30, 100, 120, .65)
+        top = item("window", 180, 30, 100, 51, .32)
+        bottom = item("window", 180, 92, 100, 55, .34)
+        pipe = item("pipe", 100, 30, 8, 135, .43)
+        self.assertIsNone(_nested_pane([parent, top]))
+        self.assertIsNone(_nested_pane([parent, top, top]))
+        self.assertIsNone(_nested_pane([parent, top, dict(bottom, review=["needs-another-view"])]))
+        pair = _nested_pane([parent, top, bottom])
+        self.assertEqual(pair, (0, 1))
+        for matches in [True, False]:
+            target = frame("one", b"", parent, top, bottom)
+            pixels = bitmap(pipe)
+            if not matches:
+                pixels = np.roll(pixels, 7, axis=1)
+            prompt = dict(label="pipe", confidence=.43, bbox=[100, 30, 8, 135], projection=pixels,
+                          confirmation="registered:other")
+            with patch("mask_recovery._tile_mask", return_value=pipe):
+                _recover_pipe(target, b"", pair, [prompt], None, encode_instance, ["window"], 3)
+            self.assertEqual(len(target["instances"]), 3)
+            if matches:
+                merged, second, addition = target["instances"]
+                self.assertEqual(merged["pane"], top)
+                self.assertEqual(second, bottom)
+                self.assertEqual(addition["confirmation"], "registered:other")
+                np.testing.assert_array_equal(bitmap(merged), bitmap(parent) | bitmap(top))
+            else:
+                self.assertEqual(target["instances"], [parent, top, bottom])
+
+    def test_reflection_requires_direct_registration_and_matching_local_sam(self):
+        try:
+            import cv2
+        except ImportError:
+            self.skipTest("Needs OpenCV")
+        photo = np.random.default_rng(3).integers(120, 255, size=(200, 320), dtype=np.uint8)
+        old = dict(item("pond", 5, 102, 309, 60, .65), predictedIoU=.66)
+        precise = item("pond", 40, 93, 234, 56, .65)
+        source = frame("second", b"2", precise)
+        indirect = frame("third", b"3", dict(precise, confirmation="registered:other"))
+        prompt = dict(label="pond", confidence=.65, bbox=[40, 93, 234, 56],
+                      projection=bitmap(precise), confirmation="registered:second")
+        for witness, matches, result, expected in [(source, [prompt], precise, True), (source, [], precise, False),
+                                                    (indirect, [prompt], precise, False),
+                                                    (source, [prompt], item("pond", 40, 30, 234, 56), False),
+                                                    (source, [prompt], dict(precise, predictedIoU=.84), False)]:
+            target = frame("one", b"1", old)
+            with patch("mask_recovery.project", return_value=matches), patch("mask_recovery._describe"):
+                _recheck_water(target, b"", (photo,), [(witness, (photo,))],
+                               Mock(return_value=(320, 200, [result])), cv2)
+            self.assertEqual(target["instances"][0].get("confirmation"), "registered:second" if expected else None)
 
     def test_split_needs_two_independent_registered_stem_pairs_and_room_for_both(self):
         try:
