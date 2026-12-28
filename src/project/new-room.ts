@@ -58,6 +58,18 @@ export function withWaitingRooms(place: Project, waiting: readonly NewRoom[]): P
 }
 
 /**
+ * The waiting rooms of the place that it already has a room of the same name for, by area id. `place` is the phone's,
+ * with the waiting rooms in it or not. When the scan is sent, `addRoomToPlace` answers with that other room and the scan
+ * is filed there, so the place doesn't get a second room of that name.
+ */
+export function waitingRoomsNamedTwice(place: Project, waiting: readonly NewRoom[]): Set<string> {
+  const owed = waiting.filter((room) => room.projectId === place.projectId)
+  const ids = new Set(owed.map((room) => room.area.areaId))
+  const others = rooms(place).filter((area) => !ids.has(area.areaId))
+  return new Set(owed.filter((room) => roomNamed(others, room.area.name)).map((room) => room.area.areaId))
+}
+
+/**
  * The room a name saves into, with no request: the place's room of that name, else a waiting one, else a new one. `area` is
  * there when the place may not have the room yet, so the scan has to bring it.
  */

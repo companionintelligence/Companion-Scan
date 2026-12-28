@@ -140,9 +140,12 @@ export function panelRooms(
   return [...areas, ...home.rooms.filter((room) => !listed.has(room.id)).map((room) => row(room.id, room.name ?? HOME_COPY.noRoom))]
 }
 
-/** How many rooms the panel lists, the scans with no room left out: what Place settings counts, here and on the phone. */
-export function panelRoomCount(place: Pick<Project, 'areas' | 'floors'> | null, home: HomeModel): number {
-  return panelRooms(place, home, { things: () => null, scans: () => 0 }).filter((room) => room.id !== NO_ROOM_ID).length
+/**
+ * How many rooms the panel lists, the scans with no room left out: what Place settings counts, here and on the phone.
+ * `leaveOut` names rooms not to count, by id: the phone's waiting rooms that go into a room of the same name.
+ */
+export function panelRoomCount(place: Pick<Project, 'areas' | 'floors'> | null, home: HomeModel, leaveOut: ReadonlySet<string> = new Set()): number {
+  return panelRooms(place, home, { things: () => null, scans: () => 0 }).filter((room) => room.id !== NO_ROOM_ID && !leaveOut.has(room.id)).length
 }
 
 export const PANEL_COPY = {

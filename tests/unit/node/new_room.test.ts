@@ -8,7 +8,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { addRoomToPlace, type NewRoom, newRoomArea, roomForSave, withRoom, withWaitingRooms } from '../../../src/project/new-room.ts'
+import { addRoomToPlace, type NewRoom, newRoomArea, roomForSave, waitingRoomsNamedTwice, withRoom, withWaitingRooms } from '../../../src/project/new-room.ts'
 import { forgetPlaceAccess } from '../../../src/shared/place-access.ts'
 import type { FrameSyncEnv } from '../../../src/project/frame-sync.ts'
 import type { PlaceArea, Project } from '../../../src/world/types.ts'
@@ -55,6 +55,16 @@ test('the place with its waiting rooms has each once, under its site and is the 
   assert.equal(place.areas!.length, 2, 'the place it was given is as it was')
   assert.equal(withWaitingRooms(shown, [STUDY]), shown)
   assert.equal(withRoom(shown, STUDY.area), shown)
+})
+
+test('a waiting room the place has since got another room of that name for is named, with or without it drawn in', () => {
+  // Saved offline into a new Study; someone added a Study of their own to the place meanwhile.
+  const place = home([room('kitchen', 'Kitchen'), room('study-server', ' study ')])
+  assert.deepEqual([...waitingRoomsNamedTwice(withWaitingRooms(place, [STUDY]), [STUDY])], ['area-study'])
+  assert.deepEqual([...waitingRoomsNamedTwice(place, [STUDY])], ['area-study'])
+  // A place with no other Study, or another place's waiting room, names none.
+  assert.deepEqual([...waitingRoomsNamedTwice(withWaitingRooms(home([room('kitchen', 'Kitchen')]), [STUDY]), [STUDY])], [])
+  assert.deepEqual([...waitingRoomsNamedTwice(place, [{ ...STUDY, projectId: 'shop' }])], [])
 })
 
 // ── Adding it to the place ────────────────────────────────────────────────────────────────────────
