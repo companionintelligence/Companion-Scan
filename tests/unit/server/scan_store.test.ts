@@ -152,6 +152,28 @@ test('a write that takes only some of the bytes it is given is asked again for t
   assertEquals(written, [], 'nothing to write is not a write')
 })
 
+test('a scan over 2 GiB is written in pieces a single write accepts', async () => {
+  // FileHandle#write throws ERR_OUT_OF_RANGE for more than 2147483647 bytes at once. A stand-in for a 2,306,867,200-byte
+  // scan: writeAll only reads its length and takes pieces of it, so no 2 GiB buffer is needed.
+  const size = 2_306_867_200
+  const piece = (start: number, end: number): Uint8Array =>
+    ({
+      byteLength: end - start,
+      subarray: (from: number, to = end - start) => piece(start + from, start + Math.min(to, end - start)),
+    }) as unknown as Uint8Array
+  const sizes: number[] = []
+  const strict = {
+    write(chunk: Uint8Array): Promise<{ bytesWritten: number }> {
+      if (chunk.byteLength > 2_147_483_647) return Promise.reject(new RangeError(`Received ${chunk.byteLength}`))
+      sizes.push(chunk.byteLength)
+      return Promise.resolve({ bytesWritten: chunk.byteLength })
+    },
+  }
+  await writeAll(strict, piece(0, size))
+  assertEquals(sizes.reduce((sum, n) => sum + n, 0), size, 'every byte is written')
+  assert(sizes.length > 1, 'in more than one write')
+})
+
 test('a write that fails leaves nothing for a reader to find, wherever it fails', async () => {
   for (const failAt of ['claimed', 'bytes-written', 'sidecar-written'] as const) {
     await withDir(async (dir) => {

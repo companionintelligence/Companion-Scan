@@ -310,6 +310,17 @@ export function viewThingUnsure(thing: Pick<ViewThing, 'confidence' | 'named' | 
   return !thing.named && !thing.byHand && thing.confidence !== undefined && thing.confidence < LOW_CONFIDENCE
 }
 
+/**
+ * Whether any sighting of a thing is one the AI isn't sure of, as the chip in that sighting's scan says. The Things list
+ * goes by the newest sighting only, so an older scan's chip can say "Sofa?" under a row that doesn't.
+ */
+export function unsureInAnySighting(
+  sightings: readonly { confidence: number | null }[],
+  thing: Pick<ViewThing, 'named' | 'byHand'>,
+): boolean {
+  return sightings.some((seen) => viewThingUnsure({ ...thing, ...(seen.confidence === null ? {} : { confidence: seen.confidence }) }))
+}
+
 export interface SheetRow {
   key: 'what' | 'sure' | 'size' | 'weight' | 'brand' | 'model' | 'condition' | 'seen'
   label: string

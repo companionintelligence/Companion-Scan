@@ -40,6 +40,7 @@ import type { CalibrationResult } from '../../../src/ar/project-calibration.ts'
 import type { PendingReferencePhoto } from '../../../src/ar/reference-photo.ts'
 import type { CalibrationReferencePhoto, Project, ProjectSpatialFrame, Vec3 } from '../../../src/world/types.ts'
 import { sendFrameLikeThePhone } from './support/real-writers.ts'
+import { forgetDestination, primeDestination } from '../../../src/shared/scan-destination.ts'
 import {
   ASPECT,
   BUTTONS as BUTTON_IDS,
@@ -1374,7 +1375,14 @@ const pixelOf = (marker: Vec3, pose: CameraPose): { u: number; v: number } | nul
   return seen ? { u: seen.x, v: seen.y } : null
 }
 
-test('every new frame is saved with all its photos, each crosshair on its marker, however the markers were moved first (a hundred random walks)', async () => {
+test('every new frame is saved with all its photos, each crosshair on its marker, however the markers were moved first (a hundred random walks)', async (t) => {
+  // The simulated handset has a document, so its IndexedDB records need the
+  // same verified calibration owner as a real browser before the first walk.
+  t.after(forgetDestination)
+  t.mock.method(globalThis, 'fetch', async (input: string) => {
+    assert.equal(input, '/authenticate/whoami')
+    return Response.json({ sub: 'simulated-walker' })
+  })
   const rand = rng(20260716)
   const pick = (low: number, high: number) => low + rand() * (high - low)
   /** Where the phone stands and which way it faces; the walk moves it along its own heading. */
@@ -1392,6 +1400,8 @@ test('every new frame is saved with all its photos, each crosshair on its marker
     let stance: Stance = { x: pick(-1, 1), z: pick(-1, 1), yaw: pick(-20, 20) }
     const visit = await openVisit({ pose: pose(stance) })
     try {
+      Object.assign(globalThis.location, { origin: 'https://scan.example' })
+      assert.equal((await primeDestination())?.subject, 'simulated-walker')
       const first = pixel()
       let a = await visit.tap(first.u, first.v)
       // Moved before Confirm, sometimes: select it where it is, tap it somewhere else.

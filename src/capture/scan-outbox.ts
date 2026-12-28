@@ -33,7 +33,7 @@
  */
 import { isQueuedOffline } from '../shared/offline-queue.ts'
 import { HELD_RETRY_MS, RETRIABLE_FLUSH_STATUSES, SIGN_IN_STATUSES, type QueueNotice } from '../page-upload-queue.ts'
-import type { ScanDestination } from '../shared/scan-destination.ts'
+import { sameDestination, type ScanDestination } from '../shared/scan-destination.ts'
 import type { NewRoom, RoomAnswer } from '../project/new-room.ts'
 
 /** The header an upload is named with. Must match UPLOAD_KEY_HEADER in server/scan_upload_replay.ts (a test holds them equal). */
@@ -676,8 +676,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     if (!record.autoSaved || record.scanKey === null) return
     for (const older of [...rows.values()]) {
       if (older.localId === record.localId || older.scanKey !== record.scanKey || !older.autoSaved) continue
-      if (!older.destination || !record.destination || older.destination.server !== record.destination.server ||
-          older.destination.subject !== record.destination.subject) continue
+      if (!older.destination || !record.destination || !sameDestination(older.destination, record.destination)) continue
       if (older.state === 'uploading' || older.state === 'synced') continue
       if (inFlight.has(older.localId)) continue
       rows.delete(older.localId)
@@ -719,7 +718,11 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     const localId = env.newId ? env.newId(at) : newLocalId(at, env.random())
     const uploadKey = uploadKeyOf(scan.sessionId, localId)
     // Copy only the identity fields, before even waiting for IndexedDB.
-    const destination = scan.destination ? { server: scan.destination.server, subject: scan.destination.subject } : null
+    const destination = scan.destination ? {
+      server: scan.destination.server,
+      subject: scan.destination.subject,
+      ...(scan.destination.hubScope ? { hubScope: scan.destination.hubScope } : {}),
+    } : null
     const readable = await withinTime(load(), READ_WAIT_MS).then(() => true, (error: unknown) => {
       console.warn('[scan-outbox] the outbox could not be read:', error)
       return false

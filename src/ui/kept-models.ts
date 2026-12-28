@@ -4,7 +4,9 @@
  * start screen lists them, each with Share and Delete.
  */
 import { scanARPlugin, type NativeKeptFile } from '../ar/native-bridge.ts'
-import { formatBytes } from '../inference/model-provisioning.ts'
+import type { LidarCloud } from '../scene/lidar-cloud.ts'
+import type { PointCloud } from '../scene/pointcloud.ts'
+import type { WalkKind } from './fp/room-name.ts'
 import type { RoomPlanRoom } from '../world/types.ts'
 import { askSheet } from './ask-sheet.ts'
 import { openShellDialog } from './shell-dialog.ts'
@@ -25,16 +27,17 @@ export const roomFileName = (model: string): string => model.replace(/\.glb$/, '
 
 /** Writes the model, and the room beside it when there is one. Rejects when either could not be written. */
 export async function keepModel(glb: ArrayBuffer, name: string, room: RoomPlanRoom | null): Promise<void> {
-  await keepFile(name, new Uint8Array(glb))
-  if (room) await keepFile(roomFileName(name), new TextEncoder().encode(JSON.stringify(room)))
+  // A GLB is a visible scan. Send it only after the room, even on an older bridge that commits each file.
+  if (room) await keepFile(roomFileName(name), new TextEncoder().encode(JSON.stringify(room)), true)
+  await keepFile(name, new Uint8Array(glb), room !== null)
 }
 
-async function keepFile(name: string, bytes: Uint8Array): Promise<void> {
+async function keepFile(name: string, bytes: Uint8Array, paired: boolean): Promise<void> {
   const plugin = scanARPlugin()
   if (!plugin?.writeKeptFile) throw new Error('This app cannot keep files on this phone.')
   for (let from = 0, index = 0; ; from += PART_BYTES, index += 1) {
     const last = from + PART_BYTES >= bytes.length
-    await plugin.writeKeptFile({ name, data: base64(bytes.subarray(from, from + PART_BYTES)), index, last })
+    await plugin.writeKeptFile({ name, data: base64(bytes.subarray(from, from + PART_BYTES)), index, last, paired })
     if (last) return
   }
 }
@@ -62,8 +65,34 @@ async function deleteKeptModel(name: string): Promise<void> {
   await scanARPlugin()?.deleteKeptFiles?.({ names: [name, roomFileName(name)] })
 }
 
+// Match the room-collapse check in scripts/audit-scan-glb.mjs. Only observed geometry
+// counts here. A trajectory and the padded floor that the exporter draws can both span metres.
+export function partialRoom(
+  kind: WalkKind, cloud: Pick<PointCloud, 'hasSpan'>, lidar: Pick<LidarCloud, 'hasSpan'>, surfaces: number,
+): boolean {
+  const minSpanM = 0.25
+  return kind !== 'object' && surfaces === 0 && !cloud.hasSpan(minSpanM) && !lidar.hasSpan(minSpanM)
+}
+
+export function formatKeptBytes(bytes: number): string {
+  if (!Number.isSafeInteger(bytes) || bytes < 0) return 'Size unavailable'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KiB`
+  return `${(bytes / 1024 ** 2).toFixed(1)} MiB`
+}
+
+// Persist the hint across restarts without opening a large GLB or creating another sidecar.
+const PARTIAL_ROOM_PREFIX = 'room-scan-partial'
+
+/** The export timestamp only resolves seconds. A retry must never overwrite a scan or inherit its RoomPlan file. */
+export function keptModelPrefix(partial: boolean): string {
+  return `${partial ? PARTIAL_ROOM_PREFIX : 'room-scan'}-${crypto.randomUUID()}`
+}
+
+const isPartial = (model: NativeKeptFile): boolean => model.name.startsWith(PARTIAL_ROOM_PREFIX + '-')
+
 const savedOn = (createdAt: string): string =>
-  new Date(createdAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
+  new Date(createdAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'medium' })
 
 /** The start screen's way to the kept models: shown once there is one. */
 export function mountKeptModels(doc: Document = document): void {
@@ -72,7 +101,9 @@ export function mountKeptModels(doc: Document = document): void {
   const refresh = async (): Promise<void> => {
     const models = await listKeptModels()
     button.hidden = models.length === 0
-    button.textContent = `3D models on this phone (${models.length})`
+    button.textContent = models.some(isPartial)
+      ? `Saved scans on this phone (${models.length})`
+      : `3D models on this phone (${models.length})`
   }
   const failed = (error: unknown): void => console.warn('[kept models]', error)
   button.addEventListener('click', () => void openKeptModels(() => void refresh().catch(failed), doc).catch(failed))
@@ -83,12 +114,12 @@ export function mountKeptModels(doc: Document = document): void {
 async function openKeptModels(changed: () => void, doc: Document): Promise<void> {
   const models = await listKeptModels()
   const intro = doc.createElement('p')
-  intro.textContent = `These models stay on this phone. Share a model to save a copy elsewhere. ${MODEL_LOCATION_NOTE}`
+  intro.textContent = `These scans stay on this phone. Share a scan to save a copy elsewhere. ${MODEL_LOCATION_NOTE}`
   const rows = models.map((model) => {
     const row = doc.createElement('div')
     row.className = 'cs-notice kept-model'
     const label = doc.createElement('p')
-    label.textContent = `${savedOn(model.createdAt)} · ${formatBytes(model.bytes)}`
+    label.textContent = `${isPartial(model) ? 'Partial scan · ' : ''}${savedOn(model.createdAt)} · ${formatKeptBytes(model.bytes)}`
     const actions = doc.createElement('div')
     actions.className = 'cs-actions'
     const share = doc.createElement('button')
@@ -104,7 +135,7 @@ async function openKeptModels(changed: () => void, doc: Document): Promise<void>
     remove.textContent = 'Delete'
     remove.addEventListener('click', () => {
       void askSheet({
-        title: 'Delete this model?',
+        title: isPartial(model) ? 'Delete this partial scan?' : 'Delete this model?',
         lines: ['This phone holds the only copy the app made. This cannot be undone.'],
         confirm: 'Delete',
         cancel: 'Keep it',
@@ -121,5 +152,5 @@ async function openKeptModels(changed: () => void, doc: Document): Promise<void>
     row.append(label, actions)
     return row
   })
-  const dialog = openShellDialog('3D models on this phone', [intro, ...rows], doc)
+  const dialog = openShellDialog(models.some(isPartial) ? 'Saved scans on this phone' : '3D models on this phone', [intro, ...rows], doc)
 }
