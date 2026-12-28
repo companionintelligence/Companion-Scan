@@ -15,15 +15,20 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { afterEach, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { scanLabel } from '../../../server/agent_mcp/place_facts.ts'
+import { scanDownloadName } from '../../../server/download_name.ts'
+import { memoryScanName } from '../../../server/memory_push.ts'
+import type { IngestRequest } from '../../../src/capture/ingest-send.ts'
 import * as roomModels from '../../../src/project/room-model.ts'
 import { readServerStages } from '../../../src/shared/server-capabilities.ts'
 import { createBackStack } from '../../../src/ui/fp/back-stack.ts'
 import { scanWhen } from '../../../src/ui/fp/room-copy.ts'
 import { openRoomPage, type RoomPageHandlers, type RoomPageView } from '../../../src/ui/fp/room-page.ts'
+import { openUploadPage, type UploadHost } from '../../../src/ui/fp/upload-page.ts'
 import { scanRowWords } from '../../../src/viewer/picked-panel-model.ts'
 import { aboutScanName, ownScanName, shownScanName } from '../../../src/world/scan-name.ts'
-import type { EditPatch, Project, ScanManifest, WorldProject } from '../../../src/world/types.ts'
-import { asDocument, FakeDocument, FakeHistory } from '../../support/fake-dom.ts'
+import type { EditPatch, PlaceArea, Project, ScanManifest, WorldProject } from '../../../src/world/types.ts'
+import { asDocument, FakeDocument, FakeEvent, FakeHistory } from '../../support/fake-dom.ts'
 
 const VIEWER = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
 
@@ -257,12 +262,12 @@ const namedAs = (name: string): Record<string, string> => ({
 })
 
 test('the editor names a scan\'s downloads by its own name, else its room\'s, else what it is stored under', () => {
-  // A scan sent from the upload page into a room is stored under its session's id (scanNameFor in server/main.ts).
+  // A scan sent with no name (from a headset, or photos sent with none) is stored under its session's id (scanNameFor in server/main.ts).
   const sent = scan('s', { name: SESSION, filename: `${SESSION}.glb`, source: 'photo-ingest' })
   assert.deepEqual(downloadNames({ ...sent, name: 'Living room, by the window' }), namedAs('Living room, by the window'))
   assert.deepEqual(downloadNames(sent), namedAs('Living room'))
   assert.deepEqual(downloadNames({ ...sent, areaId: undefined } as ScanManifest), namedAs(SESSION))
-  // One sent before, with the room's name as the scan's, is named the same; a walk in no room keeps its file's name.
+  // One the upload page sent with the room's name as the scan's is named the same; a walk in no room keeps its file's name.
   assert.deepEqual(downloadNames(UPLOAD), namedAs('Living room'))
   assert.deepEqual(downloadNames(scan('w', { areaId: undefined })), namedAs('room-scan-2026-12-25T01-57-10'))
   // A name saved in Name and notes is the scan's even when it reads as its room's.
@@ -295,4 +300,84 @@ test('a walk\'s file name or a session\'s id put back by Undo of a rename is sti
     assert.equal(shownScanName(one, scanNameAbout(one)), 'Living room', one.name)
   }
   assert.deepEqual(roomOf([walk, sent], WORLD.editPatches).scans.map((one) => one.name), [null, null])
+})
+
+/** The fields the phone's upload page sends photos into Living room with, from the page itself over a stand-in server. */
+async function sentFromUploadPage(): Promise<Readonly<Record<string, string>>> {
+  const fakeDoc = new FakeDocument()
+  const sends: IngestRequest[] = []
+  const host: UploadHost = {
+    kind: 'photos',
+    serverName: () => 'beta-red',
+    canBuild: () => true,
+    canWalk: () => true,
+    place: () => PLACE,
+    pickPlace: async () => PLACE,
+    target: async (place) => ({ place, areaId: 'living' }),
+    send: (request) => {
+      sends.push(request)
+      return { answer: new Promise(() => {}), cancel: () => {} }
+    },
+    signIn: (done) => done(),
+    sent: () => {},
+  }
+  const history = new FakeHistory()
+  opened.push(openUploadPage(asDocument(fakeDoc), host, createBackStack(history, history)))
+  const tap = (id: string): void => {
+    const button = fakeDoc.getElementById(id)
+    assert.ok(button, `#${id} is on the page`)
+    button.click()
+  }
+  tap('upload-choose')
+  const picker = fakeDoc.body.querySelectorAll('input').find((input) => (input as unknown as { type?: string }).type === 'file')
+  assert.ok(picker, 'a picker is open')
+  ;(picker as unknown as { files: File[] }).files = Array.from({ length: 24 }, (_, i) => new File([`photo ${i}`], `p${i}.jpg`, { type: 'image/jpeg' }))
+  picker.dispatchEvent(new FakeEvent('change'))
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  tap('upload-change-saves')
+  const room = fakeDoc.getElementById('upload-room-name')!
+  room.value = 'Living room'
+  room.dispatchEvent(new FakeEvent('input', { bubbles: true }))
+  tap('upload-saves-done')
+  tap('upload-send')
+  for (let i = 0; i < 4 && sends.length === 0; i += 1) await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(sends.length, 1, 'the photos are sent')
+  return sends[0]!.fields
+}
+
+/** The row a server makes of photos sent with `fields`: named by the name they came with, else by their session (registerSessionScan and scanNameFor in server/main.ts). */
+function storedFrom(fields: Readonly<Record<string, string>>): ScanManifest {
+  return scan('u', { name: fields['name'] || SESSION, filename: `${SESSION}.glb`, source: 'photo-ingest', areaId: fields['areaId'], projectId: fields['projectId'] })
+}
+
+test('photos the upload page sends into a room are stored under the room\'s name, so a server with none of these readers names them by it', async () => {
+  const fields = await sentFromUploadPage()
+  assert.deepEqual(fields, { name: 'Living room', projectId: 'home', areaId: 'living' })
+  // An older server shows a scan by the name it is stored under, on every page and in every file: the room's, not the session's id.
+  const stored = storedFrom(fields)
+  assert.equal(stored.name, 'Living room')
+  // This one sets it aside while the scan is in that room: its page goes by when it was made and the rest by the room.
+  assert.equal(scanTitle(stored), WHEN)
+  assert.equal(shownScanName(stored, scanNameAbout(stored)), 'Living room')
+  assert.deepEqual(downloadNames(stored), namedAs('Living room'))
+})
+
+test('a scan the upload page sent into a room keeps the room\'s name once moved to no room or into another Place', async () => {
+  const stored = storedFrom(await sentFromUploadPage())
+  const office: PlaceArea[] = [{ areaId: 'desk', name: 'Desk', kind: 'room' } as PlaceArea]
+  // No room set on its page (putScanInRoom), then filed under another Place in its room Desk.
+  const moved: Array<[ScanManifest, readonly PlaceArea[], { name: string } | null]> = [
+    [{ ...stored, areaId: undefined } as ScanManifest, PLACE.areas!, null],
+    [{ ...stored, projectId: 'office', areaId: 'desk' }, office, { name: 'Desk' }],
+  ]
+  for (const [one, areas, room] of moved) {
+    const about = aboutScanName(one, [], areas)
+    assert.equal(scanDownloadName(one, 'tagged.glb', about), 'Living room.tagged.glb', one.areaId ?? 'no room')
+    assert.equal(memoryScanName(one, room, about), 'Living room')
+    assert.equal(scanLabel({ scan: one, nameAbout: about }), 'Living room')
+    assert.equal(ownScanName(one, about), 'Living room')
+  }
+  const noRoom = moved[0]![0]
+  assert.equal(scanTitle(noRoom), 'Living room')
+  assert.deepEqual(downloadNames(noRoom), namedAs('Living room'))
 })

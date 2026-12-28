@@ -486,7 +486,7 @@ test('three spots with a distance, then Send: the photos, their spots and the di
   const sending = r.sends[0]!
   assert.equal(sending.request.route, '/ingest-photos')
   assert.equal(sending.request.files.length, 17)
-  assert.equal(sending.request.fields['name'], undefined, "the room's name stays the room's: the scan goes by when it was made")
+  assert.equal(sending.request.fields['name'], 'Living room', "the room's name goes with the scan, as the upload page sends it")
   assert.equal(sending.request.fields['projectId'], 'p-home')
   assert.equal(sending.request.fields['areaId'], 'room-1')
   assert.deepEqual(JSON.parse(sending.request.fields['stations']!), [...Array(5).fill(0), ...Array(6).fill(1), ...Array(6).fill(2)])

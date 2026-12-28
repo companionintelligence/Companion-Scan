@@ -19,7 +19,7 @@ test('a download is named after the scan, or its id when it has no name, as the 
 })
 
 test('a scan with no name of its own is named after its room, or by what it is stored under when it is in none', () => {
-  // A scan sent from the phone's upload page into a room is stored under its session's id (scanNameFor in server/main.ts).
+  // A scan sent with no name is stored under its session's id (scanNameFor in server/main.ts).
   const sent = { scanId: 'scan-1798163809028_sess-photo-20261225-125459-6e580e31', name: 'sess-photo-20261225-125459-6e580e31', source: 'photo-ingest' as const }
   const inKitchen = { room: 'Kitchen', saved: false }
   assert.equal(scanDownloadName({ ...sent, name: 'Kitchen corner' }, 'tagged.glb', inKitchen), 'Kitchen corner.tagged.glb')
@@ -27,7 +27,7 @@ test('a scan with no name of its own is named after its room, or by what it is s
   assert.equal(scanDownloadName(sent, 'located.glb', inKitchen), 'Kitchen.located.glb')
   assert.equal(scanDownloadName(sent, 'geojson', inKitchen), 'Kitchen.geojson')
   assert.equal(scanDownloadName(sent, 'tagged.glb', { room: null, saved: false }), 'sess-photo-20261225-125459-6e580e31.tagged.glb')
-  // One sent before with the room's name as its own is named the same way. So is a walk.
+  // One the upload page sent with the room's name as its own is named the same way. So is a walk.
   assert.equal(scanDownloadName({ ...sent, name: 'kitchen' }, 'tagged.glb', inKitchen), 'Kitchen.tagged.glb')
   assert.equal(scanDownloadName({ scanId: 'scan-1', name: 'room-scan-2026-12-23T17-06-01' }, 'geojson', inKitchen), 'Kitchen.geojson')
   // A name a person saved is the scan's even when it reads as its room's.

@@ -184,7 +184,7 @@ test('a proposal gets a card with Show and Apply, and the section appears', () =
 })
 
 test('the card names each scan as the editor does, else by the name the check stored', () => {
-  // A scan sent into a room is stored under its session id: the job's result keeps that, the editor calls it by its room.
+  // A scan sent with no name is stored under its session id: the job's result keeps that, the editor calls it by its room.
   const { host } = editor()
   const names: Record<string, string> = { 'scan-b': 'Kitchen', 'scan-a': 'Living room' }
   mountRegisterProposals({ ...host, scanName: (scanId: string) => names[scanId] ?? null }).render()

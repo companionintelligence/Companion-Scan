@@ -213,7 +213,7 @@ test("a scan's or a Place's name goes out on one line in the model links and a p
 })
 
 test('a scan with no name of its own is named after its room in every answer, or by what it is stored under when it is in none', async () => {
-  // Scans sent from the phone's upload page are stored under their session's id (scanNameFor in server/main.ts).
+  // Scans sent with no name are stored under their session's id (scanNameFor in server/main.ts).
   const sent = 'sess-photo-20261225-125459-6e580e31', loose = 'sess-photo-20261225-130102-7f69a1b2'
   const flat = { ...worldFile('project-p9', 'Test flat', ['scan-up', 'scan-own', 'scan-loose', 'scan-saved'], '2026-11-24T02:00:00.000Z'), projectId: 'p9' }
   Object.assign(flat.scans[0]!, { name: sent, source: 'photo-ingest', areaId: 'area-kitchen', capturedAt: '2026-11-30T01:58:00.000Z' })

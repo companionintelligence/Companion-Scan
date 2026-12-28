@@ -263,7 +263,7 @@ test('an unavailable DXF clears a previously signed link immediately, including 
 })
 
 test('a scan with no name of its own saves its plan under its room\'s name, or under what it is stored under when it is in none', () => {
-  // A scan sent from the phone's upload page into a room is stored under its session's id (scanNameFor in server/main.ts).
+  // A scan sent with no name is stored under its session's id (scanNameFor in server/main.ts).
   const sent = { ...scan, name: 'sess-photo-20261225-125459-6e580e31', source: 'photo-ingest' } as ScanManifest
   const inKitchen = { room: 'Kitchen', saved: false }
   assertEquals(floorPlanDownloadName({ ...sent, name: 'Kitchen corner' }, 'svg', inKitchen), 'Kitchen corner.floor-plan.svg')

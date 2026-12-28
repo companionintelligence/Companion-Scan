@@ -1,7 +1,7 @@
 /**
  * What a scan is called. The name a scan is stored under is not always one a person gave it. A walk's file is named by
  * when it was made. The server names a scan from a headset, a video or photos by its session id when it came with no
- * name. The phone's upload page and tripod sent the name of the room a scan went into as the scan's. `ownScanName` is the
+ * name. The phone's upload page and tripod send the name of the room a scan goes into as the scan's. `ownScanName` is the
  * name a person gave the scan, or null. `shownScanName` is the name it goes by wherever it is named to a person or to
  * another tool (a download's file name, the title of its Companion Memory event, the agent tools' answers): its own, else
  * its room's, else what it is stored under.
@@ -65,9 +65,10 @@ export function aboutScanName(scan: Pick<ScanManifest, 'scanId' | 'filename' | '
  * from a headset, a video or photos by when it came with no name ("sess-photo-20261225-015700-1a2b3c4d", scanNameFor in
  * server/main.ts). Those two stay what the scan is stored under even when a details patch holds them: Undo of a rename in
  * Name and notes saves the name the scan had before. Nor is the name of the room a video, photos or tripod scan is in
- * (`room`): the phone's upload page and tripod sent the room's name as the scan's, so a scan sent from them into a room is
- * named after it. One saved in Name and notes (`saved`, nameSaved) is its own even when it reads as its room's. A scan
- * with a name goes by it, with when it was made beside it; one without goes by when it was made.
+ * (`room`): the phone's upload page and tripod send the room's name as the scan's, so a scan sent from them into a room is
+ * named after it. Moved to no room or to another room, it goes by that name again. One saved in Name and notes (`saved`,
+ * nameSaved) is its own even when it reads as its room's. A scan with a name goes by it, with when it was made beside it;
+ * one without goes by when it was made.
  */
 export function ownScanName(scan: Pick<ScanManifest, 'name' | 'source'>, about: ScanNameAbout = {}): string | null {
   const name = scan.name

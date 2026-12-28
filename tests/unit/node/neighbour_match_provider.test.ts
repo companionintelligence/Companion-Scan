@@ -185,7 +185,7 @@ test('the editor names a match\'s scan by the Scans tab\'s title: a name of its 
   assert.equal(named({ name: 'Kitchen corner', filename: 'k.glb', capturedAt }), '"Kitchen corner"', 'a name someone gave')
   assert.equal(named({ name: 'room-scan-2026-12-25T02-16-48', filename: 'room-scan-2026-12-25T02-16-48.glb', capturedAt }), 'the scan from today at 2:16')
   assert.equal(named({ name: 'room-scan-2026-12-25T02-16-48', filename: 'room-scan-2026-12-25T02-16-48.glb', capturedAt: null }), '"room-scan-2026-12-25T02-16-48"', 'nothing says when')
-  // A scan sent from the phone's upload page is stored under its session's id, or was named after its room: no name of its own.
+  // A scan sent with no name is stored under its session's id, and one from the upload page is named after its room: no name of its own.
   const sent = { name: 'sess-photo-20261225-021648-6e580e31', filename: 's.glb', capturedAt, source: 'photo-ingest' as const }
   assert.equal(named(sent), 'the scan from today at 2:16')
   assert.equal(named({ ...sent, name: 'Kitchen' }, { room: 'Kitchen' }), 'the scan from today at 2:16')

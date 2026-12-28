@@ -124,7 +124,7 @@ test('a Memory job reads what its title calls the scan from the world\'s patches
   const scansDir = await makeTempDir({ prefix: 'summary-' })
   try {
     await fs.writeFile(`${scansDir}/private.json`, JSON.stringify({ projectId: 'p1' }))
-    // A scan sent from the phone's upload page into a room, stored under its session's id.
+    // A scan sent into a room with no name, stored under its session's id.
     const sent = { ...scan, name: 'sess-photo-20261225-125459-6e580e31', source: 'photo-ingest', areaId: 'area-kitchen' } as ScanManifest
     const world = {
       worldId: 'w', projectId: 'p1', scans: [sent], things: [], thingObservations: [], editPatches: [],

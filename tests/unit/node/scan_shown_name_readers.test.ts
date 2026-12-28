@@ -1,10 +1,10 @@
 /**
  * The pages that name a scan away from its own page and its room's Scans list call it by the name it goes by
  * (shownScanName, src/world/scan-name.ts): its own, else its room's, else when it was made, else what it is stored under.
- * The phone's upload page and tripod no longer send the room's name as a scan's, so a scan they send into a room is
- * stored under its session id ("sess-photo-..."). Read as it is stored, these pages showed that id where they used to
- * show the room's name: the line under Name and notes, the editor's job list, the Move banner, the scan results dialog,
- * the Mac's splat panel, Compare walks, the phone's server library, Explore and the headset editor's layer list.
+ * A scan sent with no name, from a headset or as photos or a video sent with none, is stored under its session id
+ * ("sess-photo-..."). Read as it is stored, these pages showed that id where the room's name says more: the line under
+ * Name and notes, the editor's job list, the Move banner, the scan results dialog, the Mac's splat panel, Compare walks,
+ * the phone's server library, Explore and the headset editor's layer list.
  *
  * viewer.ts runs its DOM code when imported, so node cannot load it. Its functions are taken from the source and run with
  * what they call, as scan_own_name.test.ts does.
@@ -82,7 +82,7 @@ test('the editor names a scan with no name of its own by its room, else by when 
   assert.equal(viewer().scanShownName(scan('p', { areaId: 'site' })), WHEN, 'the Place\'s own area is no room')
   assert.equal(viewer().scanShownName(scan('p', { areaId: null, capturedAt: undefined })), SESSION, 'with no time, what it is stored under')
   assert.equal(viewer().scanShownName(scan('n', { name: 'Kitchen corner' })), 'Kitchen corner')
-  // An upload stored before with the room's name goes by the room; once a person saved that name it is its own.
+  // An upload stored with the room's name goes by the room; once a person saved that name it is its own.
   const old = scan('o', { name: 'Kitchen', filename: 'old.glb' })
   assert.equal(viewer().scanShownName(old), 'Kitchen')
   assert.equal(viewer().scanShownName({ ...old, areaId: null }), 'Kitchen', 'in no room a name it was sent with is its own')

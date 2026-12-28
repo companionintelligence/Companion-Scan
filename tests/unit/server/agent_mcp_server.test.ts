@@ -463,7 +463,7 @@ test('get_scan_photo is offered only when photos are switched on, and answers wi
 })
 
 test('describe_place names a scan with no name of its own after its room, or by what it is stored under when it is in none', async () => {
-  // Scans sent from the phone's upload page are stored under their session's id; the file source tells each one's room.
+  // Scans sent with no name are stored under their session's id; the file source tells each one's room.
   const sent = { ...scan('scan-up', 'sess-photo-20261225-125459-6e580e31'), source: 'photo-ingest' } as ScanManifest
   const inputs = [
     { scan: { ...scan('scan-own', 'Kitchen corner') }, meta: {}, nameAbout: { room: 'Kitchen', saved: false } },
