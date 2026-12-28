@@ -12,11 +12,13 @@
 import {
   apiBase,
   isCapacitorShell,
+  isNativeShell,
   parseServerAddress,
   saveServerAddress,
   type ServerAddress,
   type ServerAddressProblem,
 } from '../shared/api-base.ts'
+import { boundedSignal } from '../shared/bounded-signal.ts'
 import { portalTransport } from '../shared/portal-http.ts'
 import { ensureShellStyles, openShellDialog } from './shell-dialog.ts'
 
@@ -80,7 +82,7 @@ const isRedirect = (status: number): boolean => status >= 300 && status < 400
  * own HTTP has no such rule. It doesn't follow the redirect, and the request carries no token: the address may be
  * anyone's. False outside the phone apps.
  */
-async function answersWithRedirect(url: string): Promise<boolean> {
+export async function answersWithRedirect(url: string): Promise<boolean> {
   if (!isCapacitorShell()) return false
   try {
     return isRedirect((await portalTransport({ pinned: true, timeoutMs: CHECK_TIMEOUT_MS })({ url, method: 'GET' })).status)
@@ -90,19 +92,27 @@ async function answersWithRedirect(url: string): Promise<boolean> {
 }
 
 /**
+ * Whether /health is asked with a cookie: only by a browser, of the page's own site, as the page asks it everything
+ * else. A Companion Hub's login passes a request by that site's cookie and redirects one that leaves it out. Any other
+ * address, such as one that a person typed, gets no cookie.
+ */
+const asksWithCookie = (origin: string): boolean => !isNativeShell() && origin === globalThis.location?.origin
+
+/**
  * Asks `origin` for /health. A Scan server answers `{ status: 'ok', model }`. A
  * redirect is noticed and never followed. A network failure, a timeout, and a
  * server that refuses this app's origin all look the same from the page, so they
- * are one answer: no answer.
+ * are one answer: no answer. `stop` ends the check early, as when the person cancels
+ * it. The answer is then no answer.
  */
-export async function probeScanServer(origin: string, fetchFn: typeof fetch = fetch): Promise<{ check: ServerCheck, confirmsSync: boolean }> {
+export async function probeScanServer(origin: string, fetchFn: typeof fetch = fetch, stop?: AbortSignal): Promise<{ check: ServerCheck, confirmsSync: boolean }> {
   const url = `${origin}/health`
-  const signal = AbortSignal.timeout(CHECK_TIMEOUT_MS)
+  const signal = boundedSignal(CHECK_TIMEOUT_MS, stop)
   let res: Response
   try {
-    res = await fetchFn(url, { credentials: 'omit', redirect: 'manual', cache: 'no-store', signal })
+    res = await fetchFn(url, { credentials: asksWithCookie(origin) ? 'same-origin' : 'omit', redirect: 'manual', cache: 'no-store', signal })
   } catch {
-    // One that ran out of time was silent. There is nothing more to ask it.
+    // One that ran out of time, or was stopped, was silent. There is nothing more to ask it.
     return { check: !signal.aborted && await answersWithRedirect(url) ? 'redirected' : 'no-answer', confirmsSync: false }
   }
   // A page sees only that there was a redirect, with no status.
@@ -113,8 +123,24 @@ export async function probeScanServer(origin: string, fetchFn: typeof fetch = fe
   return { check: 'ok', confirmsSync: body.captureProtocol?.syncPointReceipt === 1 }
 }
 
-export async function checkServer(origin: string, fetchFn: typeof fetch = fetch): Promise<ServerCheck> {
-  return (await probeScanServer(origin, fetchFn)).check
+export async function checkServer(origin: string, fetchFn: typeof fetch = fetch, stop?: AbortSignal): Promise<ServerCheck> {
+  return (await probeScanServer(origin, fetchFn, stop)).check
+}
+
+/**
+ * Whether a request of an app to its server failed because a login in front of the server asks for a sign-in. `status` is
+ * what the request got, 0 for no answer: a Companion Hub's login redirects a request with no sign-in, which the page can't
+ * read, and refuses a sign-in it doesn't take (docs/operations/COMPANION_HUB.md, "How the apps reach Scan on a Hub").
+ *
+ * A Scan server answers /health with or without a sign-in, so if that fails too, the refusal is not the server's own.
+ * False in a browser, which meets that login before the page.
+ */
+export async function loginAsks(status: number): Promise<boolean> {
+  const server = isNativeShell() ? apiBase() : ''
+  const refused = status === 401 || status === 403
+  if (!server || !(refused || status === 0)) return false
+  const check = await checkServer(server)
+  return check === 'redirected' || (refused && check === 'not-scan')
 }
 
 /** Why an address was refused, in the form's words. */

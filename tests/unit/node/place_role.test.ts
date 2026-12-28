@@ -204,7 +204,10 @@ test('the words of an empty place, a room with no scan, a photo and the things i
   assert.doesNotMatch(panel, /PANEL_COPY\.(scanIt|noRoomsMore)/)
   // Set each time the photo is drawn, so it follows the role.
   const photos = read('src/viewer/photo-inventory.ts')
-  assert.match(fn(photos, 'renderViewer'), /image\.title = host\.canEdit\(\) \? 'Click something with no name to add it' : image\.alt/)
+  const picture = fn(photos, 'renderViewer')
+  assert.match(picture, /const positioned = framePosed\(frame\) && frameImageCorners\(frame, 1\) !== null/)
+  assert.match(picture, /if \(!positioned \|\| !host\.canEdit\(\) \|\| box\.width <= 0 \|\| box\.height <= 0\) return/)
+  assert.match(picture, /image\.title = positioned && host\.canEdit\(\) \? 'Click something with no name to add it' : image\.alt/)
   const viewer = read('src/viewer/viewer.ts')
   assert.match(fn(viewer, 'scanPage'), /thingsToCheck\(doubts, canEdit\(\)\)/)
   const none = fn(viewer, 'showNoScans')

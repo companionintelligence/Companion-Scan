@@ -23,7 +23,9 @@ import {
   MAX_QUEUE_AGE_MS,
   MAX_QUEUE_ITEMS,
   RETRY_HELD_EVENT,
+  answerOverdueUploads,
   createPageUploadQueue,
+  visibleQueueIds,
   holdScanUpload,
   indexedDbQueueStore,
   installPageUploadQueue,
@@ -989,7 +991,11 @@ test('an upload kept for a server with sign-in off goes with the token this phon
   const stand: Record<string, unknown> = {
     location: new URL('https://localhost/'),
     Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android' },
-    localStorage: { getItem: (key: string) => saved.get(key) ?? null },
+    localStorage: {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => { saved.set(key, value) },
+      removeItem: (key: string) => { saved.delete(key) },
+    },
     fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
       if (offline) throw new TypeError('Offline')
       const request = new Request(input, init)
@@ -1007,7 +1013,9 @@ test('an upload kept for a server with sign-in off goes with the token this phon
       forgetDestination()
       const store = memoryStore()
       const queue = createPageUploadQueue({ store, fetch: globalThis.fetch, notify: () => {}, server: apiBase, credential: shellSessionToken })
-      assert.deepEqual(await primeDestination(), { server: SERVER, subject: null })
+      const destination = await primeDestination()
+      if (expected) assert.match(destination?.hubScope ?? '', /^[0-9a-f-]{36}$/)
+      assert.deepEqual(destination, { server: SERVER, subject: null, ...(expected ? { hubScope: destination?.hubScope } : {}) })
       offline = true
       assert.equal((await queue.fetch(SERVER + '/upload-summary', { method: 'POST', body: 'summary' })).status, 202)
       offline = false
@@ -1025,7 +1033,67 @@ test('an upload kept for a server with sign-in off goes with the token this phon
   }
 })
 
-test('switching accounts on the same phone never adopts an earlier account’s queued requests', async () => {
+test('a native upload may join only the signed owner lookup running when it started', async () => {
+  const saved = new Map([[SCAN_SERVER_KEY, SERVER], [SHELL_SESSION_KEY, 'synthetic-first']])
+  let answer!: (reply: Response) => void
+  let called!: () => void
+  const stand: Record<string, unknown> = {
+    location: new URL('https://localhost/'),
+    Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android' },
+    localStorage: {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => { saved.set(key, value) },
+      removeItem: (key: string) => { saved.delete(key) },
+    },
+    fetch: () => new Promise<Response>(resolve => { answer = resolve; called() }),
+  }
+  const before = Object.keys(stand).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+  for (const [name, value] of Object.entries(stand)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+  try {
+    for (const scenario of ['verified', 'switched', 'server changed', 'denied', 'late lookup', 'different origin', 'unsigned']) {
+      forgetDestination()
+      saved.set(SCAN_SERVER_KEY, SERVER)
+      if (scenario === 'unsigned') saved.delete(SHELL_SESSION_KEY)
+      else saved.set(SHELL_SESSION_KEY, 'synthetic-first')
+      const lookup = new Promise<void>(resolve => { called = resolve })
+      const store = memoryStore()
+      let fail!: () => void
+      const queue = createPageUploadQueue({
+        store, notify: () => {}, server: apiBase, credential: shellSessionToken,
+        fetch: () => new Promise<Response>((_, reject) => { fail = () => reject(new TypeError('Offline')) }),
+      })
+      const start = async () => {
+        const request = primeDestination()
+        await lookup
+        return { request }
+      }
+      const check = scenario === 'late lookup' ? null : await start()
+      const origin = scenario === 'different origin' ? 'https://other.example.test' : SERVER
+      const upload = queue.fetch(origin + '/upload-scan', { method: 'POST', body: 'model' })
+      const { request } = check ?? await start()
+      if (scenario === 'switched') saved.set(SHELL_SESSION_KEY, 'synthetic-second')
+      if (scenario === 'server changed') saved.set(SCAN_SERVER_KEY, 'https://other.example.test')
+      fail()
+      await Promise.resolve()
+      answer(scenario === 'denied' ? new Response('', { status: 401 }) : Response.json({ sub: 'account-a' }))
+      await request
+      assert.equal((await upload).status, 202, scenario)
+      const [stored] = await store.getAll()
+      assert.ok(stored, scenario)
+      assert.deepEqual(stored.destination, scenario === 'verified' ? { server: SERVER, subject: 'account-a' } : undefined, scenario)
+      assert.ok(!JSON.stringify(stored).includes('synthetic-first'))
+    }
+  } finally {
+    forgetDestination()
+    for (const [name, had] of before) {
+      if (had) Object.defineProperty(globalThis, name, had)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  }
+})
+
+for (const hubOnly of [false, true]) test('switching accounts never adopts queued requests on ' +
+  (hubOnly ? 'a Hub with inner sign-in disabled' : 'an authenticated Scan server'), async () => {
   const saved = new Map([[SCAN_SERVER_KEY, SERVER], [SHELL_SESSION_KEY, 'synthetic-first']])
   const sent: string[] = []
   let offline = false
@@ -1042,7 +1110,8 @@ test('switching accounts on the same phone never adopts an earlier account’s q
       if (offline) throw new TypeError('Offline')
       const token = request.headers.get('Authorization')
       const sub = token === 'Bearer synthetic-second' ? 'account-b' : 'account-a'
-      if (request.url.endsWith('/authenticate/whoami')) return Response.json({ sub })
+      if (request.url.endsWith('/authenticate/whoami')) return hubOnly ? new Response('', { status: 404 }) : Response.json({ sub })
+      if (request.url.endsWith('/authenticate/status')) return Response.json({ enabled: false })
       sent.push([sub, await request.text(), request.redirect, request.credentials].join(' '))
       return Response.json({ ok: true })
     },
@@ -1057,7 +1126,9 @@ test('switching accounts on the same phone never adopts an earlier account’s q
       store, fetch: globalThis.fetch, notify: () => {}, server: apiBase, credential: shellSessionToken,
     })
     const queue = create()
-    assert.equal((await primeDestination())?.subject, 'account-a')
+    const owner = await primeDestination()
+    assert.equal(owner?.subject, hubOnly ? null : 'account-a')
+    if (hubOnly) assert.ok(owner?.hubScope)
     offline = true
     for (const path of ['/upload-summary', '/sessions/sample/finalize']) {
       assert.equal((await queue.fetch(SERVER + path, { method: 'POST', body: path })).status, 202)
@@ -1066,18 +1137,62 @@ test('switching accounts on the same phone never adopts an earlier account’s q
       401, { scanKey: 'same-key', autoSaved: true })
     assert.equal(await held('scan-a'), true)
     const originals = await store.getAll()
-    assert.ok(originals.every(row => row.destination?.subject === 'account-a'))
+    for (const row of originals) assert.deepEqual(row.destination, owner)
     assert.ok(!JSON.stringify(originals).includes('synthetic-first'))
     const legacy = { ...originals[0]!, id: '1700000000000-summary-old' }
-    delete legacy.destination
+    if (hubOnly) legacy.destination = { server: SERVER, subject: null }
+    else delete legacy.destination
     await store.put(legacy)
     offline = false
+    // A stalled summary and a held export can prompt even when neither is sent.
+    const notices: Notice[] = []
+    const pending = memoryStore()
+    const questions = createPageUploadQueue({
+      store: pending, fetch: globalThis.fetch, notify: note => notices.push(note as Notice), server: apiBase,
+    })
+    const owned = [AGED_HELD, STALLED]
+    await pending.put({ ...originals[2]!, id: AGED_HELD })
+    await pending.put({ ...originals[0]!, id: STALLED })
+    await pending.put(legacy)
+    await questions.reportOverdue()
+    assert.deepEqual(notices.at(-1)?.ids, [...owned].sort())
+    const stalePrompt = (await pending.getAll()).map(item => item.id)
+    saved.set(SHELL_SESSION_KEY, 'synthetic-renewal')
+    forgetDestination()
+    assert.deepEqual(await primeDestination(), owner, 'token rotation preserves the login')
     assert.equal(await keepPhonePairSession(SERVER, 'synthetic-second'), true)
     await queue.flush({ retryHeld: true })
     assert.deepEqual(sent, [])
     assert.deepEqual(await store.getAll(), [...originals, legacy])
+    await questions.reportOverdue()
+    assert.deepEqual(notices.at(-1)?.ids, [], 'withdraw old counts and action IDs')
+    await questions.flush()
+    assert.equal(notices.filter(n => n.type === 'offline-held').at(-1)?.count, 0)
+    assert.deepEqual(await visibleQueueIds(pending, stalePrompt), [])
+    assert.equal(await answerOverdueUploads(pending, stalePrompt, 'revive'), 0)
+    assert.equal(await answerOverdueUploads(pending, stalePrompt, 'delete'), 0)
+    assert.deepEqual(await pending.keys(), stalePrompt, 'an old confirmation cannot affect another login')
+    const mine = { ...originals[0]!, id: AGED, destination: (await primeDestination())! }
+    await pending.put(mine)
+    assert.deepEqual(await visibleQueueIds(pending, await pending.keys()), [AGED])
+    assert.equal(await answerOverdueUploads(pending, await pending.keys(), 'delete'), 1)
+    assert.deepEqual(await pending.keys(), stalePrompt)
     assert.equal(await held('scan-b'), true)
     assert.equal(store.rows.size, 5, 'the second account cannot replace the first account’s held autosave')
+    if (hubOnly) {
+      const second = await primeDestination()
+      assert.ok(second?.hubScope && second.hubScope !== owner?.hubScope)
+      await create().flush({ retryHeld: true })
+      assert.deepEqual(sent, ['account-b scan-b error omit'])
+      assert.deepEqual(await store.getAll(), [...originals, legacy])
+      // A's direct export was refused after B signed in. Keep its original owner.
+      const late = new Request(SERVER + '/upload-scan', { method: 'POST', body: 'late-a' })
+      assert.equal(await queue.hold(late, 403, { scanKey: 'late' }, owner), true)
+      await create().flush({ retryHeld: true })
+      assert.deepEqual(sent, ['account-b scan-b error omit'])
+      assert.deepEqual((await store.getAll()).find(item => item.scanKey === 'late')?.destination, owner)
+      return
+    }
     assert.equal(await keepPhonePairSession(SERVER, 'synthetic-renewed-first'), true)
     await create().flush({ retryHeld: true })
     assert.deepEqual(sent.sort(), ['/sessions/sample/finalize', '/upload-summary', 'scan-a'].map(body => 'account-a ' + body + ' error omit'))

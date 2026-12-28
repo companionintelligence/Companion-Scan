@@ -96,6 +96,8 @@ nothing can be cancelled and nothing marks a room made from an upload.
 - **Not answering** (A27e3; no answer, or a 502 to 504): "beta-red isn't answering. Scans save on this phone and send
   when it's back." with Try again and Details (the error, as A33's Details). The spots are kept with the room and the
   place; the page sends again by itself when the phone comes back online while it is open.
+- **Sign-in ended**, in an app at a login in front of the server: "beta-red asks you to sign in again." with Sign in, in
+  Send's place. The spots stay. Send is back after the sign-in.
 - **Discard** (A27c3): the confirm sheet "Discard spot 2?" / "Its 6 photos are deleted from this phone." / Discard spot
   / Keep it (`dropSpot`).
 - **Continue later** (Back and Android Back too): a turn under way ends first as Spot done does when it took photos.
@@ -131,6 +133,8 @@ nothing can be cancelled and nothing marks a room made from an upload.
 - **Offline** (the phone says it is offline, at Send or when the request fails): "Waiting for a connection. It sends by
   itself when you're back online." It sends when the page sees the phone online again. A send that fails while the phone
   says it is online shows "beta-red isn't answering." with Try again and Details.
+- **Sign-in ended**, in an app at a login in front of the server: "beta-red asks you to sign in again." with Sign in, in
+  Send's place. What was chosen stays. Send is back after the sign-in.
 - **Refused**: "beta-red couldn't build a room from this video." ("these photos") with Details; **busy** (a 503): "is
   busy" with Try again.
 - **Too big** (a 413): "This video is bigger than beta-red takes. Choose a shorter one or trim it first."

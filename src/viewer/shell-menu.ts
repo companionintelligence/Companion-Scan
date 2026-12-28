@@ -64,6 +64,16 @@ function reloadAfter(reload: () => void = () => location.reload()): PortalSignIn
   }
 }
 
+/**
+ * Opens the Companion Account screen because the server asks for a sign-in. The editor reloads after one, as it does from
+ * the account chip. A page with edits to save passes `stay`, which runs in place of that, unless the app has another server
+ * by then: what is on screen came from the one before.
+ */
+export function signInToServer(stay?: () => void): void {
+  const server = apiBase()
+  openPortalSignIn(reloadAfter(() => (stay && apiBase() === server ? stay() : location.reload())))
+}
+
 /** An entry of a top bar menu, which closes with the press. */
 function menuEntry<T extends HTMLElement>(entry: T): T {
   entry.addEventListener('click', () => entry.closest('details')?.removeAttribute('open'))
@@ -92,7 +102,7 @@ export const CHIP_FAILED = 'Sign-in failed. Try again.'
  * server typed in (src/shared/shell-sign-in.ts). Its href would load the server's sign-in page
  * inside the app, where the session cannot follow. A finished sign-in or a sign-out reloads the
  * editor, which then reads everything with the session it has. A server with sign-in off has no
- * chip: viewer.ts removes it when /authenticate/whoami is a 404.
+ * chip: viewer.ts removes it when /authenticate/whoami is a 404, unless the app holds an account for that server.
  */
 function wireAccountChip(doc: Document): void {
   const chip = doc.getElementById('account-chip')
