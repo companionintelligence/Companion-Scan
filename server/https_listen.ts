@@ -4,9 +4,9 @@
  *
  * HTTPS_PORT turns it on (the Docker image sets 8443). TLS_CERT_FILE and TLS_KEY_FILE name a certificate of your own
  * (`tailscale cert`, mkcert, one for your LAN name), read when the server starts. With neither, a self-signed one is
- * made with openssl and kept in TLS_DIR, so a phone's exception for it holds across restarts. It is made again only when
- * it is near its end or TLS_HOSTS names something it does not carry. A phone warns about a self-signed certificate the
- * first time it opens the page.
+ * made with openssl and kept in TLS_DIR, so a phone's exception for it holds across restarts. It is made again when it is
+ * near its end, when TLS_HOSTS names something it does not carry, or when it writes its curve out instead of naming it
+ * (Chrome and Android refuse that). A phone warns about a self-signed certificate the first time it opens the page.
  *
  * tests/unit/server/https_listen.test.ts covers it, and https_server.test.ts the running server.
  */
@@ -89,10 +89,24 @@ export interface Credentials {
   source: 'TLS_CERT_FILE' | 'self-signed (kept)' | 'self-signed (new)'
 }
 
+/** The DER of the id-ecPublicKey OID. What follows it in a certificate says how the key gives its curve. */
+const EC_PUBLIC_KEY_OID = Buffer.from('06072a8648ce3d0201', 'hex')
+
+/**
+ * Whether the certificate writes its curve's numbers out (a DER SEQUENCE) instead of naming the curve (an OID). BoringSSL,
+ * in Chrome and Android, refuses the handshake then, and LibreSSL, macOS's openssl, makes such a certificate unless told
+ * not to. Node's asymmetricKeyDetails.namedCurve says prime256v1 for either, so the certificate's own bytes are read.
+ */
+function spellsOutItsCurve(x509: X509Certificate): boolean {
+  const at = x509.raw.indexOf(EC_PUBLIC_KEY_OID)
+  return at >= 0 && x509.raw[at + EC_PUBLIC_KEY_OID.length] === 0x30
+}
+
 /** Why the kept certificate cannot be served again, or null. */
 function staleReason(cert: string, key: string, hosts: readonly string[], now: number): string | null {
   const x509 = new X509Certificate(cert)
   if (!x509.checkPrivateKey(createPrivateKey(key))) return 'its key does not match it'
+  if (spellsOutItsCurve(x509)) return 'it writes its curve out instead of naming it, which Chrome and Android refuse'
   if (Date.parse(x509.validTo) - now < RENEW_WITHIN_MS) return 'it is near its end'
   const missing = hosts.find((h) => (isIP(h) ? x509.checkIP(h) : x509.checkHost(h)) === undefined)
   return missing === undefined ? null : `it does not name ${missing}`
@@ -101,7 +115,7 @@ function staleReason(cert: string, key: string, hosts: readonly string[], now: n
 /** Runs openssl; injected in a test. */
 export type RunOpenssl = (args: string[]) => Promise<void>
 
-const runOpenssl: RunOpenssl = async (args) => {
+export const runOpenssl: RunOpenssl = async (args) => {
   await promisify(execFile)(process.env.OPENSSL_BIN ?? 'openssl', args)
 }
 
@@ -128,9 +142,10 @@ export async function httpsCredentials(
   await fs.mkdir(settings.dir, { recursive: true, mode: 0o700 })
   const names = options.names ?? certificateNames(settings.hosts)
   const san = names.map((n) => (isIP(n) ? `IP:${n}` : `DNS:${n}`)).join(',')
+  // ec_param_enc goes after the curve: LibreSSL refuses it before.
   await (options.openssl ?? runOpenssl)([
-    'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-sha256', '-nodes',
-    '-days', String(SELF_SIGNED_DAYS), '-keyout', keyFile, '-out', certFile, '-subj', '/CN=Companion Scan',
+    'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-pkeyopt', 'ec_param_enc:named_curve',
+    '-sha256', '-nodes', '-days', String(SELF_SIGNED_DAYS), '-keyout', keyFile, '-out', certFile, '-subj', '/CN=Companion Scan',
     '-addext', `subjectAltName=${san}`, '-addext', 'extendedKeyUsage=serverAuth', '-addext', 'basicConstraints=critical,CA:FALSE',
   ])
   await fs.chmod(keyFile, 0o600)

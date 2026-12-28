@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { forgetPlaceAccess, placeAccess } from './place-access.ts'
 import { isLocalHttpOrigin, portalSessionReady, portalTokenFor } from './portal-session.ts'
 import { dropShellSession, loadShellSession, storedShellToken } from './shell-session-store.ts'
 import { SCAN_SERVER_KEY, SHELL_SIGN_IN_PENDING_KEY } from './storage-keys.ts'
@@ -87,6 +88,23 @@ export function appHasNoServer(): boolean {
   return isCapacitorShell() && isShellBundlePage() && !apiBase()
 }
 
+// A browser can have no Scan backend. Once this page promises a local walk,
+// keep that promise through background retries. A reload can discover a new
+// server. A previously known Hub returning 404 is handled as offline instead.
+let staticOrigin: string | undefined
+export function noteStaticScanSite(): void {
+  if (!isNativeShell() && !apiBase()) staticOrigin = globalThis.location?.origin
+}
+
+export function staticScanSite(): boolean {
+  const page = globalThis.location
+  if (!page || isNativeShell() || apiBase()) return false
+  // Preview and custom domains have the same local-only contract as the public hostname.
+  // The marker is part of the cached HTML, independent of storage and network availability.
+  return page.hostname === 'scan.ci.computer' || (!!staticOrigin && page.origin === staticOrigin) ||
+    !!globalThis.document?.head?.querySelector?.('meta[name="scan-static-site"][content="1"]')
+}
+
 /** Why a typed server address was refused. */
 export type ServerAddressProblem = 'empty' | 'not-a-url' | 'not-https' | 'has-path' | 'has-credentials' | 'own-origin'
 
@@ -115,6 +133,9 @@ export function parseServerAddress(input: string, ownOrigin?: string): ServerAdd
   }
   if (url.protocol !== 'https:') return { ok: false, problem: 'not-https' }
   if (!url.hostname) return { ok: false, problem: 'not-a-url' }
+  // A host is letters, digits, dots, hyphens and underscores, or an IPv6 address in brackets. The URL standard refuses
+  // a space in a host, but Chromium's parser escapes it instead: `scan example` reads as the host `scan%20example`.
+  if (!/^(?:[a-z\d._-]+|\[[\da-f:.]+\])$/i.test(url.hostname)) return { ok: false, problem: 'not-a-url' }
   if (url.username || url.password) return { ok: false, problem: 'has-credentials' }
   if (url.pathname !== '/' || url.search || url.hash) return { ok: false, problem: 'has-path' }
   if (ownOrigin && url.origin === ownOrigin) return { ok: false, problem: 'own-origin' }
@@ -177,6 +198,7 @@ export function saveServerAddress(origin: string): boolean {
   const previous = savedServerAddress()
   if (!writeStored(SCAN_SERVER_KEY, origin)) return false
   if (previous !== origin) {
+    forgetPlaceAccess()
     // Gone from web storage at once, and on iOS from the Keychain (src/shared/shell-session-store.ts). A Keychain
     // session is kept with the server that issued it, so it never reaches the new one in the meantime either.
     void dropShellSession()
@@ -200,6 +222,17 @@ export function apiUrl(path: string): string {
  */
 export function wsUrl(path: string): string {
   return resolveWsUrl(apiBase(), path, location)
+}
+
+/**
+ * Whether a file at `url` has to be read with the page's own `fetch`: an address on the Scan server, in a native shell.
+ * What loads an address by itself (an image, a link, a worker) sends no header, and the shell's sign-in is one, which
+ * its fetch adds (src/shared/shell-sign-in.ts). The login of a Companion Hub in front of the server takes nothing else
+ * (docs/operations/COMPANION_HUB.md). A browser's cookie goes along by itself.
+ */
+export function needsShellFetch(url: string): boolean {
+  const server = isNativeShell() ? apiBase() : ''
+  return server !== '' && url.startsWith(`${server}/`)
 }
 
 /** The `credentials` a request to `path` needs. Cookies cross to another origin only with `include`. */
@@ -252,6 +285,14 @@ export function captureSession() {
   return { signed: !!token, current: () => token === shellSessionToken() }
 }
 
+/** Keep a multi-step Place operation on one server and one sign-in, even
+ * across logout and re-login with the same credentials. Never serialize it. */
+export function capturePlaceRequest(): () => boolean {
+  const server = apiBase()
+  const access = placeAccess(server, captureSession())
+  return () => access.current() && server === apiBase()
+}
+
 /** Send an owner-checked page-queue entry without exposing a session to the queue.
  * A missing credential for a signed destination must leave the record pending. */
 export function sendNativeQueueRequest(
@@ -273,7 +314,7 @@ export function sendNativeQueueRequest(
 /** Limit replay to the active server and refuse even a same-scheme redirect. */
 export async function sendWalkRequest(send: typeof fetch, url: URL, init: RequestInit): Promise<Response> {
   const base = apiBase() || globalThis.location?.origin
-  if (!base || appHasNoServer() || new URL(base).origin !== url.origin ||
+  if (!base || appHasNoServer() || staticScanSite() || new URL(base).origin !== url.origin ||
       !(url.pathname === '/upload-scan' || /^\/projects(?:\/[^/]+)?$/.test(url.pathname))) {
     return new Response(null, { status: 403 })
   }
@@ -286,10 +327,10 @@ export async function sendWalkRequest(send: typeof fetch, url: URL, init: Reques
 /** Bind an in-flight photo to the original server and shell sign-in. Keep
  * the credential here and send it only to this server's inference route. */
 export function bindPhotoUpload(base: string, fetchFn: typeof fetch) {
-  if (base !== apiBase()) return null
+  if (staticScanSite() || base !== apiBase()) return null
   const session = shellSessionToken()
   if (isNativeShell() && (!base || !session)) return null
-  const current = () => base === apiBase() && session === shellSessionToken()
+  const current = () => !staticScanSite() && base === apiBase() && session === shellSessionToken()
   return {
     current,
     post(body: FormData, signal: AbortSignal) {
