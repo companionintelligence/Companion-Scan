@@ -40,6 +40,7 @@
 import { roomWithMark, stillReviewed, SyncReviewChanged, withFloorMark, type ReviewedSync } from '../ar/floor-mark.ts'
 import * as THREE from 'three'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
+import { packOfflineScan } from './offline-glb.ts'
 import type { DetectionStore, StoredDetection } from '../scene/store'
 import type { PointCloud } from '../scene/pointcloud'
 import type { LidarCloud } from '../scene/lidar-cloud.ts'
@@ -366,7 +367,7 @@ export function announceScanUploaded(filename: string, objectIds: readonly strin
 
 // Three's binary writer uses FileReader.loadend, which also fires after errors and aborts.
 // Its final read can return null, and a failed earlier read can leave the promise unsettled.
-async function packScan(scene: THREE.Scene): Promise<ArrayBuffer> {
+async function packScan(scene: THREE.Scene, embeddedTexture: boolean): Promise<ArrayBuffer> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error('Timed out preparing the GLB')), 60_000)
@@ -374,7 +375,9 @@ async function packScan(scene: THREE.Scene): Promise<ArrayBuffer> {
   try {
     // Bound only serialization. A late result must never reach the outbox or the network.
     const result = await Promise.race([
-      new GLTFExporter().parseAsync(scene, { binary: true, includeCustomExtensions: false }),
+      !embeddedTexture && typeof navigator !== 'undefined' && navigator.onLine === false
+        ? packOfflineScan(scene)
+        : new GLTFExporter().parseAsync(scene, { binary: true, includeCustomExtensions: false }),
       deadline,
     ])
     // Check the GLB v2 header and first JSON chunk without copying a potentially large scan.
@@ -781,7 +784,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   }
 
   // ── 6. Pack as GLB, trigger local download, and upload to server ──────────
-  const buffer = await packScan(scene)
+  const buffer = await packScan(scene, !!data.simulation)
 
   const savedLocally = download ? triggerDownload(buffer, filename) : false
   console.log(
