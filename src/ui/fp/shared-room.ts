@@ -8,11 +8,16 @@ import { isNativeShell, SCAN_SERVER_CHANGE_EVENT } from '../../shared/api-base.t
 import { CAPTURE_RETURN_KEY } from '../../shared/storage-keys.ts'
 import { systemBrowser } from '../../shared/shell-sign-in.ts'
 import type { Project } from '../../world/types.ts'
+import { accountAfter } from '../account-chip.ts'
 import { phonePairChoices } from '../pair-entry.ts'
+import { otherSignIns, type OtherSignIns } from '../scan-pair.ts'
+import { checkServer } from '../server-setting.ts'
 import { fpButton, type ButtonKind } from './button.ts'
 import { h, uid } from './dom.ts'
 import { fpField, setFieldError } from './field.ts'
+import { serverProblemText } from './problem-copy.ts'
 import { openSheet } from './sheet.ts'
+import { serverName } from './sign-in-page.ts'
 
 type Mode = 'setup' | 'room'
 interface RoomControls {
@@ -21,7 +26,8 @@ interface RoomControls {
   canWalk(): boolean
   scan(place: Project, room: SharedRoom, photos: boolean): void
   connect(): void
-  signIn(): void
+  /** What signInAgain asks to know (./settings-screen.ts). */
+  signIn(redirected: boolean, others?: Promise<OtherSignIns>): void
 }
 
 /** No credentials, codes or destination are carried through a sign-in. Refresh them from the active account. */
@@ -49,6 +55,8 @@ export function openSharedRoom(doc: Document, mode: Mode, controls: RoomControls
   const status = h(doc, 'p', 'fp-pair-status', { role: 'status', 'aria-live': 'polite' })
   const abort = new AbortController()
   const origin = roomOrigin()
+  let others: Promise<OtherSignIns> | undefined
+  let canPair = true
   let clock: ReturnType<typeof setInterval> | undefined
   let request = false
   let round = 0
@@ -86,17 +94,18 @@ export function openSharedRoom(doc: Document, mode: Mode, controls: RoomControls
   const change = () => button('Choose Place', () => done(controls.choose), 'text')
   const back = () => button('Back to room setup', () => { void load() }, 'text')
   const connect = () => button('Connect a server', () => done(controls.connect), 'primary')
-  const signIn = () => {
+  const leaveToSignIn = () => {
     if (origin) {
       try { rememberCaptureReturn(mode, origin, doc.defaultView!.sessionStorage) } catch { /* Private browsing can disable storage. */ }
     }
     sheet.close()
   }
+  const signIn = (redirected = false) =>
+    button('Sign in', () => { leaveToSignIn(); controls.signIn(redirected, others) }, 'primary')
   function needsLogin() {
     show(heading('Sign in to share a room'), line(origin ?? 'Choose a Scan server.'),
       line('Sign in to the same account on both devices. A room code is separate from a sign-in code.'),
-      button('Sign in', () => { signIn(); controls.signIn() }, 'primary'),
-      ...phonePairChoices(doc, origin ?? undefined, signIn), retry())
+      signIn(), ...(canPair ? phonePairChoices(doc, origin ?? undefined, leaveToSignIn) : []), retry())
   }
   function fail(error: unknown) {
     if (!here()) return
@@ -210,12 +219,15 @@ export function openSharedRoom(doc: Document, mode: Mode, controls: RoomControls
     show(line(origin))
     status.textContent = 'Checking your server and account…'
     try {
-      const setup = await checkCaptureSetup(origin, abort.signal)
-      if (!here() || generation !== round) return
-      const named = controls.current()
+      others = otherSignIns()
+      const [setup, check, works] = await Promise.all([checkCaptureSetup(origin, abort.signal), checkServer(origin, fetch, abort.signal), others])
       const identity = setup.identity
+      const account = await accountAfter(identity)
+      if (!here() || generation !== round) return
+      canPair = works.pair
+      const named = controls.current()
       const signed = typeof identity === 'object' && identity !== null
-      const who = signed ? identity.account ?? 'Signed in' : identity === 'off' ? 'Sign-in off' : identity === 'signed-out' ? 'Signed out' : 'Not verified'
+      const who = identity === null ? 'Not verified' : account.state === 'signed-in' ? account.account ?? 'Signed in' : identity === 'off' ? 'Sign-in off' : 'Signed out'
       const first: [string, string][] = [['Server', origin], ['Account', who], ['Place', signed ? named?.name ?? 'Choose a Place' : 'Not verified']]
       const rows: [string, string][] = [
         ...first, ['Room codes', setup.rooms ? 'Available' : 'Unavailable'],
@@ -232,6 +244,7 @@ export function openSharedRoom(doc: Document, mode: Mode, controls: RoomControls
         if (browser) void browser(consoleUrl).catch(fail)
         else doc.defaultView?.open(consoleUrl, '_blank', 'noopener,noreferrer')
       }, 'text')] : []
+      if (!setup.online && check === 'redirected') return show(summary, line(serverProblemText({ kind: 'sign-in' }, serverName(origin))), signIn(true), retry())
       if (!setup.online) return show(summary, line(roomProblem.offline), retry(), ...(isNativeShell() ? [connect()] : []))
       if (!signed) return show(summary, line(identity === 'off' ? 'Shared rooms need a server with sign-in enabled.' : roomProblem['sign-in']),
         ...(identity === 'off' ? [] : [button('Sign in to share a room', needsLogin, 'primary')]), retry())

@@ -222,6 +222,7 @@ test('runSplatTrain lands the PLY + writes an ok manifest via an injected spawn'
 import { buildBrushDataset } from '../../../server/splat/splat_train_dataset.ts'
 import { assertRejects } from './assert.ts'
 import { assertStringIncludes } from './assert.ts'
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 import { makeTempDir, readBytes } from '../../../server/fs_util.ts'
@@ -678,6 +679,7 @@ async function qualitySession(tmp: string, opts?: { seedPoints?: number[][] }): 
     }) + '\n')
   if (opts?.seedPoints) {
     await fs.writeFile(`${sessionDir}/colmap.poses.json`, JSON.stringify({
+        seedSha256: createHash('sha256').update(xyzPly(opts.seedPoints)).digest('hex'),
         frames: [{ file: 'kf-00000.jpg', cameraToWorld: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]] }],
       }))
     await fs.writeFile(`${sessionDir}/colmap.point-cloud.ply`, xyzPly(opts.seedPoints))

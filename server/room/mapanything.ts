@@ -40,14 +40,30 @@ type Row = {
     position: { x: number; y: number; z: number }
     rotation: { x: number; y: number; z: number; w: number }
   }
-  intrinsics: { perFrame: boolean; width: number; height: number }
+  intrinsics: { perFrame: boolean; width: number; height: number; fx: number; fy: number; cx: number; cy: number }
 }
 
-/** Prefer the latest contiguous sequence of overlapping, translated views. Never
- * concatenate disjoint runs. At most twelve frames per experimental candidate. */
+/** Mirror webxr_stereo.camera and the worker's pixel budget before choosing a run. */
+function calibrated(lens: Row['intrinsics']) {
+  if (lens?.perFrame !== true) return false
+  const { width: w, height: h, fx, fy, cx, cy } = lens
+  return Number.isSafeInteger(w) && Number.isSafeInteger(h) && Math.min(w, h) >= 192 &&
+    Math.max(w, h) <= 4096 && w*h <= 8_000_000 && [fx, fy, cx, cy].every(Number.isFinite) &&
+    fx > 0.2*w && fx < 5*w && fy > 0.2*h && fy < 5*h && Math.abs(fx/fy - 1) <= 0.02 &&
+    cx > 0 && cx < w && cy > 0 && cy < h
+}
+
+function separation(a: Row, b: Row) {
+  const p = a.pose.position, q = b.pose.position
+  return Math.hypot(p.x-q.x, p.y-q.y, p.z-q.z)
+}
+
+/** Prefer more distinct views, then larger camera spread, then the latest run.
+ * Preserve the overlap gate between neighbors and never bridge a tracking reset. */
 export function mapSequence(rows: Row[]): Row[] {
   let best: Row[] = [],
     run: Row[] = []
+  let bestSpread = 0
   const indices = new Set<number>()
   for (const row of rows) {
     if (
@@ -61,13 +77,12 @@ export function mapSequence(rows: Row[]): Row[] {
     const p = row.pose?.position,
       q = row.pose?.rotation
     if (
-      !row.arRunId ||
-      typeof row.arRunId !== 'string' ||
+      typeof row.arRunId !== 'string' || !row.arRunId.trim() || row.arRunId.length > 256 ||
       !Number.isSafeInteger(row.epoch) ||
       row.epoch < 0 ||
       !['native-metric', 'webxr-metric'].includes(row.scaleMode) ||
       row.poseUnavailable ||
-      row.intrinsics?.perFrame !== true ||
+      !calibrated(row.intrinsics) ||
       !q ||
       !p ||
       ![p.x, p.y, p.z, q.x, q.y, q.z, q.w].every(Number.isFinite) ||
@@ -78,9 +93,8 @@ export function mapSequence(rows: Row[]): Row[] {
     }
     const last = run.at(-1)
     if (last) {
-      const a = last.pose.position,
-        b = last.pose.rotation
-      const distance = Math.hypot(a.x - p.x, a.y - p.y, a.z - p.z)
+      const b = last.pose.rotation
+      const distance = separation(last, row)
       const dot = Math.abs(b.x * q.x + b.y * q.y + b.z * q.z + b.w * q.w)
       if (
         last.index >= row.index ||
@@ -93,9 +107,21 @@ export function mapSequence(rows: Row[]): Row[] {
         run = []
       else if (distance < 0.025) continue
     }
+    // A-B-A is only two baselines' endpoints. Keep the suffix after the
+    // earlier visit so the next new viewpoint can still complete a sequence.
+    const repeat = run.findIndex(view => separation(view, row) < 0.025)
+    if (repeat >= 0) run.splice(0, repeat + 1)
     run.push(row)
-    if (run.length > 12) run.shift()
-    if (run.length >= best.length) best = run.slice()
+    while (run.length > 12 || run.reduce((n, v) => n + v.intrinsics.width*v.intrinsics.height, 0) > 48_000_000) run.shift()
+    if (run.length < Math.max(3, best.length)) continue
+    let spread = 0
+    for (let i = 0; i < run.length; i++) {
+      for (let j = 0; j < i; j++) spread += separation(run[i]!, run[j]!) ** 2
+    }
+    if (run.length > best.length || spread >= bestSpread - 1e-9) {
+      bestSpread = spread
+      best = run.slice()
+    }
   }
   return best.length >= 3 ? best : []
 }
@@ -165,7 +191,14 @@ async function verify(dir: string, hash: string, manifest: Candidate, cloud: Buf
     28 + jsonLength + manifest.pointCount * 16 !== cloud.length
   )
     throw Error('Invalid cloud header')
-  const model = JSON.parse(cloud.subarray(20, 20 + jsonLength).toString())
+  const bin = 20 + jsonLength
+  if (jsonLength % 4 || cloud.readUInt32LE(bin) !== manifest.pointCount * 16 ||
+      cloud.readUInt32LE(bin + 4) !== 0x004e4942) throw Error('Invalid cloud binary chunk')
+  // webxr_stereo.glb packs all xyz float triples first, then RGBA bytes.
+  for (let i = 0; i < manifest.pointCount * 3; i++) {
+    if (!Number.isFinite(cloud.readFloatLE(bin + 8 + i * 4))) throw Error('Invalid cloud position')
+  }
+  const model = JSON.parse(cloud.subarray(20, bin).toString())
   const info = model.nodes[0].extras
   if (
     info.experimental !== true ||
@@ -178,6 +211,7 @@ async function verify(dir: string, hash: string, manifest: Candidate, cloud: Buf
     model.accessors[0].count !== manifest.pointCount ||
     model.meshes[0].primitives[0].mode !== 0 ||
     model.buffers.length !== 1 ||
+    model.buffers[0].byteLength !== manifest.pointCount * 16 ||
     model.buffers[0].uri ||
     model.images ||
     model.extensions ||

@@ -480,6 +480,8 @@ export class InferenceEngine {
 
   // Ollama configuration
   private ollamaUrl: string
+  /** Why OLLAMA_HOST names no address to call, for load() to say as it says an Ollama that is not there; or null. */
+  private ollamaProblem: string | null = null
   private ollamaModel: string
   /** OLLAMA_API_KEY: sent with every call, for a server that asks for one (a Companion Hub's pool, from outside it). */
   private readonly ollamaKey: string | null
@@ -521,7 +523,13 @@ export class InferenceEngine {
     this.fetchImpl = options.fetch ?? ((input, init) => fetch(input, init))
     this._mode = inferenceModeFrom(env('INFERENCE_MODE'))
     this.compact = this._mode === 'ollama' && env('OLLAMA_DETECTION_PROFILE') === 'compact'
-    this.ollamaUrl = normalizeOllamaHost(env('OLLAMA_HOST'))
+    // Not thrown here: the server is started with the engine, and starts without it as without Ollama.
+    try {
+      this.ollamaUrl = normalizeOllamaHost(env('OLLAMA_HOST'))
+    } catch (error) {
+      this.ollamaUrl = ''
+      this.ollamaProblem = error instanceof Error ? error.message : String(error)
+    }
     this.ollamaModel = env('OLLAMA_MODEL') ?? DEFAULT_MODEL_TAG
     this.ollamaKey = env('OLLAMA_API_KEY')?.trim() || null
     this.exactModel = options.exactModel ?? this.ollamaKey !== null
@@ -563,6 +571,7 @@ export class InferenceEngine {
 
   /** One call to the Ollama-shaped server, carrying its key when there is one. The key goes nowhere else. */
   private ollamaFetch(route: string, init?: RequestInit): Promise<Response> {
+    if (this.ollamaProblem) return Promise.reject(new Error(this.ollamaProblem))
     const url = `${this.ollamaUrl}${route}`
     if (!this.ollamaKey) return this.fetchImpl(url, init)
     const headers = { ...(init?.headers as Record<string, string> | undefined), Authorization: `Bearer ${this.ollamaKey}` }
@@ -584,6 +593,7 @@ export class InferenceEngine {
     }
 
     if (this._mode === 'ollama') {
+      if (this.ollamaProblem) throw new Error(this.ollamaProblem)
       console.log(`[engine] Initializing Ollama engine (model: "${this.ollamaModel}" at ${this.ollamaUrl})…`)
       // Only the reachability check belongs in this try. Anything thrown here
       // is reported as "Ollama is unreachable", so a model-selection failure
