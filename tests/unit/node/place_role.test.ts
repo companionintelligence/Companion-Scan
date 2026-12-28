@@ -116,6 +116,8 @@ test('the page keeps the share route\'s role for the Place on screen and greys P
   assert.match(load, /setMay\(mayFromShare\(response\.status, payload\.role, may\)\)\n\s*shareRole = \{ slug, role: response\.ok \? payload\.role : null \}\n\s*sceneAuthoring\.drawPublish\(\)/)
   // An answer for another Place says nothing of the one on screen.
   assert.match(viewer, /publishRefusal: \(\) => publishRefusal\(world && shareRole\?\.slug === world\.shareSlug \? shareRole\.role : null, accountState === 'off'\)/)
+  // Sign-in being off is said by whoami, which can answer after the share route.
+  assert.match(viewer, /\nvoid refreshAccountChip\(\)\.then\(\(\) => sceneAuthoring\.drawPublish\(\)\)\n/)
 
   const panel = read('src/viewer/scene-authoring.ts')
   const draw = /const drawPublish = \(\) => \{[\s\S]*?\n {2}\}\n/.exec(panel)?.[0] ?? ''

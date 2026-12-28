@@ -341,7 +341,9 @@ mountKeptFrames()
 // the phone is shown without a server (./solved-splat.ts).
 mountShellMenu(document, { askForServer: solvedSplatIdFrom(location.search) === null })
 installDownloadLinks(document, say)
-void refreshAccountChip()
+// Whether sign-in is off is known only once whoami answers, which can be after the share route has answered. Publish to
+// Memory says it again then.
+void refreshAccountChip().then(() => sceneAuthoring.drawPublish())
 
 interface Label3D {
   el: HTMLElement
