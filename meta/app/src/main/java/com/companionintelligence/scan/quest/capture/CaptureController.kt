@@ -16,6 +16,7 @@ import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.UnixMsMapper
 import com.companionintelligence.scan.quest.pose.Vec3
 import com.companionintelligence.scan.quest.scene.CaptureTrail
+import com.companionintelligence.scan.quest.scene.PinnedRescan
 import com.companionintelligence.scan.quest.scene.SceneGraph
 import com.companionintelligence.scan.quest.scene.SceneSnapshot
 import com.companionintelligence.scan.quest.upload.KeyframeMeta
@@ -109,6 +110,7 @@ class CaptureController(
 
     val sceneGraph = SceneGraph()
     internal val trail = CaptureTrail()
+    internal val rescan = PinnedRescan()
     internal val isCapturing get() = capturing
 
     /** Only observations in the current tracking space may be drawn into the live room. */
@@ -161,11 +163,13 @@ class CaptureController(
     override fun onCameraOpened(calibration: CameraCalibration, clock: CameraClock) {
         val message = "Left passthrough camera ${calibration.cameraId}, ${calibration.streamWidth}×${calibration.streamHeight} YUV_420_888"
         camera = CameraState(message, calibration, clock)
+        rescan.clear()
         Log.i(TAG, "opened: $message; timestamps ${clock.label}; lens pose reported=${calibration.hasLensPose}")
     }
 
     override fun onCameraClosed(error: String?) {
         camera = CameraState(error ?: "Camera closed", error = error != null)
+        rescan.clear()
         preview = null
         if (error != null) Log.w(TAG, error)
     }
@@ -279,6 +283,7 @@ class CaptureController(
         val generation = ++captureGeneration
         sceneGraph.begin(generation)
         trail.begin(generation)
+        rescan.clear()
         synchronized(sweepLock) { sweep = CaptureSweep() }
         visionGate.reset()
         preview = null
@@ -339,6 +344,7 @@ class CaptureController(
         hands.clear()
         sceneGraph.stop()
         trail.stop()
+        rescan.clear()
         datasetThread.execute(::closeDataset)
     }
 
@@ -490,9 +496,10 @@ class CaptureController(
             return
         }
         // Keep the exposure metadata only. Do not retain a YUV frame while waiting for HTTP.
-        val timeMs = frame.realtimeNs / 1e6
+        val exposureNs = frame.realtimeNs
+        val timeMs = exposureNs / 1e6
         val queued = uploader.offer(jpeg, onAcknowledged = {
-            creditView(generation, cal, cameraInScene, epoch, timeMs, intrinsics)
+            creditView(generation, cal, cameraInScene, epoch, exposureNs, intrinsics)
         }) { index ->
             KeyframeMeta(
                 index = index,
@@ -533,11 +540,12 @@ class CaptureController(
 
     // A late reply must never advance a new walk, a reopened camera or a new tracking frame.
     private fun creditView(
-        generation: Int, cal: CameraCalibration, pose: RigidPose, epoch: Int, timeMs: Double, lens: PinholeIntrinsics?,
+        generation: Int, cal: CameraCalibration, pose: RigidPose, epoch: Int, exposureNs: Long, lens: PinholeIntrinsics?,
     ) {
         synchronized(sweepLock) {
             if (generation != captureGeneration || calibration !== cal || epoch != epochs.current()) return
-            sweep = sweep.including(pose, epoch, timeMs, lens)
+            sweep = sweep.including(pose, epoch, exposureNs / 1e6, lens)
+            if (capturing && cal.hasLensPose && lens != null) rescan.accept(exposureNs, epoch, pose, lens)
         }
     }
 
@@ -552,7 +560,7 @@ class CaptureController(
                 val epoch = stableEpoch(frame.realtimeNs) ?: return
                 val camera = CoordinateConversions.cameraPoseInScene(head, current.lens.headFromCamera)
                 val intrinsics = current.lens.intrinsicsAt(frame)
-                creditView(current.generation, current.lens, camera, epoch, frame.realtimeNs / 1e6, intrinsics)
+                creditView(current.generation, current.lens, camera, epoch, frame.realtimeNs, intrinsics)
                 trail.accept(current.generation, frame.realtimeNs, epoch, camera, intrinsics, emptyList(), current.lens.hasLensPose)
             }
         } catch (e: IOException) {

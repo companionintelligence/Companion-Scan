@@ -49,6 +49,7 @@ import com.companionintelligence.scan.quest.scene.RoomSummary
 import com.companionintelligence.scan.quest.scene.RoomWalk
 import com.companionintelligence.scan.quest.scene.SceneFocus
 import com.companionintelligence.scan.quest.scene.SceneQuestion
+import com.companionintelligence.scan.quest.scene.rescanCommand
 import com.companionintelligence.scan.quest.scene.SpeechIssue
 import com.companionintelligence.scan.quest.scene.SyncMarks
 import com.companionintelligence.scan.quest.upload.CompanionReply
@@ -110,6 +111,8 @@ class ControlPanel(
         fun onCancelVoice() {}
         fun onDictate(ready: () -> Unit, done: (String?, SpeechIssue?) -> Unit) = done(null, null)
         fun onAskCompanion(question: String, done: (CompanionReply) -> Unit) = done(CompanionReply("Unavailable", answered = false))
+        fun onLocalRescan(question: String) = CompanionReply("Guide unavailable.", answered = false)
+        fun hasPinnedRescan() = false
         fun onCancelCompanion() {}
         fun onClearCompanion() {}
         fun onPrepareReadback() {}
@@ -1015,6 +1018,7 @@ class ControlPanel(
         private var suggestedGuide = false
         private var find: String? = null
         private var localFind = false
+        private var localRescanReply = false
         private var counted: String? = null
         private var ideaTags: Set<String> = emptySet()
         private val draft = ui.field("", "Ask about this walk").apply {
@@ -1049,7 +1053,11 @@ class ControlPanel(
         }
         private val inventory = ui.button("Inventory", PanelIcon.APP) {
             val follow = answered && !guiding
-            draft.setText(if (follow) "What else should I check from your last answer?" else "What objects can you see?")
+            draft.setText(when {
+                actions.hasPinnedRescan() -> "Did you get it?"
+                follow -> "What else should I check from your last answer?"
+                else -> "What objects can you see?"
+            })
             if (follow) draft.selectAll() else draft.setSelection(0)
         }
         private val next = ui.button("Rescan", PanelIcon.CAMERA) {
@@ -1074,7 +1082,7 @@ class ControlPanel(
                     }
                 }
             } else {
-                draft.setText("What should I scan again and from which angle?")
+                draft.setText(if (sceneSelection != null) "Rescan selected" else "What should I scan again and from which angle?")
                 draft.setSelection(0)
             }
             update()
@@ -1097,7 +1105,8 @@ class ControlPanel(
         private val inspect = ui.button("Scene", PanelIcon.SHOW) { inspectLive() }
         private val guide = ui.button("Guide", PanelIcon.CAMERA) {
             stopReading()
-            guiding = !guiding
+            if (actions.hasPinnedRescan()) result(actions.onLocalRescan("Stop guiding").text, localRescan = true)
+            else guiding = !guiding
             scroll.scrollTo(0, 0)
             update()
         }
@@ -1144,11 +1153,13 @@ class ControlPanel(
             readFailed = false
         }
 
-        private fun result(text: String, kind: String? = null, suggestGuide: Boolean = false) {
+        private fun result(text: String, kind: String? = null, suggestGuide: Boolean = false,
+                           localRescan: Boolean = false) {
             stopReading()
             dictationNotice = null
             answered = false
             response = text
+            localRescanReply = localRescan
             find = kind
             localFind = false
             guiding = false
@@ -1205,6 +1216,7 @@ class ControlPanel(
                         draft.setText(text)
                         draft.setSelection(0)
                         if (text.length > draft.length()) result("Draft shortened to 240 characters. Check it before sending.")
+                        else if (rescanCommand(text) != null) result("")
                         else if (!localFind) result("Check the words before sending.")
                     } else dictationNotice = issue?.let { "${it.message} Type a question or try Ideas." }
                         ?: "No speech recognized. Try again or type a question."
@@ -1224,6 +1236,17 @@ class ControlPanel(
                 return
             }
             val text = draft.text.toString().trim()
+            if (!listening && last?.scanning == true && rescanCommand(text) != null) {
+                revision++
+                stopReading()
+                draft.clearFocus()
+                val local = actions.onLocalRescan(text)
+                draft.text.clear()
+                result(local.text, localRescan = true)
+                answered = local.answered && actions.hasPinnedRescan()
+                update()
+                return
+            }
             if (text.isEmpty() || listening || last?.scene?.canAsk != true) return
             val turn = ++revision
             waiting = true
@@ -1295,7 +1318,9 @@ class ControlPanel(
             val follow = answered && !guiding
             val prompt = if (follow) "Ask a follow-up" else "Ask about this walk"
             if (draft.hint != prompt) draft.hint = prompt
-            inventory.set(if (follow) "Follow up" else "Inventory",
+            val pinned = actions.hasPinnedRescan()
+            val local = s.scanning && rescanCommand(draft.text.toString()) != null
+            inventory.set(if (pinned) "Check view" else if (follow) "Follow up" else "Inventory",
                 if (follow) PanelIcon.COMPANION else PanelIcon.APP, ButtonFill.NORMAL)
             when {
                 reading -> next.set("Stop voice", PanelIcon.STOP, ButtonFill.NORMAL)
@@ -1314,8 +1339,9 @@ class ControlPanel(
                 else -> "Dictate"
             }, if (listening) PanelIcon.CLOSE else PanelIcon.RECORD, ButtonFill.NORMAL)
             voice.isEnabled = listening || (!waiting && scene.voiceAvailable && (idle || scene.voicePermitted))
-            send.isEnabled = waiting || (free && scene.canAsk && draft.text.isNotBlank())
+            send.isEnabled = waiting || (free && (local || scene.canAsk) && draft.text.isNotBlank())
             if (waiting) send.set("Cancel", PanelIcon.CLOSE, ButtonFill.NORMAL)
+            else if (local) send.set("Ask locally", PanelIcon.COMPANION, ButtonFill.PRIMARY)
             else send.set("Send", PanelIcon.UPLOAD, if (find != null || suggestedGuide) ButtonFill.NORMAL else ButtonFill.PRIMARY)
             val items = liveFrame()?.objects.orEmpty()
             val hasTags = items.any { NanoDet.knownKind(it.kind) != null }
@@ -1329,6 +1355,7 @@ class ControlPanel(
                 if (matches.isNotEmpty() && (!needsView || guiding)) ButtonFill.PRIMARY else ButtonFill.NORMAL)
             guide.isEnabled = free && s.scanning
             guide.set(when {
+                pinned -> "Stop guide"
                 guiding -> "Close guide"
                 suggestedGuide -> "Guide rescan"
                 else -> "Guide"
@@ -1337,6 +1364,9 @@ class ControlPanel(
             set(hint, when {
                 listening && !micReady -> "Preparing offline dictation… Tap Cancel mic to stop."
                 listening -> "Listening on this headset… Tap Cancel mic to stop."
+                local -> "Ask locally keeps this request on the headset."
+                pinned && draft.text.isBlank() && !reading -> "Tap Check view for progress. Stop guide keeps the scan running."
+                localRescanReply && !reading -> "This request stayed on the headset."
                 !scene.canAsk && s.scanning && !hasTags -> "Send unavailable. Guide works on this headset."
                 !scene.canAsk && s.scanning -> "Send unavailable. Count tag and Guide work on this headset."
                 !scene.canAsk -> "Start a signed-in scan to send questions. The guide stays on this headset."
@@ -1370,6 +1400,7 @@ class ControlPanel(
             } else response.ifEmpty {
                 if (idle && !scene.voiceAvailable) "No offline dictation on this headset. Type a question or try Ideas during a walk."
                 else if (idle) "Choose a question during a walk. Set up local dictation here before starting."
+                else if (local) "Check the words, then tap Ask locally."
                 else if (scene.canAsk && draft.text.isNotBlank()) "Check your question, then tap Send."
                 else if (s.scanning && scene.viewer == null) "Pause and look around until tracking returns."
                 else if (!hasTags && scene.canAsk) "No live tags yet. Try Ideas or tap Guide to check coverage."

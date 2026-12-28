@@ -27,6 +27,9 @@ import com.companionintelligence.scan.quest.scene.RoomMesh
 import com.companionintelligence.scan.quest.scene.RoomPlane
 import com.companionintelligence.scan.quest.scene.RoomRecovery
 import com.companionintelligence.scan.quest.scene.SceneQuestion
+import com.companionintelligence.scan.quest.scene.PinnedRescan
+import com.companionintelligence.scan.quest.scene.SceneAnchor
+import com.companionintelligence.scan.quest.scene.rescanCommand
 import com.companionintelligence.scan.quest.scene.SpeechIssue
 import com.companionintelligence.scan.quest.scene.SyncMarks
 import com.companionintelligence.scan.quest.upload.CompanionReply
@@ -2607,6 +2610,90 @@ class ControlPanelScreensTest {
         press(root, "Count tag")
         press(root, "Find laptop")
         assertEquals(listOf("scene 3 2"), calls)
+    }
+
+    @Test
+    fun companionRescanStaysLocalWithoutSignInAndStopLeavesCaptureRunning() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val guide = PinnedRescan()
+        val first = SceneAnchor(11L, "cabinet", 1f, true, Vec3.Z * 2.0, Quat.IDENTITY, Vec3.X)
+        val boxes = listOf(first, first.copy(id = 12L, center = Vec3(.5, 0.0, 2.0)))
+        var selectedId = first.id
+        val actions = object : ControlPanel.Actions by Recorder(calls) {
+            override fun hasPinnedRescan() = guide.active
+            override fun onClearCompanion() = guide.clear()
+            override fun onLocalRescan(question: String): CompanionReply =
+                guide.answer(requireNotNull(rescanCommand(question)), 100L, 0, RigidPose.IDENTITY, selectedId, boxes, emptyList())
+        }
+        val panel = ControlPanel(actions)
+        val root = panel.build(c, settings(c))
+        val scene = ControlPanel.Scene(viewer = RigidPose.IDENTITY, sessionId = "kitchen", canAsk = false)
+        val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene)
+        panel.render(live)
+        panel.setSceneSelectionFromGaze(first.id.toString())
+        press(root, "Ask")
+        press(root, "Rescan")
+        assertFalse(guide.active)
+        press(root, "Ask locally")
+        assertTrue(guide.active)
+        companionSnapshot(root, "quest-pin")
+        guide.accept(120L, 0, RigidPose(Vec3.X * .35, Quat.IDENTITY),
+            PinholeIntrinsics(500.0, 500.0, 500.0, 250.0, 1000, 500))
+        press(root, "Check view")
+        press(root, "Ask locally")
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Photo saved") && it.text.contains("unverified") })
+        companionSnapshot(root, "quest-checked")
+        panel.render(live.copy(scene = scene.copy(canRead = true)))
+        selectedId = boxes.last().id
+        panel.setSceneSelectionFromGaze(selectedId.toString())
+        shown<EditText>(root).single().setText("Did you get this one?")
+        press(root, "Ask locally")
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("different target") })
+        assertFalse(shown<android.widget.TextView>(root).any { it.text.contains("Photo saved") })
+        assertTrue(button(root, "Rescan").isEnabled)
+        companionSnapshot(root, "quest-other-cabinet")
+        press(root, "Stop guide")
+        assertFalse(guide.active)
+        assertTrue(button(root, "Stop & save").isEnabled)
+        assertTrue(calls.isEmpty())
+        companionSnapshot(root, "quest-stopped")
+        panel.render(live.copy(scene = scene.copy(canAsk = true, canRead = true)))
+        val draft = shown<EditText>(root).single()
+        draft.setText("Rescan, please, my fixture-label")
+        press(root, "Ask locally")
+        assertFalse(guide.active)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Select one box") })
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("stayed on the headset") })
+        assertFalse(shown<android.widget.TextView>(root).any { it.text.contains("fixture-label") })
+        companionSnapshot(root, "quest-clarify")
+        draft.setText("Can you please rescan the cabinet?")
+        assertFalse(shown<android.widget.TextView>(root).any { it.text.contains("tap Send") })
+        companionSnapshot(root, "quest-spoken")
+        press(root, "Ask locally")
+        assertTrue(guide.active)
+        draft.setText("How about now?")
+        press(root, "Ask locally")
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Pause for a photo") })
+        selectedId = first.id
+        panel.setSceneSelectionFromGaze(selectedId.toString())
+        draft.setText("Did you get this cabinet?")
+        press(root, "Ask locally")
+        assertTrue(button(root, "Rescan").isEnabled)
+        press(root, "Rescan")
+        assertEquals("Rescan selected", draft.text.toString())
+        press(root, "Ask locally")
+        assertTrue(guide.active)
+        draft.setText("Stop guiding me")
+        press(root, "Ask locally")
+        assertFalse(guide.active)
+        assertTrue(button(root, "Stop & save").isEnabled)
+        draft.setText("Rescan selected")
+        press(root, "Ask locally")
+        assertTrue(guide.active)
+        panel.render(live.copy(scene = scene.copy(canAsk = true, askEpoch = 1)))
+        assertFalse(guide.active)
+        assertTrue(calls.isEmpty())
     }
 
     @Test
