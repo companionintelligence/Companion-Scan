@@ -128,6 +128,18 @@ test('cancelled receive and dispatch cannot create files or trigger local fallba
   assert.deepEqual(await readdir(root), [])
 })
 
+test('cancellation during packet preparation stops before inspecting further input files', async t => {
+  const root = await scratch(t)
+  const path = join(root, frame.name)
+  await writeFile(path, 'abc')
+  const control = new AbortController()
+  const pending = preparePacket('colmap', 'inputs', {}, [
+    { name: frame.name, path }, { name: 'kf-2.jpg', path: join(root, 'missing') },
+  ], control.signal)
+  control.abort()
+  await assert.rejects(pending, { name: 'AbortError' })
+})
+
 const worker = { name: 'worker-1', ip: '100.64.0.1', stages: ['brush', 'colmap'] }
 test('only distinct named workers in the Tailscale IPv4 range and supported stages enter the roster', () => {
   const last = { ...worker, name: 'worker-2', ip: '100.127.255.254' }
@@ -153,12 +165,15 @@ test('dispatch probes readiness before sending, accepts a framed response and co
   const sent: Buffer[] = []
   const result = { ...input, stage: 'brush', files: [{ name: 'splat_20.ply', size: 3 }] }
   let ready = false, fail = false
+  let afterProbe: AbortController | undefined
   t.mock.method(https, 'request', (opts: https.RequestOptions, callback?: (res: Readable) => void) => {
     calls.push(opts)
     const req = new Writable({ write(chunk, _, done) { sent.push(chunk); done() } })
     req.once('finish', () => {
-      if (callback) callback(Object.assign(Readable.from([]), { statusCode: ready ? 204 : 503 }))
-      else req.emit('response', Object.assign(Readable.from([wire(result, 'ply')]), { statusCode: fail ? 500 : 200 }))
+      if (callback) {
+        callback(Object.assign(Readable.from([]), { statusCode: ready ? 204 : 503 }))
+        afterProbe?.abort()
+      } else req.emit('response', Object.assign(Readable.from([wire(result, 'ply')]), { statusCode: fail ? 500 : 200 }))
     })
     return req
   })
@@ -171,6 +186,13 @@ test('dispatch probes readiness before sending, accepts a framed response and co
   assert.deepEqual(calls.map((c) => c.path), ['/ready'])
   assert.equal(sent.length, 0)
   ready = true
+  // A caller can leave after the probe succeeds but before dispatch resumes.
+  // Nothing should open a new upload, nor should the healthy worker be penalized.
+  afterProbe = new AbortController()
+  await assert.rejects(dispatch('brush', {}, sources, root, afterProbe.signal), { name: 'AbortError' })
+  assert.deepEqual(calls.map(c => c.path), ['/ready', '/ready'])
+  assert.equal(sent.length, 0)
+  afterProbe = undefined
   // A local packet error cannot penalize the peer or disable later jobs.
   assert.equal(await dispatch('brush', {}, [{ name: 'wrong.file', path: sources[0].path }], root), null)
   assert.equal(sent.length, 0)
@@ -182,16 +204,16 @@ test('dispatch probes readiness before sending, accepts a framed response and co
   assert.equal(logs.mock.callCount(), 1)
   assert.ok(logs.mock.calls[0].arguments.join(' ').includes('brush served by ' + worker.name))
   assert.equal(await readFile(join(root, 'splat_20.ply'), 'utf8'), 'ply')
-  assert.deepEqual(calls.map((c) => c.path), ['/ready', '/ready', '/ready', '/brush'])
-  assert.equal(calls[3].servername, worker.name + '.scan.internal')
-  assert.equal(calls[3].rejectUnauthorized, true)
-  assert.deepEqual(calls[3].headers, { 'Content-Type': 'application/octet-stream', 'Content-Length': Buffer.concat(sent).length })
+  assert.deepEqual(calls.map((c) => c.path), ['/ready', '/ready', '/ready', '/ready', '/brush'])
+  assert.equal(calls[4].servername, worker.name + '.scan.internal')
+  assert.equal(calls[4].rejectUnauthorized, true)
+  assert.deepEqual(calls[4].headers, { 'Content-Type': 'application/octet-stream', 'Content-Length': Buffer.concat(sent).length })
   await rm(join(root, 'splat_20.ply'))
   fail = true
   assert.equal(await submit(), null)
   await assert.rejects(readFile(join(root, 'splat_20.ply')), { code: 'ENOENT' })
   assert.equal(await submit(), null)
-  assert.equal(calls.length, 6)
+  assert.equal(calls.length, 7)
 })
 
 test('unconfigured dispatch stays local and a configured single GPU serializes fallback after failure and cancellation', async (t) => {
