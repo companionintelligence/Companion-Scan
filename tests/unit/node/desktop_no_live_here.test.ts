@@ -1,8 +1,8 @@
 /**
  * A computer's browser that has said "Live scanning isn't available here" is held to it for the rest of the visit
  * (src/main.ts, NO_LIVE_HERE_SESSION_KEY). That page goes back to Home by loading the page again, so the mark lives in
- * sessionStorage. The next load reads it after the device probe: Home then pins Use a tripod and sets Whole home and
- * Object apart, as on a phone whose walk failed. A phone or headset is never marked: a slow start there can work on a
+ * sessionStorage. The next load reads it as the page loads and again after the device probe: Home then pins Use a
+ * tripod and sets Whole home and Object apart, as on a phone whose walk failed. A phone or headset is never marked: a slow start there can work on a
  * second try (#719).
  *
  * main() touches the DOM when it loads, so node cannot import main.ts. As in wp-14-scanner-ui-boot.test.ts, the pieces
@@ -110,6 +110,31 @@ test('the next load holds Home to it after the probe, as a phone whose walk fail
   const probed = deviceFromProbe({ secureContext: true, xr8Loaded: true, webxrApi: true, immersiveArAdvertised: false })
   assert.equal(live(probed), true)
   assert.equal(live(withoutLiveCapture(probed)), false)
+})
+
+test('a marked tab is held from the first moment Scan a room could be tapped, not only once the probe has run', () => {
+  // Section 0 enables Scan a room seconds before section 3b probes. A tap in between would end on the same page again.
+  const rule = /\n  const heldAtBoot = ([^\n]+)\n  if \(heldAtBoot\) setStartButtonState\('unavailable'\)\n/.exec(mainBody)?.[1]
+  assert.ok(rule, 'section 0 holds a marked tab')
+  // In the same task as the button is made ready, so no tap lands between the two.
+  const ready = mainBody.indexOf("if (!desktopApp) setStartButtonState('ready')")
+  const between = mainBody.slice(ready, mainBody.indexOf('const heldAtBoot = '))
+  assert.ok(ready > 0 && between.length > 0, 'right after Scan a room is made ready')
+  assert.doesNotMatch(between, /\bawait\b|\.then\(/)
+  assert.ok(mainBody.indexOf('const heldAtBoot = ') < mainBody.indexOf('// ── 1. Store'), 'before the boot has anything to wait for')
+  const held = new Function('desktopApp', 'openFirst', 'isComputerBrowser', 'document', 'noLiveHereSaid', `return ${rule}`) as
+    (desktopApp: boolean, openFirst: { open: string } | null, check: typeof isComputerBrowser, doc: Document, said: () => boolean) => boolean
+  const page = (userAgent: string, maxTouchPoints = 0) => ({ defaultView: { navigator: { userAgent, maxTouchPoints } } }) as unknown as Document
+  assert.equal(held(false, null, isComputerBrowser, page(LINUX_CHROME), () => true), true, 'a computer whose tab is marked')
+  assert.equal(held(false, null, isComputerBrowser, page(LINUX_CHROME), () => false), false, 'a computer whose tab is not')
+  assert.equal(held(false, { open: 'walk' }, isComputerBrowser, page(LINUX_CHROME), () => true), false, 'Try again still walks')
+  assert.equal(held(false, { open: 'tripod' }, isComputerBrowser, page(LINUX_CHROME), () => true), true, 'Tripod asked for')
+  assert.equal(held(false, null, isComputerBrowser, page(ANDROID_PHONE, 5), () => true), false, 'a phone')
+  assert.equal(held(true, null, isComputerBrowser, page(LINUX_CHROME), () => true), false, 'the desktop app keeps its own state')
+
+  // The probe has the last word: a browser that offers an immersive-ar session after all gets Scan a room back.
+  const probed = mainBody.indexOf("if (computerBrowser && !startPressed && noLiveHereSaid()) setStartButtonState('unavailable')")
+  assert.match(mainBody.slice(probed), /^[^\n]+\n(?:    \/\/[^\n]*\n)*    else if \(heldAtBoot\) setStartButtonState\('ready'\)\n/)
 })
 
 test('a walk that tracks after all forgets the mark', () => {

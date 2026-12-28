@@ -699,6 +699,12 @@ async function main() {
   if (!desktopApp) setStartButtonState('ready')
   // The phone apps say how long that took, for device row N-01 (src/shared/launch-timing.ts).
   if (isNativeShell() && !desktopApp) logLaunchTiming()
+  // A computer's tab that has said "Live scanning isn't available here" is held from here, in the same task that made
+  // the button ready, not only from section 3b. The boot takes seconds before it probes. A tap in that time would start
+  // the walk that ends on that page again. Only such a computer writes the mark, so its user agent is enough to read it
+  // by; section 3b settles it with the probe. A walk the address asked for (Try again, Scan again) still goes on.
+  const heldAtBoot = !desktopApp && openFirst?.open !== 'walk' && isComputerBrowser(document) && noLiveHereSaid()
+  if (heldAtBoot) setStartButtonState('unavailable')
   // Keep a linked Place only after the normal access check. Never use raw link IDs
   // as destinations. The start still runs inside the tap, so beginArSession's
   // motion request is still in its gesture and the camera is asked for when AR starts, before ARCore's depth check (#383).
@@ -1861,9 +1867,12 @@ async function main() {
     setCaptureDevice(deviceFromProbe(probeEnv))
     // A computer that has said "Live scanning isn't available here" in this tab is held to it, as a phone whose walk
     // failed is: Home pins Use a tripod and sets Whole home and Object apart. That page went back to Home by loading the
-    // page again, so the mark is read here, after the probe it overrules. A phone or headset is not held to it, since a
-    // slow start there can work on a second try. A walk the address asked for (Try again, Scan again) still goes on.
+    // page again, so the mark is read as the page loads (section 0) and again here, after the probe it overrules. A
+    // phone or headset is not held to it, since a slow start there can work on a second try. A walk the address asked
+    // for (Try again, Scan again) still goes on.
     if (computerBrowser && !startPressed && noLiveHereSaid()) setStartButtonState('unavailable')
+    // Held at boot (section 0) by the user agent alone but not by the probe: Scan a room is offered after all.
+    else if (heldAtBoot) setStartButtonState('ready')
   }
   // The start screen now says what the probe found. Onboarding opens before the probe (F-14), so for that moment the
   // screen reads every path as unknown; a test that measures the screen waits for this marker to read it settled.
