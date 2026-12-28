@@ -24,6 +24,7 @@ import {
   backoffMs,
   createScanOutbox,
   nextRecord,
+  rowArea,
   rowPlace,
   rowRoom,
   scanOutboxStateText,
@@ -1170,13 +1171,30 @@ test('a kept scan names its Place, so it counts for that Place while it waits ev
   const none = harness({ online: false })
   await none.outbox.capture(scan('b'))
   assert.equal('projectId' in (await none.outbox.list())[0]!, false, 'a scan saved into no Place names none')
+  assert.equal('areaId' in (await none.outbox.list())[0]!, false, 'a scan saved into no room names none')
 })
 
-test('the export names the scan entry\'s Place on the row and Home counts a waiting scan by rowPlace', () => {
-  assert.match(readFileSync(join(ROOT, 'src/export/gltf.ts'), 'utf8'), /\.\.\.\(scanEntry\?\.projectId \? \{ projectId: scanEntry\.projectId \} : \{\}\),\n\s*body: \{/)
+test('a kept scan walked into a room its place has names that room, so Home shows it waiting there with no scan entry', async () => {
+  const h = harness({ online: false })
+  await h.outbox.capture(scan('a', { projectId: 'garage', areaId: 'area-bench', scanKey: 'entry-never-kept' }))
+  const [kept] = await h.outbox.list()
+  assert.equal(kept!.areaId, 'area-bench')
+  assert.equal(rowArea(kept!, null), 'area-bench')
+  // A scan entry the phone kept still says which room the scan is in.
+  assert.equal(rowArea(kept!, { areaId: 'area-loft' }), 'area-loft')
+  assert.equal(rowArea(kept!, { areaId: null }), null)
+  // The room a scan brings, or the one its place answered with, comes first.
+  assert.equal(rowArea(row({ newRoom: STUDY, areaId: 'area-bench' }), { areaId: 'area-loft' }), 'area-study')
+  assert.equal(rowArea(row({ newRoom: STUDY, filedIn: null }), null), null)
+  // A row an older build wrote names no room of its own.
+  assert.equal(rowArea(row(), null), null)
+})
+
+test('the export names the scan entry\'s Place and room on the row and Home counts a waiting scan by rowPlace and rowArea', () => {
+  assert.match(readFileSync(join(ROOT, 'src/export/gltf.ts'), 'utf8'), /\.\.\.\(scanEntry\?\.projectId \? \{ projectId: scanEntry\.projectId \} : \{\}\),\n\s*\.\.\.\(scanEntry\?\.areaId \? \{ areaId: scanEntry\.areaId \} : \{\}\),\n\s*body: \{/)
   const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8')
   const unsent = main.slice(main.indexOf('\nasync function unsentScans('), main.indexOf('\n}\n', main.indexOf('\nasync function unsentScans(')))
-  assert.match(unsent, /return \{ projectId: rowPlace\(row, entry\), areaId:/)
+  assert.match(unsent, /return \{ projectId: rowPlace\(row, entry\), areaId: rowArea\(row, entry\),/)
 })
 
 test('a row is filed once, while it is being sent and only when it brings a room', () => {

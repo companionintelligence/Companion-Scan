@@ -114,6 +114,8 @@ export interface ScanOutboxRecord {
   newRoom?: NewRoom
   /** The Place the scan is saved into (CapturedScan.projectId). Absent for none and on a row an older build wrote. */
   projectId?: string
+  /** The room the scan is saved into (CapturedScan.areaId). Absent for none and on a row an older build wrote. */
+  areaId?: string
   /**
    * The room the scan is filed in, once the place has answered for `newRoom`: that one, the place's own room of the same
    * name, or null for none. Absent until then. Set before the scan is first sent, so every try sends the same bytes.
@@ -308,6 +310,17 @@ export function rowPlace(row: Pick<ScanOutboxRecord, 'projectId' | 'newRoom'>, e
   return row.projectId ?? row.newRoom?.projectId ?? null
 }
 
+/**
+ * The room a kept scan is in: the one its place answered with or the one it brings (rowRoom), else its scan entry's when
+ * the phone kept one, else the one the row was captured with. Null for none.
+ */
+export function rowArea(row: Pick<ScanOutboxRecord, 'newRoom' | 'filedIn' | 'areaId'>, entry: { areaId?: string | null } | null): string | null {
+  const room = rowRoom(row)
+  if (room !== undefined) return room
+  if (entry) return entry.areaId ?? null
+  return row.areaId ?? null
+}
+
 /** The rooms that go to the server with a scan this phone still holds. */
 export function waitingRoomsOf(rows: readonly ScanOutboxRecord[]): NewRoom[] {
   return rows.flatMap((row) => (row.newRoom && row.state !== 'synced' && rowRoom(row) === row.newRoom.area.areaId ? [row.newRoom] : []))
@@ -360,6 +373,8 @@ export interface CapturedScan {
    * waits even when the phone kept no scan entry for it (a Places store that couldn't be opened keeps none).
    */
   projectId?: string
+  /** The room the scan is saved into, as its sidecar names it. Kept on the row for the same reason as `projectId`. */
+  areaId?: string
   body: ScanBody
   /**
    * The bytes of this capture's own upload as they go (Finish's progress bar, src/ui/fp/finish-sheet.ts): only the try
@@ -758,6 +773,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       ...(scan.syncPointRequested ? { syncPointRequested: true } : {}),
       ...(scan.newRoom ? { newRoom: { projectId: scan.newRoom.projectId, area: { ...scan.newRoom.area } } } : {}),
       ...(scan.projectId ? { projectId: scan.projectId } : {}),
+      ...(scan.areaId ? { areaId: scan.areaId } : {}),
       uploadKey,
       state: online ? 'queued' : 'local',
       attempts: 0,
