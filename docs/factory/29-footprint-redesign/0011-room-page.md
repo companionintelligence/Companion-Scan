@@ -44,7 +44,9 @@ the tap opens the editor on the room's newest scan (`openEditorOn`, `src/main.ts
 - **Look around in 3D** (primary) opens the editor on the room's newest scan, as the tap did. It is not there offline,
   as on Home. Add a thing, Place it, Line up and a scan's Open open the editor too, so offline they are left out. A
   signed-out page, which couldn't read the room either, leaves them out until Sign in
-  (`tests/unit/node/footprint_upload.test.ts`). **Scan again**
+  (`tests/unit/node/footprint_upload.test.ts`). While the phone is online the can't-reach line has Home's Try again,
+  which reads the server again, so they come back once it answers without leaving the page
+  (`tests/unit/node/footprint_hub_login.test.ts`). **Scan again**
   (secondary, footprints icon) starts a walk in the place with Finish's Room name filled with this room's name, so the
   scan saves into it (0009).
 - **Things** come from the place's inventory (`GET /worlds/:slug/inventory`, `server/inventory.ts`), the rows one of

@@ -13,7 +13,7 @@ import { ROOM_THINGS_SHOWN } from '../../project/room-model.ts'
 import { planRoom, type RoomTiles } from '../../project/room-plan.ts'
 import type { LucideName } from '../icons.ts'
 import type { BackStack } from './back-stack.ts'
-import { fpButton } from './button.ts'
+import { fpButton, setButtonBusy } from './button.ts'
 import { confirmSheet } from './confirm.ts'
 import { h, iconEl } from './dom.ts'
 import { drawFootprint } from './footprint.ts'
@@ -58,6 +58,11 @@ export interface RoomPageView {
   serverName: string
   /** The place's world couldn't be read: the page shows what it knows by name. `sign-in`: the server asks for one first. */
   offline: boolean | 'sign-in'
+  /**
+   * The phone is online, so while the page can't read the room its server is away and Try again asks it again, as Home's
+   * card's Try again does. Offline the network coming back reads it again.
+   */
+  canTryAgain: boolean
   /** The inventory is being read. */
   thingsLoading: boolean
   canEdit: boolean
@@ -71,6 +76,8 @@ export type { ThingAnswer } from './thing-rows.ts'
 export interface RoomPageHandlers {
   /** Signs in again at the server, which asks for it before it says what the room holds. */
   signIn(): void
+  /** Reads the server again as Home's card's Try again does, then draws the page with what it answers. */
+  tryAgain(): Promise<void>
   lookAround(): void
   /** Share Home, opened on this room (A29). */
   share(): void
@@ -336,7 +343,11 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     if (model.room.waiting > 0) news.push(h(doc, 'span', '', {}, [waitingNews(view.serverName)]))
     if (view.offline === true) news.push(h(doc, 'span', '', {}, [cantRead(view.serverName, model.things !== null)]))
     if (news.length) {
-      parts.push(h(doc, 'p', 'fp-room-news', { id: 'room-page-news', role: 'status' }, [iconEl(doc, 'info'), h(doc, 'span', 'fp-room-news-lines', {}, news)]))
+      parts.push(h(doc, 'p', 'fp-room-news', { id: 'room-page-news', role: 'status' }, [
+        iconEl(doc, 'info'),
+        h(doc, 'span', 'fp-room-news-lines', {}, news),
+        view.offline === true && view.canTryAgain ? tryAgain() : null,
+      ]))
     }
     /** A warning with the button that settles it, or only the words while that button can't work. */
     const warn = (id: string, words: string, button: { id: string, label: string, run: () => void } | null): void => {
@@ -377,6 +388,19 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     const again = keyed(fpButton(doc, { label: ROOM_COPY.scanAgain, kind, icon: 'footprints', block: true, onClick: () => handlers.scanAgain() }), 'again')
     again.id = 'room-page-scan-again'
     return again
+  }
+  /** The can't-reach line's Try again: Home's, so the ways into the 3D view come back once the server answers. */
+  const tryAgain = (): HTMLButtonElement => {
+    const button = keyed(smallButton(doc, SERVER_PROBLEM_COPY.tryAgain, () => {
+      void run('try-again', async () => {
+        // A read that throws leaves the page as it was, with Try again to press again.
+        await handlers.tryAgain().catch((error: unknown) => { console.warn('[room-page] Try again failed', error) })
+        return null
+      })
+    }), 'try-again')
+    button.id = 'room-page-try-again'
+    if (busy.has('try-again')) setButtonBusy(doc, button, SERVER_PROBLEM_COPY.trying)
+    return button
   }
   /** Whether the room has something to look at in 3D: one made from pictures has nothing until its shape is built. */
   const hasShape = (): boolean => !view.model.fromPictures || view.model.lead?.built === true

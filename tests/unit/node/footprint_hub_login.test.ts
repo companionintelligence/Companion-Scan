@@ -34,6 +34,7 @@ import { refreshAccountState } from '../../../src/ui/account-chip.ts'
 import { ADDRESS_COPY, openAddressSheet, openFirstRun } from '../../../src/ui/fp/first-run.ts'
 import { createHomeScreen, type HomeScreen } from '../../../src/ui/fp/home-screen.ts'
 import type { Home } from '../../../src/ui/fp/home.ts'
+import { SERVER_PROBLEM_COPY } from '../../../src/ui/fp/problem-copy.ts'
 import { cantRead } from '../../../src/ui/fp/room-copy.ts'
 import { openSettingsScreen, signInAgain } from '../../../src/ui/fp/settings-screen.ts'
 import { accessSignIn, cantReach } from '../../../src/ui/fp/share-copy.ts'
@@ -643,6 +644,9 @@ const homeOver = (doc: FakeDocument): HomeScreen => {
   return screen
 }
 
+/** Home's place and its world with Hall's walk, behind the Hub's login. */
+const homeScan = (): Scan => standInScan(false, { '/projects': () => Response.json([HOME]), [`/projects/${HOME.projectId}/world`]: () => Response.json(HOME_WORLD) })
+
 /** The room's page, as Home opens it once it has read the server. */
 async function openRoom(doc: FakeDocument): Promise<FakeElement> {
   const screen = homeOver(doc)
@@ -744,9 +748,7 @@ for (const app of APPS) {
       for (const fault of ENDED) {
         // Only an account whose fresh list still includes Home may reopen Hall. Signed in again, the server reads Hall: a
         // room it can't read has no way into the 3D view.
-        const scan = show === openRoom
-          ? standInScan(false, { '/projects': () => Response.json([HOME]), [`/projects/${HOME.projectId}/world`]: () => Response.json(HOME_WORLD) })
-          : undefined
+        const scan = show === openRoom ? homeScan() : undefined
         const doc = await until(fault, app, scan)
         const screen = await show(doc)
         assert.ok(screen.textContent.includes(ASKS), `${fault}: ${screen.textContent}`)
@@ -776,6 +778,23 @@ for (const app of APPS) {
       assert.deepEqual(world.strayed, [])
     })
   }
+
+  test(`${app}, a Hub with both defaults, a room's page: the server away and back, its Try again brings the ways into the 3D view back`, async () => {
+    const doc = await until('away', app, homeScan())
+    const page = await openRoom(doc)
+    assert.ok(page.textContent.includes(cantRead('scan')), page.textContent)
+    // Booleans, so a failure names no element: printing the fake page's tree would take the run down.
+    assert.equal(doc.getElementById('room-page-look') === null, true, 'no Look around in 3D while the server is away')
+    world.scanAway = false
+    await settle()
+    assert.equal(doc.getElementById('room-page-look') === null, true, 'the page asks the server again only when told to')
+    press(page, SERVER_PROBLEM_COPY.tryAgain)
+    await settle(() => doc.getElementById('room-page-look') !== null)
+    assert.equal((doc.getElementById('room-page-look') as unknown as HTMLButtonElement | null)?.disabled, false, 'Look around in 3D opens Hall')
+    assert.equal(page.textContent.includes(cantRead('scan').split('.')[0]!), false, 'and the server is not said to be away')
+    assert.equal(doc.getElementById('room-page-try-again') === null, true, 'with nothing left to try again')
+    assert.deepEqual(world.strayed, [])
+  })
 
   test(`${app}, a Hub with both defaults, Ask an AI: an assistant can't pass the login, signed in or not, and the server is there`, async () => {
     for (const fault of [null, ...ENDED]) {

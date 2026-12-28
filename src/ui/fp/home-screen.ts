@@ -356,6 +356,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       placeName: place.name,
       serverName: options.serverName(),
       offline: (offline || world === null) && (signedOut ? 'sign-in' : true),
+      canTryAgain: options.server().online,
       thingsLoading,
       canEdit: canEditPlace(place),
       photosOn: options.photosFor3d?.on() ?? false,
@@ -830,6 +831,8 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
         const problem = problemNow()
         options.signIn?.(problem?.kind === 'sign-in' && problem.redirected)
       },
+      // Home's card's Try again (tryServer in src/main.ts) is this refresh too.
+      tryAgain: () => refresh(),
       lookAround: () => options.openScan?.(place.projectId, lead()),
       share: () => options.share?.(place, lead(), canEditPlace(place)),
       scanAgain: () => {

@@ -9,6 +9,7 @@ import type { IngestAnswer, IngestRequest, SaveTarget } from '../../../src/captu
 import { roomModel, shapeOnly, type InventoryThing, type RoomModel } from '../../../src/project/room-model.ts'
 import { readServerStages } from '../../../src/shared/server-capabilities.ts'
 import { createBackStack } from '../../../src/ui/fp/back-stack.ts'
+import { SERVER_PROBLEM_COPY } from '../../../src/ui/fp/problem-copy.ts'
 import type { FilmCamera, FilmedVideo } from '../../../src/ui/fp/film-stage.ts'
 import { buildingShape, photoOf, ROOM_COPY, roomMeta, uploadLines } from '../../../src/ui/fp/room-copy.ts'
 import { openRoomPage, type RoomPageHandlers, type RoomPageView } from '../../../src/ui/fp/room-page.ts'
@@ -635,13 +636,13 @@ test("a scan made from pictures says what from and has something to open once th
   assert.equal(buildingShape('beta-red'), "Building the room's shape on beta-red.")
 })
 
-async function roomPage(view: Partial<RoomPageView> & { model: RoomModel }, photo: string | null = 'blob:photo') {
+async function roomPage(view: Partial<RoomPageView> & { model: RoomModel }, photo: string | null = 'blob:photo', more: Partial<RoomPageHandlers> = {}) {
   const fakeDoc = new FakeDocument()
   const asked: string[] = []
-  const handlers = new Proxy({ roomPhoto: async (id: string) => { asked.push(id); return photo } } as Partial<RoomPageHandlers>, {
+  const handlers = new Proxy({ roomPhoto: async (id: string) => { asked.push(id); return photo }, ...more } as Partial<RoomPageHandlers>, {
     get: (target, key) => (key in target ? target[key as keyof RoomPageHandlers] : () => {}),
   }) as RoomPageHandlers
-  const full: RoomPageView = { placeName: 'Home', serverName: 'beta-red', offline: false, thingsLoading: false, canEdit: true, photosOn: false, now: Date.parse('2026-12-14T22:00:00Z'), ...view }
+  const full: RoomPageView = { placeName: 'Home', serverName: 'beta-red', offline: false, canTryAgain: false, thingsLoading: false, canEdit: true, photosOn: false, now: Date.parse('2026-12-14T22:00:00Z'), ...view }
   const history = new FakeHistory()
   const page = openRoomPage(asDocument(fakeDoc), full, handlers, createBackStack(history, history))
   opened.push(page)
@@ -725,6 +726,34 @@ test('offline the page has no way into the 3D view, as Home has none; Scan again
   assert.equal(placeIt(signedOut).length, 0, 'no Place it signed out')
   assert.ok(signedOut.at('room-page-not-lined-up'), 'the line stays signed out')
   assert.equal(signedOut.at('room-page-line-up') === null, true, 'no Line up signed out')
+})
+
+test("the can't-reach line has Home's Try again while the phone is online, once at a time; none offline or signed out", async () => {
+  const room = model([scan('a', { status: 'ready' })])
+  let tries = 0
+  let answer = (): void => {}
+  const away = await roomPage({ model: room, offline: true, canTryAgain: true }, null, {
+    tryAgain: () => new Promise<void>((resolve) => { tries += 1; answer = resolve }),
+  })
+  const again = () => away.at('room-page-news')!.querySelector('#room-page-try-again')
+  assert.equal(again()?.textContent, SERVER_PROBLEM_COPY.tryAgain, "on the can't-reach line")
+  again()!.click()
+  await settle()
+  // Booleans, so a failure names no element: printing the fake page's tree would take the run down.
+  assert.equal(again()?.textContent === SERVER_PROBLEM_COPY.trying, true, 'it says so while it asks')
+  again()!.click()
+  await settle()
+  assert.equal(tries, 1, 'a second press waits for the first')
+  answer()
+  await settle()
+  await settle()
+  assert.equal(again()?.textContent === SERVER_PROBLEM_COPY.tryAgain, true, 'still away, it can be asked again')
+  const offline = await roomPage({ model: room, offline: true })
+  assert.equal(offline.at('room-page-try-again') === null, true, 'offline the network coming back reads it again')
+  const signedOut = await roomPage({ model: room, offline: 'sign-in', canTryAgain: true })
+  assert.equal(signedOut.at('room-page-try-again') === null, true, 'signed out the way back is Sign in')
+  const read = await roomPage({ model: room, canTryAgain: true })
+  assert.equal(read.at('room-page-try-again') === null, true, 'a room the page read has nothing to try again')
 })
 
 test('a tripod room with a distance keeps its plan, says what is being built and names nothing', async () => {
