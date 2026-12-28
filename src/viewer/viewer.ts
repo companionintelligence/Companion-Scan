@@ -8429,9 +8429,10 @@ function showEditSaveState(state: EditSaveState | 'idle'): void {
   if (!line) return
   if (state !== 'idle') droppedEdits = 0
   if (droppedEdits > 0) {
+    // initWorldScene's sayDroppedOnReload toasts this once, with its own count and words. A toast here would come
+    // after it and replace it, and come back on every later idle.
     line.textContent = droppedOnReload(droppedEdits)
     line.className = 'ed-saved is-error'
-    if (DESK_ON) say({ message: line.textContent, kind: 'err' })
     return
   }
   if (state === 'conflict') {

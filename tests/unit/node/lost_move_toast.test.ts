@@ -185,3 +185,35 @@ test('a scan\'s open Use yours / Keep theirs question, which the reload keeps, i
   assert.match(VIEWER, /\nfunction unsavedSettingCount\(\): number \{\n\s+return unsavedSettings\.size \+ scanQuestionCount\(\)\n\}/)
   assert.match(viewerFunction('scanQuestionCount'), /document\.querySelectorAll\('\.scan-details-form \[data-whose\]:not\(\[hidden\]\)'\)\.length/)
 })
+
+/** showEditSaveState from the source on the editor page (DESK_ON), with `dropped` changes a reload dropped. */
+function saveLine(dropped: number): { show: (state: string) => void, line: { textContent: string, className: string }, said: Toast[] } {
+  const said: Toast[] = []
+  const line = { textContent: '', className: '' }
+  const standIns: Record<string, unknown> = {
+    document: { getElementById: (id: string) => id === 'edit-save-status' ? line : null },
+    DESK_ON: true,
+    say: (toast: Toast) => said.push({ message: toast.message, kind: toast.kind }),
+    droppedOnReload,
+    editConflictNote: NOTE,
+    editSaves: { pendingCount: 0 },
+    notSavedCopy: () => 'Not saved yet. Trying again by itself.',
+  }
+  const show = new Function(...Object.keys(standIns), `let droppedEdits = ${dropped}
+    ${viewerFunction('showEditSaveState')}
+    return showEditSaveState`)(...Object.values(standIns)) as (state: string) => void
+  return { show, line, said }
+}
+
+test('the panel\'s line for a reload says what was dropped without a toast of its own, so the reload\'s toast is the one left', () => {
+  const { show, line, said } = saveLine(1)
+  show('idle')
+  assert.equal(line.textContent, '✕ 1 change was not saved before the Place reloaded.')
+  show('idle')
+  assert.deepEqual(said, [], 'sayDroppedOnReload has said it, with its own count and words')
+  // A save that lost to someone else's while the panel is up is still said in a toast as well as on the line.
+  const conflict = saveLine(0)
+  conflict.show('conflict')
+  assert.equal(conflict.line.textContent, `Not saved. ${NOTE}`)
+  assert.deepEqual(conflict.said, [{ message: `Not saved. ${NOTE}`, kind: 'err' }])
+})
