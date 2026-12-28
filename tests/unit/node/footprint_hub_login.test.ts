@@ -601,6 +601,11 @@ test('a browser whose session at the Hub has ended: Help and Check capture setup
 const APPS = ['android', 'ios', 'desktop'] as const
 const ASKS = 'scan asks you to sign in again.'
 const HOME = { projectId: 'p-home', name: 'Home', areas: [{ areaId: 'a-hall', name: 'Hall', kind: 'room' }] } as unknown as Project
+/** Home's world with one walk of Hall, as the server answers a place it lists: it builds the world on its first read. */
+const HOME_WORLD = {
+  worldId: 'project-p-home', projectId: 'p-home',
+  scans: [{ scanId: 'hall-1', filename: 'hall-1.glb', areaId: 'a-hall', capturedAt: '2026-12-14T21:20:00Z', status: 'ready' }],
+}
 
 /** Why nothing comes back from Scan: the app has no sign-in left, the Hub no longer takes the one it has, or Scan is away. */
 type Fault = 'gone' | 'stale' | 'away'
@@ -737,8 +742,11 @@ for (const app of APPS) {
   for (const { name, show, away, asks, then } of WITH_A_BUTTON) {
     test(`${app}, a Hub with both defaults, ${name}: it asks for a sign-in that works, and says that the server is away only when it is`, async () => {
       for (const fault of ENDED) {
-        // Only an account whose fresh list still includes Home may reopen Hall.
-        const scan = show === openRoom ? standInScan(false, { '/projects': () => Response.json([HOME]) }) : undefined
+        // Only an account whose fresh list still includes Home may reopen Hall. Signed in again, the server reads Hall: a
+        // room it can't read has no way into the 3D view.
+        const scan = show === openRoom
+          ? standInScan(false, { '/projects': () => Response.json([HOME]), [`/projects/${HOME.projectId}/world`]: () => Response.json(HOME_WORLD) })
+          : undefined
         const doc = await until(fault, app, scan)
         const screen = await show(doc)
         assert.ok(screen.textContent.includes(ASKS), `${fault}: ${screen.textContent}`)
@@ -756,6 +764,11 @@ for (const app of APPS) {
         await settle(() => doc.getElementById(asks) === null)
         assert.equal(doc.getElementById(asks), null, `${fault}: it asks no longer`)
         assert.ok(doc.getElementById(then), 'and goes on where it was')
+        if (show === openRoom) {
+          // Booleans, so a failure names no element: printing the fake page's tree would take the run down.
+          assert.equal((doc.getElementById(then) as unknown as HTMLButtonElement).disabled, false, `${fault}: Look around in 3D opens Hall`)
+          assert.equal(top(doc).textContent.includes(away.split('.')[0]!), false, `${fault}: and the server is not said to be away`)
+        }
       }
       const screen = await show(await until('away', app))
       assert.ok(screen.textContent.includes(away), screen.textContent)
