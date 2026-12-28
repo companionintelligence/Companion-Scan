@@ -129,6 +129,9 @@ export class Scene {
   private clay = new T.MeshStandardMaterial({ color: 0xcbd6d7, side: T.DoubleSide, flatShading: true })
   private wireframe = new T.MeshBasicMaterial({ color: 0x87cfc4, wireframe: true })
   private sun = new T.DirectionalLight(0xfff6ea, 1.6)
+  // Timeline isolation hides the model and its optional samples together,
+  // preserving each layer's visibility when the room returns.
+  private room = new T.Group()
   private trail = new T.Group()
   private active?: Track
   private marks = new T.Group()
@@ -166,7 +169,7 @@ export class Scene {
     })
     this.sun.position.set(3, 5, -2)
     this.sun.visible = false
-    this.scene.add(this.sun, this.trail)
+    this.scene.add(this.sun, this.room, this.trail)
     canvas.setAttribute('aria-label', 'Drag to orbit, scroll to zoom, or select an object')
     this.container.append(canvas)
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
@@ -305,9 +308,9 @@ export class Scene {
           o.material.sizeAttenuation = false
         } else if (o instanceof T.Mesh || o instanceof T.Line) o.visible = false
       })
-      this.scene.add(this.samples)
+      this.room.add(this.samples)
     }
-    this.scene.add(model)
+    this.room.add(model)
     this.resize()
   }
   showSamples(visible: boolean) {
@@ -329,7 +332,7 @@ export class Scene {
   // position between observations or a path between separately tracked IDs.
   track(track?: Track, index = 0, isolate = false) {
     if (!this.view) return
-    this.view.visible = !isolate
+    this.room.visible = !isolate
     this.marks.visible = !track
     if (track !== this.active) {
       free(this.trail)

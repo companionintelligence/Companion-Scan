@@ -151,7 +151,7 @@ test('reconstruction waits for the right job, opens its saved file and keeps it 
   expect(opened).toBe(3)
 })
 
-// A small glTF with three layers. Synthetic positions deliberately change
+// A small glTF with four layers. Synthetic positions deliberately change
 // frame and centre so the timeline tests do not need an installed tracker.
 function trackedRoom(status = 'completed') {
   const end = 20 + cloud.readUInt32LE(12)
@@ -186,7 +186,8 @@ function trackedRoom(status = 'completed') {
       },
     },
   )
-  gltf.scenes.push({ nodes: [1] }, { nodes: [2, 3] })
+  gltf.nodes.push({ mesh: 1 })
+  gltf.scenes.push({ nodes: [1] }, { nodes: [2, 3] }, { nodes: [4], extras: { derived: 'open3d-tsdf-v1' } })
   gltf.scene = 1
   gltf.extras = {
     roomReconstruction: {
@@ -278,6 +279,44 @@ test('walk and motion survive synchronized layer switches on a phone viewport', 
   await timeline.locator('summary').click()
   await expect(timeline).toContainText('Movement has not been verified')
   await expect(timeline.locator('button:visible')).toHaveCount(0)
+})
+
+test('isolating a tracked object hides fused samples and preserves the choice on return', async ({ page }) => {
+  await page.goto('/explore.html?local=1')
+  await page.locator('#file').setInputFiles(trackedRoom())
+  await page.getByRole('button', { name: 'Fused depth' }).click()
+  await expect(page.locator('#hint')).toContainText('Surface estimated')
+  // Inspect the actual draw calls on this canvas, even for points only two pixels wide.
+  const canvas = page.locator('#media canvas')
+  await canvas.evaluate((el: HTMLCanvasElement) => {
+    const gl = el.getContext('webgl2')!
+    const clear = gl.clear.bind(gl)
+    const drawArrays = gl.drawArrays.bind(gl)
+    gl.clear = (mask) => {
+      el.dataset.samples = '0'
+      clear(mask)
+    }
+    gl.drawArrays = (mode, first, count) => {
+      if (mode === gl.POINTS) el.dataset.samples = String(count)
+      drawArrays(mode, first, count)
+    }
+  })
+  const timeline = page.locator('#timeline')
+  const isolate = timeline.getByRole('button', { name: 'Isolate' })
+  const samples = page.getByRole('button', { name: 'Show samples' })
+  await timeline.locator('summary').click()
+  await expect(canvas).toHaveAttribute('data-samples', '3')
+  await isolate.click()
+  await expect(canvas).toHaveAttribute('data-samples', '0')
+  await samples.click()
+  await samples.click()
+  await expect(canvas).toHaveAttribute('data-samples', '0')
+  await isolate.click()
+  await expect(canvas).toHaveAttribute('data-samples', '3')
+  await isolate.click()
+  await samples.click()
+  await isolate.click()
+  await expect(canvas).toHaveAttribute('data-samples', '0')
 })
 
 test('opt-in photo estimate opens separately from the measured model and fails closed after withdrawal', async ({
