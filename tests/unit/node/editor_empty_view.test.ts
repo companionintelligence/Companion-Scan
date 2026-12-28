@@ -45,9 +45,9 @@ test('a place with no scans says so and holds back how to look around, for the n
   }
 })
 
-function failure(status: number | undefined, read: boolean) {
+function failure(status: number | undefined, read: boolean, signInAsked = false) {
   const calls: Calls = []
-  new Function('calls', 'read', 'status', `
+  new Function('calls', 'read', 'status', 'signInAsked', `
     const endHint = (seen = true) => calls.push('endHint ' + seen)
     const showPlaceholder = (text) => calls.push('placeholder ' + text)
     const setText = (id, text) => calls.push('text ' + id + ' ' + text)
@@ -58,9 +58,14 @@ function failure(status: number | undefined, read: boolean) {
     const offerSignIn = () => {}
     const loadWorldProject = () => {}
     const roomView = null
+    const SIGN_IN_TO_OPEN = 'Sign in to open this Place'
+    const SERVER_PROBLEM_COPY = { signIn: 'Sign in' }
+    const serverProblemText = () => 'Scan asks you to sign in again.'
+    const roomServerName = () => 'Scan'
+    const signInToServer = () => {}
     let worldLoadFailed = false
     ${viewerFunction('showWorldLoadFailure')}
-    showWorldLoadFailure(status, 7)`)(calls, read, status)
+    showWorldLoadFailure(status, 7, signInAsked)`)(calls, read, status, signInAsked)
   return calls
 }
 
@@ -69,6 +74,10 @@ test('a Place that did not open holds back the hint whether or not one was open 
     for (const status of [404, 500, 401, undefined]) {
       assert.ok(failure(status, read).includes('endHint false'), `${status} ${read}`)
     }
+    // A login in front of the server asking for a sign-in says so in the view, which is empty too.
+    const asked = failure(401, read, true)
+    assert.ok(asked.includes('endHint false'), `sign-in asked ${read}`)
+    assert.ok(asked.includes('placeholder Sign in to open this Place'), asked.join(' | '))
   }
 })
 
@@ -180,6 +189,8 @@ function shared(placeRead: string | null, activeProjectId: string | null): unkno
     const withAccessToken = (path) => path
     const say = () => {}
     const cantReach = () => ''
+    const noQueueHeaders = () => ({})
+    const signInHere = () => {}
     const document = {}
     const loadShare = () => ({
       then: (run) => { run({ openShare: (doc, host) => opened.push(host) }); return { catch: () => {} } },
