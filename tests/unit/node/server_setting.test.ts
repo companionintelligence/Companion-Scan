@@ -45,6 +45,29 @@ test('a Scan server is what answers /health with status ok and a model', async (
   assert.equal(asked[0]?.init?.credentials, 'omit', 'a test sends no cookie and no token to an address not yet saved')
 })
 
+test('only a browser, asking the page\'s own site, brings that site\'s cookie', async (t) => {
+  t.after(() => {
+    for (const name of ['location', 'Capacitor', '__TAURI_INTERNALS__']) Reflect.deleteProperty(globalThis, name)
+  })
+  const stand = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { configurable: true, value })
+  const credentials = async (origin: string) => {
+    const { fetchFn, asked } = fakeFetch(() => Response.json({ status: 'ok', model: 'ready' }))
+    assert.equal(await checkServer(origin, fetchFn), 'ok')
+    return asked.map((one) => one.init?.credentials)
+  }
+  stand('location', { origin: ORIGIN })
+  assert.deepEqual(await credentials(ORIGIN), ['same-origin'], 'a Companion Hub\'s login passes the page by it')
+  for (const other of ['https://other.example.ts.net', `${ORIGIN}:8443`, ORIGIN.replace('https:', 'http:')]) {
+    assert.deepEqual(await credentials(other), ['omit'], other)
+  }
+  // An app's page is never its server's site. The app adds its token to the one in use (installShellSession), and no other.
+  stand('Capacitor', { isNativePlatform: () => true })
+  assert.deepEqual(await credentials(ORIGIN), ['omit'], 'a phone app')
+  Reflect.deleteProperty(globalThis, 'Capacitor')
+  stand('__TAURI_INTERNALS__', {})
+  assert.deepEqual(await credentials(ORIGIN), ['omit'], 'the desktop app')
+})
+
 test('a single credential-free check distinguishes the sync receipt version from reachability', async () => {
   for (const version of [1, 2, '1', null]) {
     const { fetchFn, asked } = fakeFetch(() => Response.json({

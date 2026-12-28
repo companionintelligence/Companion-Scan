@@ -164,7 +164,6 @@ test('a finished sign-in says who it is, and which Scan server and Memory it fou
   assert.deepEqual(buttons(view, FOUND_HERE), ['Done', 'Sign out'])
   const said = (check: NonNullable<SignInResult['scan']>['check']) =>
     signInView({ step: 'done', result: { ...FOUND, scan: { origin: SCAN, name: 'Studio Hub', check } } }, FOUND_HERE)
-  assert.equal(said('open').parts[1]?.text, 'Scan server: Studio Hub (scan.example.org). It has sign-in off.')
   assert.equal(said('not-allowed').parts[1]?.text, 'Scan server: Studio Hub (scan.example.org). It does not let this account in.')
   const refused = said('refused')
   assert.equal(
@@ -172,6 +171,19 @@ test('a finished sign-in says who it is, and which Scan server and Memory it fou
     'Scan server: Studio Hub (scan.example.org). It does not take this sign-in yet, and may need an update. You can sign in there directly.',
   )
   assert.deepEqual(buttons(refused, FOUND_HERE), ['Done', 'Sign in at scan.example.org instead', 'Sign out'])
+})
+
+test('sign-in off is said only of the server in use, once it is known that no login stands in front of it', () => {
+  const scan = { origin: SCAN, name: 'Studio Hub', check: 'open' } as const
+  const said = (context: ViewContext) => [
+    signInView({ step: 'done', result: { ...FOUND, scan } }, context).parts[1]?.text,
+    signInView({ step: 'account', account: 'Ada', session: { ...SESSION, scanCheck: 'open' } }, context).parts[2]?.text,
+  ]
+  const server = 'Scan server: Studio Hub (scan.example.org).'
+  assert.deepEqual(said({ ...FOUND_HERE, others: { pair: false, server: true } }), [`${server} It has sign-in off.`, `${server} It has sign-in off.`])
+  // A login in front, as a Companion Hub's, no answer yet, and a server that this device does not talk to.
+  const kept = [{ ...FOUND_HERE, others: { pair: false, server: false } }, FOUND_HERE, { ...PHONE, others: { pair: false, server: true } }]
+  for (const context of kept) assert.deepEqual(said(context), [server, server])
 })
 
 test('a sign-in that found no Scan server says why, and the server typed in stays', () => {

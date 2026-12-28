@@ -74,7 +74,9 @@
  * (`frameSyncStatusText`).
  */
 import type { CalibrationReferencePhoto, Project, ProjectSpatialFrame } from '../world/types'
-import { apiBase, apiUrl } from '../shared/api-base.ts'
+import { placeAccess } from '../shared/place-access.ts'
+import { captureDestination, destinationCurrent, pendingDestination, primeDestination, verifyDestination, type ScanDestination } from '../shared/scan-destination.ts'
+import { apiBase, apiUrl, captureSession, isNativeShell, sendNativeQueueRequest, shellSessionReady } from '../shared/api-base.ts'
 import { appLaunch } from '../shared/app-launch.ts'
 import { NO_QUEUE_HEADER, isQueuedOffline } from '../shared/offline-queue.ts'
 import { CHECK_PHOTO_ROLES, type FramePhotoRole, framePhotoPath, placeFrameRevision, referencePhotoPath, sameSpatialFrame } from '../world/spatial-frame.ts'
@@ -137,6 +139,10 @@ export type FrameStore = Pick<
 
 /** What the browser supplies. A test supplies its own. */
 export interface FrameSyncEnv {
+  /** Live apps resolve the original server/account before any queued writes.
+   * Isolated transports supplied by the caller own their own storage and identity. */
+  bindOwner?: boolean
+  current?: () => boolean
   /** Looked up when called, not when the module loads: a native shell replaces `fetch` to add its session token. */
   fetchFn: typeof fetch
   url: (path: string) => string
@@ -159,12 +165,49 @@ export interface FrameSyncEnv {
 
 export function browserFrameSyncEnv(): FrameSyncEnv {
   return {
+    bindOwner: true,
     fetchFn: (input, init) => fetch(input, init),
     url: apiUrl,
     now: () => Date.now(),
     online: () => typeof navigator === 'undefined' || navigator.onLine !== false,
     noQueue: noQueueHeaders,
     run: () => appLaunch().then((launch) => launch.run()).catch(() => null),
+  }
+}
+
+// A frame and the photos sent later are one write on behalf of one login.
+// Recheck after every async step. The owner header is a precondition for
+// cookie changes in other tabs. A native shell must send the checked token.
+async function forFrameOwner(env: FrameSyncEnv, expected?: ScanDestination | null): Promise<FrameSyncEnv | null> {
+  if (!env.bindOwner) return env
+  const owner = expected === undefined ? captureDestination() ?? await primeDestination() : expected
+  if (owner && !destinationCurrent(owner)) await pendingDestination()
+  if (!owner || !destinationCurrent(owner)) return null
+  const access = placeAccess(owner.server, captureSession())
+  const current = () => access.current() && destinationCurrent(owner)
+  return {
+    ...env,
+    current,
+    fetchFn: async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), owner.server)
+      // Join an in-flight check only while this login is still active.
+      if (!current() && access.current()) await pendingDestination()
+      if (url.origin !== owner.server || !current() || !(await verifyDestination(owner)) || !current()) {
+        throw new Error('The original calibration account is unavailable')
+      }
+      const headers = new Headers(init?.headers)
+      headers.set('X-Scan-Owner', owner.subject === null ? 'none' : owner.subject === 'none' ? '%6Eone' : encodeURIComponent(owner.subject))
+      const request = isNativeShell()
+        ? sendNativeQueueRequest(env.fetchFn, url.href, { ...init, headers }, owner.subject !== null || !!owner.hubScope)
+        : env.fetchFn(url.href, { ...init, headers, redirect: 'error' })
+      if (!request) throw new Error('Sign in to send calibration')
+      const response = await request
+      // A concurrent whoami can be decoding its response as this receipt
+      // arrives. Keep the receipt until the same owner is confirmed.
+      if (!current() && access.current()) await pendingDestination()
+      if (!current()) throw new Error('Calibration account changed')
+      return response
+    },
   }
 }
 
@@ -278,9 +321,11 @@ async function sendFrame(
  * step that does not answer within `env.localStepTimeoutMs`. Resolves with `undefined` in both cases.
  */
 async function local<T>(env: FrameSyncEnv, what: string, step: () => Promise<T>): Promise<T | undefined> {
+  if (env.bindOwner && env.current && !env.current()) await pendingDestination()
+  if (env.current && !env.current()) return undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    return await Promise.race([
+    const result = await Promise.race([
       step(),
       new Promise<undefined>((resolve) => {
         timer = setTimeout(() => {
@@ -289,6 +334,9 @@ async function local<T>(env: FrameSyncEnv, what: string, step: () => Promise<T>)
         }, env.localStepTimeoutMs ?? LOCAL_STEP_TIMEOUT_MS)
       }),
     ])
+    clearTimeout(timer)
+    if (env.bindOwner && env.current && !env.current()) await pendingDestination()
+    return !env.current || env.current() ? result : undefined
   } catch (error) {
     console.warn(`[frame-sync] Could not ${what}:`, error)
     return undefined
@@ -419,7 +467,7 @@ async function settle(
         })))
     }
   }
-  announce({ projectId, frame: row.frame, outcome })
+  if (!env.current || env.current()) announce({ projectId, frame: row.frame, outcome })
 }
 
 // ── Reference photos ───────────────────────────────────────────────────────────
@@ -628,13 +676,13 @@ async function uploadPhotos(env: FrameSyncEnv, store: FrameStore, row: PendingFr
       remaining.push(role)
       continue
     }
-    if (stored === null) {
+    if (stored === null || stored.role !== role || stored.projectId !== row.projectId) {
       console.warn(`[frame-sync] The ${role} reference photo is no longer stored on this phone, so it cannot be uploaded.`)
       continue
     }
     // Taken before the app was last opened, or by a build that did not say: a photograph of a home is not sent from an earlier
     // run. It is let go of here, and the picture stays on the phone, which may hold the only copy: nothing deletes it.
-    if (env.run && stored.run !== run) {
+    if (env.run && (!run || stored.run !== run)) {
       console.warn(`[frame-sync] The ${role} reference photo was taken before the app was last opened, so it is kept on this phone and not uploaded.`)
       continue
     }
@@ -661,12 +709,16 @@ async function sendRow(
   // `replaces` is sent. A write that needs one and has none is refused by the server, and the answer is a conflict.
   const replaces = isFrameReplaces(row.replaces) ? row.replaces : undefined
   const outcome = await sendFrame(env, row.projectId, row.frame, row.expectedRevision, replaces)
+  if (env.bindOwner && env.current && !env.current()) await pendingDestination()
+  if (env.current && !env.current()) return failed('Calibration account changed')
   await settle(env, store, row, outcome, project)
   if (outcome.status === 'saved' && store && row.photos?.length) await uploadPhotos(env, store, row)
   return outcome
 }
 
 export interface PersistOptions {
+  /** The account that began the walk, even if the user changed during calibration. */
+  destination?: ScanDestination | null
   /** What the calibration captured of the two markers, and of the check point when it took one, as the flow hands it over. */
   photos?: readonly PendingReferencePhoto[]
   /**
@@ -729,12 +781,22 @@ export async function persistProjectSpatialFrame(
   env: FrameSyncEnv = browserFrameSyncEnv(),
 ): Promise<FrameSyncOutcome> {
   const { projectId } = project
+  if (env.bindOwner) {
+    const bound = await forFrameOwner(env, options.destination)
+    if (!bound) return failed('Sign in to the original account to calibrate')
+    env = bound
+  }
   return withPlaceLock(projectId, async () => {
+    // A response can start decoding while the save is waiting for this lock.
+    if (env.bindOwner && env.current && !env.current()) await pendingDestination()
+    if (env.current && !env.current()) return failed('Calibration account changed')
     // Taken now, not on the way in: a retry that held the lock first has just told the Place what the server holds.
     const expectedRevision = placeFrameRevision(project)
     const held = project.spatialFrame
     // The row this one replaces, read before it is: a frame the server never received is not one the new frame can name.
     const earlier = options.replaces && store ? (await local(env, 'read the frame waiting', () => store.getPendingFrame(projectId))) ?? null : null
+    if (env.bindOwner && env.current && !env.current()) await pendingDestination()
+    if (env.current && !env.current()) return failed('Calibration account changed')
     const replaces = replacesAtServer(options.replaces, held, earlier)
     const superseded = options.replaces ? supersededKeys(projectId, frame, held, earlier) : []
     project.spatialFrame = frame
@@ -752,6 +814,8 @@ export async function persistProjectSpatialFrame(
     if (store) {
       await local(env, 'record the frame to save', () => store.putPendingFrame(row))
       const staged = await stagePhotos(env, store, projectId, frame, options.photos ?? [])
+      if (env.bindOwner && env.current && !env.current()) await pendingDestination()
+      if (env.current && !env.current()) return failed('Calibration account changed')
       if (staged.roles.length > 0) {
         row.frame = staged.frame
         row.photos = staged.roles
@@ -791,6 +855,11 @@ export function retryPendingFrames(
   const running = inFlight.get(store)
   if (running) return running
   const run = (async () => {
+    if (env.bindOwner) {
+      const bound = await forFrameOwner(env)
+      if (!bound) return { changed: false }
+      env = bound
+    }
     const listed = (await local(env, 'read the frames waiting', () => store.listPendingFrames())) ?? []
     let changed = false
     for (const { projectId } of listed) {
@@ -842,6 +911,8 @@ export interface PlaceList {
   places: Project[]
   /** Why there is no list, when there is none. */
   failure?: PlaceListFailure
+  /** On network failure the live reader limits offline access to the last authorized ids. */
+  mirroredIds?: ReadonlySet<string>
 }
 
 /** What came back instead of the places: the server's status, or null when nothing that reads as an answer came. */
@@ -851,14 +922,22 @@ export interface PlaceListFailure {
 
 /** The Places the server lists. Never throws, and says whether the answer was one. */
 export async function fetchPlaceList(env: FrameSyncEnv = browserFrameSyncEnv()): Promise<PlaceList> {
+  if (isNativeShell()) await shellSessionReady()
+  const url = env.url('/projects')
+  const access = placeAccess(url, captureSession())
+  const failed = (status: number | null): PlaceList => ({
+    ok: false, places: [], failure: { status }, mirroredIds: access.offline(status),
+  })
   try {
-    const response = await fetchWithin(env, env.url('/projects'), {})
-    if (isQueuedOffline(response)) return { ok: false, places: [], failure: { status: null } }
-    if (!response.ok) return { ok: false, places: [], failure: { status: response.status } }
+    const response = await fetchWithin(env, url, { cache: 'no-store' })
+    if (isQueuedOffline(response)) return failed(null)
+    if (!response.ok) return failed(response.status)
     const body: unknown = await response.json()
-    return Array.isArray(body) ? { ok: true, places: body as Project[] } : { ok: false, places: [], failure: { status: null } }
+    if (!access.current() || !Array.isArray(body)) return failed(null)
+    access.remember(body.map(place => place.projectId))
+    return { ok: true, places: body as Project[] }
   } catch {
-    return { ok: false, places: [], failure: { status: null } }
+    return failed(null)
   }
 }
 
@@ -934,7 +1013,7 @@ export async function resolveInitialPlace(options: InitialPlaceOptions): Promise
       if (projectId === null) return null
       const match = list.places.find((place) => place.projectId === projectId)
       if (match) return fromServer(match)
-      if (projectId && !list.ok) {
+      if (projectId && !list.ok && (!list.mirroredIds || list.mirroredIds.has(projectId))) {
         const mirrored = await read(projectId)
         if (mirrored) return withPendingFrame(mirrored, rows)
       }

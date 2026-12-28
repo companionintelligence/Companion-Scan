@@ -87,7 +87,7 @@ async function fixture(t: TestContext, enablePhotos = true) {
     const decide = (fields: Record<string, string> = {}, who = cookie, site = scanOrigin) =>
       handlePrivate(formRequest(url, { form, choice: 'allow', ...fields }, { cookie: who, origin: site }))
     const redeem = (location: URL, keyCookie = key) => web(new Request(location, { headers: { cookie: keyCookie } }))
-    return { key, visit, html, decide, redeem }
+    return { key, visit, html, decide, redeem, attributes: init.headers.get('set-cookie')! }
   }
   async function code(who = alice, photos = false) {
     const p = await start(who)
@@ -176,6 +176,80 @@ test('library uses the private Scan origin and binds the decision to both browse
     400,
   )
   assert.equal((await f.web(formRequest(origin + '/decision', {}))).status, 404)
+})
+
+test('concurrent Library receipts only consume and clear their own browser links', async (t) => {
+  const f = await fixture(t)
+  const a = await f.start()
+  const b = await f.start(bob)
+  const nameA = a.key.split('=')[0]!
+  const nameB = b.key.split('=')[0]!
+  assert.notEqual(nameA, nameB)
+  assert.match(a.attributes, /^__Host-ScanLink-[a-zA-Z0-9_-]+=.+; Secure; HttpOnly; SameSite=Lax; Path=\/; Max-Age=300$/)
+  const first = jump(await a.decide())
+  const second = jump(await b.decide({ choice: 'deny' }))
+  const jar = b.key + '; unrelated=test; ' + a.key
+  const bad = new URL(first)
+  bad.searchParams.set('receipt', 'unknown')
+  for (const refused of [
+    await a.redeem(bad, jar),
+    await a.redeem(first, b.key),
+    await a.redeem(first, jar + '; ' + a.key),
+    await a.redeem(first, nameA + '=' + b.key.split('=')[1]),
+    await a.redeem(second, a.key),
+  ]) {
+    assert.equal(refused.status, 403)
+    assert.equal(refused.headers.has('set-cookie'), false)
+  }
+  const cancelled = await b.redeem(second, jar)
+  assert.equal(jump(cancelled).searchParams.get('error'), 'access_denied')
+  assert.equal(cancelled.headers.get('set-cookie'), nameB + '=; Secure; HttpOnly; Path=/; Max-Age=0')
+  const approved = await a.redeem(first, jar)
+  assert.equal(approved.headers.get('set-cookie'), nameA + '=; Secure; HttpOnly; Path=/; Max-Age=0')
+  assert.ok(jump(approved).searchParams.has('code'))
+  assert.equal((await a.redeem(first, jar)).status, 403)
+  assert.equal((await b.redeem(second, jar)).status, 403)
+})
+
+test('Library starts are bounded per browser and a full jar does not invalidate an existing approval', async (t) => {
+  const f = await fixture(t)
+  const keys: string[] = []
+  const start = () => f.web(new Request(origin + '/authorize?' + new URLSearchParams(request), {
+    headers: { cookie: keys.join('; ') },
+  }))
+  const a = await f.start()
+  keys.push(a.key)
+  for (let i = 1; i < 8; i++) {
+    const init = await start()
+    assert.equal(init.status, 303)
+    keys.push(init.headers.get('set-cookie')!.split(';')[0]!)
+  }
+  const full = await start()
+  assert.equal(full.status, 429)
+  assert.equal(full.headers.has('set-cookie'), false)
+  assert.equal((await a.redeem(jump(await a.decide()), keys.join('; '))).status, 303)
+  keys.shift()
+  assert.equal((await start()).status, 303)
+})
+
+test('expired or missing Library links give a private retry instruction without changing the time limits', async (t) => {
+  const f = await fixture(t)
+  const a = await f.start()
+  const first = jump(await a.decide())
+  const missingCookie = await f.web(new Request(first, { headers: { accept: 'text/html' } }))
+  assert.equal(missingCookie.status, 403)
+  assert.match(missingCookie.headers.get('content-type')!, /^text\/plain/)
+  assert.equal(missingCookie.headers.get('cache-control'), 'no-store')
+  assert.match(await missingCookie.text(), /same browser/)
+  f.tick(60_001)
+  const dead = await a.redeem(first)
+  assert.equal(dead.status, 403)
+  assert.match(await dead.text(), /same browser/)
+  const b = await f.start()
+  f.tick(300_001)
+  const late = await b.decide()
+  assert.equal(late.status, 403)
+  assert.match(await late.text(), /same browser/)
 })
 
 test('two subjects with the same email see separate scans and photos require consent', async (t) => {

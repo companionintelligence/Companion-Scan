@@ -1,12 +1,20 @@
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:https'
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { CHATGPT_CALLBACK, CHATGPT_CLIENT, createChatBridge } from '../server/agent_mcp/chatgpt_bridge.ts'
 import { createLibraryLogin } from '../server/agent_mcp/library_login.ts'
 
 // Use two loopback sites and a real redirect chain so Chromium enforces
 // SameSite, CSP, the form Origin and the one-use public link cookie.
 test('library consent returns through the private account and public bridge in the same browser', async ({ page }) => {
+  await consent(page, false)
+})
+
+test('a second Library tab cannot replace the first approval or lose its own', async ({ page }) => {
+  await consent(page, true)
+})
+
+async function consent(page: Page, retry: boolean) {
   const steps: string[] = []
   let dispatch: (req: Request) => Promise<Response>
   const server = createServer(
@@ -68,9 +76,11 @@ test('library consent returns through the private account and public bridge in t
       const ok =
         res.status === 303 &&
         callback.origin + callback.pathname === CHATGPT_CALLBACK &&
-        callback.searchParams.get('state') === 'browser' &&
         callback.searchParams.has('code')
-      return new Response(ok ? 'Callback intercepted' : 'Failed')
+      const clear = res.headers.get('set-cookie')
+      return new Response(ok ? 'Approved ' + callback.searchParams.get('state') : 'Failed ' + res.status, {
+        headers: clear ? { 'Set-Cookie': clear } : {},
+      })
     }
     const params = new URLSearchParams({
       response_type: 'code',
@@ -84,8 +94,21 @@ test('library consent returns through the private account and public bridge in t
     })
     await page.goto(origin + '/authorize?' + params)
     await expect(page.getByText('Photos are excluded.')).toBeVisible()
+    if (retry) {
+      const second = await page.context().newPage()
+      params.set('state', 'retry')
+      await second.goto(origin + '/authorize?' + params)
+      await expect(second.getByText('Photos are excluded.')).toBeVisible()
+      await page.getByRole('button', { name: 'Connect library' }).click()
+      await expect(page.locator('body')).toHaveText('Approved browser', { timeout: 2000 })
+      await second.getByRole('button', { name: 'Connect library' }).click()
+      await expect(second.locator('body')).toHaveText('Approved retry')
+      await second.close()
+      expect(await page.context().cookies(origin)).toHaveLength(0)
+      return
+    }
     await page.getByRole('button', { name: 'Connect library' }).click()
-    await expect(page.locator('body')).toHaveText('Callback intercepted')
+    await expect(page.locator('body')).toHaveText('Approved browser')
     expect(steps).toEqual([
       'GET /authorize',
       'GET /authenticate/scan-library/',
@@ -96,4 +119,4 @@ test('library consent returns through the private account and public bridge in t
     server.close()
     server.closeAllConnections()
   }
-})
+}

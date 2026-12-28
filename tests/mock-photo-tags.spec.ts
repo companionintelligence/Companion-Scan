@@ -200,6 +200,7 @@ async function openPhoto(page: Page): Promise<void> {
   await expect(card).toHaveCount(1, { timeout: 30_000 })
   await card.click()
   await expect(page.locator('#photo-viewer')).toBeVisible()
+  await expect(page.getByRole('button', { name: /^(Copy|Save) for Photo Time Machine$/ })).toBeVisible()
 }
 
 /** Picks the chair by its name on the photo and opens More details, which has the tag menu. */
@@ -506,4 +507,74 @@ test.describe('photo tags', () => {
     expect(asked).toHaveLength(2)
     expect(asked[1]).toMatch(/\r\n\r\n\xff\xd8\xffCROP-FROM-DATA-URL\r\n/)
   })
+})
+
+test('phone photo actions are above the sheet handles and the photo can be closed', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await mockPlace(page, { patches: [], posted: [] }, [{ ...FRAME, posed: false }])
+  await openPhoto(page)
+  await expect(page.locator('#sidebar')).toHaveClass(/collapsed/)
+  await page.getByRole('button', { name: /^(Copy|Save) for Photo Time Machine$/ }).click({ trial: true })
+  await page.getByRole('button', { name: 'Close photo', exact: true }).click()
+  await expect(page.locator('#photo-viewer')).toBeHidden()
+  await expect(page.locator('#sidebar-reopen-tab')).toBeVisible()
+})
+
+test('a saved frame without a camera pose opens for Photo without projecting tags or inventing a camera', async ({ page }) => {
+  const state: MockState = { patches: [], posted: [] }
+  await mockPlace(page, state, [{ ...FRAME, posed: false }])
+  await openPhoto(page)
+  await expect(page.locator('.pv-marker')).toHaveCount(0)
+  await expect(page.locator('.pv-stage img')).toHaveAttribute('title', 'Photo 1 of 1')
+  await page.locator('.pv-stage img').click()
+  await expect(page.locator('.pv-pending')).toHaveCount(0)
+  expect(state.patches).toHaveLength(0)
+})
+
+test('a phone copy finishes once on the current frame across an editor refresh', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript(() => {
+    const testWindow = window as Window & { finishCopy?: () => void; copyCount?: number }
+    testWindow.copyCount = 0
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      write: async (items: ClipboardItem[]) => {
+        testWindow.copyCount = (testWindow.copyCount ?? 0) + 1
+        const pixels = await items[0]!.getType('image/png')
+        if (pixels.size === 0) throw new Error('Expected photo pixels')
+        await new Promise<void>(resolve => { testWindow.finishCopy = resolve })
+      },
+    } })
+  })
+  await mockPlace(page, { patches: [], posted: [] })
+  await openPhoto(page)
+  const copy = page.getByRole('button', { name: 'Copy for Photo Time Machine' })
+  await expect(page.locator('.pv-stage img')).toHaveJSProperty('complete', true)
+  await copy.click()
+  await page.waitForFunction(() => 'finishCopy' in window)
+  // Picking an object redraws the strip while the clipboard is still working.
+  await page.locator('.pv-marker', { hasText: 'Chair' }).click()
+  await expect(copy).toBeDisabled()
+  await page.evaluate(() => (window as Window & { finishCopy?: () => void }).finishCopy!())
+  await expect(page.getByText(/Photo copied/)).toBeVisible()
+  await expect(copy).toBeEnabled()
+  expect(await page.evaluate(() => (window as Window & { copyCount?: number }).copyCount)).toBe(1)
+  await page.getByRole('button', { name: 'Close photo', exact: true }).click()
+  await openEditorTab(page, 'photos')
+  await page.locator('.photo-card').first().click()
+  await expect(page.getByText(/Photo copied/)).toHaveCount(0)
+})
+
+test('the editor retries a missing stylesheet once before a headset frame handoff', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await mockPlace(page, { patches: [], posted: [] })
+  let requests = 0
+  await page.route('**/styles/app.css*', route => ++requests === 1 ? route.abort() : route.continue())
+  await page.goto('/viewer.html?world=default&mock=editor')
+  await expect.poll(() => requests).toBe(2)
+  await expect(page.locator('.scan-item')).toHaveCount(1, { timeout: 30_000 })
+  await openEditorTab(page, 'photos')
+  await page.locator('.photo-card').first().click()
+  await expect(page.getByRole('button', { name: /^(Copy|Save) for Photo Time Machine$/ })).toBeInViewport()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
+  expect(requests).toBe(2)
 })

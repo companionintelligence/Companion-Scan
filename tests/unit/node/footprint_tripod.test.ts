@@ -313,6 +313,7 @@ function rig(options: { aimRefused?: string, startRefused?: string, canBuild?: b
     place: () => HOME,
     placeById: async (id) => (id === WORKSHOP.projectId ? WORKSHOP : null),
     pickPlace: async () => WORKSHOP,
+    signIn: (done) => done(),
     target: async (place, name) => {
       r.targets.push({ place, name })
       return { place: place ?? HOME, areaId: 'room-1' }
