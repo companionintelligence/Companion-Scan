@@ -9,6 +9,11 @@ interface Options {
   slug: string
   first: ScanManifest
   others: ScanManifest[]
+  /**
+   * What a walk is called: the name it goes by (shownScanName in src/world/scan-name.ts), its own else its room's, else
+   * `otherwise`. Never its session id or its file's name.
+   */
+  name: (walk: ScanManifest, otherwise: string) => string
   load: (scan: ScanManifest) => Promise<Survey>
   combine: (pair: [Survey, Survey], fit: RoomFit, revision: string) => Promise<void>
   photo: (path: string) => Promise<Blob>
@@ -19,10 +24,10 @@ interface Options {
 const device = { 'meta-openxr': 'Quest', arkit: 'ARKit', arcore: 'ARCore', webxr: 'WebXR' }
 const cm = (n: number) => Math.round(n * 100) + ' cm'
 const deg = (n: number) => n.toFixed(1) + '°'
-const walkName = (w: ScanManifest, i: number) => {
+const walkName = (w: ScanManifest, i: number, name: Options['name']) => {
   const time = w.capturedAt && new Date(w.capturedAt)
   return [
-    w.name || 'Walk ' + (i + 1),
+    name(w, 'Walk ' + (i + 1)),
     time && Number.isFinite(time.getTime())
       ? time.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
       : '',
@@ -83,7 +88,7 @@ export function pairedReview(root: HTMLElement, options: Options) {
     image = get<HTMLImageElement>('.wp-photo img')
   const forget = get('.wp-forget')
   const layers: MapLayers = { overlay: false, cameras: true, walls: true, marks: true, objects: false }
-  for (const [i, w] of options.others.entries()) choose.add(new Option(walkName(w, i), String(i)))
+  for (const [i, w] of options.others.entries()) choose.add(new Option(walkName(w, i, options.name), String(i)))
 
   // One recoverable comparison for this reference in this tab. The scoped ids
   // only select existing authorized walks. Never fetch a URL from storage.
@@ -295,8 +300,9 @@ export function pairedReview(root: HTMLElement, options: Options) {
         card.className = 'wp-side-' + i
         card.innerHTML = '<strong></strong><p></p><small></small><div></div>'
         const name = s.plan?.source && Object.hasOwn(device, s.plan.source) ? device[s.plan.source] : 'Walk'
+        const walk = [options.first, ...options.others].find((one) => one.scanId === s.source.scan.scanId)
         card.querySelector('strong')!.textContent =
-          i + 1 + ' · ' + name + ' · ' + (s.source.scan.name || 'Untitled')
+          i + 1 + ' · ' + name + ' · ' + (walk ? options.name(walk, 'Untitled') : 'Untitled')
         const count = s.positions.length,
           outside = s.outside.length
         const excluded = s.source.walk.frames.length - count

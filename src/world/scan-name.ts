@@ -79,8 +79,10 @@ export function ownScanName(scan: Pick<ScanManifest, 'name' | 'source'>, about: 
 
 /**
  * The name a scan goes by when it is named to a person or another tool: its own (ownScanName), else the name of the room
- * it is in, else what it is stored under (its session id, a walk's file name), else its id.
+ * it is in, else `otherwise` (what a page calls a scan with neither, such as when it was made), else what it is stored
+ * under (its session id, a walk's file name), else its id. A file, a Memory event and an agent's answer give no
+ * `otherwise`: in no room they go by what the scan is stored under.
  */
-export function shownScanName(scan: Pick<ScanManifest, 'name' | 'source' | 'scanId'>, about: ScanNameAbout = {}): string {
-  return ownScanName(scan, about) ?? (about.room || scan.name || scan.scanId)
+export function shownScanName(scan: Pick<ScanManifest, 'name' | 'source' | 'scanId'>, about: ScanNameAbout = {}, otherwise: string | null = null): string {
+  return ownScanName(scan, about) ?? (about.room || otherwise || scan.name || scan.scanId)
 }

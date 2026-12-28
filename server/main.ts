@@ -432,7 +432,7 @@ import { patchesAfterScanRemoval } from './world/scan_removal_patches.ts'
 import { calibrationEvidenceFromMeta } from './calibration_fields.ts'
 import { scanSourceChanged, scanSourceFromMeta } from './scan_source_fields.ts'
 import { buildRevertPatch, planRevert, stampFirstSightPlacements } from '../src/world/scan-placement.ts'
-import { aboutScanName } from '../src/world/scan-name.ts'
+import { aboutScanName, shownScanName } from '../src/world/scan-name.ts'
 import { composeYUpTransform, geoToEnu, hasGeoPose } from '../src/world/geo.ts'
 import { defaultLayerIndex, LAYERS_HIDDEN_BY_DEFAULT } from '../src/world/layers.ts'
 import { EVENT, type EventPayload } from '../src/shared/events.ts'
@@ -485,7 +485,7 @@ import type { EvictedScan } from './world/scan_carry.ts'
 import { fileQuestSession, type FilingResult, type QuestDestination } from './world/file_quest_session.ts'
 import { createWorldHandOver, handOverAnswer } from './world/world_hand_over.ts'
 import { frameIdOf, type FrameMismatchBody, type HandOverReport, type ScanFrameCounts } from '../src/world/frame-generations.ts'
-import { composeWorldDocument, composeWorldExport, readScanGlb } from './world_export.ts'
+import { composeWorldDocument, composeWorldExport, exportScanName, readScanGlb } from './world_export.ts'
 import { surfaceRefiner } from './register/open3d.ts'
 import { guardRegistrationPatch, type PlaceRegisterSfmHost, queuePlaceRegisterForScan, runPlaceRegisterJob } from './register/place_register.ts'
 import {
@@ -4701,6 +4701,7 @@ registerScanLocationsRoute(app, {
   },
   readSidecar: readScanSidecar,
   worlds: () => worldsForScanLocations(),
+  places: () => loadProjects(),
 })
 
 // ── GET /project-locations — one map marker per saved project ───────────────
@@ -7174,6 +7175,8 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
     const scanGlbs = new Map<string, Document>()
     const unreadable: string[] = []
     const tags = new Map<string, ScanTags>()
+    // The Place's rooms, so a scan is named as it goes by (shownScanName) in the file's nodes and in what the job says.
+    const areas = world.projectId ? await placeAreasOf(world.projectId) : null
     for (const scan of world.scans) {
       stopIfOverdue(signal)
       const bytes = await scanGlbBytesForExport(scan.filename)
@@ -7182,7 +7185,7 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
       try {
         scanGlbs.set(scan.scanId, await readScanGlb(bytes))
       } catch (err) {
-        unreadable.push(`Could not read the GLB for "${scan.name || scan.filename}": ${errorMessage(err)}.`)
+        unreadable.push(`Could not read the GLB for "${exportScanName(scan, world, areas)}": ${errorMessage(err)}.`)
       }
     }
 
@@ -7196,7 +7199,7 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
     const includeGeoPose = world.jobs.find(candidate => candidate.jobId === jobId)?.payload?.['includeGeoPose'] === true
     // So are the scans' layers (payload.includeLayers), each under its scan's node, within one splat budget (G16).
     const scanLayers = includeLayers ? await exportLayerSources(world.scans.filter((scan) => scanGlbs.has(scan.scanId))) : undefined
-    const exported = await composeWorldExport(world, scanGlbs, { includeGeoPose, includeLayers, scanLayers, tags })
+    const exported = await composeWorldExport(world, scanGlbs, { includeGeoPose, includeLayers, scanLayers, tags, areas })
     stopIfOverdue(signal)
     if (sourceRevision !== await exportSourceRevision(listedWorld(await loadWorld(slug)), includeLayers)) {
       throw new Error('The scans changed while building the export. Try again.')
@@ -10236,6 +10239,8 @@ app.get('/worlds/:slug/share', async (c) => {
 // count retained tagged photos, even if the original capture saw more.
 async function previewAgentScans(world: WorldProject) {
   const rows = []
+  // Each scan by the name the agent tools give it (shownScanName): a scan with no name of its own by its room.
+  const areas = world.projectId ? await placeAreasOf(world.projectId) : null
   for (const scan of world.scans) {
     if (whatOfScanIsBeingDeleted(scan) === 'scan' || /[/\\]/.test(scan.filename)) continue
     const meta = await readScanSidecar(scan.filename)
@@ -10248,7 +10253,7 @@ async function previewAgentScans(world: WorldProject) {
         taggedPhotos = savedFrameTags(meta['frameTags'], MAX_KEYFRAMES_PER_SESSION).filter(f => stored.has(f.index)).length
       }
     }
-    rows.push({ scanId: scan.scanId, name: scan.name, capturedAt: scan.capturedAt, taggedPhotos })
+    rows.push({ scanId: scan.scanId, name: shownScanName(scan, aboutScanName(scan, world.editPatches, areas)), capturedAt: scan.capturedAt, taggedPhotos })
   }
   return rows
 }
@@ -11246,13 +11251,14 @@ async function taggedDownload(c: Context) {
   const geojson = c.req.path.endsWith('/objects.geojson')
   const includeGeoPose = geojson || c.req.query('includeGeoPose') === '1'
   // Named as the editor's link names it: a scan with no name of its own after its room (shownScanName).
-  const nameAbout = aboutScanName(scan, world.editPatches, world.projectId ? await placeAreasOf(world.projectId) : null)
+  const areas = world.projectId ? await placeAreasOf(world.projectId) : null
+  const nameAbout = aboutScanName(scan, world.editPatches, areas)
   return buildTagDownload(c, async () => {
     const bytes = await scanGlbBytesForExport(scan.filename)
     if (!bytes) return c.json({ error: 'This scan has no GLB yet.' }, 404)
     const tags = await exportTagsForScan(scan)
     const inputs = new Map([[scan.scanId, await readScanGlb(bytes)]])
-    const options = {onlyScanId:scan.scanId, tags:new Map([[scan.scanId,tags]]), includeGeoPose}
+    const options = {onlyScanId:scan.scanId, tags:new Map([[scan.scanId,tags]]), includeGeoPose, areas}
     if (geojson) {
       const {doc} = await composeWorldDocument(world,inputs,options)
       if (scanIsBeingDeleted(scan.filename)) return c.json({error:'Scan unavailable'},404)

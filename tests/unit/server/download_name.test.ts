@@ -50,5 +50,22 @@ test('the tagged GLB, the located GLB and the GeoJSON send that name, not one fi
   assert(main.includes("attachmentDisposition(scanDownloadName(scan,'geojson',nameAbout))"), 'the GeoJSON')
   assert(main.includes("attachmentDisposition(scanDownloadName(scan, includeGeoPose ? 'located.glb' : 'tagged.glb', nameAbout))"), 'both GLBs')
   // With the room the scan is filed in (from its Place's areas) and whether a person saved its name.
-  assert(main.includes('const nameAbout = aboutScanName(scan, world.editPatches, world.projectId ? await placeAreasOf(world.projectId) : null)'), 'the room')
+  assert(main.includes('const areas = world.projectId ? await placeAreasOf(world.projectId) : null\n  const nameAbout = aboutScanName(scan, world.editPatches, areas)'), 'the room')
+  // The GLB's node is named by the same rule (exportScanName, server/world_export.ts), with the same rooms.
+  assert(main.includes('const options = {onlyScanId:scan.scanId, tags:new Map([[scan.scanId,tags]]), includeGeoPose, areas}'), 'the GLB\'s node')
+})
+
+test('the Place export and the agents page name a scan as the downloads do, by its room when it has no name of its own', async () => {
+  const main = await readFile(new URL('../../../server/main.ts', import.meta.url), 'utf8')
+  const body = (from: string) => main.slice(main.indexOf(from), main.indexOf('\n}\n', main.indexOf(from)))
+  const exported = body('async function _runExportWorldJob(')
+  assert(exported.includes('const areas = world.projectId ? await placeAreasOf(world.projectId) : null'), 'the export reads the rooms')
+  assert(exported.includes('composeWorldExport(world, scanGlbs, { includeGeoPose, includeLayers, scanLayers, tags, areas })'), 'the file\'s nodes')
+  assert(exported.includes('Could not read the GLB for "${exportScanName(scan, world, areas)}"'), 'what the job says of a GLB it could not read')
+  assert(!exported.includes('scan.name || scan.filename'), 'no stored name is said')
+  const preview = body('async function previewAgentScans(')
+  assert(preview.includes('const areas = world.projectId ? await placeAreasOf(world.projectId) : null'), 'the agents page reads the rooms')
+  assert(preview.includes('name: shownScanName(scan, aboutScanName(scan, world.editPatches, areas))'), 'and lists each scan by the name the agent tools give it')
+  // A Places registry that can't be read names no room: neither the export nor the page fails for it.
+  assert(body('async function placeAreasOf(').includes('loadProjects().catch(() => null)'))
 })
