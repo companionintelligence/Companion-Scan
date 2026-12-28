@@ -135,7 +135,7 @@ import { createPickedPanel, type PickedPanel } from './picked-panel.ts'
 import { lineUpHint, makeParts, moveTitle, MOVE_HINT, PICKED_COPY, photoTitle, photoWhere, recordLines, scanListTitle, scanRowWords, scanWhereLine, thingPanelTitle, thingParts, thingsToCheck, type PickedPage, type PickedView, type ThingRecord } from './picked-panel-model.ts'
 import { createTagMenu, type TaggedThing, type TagMenu } from './tag-menu.ts'
 import { drawPlaceMenu, placeMenuView } from './place-menu'
-import { mayFromLink, mayFromShare, mayFromToken, type PlaceMay } from './place-role'
+import { mayFromLink, mayFromShare, mayFromToken, publishRefusal, type PlaceMay } from './place-role'
 import { createGeoPlacementMap } from './geo-placement-map'
 import type { LiveFeed } from './livefeed'
 import { LivePoints, setLivePose } from './live-preview.ts'
@@ -497,6 +497,11 @@ function scanFileUrl(path: string): string {
  */
 let may: PlaceMay = mayFromToken(accessToken)
 let mayIn: string | null = null
+/**
+ * The role the share route answered with and the Place it answered for. `may` folds an owner and an editor into one.
+ * Publish to Memory is the owner's alone (`publishRefusal` in ./place-role.ts).
+ */
+let shareRole: { slug: string; role: unknown } | null = null
 const canEdit = (): boolean => may === 'edit'
 
 /** The top bar's pill and the body's `data-may`, which leaves out the controls marked `data-edit` in viewer.html. */
@@ -961,6 +966,8 @@ const sceneAuthoring = mountSceneAuthoring({
   ownerLink: () => !!accessToken && !!world?.members?.some(member =>
     member.role === 'owner' && member.token === accessToken && !member.revokedAt &&
     (!member.expiresAt || Date.parse(member.expiresAt) > Date.now())),
+  // What the share route said of the Place on screen: an answer for another Place says nothing of this one.
+  publishRefusal: () => publishRefusal(world && shareRole?.slug === world.shareSlug ? shareRole.role : null, accountState === 'off'),
   visible: (scanId) => scanRendered(loadedScans.get(scanId)),
   // It is under Advanced on a picked thing's page, in the right panel. On a phone that sheet may be down.
   reveal() {
@@ -7442,8 +7449,9 @@ function buildQrDisclosure(url: string, roleLabel: string, showLabel: string, si
 async function loadShareLinks(): Promise<void> {
   if (!world) return
   const gen = worldGen
+  const slug = world.shareSlug
   // The place on screen: one opened by itself (the newest scan's) is not in the address.
-  const onScreen = new URLSearchParams({ world: world.shareSlug })
+  const onScreen = new URLSearchParams({ world: slug })
   if (activeProjectId) onScreen.set('project', activeProjectId)
 
   try {
@@ -7456,6 +7464,8 @@ async function loadShareLinks(): Promise<void> {
     // Links for a Place that has since been switched away from do not fill this menu.
     if (gen !== worldGen) return
     setMay(mayFromShare(response.status, payload.role, may))
+    shareRole = { slug, role: response.ok ? payload.role : null }
+    sceneAuthoring.drawPublish()
     if (!response.ok || !payload.links) throw new Error(String(response.status))
     agentsHref = agentsPageHref(payload.links, location.search)
     const scan = payload.links['scanner'] ? phoneScan(payload.links, onScreen.toString(), apiBase() || location.origin, await access) : undefined
