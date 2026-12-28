@@ -405,6 +405,13 @@ interface LoadedScan {
   /** On a floor of the place the view isn't showing. */
   offFloor?: boolean
   loaded: boolean
+  /**
+   * Whether the root is the scan's own GLB, or the optimizer's preview of it. False for the root ensureScanRootInWorld
+   * makes for a scan that has none, which `loaded` counts too.
+   */
+  glb: boolean
+  /** What a root with no GLB has drawn under it, which its row says (`DRAWN_WITHOUT_GLB`). */
+  drawn?: DrawnWithoutGlb
   error?: string
 }
 
@@ -1134,7 +1141,7 @@ async function ensureSplat4DLayer(scanId: string, scan: ScanManifest) {
       // ensureScanRootInWorld, not loadedScans.get(): a person capture is the
       // other scan kind that routinely has no GLB, so its root is exactly the
       // detached one that made the static splat invisible.
-      const root = ensureScanRootInWorld(scan)
+      const root = ensureScanRootInWorld(scan, 'person')
       if (scene && root && mesh.mesh.parent !== root) {
         attachSparkRenderer(renderer, scene)
         root.add(mesh.mesh)
@@ -3509,6 +3516,7 @@ async function loadScanIntoWorld(scan: ScanManifest, target: THREE.Scene, drawn?
         points: [],
         visible: false,
         loaded: false,
+        glb: false,
         error: message,
       })
     }
@@ -3649,6 +3657,7 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
     points,
     visible,
     loaded: true,
+    glb: true,
   })
   // Under Show's "Newest" a room's newer scan takes the place of the one drawn until now.
   if (scanChoice === 'newest' && !previous?.loaded) drawChosenScans()
@@ -4887,6 +4896,19 @@ async function queueFloorPlanJob(): Promise<void> {
 
 // ─── Trained splat layer (splat-train job output) ─────────────────────────────
 
+/** What can hang under the root of a scan with no GLB (ensureScanRootInWorld). */
+type DrawnWithoutGlb = 'splat' | 'person' | 'objects'
+
+/** What the row of a scan with no GLB says it has. */
+const DRAWN_WITHOUT_GLB: Record<DrawnWithoutGlb, string> = {
+  splat: 'Photoreal splat only — no mesh geometry for this scan.',
+  person: '4D person only. No mesh geometry for this scan.',
+  objects: 'Placed objects only. No mesh geometry for this scan.',
+}
+
+/** Which of them the row names when the scan has more than one: the first. */
+const DRAWN_ORDER = Object.keys(DRAWN_WITHOUT_GLB) as DrawnWithoutGlb[]
+
 /**
  * Give a splat somewhere in the *scene* to hang from, even when the scan has no
  * GLB.
@@ -4915,12 +4937,23 @@ async function queueFloorPlanJob(): Promise<void> {
  * a GLB arriving later would leave this root in the scene forever alongside the
  * new one — and `loadScanIntoWorld`'s catch keeps a live root only when
  * `previous.loaded`, which is exactly what a re-load failure should do here.
- * The field means "this scan has a root in the world", not "a GLB parsed".
+ * The field means "this scan has a root in the world", not "a GLB parsed". `glb` says
+ * that, and is false here.
+ *
+ * `drawn` is what the caller hangs under the root, which the scan's row names. A
+ * splat that comes after placed objects is named in their place. With none, the row
+ * keeps what it said.
  */
-function ensureScanRootInWorld(scan: ScanManifest): THREE.Group | null {
+function ensureScanRootInWorld(scan: ScanManifest, drawn?: DrawnWithoutGlb): THREE.Group | null {
   if (!worldGroup) return null
   const existing = loadedScans.get(scan.scanId)
-  if (existing?.root.parent) return existing.root
+  if (existing?.root.parent) {
+    if (drawn && !existing.glb && (!existing.drawn || DRAWN_ORDER.indexOf(drawn) < DRAWN_ORDER.indexOf(existing.drawn))) {
+      loadedScans.set(scan.scanId, { ...existing, drawn })
+      setScanStatus(scan.scanId, DRAWN_WITHOUT_GLB[drawn])
+    }
+    return existing.root
+  }
 
   const root = existing?.root ?? new THREE.Group()
   root.name = scan.name || scan.filename
@@ -4950,31 +4983,30 @@ function ensureScanRootInWorld(scan: ScanManifest): THREE.Group | null {
     points: existing?.points ?? [],
     visible,
     loaded: true,
+    glb: false,
+    ...(drawn ? { drawn } : {}),
   })
   // The list still carries loadScanIntoWorld's "No geometry yet — ingested,
   // awaiting reconstruction" from the 404. That was true a moment ago and is
   // not any more: the photoreal reconstruction is the thing that just arrived,
   // and telling the user to run a reconstruct job for a scan that already has
-  // one is the empty-state failure this pass exists to stop repeating.
-  setScanStatus(scan.scanId, 'Photoreal splat only — no mesh geometry for this scan.')
+  // one is the empty-state failure this pass exists to stop repeating. A 4D
+  // person or placed objects are named as what they are, not as a splat.
+  if (drawn) setScanStatus(scan.scanId, DRAWN_WITHOUT_GLB[drawn])
   return root
 }
 
 /**
  * The root a scan layer (Layers → Scan layers) hangs under: the scan's own, or, when its GLB is not in the scene (still
  * loading, or none to load), the one ensureScanRootInWorld makes, which a GLB arriving later replaces and hands the layer
- * to (integrateScanRoot). That call tells the scan's row it is a splat-only scan; a LiDAR layer says no such thing, so
- * the row keeps what it said.
+ * to (integrateScanRoot). A LiDAR layer is none of what that call names on the scan's row, so the row keeps what it said.
  */
 function scanLayerRoot(scanId: string): THREE.Object3D | null {
   const loaded = loadedScans.get(scanId)
   if (loaded?.loaded && loaded.root.parent) return loaded.root
   const scan = world?.scans.find((entry) => entry.scanId === scanId)
   if (!scan) return null
-  const said = scanItems.get(scanId)?.querySelector<HTMLElement>('.scan-status')?.textContent ?? null
-  const root = ensureScanRootInWorld(scan)
-  if (said !== null) setScanStatus(scanId, said)
-  return root
+  return ensureScanRootInWorld(scan)
 }
 
 /** The scan row of a scan with no mesh to load. */
@@ -5027,7 +5059,7 @@ async function loadTrainedSplat(scan: ScanManifest): Promise<ScanSplatLayer | nu
  * integrateScanRoot swap the scan root out, taking the mesh with it.
  */
 function standSplat(scan: ScanManifest, layer: ScanSplatLayer | null): void {
-  const root = layer?.loaded ? ensureScanRootInWorld(scan) : null
+  const root = layer?.loaded ? ensureScanRootInWorld(scan, 'splat') : null
   if (!scene || !root || layer!.loaded!.mesh.parent === root) return
   attachSparkRenderer(renderer, scene)
   root.add(layer!.loaded!.mesh)
@@ -5513,7 +5545,7 @@ async function ensureScanPanopticLayer(scanId: string): Promise<ScanPanopticLaye
   if (!layer) return null
 
   if (layer.markers.length > 0) {
-    const root = ensureScanRootInWorld(scan)
+    const root = ensureScanRootInWorld(scan, 'objects')
     layer.markerGroup.userData['overlay'] = true
     if (root) root.add(layer.markerGroup)
     layer.markerGroup.visible = panopticVisible
@@ -10039,7 +10071,7 @@ function attachMacSplat(scanId: string): void {
   const loaded = macSplats.get(scanId)
   const scan = world?.scans.find((candidate) => candidate.scanId === scanId)
   if (!loaded || !scan || !scene) return
-  const root = ensureScanRootInWorld(scan)
+  const root = ensureScanRootInWorld(scan, 'splat')
   if (root && loaded.mesh.parent !== root) {
     attachSparkRenderer(renderer, scene)
     root.add(loaded.mesh)
@@ -12279,7 +12311,8 @@ function scanPage(): PickedView | null {
   drawScanRooms(scan)
   document.getElementById('review-walk')!.hidden=!!accessToken || scansRefused || !canReviewWalk(scan)
   document.getElementById('scan-line-up')!.hidden = !here
-  document.getElementById('scan-download-glb')!.hidden = !here
+  // The scan's own file, which a splat, a 4D person or placed objects drawn with no GLB don't make (ensureScanRootInWorld).
+  document.getElementById('scan-download-glb')!.hidden = loadedScans.get(scan.scanId)?.glb !== true
   return {
     page: 'scan',
     key: scan.scanId,
