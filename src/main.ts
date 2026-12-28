@@ -2167,8 +2167,8 @@ async function main() {
             // nothing is wrong. Sticky, because the refusal comes at once, inside the hold of this capture's own "Capturing…".
             // A 405 is such a site too (src/inference/server.ts). Any status here is the site's own answer.
             if (appHasNoServer() || staticScanSite() || e.status !== undefined) {
-              // A frame too dark or too shiny to read was dropped above. Its own line ("Low light", "Reflective surface")
-              // stays up, and nothing says it was kept.
+              // A frame too dark or too shiny to read was dropped above. Nothing is said of it here, as no line may say the
+              // photo was kept. The coach line says why ("Low light", "Reflective surface").
               if (!frameDropped) overlay.setStatus('✓ Photo kept on this phone\n• Naming objects needs a Scan server', 'sticky')
             } else overlay.setStatus('✕ No Scan server set\n• Add it in the Place Scan Editor', 'sticky')
             break

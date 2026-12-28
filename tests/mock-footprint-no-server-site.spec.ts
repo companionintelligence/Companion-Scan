@@ -145,7 +145,8 @@ for (const status of [404, 405]) test.describe('a site without a server · ' + s
     ], [KEYFRAME_CONSENT_KEY, ONBOARDING_KEY])
     expect(kept, 'photos for 3D are a no, so the walk does not ask either').toEqual(['withdrawn', '1'])
     // The test camera's room reads as a reflective surface, so the phone drops each photo's image and keeps its record.
-    // The quality line says why. Nothing says the photo was kept, and there is nothing to try again.
+    // The walk's last line stays the reflective one, which the coach says. Nothing says the photo was kept. There is
+    // nothing to try again either.
     await expect.poll(() => droppedPhotos(page), { timeout: 30_000 }).toBeGreaterThan(1)
     await expect(page.locator('.fp-cam-status')).toContainText('Reflective surface')
     await expect(page.getByText('Photo kept on this phone')).toHaveCount(0)
