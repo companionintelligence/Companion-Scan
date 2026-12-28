@@ -127,13 +127,13 @@ function cardScanName(): (scanId: string) => string | null {
   ) as (scanId: string) => string | null
 }
 
-test('the alignment check card names a scan by the name a person gave it, else by the name the check stored', () => {
+test('the alignment check card names a scan by the name a person gave it, else by the name it is stored under now', () => {
   // Two walks in Kitchen with no name typed, as the check stored them: by their files' names. Named after the room, the card
   // would read "Kitchen" and "Compared with Kitchen."
   const walks = [WALK_FILE, 'room-scan-2026-12-28T06-10-40'].map((name, i) => scan(`w${i}`, { name, filename: `${name}.glb`, source: undefined }))
   WORLD.scans = [...walks, scan('n', { name: 'Kitchen corner' }), scan('p')]
   const scanName = cardScanName()
-  assert.deepEqual(['w0', 'w1', 'n', 'p', 'gone'].map(scanName), [null, null, 'Kitchen corner', null, null])
+  assert.deepEqual(['w0', 'w1', 'n', 'p', 'gone'].map(scanName), [WALK_FILE, 'room-scan-2026-12-28T06-10-40', 'Kitchen corner', SESSION, null])
   const ref = (one: ScanManifest): PlaceRegisterScanRef => ({ scanId: one.scanId, filename: one.filename, name: one.name, localToWorld: [] })
   const result = {
     proposal: { status: 'refused', transform: null, reason: 'ambiguous', score: 0.1, overlapFraction: 0.5 },
@@ -146,6 +146,12 @@ test('the alignment check card names a scan by the name a person gave it, else b
   WORLD.scans[1] = { ...walks[1]!, name: 'Kitchen, by the door' }
   WORLD.editPatches = [{ patchId: 'd', worldId: 'w', scanId: 'w1', targetId: walks[1]!.filename, scope: 'scan', scanDetails: { name: 'Kitchen, by the door' }, createdAt: AT } as EditPatch]
   assert.ok(describeRegisterResult(result, named).lines.includes('Compared with Kitchen, by the door.'))
+  // A check run after that name stored it. Undo of the name puts back the walk's file name as none of its own. The
+  // card says that name, not the one the check stored.
+  const checkedNamed = { ...result, reference: { ...result.reference, name: 'Kitchen, by the door' } } as PlaceRegisterResult
+  WORLD.scans[1] = walks[1]!
+  WORLD.editPatches = [...WORLD.editPatches, { patchId: 'u', worldId: 'w', scanId: 'w1', targetId: walks[1]!.filename, scope: 'scan', scanDetails: { name: walks[1]!.name, own: false }, createdAt: AT } as EditPatch]
+  assert.ok(describeRegisterResult(checkedNamed, named).lines.includes('Compared with room-scan-2026-12-28T06-10-40.'))
 })
 
 test('the alignment check card reads the host\'s names, else the names the job stored', () => {

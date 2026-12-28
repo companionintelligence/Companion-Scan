@@ -192,7 +192,7 @@ test('the card names each scan as the editor does, else by the name the check st
   assert.equal(list.children[0]!.children[0]!.textContent, 'Kitchen corner')
   assert.match(text, /Compared with Living room, first walk\./)
   assert.doesNotMatch(text, /Second visit|First visit/)
-  // A scan with no name of its own, or one the editor's world no longer holds, keeps the name the check stored.
+  // A scan the editor's world no longer holds keeps the name the check stored.
   mountRegisterProposals({ ...host, scanName: () => null }).render()
   assert.equal(list.children[0]!.children[0]!.textContent, 'Second visit')
   assert.match(list.text(), /Compared with First visit\./)

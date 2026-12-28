@@ -7238,11 +7238,12 @@ function renderWorldPanel(): void {
 let registerProposals: RegisterProposals | null = null
 const registerProposalHost = {
   world: () => world,
-  // The card names a scan by the name a person gave it, also one given after the check. One with none keeps the name the
-  // check stored, a walk's own file name, so two walks of one room read apart where it compares them.
+  // The card names a scan by the name a person gave it, also one given after the check. One with none goes by the name it
+  // is stored under now, a walk's own file name, so two walks of one room read apart where it compares them. An Undo of a
+  // first name given before the check takes that name off the card too.
   scanName: (scanId: string) => {
     const scan = world?.scans.find((one) => one.scanId === scanId)
-    return scan ? ownScanName(scan, scanNameAbout(scan)) : null
+    return scan ? ownScanName(scan, scanNameAbout(scan)) ?? (scan.name || scan.filename) : null
   },
   postPatch: async (body: Parameters<typeof postEditPatch>[0]) => {
     const gen = worldGen
