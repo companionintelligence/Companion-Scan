@@ -1986,9 +1986,10 @@ function isLabelVisible(label: Label3D): boolean {
 async function loadWorldProject(): Promise<void> {
   const gen = ++worldGen
   // Share's sheets and its Ask an AI page are about the Place they were opened on. A switch to another one closes them
-  // now, and a read that brings another world closes them below. The Place read again (a scan deleted on another device,
-  // Try again) keeps them open, with what was typed on the Ask page and the key it has just made.
-  if (placeRead !== activeProjectId) closeShare()
+  // now. A read that brings another world closes them below. The Place read again (a scan deleted on another device,
+  // Try again) keeps the Ask page open, with what was typed on it and the key it has just made. Share's own sheets read
+  // the Place's scans once when they open, so they close: Send to Memory and Download would offer a scan that is gone.
+  if (placeRead !== activeProjectId || !document.getElementById('ask-page')) closeShare()
   editorCompanion?.close()
   refreshCompanion()
   placeExport?.reset()
