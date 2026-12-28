@@ -23,6 +23,7 @@
 import {
   apiBase,
   apiUrl,
+  capturePlaceRequest,
   isAndroidShell,
   isCapacitorShell,
   isDesktopShell,
@@ -68,6 +69,7 @@ interface NativePlugins {
   Browser?: {
     open(options: { url: string }): Promise<void>
     close(): Promise<void>
+    addListener?(event: 'browserFinished', listener: () => void): Promise<{ remove(): Promise<void> }>
   }
 }
 
@@ -261,7 +263,7 @@ interface ServerChoice {
   signal: AbortSignal
   onFinished(signedIn: boolean): void
 }
-let waiting: { raw: string; choice: ServerChoice } | null = null
+let waiting: { raw: string; choice: ServerChoice; detach(): void } | null = null
 
 /**
  * Opens the server's sign-in in the system browser. The verifier and the state wait in storage
@@ -277,14 +279,38 @@ export async function beginShellSignIn(choice?: ServerChoice): Promise<void> {
   if (choice?.signal.aborted) return
   const raw = JSON.stringify({ verifier, state, startedAt: Date.now(), target: choice?.origin })
   if (!writeStorage(PENDING_KEY, raw)) throw new Error('The sign-in could not be saved on this device')
-  waiting = choice ? { raw, choice } : null
-  const cancel = () => {
+  waiting?.detach()
+  let handle: { remove(): Promise<void> } | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const detach = (): void => {
+    clearTimeout(timer)
+    void handle?.remove().catch(() => undefined)
+    handle = undefined
+    choice?.signal.removeEventListener('abort', cancel)
+  }
+  waiting = choice ? { raw, choice, detach } : null
+  const cancel = (): void => {
+    detach()
     if (waiting?.raw === raw) waiting = null
     if (readStorage(PENDING_KEY) === raw) writeStorage(PENDING_KEY, null)
   }
   choice?.signal.addEventListener('abort', cancel, { once: true })
   const app = signInTarget()
   try {
+    const browser = plugins().Browser
+    if (choice && browser?.addListener) {
+      // On Android the return link and browser dismissal can arrive in either order.
+      // A matching callback takes ownership before it waits for the token exchange.
+      handle = await browser.addListener('browserFinished', () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => {
+          if (waiting?.raw !== raw || choice.signal.aborted || readStorage(PENDING_KEY) !== raw) return
+          cancel()
+          choice.onFinished(false)
+        }, 400)
+      }).catch(() => undefined)
+      if (choice.signal.aborted || waiting?.raw !== raw) { detach(); return }
+    }
     await open(resolveApiUrl(choice?.origin ?? apiBase(), shellSignInPath(challenge, app, state)))
   } catch (error) {
     cancel()
@@ -399,12 +425,14 @@ export async function finishShellSignIn(url: string): Promise<boolean | null> {
   const server = pending.target ?? previous
   const choice = waiting?.raw === pending.raw ? waiting.choice : null
   if (state !== null) {
+    if (choice) waiting?.detach()
     writeStorage(PENDING_KEY, null)
     closeBrowserSheet()
   }
   const exchange = await exchangeCode(server, code, pending.verifier)
   if (state === null) {
     if (exchange.kind === 'refused') return null
+    if (choice && waiting?.choice === choice) waiting.detach()
     closeBrowserSheet()
     if (exchange.kind === 'token' && readStorage(PENDING_KEY) === pending.raw) writeStorage(PENDING_KEY, null)
   }
@@ -551,13 +579,14 @@ export function installShellSession(server: string | (() => string) = apiBase): 
     // Only a request to the Scan server waits for the session. The Portal renewal that readiness may wait on is itself
     // a fetch in the desktop app (src/shared/portal-session.ts), and must not wait on itself.
     if (!toServer(url)) return nativeFetch(input, init)
-    // Pairing supplies its own grants. The agent setup probe checks anonymous access.
+    // Pairing supplies its own grants, and whether it works here is asked without one. The agent setup probe checks
+    // anonymous access.
     const request = input instanceof Request ? input : undefined
     if ((init?.credentials ?? request?.credentials) === 'omit') {
       const path = new URL(url).pathname
       const method = (init?.method ?? request?.method ?? 'GET').toUpperCase()
       if ((path === '/api/mcp' && method === 'GET')
-        || /^\/authenticate\/(?:pair\/(join|token|cancel|link|finish)|device\/(code|token))$/.test(path)) {
+        || /^\/authenticate\/(?:pair\/(status|join|token|cancel|link|finish)|device\/(code|token))$/.test(path)) {
         return nativeFetch(input, init)
       }
     }
@@ -565,7 +594,13 @@ export function installShellSession(server: string | (() => string) = apiBase): 
     // A request that brings its own Authorization goes as it is, at once: the session would not be added to it, and
     // the sign-out's own requests must not wait on a Portal renewal (endServerSessions).
     if (headers.has('Authorization')) return nativeFetch(input, init)
+    // A conflict retry must not pick up the next user's credential while
+    // waiting for the keychain or a pending Portal renewal.
+    const writingPlace = /^\/projects(?:\/|$)/.test(new URL(url).pathname)
+      && !['GET', 'HEAD'].includes((init?.method ?? request?.method ?? 'GET').toUpperCase())
+    const current = writingPlace ? capturePlaceRequest() : null
     await shellSessionReady()
+    if (current && !current()) throw new DOMException('Place account changed', 'AbortError')
     const token = shellSessionToken()
     // Asked again after the wait: the person may have saved another server meanwhile, and the token read now is its.
     if (!token || !toServer(url)) return nativeFetch(input, init)

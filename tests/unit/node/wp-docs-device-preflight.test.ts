@@ -13,7 +13,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -153,6 +153,34 @@ test('the editor link opens the default world, never a Place with a made-up id',
   const source = readFileSync(join(ROOT, 'scripts/device-preflight.mjs'), 'utf8')
   assert.match(source, /editor\?world=default/)
   assert.doesNotMatch(source, /project=default/)
+})
+
+/** Every Markdown file in the repo's docs folder, as a path from the repo root, with README.md first. */
+function docFiles(): string[] {
+  const found = ['README.md']
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+      const path = `${dir}/${entry.name}`
+      if (entry.isDirectory()) walk(path)
+      else if (entry.name.endsWith('.md')) found.push(path)
+    }
+  }
+  walk('docs')
+  return found
+}
+
+test('the editor addresses in the docs name a Place the editor can open', () => {
+  // The editor reads ?project= as a Place id as it is (src/viewer/viewer.ts). Unassigned's id is proj-default, so
+  // /editor?project=default opened "This Place is not on this server". An address with a placeholder (<id>, ...) is
+  // the reader's to fill in.
+  const route = readFileSync(join(ROOT, 'README.md'), 'utf8').split('\n').find((line) => line.startsWith('- Companion Scan Editor, on a computer:'))
+  assert.equal(route, '- Companion Scan Editor, on a computer: `/editor?world=default`')
+  for (const path of docFiles()) {
+    const text = readFileSync(join(ROOT, path), 'utf8')
+    for (const [, id] of text.matchAll(/\/editor\?(?:[^\s`'")]*&)?project=([A-Za-z0-9_-]+)/g)) {
+      assert.match(id, /^proj-/, `${path} opens the editor at ?project=${id}, which is no Place id`)
+    }
+  }
 })
 
 test('the projects probe distinguishes a list, Scan sign-in and a broken upstream', async () => {

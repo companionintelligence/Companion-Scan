@@ -167,9 +167,13 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     h(doc, 'span', 'fp-pill-label', {}, [CAMERA_COPY.live]),
   ])
   // A photo's result when the shutter took it, or a server action's (src/main.ts showInferDialog, showProcessingResult).
+  // The photo's says it closes on a tap, in its header, where no scrolling list or toast can hide the words.
+  const resultHint = h(doc, 'span', 'scan-signal-hint', { id: 'infer-dialog-hint' }, [CAMERA_COPY.tapToDismiss])
+  resultHint.hidden = true
   const result = h(doc, 'div', 'fp-cam-result is-glass', { id: 'infer-dialog' }, [
     h(doc, 'div', '', { id: 'infer-dialog-header' }, [
       h(doc, 'span', '', { id: 'infer-dialog-title' }, ['Latest scan']),
+      resultHint,
       h(doc, 'button', '', { id: 'infer-dialog-close', type: 'button', 'aria-label': 'Close' }, ['✕']),
     ]),
     h(doc, 'div', '', { id: 'infer-dialog-body' }),
@@ -483,6 +487,17 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
 
 /** The map sheet's last line, for tests: Up is the way you faced when you started. */
 export const MAP_NOTE = FOOTPRINT_LEGEND.up
+
+/**
+ * Whether a tap on the camera's result card (#infer-dialog) closes it. A photo's result says "tap to dismiss", so any
+ * tap on it does; a scroll is no tap. A server action's result can be long, so a tap in its body is left for reading.
+ */
+export function resultTapCloses(result: Element, target: EventTarget | null): boolean {
+  const hint = result.querySelector<HTMLElement>('#infer-dialog-hint')
+  if (hint && !hint.hidden) return true
+  const body = result.querySelector('#infer-dialog-body')
+  return !!target && !(body?.contains(target as Node) ?? false)
+}
 
 /** A thing the walk placed, as the footprint draws it: where it stands on the walk's plan, how big and how sure. */
 export interface WalkThingSource {

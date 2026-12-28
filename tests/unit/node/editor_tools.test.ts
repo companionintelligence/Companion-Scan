@@ -15,7 +15,7 @@ import { jobLines, jobsHeadline, madeFor, mountJobsLine, type JobLine, type JobS
 import { createPlanView, PLAN_CUT_M, stripGeometry, type PlanScan } from '../../../src/viewer/plan-view.ts'
 import type { MeasureView } from '../../../src/viewer/room-view.ts'
 import { lookAcross, MORE_SWITCHES, notBuilt, SHOW_SWITCHES, tooBigToShow, whyNotShown, type LayerFacts } from '../../../src/viewer/show-menu.ts'
-import { measureSays, notAnswering, pressed } from '../../../src/viewer/tool-strips.ts'
+import { asksForSignIn, measureSays, mountToolStrips, notAnswering, pressed, type StripsHost } from '../../../src/viewer/tool-strips.ts'
 import { aimRay } from '../../../src/viewer/view-ray.ts'
 import type { LayerType, WorldJob } from '../../../src/world/types.ts'
 import { asDocument, FakeDocument } from '../../support/fake-dom.ts'
@@ -238,6 +238,31 @@ test('measuring: the strip says the next step, what was measured or that the pre
 
 test('a server that does not answer is named, with what still works', () => {
   assert.equal(notAnswering('desk'), 'desk isn\'t answering. What you change is saved when it\'s back, so keep this page open.')
+})
+
+test('a server that asks for a sign-in says so, and its button signs in', () => {
+  assert.equal(asksForSignIn('desk'), 'desk asks you to sign in again. What you change isn\'t saved until you do, so keep this page open.')
+  const doc = new FakeDocument()
+  for (const id of ['measure-strip', 'measure-numbers', 'strip-trouble', 'strip-trouble-say', 'strip-again', 'strip-live-ok', 'strip-add-say', 'strip-add-cancel',
+    'measure-distance', 'measure-area', 'measure-close', 'measure-undo', 'measure-clear', 'measure-done']) {
+    const element = doc.createElement('button')
+    element.id = id
+    doc.body.append(element)
+  }
+  const pressedNow: string[] = []
+  const host = { touch: false, serverName: () => 'desk', again: () => pressedNow.push('again'), signIn: () => pressedNow.push('sign in') }
+  const strips = mountToolStrips(host as unknown as StripsHost, asDocument(doc))
+  const strip = doc.getElementById('strip-trouble') as unknown as HTMLElement
+  const say = doc.getElementById('strip-trouble-say')!
+  const button = doc.getElementById('strip-again')!
+  for (const [why, words, label] of [['sign-in', asksForSignIn('desk'), 'Sign in'], ['away', notAnswering('desk'), 'Try again']] as const) {
+    strips.trouble(why)
+    assert.deepEqual([strip.hidden, say.textContent, button.textContent], [false, words, label])
+    button.click()
+  }
+  assert.deepEqual(pressedNow, ['sign in', 'again'])
+  strips.trouble(null)
+  assert.deepEqual([strip.hidden, say.textContent], [true, ''])
 })
 
 // ─── Plan ────────────────────────────────────────────────────────────────────

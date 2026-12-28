@@ -25,6 +25,7 @@
 		5E0A1C2D3E4F5A6B7C8D9E21 /* ScanARPlugin+SplatSolve.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E0A1C2D3E4F5A6B7C8D9E22 /* ScanARPlugin+SplatSolve.swift */; };
 		6157DC851EB7EAE7AB680272 /* ScanARPlugin+RoomPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF45E78790FCE58C219DD234 /* ScanARPlugin+RoomPlan.swift */; };
 		5C8E1F2A7B3D4A6E9F10A101 /* ScanARPlugin+Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C8E1F2A7B3D4A6E9F10A102 /* ScanARPlugin+Models.swift */; };
+		5C8E1F2A7B3D4A6E9F10A401 /* KeptModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C8E1F2A7B3D4A6E9F10A402 /* KeptModels.swift */; };
 		5C8E1F2A7B3D4A6E9F10A201 /* ScanARPlugin+Location.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C8E1F2A7B3D4A6E9F10A202 /* ScanARPlugin+Location.swift */; };
 		5C8E1F2A7B3D4A6E9F10A301 /* ScanARPlugin+Lidar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C8E1F2A7B3D4A6E9F10A302 /* ScanARPlugin+Lidar.swift */; };
 		5E0A1C2D3E4F5A6B7C8D9E24 /* SplatSolve in Frameworks */ = {isa = PBXBuildFile; productRef = 5E0A1C2D3E4F5A6B7C8D9E25 /* SplatSolve */; };
@@ -50,6 +51,7 @@
 		5E0A1C2D3E4F5A6B7C8D9E22 /* ScanARPlugin+SplatSolve.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ScanARPlugin+SplatSolve.swift"; sourceTree = "<group>"; };
 		EF45E78790FCE58C219DD234 /* ScanARPlugin+RoomPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ScanARPlugin+RoomPlan.swift"; sourceTree = "<group>"; };
 		5C8E1F2A7B3D4A6E9F10A102 /* ScanARPlugin+Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ScanARPlugin+Models.swift"; sourceTree = "<group>"; };
+		5C8E1F2A7B3D4A6E9F10A402 /* KeptModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeptModels.swift"; sourceTree = "<group>"; };
 		5C8E1F2A7B3D4A6E9F10A202 /* ScanARPlugin+Location.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ScanARPlugin+Location.swift"; sourceTree = "<group>"; };
 		5C8E1F2A7B3D4A6E9F10A302 /* ScanARPlugin+Lidar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ScanARPlugin+Lidar.swift"; sourceTree = "<group>"; };
 		5E0A1C2D3E4F5A6B7C8D9E23 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
@@ -94,6 +96,7 @@
 				5E0A1C2D3E4F5A6B7C8D9E22 /* ScanARPlugin+SplatSolve.swift */,
 				EF45E78790FCE58C219DD234 /* ScanARPlugin+RoomPlan.swift */,
 				5C8E1F2A7B3D4A6E9F10A102 /* ScanARPlugin+Models.swift */,
+				5C8E1F2A7B3D4A6E9F10A402 /* KeptModels.swift */,
 				5C8E1F2A7B3D4A6E9F10A202 /* ScanARPlugin+Location.swift */,
 				5C8E1F2A7B3D4A6E9F10A302 /* ScanARPlugin+Lidar.swift */,
 				5E0A1C2D3E4F5A6B7C8D9E04 /* ScanBridgeViewController.swift */,
@@ -204,6 +207,7 @@
 				5E0A1C2D3E4F5A6B7C8D9E21 /* ScanARPlugin+SplatSolve.swift in Sources */,
 				6157DC851EB7EAE7AB680272 /* ScanARPlugin+RoomPlan.swift in Sources */,
 				5C8E1F2A7B3D4A6E9F10A101 /* ScanARPlugin+Models.swift in Sources */,
+				5C8E1F2A7B3D4A6E9F10A401 /* KeptModels.swift in Sources */,
 				5C8E1F2A7B3D4A6E9F10A201 /* ScanARPlugin+Location.swift in Sources */,
 				5C8E1F2A7B3D4A6E9F10A301 /* ScanARPlugin+Lidar.swift in Sources */,
 				5E0A1C2D3E4F5A6B7C8D9E02 /* ScanBridgeViewController.swift in Sources */,
@@ -351,14 +355,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 35;
+				CURRENT_PROJECT_VERSION = 38;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.2.5;
+				MARKETING_VERSION = 0.2.8;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = com.companionintelligence.scan;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -374,14 +378,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 35;
+				CURRENT_PROJECT_VERSION = 38;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.2.5;
+				MARKETING_VERSION = 0.2.8;
 				PRODUCT_BUNDLE_IDENTIFIER = com.companionintelligence.scan;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
