@@ -4,6 +4,10 @@
  * src/ui/fp/scans-on-phone.ts), which gives each scan its state with Try again and Delete.
  */
 import type { ScanOutbox, ScanOutboxRecord } from '../capture/scan-outbox.ts'
+import { SCAN_SERVER_CHANGE_EVENT } from '../shared/api-base.ts'
+import { PLACE_ACCESS_ENDED } from '../shared/place-access.ts'
+import { captureDestination, destinationCurrent, primeDestination } from '../shared/scan-destination.ts'
+import { RETRY_HELD_EVENT } from '../page-upload-queue.ts'
 
 const BUTTON_ID = 'scan-outbox-btn'
 
@@ -14,12 +18,31 @@ export function mountScanOutbox(outbox: ScanOutbox, open: () => void, doc: Docum
   const button = doc.getElementById(BUTTON_ID) as HTMLButtonElement | null
   if (!button) return
   const failed = (error: unknown): void => console.warn('[scan outbox]', error)
-  const refresh = async (): Promise<void> => {
-    const waiting = notSent(await outbox.list()).length
-    button.hidden = waiting === 0
-    button.textContent = `Scans on this phone (${waiting})`
+  let revision = 0
+  const clear = (): void => {
+    revision++
+    button.hidden = true
+    button.textContent = ''
   }
-  outbox.subscribe(() => void refresh().catch(failed))
+  const refresh = async (): Promise<void> => {
+    const ticket = ++revision
+    const rows = notSent(await outbox.list())
+    if (ticket !== revision) return
+    // Share the pending identity check with the outbox at startup. A cached
+    // count is never a grant, even if IndexedDB resolves after sign-out.
+    if (rows.some(row => row.destination) && !captureDestination()) await primeDestination()
+    if (ticket !== revision) return
+    const waiting = rows.filter(row => !row.destination || destinationCurrent(row.destination)).length
+    if (!waiting) return clear()
+    button.textContent = `Scans on this phone (${waiting})`
+    button.hidden = false
+  }
+  const update = () => { void refresh().catch(failed) }
+  const reset = () => { clear(); update() }
+  doc.defaultView?.addEventListener(PLACE_ACCESS_ENDED, clear)
+  doc.defaultView?.addEventListener(SCAN_SERVER_CHANGE_EVENT, reset)
+  doc.defaultView?.addEventListener(RETRY_HELD_EVENT, reset)
+  outbox.subscribe(update)
   button.addEventListener('click', () => open())
-  void refresh().catch(failed)
+  update()
 }

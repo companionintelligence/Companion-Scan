@@ -2,6 +2,15 @@ import { expect, test } from '@playwright/test'
 
 test('a tripod upload shows skipped photos and the server’s warning when the tripod closes', async ({ page }) => {
   test.setTimeout(60_000)
+  await page.route('**/authenticate/whoami', route => route.fulfill({ status: 404, json: {} }))
+  await page.route('**/authenticate/status', route => route.fulfill({ json: { enabled: false } }))
+  const place = {
+    projectId: 'home', name: 'Home', floors: [], areas: [{ areaId: 'study', name: 'Study', kind: 'room' }],
+    createdAt: 1, updatedAt: 1, revision: 1,
+  }
+  await page.route('**/projects', route => route.fulfill({ json: [place] }))
+  await page.route('**/projects/home', route => route.fulfill({ json: place }))
+  await page.route('**/projects/home/world', route => route.fulfill({ json: { scans: [], jobs: [], things: [], editPatches: [], comments: [] } }))
   const warning = 'Spots 1 and 2 photographed almost the same view. Depth and size may be unreliable.'
   // Import photos as on a headset where the browser refuses camera access.
   await page.addInitScript(() => {
@@ -13,7 +22,7 @@ test('a tripod upload shows skipped photos and the server’s warning when the t
     status: 202,
     json: { frameCount: 4, droppedBlurry: 2, warnings: [warning, 'Another warning'] },
   }))
-  await page.goto('/?mock=xr8')
+  await page.goto('/?mock=xr8&project=home')
   await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
   await page.locator('#home-way-tripod').click()
   await expect(page.locator('#tripod-say-body')).toContainText(/floor.*ceiling/)

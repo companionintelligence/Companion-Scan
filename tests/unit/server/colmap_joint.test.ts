@@ -13,6 +13,7 @@
  * its command lines with the joint solve, and its output has to be what it was, byte for byte. Its expected values were
  * taken by running the driver as it stood before that change.
  */
+import { throws } from 'node:assert/strict'
 import { assert } from './assert.ts'
 import { assertEquals } from './assert.ts'
 import { relative } from 'node:path'
@@ -118,7 +119,11 @@ test('golden: one session is solved with one shared camera, flat images and the 
     assertEquals(calls, GOLDEN_CALLS)
 
     // The files, by hash: a change to a single digit of a pose or a point changes them.
-    const poses = await fs.readFile(`${sessionDir}/colmap.poses.json`, 'utf8')
+    const raw = await fs.readFile(`${sessionDir}/colmap.poses.json`, 'utf8')
+    const { seedSha256, ...document } = JSON.parse(raw)
+    assertEquals(seedSha256, 'e5e31a70e20cabffad8a2e81239d1ba03110d9903ddcb7994ef98f813ef1358c')
+    const poses = JSON.stringify(document, null, 2)
+    assertEquals(raw, JSON.stringify({ ...document, seedSha256 }, null, 2))
     assertEquals(poses.length, 3138)
     assertEquals(await sha256Hex(new TextEncoder().encode(poses)), '6e2b2fe96836a211b57cad1f00aae67de450f094b919ca4e8ab836eeb1eda854')
     assertEquals(
@@ -279,6 +284,7 @@ const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 const walk = (z: number, yawDeg = 0) => (i: number) => ({ x: i * 0.3, y: 1.5, z, yawDeg })
 
 interface StubModels {
+  invalidImage?: 'name' | 'camera'
   /** Which first-pass model an image registers in (0, 1, ...), or null for none. */
   firstPass?: (name: string) => number | null
   /** Registers in the grown model. Default: the images of first-pass model 0. */
@@ -324,6 +330,8 @@ function stubColmap(models: StubModels = {}, failWhen?: (args: string[]) => stri
           cam: camOf(name),
           name,
         }))
+        if (images[0] && models.invalidImage === 'name') images[0].name = 'sess-not-offered/kf-00000.jpg'
+        if (images[0] && models.invalidImage === 'camera') images[0].cam = 777
         await fs.writeFile(`${dir}/images.bin`, encodeImagesBin(images))
         await fs.writeFile(`${dir}/cameras.bin`, encodeCamerasBin(cameras))
         await fs.writeFile(`${dir}/points3D.bin`, encodePoints3DBin(500, 0.4))
@@ -355,13 +363,13 @@ test('a joint solve passes COLMAP 4.1.1 its own option names, and skips a COLMAP
   try {
     const a = await writeSession(`${dir}/sessions`, { id: 'sess-aaaa', frames: 6, pose: walk(0) })
     const b = await writeSession(`${dir}/sessions`, { id: 'sess-bbbb', frames: 5, pose: walk(1) })
-    const solve = async (help: Parameters<typeof helpReader>[0]) => {
+    const solve = async (help: Parameters<typeof helpReader>[0], exhaustive = false) => {
       const stub = stubColmap()
       const result = await runColmapJointPoses({
         outDir: `${dir}/joint`,
         sessions: [
-          { sessionDir: a, placement: { sessionToProject: IDENTITY, epoch: 0 } },
-          { sessionDir: b, placement: { sessionToProject: IDENTITY, epoch: 0 } },
+          { sessionDir: a, placement: exhaustive ? undefined : { sessionToProject: IDENTITY, epoch: 0 } },
+          { sessionDir: b, placement: exhaustive ? undefined : { sessionToProject: IDENTITY, epoch: 0 } },
         ],
         colmapBin: process.execPath,
         _spawn: stub.spawn,
@@ -379,6 +387,27 @@ test('a joint solve passes COLMAP 4.1.1 its own option names, and skips a COLMAP
     const match = four.stub.calls.find((c) => c[0] === 'matches_importer' || c[0] === 'exhaustive_matcher')!
     assertEquals(match[match.indexOf('--FeatureMatching.type') + 1], 'SIFT_BRUTEFORCE')
     assertEquals(four.result.manifest.params.matcherType, 'SIFT_BRUTEFORCE')
+
+    // Keep the same frames but change the installed binary's optional controls.
+    // A database made with arbitrary insertion order cannot serve a repeatable solve.
+    const stripped = await solve(command => colmap411Help(command)
+      .split('\n').filter(line => !/random_seed|num_threads/.test(line)).join('\n'))
+    assertEquals(stripped.result.status, 'ok')
+    assert(!stripped.stub.calls.flat().some(flag => /random_seed|num_threads/.test(flag)))
+    assertEquals(stripped.result.manifest.reusedWorkspace, false)
+    const restored = await solve(colmap411Help)
+    assertEquals(restored.result.manifest.reusedWorkspace, false)
+    assertEquals((await solve(colmap411Help)).result.manifest.reusedWorkspace, true)
+    const exhaustive = await solve(colmap411Help, true)
+    const flags = (args: string[], key: string) => args[args.indexOf(key) + 1]
+    for (const [job, matcher] of [[four, 'matches_importer'], [exhaustive, 'exhaustive_matcher']] as const) {
+      const commands = job.stub.calls
+      const extract = commands.filter(c => c[0] === 'feature_extractor')
+      assertEquals(extract.map(c => flags(c, '--FeatureExtraction.num_threads')), ['1', '1'])
+      assertEquals(flags(commands.find(c => c[0] === matcher)!, '--TwoViewGeometry.random_seed'), '0')
+      assertEquals(commands.filter(c => c[0] === 'mapper').map(c =>
+        [flags(c, '--Mapper.random_seed'), flags(c, '--Mapper.num_threads')]), [['0', '1'], ['0', '1']])
+    }
 
     const lacking = await solve((command) => (command === 'mapper' ? helpListing(['--database_path']) : colmap411Help(command)))
     assertEquals([lacking.result.status, lacking.stub.calls.length], ['skipped', 0])
@@ -739,9 +768,9 @@ test('a basename key would have collided; the joint key does not', () => {
     { imageId: 1, qvec: [1, 0, 0, 0] as [number, number, number, number], tvec: [0, 0, 0] as [number, number, number], cameraId: 1, name: 'sess-aaaa/kf-00000.jpg' },
     { imageId: 2, qvec: [1, 0, 0, 0] as [number, number, number, number], tvec: [1, 0, 0] as [number, number, number], cameraId: 2, name: 'sess-bbbb/kf-00000.jpg' },
   ]
-  assertEquals(buildPosesJson(images).frames.map((f) => f.file), ['kf-00000.jpg', 'kf-00000.jpg'])
+  throws(() => buildPosesJson(images), /Ambiguous/)
   assertEquals(buildJointPosesJson(images, {}).frames.map((f) => f.file), ['sess-aaaa/kf-00000.jpg', 'sess-bbbb/kf-00000.jpg'])
-  assertEquals(cameraCentres(images).size, 1, 'the single-session key keeps one of the two')
+  throws(() => cameraCentres(images), /Ambiguous/)
   assertEquals(cameraCentres(images, { keepFolder: true }).size, 2)
 })
 
@@ -991,6 +1020,53 @@ test('a missing COLMAP is a skip, as for one session', async () => {
     assertEquals(result.status, 'skipped')
     assert(result.manifest.skippedReason?.includes('no-such-colmap'))
     assert(result.manifest.remediation?.includes('COLMAP_BIN'))
+  } finally {
+    await tidy(dir)
+  }
+})
+
+test('joint poses reject unoffered images and references outside the camera table', async () => {
+  for (const invalidImage of ['name', 'camera'] as const) {
+    const dir = await makeTempDir()
+    try {
+      const a = await writeSession(`${dir}/sessions`, { id: 'sess-aaaa', frames: 5, pose: walk(0) })
+      const b = await writeSession(`${dir}/sessions`, { id: 'sess-bbbb', frames: 5, pose: walk(1) })
+      const outDir = `${dir}/joint`
+      const result = await runColmapJointPoses({
+        outDir,
+        sessions: [a, b].map(sessionDir => ({ sessionDir })),
+        colmapBin: process.execPath,
+        _spawn: stubColmap({ invalidImage }).spawn,
+      })
+      assertEquals(result.status, 'error')
+      assert(result.manifest.error?.includes(invalidImage === 'name' ? 'unoffered' : 'camera'), result.manifest.error)
+      assert(!(await fs.readdir(outDir)).includes('colmap.poses.json'))
+    } finally {
+      await tidy(dir)
+    }
+  }
+})
+
+test('joint poses are withheld when a participating image changed during mapping', async () => {
+  const dir = await makeTempDir()
+  try {
+    const a = await writeSession(`${dir}/sessions`, { id: 'sess-aaaa', frames: 5, pose: walk(0) })
+    const b = await writeSession(`${dir}/sessions`, { id: 'sess-bbbb', frames: 5, pose: walk(1) })
+    const stub = stubColmap()
+    const outDir = `${dir}/joint`
+    const result = await runColmapJointPoses({
+      outDir,
+      sessions: [a, b].map(sessionDir => ({ sessionDir })),
+      colmapBin: process.execPath,
+      _spawn: async (bin, args) => {
+        const status = await stub.spawn(bin, args)
+        if (args[0] === 'mapper') await fs.appendFile(`${a}/${frameName(0)}`, 'changed')
+        return status
+      },
+    })
+    assertEquals(result.status, 'error')
+    assert(result.manifest.error?.includes('keyframes changed'), result.manifest.error)
+    assert(!(await fs.readdir(outDir)).includes('colmap.poses.json'))
   } finally {
     await tidy(dir)
   }

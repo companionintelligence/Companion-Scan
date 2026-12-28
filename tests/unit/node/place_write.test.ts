@@ -8,6 +8,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { putPlaceChange, type PlaceUpdate } from '../../../src/project/place-write.ts'
+import { createPlace, deletePlace, moveScans } from '../../../src/project/place-list.ts'
+import { forgetPlaceAccess } from '../../../src/shared/place-access.ts'
+import { placeOwnerHeaders } from '../../../src/shared/scan-destination.ts'
 import type { PlaceArea, Project } from '../../../src/world/types.ts'
 
 const place = (over: Partial<Project> = {}): Project => ({
@@ -35,6 +38,67 @@ function server(...answers: Array<Response | null>): { send: (update: PlaceUpdat
 }
 
 const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status })
+
+test('a late success or conflict cannot complete or retry a write across account changes', async () => {
+  for (const status of [200, 409]) {
+    for (const resetOn of [1, 2]) {
+      let calls = 0
+      const result = await putPlaceChange(async () => {
+        if (++calls < resetOn) return json({ current: place() }, 409)
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        forgetPlaceAccess()
+        return status === 409 ? json({ current: place() }, status) : json(place())
+      }, place(), addArea)
+      assert.equal(result, null)
+      assert.equal(calls, resetOn)
+    }
+  }
+})
+
+test('a change during conflict body decoding cancels the retry', async () => {
+  let calls = 0
+  const result = await putPlaceChange(async () => {
+    calls++
+    const response = json({ current: place() }, 409)
+    response.clone = () => {
+      forgetPlaceAccess()
+      return json({ current: place() }, 409)
+    }
+    return response
+  }, place(), addArea)
+  assert.equal(calls, 1)
+  assert.equal(result, null)
+})
+
+test('no Place creation, delete or batch move continues with a later login', async () => {
+  const result = await createPlace('Kitchen', 'home', async () => {
+    forgetPlaceAccess()
+    return json(place())
+  }, null)
+  assert.equal(result.ok, false)
+  let deletes = 0
+  const removed = await deletePlace('home', async () => { deletes++; return json({ ok: true }) }, async () => {
+    forgetPlaceAccess()
+    return false
+  })
+  assert.equal(removed.ok, false)
+  assert.equal(deletes, 0)
+  let moves = 0
+  await moveScans(['a', 'b'], 'home', async () => {
+    moves++
+    forgetPlaceAccess()
+    return json({ ok: true })
+  })
+  assert.equal(moves, 1)
+})
+
+test('the account precondition encodes the server subject without a local scope', () => {
+  const owner = { server: 'https://scan.test', hubScope: 'device-local' }
+  assert.deepEqual(placeOwnerHeaders(null), {})
+  assert.deepEqual(placeOwnerHeaders({ ...owner, subject: null }), { 'X-Scan-Owner': 'none' })
+  assert.deepEqual(placeOwnerHeaders({ ...owner, subject: 'none' }), { 'X-Scan-Owner': '%6Eone' })
+  assert.deepEqual(placeOwnerHeaders({ ...owner, subject: 'a/b é' }), { 'X-Scan-Owner': 'a%2Fb%20%C3%A9' })
+})
 
 test('the change is sent with the version it was made on', async () => {
   const to = server(json(place({ updatedAt: 11 })))
