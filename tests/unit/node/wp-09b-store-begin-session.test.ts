@@ -211,20 +211,24 @@ test('with no database the session still moves on: the store is then memory only
   assert.equal(store.detections.size, 0)
 })
 
-test('a connection the browser closed (a full disk) is let go: the store goes on in memory instead of failing on it', async () => {
+test('a closed connection is replaced on the next write and the same session keeps the whole walk', async () => {
   const store = await openStore()
   store.startArRun('run-a')
   const [key, sofa] = placed('sofa', 0)
   await store.upsert(new Map([[key, sofa]]), new Map())
   assert.equal(await store.saveSnapshot(), true)
-  const kept = sessionRows().length
+  const session = store.sessionId
   idb.lose()
+  assert.equal(store.lostDatabase, true)
   const [lampKey, lamp] = placed('lamp', 1)
   await store.upsert(new Map([[lampKey, lamp]]), new Map())
-  assert.equal(await store.saveSnapshot(), true, 'nothing to write to, so nothing refused')
+  assert.equal(await store.saveSnapshot(), true)
+  assert.equal(store.lostDatabase, false, 'the database took the write')
   await store.putCapture({ captureIndex: 2, timestamp: 2, pose: pose(), blob: frame() })
   assert.equal(store.detections.size, 2, 'the scan is whole in memory')
-  assert.equal(sessionRows().length, kept)
+  assert.deepEqual(sessionRows().map((row) => row.sessionId), [session])
+  assert.deepEqual(sessionRows()[0]!.detections.map(([k]) => k), [key, lampKey])
+  assert.deepEqual(idb.rows('captures').map((row) => row.sessionId), [session])
 })
 
 test('a store says when the browser closed its database, so the scanner does not say the walk is on the phone', async () => {
@@ -232,11 +236,20 @@ test('a store says when the browser closed its database, so the scanner does not
   store.startArRun('run-a')
   assert.equal(store.lostDatabase, false)
   idb.lose()
+  idb.refuseOpens = true
   assert.equal(store.lostDatabase, true)
   const [key, sofa] = placed('sofa', 0)
-  await store.upsert(new Map([[key, sofa]]), new Map())
+  await assert.rejects(store.upsert(new Map([[key, sofa]]), new Map()), { name: 'InvalidStateError' })
+  await assert.rejects(store.saveSnapshot(), { name: 'InvalidStateError' })
+  assert.equal(store.lostDatabase, true, 'keeping a detection in memory does not bring storage back')
+  assert.equal(store.detections.has(key), true)
+  assert.deepEqual(sessionRows(), [])
+
+  idb.refuseOpens = false
   assert.equal(await store.saveSnapshot(), true)
-  assert.equal(store.lostDatabase, true, 'a save in memory does not bring it back')
+  assert.equal(store.lostDatabase, false)
+  assert.deepEqual(sessionRows().map((row) => row.sessionId), [store.sessionId])
+  assert.deepEqual(sessionRows()[0]!.detections.map(([k]) => k), [key])
 })
 
 test('a session started after an erase has no live id to save: beginning one still works', async () => {

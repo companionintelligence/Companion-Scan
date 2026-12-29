@@ -1807,7 +1807,7 @@ test('a delayed calibration and its two photos stay with the original account an
   const urls: string[] = []
   t.mock.method(console, 'warn', () => {})
   t.mock.method(globalThis, 'fetch', async (input: string, init: RequestInit) => {
-    if (input.endsWith('/authenticate/whoami')) return json({ sub: subject })
+    if (input.endsWith('/authenticate/whoami?optional=1')) return json({ sub: subject })
     calls.push(init.method ?? 'GET')
     const header = new Headers(init.headers)
     assert.equal(header.get('Authorization'), 'Bearer alice-test-session')
@@ -1906,7 +1906,7 @@ for (const overlap of ['save', 'owner changed at save', 'frame', 'first photo', 
     const finish = Promise.withResolvers<void>()
     let slow = false
     t.mock.method(globalThis, 'fetch', async (input: string) => {
-      assert.equal(input, '/authenticate/whoami')
+      assert.equal(input, '/authenticate/whoami?optional=1')
       const reply = json({ sub: 'alice' })
       if (slow) {
         slow = false
