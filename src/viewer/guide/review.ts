@@ -132,8 +132,13 @@ export function openReview() {
       canvas.hidden = true
     }
     const flat = stage3d ? undefined : flatView(viewport)
-    const follow = button('Face guide', () => stage3d?.meet())
-    const reset = button('Fit room', () => stage3d?.home())
+    function showCamera(mode: 'meet' | 'home' | 'overhead') {
+      // Short landscape displays scroll the viewport and panel together.
+      remount.scrollTop = 0
+      stage3d?.[mode]()
+    }
+    const follow = button('Face guide', () => showCamera('meet'))
+    const reset = button('Fit room', () => showCamera('home'))
     const move = button('Move guide', () => {
       if (setup?.savedSpot()) {
         setup.move()
@@ -255,10 +260,7 @@ export function openReview() {
         guideVisible: (on) => {
           root.visible = on
         },
-        overhead: () => {
-          remount.scrollTop = 0
-          stage3d?.overhead()
-        },
+        overhead: () => showCamera('overhead'),
         hint: (value) => {
           tip = value ?? ''
           block()

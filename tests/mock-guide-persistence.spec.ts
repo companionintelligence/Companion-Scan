@@ -154,6 +154,13 @@ for (const viewport of [
         await again.getByRole('button', { name, exact: true }).click()
         await expect(again.getByText(/Guide spot saved/)).toBeVisible()
       }
+      for (const name of ['Face guide', 'Fit room']) {
+        await again.locator('.sg-work').evaluate((work) => {
+          work.scrollTop = 90
+        })
+        await again.getByRole('button', { name, exact: true }).click()
+        await expect(again.locator('.sg-work')).toHaveJSProperty('scrollTop', 0)
+      }
       expect(await memory.evaluate(() => window.roomTest)).toEqual(state)
       await again.getByText('How to align the room').click()
       again.once('dialog', (d) => d.accept())
