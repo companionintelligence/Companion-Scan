@@ -13,7 +13,7 @@ import { capturePlaceRequest } from '../shared/api-base.ts'
 import { captureDestination, destinationCurrent, placeOwnerHeaders } from '../shared/scan-destination.ts'
 import { isQueuedOffline } from '../shared/offline-queue.ts'
 import type { PlaceArea, Project } from '../world/types.ts'
-import { roomNamed } from '../ui/fp/room-name.ts'
+import { type PlaceRoom, roomNamed } from '../ui/fp/room-name.ts'
 import { browserFrameSyncEnv, fetchWithin, type FrameSyncEnv, readCreatedPlace } from './frame-sync.ts'
 import { putPlaceChange } from './place-write.ts'
 
@@ -55,6 +55,29 @@ export function withRoom(place: Project, area: PlaceArea): Project {
 /** The place as this phone knows it: with the rooms that go to the server with a scan still on the phone. */
 export function withWaitingRooms(place: Project, waiting: readonly NewRoom[]): Project {
   return waiting.filter((room) => room.projectId === place.projectId).reduce((known, room) => withRoom(known, room.area), place)
+}
+
+/**
+ * The waiting rooms of the place that go into another room of the same name when their scans are sent, by area id: a room
+ * of the place, or a waiting room listed before it. `place` is the phone's, with the waiting rooms in it or not. `listed`
+ * is the rooms to look in, the place's own by default: Place settings passes the ones the editor's panel lists, which
+ * leaves out a floor or a building nobody has scanned. When the scan is sent, `addRoomToPlace` answers with that other
+ * room and the scan is filed there, so the place doesn't get a second room of that name. Of two waiting rooms of one
+ * name, the first sent is added and the next is filed in it.
+ */
+export function waitingRoomsNamedTwice(place: Project, waiting: readonly NewRoom[], listed: readonly PlaceRoom[] = rooms(place)): Set<string> {
+  const owed = waiting.filter((room) => room.projectId === place.projectId).map((room) => room.area)
+  const ids = new Set(owed.map((area) => area.areaId))
+  const shown = new Set(listed.map((room) => room.areaId))
+  const into: PlaceRoom[] = listed.filter((room) => !ids.has(room.areaId))
+  const twice = new Set<string>()
+  for (const area of owed) {
+    // Several waiting scans can bring the one room. It is looked at once.
+    if (twice.has(area.areaId) || into.some((room) => room.areaId === area.areaId)) continue
+    if (roomNamed(into, area.name)) twice.add(area.areaId)
+    else if (shown.has(area.areaId)) into.push(area)
+  }
+  return twice
 }
 
 /**
