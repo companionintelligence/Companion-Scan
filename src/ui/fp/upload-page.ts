@@ -58,6 +58,8 @@ export interface UploadHost {
   canWalk(): boolean
   /** The place it saves into at first: Home's, or none yet. */
   place(): Project | null
+  /** The room it saves into at first, by its name: the one a Room page's Scan again named. None for Home's Video and Photos. */
+  room?: string
   /** The place switcher over the page (0009's Change). Resolves with the place picked, or null. */
   pickPlace(current: Project | null): Promise<Project | null>
   /** The room of that name in that place, made now if it has none (0009's save). Null when it couldn't be written. */
@@ -124,7 +126,7 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
   let chosen: Chosen | null = null
   let none = false
   let place: Project | null = host.place()
-  let roomName = ''
+  let roomName = host.room ?? ''
   let sending: IngestSend | null = null
   /** From the tap on Send until it is sent or has failed: the room is made before the request starts. */
   let busy = false

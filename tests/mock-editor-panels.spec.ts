@@ -182,6 +182,8 @@ test.describe('in a laptop window', () => {
     await expect(pop).toBeVisible()
     await expect(page.locator('#add-room-title')).toHaveText('Scan Kids room')
     await expect(pop.locator('a')).toContainText(['From a video or photos', 'With a headset'])
+    // Scan's start page opens on the room, as the phone's link does, so a video sent from there goes into it.
+    await expect(page.locator('#scan-place-link')).toHaveAttribute('href', '/?project=home&room=kids')
     await page.keyboard.press('Escape')
     await expect(pop).toBeHidden()
 
@@ -194,5 +196,7 @@ test.describe('in a laptop window', () => {
     await page.locator('#home-note button', { hasText: 'Scan' }).click()
     await expect(pop).toBeVisible()
     await expect(page.locator('#add-room-title')).toHaveText('Scan Study')
+    const study = puts().at(-1)!.find((area) => area.name === 'Study')!.areaId
+    await expect(page.locator('#scan-place-link')).toHaveAttribute('href', `/?project=home&room=${encodeURIComponent(study)}`)
   })
 })

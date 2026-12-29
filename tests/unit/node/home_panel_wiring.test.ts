@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { roomPageHref } from '../../../src/viewer/room-view-model.ts'
 import { panelTabs } from '../../../src/viewer/home-panel.ts'
 import { panelRooms, roomHereLine } from '../../../src/viewer/home-panel-model.ts'
 import { homeModel, scanBuilt, scanFileNeverMade } from '../../../src/project/home-model.ts'
@@ -85,6 +86,18 @@ test('Add a room asks for the name, adds the room to the place as the phone does
   assert.ok(study, 'the new room is listed')
   assert.equal(roomHereLine(study, Date.now()), 'No scan yet.')
   assert.match(read('src/viewer/home-panel.ts'), /if \(room\.scans === 0\) return button\(PANEL_COPY\.scan, 'is-line is-small', \(\) => host\.scan\(room\)\)/)
+})
+
+test("a room's Scan again opens Scan's start page from this computer on the room, as the phone's link does", () => {
+  const open = functionBody(viewer, '\nfunction openAddRoom(')
+  const room = open.indexOf('scanRoom = room === null || room.id === NO_ROOM_ID ? null : room.id')
+  const link = open.indexOf("files.href = currentProject ? roomPageHref(currentProject.projectId, scanRoom) : '/'")
+  assert.ok(room >= 0 && link > room, 'the link is the room the phone\'s link names')
+  assert.match(open, /const files = document\.getElementById\('scan-place-link'\) as HTMLAnchorElement/)
+  // The start page with the place and the room opens the room's page (takeRoomFirst in src/main.ts), as the 3D view's Back.
+  assert.equal(roomPageHref('home', 'hall'), '/?project=home&room=hall')
+  assert.equal(roomPageHref('home', null), '/?project=home')
+  assert.match(html, /<a href="\/" id="scan-place-link"/)
 })
 
 test('in a place of two floors a scan the address names, or one whose page a reload kept, is shown on its floor and framed', () => {
