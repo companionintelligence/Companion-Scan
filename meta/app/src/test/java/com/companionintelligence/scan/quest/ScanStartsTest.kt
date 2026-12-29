@@ -106,6 +106,15 @@ class ScanStartsTest {
     }
 
     @Test
+    fun anUnidentifiedSignInCannotBorrowAPublicOrAnotherLoginsApproval() {
+        consent.grant(server, null)
+        assertTrue(starts.start(https.scanClient(), null, "portal:first") is ScanStarts.Start.AskConsent)
+        starts.answer(true)
+        assertTrue(starts.start(https.scanClient(), null, "portal:second") is ScanStarts.Start.AskConsent)
+        assertEquals(0, https.server.requestCount)
+    }
+
+    @Test
     fun anUngrantedServerAndAccountAreAskedAboutAndNothingIsOpened() {
         val start = starts.start(https.scanClient(), alice)
         assertEquals(ScanStarts.Start.AskConsent(ScanStarts.Grant(server, alice)), start)

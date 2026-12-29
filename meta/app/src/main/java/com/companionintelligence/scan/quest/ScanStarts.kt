@@ -19,7 +19,7 @@ import com.companionintelligence.scan.quest.upload.ScanServerClient
  * (SessionBearer).
  */
 class ScanStarts(private val consent: ScanConsent, private val uploader: KeyframeUploader) {
-    /** A server's base address and the account scans go to it as (an email or a name; null when signed out). */
+    /** A server's base address and the account scans go to it as (an email or an opaque login identifier, null when signed out). */
     // The review outlives the last frame and the uploader. Keep the consent identity, never a token.
     private var reviewOwner: SentAs? = null
     internal var reviewHidden = false
@@ -45,7 +45,7 @@ class ScanStarts(private val consent: ScanConsent, private val uploader: Keyfram
             checkedFor = null
             return false
         }
-        val id = consent.grantId(owner.server, owner.account)
+        val id = consent.grantId(owner.server, owner.consentAccount)
         if (id == null) {
             checkedFor = owner
             return false
@@ -60,13 +60,13 @@ class ScanStarts(private val consent: ScanConsent, private val uploader: Keyfram
         reviewOwner = owner
         reviewHidden = false
         asking = null
-        consentedFor = Grant(owner.server, owner.account)
+        consentedFor = Grant(owner.server, owner.consentAccount)
         return true
     }
 
     internal fun retrySave(current: SentAs?): Boolean {
         if (reviewHidden || current == null || reviewOwner != current) return false
-        val id = consent.grantId(current.server, current.account) ?: return false
+        val id = consent.grantId(current.server, current.consentAccount) ?: return false
         return uploader.retrySave(current, id)
     }
 
@@ -105,13 +105,14 @@ class ScanStarts(private val consent: ScanConsent, private val uploader: Keyfram
         startWalk(client, account, unnamed, null)
 
     internal fun startWalk(client: ScanServerClient, account: String?, unnamed: String?, destination: JoinedRoom?): Start {
-        val grant = Grant(client.baseUrl.toString(), account)
+        val server = client.baseUrl.toString()
+        val grant = Grant(server, SentAs(server, account, unnamed).consentAccount)
         if (!consent.isGranted(grant.server, grant.account)) {
             asking = grant
             return Start.AskConsent(grant)
         }
         asking = null
-        val walk = client.scanAs(grant.account, unnamed.takeIf { grant.account == null })
+        val walk = client.scanAs(account, unnamed.takeIf { account == null })
         try {
             if (!uploader.start(walk, consent.grantId(grant.server, grant.account), destination)) return Start.Busy
         } catch (_: Exception) {

@@ -42,6 +42,8 @@ data class PortalAccount(
     val email: String?,
     val name: String?,
     val scope: String?,
+    /** Opaque, local identifier for one approval. Kept sealed with the account across token renewals. */
+    val loginId: String = java.util.UUID.randomUUID().toString(),
 ) {
     /** The Memory the person picked when approving: the access token's `urn:ci:device:<id>` audience, or null. */
     val audience: String? get() = JwtClaims.deviceAudience(accessToken)
@@ -511,14 +513,11 @@ class PortalSignIn(
      */
     override fun foundScanServer(): String? = if (kept() != null) confirmed else null
 
-    /** Who the Portal's token signs in: the kept sign-in's email, else its name; null when signed out or neither is known. */
-    override fun account(): String? = kept()?.let { it.email ?: it.name }
+    /** Display names are not identifiers. People with the same name must never inherit each other's scan. */
+    override fun account(): String? = kept()?.email?.takeIf { it.isNotBlank() }
 
-    /**
-     * Which sign-in the token is when it names no one: the count of sign-ins in this run, which a renewal leaves as it is
-     * and a sign-in, a sign-out or an ended sign-in moves on; null when it names someone, or when signed out.
-     */
-    override fun unnamed(): String? = kept()?.takeIf { it.email == null && it.name == null }?.let { "portal:$accountGeneration" }
+    /** A process counter would repeat after restart. Keep this sign-in pinned until sign-out, including renewals. */
+    override fun unnamed(): String? = kept()?.takeIf { it.email.isNullOrBlank() }?.let { "portal:${it.loginId}" }
 
     /** True when the Scan server at [server]'s origin refused the Portal's token in this run. */
     override fun refuses(server: String): Boolean = synchronized(lock) { originOfOrNull(server) in refusing }
@@ -1037,6 +1036,7 @@ class PortalSignIn(
             email = text(claims, "email") ?: current?.email,
             name = text(claims, "name") ?: current?.name,
             scope = text(json, "scope") ?: current?.scope,
+            loginId = current?.loginId ?: java.util.UUID.randomUUID().toString(),
         )
     }
 

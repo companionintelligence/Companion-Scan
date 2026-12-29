@@ -1118,7 +1118,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 message = "Server or account changed. Press Start to review again."
                 return
             }
-            if (offer == null && consent.isGranted(server, identity.first)) {
+            if (offer == null && consent.isGranted(server, SentAs(server, identity.first, identity.second).consentAccount)) {
                 val mapped = trackedPlanes()
                 val question = RoomOffer(server, identity, epochs.current(), mapped, room.recovery, room::freezeMesh)
                 roomQuestion = question
@@ -2437,7 +2437,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             withdrawals.resume()
         }
         val found = view.scanServer
-        val withdrawal = withdrawals.view(roomUser())
+        val withdrawal = withdrawals.view(roomUser() ?: choice().baseUrl?.let { SentAs(it.toString(), null) })
         val upload = uploader.status()
         settings.diagnostics?.observe(
             camera = c.cameraError,
