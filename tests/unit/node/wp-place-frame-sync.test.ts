@@ -70,6 +70,7 @@ import { SCAN_SERVER_KEY, SHELL_SESSION_KEY } from '../../../src/shared/storage-
 import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER } from '../../../src/shared/offline-queue.ts'
 import { statusIsHeld, writeStatus } from '../../../src/ui/status-line.ts'
 import { DB, install, opened, settle, type StoreSpec } from './support/fake-indexeddb.ts'
+import { deletePlace } from '../../../src/project/place-list.ts'
 import type { Project, ProjectSpatialFrame } from '../../../src/world/types.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -348,6 +349,74 @@ test('without a database the scan bookkeeping is skipped, so a scan can still be
   assert.equal(working.rows(DB, 'scans').length, 1, 'with a database it is kept')
   working.failNext('scans', 'put')
   await assert.rejects(() => store.updateScan({ ...kept, status: 'ready' }), /QuotaExceededError/)
+})
+
+test('a scan entry the phone has no room for is not kept: the save goes on to send the scan', async () => {
+  const { fake, store } = await opened()
+  const warn = mock.method(console, 'warn', () => {})
+  try {
+    fake.failNext('scans', 'put')
+    const entry = await store.addScan({ projectId: 'proj-1', areaId: null, sessionId: 'sess-9', name: 'x', status: 'draft', capturedAt: 1 } as never)
+    assert.match(entry.scanId, /^scan-/, 'the entry exists for the export to use')
+    assert.equal(fake.rows(DB, 'scans').length, 0, 'and nothing was kept')
+    assert.match(String(warn.mock.calls[0]?.arguments[0]), /could not be kept on this phone/)
+    // Space freed: the next write keeps it.
+    await store.updateScan({ ...entry, status: 'ready' })
+    assert.equal(fake.rows(DB, 'scans').length, 1)
+  } finally {
+    warn.mock.restore()
+  }
+})
+
+test('a connection the browser closed is opened again on the next use: a later scan entry is kept', async () => {
+  const { fake, store } = await opened()
+  await store.addScan({ projectId: 'proj-1', areaId: null, sessionId: 'sess-1', name: 'one', status: 'draft', capturedAt: 1 } as never)
+  const [connection] = fake.connections.get(DB) ?? []
+  assert.ok(connection)
+  connection.lose()
+  await store.addScan({ projectId: 'proj-1', areaId: null, sessionId: 'sess-2', name: 'two', status: 'draft', capturedAt: 2 } as never)
+  assert.equal(fake.rows(DB, 'scans').length, 2)
+  assert.equal((await store.listScans('proj-1')).length, 2)
+})
+
+test('while the browser refuses to open the database again, a scan is still sent and reads fail, so Delete place keeps the Place', async () => {
+  const { fake, store } = await opened()
+  const kept = await store.addScan({ projectId: 'proj-1', areaId: null, sessionId: 'sess-1', name: 'one', status: 'draft', capturedAt: 1 } as never)
+  const [connection] = fake.connections.get(DB) ?? []
+  assert.ok(connection)
+  const warn = mock.method(console, 'warn', () => {})
+  try {
+    fake.refuseOpen(DB)
+    connection.lose()
+    const entry = await store.addScan({ projectId: 'proj-1', areaId: null, sessionId: 'sess-2', name: 'two', status: 'draft', capturedAt: 2 } as never)
+    assert.match(entry.scanId, /^scan-/, 'the entry exists for the export to use')
+    assert.equal(fake.rows(DB, 'scans').length, 1, 'what was kept before stays')
+    // The rows are still on the phone and can't be read. A read fails. It is not an empty list.
+    await assert.rejects(() => store.listScans('proj-1'), /Could not reopen local storage/)
+    await assert.rejects(() => store.getPendingFrame('proj-1'), /Could not reopen local storage/)
+    await assert.rejects(() => store.listReferencePhotos('proj-1'), /Could not reopen local storage/)
+    // So Delete place, which asks what this phone has not sent for the Place, keeps the Place.
+    const sent: string[] = []
+    const outcome = await deletePlace('proj-1', async (_method, path) => {
+      sent.push(path)
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    }, async () => (await store.getPendingFrame('proj-1')) !== null)
+    assert.deepEqual(outcome, { ok: false, reason: 'pending' })
+    assert.deepEqual(sent, [])
+    // Once the browser opens it again, so does the store.
+    fake.refuseOpen(DB, false)
+    await store.updateScan({ ...kept, status: 'ready' })
+    assert.deepEqual((await store.listScans('proj-1')).map((scan) => scan.status), ['ready'])
+  } finally {
+    warn.mock.restore()
+  }
+})
+
+test('a store that never opened a database still reads as empty', async () => {
+  install()
+  const store = new ProjectStore()
+  assert.deepEqual(await store.listScans('proj-1'), [])
+  assert.equal(await store.getPendingFrame('proj-1'), null)
 })
 
 test('the store lets a newer build upgrade the database instead of holding it open', async () => {

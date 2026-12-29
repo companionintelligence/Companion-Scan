@@ -983,6 +983,39 @@ test('the scanner says a held scan waits for a sign-in, not for the network', ()
   assert.match(main, /savedScanNeedsSignIn = result\.heldForSignIn === true/)
 })
 
+test('once the scan store lost its database, autosave never says the walk is on this phone', () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  const from = main.indexOf('\nfunction onPhoneLine(')
+  assert.notEqual(from, -1, 'main.ts declares onPhoneLine')
+  const source = stripTypeScriptTypes(main.slice(from + 1, main.indexOf('\n}\n', from) + 3))
+  const onPhoneLine = new Function(`${source}\nreturn onPhoneLine`)() as (line: string, keptOnPhone: boolean) => string
+  assert.equal(onPhoneLine('On phone. Saves when you stop', true), 'On phone. Saves when you stop')
+  assert.equal(onPhoneLine('On phone. Saves when you stop', false), "Phone storage is full. This walk isn't kept on the phone.")
+  const start = main.indexOf('async function runAutoSave(')
+  const body = main.slice(start, main.indexOf('\n  arOverlay.mount(', start))
+  assert.match(body, /const keptOnPhone = !store\.lostDatabase/)
+  for (const line of ['On phone. Saves when you stop', 'Photos kept on this phone', 'Autosaved locally']) {
+    const said = body.split(`'${line}'`).length - 1
+    assert.ok(said > 0, `runAutoSave says '${line}'`)
+    assert.equal(body.split(new RegExp(`onPhoneLine\\([^\\n]*'${line}'`)).length - 1, said, `every '${line}' goes through onPhoneLine`)
+  }
+  // After the upload the store is asked again, since the browser can close its database while the export runs. A scan the
+  // outbox kept is on this phone even then.
+  const exported = body.indexOf('await exportToGLB(')
+  const askedAgain = body.search(/const walkOnPhone = result\.keptOnDevice === true \|\| !store\.lostDatabase/)
+  assert.ok(exported !== -1 && askedAgain > exported, 'the line after the upload asks the outbox and the store again')
+  // An upload that failed says the walk is only on this phone, so it goes through it too. One the server took does not.
+  assert.match(body, /result\.uploadedFilename \|\| result\.upload === 'queued-offline' \? autosaveOutcomeText\(result, time\) : onPhoneLine\(autosaveOutcomeText\(result, time\), walkOnPhone\)/)
+  // So does the sticky line a failed upload leaves on the scanner.
+  const sticky = body.match(/if \(result\.upload === 'failed'\) overlay\.setStatus\(`([^`]*)`, 'sticky'\)/)
+  assert.ok(sticky, 'a failed autosave upload leaves a sticky line')
+  const stickyLine = (walkOnPhone: boolean) => sticky[1]!.replaceAll('\\n', '\n')
+    .replace(/\$\{onPhoneLine\('([^']*)', walkOnPhone\)\}/, (_all, line: string) => onPhoneLine(line, walkOnPhone))
+  assert.equal(stickyLine(true), '⚠ Server did not take the scan\n• It is only on this phone')
+  assert.equal(stickyLine(false), "⚠ Server did not take the scan\n• Phone storage is full. This walk isn't kept on the phone.")
+  assert.doesNotMatch(body, /'[^'\n]*It is only on this phone'(?!, walkOnPhone\))/, 'no line says only on this phone without asking the store')
+})
+
 test('an upload kept for a server with sign-in off goes with the token this phone holds there, and with an empty header when it holds none', async () => {
   // Such a server reads no token. The login a Companion Hub puts in front of it lets nothing in without one.
   const saved = new Map([[SCAN_SERVER_KEY, SERVER], [SHELL_SESSION_KEY, 'synthetic-first']])

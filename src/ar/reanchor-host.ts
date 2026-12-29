@@ -159,7 +159,11 @@ export function createScanHost(ports: ScanHostPorts, timing: ScanHostTiming = {}
       await settleCapture(ports, captureWaitMs === undefined ? timing : { ...timing, limitMs: captureWaitMs })
       return ports.exclusive(async (): Promise<FinishOutcome> => {
         try {
-          await ports.store.saveSnapshot()
+          // The snapshot is the copy of the scan a reload restores. The export reads the scan from memory, so a phone with
+          // no room for the copy (a full disk) still sends the scan.
+          await ports.store.saveSnapshot().catch((error: unknown) => {
+            console.warn('[reanchor] the scan could not be kept on this phone before it is sent:', error)
+          })
           if (!ports.hasContent()) return 'empty'
           const result = await ports.exportScan()
           if (result.upload === 'queued-offline') return 'queued'

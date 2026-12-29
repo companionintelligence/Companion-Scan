@@ -36,6 +36,8 @@ export interface FakeScanIdb {
   factory: unknown
   /** Copies of the rows now in an object store, for checking what was written. */
   rows(storeName: string): Row[]
+  /** As the browser closes the connection itself when the storage under it fails (a full disk): `close` fires. */
+  lose(): void
 }
 
 export function fakeScanIdb(): FakeScanIdb {
@@ -144,13 +146,17 @@ export function fakeScanIdb(): FakeScanIdb {
     return req
   }
 
+  let closed = false
   const database = {
+    onclose: null as (() => void) | null,
     objectStoreNames: { contains: (name: string) => stores.has(name) },
     createObjectStore: (name: string) => {
       if (!stores.has(name)) stores.set(name, new Map())
       return {}
     },
     transaction: () => {
+      // As a real connection does once it is closing.
+      if (closed) throw new Error('InvalidStateError: the database connection is closing')
       const tx: FakeTx = {
         pending: 0,
         state: 'active',
@@ -179,5 +185,9 @@ export function fakeScanIdb(): FakeScanIdb {
       },
     },
     rows: (name: string) => [...(stores.get(name)?.values() ?? [])].map((row) => structuredClone(row)),
+    lose: () => {
+      closed = true
+      database.onclose?.()
+    },
   }
 }
