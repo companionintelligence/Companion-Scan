@@ -3,6 +3,8 @@ import type { ScanManifest } from '../world/types.ts'
 import { apiCredentials, apiUrl } from '../shared/api-base.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
+import { readWhoAmI } from '../ui/account-chip.ts'
+import { compareRefused } from './visit-access.ts'
 import { transferControl } from './visit-transfer.ts'
 import { visitExport } from './visit-export.ts'
 import './visit-memory.css'
@@ -255,7 +257,11 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
           ...(scene.token ? { Authorization: 'Bearer ' + scene.token } : {}) }, body: JSON.stringify(query),
       })
       if (!current()) return
-      if (response.status === 403 || response.status === 401) return reset('Compare visits needs editor access. Sign in as an editor or open the Place’s “Can edit” link, even if other edits work without signing in.')
+      if (response.status === 403 || response.status === 401) {
+        const signIn = await readWhoAmI()
+        if (current()) reset(compareRefused(signIn, Boolean(scene.token)))
+        return
+      }
       if (response.status === 409) return reset(changed)
       if (!response.ok) throw new Error()
       const data: Comparison | { status: 'unknown', notes: string[], needsAlignment?: boolean } = await response.json()
