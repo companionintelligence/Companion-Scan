@@ -54,8 +54,8 @@ test('a new scan root takes over the scan\'s layers before the scan is registere
 })
 
 test('a layer for a scan with no root in the scene gets one, and the scan\'s row keeps what it said', () => {
-  const root = fn('scanLayerRoot')
-  inOrder(root, 'ensureScanRootInWorld(scan)', /setScanStatus\(scanId, said\)/, 'the row\'s line is put back after the root is made')
+  // With nothing named for the row to say, ensureScanRootInWorld leaves the row's line as it is (editor_scan_glb.test.ts).
+  assertMatch(fn('scanLayerRoot'), /return ensureScanRootInWorld\(scan\)$/)
   assertMatch(viewer, /scanRoot: \(scanId\) => scanLayerRoot\(scanId\)/)
 })
 
