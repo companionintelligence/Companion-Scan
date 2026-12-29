@@ -1,6 +1,6 @@
 # Scan for Quest
 
-[0.2.8 build 38](../docs/release/README.md) is a private Quest candidate. Public release remains on hold for the 18+ requirement. Compare the [package check](../scripts/native/check-quest-apk.mjs) with the [wrist and room tests](../docs/targets/meta-quest.md) before headset QA.
+[0.2.9 build 39](../docs/release/README.md) is a private Quest candidate. Public release remains on hold for the 18+ requirement. Compare the [package check](../scripts/native/check-quest-apk.mjs) with the [wrist and room tests](../docs/targets/meta-quest.md) before headset QA.
 
 Use this directory for the native Quest app. For the browser path, follow the [WebXR guide](../docs/targets/web-webxr.md). The [illustrated walkthrough](../docs/product/SCAN_A_ROOM.md#quest) shows the wrist panel, room preview and leftmost square for starting and saving.
 
