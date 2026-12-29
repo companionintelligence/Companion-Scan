@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import type { PlaceArea, ScanManifest, WorldProject } from '../src/world/types.ts'
+import { nameSaved } from '../src/world/scan-name.ts'
 import { scanGeoPoseOf } from '../src/world/scan-geo.ts'
 import { scanObjectEdits } from '../src/shared/scan-object-edits.ts'
 import { retainedFrameTags } from '../src/shared/quest-frame-tags.ts'
@@ -67,7 +68,9 @@ async function readSnapshot(job: MemoryJob) {
   const revision = createHash('sha256').update(text).update(JSON.stringify([
     world.worldId, world.projectId, scan, place, edits.scanRevision, [...edits.byKey], edits.added, geoPose, photos, room,
   ])).digest('hex')
-  return { scan, place, capture, edits, geoPose, photos, room, revision }
+  // What the title calls the scan (src/world/scan-name.ts): the room above and whether a person saved its name.
+  const nameAbout = { room: room ? room.name.trim() : null, saved: nameSaved(world.editPatches, scan) }
+  return { scan, place, capture, edits, geoPose, photos, room, revision, nameAbout }
 }
 
 export async function memorySnapshot(job: MemoryJob) {

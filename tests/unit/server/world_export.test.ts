@@ -1011,3 +1011,27 @@ test('a capture that absorbs a verified mask keeps its camera evidence without t
   assertEquals(chair.sourceView?.support?.source,'grounded-sam2')
   assertEquals(chair.source,'scan')
 })
+
+test('composeWorldExport: a scan with no name of its own is named by its room, in its node and in what the export warns', async () => {
+  const session = 'sess-photo-20261228-055717-bf16d82f'
+  const areas = [{ areaId: 'kitchen', name: 'Kitchen', kind: 'room' as const }]
+  const sent = scanManifest({ scanId: 'scan-p', name: session, filename: `${session}.glb`, localToWorld: LOCAL_TO_WORLD_A, source: 'photo-ingest', areaId: 'kitchen' })
+  const walk = scanManifest({ scanId: 'scan-w', name: 'room-scan-2026-12-28T05-55-02', filename: 'walk.glb', localToWorld: LOCAL_TO_WORLD_B, areaId: 'kitchen' })
+  const named = scanManifest({ scanId: 'scan-n', name: 'Kitchen corner walk', filename: 'corner.glb', localToWorld: LOCAL_TO_WORLD_B, areaId: 'kitchen' })
+  const missing = scanManifest({ scanId: 'scan-m', name: session, filename: 'missing.glb', localToWorld: LOCAL_TO_WORLD_B, source: 'photo-ingest', areaId: 'kitchen' })
+  const world = makeWorld({ scans: [sent, walk, named, missing], things: [], thingObservations: [] })
+  const scanGlbs = new Map([
+    ['scan-p', await readScanGlb(await triangleGlb('floor-p', [0, 0, 0, 1, 0, 0, 0, 1, 0]))],
+    ['scan-w', await readScanGlb(await triangleGlb('floor-w', [0, 0, 0, 1, 0, 0, 0, 1, 0]))],
+    ['scan-n', await readScanGlb(await triangleGlb('floor-n', [0, 0, 0, 1, 0, 0, 0, 1, 0]))],
+  ])
+  const roots = async (options: Parameters<typeof composeWorldDocument>[2]) => {
+    const { doc, warnings } = await composeWorldDocument(world, scanGlbs, { exportedAt: EXPORTED_AT, ...options })
+    return { names: doc.getRoot().getDefaultScene()!.listChildren().map((node) => node.getName()), warnings }
+  }
+  const inRoom = await roots({ areas })
+  assertEquals(inRoom.names, ['Kitchen', 'Kitchen', 'Kitchen corner walk'])
+  assert(inRoom.warnings.some((warning) => warning.startsWith('No GLB for scan "Kitchen" (scan-m)')), inRoom.warnings.join('\n'))
+  // With no rooms to read (or in none), each goes by what it is stored under, as before.
+  assertEquals((await roots({})).names, [session, 'room-scan-2026-12-28T05-55-02', 'Kitchen corner walk'])
+})

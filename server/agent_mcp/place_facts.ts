@@ -29,6 +29,7 @@ import { defaultCategoryForTag } from '../../src/shared/scene-labels.ts'
 import { earliestSighting, objectKey, resolveEdits, type ResolvedObject, type ResolvedThing } from '../../src/shared/thing_tags.ts'
 import { identityMatrix, transformPoint } from '../../src/world/geo.ts'
 import type { ScaleKind } from '../../src/world/scale-mode.ts'
+import { shownScanName, type ScanNameAbout } from '../../src/world/scan-name.ts'
 import type {
   FloorPlanFile, FloorPlanUnits, ObjectFacts, ObjectFactSources, ObjectPlacement, ScanManifest, Thing, ThingObservation, WorldProject,
 } from '../../src/world/types.ts'
@@ -76,6 +77,11 @@ export interface ScanInput {
   loadPhotoCandidates?: () => Promise<ReviewedPhotoCandidate[]>
   /** What one unit of the scan's session is worth, resolved as its floor plan resolves it; absent: the manifest's. */
   scaleKind?: ScaleKind
+  /**
+   * The room the scan is filed in and whether a person saved its name (aboutScanName, src/world/scan-name.ts), so an answer
+   * names a scan with no name of its own after its room. Absent, by what it is stored under.
+   */
+  nameAbout?: ScanNameAbout
 }
 
 /** Floor outlines, each a polygon of (x, z) points on the floor. */
@@ -109,7 +115,7 @@ function areaIn(units: FrameUnits, value: number, basis: Basis, method: Method, 
 export function sessionUnitNotes(inSession: readonly ScanInput[]): string[] {
   const note = (inputs: readonly ScanInput[], one: string, several: string) => {
     if (inputs.length === 0) return []
-    const names = someNames(inputs.map((input) => scanLabel(input.scan)))
+    const names = someNames(inputs.map((input) => scanLabel(input)))
     return [`${names} ${inputs.length === 1 ? one : several}, so lengths and areas from ${inputs.length === 1 ? 'it' : 'them'} are in session units: compare them within one frame, and do not call them metres.`]
   }
   const arbitrary = inSession.filter((input) => scaleKindOfInput(input) === 'arbitrary')
@@ -747,9 +753,26 @@ export function someNames(names: readonly string[]): string {
   return names.slice(0, 5).map((name) => `"${name}"`).join(', ') + (names.length > 5 ? ` and ${names.length - 5} more` : '')
 }
 
-/** A scan's name as an answer carries it. */
-export function scanLabel(scan: ScanManifest): string {
-  return oneLine(scan.name || scan.filename)
+/** A scan's name as an answer carries it: the name it goes by (shownScanName), its own, else its room's, else what it is stored under. */
+export function scanLabel(input: Pick<ScanInput, 'scan' | 'nameAbout'>): string {
+  return oneLine(shownScanName(input.scan, input.nameAbout))
+}
+
+/**
+ * An id or file identifies a scan even if someone gave that name to another scan. Otherwise count each scan once
+ * across both names. Phone uploads can store the room's name, which other scans can also show as their label.
+ */
+export function resolveScanName<T extends Pick<ScanInput, 'scan' | 'nameAbout'>>(inputs: readonly T[], asked: string): T | 'ambiguous' | null {
+  const ids = inputs.filter(({ scan }) => scan.scanId === asked)
+  const exact = ids.length ? ids : inputs.filter(({ scan }) => scan.filename === asked)
+  const matches = exact.length ? exact : inputs.filter((input) => input.scan.name === asked || scanLabel(input) === asked)
+  return matches.length > 1 ? 'ambiguous' : matches[0] ?? null
+}
+
+/** A named request may read frames from one scan only, even when just one of several matches has photos. */
+export function scansNamed<T extends Pick<ScanInput, 'scan' | 'nameAbout'>>(inputs: readonly T[], asked: string): T[] {
+  const match = resolveScanName(inputs, asked)
+  return match === null || match === 'ambiguous' ? [] : [match]
 }
 
 /**
@@ -759,7 +782,7 @@ export function scanLabel(scan: ScanManifest): string {
 function floorPlanFigure(input: ScanInput, notes: string[]): Figure | null {
   const plan = input.floorPlan
   if (!plan || !(plan.areaM2 > 0)) return null
-  const name = scanLabel(input.scan)
+  const name = scanLabel(input)
   if (plan.units === 'cloud') {
     notes.push(`The floor plan of "${name}" is in its point cloud's own units, not metres, so it is left out.`)
     return null
@@ -837,7 +860,7 @@ export function estimateFloorArea(scans: readonly ScanInput[]): FloorAreaEstimat
   const perScan: ScanArea[] = []
   const notes: string[] = []
   for (const input of scans) {
-    const name = scanLabel(input.scan)
+    const name = scanLabel(input)
     const scan = input.scan.scanId
     // A stored scene plan may predate the extent guard. Only use an independent, usable
     // cloud measurement in preference to a fresh outline from the walls.

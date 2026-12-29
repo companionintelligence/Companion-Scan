@@ -424,10 +424,11 @@ test('a scan\'s name and notes: read, saved with the revision read, and a stale 
   const held = { world: worldOf() }
   const { env } = server(held)
   const read = await fetchScanDetails('kitchen', 'scan-a', env)
-  assert.deepEqual(read, { scanId: 'scan-a', filename: 'a.glb', revision: 0, name: 'Kitchen scan', notes: null })
+  assert.deepEqual(read, { scanId: 'scan-a', filename: 'a.glb', revision: 0, name: 'Kitchen scan', notes: null, own: false })
   const saved = await saveScanDetails('kitchen', 'scan-a', 0, { name: 'Kitchen, east wall', notes: 'Taken before the cupboards went in.' }, env)
   assert.equal(saved.status, 'saved')
   assert.equal(saved.status === 'saved' && saved.details.name, 'Kitchen, east wall')
+  assert.equal(saved.status === 'saved' && saved.details.own, true, 'the server says the name is saved')
   assert.equal(held.world.scans[0]!.name, 'Kitchen, east wall', 'the row carries it')
   const stale = await saveScanDetails('kitchen', 'scan-a', 0, { notes: 'Another note' }, env)
   assert.equal(stale.status, 'conflict')

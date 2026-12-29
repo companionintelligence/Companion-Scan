@@ -2292,6 +2292,34 @@ async function pushedEvent(scan: ScanManifest, patches: EditPatch[], geoPose?: u
   }
 }
 
+/** The title of the event one push of `scan` sends, with what tells its own name from its room's. */
+async function pushedTitle(scan: ScanManifest, nameAbout?: { room: string | null, saved: boolean }): Promise<string> {
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': FACTS_SIDECAR } })
+  try {
+    await pushScanToMemory(cfgFor(srv.base), scan, { scansDir: dir, ...(nameAbout ? { nameAbout } : {}) })
+    return srv.seen.eventBody!.events[0].title ?? ''
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+}
+
+test('the event names a scan with no name of its own after its room, or by its id when it is in none', async () => {
+  const ADDRESS = '220 Sample Street, Exampleville, CA'
+  // A scan sent with no name is stored under its session's id (scanNameFor in server/main.ts).
+  const sent = { ...SCAN, name: 'sess-photo-20261225-125459-6e580e31', source: 'photo-ingest' } as ScanManifest
+  const inKitchen = { room: 'Kitchen', saved: false }
+  assertEquals(await pushedTitle({ ...sent, name: 'Kitchen corner' } as ScanManifest, inKitchen), `Scanned Kitchen corner — ${ADDRESS}`)
+  assertEquals(await pushedTitle(sent, inKitchen), `Scanned Kitchen — ${ADDRESS}`)
+  assertEquals(await pushedTitle(sent, { room: null, saved: false }), `Scanned sess-photo-20261225-125459-6e580e31 — ${ADDRESS}`)
+  // One the upload page sent with the room's name as the scan's is named after the room too, as the room has it.
+  assertEquals(await pushedTitle({ ...sent, name: 'kitchen' } as ScanManifest, inKitchen), `Scanned Kitchen — ${ADDRESS}`)
+  // A name a person saved goes as it is; and with nothing said about its room, the scan goes by its stored name.
+  assertEquals(await pushedTitle({ ...sent, name: 'kitchen' } as ScanManifest, { room: 'Kitchen', saved: true }), `Scanned kitchen — ${ADDRESS}`)
+  assertEquals(await pushedTitle(SCAN), `Scanned Living Room — ${ADDRESS}`)
+})
+
 test('push G23: a scan renamed and given notes is a new event of the same scan, with its new name and its notes', async () => {
   const before = await pushedEvent(SCAN, [])
   assertEquals(versionOf(before.sourceId), SCAN.scanId)
@@ -2354,6 +2382,18 @@ test('push: a walk filed under a room goes by the room\'s name; a name a person 
   assertEquals(nameless.title, 'Scanned room-scan-2026-12-25T01-59-30')
   assertEquals('room' in nameless.payload, false)
   assertEquals(memoryScanName(walk, { areaId: 'area-x' } as unknown as { name: string }), 'room-scan-2026-12-25T01-59-30')
+})
+
+test('push: the job\'s artifact names a scan as its event does, by the rule the editor names it with', async () => {
+  const kitchen = { areaId: 'area-kitchen', name: 'Kitchen' }
+  // A scan sent into a room: stored under its session's id when it came with no name, else named after the room.
+  const sent = { ...SCAN, name: 'sess-photo-20261225-125459-6e580e31', source: 'photo-ingest' } as ScanManifest
+  assertEquals(memoryScanName(sent, kitchen), 'Kitchen', 'a session\'s id is no name of its own')
+  assertEquals(memoryScanName({ ...sent, name: 'kitchen' } as ScanManifest, kitchen), 'Kitchen', 'nor is the room\'s name the upload page sent')
+  assertEquals(memoryScanName({ ...sent, name: 'kitchen' } as ScanManifest, kitchen, { saved: true }), 'kitchen', 'unless a person saved it')
+  assertEquals(memoryScanName(sent, null, { room: 'Kitchen' }), 'Kitchen', 'the room from what tells its name, when the push names none')
+  const main = await fs.readFile(new URL('../../../server/main.ts', import.meta.url), 'utf8')
+  assert(/label: `\$\{memoryScanName\(scan, snapshot\.room, snapshot\.nameAbout\)\} in Companion Memory`/.test(main), 'the artifact label reads the snapshot\'s nameAbout')
 })
 
 test('push: a walk whose room is renamed, or that is filed under another, is a new event; pushed again as it is, a duplicate', async () => {

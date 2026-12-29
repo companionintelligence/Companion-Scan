@@ -13,7 +13,7 @@ import { innerBackStack } from '../../../src/ui/fp/back-stack.ts'
 import { h } from '../../../src/ui/fp/dom.ts'
 import { openPage } from '../../../src/ui/fp/page.ts'
 import { colourByHeight } from '../../../src/viewer/dot-colour.ts'
-import { jobLines, jobsHeadline, madeFor } from '../../../src/viewer/jobs-line.ts'
+import { jobLines, jobsHeadline, madeFor, mountJobsLine, type JobLine, type JobScan } from '../../../src/viewer/jobs-line.ts'
 import { createPlanView, PLAN_CUT_M, stripGeometry, type PlanScan } from '../../../src/viewer/plan-view.ts'
 import type { MeasureView } from '../../../src/viewer/room-view.ts'
 import { lookAcross, MORE_SWITCHES, notBuilt, SHOW_SWITCHES, tooBigToShow, whyNotShown, type LayerFacts } from '../../../src/viewer/show-menu.ts'
@@ -80,8 +80,13 @@ test('Show: a look that is being built, didn\'t build or is too big says so', ()
 const job = (over: Partial<WorldJob>): WorldJob => ({
   jobId: 'job-1', worldId: 'w', scanId: 'kitchen', type: 'lingbot-map-reconstruct', status: 'queued', createdAt: '2026-12-17T11:00:00Z', ...over,
 } as WorldJob)
-const ROOMS: Record<string, string> = { kitchen: 'Kitchen', stairs: 'Stairs' }
-const lines = (jobs: WorldJob[]) => jobLines(jobs, (id) => ROOMS[id] ?? null, 'desk', NOW)
+/** Each scan's room. Hall's came from a video. */
+const SCANS: Record<string, JobScan> = {
+  kitchen: { roomId: 'kitchen', room: 'Kitchen', fromPictures: false },
+  stairs: { roomId: 'stairs', room: 'Stairs', fromPictures: false },
+  hall: { roomId: 'hall', room: 'Hall', fromPictures: true },
+}
+const lines = (jobs: WorldJob[], scans: Record<string, JobScan> = SCANS) => jobLines(jobs, (id) => scans[id] ?? null, 'desk', NOW)
 
 test('a made thing is named after its room', () => {
   assert.equal(madeFor('Kitchen', 'model'), 'Kitchen\'s 3D model')
@@ -131,6 +136,79 @@ test('jobs: a job of no scan here, one that makes nothing a person sees and a sk
     job({ jobId: 'push', type: 'memory-push' }),
     job({ jobId: 'skipped', status: 'completed', outcome: 'skipped' }),
   ]), [])
+})
+
+/** What preflightWorldJob in server/main.ts fails a 3D model with when the walk sent no photos. */
+const NO_PHOTOS = 'lingbot-map-reconstruct requires RGB keyframe observations, and the server has none for this scan. Scan it again with Camera frames turned on.'
+
+test('jobs: too few or unclear photos get Scan again from a walk or a video and any other failure gets Try again', () => {
+  const rows = lines([
+    job({ jobId: 'kitchen', status: 'failed', error: NO_PHOTOS }),
+    job({ jobId: 'hall', scanId: 'hall', status: 'failed', error: NO_PHOTOS }),
+    job({ jobId: 'hall-splat', scanId: 'hall', type: 'splat-train', status: 'failed', error: 'Aim for 10 clear views. Slow down and steady the phone at each angle.' }),
+    job({ jobId: 'stairs', scanId: 'stairs', status: 'failed', error: 'boom' }),
+  ])
+  const said = Object.fromEntries(rows.map(({ id, sub, scanAgain }) => [id, [sub, scanAgain]]))
+  assert.deepEqual(said, {
+    kitchen: ['desk couldn\'t build the 3D model. The walk sent too few photos for 3D. Scan the room again with Photos for 3D on.', true],
+    hall: ['desk couldn\'t build the 3D model. Too few photos were usable for 3D. Scan the room again.', true],
+    'hall-splat': ['desk couldn\'t build the photo-real 3D. Too few photos were clear. Use even light and pause briefly at each angle.', true],
+    stairs: ['desk couldn\'t build the 3D model.', false],
+  })
+})
+
+test('jobs: a later scan of the same room that builds takes the failure off the list while the old scan still says it', () => {
+  const old = job({ jobId: 'old', status: 'failed', error: NO_PHOTOS, createdAt: '2026-12-17T09:00:00Z' })
+  const again = (over: Partial<WorldJob>, room: JobScan = SCANS['kitchen']!) =>
+    lines([old, job({ jobId: 'new', scanId: 'again', createdAt: '2026-12-17T10:00:00Z', ...over })], { ...SCANS, again: room })
+  const said = (rows: JobLine[]) => rows.map(({ id, state }) => `${id} ${state}`)
+  assert.deepEqual(said(again({ status: 'completed' })), ['new ready'])
+  assert.equal(jobsHeadline(again({ status: 'completed' })), null)
+  assert.deepEqual(said(again({ status: 'processing' })), ['new building'])
+  assert.deepEqual(said(again({ status: 'failed', error: 'boom' })), ['new failed', 'old failed'], 'a later try that failed too')
+  assert.deepEqual(said(again({ status: 'completed', createdAt: '2026-12-17T08:00:00Z' })), ['old failed', 'new ready'], 'made before it failed')
+  assert.deepEqual(said(again({ type: 'floor-plan', status: 'completed' })), ['old failed', 'new ready'], 'something else made in the room')
+  assert.deepEqual(said(again({ status: 'completed' }, { roomId: 'kitchen-2', room: 'Kitchen', fromPictures: false })), ['old failed', 'new ready'], 'another room of the same name')
+  const loose = { kitchen: { roomId: null, room: 'Kitchen scan', fromPictures: false }, again: { roomId: null, room: 'Kitchen scan', fromPictures: false } }
+  assert.deepEqual(said(lines([old, job({ jobId: 'new', scanId: 'again', status: 'completed', createdAt: '2026-12-17T10:00:00Z' })], loose)), ['old failed', 'new ready'], 'two scans in no room')
+  // The old scan's own panel.
+  const jobs = [old, job({ jobId: 'new', scanId: 'again', status: 'completed', createdAt: '2026-12-17T10:00:00Z' })]
+  const stages = { things: true, models: true, floorPlans: true, photoReal: true, deeper: true, deeperJob: null, tripods: false }
+  const scan = { scanId: 'kitchen', filename: 'kitchen.glb', capturedAt: null, things: null, upload: null, built: true }
+  assert.equal(makeRows(stages, jobs, scan, false).find((row) => row.kind === 'model')!.state, 'failed')
+})
+
+test('jobs: the list\'s Scan again opens a new walk and closes the list while Try again builds from the same photos', () => {
+  const doc = new FakeDocument()
+  const menu = doc.createElement('details')
+  menu.id = 'jobs-menu'
+  const summary = doc.createElement('summary')
+  summary.id = 'toolbar-jobs'
+  const list = doc.createElement('div')
+  list.id = 'jobs-list'
+  menu.append(summary, list)
+  doc.body.append(menu)
+  const jobs = [job({ jobId: 'kitchen', status: 'failed', error: NO_PHOTOS }), job({ jobId: 'stairs', scanId: 'stairs', status: 'failed', error: 'boom' })]
+  const asked: string[] = []
+  const draw = mountJobsLine({
+    lines: () => lines(jobs),
+    serverName: () => 'desk',
+    canEdit: () => true,
+    again: (line: JobLine) => { asked.push(`again ${line.id}`) },
+    scanAgain: (line: JobLine) => { asked.push(`scan ${line.id}`) },
+    open: () => {},
+  }, asDocument(doc))
+  draw()
+  menu.setAttribute('open', '')
+  const buttons = list.querySelectorAll('.ed-btn')
+  assert.deepEqual(buttons.map((button) => [button.textContent, button.getAttribute('aria-label')]), [
+    ['Scan again', 'Scan again, Kitchen\'s 3D model'],
+    ['Try again', 'Try again, Stairs\' 3D model'],
+  ])
+  buttons[1]!.click()
+  assert.deepEqual([asked, menu.open], [['again stairs'], true], 'Try again queues it again where the list stays open')
+  buttons[0]!.click()
+  assert.deepEqual([asked, menu.open], [['again stairs', 'scan kitchen'], false])
 })
 
 test('the top bar names what is being made, else what did not build, else nothing', () => {

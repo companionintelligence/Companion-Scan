@@ -102,6 +102,11 @@ export interface HomeScreenOptions {
    */
   openScan?(projectId: string, scanId: string | null, edit?: boolean, view?: Readonly<Record<string, string>>): void
   /**
+   * Names the open Room page in the address (`/?project=<id>&room=<areaId>`, as the 3D view's Back does) before it goes
+   * to the editor, so the browser's Back comes back to the page.
+   */
+  roomInAddress?(projectId: string, roomId: string): void
+  /**
    * A room whose page opens once Home has read its place: the 3D view's Back, `/?project=<id>&room=<areaId>` (0012), or
    * the room a walk was just saved into (A17).
    */
@@ -836,6 +841,11 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       await readWorld(place.projectId)
       render()
     }
+    /** The editor from this page. The address names the room first, so the browser's Back opens the page again. */
+    const toEditor = (scanId: string | null, edit?: boolean, view?: Readonly<Record<string, string>>): void => {
+      if (roomId !== null) options.roomInAddress?.(place.projectId, roomId)
+      options.openScan?.(place.projectId, scanId, edit, view)
+    }
     return {
       signIn: () => {
         const problem = problemNow()
@@ -849,7 +859,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
         if (!roomPage?.open || current?.projectId !== place.projectId || roomView()?.offline !== false) return
         await readRoomData(current)
       },
-      lookAround: () => options.openScan?.(place.projectId, lead()),
+      lookAround: () => toEditor(lead()),
       share: () => options.share?.(place, lead(), canEditPlace(place)),
       scanAgain: () => {
         const name = roomView()?.model.room.name ?? null
@@ -857,13 +867,13 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
         options.scanAgain?.(name)
       },
       // Line up by hand (A26) comes back to this page: its Cancel and Done name it.
-      lineUp: () => options.openScan?.(place.projectId, lead(), true, { back: 'room' }),
-      openScan: (scanId) => options.openScan?.(place.projectId, scanId),
+      lineUp: () => toEditor(lead(), true, { back: 'room' }),
+      openScan: (scanId) => toEditor(scanId),
       placeIt: (thing) => {
         if (!thing.objectId || !thing.filename) return
-        options.openScan?.(place.projectId, lead(), false, { place: thing.objectId, name: thing.label, from: thing.filename })
+        toEditor(lead(), false, { place: thing.objectId, name: thing.label, from: thing.filename })
       },
-      addThing: () => options.openScan?.(place.projectId, lead(), false, { add: '1' }),
+      addThing: () => toEditor(lead(), false, { add: '1' }),
       download: (scan) => options.download?.(scan.filename),
       deleteScan: async (scan) => {
         // The person asked to delete this specific scan on the server. Catch a stale selection before
@@ -930,7 +940,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
         render()
         return null
       },
-      openMade: () => options.openScan?.(place.projectId, lead()),
+      openMade: () => toEditor(lead()),
       addNote: async (text) => {
         if (!options.post || roomId === null) return notChanged(server())
         const response = await options.post(worldPath('/comments'), { body: text, ...(roomId === NO_ROOM_ID ? {} : { areaId: roomId }) })

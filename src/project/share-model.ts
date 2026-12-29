@@ -7,7 +7,7 @@ import type { MemberRole, ScanManifest, WorldJob, WorldMember, WorldProject } fr
 import { HELPER_PARAM } from '../shared/place-link.ts'
 import { scanArtifactBaseOf } from '../shared/place-scan-files.ts'
 import { phoneScanLink } from '../viewer/device-link.ts'
-import { scanBuilt, scanFileNeverMade } from './home-model.ts'
+import { scanFileReady } from './home-model.ts'
 
 export interface PlaceShare {
   /** Older servers do not advertise URL keys. Only an explicit opt-in permits copying a token URL. */
@@ -128,7 +128,7 @@ export function downloadFiles(world: Pick<WorldProject, 'scans' | 'jobs'>, proje
   // A stale room selection must never widen a summary to the whole Place.
   if (scanId !== null && !scan) return []
   const files: DownloadFile[] = []
-  if (scan && scanBuilt(scan, world.jobs) && !scanFileNeverMade(scan, world.jobs)) files.push({ kind: 'room', path: `/scans/${encodeURIComponent(scan.filename)}` })
+  if (scan && scanFileReady(scan, world.jobs)) files.push({ kind: 'room', path: `/scans/${encodeURIComponent(scan.filename)}` })
   if (canEdit) files.push({ kind: 'place', path: null })
   files.push({
     kind: 'summary',
@@ -215,16 +215,14 @@ export type ModelLeftOut = 'too-big' | 'missing' | 'refused' | 'failed'
  * `glbSkippedReason`, which main.ts keeps in the job's `memory-event` artifact): the model was over the size the server
  * sends (MEMORY_PUSH_MAX_UPLOAD_BYTES), its file was gone, Memory refused the upload, or the server could not read or
  * send it. Null when the model went with the push or the job is not a push. Null too for a `scan` with no GLB of its own:
- * a scan made from a video, photos or a tripod is named `<sessionId>.glb`, a file that never lands on disk
- * (server/world/world_prune.ts isFileBackedScan), so its push always says the GLB was not found and leaves nothing out.
+ * a session can finish without a file. If the server did create one, its size limit or upload failure still matters.
  */
 export function modelLeftOut(job: WatchedJob, scan?: Pick<ScanManifest, 'filename' | 'sessionId'>): ModelLeftOut | null {
-  if (scan?.sessionId && scan.filename === `${scan.sessionId}.glb`) return null
   const metadata = job.artifacts?.find((artifact) => artifact.type === 'memory-event')?.metadata
   const reason = metadata?.['glbSkippedReason']
   if (typeof reason !== 'string' || reason === '' || metadata?.['glbFileId']) return null
   if (/^glb is \d+ bytes, over the \d+ limit$/.test(reason)) return 'too-big'
-  if (reason === 'glb not found on disk') return 'missing'
+  if (reason === 'glb not found on disk') return scan?.sessionId && scan.filename === `${scan.sessionId}.glb` ? null : 'missing'
   if (/^upload failed \(HTTP \d+\)$/.test(reason)) return 'refused'
   return 'failed'
 }

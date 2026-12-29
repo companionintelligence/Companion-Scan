@@ -315,6 +315,9 @@ test('A33c: the reason is read from the message the server writes, which its own
 
 test('A33c: the row says what beta-red couldn\'t build and why, never the tool\'s message', () => {
   assert.equal(jobProblemText('model', 'few-photos', 'beta-red'), 'beta-red couldn\'t build the 3D model. The walk sent too few photos for 3D. Scan the room again with Photos for 3D on.')
+  // A video, photos or a tripod had no walk and no Photos for 3D to turn on.
+  assert.equal(jobProblemText('model', 'few-photos', 'beta-red', true), 'beta-red couldn\'t build the 3D model. Too few photos were usable for 3D. Scan the room again.')
+  assert.equal(jobProblemText('photoReal', 'unclear-views', 'beta-red', true), jobProblemText('photoReal', 'unclear-views', 'beta-red'))
   assert.equal(jobProblemText('model', 'stopped', 'beta-red'), 'beta-red stopped while building the 3D model.')
   assert.equal(jobProblemText('model', 'failed', 'beta-red'), 'beta-red couldn\'t build the 3D model.')
   assert.equal(jobProblemText('photoReal', 'stopped', 'beta-red'), 'beta-red stopped while building the photo-real 3D.')

@@ -1380,7 +1380,7 @@ test('every new frame is saved with all its photos, each crosshair on its marker
   // same verified calibration owner as a real browser before the first walk.
   t.after(forgetDestination)
   t.mock.method(globalThis, 'fetch', async (input: string) => {
-    assert.equal(input, '/authenticate/whoami')
+    assert.equal(input, '/authenticate/whoami?optional=1')
     return Response.json({ sub: 'simulated-walker' })
   })
   const rand = rng(20260716)

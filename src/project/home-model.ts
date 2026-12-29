@@ -10,8 +10,9 @@
  *
  * DOM-free and Node-API-free (ADR 0002), so tests/unit/node/footprint_home.test.ts reads it as Home does.
  */
-import type { PlaceArea, Project, ScanManifest, ScanSource, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
+import type { PlaceArea, Project, ScanManifest, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
 import { isHandPlaced } from '../world/scan-hand-placement.ts'
+import { fromPictures } from '../world/scan-name.ts'
 import { proposedMethods, readPlaceRegisterResult, registerApplyState } from '../world/register-proposal.ts'
 
 /** The id of the row for a place's scans that have no room. */
@@ -127,13 +128,8 @@ export function scanFileNeverMade(scan: ScanManifest, jobs: readonly WorldJob[])
  */
 const SHAPE_JOBS: ReadonlySet<WorldJobType> = new Set<WorldJobType>(['lingbot-map-reconstruct', 'colmap-poses', 'splat-train'])
 
-/** The sources a room's shape comes from without a walk. */
-const PICTURE_SOURCES: ReadonlySet<ScanSource> = new Set<ScanSource>(['video-ingest', 'photo-ingest', 'station-dome'])
-
-/** Whether the scan came from a video, photos or a tripod (0014): the server builds its shape and names nothing in it. */
-export function fromPictures(scan: Pick<ScanManifest, 'source'>): boolean {
-  return scan.source !== undefined && PICTURE_SOURCES.has(scan.source)
-}
+/** Whether the scan came from a video, photos or a tripod (0014), as src/world/scan-name.ts tells it. */
+export { fromPictures }
 
 /** Whether the scan's true size is known: a walk's, or a tripod's sent with a distance. */
 export function sizeKnown(scan: Pick<ScanManifest, 'source' | 'measured'>): boolean {
@@ -144,6 +140,19 @@ export function sizeKnown(scan: Pick<ScanManifest, 'source' | 'measured'>): bool
 export function scanBuilt(scan: ScanManifest, jobs: readonly WorldJob[]): boolean {
   return !fromPictures(scan) || scan.status !== 'processing'
     || jobs.some((job) => job.scanId === scan.scanId && SHAPE_JOBS.has(job.type) && job.status === 'completed' && job.outcome !== 'skipped')
+}
+
+/**
+ * Whether the server has the scan's own 3D file, the `/scans/<filename>` a room's Download reads. The server keeps a scan
+ * `processing` until that file is on disk (readyStatusFor in server/main.ts). A LingBot-Map cloud or a splat is a layer
+ * beside it, so a scan made from pictures can be built (`scanBuilt`) with no file to give yet.
+ */
+export function scanFileReady(scan: ScanManifest, jobs: readonly WorldJob[] = []): boolean {
+  if (scan.status === 'processing' || scanFileNeverMade(scan, jobs)) return false
+  // A person reconstruction may finish with just a sequence of meshes.
+  if (scan.source === 'person-capture') return jobs.some(job => job.scanId === scan.scanId &&
+    job.artifacts?.some(artifact => artifact.type === 'scan-glb'))
+  return true
 }
 
 /**

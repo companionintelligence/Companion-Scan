@@ -191,6 +191,8 @@ test('the section is under Advanced on a scan\'s page and its files under Downlo
   }
   const layer = await fs.readFile(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
   assert(layer.includes('showFloorPlanDxfLink(dxfLink, plan, authorize)'), 'the scan page authorizes the DXF link')
+  // Named as the scan's other downloads are, by the name it is stored under.
+  for (const kind of ['svg', 'json']) assert(layer.includes(`floorPlanDownloadName(plan.scan, '${kind}')`), `the ${kind} download`)
 })
 
 test('Download IFC4 is left out where the server reports no scan-tags interpreter, which it writes IFC with', async () => {
@@ -257,4 +259,12 @@ test('an unavailable DXF clears a previously signed link immediately, including 
     assertEquals(dxf.hidden, true)
     assertEquals(dxf.attributes, {})
   }
+})
+
+test('two walks of one room with no name typed save their plans under their own file names, as their other downloads do', () => {
+  const walks = ['room-scan-2026-12-28T09-01-00', 'room-scan-2026-12-28T09-02-00'].map((name) => ({ ...scan, name, areaId: 'area-kitchen' }) as ScanManifest)
+  assertEquals(walks.map((walk) => floorPlanDownloadName(walk, 'svg')), ['room-scan-2026-12-28T09-01-00.floor-plan.svg', 'room-scan-2026-12-28T09-02-00.floor-plan.svg'])
+  const dxf = link()
+  showFloorPlanDxfLink(dxf, { scan: walks[1]!, version: 'v1', manifest: dxfManifest() }, path => path)
+  assertEquals(dxf.attributes['download'], 'room-scan-2026-12-28T09-02-00.floor-plan.dxf')
 })

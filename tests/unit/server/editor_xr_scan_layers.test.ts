@@ -888,12 +888,13 @@ test('xr-world.ts asks for each scan\'s layers under its root, reads the buttons
 
   const loadScan = method(world, 'loadScan')
   const added = loadScan.indexOf('this.scanRoots.add(root)')
-  const asked = loadScan.indexOf('this.layers.addScan(scan, root)')
+  // Listed by the name the scan goes by (shownScanName), so the call hands in a copy of the scan with that name.
+  const asked = loadScan.indexOf('this.layers.addScan({ ...scan, name }, root)')
   const glb = loadScan.indexOf('await readScanSource(')
   assert(added !== -1 && asked !== -1 && glb !== -1, 'the root, the layer list and the GLB')
   assert(added < asked && asked < glb, 'the root is in the scene and its layers are asked for before the GLB is awaited')
   assertEquals(loadScan.match(/this\.scanRoots\.add\(root\)/g)?.length, 1, 'the root is added once')
-  assertMatch(loadScan, /root\.add\(gltf\.scene\)\s*(?:\/\/[^\n]*\n\s*)?this\.layers\.addPhonePoints\(scan, gltf\.scene\)/, 'the phone\'s points, once the GLB is in')
+  assertMatch(loadScan, /root\.add\(gltf\.scene\)\s*(?:\/\/[^\n]*\n\s*)?this\.layers\.addPhonePoints\(\{ \.\.\.scan, name \}, gltf\.scene\)/, 'the phone\'s points, once the GLB is in, under the name the scan\'s other layers have')
 
   // A/X and B/Y are the layers' (XR_LAYER_BUTTONS): the page itself reads the trigger and grip as events and the
   // thumbstick's axes, and no button by index. A binding added here would clash.

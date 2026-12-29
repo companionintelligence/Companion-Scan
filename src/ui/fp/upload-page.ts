@@ -327,6 +327,9 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
     const request = (areaId: string | null, projectId: string | null): IngestRequest => ({
       route: kind === 'video' ? '/ingest-video' : '/ingest-photos',
       files: files.map((file) => ({ field: kind === 'video' ? 'video' as const : 'files' as const, file, name: file.name || (kind === 'video' ? 'video.mp4' : 'photo.jpg') })),
+      // The room's name goes with the scan, also into a room. An older server names the scan by it. A scan moved out of
+      // the room keeps it too. While the scan is in a room of that name it is set aside as the room's (ownScanName,
+      // src/world/scan-name.ts), so the scan's page and its Scans rows go by when it was made.
       fields: { name, ...(projectId ? { projectId } : {}), ...(areaId ? { areaId } : {}) },
     })
     const total = ingestBytes(request(null, null))

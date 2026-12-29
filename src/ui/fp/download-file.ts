@@ -26,6 +26,8 @@ export interface DownloadOptions {
   token?: string
   /** Shows an app's toasts. The editor has a place of its own for them. */
   say?: (options: ToastOptions) => ToastHandle
+  /** What an app says when the server has no such file (404), in place of a file it couldn't make. */
+  missing?: string
 }
 
 /** The most the desktop app reads: the whole file is in memory before it is saved, and a trained splat can take gigabytes. */
@@ -72,7 +74,11 @@ export async function downloadFile(doc: Document, path: string, options: Downloa
   const waiting = say({ message: DOWNLOAD_COPY.preparing, stays: true, action: { label: SHARE_COPY.cancel, run: () => stop.abort() } })
   const most = isCapacitorShell() ? MOST_SHARED_BYTES : MOST_SAVED_BYTES
   const failed = async (status: number): Promise<void> => {
-    say({ message: status === 401 ? signInAsked() : await failureText(status, status ? fileFailed(server) : cantReach(server)), kind: 'err' })
+    // A 401 is said as it is, with no check of the server first.
+    const said = status === 401 ? signInAsked()
+      : status === 404 && options.missing ? options.missing
+      : await failureText(status, status ? fileFailed(server) : cantReach(server))
+    say({ message: said, kind: 'err' })
   }
   try {
     const file = await readFile(addAccessToken(path, memberToken(path, options.token)), most, stop.signal)
