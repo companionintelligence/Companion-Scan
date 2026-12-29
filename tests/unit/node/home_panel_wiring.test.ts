@@ -123,7 +123,7 @@ test('in a place of two floors a scan the address names, or one whose page a rel
 test("a room's More offers Download once the server has its 3D file, whether or not the view could draw it, as the phone does", () => {
   const menu = functionBody(viewer, '\nfunction roomMenu(')
   assert.match(menu, /const file = lead \? world\?\.scans\.find\(\(one\) => one\.scanId === lead\) : undefined/)
-  assert.match(menu, /file && scanFileReady\(file, world\?\.jobs \?\? \[\]\) \? \[\{ word: ROOM_COPY\.download, icon: 'download' as const, run: \(\) => void downloadRoom\(file, world\?\.jobs \?\? \[\]\) \}\]/)
+  assert.match(menu, /file && scanFileReady\(file, world\?\.jobs \?\? \[\]\) \? \[\{ word: ROOM_COPY\.download, icon: 'download' as const, run: \(\) => void downloadRoom\(file\) \}\]/)
   assert.doesNotMatch(menu, /loadedScans/, 'what the view drew has no say in it')
   // The phone's room page asks the same of its lead scan.
   assert.match(read('src/ui/fp/room-page.ts'), /\.\.\.\(lead\?\.file \? \[\{ label: ROOM_COPY\.download/)

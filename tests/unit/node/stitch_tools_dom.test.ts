@@ -510,6 +510,7 @@ function openLineUp(r: Rig, points: readonly Vec3[]): { turn(yawDeg: number): vo
     const endMove = () => {}, goToRoom = () => {}, setPlan = () => {}, closeSheets = () => {}, drawPicked = () => {}, placeBox = () => null
     const homePicked = null, picked = 'scan', planOn = false, lineUpName = () => 'Living room'
     const selectScan = (scanId) => { selectedTransformTarget = select(scanId) }
+    ${viewerFunction('unsavedAt')}
     ${viewerFunction('startLineUp')}
     ${viewerFunction('turnRoomBy')}
     return { startLineUp, turnRoomBy }

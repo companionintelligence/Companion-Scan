@@ -292,7 +292,10 @@ test('a push that went without the 3D model is told apart by the reason the serv
   assert.equal(modelLeftOut(pushed('p', { glbFileId: null, glbSkippedReason: 'glb not found on disk' })), 'missing')
   assert.equal(modelLeftOut(pushed('p', { glbFileId: null, glbSkippedReason: 'upload failed (HTTP 413)' })), 'refused')
   assert.equal(modelLeftOut(pushed('p', { glbFileId: null, glbSkippedReason: 'upload returned no file id' })), 'failed')
-  // A scan made from a video, photos or a tripod has no GLB of its own. Its push never finds one. Nothing is left out.
+  // A session may finish with or without a model.
+  const session = { filename: 'sess-video-1.glb', sessionId: 'sess-video-1' }
+  assert.equal(modelLeftOut(pushed('p', { glbSkippedReason: 'glb is 2306867200 bytes, over the 536870912 limit' }), session), 'too-big')
+  assert.equal(modelLeftOut(pushed('p', { glbSkippedReason: 'upload failed (HTTP 413)' }), session), 'refused')
   const noGlb = pushed('p', { glbFileId: null, glbSkippedReason: 'glb not found on disk' })
   assert.equal(modelLeftOut(noGlb, { filename: 'sess-video-1.glb', sessionId: 'sess-video-1' }), null, 'a session-backed scan')
   assert.equal(modelLeftOut(noGlb, { filename: '1700000000000_kitchen.glb', sessionId: 'sess-video-1' }), 'missing', 'an upload whose file went')

@@ -12552,7 +12552,8 @@ function startLineUp(scanId: string, visitReference?: string): void {
   const middle = moving ? loaded.root.worldToLocal(new THREE.Vector3((moving.min[0] + moving.max[0]) / 2, (moving.min[1] + moving.max[1]) / 2, (moving.min[2] + moving.max[2]) / 2)) : null
   doing = {
     kind: 'lineup', name: lineUpName(loaded.manifest), scanId, scale0: 1, room, ghost: stitch.seeThrough(scanId), from, photo: null, neighbour: null, plan: planOn,
-    middle, start: unsavedAt(loaded.root),
+    middle,
+    start: unsavedAt(loaded.root),
   }
   if (visitReference) doing.visitReference = visitReference
   setPlan(true, false)
@@ -13500,7 +13501,9 @@ function openShareSheet(from: Pick<ShareHost, 'scanId' | 'askHref'>, stack?: Bac
   if (!world || placeRead !== activeProjectId) return
   const { shareSlug } = world
   const serverUrl = new URL(apiUrl('/'), location.href).href
+  const gen = worldGen
   void import('../ui/fp/share').then(({ openShare }) => {
+    if (gen !== worldGen || world?.shareSlug !== shareSlug || placeRead !== activeProjectId) return
     openShare(document, {
       ...from,
       projectId: activeProjectId ?? '',

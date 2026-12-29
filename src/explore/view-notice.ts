@@ -3,6 +3,7 @@
 const inSentence = {
   room: '3D room',
   points: 'point cloud',
+  fusion: 'fused depth',
   video: 'NeRF tour',
   live: 'live NeRF',
   plan: 'floor plan',

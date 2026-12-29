@@ -236,6 +236,7 @@ test('with sign-in off, More loses its way to the Account menu with the menu', a
   }
   const refreshAccountChip = new Function('document', 'location', 'apiUrl', 'apiCredentials', 'fetch', 'isNativeShell', 'canEdit',
     `let accountState = 'unknown'
+    const serverSignInOn = async () => false
     ${viewerFunction('drawBarSignIn')}
     ${viewerFunction('refreshAccountChip')}return refreshAccountChip`,
   )(document, { search: '' }, (path: string) => path, () => 'include', async () => ({ status: 404, ok: false }), () => false, () => true) as () => Promise<void>
