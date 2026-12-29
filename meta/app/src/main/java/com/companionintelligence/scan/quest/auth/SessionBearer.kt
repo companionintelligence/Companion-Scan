@@ -64,7 +64,7 @@ class SessionBearer(private val store: SignInStore, private val portal: PortalBe
 
         fun renewAfterUnauthorized(refused: String): Boolean
 
-        /** Who the token signs in, as consent names an account (the email, else the name); null when signed out or unnamed. */
+        /** Who the token signs in, as consent names an account (the email); null when signed out or unnamed. */
         fun account(): String?
 
         /**
@@ -175,11 +175,14 @@ class SessionBearer(private val store: SignInStore, private val portal: PortalBe
 /**
  * The server and the sign-in a scan's consent was given for (ScanStarts.Grant), on each of the scan's requests as their
  * tag: SessionBearer sends them with a sign-in only to that server's origin, and only the same sign-in. [account] names
- * whom the sign-in signs in, when it names someone (an email, else a name); [unnamed] says which sign-in it was when it
+ * whom the sign-in signs in, when it names someone (an email); [unnamed] says which sign-in it was when it
  * named no one (SessionBearer.unnamed, PortalBearer.unnamed), never its token. A scan begun with no sign-in for the server
  * has neither, so no sign-in ever goes with it; one begun with a sign-in that named no one goes with that one only.
  */
 data class SentAs(val server: String, val account: String?, val unnamed: String? = null) {
+    /** Keep approvals for an unidentified sign-in separate from public scans and from each other. */
+    internal val consentAccount: String? get() = account ?: unnamed?.let { "session:$it" }
+
     /** True when a sign-in that names [account], or that names no one and is [unnamed], is the one the scan was given for. */
     fun allows(account: String?, unnamed: String?): Boolean = when {
         this.account != null -> account == this.account

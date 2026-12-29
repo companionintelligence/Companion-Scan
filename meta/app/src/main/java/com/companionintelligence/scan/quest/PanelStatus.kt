@@ -127,8 +127,13 @@ internal object PanelStatus {
             upload = uploadRow(i, server, withdrawing),
             roomReceipt = u.room?.message?.takeIf { savedWalk },
             savedWalk = savedWalk,
+            canRetrySave = u.canRetrySave && !c.capturing,
             tags = tagsRow(c),
-            message = i.message,
+            message = when {
+                u.cleanupFailed -> "Could not remove the local copy. Check headset storage."
+                u.storageBlocked -> "Storage full or unavailable. Stop and check the saved count."
+                else -> i.message
+            },
             warning = c.warnings.firstOrNull(),
             scanGuide = when {
                 !c.capturing || c.cameraError || withdrawing -> null
@@ -136,10 +141,11 @@ internal object PanelStatus {
             },
             scanning = c.capturing,
             saving = saving,
-            canStart = c.capturing || (idle && !i.cameraNeedsAction && i.startRefusal == null && !c.cameraError),
-            canEnableCamera = idle && (i.cameraNeedsAction || c.cameraError),
+            canStart = c.capturing || (idle && (u.canRetrySave || (!i.cameraNeedsAction && i.startRefusal == null && !c.cameraError))),
+            canEnableCamera = idle && !u.canRetrySave && (i.cameraNeedsAction || c.cameraError),
             startIssue = when {
                 c.capturing || saving || withdrawing || finishing || i.startWaiting -> null
+                u.canRetrySave -> null
                 !somewhere -> ControlPanel.StartIssue.SERVER
                 sending -> ControlPanel.StartIssue.SENDING
                 i.cameraNeedsAction -> null
@@ -186,7 +192,7 @@ internal object PanelStatus {
      */
     private fun canWithdraw(u: KeyframeUploader.Status) = when (u.state) {
         State.OPENING, State.ACTIVE, State.FINALIZING -> true
-        State.FINISHED, State.FAILED -> u.sessionId != null
+        State.FINISHED, State.FAILED -> u.sessionId != null || u.canRetrySave
         State.IDLE, State.WITHDRAWN -> false
     }
 
@@ -222,6 +228,8 @@ internal object PanelStatus {
         val c = i.capture
         val u = i.upload
         return when {
+            u.cleanupFailed -> Status("CHECK STORAGE", Tone.BAD)
+            u.storageBlocked && c.capturing -> Status("STORAGE FULL", Tone.BAD)
             withdrawing -> Status("WITHDRAWING", Tone.BUSY)
             c.capturing && u.state == State.OPENING -> Status("CONNECTING", Tone.BUSY)
             // Unity's recording tone is its red.
@@ -229,6 +237,7 @@ internal object PanelStatus {
             saving -> Status("SAVING", Tone.BUSY)
             i.portal.state == PortalSignIn.State.SHOWING_CODE -> Status("SIGN IN", Tone.BUSY)
             server == null && !(parsed == null && i.recordLocalDataset) -> Status("OFFLINE", Tone.BAD)
+            u.canRetrySave -> Status("ON HEADSET", Tone.BUSY)
             i.cameraNeedsAction -> Status("CAMERA OFF", Tone.IDLE)
             c.cameraError -> Status("NO CAMERA", Tone.BAD)
             i.startRefusal != null -> Status("WAITING", Tone.BUSY)
@@ -589,6 +598,7 @@ internal object PanelStatus {
             c.capturing && c.keyframesTaken == 0 -> Status("Waiting for a clear view…", Tone.BUSY)
             c.capturing -> Status("${frames(c.keyframesTaken)} captured", Tone.OK)
             saving -> Status("Saving your scan…", Tone.BUSY)
+            u.canRetrySave -> Status("Scan waiting to save", Tone.BUSY)
             u.state == State.FAILED -> Status("Scan upload failed", Tone.BAD)
             u.state == State.FINISHED && u.sent == 0 -> Status("No frames saved", Tone.BAD)
             u.state == State.FINISHED && u.finalized && u.sent > 0 ->
@@ -623,7 +633,11 @@ internal object PanelStatus {
         return when (u.state) {
             State.IDLE -> Status(if (server == null && i.recordLocalDataset) "local dataset only" else "nothing sent yet", Tone.IDLE)
             State.OPENING -> Status("opening a session", Tone.BUSY)
-            State.ACTIVE -> Status("Sending frames", Tone.OK)
+            State.ACTIVE -> when {
+                u.storageBlocked -> Status("Photo not saved. Check storage.", Tone.BAD)
+                u.holdingPhotos -> Status("On headset · retry after Stop", Tone.BUSY)
+                else -> Status("Sending frames", Tone.OK)
+            }
             State.FINALIZING -> Status("Waiting for server confirmation", Tone.BUSY)
             State.FINISHED -> when {
                 !u.finalized -> Status("Waiting for server confirmation", Tone.BUSY)
@@ -638,6 +652,7 @@ internal object PanelStatus {
             }
             // The Sign-in row says what to do; the server's own words are on Details.
             State.FAILED -> {
+                if (u.canRetrySave) return Status("Retry save or withdraw this scan", Tone.BUSY)
                 val why = if (u.signInRequired) "refused: sign in, then scan again" else u.lastError ?: "the upload failed"
                 val failure = when {
                     u.server == null || u.server == server -> why
@@ -649,6 +664,7 @@ internal object PanelStatus {
             }
             // The message under the rows says what the delete came to, in the server's words.
             State.WITHDRAWN -> when {
+                u.cleanupFailed -> Status("Local removal incomplete", Tone.BAD)
                 withdrawing -> Status("withdrawn · deleting " + (if (elsewhere.isEmpty()) "on the server" else elsewhere.trim()), Tone.BUSY)
                 i.withdrawal.unconfirmed -> Status("withdrawn · the delete is not confirmed yet$elsewhere", Tone.BUSY)
                 else -> Status("withdrawn · nothing more is sent", Tone.IDLE)

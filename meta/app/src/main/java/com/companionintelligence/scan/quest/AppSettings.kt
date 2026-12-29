@@ -188,6 +188,9 @@ class AppSettings(
                 email = text(json, "email"),
                 name = text(json, "name"),
                 scope = text(json, "scope"),
+                // Older sealed sessions have no local identifier. Reuse the existing opaque session
+                // fingerprint until the next renewal stores it, without retaining any additional token.
+                loginId = text(json, "loginId") ?: requireNotNull(SessionBearer.unnamed(ShellSession(access, portal, null))),
             )
         }
         set(value) {
@@ -200,6 +203,7 @@ class AppSettings(
                     put("email", it.email)
                     put("name", it.name)
                     put("scope", it.scope)
+                    put("loginId", it.loginId)
                 }
             }
         }
@@ -245,6 +249,7 @@ class AppSettings(
                     sessionId = text(json, "sessionId") ?: return@mapNotNull null,
                     savedAtMs = long(json, "savedAt") ?: 0L,
                     lastStatus = long(json, "lastStatus")?.toInt(),
+                    ownerKey = text(json, "ownerKey"),
                     offRoute = (json["offRoute"] as? JsonPrimitive)?.takeIf { !it.isString }?.content == "true",
                 )
             }
@@ -265,6 +270,7 @@ class AppSettings(
                                     put("savedAt", d.savedAtMs)
                                     put("lastStatus", d.lastStatus)
                                     if (d.offRoute) put("offRoute", true)
+                                    d.ownerKey?.let { put("ownerKey", it) }
                                 },
                             )
                         }

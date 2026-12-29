@@ -21,6 +21,7 @@ class ScanConsent(
     private val store: Store,
     /** The version of the words this yes is to: [VERSION] for the walk's, [IDENTIFY_VERSION] for pinched objects. */
     private val version: Int = VERSION,
+    private val pendingGrants: () -> Set<String>? = { emptySet() },
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     /** Where the answers are kept: AppSettings, as one JSON text; the tests keep it in memory. */
@@ -35,6 +36,12 @@ class ScanConsent(
     fun isGranted(server: String, account: String?): Boolean {
         val record = records()[key(server, account)] as? JsonObject ?: return false
         return text(record, "state") == GRANTED && (record["version"] as? JsonPrimitive)?.content == version.toString()
+    }
+
+    internal fun grantId(server: String, account: String?): String? {
+        val record = records()[key(server, account)] as? JsonObject ?: return null
+        if (text(record, "state") != GRANTED || (record["version"] as? JsonPrimitive)?.content != version.toString()) return null
+        return text(record, "grantId")
     }
 
     fun grant(server: String, account: String?) = keep(server, account, GRANTED)
@@ -53,11 +60,23 @@ class ScanConsent(
         all[key(server, account)] = buildJsonObject {
             put("state", state)
             put("at", now)
+            if (state == GRANTED) put("grantId", java.util.UUID.randomUUID().toString())
             put("version", version)
         }
-        // The latest answers only: a headset is pointed at a few servers, not hundreds.
-        val kept = all.entries.toList().takeLast(MAX_RECORDS)
-        store.consentRecords = JsonObject(kept.associate { it.key to it.value }).toString()
+        // Keep the most recent answers plus the at most 16 queued walks. A later approval
+        // cannot strand another account's walk, even if every queue slot has been used.
+        if (all.size > MAX_RECORDS) {
+            val pending = pendingGrants()
+            if (pending == null && state == GRANTED) return
+            if (pending != null) {
+                val old = all.keys.toList().dropLast(MAX_RECORDS)
+                for (k in old) {
+                    val id = (all[k] as? JsonObject)?.let { text(it, "grantId") }
+                    if (id == null || id !in pending) all.remove(k)
+                }
+            }
+        }
+        store.consentRecords = JsonObject(all).toString()
     }
 
     private fun records(): Map<String, JsonElement> =
@@ -75,7 +94,8 @@ class ScanConsent(
         // Version 4 offers separate per-scan permission to include structural room boundaries.
         // Version 5 adds a separate opt-in for the detailed mesh, which can reveal belongings.
         // Version 6 moves the room and optional mesh choices before capture and explains automatic save.
-        const val VERSION = 6
+        // Version 7 explains local recovery and binds the queue to this individual grant.
+        const val VERSION = 7
 
         /** Unity's ScanConsent.Allow and Decline: the two apps' buttons read alike. */
         const val ALLOW = "Allow"
@@ -90,7 +110,7 @@ class ScanConsent(
                 "Depth images and device details stay on the headset. Choose room outlines before scanning. Stop or pause sends them with any sync point. An optional 3D mesh can reveal belongings.",
                 "The headset suggests object labels. Saved photos include these labels, image boxes, capture time and camera calibration.",
                 "It all goes only to your Scan server. Withdrawing stops sending at once and deletes this scan's frames and model there.",
-                "Earlier scans stay on your server until deleted.",
+                "Signed in? Unsent photos stay on this headset for Retry save. Withdraw clears them. Earlier scans stay on your server until deleted.",
             ),
         )
 

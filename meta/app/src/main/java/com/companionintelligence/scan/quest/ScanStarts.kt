@@ -2,6 +2,7 @@ package com.companionintelligence.scan.quest
 
 import com.companionintelligence.scan.quest.auth.SentAs
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
+import com.companionintelligence.scan.quest.upload.JoinedRoom
 import com.companionintelligence.scan.quest.upload.signedIn
 import com.companionintelligence.scan.quest.upload.ScanServerClient
 
@@ -18,7 +19,7 @@ import com.companionintelligence.scan.quest.upload.ScanServerClient
  * (SessionBearer).
  */
 class ScanStarts(private val consent: ScanConsent, private val uploader: KeyframeUploader) {
-    /** A server's base address and the account scans go to it as (an email or a name; null when signed out). */
+    /** A server's base address and the account scans go to it as (an email or an opaque login identifier, null when signed out). */
     // The review outlives the last frame and the uploader. Keep the consent identity, never a token.
     private var reviewOwner: SentAs? = null
     internal var reviewHidden = false
@@ -27,12 +28,50 @@ class ScanStarts(private val consent: ScanConsent, private val uploader: Keyfram
     /** Return true once per lost owner, including a refusal on open, a frame or finalization. */
     internal fun hideReviewIfNeeded(current: () -> SentAs?): Boolean {
         val owner = reviewOwner ?: return false
-        if (!uploader.status().signInRequired && current() == owner) return false
+        val sameOwner = current() == owner
+        if (!uploader.status().signInRequired && sameOwner) return false
+        // A transient switch can finish before the uploader has drained. Recheck once idle.
+        // Never use the same refused identity to immediately undo an authorization failure.
+        checkedFor = if (sameOwner) owner else null
         reviewOwner = null
         reviewHidden = true
         asking = null
         consentedFor = null
         return true
+    }
+
+    private var checkedFor: SentAs? = null
+
+    /** A pending session is visible only after the same owner and consent are back. No automatic POST on login. */
+    internal fun restore(owner: SentAs?, makeClient: (SentAs) -> ScanServerClient): Boolean {
+        if (uploader.busy() || checkedFor == owner) return false
+        if (owner == null || !owner.signedIn()) {
+            checkedFor = null
+            return false
+        }
+        val id = consent.grantId(owner.server, owner.consentAccount)
+        if (id == null) {
+            checkedFor = owner
+            return false
+        }
+        val target = makeClient(owner)
+        if (target.sentAs != owner) return false
+        if (!uploader.restore(target, id)) {
+            checkedFor = owner
+            return false
+        }
+        checkedFor = owner
+        reviewOwner = owner
+        reviewHidden = false
+        asking = null
+        consentedFor = Grant(owner.server, owner.consentAccount)
+        return true
+    }
+
+    internal fun retrySave(current: SentAs?): Boolean {
+        if (reviewHidden || current == null || reviewOwner != current) return false
+        val id = consent.grantId(current.server, current.consentAccount) ?: return false
+        return uploader.retrySave(current, id)
     }
 
     data class Grant(val server: String, val account: String?)
@@ -66,15 +105,25 @@ class ScanStarts(private val consent: ScanConsent, private val uploader: Keyfram
      * it begins with names no one, with that sign-in ([unnamed], SentAs). The caller then starts the capture, and calls
      * the uploader's finish if the capture refuses.
      */
-    fun start(client: ScanServerClient, account: String?, unnamed: String? = null): Start {
-        val grant = Grant(client.baseUrl.toString(), account)
+    fun start(client: ScanServerClient, account: String?, unnamed: String? = null): Start =
+        startWalk(client, account, unnamed, null)
+
+    internal fun startWalk(client: ScanServerClient, account: String?, unnamed: String?, destination: JoinedRoom?): Start {
+        val server = client.baseUrl.toString()
+        val grant = Grant(server, SentAs(server, account, unnamed).consentAccount)
         if (!consent.isGranted(grant.server, grant.account)) {
             asking = grant
             return Start.AskConsent(grant)
         }
         asking = null
-        val walk = client.scanAs(grant.account, unnamed.takeIf { grant.account == null })
-        if (!uploader.start(walk)) return Start.Busy
+        val walk = client.scanAs(account, unnamed.takeIf { account == null })
+        try {
+            if (!uploader.start(walk, consent.grantId(grant.server, grant.account), destination)) return Start.Busy
+        } catch (_: Exception) {
+            checkedFor = null
+            return Start.Refused("Check headset storage or retry the interrupted scan.")
+        }
+        checkedFor = walk.sentAs
         reviewOwner = walk.sentAs?.takeIf { it.signedIn() }
         reviewHidden = false
         consentedFor = grant
@@ -107,6 +156,9 @@ class ScanStarts(private val consent: ScanConsent, private val uploader: Keyfram
         if (allowed) consent.grant(asked.server, asked.account)
         return asked
     }
+
+    /** The account may have changed after the button was rendered but before the press arrived. */
+    internal fun mayWithdraw(current: SentAs?) = !reviewHidden && (reviewOwner == null || reviewOwner == current)
 
     /** Withdraw: the consent the current or last scan ran under is withdrawn (the next scan asks again), and the uploader stops. */
     fun withdraw(): KeyframeUploader.Withdrawn {

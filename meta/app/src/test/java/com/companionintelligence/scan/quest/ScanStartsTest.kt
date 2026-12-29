@@ -106,6 +106,15 @@ class ScanStartsTest {
     }
 
     @Test
+    fun anUnidentifiedSignInCannotBorrowAPublicOrAnotherLoginsApproval() {
+        consent.grant(server, null)
+        assertTrue(starts.start(https.scanClient(), null, "portal:first") is ScanStarts.Start.AskConsent)
+        starts.answer(true)
+        assertTrue(starts.start(https.scanClient(), null, "portal:second") is ScanStarts.Start.AskConsent)
+        assertEquals(0, https.server.requestCount)
+    }
+
+    @Test
     fun anUngrantedServerAndAccountAreAskedAboutAndNothingIsOpened() {
         val start = starts.start(https.scanClient(), alice)
         assertEquals(ScanStarts.Start.AskConsent(ScanStarts.Grant(server, alice)), start)
@@ -250,7 +259,11 @@ class ScanStartsTest {
         }.build()
         consent.grant(server, null)
         https.server.enqueue(json(201, """{"sessionId":"sess-1"}"""))
-        starts.start(ScanServerClient(https.server.url("/"), tagged), null, "browser:0123456789abcdef")
+        val target = ScanServerClient(https.server.url("/"), tagged)
+        assertTrue(starts.start(target, null, "browser:0123456789abcdef") is ScanStarts.Start.AskConsent)
+        assertEquals(0, https.server.requestCount)
+        starts.answer(true)
+        assertTrue(starts.start(target, null, "browser:0123456789abcdef") is ScanStarts.Start.Started)
         awaitState(KeyframeUploader.State.ACTIVE)
         val tag = tags.single()!!
         assertEquals(SentAs(server, null, "browser:0123456789abcdef"), tag)

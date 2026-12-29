@@ -1260,7 +1260,20 @@ class PortalSignInTest {
     }
 
     @Test
-    fun anUnnamedSignInIsKnownByItsPlaceInTheRunNeverByItsToken() {
+    fun aRepeatedDisplayNameDoesNotReconnectAnotherLoginAfterRestart() {
+        fun guest() = PortalAccount(PortalSignIn.originOf(portalUrl), jwt("{}"), "refresh", wall + 3_600_000, null, "Sam", null)
+        store.portalAccount = guest()
+        assertNull(signIn.account())
+        val first = signIn.unnamed()!!
+        assertEquals(first, portalSignIn(store).unnamed())
+        store.portalAccount = guest()
+        val second = portalSignIn(store)
+        assertNull(second.account())
+        assertTrue(first != second.unnamed()!!)
+    }
+
+    @Test
+    fun anUnnamedSignInIsKnownAcrossRenewalsNeverByItsToken() {
         store.portalAccount = PortalAccount(PortalSignIn.originOf(portalUrl), jwt("{}"), "refresh-1", wall + 30_000, null, null, null)
         assertNull(signIn.account())
         val first = signIn.unnamed()!!
