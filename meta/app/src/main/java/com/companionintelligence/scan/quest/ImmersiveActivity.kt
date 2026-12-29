@@ -44,6 +44,7 @@ import com.companionintelligence.scan.quest.upload.JoinResult
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
 import com.companionintelligence.scan.quest.upload.RoomJoin
 import com.companionintelligence.scan.quest.upload.signedIn
+import com.companionintelligence.scan.quest.upload.localKey
 import com.companionintelligence.scan.quest.upload.ScanServerClient
 import com.companionintelligence.scan.quest.upload.ServerAddress
 import com.companionintelligence.scan.quest.upload.Withdrawals
@@ -146,7 +147,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private lateinit var settings: AppSettings
     private val poses = PoseRingBuffer()
     private val epochs = EpochTracker(::endMappedSegment)
-    private val uploader = KeyframeUploader(log = { Log.i(TAG, "[upload] $it") }, warn = { m, e -> Log.w(TAG, "[upload] $m", e) })
+    private val uploader = KeyframeUploader(recoveryDir = { File(noBackupFilesDir, "pending-walks") }, log = { Log.i(TAG, "[upload] $it") }, warn = { m, e -> Log.w(TAG, "[upload] $m", e) })
     private val panel = ControlPanel(this)
     private val main = Handler(Looper.getMainLooper())
     /** The sign-ins' own calls: a browser return's exchange, the Portal's code, polls, discovery, revocation, sign-out. */
@@ -244,7 +245,12 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private val withdrawals by lazy {
         Withdrawals(
             store = settings,
-            clientFor = { server -> (ServerAddress.parse(server) as? ServerAddress.Parsed.Ok)?.baseUrl?.let { ScanServerClient(it, http) } },
+            clientFor = { server ->
+                (ServerAddress.parse(server) as? ServerAddress.Parsed.Ok)?.baseUrl?.let {
+                    val (account, unnamed) = sentAs(it)
+                    ScanServerClient(it, http).scanAs(account, unnamed)
+                }
+            },
             schedule = { delayMs, task -> deletes.schedule(task, delayMs, TimeUnit.MILLISECONDS) },
             log = { Log.i(TAG, "[withdraw] $it") },
             warn = { m, e -> Log.w(TAG, "[withdraw] $m", e) },
@@ -421,7 +427,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         camera = PassthroughCamera(this, capture)
         splats = SplatViewer(File(filesDir, "splats"), getExternalFilesDir("splats"), http, main)
         uploader.onWithdrawn = { client, sessionId ->
-            if (sessionId != null) withdrawals.withdraw(client.baseUrl.toString(), sessionId) else withdrawals.nothingSent()
+            if (sessionId != null) withdrawals.withdraw(client.baseUrl.toString(), sessionId, client.sentAs?.localKey()) else withdrawals.nothingSent()
         }
         val portalSignedIn = settings.portalAccount != null
         // Let the wearer choose when to scan. Issuing a Portal code at launch starts
@@ -1044,6 +1050,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
      */
     override fun onStartCapture() {
         if (!panel.startAvailable || scanBusy() || startWait.waiting) return
+        if (!starts.reviewHidden && uploader.status().canRetrySave) {
+            message = if (starts.retrySave(roomUser())) "Retrying the interrupted scan." else "Check the original sign-in and server."
+            panel.render(snapshot())
+            return
+        }
         Log.i(TAG, "capture: start requested")
         startWait.press()
         panel.render(snapshot())
@@ -1128,7 +1139,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                     return
                 }
             }
-            starts.start(client, identity.first, identity.second)
+            starts.startWalk(client, identity.first, identity.second, roomJoin.destination)
         }
         when (start) {
             is ScanStarts.Start.AskConsent -> {
@@ -2358,6 +2369,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         )
     }
 
+    private var nextRecoveryCheckMs = 0L
+
     private fun snapshot(): ControlPanel.Snapshot {
         if (starts.hideReviewIfNeeded(::roomUser)) {
             // Sign-out can arrive on the uploader thread. Apply the transition once on the UI thread,
@@ -2376,6 +2389,21 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             splatMessage = false
             withdrawalMessage = false
             message = "Scan hidden. Check your account before starting another scan."
+        }
+        if (!capture.isCapturing && !uploader.busy() && SystemClock.uptimeMillis() >= nextRecoveryCheckMs) {
+            try {
+                if (starts.restore(roomUser()) { owner ->
+                    ScanServerClient(owner.server.toHttpUrl(), http, owner)
+                }) {
+                    forgetScene()
+                    withdrawalMessage = false
+                    message = "Retry save to send this walk, or withdraw in Details."
+                }
+            } catch (_: Exception) {
+                // A previous activity can still be draining. Do not replace its session.
+                nextRecoveryCheckMs = SystemClock.uptimeMillis() + 2_000
+                message = "Check headset storage. Could not open the interrupted walk."
+            }
         }
         val current = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
         val c = capture.status().copy(liveTags = current?.liveLabels(liveEditor()).orEmpty())

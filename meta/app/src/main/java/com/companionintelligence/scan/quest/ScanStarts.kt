@@ -2,6 +2,7 @@ package com.companionintelligence.scan.quest
 
 import com.companionintelligence.scan.quest.auth.SentAs
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
+import com.companionintelligence.scan.quest.upload.JoinedRoom
 import com.companionintelligence.scan.quest.upload.signedIn
 import com.companionintelligence.scan.quest.upload.ScanServerClient
 
@@ -35,6 +36,40 @@ class ScanStarts(private val consent: ScanConsent, private val uploader: Keyfram
         return true
     }
 
+    private var checkedFor: SentAs? = null
+
+    /** A pending session is visible only after the same owner and consent are back. No automatic POST on login. */
+    internal fun restore(owner: SentAs?, makeClient: (SentAs) -> ScanServerClient): Boolean {
+        if (uploader.busy() || checkedFor == owner) return false
+        if (owner == null || !owner.signedIn()) {
+            checkedFor = null
+            return false
+        }
+        val id = consent.grantId(owner.server, owner.account)
+        if (id == null) {
+            checkedFor = owner
+            return false
+        }
+        val target = makeClient(owner)
+        if (target.sentAs != owner) return false
+        if (!uploader.restore(target, id)) {
+            checkedFor = owner
+            return false
+        }
+        checkedFor = owner
+        reviewOwner = owner
+        reviewHidden = false
+        asking = null
+        consentedFor = Grant(owner.server, owner.account)
+        return true
+    }
+
+    internal fun retrySave(current: SentAs?): Boolean {
+        if (reviewHidden || current == null || reviewOwner != current) return false
+        val id = consent.grantId(current.server, current.account) ?: return false
+        return uploader.retrySave(current, id)
+    }
+
     data class Grant(val server: String, val account: String?)
 
     sealed interface Start {
@@ -66,7 +101,10 @@ class ScanStarts(private val consent: ScanConsent, private val uploader: Keyfram
      * it begins with names no one, with that sign-in ([unnamed], SentAs). The caller then starts the capture, and calls
      * the uploader's finish if the capture refuses.
      */
-    fun start(client: ScanServerClient, account: String?, unnamed: String? = null): Start {
+    fun start(client: ScanServerClient, account: String?, unnamed: String? = null): Start =
+        startWalk(client, account, unnamed, null)
+
+    internal fun startWalk(client: ScanServerClient, account: String?, unnamed: String?, destination: JoinedRoom?): Start {
         val grant = Grant(client.baseUrl.toString(), account)
         if (!consent.isGranted(grant.server, grant.account)) {
             asking = grant
@@ -74,7 +112,13 @@ class ScanStarts(private val consent: ScanConsent, private val uploader: Keyfram
         }
         asking = null
         val walk = client.scanAs(grant.account, unnamed.takeIf { grant.account == null })
-        if (!uploader.start(walk)) return Start.Busy
+        try {
+            if (!uploader.start(walk, consent.grantId(grant.server, grant.account), destination)) return Start.Busy
+        } catch (_: Exception) {
+            checkedFor = null
+            return Start.Refused("Check headset storage or retry the interrupted scan.")
+        }
+        checkedFor = walk.sentAs
         reviewOwner = walk.sentAs?.takeIf { it.signedIn() }
         reviewHidden = false
         consentedFor = grant

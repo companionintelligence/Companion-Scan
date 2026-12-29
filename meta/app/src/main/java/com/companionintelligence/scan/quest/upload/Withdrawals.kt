@@ -21,6 +21,8 @@ data class PendingDelete(
      * session is gone, not that the scans made from it are ([DeleteVerdict.FRAMES_ONLY]).
      */
     val offRoute: Boolean = false,
+    /** A local digest of the exact principal and server. Never include a credential. */
+    val ownerKey: String? = null,
 )
 
 /** Where the deletes wait between launches: AppSettings, as JSON; the tests keep them in memory. */
@@ -169,13 +171,13 @@ class Withdrawals(
     }
 
     /** Keeps the delete of [sessionId] on [server] (its base address), then asks for it at once. */
-    fun withdraw(server: String, sessionId: String) {
+    fun withdraw(server: String, sessionId: String, ownerKey: String? = null) {
         val key = key(server, sessionId)
         val ask = synchronized(lock) {
             // The same session withdrawn again keeps what its server answered off the route: that is about the server.
             val earlier = store.pendingDeletes.firstOrNull { it.server == server && it.sessionId == sessionId }
             val kept = store.pendingDeletes.filterNot { it.server == server && it.sessionId == sessionId } +
-                PendingDelete(server, sessionId, clockMs(), offRoute = earlier?.offRoute == true)
+                PendingDelete(server, sessionId, clockMs(), offRoute = earlier?.offRoute == true, ownerKey = earlier?.ownerKey ?: ownerKey)
             if (kept.size > MAX_DELETES) log("withdrawal: ${kept.size - MAX_DELETES} older deletes are past the most kept, and dropped")
             store.pendingDeletes = kept.takeLast(MAX_DELETES)
             current = key
@@ -252,7 +254,7 @@ class Withdrawals(
             settled(key, null)
             return null
         }
-        val deleted = send(server, sessionId)
+        val deleted = send(server, sessionId, kept.ownerKey)
         val verdict = DeleteVerdict.of(deleted, offRoute = kept.offRoute)
         val again = verdict == DeleteVerdict.TRY_AGAIN || verdict == DeleteVerdict.ACCEPTED
         val wait = synchronized(lock) {
@@ -297,8 +299,14 @@ class Withdrawals(
      * header check refusing a token with a control character in it, say), so the delete is kept and asked again with the
      * growing wait, and the first ask ends (the badge leaves WITHDRAWING) instead of leaving its chain stuck.
      */
-    private fun send(server: String, sessionId: String): ScanServerClient.Deleted = try {
-        clientFor(server)?.deleteSession(sessionId) ?: ScanServerClient.Deleted(0, "the server's address is not usable")
+    private fun send(server: String, sessionId: String, key: String?): ScanServerClient.Deleted = try {
+        val client = clientFor(server)
+        when {
+            client == null -> ScanServerClient.Deleted(0, "the server's address is not usable")
+            key != null && client.sentAs?.localKey() != key ->
+                ScanServerClient.Deleted(401, "Sign in to the original account to finish removing this scan")
+            else -> client.deleteSession(sessionId)
+        }
     } catch (e: RuntimeException) {
         warn("withdrawal: the delete of session $sessionId on $server could not be sent; it is kept and asked again", Redacted(e))
         ScanServerClient.Deleted(0, "the delete could not be sent (${e.javaClass.simpleName})")

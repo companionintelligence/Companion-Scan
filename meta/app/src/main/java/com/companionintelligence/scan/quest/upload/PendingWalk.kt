@@ -1,0 +1,201 @@
+package com.companionintelligence.scan.quest.upload
+
+import com.companionintelligence.scan.quest.auth.SentAs
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.zip.CRC32
+
+/** A walk belongs to the exact server base path, principal and consent event.
+ * The directory name never contains a URL, name or token. Only signed-in walks have a recovery key. */
+internal fun SentAs.localKey(): String {
+    val parts = listOf(server, account, unnamed).joinToString("") { if (it == null) "-" else "${it.length}:$it" }
+    return MessageDigest.getInstance("SHA-256").digest(parts.toByteArray()).joinToString("") { "%02x".format(it) }
+}
+
+/**
+ * One small, private write-ahead queue per owner, under Android's noBackupFilesDir.
+ * Sync each JPEG + metadata as one record before accepting it. A confirmed index and count
+ * move together before removing the JPEG. An interrupted acknowledgement therefore replays
+ * the same (session, index) or skips an already confirmed file. Never keep an HTTP request.
+ *
+ * The camera processing thread writes frames. Only the upload worker advances the checkpoint.
+ * No later index may be acknowledged past a held one. The camera can keep working offline up to
+ * the server frame limit and a separate disk budget without keeping a room of JPEGs in memory.
+ */
+internal class PendingWalk private constructor(private val dir: File, private val key: String) {
+    data class Frame(val index: Int, val jpeg: ByteArray, val meta: String)
+    private val header = File(dir, "checkpoint")
+    private val end = File(dir, "finish")
+    private var closed = false
+    private var data = JsonObject(emptyMap())
+    private var pendingBytes = 0L
+    @Volatile var pending = 0
+        private set
+    val session get() = data["session"]?.jsonPrimitive?.content
+    val sent get() = data["sent"]?.jsonPrimitive?.int ?: 0
+    val epoch get() = data["epoch"]?.jsonPrimitive?.int
+    private val through get() = data["through"]?.jsonPrimitive?.int ?: -1
+    val initialPlan get() = data.getValue("plan") as JsonObject
+
+    private fun replace(file: File, write: (DataOutputStream) -> Unit) {
+        check(!closed)
+        val temp = File(dir, file.name + ".new")
+        try {
+            temp.outputStream().use { stream ->
+                val out = DataOutputStream(stream)
+                write(out)
+                out.flush()
+                stream.fd.sync()
+            }
+            Files.move(temp.toPath(), file.toPath(), ATOMIC_MOVE)
+        } finally {
+            temp.delete()
+        }
+    }
+
+    private fun checkpoint(next: JsonObject) {
+        replace(header) { it.write(next.toString().toByteArray()) }
+        data = next
+    }
+
+    @Synchronized fun opened(id: String) {
+        require(id.isNotBlank() && id.length <= 256 && session == null)
+        checkpoint(buildJsonObject { data.forEach { (k, v) -> put(k, v) }; put("session", id) })
+    }
+
+    @Synchronized fun put(index: Int, jpeg: ByteArray, meta: String) {
+        val bytes = meta.toByteArray()
+        require(bytes.size in 1..MAX_META && jpeg.size in 1..MAX_IMAGE && index in 0..KeyframeMeta.MAX_INDEX)
+        val file = File(dir, "$index.frame")
+        check(index > through && !file.exists())
+        check(pendingBytes + jpeg.size + bytes.size + 20 <= MAX_PENDING)
+        replace(file) {
+            it.writeInt(index)
+            it.writeInt(bytes.size)
+            it.writeInt(jpeg.size)
+            it.write(bytes)
+            it.write(jpeg)
+            it.writeLong(checksum(bytes, jpeg))
+        }
+        pendingBytes += file.length()
+        pending++
+    }
+
+    @Synchronized fun confirm(index: Int, frameEpoch: Int) {
+        require(index > through)
+        checkpoint(buildJsonObject {
+            data.forEach { (k, v) -> put(k, v) }
+            put("sent", sent + 1)
+            put("through", index)
+            put("epoch", frameEpoch)
+        })
+        val file = File(dir, "$index.frame")
+        val bytes = file.length()
+        if (file.delete()) pendingBytes -= bytes
+        pending--
+    }
+
+    @Synchronized fun indices(): List<Int> {
+        check(!closed)
+        return (dir.listFiles() ?: throw IOException()).filter { it.extension == "frame" }
+            .map { it.nameWithoutExtension.toInt().also { n -> require(n in 0..KeyframeMeta.MAX_INDEX) } }
+            .filter { it > through }.sorted()
+    }
+
+    @Synchronized fun frame(index: Int): Frame {
+        check(!closed)
+        return DataInputStream(File(dir, "$index.frame").inputStream()).use { input ->
+            require(input.readInt() == index)
+            val m = input.readInt()
+            val n = input.readInt()
+            require(m in 1..MAX_META && n in 1..MAX_IMAGE)
+            val bytes = ByteArray(m).also(input::readFully)
+            val jpeg = ByteArray(n).also(input::readFully)
+            require(input.readLong() == checksum(bytes, jpeg) && input.read() == -1)
+            Frame(index, jpeg, bytes.decodeToString(throwOnInvalidSequence = true))
+        }
+    }
+
+    @Synchronized fun seal(plan: JsonObject) {
+        replace(end) { it.write(plan.toString().toByteArray()) }
+    }
+
+    @Synchronized fun plan(): JsonObject {
+        check(!closed)
+        if (!end.exists()) return initialPlan
+        require(end.length() in 1..1_100_000)
+        return Json.parseToJsonElement(end.readText()) as JsonObject
+    }
+
+    /** Retire atomically before cleanup. An obsolete writer cannot recreate a withdrawn directory. */
+    @Synchronized fun retire() {
+        if (closed) return
+        val gone = File(dir.parentFile, "retired-" + UUID.randomUUID())
+        Files.move(dir.toPath(), gone.toPath(), ATOMIC_MOVE)
+        release()
+        gone.deleteRecursively()
+    }
+
+    @Synchronized fun release() {
+        if (!closed) {
+            closed = true
+            active.remove(dir.absolutePath)
+        }
+    }
+
+    companion object {
+        private const val MAX_META = 256 * 1024
+        private const val MAX_PENDING = 256L * 1024 * 1024
+        private const val MAX_IMAGE = 12 * 1024 * 1024
+        // Activities can overlap while an old uploader drains. There is one Android app process.
+        private val active = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        private fun checksum(meta: ByteArray, jpeg: ByteArray) = CRC32().apply { update(meta); update(jpeg) }.value
+
+        /** With no plan this only looks for an interrupted walk. Never overwrite a pending capture. */
+        fun acquire(root: File, owner: SentAs, grantId: String, plan: JsonObject? = null): PendingWalk? {
+            require(owner.signedIn() && grantId.isNotBlank())
+            val key = owner.localKey() + "-" + UUID.fromString(grantId)
+            val dir = File(root, key)
+            if (!active.add(dir.absolutePath)) throw IOException()
+            val walk = PendingWalk(dir, key)
+            try {
+                if (plan != null) {
+                    check(!walk.header.exists())
+                    check(dir.isDirectory || dir.mkdirs())
+                    walk.checkpoint(buildJsonObject { put("key", key); put("plan", plan) })
+                } else {
+                    if (!walk.header.exists()) {
+                        walk.release()
+                        return null
+                    }
+                    require(walk.header.length() in 1..8192)
+                    walk.data = Json.parseToJsonElement(walk.header.readText()) as JsonObject
+                    require(walk.data["key"]?.jsonPrimitive?.content == key)
+                    require(walk.sent in 0..KeyframeMeta.MAX_INDEX + 1)
+                    require(walk.sent == 0 || !walk.session.isNullOrBlank())
+                    walk.pending = walk.indices().size
+                    if (walk.sent == 0 && walk.pending == 0) {
+                        walk.retire()
+                        return null
+                    }
+                }
+                return walk
+            } catch (e: Exception) {
+                walk.release()
+                throw e
+            }
+        }
+    }
+}

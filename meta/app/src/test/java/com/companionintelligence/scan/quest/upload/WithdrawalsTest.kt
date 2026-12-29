@@ -79,6 +79,25 @@ class WithdrawalsTest {
     }
 
     @Test
+    fun aPendingDeleteNeverUsesTheNextAccountsSignIn() {
+        val original = https.scanClient().scanAs("alice@example.org")
+        val next = https.scanClient().scanAs("bob@example.org")
+        var current = next
+        val w = withdrawals(client = { current })
+        w.withdraw(server, "s1", original.sentAs!!.localKey())
+        runNext()
+        assertEquals(0, https.server.requestCount)
+        assertEquals(401, store.pendingDeletes.single().lastStatus)
+        assertTrue(scheduled.isEmpty())
+        current = original
+        deleted()
+        withdrawals(client = { current }).resume()
+        runNext()
+        assertEquals(1, https.server.requestCount)
+        assertTrue(store.pendingDeletes.isEmpty())
+    }
+
+    @Test
     fun aWithdrawalDeletesTheSessionAndEveryScanMadeFromIt() {
         deleted()
         val w = withdrawals()

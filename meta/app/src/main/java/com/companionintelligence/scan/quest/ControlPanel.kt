@@ -289,6 +289,7 @@ class ControlPanel(
         val join: Join = Join(),
         val roomReceipt: String? = null,
         val savedWalk: Boolean = false,
+        val canRetrySave: Boolean = false,
         val startIssue: StartIssue? = null,
     )
 
@@ -801,6 +802,7 @@ class ControlPanel(
                 s.saving -> button.set("Saving…", PanelIcon.RECORD, ButtonFill.PRIMARY)
                 s.finishingSignIn -> button.set(FINISHING_SIGN_IN, PanelIcon.RECORD, ButtonFill.PRIMARY)
                 s.findingServer -> button.set(FINDING_SERVER, PanelIcon.RECORD, ButtonFill.PRIMARY)
+                s.canRetrySave -> button.set("Retry save", PanelIcon.UPLOAD, ButtonFill.PRIMARY)
                 s.startIssue == StartIssue.SERVER && s.canOpenPairing && !s.canClearAddress ->
                     button.set("Sign in", PanelIcon.ACCOUNT, ButtonFill.PRIMARY)
                 s.startIssue == StartIssue.SERVER -> button.set("Set up server", PanelIcon.SETTINGS, ButtonFill.PRIMARY)

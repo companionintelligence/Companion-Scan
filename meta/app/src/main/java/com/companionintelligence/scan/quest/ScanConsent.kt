@@ -37,6 +37,12 @@ class ScanConsent(
         return text(record, "state") == GRANTED && (record["version"] as? JsonPrimitive)?.content == version.toString()
     }
 
+    internal fun grantId(server: String, account: String?): String? {
+        val record = records()[key(server, account)] as? JsonObject ?: return null
+        if (text(record, "state") != GRANTED || (record["version"] as? JsonPrimitive)?.content != version.toString()) return null
+        return text(record, "grantId")
+    }
+
     fun grant(server: String, account: String?) = keep(server, account, GRANTED)
 
     fun withdraw(server: String, account: String?) = keep(server, account, WITHDRAWN)
@@ -53,6 +59,7 @@ class ScanConsent(
         all[key(server, account)] = buildJsonObject {
             put("state", state)
             put("at", now)
+            if (state == GRANTED) put("grantId", java.util.UUID.randomUUID().toString())
             put("version", version)
         }
         // The latest answers only: a headset is pointed at a few servers, not hundreds.
@@ -75,7 +82,8 @@ class ScanConsent(
         // Version 4 offers separate per-scan permission to include structural room boundaries.
         // Version 5 adds a separate opt-in for the detailed mesh, which can reveal belongings.
         // Version 6 moves the room and optional mesh choices before capture and explains automatic save.
-        const val VERSION = 6
+        // Version 7 explains local recovery and binds the queue to this individual grant.
+        const val VERSION = 7
 
         /** Unity's ScanConsent.Allow and Decline: the two apps' buttons read alike. */
         const val ALLOW = "Allow"
@@ -90,7 +98,7 @@ class ScanConsent(
                 "Depth images and device details stay on the headset. Choose room outlines before scanning. Stop or pause sends them with any sync point. An optional 3D mesh can reveal belongings.",
                 "The headset suggests object labels. Saved photos include these labels, image boxes, capture time and camera calibration.",
                 "It all goes only to your Scan server. Withdrawing stops sending at once and deletes this scan's frames and model there.",
-                "Earlier scans stay on your server until deleted.",
+                "Signed in? Unsent photos stay on this headset for Retry save. Withdraw clears them. Earlier scans stay on your server until deleted.",
             ),
         )
 

@@ -1,0 +1,279 @@
+package com.companionintelligence.scan.quest.upload
+
+import com.companionintelligence.scan.quest.PanelFixtures
+import com.companionintelligence.scan.quest.PanelStatus
+import com.companionintelligence.scan.quest.ScanConsent
+import com.companionintelligence.scan.quest.ScanStarts
+import com.companionintelligence.scan.quest.auth.SentAs
+import com.companionintelligence.scan.quest.pose.Vec3
+import com.companionintelligence.scan.quest.scene.RoomCapture
+import com.companionintelligence.scan.quest.scene.RoomPlane
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.mockwebserver.MockResponse
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+class PendingWalkTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val https = HttpsTestServer()
+    private val server = https.scanClient()
+    private val alice = server.scanAs("alice@example.org")
+    private val owner = alice.sentAs!!
+    private val consent = ScanConsent(object : ScanConsent.Store { override var consentRecords: String? = null })
+        .apply { grant(owner.server, owner.account) }
+    private val grant = consent.grantId(owner.server, owner.account)!!
+    private val jpeg = byteArrayOf(-1, -40, 0, 51, -40, -1, -39)
+    private val meta = """{"index":0,"epoch":7}"""
+    private fun uploader() = KeyframeUploader(recoveryDir = { temp.root }, maxAttempts = 1)
+    private fun respond(code: Int, json: String) = https.server.enqueue(MockResponse().setResponseCode(code).setBody(json))
+    private fun request() = https.server.takeRequest(15, TimeUnit.SECONDS)!!
+    private fun journal() = PendingWalk.acquire(temp.root, owner, grant, alice.plan(null, null))!!
+    private fun waitFor(u: KeyframeUploader, condition: (KeyframeUploader.Status) -> Boolean): KeyframeUploader.Status {
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (true) {
+            val view = u.status()
+            if (condition(view)) return view
+            check(System.nanoTime() < until) { "unexpected state ${view.state}" }
+            Thread.sleep(5)
+        }
+    }
+    private fun restore(starts: ScanStarts) {
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (true) {
+            try {
+                assertTrue(starts.restore(owner) { alice })
+                return
+            } catch (ex: java.io.IOException) {
+                if (System.nanoTime() >= until) throw ex
+                Thread.sleep(5)
+            }
+        }
+    }
+
+    @After fun stop() = https.close()
+
+    @Test fun offlineCaptureOutlivesTheThreeFrameRamLimitAndReplaysInOrder() {
+        respond(503, "{}")
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            assertTrue(starts.start(server, owner.account) is ScanStarts.Start.Started)
+            waitFor(u) { it.holdingPhotos }
+            repeat(18) { index ->
+                assertTrue(u.hasRoom())
+                assertTrue(u.offer(jpeg) { """{"index":$index,"epoch":7}""" })
+            }
+            u.finish()
+            val held = waitFor(u) { it.state == KeyframeUploader.State.FAILED }
+            assertEquals(18, held.queued)
+            assertTrue(held.canRetrySave)
+            assertFalse(held.finalized)
+            assertEquals("/sessions", request().path)
+            assertEquals(1, https.server.requestCount)
+        }
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            restore(starts)
+            assertEquals(18, u.status().queued)
+            respond(201, """{"sessionId":"sess-5"}""")
+            repeat(18) { respond(200, """{"ok":true,"index":$it}""") }
+            https.server.enqueue(https.finalized("sess-5", 18))
+            assertTrue(starts.retrySave(owner))
+            val saved = waitFor(u) { it.finalized }
+            assertEquals(18, saved.sent)
+            assertEquals(0, saved.queued)
+            assertEquals("/sessions", request().path)
+            repeat(18) { assertTrue(request().body.readUtf8().contains("""{"index":$it,""")) }
+            assertEquals("/sessions/sess-5/finalize", request().path)
+            assertTrue(temp.root.listFiles()!!.isEmpty())
+        }
+    }
+
+    @Test fun beforeOpeningAnyConnectionThePendingJpegIsAlreadyReadableAfterRestart() {
+        val walk = journal()
+        walk.put(0, jpeg, meta)
+        walk.release()
+        val after = PendingWalk.acquire(temp.root, owner, grant)!!
+        assertArrayEquals(jpeg, after.frame(0).jpeg)
+        assertEquals(meta, after.frame(0).meta)
+        assertNull(after.session)
+        assertFalse(temp.root.walk().any { it.name.contains("alice") ||
+            (it.isFile && it.readText().contains("alice@example.org")) })
+        after.release()
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            restore(starts)
+            assertEquals(0, https.server.requestCount)
+            assertTrue(u.status().canRetrySave)
+            respond(201, """{"sessionId":"sess-a"}""")
+            respond(200, """{"ok":true,"index":0}""")
+            https.server.enqueue(https.finalized("sess-a", 1))
+            assertTrue(starts.retrySave(owner))
+            assertFalse(starts.retrySave(owner))
+            waitFor(u) { it.finalized }
+            assertEquals("/sessions", request().path)
+            assertEquals("/sessions/sess-a/keyframes", request().path)
+            assertEquals("/sessions/sess-a/finalize", request().path)
+            assertNull(PendingWalk.acquire(temp.root, owner, grant))
+        }
+    }
+
+    @Test fun aLostAcknowledgementHoldsTheWalkAndRestoresRoomAndPlaceUnderTheOriginalOwnerOnly() {
+        val planes = listOf(RoomPlane(-1, "Floor", listOf(Vec3.ZERO, Vec3.X, Vec3.X + Vec3.Z, Vec3.Z)))
+        val room = RoomCapture.begin(7, planes)!!.snapshot(7, planes)!!.approve(true, 7, true)!!
+        val target = JoinedRoom.parse(
+            """{"projectId":"p1","projectName":"Secret","areaId":"a1","areaName":"My room","sessionLabel":"Walk"}""", owner,
+        )!!
+        respond(201, """{"sessionId":"sess-1"}""")
+        respond(200, """{"ok":true,"index":47}""")
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            assertTrue(starts.startWalk(server, owner.account, null, target) is ScanStarts.Start.Started)
+            assertTrue(u.offer(jpeg) { meta })
+            u.finish(room, destination = target)
+            val held = waitFor(u) { it.state == KeyframeUploader.State.FAILED }
+            assertTrue(held.canRetrySave)
+            assertFalse(held.finalized)
+            assertEquals(0, held.sent)
+            assertEquals(2, https.server.requestCount)
+            assertEquals("/sessions", request().path)
+            assertEquals("/sessions/sess-1/keyframes", request().path)
+            val panel = PanelStatus.snapshot(PanelFixtures.ready().copy(upload = held, cameraNeedsAction = true))
+            assertTrue(panel.canRetrySave && panel.canWithdraw && panel.canStart && !panel.canEnableCamera)
+            assertFalse(panel.savedWalk)
+        }
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            val bob = server.scanAs("bob@example.org")
+            consent.grant(owner.server, bob.sentAs!!.account)
+            assertFalse(starts.restore(bob.sentAs) { bob })
+            assertFalse(starts.restore(null) { error("never") })
+            restore(starts)
+            assertFalse(starts.retrySave(bob.sentAs))
+            assertFalse(starts.retrySave(owner.copy(server = owner.server + "other/")))
+            assertEquals(2, https.server.requestCount)
+            respond(200, """{"ok":true,"index":0}""")
+            respond(200, """{"sessionId":"sess-1","keyframeCount":1,"finalizedAt":"today","roomPlaneCount":1,"roomPlaneStatus":"saved","projectId":"p1","areaId":"a1"}""")
+            assertTrue(starts.retrySave(owner))
+            val saved = waitFor(u) { it.finalized }
+            assertEquals(1, saved.sent)
+            assertTrue(saved.room!!.complete)
+            val replay = request()
+            assertEquals("/sessions/sess-1/keyframes", replay.path)
+            assertTrue(replay.body.readUtf8().contains(meta))
+            val finish = request()
+            assertEquals("/sessions/sess-1/finalize", finish.path)
+            val record = Json.parseToJsonElement(finish.body.readUtf8()).jsonObject
+            assertEquals("p1", record.getValue("projectId").jsonPrimitive.content)
+            assertEquals("a1", record.getValue("areaId").jsonPrimitive.content)
+            assertTrue("room" in record)
+            assertTrue(temp.root.listFiles()!!.isEmpty())
+        }
+    }
+
+    @Test fun onlyTheUnacknowledgedTailReplaysAndTheServerMustConfirmAllFrames() {
+        val walk = journal()
+        walk.opened("sess-2")
+        walk.put(0, jpeg, meta)
+        val first = temp.root.walk().first { it.name == "0.frame" }
+        val orphan = first.readBytes()
+        walk.confirm(0, 7)
+        first.writeBytes(orphan) // death between durable receipt and unlink
+        walk.put(2, jpeg, """{"index":2,"epoch":7}""")
+        walk.release()
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            restore(starts)
+            respond(200, """{"ok":true,"index":2}""")
+            https.server.enqueue(https.finalized("sess-2", 1))
+            assertTrue(starts.retrySave(owner))
+            val refused = waitFor(u) { it.state == KeyframeUploader.State.FAILED }
+            assertFalse(refused.finalized)
+            assertEquals(2, refused.sent)
+            assertTrue(request().body.readUtf8().contains("\"index\":2"))
+            assertEquals("/sessions/sess-2/finalize", request().path)
+            https.server.enqueue(https.finalized("sess-2", 2))
+            assertTrue(starts.retrySave(owner))
+            waitFor(u) { it.finalized }
+            assertEquals("/sessions/sess-2/finalize", request().path)
+            assertEquals(3, https.server.requestCount)
+        }
+    }
+
+    @Test fun regrantCannotReviveAnEarlierWithdrawnQueue() {
+        val walk = journal()
+        walk.opened("sess-3")
+        walk.put(0, jpeg, meta)
+        walk.release()
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            var deleted = ""
+            u.onWithdrawn = { _, id -> deleted = id.orEmpty() }
+            restore(starts)
+            assertEquals(KeyframeUploader.Withdrawn.DELETING, starts.withdraw())
+            assertEquals("sess-3", deleted)
+            assertFalse(starts.retrySave(owner))
+            assertTrue(temp.root.listFiles()!!.isEmpty())
+            assertEquals(0, https.server.requestCount)
+            consent.grant(owner.server, owner.account)
+            assertFalse(grant == consent.grantId(owner.server, owner.account))
+        }
+    }
+
+    @Test fun changedIdentityAndConsentBlockReplaysEvenWithAValidLocalRecord() {
+        val walk = journal()
+        walk.put(0, jpeg, meta)
+        walk.release()
+        assertNull(PendingWalk.acquire(temp.root, owner.copy(server = owner.server + "other/"), grant))
+        assertNull(PendingWalk.acquire(temp.root, owner.copy(account = "other"), grant))
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            restore(starts)
+            consent.withdraw(owner.server, owner.account)
+            assertFalse(starts.retrySave(owner))
+            assertTrue(starts.hideReviewIfNeeded { null })
+            assertEquals(KeyframeUploader.Withdrawn.NOTHING_SENT, starts.withdraw())
+            assertEquals(0, https.server.requestCount)
+        }
+    }
+
+    @Test fun aDamagedFrameIsNeitherPostedNorFinalized() {
+        val walk = journal()
+        walk.opened("sess-4")
+        walk.put(0, jpeg, meta)
+        walk.release()
+        val file = temp.root.walk().first { it.name == "0.frame" }
+        val bytes = file.readBytes()
+        bytes[bytes.size - 1] = 8
+        file.writeBytes(bytes.copyOf(bytes.size - 2))
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            restore(starts)
+            assertTrue(starts.retrySave(owner))
+            val state = waitFor(u) { it.state == KeyframeUploader.State.FAILED }
+            assertFalse(state.finalized)
+            assertEquals(0, https.server.requestCount)
+            assertTrue(file.exists())
+        }
+    }
+
+    @Test fun unavailableStorageDoesNotOpenAnUnrecoverableWalkOrFallBackToAnonymous() {
+        val file = File(temp.root, "file")
+        file.writeText("not a directory")
+        KeyframeUploader(recoveryDir = { file }).use { u ->
+            val starts = ScanStarts(consent, u)
+            assertTrue(starts.start(server, owner.account) is ScanStarts.Start.Refused)
+            assertEquals(0, https.server.requestCount)
+        }
+    }
+}

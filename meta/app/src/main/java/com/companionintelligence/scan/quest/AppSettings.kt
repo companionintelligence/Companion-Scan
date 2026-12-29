@@ -245,6 +245,7 @@ class AppSettings(
                     sessionId = text(json, "sessionId") ?: return@mapNotNull null,
                     savedAtMs = long(json, "savedAt") ?: 0L,
                     lastStatus = long(json, "lastStatus")?.toInt(),
+                    ownerKey = text(json, "ownerKey"),
                     offRoute = (json["offRoute"] as? JsonPrimitive)?.takeIf { !it.isString }?.content == "true",
                 )
             }
@@ -265,6 +266,7 @@ class AppSettings(
                                     put("savedAt", d.savedAtMs)
                                     put("lastStatus", d.lastStatus)
                                     if (d.offRoute) put("offRoute", true)
+                                    d.ownerKey?.let { put("ownerKey", it) }
                                 },
                             )
                         }
