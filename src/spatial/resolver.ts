@@ -108,8 +108,9 @@ export interface WorldDetection extends RawDetection {
   captureTimestamp: number
   /**
    * When the thing was found, in milliseconds on the wall clock (Date.now()): when the photo that found it was taken, when
-   * a person placed it or when the room setup gave it. A merge keeps the record's own. Absent on a record made before it
-   * existed: read it through detectionFoundAt (src/ui/detection-facts.ts), which knows what such a record holds.
+   * a person placed it or when the room setup gave it. A merge keeps the earlier of the two (withSightings). Absent on a
+   * record made before it existed: read it through detectionFoundAt (src/ui/detection-facts.ts), which knows what such a
+   * record holds.
    */
   foundAt?: number
   /** Sequential index of the capture event that produced this detection (1-based) */
@@ -1028,6 +1029,9 @@ function withSightings(prev: WorldDetection, det: WorldDetection, sightings: Det
     observations: sightings.reduce(appendObservation, prev.observations),
     lastSeenAt: Math.max(prev.lastSeenAt ?? prev.captureTimestamp, det.lastSeenAt ?? det.captureTimestamp),
   }
+  // Found when it was first found. Replies to two photos can land in either order and a fold takes in a record that
+  // may be older, so the other one can have been found first. A record with no time of its own keeps none.
+  if (Number.isFinite(prev.foundAt) && Number.isFinite(det.foundAt) && det.foundAt! < prev.foundAt!) next.foundAt = det.foundAt
   const facts = mergeFacts(factsWithSourcesOf(prev), factsWithSourcesOf(det), moreConfident)
   if (!isFactsEmpty(facts.facts)) {
     next.facts = facts.facts

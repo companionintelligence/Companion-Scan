@@ -21,7 +21,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
-import { imagePointToViewportPoint, resolveDetections } from '../../../src/spatial/resolver.ts'
+import { imagePointToViewportPoint, mergeDetections, resolveDetections } from '../../../src/spatial/resolver.ts'
 import type { ARProvider, Pose, HitResult } from '../../../src/ar/provider.ts'
 import type { RawDetection } from '../../../src/inference/prompt.ts'
 
@@ -87,6 +87,25 @@ test('resolveDetections: a photo\'s finds keep the camera\'s time and are found 
   const before = Date.now()
   const [unstamped] = await resolveDetections([detection], 15_010, { provider: providerReturning(FINITE_HIT) })
   assert.ok(unstamped!.foundAt! >= before && unstamped!.foundAt! <= Date.now(), 'no time given: found when it was resolved')
+})
+
+test('mergeDetections: a thing is found when its first photo was taken, whichever reply lands first (#912)', async () => {
+  // Two photos of one sofa, 3 s apart. The second photo's reply lands first and makes the record.
+  const first = Date.parse('2026-12-28T17:00:00Z')
+  const second = first + 3_000
+  const provider = providerReturning(FINITE_HIT)
+  const [later] = await resolveDetections([detection], 3_000, { provider, foundAt: second })
+  const [earlier] = await resolveDetections([detection], 0, { provider, foundAt: first })
+  const merged = [...mergeDetections(new Map([['sofa', later!]]), [earlier!]).values()]
+  assert.equal(merged.length, 1, 'one sofa')
+  assert.equal(merged[0]!.foundAt, first, 'the slow reply to the older photo moves it back')
+
+  const again = [...mergeDetections(new Map([['sofa', earlier!]]), [later!]).values()]
+  assert.equal(again[0]!.foundAt, first, 'a later photo does not move it forward')
+
+  const { foundAt: _, ...saved } = later!
+  const kept = [...mergeDetections(new Map([['sofa', saved]]), [earlier!]).values()]
+  assert.equal(kept[0]!.foundAt, undefined, 'a record an earlier build saved keeps no time of its own')
 })
 
 test('imagePointToViewportPoint: cover-crops image coordinates into a narrower viewport', () => {
