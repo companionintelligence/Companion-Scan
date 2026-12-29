@@ -260,7 +260,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     const editable = view.canEdit && view.model.room.id !== NO_ROOM_ID
     const items = [
       ...(editable ? [{ label: ROOM_COPY.rename, icon: 'pencil' as const, run: () => { openRenameSheet() } }] : []),
-      ...(lead?.built ? [{ label: ROOM_COPY.download, icon: 'download' as const, run: () => handlers.download(lead) }] : []),
+      ...(lead?.file ? [{ label: ROOM_COPY.download, icon: 'download' as const, run: () => handlers.download(lead) }] : []),
       ...(editable ? [{ label: ROOM_COPY.removeRoom, icon: 'trash-2' as const, danger: true, separated: true, run: () => { void askRemoveRoom() } }] : []),
     ]
     if (items.length) openMenu(doc, moreButton, items)
@@ -518,11 +518,14 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
         iconEl(doc, 'ellipsis'),
         h(doc, 'span', 'fp-walk-more-word', { 'aria-hidden': 'true' }, [ROOM_COPY.more]),
       ])
+      const items = [
+        ...(scan.file ? [{ label: ROOM_COPY.download, icon: 'download' as const, run: () => handlers.download(scan) }] : []),
+        ...(view.canEdit ? [{ label: ROOM_COPY.deleteScan, icon: 'trash-2' as const, danger: true, separated: true, run: () => { void askDeleteScan(scan) } }] : []),
+      ]
+      // Someone who can only look has nothing in it until the scan has a file to download, as the room's More.
+      more.hidden = items.length === 0
       more.addEventListener('click', () => {
-        openMenu(doc, more, [
-          ...(scan.built ? [{ label: ROOM_COPY.download, icon: 'download' as const, run: () => handlers.download(scan) }] : []),
-          ...(view.canEdit ? [{ label: ROOM_COPY.deleteScan, icon: 'trash-2' as const, danger: true, separated: true, run: () => { void askDeleteScan(scan) } }] : []),
-        ])
+        if (items.length) openMenu(doc, more, items)
       })
       const open = h(doc, 'button', 'fp-btn is-text', { type: 'button' }, [h(doc, 'span', 'fp-btn-label', {}, [ROOM_COPY.open])])
       open.addEventListener('click', () => handlers.openScan(scan.scanId))
@@ -585,7 +588,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
 
   const draw = (): void => {
     heading.textContent = view.model.room.name ?? HOME_COPY.noRoom
-    if (moreButton) moreButton.hidden = !(view.canEdit && view.model.room.id !== NO_ROOM_ID) && !view.model.lead?.built
+    if (moreButton) moreButton.hidden = !(view.canEdit && view.model.room.id !== NO_ROOM_ID) && !view.model.lead?.file
     redrawKeepingFocus(doc, content, [...head(), ...thingRows(), ...makeRows(), ...scanRows(), ...noteRows()])
     if (!view.model.shapeOnly) {
       readTiles(view.model.lead)
