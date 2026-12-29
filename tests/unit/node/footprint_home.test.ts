@@ -17,6 +17,7 @@ import { createPlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, placeOfThisPhon
 import type { PendingFrameRecord } from '../../../src/project/project-store.ts'
 import { mountHome, type HomeHandlers, type HomeState } from '../../../src/ui/fp/home.ts'
 import { probeVerdict } from '../../../src/ar/preflight.ts'
+import { cantStartWords } from '../../../src/ui/fp/problem-copy.ts'
 import {
   cantRebuildLine,
   EDIT_IN_VR,
@@ -71,6 +72,7 @@ test('Home says what A06 and A07 say', () => {
     scanRoom: 'Scan a room',
     useTripod: 'Use a tripod',
     noLiveScanning: 'This phone can\'t scan as you walk',
+    noLiveHere: 'Live scanning isn’t available here',
     needsHttps: 'Camera and AR need HTTPS. Ask for the https:// link.',
     building: 'Building 3D model',
     waiting: 'Waiting to send',
@@ -668,14 +670,45 @@ test('over a plain http link Home says the link is why, in the start screen\'s w
   headset.home.update(state({ live: false }))
   assert.equal(headset.text(headset.byId('home-ways-off-why')), 'Camera and AR need HTTPS. Ask for the https:// link.')
 
-  // The desktop app keeps its own words: no https:// link would make it scan as you walk.
+  // The desktop app keeps its own words, a computer's: no https:// link would make it scan as you walk.
   const shell = globalThis as unknown as { __TAURI_INTERNALS__?: unknown }
   shell.__TAURI_INTERNALS__ = {}
   t.after(() => { delete shell.__TAURI_INTERNALS__ })
   const desktop = drawHome()
   ;(desktop.doc.defaultView as unknown as { isSecureContext?: boolean }).isSecureContext = false
   desktop.home.update(state({ live: false }))
-  assert.equal(desktop.text(desktop.byId('home-ways-off-why')), 'This phone can\'t scan as you walk')
+  assert.equal(desktop.text(desktop.byId('home-ways-off-why')), 'Live scanning isn’t available here')
+})
+
+test('on a computer, Home with no live scanning says so in the words of the page that sent it back, not "This phone"', () => {
+  // As src/ui/fp/problem-copy.ts words that page in a browser and in the desktop app.
+  assert.equal(HOME_COPY.noLiveHere, cantStartWords('no-live', null).title)
+  assert.equal(HOME_COPY.noLiveHere, cantStartWords('no-live', 'desktop').title)
+  for (const [name, userAgent, maxTouchPoints, computer] of [
+    ['Chromium on Linux', 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36', 0, true],
+    ['Chrome on Windows', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36', 0, true],
+    ['Safari on a Mac', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15', 0, true],
+    // Safari on an iPad reads as a Mac but for its touch screen.
+    ['Safari on an iPad', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15', 5, false],
+    ['an Android phone', 'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.7727.15 Mobile Safari/537.36', 5, false],
+  ] as const) {
+    const ways: WayId[] = []
+    const { doc, home, byId, shown, text } = drawHome({ way: (id) => ways.push(id) })
+    Object.assign(doc.defaultView!, { navigator: { userAgent, maxTouchPoints } })
+    home.update(state({ live: false }))
+    assert.equal(text(byId('home-ways-off-why')), computer ? HOME_COPY.noLiveHere : HOME_COPY.noLiveScanning, name)
+    // What a phone whose walk failed gets: Tripod, Video and Photos first, Whole home and Object set apart and Use a tripod pinned.
+    assert.deepEqual(wayIds(byId('home-ways')), ['tripod', 'video', 'photos', 'iphone'], name)
+    assert.deepEqual(wayIds(byId('home-ways-off')), ['whole-home', 'object'], name)
+    for (const id of ['home-way-whole-home', 'home-way-object']) byId(id).click()
+    assert.deepEqual(ways, [], name)
+    assert.equal(shown(byId('start-ar-btn')), false, name)
+    assert.equal(shown(byId('home-use-tripod')), true, name)
+    // While live scanning is on the table, the heading is not drawn.
+    home.update(state({ live: true }))
+    assert.equal(shown(byId('home-ways-off')), false, name)
+    assert.equal(shown(byId('start-ar-btn')), true, name)
+  }
 })
 
 test('a server that can\'t build rooms from Tripod, Video and Photos says so under Photos', () => {

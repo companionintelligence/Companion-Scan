@@ -338,6 +338,14 @@ export const SCAN_ENDED_AT_KEY = 'companion-scan-ended-at'
 export const WALK_ENDED_SESSION_KEY = 'companion-scan-walk-ended-at'
 
 /**
+ * sessionStorage key: `'1'` once a computer's browser in this tab has said "Live scanning isn't available here". From then
+ * on Home offers the ways that need no walking first, as on a phone whose walk failed. That page goes back to Home by
+ * loading the page again, so the mark has to outlive a reload. It goes with the tab, so the next visit tries a walk again.
+ * Read/written by src/main.ts. Brand new: renaming it only makes one tab offer Scan a room again.
+ */
+export const NO_LIVE_HERE_SESSION_KEY = 'companion-scan-no-live-here'
+
+/**
  * localStorage key: whether auto-capture takes photos by itself while scanning, `'on'` or `'off'`. Absent means on.
  * Written when the person toggles Auto.
  */

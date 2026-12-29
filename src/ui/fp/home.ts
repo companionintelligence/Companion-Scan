@@ -27,7 +27,7 @@
  */
 import { simulationLink } from './simulation-link.ts'
 import { phoneCodeButton } from '../pair-entry.ts'
-import { headsetGuidance } from '../platform-advice.ts'
+import { headsetGuidance, isComputerBrowser } from '../platform-advice.ts'
 import { pendingCode } from '../../shared/portal-device-sign-in.ts'
 import { isDesktopShell } from '../../shared/api-base.ts'
 import { STATION_MIN } from '../../capture/station-capture.ts'
@@ -711,11 +711,14 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     }
     waysOff.hidden = live
     // Over a plain http link nothing can scan as you walk, whatever the device: the link is why, as the boot found
-    // (src/main.ts). The desktop app keeps its own words, as it does there.
+    // (src/main.ts). The desktop app keeps its own words, as it does there. A computer is no phone, in a browser or in
+    // the desktop app.
     const insecure = doc.defaultView?.isSecureContext === false && !isDesktopShell()
     offReason.textContent = live ? ''
       : insecure ? HOME_COPY.needsHttps
-      : headsetGuidance(doc) ? 'Live tracking unavailable' : HOME_COPY.noLiveScanning
+      : headsetGuidance(doc) ? 'Live tracking unavailable'
+      : isDesktopShell() || isComputerBrowser(doc) ? HOME_COPY.noLiveHere
+      : HOME_COPY.noLiveScanning
     // A server that can't build rooms from Tripod, Video and Photos says so under Photos.
     const rebuildNote = rows.get('photos')?.querySelector<HTMLElement>('.fp-way-rebuild')
     const photos = rows.get('photos')
