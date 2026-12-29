@@ -14,6 +14,9 @@ name: Quest Release
 #   certificate is another one, or when the variable is empty: it then prints the key's digest, to set the variable to.
 # Without the keystore secrets nothing is signed, and the sign job says so; with only some it stops.
 #
+# release.yml calls this workflow (workflow_call) with strict on, which makes a missing release key fail the run
+# instead of a warning. It attaches the signed APK to the GitHub Release.
+#
 # Nothing is uploaded to Meta. Upload the signed APK in the Meta Horizon Developer Dashboard, which is the owner's. A
 # Quest 3 test build paired with a Scan server and finished a walk on 2026-12-14, before on-device detection landed
 # (docs/targets/meta-quest.md).
@@ -29,6 +32,18 @@ on:
         required: false
         default: false
         type: boolean
+  workflow_call:
+    inputs:
+      sign:
+        description: Sign with the release key of the quest-release environment (off builds unsigned)
+        required: false
+        default: false
+        type: boolean
+      strict:
+        description: Fail instead of warning when the release key is missing
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -39,8 +54,9 @@ env:
   ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
 # A newer run cancels an older one, but never a signing run, which may be waiting for its environment's approval.
+# github.workflow is the caller's name in a run release.yml started, so a dispatch here never cancels a release's run.
 concurrency:
-  group: quest-release-${{ github.ref }}-${{ inputs.sign }}
+  group: quest-release-${{ github.workflow }}-${{ github.ref }}-${{ inputs.sign }}
   cancel-in-progress: ${{ !inputs.sign }}
 
 jobs:
@@ -161,10 +177,12 @@ jobs:
           HAS_QUEST_KEYSTORE_BASE64: ${{ secrets.QUEST_KEYSTORE_BASE64 != '' }}
           HAS_QUEST_KEYSTORE_PASSWORD: ${{ secrets.QUEST_KEYSTORE_PASSWORD != '' }}
           QUEST_KEY_ALIAS: ${{ vars.QUEST_KEY_ALIAS }}
+          STRICT: ${{ inputs.strict }}
         run: |
           set -euo pipefail
           if [ "$HAS_QUEST_KEYSTORE_BASE64" != true ] && [ "$HAS_QUEST_KEYSTORE_PASSWORD" != true ]; then
             said="Nothing is signed: the environment quest-release has no release key (QUEST_KEYSTORE_BASE64, QUEST_KEYSTORE_PASSWORD). The unsigned build stands."
+            [ "${STRICT:-}" != true ] || { echo "::error::A release needs the APK signed. $said"; exit 1; }
             echo "sign=false" >> "$GITHUB_OUTPUT"
             echo "$said" >> "$GITHUB_STEP_SUMMARY"
             echo "::warning::$said"

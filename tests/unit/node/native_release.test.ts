@@ -451,7 +451,8 @@ test('every native and subsystem test suite has a workflow job, and every such w
   assert.match(subsystems, /\n {2}aura-core:\n[\s\S]*?run: dotnet run --project unity\/aura-scanner\/Tests\/CoreHarness\n/, "the Aura scanner Core's harness")
   for (const file of ['.github/workflows/quest-build.yml', '.github/workflows/subsystem-tests.yml']) {
     const wf = read2(file)
-    assert.match(wf, /^on:\n {2}workflow_dispatch:\n\n/m, `${file}: started by hand only, as the other workflows are`)
+    // workflow_call lets release.yml run it, which only a dispatch starts (release_plan.test.ts).
+    assert.match(wf, /^on:\n {2}workflow_dispatch:\n(?: {2}#[^\n]*\n {2}workflow_call:\n)?\n/m, `${file}: started by hand only, as the other workflows are`)
     assert.match(wf, /^permissions:\n {2}contents: read\n/m, `${file}: read-only`)
     const checkouts = [...wf.matchAll(/- uses: actions\/checkout@[^\n]*\n {8}with:\n {10}persist-credentials: false\n/g)]
     assert.equal(checkouts.length, (wf.match(/- uses: actions\/checkout@/g) ?? []).length, `${file}: no checkout keeps its token`)

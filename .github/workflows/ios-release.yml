@@ -14,6 +14,9 @@ name: iOS Release
 # an App Store Connect API key: APPSTORE_ISSUER_ID, APPSTORE_KEY_ID and APPSTORE_PRIVATE_KEY (the text of the .p8).
 # Nothing is submitted for review. The app's App Store Connect record must exist.
 #
+# release.yml calls this workflow (workflow_call) with strict on, which makes a missing signing or upload secret fail
+# the run instead of a warning, so a release never passes with nothing sent to TestFlight.
+#
 # runner and xcode_version choose the Xcode. macos-26 builds with Xcode 26 and the iOS 26 SDK, which App Store Connect
 # asks for now; xcode-27 builds with the iOS 27 SDK, which it asks for from April 2027. The app already targets iOS 18,
 # has a launch screen and uses the UIScene life cycle. The checks fail on anything older than the iOS 26 SDK, and
@@ -55,6 +58,33 @@ on:
         required: false
         default: ''
         type: string
+  workflow_call:
+    inputs:
+      sign:
+        description: Sign and export the .ipa with the ios-signing environment's certificate and profile (off archives unsigned)
+        required: false
+        default: false
+        type: boolean
+      upload:
+        description: Upload the signed build to App Store Connect for TestFlight (needs sign)
+        required: false
+        default: false
+        type: boolean
+      runner:
+        description: Runner image, macos-26 or xcode-27
+        required: false
+        default: macos-26
+        type: string
+      xcode_version:
+        description: Xcode to select on that runner, such as 26.4 (empty keeps the image's default)
+        required: false
+        default: ''
+        type: string
+      strict:
+        description: Fail instead of warning when a signing or upload secret is missing
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -67,8 +97,9 @@ env:
   ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
 # A newer run cancels an older one, but never a signing run, which may be waiting for its environment's approval.
+# github.workflow is the caller's name in a run release.yml started, so a dispatch here never cancels a release's run.
 concurrency:
-  group: ios-release-${{ github.ref }}-${{ inputs.sign }}
+  group: ios-release-${{ github.workflow }}-${{ github.ref }}-${{ inputs.sign }}
   cancel-in-progress: ${{ !inputs.sign }}
 
 jobs:
@@ -228,6 +259,7 @@ jobs:
         id: secrets
         env:
           UPLOAD: ${{ inputs.upload }}
+          STRICT: ${{ inputs.strict }}
           HAS_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID != '' }}
           HAS_IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 != '' }}
           HAS_IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD != '' }}
@@ -266,6 +298,10 @@ jobs:
           else
             upload=true
             said="Signing the .ipa and uploading the build to App Store Connect."
+          fi
+          if [ "${STRICT:-}" = true ] && { [ "$sign" != true ] || { [ "$UPLOAD" = true ] && [ "$upload" != true ]; }; }; then
+            echo "::error::A release needs the build signed and uploaded. $said"
+            exit 1
           fi
           echo "sign=$sign" >> "$GITHUB_OUTPUT"
           echo "upload=$upload" >> "$GITHUB_OUTPUT"

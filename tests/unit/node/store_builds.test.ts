@@ -416,7 +416,7 @@ test('each store release workflow starts by hand, signs only when asked on main,
   }
 })
 
-test('the Android release checks what Google Play asks, and uploads only a draft to internal testing', () => {
+test('the Android release checks what Google Play asks and uploads only to internal testing, as a draft unless the Release workflow asks for more', () => {
   const wf = workflow('android-release.yml')
   const jobs = jobsOf(wf)
   const build = jobs.build ?? ''
@@ -431,8 +431,11 @@ test('the Android release checks what Google Play asks, and uploads only a draft
   const upload = jobs.upload ?? ''
   assert.match(upload, /^ {4}if: inputs\.upload && inputs\.sign && github\.ref == 'refs\/heads\/main' && needs\.sign\.outputs\.signed == 'true'\n/m)
   assert.match(upload, /^ {4}environment: android-signing\n/m)
-  assert.match(upload, /--track internal --release_status draft /)
-  assert.doesNotMatch(wf, /--track (production|beta|alpha)\b|release_status (completed|inProgress)/, 'never production, never released')
+  assert.match(upload, /--track internal --release_status "\$RELEASE_STATUS" /)
+  assert.ok(upload.includes("\n          RELEASE_STATUS: ${{ inputs.release_status || 'draft' }}\n"), 'a draft when started on its own')
+  assert.match(upload, /\n {12}draft\|completed\) ;;\n {12}\*\) echo "::error::[^\n]*"; exit 1 ;;\n/, 'completed only when release.yml asks, nothing else')
+  assert.match(wf, /\n {6}release_status:\n {8}description: [^\n]+\n {8}required: false\n {8}default: draft\n {8}type: string\n/)
+  assert.doesNotMatch(wf, /--track (production|beta|alpha)\b|release_status (inProgress|halted)|--rollout/, 'never production, never a staged rollout')
 })
 
 test('the iOS release archives unsigned, signs with a profile that fits, and uploads only on request, without altool', () => {

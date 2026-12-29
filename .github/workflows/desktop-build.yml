@@ -35,6 +35,14 @@ on:
         required: false
         default: false
         type: boolean
+  # release.yml runs it, unsigned, as one of the tests a release waits for.
+  workflow_call:
+    inputs:
+      sign:
+        description: Sign the installers with the desktop-signing secrets and notarize macOS (off builds unsigned)
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -48,9 +56,10 @@ env:
   ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
 # A newer run cancels an older one, but never a signing run, which may be waiting for its
-# environment's approval or for Apple's notary service.
+# environment's approval or for Apple's notary service. github.workflow is the caller's name in a run release.yml
+# started, so a dispatch here never cancels a release's run.
 concurrency:
-  group: desktop-build-${{ github.ref }}-${{ inputs.sign }}
+  group: desktop-build-${{ github.workflow }}-${{ github.ref }}-${{ inputs.sign }}
   cancel-in-progress: ${{ !inputs.sign }}
 
 jobs:
