@@ -14,5 +14,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ScanExportPlugin.class);
         registerPlugin(ScanDictationPlugin.class);
         super.onCreate(savedInstanceState);
+        // The WebView's permission questions one at a time (ScanWebChromeClient): Capacitor's own client crashes the app
+        // when a page asks for location and the camera together. No bridge means the phone has no WebView to ask.
+        if (bridge != null) bridge.getWebView().setWebChromeClient(new ScanWebChromeClient(bridge));
     }
 }
