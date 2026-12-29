@@ -2553,7 +2553,9 @@ async function main() {
         }
       }
     } catch (error) {
-      setAutosaveStatus('Autosave failed')
+      // While the scan store's database is lost (it won't open again, or the full disk fails the save as it commits) the
+      // snapshot rejects, so the autosave ends here. The walk is then in memory only. The line says so.
+      setAutosaveStatus(onPhoneLine('Autosave failed', !store.lostDatabase))
       console.error('[autosave]', error)
     } finally {
       pendingAutosaveEntry = null
@@ -3286,9 +3288,7 @@ async function main() {
     ended.notKept = sending.notKept
     if (review?.invalid || (review && outcome === 'empty')) return recheck()
     if (review?.receipt) ended.syncPointStatus = review.receipt
-    // A save that failed once the browser closed the scan store's database, with no save written to it since, failed on
-    // this phone: the database won't open again, or the disk is full. So the sheet says so instead of naming the server.
-    await showOutcome(ended, outcome, outcome === 'failed' && store.lostDatabase ? 'storage' : undefined)
+    await showOutcome(ended, outcome)
   }
 
   /** What a save needs once it has ended: the sheet, the name, the server and the walk's end once it began. */

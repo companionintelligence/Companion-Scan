@@ -5,7 +5,7 @@
  * The store kept the closed connection, so every later photo failed with "The database connection is closing" and Save
  * room said the server didn't take the scan, until a reload lost the walk. It now opens the database again at the next
  * read or write, as the Places store does (src/project/project-store.ts). From the close until a save is written to it
- * again it says it lost its database, so the finish sheet names the phone's storage instead of the server.
+ * again it says it lost its database, so autosave says the walk isn't kept on the phone.
  *
  * Opens the store against the small in-memory IndexedDB in ./support/fake-scan-idb.ts.
  *
@@ -268,9 +268,17 @@ test('a save fails while the database will not open again, the store says it los
   assert.deepEqual(labelsOnDisk(store.sessionId), ['lamp', 'sofa'])
 })
 
-test('a save that failed because the scan store lost its database says the phone\'s storage, not the server', () => {
+test('an autosave the lost database stopped says the walk is not on the phone and a failed Save room still names the server', () => {
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
-  assert.match(main, /await showOutcome\(ended, outcome, outcome === 'failed' && store\.lostDatabase \? 'storage' : undefined\)/)
-  const sheet = readFileSync(new URL('../../../src/ui/fp/finish-sheet.ts', import.meta.url), 'utf8')
-  assert.match(sheet, /ending\.failure === 'storage' \? 'Could not save on this device'/)
+  // A save while the database won't open rejects, so autosave ends in its catch. The line there asks the store.
+  const start = main.indexOf('async function runAutoSave(')
+  const autosave = main.slice(start, main.indexOf('\n  arOverlay.mount(', start))
+  const failed = autosave.slice(autosave.lastIndexOf('} catch (error) {'))
+  assert.match(failed, /setAutosaveStatus\(onPhoneLine\('Autosave failed', !store\.lostDatabase\)\)/)
+  // Save room sends the walk from memory when its snapshot can't be written (src/ar/reanchor-host.ts), so a save that
+  // fails was refused by the server or the network, whatever the store says.
+  const from = main.indexOf('  async function saveWalk(')
+  const saveWalk = main.slice(from, main.indexOf('\n  }\n', from))
+  assert.match(saveWalk, /await showOutcome\(ended, outcome\)$/)
+  assert.doesNotMatch(saveWalk, /lostDatabase/)
 })
