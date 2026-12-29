@@ -2484,11 +2484,12 @@ async function main() {
     autoSaveQueued = false
     setAutosaveStatus('Saving scan...')
     try {
-      await store.saveSnapshot()
+      // A snapshot that can't be written does not stop the upload (see keepSnapshot).
+      const snapshotKept = await keepSnapshot(store)
       void checkStorageQuota(store, overlay)
-      // Once the browser has closed the scan store's database (a full disk), the snapshot went nowhere, so no line may
-      // say the walk is on this phone. The upload still goes on.
-      const keptOnPhone = !store.lostDatabase
+      // Once the browser has closed the scan store's database (a full disk), or the snapshot could not be written, the
+      // walk isn't on this phone, so no line may say it is. The upload still goes on.
+      const keptOnPhone = !store.lostDatabase && snapshotKept
       // While auto-capture runs, photos are kept on the phone and the walk goes up once, when it is stopped: an upload
       // after every photo made a new copy of the scan, and a new camera-frame set, each time. A save already running
       // when Stop is tapped holds back too, so the walk is not uploaded twice.
@@ -2517,7 +2518,7 @@ async function main() {
       const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
       // The store is asked again here because the browser can close its database while the export runs. A scan the outbox
       // kept (one the server refused included) is on this phone whatever the scan store holds.
-      const walkOnPhone = result.keptOnDevice === true || !store.lostDatabase
+      const walkOnPhone = result.keptOnDevice === true || (!store.lostDatabase && snapshotKept)
       // A walk the server took, or the outbox kept, still says so.
       setAutosaveStatus(result.uploadedFilename || result.upload === 'queued-offline' ? autosaveOutcomeText(result, time) : onPhoneLine(autosaveOutcomeText(result, time), walkOnPhone))
       // The sticky line says where the walk is too, so it takes the autosave line's words once the store lost its database.
@@ -2553,7 +2554,9 @@ async function main() {
         }
       }
     } catch (error) {
-      setAutosaveStatus('Autosave failed')
+      // An autosave that fails once the scan store lost its database leaves the walk in memory only. The line still says the
+      // autosave failed, since nothing else here says the walk didn't go up, and then that it isn't on the phone.
+      setAutosaveStatus(store.lostDatabase ? `Autosave failed. ${onPhoneLine('', false)}` : 'Autosave failed')
       console.error('[autosave]', error)
     } finally {
       pendingAutosaveEntry = null
@@ -3747,7 +3750,7 @@ async function main() {
   async function settleRemovals(): Promise<void> {
     const keys = [...removing.keys()]
     removing.clear()
-    for (const key of keys) await store.removeDetection(key)
+    await commitRemovals(keys, (key) => store.removeDetection(key))
   }
 
   async function renameThing(key: string): Promise<void> {
@@ -5031,6 +5034,32 @@ function noticePlaces(): NoticePlaces {
 function sayOutboxNews(notice: QueueNotice): void {
   const news = outboxNews(notice, () => openOutboxPage())
   if (news) sayWhereSeen(news, noticePlaces())
+}
+
+/**
+ * Write the scan store's snapshot before an autosave's upload. Resolves false when the write failed: the browser closed
+ * the database and it won't open again, or the disk is full. That is logged and the autosave goes on, because the upload
+ * reads the scan from memory, as Save room's does (src/ar/reanchor-host.ts). A snapshot the store declined (an erased or
+ * moved scan) resolves true, as it did when autosave ignored the answer.
+ */
+async function keepSnapshot(store: { saveSnapshot(): Promise<boolean> }): Promise<boolean> {
+  return store.saveSnapshot().then(() => true, (error: unknown) => {
+    console.warn('[autosave] the scan could not be kept on this phone; it is still sent:', error)
+    return false
+  })
+}
+
+/**
+ * Make each removal whose Undo still shows, before a save. A removal is made in memory first and the save reads memory,
+ * so a removal whose write fails (the scan store's database won't open) is logged and the others go on. Let through, the
+ * failure stopped Save room before its sheet could end, and Save room then did nothing.
+ */
+async function commitRemovals(keys: string[], remove: (key: string) => Promise<unknown>): Promise<void> {
+  for (const key of keys) {
+    await remove(key).catch((error: unknown) => {
+      console.warn('[finish] a removed thing could not be written on this phone (the save leaves it out):', error)
+    })
+  }
 }
 
 /** An autosave line that says the walk is on this phone, or what is true once the scan store lost its database. */
