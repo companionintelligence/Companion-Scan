@@ -10681,16 +10681,15 @@ function tileGroup(tiles: RoomTiles): THREE.Group {
 /** The room's things as the view names them: the five biggest by name, the rest as dots, "Toy?" when unsure. */
 function decorateRoomChips(): void {
   marksStale = false
-  const groups = new Map<string, Array<{ id: string, size: number, confidence?: number, label: Label3D, unsure: boolean }>>()
-  // In the editor a room is the scans that show where it is (roomStandsOn), the ones thingMarked marks while the view is in
-  // it. A scan that lies beside its room has its own five names.
+  const groups = new Map<string, Array<{ id: string, size: number, confidence?: number, label: Label3D, unsure: boolean, copy: boolean }>>()
+  // In the editor a room's five names are of the scans whose things it marks (roomMarksOn), so two walks of a room with
+  // neither lined up share them. A scan that lies beside its room has its own five names. So does each scan in No room
+  // set but those it stands on (roomStandsOn). thingMarked marks those of the room the view is in.
   const standsOn = DESK_ON
-    ? new Map(viewRooms().flatMap(({ room, scanIds }) => roomStandsOn(scanIds).map((scanId) => [scanId, room.id] as const)))
+    ? new Map(viewRooms().flatMap(({ room, scanIds }) =>
+      (room.id === NO_ROOM_ID ? roomStandsOn(scanIds) : roomMarksOn(scanIds)).map((scanId) => [scanId, room.id] as const)))
     : null
-  if (standsOn) {
-    deskRoomScans.clear()
-    for (const [scanId, roomId] of standsOn) if (roomId === homePicked) deskRoomScans.add(scanId)
-  }
+  if (standsOn) markRoomScans(homePicked, viewRooms())
   for (const label of labels) {
     const target = markedThing(label)
     if (!target || (!DESK_ON && label.scanId && !roomScanIds.has(label.scanId))) continue
@@ -10704,15 +10703,17 @@ function decorateRoomChips(): void {
     // The five biggest are named: of the phone's room, or of each room in the editor.
     const group = standsOn && label.scanId ? standsOn.get(label.scanId) ?? `scan:${label.scanId}` : ''
     if (!groups.has(group)) groups.set(group, [])
-    groups.get(group)!.push({ id: label.el.dataset['roomThing'] ?? (label.el.dataset['roomThing'] = String(markCount++)), size, confidence: data.confidence, label, unsure })
+    const copy = DESK_ON && label.scanId !== undefined && otherWalksCopy(label.scanId, target)
+    groups.get(group)!.push({ id: label.el.dataset['roomThing'] ?? (label.el.dataset['roomThing'] = String(markCount++)), size, confidence: data.confidence, label, unsure, copy })
     // A finger's tap goes through the canvas (openRoomMarkAt). This is a screen reader's.
     if (fresh) label.el.addEventListener('click', () => openRoomThing(label))
   }
   // In the editor a thing taken out, or one Find a thing leaves out, gives its name to the next biggest.
   const shown = (label: Label3D): boolean =>
     !DESK_ON || (!(label.object && hiddenByPatch(label.object)) && matchesFind(label))
+  // A thing two walks of a room saw counts once: its older copies take no name (deskOtherCopies).
   for (const things of groups.values()) {
-    const named = namedThingIds(things.filter((thing) => shown(thing.label)))
+    const named = namedThingIds(things.filter((thing) => !thing.copy && shown(thing.label)))
     things.sort((a, b) => b.size - a.size || (b.confidence ?? 1) - (a.confidence ?? 1))
     for (const [rank, thing] of things.entries()) {
       thing.label.room = { key: thing.id, rank, named: named.has(thing.id) }
@@ -10732,8 +10733,10 @@ function decorateRoomChips(): void {
 let markCount = 0
 /** A chip was added or renamed since the marks were last named and ranked. */
 let marksStale = false
-/** The scans of the room the editor is in that show where it is (`roomStandsOn`). */
+/** The scans of the room the editor is in whose things are marked (`roomMarksOn`). */
 const deskRoomScans = new Set<string>()
+/** The copies of things that older walks of a room with none lined up saw too, as `scanId:targetId` (otherWalksCopies). */
+let deskOtherCopies = new Set<string>()
 /** The mouse over the 3D view, in its px, while no button is down. Null when it is elsewhere, and for a finger. */
 let deskMouse: { x: number, y: number } | null = null
 /** The picked thing whose shape is drawn while the others' aren't. */
@@ -10749,7 +10752,12 @@ function thingMarked(target: THREE.Object3D): boolean {
   if (target === selectedTransformTarget || !objectFilter.isEmpty || globalLayerVisible.detections) return true
   if (homePicked === null) return homeLabels.length === 0
   const scanId = scanForObject(target)?.manifest.scanId
-  return scanId !== undefined && deskRoomScans.has(scanId)
+  return scanId !== undefined && deskRoomScans.has(scanId) && !otherWalksCopy(scanId, target)
+}
+
+/** Whether a thing is an older walk's copy of one a newer walk of its room saw too, which draws no mark. */
+function otherWalksCopy(scanId: string, target: THREE.Object3D): boolean {
+  return deskOtherCopies.size > 0 && deskOtherCopies.has(`${scanId}:${stableObjectId(target)}`)
 }
 
 /**
@@ -11250,6 +11258,59 @@ function roomStandsOn(scanIds: readonly string[]): string[] {
 }
 
 /**
+ * The scans whose things the editor marks while the view is in a room. With some lined up, those: one that isn't lies
+ * beside the room. With none, all of them. The room stands on its newest, which may hold no things while an older walk
+ * holds them all.
+ */
+function roomMarksOn(scanIds: readonly string[]): readonly string[] {
+  return someLinedUp(scanIds) ? roomStandsOn(scanIds) : scanIds
+}
+
+/** Whether any of a room's scans is lined up with the place. */
+function someLinedUp(scanIds: readonly string[]): boolean {
+  const current = world
+  return current !== null && current.scans.some((scan) => scanIds.includes(scan.scanId) && scanLinedUp(scan, current))
+}
+
+/**
+ * Marks the things of the room the view is in, or none for the whole place (`deskRoomScans`). A thing two of its walks saw
+ * is marked once (`deskOtherCopies`).
+ */
+function markRoomScans(id: string | null, rooms: ReturnType<typeof viewRooms>): void {
+  deskRoomScans.clear()
+  for (const { room, scanIds } of rooms) if (room.id === id) for (const scanId of roomMarksOn(scanIds)) deskRoomScans.add(scanId)
+  deskOtherCopies = otherWalksCopies(rooms)
+}
+
+/**
+ * The copies of things the marks leave out, as `scanId:targetId`. A room with none of its walks lined up draws each walk
+ * in its own frame, so a thing two walks saw (one `thingId` in the world's thingObservations) would be marked once a
+ * walk. The copy in the newest walk that saw it keeps the mark and can take a name, as the room stands on its newest walk
+ * (roomStandsOn). The older walks' copies are left out. A room with a walk lined up and No room set leave none out.
+ */
+function otherWalksCopies(rooms: ReturnType<typeof viewRooms>): Set<string> {
+  const current = world
+  const left = new Set<string>()
+  if (!current) return left
+  const at = (scanId: string): number => Date.parse(current.scans.find((scan) => scan.scanId === scanId)?.capturedAt ?? '') || 0
+  for (const { room, scanIds } of rooms) {
+    if (room.id === NO_ROOM_ID || scanIds.length < 2 || someLinedUp(scanIds)) continue
+    // The walk the room stands on first, then the others newest first.
+    const walks = [scanIds[0]!, ...scanIds.slice(1).sort((a, b) => at(b) - at(a))]
+    const keptIn = new Map<string, string>()
+    for (const scanId of walks) {
+      for (const seen of current.thingObservations ?? []) {
+        if (seen.scanId !== scanId) continue
+        const kept = keptIn.get(seen.thingId)
+        if (kept === undefined) keptIn.set(seen.thingId, scanId)
+        else if (kept !== scanId) left.add(`${scanId}:${seen.targetId}`)
+      }
+    }
+  }
+  return left
+}
+
+/**
  * Where a room's plate goes: the middle of its dots. In the editor it stays over its scan while that is moved: the first
  * one the room stands on, so a newer scan not yet lined up doesn't take the name away from where the room is.
  */
@@ -11351,12 +11412,11 @@ function pickHomeRoom(id: string | null): void {
   if (changed) editorCompanion?.refresh()
   // A scan put in another room, lined up or drawn changes the rooms' five names too.
   marksStale = true
-  deskRoomScans.clear()
   const entries = HOME_VIEW_ON ? homeViewRooms() : viewRooms()
+  markRoomScans(id, entries)
   const drawn = entries.some(({ room }) => room.id === id)
   for (const { room, scanIds } of entries) {
     const dim = drawn && room.id !== id
-    if (room.id === id) for (const scanId of roomStandsOn(scanIds)) deskRoomScans.add(scanId)
     for (const scanId of scanIds) for (const cloud of loadedScans.get(scanId)?.points ?? []) dimHomePoints(cloud, dim)
   }
   for (const label of homeLabels) {
