@@ -2335,7 +2335,7 @@ async function main() {
     // With no Scan server the model goes into the app's own files instead (src/ui/kept-models.ts), where the app can.
     const noServer = appHasNoServer()
     if (noServer && !canKeepModels()) {
-      overlay.setStatus('✕ No Scan server set\n• Add one to export the 3D model', 'sticky')
+      overlay.setStatus(fromHeadset ? 'Add a Scan server before export' : '✕ No Scan server set\n• Add one to export the 3D model', 'sticky')
       return { outcome: 'failed' }
     }
     const summary = currentQualitySummary()
@@ -2367,7 +2367,8 @@ async function main() {
       if (noServer) {
         await keepModel(result.glb, result.filename, null)
         overlay.setStatus(partial ? 'Partial scan saved. More views are needed to map the room.'
-          : weakFromHeadset ? '⚠ Saved on this phone, but scan quality is low: review it before use' : '✓ 3D model saved on this phone', 'sticky')
+          : weakFromHeadset ? 'Saved here · Low quality, review scan'
+            : fromHeadset ? '3D model saved on this headset' : '✓ 3D model saved on this phone', 'sticky')
         setAutosaveStatus(partial ? 'Partial scan saved on this phone' : '3D model saved on this phone')
         await shareKeptModel(result.filename).catch((error: unknown) => console.warn('[export] could not share the model', error))
         // The button reads "Saved on device".
@@ -2409,12 +2410,17 @@ async function main() {
         // A transient refusal (for example HTTP 500) is retried automatically even while the phone is online.
         const row = result.keptOnDevice && !needsSignIn ? await walkOutboxRow() : null
         if (row?.state === 'queued' && rowRefused(row)) {
-          const message = "Saved on this phone. The server didn't take the scan. We'll try again automatically."
+          const message = fromHeadset ? 'Saved here · Retrying upload'
+            : "Saved on this phone. The server didn't take the scan. We'll try again automatically."
           overlay.setStatus(message, 'sticky')
           setAutosaveStatus(message)
           return { outcome: 'queued' }
         }
-        overlay.setStatus(needsSignIn ? '⚠ Saved on this phone\n• Sends after you sign in' : '⚠ Saved on this phone\n• Syncs when you are back online', 'sticky')
+        // The headset renders only the first line. Keep the next action on it.
+        const queued = fromHeadset
+          ? (needsSignIn ? 'Saved here · Sign in to send' : 'Saved here · Waiting for network')
+          : (needsSignIn ? '⚠ Saved on this phone\n• Sends after you sign in' : '⚠ Saved on this phone\n• Syncs when you are back online')
+        overlay.setStatus(queued, 'sticky')
         setAutosaveStatus(needsSignIn ? 'Scan saved — sign in to send it' : 'Scan saved — will sync when back online')
         return { outcome: 'queued' }
       }
@@ -2426,7 +2432,7 @@ async function main() {
       // A scan the outbox kept is on this phone, in "Scans on this phone": that is a copy the device has, not "no local copy".
       reportFailure('upload_failed')
       const msg = result.keptOnDevice
-        ? 'Server did not take the scan — it is kept on this phone'
+        ? (fromHeadset ? 'Saved here · Server refused upload' : 'Server did not take the scan — it is kept on this phone')
         : result.savedLocally
           ? 'Scan saved locally — server sync failed'
           : 'Export failed — server rejected it and no local copy was saved'
@@ -2435,7 +2441,7 @@ async function main() {
       // 'local-only' labels the button "Saved on device", which is true only of a copy the device wrote.
       return { outcome: result.savedLocally || result.keptOnDevice ? 'local-only' : 'failed' }
     } catch (error) {
-      overlay.setStatus('✕ Export failed\n• Try again', 'sticky')
+      overlay.setStatus(fromHeadset ? 'Export failed · Try again' : '✕ Export failed\n• Try again', 'sticky')
       reportFailure('save_failed')
       setAutosaveStatus('Export failed — try again')
       console.error('[export]', error)

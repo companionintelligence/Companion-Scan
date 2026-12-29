@@ -38,7 +38,7 @@ import {
   type ScanOutboxStore,
 } from '../../../src/capture/scan-outbox.ts'
 import { HELD_RETRY_MS, type QueueNotice } from '../../../src/page-upload-queue.ts'
-import { sameDestination } from '../../../src/shared/scan-destination.ts'
+import { destinationGuard, sameDestination } from '../../../src/shared/scan-destination.ts'
 import type { NewRoom, RoomAnswer } from '../../../src/project/new-room.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -1361,4 +1361,44 @@ test('Hub-only autosaves keep a refused GLB separate from a second login and fro
   await h.outbox.flush('retry')
   assert.deepEqual(h.sent.map(s => s.filename), ['room-scan-first.glb', 'room-scan-second.glb'])
   assert.equal(h.memory.bodies.size, 2)
+})
+
+test('a concurrent identity read during health or room creation cannot lose or transfer a manual export', async () => {
+  for (const phase of ['health', 'room', 'room-storage-full']) {
+    for (const answer of ['original', 'other', 'refused']) {
+      const h = harness()
+      let concurrent = false
+      let parsed!: () => void
+      const parsing = new Promise<void>(resolve => { parsed = resolve })
+      const guard = destinationGuard({
+        origin: () => original.server, ready: async () => {}, session: () => ({ signed: false, current: () => true }),
+        async read() {
+          if (!concurrent) return Response.json({ sub: original.subject })
+          const response = Response.json({ sub: answer })
+          response.json = async () => {
+            parsed()
+            await new Promise(resolve => setImmediate(resolve))
+            if (answer === 'refused') throw new Error('no readable subject')
+            return { sub: answer }
+          }
+          return response
+        },
+      })
+      h.env.verifyDestination = guard.verify
+      h.env.destinationCurrent = guard.current
+      h.env.pendingDestination = guard.pending
+      const check = async () => {
+        concurrent = true
+        void guard.prime()
+        await parsing
+        assert.equal(guard.capture(), null, 'no prior identity while parsing')
+        assert.equal(h.sent.length, 0)
+      }
+      if (phase === 'health') h.env.serverAnswers = async () => { await check(); return true }
+      else h.placeAnswers(async () => { await check(); return { kind: 'room', areaId: 'office' } })
+      if (phase === 'room-storage-full') h.memory.store.add = async () => { throw new Error('storage full') }
+      await h.outbox.capture(phase === 'health' ? scan() : roomScan())
+      assert.equal(h.sent.length, answer === 'original' ? 1 : 0, phase + ' ' + answer)
+    }
+  }
 })
