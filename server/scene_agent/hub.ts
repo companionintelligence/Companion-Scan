@@ -3,6 +3,7 @@
  * destination, model override, session identifier or command is ever executed.
  */
 import { randomUUID } from 'node:crypto'
+import { roomIdeaLabels } from './room_idea.ts'
 import { reportTask } from './reports.ts'
 import { redactForAssist } from '../assist/assist_redaction.ts'
 
@@ -12,6 +13,8 @@ type Pool = { endpoint: string; model: string; key: string }
 
 export interface SceneHubTurn {
   question: string
+  /** Optional exact choice from the operator's catalog for this turn only. */
+  modelId?: string
   history?: readonly { role: 'user' | 'assistant'; content: string }[]
   /** Already scoped and reduced by the caller. Never pass a raw world or camera frame. */
   context: unknown
@@ -31,6 +34,7 @@ export interface SceneHubReply {
 
 const errors = {
   unconfigured: 'Connect this Scan server to a Companion Hub pool to ask questions.',
+  'invalid-model': 'Choose a model from this server or use the default.',
   busy: 'The Hub is busy. Try again in a moment.',
   unavailable: 'The Hub could not answer. Check the server’s Hub connection and model.',
   timeout: 'The Hub took too long. Try asking about one part of the scene.',
@@ -47,6 +51,11 @@ export class SceneHubError extends Error {
   }
 }
 
+function localModelId(model: string): boolean {
+  return /^[a-zA-Z0-9][a-zA-Z0-9_.:@+/-]{0,199}$/.test(model) &&
+    !/(?:^|[.:@+/-])cloud(?:$|[.:@+/-])|^auto(?:$|[:@])|:\/\//i.test(model)
+}
+
 // Keep each endpoint paired with its own model and credential. A random
 // OLLAMA_HOST, an unpooled /v1 service or a cloud handout is not a Hub.
 function configuredPool(env: Env): Pool | null {
@@ -55,8 +64,7 @@ function configuredPool(env: Env): Pool | null {
   const handout = appliance && !!env('CI_LLM_BASE_URL')
   const base = env(handout ? 'CI_LLM_BASE_URL' : 'OLLAMA_HOST')?.trim()
   const model = (env('SCAN_AGENT_MODEL') ?? env(handout ? 'CI_CHAT_MODEL' : 'OLLAMA_MODEL'))?.trim()
-  if (!base || !model || !/^[a-zA-Z0-9][a-zA-Z0-9_.:@+/-]{0,199}$/.test(model) ||
-      /(?:^|[.:@+/-])cloud(?:$|[.:@+/-])|^auto$|:\/\//i.test(model)) return null
+  if (!base || !model || !localModelId(model)) return null
   if (handout && env('CI_INFERENCE_BACKEND') === 'cloud') return null
   let url: URL
   try { url = new URL(base) } catch { return null }
@@ -74,6 +82,23 @@ function configuredPool(env: Env): Pool | null {
 
 export function sceneHubConfigured(env: Env): boolean {
   return configuredPool(env) !== null
+}
+
+// A private, operator-curated subset. Never enumerate the Hub's full pool or
+// pass through its worker metadata, credentials or destinations to a client.
+function approvedModels(env: Env, pool: Pool) {
+  const ids = new Set([pool.model])
+  for (const item of (env('SCAN_AGENT_MODELS') ?? '').split(',')) {
+    const id = item.trim()
+    if (localModelId(id)) ids.add(id)
+    if (ids.size === 64) break
+  }
+  return { defaultModel: pool.model, models: [...ids] }
+}
+
+export function sceneHubModels(env: Env) {
+  const pool = configuredPool(env)
+  return pool && approvedModels(env, pool)
 }
 
 const instructions = `You are Companion, a concise conversational guide to this scan. Answer the user's question in their language.
@@ -139,6 +164,16 @@ function evidence(value: unknown, key: string, limit: number): string {
   return data
 }
 
+// A brainstorming turn needs inspiration, not an inventory. Even a correct
+// number of sightings can turn into an invented count of distinct chairs.
+// Keep the original facts for the independent check after inference.
+function creativeRoomTurn(turn: SceneHubTurn): SceneHubTurn {
+  const labels = roomIdeaLabels(turn.context, turn.question, turn.history)
+  if (labels === null) return turn
+  // Older assistant replies may themselves contain quantities and guesses.
+  return { ...turn, history: [], tools: [], context: { source: 'live', task: 'room idea', possibleLabels: labels } }
+}
+
 // Avatar's conversation budget keeps the system message and newest turns.
 // Never let user history introduce a tool or system role or push evidence out.
 function messagesFor(turn: SceneHubTurn, key: string, reportsOnly: boolean, extended: boolean): Fields[] {
@@ -156,7 +191,9 @@ function messagesFor(turn: SceneHubTurn, key: string, reportsOnly: boolean, exte
   const context = evidence(turn.context, key, 8192)
   const previousUser = history.findLast(item => item.role === 'user')?.content
   const teaching = lessonIntent.test(turn.question) || typeof previousUser === 'string' && lessonIntent.test(previousUser)
-  const extension = teaching ? '\n' + coaching : ''
+  const extension = teaching ? '\n' + coaching :
+    isObject(turn.context) && turn.context.task === 'room idea'
+      ? '\nGive one conditional idea. Use possible labels for inspiration only. Omit quantities, layout and location claims. Suggest one way to check the idea in person. With no usable labels, ask what the user would like to do here.' : ''
   if (reportsOnly) {
     const prior = history.filter(item => item.role === 'user').map(item => item.content).join('\n')
     const question = redactForAssist(turn.question.trim(), [key])
@@ -284,12 +321,19 @@ function invalidAnswer(text: string) {
 export async function askSceneHub(env: Env, turn: SceneHubTurn): Promise<SceneHubReply> {
   const pool = configuredPool(env)
   if (!pool) throw new SceneHubError('unconfigured')
+  if (turn.modelId !== undefined) {
+    if (!approvedModels(env, pool).models.includes(turn.modelId)) throw new SceneHubError('invalid-model')
+    // configuredPool builds a fresh object per turn. Tool calls and retries
+    // retain the same model without changing any other user's preferences.
+    pool.model = turn.modelId
+  }
   if (active >= 2) throw new SceneHubError('busy')
   const deadline = AbortSignal.timeout(90_000)
   const signal = turn.signal ? AbortSignal.any([turn.signal, deadline]) : deadline
   active++
   try {
     const extended = env('SCAN_AGENT_EXTENDED_REPORTS') === '1'
+    turn = creativeRoomTurn(turn)
     const reportsOnly = isObject(turn.context) && turn.context.source === 'live' &&
       typeof turn.question === 'string' && turn.question.length <= 2000 && (usesReportsOnly(turn.question) || (extended && reportTask(turn.question, turn.history)))
     const messages = messagesFor(turn, pool.key, reportsOnly, extended)

@@ -7,7 +7,8 @@ import { cutNames } from '../agent_mcp/answer_contract.ts'
 import { sceneForTask } from '../agent_mcp/scene_brief.ts'
 import type { PlaceSource } from '../agent_mcp/mcp_server.ts'
 import { isJsonContentType, readTextCapped } from '../wp-a-body.ts'
-import { askSceneHub, sceneHubConfigured, SceneHubError } from './hub.ts'
+import { roomIdeaLabels, wantsRoomIdea } from './room_idea.ts'
+import { askSceneHub, sceneHubModels, SceneHubError } from './hub.ts'
 import { asksForChanges, checkLiveAnswer, compareScans, evidenceAnswer, followUpKind, mentionedKinds } from './evidence.ts'
 import { savedMemoryAnswer } from './saved_memory.ts'
 import { captureAnswer } from './capture.ts'
@@ -24,9 +25,17 @@ interface Dependencies {
 
 const stale = { error: 'The scene or access changed. Reopen it and ask again.', code: 'stale' }
 const invalid = { error: 'Check the question and scene fields.', code: 'invalid' }
+const unconfigured = { error: new SceneHubError('unconfigured').message, code: 'unconfigured' }
 
 /** The client supplies either a bounded live snapshot or a saved scan selector, never a model destination. */
 export function registerSceneAgent(app: Hono, deps: Dependencies) {
+  app.get('/capture/ask/models', async c => {
+    c.header('Cache-Control', 'private, no-store')
+    if (c.req.query('token') !== undefined) return c.json({ error: 'Use a session or Authorization header.' }, 403)
+    if (!await deps.signedIn(c)) return c.json({ error: 'Sign in to see available models.' }, c.req.header('Authorization') ? 403 : 401)
+    const catalog = sceneHubModels(deps.env)
+    return catalog ? c.json(catalog) : c.json(unconfigured, 503)
+  })
   const handle = (live: boolean) => async (c: Context) => {
     c.header('Cache-Control', 'private, no-store')
     if (c.req.query('token') !== undefined) return c.json({ error: 'Use a session or Authorization header.' }, 403)
@@ -44,13 +53,21 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
     try { input = JSON.parse(text) } catch { return c.json(invalid, 400) }
     const parsed = (live ? liveQuestion : savedQuestion).safeParse(input)
     if (!parsed.success) return c.json(invalid, 400)
-    if (!sceneHubConfigured(deps.env)) return c.json({ error: new SceneHubError('unconfigured').message, code: 'unconfigured' }, 503)
+    const catalog = sceneHubModels(deps.env)
+    if (!catalog) return c.json(unconfigured, 503)
+    const modelId = 'live' in parsed.data ? parsed.data.modelId : undefined
+    // Stale or fabricated selections must fail even on evidence-only answers.
+    if (modelId !== undefined && !catalog.models.includes(modelId))
+      return c.json({ error: new SceneHubError('invalid-model').message, code: 'invalid-model' }, 400)
     const source = deps.source(c, canRead)
     const worlds = world ? [world] : []
     const turn = parsed.data
     let changed = false
     try {
-      const task = taskFor(turn)
+      // A fresh request for a room idea resets an earlier inventory topic.
+      // Keep explicit task choices and safety questions on their normal paths.
+      const task = 'live' in turn && !turn.task && wantsRoomIdea(turn.question, turn.history)
+        ? 'overview' : taskFor(turn)
       let compare: (() => ReturnType<typeof compareScans>) | undefined
       let memory: SavedSightings | undefined
       let facts: ReturnType<typeof liveFacts | typeof savedFacts>
@@ -100,7 +117,7 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       const subject = focus && facts.index.find(row => row.kind === focus)
       if (direct?.kind) await call('find_kind', { kind: direct.kind }, c.req.raw.signal)
       const replyFromScene = direct ?? await askSceneHub(deps.env, {
-        ...safe, context: subject ? { ...facts.context, focus: subject } : facts.context, tools, call, current, signal: c.req.raw.signal,
+        ...safe, modelId, context: subject ? { ...facts.context, focus: subject } : facts.context, tools, call, current, signal: c.req.raw.signal,
       })
       const result = direct ?? checkLiveAnswer(facts, replyFromScene.answer, safe.question, safe.history) ?? replyFromScene
       // Only observed category names. The editor resolves actual objects in its current scope.
@@ -109,11 +126,13 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       // Model prose is never a source of target IDs. Only point back to
       // visible sightings in the authorized snapshot. Cards stay out of history.
       const citations = recall?.citations ?? (memory ? supportingExamples(memory, references) : [])
+      const idea = roomIdeaLabels(facts.context, safe.question, safe.history)
       const reply = await source.redact({
         ...(citations.length ? { citations } : {}),
         ...(references.length ? { references } : {}),
         answer: result.answer, toolsUsed: result.toolsUsed, mode: result.mode,
-        source: facts.source + (result.mode === 'evidence' ? ' · Scan evidence' : ' · Companion Hub'), evidence: facts.evidence,
+        source: facts.source + (result.mode === 'evidence' ? ' · Scan evidence' : ' · Companion Hub'),
+        evidence: idea ?? facts.evidence,
         // Only retain model suggestions when the user actually sees its answer.
         // Direct evidence still owns its explicit Find action.
         actions: result === replyFromScene ? actions() : sceneTurn(facts, current).actions(),
@@ -125,7 +144,7 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       if (error instanceof SceneHubError) {
         const code = error.code
         return c.json({ error: error.message, code },
-          code === 'busy' ? 429 : code === 'timeout' ? 504 : code === 'cancelled' ? 408 : 502)
+          code === 'invalid-model' ? 400 : code === 'busy' ? 429 : code === 'timeout' ? 504 : code === 'cancelled' ? 408 : 502)
       }
       // Neither scanner metadata, prompts nor vendor errors belong in HTTP logs.
       return c.json({ error: 'Could not read this scene. Refresh and try again.', code: 'scene-unavailable' }, 503)
