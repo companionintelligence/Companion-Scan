@@ -38,7 +38,6 @@ test('paths: spaced home and tool folders leave no account name in a job note', 
     'C:\\Users\\First Last/.local/bin/colmap',
     'C:/Program Files/Tools/colmap',
     '\\\\host\\Private Share\\Tools\\colmap',
-    'file:///Users/First%20Last/bin/colmap',
     './Local Tools/bin/colmap',
   ]) {
     const result = 'COLMAP skipped: tool not found at ' + tool
@@ -47,6 +46,8 @@ test('paths: spaced home and tool folders leave no account name in a job note', 
     assertEquals(served.artifacts[0]!.metadata.reason, served.result, tool)
     assertEquals(withoutServerPaths(served.result), served.result, tool)
   }
+  assertEquals(jobWithoutServerPaths({ result: 'read file:///Users/First%20Last/bin/colmap' }).result, 'read [url]')
+  assertEquals(withoutServerPaths('<frozen /usr/lib/a.py> and <frozen /srv/scan/b.py>'), '<frozen a.py> and <frozen b.py>')
   assertEquals(withoutServerPaths('open /Users/First Last/tools/picture.glb or /sessions/s1/report.json'),
     'open picture.glb or /sessions/s1/report.json')
   assertEquals(withoutServerPaths('see /worlds/default/jobs and https://example.org/help/tools'),

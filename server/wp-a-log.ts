@@ -76,7 +76,7 @@ const API_ROUTE_PREFIXES = ['/scans/', '/sessions/', '/worlds/', '/projects/', '
 
 // A folder can have spaces (notably `/Users/First Last` and `C:\\Program Files`). Require a separator
 // immediately after its last word, so a following " or /sessions/..." stays a separate link.
-const PATH_WORD = /[^\s'"\x60\\/)\],;:]+/.source
+const PATH_WORD = /[^<>\s'"\x60\\/)\],;:]+/.source
 const PATH_FOLDER = String.raw`${PATH_WORD}(?: +${PATH_WORD})*[\\/]`
 // Require a folder for POSIX paths, so a single word like "/tmp" is left alone. Windows drive,
 // UNC, file: and dot-relative paths already have a distinctive prefix. Runners mix both separators.
@@ -88,7 +88,9 @@ const SERVER_PATH = new RegExp(
 /** Keep the file name in a client-facing error or job note, and leave links into the API intact (FN-118). */
 export function withoutServerPaths(text: string): string {
   return text.replace(SERVER_PATH, (whole, lead: string, path: string, last: string) =>
-    API_ROUTE_PREFIXES.some((prefix) => path.startsWith(prefix)) ? whole : lead + last)
+    // Preserve the Assist rule that a file URL never discloses even its basename.
+    path.startsWith('file:///') ? lead + '[url]' :
+      API_ROUTE_PREFIXES.some((prefix) => path.startsWith(prefix)) ? whole : lead + last)
 }
 
 /**
