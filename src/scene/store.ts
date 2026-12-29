@@ -618,6 +618,7 @@ export class DetectionStore {
         if (outcome) this.refusedCaptureRow(previous, outcome.owner)
         return false
       }
+      for (const record of moved) this.memoryOnly.delete(record)
     }
     await this.persist()
     await idbDelete(this.db, STORE_NAME, previous).catch(() => {})
@@ -1486,14 +1487,20 @@ export class DetectionStore {
         const kind = (error as { name?: string } | null)?.name
         if (!blob || byteCopies.has(blob) || !['UnknownError', 'DataCloneError'].includes(kind ?? '') ||
             blob.size > MAX_CAPTURE_BYTES || blob.type.length > 255) throw error
+        // Mark it before yielding. A reconnect may replay this exact photo and
+        // clear the warning before the original byte conversion finishes.
+        this.memoryOnly.add(record)
         const bytes = await blob.arrayBuffer()
-        if (!this.writable || db !== this.db || this.isErased(sessionId) || record.sessionId !== sessionId ||
+        if (!this.writable || this.isErased(sessionId) || record.sessionId !== sessionId ||
             this._captures.get(captureId) !== record || record.blob !== blob) return false
+        // A closed connection is not a rejected row. Leave the live photo for
+        // reconnect's owner-checked replay, which may already have committed.
+        if (db !== this.db) return true
         byteCopies.set(blob, bytes)
         outcome = await idbPutCaptureRow(db, encodeFrame(record), this.onDisk.has(sessionId))
       }
     } catch (error) {
-      this.memoryOnly.add(record)
+      if (!this.db || db === this.db) this.memoryOnly.add(record)
       console.warn('[store] capture not persisted:', error)
       return true
     }
@@ -1685,6 +1692,7 @@ export class DetectionStore {
     for (const [key, rec] of [...this._captures]) {
       if (rec.sessionId !== from) continue
       const next = { ...rec, sessionId: to }
+      if (this.memoryOnly.has(rec)) this.memoryOnly.add(next)
       this._captures.set(key, next)
       moved.push(next)
     }
@@ -2349,7 +2357,13 @@ function idbMoveCaptureRows(db: IDBDatabase, records: CaptureRecord[], from: str
       }
     }
     // The batch is written now, as it always was. The reads above decide whether it stays.
-    for (const record of records) store.put(encodeFrame(record))
+    try {
+      for (const record of records) store.put(encodeFrame(record))
+    } catch (error) {
+      // A synchronous clone failure does not abort earlier puts by itself.
+      tx.abort()
+      reject(error)
+    }
   })
 }
 
