@@ -30,10 +30,12 @@ import { apiBase, apiUrl, isNativeShell, saveServerAddress, shellSessionToken } 
 import { lookAgain, savePortalAddress } from '../../../src/shared/portal-device-sign-in.ts'
 import { dropPortalSession, keepPortalSession, portalSession } from '../../../src/shared/portal-session.ts'
 import { startDestination } from '../../../src/shared/scan-destination.ts'
+import { readServerStages } from '../../../src/shared/server-capabilities.ts'
 import { refreshAccountState } from '../../../src/ui/account-chip.ts'
 import { ADDRESS_COPY, openAddressSheet, openFirstRun } from '../../../src/ui/fp/first-run.ts'
-import { createHomeScreen, type HomeScreen } from '../../../src/ui/fp/home-screen.ts'
+import { createHomeScreen, type HomeScreen, type HomeScreenOptions } from '../../../src/ui/fp/home-screen.ts'
 import type { Home } from '../../../src/ui/fp/home.ts'
+import { SERVER_PROBLEM_COPY } from '../../../src/ui/fp/problem-copy.ts'
 import { cantRead } from '../../../src/ui/fp/room-copy.ts'
 import { openSettingsScreen, signInAgain } from '../../../src/ui/fp/settings-screen.ts'
 import { accessSignIn, cantReach } from '../../../src/ui/fp/share-copy.ts'
@@ -601,6 +603,11 @@ test('a browser whose session at the Hub has ended: Help and Check capture setup
 const APPS = ['android', 'ios', 'desktop'] as const
 const ASKS = 'scan asks you to sign in again.'
 const HOME = { projectId: 'p-home', name: 'Home', areas: [{ areaId: 'a-hall', name: 'Hall', kind: 'room' }] } as unknown as Project
+/** Home's world with one walk of Hall, as the server answers a place it lists: it builds the world on its first read. */
+const HOME_WORLD = {
+  worldId: 'project-p-home', projectId: 'p-home',
+  scans: [{ scanId: 'hall-1', filename: 'hall-1.glb', areaId: 'a-hall', capturedAt: '2026-12-14T21:20:00Z', status: 'ready' }],
+}
 
 /** Why nothing comes back from Scan: the app has no sign-in left, the Hub no longer takes the one it has, or Scan is away. */
 type Fault = 'gone' | 'stale' | 'away'
@@ -624,7 +631,7 @@ const nothing = (): void => undefined
 /** What an open page does with its Sign in, as src/main.ts gives it: behind a login in front, the account alone. */
 const signInOver = (doc: FakeDocument) => (done: () => void = nothing): void => signInAgain(asDocument(doc), done, true)
 
-const homeOver = (doc: FakeDocument): HomeScreen => {
+const homeOver = (doc: FakeDocument, more: Partial<HomeScreenOptions> = {}): HomeScreen => {
   const screen: HomeScreen = createHomeScreen({
     doc: asDocument(doc),
     home: { update: nothing, drawFloors: nothing, notice: nothing } as unknown as Home,
@@ -634,13 +641,17 @@ const homeOver = (doc: FakeDocument): HomeScreen => {
     sendNewPlace: async () => null, patch: async () => null, putPlace: async () => null, remove: async () => null,
     openEditor: nothing, headset: async () => false,
     signIn: (redirected) => signInAgain(asDocument(doc), () => { void screen.refresh() }, redirected),
+    ...more,
   })
   return screen
 }
 
+/** Home's place and its world with Hall's walk, behind the Hub's login. */
+const homeScan = (): Scan => standInScan(false, { '/projects': () => Response.json([HOME]), [`/projects/${HOME.projectId}/world`]: () => Response.json(HOME_WORLD) })
+
 /** The room's page, as Home opens it once it has read the server. */
-async function openRoom(doc: FakeDocument): Promise<FakeElement> {
-  const screen = homeOver(doc)
+async function openRoom(doc: FakeDocument, more: Partial<HomeScreenOptions> = {}): Promise<FakeElement> {
+  const screen = homeOver(doc, more)
   await screen.refresh()
   screen.openRoom(screen.rooms()[0]!)
   await settle()
@@ -737,8 +748,9 @@ for (const app of APPS) {
   for (const { name, show, away, asks, then } of WITH_A_BUTTON) {
     test(`${app}, a Hub with both defaults, ${name}: it asks for a sign-in that works, and says that the server is away only when it is`, async () => {
       for (const fault of ENDED) {
-        // Only an account whose fresh list still includes Home may reopen Hall.
-        const scan = show === openRoom ? standInScan(false, { '/projects': () => Response.json([HOME]) }) : undefined
+        // Only an account whose fresh list still includes Home may reopen Hall. Signed in again, the server reads Hall: a
+        // room it can't read has no way into the 3D view.
+        const scan = show === openRoom ? homeScan() : undefined
         const doc = await until(fault, app, scan)
         const screen = await show(doc)
         assert.ok(screen.textContent.includes(ASKS), `${fault}: ${screen.textContent}`)
@@ -756,6 +768,11 @@ for (const app of APPS) {
         await settle(() => doc.getElementById(asks) === null)
         assert.equal(doc.getElementById(asks), null, `${fault}: it asks no longer`)
         assert.ok(doc.getElementById(then), 'and goes on where it was')
+        if (show === openRoom) {
+          // Booleans, so a failure names no element: printing the fake page's tree would take the run down.
+          assert.equal((doc.getElementById(then) as unknown as HTMLButtonElement).disabled, false, `${fault}: Look around in 3D opens Hall`)
+          assert.equal(top(doc).textContent.includes(away.split('.')[0]!), false, `${fault}: and the server is not said to be away`)
+        }
       }
       const screen = await show(await until('away', app))
       assert.ok(screen.textContent.includes(away), screen.textContent)
@@ -763,6 +780,35 @@ for (const app of APPS) {
       assert.deepEqual(world.strayed, [])
     })
   }
+
+  test(`${app}, a Hub with both defaults, a room's page: the server away and back, its Try again brings the ways into the 3D view back`, async () => {
+    const doc = await until('away', app, homeScan())
+    // The server's report says what Make more offers: a page opened while the server is away hasn't read it.
+    let reports = 0
+    const page = await openRoom(doc, {
+      readInventory: async () => (world.scanAway ? null : []),
+      stages: async () => {
+        if (world.scanAway) return null
+        reports += 1
+        return readServerStages({ pipelines: [{ id: 'lingbot-map-reconstruct', status: 'ready' }] })
+      },
+    })
+    assert.ok(page.textContent.includes(cantRead('scan')), page.textContent)
+    // Booleans, so a failure names no element: printing the fake page's tree would take the run down.
+    assert.equal(doc.getElementById('room-page-look') === null, true, 'no Look around in 3D while the server is away')
+    world.scanAway = false
+    await settle()
+    assert.equal(doc.getElementById('room-page-look') === null, true, 'the page asks the server again only when told to')
+    press(page, SERVER_PROBLEM_COPY.tryAgain)
+    await settle(() => doc.getElementById('room-page-look') !== null)
+    assert.equal((doc.getElementById('room-page-look') as unknown as HTMLButtonElement | null)?.disabled, false, 'Look around in 3D opens Hall')
+    assert.equal(page.textContent.includes(cantRead('scan').split('.')[0]!), false, 'and the server is not said to be away')
+    assert.equal(doc.getElementById('room-page-try-again') === null, true, 'with nothing left to try again')
+    await settle(() => doc.getElementById('room-page-make') !== null)
+    assert.equal(doc.getElementById('room-page-make') !== null, true, "and Make more, from the server's report read once it answers")
+    assert.equal(reports, 1)
+    assert.deepEqual(world.strayed, [])
+  })
 
   test(`${app}, a Hub with both defaults, Ask an AI: an assistant can't pass the login, signed in or not, and the server is there`, async () => {
     for (const fault of [null, ...ENDED]) {
