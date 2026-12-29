@@ -19,6 +19,7 @@ import {
   floorPlanPanelView,
   floorPlanReadyText,
   floorPlanStatsText,
+  floorPlanMissingText,
   floorPlanSvgUrl,
   readFloorPlanManifest,
 } from '../../../src/viewer/floor-plan-layer.ts'
@@ -267,4 +268,8 @@ test('two walks of one room with no name typed save their plans under their own 
   const dxf = link()
   showFloorPlanDxfLink(dxf, { scan: walks[1]!, version: 'v1', manifest: dxfManifest() }, path => path)
   assertEquals(dxf.attributes['download'], 'room-scan-2026-12-28T09-02-00.floor-plan.dxf')
+})
+
+test('partial Quest pose support is visible even on a complete plan', () => {
+  assert(floorPlanMissingText(manifest({ poseSupport: { inside: 2, total: 5 } })).includes('2 of 5'))
 })

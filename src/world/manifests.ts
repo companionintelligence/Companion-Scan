@@ -244,6 +244,8 @@ export interface PanopticLiftManifest extends PipelineManifestBase {
  * the manifest alone has it.
  */
 export interface FloorPlanManifest extends PipelineManifestBase {
+  /** Partial camera overlap with a measured Quest floor, when alignment needs review. */
+  poseSupport?: { inside: number; total: number }
   tool: 'floor-plan-worker' | 'scene-planes'
   /** Basename of the landed plan JSON (relative to SCANS_DIR), when 'ok'. */
   planPath?: string
@@ -332,6 +334,8 @@ export interface FloorPlanSceneInput {
  * `ceilingZ` are heights on the up axis (y for a scan-frame plan).
  */
 export interface FloorPlanFile {
+  /** Partial camera overlap with a measured Quest floor, when alignment needs review. */
+  poseSupport?: { inside: number; total: number }
   /** Present only for a single consistent native structural tracking segment. */
   measuredEpoch?: number
   syncAnchor?: import('../shared/room-sync.ts').SyncAnchor

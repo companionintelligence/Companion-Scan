@@ -879,6 +879,7 @@ export interface SceneVolumeInput {
 
 /** What a scene-plane plan is drawn from: the sidecar's planes and volumes, its heights, and its detections. */
 export interface ScenePlanSource {
+  poseSupport?: FloorPlanManifest['poseSupport']
   measuredMesh?: QuestRoomMesh
   measuredEpoch?: number
   syncAnchor?: SyncAnchor
@@ -1025,6 +1026,10 @@ export function scenePlanSource(original: Record<string, unknown>): ScenePlanSou
   const agreed = epochs.size === 1 && typeof epoch === 'number' && Number.isSafeInteger(epoch) && epoch >= 0 &&
     (g['epoch'] === undefined || g['epoch'] === epoch)
   const mesh = agreed && source === 'meta-openxr' ? questRoomMesh(sidecar['roomMesh'], epoch) : undefined
+  const support = g['poseSupport'] as Partial<{ inside: number; total: number }> | undefined
+  const poseSupport = source === 'meta-openxr' && support && Number.isSafeInteger(support.inside) &&
+    Number.isSafeInteger(support.total) && support.inside! > 0 && support.inside! < support.total!
+    ? { inside: support.inside!, total: support.total! } : undefined
   const phone = source === 'arkit' || source === 'arcore'
   const syncAnchor = (phone && !agreed) || stalePhoneSync(sidecar) ? undefined
     : readSyncAnchor(g['syncAnchor'], g['epoch'], height(g['floorY']),
@@ -1032,6 +1037,7 @@ export function scenePlanSource(original: Record<string, unknown>): ScenePlanSou
   return {
     ...(typeof mesh === 'object' ? { measuredMesh: mesh } : {}),
     ...(agreed ? { measuredEpoch: epoch } : {}),
+    ...(poseSupport ? { poseSupport } : {}),
     ...(syncAnchor ? {syncAnchor} : {}),
     ...(source ? { source } : {}),
     floorY: height(g['floorY']),
@@ -1418,6 +1424,7 @@ export function buildScenePlan(scene: ScenePlanSource): FloorPlanFile {
     areaM2: rooms.length ? areaM2 : null,
     perimeterM: rooms.length ? round2(perimeter) : null,
     ...(missingCoverage.length ? { missingCoverage } : {}),
+    ...(scene.poseSupport ? { poseSupport: scene.poseSupport } : {}),
     wallCount: walls.length,
     walls,
     rooms,
@@ -1503,6 +1510,7 @@ export async function floorPlanFromScenePlanes(opts: ScenePlanRunOptions): Promi
     roomCount: plan.rooms.length,
     ...(plan.ceilingHeightM !== null ? { ceilingHeightM: plan.ceilingHeightM } : {}),
     ...(plan.missingCoverage ? { missingCoverage: plan.missingCoverage } : {}),
+    ...(plan.poseSupport ? { poseSupport: plan.poseSupport } : {}),
     disclaimer: plan.disclaimer,
     units: 'm',
     frame: 'scan',

@@ -17,7 +17,7 @@ const labels = new Map([
 ])
 type Point = [number, number]
 type Boundary = ScenePlane & { boundary: 'extent' | 'contour' }
-export interface QuestRoom extends SceneGraphSummary { epoch: number; planes: Boundary[]; syncAnchor?: SyncAnchor }
+export interface QuestRoom extends SceneGraphSummary { poseSupport?: { inside: number; total: number }; epoch: number; planes: Boundary[]; syncAnchor?: SyncAnchor }
 export type RoomStatus = 'invalid' | 'epoch-mismatch' | 'no-scan' | 'conflict' | 'saved'
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -141,10 +141,20 @@ export function questRoom(raw: unknown, cameras: Array<ReturnType<typeof questCa
   if (!cameras?.length || cameras.some(c => c?.epoch !== raw.epoch)) return 'epoch-mismatch'
   const planes: Boundary[] = []
   const floors: Point[][] = []
+  const walls = new Set<string>()
   let floorY: number | null = null, ceilingY: number | null = null
   for (const item of raw.planes) {
     const plane = planeOf(item, planes.length, raw.epoch)
     if (!plane) return 'invalid'
+    if (plane.semanticLabel === 'wall') {
+      // Replayed boundaries may start at a different corner or run backwards.
+      // Keep exact edges, not a rounded centre or normal, so neighbouring panels stay distinct.
+      const corners = plane.outline.map(p => JSON.stringify(p))
+      const edges = corners.map((p, i) => [p, corners[(i + 1) % corners.length]!].sort().join(':'))
+      const signature = edges.sort().join('|')
+      if (walls.has(signature)) continue
+      walls.add(signature)
+    }
     const y = plane.pose.position.y
     if (plane.semanticLabel === 'floor') {
       const contour: Point[] = plane.outline.map(([x, , z]) => [x, z])
@@ -158,13 +168,20 @@ export function questRoom(raw: unknown, cameras: Array<ReturnType<typeof questCa
   if (floorY !== null && ceilingY !== null && ceilingY <= floorY) return 'invalid'
   // A map from another origin can have the same integer epoch. Require a camera in
   // the footprint when present. A wall-only capture makes no claim about floor area.
-  if (floors.length && !cameras.some(c => c && c.position.y > floorY! &&
-    (ceilingY === null || c.position.y < ceilingY) && floors.some(f => pointInPolygon(c.position.x, c.position.z, f)))) {
-    return 'epoch-mismatch'
+  let poseSupport: QuestRoom['poseSupport']
+  if (floors.length) {
+    const inside = cameras.filter(c => c && c.position.y > floorY! &&
+      (ceilingY === null || c.position.y < ceilingY) && floors.some(f => pointInPolygon(c.position.x, c.position.z, f)))
+    if (!inside.length) return 'epoch-mismatch'
+    // A single sample before a massive discontinuity is not a usable common
+    // origin. Ordinary doorway transitions and continuous long walks are valid.
+    if (inside.length === 1 && cameras.length >= 10 &&
+        cameras.every(c => c === inside[0] || length(sub(c!.position, inside[0]!.position)) > 25)) return 'epoch-mismatch'
+    if (inside.length * 5 < cameras.length * 4) poseSupport = { inside: inside.length, total: cameras.length }
   }
   const syncAnchor = readSyncAnchor(raw.syncAnchor, raw.epoch, floorY, floors)
   return { version: 1, source: 'meta-openxr', referenceSpace: 'stage', epoch: raw.epoch,
-    floorY, ceilingY, planes, meshes: [], volumes: [], ...(syncAnchor ? { syncAnchor } : {}) }
+    floorY, ceilingY, planes, meshes: [], volumes: [], ...(poseSupport ? { poseSupport } : {}), ...(syncAnchor ? { syncAnchor } : {}) }
 }
 
 function boxVector(value: unknown, min: number, max: number): Vec3 | null {

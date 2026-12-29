@@ -123,13 +123,18 @@ export function floorPlanReadyText(units: FloorPlanUnits | undefined, tool: stri
 }
 
 /** What a plan that is there has not got, as a sentence to follow its status line. Empty for one with walls and a room. */
-export function floorPlanMissingText(manifest: Pick<FloorPlanManifest, 'wallCount' | 'roomCount' | 'missingCoverage'>): string {
+export function floorPlanMissingText(manifest: Pick<FloorPlanManifest, 'wallCount' | 'roomCount' | 'missingCoverage' | 'poseSupport'>): string {
   const missing = Array.isArray(manifest.missingCoverage) ? manifest.missingCoverage : []
   const surfaces = (['floor', 'ceiling'] as const).filter(name => missing.includes(name)).join(' and ')
   let note = ''
   if (missing.includes('walls')) note = ' Area unavailable. Scan the remaining walls and corners.'
   else if (manifest.wallCount === 0) note = ' No wall was found, so its outline and area are only of the part that was seen.'
   else if (manifest.roomCount === 0) note = ' Its walls do not close a room, so it has no outline and no area.'
+  const support = manifest.poseSupport
+  if (support && Number.isSafeInteger(support.inside) && Number.isSafeInteger(support.total) &&
+      support.inside > 0 && support.inside < support.total) {
+    note += ` Only ${support.inside} of ${support.total} camera positions were inside this room. Check the alignment before combining scans.`
+  }
   return surfaces ? `${note} Height unavailable. Scan more of the ${surfaces}.` : note
 }
 
