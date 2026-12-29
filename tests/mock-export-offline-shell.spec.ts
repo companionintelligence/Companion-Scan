@@ -48,7 +48,7 @@ test.describe('an upload made offline in an app', () => {
       localStorage.setItem(server, location.origin)
       if (!localStorage.getItem(session)) localStorage.setItem(session, 'test-a')
     }, { server: SCAN_SERVER_KEY, session: SHELL_SESSION_KEY })
-    await page.route('**/authenticate/whoami', route => {
+    await page.route(/\/authenticate\/whoami(?:\?optional=1)?$/, route => {
       const auth = route.request().headers().authorization
       if (auth === 'Bearer test-b') return route.fulfill({ json: { sub: 'user-b' } })
       if (auth === 'Bearer test-a' || auth === 'Bearer renewed-a') return route.fulfill({ json: { sub: 'user-a' } })
