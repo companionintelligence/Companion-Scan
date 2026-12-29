@@ -11,7 +11,7 @@ import { isIPv4 } from 'node:net'
 import { ONBOARDING_KEY } from '../src/shared/storage-keys'
 import {
   accessOff, askIntro, ASK_COPY, askTitle, chatGptReach, endsWhen, helperTitle, keyMade, keysFull, keysNeedSignIn, keyWorks, letAnotherPhone, linkReach, memoryLine,
-  memoryNotConnected, noAnswer, openInstallLine, ownerOnly, roleLine, scanInto, scanIntoBody, SHARE_COPY, shareTitle, turnedOff, turnOffLinkTitle,
+  memoryNotConnected, memorySentWithoutModels, noAnswer, openInstallLine, ownerOnly, roleLine, scanInto, scanIntoBody, SHARE_COPY, shareTitle, turnedOff, turnOffLinkTitle,
 } from '../src/ui/fp/share-copy'
 
 test.use({
@@ -55,6 +55,8 @@ interface ServerState {
   shareReads: number
   /** How many job requests are refused as a full queue before one is taken. */
   full: number
+  /** What a scan's push said about its 3D model, by scan id, as server/main.ts writes it into the push job's artifact. */
+  pushed?: Record<string, Record<string, unknown>>
   /** Reads of the job list, and how many jobs had been queued at the first one. */
   polls: number
   queuedAtFirstPoll: number | null
@@ -103,7 +105,10 @@ async function scanServer(page: Page): Promise<ServerState> {
       // Asked after once: the job has finished.
       state.polls += 1
       state.queuedAtFirstPoll ??= state.queued.length
-      state.world.jobs = state.world.jobs.map((job) => ({ ...job, status: 'completed' }))
+      state.world.jobs = state.world.jobs.map((job) => {
+        const metadata = job['type'] === 'memory-push' ? state.pushed?.[job['scanId'] as string] : undefined
+        return { ...job, status: 'completed', ...(metadata ? { artifacts: [{ type: 'memory-event', label: 'in Companion Memory', metadata }] } : {}) }
+      })
       return route.fulfill({ json: state.world.jobs })
     }
     const token = new URL(route.request().url()).searchParams.get('token')
@@ -354,6 +359,16 @@ test.describe('Share Home', () => {
     await expect(page.locator('.fp-toast').getByRole('button')).toHaveCount(0)
     await shot(page, 'memory')
     expect(state.queued).toEqual(['s-living', 's-living-old', 's-kitchen'].map((scanId) => ({ type: 'memory-push', scanId, token: 'tok-editor' })))
+  })
+
+  test('A29: Memory says when a scan went without its 3D model and why', async ({ page }) => {
+    const state = await scanServer(page)
+    state.pushed = { 's-kitchen': { glbFileId: null, glbSkippedReason: 'glb is 2306867200 bytes, over the 536870912 limit' } }
+    await openShare(page)
+    await page.locator('#share-memory').click()
+    await expect(toastText(page)).toHaveText(memorySentWithoutModels(1, 3, 'too-big', hostLabel(page)), { timeout: 10_000 })
+    await expect(page.locator('.fp-toast.is-warn')).toBeVisible()
+    await shot(page, 'memory-without-model')
   })
 
   test('A29: Memory still gets each scan after the editor link was turned off while the sheet was open', async ({ page }) => {

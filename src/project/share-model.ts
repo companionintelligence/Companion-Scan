@@ -3,7 +3,7 @@
  * into it with, the files there are to download, and the keys in force. No new kind of any of them (ADR 0001): the
  * links are `GET /worlds/:slug/share`'s, a key is a member of the world that ends (server/world/world_members.ts).
  */
-import type { MemberRole, WorldJob, WorldMember, WorldProject } from '../world/types.ts'
+import type { MemberRole, ScanManifest, WorldJob, WorldMember, WorldProject } from '../world/types.ts'
 import { HELPER_PARAM } from '../shared/place-link.ts'
 import { scanArtifactBaseOf } from '../shared/place-scan-files.ts'
 import { phoneScanLink } from '../viewer/device-link.ts'
@@ -144,8 +144,8 @@ export function downloadFiles(world: Pick<WorldProject, 'scans' | 'jobs'>, proje
 
 // ── Sending to Memory ────────────────────────────────────────────────────────
 
-/** A job as its list reads, for knowing when it has ended. */
-export type WatchedJob = Pick<WorldJob, 'jobId' | 'status' | 'outcome'>
+/** A job as its list reads, for knowing when it has ended and what came of it. */
+export type WatchedJob = Pick<WorldJob, 'jobId' | 'status' | 'outcome' | 'artifacts'>
 
 /** Reads in a row that get no answer before the jobs watched are taken for lost: one is the network, four the server gone. */
 export const WATCH_MISSES = 4
@@ -153,6 +153,8 @@ export const WATCH_MISSES = 4
 export interface JobWatch {
   /** Waits for a job to end: true when it completed with something made, false otherwise. */
   watch(jobId: string): Promise<boolean>
+  /** Waits for a job to end: its row when it completed with something made, null otherwise. */
+  ended(jobId: string): Promise<WatchedJob | null>
 }
 
 /**
@@ -165,10 +167,10 @@ export function jobWatcher(
   wait: () => Promise<void>,
   stopped: () => boolean = () => false,
 ): JobWatch {
-  const watched = new Map<string, Array<(ran: boolean) => void>>()
+  const watched = new Map<string, Array<(job: WatchedJob | null) => void>>()
   let reading = false
-  const settle = (jobId: string, ran: boolean): void => {
-    for (const done of watched.get(jobId) ?? []) done(ran)
+  const settle = (jobId: string, job: WatchedJob | null): void => {
+    for (const done of watched.get(jobId) ?? []) done(job)
     watched.delete(jobId)
   }
   const follow = async (): Promise<void> => {
@@ -177,30 +179,54 @@ export function jobWatcher(
     while (watched.size > 0) {
       await wait()
       if (stopped()) {
-        for (const jobId of [...watched.keys()]) settle(jobId, false)
+        for (const jobId of [...watched.keys()]) settle(jobId, null)
         break
       }
       const jobs = await read().catch(() => null)
       if (!jobs) {
         misses += 1
-        if (misses >= WATCH_MISSES) for (const jobId of [...watched.keys()]) settle(jobId, false)
+        if (misses >= WATCH_MISSES) for (const jobId of [...watched.keys()]) settle(jobId, null)
         continue
       }
       misses = 0
       for (const jobId of [...watched.keys()]) {
         const job = jobs.find((candidate) => candidate.jobId === jobId)
         if (job && job.status !== 'completed' && job.status !== 'failed') continue
-        settle(jobId, job?.status === 'completed' && job.outcome !== 'skipped')
+        settle(jobId, job?.status === 'completed' && job.outcome !== 'skipped' ? job : null)
       }
     }
     reading = false
   }
+  const ended = (jobId: string): Promise<WatchedJob | null> => new Promise((resolve) => {
+    watched.set(jobId, [...(watched.get(jobId) ?? []), resolve])
+    if (!reading) void follow()
+  })
   return {
-    watch: (jobId) => new Promise<boolean>((resolve) => {
-      watched.set(jobId, [...(watched.get(jobId) ?? []), resolve])
-      if (!reading) void follow()
-    }),
+    ended,
+    watch: async (jobId) => await ended(jobId) !== null,
   }
+}
+
+/** Why a Memory push went without the scan's 3D model: too big to send, gone, refused by Memory, or not sent. */
+export type ModelLeftOut = 'too-big' | 'missing' | 'refused' | 'failed'
+
+/**
+ * Why a Memory push went without the scan's 3D model, from the reason the server gives (server/memory_push.ts
+ * `glbSkippedReason`, which main.ts keeps in the job's `memory-event` artifact): the model was over the size the server
+ * sends (MEMORY_PUSH_MAX_UPLOAD_BYTES), its file was gone, Memory refused the upload, or the server could not read or
+ * send it. Null when the model went with the push or the job is not a push. Null too for a `scan` with no GLB of its own:
+ * a scan made from a video, photos or a tripod is named `<sessionId>.glb`, a file that never lands on disk
+ * (server/world/world_prune.ts isFileBackedScan), so its push always says the GLB was not found and leaves nothing out.
+ */
+export function modelLeftOut(job: WatchedJob, scan?: Pick<ScanManifest, 'filename' | 'sessionId'>): ModelLeftOut | null {
+  if (scan?.sessionId && scan.filename === `${scan.sessionId}.glb`) return null
+  const metadata = job.artifacts?.find((artifact) => artifact.type === 'memory-event')?.metadata
+  const reason = metadata?.['glbSkippedReason']
+  if (typeof reason !== 'string' || reason === '' || metadata?.['glbFileId']) return null
+  if (/^glb is \d+ bytes, over the \d+ limit$/.test(reason)) return 'too-big'
+  if (reason === 'glb not found on disk') return 'missing'
+  if (/^upload failed \(HTTP \d+\)$/.test(reason)) return 'refused'
+  return 'failed'
 }
 
 /**
