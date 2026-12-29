@@ -44,7 +44,7 @@ async function regular(file: string) {
 // outputs first and roll back publication on filesystem errors.
 export async function stagedTrain<T extends Candidate>(dir: string, base: string,
   signal: AbortSignal | undefined, train: (stem: string) => Promise<T>,
-  beginPublish?: () => Promise<void>, onPublish?: (result:T) => Promise<void>): Promise<T> {
+  beginPublish?: () => Promise<void>, onPublish?: (result:T) => Promise<void>): Promise<T & { keptPrevious?: boolean }> {
   if (!base || /[/\\\0]/.test(base) || base === '.' || base === '..') throw Error('Invalid splat name')
   const folder = await mkdtemp(join(dir, '.fit-'))
   const stem = join(folder, base)
@@ -55,6 +55,9 @@ export async function stagedTrain<T extends Candidate>(dir: string, base: string
     signal?.throwIfAborted()
     const previous = await regular(live+'.splat.ply')
     if (previous) {
+      // A skip (no trainer on this server, say) says why as a first training's does and leaves the live files as they are.
+      // The manifest beside the scan is then still the previous fit's, which the caller must not offer as this run's.
+      if (result.status === 'skipped') return { ...result, keptPrevious: true }
       if (result.status !== 'ok') throw Error('Retraining did not produce a model. Kept the previous splat.')
       const old: Fit = await readFile(live+manifest,'utf8').then(s => JSON.parse(s)).catch(() => ({status:'unknown'}))
       const reason = regression(old ?? {status:'unknown'}, result.manifest)
