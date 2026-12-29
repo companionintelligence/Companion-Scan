@@ -20,6 +20,7 @@
 import * as THREE from 'three'
 import { scanGeometryBounds } from './scan-geometry-bounds.ts'
 import {
+  alreadyLinedUp,
   describeNeighbourFit,
   describeNeighbourMove,
   filedApart,
@@ -110,6 +111,8 @@ function opening(name: string): string {
  * name is how the editor says it, which takes the place of the server's name for it (`"${scan.name || scan.filename}"`).
  * `movingName` is the server's name for the scan being matched: a refusal can name either scan ("... has no points to
  * compare."), so when the two go by the same name the refusal cannot say which it means and the server's sentence is kept.
+ * A move too small for the match to measure (`alreadyLinedUp`) is marked `linedUp`. On a room that is lined up already,
+ * StitchTools places nothing for it.
  */
 export function proposalOf(answer: NeighbourMatchAnswer, reference?: NeighbourReference, movingName?: string): NeighbourProposal | NeighbourMatchRefused {
   const named = reference?.name ?? `"${answer.referenceName}"`
@@ -126,6 +129,7 @@ export function proposalOf(answer: NeighbourMatchAnswer, reference?: NeighbourRe
     label: `a match to ${named}`,
     ...(answer.move ? { move: describeNeighbourMove(answer.move) } : {}),
     ...(answer.fit ? { fit: describeNeighbourFit(answer.fit) } : {}),
+    ...(answer.move && alreadyLinedUp(answer.move) ? { linedUp: true } : {}),
     ...(reference ? { reference } : {}),
   }
 }

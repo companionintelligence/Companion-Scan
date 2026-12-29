@@ -113,6 +113,18 @@ function drift(placement: readonly number[]): { positionM: number; yawDeg: numbe
   return { positionM: worst, yawDeg: (Math.atan2(-placement[2]!, placement[0]!) * 180) / Math.PI }
 }
 
+/** The farthest a corner of the room moves across the floor from placement `from` to placement `to`, metres. */
+function farthestMoved(from: readonly number[], to: readonly number[]): number {
+  let worst = 0
+  for (const [x, y, z] of corners(ROOM)) {
+    const at = (m: readonly number[]) => [m[0]! * x + m[4]! * y + m[8]! * z + m[12]!, m[2]! * x + m[6]! * y + m[10]! * z + m[14]!]
+    const [ax, az] = at(from)
+    const [bx, bz] = at(to)
+    worst = Math.max(worst, Math.hypot(bx! - ax!, bz! - az!))
+  }
+  return worst
+}
+
 function body(reply: { status: number; body: unknown }): NeighbourMatchAnswer {
   assertEquals(reply.status, 200, JSON.stringify(reply.body))
   return reply.body as NeighbourMatchAnswer
@@ -135,6 +147,11 @@ test('known move: a scan misplaced by a 3 degree turn and a 30 cm, -20 cm shift,
   assert(Math.abs(Math.abs(answer.move!.yawDeg) - ERROR.yawDeg) < 1, `${answer.move!.yawDeg} degrees`)
   assert(Math.abs(answer.move!.translationM - middleMoved(misplacementMatrix(ERROR))) < 0.02, `${answer.move!.translationM} m`)
   assertEquals(answer.move!.sizeRatio, 1, 'the two sessions ran in the same units, so the size is not searched')
+  // How far the scan's farthest wall moves, which a turn makes more than the middle's move: about as far as the room's
+  // corners move from `from` to the proposed placement (the matcher leaves out the outermost hundredth of the cells).
+  const corner = farthestMoved(answer.from, answer.matrix!)
+  assert(answer.move!.maxShiftM! > answer.move!.translationM, `${answer.move!.maxShiftM} m, more than the middle's ${answer.move!.translationM} m`)
+  assert(Math.abs(answer.move!.maxShiftM! - corner) < 0.05, `${answer.move!.maxShiftM} m against the corners' ${corner} m`)
 
   // The fit: the inliers, of how many, and the RMS gap, inside the matcher's own limits.
   const fit = answer.fit!
