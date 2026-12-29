@@ -819,12 +819,15 @@ export function findAppliedRegisterPatch(patches: readonly EditPatch[], jobId: s
  *
  *  - `'applied'`: a patch with this job's id already exists. Checked first, because
  *    applying moves the scan, and a moved scan would otherwise read as stale.
+ *  - `'undone'`: that patch was taken back since, by Undo last save (a later patch
+ *    reverts it). The server takes one patch per job (`guardRegistrationPatch`), so
+ *    there is nothing to apply: the check has to run again to propose the move again.
  *  - `'refused'`: the job proposed no move.
  *  - `'stale'`: the new scan, or the reference it was measured against, is no longer
  *    where the job found it. The proposal described a different arrangement.
  *  - `'ready'`: nothing has moved since the job ran, so Apply is meaningful.
  */
-export type RegisterApplyState = 'ready' | 'applied' | 'stale' | 'refused'
+export type RegisterApplyState = 'ready' | 'applied' | 'undone' | 'stale' | 'refused'
 
 export function registerApplyState(
   result: PlaceRegisterResult,
@@ -833,7 +836,8 @@ export function registerApplyState(
   patches: readonly EditPatch[],
   method: RegistrationMethod = 'scan-match',
 ): RegisterApplyState {
-  if (findAppliedRegisterPatch(patches, jobId)) return 'applied'
+  const applied = findAppliedRegisterPatch(patches, jobId)
+  if (applied) return patches.some((patch) => patch.revertsPatchId === applied.patchId) ? 'undone' : 'applied'
   const proposal = methodProposal(result, method)
   if (!proposal || proposal.status !== 'proposed') return 'refused'
   const moving = scans.find((scan) => scan.scanId === result.moving.scanId)
@@ -873,7 +877,8 @@ export async function applyRegistrationProposal(
 ): Promise<RegisterApplyOutcome> {
   if (applying.has(jobId)) return 'already-applied'
   const state = registerApplyState(result, jobId, deps.scans(), deps.patches(), method)
-  if (state === 'applied') return 'already-applied'
+  // An undone patch was this job's one: the server would refuse a second.
+  if (state === 'applied' || state === 'undone') return 'already-applied'
   if (state === 'stale') return 'stale'
   if (state === 'refused') return 'refused'
   const body = buildRegisterPatch(result, jobId, method)
