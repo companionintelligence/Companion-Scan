@@ -226,17 +226,20 @@ export function fieldBadge(
   return factSourceLabel(fieldSource(field, facts, sources, descriptionSource, hasDescription))
 }
 
-/** True when the row holds a value a person set, so its Revert has something to take back. */
-export function fieldRevertable(field: DetailsFieldDef, sources: ObjectFactSources, descriptionSource?: FactSource): boolean {
-  if (field.id === 'description') return descriptionSource === 'user'
-  return field.facts.some((key) => sources[key] === 'user')
+/**
+ * True when the row holds a value a person set, or one of the vision model's they kept (`kept`, keptVisionValues in
+ * ./object-edits.ts), so its Revert has something to take back.
+ */
+export function fieldRevertable(field: DetailsFieldDef, sources: ObjectFactSources, descriptionSource?: FactSource, kept: ReadonlySet<string> = new Set()): boolean {
+  if (field.id === 'description') return descriptionSource === 'user' || kept.has('description')
+  return field.facts.some((key) => sources[key] === 'user' || kept.has(key))
 }
 
-/** The patch a row's Revert posts: `null` for each of its facts a person set (and for the description). */
-export function revertPatch(field: DetailsFieldDef, sources: ObjectFactSources, descriptionSource?: FactSource): { facts?: ObjectFactsPatch; description?: null } {
-  if (field.id === 'description') return descriptionSource === 'user' ? { description: null } : {}
+/** The patch a row's Revert posts: `null` for each of its facts a person set or kept (and for the description). */
+export function revertPatch(field: DetailsFieldDef, sources: ObjectFactSources, descriptionSource?: FactSource, kept: ReadonlySet<string> = new Set()): { facts?: ObjectFactsPatch; description?: null } {
+  if (field.id === 'description') return descriptionSource === 'user' || kept.has('description') ? { description: null } : {}
   const facts: Record<string, null> = {}
-  for (const key of field.facts) if (sources[key] === 'user') facts[key] = null
+  for (const key of field.facts) if (sources[key] === 'user' || kept.has(key)) facts[key] = null
   return Object.keys(facts).length > 0 ? { facts: facts as ObjectFactsPatch } : {}
 }
 
@@ -248,12 +251,18 @@ export interface DetailsCurrent {
   sources: ObjectFactSources
   description?: string
   descriptionSource?: FactSource
+  /** The facts and 'description' that are the vision model's values a person kept (keptVisionValues, ./object-edits.ts). */
+  kept?: ReadonlySet<string>
 }
 
 /** What a Save of the form posts, and what it could not take. */
 export interface DetailsSave {
   facts?: ObjectFactsPatch
   description?: string | null
+  /** For values the vision model proposed and a person keeps: 'vision' for each fact `facts` sets (EditPatch.factSources). */
+  factSources?: ObjectFactSources
+  /** 'vision' when the `description` is the vision model's, kept by a person (EditPatch.descriptionSource). */
+  descriptionSource?: 'vision'
   /** Inputs that cannot be read; nothing is saved while there are any. */
   problems: string[]
   /** Inputs emptied over a value from the scan itself, which a clear does not remove. */
@@ -331,12 +340,15 @@ const INPUT_NAMES: Record<DetailsInputId, string> = {
 /**
  * The patch a Save posts for the inputs a person changed (`dirty`): each changed value as the person's, and a `null`
  * for each emptied input that held the person's own value. Validated with cleanFactsPatch, the check the server runs.
+ * With `source` 'vision' the values are the vision model's that a person keeps (Fill with AI's Keep them). The patch
+ * says so, so they keep their AI badge.
  */
 export function detailsSave(
   dirty: ReadonlySet<DetailsInputId>,
   values: DetailsValues,
   units: DetailsUnits,
   current: DetailsCurrent,
+  source?: 'vision',
 ): DetailsSave {
   const facts: Record<string, unknown> = {}
   const problems: string[] = []
@@ -350,7 +362,7 @@ export function detailsSave(
       if (text.length > MAX_DESCRIPTION) {
         problems.push(`Description is longer than ${MAX_DESCRIPTION} characters.`)
       } else if (!text) {
-        if (current.descriptionSource === 'user') description = null
+        if (current.descriptionSource === 'user' || current.kept?.has('description')) description = null
         else if (current.description) kept.push(INPUT_NAMES.description)
       } else if (text !== (current.description ?? '').trim()) {
         description = text
@@ -365,7 +377,7 @@ export function detailsSave(
       continue
     }
     if (read.value === null) {
-      if (current.sources[key] === 'user') facts[key] = null
+      if (current.sources[key] === 'user' || current.kept?.has(key)) facts[key] = null
       else if (current.facts[key] !== undefined) kept.push(INPUT_NAMES[input])
       continue
     }
@@ -380,6 +392,12 @@ export function detailsSave(
     else if (cleaned.patch) out.facts = cleaned.patch
   }
   if (description !== undefined) out.description = description
+  if (source) {
+    const sources: ObjectFactSources = {}
+    for (const [key, value] of Object.entries(out.facts ?? {})) if (value !== null) sources[key as ObjectFactKey] = source
+    if (Object.keys(sources).length > 0) out.factSources = sources
+    if (typeof out.description === 'string') out.descriptionSource = source
+  }
   return out
 }
 

@@ -904,7 +904,7 @@ async function requestObservationPromotion(cfg: MemoryPushConfig, doFetch: typeo
 function meshObjectWire(d: SidecarDetection, edit: ObjectEdit = {}, frames?: ScanTagFrames) {
   const measured = d.obb && MEASURED_BOX_BASES.has(d.obb.basis) ? d.obb : null
   const motion = edit.move && frames ? tagMotion(frames, edit.move) : null
-  const applied = edit.facts ? applyFactsPatch({ facts: d.facts ?? {}, sources: d.factSources ?? {} }, edit.facts) : null
+  const applied = edit.facts ? applyFactsPatch({ facts: d.facts ?? {}, sources: d.factSources ?? {} }, edit.facts, edit.factSources) : null
   const facts = applied ? (isFactsEmpty(applied.facts) ? undefined : applied.facts) : d.facts
   const factSources = applied ? applied.sources : d.factSources
   // A person's fields go over the scan's key by key, as the editor shows them (src/viewer/object-edits.ts): a key they
@@ -948,7 +948,7 @@ function addedObjectWire(object: ScanObjectEdits['added'][number]) {
     object_id: object.targetId,
     ...(edit.description ? { description: edit.description } : {}),
     ...(edit.facts ? factsToMemoryProperties(edit.facts) : {}),
-    ...(edit.facts ? { facts_source: factSourcesToMemory(applyFactsPatch({ facts: {}, sources: {} }, edit.facts).sources) } : {}),
+    ...(edit.facts ? { facts_source: factSourcesToMemory(applyFactsPatch({ facts: {}, sources: {} }, edit.facts, edit.factSources).sources) } : {}),
     label_source: 'user',
     origin: 'user',
     ...(edit.category ? { tag_category: capText(edit.category, MAX_CATEGORY_CHARS) } : {}),

@@ -524,15 +524,17 @@ function finishTags(root: GltfNode, scan: ScanManifest, world: WorldProject, sin
 
 /** An object's extras with what a person set over what the scan says of it, as the editor shows it. */
 function editedExtras(scanned: Record<string, unknown>, tag: ResolvedThingTag, moved: boolean): Record<string, unknown> {
-  const { label, facts: personFacts, fields: personFields, ...texts } = tag
+  const { label, facts: personFacts, factSources: keptSources, descriptionSource, fields: personFields, ...texts } = tag
   const { facts, factSources, fields: scannedFields, ...rest } = scanned
-  const merged = applyFactsPatch({ facts: (facts ?? {}) as ObjectFacts, sources: (factSources ?? {}) as ObjectFactSources }, personFacts ?? {})
+  const merged = applyFactsPatch({ facts: (facts ?? {}) as ObjectFacts, sources: (factSources ?? {}) as ObjectFactSources }, personFacts ?? {}, keptSources)
   // A person's own fields go over the scan's key by key, as the editor shows them (src/viewer/object-edits.ts) and the
   // Memory push sends them: the scan's other keys stay (TAM-6).
   const fields = personFields ? applyTagFieldsPatch(readTagFields(scannedFields), personFields) : scannedFields
   return {
     ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)),
     ...texts,
+    // A description set in the editor is the person's, or the vision model's they kept.
+    ...(texts.description ? { descriptionSource: descriptionSource ?? 'user' } : {}),
     ...(label ? { label, labelSource: 'user' } : {}),
     ...(Object.keys(merged.facts).length > 0 ? { facts: merged.facts, factSources: merged.sources } : {}),
     ...(fields !== undefined ? { fields } : {}),

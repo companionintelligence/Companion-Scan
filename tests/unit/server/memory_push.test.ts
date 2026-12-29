@@ -2028,6 +2028,36 @@ test('push: what people did in the editor is sent: their label, notes, facts, fi
   }
 })
 
+test('push: a value of the vision model\'s a person kept in the editor is sent as the model\'s, a typed one as theirs', async () => {
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': FACTS_SIDECAR } })
+  await fs.writeFile(`${dir}/room.glb`, await roomGlb())
+  const table = `${SCAN.scanId}:table_001:lod`
+  const patch = (n: number, over: Partial<EditPatch>): EditPatch => ({
+    patchId: `patch-${n}`, worldId: 'world-a', scanId: SCAN.scanId, targetId: table, scope: 'object',
+    createdAt: `2026-12-04T10:0${n}:00.000Z`, ...over,
+  })
+  // Fill with AI's Keep them, then the person types a brand.
+  const patches = [
+    patch(1, { facts: { colors: ['black', 'white'], category: 'lamp' }, factSources: { colors: 'vision', category: 'vision' } }),
+    patch(2, { facts: { brand: 'Ercol', category: 'desk lamp' } }),
+  ]
+  try {
+    const edits = scanObjectEdits({ editPatches: patches, things: [], thingObservations: [] }, SCAN)
+    await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir, edits })
+    const [sent] = payloadOf(srv.seen).mesh_objects as Array<Record<string, unknown>>
+    const sources = sent!.facts_source as Record<string, unknown>
+    assertDeepEquals(sent!.colors, ['black', 'white'])
+    assertEquals(sources.colors, 'vision', 'kept from the vision model: the model\'s, as a value it filled on its own')
+    assertEquals(sources.category, 'user', 'typed over afterwards: the person\'s')
+    assertEquals(sources.brand, 'user')
+    assertEquals(sources.name, 'vision', 'what the scan said and nobody changed keeps its source')
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
 test('push: a person\'s fields go over the scan\'s key by key, and null brings the scan\'s value back (TAM-6)', async () => {
   // The Quest's own typed fields on the table, as its sidecar carries them.
   const captured = {

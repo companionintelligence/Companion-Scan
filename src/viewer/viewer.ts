@@ -25,6 +25,7 @@ import {
   editTargetPatches,
   isEmptyObjectFields,
   isUserObject,
+  keptVisionValues,
   nodeFacts,
   objectFieldsBody,
   objectHidden,
@@ -6294,7 +6295,10 @@ function syncThingForms(obj: THREE.Object3D | null): void {
 function taggedThing(node: THREE.Object3D): TaggedThing {
   const { facts, sources } = nodeFacts(node)
   const category = typeof facts.category === 'string' && facts.category ? facts.category : null
-  return { id: stableObjectId(node), label: String(node.userData['label'] ?? node.name), category, categorySource: category ? sources.category ?? null : null }
+  return {
+    id: stableObjectId(node), label: String(node.userData['label'] ?? node.name), category, categorySource: category ? sources.category ?? null : null,
+    ...(category && keptVisionValues(node).has('category') ? { categoryKept: true } : {}),
+  }
 }
 
 function earthFields() {

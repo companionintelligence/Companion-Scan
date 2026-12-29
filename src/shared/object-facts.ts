@@ -535,8 +535,12 @@ export function cleanFactsPatch(input: unknown): { patch?: ObjectFactsPatch; pro
   return Object.keys(patch).length > 0 ? { patch } : {}
 }
 
-/** Applies a person's edit: each value is set with source 'user', each `null` removes the field and its source. */
-export function applyFactsPatch(base: FactsWithSources, patch: ObjectFactsPatch): FactsWithSources {
+/**
+ * Applies a person's edit: each value is set with source 'user', each `null` removes the field and its source. A key
+ * `from` names is set with that source instead: 'vision' for a value of the vision model's a person kept
+ * (EditPatch.factSources).
+ */
+export function applyFactsPatch(base: FactsWithSources, patch: ObjectFactsPatch, from: ObjectFactSources = {}): FactsWithSources {
   const facts: ObjectFacts = { ...base.facts }
   const sources: ObjectFactSources = { ...base.sources }
   for (const key of OBJECT_FACT_KEYS) {
@@ -548,7 +552,7 @@ export function applyFactsPatch(base: FactsWithSources, patch: ObjectFactsPatch)
       delete sources[key]
     } else {
       ;(facts as Record<string, unknown>)[key] = cloneValue(value)
-      sources[key] = 'user'
+      sources[key] = from[key] ?? 'user'
     }
   }
   return { facts, sources }
