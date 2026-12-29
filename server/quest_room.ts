@@ -141,12 +141,17 @@ export function questRoom(raw: unknown, cameras: Array<ReturnType<typeof questCa
   if (!cameras?.length || cameras.some(c => c?.epoch !== raw.epoch)) return 'epoch-mismatch'
   const planes: Boundary[] = []
   const floors: Point[][] = []
+  // A measured floor already supplies the footprint. For bounds-only or
+  // mesh-only rooms, duplicate walls are evidence of an ambiguous loop.
+  // Keep those observations so the planner can withhold an unsafe area.
+  const floorRecords = raw.planes.filter(p => object(p) && p.label === 'Floor')
+  const measuredFloor = floorRecords.length > 0 && floorRecords.every(p => p.boundary === 'contour')
   const walls = new Set<string>()
   let floorY: number | null = null, ceilingY: number | null = null
   for (const item of raw.planes) {
     const plane = planeOf(item, planes.length, raw.epoch)
     if (!plane) return 'invalid'
-    if (plane.semanticLabel === 'wall') {
+    if (measuredFloor && plane.semanticLabel === 'wall') {
       // Replayed boundaries may start at a different corner or run backwards.
       // Keep exact edges, not a rounded centre or normal, so neighbouring panels stay distinct.
       const corners = plane.outline.map(p => JSON.stringify(p))
