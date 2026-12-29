@@ -63,8 +63,12 @@ test('the Things-with-sizes section reproduces both the measured ladder and the 
   const baseline = ladderOf(['--synthetic', '--seed', '1', '--noise', 'all'])
   const sized = ladderOf(['--synthetic', '--seed', '1', '--noise', 'all', '--thing-sizes'])
   assert.ok(sized.startsWith('noise   F1@.25'), sized)
+  assert.match(baseline, /^medium .* 1\.00  0\.90 /m)
   assert.match(baseline, /^high .* 0\.53  0\.89 /m)
-  assert.equal(sized, baseline.replace(' 0.53  0.89 ', ' 0.53  1.00 '), 'only high-noise identity recall changes with seed 1')
+  const expected = baseline
+    .replace(' 1.00  0.90 ', ' 1.00  0.95 ')
+    .replace(' 0.53  0.89 ', ' 0.53  1.00 ')
+  assert.equal(sized, expected, 'only medium- and high-noise identity recall change with seed 1')
   assert.ok(DOC.split('### Things with sizes')[1]!.includes(`\`\`\`text\n${sized}\n\`\`\``), sized)
 
   // The Things the matcher made, written as world files and scored for overlap by the harness's own command.
