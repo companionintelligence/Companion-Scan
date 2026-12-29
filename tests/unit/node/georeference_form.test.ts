@@ -285,6 +285,72 @@ test('saving again keeps what the saved record knew: a seed confirmed unedited s
   assert.equal(none.georeference.heightDatum, 'ellipsoid')
 })
 
+test('saving the record a Place holds as it stands sends that record back, its times included, so the server can say it is already saved', () => {
+  const first = buildFromForm(typed(), PROJECT, NOW, false)
+  assert.ok(first.ok)
+  const saved = first.georeference
+  const holding = { ...PROJECT, georeference: saved } as Project
+  const later = new Date('2026-11-18T09:00:00.000Z')
+  const again = buildFromForm({ values: valuesFromRecord(saved), seed: null }, holding, later, false)
+  assert.ok(again.ok)
+  assert.deepEqual(again.georeference, saved, 'the same record, saved at the same time')
+
+  // Confirm is a change: the record is confirmed now. So is a number the person changed.
+  const confirmed = buildFromForm({ values: valuesFromRecord(saved), seed: null }, holding, later, true)
+  assert.ok(confirmed.ok)
+  assert.equal(confirmed.georeference.registeredAt, later.toISOString())
+  assert.equal(confirmed.georeference.confirmedAt, later.toISOString())
+  const turned = buildFromForm({ values: { ...valuesFromRecord(saved), heading: '31' }, seed: null }, holding, later, false)
+  assert.ok(turned.ok)
+  assert.equal(turned.georeference.registeredAt, later.toISOString())
+
+  // A confirmed record confirmed again is the same record. Saved as approximate it is not.
+  const holdingConfirmed = { ...PROJECT, georeference: confirmed.georeference } as Project
+  const reconfirmed = buildFromForm({ values: valuesFromRecord(confirmed.georeference), seed: null }, holdingConfirmed, new Date('2026-11-19T09:00:00.000Z'), true)
+  assert.ok(reconfirmed.ok)
+  assert.deepEqual(reconfirmed.georeference, confirmed.georeference)
+  const demoted = buildFromForm({ values: valuesFromRecord(confirmed.georeference), seed: null }, holdingConfirmed, new Date('2026-11-19T09:00:00.000Z'), false)
+  assert.ok(demoted.ok)
+  assert.equal(demoted.georeference.confirmedAt, undefined)
+})
+
+test('a record Place on map saved, to the last digit, saved again in the form as it stands is the record the Place holds', () => {
+  const held = buildGeoreference({
+    lat: 51.50071234567891, lng: -0.12461234567891, altitudeM: null, orthometricHeight: null,
+    originAccuracyM: 12.3456, bearingDeg: 192.34567889999994, bearingAccuracyDeg: 5.4321,
+    source: 'map-click', anchorRef: 'frame-a', now: NOW, confirmed: false,
+  })
+  const holding = { ...PROJECT, georeference: held } as Project
+  const again = buildFromForm({ values: valuesFromRecord(held), seed: null }, holding, new Date('2026-11-18T09:00:00.000Z'), false)
+  assert.ok(again.ok)
+  assert.deepEqual(again.georeference, held, 'neither the rounded numbers the fields show nor a new time')
+
+  // A field the person changed is theirs, as typed; the others stay the saved numbers.
+  const turned = buildFromForm({ values: { ...valuesFromRecord(held), heading: '31' }, seed: null }, holding, new Date('2026-11-18T09:00:00.000Z'), false)
+  assert.ok(turned.ok)
+  assert.equal(turned.georeference.bearingDeg, 31)
+  assert.equal(turned.georeference.origin.lat, held.origin.lat)
+  assert.equal(turned.georeference.origin.accuracyM, held.origin.accuracyM)
+})
+
+test('held times this client refuses do not stop a save: a confirmedAt ahead of this clock gives a record of now', () => {
+  const first = buildFromForm(typed(), PROJECT, NOW, true)
+  assert.ok(first.ok)
+  // Confirmed on a device whose clock ran ten minutes ahead of this one.
+  const ahead = new Date(NOW.getTime() + 10 * 60_000).toISOString()
+  const held = { ...first.georeference, registeredAt: ahead, confirmedAt: ahead }
+  const again = buildFromForm({ values: valuesFromRecord(held), seed: null }, { ...PROJECT, georeference: held } as Project, NOW, true)
+  assert.ok(again.ok, 'not "georeference.confirmedAt is in the future"')
+  assert.equal(again.georeference.confirmedAt, NOW.toISOString())
+
+  const spoiled = { ...first.georeference } as Partial<ProjectGeoreference>
+  delete spoiled.registeredAt
+  delete spoiled.confirmedAt
+  const repaired = buildFromForm({ values: valuesFromRecord(spoiled as ProjectGeoreference), seed: null }, { ...PROJECT, georeference: spoiled } as Project, NOW, false)
+  assert.ok(repaired.ok, 'a held record with no time is saved again with one')
+  assert.equal(repaired.georeference.registeredAt, NOW.toISOString())
+})
+
 test('the form starts from the record a Place holds, or from the accuracies typed numbers may claim', () => {
   const start = startingValues()
   assert.deepEqual(start, { lat: '', lng: '', heading: '', originAccuracyM: '3.5', headingAccuracyDeg: '5', height: '', heightDatum: '', geoidModel: '' })
