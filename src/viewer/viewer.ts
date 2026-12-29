@@ -266,7 +266,7 @@ import { askText } from '../ui/ask-text.ts'
 import { openPortalSignIn } from '../ui/portal-sign-in-dialog.ts'
 import { loginAsks } from '../ui/server-setting.ts'
 import { conflictingFields } from '../world/patch-revision.ts'
-import { conflictCopy, readRefusalReply, type RefusalReply } from './edit-conflict.ts'
+import { conflictCopy, droppedOnReload, readRefusalReply, type RefusalReply } from './edit-conflict.ts'
 import { EditBases } from './edit-bases.ts'
 import { dropPicture, fetchPicture, freePicture, pictureUrl, showPicture } from '../shared/server-picture.ts'
 import { signedHref, signedWsUrl } from '../shared/url-token.ts'
@@ -1588,9 +1588,13 @@ function initWorldScene(): void {
   void showFrameTags(null)
   photoInventory.close()
   // selectActiveProject() asks before a switch that would drop edits. Another device deleting a scan reloads the
-  // Place without asking. Explain lost changes outside the panel too, as reloading closes it.
+  // Place without asking. Either way the right panel says what was dropped, moves not yet saved included. A toast says
+  // it too: the reload closes the right panel, so its line shows only once something is opened again.
   const unsavedEdits = unsavedChangeCount()
-  if (unsavedEdits > 0) droppedEdits = unsavedEdits
+  if (unsavedEdits > 0) {
+    droppedEdits = unsavedEdits
+    sayDroppedOnReload(unsavedEdits)
+  }
   forgetThingPictures()
   sceneAuthoring.reset()
   editSaves.clear()
@@ -2493,7 +2497,22 @@ function unreadableCount(): number {
 
 /** Settings not on the server: saves that didn't go through and a scan's words that wait for Use yours or Keep theirs. */
 function unsavedSettingCount(): number {
-  return unsavedSettings.size + document.querySelectorAll('.scan-details-form [data-whose]:not([hidden])').length
+  return unsavedSettings.size + scanQuestionCount()
+}
+
+/** A scan's words that wait for Use yours or Keep theirs. Its form stays through a reload of the Place. */
+function scanQuestionCount(): number {
+  return document.querySelectorAll('.scan-details-form [data-whose]:not([hidden])').length
+}
+
+/**
+ * The toast for what a reload of the Place dropped, of the `unsaved` changes it found (the panel's line says them all).
+ * A scan's open Use yours / Keep theirs question isn't counted: the reload keeps its form and Use yours still saves. With
+ * a save on its way, which can still reach the server after the reload, the words say it may not have been saved.
+ */
+function sayDroppedOnReload(unsaved: number): void {
+  const dropped = unsaved - scanQuestionCount()
+  if (dropped > 0) say({ message: droppedOnReload(dropped, editSaves.inFlight), kind: 'err' })
 }
 
 /** The question a switch of places asks first: it drops the edits that have not reached the server, a move not saved too. */
@@ -8556,9 +8575,10 @@ function showEditSaveState(state: EditSaveState | 'idle'): void {
   if (!line) return
   if (state !== 'idle') droppedEdits = 0
   if (droppedEdits > 0) {
-    line.textContent = `✕ ${droppedEdits} ${droppedEdits === 1 ? 'change was' : 'changes were'} not saved before the Place reloaded.`
+    // initWorldScene's sayDroppedOnReload toasts this once, with its own count and words. A toast here would come
+    // after it and replace it, and come back on every later idle.
+    line.textContent = droppedOnReload(droppedEdits)
     line.className = 'ed-saved is-error'
-    if (DESK_ON) say({ message: line.textContent, kind: 'err' })
     return
   }
   if (state === 'conflict') {
@@ -9587,7 +9607,7 @@ function initMoveMode(): void {
     viewport: document.getElementById('banner-slot')!,
     targetName: () => selectedTransformTarget ? moveName(selectedTransformTarget) : null,
     unsaved: () => (stitch?.unsaved() ?? []).map(moveName),
-    save: () => Promise.all((stitch?.unsaved() ?? []).map(saveMove)),
+    save: () => Promise.all((stitch?.unsaved() ?? []).map((object) => saveMove(object))),
     discard: () => { for (const object of stitch?.unsaved() ?? []) stitch?.restore(object) },
     saveProblem: () => editSaveState !== 'failed' ? null : editSaves.refusedCount > 0 ? refusalCopy() : RETRY_COPY,
     setMode: (mode) => gizmo.setMode(mode),
@@ -12453,8 +12473,28 @@ function letGoOfMove(): void {
   endMove('leave')
 }
 
-function saveMove(target: THREE.Object3D): Promise<boolean> {
-  return editSaves.save(moveKey(target), () => saveSelectedTransform(target))
+/**
+ * Saves a move. `lost` hears what someone else's change said when this move lost to it. The queue's state can't tell: it
+ * reports only once every save queued has answered. Its conflict may be another edit's too.
+ */
+function saveMove(target: THREE.Object3D, lost: ((note: string) => void) | null = null): Promise<boolean> {
+  return editSaves.save(moveKey(target), async () => {
+    try {
+      await saveSelectedTransform(target)
+    } catch (error) {
+      if (lost && isEditConflictError(error)) lost(error instanceof Error ? error.message : editConflictNote)
+      throw error
+    }
+  })
+}
+
+/**
+ * A move Done sent that lost to someone else's change of the same thing or scan (`note`, null when it didn't). Done closed
+ * the panel whose line says so, so a toast says it too. A save that failed for another reason stays in the move banner's
+ * "not saved".
+ */
+function sayMoveLost(gen: number, note: string | null): void {
+  if (gen === worldGen && note !== null) say({ message: `Not saved. ${note}`, kind: 'err' })
 }
 
 /** Done: saves the move and closes the panel. */
@@ -12464,7 +12504,7 @@ async function keepMove(): Promise<void> {
   if (!ended || !target) return
   const moved = stitch?.isUnsaved(target) === true
   if (ended.kind === 'lineup') {
-    finishLineUp(null, moved ? () => saveMove(target) : null)
+    finishLineUp(null, moved ? (lost) => saveMove(target, lost) : null)
     return
   }
   const before = objectUndo.newest()
@@ -12474,7 +12514,11 @@ async function keepMove(): Promise<void> {
   dropPicked()
   drawPicked()
   const gen = worldGen
-  if (!await savingMove(saveMove(target)) || gen !== worldGen) return
+  const lost: { note: string | null } = { note: null }
+  if (!await savingMove(saveMove(target, (note) => { lost.note = note })) || gen !== worldGen) {
+    sayMoveLost(gen, lost.note)
+    return
+  }
   // A thing seen in other scans moved with it there, which Undo takes back by moving it again (./object-undo.ts).
   // Offline saves may have no server patch. Their local undo must not overwrite a later move.
   const saved = matrixOf(target)
@@ -12502,7 +12546,7 @@ async function savingMove(saving: Promise<boolean>): Promise<boolean> {
 }
 
 /** A room is lined up, by hand (`save`) or with the room a match fitted it to, which the match saved: back to the whole place. */
-function finishLineUp(matched: string | null, save: (() => Promise<boolean>) | null = null): void {
+function finishLineUp(matched: string | null, save: ((lost: (note: string) => void) => Promise<boolean>) | null = null): void {
   const ended = doing
   if (ended?.kind !== 'lineup') return
   endMove('leave')
@@ -12510,8 +12554,12 @@ function finishLineUp(matched: string | null, save: (() => Promise<boolean>) | n
   goToRoom(null, false)
   if (!save && matched === null) return
   const gen = worldGen
-  void savingMove(save ? save() : Promise.resolve(true)).then((saved) => {
-    if (!saved || gen !== worldGen) return
+  const lost: { note: string | null } = { note: null }
+  void savingMove(save ? save((note) => { lost.note = note }) : Promise.resolve(true)).then((saved) => {
+    if (!saved || gen !== worldGen) {
+      sayMoveLost(gen, lost.note)
+      return
+    }
     refreshPanel()
     say({
       message: matched === null ? placedByHand(ended.name) : linedUpWith(ended.name, matched),

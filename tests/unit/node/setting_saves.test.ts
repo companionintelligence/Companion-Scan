@@ -785,7 +785,7 @@ test('a setting not saved counts when leaving a place, and so do a scan\'s words
   const selectors: string[] = []
   let asking = 1
   let unreadable = 0
-  const leaves = run<() => boolean>(`${topLevel('function unsavedChangeCount')}\n${topLevel('function unsavedSettingCount')}\n${topLevel('function unreadableCount')}\n${topLevel('function leavesUnsaved')}\nreturn leavesUnsaved`, {
+  const leaves = run<() => boolean>(`${topLevel('function unsavedChangeCount')}\n${topLevel('function unsavedSettingCount')}\n${topLevel('function scanQuestionCount')}\n${topLevel('function unreadableCount')}\n${topLevel('function leavesUnsaved')}\nreturn leavesUnsaved`, {
     detailsPanel: { unreadable: () => unreadable },
     fieldsPanel: { unreadable: () => 0 },
     unsavedChanges,
@@ -821,7 +821,7 @@ test('Back while a field is being typed in leaves the field first, so what it sa
   const saves = { pendingCount: 0, has: () => false, hasDraft: () => false }
   const field = new Field()
   const asked: string[] = []
-  const leaves = run<() => boolean>(`${topLevel('function unsavedChangeCount')}\n${topLevel('function unsavedSettingCount')}\n${topLevel('function unreadableCount')}\n${topLevel('function leavesUnsaved')}\nreturn leavesUnsaved`, {
+  const leaves = run<() => boolean>(`${topLevel('function unsavedChangeCount')}\n${topLevel('function unsavedSettingCount')}\n${topLevel('function scanQuestionCount')}\n${topLevel('function unreadableCount')}\n${topLevel('function leavesUnsaved')}\nreturn leavesUnsaved`, {
     detailsPanel: { unreadable: () => 0 },
     fieldsPanel: { unreadable: () => 0 },
     unsavedChanges,
