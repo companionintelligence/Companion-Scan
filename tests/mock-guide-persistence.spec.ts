@@ -12,6 +12,7 @@ for (const viewport of [
   { width: 1280, height: 800 },
   { width: 320, height: 568 },
   { width: 734, height: 343 },
+  { width: 568, height: 320 },
 ])
   test(
     'restore saved geometry and guide in a new review at ' + viewport.width + ' × ' + viewport.height,
@@ -160,6 +161,7 @@ for (const viewport of [
         })
         await again.getByRole('button', { name, exact: true }).click()
         await expect(again.locator('.sg-work')).toHaveJSProperty('scrollTop', 0)
+        await expect(again.locator('#viewer-canvas')).toBeInViewport({ ratio: 0.95 })
       }
       expect(await memory.evaluate(() => window.roomTest)).toEqual(state)
       await again.getByText('How to align the room').click()
