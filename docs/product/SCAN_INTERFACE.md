@@ -39,8 +39,13 @@ On the web, reuse `--scan-fx-edge`, `--scan-fx-sheen`, `--scan-fx-raised`, `--sc
 
 1. Open [Connect Scan](https://hub.ci.computer/device?app=scan) on a computer. Tap **Sign in** on the wrist and look at the QR. Use **Use code** if the camera cannot read it. Cancel returns to the wrist.
 2. Choose the intended Scan server in Portal. Compare the letters on the two screens and confirm only if they match. The headset returns to the wrist after approval. Check the server address before pressing **Start scan**.
-3. Open **Settings → Ask AI → AI model**. Select **Next** to review available models and **Use model** to choose one for this sign-in. The server controls the list. Closing the app or signing out clears the choice.
-4. During a connected walk, choose **Ask** and select a suggested question. The wrist sends a summary of the current scan, including counts. Frame upload is a separate operation. Check Details for upload progress.
+3. With Scan Unity connected, tap **AI model** on the wrist before recording, or **Ask → AI model** during a walk. Tap a model name to preview it and **Use model** to confirm. **Current** identifies the active model. **More** appears if the server offers over three choices. Back discards a preview. Closing the app or signing out clears the choice.
+4. Tap the green **Ask** button. Check **Current scan** or **Last saved scan**, the question and model. Use **Next question** for suggestions or **Type** to enter your own. Switching models keeps your draft. Only **Ask Hub** sends it. Lift your finger between taps, or point, pinch and release. The top-right anchor holds the panel still.
+5. Look for **Companion Hub** on model replies and **Scan evidence** on answers from verified counts or the server’s grounding checks. Some questions get the same answer across models. Use **Cancel** to stop waiting. During a walk, **Stop & save** remains available in Ask.
+
+Ask shares the question, tracking state, photo and plane counts and a bounded summary of tag categories and uncertainty. The question request excludes images, names of custom tags and raw poses. Frame upload runs separately. Check **Details** for delivery progress.
+
+The last-room summary is captured at Stop. It becomes available after a successful final save in the same app session, with the same account, server and sharing consent. It excludes later detections. Editing, withdrawing or starting a new walk makes the previous summary unavailable. A scan saved before restarting Scan Unity is still on the server, but this wrist shortcut cannot reopen it.
 
 ## Acceptance checks
 
@@ -48,6 +53,7 @@ Use synthetic scenes and test accounts for screenshots. Keep real pairing codes,
 
 - From the wrist, cancel the reader, retry, approve, open Help, go back, then start. The map must return even if no wall has been detected. Never draw invented walls.
 - During recording, check that Stop stays visible, that Add tag stays in place and that Ask requires the current session. Switch accounts during a pending response and verify it cannot appear for the new user.
+- Test the after-save path separately. Wait for **Saved**, select a different model, then ask a question. Check for one question request with the selected model and the saved summary. Repeat with a failed save, changed account or withdrawn consent and verify the old summary stays private.
 - On Quest, inspect each page at its physical panel scale. Check controller hints, fingertip contact and a ray pinch separately.
 - In the editor, open Ask, switch rooms, inspect evidence and close the drawer with the keyboard. Repeat at 320 px, 390 px, tablet and desktop widths.
 - Confirm the optical display, camera, physical touch and hand tracking on hardware before claiming a headset pass. A Unity render checks the panel, a browser fixture checks the layout and a physical walkthrough checks the fit.
