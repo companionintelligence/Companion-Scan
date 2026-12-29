@@ -35,7 +35,15 @@ async function start(options: Parameters<typeof startHubServer>[0] = {}): Promis
   scanPort = new URL(hub.origin).port
   return hub
 }
-test.afterEach(async () => { await hub?.close() })
+test.afterEach(async ({ page }) => {
+  // An account dialog can be ready while the phone is still fetching the
+  // project list. Finish those requests before taking away their server.
+  try {
+    await page.unrouteAll({ behavior: 'wait' })
+  } finally {
+    await hub?.close()
+  }
+})
 
 async function openPlace(page: Page): Promise<void> {
   await page.goto(`/viewer.html?world=${HUB_SLUG}&mock=editor`)
@@ -239,11 +247,15 @@ test('nothing waits for a login that is slow to answer, and its answer still cou
     await answered
     await route.continue()
   })
-  await page.goto(`/viewer.html?world=${HUB_SLUG}&mock=editor`)
   const placeholder = page.locator('#viewer-placeholder')
-  await expect(placeholder).toContainText('The Scan server did not answer', { timeout: 30_000 })
-  await expect(page.locator('#account-menu'), 'where another server is chosen').toBeVisible()
-  answer()
+  try {
+    await page.goto(`/viewer.html?world=${HUB_SLUG}&mock=editor`)
+    await expect(placeholder).toContainText('The Scan server did not answer', { timeout: 30_000 })
+    await expect(page.locator('#account-menu'), 'where another server is chosen').toBeVisible()
+  } finally {
+    // Teardown also drains this route if an assertion fails.
+    answer()
+  }
   await expect(placeholder).toContainText('asks you to sign in again.')
   await expect(placeholder.getByRole('button')).toHaveText(['Sign in'])
 })
