@@ -85,7 +85,9 @@ export interface AskOptions {
 export function openAskPage(doc: Document, host: ShareHost, options: AskOptions = {}, stack: BackStack = backStack()): PageHandle {
   const { placeName, serverName } = host
   const now = options.now ?? (() => Date.now())
-  const world = encodeURIComponent(placeWorld(host.projectId))
+  // The world Share reads too: the editor names its own, which a Place opened by a link may have under another name.
+  const place = host.world ?? placeWorld(host.projectId)
+  const world = encodeURIComponent(place)
   // Only the web deployment can nominate a private listener. A native shell keeps its selected server.
   const testEndpoint = agentEndpoint(apiBase(), host.serverUrl)
 
@@ -93,6 +95,11 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
   /** Whether the server has sign-in on, null until it says. With it off, nobody here is given the owner's link. */
   let signInOn: boolean | null = null
   let members: readonly WorldMember[] = []
+  /**
+   * The Place the world is filed in, as its record says (null for none), or undefined until a record names one. The editor
+   * can open a world by its own name with no Place in the address, so `host.projectId` does not say it there.
+   */
+  let filedIn: string | null | undefined
   let key: MadeKey | null = null
   // Never reuse a regular or spatial key for the bridge, or send the bridge key to a different client.
   let bridgeKey: MadeKey | null = null
@@ -134,7 +141,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
   const privateMode = (): boolean => share?.agentPrivate === true
   const setup = (): AgentSetup => agentSetup(client, {
     url: endpoint(), key: client === 'chatgpt' ? AGENT_KEY_PLACEHOLDER : key?.token ?? AGENT_KEY_PLACEHOLDER,
-    place: placeWorld(host.projectId),
+    place,
   })
 
   // ── 1 Make a key ───────────────────────────────────────────────────────────
@@ -297,7 +304,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     result = null
     testResult.replaceChildren()
     setButtonBusy(doc, testButton, ASK_COPY.testing)
-    const answer = await testAgentKey(testEndpoint, tested.token, placeWorld(host.projectId))
+    const answer = await testAgentKey(testEndpoint, tested.token, place)
     setButtonBusy(doc, testButton, null)
     if (!page.open || key !== tested) return
     result = answer
@@ -385,7 +392,9 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
   const showAccess = (answer: AgentAccess): void => {
     steps.hidden = answer !== 'on'
     access.hidden = answer === 'on'
-    if (answer === 'on' && privateMode() && host.projectId === 'proj-default') {
+    // As the server refuses a private key (POST /worlds/:slug/members): for a world in no named Place.
+    const unnamed = filedIn === undefined ? host.projectId === 'proj-default' : !filedIn || filedIn === 'proj-default'
+    if (answer === 'on' && privateMode() && unnamed) {
       steps.hidden = true
       access.hidden = false
       access.replaceChildren(fpErrorCard(doc, { message: 'Move the scan to a named Place before making a private key.', tone: 'neutral' }))
@@ -421,6 +430,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     signInOn = signIn
     if (links?.ok) share = await links.json().catch(() => null) as PlaceShare | null
     const read = at?.ok ? await at.json().catch(() => null) as WorldProject | null : null
+    if (read && read.projectId !== undefined) filedIn = read.projectId
     // A key made while this was on its way is kept.
     if (read && Array.isArray(read.members)) members = key && !read.members.some((member) => member.memberId === key!.memberId) ? [...read.members, ...members.filter((member) => member.memberId === key!.memberId)] : read.members
   }
