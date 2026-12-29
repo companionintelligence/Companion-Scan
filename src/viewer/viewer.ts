@@ -2156,10 +2156,12 @@ async function loadWorldProject(): Promise<void> {
       // None came: what happened, Try again for all of them and what each room's file got back. Scans still being built
       // aren't counted. When they are all there is, the words below say so.
       const out = opening.out()
+      endHint(false)
       showPlaceholder(roomDidntOpen(homePanelHost.placeName()), noneArrived(out.length),
         { label: 'Try again', icon: 'refresh', run: () => void loadWorldProject() },
         { failed: true, details: out.map(({ room, why }) => [room.name, why] as const) })
     } else {
+      endHint(false)
       showPlaceholder('Nothing could be drawn', 'Open Scans to see what each scan is waiting for, or which one failed.', { label: 'Try again', icon: 'refresh', run: () => void loadWorldProject() })
       roomView?.failed('Nothing could be drawn. Each scan of the room failed to load.')
     }
@@ -2328,13 +2330,33 @@ function noScansHint(): string {
 
 /**
  * A place with no scans says so, in the view, the list of scans and the phone's 3D view. Somebody who may change it has Scan
- * this Place under that.
+ * this Place under that. There is nothing to look around in, so how to is not said (endHint).
  */
 function showNoScans(): void {
+  endHint(false)
   if (canEdit()) showPlaceholder('No scans here yet', noScansHint(), { label: 'Scan this Place', icon: 'camera', run: openScanner })
   else showPlaceholder('No scans here yet', noScansHint())
   setText('scan-list-empty', `No scans here yet. ${noScansHint()}`)
   roomView?.failed(`No scans here yet. ${noScansHint()}`)
+}
+
+/**
+ * The server's places for the menu, read again after a place that didn't open: the load reads them with its record.
+ * A record that didn't come takes them with it. A read that fails keeps what the menu listed before, so a server that
+ * stopped answering during a switch leaves the places it listed.
+ */
+async function listPlacesAfter(gen: number): Promise<void> {
+  const [locations, projects] = await Promise.all([
+    fetchJson<ProjectLocationEntry[]>('/project-locations').catch(() => null),
+    fetchJson<Project[]>('/projects').catch(() => null),
+  ])
+  if (gen !== worldGen) return
+  if (locations !== null) {
+    projectLocations = locations
+    placesListed = true
+  } else if (projectLocations.length === 0) placesListed = false
+  if (projects !== null) knownProjects = projects
+  renderPlaceMenu()
 }
 
 function openScanner(): void {
@@ -2352,13 +2374,16 @@ const LOGIN_ANSWER_MS = 1000
  * of the server, not the server, asks for a sign-in (loginAsks).
  */
 function showWorldLoadFailure(status: number | undefined, gen: number, signInAsked: boolean): void {
+  // The view says why it is empty, so how to look around is not said (endHint).
+  endHint(false)
   // A place switched to whose record didn't come is not open either: `world` still holds the one left, which the panel
-  // and search no longer show (placeIsRead).
+  // and search no longer show (placeIsRead). The menu lists the server's places, so another can be picked.
   if (!placeIsRead()) {
     setText('toolbar-project-name', 'No Place open')
     worldLoadFailed = true
-    endHint(false)
     homePanel?.refresh()
+    findBox?.refresh()
+    void listPlacesAfter(gen)
   }
   if (signInAsked) {
     const why = serverProblemText({ kind: 'sign-in' }, roomServerName())
@@ -3479,6 +3504,8 @@ async function loadScanIntoWorld(scan: ScanManifest, target: THREE.Scene, drawn?
   const tell = (): void => {
     if (told) return
     told = true
+    // Something is in the view now, so how to look around is said if it waited (endHint(false)).
+    hintAgain()
     drawn?.()
   }
   // A queued load can start after the Place it was queued for has been left. Its status line
@@ -8872,14 +8899,30 @@ const strips = mountToolStrips({
 
 /** How to look around is said on a first visit, until the view is first moved. */
 let hinting = DESK_ON && !hintSeen(EDITOR_HINT_KEY)
+/** The hint waits while the view has nothing to look around in (endHint(false)). The next scan drawn says it (hintAgain). */
+let hintWaits = false
 strips.hint(hinting)
 
-/** `seen` is false where there was nothing to look around in: the next visit says it again. */
+/**
+ * `seen` is false where there is nothing to look around in: the hint waits, unseen, for a view with something in it. A
+ * drag of a view the hint isn't over doesn't count as seeing it.
+ */
 function endHint(seen = true): void {
   if (!hinting) return
-  hinting = false
-  if (seen) markHintSeen(EDITOR_HINT_KEY)
+  if (!seen) hintWaits = true
+  else if (hintWaits) return
+  else {
+    hinting = false
+    markHintSeen(EDITOR_HINT_KEY)
+  }
   strips.hint(false)
+}
+
+/** A scan is drawn: a hint that waited for something to look around in is said. */
+function hintAgain(): void {
+  if (!hinting || !hintWaits) return
+  hintWaits = false
+  strips.hint(true)
 }
 
 /** The row of tools as they stand and the strip of the one in use. */
@@ -9237,7 +9280,8 @@ function drawSurfacesAs(mode: ViewMode): void {
 // ─── Find a thing (./find-box.ts) ────────────────────────────────────────────
 
 const findBox: FindBox | null = !DESK_ON ? null : createFindBox({
-  placeName: homePanelHost.placeName,
+  // With no place open it names none: Home is the name of a place nobody named.
+  placeName: () => (worldLoadFailed && !placeIsRead() ? '' : homePanelHost.placeName()),
   // A place's Things are on its record, so search knows those of a room that didn't open (inventoryItems). The rooms it
   // couldn't look in are those with none on record.
   missing: () => (opening.opening ? [] : opening.out()
@@ -12899,7 +12943,9 @@ async function placingPhoto(objectId: string): Promise<PlacingPhoto | null> {
  */
 /** Share (A29, ../ui/fp/share.ts). Loaded when it is first asked for. */
 function openShareSheet(from: Pick<ShareHost, 'scanId' | 'askHref'>, stack?: BackStack): void {
-  if (!world) return
+  // While a switch waits for its record (or after it failed) `world` is the Place left, whose links would go out under
+  // the new Place's name. A page that names no Place reads its world with none (placeRead null), so it still shares.
+  if (!world || placeRead !== activeProjectId) return
   const { shareSlug } = world
   const serverUrl = new URL(apiUrl('/'), location.href).href
   void import('../ui/fp/share').then(({ openShare }) => {
