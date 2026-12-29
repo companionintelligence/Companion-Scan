@@ -131,10 +131,16 @@ test('FN-064: viewer.html has no inline script left, and viewer.ts arranges the 
   const html = await fs.readFile(new URL('../../../viewer.html', import.meta.url), 'utf8')
   // editor-start.js marks the left panel for the first paint, before the page is drawn (docs/factory/31-editor-opening/0001).
   // It is a file of its own because the desktop app's policy runs no inline script.
-  assertEquals([...html.matchAll(/<script\b[^>]*>/g)].map((match) => match[0]), ['<script src="/editor-start.js">', '<script type="module" src="/src/viewer/viewer.ts">'])
+  assertEquals([...html.matchAll(/<script\b[^>]*>/g)].map((match) => match[0]), ['<script src="/editor-start.js">', '<script type="module" src="/src/viewer/editor-entry.ts">'])
+  // The review entry must select one boot path. Loading the ordinary editor
+  // unconditionally would also start its outbox and autosaves on private links.
+  const entry = await fs.readFile(new URL('../../../src/viewer/editor-entry.ts', import.meta.url), 'utf8')
+  assert(!/^\s*import\s+(?:.*?from\s+)?['"]\.\/viewer\.ts['"]/m.test(entry), 'no eager project loader')
+  assert(/privateReview\s*\?\s*import\('\.\/guide\/review\.ts'\).*?:\s*import\('\.\/viewer\.ts'\)/s.test(entry), 'ordinary editor only on the non-review path')
   const source = await fs.readFile(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
   const body = source.slice(source.lastIndexOf('\nimport '))
-  assert(body.indexOf('arrangeEditorLayout(') < body.indexOf('registerPWA()'), 'the layout runs first')
+  const arranged = body.indexOf('arrangeEditorLayout(')
+  assert(arranged >= 0 && arranged < body.indexOf('registerPWA()'), 'the layout runs first')
 })
 
 test('FN-019: the scanner entry says what a computer can do there', async () => {
