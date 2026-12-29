@@ -5,6 +5,12 @@ import com.companionintelligence.scan.quest.PanelStatus
 import com.companionintelligence.scan.quest.ScanConsent
 import com.companionintelligence.scan.quest.ScanStarts
 import com.companionintelligence.scan.quest.auth.SentAs
+import com.companionintelligence.scan.quest.auth.GuestKey
+import com.companionintelligence.scan.quest.auth.SessionBearer
+import com.companionintelligence.scan.quest.auth.MemoryStore
+import com.companionintelligence.scan.quest.auth.ShellSession
+import com.companionintelligence.scan.quest.auth.ScanSignInRequired
+import javax.crypto.spec.SecretKeySpec
 import com.companionintelligence.scan.quest.pose.Vec3
 import com.companionintelligence.scan.quest.scene.RoomCapture
 import com.companionintelligence.scan.quest.scene.RoomPlane
@@ -58,6 +64,127 @@ class PendingWalkTest {
                 if (System.nanoTime() >= until) throw ex
                 Thread.sleep(5)
             }
+        }
+    }
+
+    private fun guest(code: String, server: String = owner.server, device: Int = 1): SentAs {
+        val key = SecretKeySpec(ByteArray(32) { device.toByte() }, "HmacSHA256")
+        return SentAs(server, null, guest = GuestKey.derive(server, code, key))
+    }
+
+    @Test fun privateGuestWalkNeedsOriginalDeviceCodeServerAndConsentThenAnExplicitRetry() {
+        val code = "012345678901"
+        val guest = guest(code)
+        val target = ScanServerClient(server.baseUrl, https.client, guest)
+        assertFalse(guest.signedIn())
+        assertFalse(guest.allows(owner.account, null))
+        assertFalse(guest.toString().contains(code))
+        assertTrue(runCatching { guest.copy(account = owner.account) }.isFailure)
+        assertTrue(runCatching { guest.copy(server = owner.server + "other/") }.isFailure)
+        assertTrue(runCatching { guest("1234") }.isFailure)
+        assertTrue(runCatching { guest("01234567890a") }.isFailure)
+        consent.grant(owner.server, null)
+        uploader().use {
+            val starts = ScanStarts(consent, it)
+            assertTrue(starts.start(target, owner.account) is ScanStarts.Start.Refused)
+            assertTrue(starts.start(target, null) is ScanStarts.Start.AskConsent)
+        }
+        consent.grant(owner.server, guest.consentAccount)
+        val id = consent.grantId(owner.server, guest.consentAccount)!!
+        val plan = target.plan(null, null)
+        PendingWalk.acquire(temp.root, guest, id, plan)!!.apply {
+            put(0, jpeg, meta)
+            seal(plan)
+            release()
+        }
+        assertFalse(temp.root.walk().filter { it.isFile }.any {
+            val data = it.readText()
+            data.contains(code) || data.contains(meta) || data.contains(plan.toString())
+        })
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            for (other in listOf(owner, SentAs(owner.server, null), guest("123456789012"),
+                guest(code, device = 2), guest(code, server = owner.server + "other/"))) {
+                assertFalse(starts.restore(other) { ScanServerClient(server.baseUrl, https.client, it) })
+            }
+            val restored = guest(code)
+            assertTrue(starts.restore(restored) { ScanServerClient(server.baseUrl, https.client, it) })
+            assertTrue(u.status().canRetrySave)
+            assertFalse(starts.retrySave(owner))
+            assertFalse(starts.retrySave(null))
+            assertFalse(starts.retrySave(guest("123456789012")))
+            assertEquals(0, https.server.requestCount)
+            respond(201, """{"sessionId":"sess-g"}""")
+            respond(200, """{"ok":true,"index":0}""")
+            https.server.enqueue(https.finalized("sess-g", 1))
+            assertTrue(starts.retrySave(restored))
+            waitFor(u) { it.finalized }
+            repeat(3) {
+                val req = request()
+                assertNull(req.getHeader("Authorization"))
+                assertFalse(req.body.readUtf8().contains(code))
+            }
+            assertTrue(temp.root.listFiles()!!.isEmpty())
+        }
+    }
+
+    @Test fun guestRetryStopsBeforeNetworkWhenASignInArrives() {
+        val store = MemoryStore()
+        val client = https.client.newBuilder().addInterceptor(SessionBearer(store)).build()
+        val req = okhttp3.Request.Builder().url(server.baseUrl).tag(SentAs::class.java, guest("012345678901")).build()
+        store.session = ShellSession("test", owner.server, owner.account)
+        respond(200, "{}")
+        val failure = runCatching { client.newCall(req).execute().close() }.exceptionOrNull()
+        assertTrue(failure is ScanSignInRequired)
+        assertEquals(0, https.server.requestCount)
+        store.session = null
+        client.newCall(req).execute().close()
+        assertNull(request().getHeader("Authorization"))
+    }
+
+    @Test fun offlineGuestStartAndWithdrawSurviveABackgroundLock() {
+        val guest = guest("987654321012")
+        val target = ScanServerClient(server.baseUrl, https.client, guest)
+        respond(503, "{}")
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            assertTrue(starts.start(target, null) is ScanStarts.Start.AskConsent)
+            assertEquals(0, https.server.requestCount)
+            starts.answer(true)
+            assertTrue(starts.start(target, null) is ScanStarts.Start.Started)
+            waitFor(u) { it.holdingPhotos }
+            assertTrue(u.offer(jpeg) { meta })
+            u.finish()
+            waitFor(u) { it.state == KeyframeUploader.State.FAILED }
+            assertTrue(starts.hideReviewIfNeeded { null })
+            assertFalse(starts.mayWithdraw(owner))
+            assertFalse(starts.retrySave(guest))
+            assertTrue(starts.restore(guest) { target })
+            assertFalse(starts.mayWithdraw(owner))
+            assertTrue(starts.mayWithdraw(guest))
+            starts.withdraw()
+            assertFalse(starts.retrySave(guest))
+            assertFalse(consent.isGranted(owner.server, guest.consentAccount))
+            assertTrue(temp.root.listFiles()!!.isEmpty())
+            assertEquals(1, https.server.requestCount)
+        }
+    }
+
+    @Test fun protectedGuestRecordRejectsTamperingAndRevokedConsent() {
+        val guest = guest("012345678901")
+        consent.grant(owner.server, guest.consentAccount)
+        val id = consent.grantId(owner.server, guest.consentAccount)!!
+        val walk = PendingWalk.acquire(temp.root, guest, id, alice.plan(null, null))!!
+        walk.put(0, jpeg, meta)
+        assertArrayEquals(jpeg, walk.frame(0).jpeg)
+        val file = temp.root.walk().first { it.name == "0.frame" }
+        file.writeBytes(file.readBytes().apply { this[lastIndex] = (last().toInt() xor 1).toByte() })
+        assertTrue(runCatching { walk.frame(0) }.isFailure)
+        walk.release()
+        consent.withdraw(owner.server, guest.consentAccount)
+        uploader().use { u ->
+            assertFalse(ScanStarts(consent, u).restore(guest) { error("withdrawn") })
+            assertEquals(0, https.server.requestCount)
         }
     }
 

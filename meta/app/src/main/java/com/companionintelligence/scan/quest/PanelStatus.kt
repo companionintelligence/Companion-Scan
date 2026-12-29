@@ -64,6 +64,8 @@ internal data class PanelInputs(
     val mxInk: MxInkFinding = MxInkFinding.NONE,
     /** Manual sign-in can finish without asking the wearer for camera access. */
     val cameraNeedsAction: Boolean = false,
+    /** One protected guest walk. Signed-in grants keep the existing disclosure and version. */
+    val guestRecovery: Boolean = false,
 )
 
 /**
@@ -176,7 +178,7 @@ internal object PanelStatus {
             // The account the scan is sent as must not change under it: New code and Sign out wait for it to be saved.
             account = account(i, sign, canChange = !c.capturing && !sending),
             consent = i.identifyServer?.let { consent(ScanConsent.IDENTIFY_WORDS, it) }
-                ?: consent(ScanConsent.WORDS, i.consentServer ?: server?.toString()),
+                ?: consent(if (i.guestRecovery) ScanConsent.GUEST_WORDS else ScanConsent.WORDS, i.consentServer ?: server?.toString()),
             canWithdraw = !withdrawing && canWithdraw(u),
             withdrawing = withdrawing,
             stylus = i.stylus,

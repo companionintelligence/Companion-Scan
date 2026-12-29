@@ -1840,6 +1840,81 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun guestRecoveryExplainsRawRecordingAndShowsItsOwnConsent() {
+        val c = context()
+        val panel = ControlPanel(Recorder(mutableListOf())) { now }
+        val root = panel.build(c, settings(c).apply { recordLocalDataset = true })
+        val inputs = PanelFixtures.inputs(session = null)
+        panel.render(PanelStatus.snapshot(inputs))
+        panel.openGuest(PanelFixtures.SERVER, false)
+        assertTrue(button(root, "Raw + live").isEnabled)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("unencrypted") })
+        val guestConsent = PanelStatus.snapshot(inputs.copy(guestRecovery = true))
+        assertTrue(guestConsent.consent.body.contains("encrypted"))
+        assertFalse(guestConsent.consent.body.contains("Signed in?"))
+        assertTrue(PanelStatus.snapshot(inputs).consent.body.contains("Signed in?"))
+    }
+
+    @Test
+    fun guestRecoveryRequiresASavedServerBeforeItAsksForACode() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(c, settings(c, typed = ""))
+        panel.render(PanelStatus.snapshot(PanelFixtures.noServer()))
+        panel.show(ControlPanel.Page.SETTINGS)
+        press(root, "Recover guest scan")
+        assertTrue(calls.isEmpty())
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Save the original server") })
+    }
+
+    @Test
+    fun guestRecoveryIsOptionalPrivateAndSeparateFromLogin() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(c, settings(c))
+        val address = PanelFixtures.SERVER
+        panel.render(PanelStatus.snapshot(PanelFixtures.inputs(session = null)))
+        panel.openGuest(address, false)
+        companionSnapshot(root, "14a-guest-choice")
+        press(root, "Live only")
+        assertEquals(listOf("guest live"), calls)
+        calls.clear()
+        panel.openGuest(address, false)
+        press(root, "Get code")
+        assertTrue(calls.isEmpty())
+        val secret = shown<android.widget.TextView>(root).single { it.text.matches(Regex("[0-9]{4}  [0-9]{4}  [0-9]{4}")) }
+        assertFalse(secret.isSaveEnabled)
+        press(root, "I saved it")
+        assertEquals(listOf("guest private"), calls)
+        panel.show(ControlPanel.Page.SETTINGS)
+        assertTrue(secret.text.isEmpty())
+        press(root, "Recover guest scan")
+        assertEquals("recover", calls.last())
+        panel.openGuest(address, true)
+        companionSnapshot(root, "14b-guest-recover")
+        val field = shown<EditText>(root).single()
+        assertFalse(field.isSaveEnabled)
+        assertEquals(android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD, field.inputType and android.text.InputType.TYPE_MASK_VARIATION)
+        field.setText("0001")
+        press(root, "Recover")
+        assertEquals(2, calls.size)
+        field.setText("012345678901")
+        press(root, "Recover")
+        assertTrue(field.text.isEmpty())
+        assertEquals("guest retry", calls.last())
+        assertFalse(button(root, "Recover").isEnabled)
+        panel.guestError("Check the code.")
+        assertTrue(button(root, "Recover").isEnabled)
+        field.setText("1234")
+        press(root, "Back")
+        assertTrue(field.text.isEmpty())
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
+        assertTrue(shown<View>(root).none { it.contentDescription == "Recover guest scan" })
+    }
+
+    @Test
     fun signedInRoomJoinIsSeparateFromSignInAndShowsTheOneWalkDestination() {
         val c = context()
         val calls = mutableListOf<String>()
@@ -3056,6 +3131,16 @@ class ControlPanelScreensTest {
     }
 
     private class Recorder(private val calls: MutableList<String>) : ControlPanel.Actions {
+        override fun onOpenGuestRecovery() { calls += "recover" }
+        override fun onGuestChoice(server: String, code: String?, recover: Boolean) {
+            assertEquals(PanelFixtures.SERVER, server)
+            calls += when {
+                code == null -> "guest live"
+                recover -> "guest retry"
+                else -> "guest private"
+            }
+        }
+
         override fun onJoinRoom(code: String) { calls += "join ${code.length}" }
         override fun onCancelJoin() { calls += "cancel join" }
         override fun onLeaveRoom() { calls += "leave room" }

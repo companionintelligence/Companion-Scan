@@ -16,6 +16,7 @@ import com.companionintelligence.scan.quest.qr.PairQrReader
 import com.companionintelligence.scan.quest.auth.PortalSignIn
 import com.companionintelligence.scan.quest.auth.QuestSignIn
 import com.companionintelligence.scan.quest.auth.SentAs
+import com.companionintelligence.scan.quest.auth.GuestKey
 import com.companionintelligence.scan.quest.auth.SessionBearer
 import com.companionintelligence.scan.quest.auth.SignInReturn
 import com.companionintelligence.scan.quest.capture.CaptureController
@@ -251,7 +252,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             clientFor = { server ->
                 (ServerAddress.parse(server) as? ServerAddress.Parsed.Ok)?.baseUrl?.let {
                     val (account, unnamed) = sentAs(it)
-                    ScanServerClient(it, http).scanAs(account, unnamed)
+                    val guest = activeGuest?.takeIf { owner -> owner.server == server && server == guestServer() }
+                    if (guest != null) ScanServerClient(it, http, guest)
+                    else ScanServerClient(it, http).scanAs(account, unnamed)
                 }
             },
             schedule = { delayMs, task -> deletes.schedule(task, delayMs, TimeUnit.MILLISECONDS) },
@@ -690,6 +693,14 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     override fun onPause() {
         scannerResumed = false
+        guestAttempt++
+        if (queuedGuest != null && panel.shownPage == ControlPanel.Page.CONSENT) {
+            starts.answer(false)
+            panel.show(ControlPanel.Page.MAIN)
+        }
+        if (panel.shownPage == ControlPanel.Page.GUEST) panel.show(ControlPanel.Page.MAIN)
+        queuedGuest = null
+        activeGuest = null
         handInput.close(if (panelEntity != null) scene else null)
         panel.cancelContact()
         onClearCompanion()
@@ -870,6 +881,79 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val server = choice().baseUrl ?: return null
         val (account, unnamed) = sentAs(server)
         return SentAs(server.toString(), account, unnamed).takeIf { it.signedIn() }
+    }
+
+    // A code never acts as a Companion login. It only unlocks a single local upload.
+    @Volatile private var activeGuest: SentAs? = null
+    private var queuedGuest: SentAs? = null
+    private var guestAttempt = 0L
+
+    private fun guestServer(): String? {
+        if (settings.hasAccount() || portal.signedIn() || settings.session != null) return null
+        return choice().baseUrl?.toString()
+    }
+
+    private fun captureOwner() = roomUser() ?: activeGuest?.takeIf { it.server == guestServer() }
+
+    override fun onOpenGuestRecovery() {
+        if (scanBusy() || startWait.waiting || panel.shownPage != ControlPanel.Page.SETTINGS) return
+        val server = guestServer()
+        if (server == null) {
+            message = "Sign out and save the original server address first."
+            panel.render(snapshot())
+            return
+        }
+        guestAttempt++
+        panel.openGuest(server, true)
+    }
+
+    override fun onGuestChoice(server: String, code: String?, recover: Boolean) {
+        if (panel.shownPage != ControlPanel.Page.GUEST || startWait.waiting || scanBusy()) return
+        if (server != guestServer()) return panel.guestError("Server or account changed. Go back and try again.")
+        val attempt = ++guestAttempt
+        if (code == null) {
+            if (!recover) startGuest(SentAs(server, null))
+            return
+        }
+        signInIo.execute {
+            val allowed = !recover || runCatching { settings.reserveRecoveryAttempt() }.getOrDefault(false)
+            val key = if (allowed) runCatching { GuestKey.unlock(server, code, create = !recover) }.getOrNull() else null
+            main.post {
+                if (!scannerResumed || isDestroyed || attempt != guestAttempt || panel.shownPage != ControlPanel.Page.GUEST) return@post
+                if (scanBusy() || startWait.waiting || guestServer() != server) {
+                    panel.guestError("Server or account changed. Go back and try again.")
+                } else if (!allowed) {
+                    panel.guestError("Wait three seconds and try again.")
+                } else if (key == null) {
+                    panel.guestError(if (recover) GUEST_UNAVAILABLE else "Secure storage unavailable. Retry or choose Live only.")
+                } else {
+                    val owner = SentAs(server, null, guest = key)
+                    if (recover) recoverGuest(owner) else startGuest(owner)
+                }
+            }
+        }
+    }
+
+    private fun startGuest(owner: SentAs) {
+        queuedGuest = owner
+        panel.show(ControlPanel.Page.MAIN)
+        startWait.press()
+        panel.render(snapshot())
+    }
+
+    private fun recoverGuest(owner: SentAs) {
+        val restored = runCatching {
+            starts.restore(owner) { ScanServerClient(owner.server.toHttpUrl(), http, owner) }
+        }.getOrDefault(false)
+        val removing = withdrawals.view(owner).waiting.isNotEmpty()
+        if (!restored && !removing) return panel.guestError(GUEST_UNAVAILABLE)
+        activeGuest = owner
+        if (removing) withdrawals.resume()
+        if (restored) forgetScene()
+        withdrawalMessage = false
+        message = if (restored) "Retry save to send this walk, or withdraw in Details." else "Resuming withdrawal."
+        panel.show(ControlPanel.Page.MAIN)
+        panel.render(snapshot())
     }
 
     override fun onJoinRoom(code: String) {
@@ -1055,10 +1139,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     override fun onStartCapture() {
         if (!panel.startAvailable || scanBusy() || startWait.waiting) return
         if (!starts.reviewHidden && uploader.status().canRetrySave) {
-            message = if (starts.retrySave(roomUser())) "Retrying the interrupted scan." else "Check the original sign-in and server."
+            message = if (starts.retrySave(captureOwner())) "Retrying the interrupted scan." else "Check the original sign-in and server."
             panel.render(snapshot())
             return
         }
+        queuedGuest = null
         Log.i(TAG, "capture: start requested")
         startWait.press()
         panel.render(snapshot())
@@ -1073,10 +1158,17 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             Log.i(TAG, "capture: waiting for join")
             return
         }
-        val local = settings.recordLocalDataset
+        val guest = queuedGuest
+        if (guest != null && guest.server != guestServer()) {
+            queuedGuest = null
+            message = "Server or account changed. Start again."
+            return
+        }
+        // Never leave a parallel raw YUV dataset for a code-protected guest.
+        val local = settings.recordLocalDataset && guest?.guest == null
         var client: ScanServerClient? = null
         when (val parsed = choice().parsed) {
-            is ServerAddress.Parsed.Ok -> client = ScanServerClient(parsed.baseUrl, http)
+            is ServerAddress.Parsed.Ok -> client = ScanServerClient(parsed.baseUrl, http, guest)
             is ServerAddress.Parsed.Refused -> {
                 message = parsed.reason
                 return
@@ -1120,7 +1212,17 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 message = "Server or account changed. Press Start to review again."
                 return
             }
-            if (offer == null && consent.isGranted(server, SentAs(server, identity.first, identity.second).consentAccount)) {
+            if (guest == null && identity.first == null && identity.second == null) {
+                if (server != guestServer()) {
+                    message = "Check the server for your account, or sign out before a guest scan."
+                } else {
+                    guestAttempt++
+                    panel.openGuest(server, false)
+                }
+                return
+            }
+            val principal = guest ?: SentAs(server, identity.first, identity.second)
+            if (offer == null && consent.isGranted(server, principal.consentAccount)) {
                 val mapped = trackedPlanes()
                 val question = RoomOffer(server, identity, epochs.current(), mapped, room.recovery, room::freezeMesh)
                 roomQuestion = question
@@ -1159,7 +1261,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 message = start.reason
                 return
             }
-            is ScanStarts.Start.Started -> Unit
+            is ScanStarts.Start.Started -> {
+                activeGuest = guest?.takeIf { it.guest != null }
+                queuedGuest = null
+            }
         }
         if (client != null) {
             val refused = capture.start(upload = true, datasetDir = datasetDir)
@@ -1293,7 +1398,14 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     /** The consent page's answer. Allow grants the server and account the page showed, then starts: Start asks again if either changed. */
     override fun onConsent(allowed: Boolean) {
         if (identify.answered(allowed)) return
+        if (queuedGuest?.let { it.server != guestServer() } == true) {
+            starts.answer(false)
+            queuedGuest = null
+            message = "Server or account changed. Start again."
+            return
+        }
         val asked = starts.answer(allowed) ?: return
+        if (!allowed) queuedGuest = null
         if (allowed && !consent.isGranted(asked.server, asked.account)) {
             message = "Check headset storage. No photos sent."
             return
@@ -1315,7 +1427,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
      * being opened. A local dataset stays on the headset: nothing of it was sent.
      */
     override fun onWithdraw() {
-        if (!starts.mayWithdraw(roomUser())) return
+        if (!starts.mayWithdraw(captureOwner())) return
         resetBoxes(-1)
         captureDestination = null
         roomQuestion = null
@@ -2377,10 +2489,12 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         )
     }
 
+    private val GUEST_UNAVAILABLE = "No matching walk. Check the code, headset and server."
     private var nextRecoveryCheckMs = 0L
 
     private fun snapshot(): ControlPanel.Snapshot {
-        if (starts.hideReviewIfNeeded(::roomUser)) {
+        if (activeGuest?.let { it.server != guestServer() } == true) activeGuest = null
+        if (starts.hideReviewIfNeeded(::captureOwner)) {
             // Sign-out can arrive on the uploader thread. Apply the transition once on the UI thread,
             // before reading live tags or building any panel. Never withdraw or delete a saved scan.
             startWait.cancel()
@@ -2443,7 +2557,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             withdrawals.resume()
         }
         val found = view.scanServer
-        val withdrawal = withdrawals.view(roomUser() ?: choice().baseUrl?.let { SentAs(it.toString(), null) })
+        val withdrawal = withdrawals.view(captureOwner() ?: choice().baseUrl?.let { SentAs(it.toString(), null) })
         val upload = uploader.status()
         settings.diagnostics?.observe(
             camera = c.cameraError,
@@ -2458,7 +2572,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 capture = c,
                 upload = upload,
                 serverAddress = settings.serverAddress,
-                recordLocalDataset = settings.recordLocalDataset,
+                recordLocalDataset = settings.recordLocalDataset && queuedGuest?.guest == null && activeGuest == null,
                 session = settings.session,
                 signInWaiting = signIn.waiting(),
                 cameraSize = capture.calibration?.let { "${it.streamWidth}×${it.streamHeight}" },
@@ -2477,6 +2591,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 portalRefused = found != null && portal.refuses(found),
                 withdrawal = withdrawal,
                 consentServer = starts.asking?.server,
+                guestRecovery = queuedGuest?.guest != null,
                 identifyServer = identify.askingServer,
                 signInExchanging = signIn.exchanging(),
                 signInHeld = signIn.holding(),

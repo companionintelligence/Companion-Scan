@@ -114,6 +114,9 @@ class ScanConsent(
             ),
         )
 
+        internal val GUEST_WORDS = WORDS.copy(details = WORDS.details.dropLast(1) +
+            "Unsent photos stay encrypted here. Use your private code to retry or withdraw. Earlier scans stay on your server until deleted.")
+
         /**
          * Asked the first time an object is pinched during a walk, apart from [WORDS]: the walk's yes covers its photos,
          * not a second use of them by a vision model. Bump [IDENTIFY_VERSION] when the words change.

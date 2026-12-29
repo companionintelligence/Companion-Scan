@@ -1,5 +1,7 @@
 package com.companionintelligence.scan.quest
 
+import com.companionintelligence.scan.quest.auth.GuestKey
+
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
@@ -90,6 +92,8 @@ class ControlPanel(
         /** Use browser: the Scan server's own sign-in in the system browser, for a server the Portal's sign-in does not reach. */
         fun onBrowserSignIn()
         fun onJoinRoom(code: String) {}
+        fun onOpenGuestRecovery() {}
+        fun onGuestChoice(server: String, code: String?, recover: Boolean) {}
         fun onCancelJoin() {}
         fun onLeaveRoom() {}
         fun onOpenPairing()
@@ -337,7 +341,7 @@ class ControlPanel(
     data class Consent(val title: String, val body: String)
 
     /** The panel's pages; internal so that the screenshot test can open each. */
-    internal enum class Page { MAIN, SETTINGS, CONTROLS, DETAILS, SCENE, COMPANION, EDIT, ACCOUNT, PAIR, JOIN, CONSENT, ROOM, SAVE_SYNC, LICENCES }
+    internal enum class Page { MAIN, SETTINGS, CONTROLS, DETAILS, SCENE, COMPANION, EDIT, ACCOUNT, PAIR, JOIN, GUEST, CONSENT, ROOM, SAVE_SYNC, LICENCES }
 
     /**
      * The account page's views that change with the sign-in. Each button keeps its own column, so no column changes what
@@ -401,6 +405,8 @@ class ControlPanel(
     private var settingsScroll: ScrollView? = null
     private var settingsPair: PanelButton? = null
     private var settingsJoin: PanelButton? = null
+    private var guestPage: GuestPage? = null
+    private var recoverGuest: PanelButton? = null
     private var joinPage: JoinPage? = null
     private var panelRoot: LinearLayout? = null
     private var panelFill: WristGlass? = null
@@ -593,6 +599,7 @@ class ControlPanel(
             Page.EDIT to EditPage(ui).also { editPage = it }.root,
             Page.ACCOUNT to accountPage(ui),
             Page.PAIR to pairingPage(ui, settings),
+            Page.GUEST to GuestPage(ui, settings).also { guestPage = it }.root,
             Page.JOIN to JoinPage(ui).also { joinPage = it }.root,
             Page.CONSENT to consentPage(ui),
             Page.ROOM to roomPage(ui),
@@ -825,6 +832,10 @@ class ControlPanel(
         settingsAccount?.set(if (offerPhone) "Sign in by phone" else PanelStatus.SIGNED_IN_TITLE, PanelIcon.ACCOUNT, ButtonFill.NORMAL)
         settingsPair?.visibility = if (s.account.offerSignOut) View.GONE else View.VISIBLE
         settingsPair?.isEnabled = s.canOpenPairing
+        recoverGuest?.apply {
+            visibility = if (s.account.offerSignOut) View.GONE else View.VISIBLE
+            isEnabled = s.account.canChange && !s.finishingSignIn && !s.findingServer
+        }
         settingsJoin?.apply {
             visibility = if (s.account.offerSignOut) View.VISIBLE else View.GONE
             isEnabled = s.account.canChange && !s.finishingSignIn && !s.findingServer
@@ -859,6 +870,7 @@ class ControlPanel(
         if (page == Page.COMPANION && p != page) companionPage?.reset()
         if (page == Page.SCENE && p != page) scenePage?.reset()
         if (page == Page.EDIT && p != page) editPage?.reset()
+        if (page == Page.GUEST && p != page) guestPage?.erase()
         if (page == Page.JOIN && p != page) {
             joinPage?.erase()
             actions.onCancelJoin()
@@ -940,6 +952,7 @@ class ControlPanel(
                 WebPairing.Step.MATCH -> Status("3 OF 3", Tone.OK)
                 else -> Status("SIGN IN", Tone.BUSY)
             }
+            Page.GUEST -> Status("SIGNED OUT", Tone.IDLE)
             Page.SAVE_SYNC -> Status("PAUSED", Tone.BUSY)
             Page.CONTROLS -> Status("PRACTICE", Tone.IDLE)
             Page.ROOM -> {
@@ -972,6 +985,7 @@ class ControlPanel(
                 else -> "Sign in to Companion Scan"
             }
             Page.CONSENT -> s?.consent?.title ?: ScanConsent.WORDS.title
+            Page.GUEST -> "Guest scan"
             Page.JOIN -> "Join room from phone"
             Page.ROOM -> "Before you scan"
             Page.SAVE_SYNC -> "Finish your scan"
@@ -982,7 +996,7 @@ class ControlPanel(
             Page.MAIN, Page.SCENE, Page.EDIT -> PanelIcon.APP
             Page.SETTINGS, Page.CONTROLS -> PanelIcon.SETTINGS
             Page.DETAILS, Page.LICENCES -> PanelIcon.DETAILS
-            Page.ACCOUNT, Page.PAIR, Page.JOIN -> PanelIcon.ACCOUNT
+            Page.ACCOUNT, Page.PAIR, Page.JOIN, Page.GUEST -> PanelIcon.ACCOUNT
             // Unity's consent page has the keyframes icon: it asks about the frames.
             Page.CONSENT, Page.ROOM, Page.SAVE_SYNC -> PanelIcon.KEYFRAMES
         }
@@ -2372,6 +2386,23 @@ class ControlPanel(
         }.also { settingsJoin = it }
         column.addView(ui.grid(account to GridRow.Cell(0), pair to GridRow.Cell(1), join to GridRow.Cell(1), columns = 2),
             ui.rowParams(Dimen.SMALL, top = Dimen.NOTICE_GAP))
+        val serverTitle = ui.section("Scan server")
+        fun revealServer() { settingsScroll?.scrollTo(0, serverTitle.top) }
+        // A rejected edit leaves the saved destination in use. Keep that line visible alongside the reason.
+        val error = ui.text("", Type.SMALL, Theme.CAUTION_TEXT).apply {
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        column.addView(ui.button("Recover guest scan", PanelIcon.KEYFRAMES) {
+            if (page != Page.SETTINGS) return@button
+            if (ServerAddress.parse(settings.serverAddress) !is ServerAddress.Parsed.Ok) {
+                error.text = "Save the original server address before recovering a guest scan."
+                error.visibility = View.VISIBLE
+                revealServer()
+            } else {
+                actions.onOpenGuestRecovery()
+            }
+        }.also { recoverGuest = it }, ui.rowParams(Dimen.SMALL, top = Dimen.NOTICE_GAP))
         column.addView(ui.section("Menu wrist"))
         wristButtons = Hand.entries.map { choice ->
             choice to ui.button(wristLabel(choice), PanelIcon.SETTINGS) {
@@ -2385,15 +2416,8 @@ class ControlPanel(
             ui.rowParams(Dimen.SMALL, top = Dimen.NOTICE_GAP))
         wristHint = ui.text("", Type.SMALL, Theme.BODY).also { column.addView(it) }
         renderWrist(settings.panelWrist, settings.stylus.hand)
-        val serverTitle = ui.section("Scan server")
         column.addView(serverTitle)
-        fun revealServer() { settingsScroll?.scrollTo(0, serverTitle.top) }
         val address = ui.field(settings.serverAddress, "https://scan.example.org")
-        // A rejected edit leaves the saved destination in use. Keep that line visible alongside the reason.
-        val error = ui.text("", Type.SMALL, Theme.CAUTION_TEXT).apply {
-            visibility = View.GONE
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }
         address.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -2642,6 +2666,126 @@ class ControlPanel(
     }
 
     /** Separate from account pairing. The number is never copied into a snapshot or saved by Android. */
+    internal fun openGuest(server: String, recover: Boolean) {
+        guestPage?.open(server, recover)
+        show(Page.GUEST)
+    }
+
+    internal fun guestError(reason: String) {
+        if (page == Page.GUEST) guestPage?.error(reason)
+    }
+
+    /** No saved instance state, auto-fill, scan history, or automatic recovery from Settings. */
+    private inner class GuestPage(ui: Ui, private val settings: AppSettings) {
+        private var address = ""
+        private var recovery = false
+        private var generated: String? = null
+        private val heading = ui.section("Protect this upload", first = true)
+        private val explanation = ui.text("", Type.BODY, Theme.TITLE)
+        private val digits = ui.text("", Type.CODE_BESIDE, Theme.TITLE, bold = true).apply {
+            gravity = Gravity.CENTER
+            typeface = Typeface.MONOSPACE
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        private val field = ui.field("", "12-digit recovery code").apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            filters = arrayOf(android.text.InputFilter.LengthFilter(GuestKey.LENGTH))
+        }
+        private val server = ui.text("", Type.SMALL, Theme.BODY)
+        private val notice = ui.text("", Type.SMALL, Theme.BODY)
+        private val back = ui.button("Back", PanelIcon.BACK) {
+            if (page == Page.GUEST) show(if (recovery) Page.SETTINGS else Page.MAIN)
+        }
+        private val live = ui.button("Live only", PanelIcon.CAMERA) {
+            if (page == Page.GUEST && !recovery) actions.onGuestChoice(address, null, false)
+        }
+        private val submit = ui.button("Get code", PanelIcon.CHECK, ButtonFill.PRIMARY) {
+            if (page == Page.GUEST) choose()
+        }
+        private val buttons = ui.grid(back to GridRow.Cell(0), live to GridRow.Cell(1), submit to GridRow.Cell(2))
+        val root = ui.scrollPage(LinearLayout(ui.context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(heading)
+            addView(explanation)
+            addView(digits, ui.rowParams(Dimen.SMALL, top = Dimen.GAP))
+            addView(field, ui.rowParams(Dimen.SMALL, top = Dimen.GAP))
+            addView(notice, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = ui.px(Dimen.GAP) })
+            addView(ui.section("Scan server"))
+            addView(server)
+        }, buttons)
+
+        fun erase() {
+            generated = null
+            address = ""
+            field.text.clear()
+            field.clearFocus()
+            set(digits, "")
+            set(server, "")
+            set(notice, "")
+        }
+
+        fun error(reason: String) {
+            set(notice, reason)
+            live.isEnabled = true
+            submit.isEnabled = true
+        }
+
+        fun open(url: String, recover: Boolean) {
+            erase()
+            recovery = recover
+            address = url
+            set(heading, if (recover) "Recover your upload" else "Protect this upload")
+            set(server, address)
+            buttons.columns = if (recover) 2 else 3
+            buttons.place(submit, if (recover) 1 else 2)
+            field.visibility = if (recover) View.VISIBLE else View.GONE
+            digits.visibility = View.GONE
+            live.visibility = if (recover) View.GONE else View.VISIBLE
+            submit.set(if (recover) "Recover" else "Get code", PanelIcon.CHECK, ButtonFill.PRIMARY)
+            val raw = !recover && settings.recordLocalDataset
+            live.set(if (raw) "Raw + live" else "Live only", PanelIcon.CAMERA, ButtonFill.NORMAL)
+            set(explanation, when {
+                recover -> "Enter the private code from this headset. Use the original server and stay signed out."
+                raw -> "Raw + live saves a separate unencrypted dataset. Get code skips that copy and encrypts pending photos for recovery."
+                else -> "Use a server that accepts guest scans. Get a code to keep pending photos encrypted here until saved or withdrawn."
+            })
+            error(when {
+                recover -> "Choose Retry save after recovery. Pending withdrawals will resume."
+                raw -> "Raw + live skips recovery. Stop casting before showing a code."
+                else -> "Live only skips recovery. Stop casting before showing a code."
+            })
+        }
+
+        private fun choose() {
+            if (!recovery && generated == null) {
+                val code = GuestKey.newCode()
+                generated = code
+                digits.visibility = View.VISIBLE
+                set(heading, "Keep this code private")
+                set(digits, code.chunked(4).joinToString("  "))
+                set(explanation, "Write down this code privately before you start. Anyone with it on this headset can retry or withdraw this walk.")
+                set(notice, "If interrupted, use Settings → Recover guest scan on this server.")
+                submit.set("I saved it", PanelIcon.CHECK, ButtonFill.PRIMARY)
+                return
+            }
+            val code = generated ?: field.text.toString()
+            if (code.length != GuestKey.LENGTH || !code.all { it in '0'..'9' }) {
+                set(notice, "Enter all 12 digits.")
+                return
+            }
+            field.text.clear()
+            field.clearFocus()
+            live.isEnabled = false
+            submit.isEnabled = false
+            set(notice, "Checking headset storage…")
+            actions.onGuestChoice(address, code, recovery)
+        }
+    }
+
     private inner class JoinPage(ui: Ui) {
         private val explanation = ui.text("", Type.BODY, Theme.TITLE)
         private val code = ui.field("", "8-digit room code").apply {
