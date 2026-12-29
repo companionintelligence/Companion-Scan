@@ -180,7 +180,20 @@ export interface CaptureRecord {
   sessionId: string
   /** Matches WorldDetection.captureIndex — the existing capture<->detection link */
   captureIndex: number
+  /**
+   * The frame's time on the camera's own clock (CaptureResult.timestamp): milliseconds since the page started for 8th
+   * Wall and WebXR, seconds on the device's monotonic clock in the phone apps (NativeFrame.timestamp in
+   * src/ar/native-bridge.ts). It orders one walk's frames and tells one record from another (src/shared/capture-index.ts).
+   * It is not a date, so nothing compares it with Date.now(). A frame's age is read from `capturedAt`.
+   */
   timestamp: number
+  /**
+   * When the frame was stored, in milliseconds on the wall clock (Date.now()), as the keyframe meta's `capturedAt`
+   * (src/capture/keyframes.ts). The retention budget ages frames by it. Absent on a record from a build that stored
+   * none. The budget stamps such a record, or one stored later than the clock now says, the first time it finds it
+   * holding a frame (see evictCaptures).
+   */
+  capturedAt?: number
   pose: CaptureResult['pose']
   blob: Blob | null
   /** Recorded at write time so the byte budget still sums after `blob` is gone */
@@ -260,6 +273,20 @@ export const MAX_CAPTURE_ITEMS = 512            // delete whole records past thi
  * reached: dropping a frame whose inference has not resolved is the original bug.
  */
 const EVICT_RANK: Record<CaptureStatus, number> = { inferred: 0, failed: 1, pending: 2 }
+
+/** The wall-clock time a frame was stored at (`capturedAt`), or null where the record holds no usable one. */
+function storedTime(rec: CaptureRecord): number | null {
+  return typeof rec.capturedAt === 'number' && Number.isFinite(rec.capturedAt) ? rec.capturedAt : null
+}
+
+/**
+ * Oldest stored first. By `capturedAt`, with a record from a build that recorded none before every record that has
+ * one, then by `timestamp`, which orders the frames of one walk. `timestamp` alone is no order across walks: each page
+ * and each app start begins its camera's clock again.
+ */
+function storedOrder(a: CaptureRecord, b: CaptureRecord): number {
+  return (storedTime(a) ?? 0) - (storedTime(b) ?? 0) || a.timestamp - b.timestamp
+}
 
 /**
  * A session renamed from one server id to another. It travels on the erase
@@ -1264,6 +1291,7 @@ export class DetectionStore {
       sessionId: this.ensureLiveSession(),
       captureIndex: input.captureIndex,
       timestamp: input.timestamp,
+      capturedAt: Date.now(),
       pose: input.pose,
       blob: input.blob,
       byteSize: input.blob.size,
@@ -1356,7 +1384,7 @@ export class DetectionStore {
     if (!this.db) return
     try {
       const records = await idbGetAll<CaptureRecord>(this.db, CAPTURES_STORE)
-      records.sort((a, b) => a.timestamp - b.timestamp)
+      records.sort(storedOrder)
       for (const rec of records) {
         // An erase that started or finished while this read was in flight has its rows going, or gone.
         // A frame from before that must not come back.
@@ -1431,13 +1459,28 @@ export class DetectionStore {
     const evictable = (): CaptureRecord[] =>
       [...this._captures.values()]
         .filter((r) => r.status !== 'pending')
-        .sort((a, b) => EVICT_RANK[a.status] - EVICT_RANK[b.status] || a.timestamp - b.timestamp)
+        .sort((a, b) => EVICT_RANK[a.status] - EVICT_RANK[b.status] || storedOrder(a, b))
 
-    // Age — a frame this old is not plausibly going to be re-inferred
+    // Age — a frame this old is not plausibly going to be re-inferred. It is aged by the wall-clock time it was stored
+    // at, never by `timestamp`, which is the camera's clock. A frame from a build that recorded no such time is given
+    // one, on disk too, so its seven days start now and a reload does not start them again. It was stored before every
+    // frame that has a time, so it is given a moment before the earliest of theirs within the last seven days, or this
+    // pass's time if that is earlier. The byte and item budgets then still release it first (storedOrder) rather than
+    // the photo that was just taken. A time from before the seven days is left out, so one frame stored by a clock
+    // that read far behind does not take the older frames' pictures with it. A frame stored "later" than now, by a
+    // clock that has since been set back, is given this pass's time: kept by its own, it could outlive the limit by as
+    // long as the clock was ahead.
+    let unrecordedAt = now
+    for (const rec of this._captures.values()) {
+      const at = storedTime(rec)
+      if (at !== null && at <= now && now - at <= MAX_CAPTURE_AGE_MS) unrecordedAt = Math.min(unrecordedAt, at - 1)
+    }
     for (const rec of evictable()) {
-      if (rec.blob && now - rec.timestamp > MAX_CAPTURE_AGE_MS) {
-        await this.discardFrame(rec.captureId, 'budget')
-      }
+      if (!rec.blob) continue
+      const at = storedTime(rec)
+      if (at === null) await this.stampCapturedAt(rec.captureId, unrecordedAt)
+      else if (at > now) await this.stampCapturedAt(rec.captureId, now)
+      else if (now - at > MAX_CAPTURE_AGE_MS) await this.discardFrame(rec.captureId, 'budget')
     }
 
     // Bytes — release oldest inferred frames until back under budget. The total is read again
@@ -1492,6 +1535,23 @@ export class DetectionStore {
       return false
     }
     return true
+  }
+
+  /**
+   * Give a frame with no usable stored time, or one later than `at`, the time `at`, in memory and on disk, so the age
+   * budget has something to count from. A refused write leaves the record as it was.
+   */
+  private async stampCapturedAt(captureId: string, at: number): Promise<void> {
+    const record = this._captures.get(captureId)
+    if (!record) return
+    const held = storedTime(record)
+    if (held !== null && held <= at) return
+    const before = record.capturedAt
+    record.capturedAt = at
+    if (!(await this.persistCapture(record))) {
+      if (before === undefined) delete record.capturedAt
+      else record.capturedAt = before
+    }
   }
 
   /**
