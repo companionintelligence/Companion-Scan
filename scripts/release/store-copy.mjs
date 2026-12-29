@@ -29,6 +29,10 @@ const channels = {
 // (docs/operations/DEPLOY.md). So "self-hosted" is the only hosting word a listing may use.
 export const HOSTED_OFFER = /(?<!\bself-)\bhost(?:s|ed|ing)?\b|\b(?:our|managed|cloud) (?:Scan )?servers?\b/i
 
+// What no store field may hold: an address, a test host, a password or the word draft, a tab or a carriage return.
+// scripts/release/release-plan.mjs holds a release's Play and App Store text to the same rule.
+export const PRIVATE_TEXT = /@|https?:\/\/|demo-[12]|\.ts\.net|localhost|\b(?:password|draft)\b|\r|\t/i
+
 export function reviewFields(listings) {
   assert.deepEqual(Object.keys(listings).sort(), Object.keys(channels).sort(), 'Unexpected listing set')
   const checks = []
@@ -39,7 +43,7 @@ export function reviewFields(listings) {
       const text = fields[field]
       const path = channel + '/' + field + '.txt'
       assert(typeof text === 'string' && text.trim() && text.trim() === text, path)
-      assert.doesNotMatch(text, /@|https?:\/\/|demo-[12]|\.ts\.net|localhost|\b(?:password|draft)\b|\r|\t/i, path)
+      assert.doesNotMatch(text, PRIVATE_TEXT, path)
       assert.doesNotMatch(text, HOSTED_OFFER, path + ' offers a hosted server')
       if (!['description', 'releaseNotes'].includes(field)) assert.doesNotMatch(text, /\n/, path)
       if (channel === 'apple_app_store' && field === 'keywords') {
