@@ -3,6 +3,7 @@ package com.companionintelligence.scan.quest.upload
 import com.companionintelligence.scan.quest.auth.SentAs
 import com.companionintelligence.scan.quest.scene.RoomPlane
 import com.companionintelligence.scan.quest.scene.SceneAnchor
+import com.companionintelligence.scan.quest.scene.rescanCommand
 import com.companionintelligence.scan.quest.vision.NanoDet
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -104,12 +105,14 @@ internal class LiveCompanion(authenticated: OkHttpClient) {
         internal fun summary(question: String, anchors: List<SceneAnchor>, tracking: Boolean,
                              photos: Int, planes: List<RoomPlane>?, history: List<CompanionTurn> = emptyList()): JsonObject {
             require(question.isNotBlank() && question.length <= 240)
+            require(rescanCommand(question) == null) { "Rescan commands stay on the headset" }
             val buckets = if (tracking) anchors.groupBy { NanoDet.knownKind(it.label) ?: "object" } else emptyMap()
             return buildJsonObject {
                 put("question", question)
                 if (history.isNotEmpty()) put("history", buildJsonArray {
                     for (turn in history.takeLast(2)) {
                         require(turn.question.isNotBlank() && turn.question.length <= 240)
+                        require(rescanCommand(turn.question) == null)
                         require(turn.answer.isNotBlank() && turn.answer.length <= 1000)
                         add(buildJsonObject { put("role", "user"); put("content", turn.question) })
                         add(buildJsonObject { put("role", "assistant"); put("content", turn.answer) })

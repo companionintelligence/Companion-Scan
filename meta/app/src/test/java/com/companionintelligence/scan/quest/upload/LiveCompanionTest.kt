@@ -26,6 +26,19 @@ class LiveCompanionTest {
     private val floor = RoomPlane(991L, "Floor", listOf(Vec3.Y))
 
     @Test
+    fun localCommandsNeverEnterTheRequestOrItsHistory() {
+        for (local in listOf("Rescan selected", "Rescan status", "Stop guiding", "Rescan my private nickname",
+            "Rescan: my fixture-label", "Rescan, please, my fixture-label", "Rescan:my fixture-label",
+            "Could you please re-scan the private nickname?", "Did we get my private nickname yet?",
+            "Can you please rescan this wall?", "How about now?", "Stop guide", "Stop guiding me")) {
+            assertTrue(runCatching { LiveCompanion.summary(local, emptyList(), true, 1, null) }.isFailure)
+            assertTrue(runCatching {
+                LiveCompanion.summary("Count chairs", emptyList(), true, 1, null, listOf(CompanionTurn(local, "Private")))
+            }.isFailure)
+        }
+    }
+
+    @Test
     fun onlyTwoCompletePairsStayWithinTheCurrentOwnerCaptureAndOrigin() {
         val memory = CompanionHistory()
         val owner = SentAs("https://scan.example", "owner@example.org")

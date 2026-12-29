@@ -13,6 +13,7 @@ interface Options {
   clear(): void
   onGap?(): void
   guide(): void
+  guiding?(): boolean
   labels(): string[]
   reader: ReturnType<typeof localReader>
   focus: WalkFocus
@@ -47,6 +48,7 @@ export function connectConversation(host: HTMLElement, opts: Options) {
   let listening: AbortController | undefined
   let dictate: Awaited<ReturnType<typeof installedDictation>> = null
   let pending = ''
+  let waiting = false
   let draft = ''
   let notice = ''
   let reply: SceneReply | undefined
@@ -123,6 +125,7 @@ export function connectConversation(host: HTMLElement, opts: Options) {
   }
   async function send(question: string) {
     pending = question
+    waiting = false
     draft = ''
     const request = ++generation
     try { await opts.ask(question) } finally {
@@ -149,6 +152,15 @@ export function connectConversation(host: HTMLElement, opts: Options) {
       case 'chat-read': if (reply) opts.reader.read(reply.answer); return
       case 'chat-find': if (find && opts.labels().includes(find)) camera?.('find:' + find); return
       case 'chat-guide': return camera?.('guide')
+      case 'chat-rescan': return void send('Rescan this one')
+      case 'chat-check': return void send('Did you get it?')
+      case 'chat-retry-pin':
+      case 'chat-aim-help':
+        if (mode === 'reply' && reply?.local && opts.guiding?.() && !pending && !listening && !draft) {
+          if (action === 'chat-retry-pin' && reply.guidePrompt === 'retry') void send('Rescan it')
+          if (action === 'chat-aim-help' && reply.guidePrompt === 'help') void send('Rescan help')
+        }
+        return
       case 'chat-ready': return void send('Am I ready to save?')
       case 'chat-change': return void send('What changed since my last question?')
       case 'chat-overview': return void send('What can you tell me about this space from my scan? What should I check next?')
@@ -168,7 +180,7 @@ export function connectConversation(host: HTMLElement, opts: Options) {
     const mic = { action: 'chat-mic', label: 'Dictate' } as const
     const more = { action: 'chat-again', label: 'Questions' } as const
     if (listening || pending) {
-      title = listening ? 'Listening on this device' : 'Thinking…'
+      title = listening ? 'Listening on this device' : waiting ? 'Waiting for Companion…' : 'Thinking…'
       text = pending || 'Pause when you’re done. Review your words before sending.'
       choices.push({ action: 'chat-stop', label: listening ? 'Cancel dictation' : 'Stop response' })
     } else if (draft) {
@@ -195,6 +207,7 @@ export function connectConversation(host: HTMLElement, opts: Options) {
       if (selected) choices.push({ action: 'chat-selected', label: 'Selected' })
       if (held) choices.push({ action: 'chat-held', label: 'Held' })
       tools.push(more)
+      if (opts.guiding && (selected || lookingAt)) tools.push({ action: 'chat-rescan', label: 'Rescan' })
       if (held) tools.push({ action: 'chat-release', label: 'Release' })
       else if (target) tools.push({ action: 'chat-hold', label: 'I’m holding it' })
     } else if (mode === 'reply' && reply) {
@@ -207,6 +220,8 @@ export function connectConversation(host: HTMLElement, opts: Options) {
       if (target) choices.push({ action: 'chat-find', label: 'Find ' + target })
       else if (reply.actions?.some(a => a.id === 'guide')) choices.push({ action: 'chat-guide', label: 'Guide rescan' })
       if (!reply.local) choices.push({ action: 'chat-follow', label: 'More detail' })
+      else if (reply.guidePrompt && opts.guiding?.()) choices.push(reply.guidePrompt === 'retry'
+        ? { action: 'chat-retry-pin', label: 'Rescan it' } : { action: 'chat-aim-help', label: 'Help aiming' })
       if (opts.reader.playing()) choices.push({ action: 'chat-stop', label: 'Stop reading' })
       else if (opts.reader.available()) choices.push({ action: 'chat-read', label: 'Read aloud' })
       tools.push(more)
@@ -215,7 +230,7 @@ export function connectConversation(host: HTMLElement, opts: Options) {
       title = dictate ? 'Dictation on device · Review before sending' : 'Choose a question · No local dictation'
       text = 'Hub questions include recent chat and a scan summary. No photos or audio go with your question.'
       choices.push({ action: 'chat-overview', label: 'What’s here?' }, { action: 'chat-focus', label: 'My view' },
-        { action: 'chat-ready', label: 'Check scan' })
+        opts.guiding?.() ? { action: 'chat-check', label: 'Got it?' } : { action: 'chat-ready', label: 'Check scan' })
       if (reply) tools.push({ action: 'chat-change', label: 'What changed?' })
       if (dictate) tools.push(mic)
       if (reply) tools.push({ action: 'chat-clear', label: 'Clear chat' })
@@ -238,6 +253,14 @@ export function connectConversation(host: HTMLElement, opts: Options) {
     open, close, reset, press, read, show, available: opts.available,
     select: opts.focus.select, observeHands: opts.focus.observeHands,
     trackingLost() { opts.focus.trackingLost(); opts.onGap?.() },
+    waiting() { if (active && pending) { waiting = true; revision++ } },
+    timeout(message: string) {
+      if (!active || !pending) return
+      generation++
+      pending = ''
+      notice = message
+      revision++
+    },
     error(message: string) { notice = message },
     destroy() { reset(); if (sessions.get(host) === binding) sessions.delete(host) },
   }

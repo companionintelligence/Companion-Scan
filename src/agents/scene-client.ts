@@ -7,6 +7,7 @@ import { squeezeText } from '../shared/tag-limits.ts'
 import type { SceneReply, SceneTurn } from './scene-companion.ts'
 import { sightingCards } from './scene-evidence.ts'
 import { readWhoAmI } from '../ui/account-chip.ts'
+import type { RescanIntent, RescanResponse } from '../capture/rescan-conversation.ts'
 
 type Planes = { floors: number; walls: number; ceilings: number }
 const bounded = (n: number) => Number.isFinite(n) ? Math.min(100_000, Math.max(0, Math.trunc(n))) : 0
@@ -71,6 +72,8 @@ function captureAtSend({ epoch, poseAgeMs, acceptedPhotos, lastAcceptedAgeMs, ta
 
 export type WalkTarget = {
   live: ReturnType<typeof summarizeWalk>
+  rescan?: (intent: RescanIntent) => RescanResponse
+  guiding?: boolean
   capture?: CaptureDiagnostic
   /** Fresh at the time of the question. Held is a user declaration, never a guess. */
   spatial?: { lookingAt?: string; selected?: string; held?: string }
@@ -151,9 +154,61 @@ function reviewWalk({ live, unplaced = 0 }: WalkTarget): SceneReply {
 /** Keep direct camera commands, including any private names, out of chat history. */
 function walkCommand(target: WalkTarget, question: string): SceneReply | null {
   const { live, walkLabels } = target
-  const request = squeezeText(question).toLowerCase().replace(/^(?:(?:can|could|would) you )?(?:please )?/, '')
+  const request = squeezeText(question).toLowerCase().replace(/^(?:(?:please|(?:can|could|would) you)[,.:]?\s+)+/, '')
   const command = removeRequestEnding(request)
   const result = { local: true, source: 'On this device' }
+  // Interpret follow-ups on the device, even when the Hub is offline. Never put
+  // private tag names, the pointed patch or a command callback in chat history.
+  if (target.rescan) {
+    const rescanHere = target.rescan
+    const local = (intent: RescanIntent) => ({ ...result, ...rescanHere(intent) })
+    // A sighting, projected box or photo is never a pair of measured edges.
+    // Leave calculations with explicit quantities to the units-aware solver.
+    const quantity = /\d\s*(?:(?:mm|cm|m|inches|inch|ft|feet|foot|(?:milli|centi)?met(?:er|re)s?)\b|in\b(?! (?:the|this|that|my)\b)|['"′″])/.test(command)
+    if (!quantity && /^(?:how wide (?:is|was) |what(?:'s|’s| is) the width of )/.test(command)) {
+      return { ...result, answer: 'I can’t verify the width from a tag or photo. Show both outside edges, then measure between them. If several tags match, use Things → More → Rescan this one.',
+        actions: [{ id:'things', label:actions.things }] }
+    }
+    if (!quantity && /^(?:can|will|would|does) .+ fit (?:in|through|past|into)\b/.test(command)) {
+      return { ...result, answer: 'I can’t confirm a fit. Measure the widest part in the intended orientation and the narrowest clear opening. A width comparison alone can’t verify the path.' }
+    }
+    if (/^(?:stop guiding(?: me)?|(?:stop|dismiss|cancel|close) (?:the )?(?:guide|rescan))$/.test(command))
+      return local({ action: 'stop' })
+    // "It" belongs to the guide across turns, even when a different tag
+    // moves into the centre. Only an explicit new selection can replace it.
+    if (/^(?:re[- ]?scan (?:it|the same (?:spot|one|tag|object))(?: again)?|try the same (?:spot|one) again|retry (?:the )?rescan)$/.test(command) ||
+        (target.guiding && /^(?:try (?:it |that )?again|check (?:it |that )?again|one more time)$/.test(command)))
+      return local({ action: 'retry' })
+    if (command === 'rescan help' || (target.guiding &&
+        /^(?:why|why not|why (?:isn['’]t it|is it not) (?:confirmed|verified|working)|where (?:do|should) i (?:point|aim|look)(?: (?:the )?camera| now)?|what (?:am i|are we) missing|what do you still need|how (?:do|can) i (?:fix this|try again|help))$/.test(command)))
+      return local({ action: 'help' })
+    if (target.guiding && (command === removeRequestEnding(GUIDE_QUESTION.toLowerCase()) ||
+        /^(?:what should i (?:re)?scan next|what next|what should i do next|what do i (?:need to )?rescan)$/.test(command)))
+      return local({ action: 'next' })
+    const skip = /^skip(?: (?:this|that|the))?(?: (.+))?$/.exec(command)
+    if (skip) {
+      const name = /^(spot|target|one)$/.test(skip[1] ?? '') ? undefined : skip[1]
+      return local({ action: 'skip', name, pointed: !!name && /^skip (?:this|that) /.test(command) })
+    }
+    if (/^(?:next (?:spot|target)|show me the next spot)$/.test(command)) return local({ action: 'next' })
+    if (/^(?:did (?:you|we) (?:get|capture|verify) (?:it|that|this one)|is (?:it|that) (?:done|verified|enough)|did that work|how about now|what about now|rescan status|what (?:else )?do you need)(?: yet| now)?$/.test(command))
+      return local({ action: 'status', pointed: command !== 'did that work' && /\b(?:this|that)\b/.test(command) })
+    const status = /^(?:did (?:you|we) (?:get|capture|verify) (?:the |that |this |my )?(.+?)|is (?:the |that |this |my )?(.+?) (?:verified|confirmed))(?: yet| now)?$/.exec(command)
+    if (status) return local({ action: 'status', name: status[1] ?? status[2], pointed: /\b(?:this|that)\b/.test(command) })
+    const rescan = /^(?:help me |guide me (?:to |through )?)?(?:re[- ]?scan|check again|take another look at)(?:[,.:]\s*|\s+)(?:please[,.:]?\s+)?(.+)$/.exec(command)
+    if (rescan && rescan[1] !== 'next') {
+      const what = rescan[1]!
+      if (/^(?:the )?selected(?: one| tag| object)?$/.test(what)) return local({ action: 'pin', point: 'selection' })
+      if (/^(?:what i(?:’m|'m| am) (?:looking|pointing) at|the one in (?:the )?cent(?:er|re))$/.test(what))
+        return local({ action: 'pin', point: 'center' })
+      if (what === 'it') return local({ action: 'retry' })
+      if (/^(?:this|that)(?: one| tag| object)?$/.test(what)) return local({ action: 'pin', point: 'either' })
+      const noun = what.replace(/^(?:this|that|the|my|a) /, '')
+      const names = new Map((walkLabels?.() ?? []).map(label => [squeezeText(label).toLowerCase(), label]))
+      const kind = names.get(what) ?? names.get(noun) ?? lookupKind(requestedKind(noun) ?? noun, name => names.get(name))
+      return local({ action: 'pin', name: kind ?? noun, point: /^(?:this|that) /.test(what) ? 'either' : undefined })
+    }
+  }
   // Don't restart the guide or discard a pinned obstruction on a voice follow-up.
   if (target.capture?.repeatedBlock && (command === 'what should i scan next' ||
       command === removeRequestEnding(GUIDE_QUESTION.toLowerCase()))) {
@@ -215,7 +270,8 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
     return { ...result, answer: 'The camera guide shows what needs another view.', cameraAction: 'guide',
       actions: [{ id: 'guide', label: actions.guide }] }
   }
-  const match = /^(?:highlight|rescan|find|locate|show me|where (?:is|are)|where[’']s)\s+(.+)$/.exec(request)
+  // Legacy windows without a guide can still offer a local Find action.
+  const match = /^(?:highlight|re[- ]?scan|find|locate|show me|where (?:is|are)|where[’']s)\s+(.+)$/.exec(request)
   if (!match) return null
   // Keep locally named objects searchable even if the 32-category network summary omitted them.
   const labels = walkLabels?.() ?? live.observations.map(row => row.kind)

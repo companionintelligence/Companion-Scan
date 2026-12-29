@@ -59,6 +59,7 @@ import com.companionintelligence.scan.quest.scene.BoxEditor
 import com.companionintelligence.scan.quest.scene.bounded
 import com.companionintelligence.scan.quest.scene.roomYaw
 import com.companionintelligence.scan.quest.scene.SceneQuestion
+import com.companionintelligence.scan.quest.scene.rescanCommand
 import com.companionintelligence.scan.quest.scene.SpeechIssue
 import com.companionintelligence.scan.quest.scene.SceneSpeech
 import com.companionintelligence.scan.quest.scene.SceneReadback
@@ -1981,6 +1982,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     override fun onClearCompanion() {
         if (questionCall != null) onCancelCompanion()
+        if (::capture.isInitialized) capture.rescan.clear()
         conversation.clear()
         readback.stop()
     }
@@ -2005,7 +2007,30 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         questionCall = null
     }
 
+    override fun hasPinnedRescan() = ::capture.isInitialized && capture.isCapturing && capture.rescan.active
+
+    override fun onLocalRescan(question: String): CompanionReply {
+        val command = rescanCommand(question)
+        if (command == null || !capture.isCapturing || panel.shownPage != ControlPanel.Page.COMPANION)
+            return CompanionReply("Start a walk to guide a rescan.", answered = false)
+        onCancelCompanion()
+        val now = SystemClock.elapsedRealtimeNanos()
+        val head = freshHead()?.takeIf { now - lastPoseNs in -100_000_000L..200_000_000L }
+        val camera = head?.let { pose ->
+            capture.calibration?.takeIf { it.hasLensPose }?.let {
+                CoordinateConversions.cameraPoseInScene(pose, it.headFromCamera)
+            }
+        }
+        val current = capture.sceneSnapshot(now)?.takeUnless { it.doorwayPreview }
+        // The scene graph can retain markers between photos. Only a current detection or an
+        // explicitly edited box may supply a local target. Never turn the edited name into chat.
+        val tags = current?.anchors.orEmpty().filter { tag -> current?.nodes?.any { it.id == tag.id } == true }
+        return capture.rescan.answer(command, now, epochs.current(), camera, selection,
+            liveEditor()?.merged(tags) ?: tags, if (room.loaded && room.permitted()) room.planes else emptyList())
+    }
+
     override fun onAskCompanion(question: String, done: (CompanionReply) -> Unit) {
+        if (rescanCommand(question) != null) return done(onLocalRescan(question))
         val owner = uploader.questionOwner()
         if (!capture.isCapturing || owner == null || owner != roomUser() ||
             panel.shownPage != ControlPanel.Page.COMPANION || question.isBlank() || question.length > 240

@@ -234,6 +234,8 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
    * giving tracked poses, because it goes on giving the last one it had.
    */
   private _poseAtMs: number | null = null
+  private trackedAt: number | null = null
+  getPoseAgeMs() { return this.trackedAt === null ? null : performance.now() - this.trackedAt }
   /** The frame time (ms) of the last XR frame seen, whatever it carried. Null before the first. */
   private _frameMs: number | null = null
   /**
@@ -781,6 +783,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     this._epochs.noteSessionEnd()
     this._xrStatus = 'UNKNOWN'
     this._poseAtMs = null
+    this.trackedAt = null
     this._frameMs = null
     this._sessionVisibility.reset()
     this.viewerSpace = null
@@ -1120,7 +1123,10 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     // Only a tracked pose is a fresh one. An emulated pose is the last known position again
     // (the spec's way of answering after a loss), so counting it would keep `latestPose`
     // looking current for as long as the runtime keeps answering.
-    if (viewerPose && !viewerPose.emulatedPosition) this._poseAtMs = tMs
+    if (viewerPose && !viewerPose.emulatedPosition) {
+      if (this._poseAtMs !== tMs) this.trackedAt = performance.now()
+      this._poseAtMs = tMs
+    } else this.trackedAt = null
   }
 
   /**

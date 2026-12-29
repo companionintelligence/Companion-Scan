@@ -74,6 +74,41 @@ class Comparison(unittest.TestCase):
         candidate = self.root/'candidate'
         with patch.object(rescan_depth, 'load_model', return_value=predict):
             rescan_depth.predict_sweep(self.session, candidate, name, None, 'cpu')
+        manifest = json.loads((candidate/'predictions.json').read_text())
+        sources = [dict(frame, index=row['index'], height=224, width=320)
+                   for row, frame in zip(self.rows, manifest['frames'])]
+        stored, identity = rescan_depth.read_moge(candidate, sources)
+        self.assertFalse(identity['measured'])
+        self.assertEqual(identity['model'], name)
+        self.assertEqual(len(stored), 12)
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            rescan_depth.read_moge(candidate, [dict(sources[0], captureSha256='other')] + sources[1:])
+        for update in (dict(revision='unverified'), dict(measured=True),
+                       dict(frames=[dict(f, inputDepthSha256='reference') for f in manifest['frames']])):
+            (candidate/'predictions.json').write_text(json.dumps(dict(manifest, **update)))
+            with self.assertRaises(ValueError):
+                rescan_depth.read_moge(candidate, sources)
+        (candidate/'predictions.json').write_text(json.dumps(manifest))
+        # The comparison consumes only frozen output. Use one accepted
+        # synthetic stereo edge and three abstentions with no stereo.
+        from types import SimpleNamespace
+        import mapanything_support
+        groups = [[row['index'] for row in self.rows[j:j+3]] for j in range(0, 12, 3)]
+        z = np.ones((224, 320), np.float32)
+        z[:, 160:] = 2
+        estimates = {mid: z for _, mid, _ in groups}
+        stereo = [SimpleNamespace(rows=self.rows[:3], depth=z)]
+        with patch.object(mapanything_support, 'load_inputs', return_value=(groups, estimates, sources, 'fixture')), \
+             patch.object(rescan_depth.st, 'solve_sweeps', return_value=(stereo, [])), \
+             patch.object(rescan_depth, 'load_model', side_effect=AssertionError('No live inference')):
+            advice = rescan_depth.guide(self.session, self.pred, moge=candidate)
+        self.assertEqual(advice['moge']['model'], name)
+        self.assertFalse(advice['measured'])
+        self.assertEqual(advice['frames'][0]['suggestion']['side'], 'right')
+        self.assertNotIn('mogeAdvisor', advice['frames'][0])
+        for frame in advice['frames'][1:]:
+            self.assertIsNone(frame['mogeAdvisor'])
+            self.assertIsNone(frame['mapAdvisor'])
         report = score.evaluate(self.root, candidate, self.root/'result')
         self.assertEqual(report['raw']['model'], name)
         self.assertEqual(report['raw']['checkpoint'], rescan_depth.CHECKPOINTS[name][1])

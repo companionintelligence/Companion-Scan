@@ -5,6 +5,9 @@ import type { CaptureDiagnostic } from '../agents/scene-client.ts'
 
 export type GuideTag = {
   key: string
+  /** Stable through merges. A deleted tag's spatial bucket may be reused. */
+  identity?: string
+  manual?: boolean
   kind: string
   unsure: boolean
   /** A photo ray can show a direction without establishing depth. */
@@ -17,6 +20,8 @@ export type GuideSample = {
   /** Stable only within one walk on one server. A tracking reset changes scope. */
   walkKey?: string
   tracking: boolean
+  /** Current tracking frame only. Explicit pointing requires a fresh pose. */
+  poseAgeMs?: number | null
   trackingOnly?: boolean
   cameraTimedOut?: boolean
   /** Current XR8 segment only. Omitted for previews and other runtimes. */
@@ -38,7 +43,7 @@ export type GuideSample = {
 type Surface = keyof NonNullable<RoomCoverage['counts']>
 type Goal =
   | { type: 'find'; kind: string; count: number }
-  | { type: 'check'; tag: GuideTag; since: number }
+  | { type: 'check'; tag: GuideTag; since: number; retired?: true }
   | { type: 'surface'; surface: Surface; since?: number }
   | { type: 'patch'; patch: RescanPatch }
   | { type: 'tile'; tile: GuideTile }
@@ -60,7 +65,7 @@ const surfaces = {
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
 const result = (title: string, detail: string, keys: string[] = [], done = false, canSkip = false) =>
   ({ title, detail, keys, done, canSkip, nextTip: false })
-type GuideView = ReturnType<typeof result> & {
+export type GuideView = ReturnType<typeof result> & {
   evidence?: 'depth' | 'angles' | 'object' | 'image' | 'map'
   target?: GuideTarget
   patch?: RescanPatch
@@ -105,11 +110,54 @@ export class RescanGuide {
   private scope: string
   private readonly walkKey?: string
   private readonly find?: string
+  private pinned = false
+  private revision = 0
+  get step() { return this.revision }
 
   constructor(scope: string, find?: string, walkKey?: string) {
     this.scope = scope
     this.walkKey = walkKey
     this.find = find
+  }
+
+  /** Resolve a request once, before the wearer turns or the next photo arrives. */
+  static pin(sample: GuideSample, subject: GuideTag | RescanPatch) {
+    const guide = new RescanGuide(sample.scope, undefined, sample.walkKey)
+    guide.pinned = true
+    guide.goal = 'observedIndex' in subject
+      ? { type: 'check', tag: { ...subject }, since: Math.max(sample.captureIndex, subject.observedIndex) }
+      : { type: 'patch', patch: subject }
+    return guide
+  }
+
+  subject() {
+    const goal = this.goal
+    if (goal?.type === 'check') return goal.tag.kind
+    if (goal?.type === 'patch') return goal.patch.label
+    if (goal?.type === 'check-map') return goal.previous.label
+    if (goal?.type === 'surface') return surfaces[goal.surface][0].toLowerCase()
+  }
+
+  // The reticle disappears on success, but the named spot stays pinned for
+  // status and retry. Never use the new centre ray as the retry target.
+  markedSpot() { return this.goal?.type === 'patch' ? this.goal.patch : undefined }
+
+  retry(sample: GuideSample) {
+    if (this.scope !== sample.scope || this.walkKey !== sample.walkKey ||
+        sample.trackingOnly || sample.cameraTimedOut) return
+    if (this.goal?.type === 'check') {
+      const { tag, retired, since } = this.goal
+      const match = sample.tags.find(t => t.key === tag.key && t.identity === tag.identity && t.kind === tag.kind)
+      if (!retired && match && !match.manual && Math.max(sample.captureIndex, match.observedIndex) >= since)
+        return RescanGuide.pin(sample, match)
+    }
+    const patch = this.markedSpot()
+    const since = sample.requested
+    if (!patch || since === undefined || !Number.isSafeInteger(since) || since < patch.since ||
+        !sample.patches || sample.patches.check(patch).changed) return
+    // Require new evidence from this exposure window. Drop any old parallax
+    // partner while retaining the exact world point and depth focus key.
+    return RescanGuide.pin(sample, { ...patch, since, need: 'frame', aimed: true, origin: undefined })
   }
 
   private missingSurface(sample: GuideSample): Surface | undefined {
@@ -138,6 +186,8 @@ export class RescanGuide {
 
   /** Move to another target even when the fresh view was still inconclusive. */
   next(skipSurface = false) {
+    this.revision++
+    this.pinned = false
     if (this.goal?.type === 'practice') this.tip = Math.min(this.tip + 1, practice.length - 1)
     if (skipSurface && this.goal?.type === 'parallax') this.skipMap = true
     if (skipSurface && this.goal?.type === 'surface') this.deferred.add(this.goal.surface)
@@ -161,7 +211,7 @@ export class RescanGuide {
     this.retryWall = undefined
     this.mayRetryWall = false
     if (sample.scope !== this.scope) {
-      if (this.find || !this.walkKey || this.walkKey !== sample.walkKey) return null
+      if (this.pinned || this.find || !this.walkKey || this.walkKey !== sample.walkKey) return null
       // Keep only the request for guidance. No IDs, counts, skipped planes
       // or highlights from the old coordinate frame remain valid.
       this.scope = sample.scope
@@ -175,6 +225,9 @@ export class RescanGuide {
       return result('Tracking changed', 'Checking the new view.')
     }
     if (!sample.tracking) return result('Guide paused', 'Wait for tracking to return.')
+    if (this.pinned && (sample.trackingOnly || sample.cameraTimedOut)) {
+      return result('Guide paused', 'Camera photos are unavailable. Start a new guide when ready.')
+    }
     if (sample.cameraTimedOut && !this.find) {
       this.goal = undefined
       return result('Camera timed out', 'Save this walk, then restart to try the camera again.')
@@ -194,7 +247,7 @@ export class RescanGuide {
     const goal = this.goal ??= this.choose(sample)
     switch (goal.type) {
       case 'check-map':
-        return { ...result('Check the room map at a bare corner.',
+        return { ...result(goal.nearer ? 'Tilt up at a bare corner, then tap Skip.' : 'Check the room map at a bare corner.',
           goal.nearer ? 'Skipped · Depth stops short of the wall' : 'Skipped · No clear wall view', [], false, true),
           progress:{target:'wall',state:'pending'} }
       case 'parallax': {
@@ -237,8 +290,11 @@ export class RescanGuide {
         return { ...view, target: { mode: 'find', kind: goal.kind, unplaced, keys } }
       }
       case 'check': {
-        const tag = sample.tags.find(t => t.key === goal.tag.key && t.kind === goal.tag.kind)
-        if (!tag) return result('Tag changed', 'Choose another target.', [], false, true)
+        const tag = sample.tags.find(t => t.key === goal.tag.key && t.identity === goal.tag.identity && t.kind === goal.tag.kind)
+        if (!tag || goal.retired || tag.manual !== goal.tag.manual) {
+          if (this.pinned || goal.tag.identity) goal.retired = true
+          return result('Tag changed', 'Choose another target.', [], false, true)
+        }
         const fresh = tag.observedIndex > goal.since
         const name = capital(tag.kind)
         if (tag.unplaced) {
@@ -246,17 +302,27 @@ export class RescanGuide {
             fresh ? 'Seen again. Depth still unknown.' : 'Photo only. Depth unknown.', [tag.key], false, true)
           return { ...view, target: { mode: 'check', kind: tag.kind, unplaced: 1, keys: view.keys } }
         }
-        if (!fresh && !tag.unsure) return result(name + ' updated', 'No new sighting.', [tag.key], false, true)
+        const describe = (view: GuideView): GuideView =>
+          ({ ...view, target: { mode: 'check', kind: tag.kind, unplaced: 0, keys: view.keys } })
+        if (!fresh && !tag.unsure && !this.pinned) return describe(result(name + ' updated', 'No new sighting.', [tag.key], false, true))
         if (!fresh) {
           const hint = missingRing(sample, tag.kind, [tag.key])
-          if (hint) return { ...hint, target: { mode: 'check', kind: tag.kind, unplaced: 0, keys: hint.keys } }
+          if (hint) return describe(hint)
+        }
+        if (this.pinned) {
+          const done = fresh && !tag.unsure
+          const detail = fresh ? tag.unsure ? 'Still unsure. Hold steady.' : 'New sighting · Size unverified.'
+            : 'Keep the ring in view. Waiting for a new sighting.'
+          const view = result(done ? name + ' seen again' : 'Try another angle on the ' + tag.kind + '.', detail,
+            [tag.key], done, !done)
+          return describe({ ...view, evidence: done ? 'object' : undefined })
         }
         if (fresh && !tag.unsure && goal.tag.unplaced)
-          return { ...result(name + ' placed', 'Depth now available from a new view.', [tag.key], true), evidence: 'object' }
+          return describe({ ...result(name + ' placed', 'Depth now available from a new view.', [tag.key], true), evidence: 'object' })
         const checked = result(fresh ? name + ' seen again' : 'Try another angle on the ' + tag.kind + '.',
           'Unsure → ' + (fresh ? tag.unsure ? 'still unsure' : 'clearer' : 'waiting for a new view'),
           [tag.key], fresh && !tag.unsure, fresh && tag.unsure)
-        return checked.done ? { ...checked, evidence: 'object' } : checked
+        return describe(checked.done ? { ...checked, evidence: 'object' } : checked)
       }
       case 'patch': {
         const view = sample.patches?.check(goal.patch)

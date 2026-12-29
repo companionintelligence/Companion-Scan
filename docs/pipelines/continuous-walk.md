@@ -1,6 +1,6 @@
 # Does the camera follow the room when tracking drops?
 
-[Spatial replay](spatial-replay.md) · [Research plan](pose-depth-and-ask.md) · [Replay tests](../../tests/unit/node/continuous_walk.test.ts)
+[Spatial replay](spatial-replay.md) · [Conversational rescans](conversational-rescan.md) · [Research plan](pose-depth-and-ask.md) · [Replay tests](../../tests/unit/node/continuous_walk.test.ts)
 
 This offline exercise hides the camera pose during two parts of a ten-second turn. The scan retains the photographs. Each estimator predicts where the camera was, then a separate process compares those predictions to the virtual camera. The results measure interpolation from retained anchors. The estimates have no authority to close a rescan task, place a tag or register two scans.
 
@@ -125,3 +125,20 @@ On December 21 the nine rooms retained the five original confirmations with no a
 | Game | Shelving in front of the wall | No clear alternative wall spot in the recent views. Check the room map. |
 
 This yields six original confirmations, two distinct alternate spots and one room without a depth-confirmed wall spot. Inspect the new target key, original point, outcome and image in `recovery` and `recovery.png`. In the abstention case `offer.png` shows the map check. All photos, depth and acknowledgements in this exercise are simulated. A verified spot says nothing about the rest of the wall.
+
+### A high corner after the map check
+
+The [paired replay](../../tests/support/replay-guided-walk.mjs) can extend the same registered branch with one upward view. Run the candidate harness against both loopback builds. Use fresh output directories for the first two commands. The third reads the candidate's recorded frames and writes a sibling `after-conversation.json`.
+
+~~~sh
+node tests/support/replay-guided-walk.mjs "$ROOMS" "$WORK/walks" "$WORK/before" --recover-upper "$OLD_LOCAL_VITE"
+node tests/support/replay-guided-walk.mjs "$ROOMS" "$WORK/walks" "$WORK/after" --recover-upper "$NEW_LOCAL_VITE"
+node tests/support/replay-guided-walk.mjs "$ROOMS" "$WORK/walks" "$WORK/after" --conversation "$NEW_LOCAL_VITE"
+node --test tests/unit/node/rescan_patches.test.ts tests/unit/node/rescan_conversation.test.ts
+~~~
+
+The [follow-up](../../tests/support/guided-confirmation.mjs) keeps `recovery` unchanged. Only a pending map check with no marker gets `upperRecovery`. Keep the last pan's camera position and heading, tilt to 30° above horizontal, and record one image. This planning image must leave the request pending. After Skip, a newly suggested strip needs its own photo with all 25 registered depth samples agreeing with the plane. Compare `upper.png`, `upper-offer.png` and, when present, `upper-recovery.png`. The [patch tests](../../tests/unit/node/rescan_patches.test.ts) reject a broken strip, a stale photo, another pin's depth and a single invalid focused ray.
+
+In the December 28 development replay against `a9fd7763`, both builds retained six original confirmations and two alternate spots on the original camera sequence. Only Game Room received the extra tilt. The earlier build left the request unresolved. The candidate guided a fresh photo (78) of a different wall and all 25 samples agreed. Shelving still blocked the original spot. Neither build advanced on any of the nine wrong turns. Game Room informed development of this retry. This exercise uses synthetic images and depth and does not measure performance in unseen rooms.
+
+The optional conversation check uses local text commands on the mounted camera guide. It points at the centre of the first registered return before saving it, asks for a rescan, checks progress before and after looking away, checks the returning photo, and stops guidance. In nine rooms it retained the pin through all nine wrong turns. Five first returns had depth support and four stayed pending, matching the first-return step of the paired replay. This check covers neither speech recognition nor a physical device.

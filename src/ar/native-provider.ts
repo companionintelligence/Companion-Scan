@@ -208,6 +208,8 @@ export class NativeARProvider implements ARProvider {
   /** The native side says its session is running. Set by a state push, and by start() once the native start resolves. */
   private live = false
   private havePose = false
+  private trackedAt: number | null = null
+  getPoseAgeMs() { return this.trackedAt === null || !this.live ? null : performance.now() - this.trackedAt }
   private pose: Pose = copyPose(IDENTITY_POSE)
   private poseStatus: TrackingStatus = 'NOT_AVAILABLE'
   private poseReason: NativeTrackingReason = 'UNKNOWN'
@@ -460,6 +462,7 @@ export class NativeARProvider implements ARProvider {
       }
     }
     this.pose = parsed.pose
+    this.trackedAt = parsed.status === 'NORMAL' ? performance.now() : null
     this.poseStatus = parsed.status
     this.poseReason = parsed.reason
     this.havePose = true
@@ -549,6 +552,7 @@ export class NativeARProvider implements ARProvider {
 
   private clearPose(): void {
     this.havePose = false
+    this.trackedAt = null
     this.pose = copyPose(IDENTITY_POSE)
     this.poseStatus = 'NOT_AVAILABLE'
     this.poseReason = 'UNKNOWN'

@@ -426,7 +426,7 @@ test('the map check explains nearer depth only with two complete focused views a
   assert.equal(guide.update(read())!.patch,first)
   guide.next(true)
   const check = guide.update(read())!
-  assert.match(check.title,/room map/)
+  assert.match(check.title,/tilt up.*skip/i)
   assert.match(check.detail,/Skipped.*short of/)
   assert.equal(check.done,false)
   assert.equal(check.canSkip,true)
@@ -464,4 +464,88 @@ test('unfocused, missing, repeated or misregistered depth never diagnoses a wall
   }
   for (const defect of ['hole','coarse','wrong-pixel','duplicate','single-angle','stale','wrong-key'] as const)
     assert.equal(probe(defect),'check-map',defect)
+})
+
+test('aim pins the nearest mapped point on the optical axis and requires a later acknowledgement', () => {
+  const near = wall('nearest',0,-2)
+  const far = wall('far')
+  const prior = { pose:pose(.27), intrinsics:lens, requested:4, grid:depth(2) }
+  const source = rescanPatches([far,near],[prior],2,'run',4,pose(.27))
+  const target = source.aim!('wall',3)!
+  assert.equal(target.planeId,'nearest')
+  assert.equal(target.since,4)
+  assert.deepEqual(target.point,{x:.27,y:0,z:-2})
+  assert.ok(!source.check(target).done)
+  const other = rescanPatches([far,near],[prior],2,'run',4,pose(-.27)).aim!('wall',4)!
+  assert.notEqual(other.key,target.key)
+  const coarse = { ...prior, requested:5 }
+  assert.ok(!rescanPatches([far,near],[coarse],2,'run',5,pose()).check(target).done)
+  const grid = coverageDepth({width:128,height:96,meters:new Float32Array(128*96).fill(2),
+    registration:'color-frame',intrinsics:lens},lens,{u:lens.cx,v:lens.cy,depthM:2,key:target.key})
+  const fresh = { ...coarse, grid }
+  assert.equal(rescanPatches([far,near],[prior,fresh],2,'run',5,pose()).check(target).evidence,'depth')
+  assert.ok(rescanPatches([far],[fresh],2,'run',5,pose()).check(target).changed)
+})
+
+test('an explicit aim never substitutes another patch beyond a gap, an opening or another surface', () => {
+  const aim = (planes:ScenePlane[], camera:ReturnType<typeof pose>|null = pose()) =>
+    rescanPatches(planes,[],2,'run',1,camera).aim!('wall',1)
+  assert.equal(aim(room,null),undefined)
+  assert.equal(aim(room,pose(3)),undefined)
+  assert.equal(aim(room,pose(NaN)),undefined)
+  assert.equal(aim([wall('behind',0,2)]),undefined)
+  assert.equal(aim([{...wall('stale'),epoch:1}]),undefined)
+  for (const semanticLabel of ['shelf','door','window','table','picture']) {
+    assert.equal(aim([...room,{ ...wall('closer',0,-2),semanticLabel }]),undefined)
+  }
+  assert.equal(aim([...room,{...wall('opening',0,-4.08),semanticLabel:'window'}]),undefined)
+  assert.equal(aim([...room,{...wall('previous',0,-2),epoch:1}])?.planeId,room[0].id)
+})
+
+test('the aimed surface follows the camera pitch for both floor and ceiling', () => {
+  for (const sign of [-1,1]) {
+    const label = sign > 0 ? 'ceiling' : 'floor'
+    const surface = { ...wall(label), semanticLabel:label, pose:{...pose(),position:{x:0,y:sign*2,z:0}} }
+    const camera = { ...pose(), rotation:{x:sign*Math.SQRT1_2,y:0,z:0,w:Math.SQRT1_2} }
+    const source = rescanPatches([...room,surface],[],2,'run',1,camera)
+    assert.equal(source.aim!('wall',1),undefined)
+    const target = source.aim!(label,1)!
+    assert.equal(target.label,label)
+    assert.ok(Math.abs(target.point.y-sign*2)<1e-9 && Math.abs(target.point.z)<1e-9)
+  }
+})
+
+test('a narrow exposed strip is a planning hint after Skip and still needs a new 25-ray photo', () => {
+  const plane = room[0]!
+  const pin = { key:'pin',label:'wall',planeId:plane.id,epoch:2,run:'run',
+    point:{x:-.6,y:.6,z:-4},since:1,need:'frame' as const }
+  const propose = (count:number, hole = false, mm = 4000) => {
+    const grid = depth(1)!
+    for (let y=12;y<12+count;y++) grid.farthest[y*grid.width+18] = mm
+    if (hole) grid.farthest[15*grid.width+18] = 0
+    const photo = {pose:pose(),grid,intrinsics:lens,requested:2}
+    const source = rescanPatches(room,[photo],2,'run',2,pose())
+    return source.nearby!(pin,new Set([pin.key]))
+  }
+  // A short edge, broken run or consistently nearer object cannot nominate a spot.
+  assert.equal(propose(6),undefined)
+  assert.equal(propose(8,true),undefined)
+  assert.equal(propose(7,false,3940),undefined)
+  const spot = propose(7)
+  assert.ok(spot && typeof spot !== 'string' && spot.nearby)
+  assert.ok(spot.point.x>0)
+  assert.notEqual(spot.key,pin.key)
+  const hit = {u:lens.cx+spot.point.x*lens.fx/4,v:lens.cy-spot.point.y*lens.fy/4,depthM:4,key:spot.key}
+  const probe = (requested:number, key:string, value:number) => {
+    const meters = new Float32Array(128*96).fill(4)
+    meters[(Math.floor(hit.v/5)+2)*128+Math.floor(hit.u/5)-2] = value
+    const grid = coverageDepth({width:128,height:96,meters,registration:'color-frame',intrinsics:lens},lens,{...hit,key})
+    const photo = {pose:pose(),grid,intrinsics:lens,requested}
+    return rescanPatches(room,[photo],2,'run',3,pose()).check(spot)
+  }
+  assert.ok(!probe(2,spot.key,4).done)
+  assert.ok(!probe(3,pin.key,4).done)
+  assert.ok(!probe(3,spot.key,0).done)
+  assert.ok(!probe(3,spot.key,1).done)
+  assert.equal(probe(3,spot.key,4).evidence,'depth')
 })
