@@ -1,0 +1,208 @@
+{
+  "generator": "companion-unity-scan",
+  "sceneGraph": {
+    "version": 1,
+    "source": "meta-openxr",
+    "referenceSpace": "unity-xr-origin-floor",
+    "floorY": 0,
+    "ceilingY": null,
+    "planes": [
+      {
+        "id": "floor",
+        "semanticLabel": "floor",
+        "rawSemanticLabel": "FLOOR",
+        "orientation": "horizontal",
+        "pose": {
+          "position": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "rotation": {
+            "x": 0,
+            "y": 0,
+            "z": 0,
+            "w": 1
+          }
+        },
+        "polygon": [
+          [-2, 2],
+          [2, 2],
+          [2, -2],
+          [-2, -2]
+        ],
+        "outline": [
+          [-2, 0, 2],
+          [2, 0, 2],
+          [2, 0, -2],
+          [-2, 0, -2]
+        ],
+        "areaM2": 16,
+        "source": "meta-openxr",
+        "epoch": 3
+      },
+      {
+        "id": "north",
+        "semanticLabel": "wall",
+        "rawSemanticLabel": "WALL_FACE",
+        "orientation": "vertical",
+        "pose": {
+          "position": {
+            "x": 0,
+            "y": 1.25,
+            "z": -2
+          },
+          "rotation": {
+            "x": 0.707107,
+            "y": 0,
+            "z": 0,
+            "w": 0.707107
+          }
+        },
+        "polygon": [
+          [-2, 1.25],
+          [2, 1.25],
+          [2, -1.25],
+          [-2, -1.25]
+        ],
+        "outline": [
+          [-2, 0, -2],
+          [2, 0, -2],
+          [2, 2.5, -2],
+          [-2, 2.5, -2]
+        ],
+        "areaM2": 10,
+        "source": "meta-openxr",
+        "epoch": 3
+      },
+      {
+        "id": "south",
+        "semanticLabel": "wall",
+        "rawSemanticLabel": "WALL_FACE",
+        "orientation": "vertical",
+        "pose": {
+          "position": {
+            "x": 0,
+            "y": 1.25,
+            "z": 2
+          },
+          "rotation": {
+            "x": -0.707107,
+            "y": 0,
+            "z": 0,
+            "w": 0.707107
+          }
+        },
+        "polygon": [
+          [-2, 1.25],
+          [2, 1.25],
+          [2, -1.25],
+          [-2, -1.25]
+        ],
+        "outline": [
+          [-2, 2.5, 2],
+          [2, 2.5, 2],
+          [2, 0, 2],
+          [-2, 0, 2]
+        ],
+        "areaM2": 10,
+        "source": "meta-openxr",
+        "epoch": 3
+      },
+      {
+        "id": "east",
+        "semanticLabel": "wall",
+        "rawSemanticLabel": "WALL_FACE",
+        "orientation": "vertical",
+        "pose": {
+          "position": {
+            "x": 2,
+            "y": 1.25,
+            "z": 0
+          },
+          "rotation": {
+            "x": 0.5,
+            "y": -0.5,
+            "z": 0.5,
+            "w": 0.5
+          }
+        },
+        "polygon": [
+          [-2, 1.25],
+          [2, 1.25],
+          [2, -1.25],
+          [-2, -1.25]
+        ],
+        "outline": [
+          [2, 0, -2],
+          [2, 0, 2],
+          [2, 2.5, 2],
+          [2, 2.5, -2]
+        ],
+        "areaM2": 10,
+        "source": "meta-openxr",
+        "epoch": 3
+      },
+      {
+        "id": "west",
+        "semanticLabel": "wall",
+        "rawSemanticLabel": "WALL_FACE",
+        "orientation": "vertical",
+        "pose": {
+          "position": {
+            "x": -2,
+            "y": 1.25,
+            "z": 0
+          },
+          "rotation": {
+            "x": 0.5,
+            "y": 0.5,
+            "z": -0.5,
+            "w": 0.5
+          }
+        },
+        "polygon": [
+          [-2, 1.25],
+          [2, 1.25],
+          [2, -1.25],
+          [-2, -1.25]
+        ],
+        "outline": [
+          [-2, 0, 2],
+          [-2, 0, -2],
+          [-2, 2.5, -2],
+          [-2, 2.5, 2]
+        ],
+        "areaM2": 10,
+        "source": "meta-openxr",
+        "epoch": 3
+      }
+    ],
+    "meshes": [],
+    "volumes": [],
+    "epoch": 3,
+    "syncAnchor": {
+      "label": "Sync point",
+      "epoch": 3,
+      "position": {
+        "x": 0.5,
+        "y": 0,
+        "z": -0.25
+      },
+      "forward": {
+        "x": 0,
+        "y": 0,
+        "z": -1
+      }
+    },
+    "syncTarget": {
+      "x": 0.5,
+      "y": 0,
+      "z": -1.25
+    },
+    "roomSetup": {
+      "offered": false,
+      "started": false
+    }
+  }
+}

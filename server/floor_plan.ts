@@ -56,6 +56,7 @@
  * `_runFloorPlanJob` (server/main.ts) takes this way when the sidecar has a wall plane (`scenePlanHasWall`). A floor plane
  * with no wall is the patch the phone tracked and not the room, so it is drawn only for a scan with no cloud.
  */
+import { xrSyncStatus } from './world/xr_sync.ts'
 import { markedPhoneSegment, stalePhoneSync } from './world/phone_sync.ts'
 import { readSyncAnchor, type SyncAnchor } from '../src/shared/room-sync.ts'
 import * as fs from 'node:fs/promises'
@@ -1031,7 +1032,8 @@ export function scenePlanSource(original: Record<string, unknown>): ScenePlanSou
     Number.isSafeInteger(support.total) && support.inside! > 0 && support.inside! < support.total!
     ? { inside: support.inside!, total: support.total! } : undefined
   const phone = source === 'arkit' || source === 'arcore'
-  const syncAnchor = (phone && !agreed) || stalePhoneSync(sidecar) ? undefined
+  const xr = xrSyncStatus(sidecar)
+  const syncAnchor = ((phone || xr !== undefined) && !agreed) || xr === 'rejected' || stalePhoneSync(sidecar) ? undefined
     : readSyncAnchor(g['syncAnchor'], g['epoch'], height(g['floorY']),
       floors.map(p => p.outline.map(v => [v.x, v.z])))
   return {
