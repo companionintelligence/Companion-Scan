@@ -2554,8 +2554,9 @@ async function main() {
         }
       }
     } catch (error) {
-      // An autosave that fails once the scan store lost its database leaves the walk in memory only. The line says so.
-      setAutosaveStatus(onPhoneLine('Autosave failed', !store.lostDatabase))
+      // An autosave that fails once the scan store lost its database leaves the walk in memory only. The line still says the
+      // autosave failed, since nothing else here says the walk didn't go up, and then that it isn't on the phone.
+      setAutosaveStatus(store.lostDatabase ? `Autosave failed. ${onPhoneLine('', false)}` : 'Autosave failed')
       console.error('[autosave]', error)
     } finally {
       pendingAutosaveEntry = null

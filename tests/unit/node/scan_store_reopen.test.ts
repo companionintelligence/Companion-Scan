@@ -282,11 +282,12 @@ test('a save fails while the database will not open again, the store says it los
 
 test('an autosave the lost database stopped says the walk is not on the phone and a failed Save room names the phone storage', () => {
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
-  // A save while the database won't open rejects, so autosave ends in its catch. The line there asks the store.
+  // An autosave that fails while the database won't open ends in its catch. The line there asks the store and still says
+  // the autosave failed, since nothing else says the walk didn't go up.
   const start = main.indexOf('async function runAutoSave(')
   const autosave = main.slice(start, main.indexOf('\n  arOverlay.mount(', start))
   const failed = autosave.slice(autosave.lastIndexOf('} catch (error) {'))
-  assert.match(failed, /setAutosaveStatus\(onPhoneLine\('Autosave failed', !store\.lostDatabase\)\)/)
+  assert.match(failed, /setAutosaveStatus\(store\.lostDatabase \? `Autosave failed\. \$\{onPhoneLine\('', false\)\}` : 'Autosave failed'\)/)
   // Save room sends the walk from memory when its snapshot can't be written (src/ar/reanchor-host.ts), and a scan the
   // outbox kept ends as kept. One that still fails had nowhere on the phone to go either, so with the store's database
   // lost the sheet names the phone's storage.
