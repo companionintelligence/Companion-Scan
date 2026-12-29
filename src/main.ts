@@ -72,7 +72,7 @@ import { logLaunchTiming } from './shared/launch-timing'
  * start and keep a dead page lit.
  */
 const screenWakeLock = createScreenWakeLock()
-import { ScanQualityMonitor, isFrameUnusable, uniformFrameStatus } from './capture/quality-monitor'
+import { NoServerPhotoLines, ScanQualityMonitor, isFrameUnusable, uniformFrameStatus } from './capture/quality-monitor'
 import type { FrameQuality, LightingLevel, QualitySnapshot } from './capture/quality-monitor'
 import { cameraAllowed } from './ar/camera-access.ts'
 import { probeVerdict, startFailureVerdict, type PreflightVerdict, type StartProblem } from './ar/preflight'
@@ -116,6 +116,7 @@ import {
   type FrameSyncOutcome,
 } from './project/frame-sync.ts'
 import { placeOfThisPhone } from './project/place-list.ts'
+import { serverAnsweredAt } from './project/server-problem.ts'
 import type { CalibrationReferencePhoto, PlaceArea, RoomPlanRoom, ScanReviewStatus, ScenePlane, Vec3 } from './world/types'
 import { AROverlay } from './ui/overlay'
 import { startFrameLoop } from './ui/frame-loop.ts'
@@ -1024,6 +1025,8 @@ async function main() {
   const qualityMonitor = new ScanQualityMonitor()
   const roomSweep = new RoomSweep()
   const roomPhotoViews = new RoomPhotoViews()
+  /** What a walk with no Scan server has said of its photos: on auto, why one is dropped is said once a walk. */
+  const noServerPhotoLines = new NoServerPhotoLines()
   /**
    * What this scan has seen of the provider's frame epochs (src/ar/frame-epoch.ts): how many
    * times tracking was interrupted or the runtime's origin moved since the scan began, and the
@@ -1929,6 +1932,9 @@ async function main() {
     const photoEngine = router.path
     const photoProfile = captureProfile
     const photoRun = store.arRunId
+    // The person pressed the shutter for this photo: auto-capture is off. Read now, as Finish turns auto off while a
+    // photo it took may still be on its way. A dropped one then says why on every tap (NoServerPhotoLines).
+    const photoTapped = !autoCapture.enabled
     setCaptureBusy(true)
     followRoomScene()
 
@@ -2021,7 +2027,9 @@ async function main() {
         overlay.setStatus(said.text, 'sticky', { toast: said.toast })
         throw new Error('Camera frame is uniform; the photo was not sent to be named')
       }
-      // No toast for these two: the coach line says them, once, for as long as they last (src/ui/fp/coach.ts).
+      // No toast for these two: the coach line says them, once, for as long as they last (src/ui/fp/coach.ts). With
+      // no Scan server a photo they drop says why with a toast, once a walk on auto and on each tap of the shutter
+      // (captureFailed, NoServerPhotoLines).
       if (quality.lowLight)   overlay.setStatus('⚠ Low light\n• Add lighting', 'sticky', { toast: false })
       if (quality.reflective) overlay.setStatus('⚠ Reflective surface\n• Shift the angle', 'sticky', { toast: false })
 
@@ -2188,12 +2196,27 @@ async function main() {
         // Server-path inference failures carry a typed code — map each to
         // actionable HUD guidance instead of a generic "failed" message.
         switch (e.code) {
-          case 'no-server':
+          case 'no-server': {
             // In a phone app with no server, or on a site that runs none (a 404), this is expected: the photo is kept, and
             // nothing is wrong. Sticky, because the refusal comes at once, inside the hold of this capture's own "Capturing…".
-            if (appHasNoServer() || staticScanSite() || e.status === 404) overlay.setStatus('✓ Photo kept on this phone\n• Naming objects needs a Scan server', 'sticky')
-            else overlay.setStatus('✕ No Scan server set\n• Add it in the Place Scan Editor', 'sticky')
+            // A 405 is such a site too (src/inference/server.ts). But a server that has answered at this address before is
+            // away, whatever its proxy says, as Home reads it (serverProblem): a Hub's proxy answers 404 or 405 while the
+            // app restarts. So is an app's saved server, which is never the page's own site (siteHasNoServer). An app with
+            // none saved never gets a status here (inferViaServer).
+            const awayServer = e.status !== undefined && (isNativeShell() || serverAnsweredAt(scanServerOrigin()) !== null)
+            if (appHasNoServer() || staticScanSite() || (e.status !== undefined && !awayServer)) {
+              // A photo the quality check found too dark or too shiny lost its image above, so it isn't kept. It says
+              // why instead, as nothing else on the camera says it (NoServerPhotoLines): once a walk for each reason
+              // on auto, every time for a tap of the shutter.
+              const quality = frameQuality ? await frameQuality.catch(() => null) : null
+              const said = noServerPhotoLines.line(quality, photoTapped)
+              if (said) overlay.setStatus(said, 'sticky')
+            } else if (awayServer) {
+              const server = new URL(apiUrl('/'), location.href).href
+              overlay.setStatus(serverNotAnswering(serverName(server), server, true), 'sticky')
+            } else overlay.setStatus('✕ No Scan server set\n• Add it in the Place Scan Editor', 'sticky')
             break
+          }
           case 'timeout':
             overlay.setStatus('✕ Server timed out\n• Try again, or move closer', 'sticky')
             break
@@ -4067,6 +4090,7 @@ async function main() {
   // The camera's walk begins: the Recording timer starts now and the coach takes over from the loading line (A09).
   roomSweep.reset()
   roomPhotoViews.reset()
+  noServerPhotoLines.reset()
   walkStartedAt = performance.now()
   cameraHud?.show()
   const cameraBar = cameraHud?.element.querySelector('.fp-cam-top')

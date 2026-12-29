@@ -13,6 +13,7 @@
 import { normalizeDetections, parseDetections } from './prompt.ts'
 import type { CaptureProfile, RawDetection } from './prompt'
 import { apiBase, apiUrl, appHasNoServer, isNativeShell, staticScanSite } from '../shared/api-base.ts'
+import { missingScanRoute } from '../project/server-problem.ts'
 
 const MAX_ATTEMPTS = 3
 // Client deadline exceeds the server's 60s budget so the server 504 arrives first.
@@ -80,7 +81,10 @@ function classifyHttpError(status: number, bodyText: string, retryAfter: string 
     return { error: new InferServerError(`Inference server 504: ${message}`, 'timeout', status), retry: false }
   }
   // 404: a Scan server always has this route, so nothing here is one. The static public site answers every path so.
-  if (status === 404) {
+  // 405: the route takes POST on every Scan server. Cloudflare Pages, which serves the public site, refuses a POST so.
+  // The same two answers Home and the first run read as a site with no Scan server (missingScanRoute), unless a Scan
+  // server has answered at this address before: the walk then says the server is away (captureFailed in src/main.ts).
+  if (missingScanRoute(status)) {
     return { error: new InferServerError('No Scan server answers at this address', 'no-server', status), retry: false }
   }
   // The Scan route answered. Do not re-submit a photo repeatedly at Finish or blame the connection.
