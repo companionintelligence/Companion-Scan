@@ -230,7 +230,7 @@ test.describe('WebXR scene mode: Export from the headset panel', () => {
     // Keep this export hermetic. The upload outbox verifies its destination
     // and owner before attempting the intercepted upload.
     await page.route('**/health', route => route.fulfill({ json: { status: 'ok' } }))
-    await page.route('**/authenticate/whoami', route => route.fulfill({ json: { sub: 'xr-test' } }))
+    await page.route(/\/authenticate\/whoami(?:\?optional=1)?$/, route => route.fulfill({ json: { sub: 'xr-test' } }))
     await page.route('**/upload-scan', async (route) => {
       const request=route.request()
       const data=await new Response(new Uint8Array(request.postDataBuffer()!),{headers:{'content-type':request.headers()['content-type']!}}).formData()

@@ -1,5 +1,6 @@
 package com.companionintelligence.scan.quest.upload
 
+import com.companionintelligence.scan.quest.auth.ScanSignInRequired
 import com.companionintelligence.scan.quest.auth.SentAs
 import com.companionintelligence.scan.quest.auth.SessionBearer
 import com.companionintelligence.scan.quest.scene.ApprovedRoom
@@ -37,7 +38,7 @@ sealed interface CallResult<out T> {
 enum class FailKind {
     /**
      * 401 or 403: the server has sign-in on and wants a Companion Account session (auth/QuestSignIn), or refused this one.
-     * Or a redirect: a login in front of the server, such as a Companion Hub's, sends a request without a token elsewhere.
+     * Or the signed-in owner disappeared locally before sending. A redirect also counts: a login in front of the server, such as a Companion Hub's, sends a request without a token elsewhere.
      */
     SIGN_IN_REQUIRED,
 
@@ -81,7 +82,7 @@ data class RoomResult(val count: Int, val message: String, val complete: Boolean
  * A server with sign-in on needs a Companion Account session on these routes. The [http] client the app builds carries
  * auth/SessionBearer, which adds the session's Bearer token to every request to the server it was issued by. A scan's
  * client ([scanAs]) tags its open, frames and finalize with the server and the account its consent was given for
- * ([sentAs]), so SessionBearer sends them with that account's sign-in or none.
+ * ([sentAs]), so SessionBearer stops them if that sign-in disappears.
  *
  * The upload's calls take a [CallWatcher], which hears each call as it goes out and when it has ended, so the uploader can
  * cancel one in flight when the person withdraws (KeyframeUploader.withdraw).
@@ -133,7 +134,7 @@ class ScanServerClient(
             .retryOnConnectionFailure(false)
             .callTimeout(15, TimeUnit.SECONDS)
             .addInterceptor { chain ->
-                if (chain.request().header("Authorization").isNullOrBlank()) throw MissingSignIn()
+                if (chain.request().header("Authorization").isNullOrBlank()) throw ScanSignInRequired()
                 chain.proceed(chain.request())
             }.build()
         val call = client.newCall(request)
@@ -156,7 +157,7 @@ class ScanServerClient(
                     else -> JoinResult.Error(RoomJoin.UNAVAILABLE)
                 }
             }
-        } catch (_: MissingSignIn) {
+        } catch (_: ScanSignInRequired) {
             JoinResult.Error(RoomJoin.SIGN_IN)
         } catch (_: IOException) {
             JoinResult.Error(RoomJoin.UNAVAILABLE)
@@ -164,8 +165,6 @@ class ScanServerClient(
             attempt?.cancel()
         }
     }
-
-    private class MissingSignIn : IOException()
 
     fun openSession(watcher: CallWatcher? = null): CallResult<String> = call(
         Request.Builder()
@@ -375,6 +374,8 @@ class ScanServerClient(
                 val body = response.body?.string().orEmpty()
                 if (response.isSuccessful) onSuccess(body) else classify(response.code, body)
             }
+        } catch (_: ScanSignInRequired) {
+            CallResult.Fail(ACCOUNT_CHANGED_MESSAGE, null, FailKind.SIGN_IN_REQUIRED)
         } catch (e: IOException) {
             CallResult.Retry(if (call.isCanceled()) CANCELLED else e.message ?: e.javaClass.simpleName)
         } finally {
@@ -385,6 +386,7 @@ class ScanServerClient(
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
         private val JPEG = "image/jpeg".toMediaType()
+        const val ACCOUNT_CHANGED_MESSAGE = "Upload stopped. Sign in with the account that started this scan."
         private const val EMPTY_JSON = "{}"
 
         /** A call cancelled in flight (withdrawn), as the result says it. */

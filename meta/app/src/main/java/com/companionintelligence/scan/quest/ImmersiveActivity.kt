@@ -1296,6 +1296,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
      * being opened. A local dataset stays on the headset: nothing of it was sent.
      */
     override fun onWithdraw() {
+        if (starts.reviewHidden) return
         resetBoxes(-1)
         captureDestination = null
         roomQuestion = null
@@ -2358,6 +2359,24 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     private fun snapshot(): ControlPanel.Snapshot {
+        if (starts.hideReviewIfNeeded(::roomUser)) {
+            // Sign-out can arrive on the uploader thread. Apply the transition once on the UI thread,
+            // before reading live tags or building any panel. Never withdraw or delete a saved scan.
+            startWait.cancel()
+            roomJoin.clear()
+            roomQuestion = null
+            captureDestination = null
+            captureRoom = null
+            capture.stop()
+            uploader.finish()
+            resetBoxes(-1)
+            resetShortcuts()
+            forgetScene()
+            panel.show(ControlPanel.Page.MAIN)
+            splatMessage = false
+            withdrawalMessage = false
+            message = "Scan hidden. Check your account before starting another scan."
+        }
         val current = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
         val c = capture.status().copy(liveTags = current?.liveLabels(liveEditor()).orEmpty())
         val joinUser = if (panel.shownPage == ControlPanel.Page.JOIN || panel.shownPage == ControlPanel.Page.SETTINGS ||
@@ -2430,9 +2449,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 stylus = stylus,
                 panelWrist = panelWrist,
                 mxInk = mxInkFinding,
-            ),
+            ).let { if (starts.reviewHidden) PanelStatus.withoutReview(it) else it },
         ).copy(
-            scene = sceneForPanel(c.capturing, c.uploading, current),
+            scene = if (starts.reviewHidden && roomQuestion == null) ControlPanel.Scene(sessionId = sceneGeneration.toString())
+                else sceneForPanel(c.capturing, c.uploading, current),
             join = ControlPanel.Join(joinUser?.server, roomJoin.destination?.place,
                 roomJoin.destination?.sessionLabel, roomJoin.busy, roomJoin.error),
         )

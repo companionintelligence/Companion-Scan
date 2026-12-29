@@ -1,6 +1,8 @@
 package com.companionintelligence.scan.quest
 
+import com.companionintelligence.scan.quest.auth.SentAs
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
+import com.companionintelligence.scan.quest.upload.signedIn
 import com.companionintelligence.scan.quest.upload.ScanServerClient
 
 /**
@@ -17,6 +19,22 @@ import com.companionintelligence.scan.quest.upload.ScanServerClient
  */
 class ScanStarts(private val consent: ScanConsent, private val uploader: KeyframeUploader) {
     /** A server's base address and the account scans go to it as (an email or a name; null when signed out). */
+    // The review outlives the last frame and the uploader. Keep the consent identity, never a token.
+    private var reviewOwner: SentAs? = null
+    internal var reviewHidden = false
+        private set
+
+    /** Return true once per lost owner, including a refusal on open, a frame or finalization. */
+    internal fun hideReviewIfNeeded(current: () -> SentAs?): Boolean {
+        val owner = reviewOwner ?: return false
+        if (!uploader.status().signInRequired && current() == owner) return false
+        reviewOwner = null
+        reviewHidden = true
+        asking = null
+        consentedFor = null
+        return true
+    }
+
     data class Grant(val server: String, val account: String?)
 
     sealed interface Start {
@@ -55,7 +73,10 @@ class ScanStarts(private val consent: ScanConsent, private val uploader: Keyfram
             return Start.AskConsent(grant)
         }
         asking = null
-        if (!uploader.start(client.scanAs(grant.account, unnamed.takeIf { grant.account == null }))) return Start.Busy
+        val walk = client.scanAs(grant.account, unnamed.takeIf { grant.account == null })
+        if (!uploader.start(walk)) return Start.Busy
+        reviewOwner = walk.sentAs?.takeIf { it.signedIn() }
+        reviewHidden = false
         consentedFor = grant
         return Start.Started(grant)
     }
@@ -69,6 +90,8 @@ class ScanStarts(private val consent: ScanConsent, private val uploader: Keyfram
         if (uploader.busy()) return Start.Busy
         begin()?.let { return Start.Refused(it) }
         uploader.forget()
+        reviewOwner = null
+        reviewHidden = false
         consentedFor = null
         asking = null
         return Start.Started(null)
@@ -87,6 +110,8 @@ class ScanStarts(private val consent: ScanConsent, private val uploader: Keyfram
 
     /** Withdraw: the consent the current or last scan ran under is withdrawn (the next scan asks again), and the uploader stops. */
     fun withdraw(): KeyframeUploader.Withdrawn {
+        if (reviewHidden) return KeyframeUploader.Withdrawn.NOTHING_SENT
+        reviewOwner = null
         consentedFor?.let { consent.withdraw(it.server, it.account) }
         return uploader.withdraw()
     }

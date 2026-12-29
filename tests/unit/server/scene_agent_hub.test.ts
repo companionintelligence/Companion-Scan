@@ -447,3 +447,28 @@ test('a selected model survives retries and the text-only fallback', async t => 
     await askSceneHub(env({ SCAN_AGENT_MODELS: 'local:9b' }), { ...turn, modelId: 'local:9b' })
   assert.deepEqual(sent, Array(6).fill('local:9b'))
 })
+
+test('each Hub dispatch spends the same turn budget and reserves time to return the answer', async t => {
+  let now = 100
+  t.mock.method(performance, 'now', () => now)
+  const budgets: (string | null)[] = []
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    budgets.push(new Headers(init.headers).get('X-Hub-Pool-Timeout-Ms'))
+    now += 4000
+    return budgets.length === 1 ? new Response(null, { status: 502 }) : response('Two sightings.')
+  })
+  assert.equal((await askSceneHub(env(), turn)).answer, 'Two sightings.')
+  assert.deepEqual(budgets, ['89500', '85500'])
+})
+
+test('Hub caller timeout never reroutes and an expired authorization check cannot start work', async t => {
+  let now = 100
+  t.mock.method(performance, 'now', () => now)
+  const network = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 408 }))
+  await assert.rejects(askSceneHub(env(), turn), error('timeout'))
+  await assert.rejects(askSceneHub(env(), { ...turn, current: async () => {
+    now += 89_501
+    return true
+  } }), error('timeout'))
+  assert.equal(network.mock.callCount(), 1)
+})

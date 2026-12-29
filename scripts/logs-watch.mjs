@@ -51,19 +51,33 @@ function tailJsonl() {
     console.error(`WebSocket unavailable and no ${JSONL_PATH} to tail — exiting`)
     process.exit(1)
   }
-  let pos = fs.statSync(JSONL_PATH).size
-  fs.watch(JSONL_PATH, () => {
-    const size = fs.statSync(JSONL_PATH).size
-    if (size < pos) pos = 0 // file truncated/rotated — start over
-    if (size === pos) return
-    const chunk = fs.readFileSync(JSONL_PATH, 'utf8').slice(pos)
-    pos = size
-    for (const line of chunk.split('\n')) {
-      if (!line.trim()) continue
-      try { printEntry(JSON.parse(line)) } catch { /* partial line */ }
+  let previous = fs.statSync(JSONL_PATH)
+  let pos = previous.size
+  // macOS can coalesce file notifications. Poll the size even when the
+  // first append follows the readiness message immediately. The offset is
+  // in bytes, not JS characters. Keep an incomplete line for the next read.
+  const read = () => {
+    const info = fs.statSync(JSONL_PATH, { throwIfNoEntry: false })
+    if (!info) return
+    if (info.ino !== previous.ino || info.size < previous.size) pos = 0
+    else if (info.size === previous.size) return
+    previous = info
+    if (info.size === pos) return
+    let bytes
+    try {
+      bytes = fs.readFileSync(JSONL_PATH).subarray(pos)
+    } catch (error) {
+      if (error.code === 'ENOENT') return // rotated between stat and read
+      throw error
     }
-  })
-  // An observer may append immediately after this signal. Install the watch first.
+    const complete = bytes.lastIndexOf(10) + 1
+    pos += complete
+    for (const line of bytes.toString('utf8', 0, complete).split('\n')) {
+      if (!line.trim()) continue
+      try { printEntry(JSON.parse(line)) } catch { /* malformed line */ }
+    }
+  }
+  setInterval(read, 500)
   console.log(`Falling back to tailing ${JSONL_PATH}`)
 }
 

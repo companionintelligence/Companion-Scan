@@ -219,7 +219,10 @@ async function readReply(res: Response): Promise<unknown> {
   try { return JSON.parse(Buffer.concat(chunks).toString()) } catch { throw invalid() }
 }
 
-type Session = { pool: Pool; id: string; messages: Fields[]; signal: AbortSignal; current?: SceneHubTurn['current']; rerouted?: boolean }
+const TURN_MS = 90_000
+const RETURN_MS = 500
+
+type Session = { expiresAt: number; pool: Pool; id: string; messages: Fields[]; signal: AbortSignal; current?: SceneHubTurn['current']; rerouted?: boolean }
 
 async function complete(session: Session, tools?: Fields[]): Promise<Fields> {
   const { pool, messages, signal, current } = session
@@ -232,9 +235,14 @@ async function complete(session: Session, tools?: Fields[]): Promise<Fields> {
   if (Buffer.byteLength(body) > 28 * 1024) throw invalid()
   if (current && await readWithSignal(signal, current) !== true) throw new SceneHubError('stale')
   signal.throwIfAborted()
+  // A model retry or a tool round trip never buys another full turn. Use
+  // relative time across hosts so this does not depend on matching clocks.
+  const remaining = Math.floor(session.expiresAt - performance.now() - RETURN_MS)
+  if (remaining <= 0) throw new SceneHubError('timeout')
   const response = await fetch(pool.endpoint, {
     method: 'POST', redirect: 'error', body, signal,
     headers: { 'Content-Type': 'application/json', 'X-Hub-Pool-Session': session.id,
+      'X-Hub-Pool-Timeout-Ms': String(remaining),
       ...(pool.key ? { Authorization: 'Bearer ' + pool.key } : {}) },
   })
   if (!response.ok) {
@@ -259,6 +267,7 @@ async function complete(session: Session, tools?: Fields[]): Promise<Fields> {
         }
       }
     } else await response.body?.cancel()
+    if (response.status === 408) throw new SceneHubError('timeout')
     throw new SceneHubError(response.status === 429 ? 'busy' : 'unavailable')
   }
   const data = await readReply(response)
@@ -328,7 +337,8 @@ export async function askSceneHub(env: Env, turn: SceneHubTurn): Promise<SceneHu
     pool.model = turn.modelId
   }
   if (active >= 2) throw new SceneHubError('busy')
-  const deadline = AbortSignal.timeout(90_000)
+  const expiresAt = performance.now() + TURN_MS
+  const deadline = AbortSignal.timeout(TURN_MS)
   const signal = turn.signal ? AbortSignal.any([turn.signal, deadline]) : deadline
   active++
   try {
@@ -337,7 +347,7 @@ export async function askSceneHub(env: Env, turn: SceneHubTurn): Promise<SceneHu
     const reportsOnly = isObject(turn.context) && turn.context.source === 'live' &&
       typeof turn.question === 'string' && turn.question.length <= 2000 && (usesReportsOnly(turn.question) || (extended && reportTask(turn.question, turn.history)))
     const messages = messagesFor(turn, pool.key, reportsOnly, extended)
-    const session = { pool, id: randomUUID(), messages, signal, current: turn.current }
+    const session = { expiresAt, pool, id: randomUUID(), messages, signal, current: turn.current }
     const names = new Set(turn.tools.map(t => t.name))
     if (names.size !== turn.tools.length || names.size > 8 || [...names].some(name => !toolName.test(name))) throw invalid()
     const tools = turn.tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } }))

@@ -56,6 +56,8 @@ async function clickStartAR(page: Page) {
 test.describe('App loads', () => {
   test('page renders Home', async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
+    // Home is mounted by main(), after the initial document. Check the usable button before the copy.
+    await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
     await expect(page.locator('#home-topbar .fp-brand')).toHaveText('Companion Scan')
     await expect(page.locator('#start-ar-btn')).toBeVisible()
     // Scan a room, pinned at the foot of Home (A06, A07).
@@ -283,8 +285,7 @@ test.describe('3D Viewer page', () => {
 
   test('the left panel lists the rooms, or says there are none', async ({ page }) => {
     await page.goto(`${BASE_URL}/viewer.html`, { waitUntil: 'domcontentloaded' })
-    // Wait for the list to resolve (scan list is fetched on load)
-    await page.waitForTimeout(1500)
+    await expect(page.locator('body')).not.toHaveClass(/\bis-opening\b/, { timeout: 30_000 })
     // A phone opens the editor with its panels closed (src/viewer/editor-layout.ts), so open the list's panel first.
     const reopen = page.locator('#sidebar-reopen-tab')
     if (await reopen.isVisible()) await reopen.click()
@@ -402,7 +403,9 @@ test.describe('UI element positions', () => {
   /** Shows the camera (src/ui/fp/camera.ts) over a page with no start screen, as a walk does, and returns its parts' boxes. */
   async function cameraBoxes(page: import('@playwright/test').Page, selectors: string[]) {
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
-    await page.locator('#camera-hud').waitFor({ state: 'attached' })
+    // The HUD mounts with placeholder actions. Like the Things and History fixtures, wait for the
+    // walk handlers before removing Home and exposing controls that a user cannot yet reach.
+    await waitForStatus(page, 'begin')
     return page.evaluate((list) => {
       document.getElementById('start-screen')?.remove()
       const hud = document.getElementById('camera-hud')!
@@ -486,11 +489,19 @@ test.describe('UI element positions', () => {
         x: rect.x, y: rect.y, width: rect.width, height: rect.height, right: rect.right, bottom: rect.bottom,
       }
     }))
-    // Room outline and Check it lines up are offered only where they work (an iPhone with LiDAR, a lined-up walk), so
-    // they may be missing; the rest are on every walk.
-    expect(rows.map((row) => row.title)).toEqual(expect.arrayContaining([
-      WALK_COPY.photos3d, WALK_COPY.pausePhotos, WALK_COPY.addThing, WALK_COPY.recordPerson, WALK_COPY.tips,
+    // Person capture is opt-in. Read the served build's flag, independent of what the UI rendered.
+    // Room outline and Check it lines up also depend on this walk and device.
+    const personCapture = await page.evaluate(async () => {
+      // @ts-expect-error Browser URL resolved by the Vite test server.
+      const feature = await import('/src/capture/person-capture-feature.ts')
+      return feature.PERSON_CAPTURE_ENABLED === true
+    })
+    const titles = rows.map((row) => row.title)
+    expect(titles).toEqual(expect.arrayContaining([
+      WALK_COPY.photos3d, WALK_COPY.pausePhotos, WALK_COPY.addThing, WALK_COPY.tips,
     ]))
+    expect(titles.includes(WALK_COPY.recordPerson)).toBe(personCapture)
+    await expect(sheet.locator('#person-capture-btn')).toHaveCount(personCapture ? 1 : 0)
     await expect(sheet.locator('#stream-btn'), 'Photos for 3D\'s switch is in the sheet while it is open').toBeVisible()
     await expect(sheet.locator('#discard-scan-btn')).toBeVisible()
     for (const row of rows) {
@@ -583,7 +594,8 @@ test.describe('UI element positions', () => {
 test.describe('Viewer new controls', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto(`${BASE_URL}/viewer.html`, { waitUntil: 'domcontentloaded' })
-    await page.waitForTimeout(1500)
+    // The compact layout and initial room list settle as the place finishes opening.
+    await expect(page.locator('body')).not.toHaveClass(/\bis-opening\b/, { timeout: 30_000 })
   })
 
   test('the add-room menu follows the live view build setting', async ({ page }) => {

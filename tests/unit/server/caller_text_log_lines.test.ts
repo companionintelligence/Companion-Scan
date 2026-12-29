@@ -219,6 +219,8 @@ test('the C1 controls of a refused Host header are escaped in the line that refu
 
 test('logs-watch prints a record level and msg on one line with control characters escaped', async () => {
   const dir = await makeTempDir({ prefix: 'logs-watch-' })
+  await fs.mkdir(`${dir}/scans`)
+  await fs.writeFile(`${dir}/scans/client-logs.jsonl`, '')
   // No server listens on port 1, so the watcher falls back to tailing scans/client-logs.jsonl under its working folder.
   const watcher = spawn(process.execPath, [fileURLToPath(new URL('scripts/logs-watch.mjs', REPO_ROOT)), 'ws://127.0.0.1:1/events'], {
     cwd: dir,
@@ -236,8 +238,6 @@ test('logs-watch prints a record level and msg on one line with control characte
     }
   }
   try {
-    await fs.mkdir(`${dir}/scans`)
-    await fs.writeFile(`${dir}/scans/client-logs.jsonl`, '')
     await until('fell back to the file', () => output.includes('Falling back to tailing'))
 
     const record = { ts: Date.UTC(2026, 11, 21, 10, 20, 30), level: 'warn\n[forged]', msg: `ok${FORGED}`, ip: '7' }
@@ -249,6 +249,16 @@ test('logs-watch prints a record level and msg on one line with control characte
       line.includes(`[10:20:30] 7 warn\\n[forged] ok${FORGED_ESCAPED}\u001b[0m`),
       `the record is not one escaped line: ${JSON.stringify(line)}`,
     )
+    // File positions count bytes, including the previous multibyte message.
+    // A write split across events must appear once and only when complete.
+    const next = JSON.stringify({ ...record, level: 'info', msg: 'café • 玄関' }) + '\n'
+    const nextBytes = Buffer.from(next)
+    const split = nextBytes.indexOf(Buffer.from('玄')) + 1
+    await fs.appendFile(`${dir}/scans/client-logs.jsonl`, nextBytes.subarray(0, split))
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    await fs.appendFile(`${dir}/scans/client-logs.jsonl`, nextBytes.subarray(split))
+    await until('printed a split UTF-8 record', () => output.includes('café • 玄関'))
+    assertEquals(output.split('café • 玄関').length, 2)
     assertNothingForged(output)
   } finally {
     watcher.kill('SIGTERM')
