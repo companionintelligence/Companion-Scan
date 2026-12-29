@@ -1807,6 +1807,8 @@ async function main() {
       // nothing of the phone, so Scan a room stays and a tap on it says what happened with Try again (A32).
       const noLoad = xr8Load === 'timeout' || xr8Load === 'failed'
       if (!desktopApp && !noLoad) showArHelp(reason, buildRuntime)
+      // A computer whose engine did not load gets no walk from a reload either, so Home says to scan on a phone, as below.
+      if (noLoad && isComputerBrowser(document)) showPhoneAdvice()
       // Arms the section-0 gate to report this instead of dead-ending — see
       // arRuntimeError. Must be set BEFORE the return, because a tap can still come.
       arRuntimeError = reason
@@ -1824,7 +1826,7 @@ async function main() {
     // for a second try until a walk has said live scanning isn't available here (section 3b). The page that says a walk
     // didn't start goes back to Home by loading the page again, so the line is written as the page loads, not when that
     // page opens.
-    if (isComputerBrowser(document)) showPhoneAdvice()
+    if (!immersiveArAdvertised && isComputerBrowser(document)) showPhoneAdvice()
   }
 
   // ── The LiDAR layer's switch ────────────────────────────────────────────────

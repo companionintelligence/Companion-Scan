@@ -110,6 +110,8 @@ interface Boot {
   forced?: string | null
   /** Scan a room was tapped before the boot gave up. */
   tapped?: boolean
+  /** The page is a computer's browser (isComputerBrowser). */
+  computer?: boolean
 }
 
 /** Stands in for FallbackARProvider: what it was built from. */
@@ -125,6 +127,7 @@ class StandInFallback {
 async function runFallback(b: Boot) {
   const help: string[] = []
   const statuses: string[] = []
+  let phoneAdvice = 0
   // The block returns from main() on a double failure, so it is run as the body of a function of its own.
   const block = stripTypeScriptTypes(`const block = async () => {\n${FALLBACK}\n}`)
   let preloads = 0
@@ -135,7 +138,7 @@ async function runFallback(b: Boot) {
     'xr8Available', 'createEighthWallProvider', 'createWebXRProvider', 'overlay', 'nativeChoice', 'forcedMode', 'xr8Load',
     'desktopApp', 'showArHelp', 'console', 'buildRuntime', 'immersiveArAdvertised', 'webRuntimeOrder', 'engineExpected',
     'isDesktopShell', 'FallbackARProvider', 'eighthWallLoaded', 'createEighthWallRuntime', 'preloadSlamChunk',
-    'showCantStart', 'startTried',
+    'showCantStart', 'startTried', 'isComputerBrowser', 'showPhoneAdvice', 'document',
     `let use8thWall = false
      let arRuntimeError = null
      let arRuntimeProblem = 'no-live'
@@ -157,8 +160,9 @@ async function runFallback(b: Boot) {
     () => b.desktopApp ?? false, StandInFallback, eighthWallLoaded, next, () => { preloads++ },
     (problem: string) => { said.push(problem) },
     { native: null, browser: false },
+    () => b.computer ?? false, () => { phoneAdvice++ }, {},
   )
-  return { ...out, help, statuses, asked, preloads, next, eighthWallLoaded, said }
+  return { ...out, help, statuses, asked, preloads, next, eighthWallLoaded, said, phoneAdvice }
 }
 
 const fails = () => Promise.reject(new Error('no'))
@@ -242,6 +246,12 @@ test('F-16: no engine and no WebXR: the ladder\'s reason, as before', async () =
   // An engine that did not load says nothing of the phone: Scan a room stays and a tap on it offers Try again (0016).
   assert.deepEqual(r.help, [])
   assert.equal(r.arRuntimeProblem, 'didnt-start')
+  assert.equal(r.phoneAdvice, 0, 'a phone is not told to open this on a phone')
+  for (const xr8Load of ['timeout', 'failed']) {
+    const computer = await runFallback({ xr8Available: false, xr8Load, eighthWall: fails, webxr: fails, computer: true })
+    assert.deepEqual(computer.help, [], `${xr8Load}: Scan a room stays on a computer too`)
+    assert.equal(computer.phoneAdvice, 1, `${xr8Load}: a computer is still told to scan on a phone`)
+  }
 })
 
 test('FN-019: the desktop app keeps its own start-screen line when the runtime checks fail', async () => {
@@ -357,7 +367,9 @@ test('on a computer, Home says to open Scan on a phone as the page loads and Sca
   assert.doesNotMatch(topLevelFunction('showPhoneAdvice'), /setStartButtonState|setCaptureDevice/, 'the device is not marked: a slow start can work next time')
   // Once a browser engine is chosen. "Live scanning isn't available here" goes back to Home by loading the page again,
   // so a line written only when that page opened would be gone by then.
-  assert.match(mainBody, /    provider = webRuntime\n(?:    \/\/[^\n]*\n)+    if \(isComputerBrowser\(document\)\) showPhoneAdvice\(\)\n  \}/)
+  assert.match(mainBody, /    provider = webRuntime\n(?:    \/\/[^\n]*\n)+    if \(!immersiveArAdvertised && isComputerBrowser\(document\)\) showPhoneAdvice\(\)\n  \}/, 'not where the browser offers an immersive-ar session: a tablet on its desktop site can walk')
+  // An engine that did not load gives a computer no walk on a reload either.
+  assert.match(mainBody, /if \(!desktopApp && !noLoad\) showArHelp\(reason, buildRuntime\)\n(?:      \/\/[^\n]*\n)*      if \(noLoad && isComputerBrowser\(document\)\) showPhoneAdvice\(\)\n/)
   assert.doesNotMatch(topLevelFunction('applyPreflightVerdict'), /showPhoneAdvice/, 'the first-frame watchdog still leaves the start screen alone')
   for (const origin of ['https://scanner.invalid', 'http://localhost:5173']) {
     const shown = showPhoneAdvice(undefined, origin).textContent
