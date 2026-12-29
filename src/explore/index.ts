@@ -20,6 +20,7 @@ import { planMap, locateCamera } from './map'
 import type { Scene, Section, Shading } from './scene'
 import { timeline, type TimelineState } from './timeline'
 import { formats } from './exports'
+import { loadingNotice, sceneFailureNotice } from './view-notice.ts'
 import type { FieldPosition } from './field'
 
 const el = (id: string) => document.getElementById(id)!
@@ -437,6 +438,18 @@ function showNotice(text: string) {
   notice.hidden = false
   notice.textContent = text
 }
+// Offline, a reload loses the room on screen. The address has usually changed since the page loaded,
+// so the service worker keeps no copy of it and opens the scanner's page, or the browser its error page.
+// A file opened beside the library leaves ?local=1 in the address. A page loaded with it lists local
+// files only.
+function reloadPage() {
+  if (navigator.onLine === false) {
+    showNotice('You are offline. Reconnect, then reload the page.')
+    return
+  }
+  if (room?.file && !localOnly) history.replaceState(null, '', location.pathname)
+  location.reload()
+}
 const walkTip = 'Drag to look around. Use the buttons or arrow keys to walk inside the floor plan.'
 const orbitTip = 'Drag to orbit. Scroll to zoom.'
 function toggleWalk() {
@@ -786,9 +799,11 @@ async function view(keepPose = false, planFallback = false) {
       hint.textContent += ' Test images scored ' + quality.toFixed(1) + ' dB before the final fit.'
     return
   }
-  showNotice('Loading ' + layers[mode].toLowerCase() + '…')
+  showNotice(loadingNotice(mode))
+  let codeLoaded = false
   try {
     const { Scene } = await import('./scene')
+    codeLoaded = true
     if (job !== epoch) return
     const stageScene = new Scene(media, s, choose, (position) => {
       lastCamera = position
@@ -880,8 +895,9 @@ async function view(keepPose = false, planFallback = false) {
     console.warn(err)
     scene?.dispose()
     scene = undefined
-    showNotice('3D could not load. Try the floor plan.')
+    showNotice(sceneFailureNotice(codeLoaded, !!s.file))
     controls.replaceChildren(button('Floor plan', () => openSpace(s, 'plan')))
+    if (!codeLoaded) controls.prepend(button('Reload page', reloadPage))
     if (s.hasVideo) controls.append(button('NeRF tour', () => openSpace(s, 'video')))
   }
 }
