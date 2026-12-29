@@ -1032,7 +1032,7 @@ test('an upload kept for a server with sign-in off goes with the token this phon
     fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
       if (offline) throw new TypeError('Offline')
       const request = new Request(input, init)
-      if (request.url.endsWith('/authenticate/whoami')) return new Response('', { status: 404 })
+      if (new URL(request.url).pathname === '/authenticate/whoami') return new Response('', { status: 404 })
       if (request.url.endsWith('/authenticate/status')) return Response.json({ enabled: false })
       sent.push(request.headers.get('Authorization'))
       return Response.json({ ok: true })
@@ -1143,7 +1143,7 @@ for (const hubOnly of [false, true]) test('switching accounts never adopts queue
       if (offline) throw new TypeError('Offline')
       const token = request.headers.get('Authorization')
       const sub = token === 'Bearer synthetic-second' ? 'account-b' : 'account-a'
-      if (request.url.endsWith('/authenticate/whoami')) return hubOnly ? new Response('', { status: 404 }) : Response.json({ sub })
+      if (new URL(request.url).pathname === '/authenticate/whoami') return hubOnly ? new Response('', { status: 404 }) : Response.json({ sub })
       if (request.url.endsWith('/authenticate/status')) return Response.json({ enabled: false })
       sent.push([sub, await request.text(), request.redirect, request.credentials].join(' '))
       return Response.json({ ok: true })
@@ -1269,7 +1269,7 @@ test('the installed queue sends what waits to the server the app has saved, as s
     fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init)
       if (network.down) throw new TypeError('Failed to fetch')
-      if (request.url.endsWith('/authenticate/whoami')) return Response.json({ sub: 'original' })
+      if (new URL(request.url).pathname === '/authenticate/whoami') return Response.json({ sub: 'original' })
       sent.push(`${request.method} ${request.url}`)
       return new Response('{}', { status: network.status })
     },
