@@ -964,6 +964,12 @@ let scanHealthPanel: ScanHealthPanel | null = null
 let closeResults: (() => void) | undefined
 let selectedScanId: string | null = null
 /**
+ * The scan the editor picked itself as the place opened, the newest, so its job buttons have one to run on. Null once
+ * someone picks. Show's Scan layers and Placed objects keep their "Select a scan" line for it: nobody chose it
+ * and the folds wouldn't say which scan they meant.
+ */
+let openingScanId: string | null = null
+/**
  * Why the server refused the job the Advanced queue last asked for, with the job and scan it was asked for
  * (showJobRefusal). Kept here because renderJobTypeHint redraws the hint on every refresh of the job list.
  */
@@ -1035,7 +1041,7 @@ let externalSplatLoads = 0
 
 // The selected scan's LiDAR points and Gaussian splat, each a row under More layers in Show (./scan-layers-panel.ts).
 const scanLayers = createScanLayersPanel({
-  selectedScan: () => (selectedScanId ? world?.scans.find((scan) => scan.scanId === selectedScanId) ?? null : null),
+  selectedScan: () => (selectedScanId && selectedScanId !== openingScanId ? world?.scans.find((scan) => scan.scanId === selectedScanId) ?? null : null),
   scanRoot: (scanId) => scanLayerRoot(scanId),
   generation: () => worldGen,
   fetchServer: (path) => fetchScanFile(path),
@@ -1129,7 +1135,7 @@ function selectedSpace(): SpaceSelection | null {
     return object ? [object] : []
   } }
   const motion = scanSplat4DLayers.get(id)
-  return { id, root: scan.root, choices, motion: motion?.currentMesh ? motion : undefined }
+  return { id, root: scan.root, choices, motion: motion?.currentMesh ? motion : undefined, opening: id === openingScanId }
 }
 
 const paused4D = new WeakSet<import('./splat4d-layer').Splat4DLayer>()
@@ -2111,9 +2117,10 @@ async function loadWorldProject(): Promise<void> {
       scanToPickAgain = requestedScanId
       requestedScanId = null
     }
-    // A reload keeps the picked scan, unless it is the one that went. One picked while it was under way wins.
+    // A reload keeps the picked scan, unless it is the one that went. One picked while it was under way wins. The scan
+    // the editor picked itself as the place opened stays nobody's pick (openingScanId).
     const pick = selectedScanId ?? scanToPickAgain
-    if (pick) selectScan(pick, false)
+    if (pick) selectScan(pick, false, pick === openingScanId)
     // ?scan=…&edit=1 (the scanner's "Edit", src/ui/server-library.ts): open that scan's page, once.
     if (asked && query.has('frame')) {
       // A headset's photo with its tags (./frame-tags.ts).
@@ -2156,7 +2163,7 @@ async function loadWorldProject(): Promise<void> {
       // A scan or a thing picked while the scans were loading stays picked: the job buttons run on it.
       const pickedMeanwhile = Boolean(selectedScanId || selectedTransformTarget)
       if (pickedMeanwhile) keepSelection(newest?.scanId)
-      else if (newest) selectScan(newest.scanId, true)
+      else if (newest) selectScan(newest.scanId, true, true)
       else fitCamera(worldGroup)
       roomReady()
       deskReady(kept, asked || pickedMeanwhile)
@@ -3742,7 +3749,9 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
     // selected in the old one — the root itself for a whole-scan selection, since
     // its objectId is scan.scanId same as before.
     const match = findObjectByTargetId(root, reselectId)
-    if (match) selectEditableObject(match, false)
+    // The full file taking the preview's place puts back the editor's own pick of the scan the place opened on. That
+    // stays nobody's pick (openingScanId).
+    if (match) selectEditableObject(match, false, match === root && openingScanId === scan.scanId)
     else clearSelection()
   }
   // Lifted objects belong to the scan, not to the selection: a world of rooms
@@ -4445,7 +4454,8 @@ function refreshLabelFor(target: THREE.Object3D): void {
 // ─── Selection and edit patches ──────────────────────────────────
 
 /** Makes a scan the one the jobs and the layers are about. Its page opens only when somebody picked it (`openScan`). */
-function selectScan(scanId: string, focus: boolean): void {
+/** `byOpening`: the editor picks the newest scan as the place opens, not someone (openingScanId). */
+function selectScan(scanId: string, focus: boolean, byOpening = false): void {
   // Gating the whole selection on the 3D scene having loaded left every
   // freshly-ingested scan permanently unselectable: registerSessionScan()
   // gives video/photo-ingest scans a synthetic filename that never lands on
@@ -4462,6 +4472,7 @@ function selectScan(scanId: string, focus: boolean): void {
   document.querySelectorAll('.scan-item').forEach(el => el.classList.remove('active'))
   scanItems.get(scanId)?.classList.add('active')
   selectedScanId = scanId
+  openingScanId = byOpening ? scanId : null
   renderPhotosIfShown()
 
   if (loaded?.loaded) {
@@ -5635,6 +5646,16 @@ async function refreshPanopticPanel(scanId: string): Promise<void> {
   const reasons = document.getElementById('panoptic-objects-reasons')
   const toggle = document.getElementById('panoptic-objects-toggle') as HTMLInputElement | null
   if (!status) return
+  // Nobody picked the scan the place opened on, so this says what it says with none picked.
+  if (scanId === openingScanId) {
+    status.textContent = scanPanelIdleText.get('panoptic-objects-status') ?? ''
+    if (reasons) reasons.textContent = ''
+    // Its placed objects are still drawn, a re-lift's too. The Things list still hears what the probe found.
+    void ensureScanPanopticLayer(scanId).catch((e: unknown) => {
+      console.warn('[viewer] panoptic layer attach failed:', e)
+    })
+    return
+  }
 
   const gen = worldGen
   let layer: ScanPanopticLayer | null = null
@@ -6170,10 +6191,14 @@ function renderSplatList(): void {
   }
 }
 
-/** Picks a thing. Its page opens unless the editor is only putting its own record back (`open` false). */
-function selectEditableObject(obj: THREE.Object3D, open = true): void {
+/**
+ * Picks a thing. Its page opens unless the editor is only putting its own record back (`open` false). `byOpening`: what
+ * is put back is the root of the scan the editor picked itself as the place opened, which stays nobody's pick.
+ */
+function selectEditableObject(obj: THREE.Object3D, open = true, byOpening = false): void {
   const scan = scanForObject(obj)
   selectedScanId = scan?.manifest.scanId ?? null
+  openingScanId = byOpening ? selectedScanId : null
   void showFrameTags(scan?.manifest.sessionId ?? null, scan?.manifest.scanId)
   // With the Photos tab open, a thing picked in 3D narrows it to the photos that show that thing.
   if (scan && photosTabOpen()) {
@@ -6214,7 +6239,8 @@ function keepSelection(newestScanId: string | undefined): void {
     return
   }
   if (selectedScanId && loadedScans.get(selectedScanId)?.loaded) {
-    selectScan(selectedScanId, true)
+    // The scan the place opened on stays nobody's pick (openingScanId).
+    selectScan(selectedScanId, true, selectedScanId === openingScanId)
     return
   }
   // The picked scan has no geometry to frame. Frame the newest one without picking it.
