@@ -756,22 +756,14 @@ test.describe('AI engine settings', () => {
 // ── Server inference endpoint timing ──────────────────────────────────────────
 
 test.describe('Server /infer endpoint', () => {
-  test('returns within 60 s for a small JPEG (model warm)', async ({ request }) => {
-    // Skip if server is not running
-    const health = await request.get(`${BASE_URL}/health`).catch(() => null)
-    if (!health?.ok()) {
-      console.log('[test] Server not running — skipping timing test')
-      return
-    }
-
-    // Create a minimal 64×64 white JPEG as the test image
-    const { createCanvas } = await import('canvas').catch(() => ({ createCanvas: null }))
-    if (!createCanvas) {
-      console.log('[test] canvas not available — skipping')
-      return
-    }
-    const canvas = createCanvas(64, 64)
-    const buf = canvas.toBuffer('image/jpeg')
+  test('returns detections within 60 s for a small JPEG', async ({ request }) => {
+    test.setTimeout(90_000)
+    // This suite runs against the Vite proxy. A missing API or JPEG encoder
+    // must not report a passing timing measurement without sending an image.
+    const sharp = (await import('sharp')).default
+    const buf = await sharp({
+      create: { width: 64, height: 64, channels: 3, background: 'white' },
+    }).jpeg().toBuffer()
 
     const start = Date.now()
     const resp = await request.post(`${BASE_URL}/infer`, {
@@ -781,16 +773,16 @@ test.describe('Server /infer endpoint', () => {
     const elapsed = Date.now() - start
 
     expect(resp.ok()).toBeTruthy()
+    expect(Array.isArray(await resp.json())).toBe(true)
     console.log(`[test] /infer round-trip: ${elapsed} ms`)
     expect(elapsed).toBeLessThan(60_000)
   })
 
-  test('/health reports model ready', async ({ request }) => {
-    const resp = await request.get(`${BASE_URL}/health`).catch(() => null)
-    if (!resp) return  // server not running
+  test('/health reports the active model', async ({ request }) => {
+    const resp = await request.get(`${BASE_URL}/health`)
     expect(resp.ok()).toBeTruthy()
     const body = await resp.json() as Record<string, string>
     expect(body.status).toBe('ok')
-    expect(typeof body.model).toBe('string')
+    expect(body.model).toMatch(/\S/)
   })
 })
