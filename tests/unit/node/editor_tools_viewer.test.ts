@@ -250,6 +250,29 @@ test('Share has a name where its word is hidden', () => {
   assert.match(HTML, /<button [^>]*id="btn-share"[^>]*aria-label="Share"/)
 })
 
+// Another device deleting a scan reloads the Place. The Ask an AI page, with a key just made, stays. Share's own sheets
+// read the scans once, so they close.
+test('a Place read again keeps the Ask an AI page open but not Share\'s own sheets; another Place closes both', () => {
+  let closed = 0
+  const clearShareLinks = new Function('closeShareQrCodes', 'closeShare', 'renderScannerShare',
+    `let agentsHref = '/agents.html?world=home', scanRoom = 'kitchen'
+    ${viewerFunction('clearShareLinks')}return clearShareLinks`,
+  )(() => {}, () => { closed += 1 }, () => {}) as () => void
+  clearShareLinks()
+  assert.equal(closed, 0, 'every load clears Add a room\'s link, a load of the same Place too')
+
+  const load = viewerFunction('loadWorldProject')
+  // A switch: openPlace leaves placeRead null until the next Place's record is in. Closed before the scene is cleared.
+  assert.match(viewerFunction('openPlace'), /\n    placeRead = null\n[\s\S]*\n  void loadWorldProject\(\)\n/)
+  // The same Place read again: Share's own sheets close, the Ask page (#ask-page, ../../../src/ui/fp/ask-ai.ts) stays.
+  assert.match(load, /\n  if \(placeRead !== activeProjectId \|\| !document\.getElementById\('ask-page'\)\) closeShare\(\)\n/)
+  assert.match(readFileSync(new URL('../../../src/ui/fp/ask-ai.ts', import.meta.url), 'utf8'), /page\.element\.id = 'ask-page'/)
+  assert.ok(load.indexOf('closeShare()') < load.indexOf('initWorldScene()'))
+  // The world read is another one, as where the editor follows the newest scan: closed before it is drawn.
+  assert.match(load, /\n    if \(world\?\.shareSlug !== scopedWorld\.shareSlug\) closeShare\(\)\n    world = scopedWorld\n/)
+  assert.equal(load.match(/closeShare\(\)/g)?.length, 2)
+})
+
 test('Ask an AI goes back to the plain setup page when a place is left or its links can\'t be read', async () => {
   const clearShareLinks = new Function('closeShareQrCodes', 'closeShare', 'renderScannerShare',
     `let agentsHref = '/agents.html?world=old&token=old-key'

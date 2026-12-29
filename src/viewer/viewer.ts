@@ -2040,6 +2040,11 @@ function isLabelVisible(label: Label3D): boolean {
 async function loadWorldProject(): Promise<void> {
   closeRoomGuide()
   const gen = ++worldGen
+  // Share's sheets and its Ask an AI page are about the Place they were opened on. A switch to another one closes them
+  // now. A read that brings another world closes them below. The Place read again (a scan deleted on another device,
+  // Try again) keeps the Ask page open, with what was typed on it and the key it has just made. Share's own sheets read
+  // the Place's scans once when they open, so they close: Send to Memory and Download would offer a scan that is gone.
+  if (placeRead !== activeProjectId || !document.getElementById('ask-page')) closeShare()
   editorCompanion?.close()
   refreshCompanion()
   placeExport?.reset()
@@ -2074,6 +2079,7 @@ async function loadWorldProject(): Promise<void> {
     knownProjects = projects
     closeWalk?.()
     const scopedWorld = scopeWorldToActiveProject(loadedWorld)
+    if (world?.shareSlug !== scopedWorld.shareSlug) closeShare()
     world = scopedWorld
     // Every scan loads with this world's patches (applyStoredPatches), or with a newer world's taken since.
     editBases.loaded(scopedWorld)
@@ -7520,10 +7526,12 @@ function closeShareQrCodes(): void {
 let placeScan: PhoneScan | undefined
 let scanRoom: string | null = null
 
-/** Empties Add a room of the place's link. A switch of places calls this, so the last one's key does not stay up. */
+/**
+ * Empties Add a room of the place's link. A switch of places calls this, so the last one's key does not stay up. Share's
+ * sheets are loadWorldProject's to close: the Place read again keeps them.
+ */
 function clearShareLinks(): void {
   closeShareQrCodes()
-  closeShare()
   scanRoom = null
   // Ask an AI must not open the last place's assistant setup.
   agentsHref = '/agents.html'
