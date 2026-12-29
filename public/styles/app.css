@@ -2813,6 +2813,11 @@ html:has(> body.page-scan) .fp-stage {
         padding: 12px 16px; border-radius: var(--radius-xl); text-align: center;
       }
 .page-scan .fp-coach-ctx { font: var(--scan-type-label); letter-spacing: 0; color: var(--muted-foreground); margin-bottom: 4px; }
+/* Keep a pending alignment legible even in layouts that collapse the ordinary room caption. */
+.page-scan .fp-camera .fp-cam-grid .fp-coach-ctx.is-unsynced {
+        display: block; color: var(--warning); font-size: 13px; line-height: 16px;
+        white-space: normal; text-wrap: balance; margin-bottom: 2px;
+      }
 .page-scan .fp-coach-line { font: var(--scan-type-coach); letter-spacing: 0; color: var(--foreground); text-wrap: balance; }
 .page-scan .fp-coach-line > :is(svg, .fp-spin) { display: inline-block; vertical-align: -3px; margin-right: 8px; }
 .page-scan .fp-coach-line > .fp-spin { width: 18px; height: 18px; box-sizing: border-box; }

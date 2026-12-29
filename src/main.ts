@@ -104,6 +104,7 @@ import {
 } from './project/project-store'
 import {
   FRAME_CONFLICT_TEXT,
+  FRAME_NOT_SYNCED_TEXT,
   adoptFrameOutcome,
   fetchPlaceList,
   noQueueHeaders,
@@ -840,6 +841,9 @@ async function main() {
   if (firstWalkRequested) chooseFirstDestination()
   let sessionScanEntry: ScanEntry | null = null
   let sessionCalibration: ScanCalibration | undefined
+  // The status line reports individual events. Keep the outstanding alignment in the camera
+  // until its own save settles, even when the next photo reports an unrelated network error.
+  const pendingAlignments = new WeakMap<Project, string>()
   // Home's places, and the switcher that changes the place Home shows and the walk scans into (decision 2).
   if (home) {
     // After a Finish reloaded the page: the room it saved into opens and says so (A17c, A17d).
@@ -1008,8 +1012,10 @@ async function main() {
   if (!readOnlyScanner) {
     void retryPendingFrames(projectStore, undefined, 'load')
     globalThis.addEventListener('online', () => void retryPendingFrames(projectStore, undefined, 'online'))
-    onFrameSettled(({ projectId, outcome }) => {
+    onFrameSettled(({ projectId, frame, outcome }) => {
       if (selectedProject?.projectId !== projectId) return
+      if (pendingAlignments.get(selectedProject) === frame.createdAt &&
+          (outcome.status === 'saved' || outcome.status === 'conflict')) pendingAlignments.delete(selectedProject)
       adoptFrameOutcome(selectedProject, outcome)
       if (outcome.status !== 'conflict' || !sessionCalibration) return
       // Exports take the calibration from the session's scan entry once there is one, so it goes from there too.
@@ -4620,12 +4626,16 @@ async function main() {
         // The frame is written down first and then sent, and no step stops the ones after it
         // (src/project/frame-sync.ts). Photos accompany a *changed* frame only: their records are on the
         // frame as it is sent, and the photos themselves are uploaded once the server holds it.
+        const place = selectedProject
         frameSync = await persistProjectSpatialFrame(projectStore, selectedProject, calibration.spatialFrame, {
           destination: await walkDestination,
           photos: calibration.referencePhotos,
           // A frame that replaces one the Place holds says which, and why (WP-08).
           replaces: calibration.replaces,
         })
+        if (frameSync.status === 'queued' || frameSync.status === 'failed') {
+          pendingAlignments.set(place, calibration.spatialFrame.createdAt)
+        } else pendingAlignments.delete(place)
       }
       // The outcome is what the person needs once the modal closes, and the
       // tracking prompt below is written in this same synchronous run. At the
@@ -4860,6 +4870,7 @@ async function main() {
       sending,
       coach: line,
       hint: heldHint,
+      frameNotice: !previewHint && selectedProject && pendingAlignments.has(selectedProject) ? FRAME_NOT_SYNCED_TEXT : null,
       context: previewHint?.text ?? contextText(selectedProject?.name ?? null, helperProjectId !== null, walkKind === 'object'),
       things: walkDetections().size,
       verdict: verdictShown,
