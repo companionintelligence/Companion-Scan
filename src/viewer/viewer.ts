@@ -116,7 +116,7 @@ import { EDITOR_HINT_KEY, ROOM_VIEW_HINT_KEY } from '../shared/storage-keys'
 import { SERVER_PROBLEM_COPY, serverProblemText } from '../ui/fp/problem-copy'
 import { failureText } from '../ui/fp/failure-text'
 import { serverName } from '../ui/fp/sign-in-page'
-import { innerBackStack, type BackStack } from '../ui/fp/back-stack.ts'
+import { handleBackButton, innerBackStack, type BackButtonSource, type BackStack } from '../ui/fp/back-stack.ts'
 import type { ShareHost } from '../ui/fp/share.ts'
 import { downloadFile, installDownloadLinks } from '../ui/fp/download-file.ts'
 import { cantReach } from '../ui/fp/share-copy'
@@ -248,7 +248,7 @@ import type {
   WorldJobType,
   WorldProject,
 } from '../world/types'
-import { apiBase, apiCredentials, apiUrl, capturePlaceRequest, captureSession, isDesktopShell, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
+import { apiBase, apiCredentials, apiUrl, capturePlaceRequest, captureSession, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
 import { mountSceneCompanion } from '../agents/scene-companion.ts'
 import { resolveSighting } from '../agents/scene-evidence.ts'
 import { askScene } from '../agents/scene-client.ts'
@@ -9396,6 +9396,9 @@ const drawJobsLine = mountJobsLine({
 let agentsHref = '/agents.html'
 /** Share's sheets stand under its button and add nothing to the browser's history, whose Back goes between places. */
 const deskSheets = innerBackStack(document.getElementById('desk-sheets')!)
+// Android's Back closes the top one first, as the bar's Back does: the Ask an AI page too. Left to the WebView it stepped
+// back off the editor from under them. The desk has no other stack that hears it (the room view and Line up have theirs).
+if (DESK_ON) handleBackButton(deskSheets, window.history, (globalThis as { Capacitor?: { Plugins?: { App?: BackButtonSource } } }).Capacitor?.Plugins?.App, document)
 
 function closeShare(): void {
   void deskSheets.clear()
@@ -9405,8 +9408,7 @@ document.getElementById('bar-sign-in')!.addEventListener('click', goSignIn)
 document.getElementById('btn-share')!.addEventListener('click', () => {
   void openShareSheet({
     scanId: homePicked === null ? null : deskRooms().find((entry) => entry.room.id === homePicked)?.scanIds[0] ?? null,
-    // Tauri has no browser window for a relative agents link. Use the in-page Ask dialog.
-    ...(isDesktopShell() ? {} : { askHref: agentsHref }),
+    askHref: agentsHref,
   }, deskSheets)
 })
 

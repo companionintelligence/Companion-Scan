@@ -1,5 +1,6 @@
 /**
- * The address of the assistant setup page (agents.html) for the place on screen, which Share > Ask an AI opens.
+ * The address of the assistant setup page (agents.html) for the place on screen, which Share > Ask an AI opens in a
+ * browser.
  * Keep the Place name without copying a generated share credential into the link.
  * An editor already working via a link can keep their explicit credential.
  */

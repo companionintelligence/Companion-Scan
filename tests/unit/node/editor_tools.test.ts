@@ -10,6 +10,8 @@ import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { makeRows } from '../../../src/project/room-model.ts'
 import { innerBackStack } from '../../../src/ui/fp/back-stack.ts'
+import { h } from '../../../src/ui/fp/dom.ts'
+import { openPage } from '../../../src/ui/fp/page.ts'
 import { colourByHeight } from '../../../src/viewer/dot-colour.ts'
 import { jobLines, jobsHeadline, madeFor } from '../../../src/viewer/jobs-line.ts'
 import { createPlanView, PLAN_CUT_M, stripGeometry, type PlanScan } from '../../../src/viewer/plan-view.ts'
@@ -18,7 +20,7 @@ import { lookAcross, MORE_SWITCHES, notBuilt, SHOW_SWITCHES, tooBigToShow, whyNo
 import { asksForSignIn, measureSays, mountToolStrips, notAnswering, pressed, type StripsHost } from '../../../src/viewer/tool-strips.ts'
 import { aimRay } from '../../../src/viewer/view-ray.ts'
 import type { LayerType, WorldJob } from '../../../src/world/types.ts'
-import { asDocument, FakeDocument } from '../../support/fake-dom.ts'
+import { asDocument, fake, FakeDocument } from '../../support/fake-dom.ts'
 
 const NOW = Date.parse('2026-12-17T12:00:00Z')
 
@@ -305,4 +307,58 @@ test('sheets in a part of a page close one at a time and leave the browser\'s Ba
   assert.deepEqual([closed, stack.depth], [['code', 'links'], 1])
   await stack.clear()
   assert.deepEqual([closed, stack.depth], [['code', 'links', 'share'], 0])
+})
+
+test('a page Share opens there, as Ask an AI in the apps, goes in that part and has the rest of the editor behind it', () => {
+  // The editor's layout: Share's part (#desk-sheets, .page-scan) beside the bar in #app, and the panel beside #app.
+  const fakeDoc = new FakeDocument()
+  const doc = asDocument(fakeDoc)
+  const app = fakeDoc.createElement('div')
+  const bar = fakeDoc.createElement('header')
+  const part = fakeDoc.createElement('div')
+  const panel = fakeDoc.createElement('aside')
+  app.append(bar)
+  app.append(part)
+  fakeDoc.body.append(app)
+  fakeDoc.body.append(panel)
+
+  const heading = h(doc, 'h1', '', {}, ['Ask an AI about Home'])
+  const page = openPage(doc, { heading, body: [heading], back: { label: 'Share' } }, innerBackStack(part as unknown as HTMLElement))
+  assert.equal(fake(page.element).parentElement, part, 'drawn in the part, under its .page-scan')
+  assert.deepEqual([bar, panel].map((one) => one.hasAttribute('inert')), [true, true], 'the bar and the panel are behind it')
+  assert.deepEqual([app, part].map((one) => one.hasAttribute('inert')), [false, false], 'what holds the page is not')
+  page.close()
+  assert.equal(fake(page.element).isConnected, false)
+  assert.deepEqual([bar, panel].map((one) => one.hasAttribute('inert')), [false, false])
+})
+
+test('Ask an AI opened on a world by its name goes by the world\'s own Place for a private key, as the server does', async (t) => {
+  const { openAskPage } = await import('../../../src/ui/fp/ask-ai.ts')
+  // Agent access is on (a JSON-RPC answer from /api/mcp) and sign-in is off. Everything else is the host's.
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL) => String(input).endsWith('/api/mcp')
+    ? Response.json({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'No session' } }, { status: 400 })
+    : Response.json({ enabled: false }))
+  const named = 'Move the scan to a named Place before making a private key.'
+  const shown = async (projectId: string | null | undefined): Promise<{ steps: boolean, text: string }> => {
+    const fakeDoc = new FakeDocument()
+    const doc = asDocument(fakeDoc)
+    const world = { members: [], ...(projectId === undefined ? {} : { projectId }) }
+    const page = openAskPage(doc, {
+      // The editor on `?world=loose`: no Place in its address.
+      projectId: '', world: 'loose', placeName: 'Loose', serverName: 'scan', serverUrl: 'https://scan.example/', scanId: null,
+      canEdit: true, token: '', signIn: () => {},
+      request: async (_method, path) => path.endsWith('/share') ? Response.json({ role: 'owner', links: {}, agentPrivate: true }) : Response.json(world),
+    }, {}, innerBackStack(fakeDoc.body as unknown as HTMLElement))
+    const access = fake(page.element).querySelector('.fp-ask-access')!
+    const steps = fake(page.element).querySelector('.fp-ask-steps')!
+    for (let turn = 0; turn < 200 && access.querySelector('.fp-spin'); turn++) await new Promise((resolve) => setImmediate(resolve))
+    const result = { steps: !(steps as unknown as HTMLElement).hidden, text: access.textContent }
+    page.close()
+    return result
+  }
+  for (const loose of [null, 'proj-default']) {
+    assert.deepEqual(await shown(loose), { steps: false, text: named }, `a world filed in ${loose}`)
+  }
+  assert.equal((await shown('p-home')).steps, true, 'a world in a named Place')
+  assert.equal((await shown(undefined)).steps, true, 'a record that names no Place leaves it to the host, as before')
 })

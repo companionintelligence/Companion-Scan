@@ -179,7 +179,9 @@ test('source shape: the page is built, served beside the editor, and linked from
   assert.match(page, /src="\/src\/agents\/agents-page\.ts"/)
   const viewer = readFileSync(join(ROOT, 'src/viewer/viewer.ts'), 'utf8')
   assert.match(viewer, /agentsHref = agentsPageHref\(/)
-  assert.match(viewer, /isDesktopShell\(\) \? \{\} : \{ askHref: agentsHref \}/, 'the desktop shell uses the in-page Ask dialog')
+  assert.match(viewer, /\n    askHref: agentsHref,\n/, 'the editor hands Share the page in a browser and in the apps alike')
+  const share = readFileSync(join(ROOT, 'src/ui/fp/share.ts'), 'utf8')
+  assert.match(share, /if \(host\.askHref && !isNativeShell\(\)\) \{\n\s+doc\.defaultView\?\.open\(host\.askHref/, 'a browser opens it in a tab of its own')
 })
 
 // ─── The page, run ───────────────────────────────────────────────────────────
