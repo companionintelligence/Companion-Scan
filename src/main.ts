@@ -2678,8 +2678,9 @@ async function main() {
   // ── Auto-capture ───────────────────────────────────────────────────────────
   // Held while the choice about the scan's frame is open, and while Pause photos is on.
   // The shutter follows the setting, not whether photos are being taken now: the camera is drawn before they start and
-  // Finish stops them with its sheet up.
-  const testerShutter = !autoCaptureWanted()
+  // Finish stops them with its sheet up. Read again as the walk starts (section 5), since Developer tools can turn the
+  // switch over on Home with no reload. The shutter and the photos must both follow it.
+  let photosByThemselves = autoCaptureWanted()
   const autoCapture = new AutoCapture(provider, doCapture, { hold: () => reanchor.recordingHeld || photosPaused || cameraTimedOut() })
   autoCapture.busy = () => unread >= MAX_UNREAD_PHOTOS
   autoCapture.onStatusChange = (status) => {
@@ -3993,6 +3994,7 @@ async function main() {
   // left here is to prompt, if they haven't already tapped, and wait.
   if (!startPressed) overlay.setStatus('Press Start AR to begin')
   await startArPressed
+  photosByThemselves = autoCaptureWanted()
 
   overlay.setStatus('Starting AR…')
   // Registered BEFORE start(), because start() is what arms the timer that
@@ -4650,7 +4652,7 @@ async function main() {
     if (endingScan || arStopped || finishSheet?.open) return
     cameraFrames.autoStart()
     // Photos are taken as the person walks unless they have turned that off.
-    if (!readOnlyScanner && autoCaptureWanted()) autoCapture.enable()
+    if (!readOnlyScanner && photosByThemselves) autoCapture.enable()
   }
   const xr8 = activeXR8(provider)
   if (cameraTimedOut()) {
@@ -4828,7 +4830,7 @@ async function main() {
       verdict: verdictShown,
       points: pointCloud.count,
       // Photos are taken as you walk; a tester who turned Auto photos off in Developer tools gets the shutter (decision 6).
-      shutter: testerShutter && !trackingOnly && !timeoutAtLastFrame,
+      shutter: !photosByThemselves && !trackingOnly && !timeoutAtLastFrame,
     })
   }
 
