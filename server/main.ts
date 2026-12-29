@@ -156,7 +156,7 @@ import { HUB_APP_HOST_VARIABLES, hostAllowlist, hostGuard, hubAllowedHosts, hubA
 import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './multipart_stream.ts'
 import { createIngestSlots, INGEST_MAX_CONCURRENT_ENV, ingestSlotGuard, ingestSlotLimit } from './ingest_slots.ts'
 import { API_SERVER_OPTIONS } from './http_server_options.ts'
-import { escapeControlChars, jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
+import { escapeControlChars, jobWithoutServerPaths, jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
 import { dropCorsHeaders, staticCacheControl, staticFilePath, staticFrameHeaders, staticHandlerServes } from './wp-a-static.ts'
 import {
   appendClientLog,
@@ -7914,9 +7914,9 @@ async function _runFloorPlanJob(slug: string, jobId: string, signal?: AbortSigna
         })
       } else if (result.status === 'skipped') {
         currentJob.status = 'completed'
-        // The fix rides with the reason, as every other skip's does (FN-136). A skip names the interpreter or worker it
-        // looked for, and the job is served to anyone who can read the world, so the path is cut to its name (FN-118).
-        const skippedReason = withoutServerPaths(result.manifest.skippedReason ?? 'unknown reason')
+        // The fix rides with the reason, as every other skip's does (FN-136). The path of the interpreter or worker it
+        // looked for is cut to its name where the job is written (commitWorldJob, FN-118).
+        const skippedReason = result.manifest.skippedReason ?? 'unknown reason'
         currentJob.result = `Floor plan skipped: ${skippedReason}` +
           (result.manifest.remediation ? ` — ${result.manifest.remediation}` : '')
         currentJob.artifacts = [{
@@ -8052,9 +8052,9 @@ async function _runPanopticScanJob(slug: string, jobId: string, signal?: AbortSi
         applyCompletedJobToWorld(currentJob, current)
       } else if (result.status === 'skipped') {
         currentJob.status = 'completed'
-        // A skip names the interpreter or worker it looked for. The job is served to anyone who can read the world, so
-        // the path is cut to its file name (FN-118), as the floor plan's is. The manifest on disk keeps it whole.
-        const reason = result.skippedReason ? withoutServerPaths(result.skippedReason) : null
+        // The path of the interpreter or worker it looked for is cut to its name where the job is written
+        // (commitWorldJob, FN-118). The manifest on disk keeps it whole.
+        const reason = result.skippedReason || null
         currentJob.result = `Panoptic scan skipped: ${result.remediation ?? reason ?? 'runtime unavailable'}`
         currentJob.artifacts = [{
           type: 'panoptic-skip',
@@ -9402,12 +9402,10 @@ async function commitWorldJob<T>(
     const out = mutate(job, world)
     // A skip is a completed job that did nothing: say so in the job, whichever runner wrote it.
     stampJobOutcome(job)
-    // A failed job's words are served to anyone who can read the world, so a server path in them is cut to its file
-    // name (FN-118). The runner's manifest on disk and the server log keep the whole message.
-    if (job.status === 'failed') {
-      if (job.error) job.error = withoutServerPaths(job.error)
-      if (job.result) job.result = withoutServerPaths(job.result)
-    }
+    // A job's words are served to anyone who can read the world, so a server path in them is cut to its file name
+    // (FN-118): a failure's, and a skip's, which names where the runner looked for its tool. The runner's manifest on
+    // disk and the server log keep the whole message.
+    Object.assign(job, jobWithoutServerPaths(job))
     return { job, out }
   })
   if (!value) return null
@@ -10849,7 +10847,8 @@ app.get('/worlds/:slug/jobs', async (c) => {
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { denied } = await worldAccess(c, world, 'viewer', { allowAnonymous: true })
   if (denied) return denied
-  return c.json(world.jobs.sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
+  // A job stored before commitWorldJob cut every job's server paths keeps them in the file: they are cut here too.
+  return c.json(world.jobs.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(jobWithoutServerPaths))
 })
 
 app.post('/worlds/:slug/jobs', async (c) => {
