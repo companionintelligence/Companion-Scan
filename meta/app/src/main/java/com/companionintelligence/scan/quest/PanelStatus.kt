@@ -5,7 +5,9 @@ import com.companionintelligence.scan.quest.ControlPanel.Tone
 import com.companionintelligence.scan.quest.auth.PortalSignIn
 import com.companionintelligence.scan.quest.auth.SessionBearer
 import com.companionintelligence.scan.quest.auth.ShellSession
+import com.companionintelligence.scan.quest.capture.CaptureAngles
 import com.companionintelligence.scan.quest.capture.CaptureController
+import com.companionintelligence.scan.quest.capture.CaptureSweep
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
 import com.companionintelligence.scan.quest.upload.KeyframeUploader.State
 import com.companionintelligence.scan.quest.upload.ServerAddress
@@ -71,6 +73,23 @@ internal data class PanelInputs(
  * Plain Kotlin, so the wording is tested on the JVM and the screenshot test draws the app's own sentences.
  */
 internal object PanelStatus {
+    /** Keep the camera and current account usable without showing the previous walk's receipts or diagnostics. */
+    internal fun withoutReview(i: PanelInputs): PanelInputs = i.copy(
+        capture = i.capture.copy(
+            capturing = false, uploading = false, framesSeen = 0, keyframesTaken = 0, framesWithoutPose = 0,
+            framesDropped = 0, datasetFramesDropped = 0, dataset = null, vision = "No active scan",
+            warnings = emptyList(), angles = CaptureAngles(), sweep = CaptureSweep(), liveTags = emptyList(), tagState = null,
+        ),
+        upload = KeyframeUploader.Status(
+            state = when (i.upload.state) {
+                State.OPENING, State.ACTIVE, State.FINALIZING -> State.FINALIZING
+                else -> State.IDLE
+            },
+            sessionId = null, sent = 0, queued = 0, skipped = 0, failed = 0,
+            lastError = null, signInRequired = false, finalized = false,
+        ),
+    )
+
     fun signedInPrompt(cameraNeedsAction: Boolean) = if (cameraNeedsAction)
         "Signed in. Enable the camera, then select Start scan."
     else "Signed in. Select Start scan when you're ready."
