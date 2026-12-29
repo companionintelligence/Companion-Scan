@@ -496,8 +496,9 @@ the test hook `window.__measureTool` is set only in a dev build or under `?mock=
 **Area** (`src/viewer/measure-area-tool.ts`): click the corners in order and close the shape on point 1, with Enter or with **Close shape**
 (`tests/unit/node/measure_area_tool.test.ts`). The strip says the area. **All the numbers** lists the area on the best-fit plane, the perimeter, edge
 lengths, interior angles and the out-of-plane distance. An outline that crosses itself gets no area (`tests/unit/node/measure_area.test.ts`). It writes "m" only where the scan records a metre
-unit; the seeded test homes record none, so there it reads "units" (`tests/mock-measure-area.spec.ts`). It reads
-"units" as well for a point on an object moved or resized in the editor (`tests/unit/node/measure_area_tool.test.ts`).
+unit. Where a scan records none, as in the seeded test homes, the area reads as a distance does, "About 2 m², unit not checked",
+and the numbers are approximate metres (`tests/mock-measure-area.spec.ts`). It reads
+"units" for a point on an object moved or resized in the editor (`tests/unit/node/measure_area_tool.test.ts`).
 A loaded floor plan's room areas are listed under the numbers, read only (`tests/mock-measure-area.spec.ts`).
 
 ### 10.2 Left panel: the plan and the lists
