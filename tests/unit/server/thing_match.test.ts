@@ -326,6 +326,52 @@ function seenAt(scanId: string, name: string, x: number, label = 'chair', observ
   return { scanId, sessionId: null, targetId: `${scanId}:${name}:lod`, label, confidence: 0.9, worldPos: at(x), observedAt }
 }
 
+test('an early repeat view reuses the later winning sighting across all six sidecar orders', () => {
+  const known = runThingCorrespondence(emptyWorld(), [
+    seenAt('visit-a', 'left', 0), seenAt('visit-a', 'right', .85),
+  ], NOW)
+  const [left, right] = known.things as [Thing, Thing]
+  const repeat = seenAt('visit-b', 'left-edge', .12, 'office chair')
+  const a = seenAt('visit-b', 'left', .02)
+  const b = seenAt('visit-b', 'right', .86)
+  for (const views of [[repeat, a, b], [repeat, b, a], [a, repeat, b], [b, repeat, a], [a, b, repeat], [b, a, repeat]]) {
+    const next = runThingCorrespondence(carried(known), views, NOW)
+    assertEquals(next.things.length, 2)
+    const owner = (target: string) => next.observations.find(o => o.targetId === target)!.thingId
+    assertEquals(owner(a.targetId), left.thingId)
+    assertEquals(owner(b.targetId), right.thingId)
+    assertEquals(owner(repeat.targetId), left.thingId)
+    const ambiguity = next.artifacts.find(row => row.metadata.targetId === repeat.targetId)!
+    assertEquals(ambiguity.metadata.candidates, [left.thingId, right.thingId])
+    assertEquals(ambiguity.metadata.chosen, left.thingId)
+    const replay = runThingCorrespondence(carried(next), [...views].reverse(), NOW)
+    assertEquals(replay.observations.map(o => [o.observationId, o.thingId]), next.observations.map(o => [o.observationId, o.thingId]))
+  }
+})
+
+test('a partial replay retains same-scan limits and leaves pinned observations intact', () => {
+  const first = runThingCorrespondence(emptyWorld(), [seenAt('same', 'left', 0)], NOW)
+  first.observations[0]!.origin = 'user'
+  for (const x of [.1, .55]) {
+    const next = runThingCorrespondence(carried(first), [seenAt('same', 'other', x)], NOW)
+    assertEquals(next.things.length, x <= THING_SAME_SCAN_RADIUS_M ? 1 : 2)
+    assertEquals(next.observations.length, 2)
+    assertEquals(next.observations[0], first.observations[0])
+    assertEquals(next.observations[1]!.thingId === first.things[0]!.thingId, x <= THING_SAME_SCAN_RADIUS_M)
+  }
+})
+
+test('preassigned sightings cannot absorb a distinct measured object even when its row comes first', () => {
+  const view = (id: string, scan: string, x: number) => boxedSeen(scan, id, v3(x, 0, 0), v3(.1, .1, .1),
+    { basis: 'scene-volume', label: 'cup' })
+  const first = runThingCorrespondence(emptyWorld(), [view('a', 'visit-a', 0)], NOW)
+  // Both sightings are within 15 cm of the original cup, but are 23 cm apart.
+  const next = runThingCorrespondence(carried(first), [view('b', 'visit-b', -.13), view('a', 'visit-b', .10)], NOW)
+  assertEquals(next.things.length, 2)
+  assertEquals(next.observations.find(o => o.targetId === 'visit-b:a:lod')?.thingId, first.things[0]!.thingId)
+  assert(next.observations.find(o => o.targetId === 'visit-b:b:lod')?.thingId !== first.things[0]!.thingId)
+})
+
 test('two chairs 0.5 m apart in one scan are two Things, not one that moved', () => {
   const result = runThingCorrespondence(emptyWorld(), [seenAt('scan-a', 'chair_001', 0), seenAt('scan-a', 'chair_002', 0.5)], NOW)
   assertEquals(result.things.length, 2)
@@ -794,6 +840,15 @@ test('within a scan, boxed sightings stay anchored to the first view, including 
   assertEquals(first.things.map(t => t.observationIds.length), [3, 1])
   const again = runThingCorrespondence(carried(first), views, NOW)
   assertEquals(again.things.map(t => [t.thingId, t.observationIds]), first.things.map(t => [t.thingId, t.observationIds]))
+})
+
+test('omitting the first box from a partial pass cannot bridge two sofas', () => {
+  const view = (x: number, i: number) => boxedSeen('scan-a', `sofa_${i}`, v3(x, .43, 1), SOFA_SIZE)
+  const first = runThingCorrespondence(emptyWorld(), [view(0, 0), view(1.1, 1)], NOW)
+  assertEquals(first.things.length, 1)
+  const later = runThingCorrespondence(carried(first), [view(1.1, 1), view(2.2, 2)], NOW)
+  assertEquals(later.things.map(t => t.observationIds.length), [2, 1])
+  assertEquals(later.observations[0], first.observations[0])
 })
 
 test('within a scan, estimated chairs retain the capture radius and small measured objects stay distinct', () => {

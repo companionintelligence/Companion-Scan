@@ -2,11 +2,13 @@
 from collections import Counter
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -17,11 +19,13 @@ from grounded_sam2_worker import MAX_INSTANCES, encode_instance
 from mask_geometry import lift
 
 
-def replay(root, recorded):
+def replay(root, recorded, *, refine=False):
     answers = root / "kitchen.masks"
     capture = root / "sess-virtual-kitchen"
     # Never add depth, masks or truth poses to the original RGB-only capture.
     worker = root / ("recorded" if recorded else "exact")
+    if refine:
+        worker = worker.with_name(worker.name + "-refined")
     worker.mkdir()
     manifest = json.loads((answers / "manifest.json").read_text())
     lens = manifest["intrinsics"]
@@ -60,7 +64,15 @@ def replay(root, recorded):
                 if item:
                     instances.append(item)
             batch.append(dict(file=name, sha256=digest, width=width, height=height, instances=instances))
-        groups.update(obj["label"] for obj in lift(worker, batch))
+        with patch.dict(os.environ, SCAN_MASK_SURFACE_ASSOCIATION="1" if refine else "0"):
+            results = lift(worker, batch)
+        # No disappearing masks or cross-label joins, including nested parts.
+        expected = {(f["file"], i, m["label"]) for f in batch for i, m in enumerate(f["instances"])
+                    if not m["review"]}
+        actual = [(file, i, obj["label"]) for obj in results for file, i in obj["views"].items()]
+        if len(actual) != len(expected) or set(actual) != expected:
+            raise AssertionError("Each accepted mask must belong to exactly one object of its own class")
+        groups.update(obj["label"] for obj in results)
         rejected.update(reason for f in batch for item in f["instances"] for reason in item["review"])
     return objects, groups, rejected
 
@@ -71,15 +83,19 @@ class VirtualKitchen(unittest.TestCase):
             root = Path(tmp) / "render"
             subprocess.run(["node", "scripts/virtual-scan-run.ts", str(root), "kitchen", "--masks"],
                            cwd=ROOT, check=True, timeout=90)
-            for recorded, limit in [(False, 19), (True, 23)]:
-                with self.subTest(recorded=recorded):
-                    objects, groups, rejected = replay(root, recorded)
+            for recorded, refine, limit in [(False, False, 19), (True, False, 23),
+                                            (False, True, 16), (True, True, 16)]:
+                with self.subTest(recorded=recorded, refine=refine):
+                    objects, groups, rejected = replay(root, recorded, refine=refine)
                     print(json.dumps(dict(pose="recorded" if recorded else "exact", objects=len(objects),
+                                          refine=refine,
                                           groups=sum(groups.values()), byLabel=groups, rejected=rejected)))
                     self.assertEqual(len(objects), 16)
                     self.assertEqual(set(groups), set(objects))
                     self.assertEqual(groups["refrigerator"], 1)
                     self.assertEqual(groups["cutting board"], 1)
+                    if refine:
+                        self.assertEqual(groups, Counter(objects))
                     self.assertLessEqual(sum(groups.values()), limit)
                     self.assertEqual(rejected, {"sparse-depth": 4, "discontinuous-depth": 1})
 

@@ -6,9 +6,10 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
-from rehearse_field import DECK, PROGRESS, sha
+from rehearse_field import DECK, PROGRESS, detect, sha
 from rehearse_hdri import VIEWS
 from score_field import checked_views, checklist, points, score_mode
 from score_hdri_rehearsals import ALIASES, FIXTURE, REVISIONS, THRESHOLD
@@ -18,6 +19,47 @@ class DeckTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.deck = json.loads(DECK.read_text())
+
+    def test_focused_replay_records_first_pass_and_scopes_the_cache_by_scene(self):
+        import grounded_sam2_worker as worker
+        import rehearse_field
+
+        detector = Mock(device='cpu')
+        deck = {k: self.deck[k] for k in ('bathroom', 'blinds')}
+        caches = []
+
+        def revisit(folder, data, detector, processor, model, embeddings):
+            caches.append(embeddings)
+            data['frames'][0]['elapsedMs'] += 4
+
+        def segment(path, run, _):
+            run(path.read_bytes())
+            return dict(file=path.name, sha256=sha(path), elapsedMs=1)
+
+        with (tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, {'torch': Mock()}),
+              patch('_torch_device.resolve_mask_device', return_value=detector),
+              patch.object(worker, 'checkpoints', return_value=(None, None)),
+              patch.object(worker, 'KeyframeDetector', return_value=detector),
+              patch.object(worker, 'load_sam2_image', return_value=(None, None)),
+              patch.object(worker, 'grounded') as grounded, patch.object(worker, 'segment', segment),
+              patch.object(rehearse_field, 'recover', revisit)):
+            root = Path(tmp)
+            for key in deck:
+                path = root / key / 'kf-00000.jpg'
+                path.parent.mkdir()
+                path.write_bytes(key.encode())
+                (path.parent/'views.json').write_text(json.dumps([dict(file=path.name, sha256=sha(path))]))
+            detect(root, deck, 'cpu', recover_focus=True)
+            self.assertIsNot(caches[0], caches[1])
+            self.assertEqual(grounded.call_count, len(deck))
+            for index, (key, scene) in enumerate(deck.items()):
+                self.assertIs(grounded.call_args_list[index].kwargs['embeddings'], caches[index])
+                folder = root / key
+                self.assertFalse((folder/'wide.json').exists())
+                for name, elapsed in [('initial', 1), ('focus', 5)]:
+                    data = json.loads((folder / f'{name}.json').read_text())
+                    self.assertEqual(data['focus'], scene['focus'])
+                    self.assertEqual(data['frames'][0]['elapsedMs'], elapsed)
 
     def test_unique_two_to_one_inputs_and_roles(self):
         self.assertEqual(len(self.deck), 44)

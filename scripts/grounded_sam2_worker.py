@@ -1285,8 +1285,9 @@ def detect_batch(paths, detector, labels, threshold, focus=(), *, recovery=None)
         if recovery is not None:
             # CUDA frees DINO before loading SAM. Mask review may change
             # the context, so only reuse an exact query match later.
-            from mask_recovery import detail_crops, inspect_crop, retry_queries, staged_foliage_crops, terrain_crop
-            query = retry_queries(labels, boxes[2])
+            from mask_recovery import (detail_crops, inspect_crop, retry_queries, staged_foliage_crops,
+                                       terrain_crop, towel_query)
+            query = retry_queries(labels, boxes[2]) or towel_query(labels, boxes[2], *boxes[:2])
             if query:
                 recovery[path.name] = (query, detector.compact_boxes(raw, list(query), threshold))
             terrain = terrain_crop(labels, boxes[2], *boxes[:2])

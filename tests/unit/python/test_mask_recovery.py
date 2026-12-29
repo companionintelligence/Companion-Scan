@@ -16,7 +16,7 @@ from grounded_sam2_worker import PhotoEmbeddings, _configure_registration, detec
 from mask_recovery import (_can_add, _can_refine, _can_segment, _detail, _foliage, _local_tracks, _packed,
                            _refine, _resolve_shape, _terrain_needed, apply, bitmap, detail_crops,
                            foliage_crop, inspect_crop, retry_queries, revisit, select,
-                           staged_foliage_crops, terrain_crop)
+                           staged_foliage_crops, terrain_crop, towel_query)
 
 
 def item(label, x, y, width, height, score=.4):
@@ -111,6 +111,120 @@ class MaskRecoveryTests(unittest.TestCase):
         np.testing.assert_array_equal(bitmap(recovered), bitmap(mask) & ~bitmap(trees[0]))
         self.assertEqual(photo["instances"][:-1], trees)
         self.assertFalse(detail_crops(["tree"], photo["instances"], 320, 200))
+
+    def test_kitchen_crop_requires_a_clear_unoccupied_side_of_a_tall_appliance(self):
+        labels = ["refrigerator", "cabinet"]
+        fridge = item("refrigerator", 99, 18, 75, 154, .75)
+        left = item("cabinet", 25, 90, 70, 78, .74)
+        right = item("cabinet", 179, 10, 65, 125, .70)
+        crops = detail_crops(labels, [fridge, left], 320, 200)
+        self.assertEqual(len(crops), 1)
+        self.assertIn(crops[0], detail_crops(labels, [fridge, left], 320, 200, staged=True))
+        self.assertFalse(detail_crops(["refrigerator"], [fridge, left], 320, 200))
+        self.assertFalse(detail_crops(labels, [fridge], 320, 200))
+        self.assertFalse(detail_crops(labels, [fridge, left, right], 320, 200))
+        self.assertFalse(detail_crops(labels, [dict(fridge, review=["needs-another-view"]), left], 320, 200))
+        self.assertFalse(detail_crops(labels, [dict(fridge, confirmation="registered:a"), left], 320, 200))
+        self.assertFalse(detail_crops(labels, [item("refrigerator", 99, 10, 60, 44), left], 320, 200))
+
+    def test_overhead_panel_focuses_the_free_side_below_the_top_row(self):
+        fridge = item("refrigerator", 105, 65, 64, 130, .75)
+        left = item("cabinet", 35, 70, 70, 115, .68)
+        overhead = item("cabinet", 168, 0, 65, 48)
+        self.assertEqual(detail_crops(["cabinet"], [fridge, left], 320, 200)[0][0], (107, 0, 320, 150))
+        for upper, expected in [(overhead, 50), (dict(overhead, review=["near-full-frame"]), 0),
+                                (item("cabinet", 250, 0, 64, 48), 0)]:
+            subjects = [fridge, left, upper]
+            crop, = detail_crops(["cabinet"], subjects, 320, 200)
+            self.assertEqual(crop[0], (107, expected, 320, 150))
+        boxes = [dict(label="refrigerator", bbox=[105, 65, 64, 130]),
+                 dict(label="cabinet", bbox=[35, 70, 70, 115]),
+                 dict(label="cabinet", bbox=[168, 0, 65, 48])]
+        staged = detail_crops(["cabinet"], boxes, 320, 200, staged=True)
+        self.assertEqual(len(staged), 2)
+        self.assertIn(detail_crops(["cabinet"], [fridge, left, overhead], 320, 200)[0], staged)
+
+    def test_cabinet_front_must_be_adjacent_distinct_and_photo_only(self):
+        fridge = item("refrigerator", 99, 18, 75, 154, .75)
+        left = item("cabinet", 25, 90, 70, 78, .74)
+        right = item("cabinet", 179, 10, 65, 125, .70)
+        crop, = detail_crops(["cabinet"], [fridge, left], 320, 200)
+        for candidate, limit, gain in [(right, 3, 1), (right, 2, 0), (left, 3, 0),
+                                       (dict(right, predictedIoU=.63), 3, 0),
+                                       (item("cabinet", 252, 10, 65, 125), 3, 0),
+                                       (item("cabinet", 110, 50, 65, 125), 3, 0)]:
+            photo = frame("one", b"x", fridge, left)
+            detail = Mock(return_value=[dict(label="cabinet", bbox=[179, 10, 65, 125],
+                                              confidence=candidate["detectorScore"], confirmation="crop:cabinet door")])
+            segment = Mock(return_value=(320, 200, [candidate]))
+            _detail(photo, b"x", crop, .30, None, detail, segment, encode_instance, limit)
+            self.assertEqual(len(photo["instances"]), 2 + gain)
+            if gain:
+                self.assertEqual(photo["instances"][-1]["confirmation"], "detail:cabinet")
+
+    def test_overexposed_weak_sightings_need_another_view(self):
+        buf = io.BytesIO()
+        pixels = np.zeros((200, 320), dtype=np.uint8)
+        pixels[20:110, 30:140] = 250
+        Image.fromarray(pixels).save(buf, format="PNG")
+        raw = buf.getvalue()
+        towel = item("towel", 30, 20, 110, 90, .34)
+        for tag, held in [(towel, True), (dict(towel, detectorScore=.8), False),
+                          (dict(towel, label="window"), False), (item("sink", 180, 20, 110, 90, .34), False)]:
+            photo = frame("one", raw, dict(tag))
+            revisit([photo], lambda _: raw, None, None, [tag["label"]], [tag["label"]], .3, 12)
+            result, = photo["instances"]
+            self.assertEqual(result["review"], ["needs-another-view"] if held else [])
+            self.assertEqual(result["maskPng"], tag["maskPng"])
+
+    def test_small_towel_needs_review_only_if_an_alternative_matches_the_same_box(self):
+        bath = item("bathtub", 40, 30, 210, 90, .8)
+        towel = item("towel", 100, 157, 22, 20, .42)
+        competitor = dict(label="bathroom scale", confidence=.4, bbox=[100, 157, 22, 20])
+        labels = ["bathtub", "towel"]
+        direct = towel_query(labels, [bath, towel], 320, 200)
+        self.assertIn("bath towel", direct)
+        self.assertEqual(direct, towel_query(labels, [dict(label="bathtub"),
+                         dict(label="towel", confidence=.42, bbox=[100, 157, 22, 20])], 320, 200))
+        self.assertFalse(towel_query(labels, [towel], 320, 200))
+        self.assertFalse(towel_query(["bathtub"], [bath, towel], 320, 200))
+        buf = io.BytesIO()
+        Image.new("RGB", (320, 200), (70, 70, 70)).save(buf, format="PNG")
+        raw = buf.getvalue()
+        for tag, checks, called, held in [
+                (towel, [competitor], True, True),
+                (towel, [dict(competitor, confidence=.33)], True, False),
+                (towel, [dict(competitor, bbox=[130, 157, 22, 20])], True, False),
+                (towel, [competitor, dict(competitor, label="bath towel")], True, False),
+                (towel, [dict(competitor, label="chair")], True, False),
+                (towel, [], True, False),
+                (dict(towel, detectorScore=.58), [competitor], False, False),
+                (item("towel", 120, 120, 60, 72), [competitor], False, False)]:
+            photo = frame("one", raw, bath, dict(tag))
+            detect = Mock(return_value=checks)
+            revisit([photo], lambda _: raw, detect, None, labels, ["towel"], .3, 2)
+            self.assertEqual(detect.call_count, int(called))
+            self.assertEqual(len(photo["instances"]), 2)
+            self.assertEqual(photo["instances"][1]["review"], ["needs-another-view"] if held else [])
+            self.assertEqual(photo["instances"][1]["maskPng"], tag["maskPng"])
+
+    def test_accelerator_stages_conflicting_items_without_displacing_positive_retry(self):
+        detector = Mock()
+        distractor = dict(label="bathroom scale", confidence=.48, bbox=[100, 157, 22, 20])
+        detector.compact_boxes.return_value = [distractor]
+        boxes = [dict(label="bathtub", bbox=[40, 30, 210, 90], confidence=.85),
+                 dict(label="towel", bbox=[100, 157, 22, 20], confidence=.41)]
+        for extras, label in [([], "bathroom scale"), (["counter", "chair"], "checkout counter")]:
+            candidates = boxes + [dict(label=k, bbox=[20, 20, 60, 70], confidence=.6) for k in extras]
+            labels = [item["label"] for item in candidates]
+            cache = {}
+            detector.reset_mock()
+            with patch("grounded_sam2_worker.read_frame", return_value=b"photo"), \
+                    patch("grounded_sam2_worker.detect_boxes", return_value=(320, 200, candidates)):
+                detect_batch([Path("test.jpg")], detector, labels, .3, recovery=cache)
+            detector.compact_boxes.assert_called_once()
+            self.assertIn(label, cache["test.jpg"][0])
+            self.assertEqual(list(cache["test.jpg"][0]), detector.compact_boxes.call_args.args[1])
 
     def test_terrain_skips_a_filled_trunk_but_not_a_competing_stump(self):
         trunk = item("tree trunk", 20, 15, 60, 150)
