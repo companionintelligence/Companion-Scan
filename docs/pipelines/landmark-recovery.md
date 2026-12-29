@@ -170,6 +170,26 @@ one window mark fell on a curtain and the café chair point sat two pixels
 outside the mask. The score keeps the original references. The small
 set of known scenes does not measure behavior in new rooms.
 
+### Review the disputed references
+
+Run the [annotation audit](../../tests/support/audit_field_annotations.py)
+with the same prepared photos and saved results as the paired scorer.
+It verifies the source and view hashes, then scores both proposals on
+both runs without writing to the reference deck.
+
+```sh
+python tests/support/audit_field_annotations.py "$FIELD" "$BEFORE" "$AFTER" > review.json
+python -m unittest discover -s tests/unit/python -p test_field_annotations.py
+```
+
+The [proposed annotations](../../tests/fixtures/field-annotation-review.json)
+use the box label across all four visible projections and move the window
+point onto the pane for all five video frames. Four frames already matched.
+These edits add five matches to **both** runs, from 585 to 599 out of 600
+on the alternate references. The detector still gained 14. Report the
+original 580 to 594 until an independent review approves a new deck.
+The chair edge remains unresolved under either set of references.
+
 ## Vegetation replay
 
 From `81863b23` to `075c9caa`, matched landmark checks rose from 557 to

@@ -1,0 +1,50 @@
+{
+  "deckSha256": "2dbc74eaa6f4eab76805151c7a630fbf0c207cb84d2add6ebf58c8431b7f9869",
+  "groups": [
+    {
+      "scene": "machine_shop_01",
+      "sourceSha256": "b8bfd6dfbf94dd2a36131946d6fd2fd843014cd5fbc621855f9efbbe31aa6877",
+      "mark": 1,
+      "original": [
+        "crate",
+        650,
+        664
+      ],
+      "candidate": [
+        "box",
+        650,
+        664
+      ],
+      "reason": "The downward view shows folded cardboard flaps. Use the existing box label on this object in all visible projections. The upward view excludes this ray.",
+      "views": {
+        "level": "6cfad0e8165af46db1ad065f73d4f9e2eb6abe24f3b35f126f4e4717a75453b4",
+        "down": "f58f6ddcb9764a05388365706ae8d4beaa22691a9e5e6fbad88b72f9cdb85861",
+        "shadow": "bc8969b7b9880cd38a2c25b3984a4301cf37869effd9e77220ffc6cd2d58828c",
+        "bright": "a1b86ea431a024b50de6f2bf423048615260d93d2297cfce753ec8a7aa7690da"
+      }
+    },
+    {
+      "scene": "01548914",
+      "sourceSha256": "698f3b1752f4addf493c08b2a61a0115f4d079d363814069ea8f18377875acd9",
+      "mark": 2,
+      "original": [
+        "window",
+        172,
+        218
+      ],
+      "candidate": [
+        "window",
+        172,
+        65
+      ],
+      "reason": "At all five timestamps the original pixel lies on the curtain. The upper pane of the same left window is visible directly above the curtain rod.",
+      "views": {
+        "t05": "692fbda1713f8c0215aef45579c8a4006ba137eda5c9e12ab83fb6a825838629",
+        "t25": "310cd8a9ce57d455aaad1e1c11ae52e5ad3cca8e35cab5f94e504f93d8538087",
+        "t50": "d33321f8c6c30142d22888ec2cc8b2273ea4cdc1b5653e77ec55d8f21acfbfe3",
+        "t75": "a427f140cb016388acd776b967573277727eb7c8bf71555f7ead36bacaaa1dee",
+        "t95": "19ed486a9efcbe541639168d9575bce28e22946fa2da0c87140786768a47e2e0"
+      }
+    }
+  ]
+}
