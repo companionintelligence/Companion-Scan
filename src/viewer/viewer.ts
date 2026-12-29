@@ -10112,14 +10112,24 @@ function scheduleWorldRefresh(): void {
 }
 
 let worldReloadTimer: ReturnType<typeof setTimeout> | null = null
+let worldReloadGen = -1
 /** Opens the Place again once for a run of events that each would, as scheduleWorldRefresh reads it again once. */
 function scheduleWorldReload(): void {
-  if (worldReloadTimer) return
-  const gen = worldGen
+  // A move in a newly opened Place can use the outstanding timer too.
+  worldReloadGen = worldGen
+  if (worldReloadTimer !== null) return
   worldReloadTimer = setTimeout(() => {
     worldReloadTimer = null
-    // A Place opened meanwhile was read whole already.
-    if (gen === worldGen) void loadWorldProject()
+    if (worldReloadGen !== worldGen) return
+    // Opening the Place clears drafts, moves and pending saves. A focused field may only save on blur.
+    // Check at the time of the reload and wait for a save or discard without interrupting the editor.
+    if (doing || moveMode?.active || roomView?.isMoving || roomView?.isPlacing || movesSaving > 0 ||
+        document.activeElement?.closest('input, textarea, select, [contenteditable]') ||
+        undoWaits() || unsavedChangeCount() > 0) {
+      scheduleWorldReload()
+      return
+    }
+    void loadWorldProject()
   }, 800)
 }
 
