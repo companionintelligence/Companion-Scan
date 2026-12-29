@@ -1,3 +1,4 @@
+import { roomIdeaLabels } from './room_idea.ts'
 import { lookupKind, requestedKind, type SceneTask } from '../../src/shared/scene-tasks.ts'
 import { sceneForTask } from '../agent_mcp/scene_brief.ts'
 import type { WorldProject } from '../../src/world/types.ts'
@@ -219,9 +220,31 @@ export function liveAnswerRisk(facts: SceneFacts, text: string, question = '', h
 const bearingLimit = 'I can’t determine relative positions from live tags. Check both items in one view against a fixed reference. For compass directions, check the heading too.'
 const movementLimit = 'I only have the current walk. Compare two saved scans with verified alignment to check for movement.'
 
+// For a rejected room idea, use only tag categories as inspiration. Even
+// unflagged sightings can repeat and say nothing about layout or capacity.
+function roomIdea(labels: string[]) {
+  const tags = new Set(labels)
+  if (tags.has('table') && tags.has('chair'))
+    return 'If the table and chair tags check out, try a story café. Take turns adding a sentence to a tale.'
+  const surface = tags.has('desk') ? 'desk' : tags.has('table') ? 'table' : null
+  if (surface)
+    return 'If the ' + surface + ' tag checks out, try a postcard studio. Sketch a room detail and give it a caption.'
+  if (tags.has('chair'))
+    return 'If the chair tag checks out, try a storytelling corner. Tell a story from the chair’s point of view.'
+  return 'If a detail catches your eye, try a memory game. Look away and describe it, then check what you missed.'
+}
+
 export function checkLiveAnswer(facts: SceneFacts, text: string, question = '', history: Message[] = []) {
   if (!('coverage' in facts.context)) return null
   const risk = liveAnswerRisk(facts, text, question, history)
+  const labels = roomIdeaLabels(facts.context, question, history)
+  if (labels !== null && (!risk || risk === 'individuals' || risk === 'count')) {
+    // An imperative ("use two chairs") or even a correct tag total can
+    // imply physical capacity. Keep quantity checks specific to brainstorming.
+    const plain = text.toLowerCase().replace(/\s+/g, ' ')
+    if (risk || tagCount.test(plain) || !subjectsWithCounts(plain).next().done)
+      return answer(roomIdea(labels))
+  }
   if (!risk) return null
   if (risk === 'unverified-completion') return answer(demonstrationCheck)
   if (risk === 'attribution') return answer('I couldn’t verify what kind of item that name refers to. What should I call it?')

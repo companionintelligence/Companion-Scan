@@ -20,6 +20,7 @@ const observations = z.array(z.object({
 
 const observedKind = z.string().min(1).max(60).optional()
 export const liveQuestion = question.extend({
+  modelId: z.string().min(1).max(200).optional().describe('Exact id from askModels. Omit for the server default.'),
   // Only an immediately preceding client summary. Never attach it to model context.
   previousLive: z.strictObject({ observations, truncated: z.boolean() }).optional(),
   live: z.object({
