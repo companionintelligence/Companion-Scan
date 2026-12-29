@@ -202,7 +202,11 @@ export function openReview() {
       plan.disabled = locked || !plans
       move.disabled = locked
       move.textContent = setup?.savedSpot() ? 'Move saved guide' : 'Move guide'
-      follow.disabled = !!setup?.picking()
+      controls.hidden = !!setup?.editing()
+      viewport.classList.toggle('sg-editing', controls.hidden)
+      info.hidden = !!setup?.picking()
+      if (info.hidden && help.parentElement !== actions) actions.append(help)
+      else if (!info.hidden && help.parentElement !== viewport) viewport.append(help)
     }
     function paint() {
       moving = false
@@ -251,7 +255,10 @@ export function openReview() {
         guideVisible: (on) => {
           root.visible = on
         },
-        overhead: () => stage3d?.overhead(),
+        overhead: () => {
+          remount.scrollTop = 0
+          stage3d?.overhead()
+        },
         hint: (value) => {
           tip = value ?? ''
           block()

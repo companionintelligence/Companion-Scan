@@ -134,7 +134,7 @@ export function roomTools(host: Host) {
     host.guideVisible(mode !== 'marks')
     host.hint(
       mode === 'marks'
-        ? 'Select floor point ' + (picks.length + 1) + ' of 3. Vary the distances.'
+        ? 'Floor point ' + (picks.length + 1) + ' of 3 · Vary the distances.'
         : mode === 'place'
           ? 'Select the guide spot on the floor.'
           : undefined,
@@ -338,6 +338,7 @@ export function roomTools(host: Host) {
     mesh: () => visible()?.mesh,
     marks: () => (mode === 'marks' ? picks : (frame()?.marks ?? [])),
     locked: () => busy || session.busy() || xr || !!pending || !!mode,
+    editing: () => !!pending,
     picking: () => !!mode,
     savedSpot: () => !!frame()?.marks,
     move: () => {
