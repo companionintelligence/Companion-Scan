@@ -75,7 +75,8 @@ import { destinationCurrent, placeOwnerHeaders, primeDestination } from '../shar
 import { readIfcExport, readServerStages, serverReport, type ServerStages } from '../shared/server-capabilities.ts'
 import { putPlaceChange, type PlaceUpdate } from '../project/place-write.ts'
 import { newRoomArea, withRoom } from '../project/new-room.ts'
-import { fromPictures, homeModel, NO_ROOM_ID, placeMarks, scanBuilt, scanFileNeverMade, scanLinedUp, suggestedFixes, type HomeRoom } from '../project/home-model.ts'
+import { fromPictures, homeModel, NO_ROOM_ID, placeMarks, scanBuilt, scanFileNeverMade, scanLinedUp, suggestedFixes, type HomeModel, type HomeRoom } from '../project/home-model.ts'
+import { homeThings } from '../project/home-things.ts'
 import { HOME_COPY, seenIn, SHARED_ROLE_WORDS } from '../ui/fp/home-copy.ts'
 import { removeRoomBody, removeRoomTitle, ROOM_COPY, roomRemoved, scanWhen } from '../ui/fp/room-copy.ts'
 import { deletePlaceBody, deletePlaceTitle, marksText, PLACE_SETTINGS_COPY, placeDeletedText, placeNotDeletedText, roomsText } from '../ui/fp/settings-copy.ts'
@@ -2764,6 +2765,14 @@ let panelNow: PanelState | null = null
 const roomFloors = new Map<string, { of: string; tiles: RoomTiles | null }>()
 /** The place's things by id as its inventory has them, for their photos and what the AI wrote of them. */
 let thingPhotos = new Map<string, InventoryThing>()
+/** The place's things as its inventory lists them, which Home in 3D counts as Home does. Null until they are read. */
+let placeInventory: InventoryThing[] | null = null
+/** Bumped by each read of the inventory. */
+let inventoryReads = 0
+/** The newest read whose answer was kept. An answer that comes after a newer read's is dropped. */
+let inventoryTaken = 0
+/** Each Home in 3D room's count as the opening line and the open room card last said it. Null before they have. */
+let countsSaid: string | null = null
 
 function panelState(): PanelState {
   if (panelNow) return panelNow
@@ -2901,14 +2910,33 @@ function inRoomHere(scanId: string): boolean {
   return scan !== undefined && homePicked !== null && homeRoomOf(scan, new Set(homeRooms().map((room) => room.id))) === homePicked
 }
 
-/** The inventory's photos, read with the place. Without them the rows have the box mark. */
-async function readThingPhotos(): Promise<void> {
-  if (!homePanel || !activeProjectId) return
+/**
+ * The inventory, read with the place. The editor's rows take their photos from it and Home in 3D counts its things.
+ * Without it the rows have the box mark and Home in 3D leaves the count out.
+ *
+ * Home in 3D reads it `again` each time the place's world changes while it is open (drawTakenWorld): a thing removed or
+ * added there, an undo, another editor's patch or a new scan. The count it had stays until the new one comes. It also
+ * stays when that read gets no answer. When a read again leaves every room's count as the card last said it, nothing is
+ * said again: the open room card is read out each time its words are set. The new world can have moved a count by
+ * itself (a scan filed in another room), so the counts are compared with what was said, not with the last inventory.
+ */
+async function readThingPhotos(again = false): Promise<void> {
+  if ((!homePanel && !HOME_VIEW_ON) || !activeProjectId) return
   const gen = worldGen
+  const read = ++inventoryReads
+  if (!again) placeInventory = null
   const rows = await readPlaceInventory(activeProjectId, (input, init) => fetch(withAccessToken(String(input)), init)).catch(() => null)
-  if (gen !== worldGen) return
+  if (gen !== worldGen || read < inventoryTaken || (again && !rows)) return
+  inventoryTaken = read
   thingPhotos = new Map((rows ?? []).map((row) => [row.id, row]))
+  placeInventory = rows
   refreshPanel()
+  if (!HOME_VIEW_ON || !roomView) return
+  const counts = homeViewRooms().map(({ room }) => `${room.id} ${room.things}`).join()
+  if (again && counts === countsSaid) return
+  countsSaid = counts
+  roomView.named()
+  roomView.picked(homePicked)
 }
 
 /** Goes to a thing from its row: to its room first, when the view is somewhere else. */
@@ -9979,6 +10007,8 @@ function redrawPatchedScans(scanId: string | null, refusedMove: THREE.Object3D |
 function drawTakenWorld(own: EditPatch | null = null, scans: Iterable<string | null> = [], refusedMove: THREE.Object3D | null = null): boolean {
   if (!world) return false
   sceneAuthoring.changed()
+  // Home in 3D counts the inventory's things, which the new world can have changed.
+  if (HOME_VIEW_ON) void readThingPhotos(true)
   // The world can hold a scan's name and notes as another editor saved them (TAM-9): the rows are not built again.
   showWorldScanDetails()
   const redraw = new Set<string | null>(scans)
@@ -11153,9 +11183,20 @@ function lineUpReady(): void {
 
 // ─── Home in 3D (A24, 0013) ─────────────────────────────────────────────────
 
+/**
+ * Home's model of the place. In Home in 3D its things are counted as Home counts them, the ones the inventory files in
+ * each room (`homeThings`), once that is read. The world's own come from a matching job most places have never run. The
+ * editor on a computer counts its rooms' things in its panel (panelState) and asks this model for rooms many times over
+ * (homeRooms), so it isn't given the inventory to file again on each ask.
+ */
+function placeModel(): HomeModel {
+  const known = HOME_VIEW_ON && currentProject && world && placeInventory ? homeThings(currentProject, world, placeInventory) : null
+  return homeModel(currentProject, world, [], known)
+}
+
 /** The place's rooms as Home lists them (A06), in Home's order. */
 function homeRooms(): HomeRoom[] {
-  return homeModel(currentProject, world).rooms
+  return placeModel().rooms
 }
 
 /** The room Home files a scan under: its area when that is one of the place's rooms, else No room set. */
@@ -12933,7 +12974,7 @@ function homeViewHost(): HomeViewHost {
       return rooms.reduce((sum, entry) => sum + (entry.room.things ?? 0), 0)
     },
     notLinedUp: () => {
-      const first = homeModel(currentProject, world).tray[0]
+      const first = placeModel().tray[0]
       return first ? homeViewRoom(first) : null
     },
     openRoom: (id) => openHomeRoom(id, false),
