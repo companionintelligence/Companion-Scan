@@ -14,7 +14,7 @@ export const suites = {
   packaging: [
     'desktop/tests/native-config.test.mjs', 'mobile/tests/native-config.test.mjs',
     ...node('native_release', 'native_build', 'wp-docker-server-imports', 'store_builds', 'mobile_shell_config', 'native_art',
-      'scan_release_materials', 'release_rehearsal', 'release_plan', 'xr_engine', 'third_party_notices', 'spec_gate'),
+      'scan_release_materials', 'release_rehearsal', 'release_plan', 'release_run', 'xr_engine', 'third_party_notices', 'spec_gate'),
   ],
   privacy: node('wp-walk-location', 'geo_session_seed', 'geo_session_export', 'wp-geo-map-bearing-reference', 'geo_tracker_compass', 'wp-capture-core-geo-privacy', 'probe_log',
     'scan-diagnostics', 'footprint_settings', 'footprint_place_settings'),
