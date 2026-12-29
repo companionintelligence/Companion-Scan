@@ -409,6 +409,8 @@ export interface ScanOutboxStore {
 export interface ScanOutboxEnv {
   store: ScanOutboxStore
   verifyDestination(target: ScanDestination): Promise<boolean>
+  /** Join a concurrent identity read without authorizing from a cached subject. */
+  pendingDestination?(): Promise<ScanDestination | null> | null
   destinationCurrent(target: ScanDestination): boolean
   /**
    * One try: the upload of `body`, named with `uploadKey`. Resolves with the answer, or rejects when none came. With
@@ -669,7 +671,12 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       // A pass on the timer asked before this, so that a scan which waits doesn't change its state every 15 s.
       if (force && !(await serverAnswers())) return settle(localId, { kind: 'waiting' }, background)
       if (discarded(row)) return null
-      // Loading a large model or awaiting /health can outlast a browser sign-in.
+      // Home or autosave can renew the identity while /health is pending.
+      // During parsing the old subject is deliberately unavailable. Wait for
+      // that check, then compare the original target again before dispatch.
+      const checking = env.pendingDestination?.()
+      if (checking && !await checking.catch(() => null)) return notVerified(localId, target, background)
+      if (discarded(row)) return null
       if (!env.destinationCurrent(target)) return hold()
       if (!row.newRoom && (!await env.verifyDestination(target).catch(() => false) || !env.destinationCurrent(target))) {
         return notVerified(localId, target, background)
@@ -679,8 +686,10 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       let areaId = row.filedIn
       if (areaId === undefined) {
         const answer = await askForRoom(row.newRoom, target)
-        if (!env.destinationCurrent(target)) return hold()
+        const renewing = env.pendingDestination?.()
+        if (renewing && !await renewing.catch(() => null)) return notVerified(localId, target, background)
         if (discarded(row)) return null
+        if (!env.destinationCurrent(target)) return hold()
         if (answer.kind === 'not-now') return settle(localId, roomVerdict(answer.status), background)
         if (answer.kind === 'not-written' && (row.roomTries ?? 0) + 1 < MAX_ROOM_TRIES) {
           return settle(localId, roomVerdict(answer.status), background, true)
@@ -726,8 +735,10 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     let { body } = scan
     if (scan.newRoom) {
       const answer = await askForRoom(scan.newRoom, target)
-      if (!env.destinationCurrent(target)) return changed
+      const renewing = env.pendingDestination?.()
+      if (renewing && !await renewing.catch(() => null)) return changed
       if (discarded(scan)) return cancelled
+      if (!env.destinationCurrent(target)) return changed
       // No answer, or a sign-in first: the upload would end the same way. The walk is still open, so it can be saved again.
       if (answer.kind === 'not-now') {
         const wait = roomVerdict(answer.status)

@@ -7,7 +7,7 @@
  * (src/page-upload-queue.ts) is put in front of it, so a native shell's page queue never holds a scan as well.
  */
 import { apiUrl, sendWalkRequest } from '../shared/api-base.ts'
-import { destinationCurrent, destinationServer, primeDestination, verifyDestination, type ScanDestination } from '../shared/scan-destination.ts'
+import { destinationCurrent, destinationServer, pendingDestination, primeDestination, verifyDestination, type ScanDestination } from '../shared/scan-destination.ts'
 import { CROP_FIELD_PREFIX } from '../shared/scan-crops.ts'
 import { SCAN_OUTBOX_DB_NAME } from '../shared/storage-keys.ts'
 import { ROOM_PLAN_PART } from '../world/room-plan.ts'
@@ -254,6 +254,7 @@ export async function openScanOutbox(options: ScanOutboxPageOptions): Promise<Sc
   const outbox = createScanOutbox({
     store: askingForPersistence(store),
     verifyDestination,
+    pendingDestination,
     destinationCurrent,
     send: (body, filename, uploadKey, onProgress, target) =>
       sendScan(destinationFetch(options.fetch, target), body, filename, uploadKey, onProgress),
