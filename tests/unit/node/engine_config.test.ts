@@ -741,6 +741,24 @@ test('scanner: unsupported map configuration still starts with grid hit tests', 
   provider.stop()
 })
 
+test('scanner: a stopped session asks the engine for no more points until a new one has a pose', async t => {
+  captureConsole(t)
+  const { provider, engine } = await startedProvider('')
+  feed(engine, 'NORMAL')
+  assert.equal(provider.featurePoints(2).length, 4, 'a grid of hit tests while the session runs')
+  const asked = engine.hitTypes.length
+  provider.stop()
+  assert.equal(provider.isTracking(), false)
+  assert.deepEqual(provider.featurePoints(2), [])
+  assert.equal(engine.hitTypes.length, asked, 'nothing asked of a stopped engine')
+  await provider.start(canvasStub())
+  assert.deepEqual(provider.featurePoints(2), [], 'nor of a new session before its first pose')
+  assert.equal(engine.hitTypes.length, asked)
+  feed(engine, 'NORMAL')
+  assert.equal(provider.featurePoints(2).length, 4)
+  provider.stop()
+})
+
 test('scanner: only usable map points in the current tracking segment can be saved', async t => {
   captureConsole(t)
   const { provider, engine } = await startedProvider('', { hit: 'none' })
