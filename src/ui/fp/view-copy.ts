@@ -196,11 +196,11 @@ function scanDay(at: number, now: number): string {
   return `the scan of ${when.replace(/ at .*$/, '')}`
 }
 
-/** A22's Details: "Position: 1.2 m right and 3.4 m ahead of where the walk started." */
+/** A22's Details: "Position: 1.2 m right and 3.4 m ahead of where the walk started.", or "2 m behind where". */
 export function positionFromStart(right: number, ahead: number): string {
   const side = `${roundOne(Math.abs(right))} m ${right < 0 ? 'left' : 'right'}`
-  const along = `${roundOne(Math.abs(ahead))} m ${ahead < 0 ? 'behind' : 'ahead'}`
-  return `Position: ${side} and ${along} of where the walk started.`
+  const along = `${roundOne(Math.abs(ahead))} m ${ahead < 0 ? 'behind' : 'ahead of'}`
+  return `Position: ${side} and ${along} where the walk started.`
 }
 
 /** A22's Details: "Id: 7640c885". */

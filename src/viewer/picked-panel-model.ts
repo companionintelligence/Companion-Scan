@@ -106,9 +106,9 @@ export function photoWhere(room: string, at: number | null, now: number): string
   return at === null ? room : `${room}, ${lowerFirst(scanWhen(at, now))}`
 }
 
-/** "A scan of Living room. 18 things." */
-export function scanWhereLine(room: string, things: number): string {
-  return `A scan of ${room}. ${things} ${things === 1 ? 'thing' : 'things'}.`
+/** "A scan of Living room. 18 things.", or "A scan in no room. 0 things." when it is in none (null). */
+export function scanWhereLine(room: string | null, things: number): string {
+  return `${room === null ? 'A scan in no room' : `A scan of ${room}`}. ${things} ${things === 1 ? 'thing' : 'things'}.`
 }
 
 type ListedScan = { name: string; filename: string; capturedAt: string | null | undefined }
