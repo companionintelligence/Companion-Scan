@@ -36,6 +36,8 @@ function onServer(server: RunningServer, cookie?: string): typeof fetch {
 test('the real server, sign-in off: a device with no key may change the Place', async () => {
   const server = await startServer()
   try {
+    assertEquals((await server.get('/authenticate/whoami')).status, 404)
+    assertEquals((await server.get('/authenticate/whoami?optional=1')).status, 204)
     assertEquals((await server.get('/worlds/default')).status, 200)
     assertEquals(await fetchDeviceAccess('default', onServer(server)), access('off', false, 'change'))
   } finally {
