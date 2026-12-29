@@ -18,10 +18,11 @@ import type { ServerStages } from '../../shared/server-capabilities.ts'
 import type { PlaceListFailure } from '../../project/frame-sync.ts'
 import { missingScanRoute, noteServerAnswered, serverAnswered, serverAnsweredAt, serverProblem, type ServerProblem } from '../../project/server-problem.ts'
 import type { ServerCheck } from '../server-setting.ts'
+import { panelRoomCount } from '../../viewer/home-panel-model.ts'
 import { canDeletePlace, canEditPlace, createPlace, deletePlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, typeWord, UNASSIGNED_PLACE_ID } from '../../project/place-list.ts'
 import { PLACE_NEEDS_CONNECTION, readCreatedPlace } from '../../project/frame-sync.ts'
 import type { ProjectStore } from '../../project/project-store.ts'
-import { type NewRoom, withRoom } from '../../project/new-room.ts'
+import { type NewRoom, waitingRoomsNamedTwice, withRoom } from '../../project/new-room.ts'
 import { putPlaceChange, type PlaceSend } from '../../project/place-write.ts'
 import { headsetBrowser, placeVrEditor, readPlaceScans, readPlaceWorld } from '../server-library.ts'
 import { confirmSheet } from './confirm.ts'
@@ -216,6 +217,8 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   /** The places whose world was asked for last and met a sign-in. */
   const signedOutOf = new Set<string>()
   let waiting: WaitingScan[] = []
+  /** The rooms the waiting scans bring, as the place list last read them (`options.waitingRooms`). */
+  let owedRooms: readonly NewRoom[] = []
   let olderIds: string[] = []
   let rebuilds: 'yes' | 'no' | 'unknown' = 'unknown'
   let switcher: PlaceSwitcher | null = null
@@ -339,7 +342,10 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       address: place.address?.trim() || null,
       onMap: Boolean(place.georeference || place.geoPose),
       parent,
-      rooms: model.rooms.filter((room) => room.id !== NO_ROOM_ID).length,
+      // The rooms the editor's panel lists, the ones nobody has scanned yet included, as its Place settings counts them.
+      // A room a walk waits on this phone to bring is counted once when another room listed has its name. The walk is
+      // filed in that room when it is sent.
+      rooms: panelRoomCount(place, model, (listed) => waitingRoomsNamedTwice(place, owedRooms, listed)),
       marks: placeMarks(place, world),
       fixes: world ? suggestedFixes(world) : null,
       canEdit: canEditPlace(place),
@@ -419,11 +425,15 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       render()
       return
     }
-    const listing = await listPlaces(store, undefined, options.waitingRooms)
+    // The rooms the places were drawn with, kept for Place settings' count.
+    const readRooms = options.waitingRooms
+    let owed: readonly NewRoom[] = []
+    const listing = await listPlaces(store, undefined, readRooms && (async () => (owed = await readRooms())))
     if (run !== reading) return
     const previous = options.selected()
     if (previous && !listing.places.some(place => place.projectId === previous.projectId)) clearAccountView()
     places = listing.places
+    owedRooms = owed
     offline = listing.offline
     failure = listing.failure
     // The card says when the server last answered.
@@ -1035,6 +1045,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     tripodSpots = 0
     places = []
     waiting = []
+    owedRooms = []
     olderIds = []
     worlds.clear()
     things.clear()
