@@ -22,7 +22,7 @@
     if (!event.isTrusted || script.tagName !== 'SCRIPT' || script.type !== 'module' || !script.src) return
     var entry = new URL(script.src)
     if (entry.origin !== window.location.origin ||
-        (entry.pathname !== '/src/viewer/viewer.ts' && !/^\/assets\/viewer-[\w-]+\.js$/.test(entry.pathname))) return
+        (entry.pathname !== '/src/viewer/viewer.ts' && entry.pathname !== '/src/viewer/editor-entry.ts' && !/^\/assets\/viewer-[\w-]+\.js$/.test(entry.pathname))) return
     document.removeEventListener('error', recoverEditor, true)
     var navigation = window.performance.getEntriesByType('navigation')[0]
     if (navigation && navigation.type === 'navigate') {

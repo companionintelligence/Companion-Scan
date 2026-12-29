@@ -284,5 +284,7 @@ test('every GLB viewer must decide how to handle camera depth before showing a s
   const walkStage = readFileSync(join(ROOT, 'src/viewer/walk-stage.ts'), 'utf8')
   assert.match(walkStage, /for \(const view of result\.scenes\) hideDepthLayer\(view\)[\s\S]*return \{ m, mesh, cloud \}/)
   assert.match(walkStage, /hideDepthLayer\(result\.scene\)[\s\S]*result\.scene\.traverseVisible\([\s\S]*points\.add\(/)
-  assert.deepEqual(loaders.sort(), ['src/explore/scene.ts', 'src/viewer/viewer.ts', 'src/viewer/walk-stage.ts', 'src/viewer/xr-scan-layers.ts', 'src/viewer/xr-world.ts'])
+  const actor = readFileSync(join(ROOT, 'src/viewer/guide-actor.ts'), 'utf8')
+  assert.match(actor, /for \(const scene of file\.scenes\) hideDepthLayer\(scene\)\s*return bindGuideActor\(guide, file\.scene/)
+  assert.deepEqual(loaders.sort(), ['src/explore/scene.ts', 'src/viewer/guide-actor.ts', 'src/viewer/viewer.ts', 'src/viewer/walk-stage.ts', 'src/viewer/xr-scan-layers.ts', 'src/viewer/xr-world.ts'])
 })
