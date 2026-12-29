@@ -140,7 +140,7 @@ import { fpFootprint, type FootprintRoom } from './ui/fp/footprint.ts'
 import { SETTINGS_COPY } from './ui/fp/settings-copy.ts'
 import { downloadFile, installDownloadLinks } from './ui/fp/download-file.ts'
 import { cantReach } from './ui/fp/share-copy.ts'
-import { ROOM_ANSWER_MS, rowRoom, SIGN_IN_WAIT, waitingRoomsOf, type ScanOutboxRecord, type UploadProgress } from './capture/scan-outbox.ts'
+import { ROOM_ANSWER_MS, rowArea, rowPlace, rowRoom, SIGN_IN_WAIT, waitingRoomsOf, type ScanOutboxRecord, type UploadProgress } from './capture/scan-outbox.ts'
 import { nativePositions } from './geo/native-position.ts'
 import { initShellSignIn, systemBrowser } from './shared/shell-sign-in'
 import { resumePortalSignIn } from './ui/portal-sign-in-dialog.ts'
@@ -5539,14 +5539,17 @@ async function waitingRooms(): Promise<NewRoom[]> {
   return scanOutbox ? waitingRoomsOf((await scanOutbox.list().catch(() => [])).filter(row => row.destination && destinationCurrent(row.destination))) : []
 }
 
-/** The place and room of each scan this phone keeps and hasn't sent, from its scan entry and what its place answered. */
+/**
+ * The place and room of each scan this phone keeps and hasn't sent, from its scan entry and what its place answered. With
+ * no entry (a Places store that couldn't be opened keeps none) the row's own Place and room count, so Home shows the scan
+ * as waiting in its room and Delete place waits for it.
+ */
 async function unsentScans(projectStore: ProjectStore): Promise<WaitingScan[]> {
   if (!scanOutbox) return []
   const rows = (await scanOutbox.list()).filter(row => row.destination && destinationCurrent(row.destination) && rowGoesLater(row))
   return Promise.all(rows.map(async (row): Promise<WaitingScan> => {
     const entry = row.scanKey ? await projectStore.getScan(row.scanKey).catch(() => null) : null
-    const room = rowRoom(row)
-    return { projectId: entry?.projectId ?? null, areaId: room !== undefined ? room : entry?.areaId ?? null, ...(row.state === 'uploading' ? { sending: true } : {}), ...(scanWaits(row) ? { waits: true } : {}) }
+    return { projectId: rowPlace(row, entry), areaId: rowArea(row, entry), ...(row.state === 'uploading' ? { sending: true } : {}), ...(scanWaits(row) ? { waits: true } : {}) }
   }))
 }
 
