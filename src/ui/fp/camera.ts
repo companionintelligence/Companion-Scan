@@ -44,6 +44,8 @@ export interface CameraState {
   coach: CoachLine
   /** The re-anchor flow's held line, under the sentence (the kit's marks-mode line), or null. */
   hint: string | null
+  /** Outstanding alignment, independent of photo inference events and the upload indicator. */
+  frameNotice?: string | null
   /** New room in Home. */
   context: string
   things: number
@@ -311,8 +313,9 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
       const views = state.photos ? viewSummary(state.photos) : ''
       if (mapViews.textContent !== views) mapViews.textContent = views
     }
-    const label = adding === null ? state.context : addingTitle
-    const key = `${line.id}|${line.text}|${blocking ? '' : label}`
+    const note = !blocking && !state.hint && adding === null ? state.frameNotice : null
+    const label = note ?? (adding === null ? state.context : addingTitle)
+    const key = `${line.id}|${line.text}|${blocking ? '' : label}|${!!note}`
     const changed = key !== shownCoach || state.hint !== shownHint
     if (key !== shownCoach) {
       shownCoach = key
@@ -326,6 +329,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
         coach.removeAttribute('role')
         coach.setAttribute('aria-live', 'polite')
       }
+      context.classList.toggle('is-unsynced', !!note)
       context.hidden = blocking
       context.textContent = label
       const icon = line.icon === 'spinner'

@@ -1742,7 +1742,7 @@ test('source shape: a waiting frame is sent when the page loads, when the connec
 
 test('source shape: what the server says about a frame reaches the Place the page works with, and a lost race stops the stamp', () => {
   const main = mainSource()
-  assert.match(main, /onFrameSettled\(\(\{ projectId, outcome \}\) => \{\n\s+if \(selectedProject\?\.projectId !== projectId\) return\n\s+adoptFrameOutcome\(selectedProject, outcome\)\n\s+if \(outcome\.status !== 'conflict' \|\| !sessionCalibration\) return\n(?:\s+\/\/.*\n)?\s+sessionCalibration = undefined\n\s+if \(sessionScanEntry\) \{\n\s+sessionScanEntry\.calibration = undefined\n\s+void projectStore\.updateScan\(sessionScanEntry\)\.catch\(\(\) => \{\}\)\n\s+\}\n\s+overlay\.setStatus\(FRAME_CONFLICT_TEXT, 'sticky'\)/)
+  assert.match(main, /onFrameSettled\(\(\{ projectId, frame, outcome \}\) => \{\n\s+if \(selectedProject\?\.projectId !== projectId\) return\n\s+if \(pendingAlignments\.get\(selectedProject\) === frame\.createdAt &&\n\s+\(outcome\.status === 'saved' \|\| outcome\.status === 'conflict'\)\) pendingAlignments\.delete\(selectedProject\)\n\s+adoptFrameOutcome\(selectedProject, outcome\)\n\s+if \(outcome\.status !== 'conflict' \|\| !sessionCalibration\) return\n(?:\s+\/\/.*\n)?\s+sessionCalibration = undefined\n\s+if \(sessionScanEntry\) \{\n\s+sessionScanEntry\.calibration = undefined\n\s+void projectStore\.updateScan\(sessionScanEntry\)\.catch\(\(\) => \{\}\)\n\s+\}\n\s+overlay\.setStatus\(FRAME_CONFLICT_TEXT, 'sticky'\)/)
   const listener = main.indexOf('onFrameSettled(')
   const declared = main.indexOf('let sessionCalibration: ScanCalibration | undefined')
   const calibrationOpens = main.indexOf('const calibration = await runProjectCalibration({')
