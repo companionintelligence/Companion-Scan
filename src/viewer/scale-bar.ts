@@ -10,10 +10,7 @@
  *
  * Pure, so the words are tested without a page. With no scan on screen nothing confirms a unit, so the bar says so.
  */
-import { measureUnitFor, sourceNotes, type PointScale } from './measure-area.ts'
-
-/** Scales that are no evidence against metres: a unit nobody recorded may be one. */
-const MAYBE_METRES: ReadonlySet<PointScale> = new Set(['metric', 'estimated-metric', 'unrecorded', 'no-scan'])
+import { MAYBE_METRES, measureUnitFor, sourceNotes, type PointScale } from './measure-area.ts'
 
 const asSources = (scales: readonly PointScale[]) => scales.map((scale) => ({ scale, scanId: null, standIn: false }))
 
