@@ -280,19 +280,19 @@ test('a save fails while the database will not open again, the store says it los
   assert.deepEqual(labelsOnDisk(store.sessionId), ['lamp', 'sofa'])
 })
 
-test('an autosave the lost database stopped says the walk is not on the phone and a failed Save room still names the server', () => {
+test('an autosave the lost database stopped says the walk is not on the phone and a failed Save room names the phone storage', () => {
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
   // A save while the database won't open rejects, so autosave ends in its catch. The line there asks the store.
   const start = main.indexOf('async function runAutoSave(')
   const autosave = main.slice(start, main.indexOf('\n  arOverlay.mount(', start))
   const failed = autosave.slice(autosave.lastIndexOf('} catch (error) {'))
   assert.match(failed, /setAutosaveStatus\(onPhoneLine\('Autosave failed', !store\.lostDatabase\)\)/)
-  // Save room sends the walk from memory when its snapshot can't be written (src/ar/reanchor-host.ts), so a save that
-  // fails was refused by the server or the network, whatever the store says.
+  // Save room sends the walk from memory when its snapshot can't be written (src/ar/reanchor-host.ts), and a scan the
+  // outbox kept ends as kept. One that still fails had nowhere on the phone to go either, so with the store's database
+  // lost the sheet names the phone's storage.
   const from = main.indexOf('  async function saveWalk(')
   const saveWalk = main.slice(from, main.indexOf('\n  }\n', from))
-  assert.match(saveWalk, /await showOutcome\(ended, outcome\)$/)
-  assert.doesNotMatch(saveWalk, /lostDatabase/)
+  assert.match(saveWalk, /await showOutcome\(ended, outcome, outcome === 'failed' && store\.lostDatabase \? 'storage' : undefined\)$/)
 })
 
 test('an autosave whose snapshot the lost database refused still goes on to its upload and says the walk is not on the phone', async () => {
