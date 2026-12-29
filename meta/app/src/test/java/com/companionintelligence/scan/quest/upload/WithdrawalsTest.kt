@@ -88,6 +88,10 @@ class WithdrawalsTest {
         runNext()
         assertEquals(0, https.server.requestCount)
         assertEquals(401, store.pendingDeletes.single().lastStatus)
+        assertTrue(w.view(next.sentAs).waiting.isEmpty())
+        assertNull(w.view(next.sentAs).message)
+        assertNull(w.view(next.sentAs).server)
+        assertEquals(1, w.view(original.sentAs).waiting.size)
         assertTrue(scheduled.isEmpty())
         current = original
         deleted()

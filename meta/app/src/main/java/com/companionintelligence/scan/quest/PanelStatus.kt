@@ -129,7 +129,11 @@ internal object PanelStatus {
             savedWalk = savedWalk,
             canRetrySave = u.canRetrySave && !c.capturing,
             tags = tagsRow(c),
-            message = i.message,
+            message = when {
+                u.cleanupFailed -> "Could not remove the local copy. Check headset storage."
+                u.storageBlocked -> "Storage full or unavailable. Stop and check the saved count."
+                else -> i.message
+            },
             warning = c.warnings.firstOrNull(),
             scanGuide = when {
                 !c.capturing || c.cameraError || withdrawing -> null
@@ -224,6 +228,8 @@ internal object PanelStatus {
         val c = i.capture
         val u = i.upload
         return when {
+            u.cleanupFailed -> Status("CHECK STORAGE", Tone.BAD)
+            u.storageBlocked && c.capturing -> Status("STORAGE FULL", Tone.BAD)
             withdrawing -> Status("WITHDRAWING", Tone.BUSY)
             c.capturing && u.state == State.OPENING -> Status("CONNECTING", Tone.BUSY)
             // Unity's recording tone is its red.
@@ -628,7 +634,7 @@ internal object PanelStatus {
             State.IDLE -> Status(if (server == null && i.recordLocalDataset) "local dataset only" else "nothing sent yet", Tone.IDLE)
             State.OPENING -> Status("opening a session", Tone.BUSY)
             State.ACTIVE -> when {
-                u.lastError == "Photo not saved. Check headset storage." -> Status(u.lastError, Tone.BAD)
+                u.storageBlocked -> Status("Photo not saved. Check storage.", Tone.BAD)
                 u.holdingPhotos -> Status("On headset · retry after Stop", Tone.BUSY)
                 else -> Status("Sending frames", Tone.OK)
             }
@@ -658,6 +664,7 @@ internal object PanelStatus {
             }
             // The message under the rows says what the delete came to, in the server's words.
             State.WITHDRAWN -> when {
+                u.cleanupFailed -> Status("Local removal incomplete", Tone.BAD)
                 withdrawing -> Status("withdrawn · deleting " + (if (elsewhere.isEmpty()) "on the server" else elsewhere.trim()), Tone.BUSY)
                 i.withdrawal.unconfirmed -> Status("withdrawn · the delete is not confirmed yet$elsewhere", Tone.BUSY)
                 else -> Status("withdrawn · nothing more is sent", Tone.IDLE)

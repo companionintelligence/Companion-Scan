@@ -152,6 +152,9 @@ class ScanStarts(private val consent: ScanConsent, private val uploader: Keyfram
         return asked
     }
 
+    /** The account may have changed after the button was rendered but before the press arrived. */
+    internal fun mayWithdraw(current: SentAs?) = !reviewHidden && (reviewOwner == null || reviewOwner == current)
+
     /** Withdraw: the consent the current or last scan ran under is withdrawn (the next scan asks again), and the uploader stops. */
     fun withdraw(): KeyframeUploader.Withdrawn {
         if (reviewHidden) return KeyframeUploader.Withdrawn.NOTHING_SENT

@@ -82,6 +82,8 @@ class KeyframeUploader(
         val room: RoomResult? = null,
         val canRetrySave: Boolean = false,
         val holdingPhotos: Boolean = false,
+        val storageBlocked: Boolean = false,
+        val cleanupFailed: Boolean = false,
     )
 
     /** What [withdraw] found to delete. */
@@ -134,6 +136,9 @@ class KeyframeUploader(
     private var held = false
     private var recovering = false
     private var stopRequested = false
+    private var storageBlocked = false
+    private var cleanupFailed = false
+    private var writing = 0
     private var grant: String? = null
     private var state = State.IDLE
     private var client: ScanServerClient? = null
@@ -188,7 +193,14 @@ class KeyframeUploader(
             generation++
             state = State.WITHDRAWN
             // The consent event is revoked by ScanStarts first. No later grant can select this directory.
-            journal?.let { saved -> try { saved.retire() } catch (_: Exception) { saved.release() } }
+            journal?.let { saved ->
+                try {
+                    saved.retire()
+                } catch (_: Exception) {
+                    cleanupFailed = true
+                    saved.release()
+                }
+            }
             journal = null
             lock.notifyAll()
             roomResult = null
@@ -254,7 +266,7 @@ class KeyframeUploader(
     internal fun retrySave(owner: SentAs, grantId: String): Boolean = synchronized(lock) {
         val saved = journal ?: return false
         val target = client ?: return false
-        if (closed || state != State.FAILED || target.sentAs != owner || grant != grantId) return false
+        if (closed || writing != 0 || state != State.FAILED || target.sentAs != owner || grant != grantId) return false
         generation++
         state = State.FINALIZING
         recovering = true
@@ -296,6 +308,9 @@ class KeyframeUploader(
         held = false
         recovering = false
         stopRequested = false
+        storageBlocked = false
+        cleanupFailed = false
+        writing = 0
         generation++
         sessionId = null
         nextIndex = 0
@@ -344,10 +359,19 @@ class KeyframeUploader(
         var meta: String? = null
         var accepted = false
         var storageError = false
+        var committing = false
         try {
             val text = buildMeta(frame.index)
             try {
-                frame.saved?.put(frame.index, jpeg, text)
+                if (frame.saved != null) {
+                    synchronized(lock) {
+                        // A drain timeout can cancel this reservation while metadata is still being built.
+                        if (!frame.pending || frame.generation != generation) return false
+                        committing = true
+                        writing++
+                    }
+                    frame.saved.put(frame.index, jpeg, text)
+                }
                 meta = text
             } catch (_: Exception) {
                 storageError = true
@@ -356,6 +380,7 @@ class KeyframeUploader(
             // Release the reservation without displaying possibly sensitive metadata.
         } finally {
             synchronized(lock) {
+                if (frame.generation == generation && committing) writing--
                 if (frame.generation == generation && frame.pending) {
                     frame.pending = false
                     frame.meta = if (frame.jpeg == null && meta != null) "" else meta
@@ -365,7 +390,10 @@ class KeyframeUploader(
                         jobs.remove(frame)
                         queuedFrames--
                         failed++
-                        if (storageError) sessionFull = true
+                        if (storageError) {
+                            sessionFull = true
+                            storageBlocked = true
+                        }
                         lastError = if (storageError) "Photo not saved. Check headset storage."
                             else "Keyframe ${frame.index} not sent: invalid metadata"
                     }
@@ -414,7 +442,8 @@ class KeyframeUploader(
     fun status(): Status = synchronized(lock) {
         Status(
             state, sessionId, sent, maxOf(queuedFrames, journal?.pending ?: 0), skipped, failed, lastError, signInRequired, finalized, withdrawnOpening.isNotEmpty(),
-            client?.baseUrl, roomResult, state == State.FAILED && journal != null, journal != null && held,
+            client?.baseUrl, roomResult, state == State.FAILED && journal != null && writing == 0,
+            journal != null && held, storageBlocked, cleanupFailed,
         )
     }
 
@@ -693,7 +722,7 @@ class KeyframeUploader(
             }
             if (state != State.FINALIZING) return
             val id = sessionId
-            if (journal != null && (held || journal!!.indices().isNotEmpty())) {
+            if (journal != null && (held || writing != 0 || journal!!.indices().isNotEmpty())) {
                 failLocked("Photos waiting. Retry save or withdraw.", signInRequired)
                 return
             }

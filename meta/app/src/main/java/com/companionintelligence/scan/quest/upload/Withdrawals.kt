@@ -1,5 +1,6 @@
 package com.companionintelligence.scan.quest.upload
 
+import com.companionintelligence.scan.quest.auth.SentAs
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.concurrent.RejectedExecutionException
@@ -150,6 +151,7 @@ class Withdrawals(
     /** The latest withdrawal's delete; null before one, or when it sent nothing. */
     private var current: String? = null
     private var currentServer: String? = null
+    private var currentOwner: String? = null
     private var firstAsk: String? = null
     private var message: String? = null
     private val rounds = HashMap<String, Int>()
@@ -158,15 +160,18 @@ class Withdrawals(
     /** What [View.framesOnly] lists. */
     private val framesOnly = ArrayList<PendingDelete>()
 
-    fun view(): View = synchronized(lock) {
-        val waiting = store.pendingDeletes
+    fun view(owner: SentAs? = null): View = synchronized(lock) {
+        val caller by lazy { owner?.localKey() }
+        fun visible(key: String?) = key == null || key == caller
+        val waiting = store.pendingDeletes.filter { visible(it.ownerKey) }
+        val show = visible(currentOwner)
         View(
             withdrawing = firstAsk != null,
-            server = currentServer.takeIf { current != null },
+            server = currentServer.takeIf { show && current != null },
             unconfirmed = current != null && waiting.any { key(it.server, it.sessionId) == current },
             waiting = waiting,
-            message = message,
-            framesOnly = framesOnly.toList(),
+            message = message.takeIf { show },
+            framesOnly = framesOnly.filter { visible(it.ownerKey) },
         )
     }
 
@@ -182,6 +187,7 @@ class Withdrawals(
             store.pendingDeletes = kept.takeLast(MAX_DELETES)
             current = key
             currentServer = server
+            currentOwner = earlier?.ownerKey ?: ownerKey
             firstAsk = key
             message = DELETING
             rounds[key] = 0
@@ -199,6 +205,7 @@ class Withdrawals(
     fun begin() = synchronized(lock) {
         current = null
         currentServer = null
+        currentOwner = null
         message = DELETING
     }
 
@@ -206,6 +213,7 @@ class Withdrawals(
     fun nothingSent() = synchronized(lock) {
         current = null
         currentServer = null
+        currentOwner = null
         message = NOTHING_SENT
     }
 

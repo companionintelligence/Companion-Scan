@@ -34,7 +34,7 @@ internal fun SentAs.localKey(): String {
  * No later index may be acknowledged past a held one. The camera can keep working offline up to
  * the server frame limit and a separate disk budget without keeping a room of JPEGs in memory.
  */
-internal class PendingWalk private constructor(private val dir: File, private val key: String) {
+internal class PendingWalk private constructor(private val dir: File) {
     data class Frame(val index: Int, val jpeg: ByteArray, val meta: String)
     private val header = File(dir, "checkpoint")
     private val end = File(dir, "finish")
@@ -143,9 +143,18 @@ internal class PendingWalk private constructor(private val dir: File, private va
     @Synchronized fun retire() {
         if (closed) return
         val gone = File(dir.parentFile, "retired-" + UUID.randomUUID())
-        Files.move(dir.toPath(), gone.toPath(), ATOMIC_MOVE)
+        try {
+            Files.move(dir.toPath(), gone.toPath(), ATOMIC_MOVE)
+        } catch (e: IOException) {
+            // If the parent cannot be renamed, invalidate the checkpoint before any cleanup.
+            // A missing volume is not a confirmed deletion. Report the failure to the person.
+            if (!header.delete()) throw e
+            release()
+            if (!dir.deleteRecursively()) throw e
+            return
+        }
         release()
-        gone.deleteRecursively()
+        if (!gone.deleteRecursively()) throw IOException()
     }
 
     @Synchronized fun release() {
@@ -157,22 +166,38 @@ internal class PendingWalk private constructor(private val dir: File, private va
 
     companion object {
         private const val MAX_META = 256 * 1024
+        // Expired grants and unidentifiable logins cannot cause unlimited abandoned archives.
+        // Do not evict an existing owner's files just because a different user signs in.
+        private const val MAX_WALKS = 16
+        private val retired = Regex("retired-[a-f0-9-]{36}")
+        private val directory = Regex("[a-f0-9]{64}-[a-f0-9-]{36}")
         private const val MAX_PENDING = 256L * 1024 * 1024
         private const val MAX_IMAGE = 12 * 1024 * 1024
         // Activities can overlap while an old uploader drains. There is one Android app process.
         private val active = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         private fun checksum(meta: ByteArray, jpeg: ByteArray) = CRC32().apply { update(meta); update(jpeg) }.value
 
+        /** Only remove completed retirements or interrupted setup. Nobody loses an approved pending walk. */
+        @Synchronized fun reap(root: File) {
+            root.listFiles()?.forEach { dir ->
+                if (dir.absolutePath in active || !dir.isDirectory || Files.isSymbolicLink(dir.toPath())) return@forEach
+                if (retired.matches(dir.name) ||
+                    (directory.matches(dir.name) && !File(dir, "checkpoint").exists())
+                ) dir.deleteRecursively()
+            }
+        }
+
         /** With no plan this only looks for an interrupted walk. Never overwrite a pending capture. */
-        fun acquire(root: File, owner: SentAs, grantId: String, plan: JsonObject? = null): PendingWalk? {
+        @Synchronized fun acquire(root: File, owner: SentAs, grantId: String, plan: JsonObject? = null): PendingWalk? {
             require(owner.signedIn() && grantId.isNotBlank())
             val key = owner.localKey() + "-" + UUID.fromString(grantId)
             val dir = File(root, key)
             if (!active.add(dir.absolutePath)) throw IOException()
-            val walk = PendingWalk(dir, key)
+            val walk = PendingWalk(dir)
             try {
                 if (plan != null) {
-                    check(!walk.header.exists())
+                    check(!dir.exists())
+                    check(!root.exists() || (root.list()?.size ?: throw IOException()) < MAX_WALKS)
                     check(dir.isDirectory || dir.mkdirs())
                     walk.checkpoint(buildJsonObject { put("key", key); put("plan", plan) })
                 } else {

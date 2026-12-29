@@ -63,6 +63,112 @@ class PendingWalkTest {
 
     @After fun stop() = https.close()
 
+    @Test fun restartReapsRetiredFoldersWithoutTouchingActiveOrPendingWalks() {
+        val abandoned = File(temp.root, "retired-" + java.util.UUID.randomUUID())
+        assertTrue(abandoned.mkdir())
+        File(abandoned, "0.frame").writeBytes(jpeg)
+        val other = File(temp.root, "other-user-data")
+        other.writeText("keep")
+        val walk = journal()
+        walk.put(0, jpeg, meta)
+        PendingWalk.reap(temp.root)
+        assertFalse(abandoned.exists())
+        assertTrue(other.exists())
+        assertArrayEquals(jpeg, walk.frame(0).jpeg)
+        walk.release()
+        PendingWalk.reap(temp.root)
+        val resumed = PendingWalk.acquire(temp.root, owner, grant)!!
+        assertArrayEquals(jpeg, resumed.frame(0).jpeg)
+        resumed.retire()
+    }
+
+    @Test fun switchingAccountsCannotAccumulateUnlimitedWalksOrEvictAnInterruptedOne() {
+        repeat(16) {
+            val walk = PendingWalk.acquire(temp.root, owner.copy(account = "user-$it"), grant, alice.plan(null, null))!!
+            walk.put(0, jpeg, meta)
+            walk.release()
+        }
+        assertTrue(runCatching { journal() }.isFailure)
+        assertEquals(16, temp.root.listFiles()!!.size)
+        val first = PendingWalk.acquire(temp.root, owner.copy(account = "user-0"), grant)!!
+        assertArrayEquals(jpeg, first.frame(0).jpeg)
+        first.retire()
+        journal().retire()
+    }
+
+    @Test fun aDetachedVolumeCannotReportSuccessfulRemovalOrRestoreAfterReconsent() {
+        val walk = journal()
+        walk.opened("sess-a")
+        walk.put(0, jpeg, meta)
+        walk.release()
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            restore(starts)
+            val folder = temp.root.listFiles()!!.single()
+            val detached = File(temp.root, "detached")
+            assertTrue(folder.renameTo(detached))
+            u.onWithdrawn = { _, _ -> }
+            starts.withdraw()
+            assertTrue(u.status().cleanupFailed)
+            val panel = PanelStatus.snapshot(PanelFixtures.ready().copy(upload = u.status()))
+            assertTrue(panel.message!!.contains("Could not remove"))
+            assertTrue(detached.renameTo(folder))
+        }
+        consent.grant(owner.server, owner.account)
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            assertFalse(starts.restore(owner) { alice })
+            assertFalse(starts.retrySave(owner))
+            assertEquals(0, https.server.requestCount)
+        }
+    }
+
+    @Test fun diskWriteRefusalIsVisibleAndThePhotoNeverCountsOrLeaves() {
+        respond(201, """{"sessionId":"sess-6"}""")
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            assertTrue(starts.start(server, owner.account) is ScanStarts.Start.Started)
+            waitFor(u) { it.state == KeyframeUploader.State.ACTIVE }
+            val target = File(temp.root.listFiles()!!.single(), "0.frame.new")
+            assertTrue(target.mkdir()) // simulate a failed write without filling the host disk
+            assertFalse(u.offer(jpeg) { meta })
+            val status = u.status()
+            assertTrue(status.storageBlocked)
+            assertFalse(u.hasRoom())
+            assertEquals(0, status.sent)
+            assertEquals(0, status.queued)
+            assertEquals(1, status.failed)
+            val panel = PanelStatus.snapshot(PanelFixtures.ready().copy(upload = status))
+            assertTrue(panel.message!!.contains("Storage"))
+            assertEquals(1, https.server.requestCount)
+            starts.withdraw()
+        }
+    }
+
+    @Test fun lateCameraWriteCannotFinalizeOrLeaveAnUnreportedFrameAfterTheDrainDeadline() {
+        respond(201, """{"sessionId":"sess-7"}""")
+        respond(200, """{"ok":true,"index":0}""")
+        KeyframeUploader(recoveryDir = { temp.root }, drainTimeoutMs = 100, maxAttempts = 1).use { u ->
+            val starts = ScanStarts(consent, u)
+            assertTrue(starts.start(server, owner.account) is ScanStarts.Start.Started)
+            assertTrue(u.offer(jpeg) { meta })
+            waitFor(u) { it.sent == 1 }
+            assertFalse(u.offer(jpeg) {
+                u.finish()
+                waitFor(u) { it.state == KeyframeUploader.State.FAILED }
+                """{"index":1,"epoch":7}"""
+            })
+            assertTrue(u.status().canRetrySave)
+            assertFalse(u.status().finalized)
+            assertEquals(2, https.server.requestCount)
+            assertFalse(temp.root.walk().any { it.extension == "frame" })
+            https.server.enqueue(https.finalized("sess-7", 1))
+            assertTrue(starts.retrySave(owner))
+            assertEquals(1, waitFor(u) { it.finalized }.sent)
+            assertEquals(3, https.server.requestCount)
+        }
+    }
+
     @Test fun offlineCaptureOutlivesTheThreeFrameRamLimitAndReplaysInOrder() {
         respond(503, "{}")
         uploader().use { u ->
@@ -160,6 +266,8 @@ class PendingWalkTest {
             assertFalse(starts.restore(null) { error("never") })
             restore(starts)
             assertFalse(starts.retrySave(bob.sentAs))
+            assertFalse(starts.mayWithdraw(bob.sentAs))
+            assertTrue(starts.mayWithdraw(owner))
             assertFalse(starts.retrySave(owner.copy(server = owner.server + "other/")))
             assertEquals(2, https.server.requestCount)
             respond(200, """{"ok":true,"index":0}""")

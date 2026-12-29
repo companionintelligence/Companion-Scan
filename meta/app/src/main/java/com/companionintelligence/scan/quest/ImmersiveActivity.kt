@@ -42,6 +42,7 @@ import com.companionintelligence.scan.quest.upload.CompanionHistory
 import com.companionintelligence.scan.quest.upload.JoinedRoom
 import com.companionintelligence.scan.quest.upload.JoinResult
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
+import com.companionintelligence.scan.quest.upload.PendingWalk
 import com.companionintelligence.scan.quest.upload.RoomJoin
 import com.companionintelligence.scan.quest.upload.signedIn
 import com.companionintelligence.scan.quest.upload.localKey
@@ -422,6 +423,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         stylus = settings.stylus
         panelWrist = settings.panelWrist
         super.onCreate(savedInstanceState)
+        signInIo.execute { PendingWalk.reap(File(noBackupFilesDir, "pending-walks")) }
         vision = OnnxVisionModel(File(filesDir, "models")) { assets.open("nanodet.onnx").use { it.readBytes() } }
         capture = CaptureController(poses, epochs, uploader, vision, qrReader::frame)
         camera = PassthroughCamera(this, capture)
@@ -1307,7 +1309,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
      * being opened. A local dataset stays on the headset: nothing of it was sent.
      */
     override fun onWithdraw() {
-        if (starts.reviewHidden) return
+        if (!starts.mayWithdraw(roomUser())) return
         resetBoxes(-1)
         captureDestination = null
         roomQuestion = null
@@ -2435,7 +2437,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             withdrawals.resume()
         }
         val found = view.scanServer
-        val withdrawal = withdrawals.view()
+        val withdrawal = withdrawals.view(roomUser())
         val upload = uploader.status()
         settings.diagnostics?.observe(
             camera = c.cameraError,
