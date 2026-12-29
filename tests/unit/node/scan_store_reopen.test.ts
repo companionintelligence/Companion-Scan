@@ -14,6 +14,7 @@
 import { afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import { DetectionStore, loadTripodCapture } from '../../../src/scene/store.ts'
 import type { StoredDetection } from '../../../src/scene/store.ts'
 import type { WorldDetection } from '../../../src/spatial/resolver.ts'
@@ -61,6 +62,17 @@ const sessionRows = (): SessionRow[] => idb.rows('sessions') as unknown as Sessi
 const labelsOnDisk = (sessionId: string): string[] =>
   (sessionRows().find((row) => row.sessionId === sessionId)?.detections ?? []).map(([, det]) => det.label).sort()
 const capturesOnDisk = (): number => idb.rows('captures').length
+
+const mainSource = (): string => readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+
+/** A top-level async function of src/main.ts, as plain JavaScript to call here. */
+function mainFunction<T>(name: string): T {
+  const main = mainSource()
+  const from = main.indexOf(`\nasync function ${name}(`)
+  assert.notEqual(from, -1, `main.ts declares ${name}`)
+  const source = stripTypeScriptTypes(main.slice(from + 1, main.indexOf('\n}\n', from) + 3))
+  return new Function(`${source}\nreturn ${name}`)() as T
+}
 
 /** Wait a few turns for writes nothing awaits, until `done` holds or the turns run out. */
 async function eventually(done: () => boolean, turns = 100): Promise<void> {
@@ -281,4 +293,50 @@ test('an autosave the lost database stopped says the walk is not on the phone an
   const saveWalk = main.slice(from, main.indexOf('\n  }\n', from))
   assert.match(saveWalk, /await showOutcome\(ended, outcome\)$/)
   assert.doesNotMatch(saveWalk, /lostDatabase/)
+})
+
+test('an autosave whose snapshot the lost database refused still goes on to its upload and says the walk is not on the phone', async () => {
+  const keepSnapshot = mainFunction<(store: DetectionStore) => Promise<boolean>>('keepSnapshot')
+  const store = await walking()
+  idb.lose()
+  idb.refuseOpens = true
+  assert.equal(await keepSnapshot(store), false, 'the refusal is answered, not thrown')
+  assert.equal(store.lostDatabase, true)
+  idb.refuseOpens = false
+  assert.equal(await keepSnapshot(store), true)
+  assert.equal(store.lostDatabase, false)
+  // runAutoSave writes the snapshot through it before the export, and both lines that say where the walk is ask it.
+  const main = mainSource()
+  const start = main.indexOf('async function runAutoSave(')
+  const autosave = main.slice(start, main.indexOf('\n  arOverlay.mount(', start))
+  assert.doesNotMatch(autosave, /await store\.saveSnapshot\(\)/, 'no rejected snapshot can end the autosave before its upload')
+  const kept = autosave.indexOf('const snapshotKept = await keepSnapshot(store)')
+  assert.ok(kept !== -1 && kept < autosave.indexOf('await exportToGLB('), 'the snapshot is written first, then the upload')
+  assert.match(autosave, /const keptOnPhone = !store\.lostDatabase && snapshotKept\n/)
+  assert.match(autosave, /const walkOnPhone = result\.keptOnDevice === true \|\| \(!store\.lostDatabase && snapshotKept\)\n/)
+})
+
+test('a removed thing whose write the lost database refused does not stop Save room: the save goes on without it', async () => {
+  const commitRemovals = mainFunction<(keys: string[], remove: (key: string) => Promise<unknown>) => Promise<void>>('commitRemovals')
+  const store = await walking()
+  const [key, lamp] = placed('lamp', 1)
+  await store.upsert(new Map([[key, lamp]]), new Map())
+  const keys = [...store.detections.keys()]
+  idb.lose()
+  idb.refuseOpens = true
+  let refused = 0
+  await commitRemovals(keys, (removed) => store.removeDetection(removed).catch((error: unknown) => {
+    refused++
+    throw error
+  }))
+  assert.equal(refused, 2, 'each write was refused')
+  assert.equal(store.detections.size, 0, 'each removal is made in memory, the one after a refused write too')
+  idb.refuseOpens = false
+  assert.equal(await store.saveSnapshot(), true)
+  assert.deepEqual(labelsOnDisk(store.sessionId), [], 'and the save leaves them out')
+  // Save room makes them through it, before its sheet can show the save.
+  const main = mainSource()
+  const settle = main.slice(main.indexOf('  async function settleRemovals('), main.indexOf('\n  }\n', main.indexOf('  async function settleRemovals(')))
+  assert.match(settle, /await commitRemovals\(keys, \(key\) => store\.removeDetection\(key\)\)/)
+  assert.doesNotMatch(settle, /await store\.removeDetection/)
 })
