@@ -10,7 +10,7 @@
  * saves and the server calls; it reaches this panel only through the DetailsPanelDeps it is mounted with.
  */
 import type * as THREE from 'three'
-import { OBJECT_CONDITIONS } from '../shared/object-facts.ts'
+import { factSourceLabel, OBJECT_CONDITIONS } from '../shared/object-facts.ts'
 import type { FactSource } from '../world/types.ts'
 import { escapeHtml } from './html.ts'
 import {
@@ -34,7 +34,7 @@ import {
   type DetailsUnits,
   type DetailsValues,
 } from './object-details.ts'
-import { nodeFacts, type ObjectFieldsPatch } from './object-edits.ts'
+import { keptVisionValues, nodeFacts, type ObjectFieldsPatch } from './object-edits.ts'
 
 export interface DetailsPanelDeps {
   /** The picked object, or null. */
@@ -194,14 +194,16 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
     const hasDescription = !!current.description
     for (const field of DETAILS_FIELDS) {
       const badge = fields!.querySelector<HTMLElement>(`[data-badge="${field.id}"]`)
-      const source: FactSource | undefined = fieldSource(field, current.facts, current.sources, current.descriptionSource, hasDescription)
+      // What Fill with AI put in and nobody typed over is the vision model's, until it is kept or dropped.
+      const waiting = field.inputs.some(isProposed)
+      const source: FactSource | undefined = waiting ? 'vision' : fieldSource(field, current.facts, current.sources, current.descriptionSource, hasDescription)
       if (badge) {
-        badge.textContent = fieldBadge(field, current.facts, current.sources, current.descriptionSource, hasDescription)
+        badge.textContent = waiting ? factSourceLabel('vision') : fieldBadge(field, current.facts, current.sources, current.descriptionSource, hasDescription)
         badge.dataset['source'] = source ?? ''
         badge.hidden = !source
       }
       const revert = fields!.querySelector<HTMLButtonElement>(`[data-revert="${field.id}"]`)
-      if (revert) revert.hidden = !fieldRevertable(field, current.sources, current.descriptionSource)
+      if (revert) revert.hidden = !fieldRevertable(field, current.sources, current.descriptionSource, current.kept)
       const row = fields!.querySelector<HTMLElement>(`[data-field="${field.id}"]`)
       row?.classList.toggle('is-dirty', field.inputs.some((input) => dirty.has(input)))
     }
@@ -231,6 +233,7 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
       ...(descriptionSource === 'user' || descriptionSource === 'vision' || descriptionSource === 'measured'
         ? { descriptionSource }
         : description ? { descriptionSource: 'vision' as const } : {}),
+      kept: keptVisionValues(obj),
     }
     for (const input of [...dirty]) if (!keep.has(input)) dirty.delete(input)
     for (const el of fields!.querySelectorAll<HTMLElement>('.is-proposed')) {
@@ -276,11 +279,14 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
     })
   }
 
-  /** Saves what these inputs say now. One that can't be read keeps them all as typed and says why. */
-  function saveInputs(inputs: ReadonlySet<DetailsInputId>): void {
+  /**
+   * Saves what these inputs say now, as the vision model's values when `source` is 'vision' (Keep them). One that can't
+   * be read keeps them all as typed and says why.
+   */
+  function saveInputs(inputs: ReadonlySet<DetailsInputId>, source?: 'vision'): void {
     if (!shown || inputs.size === 0) return
     const typed = readValues()
-    const save = detailsSave(inputs, typed, units, current)
+    const save = detailsSave(inputs, typed, units, current, source)
     if (save.problems.length > 0) {
       for (const input of inputs) inputEl(input)?.setAttribute('aria-invalid', 'true')
       setStatus(save.problems.join(' '), 'error')
@@ -288,7 +294,9 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
     }
     const patch: ObjectFieldsPatch = {}
     if (save.facts) patch.facts = save.facts
+    if (save.factSources) patch.factSources = save.factSources
     if (save.description !== undefined) patch.description = save.description
+    if (save.descriptionSource) patch.descriptionSource = save.descriptionSource
     const kept = save.kept.length > 0 ? `${save.kept.join(', ')} kept the scan's value: a value from the scan can be replaced, not removed.` : ''
     if (!patch.facts && patch.description === undefined) {
       show(shown, stillTyped(inputs, typed))
@@ -358,7 +366,7 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
     if (!button || !shown) return
     const field = DETAILS_FIELDS.find((f) => f.id === button.dataset['revert'])
     if (!field) return
-    const patch = revertPatch(field, current.sources, current.descriptionSource)
+    const patch = revertPatch(field, current.sources, current.descriptionSource, current.kept)
     if (!patch.facts && patch.description === undefined) return
     post(shown, patch, new Set(field.inputs), readValues(), `${field.label}: back to the scan's value.`)
   })
@@ -378,7 +386,7 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
     renderUnits()
   })
 
-  document.getElementById('details-keep')?.addEventListener('click', () => saveInputs(proposed()))
+  document.getElementById('details-keep')?.addEventListener('click', () => saveInputs(proposed(), 'vision'))
   document.getElementById('details-drop')?.addEventListener('click', () => {
     if (!shown) return
     show(shown, typedInputs())

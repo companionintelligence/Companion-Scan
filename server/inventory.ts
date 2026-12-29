@@ -242,11 +242,22 @@ function resolvedFacts(scan: ObjectFacts | undefined, person: ObjectFacts | unde
   return Object.keys(facts).length > 0 ? facts : null
 }
 
-/** The sources of resolvedFacts' facts: the scan's, with `user` for each fact a person set. */
-function resolvedFactSources(scan: ObjectFactSources | undefined, person: ObjectFacts | undefined): ObjectFactSources | null {
+/**
+ * The sources of resolvedFacts' facts: the scan's, with `user` for each fact a person set, or `vision` for one they kept
+ * from the vision model (`kept`, ResolvedThingTag.factSources).
+ */
+function resolvedFactSources(scan: ObjectFactSources | undefined, person: ObjectFacts | undefined, kept?: ObjectFactSources): ObjectFactSources | null {
   const sources: ObjectFactSources = { ...scan }
-  for (const key of Object.keys(person ?? {}) as ObjectFactKey[]) sources[key] = 'user'
+  for (const key of Object.keys(person ?? {}) as ObjectFactKey[]) sources[key] = kept?.[key] ?? 'user'
   return Object.keys(sources).length > 0 ? sources : null
+}
+
+/**
+ * The category a person set and the scan's, as categoryOf takes them. One a person kept from the vision model (Fill with
+ * AI's Keep them, `tag.factSources`) is the model's, as the scan's own is, so the row does not call it the person's.
+ */
+function taggedCategory(tag: ResolvedThingTag, scan: string | undefined): { person: string | undefined; scan: string | undefined } {
+  return tag.factSources?.category === 'vision' ? { person: undefined, scan: tag.facts?.category } : { person: tag.facts?.category, scan }
 }
 
 /** A row for one object of one scan, with what a person set on it. */
@@ -257,6 +268,7 @@ function objectRow(read: ReadScan, object: ScanObject, edits: ResolvedEdits, pho
   // A guess is no position (a capture that hit nothing puts an object 2 m along its ray, at the camera's height), and
   // where a person put the object is one.
   const position = edit?.position ?? (object.guessed ? null : object.placePos)
+  const category = taggedCategory(tag, object.facts?.category)
   return {
     id: object.targetId,
     thingId: null,
@@ -264,7 +276,7 @@ function objectRow(read: ReadScan, object: ScanObject, edits: ResolvedEdits, pho
     labelSource: tag.label ? 'person' : 'scan',
     aiLabel: tag.label && tag.label !== object.label ? object.label : object.aiLabel ?? null,
     kind: normalizeThingLabel(object.aiLabel || object.label) || object.label,
-    ...categoryOf(tag.facts?.category, object.facts?.category, [label, object.label]),
+    ...categoryOf(category.person, category.scan, [label, object.label]),
     tag: tag.category ?? null,
     notes: tag.notes ?? null,
     description: tag.description ?? object.description ?? null,
@@ -277,7 +289,7 @@ function objectRow(read: ReadScan, object: ScanObject, edits: ResolvedEdits, pho
     confidence: object.confidence,
     sightings: 1,
     facts: resolvedFacts(object.facts, tag.facts),
-    factSources: resolvedFactSources(object.factSources, tag.facts),
+    factSources: resolvedFactSources(object.factSources, tag.facts, tag.factSources),
     photos: photosOf([{ read, object }], photoLimit),
   }
 }
@@ -299,6 +311,7 @@ function thingRow(resolved: ResolvedThing, reads: Map<string, ReadScan>, photoLi
   })
   const confidences = seen.map((observation) => observation.confidence).filter((value): value is number => typeof value === 'number')
   const position = resolved.position ?? thing.position
+  const category = taggedCategory(tag, thing.facts?.category ?? object?.facts?.category)
   return {
     id: thing.thingId,
     thingId: thing.thingId,
@@ -306,7 +319,7 @@ function thingRow(resolved: ResolvedThing, reads: Map<string, ReadScan>, photoLi
     labelSource: tag.label ? 'person' : 'scan',
     aiLabel: tag.label && tag.label !== (latest?.label ?? thing.canonicalLabel) ? latest?.label ?? thing.canonicalLabel : null,
     kind: thing.canonicalLabel,
-    ...categoryOf(tag.facts?.category, thing.facts?.category ?? object?.facts?.category, [label, thing.canonicalLabel]),
+    ...categoryOf(category.person, category.scan, [label, thing.canonicalLabel]),
     tag: tag.category ?? null,
     notes: tag.notes ?? null,
     description: tag.description ?? thing.description ?? null,
@@ -319,7 +332,7 @@ function thingRow(resolved: ResolvedThing, reads: Map<string, ReadScan>, photoLi
     confidence: confidences.length > 0 ? Math.max(...confidences) : null,
     sightings: Math.max(1, seen.length),
     facts: resolvedFacts(thing.facts ?? object?.facts, tag.facts),
-    factSources: resolvedFactSources(thing.facts ? thing.factSources : object?.factSources, tag.facts),
+    factSources: resolvedFactSources(thing.facts ? thing.factSources : object?.factSources, tag.facts, tag.factSources),
     photos: photosOf(sightings, photoLimit),
   }
 }

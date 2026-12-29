@@ -1420,6 +1420,14 @@ export interface EditPatch {
   /** A person's edit to the object's facts: each value sets that field, `null` clears it. Absent keys are untouched. */
   facts?: ObjectFactsPatch
   /**
+   * The facts this patch sets that are the vision model's, kept by a person (the editor's Fill with AI, Keep them): 'vision'
+   * for each such key. A key `facts` sets that is not named here is the person's own ('user'). The server takes only
+   * 'vision' and only for a key `facts` sets to a value.
+   */
+  factSources?: ObjectFactSources
+  /** 'vision' when the `description` this patch sets is the vision model's, kept by a person. Absent: the person's own. */
+  descriptionSource?: 'vision'
+  /**
    * A person's edit to the object's own fields (src/shared/tag-fields.ts, the Quest's typed `fields`): each field sets
    * that key, `null` removes it. Absent keys are untouched.
    */
