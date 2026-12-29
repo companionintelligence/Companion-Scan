@@ -27,7 +27,11 @@ test.beforeEach(async () => {
     answers: { '/sessions': { sessionId: SESSION }, [`/sessions/${SESSION}/keyframes`]: {}, [`/sessions/${SESSION}/finalize`]: {}, '/infer': { detections: [] } },
   })
 })
-test.afterEach(async () => { await hub.close() })
+test.afterEach(async ({ page }) => {
+  // Finish can leave a photo request in flight. Drain its route.fetch before
+  // closing the local Hub and the browser context it depends on.
+  try { await page.unrouteAll({ behavior: 'wait' }) } finally { await hub.close() }
+})
 
 /** A walk that sends its photos for 3D, as on a phone that has agreed to it. */
 async function walk(page: Page): Promise<void> {
