@@ -1,4 +1,5 @@
 /** The words of Share Home (A29) and Ask an AI about Home (A30), the design's word for word (wave 29's 0015). */
+import type { ModelLeftOut } from '../../project/share-model.ts'
 import { MONTHS } from './finish-copy.ts'
 
 export type LinkRole = 'viewer' | 'commenter' | 'editor'
@@ -80,6 +81,22 @@ export function memoryLine(place: string): string {
 
 export function memoryFailed(place: string, server: string): string {
   return `${server} couldn't send ${place} to your Memory. Try again.`
+}
+
+/**
+ * Sent, but `left` of the `of` scans went without their 3D model, for `why` (modelLeftOut in share-model.ts). Memory has
+ * their rooms and things, not the model to look at, so "Sent to your Memory." alone would say more than happened.
+ */
+export function memorySentWithoutModels(left: number, of: number, why: ModelLeftOut, server: string): string {
+  const which = of === 1 ? 'the scan\'s 3D model' : left === of ? 'the scans\' 3D models' : `${left} of the ${of} scans' 3D models`
+  const one = left === 1
+  const reason = {
+    'too-big': one ? `It's bigger than ${server} sends to Memory.` : `They're bigger than ${server} sends to Memory.`,
+    missing: one ? `${server} no longer has its file.` : `${server} no longer has their files.`,
+    refused: one ? 'Memory didn\'t take it.' : 'Memory didn\'t take them.',
+    failed: one ? `${server} couldn't send it.` : `${server} couldn't send them.`,
+  }[why]
+  return `Sent to your Memory without ${which}. ${reason}`
 }
 
 /**

@@ -24,6 +24,7 @@ import { composeMat4 } from '../../../src/shared/object-move.ts'
 import { multiplyMat4 } from '../../../src/world/mat4.ts'
 import { Document, NodeIO } from '@gltf-transform/core'
 import { optimizeScan } from '../../../server/pipeline.ts'
+import { modelLeftOut } from '../../../src/project/share-model.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 import { makeTempDir } from '../../../server/fs_util.ts'
@@ -575,6 +576,54 @@ test('push: an oversized GLB is skipped but the event still lands', async () => 
   } finally {
     await srv.close()
     await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('push: a GLB over the cap is not read, only its size is looked at', async () => {
+  // A scan can be gigabytes. Reading it whole only to find it too big cost the memory and the time of the read.
+  const srv = await stubServer()
+  const dir = await tempScans('none')
+  const read: string[] = []
+  try {
+    const cfg = { ...cfgFor(srv.base), maxUploadBytes: 4 } // file is 8 bytes
+    const result = await pushScanToMemory(cfg, SCAN, {
+      scansDir: dir,
+      readFile: (path) => {
+        read.push(path)
+        return fs.readFile(path)
+      },
+    })
+    assertEquals(result.glbSkippedReason, 'glb is 8 bytes, over the 4 limit')
+    assert(!read.includes(`${dir}/${SCAN.filename}`), `the GLB was read: ${read.join(', ')}`)
+    assertEquals(result.eventIngested, 1)
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('push: the Share sheet tells each reason the model was left out apart, in the words the push gives it', async () => {
+  // src/project/share-model.ts modelLeftOut reads glbSkippedReason from the job's artifact, as main.ts writes it there.
+  const leftOut = (result: { glbFileId: string | null; glbSkippedReason?: string }) => modelLeftOut({
+    jobId: 'job', status: 'completed',
+    artifacts: [{ type: 'memory-event', label: 'Living Room in Companion Memory', metadata: { glbFileId: result.glbFileId, glbSkippedReason: result.glbSkippedReason ?? null } }],
+  })
+  const cases: Array<[string, { upload?: number; cap?: number; empty?: boolean }, ReturnType<typeof modelLeftOut>]> = [
+    ['sent', {}, null],
+    ['over the cap', { cap: 4 }, 'too-big'],
+    ['not on disk', { empty: true }, 'missing'],
+    ['refused by Memory', { upload: 413 }, 'refused'],
+  ]
+  for (const [what, { upload, cap, empty }, expected] of cases) {
+    const srv = await stubServer(upload ? { uploadStatus: upload } : {})
+    const dir = empty ? await makeTempDir({ prefix: 'memory-push-empty-' }) : await tempScans('none')
+    try {
+      const cfg = { ...cfgFor(srv.base), ...(cap ? { maxUploadBytes: cap } : {}) }
+      assertEquals(leftOut(await pushScanToMemory(cfg, SCAN, { scansDir: dir })), expected, what)
+    } finally {
+      await srv.close()
+      await fs.rm(dir, { recursive: true })
+    }
   }
 })
 

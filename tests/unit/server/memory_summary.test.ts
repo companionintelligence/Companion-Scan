@@ -196,7 +196,12 @@ test('an invalid or negative Memory receipt cannot advance a revision, send a pr
     const requests: string[] = []
     let written = false
     await assert.rejects(pushScanToMemory(cfg, scan, {
+      // The push looks at the GLB's size before it reads it. Nothing else is there.
       scansDir: '/missing', readFile: async () => new Uint8Array(0),
+      statFile: async (path) => {
+        if (path === `/missing/${scan.filename}`) return { size: 0 }
+        throw Object.assign(new Error('none'), { code: 'ENOENT' })
+      },
       writeTextFile: async () => { written = true },
       fetch: async input => {
         requests.push(String(input))
