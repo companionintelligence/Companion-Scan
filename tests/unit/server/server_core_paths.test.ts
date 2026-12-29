@@ -32,6 +32,27 @@ test('paths: a file error keeps its words and loses its folders', () => {
     'COLMAP binary not found on PATH or at colmap')
 })
 
+test('paths: spaced home and tool folders leave no account name in a job note', () => {
+  for (const tool of [
+    '/Users/First Last/.local/bin/colmap',
+    'C:\\Users\\First Last/.local/bin/colmap',
+    'C:/Program Files/Tools/colmap',
+    '\\\\host\\Private Share\\Tools\\colmap',
+    'file:///Users/First%20Last/bin/colmap',
+    './Local Tools/bin/colmap',
+  ]) {
+    const result = 'COLMAP skipped: tool not found at ' + tool
+    const served = jobWithoutServerPaths({ result, artifacts: [{ type: 'skip', label: 'Skipped', metadata: { reason: result } }] })
+    assertEquals(served.result, 'COLMAP skipped: tool not found at colmap', tool)
+    assertEquals(served.artifacts[0]!.metadata.reason, served.result, tool)
+    assertEquals(withoutServerPaths(served.result), served.result, tool)
+  }
+  assertEquals(withoutServerPaths('open /Users/First Last/tools/picture.glb or /sessions/s1/report.json'),
+    'open picture.glb or /sessions/s1/report.json')
+  assertEquals(withoutServerPaths('see /worlds/default/jobs and https://example.org/help/tools'),
+    'see /worlds/default/jobs and https://example.org/help/tools')
+})
+
 test('paths: what is not a server path is left alone', () => {
   for (const text of [
     'Gaussian splat trained with Brush.',

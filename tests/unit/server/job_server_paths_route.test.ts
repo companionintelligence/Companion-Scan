@@ -2,7 +2,7 @@
  * #911: a skipped job names no server path to whoever reads it.
  *
  * A runner that cannot find its tool completes its job with a note that says where it looked ("COLMAP binary not found
- * on PATH or at /home/node/.local/micromamba/envs/colmap/bin/colmap"). The job is served to anyone who can read the
+ * on PATH or at /home/First Last/.local/micromamba/envs/colmap/bin/colmap"). The job is served to anyone who can read the
  * world: a view link, any signed-in account, and with sign-in off anyone at all. The server cut the paths out of failed
  * jobs only (FN-118). It now cuts them where every job is written, and again where jobs are served, for the ones a server
  * stored before.
@@ -20,7 +20,7 @@ import { test } from 'node:test'
 const SESSION = 'sess-skip-paths'
 const BASE = '1700000000002_skip'
 /** Where the tools are looked for: absolute paths that are not there, so each runner skips on any machine. */
-const NO_TOOLS = '/nonexistent/scan-tools'
+const NO_TOOLS = '/nonexistent/First Last/scan-tools'
 const COLMAP_BIN = `${NO_TOOLS}/micromamba/envs/colmap/bin/colmap`
 const DETECT_PYTHON = `${NO_TOOLS}/.venvs/splat-analyzer/bin/python`
 
@@ -104,7 +104,7 @@ test('a job the server skips says where it looked by file name only, on every re
 function storedBefore(worldId: string): WorldJob[] {
   const at = '2026-12-28T16:50:00.000Z'
   const base = { worldId, status: 'completed' as const, outcome: 'skipped' as const, scanId: 'scan-old', capabilities: [], createdAt: at, updatedAt: at }
-  const colmap = 'COLMAP binary not found on PATH or at /home/node/.local/micromamba/envs/colmap/bin/colmap'
+  const colmap = 'COLMAP binary not found on PATH or at /home/First Last/.local/micromamba/envs/colmap/bin/colmap'
   return [
     {
       ...base, jobId: 'job-old-colmap', type: 'colmap-poses', result: `COLMAP skipped: ${colmap}`,
@@ -137,11 +137,11 @@ test('a skip stored before the fix is served without its paths, to a view link w
       assertEquals(colmap?.artifacts?.[0]?.url, '/sessions/sess-old/colmap-poses.manifest.json', where)
       const lift = served.find((job) => job.jobId === 'job-old-lift')
       assertEquals(lift?.artifacts?.[0]?.metadata?.['reason'], 'no readable panoptic segments at panoptic.segments.json', where)
-      assertFalse(JSON.stringify(served).includes('/home/node'), where)
+      assertFalse(JSON.stringify(served).includes('First Last'), where)
       assertFalse(JSON.stringify(served).includes('/app/scans'), where)
     }
     // A read changes nothing on disk: the stored job keeps what it was written with.
-    assertStringIncludes(await fs.readFile(file, 'utf8'), '/home/node/.local/micromamba/envs/colmap/bin/colmap')
+    assertStringIncludes(await fs.readFile(file, 'utf8'), '/home/First Last/.local/micromamba/envs/colmap/bin/colmap')
   } finally {
     await server.stop()
   }

@@ -74,23 +74,21 @@ export function pageUrlWithoutQuery(url: unknown): string | undefined {
  */
 const API_ROUTE_PREFIXES = ['/scans/', '/sessions/', '/worlds/', '/projects/', '/takes/', '/jobs/', '/authenticate/', '/api/mcp/models/', '/editor', '/viewer.html', '/scanner.html']
 
-/**
- * Text that is about to reach a client (an error reply, a job's error) with every server file path cut to its last
- * name: `No such file or directory (os error 2): readfile '/srv/scan/scans/a.glb'` becomes `…: readfile 'a.glb'`. A file
- * error names the path it failed on, and where this server keeps its files is no client's business (FN-118). The
- * detail stays in the server log, which is written before this is applied. A POSIX path is two or more segments after
- * a slash, or a path that starts with `./` or `../` (the server's own folder: `./scans/a.splat.ply` when SCANS_DIR is
- * left at its default); a Windows path is a drive letter and a backslash, with either separator after it: a runner's
- * fallback is its home folder and a POSIX tail (`C:\Users\someone/.local/micromamba/envs/colmap/bin/colmap`, as
- * `${home}/…` gives with USERPROFILE). A link into this API is not a file and is left
- * whole, and so is a relative name with no dot in front (`relative/name.glb`).
- */
+// A folder can have spaces (notably `/Users/First Last` and `C:\\Program Files`). Require a separator
+// immediately after its last word, so a following " or /sessions/..." stays a separate link.
+const PATH_WORD = /[^\s'"\x60\\/)\],;:]+/.source
+const PATH_FOLDER = String.raw`${PATH_WORD}(?: +${PATH_WORD})*[\\/]`
+// Require a folder for POSIX paths, so a single word like "/tmp" is left alone. Windows drive,
+// UNC, file: and dot-relative paths already have a distinctive prefix. Runners mix both separators.
+const PATH_ROOT = /(?:[A-Za-z]:[\\/]|\\\\|file:\/\/\/|\.\.?[\\/])/.source
+const SERVER_PATH = new RegExp(
+  String.raw`(^|[\s'"\x60(=:,\[])((?:/(?:${PATH_FOLDER})+|${PATH_ROOT}(?:${PATH_FOLDER})*)(${PATH_WORD}))`, 'g',
+)
+
+/** Keep the file name in a client-facing error or job note, and leave links into the API intact (FN-118). */
 export function withoutServerPaths(text: string): string {
-  return text
-    .replace(/(^|[\s'"`(=:,\[])((?:\/[^\s'"`/)\],;:]+){2,})/g, (whole, lead: string, path: string) =>
-      API_ROUTE_PREFIXES.some((prefix) => path.startsWith(prefix)) ? whole : `${lead}${path.split('/').pop()}`)
-    .replace(/(^|[\s'"`(=:,\[])(\.\.?(?:\/[^\s'"`/)\],;:]+)+)/g, (_whole, lead: string, path: string) => `${lead}${path.split('/').pop()}`)
-    .replace(/(^|[\s'"`(=:,\[])([A-Za-z]:\\(?:[^\s'"`\\/)\],;]+[\\/])*([^\s'"`\\/)\],;]+))/g, (_whole, lead: string, _path: string, last: string) => `${lead}${last}`)
+  return text.replace(SERVER_PATH, (whole, lead: string, path: string, last: string) =>
+    API_ROUTE_PREFIXES.some((prefix) => path.startsWith(prefix)) ? whole : lead + last)
 }
 
 /**
