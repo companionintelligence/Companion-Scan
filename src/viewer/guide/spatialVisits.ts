@@ -40,8 +40,11 @@ export interface Comparison {
 }
 
 const id = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v)
+// Older Memory records can contain Unicode directional isolates. Drop the
+// formatting before display or speech, while preserving the original language.
+const plainLabel = (s: string) => s.replace(/[\u2066-\u2069]/gu, '')
 const label = (v: unknown): v is string =>
-  typeof v === 'string' && v.length <= 160 && v.trim().length > 0 && !/[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(v)
+  typeof v === 'string' && v.length <= 160 && plainLabel(v).trim().length > 0 && !/[\p{Cc}\u202a-\u202e]/u.test(v)
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const accuracy = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 1e6
 const invalid = () => new Error('Memory returned inconsistent visits. Refresh and try again.')
@@ -106,6 +109,7 @@ function measuredChanges(before: Visit, after: Visit): Change[] {
     const y = b.get(objectId)
     let status: Change['status'] = !x ? 'only_after' : !y ? 'only_before' : 'unverified'
     let distanceM: number | null = null
+    if ((x && !x.confirmed) || (y && !y.confirmed)) status = 'unverified'
     if (
       x?.confirmed &&
       y?.confirmed &&
@@ -155,7 +159,7 @@ function fileVisit(value: unknown): Visit {
   )
     throw invalid()
   for (const name of [placeName, roomName, ...value.objects.map((o) => o.label)]) {
-    if (name.trim() !== name || /[\p{Cs}]/u.test(name)) throw invalid()
+    if (plainLabel(name).trim() !== plainLabel(name) || /[\p{Cs}]/u.test(name)) throw invalid()
   }
   const objects = value.objects.map((o) => {
     if (
@@ -166,10 +170,10 @@ function fileVisit(value: unknown): Visit {
     const { earth, ...sighting } = o
     if (earth !== null || o.evidenceId !== null || (o.positionM && Object.keys(o.positionM).length !== 3))
       throw invalid()
-    return sighting
+    return { ...sighting, label: plainLabel(sighting.label) }
   })
   if (Object.keys(value.objects).length !== objects.length) throw invalid()
-  return { ...value, objects }
+  return { ...value, roomName: plainLabel(roomName), placeName: plainLabel(placeName), objects }
 }
 
 /** Only the two redacted records are accepted on a temporary review port. */
@@ -237,7 +241,7 @@ export function changeText(change: Change, neutral = false, alignment?: Alignmen
   if (neutral && (change.status === 'only_before' || change.status === 'only_after')) {
     return (
       change.label +
-      ' · Seen only in record ' +
+      ' · Confirmed only in record ' +
       (change.status === 'only_before' ? 'A' : 'B') +
       '. A missed sighting does not prove removal.'
     )
@@ -253,9 +257,9 @@ export function changeText(change: Change, neutral = false, alignment?: Alignmen
         '. No movement beyond the measurement threshold.'
       )
     case 'only_before':
-      return change.label + ' · Only seen on the earlier visit. It may have been missed later.'
+      return change.label + ' · Confirmed only on the earlier visit. It may have been missed or unconfirmed later.'
     case 'only_after':
-      return change.label + ' · Only seen on the later visit. It may have been missed earlier.'
+      return change.label + ' · Confirmed only on the later visit. It may have been missed or unconfirmed earlier.'
     case 'unverified': {
       const point = alignment?.points.find((p) => p.objectId === change.objectId)
       if (point?.distanceM == null) return change.label + ' · The match or placement could not be verified.'
@@ -312,6 +316,8 @@ export function describeComparison(
       if (points.some((p) => p.uncertaintyM === null)) summary.push('Some measurements have unknown accuracy.')
     }
   }
+  const oneSided = changes.find(c => c.status === 'only_before' || c.status === 'only_after')
+  if (oneSided) summary.push(changeText(oneSided, usesUploadTimes(result)))
   if (points.length < changes.length) summary.push('Some sightings cannot be compared.')
   return summary.join(' ')
 }

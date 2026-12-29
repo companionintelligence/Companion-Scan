@@ -91,6 +91,73 @@ test('a connection the browser closed is opened again at the next write, so the 
   assert.equal(store.lostDatabase, false)
 })
 
+for (const reopenFirst of [false, true]) {
+  test(`closing during Blob fallback keeps the photo (replay ${reopenFirst ? 'before' : 'after'} conversion)`, async () => {
+    const store = await walking()
+    const owner = store.sessionId
+    const photo = new Blob(['second photo'], { type: 'image/jpeg' })
+    const reading = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const read = photo.arrayBuffer.bind(photo)
+    photo.arrayBuffer = async () => {
+      reading.resolve()
+      await release.promise
+      return read()
+    }
+    idb.beforePut = (_, row) => {
+      if (row['blob'] === photo) throw new DOMException('Blob refused', 'DataCloneError')
+    }
+    const saving = store.putCapture({ captureIndex: 2, timestamp: 2, pose: pose(), blob: photo })
+    await reading.promise
+    idb.lose()
+    if (reopenFirst) {
+      delete idb.beforePut
+      assert.equal(await store.saveSnapshot(), true)
+      await eventually(() => capturesOnDisk() === 2 && !store.hasUnsavedPhotos)
+      assert.equal(capturesOnDisk(), 2)
+    }
+    release.resolve()
+    const row = await saving
+    assert.ok(row)
+    assert.equal(store.getCapture(row.captureId)?.blob, photo)
+    assert.equal(store.hasUnsavedPhotos, !reopenFirst)
+    if (!reopenFirst) assert.equal(await store.saveSnapshot(), true)
+    await eventually(() => !store.hasUnsavedPhotos)
+    assert.equal(store.hasUnsavedPhotos, false)
+    const reader = new DetectionStore()
+    await reader.open()
+    const saved = reader.getCapture(row.captureId)
+    assert.equal(saved?.sessionId, owner)
+    assert.equal(await saved?.blob?.text(), 'second photo')
+  })
+}
+
+test('adoption without storage preserves the memory-only photo warning', async () => {
+  idb.refuseOpens = true
+  const store = await walking()
+  assert.equal(store.hasUnsavedPhotos, true)
+  assert.equal(await store.adoptServerSession('sess-offline'), true)
+  assert.equal(store.hasUnsavedPhotos, true)
+})
+
+test('a synchronous refusal on the second move rolls back every photo and its storage warning', async () => {
+  const store = await walking()
+  const owner = store.sessionId
+  idb.beforePut = (name, row) => {
+    if (name === 'captures' && row['captureIndex'] === 2) throw new DOMException('Storage full', 'QuotaExceededError')
+  }
+  assert.ok(await store.putCapture({ captureIndex: 2, timestamp: 2, pose: pose(), blob: frame() }))
+  assert.equal(store.hasUnsavedPhotos, true)
+  assert.equal(await store.adoptServerSession('sess-refused'), false)
+  assert.equal(store.sessionId, owner)
+  assert.deepEqual(idb.rows('captures').map(row => row['sessionId']), [owner])
+  assert.equal(store.hasUnsavedPhotos, true)
+  delete idb.beforePut
+  assert.equal(await store.adoptServerSession('sess-retry'), true)
+  assert.deepEqual(idb.rows('captures').map(row => row['sessionId']), ['sess-retry', 'sess-retry'])
+  assert.equal(store.hasUnsavedPhotos, false)
+})
+
 test('a database deleted under the store is made again and the scan written into it, not taken for an erase', async () => {
   const store = await walking()
   const session = store.sessionId
@@ -313,8 +380,8 @@ test('an autosave whose snapshot the lost database refused still goes on to its 
   assert.doesNotMatch(autosave, /await store\.saveSnapshot\(\)/, 'no rejected snapshot can end the autosave before its upload')
   const kept = autosave.indexOf('const snapshotKept = await keepSnapshot(store)')
   assert.ok(kept !== -1 && kept < autosave.indexOf('await exportToGLB('), 'the snapshot is written first, then the upload')
-  assert.match(autosave, /const keptOnPhone = !store\.lostDatabase && snapshotKept\n/)
-  assert.match(autosave, /const walkOnPhone = result\.keptOnDevice === true \|\| \(!store\.lostDatabase && snapshotKept\)\n/)
+  assert.match(autosave, /const keptOnPhone = !store\.lostDatabase && !store\.hasUnsavedPhotos && snapshotKept\n/)
+  assert.match(autosave, /const walkOnPhone = result\.keptOnDevice === true \|\| \(!store\.lostDatabase && !store\.hasUnsavedPhotos && snapshotKept\)\n/)
 })
 
 test('a removed thing whose write the lost database refused does not stop Save room: the save goes on without it', async () => {

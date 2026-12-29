@@ -178,7 +178,7 @@ export function answerVisitQuestion(
     const missing = changes.filter((c) => c.status === 'only_before')
     return {
       text: missing.length
-        ? 'Only the earlier scan shows ' +
+        ? 'Confirmed only on the earlier visit — ' +
           missing
             .slice(0, 5)
             .map((c) => c.label)
@@ -266,7 +266,7 @@ export function answerVisitQuestion(
     '.'
   const index =
     change.status === 'only_before'
-      ? ' The later scan did not record it. That cannot establish removal.'
+      ? ' The later visit does not confirm it. That cannot establish removal.'
       : change.status === 'only_after'
         ? ' It may have been missed earlier.'
         : ''

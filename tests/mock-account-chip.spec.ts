@@ -258,7 +258,8 @@ test('signing out hides mirrored room names immediately, after a redirect and on
 
 test('Past scans keeps an interrupted walk private until its owner returns', async ({ page }) => {
   let user = 'user-a'
-  await page.route('**/authenticate/whoami', route => route.fulfill(user
+  // Destination binding adds ?optional=1. Both reads must see the same synthetic session.
+  await page.route(url => url.pathname === '/authenticate/whoami', route => route.fulfill(user
     ? { status: 200, json: { sub: user } } : { status: 401, json: {} }))
   await page.route('**/authenticate/logout', route => {
     user = ''

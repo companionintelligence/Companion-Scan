@@ -28,6 +28,7 @@ interface FakeTx {
   error: unknown
   oncomplete: (() => void) | null
   onabort: (() => void) | null
+  abort(): void
   objectStore(name: string): unknown
 }
 
@@ -52,6 +53,8 @@ export interface FakeScanIdb {
    * the browser then closes the connection. Opening still works.
    */
   fullDisk: boolean
+  /** An IndexedDB clone refusal can throw before put returns a request. */
+  beforePut?: (store: string, row: Row) => void
 }
 
 export function fakeScanIdb(): FakeScanIdb {
@@ -123,11 +126,14 @@ export function fakeScanIdb(): FakeScanIdb {
       else rows.delete(key)
     }
     return {
-      put: (record: Row) => request(tx, () => {
-        const copy = structuredClone(record)
-        write(copy[keyPath], copy)
-        return copy[keyPath]
-      }),
+      put: (record: Row) => {
+        api.beforePut?.(name, record)
+        return request(tx, () => {
+          const copy = structuredClone(record)
+          write(copy[keyPath], copy)
+          return copy[keyPath]
+        })
+      },
       getAll: () => request(tx, () => [...rows.values()].map((row) => structuredClone(row))),
       // With no key, every row, as a real store's count() does.
       count: (key?: unknown) => request(tx, () => (key === undefined ? rows.size : rows.has(key) ? 1 : 0)),
@@ -204,13 +210,14 @@ export function fakeScanIdb(): FakeScanIdb {
       error: null,
       oncomplete: null,
       onabort: null,
+      abort: () => abort(tx, new DOMException('Transaction aborted.', 'AbortError')),
       objectStore: (name: string) => storeOf(tx, name),
     }
     settle(tx)
     return tx
   }
 
-  return {
+  const api: FakeScanIdb = {
     factory: {
       open: (): FakeRequest => {
         const req: FakeRequest = { result: undefined, error: null, onsuccess: null, onerror: null, onupgradeneeded: null }
@@ -239,4 +246,5 @@ export function fakeScanIdb(): FakeScanIdb {
     get fullDisk() { return state.fullDisk },
     set fullDisk(on: boolean) { state.fullDisk = on },
   }
+  return api
 }

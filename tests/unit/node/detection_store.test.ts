@@ -981,3 +981,14 @@ test('serverSessionOfThisRun: only a server session this run opened, never a loc
   assert.equal(await store.adoptServerSession('local-not-a-server-id'), false)
   assert.equal(store.serverSessionOfThisRun, again, 'a refused id changes nothing')
 })
+
+test('an in-memory photo is not durable and the warning ends with its walk', async () => {
+  const store = new DetectionStore()
+  assert.equal(store.hasUnsavedPhotos, false)
+  const record = await store.putCapture({ captureIndex: 1, timestamp: 42, pose: pose(), blob: frame() })
+  assert.ok(record)
+  assert.equal(store.hasUnsavedPhotos, true)
+  assert.equal(store.getCapture(record.captureId)?.blob?.size, 8)
+  assert.equal(store.beginSession(), true)
+  assert.equal(store.hasUnsavedPhotos, false)
+})

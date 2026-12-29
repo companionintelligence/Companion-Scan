@@ -2004,6 +2004,11 @@ async function main() {
       // (../docs/product/UI_MANUAL.md:169-176). It is reconciled before the detections land.
       // Even after a failure, the record identifies the chosen path (wave 05 ticket 0004 provenance).
       const capturePersisted = store.putCapture({ captureIndex, timestamp, pose, blob, engine: photoEngine })
+      void capturePersisted.then(record => {
+        if (record && record.sessionId === store.sessionId && store.hasUnsavedPhotos) {
+          overlay.setStatus('Some photos are only in memory. Keep Scan open and free up storage.', 'sticky')
+        }
+      }).catch(() => {}) // The capture flow below handles a rejected write.
       // putCapture stores the record before its first await, so it is already held here.
       storedCapture = store.getCapture(pendingCaptureId)
 
@@ -2489,7 +2494,7 @@ async function main() {
       void checkStorageQuota(store, overlay)
       // Once the browser has closed the scan store's database (a full disk), or the snapshot could not be written, the
       // walk isn't on this phone, so no line may say it is. The upload still goes on.
-      const keptOnPhone = !store.lostDatabase && snapshotKept
+      const keptOnPhone = !store.lostDatabase && !store.hasUnsavedPhotos && snapshotKept
       // While auto-capture runs, photos are kept on the phone and the walk goes up once, when it is stopped: an upload
       // after every photo made a new copy of the scan, and a new camera-frame set, each time. A save already running
       // when Stop is tapped holds back too, so the walk is not uploaded twice.
@@ -2518,7 +2523,7 @@ async function main() {
       const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
       // The store is asked again here because the browser can close its database while the export runs. A scan the outbox
       // kept (one the server refused included) is on this phone whatever the scan store holds.
-      const walkOnPhone = result.keptOnDevice === true || (!store.lostDatabase && snapshotKept)
+      const walkOnPhone = result.keptOnDevice === true || (!store.lostDatabase && !store.hasUnsavedPhotos && snapshotKept)
       // A walk the server took, or the outbox kept, still says so.
       setAutosaveStatus(result.uploadedFilename || result.upload === 'queued-offline' ? autosaveOutcomeText(result, time) : onPhoneLine(autosaveOutcomeText(result, time), walkOnPhone))
       // The sticky line says where the walk is too, so it takes the autosave line's words once the store lost its database.

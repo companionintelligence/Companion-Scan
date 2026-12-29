@@ -263,6 +263,28 @@ const ERASE_CHANNEL = 'ci-xr-scan-erase'
 // a byte budget because summing one would mean reading every queued body into
 // memory. Here byteSize is already on the record, so a byte budget is free — and
 // bytes, not item count, are what storage quota actually measures.
+// Some WebKit sessions can write ordinary values but reject Blob/File in IndexedDB.
+// Only retain a byte copy for a frame that needs it. The key goes away with the
+// in-memory Blob. Never add fallback data to exports or the public CaptureRecord.
+const byteCopies = new WeakMap<Blob, ArrayBuffer>()
+type StoredCapture = CaptureRecord & { frameBytes?: ArrayBuffer; frameType?: string }
+
+function encodeFrame(row: CaptureRecord): StoredCapture {
+  const bytes = row.blob && byteCopies.get(row.blob)
+  return bytes && row.blob ? { ...row, blob: null, frameBytes: bytes, frameType: row.blob.type } : row
+}
+
+function decodeFrame(row: StoredCapture): CaptureRecord {
+  const { frameBytes, frameType, ...record } = row
+  if (!record.blob && !record.frameDropped && frameBytes instanceof ArrayBuffer &&
+      frameBytes.byteLength === record.byteSize && frameBytes.byteLength <= MAX_CAPTURE_BYTES &&
+      typeof frameType === 'string' && frameType.length <= 255) {
+    record.blob = new Blob([frameBytes], { type: frameType })
+    byteCopies.set(record.blob, frameBytes)
+  }
+  return record
+}
+
 const MAX_CAPTURE_BYTES = 64 * 1024 * 1024      // release blobs past 64 MB retained
 const MAX_CAPTURE_AGE_MS = 7 * 24 * 60 * 60 * 1000  // release blobs older than 7 days
 export const MAX_CAPTURE_ITEMS = 512            // delete whole records past this many
@@ -421,6 +443,15 @@ export class DetectionStore {
   private reconnecting: Promise<void> | null = null
   /** Whether the browser closed the database and no save has been written to it since. See {@link lostDatabase}. */
   private _lostDatabase = false
+  private memoryOnly = new WeakSet<CaptureRecord>()
+
+  /** A session snapshot and an uploaded model do not prove that each photo was kept. */
+  get hasUnsavedPhotos(): boolean {
+    for (const rec of this._captures.values()) {
+      if (rec.sessionId === this._sessionId && rec.blob && this.memoryOnly.has(rec)) return true
+    }
+    return false
+  }
   /** Fixed at construction. A read-only store writes nothing: see the constructor. */
   private readonly readOnly: boolean
   /**
@@ -587,6 +618,7 @@ export class DetectionStore {
         if (outcome) this.refusedCaptureRow(previous, outcome.owner)
         return false
       }
+      for (const record of moved) this.memoryOnly.delete(record)
     }
     await this.persist()
     await idbDelete(this.db, STORE_NAME, previous).catch(() => {})
@@ -1398,7 +1430,7 @@ export class DetectionStore {
   private async loadCaptures(): Promise<void> {
     if (!this.db) return
     try {
-      const records = await idbGetAll<CaptureRecord>(this.db, CAPTURES_STORE)
+      const records = (await idbGetAll<StoredCapture>(this.db, CAPTURES_STORE)).map(decodeFrame)
       records.sort(storedOrder)
       for (const rec of records) {
         // An erase that started or finished while this read was in flight has its rows going, or gone.
@@ -1439,18 +1471,44 @@ export class DetectionStore {
       await this.reconnect().catch(() => {})
       if (!this.writable || this.isErased(record.sessionId) || this._captures.get(record.captureId) !== record) return false
     }
-    if (!this.db) return true
+    const db = this.db
+    if (!db) {
+      this.memoryOnly.add(record)
+      return true
+    }
+    const { blob, sessionId, captureId } = record
     let outcome: CaptureRowOutcome | null
     try {
-      outcome = await idbPutCaptureRow(this.db, record, checkSession && this.onDisk.has(record.sessionId))
-    } catch (e) {
-      // Quota exhaustion lands here. The in-memory record survives, so the
-      // capture is still usable this session — it just will not outlive a reload.
-      console.warn('[store] capture not persisted:', e)
+      try {
+        outcome = await idbPutCaptureRow(db, encodeFrame(record), checkSession && this.onDisk.has(sessionId))
+      } catch (error) {
+        // A new transaction is required after the failed write. Do not retry quota
+        // errors or turn a stale write into a new frame after a rename or erase.
+        const kind = (error as { name?: string } | null)?.name
+        if (!blob || byteCopies.has(blob) || !['UnknownError', 'DataCloneError'].includes(kind ?? '') ||
+            blob.size > MAX_CAPTURE_BYTES || blob.type.length > 255) throw error
+        // Mark it before yielding. A reconnect may replay this exact photo and
+        // clear the warning before the original byte conversion finishes.
+        this.memoryOnly.add(record)
+        const bytes = await blob.arrayBuffer()
+        if (!this.writable || this.isErased(sessionId) || record.sessionId !== sessionId ||
+            this._captures.get(captureId) !== record || record.blob !== blob) return false
+        // A closed connection is not a rejected row. Leave the live photo for
+        // reconnect's owner-checked replay, which may already have committed.
+        if (db !== this.db) return true
+        byteCopies.set(blob, bytes)
+        outcome = await idbPutCaptureRow(db, encodeFrame(record), this.onDisk.has(sessionId))
+      }
+    } catch (error) {
+      if (!this.db || db === this.db) this.memoryOnly.add(record)
+      console.warn('[store] capture not persisted:', error)
       return true
     }
     if (!outcome) return false
-    if (outcome.applied) return true
+    if (outcome.applied) {
+      this.memoryOnly.delete(record)
+      return true
+    }
     this.refusedCaptureRow(record.sessionId, outcome.owner)
     return false
   }
@@ -1634,6 +1692,7 @@ export class DetectionStore {
     for (const [key, rec] of [...this._captures]) {
       if (rec.sessionId !== from) continue
       const next = { ...rec, sessionId: to }
+      if (this.memoryOnly.has(rec)) this.memoryOnly.add(next)
       this._captures.set(key, next)
       moved.push(next)
     }
@@ -2169,9 +2228,15 @@ function idbPutCaptureRow(db: IDBDatabase, record: CaptureRecord, mustExist: boo
         return
       }
       const write = () => {
-        const put = store.put(record)
-        put.onsuccess = () => resolve({ applied: true })
-        put.onerror = () => reject(put.error)
+        // put can throw synchronously from the cursor callback. Preserve the
+        // original error so the Blob fallback can distinguish it from quota.
+        try {
+          const put = store.put(record)
+          tx.oncomplete = () => resolve({ applied: true })
+          put.onerror = () => reject(put.error)
+        } catch (error) {
+          reject(error)
+        }
       }
       if (hit || !mustExist) return write()
       const check = tx.objectStore(STORE_NAME).count(record.sessionId)
@@ -2292,7 +2357,13 @@ function idbMoveCaptureRows(db: IDBDatabase, records: CaptureRecord[], from: str
       }
     }
     // The batch is written now, as it always was. The reads above decide whether it stays.
-    for (const record of records) store.put(record)
+    try {
+      for (const record of records) store.put(encodeFrame(record))
+    } catch (error) {
+      // A synchronous clone failure does not abort earlier puts by itself.
+      tx.abort()
+      reject(error)
+    }
   })
 }
 
