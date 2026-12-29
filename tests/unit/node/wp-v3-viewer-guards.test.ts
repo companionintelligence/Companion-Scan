@@ -28,7 +28,7 @@ test('V3-1: a 4D frame shown for a Place that was left does not attach its root 
   // inside the onFrame closure, ahead of ensureScanRootInWorld.
   assert.match(
     fnBody('ensureSplat4DLayer'),
-    /onFrame: \(mesh\) => \{\n\s*if \(!mesh\) return\n[\s\S]*?if \(gen !== worldGen\) return\n[\s\S]*?const root = ensureScanRootInWorld\(scan\)/,
+    /onFrame: \(mesh\) => \{\n\s*if \(!mesh\) return\n[\s\S]*?if \(gen !== worldGen\) return\n[\s\S]*?const root = ensureScanRootInWorld\(scan, 'person'\)/,
   )
 })
 
