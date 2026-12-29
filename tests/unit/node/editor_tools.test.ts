@@ -371,6 +371,34 @@ test('dots with no colours of their own lose the ones by height', () => {
 
 // ─── Share's own way back ────────────────────────────────────────────────────
 
+// A Place switch clears Share's sheets (viewer.ts, loadWorldProject). Share for the Place left must not open over the next.
+test('Ask an AI over the editor opens Share again for its Back, and not when the editor clears Share\'s sheets', async (t) => {
+  const { openAskPage } = await import('../../../src/ui/fp/ask-ai.ts')
+  // Agent access is on (a JSON-RPC answer from /api/mcp) and sign-in is off. Everything else is the host's.
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL) => String(input).endsWith('/api/mcp')
+    ? Response.json({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'No session' } }, { status: 400 })
+    : Response.json({ enabled: false }))
+  const fakeDoc = new FakeDocument()
+  const stack = innerBackStack(fakeDoc.body as unknown as HTMLElement)
+  let shares = 0
+  const open = () => openAskPage(asDocument(fakeDoc), {
+    projectId: 'p-home', placeName: 'Home', serverName: 'scan', serverUrl: 'https://scan.example/', scanId: null, canEdit: true,
+    token: '', signIn: () => {},
+    request: async (_method, path) => path.endsWith('/share') ? Response.json({ role: 'owner', links: {} }) : Response.json({ members: [] }),
+  }, { onBack: () => { shares += 1 } }, stack)
+
+  const barBack = open()
+  fakeDoc.getElementById('ask-page')!.querySelector('.fp-bar-btn.is-back')!.click()
+  assert.deepEqual([barBack.open, shares], [false, 1], 'the bar\'s Back')
+  const stackBack = open()
+  stack.back()
+  assert.deepEqual([stackBack.open, shares], [false, 2], 'Back through the stack, as Android\'s')
+  const cleared = open()
+  await stack.clear()
+  assert.deepEqual([cleared.open, shares, stack.depth], [false, 2, 0], 'cleared: nothing opens in its place')
+  for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve))
+})
+
 test('sheets in a part of a page close one at a time and leave the browser\'s Back alone', async () => {
   const root = {} as HTMLElement
   const stack = innerBackStack(root)

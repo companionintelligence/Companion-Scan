@@ -6,7 +6,7 @@
 import { confirmSheet, type ConfirmOptions } from './confirm.ts'
 import { showToast, type ToastHandle, type ToastOptions } from './toast.ts'
 
-export { backStack, createBackStack, type BackLayer, type BackStack, type LayerHandle } from './back-stack.ts'
+export { backStack, createBackStack, type BackLayer, type BackStack, type CloseReason, type LayerHandle } from './back-stack.ts'
 export { fpButton, setButtonBusy, setButtonUnavailable, type ButtonKind, type ButtonOptions } from './button.ts'
 export { fpChip, fpChips, setChipSelected, type ChipOptions } from './chip.ts'
 export { confirmSheet, type ConfirmOptions } from './confirm.ts'
