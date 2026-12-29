@@ -63,6 +63,7 @@ test('the record says its size, or that it is an estimate and what the AI called
 test('a scan and a photo say where they are', () => {
   assert.equal(scanWhereLine('Kitchen', 1), 'A scan of Kitchen. 1 thing.')
   assert.equal(scanWhereLine('Kitchen', 12), 'A scan of Kitchen. 12 things.')
+  assert.equal(scanWhereLine(null, 0), 'A scan in no room. 0 things.')
   assert.equal(thingsToCheck(1), '1 thing to check')
   // A link that can't answer is told what there is, not what to do.
   assert.equal(thingsToCheck(3, false), '3 things in doubt')
@@ -145,6 +146,18 @@ test('the panel draws the page it is given and hides the others and another thin
   assert.deepEqual([el.close.hidden, el.where.hidden, el.foot.hidden], [true, true, true], 'a move has no Close: Done and Cancel end it')
   draw.show(null)
   assert.deepEqual([draw.page, pages['thing']!.section.hidden], [null, true])
+})
+
+test('a fact\'s button stands apart from its value', () => {
+  const { pages, draw } = page()
+  const change = { id: 'thing-add-note', word: 'Change', look: 'text' as const, run: nothing }
+  draw.show({
+    page: 'thing', key: 'sofa-1', title: 'Sofa', where: '', foot: [],
+    top: [{ kind: 'facts', rows: [{ label: 'Notes', value: 'Note on the sofa', action: change }, { label: 'Brand', action: { ...change, id: 'thing-add-brand', word: 'Add' } }] }],
+  })
+  const [notes, brand] = [...pages['thing']!.section.querySelectorAll('dd')]
+  assert.equal(notes!.textContent, 'Note on the sofa Change')
+  assert.equal(brand!.textContent, 'Add', 'a button alone has nothing to stand apart from')
 })
 
 test('a page the panel stops showing closes its folds, so what one runs while open stops with it', () => {

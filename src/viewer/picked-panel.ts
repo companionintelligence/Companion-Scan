@@ -59,7 +59,7 @@ export function createPickedPanel(doc: Document = document): PickedPanel {
       ])
       case 'facts': return h(doc, 'dl', 'ed-facts', {}, part.rows.map((row) => h(doc, 'div', '', {}, [
         h(doc, 'dt', '', {}, [row.label]),
-        h(doc, 'dd', '', {}, [row.value ?? null, row.note ? h(doc, 'span', 'ed-fact-note', {}, [` ${row.note}`]) : null, row.action ? button(row.action, true) : null]),
+        h(doc, 'dd', '', {}, [row.value ?? null, row.note ? h(doc, 'span', 'ed-fact-note', {}, [` ${row.note}`]) : null, row.action && (row.value || row.note) ? ' ' : null, row.action ? button(row.action, true) : null]),
       ])))
       case 'pills': return h(doc, 'div', 'ed-pills', {}, part.pills.map((pill) => {
         const el = h(doc, pill.run ? 'button' : 'span', `ed-pill is-${pill.look}`, pill.run ? { type: 'button' } : {}, [pill.word])
