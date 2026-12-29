@@ -233,7 +233,8 @@ interface StoredDetection {
   bbox: [number, number, number, number]; // [x1, y1, x2, y2] normalized bounds
   worldPos: { x: number; y: number; z: number }; // 3D coordinates relative to SLAM origin
   worldRot: { x: number; y: number; z: number; w: number }; // Quaternion camera rotation
-  captureTimestamp: number;   // Epoch timestamp of frame capture
+  captureTimestamp: number;   // First sighting on its source's clock: the camera frame's for a photo, Date.now() for a tag or a room-setup object
+  foundAt?: number;           // When it was found, Date.now() ms: the photo's time, or when it was placed (orders Things, the summary's Captured At)
   thumbnailDataUrl?: string;  // Base64 thumbnail data url
   captureIndex?: number;      // Sequence ID of capture
 }

@@ -25,7 +25,7 @@ import { apiUrl } from '../shared/api-base.ts'
 import { pathLengthM as walkedM } from '../shared/pose-math.ts'
 import { isServerSessionId } from '../shared/session-id.ts'
 import { isQueuedOffline } from '../shared/offline-queue.ts'
-import { detectionFactsLine, detectionPositionText, detectionSourceNote } from '../ui/detection-facts.ts'
+import { detectionFactsLine, detectionFoundAt, detectionPositionText, detectionSourceNote } from '../ui/detection-facts.ts'
 
 export interface SummaryData {
   store: DetectionStore
@@ -159,8 +159,10 @@ function buildMarkdown(data: SummaryData): string {
       const conf = detectionSourceNote(d) ?? `${Math.round(d.confidence * 100)}%`
       const pos = detectionPositionText(d)
       const captIdx = (d.captureIndex != null) ? `#${d.captureIndex}` : '—'
-      const ts = d.captureTimestamp
-        ? new Date(d.captureTimestamp).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      // When it was found. A photo's find has the camera's clock in captureTimestamp, which read as a date is in 1970.
+      const foundAt = detectionFoundAt(d)
+      const ts = foundAt !== null
+        ? new Date(foundAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
         : '—'
       const desc = (d.description ?? '').replace(/\|/g, '\\|')
       // Name, size, mass, colours and materials, as far as they are known (src/shared/object-facts.ts formatFactsSummary).

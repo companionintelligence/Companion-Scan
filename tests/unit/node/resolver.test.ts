@@ -73,6 +73,22 @@ test('resolveDetections: a finite hitTest position resolves normally', async () 
   assert.deepEqual(results[0].worldPos, FINITE_HIT.position)
 })
 
+test('resolveDetections: a photo\'s finds keep the camera\'s time and are found at the time of day the photo was taken (#912)', async () => {
+  // 15 s after the page opened on the camera's clock; 17:09:36 on the wall clock.
+  const takenAt = Date.parse('2026-12-28T17:09:36Z')
+  const results = await resolveDetections([detection, { ...detection, label: 'table' }], 15_010, {
+    provider: providerReturning(FINITE_HIT),
+    foundAt: takenAt,
+  })
+  assert.deepEqual(results.map((det) => det.captureTimestamp), [15_010, 15_010], 'the camera\'s time, which tells this photo from another')
+  assert.deepEqual(results.map((det) => det.observations[0]?.captureTimestamp), [15_010, 15_010])
+  assert.deepEqual(results.map((det) => det.foundAt), [takenAt, takenAt])
+
+  const before = Date.now()
+  const [unstamped] = await resolveDetections([detection], 15_010, { provider: providerReturning(FINITE_HIT) })
+  assert.ok(unstamped!.foundAt! >= before && unstamped!.foundAt! <= Date.now(), 'no time given: found when it was resolved')
+})
+
 test('imagePointToViewportPoint: cover-crops image coordinates into a narrower viewport', () => {
   const mapped = imagePointToViewportPoint(
     0.25,

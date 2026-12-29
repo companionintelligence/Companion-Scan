@@ -22,7 +22,7 @@ import type { RescanPatch } from '../capture/rescan-patches.ts'
 import type { DetectionStore, StoredDetection } from '../scene/store'
 import { cameraViewRect, ndcToScreen } from './pin-geometry'
 import { pipelineDrewRecently } from './frame-loop.ts'
-import { thingIsUnsure } from './detection-facts.ts'
+import { detectionFoundAt, thingIsUnsure } from './detection-facts.ts'
 import { LOW_CONFIDENCE } from '../viewer/scan-health.ts'
 import { ArMarkLayout, type ArThing, type Rect, type NameSide } from './ar-marks.ts'
 import { collectFocus, turnHint } from './companion-focus.ts'
@@ -262,7 +262,8 @@ export class AROverlay {
         unsure: thingIsUnsure(det, LOW_CONFIDENCE),
         hollow: det.placement === 'fallback',
         pinned: pinnedTag(det) || this.focused.has(key),
-        foundAt: det.captureTimestamp ?? 0,
+        // The wall clock's time: captureTimestamp is the camera's for a photo's find and Date.now() for the room setup's.
+        foundAt: detectionFoundAt(det) ?? 0,
       })
     }
     const avoid = this._zoneGlass()

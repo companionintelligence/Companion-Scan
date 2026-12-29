@@ -99,7 +99,19 @@ export interface WorldDetection extends RawDetection {
   lastSeenAt: number
   worldPos: { x: number; y: number; z: number }
   worldRot: { x: number; y: number; z: number; w: number }
+  /**
+   * The first sighting's time on the clock of whatever made it: the camera frame's for a photo's find (milliseconds since
+   * the page started in 8th Wall and WebXR, seconds on the device's own clock in the phone apps), Date.now() for a tag
+   * placed by hand or an object of the room setup. sharePhoto tells one photo's sightings from another's by it, so it
+   * stays the camera's. It is no time of day and orders nothing across sources: `foundAt` does.
+   */
   captureTimestamp: number
+  /**
+   * When the thing was found, in milliseconds on the wall clock (Date.now()): when the photo that found it was taken, when
+   * a person placed it or when the room setup gave it. A merge keeps the record's own. Absent on a record made before it
+   * existed: read it through detectionFoundAt (src/ui/detection-facts.ts), which knows what such a record holds.
+   */
+  foundAt?: number
   /** Sequential index of the capture event that produced this detection (1-based) */
   captureIndex?: number
   /** Physical facts in Companion Memory's names and units (src/shared/object-facts.ts normalises `attributes` into these). */
@@ -151,6 +163,11 @@ export interface ResolveOptions {
   /** Accumulated point cloud from room scanning, used for raycasting fallback */
   pointCloud?: PointCloud
   sessionId?: string
+  /**
+   * When the photo was taken, in milliseconds on the wall clock (CaptureResult.capturedAt): every detection resolved from
+   * it was found then (WorldDetection.foundAt). The time of the call when absent.
+   */
+  foundAt?: number
 }
 
 /**
@@ -568,6 +585,7 @@ export async function resolveDetections(
   opts: ResolveOptions,
 ): Promise<WorldDetection[]> {
   const results: WorldDetection[] = []
+  const foundAt = opts.foundAt ?? Date.now()
   const liveValid = stillAtCapturePose(opts.provider, opts.cameraPose)
   if (!liveValid) {
     console.log('[resolver] phone moved since capture — live hit-tests skipped, using the capture-time camera')
@@ -796,6 +814,7 @@ export async function resolveDetections(
       worldPos: hitPos,
       worldRot: hitRot,
       captureTimestamp: timestamp,
+      foundAt,
       aiLabel: det.label,
       labelSource: 'vision',
       origin: 'vision',
