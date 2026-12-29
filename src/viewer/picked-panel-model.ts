@@ -8,6 +8,7 @@
  *
  * DOM-free: tests/unit/node/picked_panel.test.ts reads it.
  */
+import { needsNewWalk } from '../project/job-problem.ts'
 import type { MakeKind, MakeRow } from '../project/room-model.ts'
 import { JOB_PROBLEM_COPY, jobProblemText } from '../ui/fp/problem-copy.ts'
 import { notOnServer, ROOM_COPY, scanLine, scanWhen } from '../ui/fp/room-copy.ts'
@@ -251,6 +252,10 @@ export interface MakeRowsView {
   shown(kind: MakeKind): boolean
   make(row: MakeRow): void
   show(kind: MakeKind): void
+  /** The scan came from a video, photos or a tripod: a row says its photos were too few, not a walk's (`jobProblemText`). */
+  fromPictures: boolean
+  /** A new walk of the scan's room, for a row the same photos can't build. */
+  scanAgain(): void
 }
 
 /** What can be made from a scan, each by what comes out of it. Someone who can't make any has what's made already. */
@@ -273,10 +278,17 @@ export function makeParts(view: MakeRowsView): PanelPart[] {
             action: { id: `make-${row.kind}`, word: view.shown(row.kind) ? VIEW_COPY.hide : PICKED_COPY.show, look: 'text', run: () => view.show(row.kind) },
           }
         }
-        case 'failed': return {
-          ...base,
-          sub: `${JOB_PROBLEM_COPY.didntBuild}. ${jobProblemText(row.kind, row.problem?.reason ?? 'failed', view.server)}`,
-          action: make(JOB_PROBLEM_COPY.tryAgain),
+        case 'failed': {
+          // The same photos fail the same way, so a scan whose photos were too few or unclear is scanned again: a walk's, a
+          // video's or a tripod's alike.
+          const reason = row.problem?.reason ?? 'failed'
+          return {
+            ...base,
+            sub: `${JOB_PROBLEM_COPY.didntBuild}. ${jobProblemText(row.kind, reason, view.server, view.fromPictures)}`,
+            action: needsNewWalk(reason)
+              ? { id: `make-${row.kind}`, word: JOB_PROBLEM_COPY.scanAgain, icon: 'footprints', look: 'text', run: () => view.scanAgain() }
+              : make(JOB_PROBLEM_COPY.tryAgain),
+          }
         }
         case 'needs-model': return { ...base, sub: `${ROOM_COPY.needsModel}.` }
         case 'needs-photos': return { ...base, sub: ROOM_COPY.noPhotosButOn }

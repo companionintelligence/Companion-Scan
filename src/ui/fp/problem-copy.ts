@@ -146,6 +146,8 @@ export const JOB_PROBLEM_COPY = {
   tryAgain: 'Try again',
   details: 'Details',
   fewPhotos: 'The walk sent too few photos for 3D. Scan the room again with Photos for 3D on.',
+  /** The same for a video, photos or a tripod, which have no walk and no Photos for 3D to turn on. */
+  fewPictures: 'Too few photos were usable for 3D. Scan the room again.',
 } as const
 
 /** What each Make more row builds, in its sentence. */
@@ -156,11 +158,15 @@ const BUILDS: Record<MakeKind, { build: string, building: string }> = {
   deeper: { build: 'finish the deeper analysis', building: 'doing the deeper analysis' },
 }
 
-/** beta-red couldn't build the 3D model. The walk sent too few photos for 3D. … */
-export function jobProblemText(kind: MakeKind, reason: JobProblemReason, server: string): string {
+/**
+ * beta-red couldn't build the 3D model. The walk sent too few photos for 3D. … `fromPictures`: the scan came from a video,
+ * photos or a tripod, whose too few photos weren't a walk's.
+ */
+export function jobProblemText(kind: MakeKind, reason: JobProblemReason, server: string, fromPictures = false): string {
   if (reason === 'stopped') return `${server} stopped while ${BUILDS[kind].building}.`
   const couldnt = `${server} couldn't ${BUILDS[kind].build}.`
   if (reason === 'unclear-views') return `${couldnt} Too few photos were clear. Use even light and pause briefly at each angle.`
   if (reason === 'no-baseline') return `${couldnt} The photos were taken too close together. Walk around the subject and keep it in view.`
-  return reason === 'few-photos' ? `${couldnt} ${JOB_PROBLEM_COPY.fewPhotos}` : couldnt
+  if (reason !== 'few-photos') return couldnt
+  return `${couldnt} ${fromPictures ? JOB_PROBLEM_COPY.fewPictures : JOB_PROBLEM_COPY.fewPhotos}`
 }
