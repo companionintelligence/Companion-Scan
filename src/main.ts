@@ -917,6 +917,7 @@ async function main() {
       readInventory: (projectId) => readPlaceInventory(projectId),
       stages: () => (appHasNoServer() ? Promise.resolve(null) : serverStages()),
       openScan: (projectId, scanId, edit, view) => openEditorOn(projectId, scanId, edit === true, view),
+      roomInAddress: putRoomInAddress,
       startingWalk: () => startPressed || startSpent,
       roomFirst: takeRoomFirst() ?? (saved?.projectId && saved.areaId ? { projectId: saved.projectId, roomId: saved.areaId } : null),
       savedNews: saved ? savedNews(saved) : null,
@@ -5590,6 +5591,19 @@ function openEditorOn(projectId: string | null, scanId: string | null = null, ed
 }
 
 /**
+ * A Room page going to the editor names its room in the address (`/?project=<id>&room=<areaId>`), as the 3D view's Back
+ * does, so the browser's Back comes back to it: takeRoomFirst opens the page again. An address that had no `project`
+ * says so in the entry's state (`roomProjectAdded`). takeRoomFirst then takes the `project` off again with the room.
+ */
+function putRoomInAddress(projectId: string, roomId: string): void {
+  const url = new URL(location.href)
+  const state = url.searchParams.has('project') ? history.state : { ...(history.state as object | null), roomProjectAdded: true }
+  url.searchParams.set('project', projectId)
+  url.searchParams.set('room', roomId)
+  history.replaceState(state, '', url)
+}
+
+/**
  * The room the 3D view's Back names (`/?project=<id>&room=<areaId>`, 0012), taken off the address as it is read: Home
  * opens its page once. A reload shows Home.
  */
@@ -5599,7 +5613,15 @@ function takeRoomFirst(): { projectId: string, roomId: string } | null {
   const roomId = url.searchParams.get('room')
   if (!roomId) return null
   url.searchParams.delete('room')
-  history.replaceState(history.state, '', url)
+  let state = history.state as Record<string, unknown> | null
+  if (state?.['roomProjectAdded'] === true) {
+    // Put there by putRoomInAddress. The place has been read from it by now. Left on, it would win over a place chosen
+    // later on a reload (resolveInitialPlace's query parameter).
+    url.searchParams.delete('project')
+    const { roomProjectAdded: _added, ...rest } = state
+    state = rest
+  }
+  history.replaceState(state, '', url)
   return projectId ? { projectId, roomId } : null
 }
 
