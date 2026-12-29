@@ -386,7 +386,10 @@ export class DetectionStore {
   /** Told of each record a merge folded into another. See onDetectionFolded. */
   private readonly foldedListeners = new Set<(gone: StoredDetection, into: StoredDetection) => void>()
   private db: IDBDatabase | null = null
-  /** Whether the browser closed `db` under this store (see {@link lostDatabase}). */
+  /** Set when the browser closed `db` under this store. The next use opens the database again: see reconnect. */
+  private interrupted = false
+  private reconnecting: Promise<void> | null = null
+  /** Whether the browser closed the database and no save has been written to it since. See {@link lostDatabase}. */
   private _lostDatabase = false
   /** Fixed at construction. A read-only store writes nothing: see the constructor. */
   private readonly readOnly: boolean
@@ -499,7 +502,8 @@ export class DetectionStore {
    * A no-op when the id is unchanged. Refuses ids that are not server-minted, so
    * a local id can never masquerade as one, and ids that are being erased or
    * have been erased. A superseded store refuses too: it has no scan of its own to move.
-   * It also refuses, and re-keys nothing, when another tab has already moved the frames it holds.
+   * It also refuses, and re-keys nothing, when another tab has already moved the frames it holds. So does a store whose
+   * database the browser closed and won't open again.
    */
   async adoptServerSession(sessionId: string): Promise<boolean> {
     // A superseded or read-only store re-keys nothing, under any id.
@@ -524,6 +528,18 @@ export class DetectionStore {
     // opened. Persisting is the optional half, not the re-keying.
     const moved = this.moveCaptures(previous, sessionId)
 
+    // The record and its photos' rows are on disk under the old id. A move made in memory only would leave them there:
+    // once the database opened again the scan would be in two records. Every write of a moved photo would be refused too,
+    // because its row names the old id. So a database that won't open again refuses the move, as an aborted batch does.
+    if (this.interrupted) {
+      try {
+        await this.reconnect()
+      } catch {
+        this.moveCaptures(sessionId, previous)
+        this._sessionId = previous
+        return false
+      }
+    }
     if (!this.db) return this.openedByThisRun(sessionId)
     // Captures before the session record: a crash between the two leaves
     // captures pointing at a session row that is about to be written, rather
@@ -577,15 +593,6 @@ export class DetectionStore {
   }
 
   /**
-   * True once the browser has closed this store's database during the session (a full disk does). From then on the
-   * store keeps the scan in memory only, so nothing of the walk is on the phone. A store that never opened one is not
-   * counted: it says so when it starts.
-   */
-  get lostDatabase(): boolean {
-    return this._lostDatabase
-  }
-
-  /**
    * False when this store may write nothing: it is read-only, or superseded. Each write method checks
    * this first, so a refused write changes nothing, in memory or on disk.
    */
@@ -606,28 +613,103 @@ export class DetectionStore {
 
   /** Open (or create) the IndexedDB.  Call once before using the store. */
   async open(): Promise<void> {
+    this.db = await this.connect()
+    if (this.db) await this.loadCaptures()
+    else console.warn('[store] IndexedDB unavailable — session persistence disabled')
+  }
+
+  /**
+   * True from the browser closing this store's database until a save is written to it again. While it won't open, nothing
+   * more of the scan is kept on the phone. On a full disk it may open and then fail the save as it commits, so the first
+   * save after the close waits for its commit before it clears this (see persist). A save that fails meanwhile fails for
+   * want of the phone's storage, not the server. Each later use tries to open it again. A store that never opened one is
+   * not counted.
+   */
+  get lostDatabase(): boolean {
+    return this._lostDatabase
+  }
+
+  /** Open the database, null when it fails or doesn't open in time. `created` is called when there was none to open. */
+  private async connect(created?: () => void): Promise<IDBDatabase | null> {
+    const opening = openDB(created)
+    let db: IDBDatabase
     try {
-      this.db = await Promise.race([
-        openDB(),
+      db = await Promise.race([
+        opening,
         new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error('IndexedDB open timed out')), OPEN_TIMEOUT_MS),
         ),
       ])
     } catch {
-      console.warn('[store] IndexedDB unavailable — session persistence disabled')
+      // An open that answers after the timeout is closed when it does. Kept, it would hold the database open unwatched.
+      opening.then((late) => late.close(), () => {})
+      return null
+    }
+    // The browser closes a connection itself when the storage under it fails. A closed connection refuses every
+    // transaction: kept, it failed every photo and every save until a reload. So the next use opens it again.
+    db.onclose = () => {
+      if (this.db !== db) return
       this.db = null
+      this.interrupted = true
+      this._lostDatabase = true
     }
-    // The browser closes the connection itself when the storage under it fails (a full disk is one). A closed
-    // connection refuses every transaction, so the store goes on in memory, as it does when no database opened.
-    const db = this.db
-    if (db) {
-      db.onclose = () => {
-        if (this.db !== db) return
-        this.db = null
-        this._lostDatabase = true
+    return db
+  }
+
+  /**
+   * Open the database again after the browser closed it, as the Places store does (src/project/project-store.ts). While
+   * that fails this throws, as the closed connection did. The next use tries again.
+   *
+   * The live session's photos are written again once it opens. A photo taken, identified or released while it was
+   * closed was kept in memory only. Its row still says what it was before, or there is none.
+   *
+   * A database made anew was deleted under this store, so none of the records it saw on disk is there any more. That is
+   * not another tab's erase or move (see persist): the next save writes the scan again. This open may have made it, or
+   * another may have made it first: the tripod helpers below, another tab's store, or an open of this store's that
+   * answered after its timeout. Then the sessions store is empty, where this store had seen records on disk.
+   */
+  private async reconnect(): Promise<void> {
+    if (!this.interrupted) return
+    this.reconnecting ??= (async () => {
+      let created = false
+      const db = await this.connect(() => { created = true })
+      if (!db) {
+        console.warn('[store] the scan store could not open its database again')
+        return
       }
+      // Held while the check below reads it, so a close meanwhile is heard (see connect). Every other use waits until
+      // this one ends, because the store is still interrupted.
+      this.db = db
+      const recreated = created ||
+        (this.onDisk.size > 0 && await idbCount(db, STORE_NAME).then((rows) => rows === 0, () => false))
+      if (this.db !== db) {
+        // Closed again while that was read. The next use tries again.
+        return
+      }
+      if (recreated) this.onDisk.clear()
+      this.interrupted = false
+      void this.rewriteCaptures()
+    })().finally(() => { this.reconnecting = null })
+    await this.reconnecting
+    if (!this.db) throw new DOMException('Could not reopen local storage', 'InvalidStateError')
+  }
+
+  /**
+   * Write the live session's photos into the database once it opens again (see reconnect): what changed while it was
+   * closed, or every row when it was made anew. Best effort, as every capture write is. Not awaited by the use that
+   * reopened it.
+   *
+   * It stops once the database is closed again and never opens it itself. The next use opens it and writes them then.
+   * Opening it here would loop on a disk that fails every write and closes again: each open wrote the photos once more.
+   */
+  private async rewriteCaptures(): Promise<void> {
+    const sessionId = this._sessionId
+    for (const record of [...this._captures.values()]) {
+      if (this.interrupted) return
+      // One evicted or taken out while the others were written stays out.
+      if (record.sessionId !== sessionId || this._captures.get(record.captureId) !== record) continue
+      await this.persistCapture(record)
     }
-    if (this.db) await this.loadCaptures()
   }
 
   /**
@@ -1306,6 +1388,8 @@ export class DetectionStore {
    */
   private async persistCapture(record: CaptureRecord): Promise<boolean> {
     if (!this.writable) return false
+    // While the database can't be opened again the record stays in memory, as with a write that failed.
+    if (this.interrupted) await this.reconnect().catch(() => {})
     if (!this.db) return true
     let outcome: CaptureRowOutcome
     try {
@@ -1417,6 +1501,7 @@ export class DetectionStore {
    */
   private async deleteCaptureRecord(record: CaptureRecord): Promise<boolean> {
     if (!this.writable) return false
+    if (this.interrupted) await this.reconnect().catch(() => {})
     if (!this.db) return true
     let outcome: CaptureRowOutcome
     try {
@@ -1438,6 +1523,7 @@ export class DetectionStore {
   private async dropCapturesForSession(sessionId: string): Promise<void> {
     if (!sessionId) return
     this.takeCaptures(sessionId)
+    if (this.interrupted) await this.reconnect().catch(() => {})
     if (!this.db) return
     await idbDropSessionRows(this.db, sessionId, false).catch(() => {
       // The in-memory copies are already gone, but the rows are still in IndexedDB under
@@ -1498,6 +1584,7 @@ export class DetectionStore {
    */
   async resumeLatestSession(startedAfter = 0): Promise<number> {
     // A superseded or read-only store does not take on another session, so nothing is resumed and this is 0.
+    if (this.interrupted) await this.reconnect()
     if (!this.db || !this.writable) return 0
     const sessions = await getAllSessions(this.db)
     if (sessions.length) await this.historyAccess?.ready()
@@ -1522,6 +1609,7 @@ export class DetectionStore {
    * floor every time a row was expanded.
    */
   async readSession(sessionId: string): Promise<Map<string, StoredDetection> | null> {
+    if (this.interrupted) await this.reconnect()
     if (!this.db) return null
     const sessions = await getAllSessions(this.db)
     const record = sessions.find((s) => s.sessionId === sessionId && this.readable(s))
@@ -1534,6 +1622,7 @@ export class DetectionStore {
 
   /** Return all sessions stored in IndexedDB */
   async allSessions(): Promise<Array<{ sessionId: string; startedAt: number; count: number }>> {
+    if (this.interrupted) await this.reconnect()
     if (!this.db) return []
     const sessions = await getAllSessions(this.db)
     return sessions.filter(s => this.readable(s)).map((s) => ({
@@ -1561,6 +1650,7 @@ export class DetectionStore {
    * live scan is left as it is. So is a load into a superseded store.
    */
   async loadSession(sessionId: string): Promise<boolean> {
+    if (this.interrupted) await this.reconnect()
     if (!this.db || this._superseded || this.isErased(sessionId)) return false
     const sessions = await getAllSessions(this.db)
     // Erased while the read was in flight: the record it returned may already be gone.
@@ -1591,6 +1681,7 @@ export class DetectionStore {
    * store erases nothing, and resolves false too: the scan's record is another tab's now.
    */
   async deleteSession(sessionId: string): Promise<boolean> {
+    if (this.interrupted) await this.reconnect()
     if (!this.writable || !this.db || !sessionId) return false
     // A second erase of the same id waits for the first. Starting its own would
     // run a second restore against a record the first one is still removing.
@@ -1813,7 +1904,9 @@ export class DetectionStore {
     // erased and no scan has started since, and writing here would bring that record back
     // under its old id. An erased id is never written, even by a stale reference that still holds it.
     if (!this.writable || !this._sessionId || this.erased.has(this._sessionId)) return false
+    if (this.interrupted) await this.reconnect()
     if (!this.db) return true
+    const db = this.db
     const id = this._sessionId
     const record = {
       sessionId: id,
@@ -1821,10 +1914,15 @@ export class DetectionStore {
       ...(this.owner !== undefined ? { destination: this.owner } : {}),
       detections: [...this._detections.entries()],
     }
+    // The first save after the browser closed the database waits for its commit. A full disk can open it again and then
+    // fail the write as it commits: taken as written, the save would say the walk is on the phone when none of it is.
+    const confirm = this._lostDatabase
     // A record this store has seen on disk is written only while it is still there.
-    const outcome = await idbPutIfPresent(this.db, STORE_NAME, record, this.onDisk.has(id))
+    const outcome = await idbPutIfPresent(db, STORE_NAME, record, this.onDisk.has(id), confirm)
     if (outcome.written) {
       this.onDisk.add(id)
+      // Closed again since the commit: still lost.
+      if (confirm && this.db === db) this._lostDatabase = false
       return true
     }
     // Checked again here, after the read: an id this store erased, or is erasing, is never taken for a move.
@@ -1854,7 +1952,8 @@ export class DetectionStore {
 
 // ─── IndexedDB helpers ────────────────────────────────────────────────────────
 
-function openDB(): Promise<IDBDatabase> {
+/** `created` is called when there was no database and this open makes it. */
+function openDB(created?: () => void): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION)
     req.onupgradeneeded = () => {
@@ -1863,6 +1962,8 @@ function openDB(): Promise<IDBDatabase> {
       // session and every pending capture frame must keep opening.
       const db = req.result
       if (!db.objectStoreNames.contains(STORE_NAME)) {
+        // Every version has had this store, so there was no database: this open makes it.
+        created?.()
         db.createObjectStore(STORE_NAME, { keyPath: 'sessionId' })
       }
       if (!db.objectStoreNames.contains(CAPTURES_STORE)) {
@@ -1908,13 +2009,20 @@ function idbPutIfPresent(
   storeName: string,
   record: { sessionId: string, startedAt: number },
   mustExist: boolean,
+  committed = false,
 ): Promise<{ written: true } | { written: false, renamedIds: string[] }> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, 'readwrite')
     const store = tx.objectStore(storeName)
     const put = () => {
       const req = store.put(record)
-      req.onsuccess = () => resolve({ written: true })
+      // With `committed`, written only once the transaction commits. A write can succeed and its commit fail.
+      if (committed) {
+        tx.oncomplete = () => resolve({ written: true })
+        tx.onabort = () => reject(tx.error ?? new DOMException('The write did not commit', 'AbortError'))
+      } else {
+        req.onsuccess = () => resolve({ written: true })
+      }
       req.onerror = () => reject(req.error)
     }
     if (!mustExist) {
@@ -2016,6 +2124,15 @@ function idbGetAll<T>(db: IDBDatabase, storeName: string, range?: IDBKeyRange): 
     const tx = db.transaction(storeName, 'readonly')
     const req = tx.objectStore(storeName).getAll(range)
     req.onsuccess = () => resolve(req.result as T[])
+    req.onerror = () => reject(req.error)
+  })
+}
+
+/** How many rows an object store holds. */
+function idbCount(db: IDBDatabase, storeName: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(storeName, 'readonly').objectStore(storeName).count()
+    req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error)
   })
 }
