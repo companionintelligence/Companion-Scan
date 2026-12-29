@@ -704,6 +704,21 @@ test('the shutter shows only when Auto photos is off, and never while the camera
   assert.ok(!shown(q('#capture-btn')))
 })
 
+test('the shutter and the photos follow one reading of Auto photos, taken as the walk starts', () => {
+  // Developer tools turns the switch over on Home with no reload. A value read as the page loaded left a walk with no
+  // shutter and no photos, or with both.
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  const body = main.slice(main.indexOf('async function main() {'), main.indexOf('\n// ─── Helpers'))
+  const started = body.indexOf('\n  await startArPressed\n')
+  assert.notEqual(started, -1, 'main() waits for the walk to be started')
+  const reads = [...body.matchAll(/autoCaptureWanted\(\)/g)].map((match) => match.index)
+  const read = body.indexOf('\n  photosByThemselves = autoCaptureWanted()\n')
+  assert.ok(read > started, 'read again once the walk is started')
+  assert.deepEqual(reads.filter((at) => at > started), [read + '\n  photosByThemselves = '.length], 'the walk reads the switch in one place')
+  assert.match(body, /if \(!readOnlyScanner && photosByThemselves\) autoCapture\.enable\(\)/)
+  assert.match(body, /shutter: !photosByThemselves && !trackingOnly && !timeoutAtLastFrame,/)
+})
+
 test('the re-anchor hint sits under the sentence while it is held', () => {
   const { hud, q } = mounted()
   hud.update(state({ hint: 'Tap the floor where you started.' }))
