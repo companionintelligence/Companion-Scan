@@ -63,6 +63,49 @@ class PendingWalkTest {
 
     @After fun stop() = https.close()
 
+    @Test fun rotatingConsentHistoryNeverStrandsTheFirstWalkEvenWhenEverySlotIsFull() {
+        val store = object : ScanConsent.Store { override var consentRecords: String? = null }
+        val approvals = ScanConsent(store, pendingGrants = { PendingWalk.grants(temp.root) })
+        fun approve(id: SentAs): String {
+            approvals.grant(id.server, id.account)
+            return approvals.grantId(id.server, id.account)!!
+        }
+        val first = approve(owner)
+        val plan = alice.plan(null, null)
+        PendingWalk.acquire(temp.root, owner, first, plan)!!.apply { put(0, jpeg, meta); release() }
+        repeat(32) { approve(owner.copy(account = "transient-$it")) }
+        assertEquals(first, approvals.grantId(owner.server, owner.account))
+        repeat(15) {
+            val user = owner.copy(account = "other-$it")
+            PendingWalk.acquire(temp.root, user, approve(user), plan)!!.apply { put(0, jpeg, meta); release() }
+        }
+        val last = owner.copy(account = "cannot-fit")
+        val lastGrant = approve(last)
+        assertTrue(runCatching { PendingWalk.acquire(temp.root, last, lastGrant, plan) }.isFailure)
+        assertEquals(first, approvals.grantId(owner.server, owner.account))
+        assertTrue(Json.parseToJsonElement(store.consentRecords!!).jsonObject.size <= 32)
+        uploader().use { u ->
+            val starts = ScanStarts(approvals, u)
+            restore(starts)
+            assertTrue(u.status().canRetrySave)
+            assertEquals(0, https.server.requestCount)
+        }
+    }
+
+    @Test fun transientOwnerSwitchDoesNotHideTheOriginalRetryForever() {
+        journal().apply { put(0, jpeg, meta); release() }
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            restore(starts)
+            assertTrue(starts.hideReviewIfNeeded { owner.copy(account = "other") })
+            assertFalse(starts.retrySave(owner))
+            restore(starts)
+            assertFalse(starts.reviewHidden)
+            assertTrue(u.status().canRetrySave)
+            assertEquals(0, https.server.requestCount)
+        }
+    }
+
     @Test fun restartReapsRetiredFoldersWithoutTouchingActiveOrPendingWalks() {
         val abandoned = File(temp.root, "retired-" + java.util.UUID.randomUUID())
         assertTrue(abandoned.mkdir())
@@ -326,7 +369,11 @@ class PendingWalkTest {
         uploader().use { u ->
             val starts = ScanStarts(consent, u)
             var deleted = ""
-            u.onWithdrawn = { _, id -> deleted = id.orEmpty() }
+            u.onWithdrawn = { _, id ->
+                assertTrue("the deletion is recorded before retirement", temp.root.walk().any { it.name == "checkpoint" })
+                assertNull(consent.grantId(owner.server, owner.account))
+                deleted = id.orEmpty()
+            }
             restore(starts)
             assertEquals(KeyframeUploader.Withdrawn.DELETING, starts.withdraw())
             assertEquals("sess-3", deleted)

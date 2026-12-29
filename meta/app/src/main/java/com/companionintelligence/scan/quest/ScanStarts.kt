@@ -28,7 +28,11 @@ class ScanStarts(private val consent: ScanConsent, private val uploader: Keyfram
     /** Return true once per lost owner, including a refusal on open, a frame or finalization. */
     internal fun hideReviewIfNeeded(current: () -> SentAs?): Boolean {
         val owner = reviewOwner ?: return false
-        if (!uploader.status().signInRequired && current() == owner) return false
+        val sameOwner = current() == owner
+        if (!uploader.status().signInRequired && sameOwner) return false
+        // A transient switch can finish before the uploader has drained. Recheck once idle.
+        // Never use the same refused identity to immediately undo an authorization failure.
+        checkedFor = if (sameOwner) owner else null
         reviewOwner = null
         reviewHidden = true
         asking = null

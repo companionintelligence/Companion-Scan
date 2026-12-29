@@ -177,6 +177,12 @@ internal class PendingWalk private constructor(private val dir: File) {
         private val active = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         private fun checksum(meta: ByteArray, jpeg: ByteArray) = CRC32().apply { update(meta); update(jpeg) }.value
 
+        /** Pin the approvals for unfinished walks even when the recent-account list rolls over. */
+        @Synchronized fun grants(root: File): Set<String>? {
+            if (!root.exists()) return emptySet()
+            return root.list()?.filter(directory::matches)?.mapTo(mutableSetOf()) { it.takeLast(36) }
+        }
+
         /** Only remove completed retirements or interrupted setup. Nobody loses an approved pending walk. */
         @Synchronized fun reap(root: File) {
             root.listFiles()?.forEach { dir ->

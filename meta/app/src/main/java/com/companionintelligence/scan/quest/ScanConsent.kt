@@ -21,6 +21,7 @@ class ScanConsent(
     private val store: Store,
     /** The version of the words this yes is to: [VERSION] for the walk's, [IDENTIFY_VERSION] for pinched objects. */
     private val version: Int = VERSION,
+    private val pendingGrants: () -> Set<String>? = { emptySet() },
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     /** Where the answers are kept: AppSettings, as one JSON text; the tests keep it in memory. */
@@ -62,9 +63,20 @@ class ScanConsent(
             if (state == GRANTED) put("grantId", java.util.UUID.randomUUID().toString())
             put("version", version)
         }
-        // The latest answers only: a headset is pointed at a few servers, not hundreds.
-        val kept = all.entries.toList().takeLast(MAX_RECORDS)
-        store.consentRecords = JsonObject(kept.associate { it.key to it.value }).toString()
+        // Keep the most recent answers plus the at most 16 queued walks. A later approval
+        // cannot strand another account's walk, even if every queue slot has been used.
+        if (all.size > MAX_RECORDS) {
+            val pending = pendingGrants()
+            if (pending == null && state == GRANTED) return
+            if (pending != null) {
+                val old = all.keys.toList().dropLast(MAX_RECORDS)
+                for (k in old) {
+                    val id = (all[k] as? JsonObject)?.let { text(it, "grantId") }
+                    if (id == null || id !in pending) all.remove(k)
+                }
+            }
+        }
+        store.consentRecords = JsonObject(all).toString()
     }
 
     private fun records(): Map<String, JsonElement> =

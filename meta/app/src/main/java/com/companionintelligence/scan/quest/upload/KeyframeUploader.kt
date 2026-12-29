@@ -179,6 +179,7 @@ class KeyframeUploader(
      */
     fun withdraw(): Withdrawn {
         val handOver: Pair<ScanServerClient, String>?
+        val retiring: PendingWalk?
         val opening: Boolean
         val cancel: List<Call>
         synchronized(lock) {
@@ -192,15 +193,7 @@ class KeyframeUploader(
             // a retry of one under way is not sent (withRetries).
             generation++
             state = State.WITHDRAWN
-            // The consent event is revoked by ScanStarts first. No later grant can select this directory.
-            journal?.let { saved ->
-                try {
-                    saved.retire()
-                } catch (_: Exception) {
-                    cleanupFailed = true
-                    saved.release()
-                }
-            }
+            retiring = journal
             journal = null
             lock.notifyAll()
             roomResult = null
@@ -216,9 +209,22 @@ class KeyframeUploader(
         }
         // Stops sending at once: a frame or a finalize on its way is cancelled, not left to finish.
         cancel.forEach { it.cancel() }
-        if (handOver == null) return if (opening) Withdrawn.OPENING else Withdrawn.NOTHING_SENT
-        handOver(handOver.first, handOver.second)
-        return Withdrawn.DELETING
+        // Queue the known remote deletion before retiring its only local record. Consent has
+        // already been revoked, so an interrupted cleanup cannot re-enable this upload.
+        if (handOver != null) handOver(handOver.first, handOver.second)
+        if (retiring != null) {
+            try {
+                retiring.retire()
+            } catch (_: Exception) {
+                synchronized(lock) { cleanupFailed = true }
+                retiring.release()
+            }
+        }
+        return when {
+            handOver != null -> Withdrawn.DELETING
+            opening -> Withdrawn.OPENING
+            else -> Withdrawn.NOTHING_SENT
+        }
     }
 
     /** Begins a new capture against [client]. Refused (false) while a capture is still open or finalizing. */

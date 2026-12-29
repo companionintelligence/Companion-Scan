@@ -160,11 +160,11 @@ class Withdrawals(
     /** What [View.framesOnly] lists. */
     private val framesOnly = ArrayList<PendingDelete>()
 
-    fun view(owner: SentAs? = null): View = synchronized(lock) {
+    fun view(owner: SentAs?): View = synchronized(lock) {
         val caller by lazy { owner?.localKey() }
-        fun visible(key: String?) = key == null || key == caller
+        fun visible(key: String?) = key != null && key == caller
         val waiting = store.pendingDeletes.filter { visible(it.ownerKey) }
-        val show = visible(currentOwner)
+        val show = currentOwner == null || visible(currentOwner)
         View(
             withdrawing = firstAsk != null,
             server = currentServer.takeIf { show && current != null },
@@ -176,7 +176,7 @@ class Withdrawals(
     }
 
     /** Keeps the delete of [sessionId] on [server] (its base address), then asks for it at once. */
-    fun withdraw(server: String, sessionId: String, ownerKey: String? = null) {
+    fun withdraw(server: String, sessionId: String, ownerKey: String) {
         val key = key(server, sessionId)
         val ask = synchronized(lock) {
             // The same session withdrawn again keeps what its server answered off the route: that is about the server.
@@ -224,6 +224,9 @@ class Withdrawals(
      */
     fun resume() {
         for (d in store.pendingDeletes) {
+            // Pre-upgrade records contain no proof of who requested deletion. Keep them private
+            // and dormant. Never bind them to whoever happens to sign in after the upgrade.
+            if (d.ownerKey == null) continue
             val key = key(d.server, d.sessionId)
             val fresh = synchronized(lock) { queued.add(key).also { if (it) rounds[key] = 0 } }
             if (fresh) later(key, 0) { ask(d.server, d.sessionId) }
@@ -311,7 +314,7 @@ class Withdrawals(
         val client = clientFor(server)
         when {
             client == null -> ScanServerClient.Deleted(0, "the server's address is not usable")
-            key != null && client.sentAs?.localKey() != key ->
+            key == null || client.sentAs?.localKey() != key ->
                 ScanServerClient.Deleted(401, "Sign in to the original account to finish removing this scan")
             else -> client.deleteSession(sessionId)
         }

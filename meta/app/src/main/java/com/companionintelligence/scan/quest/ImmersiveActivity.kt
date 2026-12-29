@@ -220,7 +220,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             },
         )
     }
-    private val consent by lazy { ScanConsent(settings) }
+    private val consent by lazy {
+        ScanConsent(settings, pendingGrants = { PendingWalk.grants(File(noBackupFilesDir, "pending-walks")) })
+    }
     /** Start's consent gate and what Withdraw reaches: the current or last scan's session and consent. */
     private val starts by lazy { ScanStarts(consent, uploader) }
 
@@ -429,7 +431,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         camera = PassthroughCamera(this, capture)
         splats = SplatViewer(File(filesDir, "splats"), getExternalFilesDir("splats"), http, main)
         uploader.onWithdrawn = { client, sessionId ->
-            if (sessionId != null) withdrawals.withdraw(client.baseUrl.toString(), sessionId, client.sentAs?.localKey()) else withdrawals.nothingSent()
+            if (sessionId != null) withdrawals.withdraw(client.baseUrl.toString(), sessionId, requireNotNull(client.sentAs).localKey()) else withdrawals.nothingSent()
         }
         val portalSignedIn = settings.portalAccount != null
         // Let the wearer choose when to scan. Issuing a Portal code at launch starts
@@ -1291,7 +1293,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     /** The consent page's answer. Allow grants the server and account the page showed, then starts: Start asks again if either changed. */
     override fun onConsent(allowed: Boolean) {
         if (identify.answered(allowed)) return
-        starts.answer(allowed) ?: return
+        val asked = starts.answer(allowed) ?: return
+        if (allowed && !consent.isGranted(asked.server, asked.account)) {
+            message = "Check headset storage. No photos sent."
+            return
+        }
         if (!allowed) {
             message = "Not started: nothing was sent"
             return
