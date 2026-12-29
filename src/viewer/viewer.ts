@@ -4686,9 +4686,13 @@ if (TEST_HOOKS_ENABLED) {
 
 /** The section's LAS downloads for `scan`; `lingbotPoints` is 0 until a ready reconstruction has been loaded. */
 function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): void {
+  // The tagged files are the scan's GLB with its tags. A scan the server is still building has none to give. The server
+  // keeps it 'processing' until that GLB is on disk (readyStatusFor in server/main.ts). A LingBot-Map cloud or a splat is
+  // a layer beside it, not the GLB, so a finished job alone (scanBuilt) doesn't mean there is one.
+  const built = !!world && !!scan && scan.status !== 'processing'
   const located = document.getElementById('located-downloads')
   if (located) {
-    located.hidden = !world || !scan || scansRefused || !objectEarthFrame(world,scan)
+    located.hidden = !world || !scan || scansRefused || !built || !objectEarthFrame(world,scan)
     for (const [id,path,ext] of [['scan-earth-glb','tagged.glb?includeGeoPose=1','located.glb'],['scan-earth-json','objects.geojson','geojson']] as const) {
       const a = document.querySelector<HTMLAnchorElement>('#'+id)!
       if (located.hidden || !world || !scan) { a.removeAttribute('href'); continue }
@@ -4698,8 +4702,8 @@ function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): voi
   }
   const tagged = document.getElementById('scan-tagged-glb') as HTMLAnchorElement | null
   if (tagged) {
-    tagged.hidden = !scan || !world || scansRefused
-    if (scan && world && !scansRefused) {
+    tagged.hidden = !scan || !world || scansRefused || !built
+    if (scan && world && !scansRefused && built) {
       tagged.href = signedHref(`/worlds/${encodeURIComponent(world.shareSlug)}/scans/${encodeURIComponent(scan.scanId)}/tagged.glb`, accessToken)
       tagged.download = `${scan.name || scan.scanId}.tagged.glb`
     } else tagged.removeAttribute('href')
@@ -4715,6 +4719,16 @@ function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): voi
     (url) => signedHref(url, accessToken),
     scansRefused,
   )
+}
+
+/**
+ * The selected scan's downloads again, as they stand now. The server finishing its GLB changes the scan's status while
+ * the section is open. Nothing else draws them until the scan is picked again.
+ */
+function redrawScanDownloads(): void {
+  const scan = world?.scans.find((one) => one.scanId === selectedScanId) ?? null
+  const overlay = scan ? lingbotOverlays.get(scan.scanId) : undefined
+  showLasDownloads(scan, overlay?.manifest.status === 'ok' ? overlay.pointCount : 0)
 }
 
 /** The scan's LingBot-Map dots and path, read once and put in the scene. Null when none were made. */
@@ -4792,8 +4806,9 @@ async function refreshLingBotMapPanel(scanId: string): Promise<void> {
     }
   }
   const m = overlay.manifest
-  // Not for a scan that was left while this loaded: its file must not be offered under another scan.
-  if (selectedScanId === scanId) showLasDownloads(scan, m.status === 'ok' ? overlay.pointCount : 0)
+  // Not for a scan that was left while this loaded: its file must not be offered under another scan. The scan is read
+  // again, as a world refresh during the load can have replaced the record read above with a newer status.
+  if (selectedScanId === scanId) redrawScanDownloads()
   if (m.status === 'ok') {
     status.textContent = `Reconstruction ready — ${overlay.pointCount.toLocaleString()} points, ${overlay.poseCount.toLocaleString()} poses.`
     stats.textContent = m.elapsedMs ? `Run took ${(m.elapsedMs / 1000).toFixed(1)}s on ${m.frameCount ?? '?'} frames.` : ''
@@ -9621,6 +9636,7 @@ async function refreshScanStatus(scanId: string): Promise<void> {
     if (gen !== worldGen || !scan || !now || scan.status === now.status) return
     scan.status = now.status
     scheduleScanHealth()
+    if (scanId === selectedScanId) redrawScanDownloads()
   } catch { /* the checklist keeps what it last read */ }
 }
 
@@ -9921,6 +9937,8 @@ async function refreshWorldScans(): Promise<void> {
     refreshExpectedAnchorPins()
     refreshScanMeta()
     renderWorldPanel()
+    // The re-read world can say the selected scan's GLB is made now, or place it elsewhere on Earth.
+    redrawScanDownloads()
     if (PLACE_COMPOSER_ENABLED) renderPlacesPanel()
     // An upload can refresh this list while the person is filling in Place settings.
     // Leave the fields alone when exactly the same Place revision comes back.
