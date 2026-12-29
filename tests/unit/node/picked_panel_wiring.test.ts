@@ -73,6 +73,7 @@ test('a move started from a photo opens the photo again on Cancel, as Escape doe
     'faceThing', 'moveMode', 'closeSheets', 'updateTransformReadout', 'drawPicked', 'goToRoom', 'openScan', 'calls',
     `let doing = null, picked = 'thing', homePicked = null, planOn = false
     const canEdit = () => true
+    const unsavedAt = () => null
     function endMove(how) {
       if (!doing) return
       calls.push('end ' + how)

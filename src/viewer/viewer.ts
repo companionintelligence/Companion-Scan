@@ -11739,6 +11739,8 @@ interface Doing {
   visitReference?: string
   /** Whether Plan was on. */
   plan: boolean
+  /** Where it was when the move began, when it had a move not saved then (unsavedAt): Cancel puts it back there. */
+  start: number[] | null
 }
 
 function pickedThing(): PickedThing | null {
@@ -12048,6 +12050,11 @@ function movingCorners(): THREE.Vector3[] | null {
   return drawn.isEmpty() ? null : boxCorners(drawn.min, drawn.max, new THREE.Matrix4())
 }
 
+/** Where `target` is when it has a move not saved yet, left by going elsewhere; null when it is where it was saved. */
+function unsavedAt(target: THREE.Object3D): number[] | null {
+  return stitch?.isUnsaved(target) ? matrixOf(target) : null
+}
+
 function startMove(): void {
   const node = pickedThing()?.node
   const scan = node ? scanForObject(node) : null
@@ -12056,6 +12063,7 @@ function startMove(): void {
   doing = {
     kind: 'move', name: viewThingOf(node).name, scanId: scan.manifest.scanId, scale0: loadedTransforms.get(node)?.scale?.x ?? node.scale.x,
     room: homePicked, ghost: false, from: picked, photo: onPhoto ? { scanId: onPhoto.scanId, frameId: onPhoto.frameId } : null, neighbour: null, plan: planOn,
+    start: unsavedAt(node),
   }
   setMeasuring(null)
   setAddToolActive(false)
@@ -12082,13 +12090,17 @@ function startLineUp(scanId: string, visitReference?: string): void {
     say({ message: PICKED_COPY.notBuilt, kind: 'err' })
     return
   }
-  endMove('back')
+  // A move under way stays where it is, not saved, as when another room or thing is opened (endMove).
+  endMove('leave')
   const room = homePicked
   const from = picked
   // The other rooms are what it is lined up with.
   goToRoom(null, false)
   selectScan(scanId, false)
-  doing = { kind: 'lineup', name: lineUpName(loaded.manifest), scanId, scale0: 1, room, ghost: stitch.seeThrough(scanId), from, photo: null, neighbour: null, plan: planOn }
+  doing = {
+    kind: 'lineup', name: lineUpName(loaded.manifest), scanId, scale0: 1, room, ghost: stitch.seeThrough(scanId), from, photo: null, neighbour: null, plan: planOn,
+    start: unsavedAt(loaded.root),
+  }
   if (visitReference) doing.visitReference = visitReference
   setPlan(true, false)
   stitch.setSeeThrough(scanId, true)
@@ -12124,7 +12136,11 @@ function readMatch(): void {
   stitch?.refresh()
 }
 
-/** Ends a move: `back` puts the thing where it was and `leave` keeps it where it is, not saved. */
+/**
+ * Ends a move: `back` puts the thing where it was and `leave` keeps it where it is, not saved. Going to another room,
+ * scan, thing or Place settings leaves it, as does lining a room up, so a move nobody pressed Done or Cancel on stays in
+ * the move banner's "moved · not saved" with its Save and Discard, on a computer as on a phone.
+ */
 function endMove(how: 'back' | 'leave'): void {
   const ended = doing
   if (!ended) return
@@ -12133,7 +12149,16 @@ function endMove(how: 'back' | 'leave'): void {
   doing = null
   floorHandles?.hide()
   moveMode?.exit()
-  if (how === 'back' && target && stitch?.isUnsaved(target)) stitch.restore(target)
+  if (how === 'back' && target && stitch?.isUnsaved(target)) {
+    // A move left not saved before this one began stays: Cancel takes back this one alone. One with no move left
+    // unsaved by now (Discard changes, Save or Reset to calibrated during this move) stays where that put it.
+    if (!ended.start) stitch.restore(target)
+    else if (ended.kind !== 'lineup' || !stitch.moveAttached(ended.start)) {
+      applyMatrix(target, ended.start)
+      transformControls?.dispatchEvent({ type: 'objectChange' })
+      stitch.refresh()
+    }
+  }
   if (ended.kind === 'lineup') {
     stitch?.setSeeThrough(ended.scanId, ended.ghost)
     setPlan(ended.plan)
