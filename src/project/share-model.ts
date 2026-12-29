@@ -7,7 +7,7 @@ import type { MemberRole, WorldJob, WorldMember, WorldProject } from '../world/t
 import { HELPER_PARAM } from '../shared/place-link.ts'
 import { scanArtifactBaseOf } from '../shared/place-scan-files.ts'
 import { phoneScanLink } from '../viewer/device-link.ts'
-import { scanBuilt, scanFileNeverMade } from './home-model.ts'
+import { scanFileReady } from './home-model.ts'
 
 export interface PlaceShare {
   /** Older servers do not advertise URL keys. Only an explicit opt-in permits copying a token URL. */
@@ -128,7 +128,7 @@ export function downloadFiles(world: Pick<WorldProject, 'scans' | 'jobs'>, proje
   // A stale room selection must never widen a summary to the whole Place.
   if (scanId !== null && !scan) return []
   const files: DownloadFile[] = []
-  if (scan && scanBuilt(scan, world.jobs) && !scanFileNeverMade(scan, world.jobs)) files.push({ kind: 'room', path: `/scans/${encodeURIComponent(scan.filename)}` })
+  if (scan && scanFileReady(scan, world.jobs)) files.push({ kind: 'room', path: `/scans/${encodeURIComponent(scan.filename)}` })
   if (canEdit) files.push({ kind: 'place', path: null })
   files.push({
     kind: 'summary',

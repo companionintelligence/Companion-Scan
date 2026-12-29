@@ -143,6 +143,19 @@ export function scanBuilt(scan: ScanManifest, jobs: readonly WorldJob[]): boolea
 }
 
 /**
+ * Whether the server has the scan's own 3D file, the `/scans/<filename>` a room's Download reads. The server keeps a scan
+ * `processing` until that file is on disk (readyStatusFor in server/main.ts). A LingBot-Map cloud or a splat is a layer
+ * beside it, so a scan made from pictures can be built (`scanBuilt`) with no file to give yet.
+ */
+export function scanFileReady(scan: ScanManifest, jobs: readonly WorldJob[] = []): boolean {
+  if (scan.status === 'processing' || scanFileNeverMade(scan, jobs)) return false
+  // A person reconstruction may finish with just a sequence of meshes.
+  if (scan.source === 'person-capture') return jobs.some(job => job.scanId === scan.scanId &&
+    job.artifacts?.some(artifact => artifact.type === 'scan-glb'))
+  return true
+}
+
+/**
  * The scan a room stands on, from its scans newest first: the newest whose size is known, else the newest that is built,
  * else the newest. A video sent to a room that has been walked adds to it: the room stays the walk's, lined up as it was.
  */

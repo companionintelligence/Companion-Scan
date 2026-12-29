@@ -506,7 +506,9 @@ A loaded floor plan's room areas are listed under the numbers, read only (`tests
 The Place's plan is at the top. Under it are **Rooms**, **Things**, **Photos** and **Notes** for
 the whole Place, or **Things**, **Scans**, **Photos** and **Notes** for the room the view is in,
 with the room's name, when it was scanned and **More** (Rename, Scan again, Download the 3D file,
-Remove the room). A press on a room in the plan, in the list or in the view goes there.
+Remove the room). Download is there once the server has made the room's 3D file: a video's
+LingBot-Map cloud comes first and is not that file (`tests/unit/node/home_panel_wiring.test.ts`). A
+press on a room in the plan, in the list or in the view goes there.
 
 | Control | What it does | Source |
 |---|---|---|

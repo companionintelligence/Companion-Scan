@@ -21,6 +21,7 @@ import { keepPortalSession, portalSession } from '../../../src/shared/portal-ses
 import { dropPicture, fetchPicture, freePicture, pictureUrl, showPicture } from '../../../src/shared/server-picture.ts'
 import { downloadFile, installDownloadLinks, nameFromPath } from '../../../src/ui/fp/download-file.ts'
 import { failureText } from '../../../src/ui/fp/failure-text.ts'
+import { ROOM_COPY } from '../../../src/ui/fp/room-copy.ts'
 import { cantReach, DOWNLOAD_COPY, fileFailed, SHARE_COPY } from '../../../src/ui/fp/share-copy.ts'
 import { loginAsks } from '../../../src/ui/server-setting.ts'
 import { sendDeviceSplat } from '../../../src/viewer/device-splat-send.ts'
@@ -400,6 +401,13 @@ test('a file that doesn\'t come says why', async (t) => {
     doc = await connected(app, { [PLAN]: () => new Response(null, { status: 503 }) })
     await downloadFile(asDocument(doc), PLAN)
     assert.equal(said(doc), fileFailed('scan'), app)
+
+    // A room's file the server hasn't made yet: the room's Download says so, not that the server couldn't make it.
+    for (const [missing, words] of [[ROOM_COPY.fileNotReady, ROOM_COPY.fileNotReady], [undefined, fileFailed('scan')]] as const) {
+      doc = await connected(app, { '/scans/Hall.glb': () => new Response(JSON.stringify({ error: 'Scan not found' }), { status: 404 }) })
+      await downloadFile(asDocument(doc), '/scans/Hall.glb', { name: 'Hall.glb', ...(missing ? { missing } : {}) })
+      assert.equal(said(doc), words, app)
+    }
   }
 })
 

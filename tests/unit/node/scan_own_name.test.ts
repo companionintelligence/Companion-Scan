@@ -1,3 +1,4 @@
+import { scanFileReady } from '../../../src/project/home-model.ts'
 /**
  * A scan with a name a person gave it goes by that name everywhere it is named: the editor's Scans row (scanRowWords), the
  * title of its page, Delete scan's question and Show's list of scans (scanTitle in viewer.ts) and the phone's room page.
@@ -243,11 +244,11 @@ function downloadNames(sent: ScanManifest): Record<string, string> {
   const document = { getElementById: link, querySelector: (selector: string) => link(selector.replace(/^#/, '')) }
   const [showLasDownloads, setSplatDownloadLink] = new Function(
     'document', 'world', 'scansRefused', 'accessToken', 'objectEarthFrame', 'signedHref', 'showPointCloudLasLinks',
-    'scanFilePath', 'splatPlyUrl', 'splatSogUrl', 'scanAccess', 'shownScanName', 'scanNameAbout',
+    'scanFilePath', 'splatPlyUrl', 'splatSogUrl', 'scanAccess', 'shownScanName', 'scanNameAbout', 'scanFileReady',
     `${viewerFunction('showLasDownloads')}\n${viewerFunction('setSplatDownloadLink')}\nreturn [showLasDownloads, setSplatDownloadLink]`,
   )(
     document, { shareSlug: 'test-flat' }, false, '', () => true, (url: string) => url, () => {},
-    (url: string) => url, () => '/scans/a.splat.ply', () => '/scans/a.sog', () => null, shownScanName, scanNameAbout,
+    (url: string) => url, () => '/scans/a.splat.ply', () => '/scans/a.sog', () => null, shownScanName, scanNameAbout, scanFileReady,
   ) as [(scan: ScanManifest, points: number) => void, (scan: ScanManifest, layer: unknown) => void]
   showLasDownloads(sent, 0)
   setSplatDownloadLink(sent, { finish: { status: 'ok', sogPath: 'a.sog' } })

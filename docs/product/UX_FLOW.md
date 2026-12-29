@@ -285,7 +285,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
     - **Live** (`#btn-livefeed`), only in a build with `VITE_ENABLE_WEBRTC_LIVE=true`.
 - **The left panel** (`#sidebar`, `src/viewer/home-panel.ts` over the rules in `src/viewer/home-panel-model.ts`). From the top:
   - the Place's plan, the phone's own drawing (`drawPlacePlan`): the rooms that are lined up as they stand, the others beside them in a dashed outline. A press on a room goes there. A Place with two floors or more has a switch under it;
-  - in a room, the way back, the room's name, when it was scanned and **More**: Rename, Scan again, Download the 3D file, Remove the room. A room that isn't lined up says so, with **Line up**;
+  - in a room, the way back, the room's name, when it was scanned and **More**: Rename, Scan again, Download the 3D file once the server has made it, Remove the room. A room that isn't lined up says so, with **Line up**;
   - the lists, as tabs: **Rooms, Things, Photos, Notes** for the whole Place and **Things, Scans, Photos, Notes** in a room. Only the list scrolls (`tests/mock-editor-panel-reach.spec.ts`);
   - **Add a room**, at its foot: the phone's code, files from this computer, a headset.
   - **Rooms**: every room, the ones with no scan included, with its count of things. Scans nobody put in a room are under **No room set**.

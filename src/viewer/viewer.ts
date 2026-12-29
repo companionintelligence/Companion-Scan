@@ -76,7 +76,7 @@ import { destinationCurrent, placeOwnerHeaders, primeDestination } from '../shar
 import { readIfcExport, readServerStages, serverReport, type ServerStages } from '../shared/server-capabilities.ts'
 import { putPlaceChange, type PlaceUpdate } from '../project/place-write.ts'
 import { newRoomArea, withRoom } from '../project/new-room.ts'
-import { fromPictures, homeModel, NO_ROOM_ID, placeMarks, scanBuilt, scanFileNeverMade, scanLinedUp, suggestedFixes, type HomeModel, type HomeRoom } from '../project/home-model.ts'
+import { fromPictures, homeModel, NO_ROOM_ID, placeMarks, scanFileReady, scanLinedUp, suggestedFixes, type HomeModel, type HomeRoom } from '../project/home-model.ts'
 import { homeThings } from '../project/home-things.ts'
 import { HOME_COPY, seenIn, SHARED_ROLE_WORDS } from '../ui/fp/home-copy.ts'
 import { removeRoomBody, removeRoomTitle, ROOM_COPY, roomRemoved, scanWhen } from '../ui/fp/room-copy.ts'
@@ -4786,7 +4786,7 @@ function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): voi
   // The tagged files are the scan's GLB with its tags. A scan the server is still building has none to give. The server
   // keeps it 'processing' until that GLB is on disk (readyStatusFor in server/main.ts). A LingBot-Map cloud or a splat is
   // a layer beside it, not the GLB, so a finished job alone (scanBuilt) doesn't mean there is one.
-  const built = !!world && !!scan && scan.status !== 'processing'
+  const built = !!world && !!scan && scanFileReady(scan, world.jobs)
   const located = document.getElementById('located-downloads')
   if (located) {
     located.hidden = !world || !scan || scansRefused || !built || !objectEarthFrame(world,scan)
@@ -9781,6 +9781,9 @@ async function refreshScanStatus(scanId: string): Promise<void> {
     scan.status = now.status
     scheduleScanHealth()
     if (scanId === selectedScanId) redrawScanDownloads()
+    // The room's More offers Download by this status (scanFileReady). The jobs read beside this one may have drawn the
+    // panel before it came. An open menu is left as it is (home-panel.ts).
+    homePanel?.refresh()
   } catch { /* the checklist keeps what it last read */ }
 }
 
@@ -11853,12 +11856,13 @@ function scanRoomAgain(scanId: string): void {
 function roomMenu(room: PanelRoom): ReturnType<HomePanelHost['more']> {
   const area = currentProject?.areas?.find((one) => one.areaId === room.id)
   const lead = homeRooms().find((one) => one.id === room.id)?.latestScanId
-  // Once the server has built it, as on the phone: the file is the server's, whether or not the view could draw it.
+  // Once the server has the room's 3D file, as on the phone: the file is the server's, whether or not the view could draw
+  // it. A video's LingBot-Map cloud builds the room (scanBuilt) before there is one.
   const file = lead ? world?.scans.find((one) => one.scanId === lead) : undefined
   return [
     ...(area && canEdit() ? [{ word: ROOM_COPY.rename, icon: 'pencil' as const, run: () => renameRoom(area) }] : []),
     ...(canEdit() ? [{ word: room.scans === 0 ? PANEL_COPY.scan : ROOM_COPY.scanAgain, icon: 'footprints' as const, run: () => openAddRoom(room) }] : []),
-    ...(file && scanBuilt(file, world?.jobs ?? []) && !scanFileNeverMade(file, world?.jobs ?? []) ? [{ word: ROOM_COPY.download, icon: 'download' as const, run: () => void downloadRoom(file) }] : []),
+    ...(file && scanFileReady(file, world?.jobs ?? []) ? [{ word: ROOM_COPY.download, icon: 'download' as const, run: () => void downloadRoom(file) }] : []),
     ...(area && canEdit() ? [{ word: ROOM_COPY.removeRoom, icon: 'trash-2' as const, danger: true, run: () => void removeRoom(area) }] : []),
   ]
 }
@@ -11866,9 +11870,15 @@ function roomMenu(room: PanelRoom): ReturnType<HomePanelHost['more']> {
 /** The room's 3D file, read as the view read it, so a link with a key gets it too. */
 async function downloadRoom(scan: ScanManifest): Promise<void> {
   const path = `/scans/${encodeURIComponent(scan.filename)}`
-  if (isNativeShell()) return await downloadFile(document, scanFilePath(path, scanAccess()), { name: scan.filename, token: accessToken, say })
+  if (isNativeShell()) return await downloadFile(document, scanFilePath(path, scanAccess()), { name: scan.filename, token: accessToken, say, missing: ROOM_COPY.fileNotReady })
   try {
     const response = await fetchScanFile(path)
+    // The server answered that it has no such file: it hasn't made it yet. That is not the server being away.
+    if (response.status === 404) {
+      void response.body?.cancel()
+      say({ message: ROOM_COPY.fileNotReady, kind: 'err' })
+      return
+    }
     if (!response.ok) throw new Error(String(response.status))
     const link = document.createElement('a')
     link.href = URL.createObjectURL(await response.blob())
@@ -12887,7 +12897,7 @@ function scanPage(): PickedView | null {
       // Name and notes has them where they can be changed.
       ...(!canEdit() && scan.notes?.trim() ? [{ kind: 'text' as const, text: scan.notes.trim() }] : []),
       ...(stages ? makeParts({
-        rows: makeRows(stages, current.jobs, { scanId: scan.scanId, filename: scan.filename, name: null, capturedAt: null, things: null, upload: null, built: here, file: here && !scanFileNeverMade(scan, current.jobs) }, walkWithoutPhotos(scan)),
+        rows: makeRows(stages, current.jobs, { scanId: scan.scanId, filename: scan.filename, name: null, capturedAt: null, things: null, upload: null, built: here, file: scanFileReady(scan, current.jobs) }, walkWithoutPhotos(scan)),
         server: roomServerName(),
         canEdit: canEdit(),
         now: Date.now(),
