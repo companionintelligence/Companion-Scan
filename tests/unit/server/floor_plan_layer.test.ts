@@ -271,5 +271,7 @@ test('two walks of one room with no name typed save their plans under their own 
 })
 
 test('partial Quest pose support is visible even on a complete plan', () => {
+  const brief = floorPlanMissingText(manifest({ poseSupport: { inside: 19, total: 20 } }))
+  assert(brief.includes('19 of 20') && !brief.includes('Check the alignment'))
   assert(floorPlanMissingText(manifest({ poseSupport: { inside: 2, total: 5 } })).includes('2 of 5'))
 })

@@ -38,3 +38,40 @@ test('a capture survives a reload, metadata updates, session adoption and erasur
     return store.captures.size
   })).toBe(0)
 })
+
+test('a synchronous IndexedDB Blob refusal is retried without losing the photo', async ({ page }) => {
+  await page.route('**/storage-fixture', route => route.fulfill({ contentType: 'text/html', body: '<title>Storage</title>' }))
+  await page.goto('/storage-fixture')
+  const key = await page.evaluate(async () => {
+    const path = '/src/scene/store.ts'
+    const { DetectionStore } = await import(/* @vite-ignore */ path) as typeof import('../src/scene/store')
+    const store = new DetectionStore()
+    await store.open()
+    const put = IDBObjectStore.prototype.put
+    let refused = 0
+    IDBObjectStore.prototype.put = function (...args) {
+      if (args[0]?.blob instanceof Blob) {
+        refused++
+        throw new DOMException('Cannot clone Blob', 'DataCloneError')
+      }
+      return put.apply(this, args)
+    }
+    try {
+      const row = await store.putCapture({ captureIndex: 2, timestamp: 56,
+        pose: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+        blob: new Blob(['frame-two'], { type: 'image/jpeg' }) })
+      if (refused !== 1 || !row || store.hasUnsavedPhotos) throw Error('Synchronous clone refusal did not recover')
+      return row.captureId
+    } finally {
+      IDBObjectStore.prototype.put = put
+    }
+  })
+  await page.reload()
+  expect(await page.evaluate(async id => {
+    const path = '/src/scene/store.ts'
+    const { DetectionStore } = await import(/* @vite-ignore */ path) as typeof import('../src/scene/store')
+    const store = new DetectionStore()
+    await store.open()
+    return store.getCapture(id)?.blob?.text()
+  }, key)).toBe('frame-two')
+})

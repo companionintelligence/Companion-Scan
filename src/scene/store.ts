@@ -2220,10 +2220,15 @@ function idbPutCaptureRow(db: IDBDatabase, record: CaptureRecord, mustExist: boo
         return
       }
       const write = () => {
-        const put = store.put(record)
-        // A successful request can still be followed by an aborted transaction.
-        tx.oncomplete = () => resolve({ applied: true })
-        put.onerror = () => reject(put.error)
+        // put can throw synchronously from the cursor callback. Preserve the
+        // original error so the Blob fallback can distinguish it from quota.
+        try {
+          const put = store.put(record)
+          tx.oncomplete = () => resolve({ applied: true })
+          put.onerror = () => reject(put.error)
+        } catch (error) {
+          reject(error)
+        }
       }
       if (hit || !mustExist) return write()
       const check = tx.objectStore(STORE_NAME).count(record.sessionId)

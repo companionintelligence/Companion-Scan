@@ -177,7 +177,7 @@ export function questRoom(raw: unknown, cameras: Array<ReturnType<typeof questCa
     // origin. Ordinary doorway transitions and continuous long walks are valid.
     if (inside.length === 1 && cameras.length >= 10 &&
         cameras.every(c => c === inside[0] || length(sub(c!.position, inside[0]!.position)) > 25)) return 'epoch-mismatch'
-    if (inside.length * 5 < cameras.length * 4) poseSupport = { inside: inside.length, total: cameras.length }
+    if (inside.length < cameras.length) poseSupport = { inside: inside.length, total: cameras.length }
   }
   const syncAnchor = readSyncAnchor(raw.syncAnchor, raw.epoch, floorY, floors)
   return { version: 1, source: 'meta-openxr', referenceSpace: 'stage', epoch: raw.epoch,

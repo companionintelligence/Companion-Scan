@@ -133,7 +133,11 @@ export function floorPlanMissingText(manifest: Pick<FloorPlanManifest, 'wallCoun
   const support = manifest.poseSupport
   if (support && Number.isSafeInteger(support.inside) && Number.isSafeInteger(support.total) &&
       support.inside > 0 && support.inside < support.total) {
-    note += ` Only ${support.inside} of ${support.total} camera positions were inside this room. Check the alignment before combining scans.`
+    const count = `${support.inside} of ${support.total} camera positions were inside this room.`
+    // A doorway trip is useful context, not necessarily a registration error.
+    note += support.inside / support.total < 0.8
+      ? ` Only ${count} Check the alignment before combining scans.`
+      : ` ${count}`
   }
   return surfaces ? `${note} Height unavailable. Scan more of the ${surfaces}.` : note
 }

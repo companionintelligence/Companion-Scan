@@ -163,7 +163,10 @@ test('flag weak Quest overlap without rejecting a brief trip through the doorway
   const walk = (inside: number) => questRoom(original, Array.from({ length: 20 }, (_, i) => i < inside ? camera : out))
   equal(walk(0), 'epoch-mismatch')
   equal(walk(1), 'epoch-mismatch')
-  equal(walk(18), parse(original))
+  const brief = walk(18)
+  ok(typeof brief !== 'string')
+  equal(brief.poseSupport, { inside: 18, total: 20 })
+  equal(walk(20), parse(original))
 })
 
 test('partial coverage is reported on the plan without deleting a connected multi-room walk', () => {
