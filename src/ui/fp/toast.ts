@@ -166,8 +166,15 @@ export function showToast(doc: Document, options: ToastOptions, clock: ToastCloc
       release()
     })
   }
-  toast.addEventListener('focusin', hold)
-  toast.addEventListener('focusout', release)
+  let focused = false
+  toast.addEventListener('focusin', () => {
+    focused = true
+    hold()
+  })
+  toast.addEventListener('focusout', () => {
+    focused = false
+    release()
+  })
 
   const handle: ToastHandle = {
     element: toast,
@@ -184,9 +191,14 @@ export function showToast(doc: Document, options: ToastOptions, clock: ToastCloc
       options.onDismiss?.(acted)
     },
   }
+  let placed = false
   /** Into the live region of the dialog on top, or of the page; over a dialog it follows the dialog's close. */
   const place = (): void => {
-    const pinned = pinnedHeight(doc, options.above ?? pinnedBlock(doc))
+    // On a move the block it was named to sit above may have gone with the screen it was on (the camera's panel):
+    // measured hidden, the toast would sit above the top of the window.
+    const above = placed && options.above && options.above.getClientRects().length === 0 ? undefined : options.above
+    placed = true
+    const pinned = pinnedHeight(doc, above ?? pinnedBlock(doc))
     if (pinned !== null) toast.style.setProperty('--fp-toast-over', `${pinned}px`)
     else toast.style.removeProperty('--fp-toast-over')
     // Over an AR session nothing is modal: the page's live region takes the tap.
@@ -196,6 +208,11 @@ export function showToast(doc: Document, options: ToastOptions, clock: ToastCloc
     const from = toast.parentNode
     liveRegion(doc, dialog ?? doc.body).append(toast)
     if (from !== toast.parentNode) tidy(doc, from)
+    // Focus that left with the dialog went with no focusout in some browsers (Firefox): the clock runs again.
+    if (focused && !toast.contains(doc.activeElement)) {
+      focused = false
+      release()
+    }
     // In the top layer, so a toast shows above a sheet that is already open.
     if (!inPage) toast.showPopover?.()
     dialog?.addEventListener('close', () => {
