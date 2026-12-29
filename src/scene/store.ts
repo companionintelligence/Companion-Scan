@@ -248,6 +248,8 @@ const CAPTURES_STORE = 'captures'
  */
 const TRIPOD_STORE = 'tripod'
 const DB_VERSION = 3   // 1 -> 2 adds CAPTURES_STORE, 2 -> 3 adds TRIPOD_STORE; additive throughout
+/** Successful creations of this database witnessed by this page, including opens by the tripod helpers. */
+let databaseGeneration = 0
 const OPEN_TIMEOUT_MS = 5000 // give up on IndexedDB after 5 s (private mode, hung backends)
 /**
  * Where an erase or a rename is announced to the other tabs on this origin. Its
@@ -413,6 +415,7 @@ export class DetectionStore {
   /** Told of each record a merge folded into another. See onDetectionFolded. */
   private readonly foldedListeners = new Set<(gone: StoredDetection, into: StoredDetection) => void>()
   private db: IDBDatabase | null = null
+  private generation = 0
   /** Set when the browser closed `db` under this store. The next use opens the database again: see reconnect. */
   private interrupted = false
   private reconnecting: Promise<void> | null = null
@@ -540,6 +543,16 @@ export class DetectionStore {
     if (!isServerSessionId(sessionId) || this.isErased(sessionId)) return false
     if (sessionId === this._sessionId) return true
     const previous = this._sessionId
+    // Reconnect under the original id. Another tab may have moved or erased that record while this one was offline.
+    // Moving in memory first would make the missing record look like a new walk and write its photos under a new id.
+    if (this.interrupted) {
+      try {
+        await this.reconnect()
+      } catch {
+        return false
+      }
+      if (!this.writable || previous !== this._sessionId || this.isErased(sessionId)) return false
+    }
     this._sessionId = sessionId
 
     // No live scan (the last one was erased): nothing to carry over. Nothing is
@@ -555,18 +568,6 @@ export class DetectionStore {
     // opened. Persisting is the optional half, not the re-keying.
     const moved = this.moveCaptures(previous, sessionId)
 
-    // The record and its photos' rows are on disk under the old id. A move made in memory only would leave them there:
-    // once the database opened again the scan would be in two records. Every write of a moved photo would be refused too,
-    // because its row names the old id. So a database that won't open again refuses the move, as an aborted batch does.
-    if (this.interrupted) {
-      try {
-        await this.reconnect()
-      } catch {
-        this.moveCaptures(sessionId, previous)
-        this._sessionId = previous
-        return false
-      }
-    }
     if (!this.db) return this.openedByThisRun(sessionId)
     // Captures before the session record: a crash between the two leaves
     // captures pointing at a session row that is about to be written, rather
@@ -641,6 +642,7 @@ export class DetectionStore {
   /** Open (or create) the IndexedDB.  Call once before using the store. */
   async open(): Promise<void> {
     this.db = await this.connect()
+    this.generation = databaseGeneration
     if (this.db) await this.loadCaptures()
     else console.warn('[store] IndexedDB unavailable — session persistence disabled')
   }
@@ -656,9 +658,9 @@ export class DetectionStore {
     return this._lostDatabase
   }
 
-  /** Open the database, null when it fails or doesn't open in time. `created` is called when there was none to open. */
-  private async connect(created?: () => void): Promise<IDBDatabase | null> {
-    const opening = openDB(created)
+  /** Open the database, null when it fails or doesn't open in time. */
+  private async connect(): Promise<IDBDatabase | null> {
+    const opening = openDB()
     let db: IDBDatabase
     try {
       db = await Promise.race([
@@ -690,16 +692,14 @@ export class DetectionStore {
    * The live session's photos are written again once it opens. A photo taken, identified or released while it was
    * closed was kept in memory only. Its row still says what it was before, or there is none.
    *
-   * A database made anew was deleted under this store, so none of the records it saw on disk is there any more. That is
-   * not another tab's erase or move (see persist): the next save writes the scan again. This open may have made it, or
-   * another may have made it first: the tripod helpers below, another tab's store, or an open of this store's that
-   * answered after its timeout. Then the sessions store is empty, where this store had seen records on disk.
+   * Only a database creation we witnessed lets us write a previously stored walk from scratch. An empty sessions store
+   * can also mean another tab deleted the last walk. Without evidence of recreation we respect that erase, even if this
+   * tab missed its broadcast. Check before replaying any photos, since a read or a photo update can reopen the database.
    */
   private async reconnect(): Promise<void> {
     if (!this.interrupted) return
     this.reconnecting ??= (async () => {
-      let created = false
-      const db = await this.connect(() => { created = true })
+      const db = await this.connect()
       if (!db) {
         console.warn('[store] the scan store could not open its database again')
         return
@@ -707,13 +707,28 @@ export class DetectionStore {
       // Held while the check below reads it, so a close meanwhile is heard (see connect). Every other use waits until
       // this one ends, because the store is still interrupted.
       this.db = db
-      const recreated = created ||
-        (this.onDisk.size > 0 && await idbCount(db, STORE_NAME).then((rows) => rows === 0, () => false))
-      if (this.db !== db) {
-        // Closed again while that was read. The next use tries again.
-        return
+      const id = this._sessionId
+      const startedAt = this._startedAt
+      if (this.generation !== databaseGeneration) {
+        this.generation = databaseGeneration
+        this.onDisk.clear()
+      } else if (this.writable && this.onDisk.has(id)) {
+        try {
+          if (!(await sessionExists(db, id))) {
+            const rows = await getAllSessions(db)
+            if (this.db !== db) return
+            const moved = rows.find(row => row.startedAt === startedAt && isServerSessionId(row.sessionId) && !this.isErased(row.sessionId))
+            if (moved) this.applyRemoteRename(id, moved.sessionId)
+            else this.applyRemoteErase(id)
+          }
+        } catch {
+          // The check failed. Keep the walk in memory and retry on the next use.
+          db.close()
+          if (this.db === db) this.db = null
+          return
+        }
       }
-      if (recreated) this.onDisk.clear()
+      if (this.db !== db) return
       this.interrupted = false
       void this.rewriteCaptures()
     })().finally(() => { this.reconnecting = null })
@@ -735,7 +750,7 @@ export class DetectionStore {
       if (this.interrupted) return
       // One evicted or taken out while the others were written stays out.
       if (record.sessionId !== sessionId || this._captures.get(record.captureId) !== record) continue
-      await this.persistCapture(record)
+      if (!(await this.persistCapture(record, true))) return
     }
   }
 
@@ -1414,20 +1429,27 @@ export class DetectionStore {
    * need two writable pages on one origin, and the page lock in the scanner prevents a second
    * writable page. A read-only store is refused at the first line, before any row is read.
    */
-  private async persistCapture(record: CaptureRecord): Promise<boolean> {
+  private async persistCapture(record: CaptureRecord, replaying = false): Promise<boolean> {
     if (!this.writable) return false
+    // During recovery the writer may have missed an erase. A new capture in an uninterrupted session still follows
+    // the usual rename rule: a frame taken before the rename notice arrives stays under its original id.
+    const checkSession = replaying || this.interrupted
     // While the database can't be opened again the record stays in memory, as with a write that failed.
-    if (this.interrupted) await this.reconnect().catch(() => {})
+    if (this.interrupted) {
+      await this.reconnect().catch(() => {})
+      if (!this.writable || this.isErased(record.sessionId) || this._captures.get(record.captureId) !== record) return false
+    }
     if (!this.db) return true
-    let outcome: CaptureRowOutcome
+    let outcome: CaptureRowOutcome | null
     try {
-      outcome = await idbPutCaptureRow(this.db, record)
+      outcome = await idbPutCaptureRow(this.db, record, checkSession && this.onDisk.has(record.sessionId))
     } catch (e) {
       // Quota exhaustion lands here. The in-memory record survives, so the
       // capture is still usable this session — it just will not outlive a reload.
       console.warn('[store] capture not persisted:', e)
       return true
     }
+    if (!outcome) return false
     if (outcome.applied) return true
     this.refusedCaptureRow(record.sessionId, outcome.owner)
     return false
@@ -1964,10 +1986,13 @@ export class DetectionStore {
     // erased and no scan has started since, and writing here would bring that record back
     // under its old id. An erased id is never written, even by a stale reference that still holds it.
     if (!this.writable || !this._sessionId || this.erased.has(this._sessionId)) return false
-    if (this.interrupted) await this.reconnect()
+    const id = this._sessionId
+    if (this.interrupted) {
+      await this.reconnect()
+      if (!this.writable || this._sessionId !== id || this.isErased(id)) return false
+    }
     if (!this.db) return true
     const db = this.db
-    const id = this._sessionId
     const record = {
       sessionId: id,
       startedAt: this._startedAt,
@@ -2012,9 +2037,9 @@ export class DetectionStore {
 
 // ─── IndexedDB helpers ────────────────────────────────────────────────────────
 
-/** `created` is called when there was no database and this open makes it. */
-function openDB(created?: () => void): Promise<IDBDatabase> {
+function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
+    let created = false
     const req = indexedDB.open(DB_NAME, DB_VERSION)
     req.onupgradeneeded = () => {
       // Additive only. On the 1 -> 2 and 2 -> 3 upgrades the existing stores
@@ -2023,7 +2048,7 @@ function openDB(created?: () => void): Promise<IDBDatabase> {
       const db = req.result
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         // Every version has had this store, so there was no database: this open makes it.
-        created?.()
+        created = true
         db.createObjectStore(STORE_NAME, { keyPath: 'sessionId' })
       }
       if (!db.objectStoreNames.contains(CAPTURES_STORE)) {
@@ -2033,7 +2058,10 @@ function openDB(created?: () => void): Promise<IDBDatabase> {
         db.createObjectStore(TRIPOD_STORE, { keyPath: 'id' })
       }
     }
-    req.onsuccess = () => resolve(req.result)
+    req.onsuccess = () => {
+      if (created) databaseGeneration++
+      resolve(req.result)
+    }
     req.onerror = () => reject(req.error)
   })
 }
@@ -2116,13 +2144,14 @@ type CaptureRowOutcome = { applied: true } | { applied: false, owner: string }
  *
  * The lookup and the put are requests in one readwrite transaction on the captures store, so
  * another tab's write or delete lands entirely before it or entirely after it (see
- * idbPutIfPresent). A row that does not exist yet is written. A row under another sessionId is
- * left as it is, and the outcome names the sessionId it holds. The lookup is a key query, so it
- * reads that one row.
+ * idbPutIfPresent). During recovery (`mustExist`) a missing row is inserted only if the session
+ * still exists in that transaction. Otherwise an erase between replayed photos could leave orphaned
+ * images. A null result stops replay when the session has gone.
+ * A row under another sessionId is left as it is, and the outcome names the sessionId it holds.
  */
-function idbPutCaptureRow(db: IDBDatabase, record: CaptureRecord): Promise<CaptureRowOutcome> {
+function idbPutCaptureRow(db: IDBDatabase, record: CaptureRecord, mustExist: boolean): Promise<CaptureRowOutcome | null> {
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(CAPTURES_STORE, 'readwrite')
+    const tx = db.transaction(mustExist ? [STORE_NAME, CAPTURES_STORE] : CAPTURES_STORE, 'readwrite')
     tx.onabort = () => reject(tx.error ?? new Error('capture write aborted'))
     const store = tx.objectStore(CAPTURES_STORE)
     const lookup = store.openCursor(record.captureId)
@@ -2139,9 +2168,18 @@ function idbPutCaptureRow(db: IDBDatabase, record: CaptureRecord): Promise<Captu
         resolve({ applied: false, owner })
         return
       }
-      const put = store.put(record)
-      put.onsuccess = () => resolve({ applied: true })
-      put.onerror = () => reject(put.error)
+      const write = () => {
+        const put = store.put(record)
+        put.onsuccess = () => resolve({ applied: true })
+        put.onerror = () => reject(put.error)
+      }
+      if (hit || !mustExist) return write()
+      const check = tx.objectStore(STORE_NAME).count(record.sessionId)
+      check.onerror = () => reject(check.error)
+      check.onsuccess = () => {
+        if (check.result > 0) write()
+        else resolve(null)
+      }
     }
   })
 }
@@ -2188,11 +2226,11 @@ function idbGetAll<T>(db: IDBDatabase, storeName: string, range?: IDBKeyRange): 
   })
 }
 
-/** How many rows an object store holds. */
-function idbCount(db: IDBDatabase, storeName: string): Promise<number> {
+/** Whether this previously stored walk is still present after reopening the database. */
+function sessionExists(db: IDBDatabase, id: string): Promise<boolean> {
   return new Promise((resolve, reject) => {
-    const req = db.transaction(storeName, 'readonly').objectStore(storeName).count()
-    req.onsuccess = () => resolve(req.result)
+    const req = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).count(id)
+    req.onsuccess = () => resolve(req.result > 0)
     req.onerror = () => reject(req.error)
   })
 }

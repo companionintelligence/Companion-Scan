@@ -104,6 +104,80 @@ test('a deleted database another opener made again first is still taken for a ne
   assert.deepEqual(labelsOnDisk(session), ['lamp', 'sofa'])
 })
 
+// The stale tab has to recognize the erase or move from the records themselves.
+async function withoutChannel(run: () => Promise<void>): Promise<void> {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'BroadcastChannel')
+  Reflect.deleteProperty(globalThis, 'BroadcastChannel')
+  try {
+    await run()
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'BroadcastChannel', saved)
+  }
+}
+
+for (const otherRows of [false, true]) {
+  test(`a reopen never restores an erased walk or any of its photos (${otherRows ? 'other walks remain' : 'last walk'})`, () => withoutChannel(async () => {
+    const stale = await walking()
+    const session = stale.sessionId
+    const [photo] = stale.captures.keys()
+    idb.lose()
+    const other = new DetectionStore()
+    await other.open()
+    assert.equal(await other.deleteSession(session), true)
+    if (otherRows) assert.equal(await other.saveSnapshot(), true)
+    assert.equal(capturesOnDisk(), 0)
+
+    // A photo update can reopen the database before the next save checks for the session.
+    assert.equal(await stale.attachDetections(photo!, []), false)
+    assert.equal(await stale.saveSnapshot(), false)
+    assert.equal(stale.sessionId, '')
+    assert.equal(stale.captures.size, 0)
+    assert.equal(capturesOnDisk(), 0)
+    assert.deepEqual(sessionRows().map(row => row.sessionId), otherRows ? [other.sessionId] : [])
+  }))
+}
+
+test('reopening with a save or a server move cannot revive a walk erased in another tab', () => withoutChannel(async () => {
+  for (const move of [false, true]) {
+    const stale = await walking()
+    idb.lose()
+    const other = new DetectionStore()
+    await other.open()
+    assert.equal(await other.deleteSession(stale.sessionId), true)
+    assert.equal(await (move ? stale.adoptServerSession('sess-reopened') : stale.saveSnapshot()), false)
+    assert.equal(stale.sessionId, '')
+    assert.equal(capturesOnDisk(), 0)
+    assert.deepEqual(sessionRows(), [])
+  }
+}))
+
+test('a move made in another tab supersedes a reconnecting store before it can replay its photos', () => withoutChannel(async () => {
+  const stale = await walking()
+  const session = stale.sessionId
+  idb.lose()
+  const other = new DetectionStore()
+  await other.open()
+  assert.equal(await other.loadSession(session), true)
+  assert.equal(await other.adoptServerSession('sess-moved'), true)
+  assert.equal(await stale.saveSnapshot(), false)
+  assert.equal(stale.isSuperseded, true)
+  assert.deepEqual(sessionRows().map(row => row.sessionId), ['sess-moved'])
+  assert.deepEqual(idb.rows('captures').map(row => row['sessionId']), ['sess-moved'])
+}))
+
+test('an erase while the reopened store is replaying photos leaves no photo behind', () => withoutChannel(async () => {
+  const stale = await walking()
+  for (const index of [2, 3, 4, 5]) await stale.putCapture({ captureIndex: index, timestamp: index, pose: pose(), blob: frame() })
+  idb.lose()
+  const other = new DetectionStore()
+  await other.open()
+  await stale.allSessions() // Starts the background replay.
+  assert.equal(await other.deleteSession(stale.sessionId), true)
+  await eventually(() => false, 12)
+  assert.equal(capturesOnDisk(), 0)
+  assert.deepEqual(sessionRows(), [])
+}))
+
 test('the photos of a walk whose database was deleted are written into the new one', async () => {
   const store = await walking()
   idb.lose({ deleted: true })
