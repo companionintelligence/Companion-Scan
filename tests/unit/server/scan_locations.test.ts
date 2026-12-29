@@ -371,3 +371,51 @@ test('server/main.ts serves /scan-locations from the module, behind the session 
   const guarded = main.slice(main.indexOf('const SESSION_GUARDED_PATHS'), main.indexOf(']', main.indexOf('const SESSION_GUARDED_PATHS')))
   assert(guarded.includes("'/scan-locations'"), 'the route stays behind the session guard')
 })
+
+test('a scan sent into a room with no name of its own is named on the map by its room, not by its session id', async () => {
+  const session = 'sess-photo-20261228-055717-bf16d82f'
+  const kitchen = { projectId: 'proj-1', areas: [{ areaId: 'kitchen', name: 'Kitchen', kind: 'room' as const }, { areaId: 'site', name: 'Test flat site', kind: 'site' as const }] }
+  const rows = world('place-1', [
+    row('a', { placementSource: 'georeference', placementUncertaintyM: 3.5, name: session, source: 'photo-ingest', areaId: 'kitchen' }),
+    row('bb', { placementSource: 'grid', name: 'room-scan-2026-12-28T05-55-02', areaId: 'kitchen' }),
+    row('ccc', { placementSource: 'georeference', placementUncertaintyM: 3.5, name: 'Kitchen corner walk', areaId: 'kitchen' }),
+    row('dddd', { placementSource: 'georeference', placementUncertaintyM: 3.5, name: session, source: 'photo-ingest', areaId: null }),
+    row('eeeee', { placementSource: 'georeference', placementUncertaintyM: 3.5, name: session, source: 'photo-ingest', areaId: 'site' }),
+  ])
+  const files = [sidecar('a'), sidecar('bb'), sidecar('ccc'), sidecar('dddd'), sidecar('eeeee')]
+  const names = (listed: ScanLocation[]) => Object.fromEntries(listed.map((item) => [item.filename, item.scanName]))
+  const areas = new Map([[kitchen.projectId, kitchen.areas]])
+  assertEquals(names(scanLocations(files, [rows], (projectId) => areas.get(projectId))), {
+    'a.glb': 'Kitchen',
+    'bb.glb': 'Kitchen',
+    'ccc.glb': 'Kitchen corner walk',
+    // In no room it is what it is stored under. The Place's own area is no room either.
+    'dddd.glb': session,
+    'eeeee.glb': session,
+  })
+  // With no Places to read, no scan is named by its room.
+  assertEquals(names(scanLocations(files, [rows]))['a.glb'], session)
+
+  // The route reads the Places for it; a Place list that can't be read names no room and still answers.
+  const app = (places?: () => Promise<typeof kitchen[]>) => {
+    const routed = new Hono()
+    registerScanLocationsRoute(routed, {
+      scanFiles: async () => files.map((file) => file.filename),
+      readSidecar: async (filename) => files.find((file) => file.filename === filename)?.meta ?? null,
+      worlds: async () => [structuredClone(rows)],
+      ...(places ? { places } : {}),
+    })
+    return routed
+  }
+  assertEquals(names(await locations(app(async () => [kitchen])))['a.glb'], 'Kitchen')
+  const original = console.warn
+  console.warn = () => {}
+  try {
+    assertEquals(names(await locations(app(async () => { throw new Error('registry') })))['a.glb'], session)
+  } finally {
+    console.warn = original
+  }
+  const main = readFileSync(new URL('../../../server/main.ts', import.meta.url), 'utf8')
+  const hook = main.slice(main.indexOf('registerScanLocationsRoute(app, {'), main.indexOf('\n})\n', main.indexOf('registerScanLocationsRoute(app, {')))
+  assert(hook.includes('places: () => loadProjects()'), 'server/main.ts hands the route the Places')
+})

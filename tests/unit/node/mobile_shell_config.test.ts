@@ -593,6 +593,10 @@ test('the Android app answers the WebView\'s permission questions with its own c
   assert.ok(created > 0 && installed > created, 'the client replaces Capacitor\'s once the bridge exists')
   const client = read(dir + 'ScanWebChromeClient.java')
   assert.match(client, /public class ScanWebChromeClient extends BridgeWebChromeClient/)
+  assert.equal(config.server?.hostname ?? 'localhost', 'localhost', 'the bundled host matches WebPermissionPolicy')
+  assert.match(client, /request\.getOrigin\(\)/)
+  assert.match(client, /if \(!WebPermissionPolicy\.appOrigin\(origin\)\)\s*\{\s*callback\.invoke\(origin, false, false\)/)
+  assert.doesNotMatch(client, /request\.grant\(request\.getResources\(/, 'neither grant path passes through unknown resources')
   for (const method of ['onPermissionRequest', 'onGeolocationPermissionsShowPrompt']) {
     assert.match(client, new RegExp(`public void ${method}\\(`), method)
     assert.doesNotMatch(client, new RegExp(`super\\.${method}\\(`), `${method} never reaches Capacitor's shared listener`)

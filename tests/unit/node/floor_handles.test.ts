@@ -142,6 +142,22 @@ test('the ring tells the editor what it did through the arrows\' gizmo, which wa
   assert.deepEqual(heard, ['down', 'moved', 'up'])
 })
 
+test('the ring turns in the steps the arrows snap to when it is dragged, which Snap dragging to may have changed since it showed', (t) => {
+  const { gizmo, ring, move } = rig(t)
+  move()
+  assert.equal(ring.rotationSnap, null)
+  // Snap dragging to "5 cm and 2°", chosen with the handles up, sets the arrows (StitchSession.setSnap).
+  gizmo.setRotationSnap(THREE.MathUtils.degToRad(2))
+  ring.dispatchEvent({ type: 'dragging-changed', value: true })
+  assert.equal(ring.rotationSnap, THREE.MathUtils.degToRad(2))
+  ring.dispatchEvent({ type: 'dragging-changed', value: false })
+  // And Off.
+  gizmo.setRotationSnap(null)
+  ring.dispatchEvent({ type: 'dragging-changed', value: true })
+  assert.equal(ring.rotationSnap, null)
+  ring.dispatchEvent({ type: 'dragging-changed', value: false })
+})
+
 test('Move mode turns the arrows and the ring on and off as one', (t) => {
   const { gizmo, ring, handles } = rig(t)
   handles.show()

@@ -37,6 +37,7 @@
 import { createHash } from 'node:crypto'
 import type { MemberRole, WorldMember, WorldProject } from '../../src/world/types.ts'
 import { NEEDS_SESSION } from '../portal_auth.ts'
+import { jobWithoutServerPaths } from '../wp-a-log.ts'
 import type { ScanOwner } from '../scan_owner.ts'
 import { creatorLeft, isActiveMember, isLinkMember, linkForAccount, mintAgentKey, type AgentKeyRequest } from './world_members.ts'
 
@@ -242,7 +243,7 @@ export function shareableRoles(caller: WorldCaller, strict: boolean): MemberRole
  * caller's own token stays, so the editor can keep using it. No member's account (`createdBy`) is sent to anyone: a world
  * reads with no token and the account names a person. A member whose account has left is marked `stopped` instead, which
  * names nobody, so the key lists can tell it from one in force. The link a key was made through (`madeWith`) is the
- * server's to keep too.
+ * server's to keep too. A job's words lose their server paths (`jobWithoutServerPaths`, FN-118).
  */
 export function redactWorldForCaller(world: WorldProject, caller: WorldCaller): WorldProject {
   const member = caller.member
@@ -251,6 +252,8 @@ export function redactWorldForCaller(world: WorldProject, caller: WorldCaller): 
   return {
     ...visible,
     ...(sceneGraph ? { sceneGraphSummary: { revision: sceneGraph.revision, annotations: sceneGraph.annotations.length } } : {}),
+    // A job stored before the server cut every job's server paths where it writes one (commitWorldJob) still has them.
+    ...(Array.isArray(world.jobs) ? { jobs: world.jobs.map(jobWithoutServerPaths) } : {}),
     members: world.members.map(({ createdBy, accountLink, madeWith: _link, stopped: _stored, ...item }) => ({
       ...item,
       token: !item.agentScope && (item.memberId === member?.memberId ||

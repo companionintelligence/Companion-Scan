@@ -1032,7 +1032,7 @@ test('an upload kept for a server with sign-in off goes with the token this phon
     fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
       if (offline) throw new TypeError('Offline')
       const request = new Request(input, init)
-      if (request.url.endsWith('/authenticate/whoami')) return new Response('', { status: 404 })
+      if (request.url.endsWith('/authenticate/whoami?optional=1')) return new Response('', { status: 404 })
       if (request.url.endsWith('/authenticate/status')) return Response.json({ enabled: false })
       sent.push(request.headers.get('Authorization'))
       return Response.json({ ok: true })
@@ -1125,8 +1125,10 @@ test('a native upload may join only the signed owner lookup running when it star
   }
 })
 
-for (const hubOnly of [false, true]) test('switching accounts never adopts queued requests on ' +
-  (hubOnly ? 'a Hub with inner sign-in disabled' : 'an authenticated Scan server'), async () => {
+// A server with sign-in disabled answers optional identity probes with 204, or 404 on older versions.
+for (const identityStatus of [200, 204, 404]) test('switching accounts never adopts queued requests on ' +
+  (identityStatus === 200 ? 'an authenticated Scan server' : `a Hub with inner sign-in disabled (${identityStatus})`), async () => {
+  const hubOnly = identityStatus !== 200
   const saved = new Map([[SCAN_SERVER_KEY, SERVER], [SHELL_SESSION_KEY, 'synthetic-first']])
   const sent: string[] = []
   let offline = false
@@ -1143,7 +1145,7 @@ for (const hubOnly of [false, true]) test('switching accounts never adopts queue
       if (offline) throw new TypeError('Offline')
       const token = request.headers.get('Authorization')
       const sub = token === 'Bearer synthetic-second' ? 'account-b' : 'account-a'
-      if (request.url.endsWith('/authenticate/whoami')) return hubOnly ? new Response('', { status: 404 }) : Response.json({ sub })
+      if (request.url.endsWith('/authenticate/whoami?optional=1')) return hubOnly ? new Response(null, { status: identityStatus }) : Response.json({ sub })
       if (request.url.endsWith('/authenticate/status')) return Response.json({ enabled: false })
       sent.push([sub, await request.text(), request.redirect, request.credentials].join(' '))
       return Response.json({ ok: true })
@@ -1269,7 +1271,7 @@ test('the installed queue sends what waits to the server the app has saved, as s
     fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init)
       if (network.down) throw new TypeError('Failed to fetch')
-      if (request.url.endsWith('/authenticate/whoami')) return Response.json({ sub: 'original' })
+      if (request.url.endsWith('/authenticate/whoami?optional=1')) return Response.json({ sub: 'original' })
       sent.push(`${request.method} ${request.url}`)
       return new Response('{}', { status: network.status })
     },

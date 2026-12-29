@@ -163,7 +163,7 @@ import { showToast } from './ui/fp/toast.ts'
 import { confirmSheet } from './ui/fp/confirm.ts'
 import { backStack } from './ui/fp/back-stack.ts'
 import { openTripodPage, type TripodPage } from './ui/fp/tripod.ts'
-import { buildingShape } from './ui/fp/room-copy.ts'
+import { buildingShape, ROOM_COPY } from './ui/fp/room-copy.ts'
 import { openUploadPage, readVideoLength, type UploadPage } from './ui/fp/upload-page.ts'
 import type { UploadKind } from './ui/fp/upload-copy.ts'
 import { canFilm, filmCamera } from './capture/film-camera.ts'
@@ -918,6 +918,7 @@ async function main() {
       readInventory: (projectId) => readPlaceInventory(projectId),
       stages: () => (appHasNoServer() ? Promise.resolve(null) : serverStages()),
       openScan: (projectId, scanId, edit, view) => openEditorOn(projectId, scanId, edit === true, view),
+      roomInAddress: putRoomInAddress,
       startingWalk: () => startPressed || startSpent,
       roomFirst: takeRoomFirst() ?? (saved?.projectId && saved.areaId ? { projectId: saved.projectId, roomId: saved.areaId } : null),
       savedNews: saved ? savedNews(saved) : null,
@@ -930,7 +931,8 @@ async function main() {
         walkRoomName = name
         homeWays.walk?.()
       },
-      download: (filename) => { void downloadFile(document, `/scans/${encodeURIComponent(filename)}`, { name: filename }) },
+      // A 404 is a file the server hasn't made yet, which the app says in place of a file it couldn't make.
+      download: (filename) => { void downloadFile(document, `/scans/${encodeURIComponent(filename)}`, { name: filename, missing: ROOM_COPY.fileNotReady }) },
       share: (place, scanId, canEdit) => openShareSheet(place, scanId, canEdit),
       loadPhoto: (url) => fetchPicture(apiUrl(url)),
       firstFrame: (projectId, scanId) => readFirstFrame(projectId, scanId),
@@ -1812,6 +1814,8 @@ async function main() {
       // nothing of the phone, so Scan a room stays and a tap on it says what happened with Try again (A32).
       const noLoad = xr8Load === 'timeout' || xr8Load === 'failed'
       if (!desktopApp && !noLoad) showArHelp(reason, buildRuntime)
+      // A computer whose engine did not load gets no walk from a reload either, so Home says to scan on a phone, as below.
+      if (noLoad && isComputerBrowser(document)) showPhoneAdvice()
       // Arms the section-0 gate to report this instead of dead-ending — see
       // arRuntimeError. Must be set BEFORE the return, because a tap can still come.
       arRuntimeError = reason
@@ -1829,7 +1833,7 @@ async function main() {
     // for a second try until a walk has said live scanning isn't available here (section 3b). The page that says a walk
     // didn't start goes back to Home by loading the page again, so the line is written as the page loads, not when that
     // page opens.
-    if (isComputerBrowser(document)) showPhoneAdvice()
+    if (!immersiveArAdvertised && isComputerBrowser(document)) showPhoneAdvice()
   }
 
   // ── The LiDAR layer's switch ────────────────────────────────────────────────
@@ -3282,7 +3286,9 @@ async function main() {
     ended.notKept = sending.notKept
     if (review?.invalid || (review && outcome === 'empty')) return recheck()
     if (review?.receipt) ended.syncPointStatus = review.receipt
-    await showOutcome(ended, outcome)
+    // A save that failed once the browser closed the scan store's database, with no save written to it since, failed on
+    // this phone: the database won't open again, or the disk is full. So the sheet says so instead of naming the server.
+    await showOutcome(ended, outcome, outcome === 'failed' && store.lostDatabase ? 'storage' : undefined)
   }
 
   /** What a save needs once it has ended: the sheet, the name, the server and the walk's end once it began. */
@@ -5639,6 +5645,22 @@ function openEditorOn(projectId: string | null, scanId: string | null = null, ed
 }
 
 /**
+ * A Room page going to the editor names its room in the address (`/?project=<id>&room=<areaId>`), as the 3D view's Back
+ * does, so the browser's Back comes back to it: takeRoomFirst opens the page again. An address that had no `project`
+ * says so in the entry's state (`roomProjectAdded`). takeRoomFirst then takes the `project` off again with the room.
+ */
+function putRoomInAddress(projectId: string, roomId: string): void {
+  const url = new URL(location.href)
+  const state = url.searchParams.has('project') ? history.state : { ...(history.state as object | null), roomProjectAdded: true }
+  url.searchParams.set('project', projectId)
+  url.searchParams.set('room', roomId)
+  history.replaceState(state, '', url)
+  // Back can restore Home with the room already open. Consume the temporary address then too,
+  // so a later reload respects a different Place chosen since returning.
+  addEventListener('pageshow', (event) => { if (event.persisted) takeRoomFirst() }, { once: true })
+}
+
+/**
  * The room the 3D view's Back names (`/?project=<id>&room=<areaId>`, 0012), taken off the address as it is read: Home
  * opens its page once. A reload shows Home.
  */
@@ -5648,7 +5670,15 @@ function takeRoomFirst(): { projectId: string, roomId: string } | null {
   const roomId = url.searchParams.get('room')
   if (!roomId) return null
   url.searchParams.delete('room')
-  history.replaceState(history.state, '', url)
+  let state = history.state as Record<string, unknown> | null
+  if (state?.['roomProjectAdded'] === true) {
+    // Put there by putRoomInAddress. The place has been read from it by now. Left on, it would win over a place chosen
+    // later on a reload (resolveInitialPlace's query parameter).
+    url.searchParams.delete('project')
+    const { roomProjectAdded: _added, ...rest } = state
+    state = rest
+  }
+  history.replaceState(state, '', url)
   return projectId ? { projectId, roomId } : null
 }
 

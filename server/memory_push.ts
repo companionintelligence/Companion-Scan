@@ -88,6 +88,7 @@ import { type DetectObjectRecord, parseDetectRecords } from '../src/world/detect
 import { asScaleKind, type ScaleKind, scaleKindOfScan } from '../src/world/scale-mode.ts'
 import { splatPoseFrame } from '../src/world/splat-frame.ts'
 import { georeferenceBlock } from '../src/world/georef.ts'
+import { shownScanName, type ScanNameAbout } from '../src/world/scan-name.ts'
 import { factSourcesToMemory, factsToMemoryProperties } from '../src/shared/object-facts.ts'
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
@@ -105,7 +106,6 @@ import { memoryLabelSummary } from './memory_summary.ts'
 import { HUB_ALLOWED_HOSTS_VARIABLE, HUB_APP_HOST_VARIABLES } from './host_check.ts'
 import type { QuestFrameTags } from '../src/shared/quest-frame-tags.ts'
 import { memoryGeoPose, type ScanGeoPoseInput } from './memory_geo_pose.ts'
-import { isWalkFileName } from '../src/shared/scan-name.ts'
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
@@ -220,6 +220,12 @@ export interface PushDeps {
    * before. Absent, `spatial_frame` is exactly what it was before a Place could be georeferenced.
    */
   place?: { georeference: ProjectGeoreference | null; georefVersion: number }
+  /**
+   * Whether a person saved the scan's name, and the room it is filed in when `room` names none (ScanNameAbout,
+   * src/world/scan-name.ts). The event's title names a scan with no name of its own after its room (memoryScanName). Absent,
+   * a saved name that reads like its room's is not kept.
+   */
+  nameAbout?: ScanNameAbout
   /**
    * What people did to the scan's tags in the editor (src/shared/scan-object-edits.ts, TAM-2): applied to the capture's
    * detections before they are sent, and the objects added by hand sent with them. Absent, the capture is sent as uploaded.
@@ -1152,20 +1158,20 @@ function hasLocation(geo: GeoPose): boolean {
 }
 
 /**
- * What Memory calls a scan: the name a person gave it, else the room it is filed under, else its own name, file or id. A
- * walk's scan is named after its file (`isWalkFileName`), which is no name a person gave it, so its room's name comes first.
+ * What Memory calls a scan: the name it goes by (shownScanName, src/world/scan-name.ts). That is the name a person gave it,
+ * else the room it is filed under (`room`, else `about.room`), else its own name, file or id. A walk's file name, a
+ * session's id and a video, photos or tripod scan named after its room are no name a person gave it, so the room's name
+ * comes first. One a person saved in Name and notes (`about.saved`) is kept even when it reads as its room's.
  */
-export function memoryScanName(scan: Pick<ScanManifest, 'name' | 'scanId'>, room: { name: string } | null | undefined): string {
-  const own = scan.name?.trim() ?? ''
+export function memoryScanName(scan: Pick<ScanManifest, 'name' | 'source' | 'scanId'>, room: { name: string } | null | undefined, about: ScanNameAbout = {}): string {
   const roomName = typeof room?.name === 'string' ? room.name.trim() : ''
-  if (own && !isWalkFileName(own)) return own
-  return roomName || own || scan.scanId
+  return shownScanName(scan, { ...about, room: roomName || about.room || null }).trim() || roomName || scan.scanId
 }
 
-/** Human-readable one-liner for the memory event title. */
-function scanTitle(scan: Pick<ScanManifest, 'name' | 'scanId'>, geo: GeoPose | null | undefined, room: { name: string } | null | undefined): string {
+/** Human-readable one-liner for the memory event title: the name the scan goes by (memoryScanName) and where it is. */
+function scanTitle(scan: Pick<ScanManifest, 'name' | 'source' | 'scanId'>, geo: GeoPose | null | undefined, room: { name: string } | null | undefined, about: ScanNameAbout | undefined): string {
   const place = geo?.address ?? geo?.displayAddress
-  const base = memoryScanName(scan, room)
+  const base = memoryScanName(scan, room, about)
   return place ? `Scanned ${base} — ${place}` : `Scanned ${base}`
 }
 
@@ -1359,7 +1365,7 @@ export async function pushScanToMemory(
     source_id: sourceId,
     kind: 'capture.scan',
     occurred_at: occurredAt,
-    title: scanTitle(scan, geo, deps.room),
+    title: scanTitle(scan, geo, deps.room, deps.nameAbout),
     description: descriptionParts.join(' ') || 'A 3D room scan.',
     payload: {
       scan_id: scan.scanId,

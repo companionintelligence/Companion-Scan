@@ -15,6 +15,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { EVENT } from '../../../src/shared/events.ts'
+import { unsavedChanges } from '../../../src/viewer/editor.ts'
 
 const VIEWER = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
 
@@ -178,4 +179,97 @@ test('an event type the editor does not know changes nothing', async () => {
   socket.message({ type: 'something-added-later', projectId: 'proj-flat', scanId: 'scan-living', scanIds: ['scan-living'] })
   await settled()
   assert.deepEqual(calls, { refreshes: 0, reloads: 0 })
+})
+
+/** Run the real reload timer one tick at a time, including the editor's save and draft checks. */
+function reloadEditor() {
+  const timers: Array<() => void> = []
+  const state = {
+    reloads: 0, draft: false, moved: false, focused: false, settings: 0, unreadable: 0,
+    editSaves: { inFlight: false, pendingCount: 0, refusedCount: 0 },
+    moveMode: { active: false }, roomView: { isMoving: false, isPlacing: false },
+  }
+  const editor = new Function('state', 'setTimeout', 'unsavedChanges', `
+    let worldReloadTimer = null, worldReloadGen = -1, worldGen = 1
+    let doing = null, settingSaves = 0, objectUndoBusy = false, movesSaving = 0
+    const { moveMode, roomView, editSaves } = state
+    editSaves.has = () => false
+    editSaves.hasDraft = () => state.draft
+    const stitch = { unsaved: () => state.moved ? [{ uuid: 'chair' }] : [] }
+    const unsavedSettingCount = () => state.settings
+    const unreadableCount = () => state.unreadable
+    const document = { activeElement: { closest: () => state.focused } }
+    const loadWorldProject = () => { state.reloads++ }
+    ${['undoWaits', 'unsavedChangeCount', 'scheduleWorldReload'].map(viewerFunction).join('')}
+    return { scheduleWorldReload, switchPlace: () => { worldGen++ } }
+  `)(state, (callback: () => void) => timers.push(callback), unsavedChanges) as {
+    scheduleWorldReload(): void; switchPlace(): void
+  }
+  function tick(): void {
+    assert.equal(timers.length, 1, 'the move events share one pending reload')
+    timers.shift()!()
+  }
+  return { ...editor, state, tick, timers }
+}
+
+test('a scan leaving waits for typing, drafts and saves, even when work starts after the event', () => {
+  const { scheduleWorldReload, state, tick, timers } = reloadEditor()
+  scheduleWorldReload()
+  state.focused = true
+  tick()
+  state.focused = false
+  state.unreadable = 1
+  tick()
+  state.unreadable = 0
+  state.draft = true
+  scheduleWorldReload()
+  tick()
+  state.draft = false
+  state.editSaves.inFlight = true
+  tick()
+  state.editSaves.inFlight = false
+  state.editSaves.pendingCount = state.editSaves.refusedCount = 1
+  tick()
+  state.editSaves.pendingCount = state.editSaves.refusedCount = 0
+  assert.equal(state.reloads, 0)
+  tick()
+  assert.equal(state.reloads, 1, 'the retry succeeded, so the Place can open again')
+  assert.equal(timers.length, 0)
+})
+
+test('a scan leaving waits for an active move and for the unsaved move left behind until discarded', () => {
+  const { scheduleWorldReload, state, tick } = reloadEditor()
+  scheduleWorldReload()
+  state.moveMode.active = true
+  tick()
+  state.moveMode.active = false
+  state.roomView.isMoving = true
+  tick()
+  state.roomView.isMoving = false
+  state.roomView.isPlacing = true
+  tick()
+  state.roomView.isPlacing = false
+  state.moved = true
+  tick()
+  assert.equal(state.reloads, 0)
+  state.moved = false
+  tick()
+  assert.equal(state.reloads, 1)
+})
+
+test('a deferred reload cannot reopen a different Place or swallow its own scan move', () => {
+  const { scheduleWorldReload, state, switchPlace, tick, timers } = reloadEditor()
+  state.settings = 1
+  scheduleWorldReload()
+  tick()
+  state.settings = 0
+  switchPlace()
+  tick()
+  assert.equal(state.reloads, 0)
+  assert.equal(timers.length, 0)
+  scheduleWorldReload()
+  switchPlace()
+  scheduleWorldReload()
+  tick()
+  assert.equal(state.reloads, 1)
 })

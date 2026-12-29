@@ -76,7 +76,8 @@ import { destinationCurrent, placeOwnerHeaders, primeDestination } from '../shar
 import { readIfcExport, readServerStages, serverReport, type ServerStages } from '../shared/server-capabilities.ts'
 import { putPlaceChange, type PlaceUpdate } from '../project/place-write.ts'
 import { newRoomArea, withRoom } from '../project/new-room.ts'
-import { homeModel, NO_ROOM_ID, placeMarks, scanBuilt, scanFileNeverMade, scanLinedUp, suggestedFixes, type HomeRoom } from '../project/home-model.ts'
+import { fromPictures, homeModel, NO_ROOM_ID, placeMarks, scanFileReady, scanLinedUp, suggestedFixes, type HomeModel, type HomeRoom } from '../project/home-model.ts'
+import { homeThings } from '../project/home-things.ts'
 import { HOME_COPY, seenIn, SHARED_ROLE_WORDS } from '../ui/fp/home-copy.ts'
 import { removeRoomBody, removeRoomTitle, ROOM_COPY, roomRemoved, scanWhen } from '../ui/fp/room-copy.ts'
 import { deletePlaceBody, deletePlaceTitle, marksText, PLACE_SETTINGS_COPY, placeDeletedText, placeNotDeletedText, roomsText } from '../ui/fp/settings-copy.ts'
@@ -303,6 +304,7 @@ import { chooseNeighbour, createServerNeighbourMatch, footprintOf, scanInSentenc
 import { mountLineUpView, type LineUpAnswer, type LineUpHost, type LineUpView } from './line-up-view.ts'
 import { LINE_UP_NUDGE_M, matchIsBusy, matchLines, movedBy, movedTiles, noMatchText, planBounds, tilesMiddle, turnStep } from './line-up-model.ts'
 import { liveScanPlacementPatches } from '../world/scan-placement.ts'
+import { aboutScanName, ownScanName, shownScanName, type ScanNameAbout } from '../world/scan-name.ts'
 import type { NeighbourMatchAnswer } from '../world/neighbour-match.ts'
 import { followTheme } from '../ui/theme.ts'
 import { matrixOf } from './stitch-session'
@@ -2835,6 +2837,14 @@ let panelNow: PanelState | null = null
 const roomFloors = new Map<string, { of: string; tiles: RoomTiles | null }>()
 /** The place's things by id as its inventory has them, for their photos and what the AI wrote of them. */
 let thingPhotos = new Map<string, InventoryThing>()
+/** The place's things as its inventory lists them, which Home in 3D counts as Home does. Null until they are read. */
+let placeInventory: InventoryThing[] | null = null
+/** Bumped by each read of the inventory. */
+let inventoryReads = 0
+/** The newest read whose answer was kept. An answer that comes after a newer read's is dropped. */
+let inventoryTaken = 0
+/** Each Home in 3D room's count as the opening line and the open room card last said it. Null before they have. */
+let countsSaid: string | null = null
 
 function panelState(): PanelState {
   if (panelNow) return panelNow
@@ -2972,14 +2982,33 @@ function inRoomHere(scanId: string): boolean {
   return scan !== undefined && homePicked !== null && homeRoomOf(scan, new Set(homeRooms().map((room) => room.id))) === homePicked
 }
 
-/** The inventory's photos, read with the place. Without them the rows have the box mark. */
-async function readThingPhotos(): Promise<void> {
-  if (!homePanel || !activeProjectId) return
+/**
+ * The inventory, read with the place. The editor's rows take their photos from it and Home in 3D counts its things.
+ * Without it the rows have the box mark and Home in 3D leaves the count out.
+ *
+ * Home in 3D reads it `again` each time the place's world changes while it is open (drawTakenWorld): a thing removed or
+ * added there, an undo, another editor's patch or a new scan. The count it had stays until the new one comes. It also
+ * stays when that read gets no answer. When a read again leaves every room's count as the card last said it, nothing is
+ * said again: the open room card is read out each time its words are set. The new world can have moved a count by
+ * itself (a scan filed in another room), so the counts are compared with what was said, not with the last inventory.
+ */
+async function readThingPhotos(again = false): Promise<void> {
+  if ((!homePanel && !HOME_VIEW_ON) || !activeProjectId) return
   const gen = worldGen
+  const read = ++inventoryReads
+  if (!again) placeInventory = null
   const rows = await readPlaceInventory(activeProjectId, (input, init) => fetch(withAccessToken(String(input)), init)).catch(() => null)
-  if (gen !== worldGen) return
+  if (gen !== worldGen || read < inventoryTaken || (again && !rows)) return
+  inventoryTaken = read
   thingPhotos = new Map((rows ?? []).map((row) => [row.id, row]))
+  placeInventory = rows
   refreshPanel()
+  if (!HOME_VIEW_ON || !roomView) return
+  const counts = homeViewRooms().map(({ room }) => `${room.id} ${room.things}`).join()
+  if (again && counts === countsSaid) return
+  countsSaid = counts
+  roomView.named()
+  roomView.picked(homePicked)
 }
 
 /** Goes to a thing from its row: to its room first, when the view is somewhere else. */
@@ -3182,7 +3211,7 @@ function buildScanItem(scan: ScanManifest): HTMLElement {
 
 /** A scan's title and line in the list. Its things and whether it is lined up change while the editor is open. */
 function drawScanRow(item: HTMLElement, scan: ScanManifest, edits?: ResolvedEdits): void {
-  const words = scanRowWords(scan, inventoryItems(scan.scanId, edits).length, scanLinedUp(scan, world), Date.now())
+  const words = scanRowWords(scan, inventoryItems(scan.scanId, edits).length, scanLinedUp(scan, world), Date.now(), scanNameAbout(scan))
   for (const [part, text] of [['.scan-name', words.title], ['.scan-line', words.line]] as const) {
     const el = item.querySelector<HTMLElement>(part)
     if (el && el.textContent !== text) el.textContent = text
@@ -3381,19 +3410,41 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
     status.textContent = 'Could not read this scan\'s name and notes. Check the connection and try again.'
     return
   }
-  let kept: Pick<ScanDetailsAnswer, 'name' | 'notes' | 'revision'> = read
-  inputs.name.value = read.name
-  inputs.notes.value = read.notes ?? ''
+  let kept: Pick<ScanDetailsAnswer, 'name' | 'notes' | 'revision' | 'own'> = read
+  type Field = keyof typeof inputs
+  /** Whether this form saved a name for the scan, which the world the editor holds shows only once it is read again. */
+  let namedHere = false
+  /**
+   * Whether the name the server has is one a person saved: as the server says (`own`), else (a server older than that) as the
+   * world the editor holds has it, or once this form saved one.
+   */
+  const savedName = (details: Pick<ScanDetailsAnswer, 'own'>): boolean => {
+    if (details.own !== undefined) return details.own
+    const scan = world?.scans.find((one) => one.scanId === scanId)
+    return namedHere || (scan ? scanNameAbout(scan).saved === true : false)
+  }
+  /**
+   * What a field shows of what the server has. The name is the scan's own (ownScanName), as its page's title reads it, or
+   * nothing until one is typed: a session's id, a walk's file name or the room's name a scan from the phone was sent with
+   * is only what the scan is stored under. Done sends a field only when it differs from what it showed.
+   */
+  const shown = (field: Field, details: Pick<ScanDetailsAnswer, 'name' | 'notes' | 'own'>): string => {
+    if (field === 'notes') return details.notes ?? ''
+    const scan = world?.scans.find((one) => one.scanId === scanId)
+    if (!scan) return details.name
+    return ownScanName({ ...scan, name: details.name }, { ...scanNameAbout(scan), saved: savedName(details) }) ?? ''
+  }
+  inputs.name.value = shown('name', read)
+  inputs.notes.value = shown('notes', read)
   for (const control of [inputs.name, inputs.notes, done]) control.disabled = false
   status.textContent = ''
   inputs.name.focus()
 
-  type Field = keyof typeof inputs
   const typed = (field: Field): string => field === 'name' || inputs[field].value.trim() === '' ? inputs[field].value.trim() : inputs[field].value
   /** Takes what the server has now. A field nobody typed in shows it, so Done doesn't send the old words over it. */
   const take = (now: typeof kept): void => {
     for (const field of ['name', 'notes'] as const) {
-      if (typed(field) === (kept[field] ?? '')) inputs[field].value = now[field] ?? ''
+      if (typed(field) === shown(field, kept)) inputs[field].value = shown(field, now)
     }
     kept = now
   }
@@ -3417,7 +3468,7 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
   /** Saves one of the two and resolves with whether it is as the form has it. */
   const save = async (field: Field, again = true): Promise<boolean> => {
     const value = typed(field)
-    if (value === (kept[field] ?? '')) {
+    if (value === shown(field, kept)) {
       answered(field, null)
       return true
     }
@@ -3431,15 +3482,18 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
     }
     status.textContent = 'Saving…'
     const before = kept[field] ?? ''
+    // Undo of the first name a person saves puts back the name the scan was stored under, which wasn't one of its own.
+    const ownBefore = field === 'notes' || savedName(kept)
     const outcome = await saveScanField(slug, scanId, kept.revision, field, value)
     if (outcome.status === 'saved') {
       // Undo belongs to the Place on screen: a save answered after a switch to another one isn't put on its stack.
       if (world?.shareSlug === slug) {
         const saved = outcome.details[field]
-        objectUndo.putBack(field === 'name' ? UNDO_COPY.scanName : UNDO_COPY.scanNotes, () => putScanFieldBack(slug, scanId, field, before, saved))
+        objectUndo.putBack(field === 'name' ? UNDO_COPY.scanName : UNDO_COPY.scanNotes, () => putScanFieldBack(slug, scanId, field, before, saved, ownBefore))
         renderObjectUndo()
       }
       answered(field, null)
+      if (field === 'name') namedHere = true
       take(outcome.details)
       status.textContent = 'Saved.'
       // Something new typed over words that lost answers the question.
@@ -3483,7 +3537,7 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
     whose.hidden = true
     delete refused[field]
     if (keep === 'theirs') {
-      inputs[field].value = kept[field] ?? ''
+      inputs[field].value = shown(field, kept)
       status.textContent = ''
     } else queue(field)
     inputs[field].focus()
@@ -3495,9 +3549,12 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
   })
 }
 
-/** Saves a scan's name or its notes and shows what the server has now, also where somebody else's newer one stays. */
-async function saveScanField(slug: string, scanId: string, revision: number, field: 'name' | 'notes', value: string): Promise<ScanDetailsSaveOutcome> {
-  const change = field === 'name' ? { name: value } : { notes: value === '' ? null : value }
+/**
+ * Saves a scan's name or its notes and shows what the server has now, also where somebody else's newer one stays. `notOwn`
+ * sends the name as one no person gave the scan (`own: false`, nameSaved in src/world/scan-name.ts).
+ */
+async function saveScanField(slug: string, scanId: string, revision: number, field: 'name' | 'notes', value: string, notOwn = false): Promise<ScanDetailsSaveOutcome> {
+  const change = field === 'name' ? { name: value, ...(notOwn ? { own: false as const } : {}) } : { notes: value === '' ? null : value }
   const outcome = await savingSetting(() => saveScanDetails(slug, scanId, revision, change, scanGeoEnv()))
   const now = outcome.status === 'saved' ? outcome.details : outcome.status === 'conflict' ? outcome.current : null
   if (now && world?.shareSlug === slug) {
@@ -3510,13 +3567,15 @@ async function saveScanField(slug: string, scanId: string, revision: number, fie
 
 /**
  * Undo of a scan's name or notes: what was there before (`value`) is saved again, while the scan still has what this editor
- * saved (`saved`). Somebody else's change since is theirs, as it is for a thing (src/world/object-revert.ts).
+ * saved (`saved`). Somebody else's change since is theirs, as it is for a thing (src/world/object-revert.ts). `own` false
+ * puts back a name that wasn't one a person gave the scan, so it has none saved again and goes by its time where it did. A
+ * server that doesn't say whether a name is saved (no `own` in its answer) takes no `own` either and gets the name alone.
  */
-async function putScanFieldBack(slug: string, scanId: string, field: 'name' | 'notes', value: string, saved: string | null): Promise<string | null> {
+async function putScanFieldBack(slug: string, scanId: string, field: 'name' | 'notes', value: string, saved: string | null, own = true): Promise<string | null> {
   const now = await fetchScanDetails(slug, scanId, scanGeoEnv())
   if (!now) return ROOM_COPY.notSaved
   if ((now[field] ?? '') !== (saved ?? '')) return SETTING_CHANGED_SINCE
-  const outcome = await saveScanField(slug, scanId, now.revision, field, value)
+  const outcome = await saveScanField(slug, scanId, now.revision, field, value, !own && now.own !== undefined)
   if (outcome.status === 'conflict') return ROOM_COPY.notSaved
   if (outcome.status === 'invalid' || (outcome.status === 'failed' && refusedForGood(outcome.httpStatus))) return REFUSED_COPY
   if (outcome.status !== 'saved') return outcome.reason
@@ -4338,7 +4397,7 @@ function addAnchorMarker(
   // from its white counterpart, that gap is the residual, at room scale.
   if (!headingMarker) return
   for (const [name, point] of [['landmark', landmark], ['heading marker', headingMarker]] as const) {
-    const pin = buildAnchorPin(ANCHOR_ACTUAL_COLOR, `actual ${name} — ${scan.name || scan.scanId}`)
+    const pin = buildAnchorPin(ANCHOR_ACTUAL_COLOR, `actual ${name} — ${scanShownName(scan)}`)
     pin.position.set(point.x, point.y, point.z)
     pin.userData['scanId'] = scan.scanId
     root.add(pin)
@@ -4742,7 +4801,7 @@ function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): voi
   // The tagged files are the scan's GLB with its tags. A scan the server is still building has none to give. The server
   // keeps it 'processing' until that GLB is on disk (readyStatusFor in server/main.ts). A LingBot-Map cloud or a splat is
   // a layer beside it, not the GLB, so a finished job alone (scanBuilt) doesn't mean there is one.
-  const built = !!world && !!scan && scan.status !== 'processing'
+  const built = !!world && !!scan && scanFileReady(scan, world.jobs)
   const located = document.getElementById('located-downloads')
   if (located) {
     located.hidden = !world || !scan || scansRefused || !built || !objectEarthFrame(world,scan)
@@ -7389,6 +7448,13 @@ function renderWorldPanel(): void {
 let registerProposals: RegisterProposals | null = null
 const registerProposalHost = {
   world: () => world,
+  // The card names a scan by the name a person gave it, also one given after the check. One with none goes by the name it
+  // is stored under now, a walk's own file name, so two walks of one room read apart where it compares them. An Undo of a
+  // first name given before the check takes that name off the card too.
+  scanName: (scanId: string) => {
+    const scan = world?.scans.find((one) => one.scanId === scanId)
+    return scan ? ownScanName(scan, scanNameAbout(scan)) ?? (scan.name || scan.filename) : null
+  },
   postPatch: async (body: Parameters<typeof postEditPatch>[0]) => {
     const gen = worldGen
     const scan = body.scanId && loadedScans.get(body.scanId)
@@ -7453,7 +7519,8 @@ function renderJobs(jobs: WorldJob[]): void {
   for (const job of jobs.slice(0, 8)) {
     const row = document.createElement('div')
     row.className = 'job-row'
-    const scanName = job.scanId ? world?.scans.find(scan => scan.scanId === job.scanId)?.name : null
+    const jobScan = job.scanId ? world?.scans.find(scan => scan.scanId === job.scanId) : undefined
+    const scanName = jobScan ? scanShownName(jobScan) : null
     row.innerHTML = jobRowMarkup(
       job,
       scanName,
@@ -7796,7 +7863,7 @@ function renderJobTypeHint(): void {
   const scan = selectedScanId ? world?.scans.find(candidate => candidate.scanId === selectedScanId) ?? null : null
   // Hidden while nothing is selected: the buttons then ask for a scan.
   for (const target of document.querySelectorAll<HTMLElement>('.job-target')) {
-    target.textContent = scan ? `Runs on the selected scan, ${scan.name || scan.scanId}.` : ''
+    target.textContent = scan ? `Runs on the selected scan, ${shownScanName(scan, scanNameAbout(scan))}.` : ''
     target.hidden = !scan
   }
   const select = document.getElementById('job-type') as HTMLSelectElement | null
@@ -7814,7 +7881,7 @@ function renderJobTypeHint(): void {
     hint.textContent = 'Runs for the whole Place.'
     hint.dataset['tone'] = 'plain'
   } else if (scan) {
-    hint.textContent = `Runs on the selected scan, ${scan.name || scan.scanId}.`
+    hint.textContent = `Runs on the selected scan, ${shownScanName(scan, scanNameAbout(scan))}.`
     hint.dataset['tone'] = 'plain'
   } else {
     hint.textContent = 'Needs a selected scan. Select one under Scans first.'
@@ -9450,16 +9517,22 @@ const findBox: FindBox | null = !DESK_ON ? null : createFindBox({
 // ─── The top bar ─────────────────────────────────────────────────────────────
 
 const drawJobsLine = mountJobsLine({
-  lines: () => jobLines(world?.jobs ?? [], (scanId) => {
-    const scan = world?.scans.find((one) => one.scanId === scanId)
-    return scan ? roomOrScan(scan) : null
-  }, roomServerName(), Date.now()),
+  lines: () => {
+    const roomIds = new Set(homeRooms().map((room) => room.id))
+    return jobLines(world?.jobs ?? [], (scanId) => {
+      const scan = world?.scans.find((one) => one.scanId === scanId)
+      if (!scan) return null
+      const roomId = homeRoomOf(scan, roomIds)
+      return { roomId: roomId === NO_ROOM_ID ? null : roomId, room: roomOrScan(scan), fromPictures: fromPictures(scan) }
+    }, roomServerName(), Date.now())
+  },
   serverName: roomServerName,
   canEdit,
   again(line) {
     selectScan(line.scanId, false)
     void makeMore({ kind: line.kind, state: 'failed', job: line.job })
   },
+  scanAgain: (line) => scanRoomAgain(line.scanId),
   open: (line) => openScan(line.scanId),
 })
 
@@ -9637,7 +9710,10 @@ window.addEventListener('keydown', (event) => {
 
 /** The name of what the gizmo would move, for the Move banner. */
 function moveName(object: THREE.Object3D): string {
-  if (object.userData['scope'] === 'scan-root') return scanForObject(object)?.manifest.name || 'this scan'
+  if (object.userData['scope'] === 'scan-root') {
+    const scan = scanForObject(object)?.manifest
+    return scan ? scanShownName(scan) : 'this scan'
+  }
   return thingTitle(String(object.userData['label'] ?? '')) || 'this object'
 }
 
@@ -9745,6 +9821,9 @@ async function refreshScanStatus(scanId: string): Promise<void> {
     scan.status = now.status
     scheduleScanHealth()
     if (scanId === selectedScanId) redrawScanDownloads()
+    // The room's More offers Download by this status (scanFileReady). The jobs read beside this one may have drawn the
+    // panel before it came. An open menu is left as it is (home-panel.ts).
+    homePanel?.refresh()
   } catch { /* the checklist keeps what it last read */ }
 }
 
@@ -10033,14 +10112,24 @@ function scheduleWorldRefresh(): void {
 }
 
 let worldReloadTimer: ReturnType<typeof setTimeout> | null = null
+let worldReloadGen = -1
 /** Opens the Place again once for a run of events that each would, as scheduleWorldRefresh reads it again once. */
 function scheduleWorldReload(): void {
-  if (worldReloadTimer) return
-  const gen = worldGen
+  // A move in a newly opened Place can use the outstanding timer too.
+  worldReloadGen = worldGen
+  if (worldReloadTimer !== null) return
   worldReloadTimer = setTimeout(() => {
     worldReloadTimer = null
-    // A Place opened meanwhile was read whole already.
-    if (gen === worldGen) void loadWorldProject()
+    if (worldReloadGen !== worldGen) return
+    // Opening the Place clears drafts, moves and pending saves. A focused field may only save on blur.
+    // Check at the time of the reload and wait for a save or discard without interrupting the editor.
+    if (doing || moveMode?.active || roomView?.isMoving || roomView?.isPlacing || movesSaving > 0 ||
+        document.activeElement?.closest('input, textarea, select, [contenteditable]') ||
+        undoWaits() || unsavedChangeCount() > 0) {
+      scheduleWorldReload()
+      return
+    }
+    void loadWorldProject()
   }, 800)
 }
 
@@ -10237,6 +10326,8 @@ function redrawPatchedScans(scanId: string | null, refusedMove: THREE.Object3D |
 function drawTakenWorld(own: EditPatch | null = null, scans: Iterable<string | null> = [], refusedMove: THREE.Object3D | null = null): boolean {
   if (!world) return false
   sceneAuthoring.changed()
+  // Home in 3D counts the inventory's things, which the new world can have changed.
+  if (HOME_VIEW_ON) void readThingPhotos(true)
   // The world can hold a scan's name and notes as another editor saved them (TAM-9): the rows are not built again.
   showWorldScanDetails()
   const redraw = new Set<string | null>(scans)
@@ -10382,12 +10473,12 @@ function initStitchTools(): void {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
-    // A scan as the Scans tab lists it (scanListTitle): a name of its own is quoted. A scan listed by its time is "the scan
-    // from today at 2:16".
+    // A scan as the Scans tab lists it (scanListTitle, with what tells its own name from its room's): a name of its own is
+    // quoted. A scan listed by its time is "the scan from today at 2:16".
     scanName: (scan) => {
       const now = Date.now()
       const at = Date.parse(scan.capturedAt ?? '')
-      return scanInSentence(scanListTitle(scan, now), Number.isFinite(at) ? scanWhen(at, now) : null)
+      return scanInSentence(scanListTitle(scan, now, scanNameAbout(scan)), Number.isFinite(at) ? scanWhen(at, now) : null)
     },
   }))
 }
@@ -10454,7 +10545,7 @@ function mountMacSplatPanel(): void {
       return {
         scanId: scan.scanId,
         sessionId: scan.sessionId,
-        name: scan.name,
+        name: scanShownName(scan),
         framesPath: `/worlds/${encodeURIComponent(world.shareSlug)}/frames/${encodeURIComponent(scan.scanId)}`,
         ...(scan.scaleKind ? { scaleKind: scan.scaleKind } : {}),
         // With sign-in off, the editor's token lets the send in when it is the owner's token of the scan's own world.
@@ -10583,7 +10674,8 @@ const photoInventory = createPhotoInventory({
   scans: () => [...inventoryFrames].flatMap(([scanId, frames]) => {
     const loaded = loadedScans.get(scanId)
     if (!loaded?.loaded || !scanRendered(loaded)) return []
-    return [{ scanId, sessionId: loaded.manifest.sessionId, name: loaded.manifest.name || loaded.manifest.filename, room: roomNameOf(loaded.manifest), root: loaded.root, frames }]
+    // The name a tag's "in ..." says it was seen in: the one the scan goes by, not a session's id it is stored under.
+    return [{ scanId, sessionId: loaded.manifest.sessionId, name: shownScanName(loaded.manifest, scanNameAbout(loaded.manifest)), room: roomNameOf(loaded.manifest), root: loaded.root, frames }]
   }),
   listedScans: () => (homePicked === null ? null : new Set((world?.scans ?? []).map((scan) => scan.scanId).filter(inRoomHere))),
   listShown: photosTabOpen,
@@ -10781,7 +10873,7 @@ function findRoomArea(): { areaId: string | null, name: string } | null {
   if (!scan) return null
   const areaId = scan.areaId ?? null
   const area = areaId ? currentProject?.areas?.find((candidate) => candidate.areaId === areaId) : undefined
-  return { areaId, name: area?.name || scan.name || scan.filename.replace(/\.glb$/, '') }
+  return { areaId, name: area?.name || scanShownName(scan) }
 }
 
 /** Draws the room's scans and no others: the others are switched off as the Scans list's checkbox does. */
@@ -11218,10 +11310,10 @@ function roomNameOf(scan: ScanManifest | null): string {
   return room ? homeViewRoom(room).name : HOME_COPY.noRoom
 }
 
-/** Its room's name, or its own when it is in no room. */
+/** Its room's name, or when it is in no room the name it goes by: its own, else when it was made (scanShownName). */
 function roomOrScan(scan: ScanManifest): string {
   const room = roomNameOf(scan)
-  return room === HOME_COPY.noRoom ? scan.name || scanTitle(scan) : room
+  return room === HOME_COPY.noRoom ? scanShownName(scan) : room
 }
 
 /** The scan's tiles where it is now, and the plan's turn: its tiles as read at the start, carried by the move. */
@@ -11411,9 +11503,20 @@ function lineUpReady(): void {
 
 // ─── Home in 3D (A24, 0013) ─────────────────────────────────────────────────
 
+/**
+ * Home's model of the place. In Home in 3D its things are counted as Home counts them, the ones the inventory files in
+ * each room (`homeThings`), once that is read. The world's own come from a matching job most places have never run. The
+ * editor on a computer counts its rooms' things in its panel (panelState) and asks this model for rooms many times over
+ * (homeRooms), so it isn't given the inventory to file again on each ask.
+ */
+function placeModel(): HomeModel {
+  const known = HOME_VIEW_ON && currentProject && world && placeInventory ? homeThings(currentProject, world, placeInventory) : null
+  return homeModel(currentProject, world, [], known)
+}
+
 /** The place's rooms as Home lists them (A06), in Home's order. */
 function homeRooms(): HomeRoom[] {
-  return homeModel(currentProject, world).rooms
+  return placeModel().rooms
 }
 
 /** The room Home files a scan under: its area when that is one of the place's rooms, else No room set. */
@@ -11790,16 +11893,26 @@ document.getElementById('add-room')!.addEventListener('toggle', (event) => {
   if (!open) closeShareQrCodes()
 })
 
+/** Scan again for a scan's walk: the phone's link into the room it is in, as the room's own Scan again (roomMenu). */
+function scanRoomAgain(scanId: string): void {
+  const scan = world?.scans.find((one) => one.scanId === scanId)
+  const ids = new Set(homeRooms().map((room) => room.id))
+  const roomId = scan ? homeRoomOf(scan, ids) : NO_ROOM_ID
+  // A scan in no room has no room to walk into: the link adds one.
+  openAddRoom(roomId === NO_ROOM_ID ? null : panelState().rooms.find((room) => room.id === roomId) ?? null)
+}
+
 /** More, beside the open room's name. */
 function roomMenu(room: PanelRoom): ReturnType<HomePanelHost['more']> {
   const area = currentProject?.areas?.find((one) => one.areaId === room.id)
   const lead = homeRooms().find((one) => one.id === room.id)?.latestScanId
-  // Once the server has built it, as on the phone: the file is the server's, whether or not the view could draw it.
+  // Once the server has the room's 3D file, as on the phone: the file is the server's, whether or not the view could draw
+  // it. A video's LingBot-Map cloud builds the room (scanBuilt) before there is one.
   const file = lead ? world?.scans.find((one) => one.scanId === lead) : undefined
   return [
     ...(area && canEdit() ? [{ word: ROOM_COPY.rename, icon: 'pencil' as const, run: () => renameRoom(area) }] : []),
     ...(canEdit() ? [{ word: room.scans === 0 ? PANEL_COPY.scan : ROOM_COPY.scanAgain, icon: 'footprints' as const, run: () => openAddRoom(room) }] : []),
-    ...(file && scanBuilt(file, world?.jobs ?? []) && !scanFileNeverMade(file, world?.jobs ?? []) ? [{ word: ROOM_COPY.download, icon: 'download' as const, run: () => void downloadRoom(file) }] : []),
+    ...(file && scanFileReady(file, world?.jobs ?? []) ? [{ word: ROOM_COPY.download, icon: 'download' as const, run: () => void downloadRoom(file) }] : []),
     ...(area && canEdit() ? [{ word: ROOM_COPY.removeRoom, icon: 'trash-2' as const, danger: true, run: () => void removeRoom(area) }] : []),
   ]
 }
@@ -11807,9 +11920,15 @@ function roomMenu(room: PanelRoom): ReturnType<HomePanelHost['more']> {
 /** The room's 3D file, read as the view read it, so a link with a key gets it too. */
 async function downloadRoom(scan: ScanManifest): Promise<void> {
   const path = `/scans/${encodeURIComponent(scan.filename)}`
-  if (isNativeShell()) return await downloadFile(document, scanFilePath(path, scanAccess()), { name: scan.filename, token: accessToken, say })
+  if (isNativeShell()) return await downloadFile(document, scanFilePath(path, scanAccess()), { name: scan.filename, token: accessToken, say, missing: ROOM_COPY.fileNotReady })
   try {
     const response = await fetchScanFile(path)
+    // The server answered that it has no such file: it hasn't made it yet. That is not the server being away.
+    if (response.status === 404) {
+      void response.body?.cancel()
+      say({ message: ROOM_COPY.fileNotReady, kind: 'err' })
+      return
+    }
     if (!response.ok) throw new Error(String(response.status))
     const link = document.createElement('a')
     link.href = URL.createObjectURL(await response.blob())
@@ -12058,6 +12177,11 @@ interface Doing {
   plan: boolean
   /** Where it was when the move began, when it had a move not saved then (unsavedAt): Cancel puts it back there. */
   start: number[] | null
+  /**
+   * Where Line up's 15° turns go about: the middle of the scan's box when Line up opened, in the scan's own coordinates,
+   * so it moves with the scan. Null for a thing's move.
+   */
+  middle: THREE.Vector3 | null
 }
 
 function pickedThing(): PickedThing | null {
@@ -12400,6 +12524,7 @@ function startMove(): void {
     kind: 'move', name: viewThingOf(node).name, scanId: scan.manifest.scanId, scale0: loadedTransforms.get(node)?.scale?.x ?? node.scale.x,
     room: homePicked, ghost: false, from: picked, photo: onPhoto ? { scanId: onPhoto.scanId, frameId: onPhoto.frameId } : null, neighbour: null, plan: planOn,
     start: unsavedAt(node),
+    middle: null,
   }
   setMeasuring(null)
   setAddToolActive(false)
@@ -12433,8 +12558,11 @@ function startLineUp(scanId: string, visitReference?: string): void {
   // The other rooms are what it is lined up with.
   goToRoom(null, false)
   selectScan(scanId, false)
+  const moving = scansBox([scanId])
+  const middle = moving ? loaded.root.worldToLocal(new THREE.Vector3((moving.min[0] + moving.max[0]) / 2, (moving.min[1] + moving.max[1]) / 2, (moving.min[2] + moving.max[2]) / 2)) : null
   doing = {
     kind: 'lineup', name: lineUpName(loaded.manifest), scanId, scale0: 1, room, ghost: stitch.seeThrough(scanId), from, photo: null, neighbour: null, plan: planOn,
+    middle,
     start: unsavedAt(loaded.root),
   }
   if (visitReference) doing.visitReference = visitReference
@@ -12446,7 +12574,6 @@ function startLineUp(scanId: string, visitReference?: string): void {
   readMatch()
   drawPicked()
   const place = placeBox()
-  const moving = scansBox([scanId])
   if (!place || !moving) return
   framed = null
   framedCover = panels.cover()
@@ -12652,11 +12779,17 @@ function initLineUpButtons(): void {
   }
 }
 
+/**
+ * 15° left or right, about the scan's middle as Line up found it, carried with the scan, as the room line-up page turns
+ * about its tiles' middle: the room turns where it lies and one turn undoes the other. Not about the point Place by
+ * numbers names, which can be metres from the room: the session's start, or the Place's landmark.
+ */
 function turnRoomBy(yawDeg: number): void {
   const target = selectedTransformTarget
-  const box = doing?.kind === 'lineup' && target ? scansBox([doing.scanId]) : null
-  if (!target || !box) return
-  stitch?.moveAttached(movedBy(matrixOf(target), { yawDeg, about: { x: (box.min[0] + box.max[0]) / 2, z: (box.min[2] + box.max[2]) / 2 } }))
+  const middle = doing?.kind === 'lineup' && target ? doing.middle : null
+  if (!target || !middle) return
+  const at = target.localToWorld(middle.clone())
+  stitch?.moveAttached(movedBy(matrixOf(target), { yawDeg, about: { x: at.x, z: at.z } }))
   readMatch()
 }
 
@@ -12738,10 +12871,28 @@ function photoPage(): PickedView | null {
   }
 }
 
-/** A scan by when it was made, as the phone lists them, or by its name when nothing says when. */
+/** A scan by the name a person gave it, else by when it was made, else by its file's name: the title its Scans row has. */
 function scanTitle(scan: ScanManifest): string {
   const at = Date.parse(scan.capturedAt ?? '')
-  return Number.isFinite(at) ? scanWhen(at, Date.now()) : scan.name || scan.filename
+  return ownScanName(scan, scanNameAbout(scan)) ?? (Number.isFinite(at) ? scanWhen(at, Date.now()) : scan.name || scan.filename)
+}
+
+/**
+ * What a scan is called where it is named away from its own page and its room's list (the job list, the Move banner, the
+ * Mac's splat panel, an anchor pin): its own name, else its room's, else when it was made, else what it is stored under
+ * (shownScanName).
+ */
+function scanShownName(scan: ScanManifest): string {
+  const at = Date.parse(scan.capturedAt ?? '')
+  return shownScanName(scan, scanNameAbout(scan), Number.isFinite(at) ? scanWhen(at, Date.now()) : null)
+}
+
+/**
+ * What tells whether a scan's name is its own (ownScanName). One is the name of the room it is in, as its Place has it:
+ * a scan sent from the phone's upload page or tripod is named after it. The other is whether a person saved the name.
+ */
+function scanNameAbout(scan: ScanManifest): ScanNameAbout {
+  return aboutScanName(scan, world?.editPatches, currentProject?.areas)
 }
 
 let closeWalk: (() => void) | undefined
@@ -12761,6 +12912,7 @@ async function reviewWalk(scanId:string, layer: WalkLayer) {
   closeWalk = openWalk({
     onClose: () => { closeWalk = undefined },
     scan, slug: project.shareSlug, jobs: project.jobs, walks: project.scans, current, file: fetchScanFile,
+    name: (walk, otherwise) => shownScanName(walk, scanNameAbout(walk), otherwise),
     api: (path, init) => fetch(withAccessToken(path), { ...init, redirect: 'error' }),
   },layer)
 }
@@ -12776,7 +12928,8 @@ function scanPage(): PickedView | null {
   // Another scan's name and notes don't stay open under this one.
   const open = document.querySelector<HTMLElement>('#scan-details-form .scan-details-form')
   if (open && open.dataset['scan'] !== scan.scanId) open.remove()
-  document.getElementById('scan-details-now')!.textContent = [scan.name || scan.filename, scan.notes].filter(Boolean).join('. ')
+  // The name a person gave it: a session id, a walk's file name or its room's name isn't one (ownScanName).
+  document.getElementById('scan-details-now')!.textContent = [ownScanName(scan, scanNameAbout(scan)), scan.notes].filter(Boolean).join('. ')
   drawScanRooms(scan)
   document.getElementById('review-walk')!.hidden=!!accessToken || scansRefused || !canReviewWalk(scan)
   document.getElementById('scan-line-up')!.hidden = !here
@@ -12796,7 +12949,7 @@ function scanPage(): PickedView | null {
       // Name and notes has them where they can be changed.
       ...(!canEdit() && scan.notes?.trim() ? [{ kind: 'text' as const, text: scan.notes.trim() }] : []),
       ...(stages ? makeParts({
-        rows: makeRows(stages, current.jobs, { scanId: scan.scanId, filename: scan.filename, capturedAt: null, things: null, upload: null, built: here, file: here && !scanFileNeverMade(scan, current.jobs) }, walkWithoutPhotos(scan)),
+        rows: makeRows(stages, current.jobs, { scanId: scan.scanId, filename: scan.filename, name: null, capturedAt: null, things: null, upload: null, built: here, file: scanFileReady(scan, current.jobs) }, walkWithoutPhotos(scan)),
         server: roomServerName(),
         canEdit: canEdit(),
         now: Date.now(),
@@ -12804,6 +12957,8 @@ function scanPage(): PickedView | null {
         shown: (kind) => madeShown(kind, scan.scanId),
         make: (row) => void makeMore(row),
         show: (kind) => showMade(kind, scan.scanId),
+        fromPictures: fromPictures(scan),
+        scanAgain: () => scanRoomAgain(scan.scanId),
       }) : []),
       { kind: 'group', title: PICKED_COPY.thisScan },
     ],
@@ -13036,6 +13191,7 @@ function mountPickedPanel(): void {
     closeResults?.()
     closeResults = showScanResults({
       scan: chosen,
+      name: scanTitle(chosen),
       current: () => gen === worldGen && selectedScanId === chosen.scanId &&
         !!world?.scans.some(s => s.scanId === chosen.scanId && s.filename === chosen.filename && s.sessionId === chosen.sessionId),
       privateView: () => !accessToken && !scansRefused,
@@ -13259,7 +13415,7 @@ function homeViewHost(): HomeViewHost {
       return rooms.reduce((sum, entry) => sum + (entry.room.things ?? 0), 0)
     },
     notLinedUp: () => {
-      const first = homeModel(currentProject, world).tray[0]
+      const first = placeModel().tray[0]
       return first ? homeViewRoom(first) : null
     },
     openRoom: (id) => openHomeRoom(id, false),
@@ -13355,7 +13511,9 @@ function openShareSheet(from: Pick<ShareHost, 'scanId' | 'askHref'>, stack?: Bac
   if (!world || placeRead !== activeProjectId) return
   const { shareSlug } = world
   const serverUrl = new URL(apiUrl('/'), location.href).href
+  const gen = worldGen
   void import('../ui/fp/share').then(({ openShare }) => {
+    if (gen !== worldGen || world?.shareSlug !== shareSlug || placeRead !== activeProjectId) return
     openShare(document, {
       ...from,
       projectId: activeProjectId ?? '',
@@ -13435,7 +13593,7 @@ function mountRoomViewHost(): void {
     scans: () => [...roomScanIds].map((id) => world?.scans.find((scan) => scan.scanId === id))
       .filter((scan): scan is ScanManifest => Boolean(scan))
       .sort((a, b) => (Date.parse(b.capturedAt ?? '') || 0) - (Date.parse(a.capturedAt ?? '') || 0))
-      .map((scan) => ({ id: scan.scanId, when: scan.capturedAt ? seenWhen(Date.parse(scan.capturedAt), Date.now()) : scan.name || scan.scanId })),
+      .map((scan) => ({ id: scan.scanId, when: scan.capturedAt ? seenWhen(Date.parse(scan.capturedAt), Date.now()) : shownScanName(scan, scanNameAbout(scan)) })),
     shownScan: () => roomOneScan,
     showScan: (id) => {
       roomOneScan = id

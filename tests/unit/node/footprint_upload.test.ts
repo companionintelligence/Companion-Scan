@@ -317,6 +317,8 @@ test('Saves as names the room and the place and Send asks for the room when none
   const { request } = r.sends[0]!
   assert.equal(request.route, '/ingest-video')
   assert.deepEqual(request.files.map((one) => [one.field, one.name]), [['video', 'living-room.mp4']])
+  // The room's name goes with the scan, as it always did: a server names the scan by it (ownScanName sets it aside while
+  // the scan is in that room), so an older server and a scan moved out of the room still have it.
   assert.deepEqual(request.fields, { name: 'Living room', projectId: 'p-work', areaId: 'room-1' })
 })
 
@@ -671,6 +673,39 @@ async function roomPage(view: Partial<RoomPageView> & { model: RoomModel }, phot
   await settle()
   return { page, fakeDoc, asked, full, at: (id: string) => fakeDoc.getElementById(id) }
 }
+
+test("a room's Download waits for the server to have the scan's 3D file, which a LingBot-Map cloud alone doesn't make", async () => {
+  const cloud: Array<Partial<WorldJob>> = [{ jobId: 'j', scanId: 'a', type: 'lingbot-map-reconstruct', status: 'completed' }]
+  const video = model([scan('a', { source: 'video-ingest' })], cloud)
+  assert.deepEqual([video.scans[0]!.built, video.scans[0]!.file], [true, false], 'something to look at and no file to give')
+  const made = model([scan('a', { source: 'video-ingest', status: 'ready' })], cloud)
+  assert.deepEqual([made.scans[0]!.built, made.scans[0]!.file], [true, true], 'a job wrote its 3D file')
+  const words = (doc: FakeDocument): string[] => {
+    const menus = doc.body.querySelectorAll('[role="menu"]')
+    return menus[menus.length - 1]!.querySelectorAll('[role="menuitem"]').map((item) => item.textContent.replace(/\s+/g, ' ').trim())
+  }
+  // The menus open on the page's back stack, which is window.history's.
+  const history = new FakeHistory()
+  Object.assign(globalThis, { window: { history, addEventListener: history.addEventListener.bind(history), removeEventListener: () => {} } })
+  try {
+    for (const [shown, offered] of [[video, false], [made, true]] as const) {
+      const { at, fakeDoc } = await roomPage({ model: shown })
+      at('room-page-more')!.click()
+      assert.equal(words(fakeDoc).includes(ROOM_COPY.download), offered, "the room's More")
+      fakeDoc.body.querySelector('#room-page-scans .fp-bar-btn')!.click()
+      assert.equal(words(fakeDoc).includes(ROOM_COPY.download), offered, "the scan's More")
+    }
+  } finally {
+    delete (globalThis as { window?: unknown }).window
+  }
+  // Someone who can only look has nothing in More until there is a file to download.
+  const hidden = async (model: RoomModel): Promise<boolean[]> => {
+    const { at, fakeDoc } = await roomPage({ model, canEdit: false })
+    return [at('room-page-more'), fakeDoc.body.querySelector('#room-page-scans .fp-bar-btn')].map((more) => (more as unknown as { hidden: boolean }).hidden)
+  }
+  assert.deepEqual(await hidden(video), [true, true], "the room's More and the scan's")
+  assert.deepEqual(await hidden(made), [false, false])
+})
 
 test('the page of a shape-only room shows its photo in place of a plan, names nothing and puts Scan again at the foot', async () => {
   const building = model([scan('a', { source: 'photo-ingest', keyframeCount: 32, droppedBlurry: 3 })], [{ jobId: 'j', scanId: 'a', type: 'lingbot-map-reconstruct', status: 'processing' }])

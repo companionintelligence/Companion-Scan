@@ -174,11 +174,12 @@ test('a hint already seen stays away. A drawn scan says a waiting hint (loadScan
 })
 
 /** The hosts openShareSheet gave the share sheet, with `world` still the Place left (world `flat`). */
-function shared(placeRead: string | null, activeProjectId: string | null): unknown[] {
+function shared(placeRead: string | null, activeProjectId: string | null, switched = false): unknown[] {
   const opened: unknown[] = []
   const source = viewerFunction('openShareSheet').replace("import('../ui/fp/share')", 'loadShare()')
   assert.ok(source.includes('loadShare()'), 'openShareSheet loads ../ui/fp/share')
-  new Function('opened', 'placeRead', 'activeProjectId', `
+  new Function('opened', 'placeRead', 'activeProjectId', 'switched', `
+    let worldGen = 1
     const world = { shareSlug: 'flat' }
     const location = { href: 'https://scan.test/viewer.html' }
     const apiUrl = (path) => path
@@ -193,10 +194,10 @@ function shared(placeRead: string | null, activeProjectId: string | null): unkno
     const signInHere = () => {}
     const document = {}
     const loadShare = () => ({
-      then: (run) => { run({ openShare: (doc, host) => opened.push(host) }); return { catch: () => {} } },
+      then: (run) => { if (switched) worldGen++; run({ openShare: (doc, host) => opened.push(host) }); return { catch: () => {} } },
     })
     ${source}
-    openShareSheet({ scanId: null })`)(opened, placeRead, activeProjectId)
+    openShareSheet({ scanId: null })`)(opened, placeRead, activeProjectId, switched)
   return opened
 }
 
@@ -204,6 +205,7 @@ test('Share makes no links while the Place switched to is not read. A page that 
   // Test flat was left for Test loft, whose record hasn't come (or failed): its links would be Test flat's.
   assert.equal(shared(null, 'proj-loft').length, 0)
   assert.equal(shared('proj-loft', 'proj-loft').length, 1)
+  assert.equal(shared('proj-loft', 'proj-loft', true).length, 0, 'Place changed during import')
   // viewer.html?world=default reads its world with no Place, so placeRead stays null.
   assert.equal(shared(null, null).length, 1)
 })

@@ -121,7 +121,8 @@ test('Make more has one row for each thing a scan can become, with what can be d
       { kind: 'model', state: 'make', job: 'lingbot-map-reconstruct' }, { kind: 'photoReal', state: 'building', job: 'splat-train' },
       { kind: 'floorPlan', state: 'ready', job: 'floor-plan' }, { kind: 'deeper', state: 'failed', job: 'panoptic-scan', problem: { reason: 'failed' } as never },
     ],
-    server: 'Beta', canEdit: true, now: NOW, madeAt: () => new Date(2026, 11, 17, 8).getTime(), shown: () => false, make: nothing, show: nothing, ...over,
+    server: 'Beta', canEdit: true, now: NOW, madeAt: () => new Date(2026, 11, 17, 8).getTime(), shown: () => false, make: nothing, show: nothing,
+    fromPictures: false, scanAgain: nothing, ...over,
   })
   const rows = (parts: readonly PanelPart[]) => parts.flatMap((part) => (part.kind === 'row' ? [[part.key, part.pill ?? part.action?.word ?? null]] : []))
   assert.deepEqual(rows(makeParts(view())), [['make-model', 'Make it'], ['make-photoReal', 'Building'], ['make-floorPlan', 'Show'], ['make-deeper', 'Try again']])
@@ -132,6 +133,32 @@ test('Make more has one row for each thing a scan can become, with what can be d
   assert.deepEqual(rows(looking), [['make-photoReal', 'Building'], ['make-floorPlan', 'Show']], 'who can\'t make any has what is made')
   assert.deepEqual(looking[0], { kind: 'group', title: 'Made from this scan' })
   assert.deepEqual(makeParts(view({ canEdit: false, rows: view().rows.slice(0, 1) })), [])
+})
+
+test('Make more: too few photos get Scan again from a walk or a video and any other failure gets Try again', () => {
+  const asked: string[] = []
+  const view = (fromPictures: boolean, reason: 'few-photos' | 'failed' = 'few-photos'): MakeRowsView => ({
+    rows: [{ kind: 'model', state: 'failed', job: 'lingbot-map-reconstruct', problem: { reason, message: 'lingbot-map-reconstruct requires RGB keyframe observations' } }],
+    server: 'Beta', canEdit: true, now: NOW, madeAt: () => null, shown: () => false, fromPictures,
+    make: (row) => { asked.push(`make ${row.kind}`) }, show: nothing, scanAgain: () => { asked.push('scan again') },
+  })
+  const row = (parts: readonly PanelPart[]) => {
+    const found = parts.find((part) => part.kind === 'row')
+    assert.ok(found?.kind === 'row')
+    return found
+  }
+  const walk = row(makeParts(view(false)))
+  assert.deepEqual([walk.sub, walk.action?.word, walk.action?.icon], [
+    'Didn\'t build. Beta couldn\'t build the 3D model. The walk sent too few photos for 3D. Scan the room again with Photos for 3D on.', 'Scan again', 'footprints',
+  ])
+  walk.action!.run()
+  const video = row(makeParts(view(true)))
+  assert.deepEqual([video.sub, video.action?.word], ['Didn\'t build. Beta couldn\'t build the 3D model. Too few photos were usable for 3D. Scan the room again.', 'Scan again'])
+  video.action!.run()
+  const broke = row(makeParts(view(true, 'failed')))
+  assert.deepEqual([broke.sub, broke.action?.word], ['Didn\'t build. Beta couldn\'t build the 3D model.', 'Try again'])
+  broke.action!.run()
+  assert.deepEqual(asked, ['scan again', 'scan again', 'make model'])
 })
 
 /** The panel's page in viewer.html, as far as it is drawn into. */

@@ -31,6 +31,11 @@ interface Host {
   slug: string
   jobs: RoomJob[]
   walks: ScanManifest[]
+  /**
+   * What a walk is called in Compare walks (shownScanName): its own name, else its room's, else `otherwise`. A host that
+   * gives none has the walk called by its stored name.
+   */
+  name?: (walk: ScanManifest, otherwise: string) => string
   api: (path: string, init: RequestInit) => Promise<Response>
   file: (path: string, init: RequestInit) => Promise<Response>
   current: () => boolean
@@ -275,6 +280,7 @@ export function openWalk(host: Host, initial: Layer) {
         slug,
         first: scan,
         others,
+        name: host.name ?? ((walk, otherwise) => walk.name || otherwise),
         load: survey,
         current: allowed,
         photo: async (path) => {

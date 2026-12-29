@@ -103,8 +103,8 @@ export function placeIndex(scans: readonly ScanInput[], areas: readonly PlaceAre
   const lastSeen = (thing: PlaceThing): LastSeen => {
     const last = thing.sightings.at(-1)
     const scanId = last?.scanId ?? thing.object.scanIds.at(-1) ?? ''
-    const scan = byId.get(scanId)?.scan
-    return { scan: scanId, name: scan ? scanLabel(scan) : scanId, capturedAt: scan?.capturedAt ?? last?.observedAt ?? null }
+    const input = byId.get(scanId)
+    return { scan: scanId, name: input ? scanLabel(input) : scanId, capturedAt: input?.scan.capturedAt ?? last?.observedAt ?? null }
   }
   return {
     scans: byId,
@@ -283,13 +283,13 @@ export function changesSince(
   const after = placed.filter((input) => timeOf(input.scan.capturedAt) >= since)
   // The Place frame's units, as the positions are given in.
   const units = frameUnits(scans.filter((input) => scanTakesPartInThingMatching(input.scan)))
-  const scanRef = (input: ScanInput): LastSeen => ({ scan: input.scan.scanId, name: scanLabel(input.scan), capturedAt: input.scan.capturedAt ?? null })
+  const scanRef = (input: ScanInput): LastSeen => ({ scan: input.scan.scanId, name: scanLabel(input), capturedAt: input.scan.capturedAt ?? null })
   // Every placed scan on each side is listed, and only the matched ones are compared.
   const result: ChangesSince = { since: new Date(since).toISOString(), scansSince: after.map(scanRef), scansBefore: before.length, changes: [], notes }
   const matched = (input: ScanInput) => !waiting.has(input.scan.scanId)
   const leftOut = placed.filter((input) => !matched(input))
   if (leftOut.length > 0) {
-    const names = someNames(leftOut.map((input) => scanLabel(input.scan)))
+    const names = someNames(leftOut.map((input) => scanLabel(input)))
     notes.push(leftOut.length === 1
       ? `${names} is left out until the editor's Understand step has matched its sightings: it was placed in this Place after the objects were last matched, so nothing it saw is in an object yet, and comparing it would call everything its walk passed gone.`
       : `${names} are left out until the editor's Understand step has matched their sightings: they were placed in this Place after the objects were last matched, so nothing they saw is in an object yet, and comparing them would call everything their walks passed gone.`)

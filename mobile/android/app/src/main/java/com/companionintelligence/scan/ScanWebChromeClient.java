@@ -1,6 +1,7 @@
 package com.companionintelligence.scan;
 
 import android.Manifest;
+import android.net.Uri;
 import android.os.Build;
 import android.webkit.GeolocationPermissions;
 import android.webkit.PermissionRequest;
@@ -11,9 +12,6 @@ import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.WebViewListener;
 import com.getcapacitor.util.PermissionHelper;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
 
 /**
  * Capacitor's chrome client, with the WebView's camera, microphone and location questions put to Android one at a
@@ -22,7 +20,7 @@ import java.util.List;
  * camera's listener a second time. Its grant() threw "Either grant() or deny() has been already called." and the app
  * closed.
  *
- * The rest (file choosers, dialogs, the console) stays Capacitor's. Each question asks for what Capacitor's asked for:
+ * The rest (file choosers, dialogs, the console) stays Capacitor's. Only the bundled app may ask for permissions:
  * the camera for video, the microphone for audio, fine and coarse location for a position. One already granted is
  * answered at once without waiting for a question on screen.
  */
@@ -56,20 +54,18 @@ public class ScanWebChromeClient extends BridgeWebChromeClient {
 
     @Override
     public void onPermissionRequest(final PermissionRequest request) {
-        List<String> asked = new ArrayList<>();
-        List<String> resources = Arrays.asList(request.getResources());
-        if (resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) asked.add(Manifest.permission.CAMERA);
-        if (resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
-            asked.add(Manifest.permission.MODIFY_AUDIO_SETTINGS);
-            asked.add(Manifest.permission.RECORD_AUDIO);
-        }
-        String[] permissions = asked.toArray(new String[0]);
-        if (permissions.length == 0 || PermissionHelper.hasPermissions(bridge.getContext(), permissions)) {
-            request.grant(request.getResources());
+        Uri origin = request.getOrigin();
+        WebPermissionPolicy.Capture capture = WebPermissionPolicy.capture(origin == null ? null : origin.toString(), request.getResources());
+        if (capture == null) {
+            request.deny();
             return;
         }
-        queue.ask(request, permissions, (granted) -> {
-            if (granted) request.grant(request.getResources());
+        if (PermissionHelper.hasPermissions(bridge.getContext(), capture.permissions())) {
+            request.grant(capture.resources());
+            return;
+        }
+        queue.ask(request, capture.permissions(), (granted) -> {
+            if (granted) request.grant(capture.resources());
             else request.deny();
         });
     }
@@ -82,6 +78,10 @@ public class ScanWebChromeClient extends BridgeWebChromeClient {
 
     @Override
     public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+        if (!WebPermissionPolicy.appOrigin(origin)) {
+            callback.invoke(origin, false, false);
+            return;
+        }
         if (PermissionHelper.hasPermissions(bridge.getContext(), LOCATION)) {
             callback.invoke(origin, true, false);
             return;

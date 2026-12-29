@@ -156,7 +156,7 @@ import { HUB_APP_HOST_VARIABLES, hostAllowlist, hostGuard, hubAllowedHosts, hubA
 import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './multipart_stream.ts'
 import { createIngestSlots, INGEST_MAX_CONCURRENT_ENV, ingestSlotGuard, ingestSlotLimit } from './ingest_slots.ts'
 import { API_SERVER_OPTIONS } from './http_server_options.ts'
-import { escapeControlChars, jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
+import { escapeControlChars, jobWithoutServerPaths, jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
 import { dropCorsHeaders, staticCacheControl, staticFilePath, staticFrameHeaders, staticHandlerServes } from './wp-a-static.ts'
 import {
   appendClientLog,
@@ -432,6 +432,7 @@ import { patchesAfterScanRemoval } from './world/scan_removal_patches.ts'
 import { calibrationEvidenceFromMeta } from './calibration_fields.ts'
 import { scanSourceChanged, scanSourceFromMeta } from './scan_source_fields.ts'
 import { buildRevertPatch, planRevert, stampFirstSightPlacements } from '../src/world/scan-placement.ts'
+import { aboutScanName, shownScanName } from '../src/world/scan-name.ts'
 import { composeYUpTransform, geoToEnu, hasGeoPose } from '../src/world/geo.ts'
 import { defaultLayerIndex, LAYERS_HIDDEN_BY_DEFAULT } from '../src/world/layers.ts'
 import { EVENT, type EventPayload } from '../src/shared/events.ts'
@@ -484,7 +485,7 @@ import type { EvictedScan } from './world/scan_carry.ts'
 import { fileQuestSession, type FilingResult, type QuestDestination } from './world/file_quest_session.ts'
 import { createWorldHandOver, handOverAnswer } from './world/world_hand_over.ts'
 import { frameIdOf, type FrameMismatchBody, type HandOverReport, type ScanFrameCounts } from '../src/world/frame-generations.ts'
-import { composeWorldDocument, composeWorldExport, readScanGlb } from './world_export.ts'
+import { composeWorldDocument, composeWorldExport, exportScanName, readScanGlb } from './world_export.ts'
 import { surfaceRefiner } from './register/open3d.ts'
 import { guardRegistrationPatch, type PlaceRegisterSfmHost, queuePlaceRegisterForScan, runPlaceRegisterJob } from './register/place_register.ts'
 import {
@@ -505,6 +506,7 @@ import type {
   FrameObservation,
   GeoPose,
   MemberRole,
+  PlaceArea,
   Project,
   ScanCalibration,
   ScanManifest,
@@ -4728,6 +4730,7 @@ registerScanLocationsRoute(app, {
   },
   readSidecar: readScanSidecar,
   worlds: () => worldsForScanLocations(),
+  places: () => loadProjects(),
 })
 
 // ── GET /project-locations — one map marker per saved project ───────────────
@@ -7164,6 +7167,9 @@ async function exportSourceRevision(world: WorldProject, includeLayers: boolean)
     world.patchRevision, world.things, world.thingObservations, includeLayers,
     world.jobs.filter(j => j.type === 'sensenova-vision' && j.status === 'completed').map(j => j.jobId),
   ]))
+  // Each scan's node is named as the scan goes by (exportScanName), which can be its room's name: renaming the room
+  // makes a built export stale, as renaming the scan does.
+  const areas = world.projectId ? await placeAreasOf(world.projectId) : null
   for (const scan of world.scans) {
     if (!safeScanName(scan.filename) || !scan.filename.endsWith('.glb') || whatOfScanIsBeingDeleted(scan)) return null
     const base = SCANS_DIR + '/' + scan.filename.slice(0, -4)
@@ -7179,8 +7185,11 @@ async function exportSourceRevision(world: WorldProject, includeLayers: boolean)
     const stamps = await Promise.all(files.map(exportFileStamp))
     const meta = await readScanSidecar(scan.filename)
     if ((stamps[1] && !meta) || !belongsToWorldProject(world.projectId ?? null, scanProjectId(meta ?? {}))) return null
+    // The node's name goes in only where it is not the stored name the node always had, so an export built before scans
+    // were named by their rooms stays current where its nodes' names are unchanged.
+    const label = exportScanName(scan, world, areas)
     hash.update(JSON.stringify([scan.scanId, scan.filename, scan.name, scan.capturedAt, scan.localToWorld, scan.areaId,
-      scan.sessionId, scan.scaleMode, scan.scaleKind, stamps]))
+      scan.sessionId, scan.scaleMode, scan.scaleKind, stamps, ...(label === (scan.name || scan.filename) ? [] : [label])]))
   }
   return hash.digest('hex')
 }
@@ -7201,6 +7210,8 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
     const scanGlbs = new Map<string, Document>()
     const unreadable: string[] = []
     const tags = new Map<string, ScanTags>()
+    // The Place's rooms, so a scan is named as it goes by (shownScanName) in the file's nodes and in what the job says.
+    const areas = world.projectId ? await placeAreasOf(world.projectId) : null
     for (const scan of world.scans) {
       stopIfOverdue(signal)
       const bytes = await scanGlbBytesForExport(scan.filename)
@@ -7209,7 +7220,7 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
       try {
         scanGlbs.set(scan.scanId, await readScanGlb(bytes))
       } catch (err) {
-        unreadable.push(`Could not read the GLB for "${scan.name || scan.filename}": ${errorMessage(err)}.`)
+        unreadable.push(`Could not read the GLB for "${exportScanName(scan, world, areas)}": ${errorMessage(err)}.`)
       }
     }
 
@@ -7223,7 +7234,7 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
     const includeGeoPose = world.jobs.find(candidate => candidate.jobId === jobId)?.payload?.['includeGeoPose'] === true
     // So are the scans' layers (payload.includeLayers), each under its scan's node, within one splat budget (G16).
     const scanLayers = includeLayers ? await exportLayerSources(world.scans.filter((scan) => scanGlbs.has(scan.scanId))) : undefined
-    const exported = await composeWorldExport(world, scanGlbs, { includeGeoPose, includeLayers, scanLayers, tags })
+    const exported = await composeWorldExport(world, scanGlbs, { includeGeoPose, includeLayers, scanLayers, tags, areas })
     stopIfOverdue(signal)
     if (sourceRevision !== await exportSourceRevision(listedWorld(await loadWorld(slug)), includeLayers)) {
       throw new Error('The scans changed while building the export. Try again.')
@@ -7903,9 +7914,9 @@ async function _runFloorPlanJob(slug: string, jobId: string, signal?: AbortSigna
         })
       } else if (result.status === 'skipped') {
         currentJob.status = 'completed'
-        // The fix rides with the reason, as every other skip's does (FN-136). A skip names the interpreter or worker it
-        // looked for, and the job is served to anyone who can read the world, so the path is cut to its name (FN-118).
-        const skippedReason = withoutServerPaths(result.manifest.skippedReason ?? 'unknown reason')
+        // The fix rides with the reason, as every other skip's does (FN-136). The path of the interpreter or worker it
+        // looked for is cut to its name where the job is written (commitWorldJob, FN-118).
+        const skippedReason = result.manifest.skippedReason ?? 'unknown reason'
         currentJob.result = `Floor plan skipped: ${skippedReason}` +
           (result.manifest.remediation ? ` — ${result.manifest.remediation}` : '')
         currentJob.artifacts = [{
@@ -8041,9 +8052,9 @@ async function _runPanopticScanJob(slug: string, jobId: string, signal?: AbortSi
         applyCompletedJobToWorld(currentJob, current)
       } else if (result.status === 'skipped') {
         currentJob.status = 'completed'
-        // A skip names the interpreter or worker it looked for. The job is served to anyone who can read the world, so
-        // the path is cut to its file name (FN-118), as the floor plan's is. The manifest on disk keeps it whole.
-        const reason = result.skippedReason ? withoutServerPaths(result.skippedReason) : null
+        // The path of the interpreter or worker it looked for is cut to its name where the job is written
+        // (commitWorldJob, FN-118). The manifest on disk keeps it whole.
+        const reason = result.skippedReason || null
         currentJob.result = `Panoptic scan skipped: ${result.remediation ?? reason ?? 'runtime unavailable'}`
         currentJob.artifacts = [{
           type: 'panoptic-skip',
@@ -8869,7 +8880,7 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
       if (!pushed.revisionSaved) currentJob.result += warning
       currentJob.artifacts = [{
         type: 'memory-event',
-        label: `${memoryScanName(scan, snapshot.room)} in Companion Memory`,
+        label: `${memoryScanName(scan, snapshot.room, snapshot.nameAbout)} in Companion Memory`,
         metadata: {
           sourceSystem: memoryPushCfg.sourceSystem,
           sourceId: pushed.sourceId,
@@ -9391,12 +9402,10 @@ async function commitWorldJob<T>(
     const out = mutate(job, world)
     // A skip is a completed job that did nothing: say so in the job, whichever runner wrote it.
     stampJobOutcome(job)
-    // A failed job's words are served to anyone who can read the world, so a server path in them is cut to its file
-    // name (FN-118). The runner's manifest on disk and the server log keep the whole message.
-    if (job.status === 'failed') {
-      if (job.error) job.error = withoutServerPaths(job.error)
-      if (job.result) job.result = withoutServerPaths(job.result)
-    }
+    // A job's words are served to anyone who can read the world, so a server path in them is cut to its file name
+    // (FN-118): a failure's, and a skip's, which names where the runner looked for its tool. The runner's manifest on
+    // disk and the server log keep the whole message.
+    Object.assign(job, jobWithoutServerPaths(job))
     return { job, out }
   })
   if (!value) return null
@@ -10265,6 +10274,8 @@ app.get('/worlds/:slug/share', async (c) => {
 // count retained tagged photos, even if the original capture saw more.
 async function previewAgentScans(world: WorldProject) {
   const rows = []
+  // Each scan by the name the agent tools give it (shownScanName): a scan with no name of its own by its room.
+  const areas = world.projectId ? await placeAreasOf(world.projectId) : null
   for (const scan of world.scans) {
     if (whatOfScanIsBeingDeleted(scan) === 'scan' || /[/\\]/.test(scan.filename)) continue
     const meta = await readScanSidecar(scan.filename)
@@ -10277,7 +10288,7 @@ async function previewAgentScans(world: WorldProject) {
         taggedPhotos = savedFrameTags(meta['frameTags'], MAX_KEYFRAMES_PER_SESSION).filter(f => stored.has(f.index)).length
       }
     }
-    rows.push({ scanId: scan.scanId, name: scan.name, capturedAt: scan.capturedAt, taggedPhotos })
+    rows.push({ scanId: scan.scanId, name: shownScanName(scan, aboutScanName(scan, world.editPatches, areas)), capturedAt: scan.capturedAt, taggedPhotos })
   }
   return rows
 }
@@ -10836,7 +10847,8 @@ app.get('/worlds/:slug/jobs', async (c) => {
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { denied } = await worldAccess(c, world, 'viewer', { allowAnonymous: true })
   if (denied) return denied
-  return c.json(world.jobs.sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
+  // A job stored before commitWorldJob cut every job's server paths keeps them in the file: they are cut here too.
+  return c.json(world.jobs.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(jobWithoutServerPaths))
 })
 
 app.post('/worlds/:slug/jobs', async (c) => {
@@ -11258,6 +11270,15 @@ app.get('/worlds/:slug/scans/:scanId/mesh-inputs', async (c) => {
   return c.json({engines: meshEngines(), inputs})
 })
 
+/**
+ * The areas of the Place `projectId` names, as GET /projects serves them: a scan with no name of its own is named after its room.
+ * A Places registry that cannot be read names no room, as the world's read and the Memory snapshot have it, so the file still goes.
+ */
+async function placeAreasOf(projectId: string): Promise<readonly PlaceArea[] | undefined> {
+  const projects = await loadProjects().catch(() => null)
+  return projects?.find((project) => project.projectId === projectId)?.areas
+}
+
 // The GeoJSON and both GLBs use the same resolved, edited object centres.
 app.get('/worlds/:slug/scans/:scanId/tagged.glb', taggedDownload)
 app.get('/worlds/:slug/scans/:scanId/objects.geojson', taggedDownload)
@@ -11273,12 +11294,14 @@ async function taggedDownload(c: Context) {
   }
   const geojson = c.req.path.endsWith('/objects.geojson')
   const includeGeoPose = geojson || c.req.query('includeGeoPose') === '1'
+  // The Place's rooms, so the GLB's node is named as the Place export names it (exportScanName).
+  const areas = world.projectId ? await placeAreasOf(world.projectId) : null
   return buildTagDownload(c, async () => {
     const bytes = await scanGlbBytesForExport(scan.filename)
     if (!bytes) return c.json({ error: 'This scan has no GLB yet.' }, 404)
     const tags = await exportTagsForScan(scan)
     const inputs = new Map([[scan.scanId, await readScanGlb(bytes)]])
-    const options = {onlyScanId:scan.scanId, tags:new Map([[scan.scanId,tags]]), includeGeoPose}
+    const options = {onlyScanId:scan.scanId, tags:new Map([[scan.scanId,tags]]), includeGeoPose, areas}
     if (geojson) {
       const {doc} = await composeWorldDocument(world,inputs,options)
       if (scanIsBeingDeleted(scan.filename)) return c.json({error:'Scan unavailable'},404)

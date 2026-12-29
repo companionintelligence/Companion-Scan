@@ -20,7 +20,11 @@ export function attachmentDisposition(name: string): string {
   return `attachment; filename="${plain}"; filename*=UTF-8''${exact}`
 }
 
-/** A scan's download name, as the editor gives it: the scan's name, or its id when it has none, then the kind of file. */
+/**
+ * A scan's download name, as the editor gives it: the scan's name, or its id when it has none, then the kind of file. That is
+ * the name a person saved once there is one. A scan with no name of its own keeps what it is stored under (a walk's file name,
+ * a session id), not its room's, so two walks of one room save as two files.
+ */
 export function scanDownloadName(scan: { name?: string; scanId: string }, ending: 'tagged.glb' | 'located.glb' | 'geojson'): string {
   return `${scan.name || scan.scanId}.${ending}`
 }

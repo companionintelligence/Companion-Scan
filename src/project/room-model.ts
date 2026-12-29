@@ -15,8 +15,9 @@ import { isHandPlaced } from '../world/scan-hand-placement.ts'
 import { invertAffine } from '../world/anchor-placement.ts'
 import { identityMatrix, transformPoint } from '../world/geo.ts'
 import { multiplyMat4 } from '../world/mat4.ts'
+import { nameSaved, ownScanName } from '../world/scan-name.ts'
 import type { Project, ReviewComment, ScanManifest, Vec3, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
-import { fromPictures, homeModel, leadScan, NO_ROOM_ID, scanBuilding, scanBuilt, scanFileNeverMade, scansInRoom, sizeKnown, type HomeRoom, type WaitingScan } from './home-model.ts'
+import { fromPictures, homeModel, leadScan, NO_ROOM_ID, scanBuilding, scanBuilt, scanFileReady, scansInRoom, sizeKnown, type HomeRoom, type WaitingScan } from './home-model.ts'
 
 /** Under this, a find nobody named is one to check (`LOW_CONFIDENCE`, src/viewer/scan-health.ts, as the walk's Things). */
 export const ROOM_UNSURE_BELOW = 0.6
@@ -100,13 +101,15 @@ export interface PlanThing {
 export interface RoomScan {
   scanId: string
   filename: string
+  /** The name a person gave the scan in the editor (ownScanName), or null. */
+  name: string | null
   capturedAt: number | null
   things: number | null
   /** Made from a video, photos or a tripod rather than a walk (0014), with how many pictures it gave and left out. */
   upload: { from: 'video' | 'photos', pictures: number | null, droppedBlurry: number } | null
   /** Whether there is something to look at in 3D: a scan made from pictures has nothing until the server has built it. */
   built: boolean
-  /** Whether it has a 3D file to download: once built, unless the server is done with it and made none (`scanFileNeverMade`). */
+  /** Whether the server has its 3D file to download (`scanFileReady`). A LingBot-Map cloud builds a video's scan before it has one. */
   file: boolean
 }
 
@@ -365,11 +368,12 @@ export function roomModel(input: {
   const scans = own.map((scan): RoomScan => ({
     scanId: scan.scanId,
     filename: scan.filename,
+    name: ownScanName(scan, { room: room.name, saved: nameSaved(world.editPatches, scan) }),
     capturedAt: capturedMs(scan),
     things: scan.detectionCount ?? null,
     upload: uploadOf(scan),
     built: scanBuilt(scan, world.jobs),
-    file: scanBuilt(scan, world.jobs) && !scanFileNeverMade(scan, world.jobs),
+    file: scanFileReady(scan, world.jobs),
   }))
   const leading = leadScan(own, world.jobs)
   const lead = scans.find((scan) => scan.scanId === leading?.scanId) ?? null
