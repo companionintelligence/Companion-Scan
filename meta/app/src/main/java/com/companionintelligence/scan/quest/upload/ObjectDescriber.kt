@@ -1,5 +1,6 @@
 package com.companionintelligence.scan.quest.upload
 
+import com.companionintelligence.scan.quest.auth.ScanSignInRequired
 import com.companionintelligence.scan.quest.auth.SentAs
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -35,9 +36,9 @@ internal class ObjectDescriber(authenticated: OkHttpClient) {
         // The server waits up to 75 s for its model (15 s to load, 60 s to answer).
         .readTimeout(90, TimeUnit.SECONDS).callTimeout(100, TimeUnit.SECONDS)
         .addInterceptor { chain ->
-            // SessionBearer omits the header once the walk's sign-in is gone, and then nothing is sent.
+            // Keep a final guard even if the supplied client lacks SessionBearer.
             val owner = chain.request().tag(SentAs::class.java)
-            if (owner?.signedIn() == true && chain.request().header("Authorization").isNullOrBlank()) throw SignInGone()
+            if (owner?.signedIn() == true && chain.request().header("Authorization").isNullOrBlank()) throw ScanSignInRequired()
             chain.proceed(chain.request())
         }.build()
 
@@ -53,7 +54,7 @@ internal class ObjectDescriber(authenticated: OkHttpClient) {
         return client.newCall(request).apply {
             enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) =
-                    done(if (e is SignInGone) SIGN_IN_ENDED else UNREACHABLE)
+                    done(if (e is ScanSignInRequired) SIGN_IN_ENDED else UNREACHABLE)
 
                 override fun onResponse(call: Call, response: Response) {
                     done(runCatching {
@@ -67,8 +68,6 @@ internal class ObjectDescriber(authenticated: OkHttpClient) {
             })
         }
     }
-
-    private class SignInGone : IOException("the walk's sign-in is gone")
 
     companion object {
         const val MAX_REPLY_BYTES = 65_536L
