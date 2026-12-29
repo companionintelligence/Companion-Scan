@@ -304,6 +304,7 @@ import { chooseNeighbour, createServerNeighbourMatch, footprintOf, scanInSentenc
 import { mountLineUpView, type LineUpAnswer, type LineUpHost, type LineUpView } from './line-up-view.ts'
 import { LINE_UP_NUDGE_M, matchIsBusy, matchLines, movedBy, movedTiles, noMatchText, planBounds, tilesMiddle, turnStep } from './line-up-model.ts'
 import { liveScanPlacementPatches } from '../world/scan-placement.ts'
+import { aboutScanName, ownScanName, shownScanName, type ScanNameAbout } from '../world/scan-name.ts'
 import type { NeighbourMatchAnswer } from '../world/neighbour-match.ts'
 import { followTheme } from '../ui/theme.ts'
 import { matrixOf } from './stitch-session'
@@ -3197,7 +3198,7 @@ function buildScanItem(scan: ScanManifest): HTMLElement {
 
 /** A scan's title and line in the list. Its things and whether it is lined up change while the editor is open. */
 function drawScanRow(item: HTMLElement, scan: ScanManifest, edits?: ResolvedEdits): void {
-  const words = scanRowWords(scan, inventoryItems(scan.scanId, edits).length, scanLinedUp(scan, world), Date.now())
+  const words = scanRowWords(scan, inventoryItems(scan.scanId, edits).length, scanLinedUp(scan, world), Date.now(), scanNameAbout(scan))
   for (const [part, text] of [['.scan-name', words.title], ['.scan-line', words.line]] as const) {
     const el = item.querySelector<HTMLElement>(part)
     if (el && el.textContent !== text) el.textContent = text
@@ -3396,19 +3397,41 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
     status.textContent = 'Could not read this scan\'s name and notes. Check the connection and try again.'
     return
   }
-  let kept: Pick<ScanDetailsAnswer, 'name' | 'notes' | 'revision'> = read
-  inputs.name.value = read.name
-  inputs.notes.value = read.notes ?? ''
+  let kept: Pick<ScanDetailsAnswer, 'name' | 'notes' | 'revision' | 'own'> = read
+  type Field = keyof typeof inputs
+  /** Whether this form saved a name for the scan, which the world the editor holds shows only once it is read again. */
+  let namedHere = false
+  /**
+   * Whether the name the server has is one a person saved: as the server says (`own`), else (a server older than that) as the
+   * world the editor holds has it, or once this form saved one.
+   */
+  const savedName = (details: Pick<ScanDetailsAnswer, 'own'>): boolean => {
+    if (details.own !== undefined) return details.own
+    const scan = world?.scans.find((one) => one.scanId === scanId)
+    return namedHere || (scan ? scanNameAbout(scan).saved === true : false)
+  }
+  /**
+   * What a field shows of what the server has. The name is the scan's own (ownScanName), as its page's title reads it, or
+   * nothing until one is typed: a session's id, a walk's file name or the room's name a scan from the phone was sent with
+   * is only what the scan is stored under. Done sends a field only when it differs from what it showed.
+   */
+  const shown = (field: Field, details: Pick<ScanDetailsAnswer, 'name' | 'notes' | 'own'>): string => {
+    if (field === 'notes') return details.notes ?? ''
+    const scan = world?.scans.find((one) => one.scanId === scanId)
+    if (!scan) return details.name
+    return ownScanName({ ...scan, name: details.name }, { ...scanNameAbout(scan), saved: savedName(details) }) ?? ''
+  }
+  inputs.name.value = shown('name', read)
+  inputs.notes.value = shown('notes', read)
   for (const control of [inputs.name, inputs.notes, done]) control.disabled = false
   status.textContent = ''
   inputs.name.focus()
 
-  type Field = keyof typeof inputs
   const typed = (field: Field): string => field === 'name' || inputs[field].value.trim() === '' ? inputs[field].value.trim() : inputs[field].value
   /** Takes what the server has now. A field nobody typed in shows it, so Done doesn't send the old words over it. */
   const take = (now: typeof kept): void => {
     for (const field of ['name', 'notes'] as const) {
-      if (typed(field) === (kept[field] ?? '')) inputs[field].value = now[field] ?? ''
+      if (typed(field) === shown(field, kept)) inputs[field].value = shown(field, now)
     }
     kept = now
   }
@@ -3432,7 +3455,7 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
   /** Saves one of the two and resolves with whether it is as the form has it. */
   const save = async (field: Field, again = true): Promise<boolean> => {
     const value = typed(field)
-    if (value === (kept[field] ?? '')) {
+    if (value === shown(field, kept)) {
       answered(field, null)
       return true
     }
@@ -3446,15 +3469,18 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
     }
     status.textContent = 'Saving…'
     const before = kept[field] ?? ''
+    // Undo of the first name a person saves puts back the name the scan was stored under, which wasn't one of its own.
+    const ownBefore = field === 'notes' || savedName(kept)
     const outcome = await saveScanField(slug, scanId, kept.revision, field, value)
     if (outcome.status === 'saved') {
       // Undo belongs to the Place on screen: a save answered after a switch to another one isn't put on its stack.
       if (world?.shareSlug === slug) {
         const saved = outcome.details[field]
-        objectUndo.putBack(field === 'name' ? UNDO_COPY.scanName : UNDO_COPY.scanNotes, () => putScanFieldBack(slug, scanId, field, before, saved))
+        objectUndo.putBack(field === 'name' ? UNDO_COPY.scanName : UNDO_COPY.scanNotes, () => putScanFieldBack(slug, scanId, field, before, saved, ownBefore))
         renderObjectUndo()
       }
       answered(field, null)
+      if (field === 'name') namedHere = true
       take(outcome.details)
       status.textContent = 'Saved.'
       // Something new typed over words that lost answers the question.
@@ -3498,7 +3524,7 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
     whose.hidden = true
     delete refused[field]
     if (keep === 'theirs') {
-      inputs[field].value = kept[field] ?? ''
+      inputs[field].value = shown(field, kept)
       status.textContent = ''
     } else queue(field)
     inputs[field].focus()
@@ -3510,9 +3536,12 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
   })
 }
 
-/** Saves a scan's name or its notes and shows what the server has now, also where somebody else's newer one stays. */
-async function saveScanField(slug: string, scanId: string, revision: number, field: 'name' | 'notes', value: string): Promise<ScanDetailsSaveOutcome> {
-  const change = field === 'name' ? { name: value } : { notes: value === '' ? null : value }
+/**
+ * Saves a scan's name or its notes and shows what the server has now, also where somebody else's newer one stays. `notOwn`
+ * sends the name as one no person gave the scan (`own: false`, nameSaved in src/world/scan-name.ts).
+ */
+async function saveScanField(slug: string, scanId: string, revision: number, field: 'name' | 'notes', value: string, notOwn = false): Promise<ScanDetailsSaveOutcome> {
+  const change = field === 'name' ? { name: value, ...(notOwn ? { own: false as const } : {}) } : { notes: value === '' ? null : value }
   const outcome = await savingSetting(() => saveScanDetails(slug, scanId, revision, change, scanGeoEnv()))
   const now = outcome.status === 'saved' ? outcome.details : outcome.status === 'conflict' ? outcome.current : null
   if (now && world?.shareSlug === slug) {
@@ -3525,13 +3554,15 @@ async function saveScanField(slug: string, scanId: string, revision: number, fie
 
 /**
  * Undo of a scan's name or notes: what was there before (`value`) is saved again, while the scan still has what this editor
- * saved (`saved`). Somebody else's change since is theirs, as it is for a thing (src/world/object-revert.ts).
+ * saved (`saved`). Somebody else's change since is theirs, as it is for a thing (src/world/object-revert.ts). `own` false
+ * puts back a name that wasn't one a person gave the scan, so it has none saved again and goes by its time where it did. A
+ * server that doesn't say whether a name is saved (no `own` in its answer) takes no `own` either and gets the name alone.
  */
-async function putScanFieldBack(slug: string, scanId: string, field: 'name' | 'notes', value: string, saved: string | null): Promise<string | null> {
+async function putScanFieldBack(slug: string, scanId: string, field: 'name' | 'notes', value: string, saved: string | null, own = true): Promise<string | null> {
   const now = await fetchScanDetails(slug, scanId, scanGeoEnv())
   if (!now) return ROOM_COPY.notSaved
   if ((now[field] ?? '') !== (saved ?? '')) return SETTING_CHANGED_SINCE
-  const outcome = await saveScanField(slug, scanId, now.revision, field, value)
+  const outcome = await saveScanField(slug, scanId, now.revision, field, value, !own && now.own !== undefined)
   if (outcome.status === 'conflict') return ROOM_COPY.notSaved
   if (outcome.status === 'invalid' || (outcome.status === 'failed' && refusedForGood(outcome.httpStatus))) return REFUSED_COPY
   if (outcome.status !== 'saved') return outcome.reason
@@ -4351,7 +4382,7 @@ function addAnchorMarker(
   // from its white counterpart, that gap is the residual, at room scale.
   if (!headingMarker) return
   for (const [name, point] of [['landmark', landmark], ['heading marker', headingMarker]] as const) {
-    const pin = buildAnchorPin(ANCHOR_ACTUAL_COLOR, `actual ${name} — ${scan.name || scan.scanId}`)
+    const pin = buildAnchorPin(ANCHOR_ACTUAL_COLOR, `actual ${name} — ${scanShownName(scan)}`)
     pin.position.set(point.x, point.y, point.z)
     pin.userData['scanId'] = scan.scanId
     root.add(pin)
@@ -7379,6 +7410,13 @@ function renderWorldPanel(): void {
 let registerProposals: RegisterProposals | null = null
 const registerProposalHost = {
   world: () => world,
+  // The card names a scan by the name a person gave it, also one given after the check. One with none goes by the name it
+  // is stored under now, a walk's own file name, so two walks of one room read apart where it compares them. An Undo of a
+  // first name given before the check takes that name off the card too.
+  scanName: (scanId: string) => {
+    const scan = world?.scans.find((one) => one.scanId === scanId)
+    return scan ? ownScanName(scan, scanNameAbout(scan)) ?? (scan.name || scan.filename) : null
+  },
   postPatch: async (body: Parameters<typeof postEditPatch>[0]) => {
     const gen = worldGen
     const scan = body.scanId && loadedScans.get(body.scanId)
@@ -7443,7 +7481,8 @@ function renderJobs(jobs: WorldJob[]): void {
   for (const job of jobs.slice(0, 8)) {
     const row = document.createElement('div')
     row.className = 'job-row'
-    const scanName = job.scanId ? world?.scans.find(scan => scan.scanId === job.scanId)?.name : null
+    const jobScan = job.scanId ? world?.scans.find(scan => scan.scanId === job.scanId) : undefined
+    const scanName = jobScan ? scanShownName(jobScan) : null
     row.innerHTML = jobRowMarkup(
       job,
       scanName,
@@ -7784,7 +7823,7 @@ function renderJobTypeHint(): void {
   const scan = selectedScanId ? world?.scans.find(candidate => candidate.scanId === selectedScanId) ?? null : null
   // Hidden while nothing is selected: the buttons then ask for a scan.
   for (const target of document.querySelectorAll<HTMLElement>('.job-target')) {
-    target.textContent = scan ? `Runs on the selected scan, ${scan.name || scan.scanId}.` : ''
+    target.textContent = scan ? `Runs on the selected scan, ${shownScanName(scan, scanNameAbout(scan))}.` : ''
     target.hidden = !scan
   }
   const select = document.getElementById('job-type') as HTMLSelectElement | null
@@ -7802,7 +7841,7 @@ function renderJobTypeHint(): void {
     hint.textContent = 'Runs for the whole Place.'
     hint.dataset['tone'] = 'plain'
   } else if (scan) {
-    hint.textContent = `Runs on the selected scan, ${scan.name || scan.scanId}.`
+    hint.textContent = `Runs on the selected scan, ${shownScanName(scan, scanNameAbout(scan))}.`
     hint.dataset['tone'] = 'plain'
   } else {
     hint.textContent = 'Needs a selected scan. Select one under Scans first.'
@@ -9629,7 +9668,10 @@ window.addEventListener('keydown', (event) => {
 
 /** The name of what the gizmo would move, for the Move banner. */
 function moveName(object: THREE.Object3D): string {
-  if (object.userData['scope'] === 'scan-root') return scanForObject(object)?.manifest.name || 'this scan'
+  if (object.userData['scope'] === 'scan-root') {
+    const scan = scanForObject(object)?.manifest
+    return scan ? scanShownName(scan) : 'this scan'
+  }
   return thingTitle(String(object.userData['label'] ?? '')) || 'this object'
 }
 
@@ -10376,12 +10418,12 @@ function initStitchTools(): void {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
-    // A scan as the Scans tab lists it (scanListTitle): a name of its own is quoted. A scan listed by its time is "the scan
-    // from today at 2:16".
+    // A scan as the Scans tab lists it (scanListTitle, with what tells its own name from its room's): a name of its own is
+    // quoted. A scan listed by its time is "the scan from today at 2:16".
     scanName: (scan) => {
       const now = Date.now()
       const at = Date.parse(scan.capturedAt ?? '')
-      return scanInSentence(scanListTitle(scan, now), Number.isFinite(at) ? scanWhen(at, now) : null)
+      return scanInSentence(scanListTitle(scan, now, scanNameAbout(scan)), Number.isFinite(at) ? scanWhen(at, now) : null)
     },
   }))
 }
@@ -10448,7 +10490,7 @@ function mountMacSplatPanel(): void {
       return {
         scanId: scan.scanId,
         sessionId: scan.sessionId,
-        name: scan.name,
+        name: scanShownName(scan),
         framesPath: `/worlds/${encodeURIComponent(world.shareSlug)}/frames/${encodeURIComponent(scan.scanId)}`,
         ...(scan.scaleKind ? { scaleKind: scan.scaleKind } : {}),
         // With sign-in off, the editor's token lets the send in when it is the owner's token of the scan's own world.
@@ -10577,7 +10619,8 @@ const photoInventory = createPhotoInventory({
   scans: () => [...inventoryFrames].flatMap(([scanId, frames]) => {
     const loaded = loadedScans.get(scanId)
     if (!loaded?.loaded || !scanRendered(loaded)) return []
-    return [{ scanId, sessionId: loaded.manifest.sessionId, name: loaded.manifest.name || loaded.manifest.filename, room: roomNameOf(loaded.manifest), root: loaded.root, frames }]
+    // The name a tag's "in ..." says it was seen in: the one the scan goes by, not a session's id it is stored under.
+    return [{ scanId, sessionId: loaded.manifest.sessionId, name: shownScanName(loaded.manifest, scanNameAbout(loaded.manifest)), room: roomNameOf(loaded.manifest), root: loaded.root, frames }]
   }),
   listedScans: () => (homePicked === null ? null : new Set((world?.scans ?? []).map((scan) => scan.scanId).filter(inRoomHere))),
   listShown: photosTabOpen,
@@ -10775,7 +10818,7 @@ function findRoomArea(): { areaId: string | null, name: string } | null {
   if (!scan) return null
   const areaId = scan.areaId ?? null
   const area = areaId ? currentProject?.areas?.find((candidate) => candidate.areaId === areaId) : undefined
-  return { areaId, name: area?.name || scan.name || scan.filename.replace(/\.glb$/, '') }
+  return { areaId, name: area?.name || scanShownName(scan) }
 }
 
 /** Draws the room's scans and no others: the others are switched off as the Scans list's checkbox does. */
@@ -11212,10 +11255,10 @@ function roomNameOf(scan: ScanManifest | null): string {
   return room ? homeViewRoom(room).name : HOME_COPY.noRoom
 }
 
-/** Its room's name, or its own when it is in no room. */
+/** Its room's name, or when it is in no room the name it goes by: its own, else when it was made (scanShownName). */
 function roomOrScan(scan: ScanManifest): string {
   const room = roomNameOf(scan)
-  return room === HOME_COPY.noRoom ? scan.name || scanTitle(scan) : room
+  return room === HOME_COPY.noRoom ? scanShownName(scan) : room
 }
 
 /** The scan's tiles where it is now, and the plan's turn: its tiles as read at the start, carried by the move. */
@@ -12762,10 +12805,28 @@ function photoPage(): PickedView | null {
   }
 }
 
-/** A scan by when it was made, as the phone lists them, or by its name when nothing says when. */
+/** A scan by the name a person gave it, else by when it was made, else by its file's name: the title its Scans row has. */
 function scanTitle(scan: ScanManifest): string {
   const at = Date.parse(scan.capturedAt ?? '')
-  return Number.isFinite(at) ? scanWhen(at, Date.now()) : scan.name || scan.filename
+  return ownScanName(scan, scanNameAbout(scan)) ?? (Number.isFinite(at) ? scanWhen(at, Date.now()) : scan.name || scan.filename)
+}
+
+/**
+ * What a scan is called where it is named away from its own page and its room's list (the job list, the Move banner, the
+ * Mac's splat panel, an anchor pin): its own name, else its room's, else when it was made, else what it is stored under
+ * (shownScanName).
+ */
+function scanShownName(scan: ScanManifest): string {
+  const at = Date.parse(scan.capturedAt ?? '')
+  return shownScanName(scan, scanNameAbout(scan), Number.isFinite(at) ? scanWhen(at, Date.now()) : null)
+}
+
+/**
+ * What tells whether a scan's name is its own (ownScanName). One is the name of the room it is in, as its Place has it:
+ * a scan sent from the phone's upload page or tripod is named after it. The other is whether a person saved the name.
+ */
+function scanNameAbout(scan: ScanManifest): ScanNameAbout {
+  return aboutScanName(scan, world?.editPatches, currentProject?.areas)
 }
 
 let closeWalk: (() => void) | undefined
@@ -12785,6 +12846,7 @@ async function reviewWalk(scanId:string, layer: WalkLayer) {
   closeWalk = openWalk({
     onClose: () => { closeWalk = undefined },
     scan, slug: project.shareSlug, jobs: project.jobs, walks: project.scans, current, file: fetchScanFile,
+    name: (walk, otherwise) => shownScanName(walk, scanNameAbout(walk), otherwise),
     api: (path, init) => fetch(withAccessToken(path), { ...init, redirect: 'error' }),
   },layer)
 }
@@ -12800,7 +12862,8 @@ function scanPage(): PickedView | null {
   // Another scan's name and notes don't stay open under this one.
   const open = document.querySelector<HTMLElement>('#scan-details-form .scan-details-form')
   if (open && open.dataset['scan'] !== scan.scanId) open.remove()
-  document.getElementById('scan-details-now')!.textContent = [scan.name || scan.filename, scan.notes].filter(Boolean).join('. ')
+  // The name a person gave it: a session id, a walk's file name or its room's name isn't one (ownScanName).
+  document.getElementById('scan-details-now')!.textContent = [ownScanName(scan, scanNameAbout(scan)), scan.notes].filter(Boolean).join('. ')
   drawScanRooms(scan)
   document.getElementById('review-walk')!.hidden=!!accessToken || scansRefused || !canReviewWalk(scan)
   document.getElementById('scan-line-up')!.hidden = !here
@@ -12819,7 +12882,7 @@ function scanPage(): PickedView | null {
       // Name and notes has them where they can be changed.
       ...(!canEdit() && scan.notes?.trim() ? [{ kind: 'text' as const, text: scan.notes.trim() }] : []),
       ...(stages ? makeParts({
-        rows: makeRows(stages, current.jobs, { scanId: scan.scanId, filename: scan.filename, capturedAt: null, things: null, upload: null, built: here, file: here && !scanFileNeverMade(scan, current.jobs) }, walkWithoutPhotos(scan)),
+        rows: makeRows(stages, current.jobs, { scanId: scan.scanId, filename: scan.filename, name: null, capturedAt: null, things: null, upload: null, built: here, file: here && !scanFileNeverMade(scan, current.jobs) }, walkWithoutPhotos(scan)),
         server: roomServerName(),
         canEdit: canEdit(),
         now: Date.now(),
@@ -13061,6 +13124,7 @@ function mountPickedPanel(): void {
     closeResults?.()
     closeResults = showScanResults({
       scan: chosen,
+      name: scanTitle(chosen),
       current: () => gen === worldGen && selectedScanId === chosen.scanId &&
         !!world?.scans.some(s => s.scanId === chosen.scanId && s.filename === chosen.filename && s.sessionId === chosen.sessionId),
       privateView: () => !accessToken && !scansRefused,
@@ -13460,7 +13524,7 @@ function mountRoomViewHost(): void {
     scans: () => [...roomScanIds].map((id) => world?.scans.find((scan) => scan.scanId === id))
       .filter((scan): scan is ScanManifest => Boolean(scan))
       .sort((a, b) => (Date.parse(b.capturedAt ?? '') || 0) - (Date.parse(a.capturedAt ?? '') || 0))
-      .map((scan) => ({ id: scan.scanId, when: scan.capturedAt ? seenWhen(Date.parse(scan.capturedAt), Date.now()) : scan.name || scan.scanId })),
+      .map((scan) => ({ id: scan.scanId, when: scan.capturedAt ? seenWhen(Date.parse(scan.capturedAt), Date.now()) : shownScanName(scan, scanNameAbout(scan)) })),
     shownScan: () => roomOneScan,
     showScan: (id) => {
       roomOneScan = id

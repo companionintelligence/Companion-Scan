@@ -315,6 +315,8 @@ test('Saves as names the room and the place and Send asks for the room when none
   const { request } = r.sends[0]!
   assert.equal(request.route, '/ingest-video')
   assert.deepEqual(request.files.map((one) => [one.field, one.name]), [['video', 'living-room.mp4']])
+  // The room's name goes with the scan, as it always did: a server names the scan by it (ownScanName sets it aside while
+  // the scan is in that room), so an older server and a scan moved out of the room still have it.
   assert.deepEqual(request.fields, { name: 'Living room', projectId: 'p-work', areaId: 'room-1' })
 })
 

@@ -99,8 +99,8 @@ test('every world the editor reads redraws the scan rows\' names and notes, so a
   const rows = new Map([['scan-a', { querySelector: (selector: string) => parts[selector] ?? null }]])
   const manifest: { name: string; notes?: string } = { name: 'kitchen', notes: 'old' }
   const world = { scans: [{ scanId: 'scan-a', name: 'Pantry' }] as Array<{ scanId: string; name: string; notes?: string }> }
-  const show = new Function('world', 'loadedScans', 'scanItems', 'inventoryItems', 'scanLinedUp', 'scanRowWords', `${source}\nreturn showWorldScanDetails`)(
-    world, new Map([['scan-a', { manifest }]]), rows, () => [], () => false, scanRowWords,
+  const show = new Function('world', 'loadedScans', 'scanItems', 'inventoryItems', 'scanLinedUp', 'scanRowWords', 'scanNameAbout', `${source}\nreturn showWorldScanDetails`)(
+    world, new Map([['scan-a', { manifest }]]), rows, () => [], () => false, scanRowWords, () => ({}),
   ) as () => void
 
   show()

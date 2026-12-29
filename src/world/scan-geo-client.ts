@@ -51,6 +51,11 @@ export interface ScanDetailsAnswer {
   revision: number
   name: string
   notes: string | null
+  /**
+   * Whether the name is one a person saved (nameSaved, src/world/scan-name.ts). Absent from a server older than it, which
+   * takes no `own` in a save either.
+   */
+  own?: boolean
 }
 
 export type ScanDetailsSaveOutcome =
@@ -115,7 +120,10 @@ function readDetails(body: unknown): ScanDetailsAnswer | null {
   if (!body || typeof body !== 'object') return null
   const d = body as Partial<ScanDetailsAnswer>
   if (typeof d.scanId !== 'string' || typeof d.filename !== 'string' || typeof d.revision !== 'number' || typeof d.name !== 'string') return null
-  return { scanId: d.scanId, filename: d.filename, revision: d.revision, name: d.name, notes: typeof d.notes === 'string' ? d.notes : null }
+  return {
+    scanId: d.scanId, filename: d.filename, revision: d.revision, name: d.name, notes: typeof d.notes === 'string' ? d.notes : null,
+    ...(typeof d.own === 'boolean' ? { own: d.own } : {}),
+  }
 }
 
 const offline = <T extends { status: 'failed'; reason: string; offline: boolean }>(): T =>
@@ -193,12 +201,15 @@ export async function fetchScanDetails(slug: string, scanId: string, env: ScanGe
   }
 }
 
-/** Saves a name, notes (null or empty clears them), or both, naming the revision the editor read. Never throws, never queues. */
+/**
+ * Saves a name, notes (null or empty clears them), or both, naming the revision the editor read. A name with `own: false` is
+ * not one a person gave the scan (Undo of its first name). Never throws, never queues.
+ */
 export async function saveScanDetails(
   slug: string,
   scanId: string,
   expectedRevision: number,
-  change: { name?: string; notes?: string | null },
+  change: { name?: string; notes?: string | null; own?: false },
   env: ScanGeoClientEnv,
 ): Promise<ScanDetailsSaveOutcome> {
   let response: Response

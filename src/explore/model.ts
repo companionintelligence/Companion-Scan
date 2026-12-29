@@ -1,6 +1,8 @@
 import type { MeasureUnit } from '../viewer/measure-area.ts'
 import type { FloorPlanUnits } from '../world/manifests.ts'
 import type { ScaleKind } from '../world/scale-mode.ts'
+import { aboutScanName, shownScanName } from '../world/scan-name.ts'
+import type { EditPatch, PlaceArea, ScanSource } from '../world/types.ts'
 import { apiUrl, apiCredentials } from '../shared/api-base.ts'
 import { roomSource, type RoomJob, type RoomSource } from './room-job.ts'
 import type { RoomModel } from './room-model.ts'
@@ -112,15 +114,19 @@ export async function readAtlas() {
 // plan in its own scan frame. A missing plan still gets a link to the editor.
 export async function listScans() {
   const worlds = await json<{ shareSlug: string; name: string; scanCount: number }[]>('/worlds', true)
+  // The Places' rooms, so a scan with no name of its own is called by its room (shownScanName). Unread, none is.
+  const places = await json<{ projectId: string; areas?: PlaceArea[] }[]>('/projects', true).catch(() => [])
+  const areasOf = new Map((Array.isArray(places) ? places : []).map((place) => [place.projectId, place.areas ?? null]))
   const result: Space[] = []
-  type Scan = { filename: string; scanId: string; capturedAt: string; name: string; scaleKind?: ScaleKind }
+  type Scan = { filename: string; scanId: string; capturedAt: string; name: string; scaleKind?: ScaleKind; areaId?: string | null; source?: ScanSource }
   for (const world of worlds.filter((w) => w.scanCount)) {
     const slug = world.shareSlug
-    const entry = await json<{ scans: Scan[]; jobs?: RoomJob[] }>(
+    const entry = await json<{ scans: Scan[]; jobs?: RoomJob[]; projectId?: string | null; editPatches?: EditPatch[] }>(
       '/worlds/' + encodeURIComponent(slug),
       true,
     ).catch(() => null)
     if (!entry) continue
+    const areas = entry.projectId ? areasOf.get(entry.projectId) ?? null : null
     for (const scan of entry.scans) {
       const plan = /^[^/\\]+\.glb$/i.test(scan.filename)
         ? await json<Plan>(
@@ -160,7 +166,7 @@ export async function listScans() {
         key: scan.scanId,
         slug,
         scanId: scan.scanId,
-        name: world.name + (entry.scans.length > 1 ? ' · ' + scan.name : ''),
+        name: world.name + (entry.scans.length > 1 ? ' · ' + shownScanName(scan, aboutScanName(scan, entry.editPatches, areas)) : ''),
         objects: plan?.objects?.length ?? 0,
         surfaces: plan?.walls?.length ?? 0,
         height: plan?.ceilingHeightM ?? 0,

@@ -50,6 +50,7 @@ import {
   type PlaceObject,
   placeObjects,
   scanLabel,
+  scansNamed,
   scanUnits,
   sessionUnitNotes,
   type ScanInput,
@@ -227,9 +228,9 @@ async function resolvePlace(source: PlaceSource, place: string | undefined): Pro
 }
 
 function scanSummaries(inputs: readonly ScanInput[]) {
-  return inputs.map(({ scan, meta, frameCount, photoTags }) => ({
+  return inputs.map(({ scan, meta, frameCount, photoTags, nameAbout }) => ({
     scan: scan.scanId,
-    name: scanLabel(scan),
+    name: scanLabel({ scan, nameAbout }),
     capturedAt: scan.capturedAt ?? null,
     device: typeof (meta['device'] as { model?: unknown } | undefined)?.model === 'string' ? oneLine((meta['device'] as { model: string }).model) : null,
     // The same test thing matching uses: only a scan measured in the Place frame can be compared with the others.
@@ -516,9 +517,10 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     if (typeof world === 'string') return refusal(world)
     const scans = await source.scans(world)
     const { objects } = placeObjects(world, scans)
-    // The scan asked for, matched as its frames are looked up: by its id, its file or its name. The object colours do not
-    // depend on it, so a scan that is none of this Place's leaves only the palette out, and the notes say why.
-    const named = scan ? scans.find((input) => input.scan.scanId === scan || input.scan.filename === scan || input.scan.name === scan || scanLabel(input.scan) === scan) ?? null : null
+    // The scan asked for, matched as its frames are looked up (scansNamed): by its id, its file or its name. The object
+    // colours do not depend on it, so a scan that is none of this Place's leaves only the palette out, and the notes say why.
+    const named = scan ? scansNamed(scans, scan)[0] ?? null : null
+    const several = !!scan && !named && scans.filter((input) => scanLabel(input) === scan).length > 1
     const palette = scan && !named ? null : await source.palette(world, scan)
     return answer(source, [world], {
       place: world.shareSlug,
@@ -536,8 +538,9 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       notes: [
         'framePalette is the share of pixels in the sampled camera frames. The upper part of a frame is mostly wall and ceiling and the lower part floor and furniture, but neither is measured per surface. Dim frames are brightened first; warm lamplight still tints colours towards brown and amber.',
         ...(palette ? [] : [
-          scan && !named ? `No scan "${scan}" is in this Place, so there is no frame palette: describe_place lists its scans.`
-            : named ? `No camera frames are kept for "${scanLabel(named.scan)}", so there is no frame palette.`
+          several ? `Several scans go by "${scan}", so there is no frame palette: ask for one by its id, as describe_place lists them.`
+            : scan && !named ? `No scan "${scan}" is in this Place, so there is no frame palette: describe_place lists its scans.`
+            : named ? `No camera frames are kept for "${scanLabel(named)}", so there is no frame palette.`
             : 'No camera frames are kept for this Place\'s scans, so there is no frame palette.',
         ]),
       ],
@@ -693,7 +696,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       scansSince: changes.scansSince.filter((scan) => newest.listed(scan.scan)),
       changes: shown.map(sharePosition),
       ...(more > 0 ? { truncated: more } : {}),
-      scansNotPlaced: notPlaced.filter((input) => newest.listed(input.scan.scanId)).map((input) => ({ scan: input.scan.scanId, name: scanLabel(input.scan) })),
+      scansNotPlaced: notPlaced.filter((input) => newest.listed(input.scan.scanId)).map((input) => ({ scan: input.scan.scanId, name: scanLabel(input) })),
       notes: [
         ...(since ? [] : ['No date was given, so these are the changes the newest placed scan showed.']),
         ...moreNote(more, skip + shown.length, 'changes'),

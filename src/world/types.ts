@@ -1474,8 +1474,10 @@ export interface EditPatch {
    * server/world/scan_details.ts, TAM-9): the name and notes a person gave the scan. A field left out is not changed, and a null
    * `notes` clears them. The log is the record: the row's `name` and `notes` are the patches folded in order
    * (`settleScanDetails`), so they travel with the scan's other patches when it changes Places (server/world/scan_carry.ts).
+   * `own: false` with a name says it is not one a person gave the scan: Undo of its first name puts back the name it was
+   * stored under, which is the scan's own no more than it was before (nameSaved, src/world/scan-name.ts).
    */
-  scanDetails?: { name?: string; notes?: string | null }
+  scanDetails?: { name?: string; notes?: string | null; own?: false }
   createdAt: string
 }
 

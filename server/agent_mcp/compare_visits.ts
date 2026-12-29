@@ -39,7 +39,7 @@ const result = z.object({
 const time = (input: ScanInput) => Date.parse(input.scan.capturedAt ?? '')
 const areaOf = (input: ScanInput) => input.scan.areaId ?? null
 const ref = (input: ScanInput) => ({
-  scan: input.scan.scanId, name: scanLabel(input.scan), area: areaOf(input), capturedAt: new Date(time(input)).toISOString(),
+  scan: input.scan.scanId, name: scanLabel(input), area: areaOf(input), capturedAt: new Date(time(input)).toISOString(),
 })
 const evidence = (observation: ThingObservation) => ({
   scan: observation.scanId, observation: observation.observationId, observedAt: observation.observedAt,

@@ -548,7 +548,8 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     const scans = view.model.scans
     if (!scans.length) return []
     const rows = scans.map((scan) => {
-      const more = h(doc, 'button', 'fp-bar-btn', { type: 'button', 'aria-haspopup': 'menu', 'aria-label': `More for the scan ${scan.capturedAt === null ? '' : scanWhen(scan.capturedAt, view.now)}`.trim() }, [
+      const when = scan.capturedAt === null ? null : scanWhen(scan.capturedAt, view.now)
+      const more = h(doc, 'button', 'fp-bar-btn', { type: 'button', 'aria-haspopup': 'menu', 'aria-label': `More for the scan ${scan.name ?? when ?? ''}`.trim() }, [
         iconEl(doc, 'ellipsis'),
         h(doc, 'span', 'fp-walk-more-word', { 'aria-hidden': 'true' }, [ROOM_COPY.more]),
       ])
@@ -564,8 +565,10 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
       const open = h(doc, 'button', 'fp-btn is-text', { type: 'button' }, [h(doc, 'span', 'fp-btn-label', {}, [ROOM_COPY.open])])
       open.addEventListener('click', () => handlers.openScan(scan.scanId))
       const lines = scan.upload ? uploadLines(scan.upload.from, scan.upload.pictures, scan.upload.droppedBlurry) : [scanLine(scan.things)].filter(Boolean)
+      // A scan with a name of its own goes by it, with when it was made in front of its first line, as the editor's Scans list has it.
+      if (scan.name && when) lines[0] = lines[0] ? `${when}. ${lines[0]}` : `${when}.`
       const row = fpRow(doc, {
-        title: scan.capturedAt === null ? ROOM_COPY.scans : scanWhen(scan.capturedAt, view.now),
+        title: scan.name ?? when ?? ROOM_COPY.scans,
         ...(lines[0] ? { secondary: lines[0] } : {}),
         // Open is the 3D view on the scan, which reads it from the server.
         trailing: { kind: 'control', element: h(doc, 'span', 'fp-room-scan-acts', {}, [...(scan.built && !view.offline ? [open] : []), more]) },

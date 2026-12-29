@@ -15,6 +15,7 @@ import { isHandPlaced } from '../world/scan-hand-placement.ts'
 import { invertAffine } from '../world/anchor-placement.ts'
 import { identityMatrix, transformPoint } from '../world/geo.ts'
 import { multiplyMat4 } from '../world/mat4.ts'
+import { nameSaved, ownScanName } from '../world/scan-name.ts'
 import type { Project, ReviewComment, ScanManifest, Vec3, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
 import { fromPictures, homeModel, leadScan, NO_ROOM_ID, scanBuilding, scanBuilt, scanFileNeverMade, scansInRoom, sizeKnown, type HomeRoom, type WaitingScan } from './home-model.ts'
 
@@ -100,6 +101,8 @@ export interface PlanThing {
 export interface RoomScan {
   scanId: string
   filename: string
+  /** The name a person gave the scan in the editor (ownScanName), or null. */
+  name: string | null
   capturedAt: number | null
   things: number | null
   /** Made from a video, photos or a tripod rather than a walk (0014), with how many pictures it gave and left out. */
@@ -365,6 +368,7 @@ export function roomModel(input: {
   const scans = own.map((scan): RoomScan => ({
     scanId: scan.scanId,
     filename: scan.filename,
+    name: ownScanName(scan, { room: room.name, saved: nameSaved(world.editPatches, scan) }),
     capturedAt: capturedMs(scan),
     things: scan.detectionCount ?? null,
     upload: uploadOf(scan),
