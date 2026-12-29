@@ -169,9 +169,9 @@ async function accountStateAfter(status: number): Promise<AccountState> {
     // The async function, from its line to the closing brace at column 0.
     source.slice(source.indexOf('\nasync function refreshAccountChip(') + 1, source.indexOf('\n}\n', source.indexOf('\nasync function refreshAccountChip(')) + 3),
   ].join('\n')) + '\nreturn { refresh: refreshAccountChip, state: () => accountState }'
-  // The account chip probes the optional pairing route on a 200 or 401.
-  // Stub it explicitly. A missing binding would land in the offline catch.
-  const ran = new Function('document', 'apiUrl', 'apiCredentials', 'fetch', 'location', 'pairingEnabled', 'isNativeShell', code)(
+  // The account chip probes the optional pairing route on a 200 or 401, and asks serverSignInOn first: null is a server
+  // too old to say, so whoami answers. Stub both explicitly. A missing binding would land in the offline catch.
+  const ran = new Function('document', 'apiUrl', 'apiCredentials', 'fetch', 'location', 'pairingEnabled', 'isNativeShell', 'serverSignInOn', code)(
     { getElementById: () => chip },
     (path: string) => path,
     () => 'same-origin',
@@ -179,6 +179,7 @@ async function accountStateAfter(status: number): Promise<AccountState> {
     { search: '' },
     async () => false,
     () => false,
+    async () => null,
   ) as { refresh(): Promise<void>, state(): AccountState }
   await ran.refresh()
   if (status === 200) assert.equal(chip.dataset.account, 'Ada')

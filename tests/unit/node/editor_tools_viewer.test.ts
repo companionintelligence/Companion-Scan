@@ -234,11 +234,12 @@ test('with sign-in off, More loses its way to the Account menu with the menu', a
     getElementById: (id: string) => (removed.includes(id) || id === 'editor-pair' ? null : element(id)),
     querySelector: (selector: string) => (selector === '#rest-menu [data-opens="account-menu"]' ? more : element(selector)),
   }
-  const refreshAccountChip = new Function('document', 'location', 'apiUrl', 'apiCredentials', 'fetch', 'isNativeShell', 'canEdit',
+  // serverSignInOn answers null for a server too old to say, so the chip asks whoami, which has no route here.
+  const refreshAccountChip = new Function('document', 'location', 'apiUrl', 'apiCredentials', 'fetch', 'isNativeShell', 'canEdit', 'serverSignInOn',
     `let accountState = 'unknown'
     ${viewerFunction('drawBarSignIn')}
     ${viewerFunction('refreshAccountChip')}return refreshAccountChip`,
-  )(document, { search: '' }, (path: string) => path, () => 'include', async () => ({ status: 404, ok: false }), () => false, () => true) as () => Promise<void>
+  )(document, { search: '' }, (path: string) => path, () => 'include', async () => ({ status: 404, ok: false }), () => false, () => true, async () => null) as () => Promise<void>
 
   await refreshAccountChip()
   assert.deepEqual(removed, ['account-chip', 'account-menu'])

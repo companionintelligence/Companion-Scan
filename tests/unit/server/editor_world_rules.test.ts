@@ -130,8 +130,11 @@ function fakeDocument(elements: FakeElement[]) {
 test('FN-064: viewer.html has no inline script left, and viewer.ts arranges the layout before anything else', async () => {
   const html = await fs.readFile(new URL('../../../viewer.html', import.meta.url), 'utf8')
   // editor-start.js marks the left panel for the first paint, before the page is drawn (docs/factory/31-editor-opening/0001).
-  // It is a file of its own because the desktop app's policy runs no inline script.
-  assertEquals([...html.matchAll(/<script\b[^>]*>/g)].map((match) => match[0]), ['<script src="/editor-start.js">', '<script type="module" src="/src/viewer/viewer.ts">'])
+  // It is a file of its own because the desktop app's policy runs no inline script. editor-entry.ts then opens either a
+  // private review or the editor itself, viewer.ts.
+  assertEquals([...html.matchAll(/<script\b[^>]*>/g)].map((match) => match[0]), ['<script src="/editor-start.js">', '<script type="module" src="/src/viewer/editor-entry.ts">'])
+  const entry = await fs.readFile(new URL('../../../src/viewer/editor-entry.ts', import.meta.url), 'utf8')
+  assert(entry.includes("import('./viewer.ts')"), 'the editor itself is still viewer.ts')
   const source = await fs.readFile(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
   const body = source.slice(source.lastIndexOf('\nimport '))
   assert(body.indexOf('arrangeEditorLayout(') < body.indexOf('registerPWA()'), 'the layout runs first')

@@ -6,6 +6,7 @@ import { loadingNotice, sceneFailureNotice } from '../../../src/explore/view-not
 test('the loading notice keeps each view name as written', () => {
   assert.equal(loadingNotice('room'), 'Loading 3D room…')
   assert.equal(loadingNotice('points'), 'Loading point cloud…')
+  assert.equal(loadingNotice('fusion'), 'Loading fused depth…')
   assert.equal(loadingNotice('bounds'), 'Loading measurements…')
   assert.equal(loadingNotice('video'), 'Loading NeRF tour…')
 })
