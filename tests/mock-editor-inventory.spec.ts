@@ -93,6 +93,7 @@ async function mockApi(page: Page): Promise<Captured> {
   const captured: Captured = { urls: [], posts: [] }
   let patches: unknown[] = [HIDE_PATCH]
   const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) })
+  const meshJobs: Record<string, unknown>[] = []
   await page.route('**/worlds/**', async (route) => {
     const request = route.request()
     captured.urls.push(request.url())
@@ -101,10 +102,14 @@ async function mockApi(page: Page): Promise<Captured> {
       const body = request.postDataJSON() as Record<string, unknown>
       captured.posts.push({ url: request.url(), authorization: request.headers()['authorization'] ?? null, body })
       if (path.endsWith('/jobs')) {
-        if (body.type === 'object-mesh') return route.fulfill(json({
-          ...body, jobId:'job-123-1234abcd', status:'completed', updatedAt:NOW,
-          artifacts:[{type:'object-mesh-glb',url:'/scans/scan-a.interactive/job-123-1234abcd.glb'}],
-        }, 202))
+        if (body.type === 'object-mesh') {
+          const completed = {
+            ...body, jobId:'job-123-1234abcd', status:'completed', updatedAt:NOW,
+            artifacts:[{type:'object-mesh-glb',url:'/scans/scan-a.interactive/job-123-1234abcd.glb'}],
+          }
+          meshJobs.unshift(completed)
+          return route.fulfill(json(completed, 202))
+        }
         return route.fulfill(json({ ...body, jobId: 'masks', status: 'completed', updatedAt: NOW,
           artifacts: [{ type: 'grounded-sam2-output' }] }, 202))
       }
@@ -114,7 +119,7 @@ async function mockApi(page: Page): Promise<Captured> {
       return
     }
     if (path.endsWith('/share')) return route.fulfill(json({ worldId: 'world-inventory', shareSlug: SLUG, links: {} }))
-    if (path.endsWith('/jobs')) return route.fulfill(json((worldFixture(patches) as { jobs: unknown[] }).jobs))
+    if (path.endsWith('/jobs')) return route.fulfill(json([...meshJobs, ...(worldFixture(patches) as { jobs: unknown[] }).jobs]))
     return route.fulfill(json(worldFixture(patches)))
   })
   // Every scan artifact is missing: a JSON 404, as the artifact routes answer a missing file. The panoptic sidecar is
@@ -736,6 +741,51 @@ test.describe('editor inventory fixes with a loaded world', () => {
     await page.selectOption('#mask-engine', 'grounded-sam2')
     await expect(prompt).toBeEnabled()
     await expect(prompt).toHaveValue('chair')
+  })
+
+  test('generated assets open for review separately and a swapped tag is refused', async ({ page }) => {
+    const { reviewMeshFixture } = await import('./support/review-mesh-fixture.ts')
+    const captured = await openEditor(page)
+    const objectId = 'rgbd-0123456789abcdef01234567'
+    await page.route('**/scans/scan-a/mesh-inputs*', route => route.fulfill({json:{
+      inputs:[{label:'cup', objectId, views:2, keyframe:'kf-00001.jpg'}], engines:['observed','sam-3d-objects'],
+    }}))
+    let same = true
+    let observed = false
+    await page.route('**/scans/scan-a.interactive/*.glb*', async route => route.fulfill({
+      contentType:'model/gltf-binary', body: await reviewMeshFixture({ objectId, observed, scanId: same ? 'scan-a' : 'scan-b' })
+    }))
+    await openScanPanel(page)
+    await page.locator('#queue-section > summary').click()
+    await page.selectOption('#job-type', 'object-mesh')
+    await expect(page.locator('#object-mesh-input')).toHaveValue(objectId)
+    await page.selectOption('#object-mesh-engine', 'sam-3d-objects')
+    await expect(page.locator('#object-mesh-note')).toContainText('physical scale is unknown')
+    await page.click('#btn-queue-job')
+    const review = page.getByRole('button',{ name:'Review object' })
+    const dialog = page.getByRole('dialog',{ name:'Review object' })
+    await review.click()
+    await expect(dialog).toContainText('Generated from one masked photo')
+    await expect(dialog).toContainText('Source frame 1 · 2 supporting views · 93% depth coverage')
+    await expect(dialog.locator('canvas')).toBeVisible()
+    await dialog.getByLabel('Object style').selectOption('wire')
+    await dialog.getByRole('button',{ name:'Close' }).click()
+    await expect(dialog).toHaveCount(0)
+    same = false
+    await review.click()
+    await expect(dialog).toContainText('Could not verify')
+    await expect(dialog.locator('canvas')).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'Close' }).click()
+    await expect(dialog).toHaveCount(0)
+    expect(captured.posts.length).toBe(1)
+    observed = same = true
+    await page.selectOption('#object-mesh-engine', 'observed')
+    await expect(page.locator('#object-mesh-note')).toContainText('scan coordinates')
+    await page.click('#btn-queue-job')
+    await review.first().click()
+    await expect(dialog).toContainText('Visible surface from one depth view')
+    await expect(dialog.locator('canvas')).toBeVisible()
+    expect(captured.posts.length).toBe(2)
   })
 
   test('one object goes to the selected mesh worker and returns a separate GLB', async ({ page }) => {

@@ -7289,9 +7289,26 @@ function renderJobs(jobs: WorldJob[]): void {
     }
     if (job.type === 'object-mesh' && !scansRefused) {
       const url = job.artifacts?.find(a => a.type === 'object-mesh-glb')?.url
-      if (url && /^\/scans\/[^/\\?#]+\.interactive\/job-\d+-[a-f0-9]{8}\.glb$/.test(url)) {
+      if (job.status === 'completed' && job.outcome !== 'skipped' && url && url.endsWith('/' + job.jobId + '.glb') &&
+          /^\/scans\/[^/\\?#]+\.interactive\/job-\d+-[a-f0-9]{8}\.glb$/.test(url)) {
         const link = document.createElement('a')
         link.href = signedHref(url, '')
+        const { engine, objectId } = job.payload ?? {}
+        const scanId = job.scanId
+        if (scanId && typeof objectId === 'string' && typeof engine === 'string' && Object.hasOwn(OBJECT_MESH_ENGINES, engine)) {
+          const inspect = document.createElement('button')
+          inspect.type = 'button'
+          inspect.className = 'ed-btn is-line'
+          inspect.textContent = 'Review object'
+          inspect.setAttribute('aria-haspopup', 'dialog')
+          inspect.onclick = async () => {
+            const { reviewObject } = await import('./object-review.ts')
+            if (inspect.isConnected && !scansRefused) {
+              void reviewObject(init => fetchScanFile(url, init), scanId, objectId, engine as ObjectMeshEngine)
+            }
+          }
+          row.querySelector('.viewer-job-row-main')?.appendChild(inspect)
+        }
         link.download = 'object.glb'
         link.textContent = 'Download object GLB'
         row.querySelector('.viewer-job-row-main')?.appendChild(link)
@@ -7521,8 +7538,13 @@ function loadMeshInputs(refresh = false): void {
     for (const item of data.inputs) {
       input.add(new Option(`${item.label} · ${item.views} view${item.views === 1 ? '' : 's'} · ${item.keyframe} · ${item.objectId.slice(-6)}`, item.objectId))
     }
-    note.textContent = input.length ? 'The GLB uses one view. Generated geometry needs scale and placement review.'
-      : 'Run object masks on a scan with registered depth, then refresh objects.'
+    const explain = () => {
+      note.textContent = !input.length ? 'Run object masks on a scan with registered depth, then refresh objects.'
+        : engine.value === 'observed' ? 'Export the visible surface from one depth view, in scan coordinates.'
+          : 'Generate a separate asset from one masked photo. Hidden sides are estimates and physical scale is unknown.'
+    }
+    engine.onchange = explain
+    explain()
   }).catch(() => { if (!signal.aborted) note.textContent = 'Could not load object masks. Check editor access and refresh.' })
 }
 

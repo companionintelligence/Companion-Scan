@@ -485,6 +485,7 @@ import { fileQuestSession, type FilingResult, type QuestDestination } from './wo
 import { createWorldHandOver, handOverAnswer } from './world/world_hand_over.ts'
 import { frameIdOf, type FrameMismatchBody, type HandOverReport, type ScanFrameCounts } from '../src/world/frame-generations.ts'
 import { composeWorldDocument, composeWorldExport, readScanGlb } from './world_export.ts'
+import { surfaceRefiner } from './register/open3d.ts'
 import { guardRegistrationPatch, type PlaceRegisterSfmHost, queuePlaceRegisterForScan, runPlaceRegisterJob } from './register/place_register.ts'
 import {
   answerNeighbourMatch,
@@ -6855,7 +6856,7 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
     }
 
     if (job.type === 'place-register') {
-      await _runPlaceRegisterJob(slug, jobId)
+      await _runPlaceRegisterJob(slug, jobId, signal)
       return
     }
 
@@ -8868,8 +8869,10 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
  * server/register/place_register.ts; this hands it this file's world and job plumbing.
  * The proposal is a job artifact. Nothing here moves a scan or sets its status.
  */
-function _runPlaceRegisterJob(slug: string, jobId: string): Promise<void> {
+function _runPlaceRegisterJob(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
+  const python = process.env.SCAN_OPEN3D_PYTHON
   return runPlaceRegisterJob({
+    refine: python ? surfaceRefiner(python, signal) : undefined,
     claim: claimJobScan,
     loadWorld,
     readScanGlbBytes: scanGlbBytesForExport,

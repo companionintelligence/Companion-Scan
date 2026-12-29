@@ -4,7 +4,7 @@ import { embeddedField } from './embedded.ts'
 import type { Anchor, Plan } from './model.ts'
 
 export const roomByteLimit = 96 * 1024 * 1024
-type Layer = 'room' | 'points' | 'bounds'
+type Layer = 'fusion' | 'room' | 'points' | 'bounds'
 export interface RoomModel {
   tracking?: Tracking
   scenes: Partial<Record<Layer, number>>
@@ -183,6 +183,10 @@ export function inspectRoom(file: ArrayBuffer): RoomModel {
     if (points > result.pointCount) {
       result.scenes.points = i
       result.pointCount = points
+    }
+    if (triangles && i !== defaults && record(scene.extras) && scene.extras.derived === 'open3d-tsdf-v1') {
+      result.scenes.fusion = i
+      continue
     }
     if (triangles && (i === defaults || (!anchors.length && result.scenes.room === undefined))) {
       result.scenes.room = i

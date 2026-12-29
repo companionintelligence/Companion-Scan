@@ -312,7 +312,7 @@ export function requestsPhotoMethod(payload: WorldJob['payload']): boolean {
 }
 
 /** Which method made a proposal. A patch that carries no method came from the wall match. */
-export type RegistrationMethod = 'scan-match' | 'sfm'
+export type RegistrationMethod = 'scan-match' | 'sfm' | 'open3d'
 
 /**
  * Why the photo method did not run. None of these is a failure and none says anything about the scans.
@@ -478,6 +478,8 @@ export const METHOD_AGREEMENT_BOUND = { translationM: 0.15, yawDeg: 2, sizeRatio
 
 /** Everything the editor needs to preview and apply one proposal. Stored as the job artifact's metadata. */
 export interface PlaceRegisterResult {
+  /** A bounded, optional correction to a proposed wall match. */
+  surfaceFit?: SurfaceFit
   /**
    * The wall match's best comparison: the highest-scoring proposal, or the highest-scoring refusal when there was none.
    * When the wall match could not run at all (no readable cloud, and the photo method was asked for) this is a refusal for
@@ -527,6 +529,51 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+export interface SurfaceFit {
+  delta: number[]
+  /** Median of the moving fitting voxels in the Place, after the wall correction. */
+  pivotXZ?: [number, number]
+  beforeM: number
+  residualM: number
+  overlap: number
+  samples: number
+}
+
+/** Revalidate both the worker response and stored proposals. Never let a
+ * refinement introduce tilt, shift the floor, change scale or rescue a refusal. */
+export function readSurfaceFit(value: unknown, seed: unknown): SurfaceFit | undefined {
+  if (!isRecord(value) || !isMatrix16(seed)) return
+  const { delta, beforeM, residualM, overlap, samples } = value
+  if (!isMatrix16(delta) || !isFiniteNumber(beforeM) || !isFiniteNumber(residualM)
+    || residualM < 0 || residualM > .035 || beforeM > .08 || beforeM - residualM < .0001
+    || !isFiniteNumber(overlap) || overlap < .45 || overlap > 1
+    || !isFiniteNumber(samples) || !Number.isSafeInteger(samples) || samples < 200 || samples > 500000) return
+  const rigid = (m: number[], maxMove: number, maxYaw: number, height: number) =>
+    Math.abs(m[0]**2 + m[8]**2 - 1) < 1e-6 && Math.abs(m[0] - m[10]) < 1e-6 && Math.abs(m[2] + m[8]) < 1e-6
+    && [1,3,4,6,7,9,11].every(i => m[i] === 0) && m[5] === 1 && m[15] === 1
+    && Math.abs(m[13]) <= height && Math.hypot(m[12], m[14]) <= maxMove
+    && Math.abs(Math.atan2(m[8], m[0])) <= maxYaw * Math.PI / 180
+  // Preserve the absolute 1 m ceiling even for an off-origin pivot. Older
+  // artifacts without a centre retain the original stricter translation check.
+  const combined = multiplyMat4(delta, seed)
+  const pivot = value['pivotXZ']
+  if (!rigid(delta, pivot === undefined ? .08 : 1, 2, 0) || !rigid(combined, 1, 10, .3)) return
+  const fit = { delta, beforeM, residualM, overlap, samples }
+  if (pivot === undefined) return fit
+  if (!Array.isArray(pivot) || pivot.length !== 2 || !isFiniteNumber(pivot[0]) || !isFiniteNumber(pivot[1])
+    || Math.max(Math.abs(pivot[0]), Math.abs(pivot[1])) > 1000) return
+  const [x, z] = pivot
+  const dx = (delta[0] - 1) * x + delta[8] * z + delta[12]
+  const dz = delta[2] * x + (delta[10] - 1) * z + delta[14]
+  // Compare the *same point* before the seed and after the refinement.
+  // The inverse of the seed's yaw is its transpose.
+  const sx = x - seed[12], sz = z - seed[14]
+  const originalX = seed[0] * sx + seed[2] * sz
+  const originalZ = seed[8] * sx + seed[10] * sz
+  if (Math.hypot(dx, dz) > .08 || Math.hypot(x + dx - originalX, z + dz - originalZ) > 1) return
+  return { ...fit, pivotXZ: [x, z] }
+}
+
 function readScanRef(value: unknown): PlaceRegisterScanRef | null {
   if (!isRecord(value)) return null
   const { scanId, filename, name, localToWorld } = value
@@ -571,6 +618,7 @@ export function readPlaceRegisterResult(job: Pick<WorldJob, 'type' | 'status' | 
 
   const comparisons = Array.isArray(metadata['comparisons']) ? metadata['comparisons'] as PlaceRegisterComparison[] : []
   const params = isRecord(metadata['params']) ? metadata['params'] as Record<string, number> : {}
+  const surfaceFit = readSurfaceFit(metadata['surfaceFit'], transform)
   const sfm = readSfmResult(metadata['sfm'])
   const agreement = readAgreement(metadata['agreement'])
   return {
@@ -581,6 +629,7 @@ export function readPlaceRegisterResult(job: Pick<WorldJob, 'type' | 'status' | 
     params,
     comparedAt: typeof metadata['comparedAt'] === 'string' ? metadata['comparedAt'] : '',
     elapsedMs: isFiniteNumber(metadata['elapsedMs']) ? metadata['elapsedMs'] : 0,
+    ...(surfaceFit ? { surfaceFit } : {}),
     ...(sfm ? { sfm } : {}),
     // A difference between two methods is only meaningful when both are there, and a record that says otherwise is not believed.
     ...(agreement && sfm?.status === 'proposed' && status === 'proposed' ? { agreement } : {}),
@@ -670,6 +719,13 @@ export interface MethodProposal {
 }
 
 export function methodProposal(result: PlaceRegisterResult, method: RegistrationMethod = 'scan-match'): MethodProposal | null {
+  if (method === 'open3d') {
+    const seed = result.proposal.transform
+    const fit = readSurfaceFit(result.surfaceFit, seed)
+    if (!fit || !seed || result.proposal.status !== 'proposed') return null
+    return { method, status: 'proposed', transform: multiplyMat4(fit.delta, seed),
+      score: fit.overlap, residualM: fit.residualM, reference: result.reference }
+  }
   if (method === 'scan-match') {
     const { proposal } = result
     return {
@@ -696,7 +752,7 @@ export function methodProposal(result: PlaceRegisterResult, method: Registration
 /** The methods of `result` that proposed a move, wall match first. */
 export function proposedMethods(result: PlaceRegisterResult): RegistrationMethod[] {
   const methods: RegistrationMethod[] = []
-  for (const method of ['scan-match', 'sfm'] as const) {
+  for (const method of ['scan-match', 'sfm', 'open3d'] as const) {
     if (methodProposal(result, method)?.status === 'proposed') methods.push(method)
   }
   return methods
@@ -746,7 +802,7 @@ export function buildRegisterPatch(
       jobId,
       score: proposal.score,
       residualM: proposal.residualM,
-      ...(method === 'sfm' ? { method } : {}),
+      ...(method !== 'scan-match' ? { method } : {}),
     },
   }
 }

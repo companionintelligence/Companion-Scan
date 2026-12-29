@@ -297,8 +297,10 @@ explain its next action without exposing a token. Extend the
   move per scan and corrects no drift inside a scan.
 - **Multi-scan align + merge UX** — G22 put a pairwise proposal in the editor (Match to
   neighbour: an unsaved move with its fit, Accept or Discard) and gave `align-scan` a
-  runner that queues a check per unplaced scan; merging and the Open3D refiner are
-  still to do.
+  runner that queues a check per unplaced scan. The optional
+  [Open3D refinement and depth layer](pipelines/open3d.md) add a third preview
+  and a separate fused surface for review. Test ambiguous and repeated rooms
+  on independent walks before considering automatic merges.
 - **Capture evidence for assistants** — publish typed quality signals with the
   existing scan summary, then expose a read-only view of the capture, jobs and
   reconstruction evidence. See the [capture and editor integration plan](product/CAPTURE_ENGINE_INTEGRATIONS.md).
