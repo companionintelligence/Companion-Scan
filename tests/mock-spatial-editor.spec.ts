@@ -486,6 +486,63 @@ test.describe('Spatial authoring', () => {
     await expect(page.locator('#sa-message')).toContainText('raw camera access')
     expect(requests).toEqual([['hit-test'],['camera-access']])
   })
+
+  test('Publish to Memory is the owner\'s: anyone else sees it greyed with why beside it and is asked nothing', async ({ page }) => {
+    const world = worldFixture(await mockPlace(page, LINKS), LINKS) as unknown as WorldProject
+    const graph = buildSceneGraph(world, [{ scanId: SCAN_ID, label: 'desk', objectId: 'obj-0', scanPosition: { x: 0, y: 0, z: 0 } }])
+    // What the server says of this person: their role in the Place (`GET /worlds/:slug/share`) and whether sign-in is on.
+    let role = 'editor'
+    let signIn = true
+    const asked: string[] = []
+    const sent: string[] = []
+    page.on('dialog', (dialog) => {
+      asked.push(dialog.message())
+      void dialog.dismiss()
+    })
+    await page.route('**/authenticate/whoami', (route) => signIn
+      ? route.fulfill({ json: { email: 'second@example.com', name: 'Second' } })
+      : route.fulfill({ status: 404, json: {} }))
+    await page.route(/\/worlds\/default\/share(\?.*)?$/, (route) => route.fulfill({ json: { worldId: WORLD_ID, shareSlug: WORLD_SLUG, role, links: LINKS } }))
+    await page.route(/\/worlds\/default\/scene-graph(\?.*)?$/, (route) => route.fulfill({ json: graph }))
+    await page.route(/\/worlds\/default\/scene-graph\/publish(\?.*)?$/, (route) => {
+      sent.push(route.request().method())
+      return route.fulfill({ status: 503, json: { error: 'Connect Companion Memory on the Hub first.' } })
+    })
+    const publish = page.locator('#sa-publish')
+    const note = page.locator('#sa-publish-note')
+
+    // An editor on a server with sign-in on.
+    await openEditor(page)
+    await openAuthoring(page)
+    await expect(page.locator('#sa-object option')).toHaveCount(1)
+    await expect(publish).toBeVisible()
+    await expect(publish).toBeDisabled()
+    await expect(note).toBeVisible()
+    await expect(note).toHaveText("Only the Place's owner can publish it to Memory.")
+    await publish.click({ force: true })
+    await page.waitForTimeout(500)
+    expect([asked, sent]).toEqual([[], []])
+
+    // With sign-in off nobody can sign in to be the owner. The line says what the publish route would.
+    signIn = false
+    await openEditor(page)
+    await openAuthoring(page)
+    await expect(publish).toBeDisabled()
+    await expect(note).toHaveText('Publishing needs sign-in, which is off on this server.')
+
+    // The owner is offered it and asked first, as before.
+    role = 'owner'
+    signIn = true
+    await openEditor(page)
+    await openAuthoring(page)
+    await expect(page.locator('#sa-object option')).toHaveCount(1)
+    await expect(publish).toBeEnabled()
+    await expect(note).toBeHidden()
+    await publish.click()
+    await expect.poll(() => asked.length).toBe(1)
+    expect(asked[0]).toContain('Publish this Place to the Hub’s connected Memory account?')
+    expect(sent).toEqual([])
+  })
   for (const [engine, name] of [['grounded-sam2', 'Grounded SAM 2'], ['rf-detr-seg-small', 'RF-DETR-Seg Small'], ['eomt-small-coco', 'EoMT Small']] as const)
   test(`${name} source frames use only the scan session and verified pixels, then clear on selection`, async ({ page }) => {
     const world = worldFixture(await mockPlace(page, LINKS), LINKS) as unknown as WorldProject

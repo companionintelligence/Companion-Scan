@@ -21,6 +21,8 @@ import type { SceneVpsConfig } from './scene-vps.ts'
 interface ScenePanelOptions {
   world: () => WorldProject | null
   ownerLink: () => boolean
+  /** Why Publish to Memory isn't this page's to press, or null when it is (`publishRefusal` in ./place-role.ts). */
+  publishRefusal: () => string | null
   url: (path: string) => string
   focus: (position: Vec3) => void
   visible: (scanId: string) => boolean
@@ -121,6 +123,17 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
   const message = (text: string, error = false) => {
     at('message').textContent = text
     at('message').dataset.error = String(error)
+  }
+  /**
+   * Publish to Memory is the Place owner's. Anyone else sees it greyed, with why beside it, so they aren't asked to
+   * confirm a publish the server refuses. The owner's button and question are as they were.
+   */
+  const drawPublish = () => {
+    const why = options.publishRefusal()
+    button('publish').disabled = why !== null
+    at('publish-note').textContent = why ?? ''
+    at('publish-note').hidden = why === null
+    return why
   }
   const endpoint = () => options.url('/worlds/' + encodeURIComponent(slug) + '/scene-graph')
   const textOf = (node: SceneGraphNode, i: number) => '#' + (i + 1) + ' ' + node.label
@@ -660,6 +673,7 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
     if (n && !n.stale) options.focus(n.position)
   }
   button('publish').onclick = async () => {
+    if (drawPublish() !== null) return
     if (saving || !graph || outdated) return message('Refresh the Place before publishing.', true)
     if (drafts.size) return message('Save or discard your drafts before publishing.', true)
     if (!window.confirm('Publish this Place to the Hub’s connected Memory account? This includes reviewed objects, available coordinates, evidence references and retained Quest sightings. Existing recipients see the new revision. No images are sent.')) return
@@ -786,6 +800,8 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
     if (preview) void send({ op: 'annotate', id: selectedId, ...preview })
   }
   panel.ontoggle = () => {
+    // Opened, it says what the page knows by now: the share route's role and whether sign-in is off.
+    drawPublish()
     if (open()) void refresh()
     else closeSource?.()
     draw()
@@ -825,13 +841,18 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
     if (!document.hidden) void refresh()
   })
 
+  drawPublish()
+
   return {
     reset,
     frame,
     unsaved,
     open,
+    /** Draws Publish to Memory again, once the page knows who it is for in this Place. */
+    drawPublish,
     loaded(world: WorldProject) {
       slug = world.shareSlug
+      drawPublish()
       if (world.sceneGraphSummary?.annotations || open()) void refresh(true)
     },
     tab(things: boolean) {

@@ -96,13 +96,13 @@ test('sign-in off and WORLD_STRICT_AUTH=1: a request with no token is refused as
   } finally { await server.stop() }
 })
 
-test('sign-in on: an account that is not the owner is refused as before, with no word of sign-in being off', async () => {
+test('sign-in on: an account that is not the owner is told only the owner can publish, with no word of sign-in being off', async () => {
   const other = 'second@example.com'
   const server = await startServer({ ...SIGN_IN_ON, PORTAL_OIDC_ALLOWED_EMAILS: `${TEST_EMAIL},${other}` })
   try {
     await defaultWorldTokens(server)
     const editor = await server.post(PUBLISH, {}, { bearer: await companionSession(other) })
-    assert.deepEqual([editor.status, editor.json()], [403, { error: 'owner capability required', role: 'editor' }], editor.text)
+    assert.deepEqual([editor.status, editor.json()], [403, { error: "Only the Place's owner can publish it to Memory.", role: 'editor' }], editor.text)
   } finally { await server.stop() }
 })
 
