@@ -899,11 +899,39 @@ let worldGen = 0
 let companionLoaded = -1
 let scanDeletionRevision = 0
 let companionSession: ReturnType<typeof captureSession> | undefined
+let roomGuide: ReturnType<typeof import('./guide/editor.ts').openEditorGuide> | undefined
+const guideButton = document.getElementById('scan-room-guide') as HTMLButtonElement
+function closeRoomGuide() {
+  roomGuide?.dispose()
+  roomGuide = undefined
+  guideButton?.setAttribute('aria-pressed','false')
+}
+function guideAvailable(){
+  return !!world && !!scene && canEdit() && companionLoaded === worldGen && !!companionSession?.current() && !worldLoadFailed
+}
+guideButton?.addEventListener('click',async()=>{
+  if(roomGuide) return closeRoomGuide()
+  if(!guideAvailable()) return
+  const gen=worldGen
+  const current=()=>gen===worldGen && guideAvailable()
+  guideButton.disabled=true
+  try {
+    const {openEditorGuide}=await import('./guide/editor.ts')
+    if(!current())return
+    roomGuide=openEditorGuide({camera, current, exit:closeRoomGuide, target:()=>controls.target, updateCamera:()=>controls.update(),
+      scans:()=>shownScans().filter(s=>loadedScans.get(s.scanId)?.root.visible).map(s=>s.name)})
+    guideButton.setAttribute('aria-pressed','true')
+  } catch {say({message:'Could not load the guide. Try again when connected.',kind:'info'})}
+  finally{guideButton.disabled=false}
+})
+window.addEventListener('pagehide',closeRoomGuide)
 let editorCompanion: ReturnType<typeof mountSceneCompanion> | undefined
 let visitMemory: ReturnType<typeof mountVisitMemory> | undefined
 function refreshCompanion() {
   const host = document.getElementById('editor-companion')
   if (host) host.hidden = !canEdit() || companionLoaded !== worldGen
+  if(guideButton) guideButton.hidden=!guideAvailable()
+  if(roomGuide && !guideAvailable())closeRoomGuide()
   editorCompanion?.refresh()
   visitMemory?.refresh()
 }
@@ -1658,7 +1686,8 @@ function startRenderLoop(): void {
       mapPlane.frame()
       // Plan's walls stay on a scan that is being moved or lined up.
       if (planOn) planView.frame()
-      renderer.render(scene, camera)
+      roomGuide?.draw(scene,now)
+      try { renderer.render(scene, camera) } finally { roomGuide?.after() }
       // Sample layout together, before writing any label positions. The scale
       // bar otherwise forces layout again while choosing a measurement.
       const width = viewport.clientWidth, height = viewport.clientHeight
@@ -1984,6 +2013,7 @@ function isLabelVisible(label: Label3D): boolean {
 // ─── World loading ───────────────────────────────────────────────────────────
 
 async function loadWorldProject(): Promise<void> {
+  closeRoomGuide()
   const gen = ++worldGen
   editorCompanion?.close()
   refreshCompanion()

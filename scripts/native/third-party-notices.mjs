@@ -475,6 +475,12 @@ function addVendored(notices, shell, targets, engineBundled) {
     licence: 'MIT',
     source: 'https://www.nayuki.io/page/qr-code-generator-library',
   }, [qrHeader])
+  notices.add({
+    group: 'vendored',
+    name: 'Microsoft Rocketbox guides and animations in guides/ (Oscar, June and Iris)',
+    licence: 'MIT',
+    source: 'https://github.com/microsoft/Microsoft-Rocketbox',
+  }, [readFileSync(join(ROOT, 'public', 'guides', 'LICENSE.txt'), 'utf8').replace(/\r\n/g, '\n').trim()])
   // The typeface every page sets its text in, served as fonts/ with its licence beside it, and the icons of the
   // redesigned screens, whose geometry src/ui/icons.ts copies from Lucide.
   notices.add({

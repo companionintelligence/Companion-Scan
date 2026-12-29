@@ -631,6 +631,15 @@ function bundleReport(file: string) {
 }
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      // The recognizer's ORT version differs from the inference worker's /ort/ pair.
+      'scan-whisper': path.resolve('node_modules/@huggingface/transformers/dist'),
+      // Vite emits workers even for a runtime-disabled dynamic import. Keep
+      // the downloadable engines and their dependencies out of store bundles.
+      ...(process.env.VITE_DISABLE_PWA ? { './voice/models.ts': path.resolve('src/agents/voice/models.native.ts') } : {}),
+    },
+  },
   plugins: [
     // These dynamically loaded files never appear in the JS module graph.
     {

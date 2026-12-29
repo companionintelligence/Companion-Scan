@@ -1,0 +1,85 @@
+// Fallback for a browser with no WebGL2. Same data separation and same guide poses.
+import { GuideMouth, type GuideName, type GuideActor } from '../guide-actor.ts'
+import { el } from './dom.ts'
+import type { Plan } from './guideChannel.ts'
+import type { Visit } from './spatialVisits.ts'
+
+export function flatView(viewport: HTMLElement) {
+  const body = el('div', 'sg-flat'),
+    face = el('div', 'sg-face')
+  const picture = el('canvas')
+  picture.width = picture.height = 700
+  picture.setAttribute('aria-label', 'Top view of the selected scan')
+  const c = picture.getContext('2d')
+  body.append(face, picture)
+  viewport.prepend(body)
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  const mouth = new GuideMouth()
+  let active: GuideName | undefined,
+    prev = -1
+  function frame(guide: GuideName, now: number, state: Parameters<GuideActor['update']>[2]) {
+    if (active !== guide) {
+      face.style.backgroundImage = 'url("/guides/' + guide + '.webp")'
+      active = guide
+    }
+    const blink = !reduced.matches && now % 4600 < 110
+    let tile = state.listening ? (blink ? 18 : 17) : state.thinking ? 19 : blink ? 16 : 0
+    const levels = mouth.sample(state.audio, now, guide)
+    if (state.audio) {
+      const high = Math.max(...levels)
+      tile = high > 0.12 ? levels.indexOf(high) : 0
+    }
+    if (prev !== tile) {
+      face.style.backgroundPosition = (tile % 5) * 25 + '% ' + (Math.floor(tile / 5) * 100) / 3 + '%'
+      prev = tile
+    }
+  }
+  function show(visit: Visit, plan: Plan | undefined, focus: string | null) {
+    if (!c) return
+    c.clearRect(0, 0, 700, 700)
+    const marks = visit.objects.filter((o) => o.confirmed && o.positionM)
+    const coords = plan ? plan.outlines.flat() : marks.map((o) => [o.positionM![0], o.positionM![2]])
+    if (!coords.length) return
+    const range = (i: number) => {
+      const values = coords.map((p) => p[i])
+      const min = Math.min(...values),
+        max = Math.max(...values)
+      return { mid: (min + max) / 2, size: max - min }
+    }
+    const x = range(0),
+      z = range(1)
+    const scale = 600 / Math.max(x.size, z.size, 1)
+    const left = (v: number) => 350 + (v - x.mid) * scale,
+      top = (v: number) => 350 + (v - z.mid) * scale
+    c.lineWidth = 8
+    if (plan) {
+      c.fillStyle = '#255560'
+      c.strokeStyle = '#75f9d4'
+      for (const path of plan.outlines) {
+        c.beginPath()
+        for (const [a, b] of path) c.lineTo(left(a), top(b))
+        c.closePath()
+        c.fill()
+        c.stroke()
+      }
+      for (const segments of [plan.walls, plan.openings]) {
+        c.strokeStyle = segments === plan.walls ? '#92c7de' : '#ffbc71'
+        c.lineWidth = 14
+        for (const [a, b, d, e] of segments) {
+          c.beginPath()
+          c.moveTo(left(a), top(b))
+          c.lineTo(left(d), top(e))
+          c.stroke()
+        }
+      }
+    } else
+      for (const m of marks) {
+        const [a, , b] = m.positionM!
+        c.fillStyle = m.objectId === focus ? '#ffbc71' : '#75f9d4'
+        c.beginPath()
+        c.arc(left(a), top(b), 16, 0, 2 * Math.PI)
+        c.fill()
+      }
+  }
+  return { show, frame }
+}

@@ -216,6 +216,7 @@
     "test:eval-rooms": "node --experimental-strip-types --no-warnings --test tests/unit/node/eval_rooms_*.test.ts"
   },
   "dependencies": {
+    "@diffusionstudio/vits-web": "1.0.3",
     "@gltf-transform/core": "^4.4.0",
     "@gltf-transform/extensions": "^4.4.0",
     "@gltf-transform/functions": "^4.4.0",
