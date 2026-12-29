@@ -48,9 +48,11 @@ class TerrainReview(unittest.TestCase):
             self.assertIsNone(_clipped_stump(photo('target', dict(self.edge, **change)), []))
 
     def test_original_witnesses_must_be_distinct_agree_and_match_the_image(self):
-        def votes(sources):
-            with patch('mask_recovery._alignment', return_value=(np.eye(3), None)):
+        def votes(sources, changed=True):
+            with patch('mask_recovery._alignment', return_value=(np.eye(3), None)), \
+                    patch('mask_recovery._changed_view', return_value=changed):
                 return _terrain_witnesses(self.target, self.edge, (self.gray,), sources, self.cv2)
+        self.assertFalse(votes(self.sources, changed=False))
         self.assertEqual(len(votes(self.sources)), 2)
         self.assertFalse(votes([self.sources[0]] * 2))
         self.assertFalse(votes([self.sources[0], (photo('target', self.trunk), (self.gray,))]))
@@ -63,6 +65,7 @@ class TerrainReview(unittest.TestCase):
 
     def check(self, tracks=True):
         with patch('mask_recovery._alignment', return_value=(np.eye(3), None)), \
+                patch('mask_recovery._changed_view', return_value=True), \
                 patch('mask_recovery._local_tracks', return_value=tracks):
             _verify_terrain(self.target, b'target', (self.gray,), self.sources,
                             ['tree stump', 'tree trunk', 'forest path'], [], lambda f: f['file'].encode(),
@@ -89,3 +92,27 @@ class TerrainReview(unittest.TestCase):
             self.model.side_effect = [(320, 200, [m]) for m in (self.correct, middle, last)]
             self.check()
             self.assertEqual(self.target['instances'], [self.edge])
+
+    def test_moss_requires_green_pixels_and_keeps_the_bush_separate(self):
+        cv2 = self.cv2
+        rock = instance("rock", 60, 100, 160, 90)
+        shrub = instance("bush", 70, 125, 40, 40)
+        mask = instance("moss", 60, 100, 160, 90)
+        votes = [("rock", source, np.eye(3), self.gray) for source, _ in self.sources]
+        support = bitmap(mask).copy()
+        support[100:108, :] = False
+        for colour, accepted in [([70, 140, 120], True), ([90, 90, 90], False)]:
+            image = np.full((200, 320, 3), colour, np.uint8)
+            raw = cv2.imencode(".png", image)[1].tobytes()
+            target = photo("target", self.edge, rock, shrub)
+            with patch("mask_recovery._terrain_witnesses", return_value=votes), \
+                    patch("mask_recovery._terrain_projection", return_value=(support, .44, True)):
+                _verify_terrain(target, raw, (self.gray,), [], ["moss"], [], None, None,
+                                Mock(return_value=(320, 200, [mask])), encode_instance, .3, cv2)
+            result, old_rock, old_shrub = target["instances"]
+            self.assertEqual([old_rock, old_shrub], [rock, shrub])
+            if accepted:
+                self.assertEqual(result["label"], "moss")
+                self.assertTrue(np.array_equal(bitmap(result), support & ~bitmap(shrub)))
+            else:
+                self.assertEqual(result, self.edge)

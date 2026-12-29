@@ -140,6 +140,36 @@ Detector calls rose from 578 to 586 and follow-up SAM batches from 83
 to 98. Initial detection used 521 calls in each run. Heavy concurrent
 work on the Mac prevents a useful latency comparison.
 
+## Checking a disputed edge detection
+
+A cropped stump at the edge of a forest photo can be a standing trunk or
+a rock. The [terrain check](../../scripts/mask_recovery.py) considers only
+a single weak stump outside the requested focus. It preserves reviewed
+detections and refuses to replace a confirmed object.
+
+Two different source photos must contradict the same fragment. The
+registration needs a change of view, local image agreement and matching
+dimensions. Fresh detections on those original images then propose a
+replacement. The target photo must independently support that shape under
+SAM. For moss, only green pixels shared by all three views and outside
+other vegetation survive. The replacement records its witnesses and the
+previous label, score and bounds. It consumes the contested slot within the
+12-mask limit. A registered mask cannot supply a new independent vote.
+See the [positive and refusal cases](../../tests/unit/python/test_terrain_review.py).
+
+The combined replay matched **594 of 600** fixed points across 220 views,
+including the downward stump and upward moss checks. It retained all 580
+previous hits and found 174 of 176 landmark groups. Fifteen negative
+checks remained clear. Mean IoU held at 0.8549 on nine outlines. The run
+used 590 detector calls and 100 follow-up SAM batches. Use the
+[paired scorer](../../tests/support/compare_field_recovery.py) to compare
+the same photos and reference points.
+
+Six checks still failed. Four marks called a cardboard box a crate,
+one window mark fell on a curtain and the café chair point sat two pixels
+outside the mask. The score keeps the original references. The small
+set of known scenes does not measure behavior in new rooms.
+
 ## Vegetation replay
 
 From `81863b23` to `075c9caa`, matched landmark checks rose from 557 to

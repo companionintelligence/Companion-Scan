@@ -959,6 +959,13 @@ def _packed(items):
     return packed
 
 
+def _changed_view(h, size):
+    """An exposure variant by itself cannot settle a disputed label."""
+    center = np.array([size[0] / 2, size[1] / 2, 1.])
+    dest = h @ center
+    return abs(dest[2]) > 1e-6 and np.linalg.norm(dest[:2] / dest[2] - center[:2]) > .02 * min(size)
+
+
 def _resolve_shape(frame, gray, candidates, cv2):
     """Resolve a generic shape only on agreement of two other photographs.
 
@@ -988,9 +995,7 @@ def _resolve_shape(frame, gray, candidates, cv2):
                 continue
             # Two recompressions or exposure variants alone cannot settle
             # a label. Require an actual viewpoint change in the registration.
-            center = np.array([size[0] / 2, size[1] / 2, 1.])
-            dest = h @ center
-            if abs(dest[2]) > 1e-6 and np.linalg.norm(dest[:2] / dest[2] - center[:2]) > .02 * min(size):
+            if _changed_view(h, size):
                 moved = True
             votes.setdefault(other["label"], {})[source["sha256"]] = (source["file"], other["detectorScore"])
         if not moved or len(votes) != 1:
@@ -1285,8 +1290,12 @@ def _terrain_witnesses(frame, local, target, sources, cv2):
                 continue
             if item["label"] == "tree stump" or any(item["label"] != v[0] for v in votes.values()):
                 return []
-            votes[key] = (item["label"], photo, h, aligned)
-    return list(votes.values())[:2] if len(votes) >= 2 else []
+            # Keep looking for contradictory votes, retaining at most two images.
+            if len(votes) < 2:
+                votes[key] = (item["label"], photo, h, aligned)
+    if len(votes) != 2 or not any(_changed_view(vote[2], shape) for vote in votes.values()):
+        return []
+    return list(votes.values())
 
 
 def _correlated(a, b, pixels):
@@ -1298,11 +1307,12 @@ def _terrain_projection(witness, target, label, labels, checked, detail, segment
     """Independently detect on the source JPEG. A propagated mask can never seed a prompt."""
     _, source, h, aligned = witness
     shape = (source["width"], source["height"])
-    crops = _ground_crop(labels, source["instances"], *shape, staged=True)
+    crops = [region for region in _ground_crop(labels, source["instances"], *shape, staged=True)
+             if label in region[1].values()]
+    if not crops:
+        return
     raw = checked(source)
     for region in crops:
-        if label not in region[1].values():
-            continue
         candidates = [p for p in detail(raw, source["file"], region)
                       if p["label"] == label and threshold <= p["confidence"] <= 1]
         if len(candidates) != 1:
@@ -1330,9 +1340,13 @@ def _verify_terrain(frame, raw, target, sources, labels, focus, checked, detail,
     items = frame["instances"]
     if label not in labels or any(m is not local and m["label"] == label for m in items):
         return
-    evidence = [_terrain_projection(v, target, label, labels, checked, detail, segment, threshold, cv2)
-                for v in votes]
-    if any(e is None for e in evidence) or not any(e[2] for e in evidence):
+    evidence = []
+    for vote in votes:
+        projection = _terrain_projection(vote, target, label, labels, checked, detail, segment, threshold, cv2)
+        if projection is None:
+            return
+        evidence.append(projection)
+    if not any(e[2] for e in evidence):
         return
     a, b = (e[0] for e in evidence)
     if np.count_nonzero(a & b) < .45 * np.count_nonzero(a | b):
@@ -1465,7 +1479,8 @@ def _revisit(frames, load, detect, segment, labels, focus, threshold, limit, cv2
                 else:
                     for i in batch:
                         cache[i] = _features(checked(originals[i]), cv2)
-            sources = [(originals[i], cache[i]) for i in nearby if i != index and i in cache]
+            sources = [(originals[i], cache[i]) for i in nearby if i != index and i in cache
+                       and shape == (originals[i]["width"], originals[i]["height"])]
             target = cache[index]
             prompts = project(target, originals[index], sources, cv2, pack=pack, workers=workers,
                               resolve=frame, encode=encode, limit=limit) if slot_available else []
