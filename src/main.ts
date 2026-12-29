@@ -3438,6 +3438,9 @@ async function main() {
       try {
         if (kfStreamer.active) draining = kfStreamer.stop(leaveFinalizePayload())
       } catch (e) { console.warn('[end scan] keyframes', e) }
+      // The point sampler asks AR for points every 750 ms and stops with it. Left running under Saved on this phone, it
+      // went on asking a stopped 8th Wall engine until the page froze.
+      scanner.stop()
       try { provider.stop() } catch (e) { console.warn('[end scan] AR', e) }
       if (draining) {
         let timer: ReturnType<typeof setTimeout> | undefined
