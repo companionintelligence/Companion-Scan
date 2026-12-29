@@ -24,6 +24,7 @@ import {
 import { isConfirmedGeoreference } from '../world/georef.ts'
 import type { Project } from '../world/types.ts'
 import {
+  ALREADY_SAVED_MESSAGE,
   applyEstimate,
   buildFromForm,
   claimText,
@@ -243,7 +244,7 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
       state = { values: valuesFromRecord(outcome.georeference), seed: null }
       render()
       renderEstimateButton()
-      say(confirmed ? CONFIRMED_MESSAGE : SAVED_APPROXIMATE_MESSAGE)
+      say(outcome.unchanged ? ALREADY_SAVED_MESSAGE : confirmed ? CONFIRMED_MESSAGE : SAVED_APPROXIMATE_MESSAGE)
       void historyUi?.reload()
       host.worldChanged()
       return
