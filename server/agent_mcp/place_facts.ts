@@ -759,14 +759,20 @@ export function scanLabel(input: Pick<ScanInput, 'scan' | 'nameAbout'>): string 
 }
 
 /**
- * The scans a question names (`asked`): by id, file or stored name, else by the name an answer gives it (scanLabel) when
- * only one scan goes by it. The scans of one room with no names of their own all go by the room's name, which names none.
+ * An id or file identifies a scan even if someone gave that name to another scan. Otherwise count each scan once
+ * across both names. Phone uploads can store the room's name, which other scans can also show as their label.
  */
+export function resolveScanName<T extends Pick<ScanInput, 'scan' | 'nameAbout'>>(inputs: readonly T[], asked: string): T | 'ambiguous' | null {
+  const ids = inputs.filter(({ scan }) => scan.scanId === asked)
+  const exact = ids.length ? ids : inputs.filter(({ scan }) => scan.filename === asked)
+  const matches = exact.length ? exact : inputs.filter((input) => input.scan.name === asked || scanLabel(input) === asked)
+  return matches.length > 1 ? 'ambiguous' : matches[0] ?? null
+}
+
+/** A named request may read frames from one scan only, even when just one of several matches has photos. */
 export function scansNamed<T extends Pick<ScanInput, 'scan' | 'nameAbout'>>(inputs: readonly T[], asked: string): T[] {
-  const stored = inputs.filter(({ scan }) => scan.scanId === asked || scan.filename === asked || scan.name === asked)
-  if (stored.length > 0) return stored
-  const shown = inputs.filter((input) => scanLabel(input) === asked)
-  return shown.length === 1 ? shown : []
+  const match = resolveScanName(inputs, asked)
+  return match === null || match === 'ambiguous' ? [] : [match]
 }
 
 /**

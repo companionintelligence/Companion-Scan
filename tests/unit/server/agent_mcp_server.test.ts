@@ -1223,6 +1223,32 @@ test('room_colors asked for a room\'s name two unnamed scans go by takes neither
   await client.close()
 })
 
+test('Kitchen shared by a phone upload and a stored or displayed name requires an id before reading evidence', async () => {
+  for (const name of ['Kitchen', 'sess-photo-20261225-125459-6e580e31']) {
+    const inputs = ['Kitchen', name].map((stored, i) => ({
+      scan: { ...scan(`scan-upload-${i}`, stored), source: 'photo-ingest' as const }, meta: {}, nameAbout: { room: 'Kitchen' },
+    }))
+    const flat = world('flat', 'Test flat', inputs.map((input) => input.scan))
+    const reads: string[] = []
+    const client = await connect({ photos: true, source: {
+      ...fakeSource([flat]), scans: async () => inputs,
+      photo: async () => { reads.push('photo'); return null },
+      palette: async () => { reads.push('palette'); return null },
+    } })
+    try {
+      const colors = structured(await client.callTool({ name: 'room_colors', arguments: { scan: 'Kitchen' } }))
+      assertEquals(colors['framePalette'], null)
+      assert((colors['notes'] as string[]).some((line) => line.includes('Several scans') && line.includes('describe_place')))
+      const photo = await client.callTool({ name: 'get_scan_photo', arguments: { scan: 'Kitchen' } }) as { isError?: boolean; content: Array<{ text: string }> }
+      assertEquals(photo.isError, true)
+      assert(photo.content[0]!.text.includes('describe_place') && photo.content[0]!.text.includes('id'))
+      assertEquals(reads, [])
+    } finally {
+      await client.close()
+    }
+  }
+})
+
 test('photo-only Quest observations are searchable and linked but never counted as positioned objects', async () => {
   const { savedFrameTags, frameTagRevision } = await import('../../../src/shared/quest-frame-tags.ts')
   const labels = ['chair', 'clock', 'cup', 'book', 'backpack']

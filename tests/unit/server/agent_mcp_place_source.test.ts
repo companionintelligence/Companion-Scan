@@ -243,6 +243,34 @@ test('a scan with no name of its own is named after its room in every answer, or
   assertEquals((await src.photo(place!, 'Kitchen'))?.scanId, 'scan-up')
 })
 
+test('two phone photo uploads stored under their room name require a scan id or file for photos and palettes', async () => {
+  const flat = {
+    ...worldFile('project-p10', 'Test flat', ['scan-third', 'scan-fourth', 'scan-first', 'scan-second'], '2026-11-24T02:00:00.000Z'),
+    projectId: 'p10',
+  }
+  // The upload page sends the room as the stored name. Two other names happen to match the second scan's id and file.
+  const names = ['scan-second', 'scan-second.glb', 'Kitchen', 'Kitchen']
+  for (const [i, scan] of flat.scans.entries()) {
+    Object.assign(scan, { name: names[i], source: 'photo-ingest', areaId: 'area-kitchen' })
+    await fs.writeFile(path.join(scansDir, `${scan.scanId}.json`), JSON.stringify({ projectId: 'p10', detections: [] }))
+    await fs.writeFile(path.join(scansDir, scan.filename), Buffer.alloc(64))
+    const dir = path.join(sessionsDir, `sess-${scan.scanId}`)
+    await fs.mkdir(dir, { recursive: true })
+    await solidJpeg(path.join(dir, 'kf-00000.jpg'), [245, 244, 240])
+  }
+  await fs.writeFile(path.join(worldsDir, 'project-p10.json'), JSON.stringify(flat))
+  const src = source(['project-p10'], async () => [{
+    projectId: 'p10', name: 'Test flat', floors: [], areas: [{ areaId: 'area-kitchen', name: 'Kitchen', kind: 'room' }],
+  }])
+  const [place] = await src.places()
+  assertEquals((await src.photo(place!, 'Kitchen'))?.scanId ?? null, null)
+  assertEquals((await src.palette(place!, 'Kitchen'))?.scanId ?? null, null)
+  for (const exact of ['scan-second', 'scan-second.glb']) {
+    assertEquals((await src.photo(place!, exact))?.scanId, 'scan-second')
+    assertEquals((await src.palette(place!, exact))?.scanId, 'scan-second')
+  }
+})
+
 test('the expiry of the key that opened a Place, null when nothing says', async () => {
   const [home] = await source(['home']).places()
   assertEquals(source(['home']).keyExpiresAt(home!), null)

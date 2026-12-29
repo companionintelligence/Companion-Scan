@@ -50,7 +50,7 @@ import {
   type PlaceObject,
   placeObjects,
   scanLabel,
-  scansNamed,
+  resolveScanName,
   scanUnits,
   sessionUnitNotes,
   type ScanInput,
@@ -519,9 +519,10 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     const { objects } = placeObjects(world, scans)
     // The scan asked for, matched as its frames are looked up (scansNamed): by its id, its file or its name. The object
     // colours do not depend on it, so a scan that is none of this Place's leaves only the palette out, and the notes say why.
-    const named = scan ? scansNamed(scans, scan)[0] ?? null : null
-    const several = !!scan && !named && scans.filter((input) => scanLabel(input) === scan).length > 1
-    const palette = scan && !named ? null : await source.palette(world, scan)
+    const match = scan ? resolveScanName(scans, scan) : null
+    const several = match === 'ambiguous'
+    const named = several ? null : match
+    const palette = scan && !named ? null : await source.palette(world, named?.scan.scanId)
     return answer(source, [world], {
       place: world.shareSlug,
       objectColors: objectColors(objects),
@@ -817,7 +818,9 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     }, async ({ place, scan, frame }) => {
       const world = await resolvePlace(source, place)
       if (typeof world === 'string') return refusal(world)
-      const photo = await source.photo(world, scan, frame)
+      const match = scan ? resolveScanName(await source.scans(world), scan) : null
+      if (match === 'ambiguous') return refusal('Several scans share that name. Ask for one by its id from describe_place.')
+      const photo = scan && !match ? null : await source.photo(world, match?.scan.scanId, frame)
       if (!photo) return refusal('No camera frame is kept for that scan or frame number. describe_place says how many frames each scan keeps.')
       let about: Record<string, unknown>
       try {
