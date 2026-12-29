@@ -29,13 +29,33 @@ function addressAt(href: string, state: unknown) {
       page.href = String(url)
     },
   }
-  const address = new Function('location', 'history', `
+  const shown: Array<(event: { persisted: boolean }) => void> = []
+  const onShow = (type: string, handler: (event: { persisted: boolean }) => void, options?: { once?: boolean }) => {
+    assert.equal(type, 'pageshow')
+    assert.equal(options?.once, true)
+    shown.push(handler)
+  }
+  const address = new Function('location', 'history', 'addEventListener', `
     ${mainFunction('putRoomInAddress')}
     ${mainFunction('takeRoomFirst')}
     return { putRoomInAddress, takeRoomFirst }`,
-  )(page, history) as { putRoomInAddress(projectId: string, roomId: string): void, takeRoomFirst(): unknown }
-  return { page, history, address }
+  )(page, history, onShow) as { putRoomInAddress(projectId: string, roomId: string): void, takeRoomFirst(): unknown }
+  return { page, history, address, shown }
 }
+
+test('Back from the cache clears the room and only the project added for this trip to the editor', () => {
+  for (const query of ['?mock=xr8', '?mock=xr8&project=flat']) {
+    const home = `https://scan.example/${query}#top`
+    const { page, history, address, shown } = addressAt(home, { fpDepth: 2 })
+    address.putRoomInAddress('flat', 'kitchen')
+    // The browser restores the open Room page without running Home's startup code.
+    assert.equal(shown.length, 1)
+    shown[0]?.({ persisted: true })
+    assert.equal(page.href, home)
+    assert.deepEqual(history.state, { fpDepth: 2 })
+    assert.equal(address.takeRoomFirst(), null, 'a later reload must not reopen the old room')
+  }
+})
 
 test('a Room page going to the editor leaves its room in the address so Back opens the page again', () => {
   const { page, history, address } = addressAt('https://scan.example/?project=flat', { home: true })

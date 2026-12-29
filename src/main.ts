@@ -5651,6 +5651,9 @@ function putRoomInAddress(projectId: string, roomId: string): void {
   url.searchParams.set('project', projectId)
   url.searchParams.set('room', roomId)
   history.replaceState(state, '', url)
+  // Back can restore Home with the room already open. Consume the temporary address then too,
+  // so a later reload respects a different Place chosen since returning.
+  addEventListener('pageshow', (event) => { if (event.persisted) takeRoomFirst() }, { once: true })
 }
 
 /**
