@@ -94,6 +94,7 @@ export class FakeTx {
 
 export class FakeConnection {
   onversionchange: ((event: { oldVersion: number; newVersion: number | null }) => void) | null = null
+  onclose: (() => void) | null = null
   closed = false
   readonly fake: FakeIndexedDB
   readonly name: string
@@ -125,6 +126,11 @@ export class FakeConnection {
     this.closed = true
     this.fake.release(this)
   }
+  /** As the browser closes a connection itself when the storage under it fails (a full disk): `close` fires. */
+  lose() {
+    this.close()
+    this.onclose?.()
+  }
 }
 
 export class FakeIndexedDB {
@@ -137,6 +143,8 @@ export class FakeIndexedDB {
   private readonly failures: Array<{ store: string; op: Op; error: Error; abortOnly: boolean }> = []
   /** How many times an open request reported `blocked`. */
   blockedCount = 0
+  /** Databases whose open requests fail, as the browser refuses to open one on a full disk. */
+  private readonly refused = new Set<string>()
 
   /** Installed as the global `indexedDB` that the store opens. */
   readonly factory = { open: (name: string, version: number) => this.open(name, version) }
@@ -172,6 +180,12 @@ export class FakeIndexedDB {
     this.failures.push({ store, op, error, abortOnly })
   }
 
+  /** Every open of `name` fails until `refuse` is false again. */
+  refuseOpen(name: string, refuse = true): void {
+    if (refuse) this.refused.add(name)
+    else this.refused.delete(name)
+  }
+
   /** An open connection as an older build holds it: it never offers to close. */
   async connect(name: string, version: number): Promise<FakeConnection> {
     return await new Promise((resolveOpen, rejectOpen) => {
@@ -184,6 +198,11 @@ export class FakeIndexedDB {
   open(name: string, version: number): FakeRequest {
     const request = new FakeRequest()
     const attempt = () => {
+      if (this.refused.has(name)) {
+        request.error = new Error('UnknownError')
+        request.onerror?.()
+        return
+      }
       const state = this.databases.get(name)
       const current = state?.version ?? 0
       if (version < current) {

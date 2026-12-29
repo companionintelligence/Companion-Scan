@@ -432,8 +432,13 @@ export class ProjectStore {
     }
     // Without a database (an upgrade another tab is holding up, or a browser that refused one) the entry is
     // not kept, and the scan still goes to the server: this is bookkeeping, and an export that waits on it
-    // would lose the scan to a store that is only a local list.
-    if (this.db || this.interrupted) await this._put(SCANS_STORE, scan)
+    // would lose the scan to a store that is only a local list. A write that fails (a full phone, or a connection
+    // the browser closed that can't be opened again) is the same.
+    if (this.db || this.interrupted) {
+      await this._put(SCANS_STORE, scan).catch((error: unknown) => {
+        console.warn('[projects] The scan entry could not be kept on this phone:', error)
+      })
+    }
     return scan
   }
 
@@ -503,6 +508,9 @@ export class ProjectStore {
   }
 
   async listReferencePhotos(projectId: string): Promise<ReferencePhotoRecord[]> {
+    // As every other read: a connection the browser closed is opened again first, and while that fails the read
+    // fails. What the phone holds for a Place must not read as nothing.
+    if (this.interrupted) await this.reconnect()
     const prefix = this.framePrefix()
     if (!this.db || prefix === null) return []
     return new Promise((resolve, reject) => {
