@@ -525,7 +525,9 @@ A `splat-train` job asked with `payload.evalHoldout === true` keeps every 8th fr
 splat on them. It is off unless asked, because the splat then trains on 7 frames in 8, so it is not the one a person
 would otherwise get, and a held-out run is its own job: it is not deduped with a plain run waiting for the same scan.
 In the editor, select **Check against photos** beside **Train splat**. Check the job result for scores.
-A successful train replaces the previous splat. Use a copy for comparisons.
+A successful train replaces the previous splat. Use a copy for comparisons. A retrain that is skipped, with no trainer
+on the server for example, ends as a skip like a first training and leaves the previous splat and its manifest as they
+are (`tests/unit/server/splat_candidate.test.ts`).
 See the [training driver tests](../../tests/unit/server/splat_train.test.ts) and [toolbox tests](../../tests/mock-splat-toolbox.spec.ts).
 
 - **SplatKit.** The command is run with `--holdout 8`. Its `done` event carries `holdout.heldOut.{psnr, ssim}` and
