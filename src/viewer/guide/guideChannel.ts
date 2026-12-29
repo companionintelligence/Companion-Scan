@@ -2,6 +2,7 @@
 import type { Comparison } from './spatialVisits.ts'
 import type { Guide, Turn } from './guideDialogue.ts'
 
+import { readRoom, type RoomAPI, type RoomRequest } from './roomStorage.ts'
 export type Point = [number, number]
 export interface Plan {
   outlines: Point[][]
@@ -17,6 +18,7 @@ export interface DialogueState {
 export type Action = { action: 'read' } | { action: 'append'; version: number; turn: Turn }
 export interface Dialogue {
   guide: Guide
+  room?: RoomAPI
   request: (action: Action) => Promise<DialogueState>
 }
 
@@ -97,14 +99,21 @@ export function readDialogue(state: unknown, pair: Comparison): DialogueState {
 }
 
 // Only the opener has a server credential. This side cannot select any account, URL or visit.
-export function createDialogue(option: unknown, pair: Comparison, port: MessagePort, current: () => boolean) {
-  shape(option, 'guide')
+export function createDialogue(
+  option: unknown,
+  pair: Comparison,
+  port: MessagePort,
+  current: () => boolean,
+  withRoom = false,
+) {
+  shape(option, withRoom ? 'guide room' : 'guide')
+  check(!withRoom || option.room === true)
   const guide = option.guide
   check(isGuide(guide))
-  const pending = new Map<string, { ok: (s: DialogueState) => void; fail: () => void }>()
-  function request(action: Action): Promise<DialogueState> {
+  const pending = new Map<string, { ok: (s: unknown) => void; fail: () => void }>()
+  function request<T>(action: Action | RoomRequest, parse: (s: unknown) => T): Promise<T> {
     return new Promise((resolve, reject) => {
-      check(current() && pending.size < 3)
+      check(current() && pending.size < 4)
       const id = crypto.randomUUID()
       const finish = () => {
         clearTimeout(timer)
@@ -117,8 +126,9 @@ export function createDialogue(option: unknown, pair: Comparison, port: MessageP
       const timer = setTimeout(fail, 16000)
       pending.set(id, {
         ok: (s) => {
+          const value = parse(s)
           finish()
-          resolve(s)
+          resolve(value)
         },
         fail,
       })
@@ -134,14 +144,18 @@ export function createDialogue(option: unknown, pair: Comparison, port: MessageP
     })
   }
   return {
-    api: { guide, request },
+    api: {
+      guide,
+      request: (action: Action) => request(action, (s) => readDialogue(s, pair)),
+      ...(withRoom && { room: (action: RoomRequest) => request(action, readRoom) }),
+    },
     receive(data: Record<string, unknown>) {
       check(typeof data.id === 'string')
       const sent = pending.get(data.id)
       if (!sent) return // late receipt after timeout
       if (data.error === true) return sent.fail()
       shape(data, 'id state type')
-      sent.ok(readDialogue(data.state, pair))
+      sent.ok(data.state)
     },
     close() {
       for (const task of pending.values()) task.fail()

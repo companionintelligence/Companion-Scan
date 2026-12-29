@@ -7,7 +7,7 @@
  * correction is a frame discontinuity, which the epoch mechanism answers by finishing the scan and calibrating the next one
  * afresh. Nothing in a unit test drives project-calibration.ts (it is a DOM flow, covered only by a browser spec), so a
  * change that built the frame from an anchor pose would compile and pass every unit test. This test reads the sources
- * instead: the code that can read an anchor's pose is src/ar/anchors.ts and nothing else.
+ * instead: only the capability and the explicit diagnostics below may read an anchor's pose.
  *
  * If you meant to read a pose elsewhere (a diagnostic such as how far a pair of markers drifted between two taps), add the file
  * to POSE_READERS with the reason. The frame itself must still be computed from the taps.
@@ -25,6 +25,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 /** The modules allowed to read where an anchor is, each with the reason. */
 const POSE_READERS: Record<string, string> = {
   'src/ar/anchors.ts': 'the capability itself: it reads the runtime and reports through events',
+  'src/viewer/guide-ar-drift.ts': 'a display-only drift check. Returns a verdict only. A shift hides the guide (guide_ar_room.test.ts).',
 }
 
 /**
@@ -52,7 +53,7 @@ function typeScriptUnder(dir: string): string[] {
   })
 }
 
-test('only src/ar/anchors.ts reads where a runtime anchor is: no other module can be building the Place frame from one', () => {
+test('only the anchor capability and listed diagnostics may read an anchor pose', () => {
   const readers: string[] = []
   for (const path of typeScriptUnder(join(ROOT, 'src'))) {
     const name = relative(ROOT, path)
