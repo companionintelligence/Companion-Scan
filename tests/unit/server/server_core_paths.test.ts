@@ -27,6 +27,9 @@ test('paths: a file error keeps its words and loses its folders', () => {
   // A path under the server's own folder, as splat-finish names one with SCANS_DIR left at ./scans.
   assertEquals(withoutServerPaths('no trained splat: ./scans/1700000000001_a.splat.ply does not exist'), 'no trained splat: 1700000000001_a.splat.ply does not exist')
   assertEquals(withoutServerPaths("read '../data/scans/a.glb'"), "read 'a.glb'")
+  // A runner's fallback on Windows: USERPROFILE, then the POSIX tail the lookup appends (runnerToolLookups).
+  assertEquals(withoutServerPaths('COLMAP binary not found on PATH or at C:\\Users\\someone/.local/micromamba/envs/colmap/bin/colmap'),
+    'COLMAP binary not found on PATH or at colmap')
 })
 
 test('paths: what is not a server path is left alone', () => {

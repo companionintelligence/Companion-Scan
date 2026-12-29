@@ -80,7 +80,9 @@ const API_ROUTE_PREFIXES = ['/scans/', '/sessions/', '/worlds/', '/projects/', '
  * error names the path it failed on, and where this server keeps its files is no client's business (FN-118). The
  * detail stays in the server log, which is written before this is applied. A POSIX path is two or more segments after
  * a slash, or a path that starts with `./` or `../` (the server's own folder: `./scans/a.splat.ply` when SCANS_DIR is
- * left at its default); a Windows path is a drive letter and a backslash. A link into this API is not a file and is left
+ * left at its default); a Windows path is a drive letter and a backslash, with either separator after it: a runner's
+ * fallback is its home folder and a POSIX tail (`C:\Users\someone/.local/micromamba/envs/colmap/bin/colmap`, as
+ * `${home}/…` gives with USERPROFILE). A link into this API is not a file and is left
  * whole, and so is a relative name with no dot in front (`relative/name.glb`).
  */
 export function withoutServerPaths(text: string): string {
@@ -88,7 +90,7 @@ export function withoutServerPaths(text: string): string {
     .replace(/(^|[\s'"`(=:,\[])((?:\/[^\s'"`/)\],;:]+){2,})/g, (whole, lead: string, path: string) =>
       API_ROUTE_PREFIXES.some((prefix) => path.startsWith(prefix)) ? whole : `${lead}${path.split('/').pop()}`)
     .replace(/(^|[\s'"`(=:,\[])(\.\.?(?:\/[^\s'"`/)\],;:]+)+)/g, (_whole, lead: string, path: string) => `${lead}${path.split('/').pop()}`)
-    .replace(/(^|[\s'"`(=:,\[])([A-Za-z]:\\(?:[^\s'"`\\)\],;]+\\)*([^\s'"`\\)\],;]+))/g, (_whole, lead: string, _path: string, last: string) => `${lead}${last}`)
+    .replace(/(^|[\s'"`(=:,\[])([A-Za-z]:\\(?:[^\s'"`\\/)\],;]+[\\/])*([^\s'"`\\/)\],;]+))/g, (_whole, lead: string, _path: string, last: string) => `${lead}${last}`)
 }
 
 /**
