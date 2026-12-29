@@ -2,15 +2,16 @@
  * What the walk's Things sheet lists (the design's A13), and the names What is it? suggests. Pure, so the groups and
  * their order are tested without a browser.
  *
- * Three groups, each newest first: the things found, Check these (finds the walk asks about, thingIsUnsure: the same
- * ones whose camera name has a question mark) and Spot not found (a thing left at the fallback depth, which the camera
- * draws as a hollow ring). A thing at the fallback depth is under Spot not found whether or not it is sure.
+ * Three groups: the things found, Check these (finds the walk asks about, thingIsUnsure: the same ones whose camera name
+ * has a question mark) and Spot not found (a thing left at the fallback depth, which the camera draws as a hollow ring).
+ * A thing at the fallback depth is under Spot not found whether or not it is sure. Each group is newest found first, a
+ * photo's finds and the things added by hand by one clock (newestFoundFirst).
  */
 import type { WorldDetection } from '../../spatial/resolver.ts'
 import { OTHER_LABEL, TAG_MENU_LABELS, tagMenuCategoryOf, type ThingCategory } from '../../shared/thing-categories.ts'
-import { thingIsUnsure } from '../detection-facts.ts'
+import { newestFoundFirst, thingIsUnsure } from '../detection-facts.ts'
 
-export type WalkThingSource = Pick<WorldDetection, 'label' | 'confidence' | 'origin' | 'labelSource' | 'captureTimestamp'> & {
+export type WalkThingSource = Pick<WorldDetection, 'label' | 'confidence' | 'origin' | 'labelSource' | 'captureTimestamp' | 'foundAt'> & {
   description?: string
   placement?: string
   thumbnailDataUrl?: string
@@ -40,7 +41,7 @@ export function walkThingGroups(
   const groups: WalkThingGroups = { found: [], check: [], lost: [], count: 0 }
   const sorted = [...entries]
     .filter(([key]) => !only || only.has(key))
-    .sort(([, a], [, b]) => (b.captureTimestamp ?? 0) - (a.captureTimestamp ?? 0))
+    .sort(([, a], [, b]) => newestFoundFirst(a, b))
   for (const [key, det] of sorted) {
     const row: WalkThingRow = {
       key,

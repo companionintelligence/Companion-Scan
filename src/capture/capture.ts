@@ -16,7 +16,10 @@ export interface CaptureResult {
     position: { x: number; y: number; z: number }
     rotation: { x: number; y: number; z: number; w: number }
   }
+  /** The frame's time on the camera's own clock (RawFrame.timestamp). Not a time of day: `capturedAt` is. */
   timestamp: number
+  /** When the frame came back from the AR runtime, in milliseconds on the wall clock (Date.now()). */
+  capturedAt: number
   /** Epoch of the image itself, before any async JPEG processing. */
   frameEpoch?: number
   /** Raw camera-frame dimensions before JPEG downscaling. Bboxes are normalized against this aspect. */
@@ -52,6 +55,8 @@ export class CaptureModule {
 
   async capture(timeoutMs = 4000): Promise<CaptureResult> {
     const frame = await captureWhenFree((left) => this.provider.captureFrame(left), timeoutMs)
+    // Read before the encode, which takes a while.
+    const capturedAt = Date.now()
     const { pixels, width, height, pose, timestamp } = frame
 
     // Downscaled to maxLongEdgePx and encoded as JPEG (./frame-image.ts, which the keyframes use too): small, good for
@@ -63,7 +68,7 @@ export class CaptureModule {
       fallback: { maxBytes: MAX_BLOB_BYTES, quality: FALLBACK_QUALITY },
     })
 
-    return { blob, pose, timestamp, frameEpoch: frame.epoch, frameWidth: width, frameHeight: height }
+    return { blob, pose, timestamp, capturedAt, frameEpoch: frame.epoch, frameWidth: width, frameHeight: height }
   }
 
   /**

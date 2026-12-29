@@ -1962,7 +1962,7 @@ async function main() {
     const stillThisCapture = (captureId: string) => isSameRecord(store.getCapture(captureId), storedCapture)
     try {
       awaitingPhotoIndex = true
-      const { blob, pose, timestamp, frameWidth, frameHeight, frameEpoch = 0 } = await capture.capture(CAPTURE_FRAME_TIMEOUT_MS)
+      const { blob, pose, timestamp, capturedAt, frameWidth, frameHeight, frameEpoch = 0 } = await capture.capture(CAPTURE_FRAME_TIMEOUT_MS)
       console.log(`[main] Captured blob: ${blob.size} bytes, type=${blob.type}, pose=`, pose)
 
       // The frustum the photo was taken through. Built here, before inference, from the
@@ -2073,6 +2073,9 @@ async function main() {
           viewportSize: captureViewport,
           pointCloud,
           sessionId: store.sessionId,
+          // The time of day the photo was taken: `timestamp` is the camera's clock, which tells this photo's sightings
+          // from another's and orders nothing else (WorldDetection.foundAt).
+          foundAt: capturedAt,
         })
         console.log(`[main] World detections (${worldDets.length}):`, JSON.stringify(worldDets))
 
@@ -3993,6 +3996,7 @@ async function main() {
           worldPos: { x: thing.x, y: thing.y, z: thing.z },
           worldRot: { x: 0, y: 0, z: 0, w: 1 },
           captureTimestamp: at + i,
+          foundAt: at + i,
           ...(thing.captureIndex !== undefined ? { captureIndex: thing.captureIndex } : {}),
           ...(thing.fallback ? { placement: 'fallback' as const } : {}),
         }])), new Map())

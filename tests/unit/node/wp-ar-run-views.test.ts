@@ -289,6 +289,26 @@ test('marks: one whose object left the run is gone on the next frame, before any
   assert.deepEqual(marksOf(), [], 'a frame no longer places it')
 })
 
+test('marks: the names go to the things found last by the wall clock, a photo\'s finds before the room setup\'s older object (#912)', async () => {
+  install(OVERLAY_IDS)
+  const store = new DetectionStore()
+  const overlay = new AROverlay(store, false, provider as never)
+  store.startArRun('run-A')
+  // The room setup gave a table at 17:09:29 (Date.now()), and a photo 7 s later found three things. The photo's
+  // captureTimestamp is the camera's clock, 15 s after the page opened; its foundAt is the time of day.
+  const setupAt = Date.parse('2026-12-28T17:09:29Z')
+  const table = { ...found('table', 0, -2), worldPos: { x: 0, y: -0.75, z: -2 }, origin: 'scene', labelSource: 'scene', captureTimestamp: setupAt, foundAt: setupAt } as WorldDetection
+  const photo = (label: string, y: number): WorldDetection =>
+    ({ ...found(label, 0, -2), worldPos: { x: 0, y, z: -2 }, captureTimestamp: 15_010, foundAt: setupAt + 7_000 }) as WorldDetection
+  await store.upsert(new Map([
+    ['table', table], ['sofa', photo('sofa', -0.25)], ['lamp', photo('lamp', 0.25)], ['plant', photo('plant', 0.75)],
+  ]), new Map())
+  overlay.tick(camera())
+  const named = marksOf().filter((mark) => mark.children.some((child) => child.className.split(' ').includes('fp-ar-name')))
+  assert.equal(marksOf().length, 4, 'all four are in view')
+  assert.deepEqual(named.map((mark) => mark.dataset['key']).sort(), ['lamp', 'plant', 'sofa'], 'three names, the newest three')
+})
+
 // ── The side panel ─────────────────────────────────────────────────────────────────────────────────
 
 function mountPanel(store: Store, onScanReset?: (count: number) => void): InstanceType<typeof SidePanel> {
