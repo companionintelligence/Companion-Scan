@@ -139,9 +139,9 @@ export const THINGS_COPY = {
   checkThese: 'Check these',
 } as const
 
-/** The search's placeholder: Find a thing in Home. */
+/** The search's placeholder: Find a thing in Home. With no place open (an empty name), Find a thing. */
 export function findThingIn(place: string): string {
-  return `Find a thing in ${place}`
+  return place ? `Find a thing in ${place}` : 'Find a thing'
 }
 
 /** The answers' count: 2 things called lamp. */
@@ -151,6 +151,7 @@ export function thingsCalled(count: number, words: string): string {
 
 /** No answers: Nothing called drill in Home. Try another word, or look in another place. */
 export function nothingCalled(words: string, place: string): string {
+  if (!place) return `Nothing called ${words}. Open a place to look in it.`
   return `Nothing called ${words} in ${place}. Try another word, or look in another place.`
 }
 

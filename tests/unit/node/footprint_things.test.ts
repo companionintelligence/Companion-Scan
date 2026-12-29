@@ -48,6 +48,9 @@ test('the words are the design\'s (A23, A23b to A23d)', () => {
   assert.equal(thingsCalled(2, 'lamp'), '2 things called lamp')
   assert.equal(thingsCalled(1, 'lamp'), '1 thing called lamp')
   assert.equal(nothingCalled('drill', 'Home'), 'Nothing called drill in Home. Try another word, or look in another place.')
+  // With no place open the search names none.
+  assert.equal(findThingIn(''), 'Find a thing')
+  assert.equal(nothingCalled('drill', ''), 'Nothing called drill. Open a place to look in it.')
   assert.equal(checkTheseCount(3), 'Check these (3)')
   assert.equal(seenIn('Living room', NOW, NOW), 'Living room. Seen today.')
   assert.equal(seenIn('Bedroom', DEC_9, NOW), 'Bedroom. Seen 9 Dec.')
