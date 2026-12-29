@@ -1205,7 +1205,16 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
   // Registered before the early return below, and nothing else on this path is:
   // a stock install must be able to say sign-in is off, and this route says only that.
   app.get('/authenticate/status', (c) => c.json({ enabled: signInEnabled(cfg) }))
-  if (!cfg.enabled) return
+  if (!cfg.enabled) {
+    // An editor checking a queue destination can explicitly ask for an empty answer.
+    // Older clients use a missing route to mean there is no account on this server.
+    app.get('/authenticate/whoami', (c) => {
+      if (c.req.query('optional') !== '1') return c.notFound()
+      c.header('Cache-Control', 'private, no-store')
+      return c.body(null, 204)
+    })
+    return
+  }
   if (!cfg.issuerUrl) {
     // main.ts stops at boot before this (portalConfigProblem). A caller that does not ask gets no route either.
     console.warn(`[portal-auth] ${portalConfigProblem(cfg)}`)

@@ -525,6 +525,7 @@ import * as fs from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runCommand, stopLeftoverProcessGroups, stopProcessGroupsOnExit } from './subprocess.ts'
+import { missingArtifact } from './optional_manifest.ts'
 import { errorKind, isNotFound, readBytes } from './fs_util.ts'
 import { readFileSync, type Stats, statSync } from 'node:fs'
 import { scopedToken, issueGrant, findGrant } from './world/agent_grants.ts'
@@ -2491,8 +2492,9 @@ async function servedScanArtifact(c: Context, filename: string): Promise<Respons
         ...(entry.mime === 'image/svg+xml' || entry.mime === 'image/vnd.dxf' ? FLOOR_PLAN_SVG_HEADERS : {}),
       },
     })
-  } catch {
-    return c.json({ error: 'Splat artifact not found' }, 404)
+  } catch (error) {
+    const parent = filename.slice(0, -entry.suffix.length) + '.glb'
+    return missingArtifact(error, c.req.query('optional'), filename, `${SCANS_DIR}/${parent}`, 'Splat artifact not found')
   }
 }
 
@@ -3315,8 +3317,8 @@ app.get('/sessions/:id/:artifact{(?:(?:grounded|megadetector)-sam2\\.json|lingbo
     return new Response(body, {
       headers: { 'Content-Type': mime, 'Cache-Control': 'private, max-age=300' },
     })
-  } catch {
-    return c.json({ error: 'Artifact not found' }, 404)
+  } catch (error) {
+    return missingArtifact(error, c.req.query('optional'), artifact, `${dir}/session.json`, 'Artifact not found')
   }
 })
 

@@ -147,3 +147,26 @@ test('the COLMAP manifest and poses, the panoptic-lift sidecars and the SplatKit
     await server.stop()
   }
 })
+
+test('optional discovery distinguishes unbuilt layers from missing scans and serves a later result', async () => {
+  const server = await startServer({}, async ({ scansDir, sessionsDir }) => {
+    await fs.mkdir(`${sessionsDir}/${SESSION}`, { recursive: true })
+    await fs.writeFile(`${sessionsDir}/${SESSION}/session.json`, JSON.stringify({ sessionId: SESSION }))
+    await fs.writeFile(`${scansDir}/${BASE}.glb`, glb())
+  })
+  try {
+    for (const [path, output] of [
+      [`/scans/${BASE}.floor-plan.manifest.json`, `${server.scansDir}/${BASE}.floor-plan.manifest.json`],
+      [`/sessions/${SESSION}/colmap-poses.manifest.json`, `${server.sessionsDir}/${SESSION}/colmap-poses.manifest.json`],
+    ]) {
+      assertEquals((await server.get(path)).status, 404)
+      assertEquals((await server.get(path + '?optional=1')).status, 204)
+      await fs.writeFile(output, JSON.stringify({ status: 'ok' }))
+      assertEquals((await server.get(path + '?optional=1')).status, 200)
+    }
+    assertEquals((await server.get('/scans/deleted.floor-plan.manifest.json?optional=1')).status, 404)
+    assertEquals((await server.get(`/scans/${BASE}.floor-plan.json?optional=1`)).status, 404)
+  } finally {
+    await server.stop()
+  }
+})
