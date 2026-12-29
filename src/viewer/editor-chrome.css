@@ -1,3 +1,104 @@
+/* The Quest review panel's mint accents and tactile controls, on Portal's
+   surface colours. Keep reflections off the 3D view and the room labels. */
+.page-viewer {
+  --ed-mint: color-mix(in srgb, var(--scan-trail) 70%, var(--primary));
+  --ed-glass: color-mix(in srgb, var(--card) 42%, var(--background));
+}
+.page-viewer #top-toolbar {
+  background-color: var(--ed-glass);
+  border-color: var(--scan-fx-edge);
+  box-shadow: inset 0 1px 0 var(--scan-fx-edge);
+}
+.page-viewer #bar-place > .editor-symbol { color: var(--ed-mint); }
+.page-viewer :is(#toolbar-project-name, #home-here h1) {
+  color: var(--primary);
+  font-weight: 700;
+}
+@media (min-width: 721px) {
+  .page-viewer #find-box .ed-find {
+    background-color: var(--background);
+    box-shadow: var(--scan-fx-recess);
+  }
+}
+/* Keep the familiar orb on phones and use its accessible name as a visible
+   label when there is space alongside search, jobs and the account menu. */
+@media (min-width: 1200px) {
+  .page-viewer #editor-companion:not([hidden]) { width: auto; }
+  .page-viewer #editor-companion .scene-companion-trigger {
+    display: flex;
+    padding-inline-end: 10px;
+    border-radius: var(--radius-lg);
+    color: var(--primary);
+    font: var(--ed-control);
+  }
+  .page-viewer #editor-companion .scene-companion-trigger::after { content: attr(aria-label); }
+}
+.page-viewer :is(#sidebar, #details-drawer, #home-rail) {
+  background-image: linear-gradient(var(--ed-glass), transparent 22rem);
+  border-color: var(--scan-fx-edge);
+}
+.page-viewer #home-plan:not(.is-waiting) {
+  background-color: var(--ed-glass);
+  background-image: radial-gradient(ellipse at bottom, var(--card), transparent 85%);
+  box-shadow: var(--scan-fx-recess);
+}
+.page-viewer :is(#show-panel, #top-toolbar .ed-menu) {
+  background-color: var(--ed-glass);
+  box-shadow: var(--scan-fx-panel);
+}
+.page-viewer :is(#show-panel, #top-toolbar) .ed-pop-title {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+/* Raised keys stay on stationary surfaces. The dock and the map overlays
+   use inset edges so they don't change hit testing or label placement. */
+.page-viewer :is(#tool-dock, #room-here, #compass-widget, #scale-widget) {
+  box-shadow: var(--scan-fx-panel);
+}
+.page-viewer #tool-dock .ed-tool,
+.page-viewer :is(#btn-share, #sidebar-reopen-tab, #details-reopen-tab, #btn-add-room) {
+  background-color: var(--card);
+  background-image: var(--scan-fx-sheen);
+  box-shadow: var(--scan-fx-raised);
+}
+.page-viewer #tool-dock .ed-tool svg { color: var(--primary); }
+.page-viewer #tool-dock .ed-tool:hover,
+.page-viewer :is(#btn-share, #sidebar-reopen-tab, #details-reopen-tab, #btn-add-room):hover {
+  background-color: var(--popover);
+}
+.page-viewer #tool-dock :is(.ed-tool[aria-pressed="true"], [open] > .ed-tool),
+.page-viewer #show-panel .ed-seg button[aria-pressed="true"] {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: var(--scan-fx-pressed);
+}
+.page-viewer #tool-dock :is(.ed-tool[aria-pressed="true"], [open] > .ed-tool) svg { color: currentColor; }
+.page-viewer #tool-dock :is(.ed-tool[aria-pressed="true"], [open] > .ed-tool):focus-visible,
+.page-viewer #show-panel .ed-seg button[aria-pressed="true"]:focus-visible {
+  outline: 2px solid var(--primary-foreground);
+  outline-offset: -4px;
+}
+.page-viewer #tool-dock .ed-tool:active,
+.page-viewer :is(#btn-share, #sidebar-reopen-tab, #details-reopen-tab, #btn-add-room):active {
+  box-shadow: var(--scan-fx-pressed);
+}
+.page-viewer #btn-add-room { width: 100%; }
+.page-viewer #room-plates .room-view-room-label {
+  color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--scan-control-line);
+}
+.page-viewer #room-plates .room-view-room-label:hover {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+.page-viewer .label3d.is-mark:not(.label3d-dot, .label3d-room-unsure) { border-color: var(--scan-fx-edge); }
+.page-viewer .label3d.is-mark.is-picked:not(.label3d-dot) {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+.page-viewer .label3d.is-mark.is-picked::before { background-color: var(--ed-mint); }
+
 /* Navigation for the full panel, phone sheet and dock. Keep the rail and
    full tabs on the same icon vocabulary as the corresponding layer controls. */
 .page-viewer #sidebar-tabs {
@@ -22,11 +123,14 @@
 }
 .page-viewer #sidebar-tabs .ed-tab:hover { background: var(--card); }
 .page-viewer #sidebar-tabs .ed-tab[aria-selected="true"] {
-  background: var(--card);
-  color: var(--primary);
+  background: linear-gradient(transparent, var(--card));
+  color: var(--ed-mint);
+  border-color: currentColor;
 }
 .page-viewer #sidebar-body .ed-row { min-height: 52px; }
 .page-viewer #sidebar-body .ed-row-title { font-weight: 600; }
+.page-viewer #sidebar-body .ed-row:is(.is-on, .is-lit) .ed-row-title,
+.page-viewer #sidebar-body .ed-group { color: var(--ed-mint); }
 .page-viewer #sidebar-context { display: contents; }
 
 /* Keep the text columns aligned, even when a layer has an explanation. */
@@ -90,6 +194,10 @@
   /* Find, Ask, More and Share have their own 44px boxes. Remove the empty
      gaps where the two hidden top-level summaries used to sit. */
   .page-viewer #top-toolbar { gap: 0; }
+  /* A single handle takes the whole row until the details button appears. */
+  .page-viewer #sidebar-reopen-tab:has(~ #details-reopen-tab[hidden]) {
+    width: calc(100% - 24px);
+  }
   .page-viewer #sidebar-close { width: 44px; }
   .page-viewer #sidebar .ed-plan { margin-right: 60px; height: clamp(68px, 10dvh, 104px); }
   .page-viewer #sidebar-body .ed-row { min-height: 48px; padding-block: 2px; }
