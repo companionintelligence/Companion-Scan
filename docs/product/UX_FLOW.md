@@ -280,7 +280,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
   - **Share** (`#btn-share`), in Phase 4.
   - **Add a room**, at the foot of the left panel, has the ways to scan (`#add-room`):
     - **Scan with a phone**: a link to the scanner for this Place, with its QR on a click, when the Place issues a scanner link. It names the Place and holds no key: with sign-in on, the phone signs in and the scan goes into the Place it names (the sign-in returns to the scanner on that Place); a page opened on a share link, with no session, gets the same link and a note that the phone has to sign in. With sign-in off and a server that still asks for a key, it is the scanner link the server gave, with the Place named as well (`phoneScan`, `src/viewer/device-link.ts`; `tests/unit/node/phone_scan_link.test.ts`).
-    - **From a video or photos** (`#scan-place-link`).
+    - **From a video or photos** (`#scan-place-link`): Scan's start page on this Place. A room's Scan again opens it on the room, at the address the 3D view's Back opens (`roomPageHref`, `tests/unit/node/home_panel_wiring.test.ts`). Where live scanning can't start, its Film a video and Choose photos send into that room (`tests/unit/node/footprint_problems.test.ts`).
     - **With a headset** (`#webxr-link`), which the native shells drop.
     - **Live** (`#btn-livefeed`), only in a build with `VITE_ENABLE_WEBRTC_LIVE=true`.
 - **The left panel** (`#sidebar`, `src/viewer/home-panel.ts` over the rules in `src/viewer/home-panel-model.ts`). From the top:

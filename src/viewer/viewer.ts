@@ -11450,6 +11450,9 @@ function openAddRoom(room: PanelRoom | null): void {
   document.getElementById('add-room-title')!.textContent = room === null ? PANEL_COPY.addRoom : `${PANEL_COPY.scan} ${room.name}`
   // The phone's link opens on the room, so what it scans goes into it. Scans with no room have no room to open.
   scanRoom = room === null || room.id === NO_ROOM_ID ? null : room.id
+  // So does the start page that a video or photos from this computer go from, as the 3D view's Back opens it.
+  const files = document.getElementById('scan-place-link') as HTMLAnchorElement
+  files.href = currentProject ? roomPageHref(currentProject.projectId, scanRoom) : '/'
   renderScannerShare(placeScan)
   pop.showPopover()
 }

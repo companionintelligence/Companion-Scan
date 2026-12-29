@@ -139,7 +139,7 @@ test('Scan on a room names the room as well, so the phone opens on it and its Sc
   assert.match(read('src/main.ts'), /const roomId = url\.searchParams\.get\('room'\)/)
   // The editor names the room each Scan is for, and none for the scans in no room.
   const viewer = read('src/viewer/viewer.ts')
-  assert.match(viewer, /scanRoom = room === null \|\| room\.id === NO_ROOM_ID \? null : room\.id\s*renderScannerShare\(placeScan\)\s*pop\.showPopover\(\)/)
+  assert.match(viewer, /scanRoom = room === null \|\| room\.id === NO_ROOM_ID \? null : room\.id\s*\/\/[^\n]*\s*const files = [^\n]*\s*files\.href = currentProject \? roomPageHref\(currentProject\.projectId, scanRoom\) : '\/'\s*renderScannerShare\(placeScan\)\s*pop\.showPopover\(\)/)
   assert.match(viewer, /placeScan = place\s*const scan = place && phoneScanInRoom\(place, scanRoom\)/)
 })
 

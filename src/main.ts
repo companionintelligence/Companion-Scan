@@ -303,7 +303,7 @@ let requestedRoom: SharedMode | null = null
 const homeWays: {
   sharedRoom(mode: SharedMode): void
   resumeShared?(): void
-  connect?: () => void, upload?: (kind: UploadKind) => void, tripod?: () => void, walk?: (tapped?: boolean) => void
+  connect?: () => void, upload?: (kind: UploadKind, room?: string | null) => void, tripod?: () => void, walk?: (tapped?: boolean) => void
 } = { sharedRoom: mode => { requestedRoom = mode } }
 /** Tripod's page while it is open (A27). */
 let tripodPage: TripodPage | null = null
@@ -438,7 +438,7 @@ async function main() {
     else if (placeComing) wayOwed = open
     else if (!readOnlyScanner) open()
   }
-  homeWays.upload = (kind) => openWay(() => openUpload(kind))
+  homeWays.upload = (kind, room) => openWay(() => openUpload(kind, room))
   let tripodEpoch = 0
   let ingestEpoch = 0
   globalThis.addEventListener(PLACE_ACCESS_ENDED, () => {
@@ -454,7 +454,7 @@ async function main() {
   homeWays.tripod = () => openWay(headsetImportsOnly() ? showWays : openTripod)
   // A way round a walk that could not start, asked for on the page before this one (A32).
   if (openFirst?.open === 'tripod') homeWays.tripod()
-  else if (openFirst?.open === 'video' || openFirst?.open === 'photos') homeWays.upload(openFirst.open)
+  else if (openFirst?.open === 'video' || openFirst?.open === 'photos') homeWays.upload(openFirst.open, openFirst.name)
   // A phone app with no Scan server shows only what works without one, and Home says there is none yet.
   followServerState(renderHome)
   // The phone apps' privacy policy, one tap from Home until Settings has it (src/ui/legal-notices.ts).
@@ -1252,13 +1252,15 @@ async function main() {
   /**
    * Video and Photos (A28, docs/factory/29-footprint-redesign/0014): a page each over Home (src/ui/fp/upload-page.ts),
    * opened by Home's Video and Photos and by Person on a phone that can't record one on a walk. What is chosen or filmed
-   * goes to `/ingest-video` or `/ingest-photos` into its room and place, made as Finish makes them.
+   * goes to `/ingest-video` or `/ingest-photos` into its room and place, made as Finish makes them. `room` is the room a
+   * walk was asked for that couldn't start here, by its name (A32): a Room page's Scan again.
    */
-  function openUpload(kind: UploadKind): void {
+  function openUpload(kind: UploadKind, room: string | null = null): void {
     if (uploadPage?.open) return
     const page = openUploadPage(document, {
       ...sendingHost(),
       kind,
+      ...(room ? { room } : {}),
       canBuild: () => serverBuildsRooms,
       canWalk: liveHere,
       sent: ({ place, areaId, answer }) => { void showSent(place, areaId, answer.warning) },
@@ -6017,8 +6019,9 @@ function showCantStart(problem: StartProblem): void {
       openSettings,
       tryAgain,
       tripod: round('tripod', () => homeWays.tripod?.()),
-      video: round('video', () => homeWays.upload?.('video')),
-      photos: round('photos', () => homeWays.upload?.('photos')),
+      // In place of the walk: what they send goes into the room it was asked for, as a Room page's Scan again names it.
+      video: round('video', () => homeWays.upload?.('video', walkRoomName)),
+      photos: round('photos', () => homeWays.upload?.('photos', walkRoomName)),
       otherWays: round('ways', showWays),
       onClose: () => {
         document.removeEventListener('visibilitychange', back)
@@ -6054,7 +6057,9 @@ function rememberNoLiveHere(said: boolean): void {
 /** Loads the page again and opens something on it (src/shared/open-first.ts), in the place Home shows. */
 async function reopenAt(request: OpenFirstRequest): Promise<void> {
   cantStart = null
-  const walk = request.open === 'walk' ? { kind: walkKind, ...(walkRoomName ? { name: walkRoomName } : {}) } : {}
+  const room = walkRoomName ? { name: walkRoomName } : {}
+  // Video and Photos in place of the walk (showCantStart) keep its room.
+  const walk = request.open === 'walk' ? { kind: walkKind, ...room } : request.open === 'video' || request.open === 'photos' ? room : {}
   await backStack().clear()
   location.replace(openFirstHref(location.href, { ...request, ...walk }))
 }

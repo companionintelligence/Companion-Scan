@@ -45,7 +45,7 @@ const openTripodSource = () => between(read('src/main.ts'), '  async function op
 
 test('source shape: MAIN10-1: Tripod, Video and Photos are wired once, through the check that knows the role', () => {
   const main = read('src/main.ts')
-  assert.match(main, /^  homeWays\.upload = \(kind\) => openWay\(\(\) => openUpload\(kind\)\)$/m)
+  assert.match(main, /^  homeWays\.upload = \(kind, room\) => openWay\(\(\) => openUpload\(kind, room\)\)$/m)
   assert.match(main, /^  homeWays\.tripod = \(\) => openWay\(headsetImportsOnly\(\) \? showWays : openTripod\)$/m)
   assert.equal(main.match(/homeWays\.(upload|tripod) = /g)?.length, 2, 'no other wiring')
   assert.match(openTripodSource(), /^      readOnly: readOnlyScanner,$/m, 'Tripod\'s page is opened with the role')
@@ -81,7 +81,7 @@ test('source shape: what Tripod, Video and Photos are given reads nothing the bo
   const main = read('src/main.ts')
   const host = between(main, '  function sendingHost() {', '\n  }\n')
   assert.match(host, /place: \(\) => homePlace\(\),/)
-  for (const source of [host, openTripodSource(), between(main, '  function openUpload(kind: UploadKind): void {', '\n  }\n')]) {
+  for (const source of [host, openTripodSource(), between(main, '  function openUpload(kind: UploadKind, room: string | null = null): void {', '\n  }\n')]) {
     assert.doesNotMatch(source, /selectedProject/)
   }
   assert.match(between(main, '  async function saveTarget(', '\n  }\n'), /if \(!homeScreen\) return \{ place: null, areaId: null \}/)
