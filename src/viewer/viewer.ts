@@ -9600,13 +9600,19 @@ let healthObjectList: {
   duplicates: ReadonlySet<string>
   unlinked: ReadonlySet<string>
 } | null = null
+/**
+ * The list as the checklists were last redrawn, which a thing's page reads. A Place that is loading draws that page again
+ * on every frame, so it waits for the checklists' next redraw rather than working the list out each time.
+ */
+let drawnHealthObjects: ReturnType<typeof healthObjects> | null = null
 let healthRefreshTimer: ReturnType<typeof setTimeout> | null = null
 let healthRefreshedAt = -Infinity
 const HEALTH_REDRAW_MS = 250
 
 /**
  * Redraws the checklists after whatever changed them. A Place that is loading changes them hundreds of times, and each
- * redraw works through every scan and object, so they are redrawn a few times a second at most.
+ * redraw works through every scan and object, so they are redrawn a few times a second at most. A thing's page is
+ * redrawn with them.
  */
 function scheduleScanHealth(): void {
   healthObjectList = null
@@ -9615,13 +9621,16 @@ function scheduleScanHealth(): void {
     healthRefreshTimer = null
     healthRefreshedAt = performance.now()
     healthObjectList = null
+    drawnHealthObjects = null
     scanHealthPanel?.refresh()
+    if (pickedPage() === 'thing') schedulePicked()
   }, Math.max(0, healthRefreshedAt + HEALTH_REDRAW_MS - performance.now()))
 }
 
 /** A job finished for one scan: its review is read again. */
 function refreshScanHealth(scanId: string): void {
   healthObjectList = null
+  drawnHealthObjects = null
   const scan = world?.scans.find((candidate) => candidate.scanId === scanId)
   if (scan) scanHealthPanel?.refresh(scan)
 }
@@ -9644,11 +9653,22 @@ async function refreshScanStatus(scanId: string): Promise<void> {
   } catch { /* the checklist keeps what it last read */ }
 }
 
+/**
+ * Whether a person moved a listed object, so where it stands is theirs: a Thing or an object has a place they put it in
+ * that still stands. A save that only turned or resized it says nothing of where it stands, so it is no move.
+ */
+function movedByHand(item: InventoryItem, edits: ResolvedEdits): boolean {
+  return item.source === 'thing'
+    ? edits.things.get(item.id)?.position !== undefined
+    : edits.objects.get(objectKey(item.scanId, item.id))?.position !== undefined
+}
+
 /** Every listed object, as the checks read it. */
 function healthObjects(): NonNullable<typeof healthObjectList> {
   if (healthObjectList) return healthObjectList
   const scans = new Map((world?.scans ?? []).map((scan) => [scan.scanId, scan]))
-  const items = inventoryItems()
+  const edits = resolvedEdits()
+  const items = inventoryItems(null, edits)
   const objects: HealthObject[] = items.map((item) => {
     const root = loadedScans.get(item.scanId)?.root
     const node = root ? findObjectByTargetId(root, itemTargetId(item)) : null
@@ -9664,7 +9684,7 @@ function healthObjects(): NonNullable<typeof healthObjectList> {
       const outline = convexHull(corners.map((corner) => ({ u: corner.x, v: corner.z }))).map(({ u, v }) => ({ x: u, z: v }))
       box = { min: bounds.min, max: bounds.max, outline }
     }
-    return healthObject(item, scans.get(item.scanId), node?.userData['placement'], box)
+    return healthObject({ ...item, moved: movedByHand(item, edits) }, scans.get(item.scanId), node?.userData['placement'], box)
   })
   healthObjectList = {
     objects,
@@ -9675,8 +9695,8 @@ function healthObjects(): NonNullable<typeof healthObjectList> {
 }
 
 /** The findings on one scan's objects, keyed by object, worst first as the list shows them. */
-function objectDoubts(scanId: string): Array<{ key: string; findings: CaptureReviewFinding[] }> {
-  const { objects, duplicates, unlinked } = healthObjects()
+function objectDoubts(scanId: string, health = healthObjects()): Array<{ key: string; findings: CaptureReviewFinding[] }> {
+  const { objects, duplicates, unlinked } = health
   return objects.filter((object) => object.scanId === scanId).map((object) => ({
     key: object.key,
     findings: objectFindings(object, {
@@ -12013,6 +12033,23 @@ function knownOf(node: THREE.Object3D): Array<{ label: string; value: string }> 
   ]
 }
 
+/** What the scan page's "things to check" counts against this thing, worst first (objectDoubts). */
+function thingDoubts(scan: ScanManifest | null, node: THREE.Object3D | null, row: PickedThing['row']): CaptureReviewFinding[] {
+  // Someone who can only look is told nothing to do.
+  if (!scan || !canEdit()) return []
+  const id = node ? stableObjectId(node) : null
+  const item = row?.item ?? inventoryItems(scan.scanId).find((one) => itemTargetId(one) === id)
+  if (!item) return []
+  // As the checklists were last redrawn: their timer draws this page again with them.
+  const health = drawnHealthObjects ??= healthObjects()
+  // A Thing seen in several scans is checked once, under the scan the checks file it in. Its row's latest sighting or the
+  // node picked can be in another of them.
+  const filed = health.objects.find((one) => one.key === `${one.scanId}:${item.id}`)
+  if (!filed) return []
+  return objectDoubts(filed.scanId, health).find((doubt) => doubt.key === filed.key)?.findings
+    .filter((finding) => finding.severity !== 'info') ?? []
+}
+
 function thingPage({ node, row }: PickedThing): PickedView {
   const scan = (node ? scanForObject(node)?.manifest : world?.scans.find((one) => one.scanId === row!.item.scanId)) ?? null
   const seenIn = row?.catalogue.scanIds ?? (scan ? [scan.scanId] : [])
@@ -12062,6 +12099,8 @@ function thingPage({ node, row }: PickedThing): PickedView {
       }),
       rename,
       remove,
+      doubts: thingDoubts(scan, node, row),
+      move: node ? startMove : null,
     }),
     foot: viewThingUnsure(thing) || !canEdit() ? [] : [
       ...(node ? [{ id: 'thing-move', word: PICKED_COPY.move, icon: 'move' as const, run: startMove }] : []),

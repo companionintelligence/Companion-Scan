@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { makeParts, photoWhere, recordLines, scanRowWords, scanWhereLine, thingPanelTitle, thingParts, thingsToCheck, type MakeRowsView, type PanelPart, type PickedView, type ThingPanel } from '../../../src/viewer/picked-panel-model.ts'
+import { makeParts, photoWhere, PICKED_COPY, recordLines, scanRowWords, scanWhereLine, thingPanelTitle, thingParts, thingsToCheck, type MakeRowsView, type PanelPart, type PickedView, type ThingPanel } from '../../../src/viewer/picked-panel-model.ts'
 import { createPickedPanel } from '../../../src/viewer/picked-panel.ts'
 import type { ViewThing } from '../../../src/viewer/room-view-model.ts'
 import { asDocument, FakeDocument } from '../../support/fake-dom.ts'
@@ -18,7 +18,7 @@ const thing = (over: Partial<ViewThing> = {}): ViewThing => ({
   id: 'sofa-1', name: 'Sofa', label: 'sofa', confidence: 0.93, named: false, byHand: false, metres: true, hidden: false, capturedAt: new Date(2026, 11, 17, 9, 5).getTime(), ...over,
 })
 const panel = (over: Partial<ThingPanel> = {}): ThingPanel => ({
-  thing: thing(), canEdit: true, now: NOW, scans: 1, photos: 3, seePhotos: nothing, photo: null, notes: '', editNote: nothing, addBrand: nothing, yes: nothing, rename: nothing, remove: nothing, ...over,
+  thing: thing(), canEdit: true, now: NOW, scans: 1, photos: 3, seePhotos: nothing, photo: null, notes: '', editNote: nothing, addBrand: nothing, yes: nothing, rename: nothing, remove: nothing, move: nothing, ...over,
 })
 const facts = (parts: readonly PanelPart[]) => parts.flatMap((part) => (part.kind === 'facts' ? part.rows : []))
 const words = (parts: readonly PanelPart[]): string[] => facts(parts).map((row) => [row.label, row.value, row.action?.word].filter(Boolean).join(' | '))
@@ -58,6 +58,41 @@ test('the record says its size, or that it is an estimate and what the AI called
   assert.deepEqual(recordLines({ ...record, size: null, origin: 'user' }), ['Added by hand.'])
   assert.deepEqual(recordLines({ ...record, size: null, origin: 'scene' }), ['From the room\'s own setup.'])
   assert.deepEqual(recordLines({ ...record, size: null, confidence: null }), ['The AI called it couch.'])
+})
+
+test('a thing opened from its scan\'s things to check says what is in doubt about it', () => {
+  const guessed = { code: 'object-position-guessed', suggestion: 'Its place was guessed. Move it to where it stands, or scan that spot again.' }
+  const unsure = { code: 'object-unsure', suggestion: 'The model was unsure. Keep it, rename it or remove it.' }
+  const said = (parts: readonly PanelPart[]) => parts.flatMap((part) => (part.kind === 'text' ? [part.text] : []))
+  const parts = thingParts(panel({ doubts: [guessed] }))
+  assert.deepEqual(said(parts), [guessed.suggestion])
+  assert.ok(parts.findIndex((part) => part.kind === 'text') < parts.findIndex((part) => part.kind === 'facts'), 'above what is known')
+  // The question asks the model's doubt itself; a sure name still gets the line.
+  const toy = thing({ name: 'Toy', label: 'toy', confidence: 0.54 })
+  assert.deepEqual(said(thingParts(panel({ thing: toy, doubts: [guessed, unsure] }))), [guessed.suggestion])
+  assert.deepEqual(said(thingParts(panel({ doubts: [unsure] }))), [unsure.suggestion])
+  // Yes keeps the AI's own name, which the list still counts as unsure: the page doesn't ask again in other words.
+  assert.deepEqual(said(thingParts(panel({ thing: thing({ ...toy, named: true }), doubts: [guessed, unsure] }))), [guessed.suggestion])
+  assert.deepEqual(said(thingParts(panel({ doubts: [guessed], canEdit: false }))), [], 'who can only look is told nothing to do')
+  assert.deepEqual(said(thingParts(panel())), [])
+})
+
+test('a line on a thing\'s page names only a button the page has', () => {
+  const guessed = { code: 'object-position-guessed', suggestion: 'Its place was guessed. Move it to where it stands, or scan that spot again.' }
+  const toy = thing({ name: 'Toy', label: 'toy', confidence: 0.54 })
+  let moved = 0
+  const move = () => { moved += 1 }
+  const lines = (parts: readonly PanelPart[]) => parts.flatMap((part) => (part.kind === 'text' ? [part] : []))
+  // Asked about, its foot is empty: Move comes beside the line that asks for it.
+  const [line] = lines(thingParts(panel({ thing: toy, doubts: [guessed], move })))
+  assert.deepEqual([line!.text, line!.action?.id, line!.action?.word], [guessed.suggestion, 'thing-move', 'Move'])
+  line!.action!.run()
+  assert.equal(moved, 1)
+  // A sure one has Move at its foot already.
+  assert.equal(lines(thingParts(panel({ doubts: [guessed], move })))[0]!.action, undefined)
+  // One that isn't in the view can't be moved from here.
+  assert.deepEqual(lines(thingParts(panel({ thing: toy, doubts: [guessed], move: null }))), [{ kind: 'text', text: PICKED_COPY.guessedNoMove }])
+  assert.doesNotMatch(PICKED_COPY.guessedNoMove, /\bMove\b/i)
 })
 
 test('a scan and a photo say where they are', () => {
@@ -198,6 +233,20 @@ test('a page the panel stops showing closes its folds, so what one runs while op
   pages['scan']!.fold.setAttribute('open', '')
   draw.show(null)
   assert.equal(pages['scan']!.fold.hasAttribute('open'), false, 'so does one that went with the panel')
+})
+
+test('a line with a button is drawn with the button under it', () => {
+  const { el, pages, draw } = page()
+  let moved = 0
+  draw.show({
+    page: 'thing', key: 'toy-1', title: 'Toy?', where: '', foot: [],
+    top: [{ kind: 'text', text: 'Its place was guessed.', action: { id: 'thing-move', word: 'Move', run: () => { moved += 1 } } }, { kind: 'text', text: 'It looks like another entry.' }],
+  })
+  const top = pages['thing']!.section.querySelector('.ed-page-top')!
+  assert.match(top.textContent, /Its place was guessed\.Move/)
+  top.querySelector('#thing-move')!.click()
+  assert.equal(moved, 1)
+  assert.equal(el.foot.hidden, true)
 })
 
 test('the keyboard stays on a button that is drawn again', () => {

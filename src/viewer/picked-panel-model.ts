@@ -44,7 +44,8 @@ export type PanelPart =
   | { kind: 'facts'; rows: readonly PanelFact[] }
   | { kind: 'pills'; pills: ReadonlyArray<{ word: string; look: 'ok' | 'warn' | 'info'; run?: () => void }> }
   | { kind: 'group'; title: string }
-  | { kind: 'text'; text: string }
+  /** With `action`, the button that does what it says. */
+  | { kind: 'text'; text: string; action?: PanelAction }
   | { kind: 'row'; key: string; title: string; sub?: string; photo?: () => Promise<string | null>; action?: PanelAction; pill?: string; run?: () => void }
   | { kind: 'fade'; label: string; value: number; set(value: number): void }
 
@@ -66,6 +67,8 @@ export const PICKED_COPY = {
   isIt: 'The AI isn\'t sure what this is.',
   lastAsked: 'That was the last question in this scan.',
   move: 'Move',
+  /** A guessed place, on the page of a thing that isn't in the view to move. */
+  guessedNoMove: 'Its place was guessed. Scan that spot again.',
   photos: 'Photos',
   seeIt: 'See it',
   thingsInIt: 'Things in it',
@@ -164,12 +167,26 @@ export interface ThingPanel {
   yes: () => void
   rename: () => void
   remove: () => void
+  /**
+   * What its scan's checks found to look at on it (`objectFindings`, ./scan-health.ts), the scan page's "things to
+   * check": its code and what to do, in the checklist's own words. Where the page has no Move, a guessed place is
+   * worded without it.
+   */
+  doubts?: ReadonlyArray<{ code: string; suggestion: string }>
+  /** Starts moving it, or null when it isn't in the view to move. */
+  move?: (() => void) | null
 }
 
-/** A picked thing's page, above More details: its photo, the one question when the AI isn't sure and what is known. */
+/**
+ * A picked thing's page, above More details: its photo, the one question when the AI isn't sure, what else is in doubt
+ * about it (for someone who can answer) and what is known.
+ */
 export function thingParts(view: ThingPanel): PanelPart[] {
   const { thing } = view
   const question = view.canEdit ? thingQuestion(thing) : null
+  // The question asks the model's doubt itself. A name somebody gave or confirmed (Yes keeps the AI's own) has answered it,
+  // though the list still counts one confirmed under the AI's own name as unsure.
+  const doubts = view.canEdit ? (view.doubts ?? []).filter((doubt) => !((question || thing.named) && doubt.code === 'object-unsure')) : []
   const rows: PanelFact[] = thingRows(thing, view.now)
     // The question says so already.
     .filter((row) => !(question && row.key === 'what' && !thing.description?.trim()))
@@ -202,6 +219,12 @@ export function thingParts(view: ThingPanel): PanelPart[] {
         { id: 'thing-ask-remove', word: VIEW_COPY.remove, look: 'line' as const, run: view.remove },
       ],
     }] : []),
+    ...doubts.map((doubt): PanelPart => {
+      if (doubt.code !== 'object-position-guessed') return { kind: 'text', text: doubt.suggestion }
+      if (!view.move) return { kind: 'text', text: PICKED_COPY.guessedNoMove }
+      // The question leaves the foot without Move, so the line has it.
+      return { kind: 'text', text: doubt.suggestion, ...(question ? { action: { id: 'thing-move', word: PICKED_COPY.move, icon: 'move', look: 'line', run: view.move } } : {}) }
+    }),
     { kind: 'facts', rows },
   ]
 }
