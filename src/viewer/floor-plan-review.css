@@ -61,3 +61,18 @@
   .plan-review .pr-hint { margin: 0; }
   .plan-review footer button { flex: 1; }
 }
+.plan-review .pr-handoff { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; align-items: start; }
+.plan-review .pr-handoff details { border: 1px solid #31545e; border-radius: 12px; padding: 0 14px; min-width: 0; }
+.plan-review .pr-handoff details[open] { padding-bottom: 14px; }
+.plan-review .pr-handoff summary { padding: 12px 0; cursor: pointer; color: #90ebd6; font-weight: 650; }
+.plan-review .pr-handoff :is(.pr-height,.pr-versions) { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.plan-review .pr-height label { flex: 1 1 110px; min-width: 0; }
+.plan-review .pr-versions label { width: 100%; }
+.plan-review .pr-handoff input[type=text] { display: block; width: 100%; padding: 10px; font: inherit; margin-top: 4px; border: 1px solid #36616d; border-radius: 9px; background: #103541; color: inherit; }
+.plan-review .pr-handoff :is([role=status],.pr-fits,.pr-get,.pr-export) { margin-top: 10px; overflow-wrap: anywhere; }
+.plan-review .pr-fits { color: #ffda9f; }
+.plan-review .pr-fits ul { padding-left: 18px; margin-bottom: 8px; }
+.plan-review .pr-get { background: #a2e9dc; color: #051f2b; }
+@media (max-width: 900px) { .plan-review .pr-handoff { grid-template-columns: minmax(0, 1fr); } }
+.plan-review .pr-elevation svg { display: block; width: 100%; border-radius: 8px; margin: 10px 0; }
+.plan-review .pr-view { margin-bottom: 12px; }
