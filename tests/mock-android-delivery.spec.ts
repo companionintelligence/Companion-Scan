@@ -20,6 +20,9 @@ for (const platform of ['android', 'ios']) test(platform + ' Quick capture requi
     if (path === '/authenticate/logout') return route.fulfill({json:{}})
     if (path.includes('/delivery/')) {
       expect(req.headers()['x-scan-owner']).toBe('one')
+      expect(req.headers().authorization).toBe('Bearer fixture-login')
+      expect(req.headers().cookie).toBeUndefined()
+      expect(req.url()).not.toContain('fixture-login')
       if (path.endsWith('/reserve')) {
         expect(await page.evaluate(() => Reflect.get(window,'preflight'))).toBe(true)
         sends++

@@ -1,7 +1,7 @@
 /** Quick capture is useful before a Place exists. Keep a draft independent of room
  * reconstruction and never infer its owner or permission to upload from a room name. */
 import { OBSERVATIONS_PATH, type FieldObservation, type ObservationReceipt } from '../../shared/field-observation.ts'
-import { SCAN_SERVER_CHANGE_EVENT, apiCredentials, capturePlaceRequest, isNativeShell, shellSessionToken } from '../../shared/api-base.ts'
+import { SCAN_SERVER_CHANGE_EVENT, apiCredentials, capturePlaceRequest, isNativeShell, sendNativeQueueRequest } from '../../shared/api-base.ts'
 import { stopNativeDeliveries } from '../../shared/field-dispatch.ts'
 import { PLACE_ACCESS_ENDED, hubLoginScope } from '../../shared/place-access.ts'
 import { FIELD_OBSERVATIONS_DB_NAME } from '../../shared/storage-keys.ts'
@@ -170,15 +170,18 @@ export async function privateRequest(scope: ObservationScope, suffix: string, me
   }
   const headers = new Headers(placeOwnerHeaders(owner))
   if (body) headers.set('Content-Type', 'application/json')
-  if (isNativeShell()) {
-    const token = shellSessionToken()
-    if (!token) throw Error('Sign in to send.')
-    headers.set('Authorization', 'Bearer ' + token)
-  }
-  const response = await fetch(owner.server + OBSERVATIONS_PATH + suffix, {
-    method, headers, cache: 'no-store', credentials: isNativeShell() ? 'omit' : apiCredentials(), redirect: 'error',
+  const url = owner.server + OBSERVATIONS_PATH + suffix
+  const init: RequestInit = {
+    method, headers, cache: 'no-store', redirect: 'error',
     signal: AbortSignal.timeout(30_000), body: body ? JSON.stringify(body) : undefined,
-  })
+  }
+  // Keep the bearer inside api-base and require the checked server's current
+  // signed session. Never fall back to a cookie or an anonymous native send.
+  const request = isNativeShell()
+    ? sendNativeQueueRequest(fetch, url, init, true)
+    : fetch(url, { ...init, credentials: apiCredentials() })
+  if (!request) throw Error('Sign in to send.')
+  const response = await request
   if (!current() || response.status === 401 || response.status === 403) {
     scope.invalid.abort()
     throw Error('Account changed.')
