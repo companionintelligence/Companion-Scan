@@ -83,6 +83,9 @@ class SessionBearer(private val store: SignInStore, private val portal: PortalBe
         }
         if (pin != null && !sameOrigin(request.url, pin.server)) throw ScanSignInRequired()
         val session = store.session?.takeIf { sendable(it.token) }
+        // A guest recovery cannot cross into a signed-in session, even on the same server.
+        if (pin?.guest != null && (session != null || portal?.foundScanServer() != null ||
+                portal?.account() != null || portal?.unnamed() != null)) throw ScanSignInRequired()
         // The browser sign-in comes first for its server, unless the scan was given for another sign-in.
         if (session != null && sameOrigin(request.url, session.server) && (pin == null || pin.allows(session.email, unnamed(session)))) {
             return withSession(chain, request, session)
@@ -179,9 +182,17 @@ class SessionBearer(private val store: SignInStore, private val portal: PortalBe
  * named no one (SessionBearer.unnamed, PortalBearer.unnamed), never its token. A scan begun with no sign-in for the server
  * has neither, so no sign-in ever goes with it; one begun with a sign-in that named no one goes with that one only.
  */
-data class SentAs(val server: String, val account: String?, val unnamed: String? = null) {
+data class SentAs(
+    val server: String,
+    val account: String?,
+    val unnamed: String? = null,
+    val guest: GuestKey? = null,
+) {
+    init { require(guest == null || (guest.server == server && account == null && unnamed == null)) }
+    internal val recoverable get() = guest != null || !account.isNullOrBlank() || !unnamed.isNullOrBlank()
+
     /** Keep approvals for an unidentified sign-in separate from public scans and from each other. */
-    internal val consentAccount: String? get() = account ?: unnamed?.let { "session:$it" }
+    internal val consentAccount: String? get() = guest?.let { "guest:" + it.id } ?: account ?: unnamed?.let { "session:$it" }
 
     /** True when a sign-in that names [account], or that names no one and is [unnamed], is the one the scan was given for. */
     fun allows(account: String?, unnamed: String?): Boolean = when {

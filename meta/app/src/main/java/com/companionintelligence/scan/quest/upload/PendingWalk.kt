@@ -1,6 +1,8 @@
 package com.companionintelligence.scan.quest.upload
 
 import com.companionintelligence.scan.quest.auth.SentAs
+import com.companionintelligence.scan.quest.auth.GuestKey
+import java.io.ByteArrayOutputStream
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -18,8 +20,9 @@ import java.util.UUID
 import java.util.zip.CRC32
 
 /** A walk belongs to the exact server base path, principal and consent event.
- * The directory name never contains a URL, name or token. Only signed-in walks have a recovery key. */
+ * The directory name never contains a URL, name or token. Guests need an explicit per-walk key. */
 internal fun SentAs.localKey(): String {
+    guest?.let { return it.id }
     val parts = listOf(server, account, unnamed).joinToString("") { if (it == null) "-" else "${it.length}:$it" }
     return MessageDigest.getInstance("SHA-256").digest(parts.toByteArray()).joinToString("") { "%02x".format(it) }
 }
@@ -34,7 +37,7 @@ internal fun SentAs.localKey(): String {
  * No later index may be acknowledged past a held one. The camera can keep working offline up to
  * the server frame limit and a separate disk budget without keeping a room of JPEGs in memory.
  */
-internal class PendingWalk private constructor(private val dir: File) {
+internal class PendingWalk private constructor(private val dir: File, private val guest: GuestKey?) {
     data class Frame(val index: Int, val jpeg: ByteArray, val meta: String)
     private val header = File(dir, "checkpoint")
     private val end = File(dir, "finish")
@@ -49,14 +52,25 @@ internal class PendingWalk private constructor(private val dir: File) {
     private val through get() = data["through"]?.jsonPrimitive?.int ?: -1
     val initialPlan get() = data.getValue("plan") as JsonObject
 
+    private val overhead = if (guest != null) GuestKey.OVERHEAD else 0
+    private fun recordName(file: File) = dir.name + "/" + file.name
+
+    private fun read(file: File, limit: Int): ByteArray {
+        require(file.length() in (1 + overhead)..(limit + overhead))
+        val bytes = file.readBytes()
+        return guest?.open(recordName(file), bytes) ?: bytes
+    }
+
     private fun replace(file: File, write: (DataOutputStream) -> Unit) {
         check(!closed)
         val temp = File(dir, file.name + ".new")
         try {
             temp.outputStream().use { stream ->
-                val out = DataOutputStream(stream)
+                val buffer = if (guest == null) null else ByteArrayOutputStream()
+                val out = DataOutputStream(buffer ?: stream)
                 write(out)
                 out.flush()
+                if (guest != null) stream.write(guest.seal(recordName(file), buffer!!.toByteArray()))
                 stream.fd.sync()
             }
             Files.move(temp.toPath(), file.toPath(), ATOMIC_MOVE)
@@ -80,7 +94,7 @@ internal class PendingWalk private constructor(private val dir: File) {
         require(bytes.size in 1..MAX_META && jpeg.size in 1..MAX_IMAGE && index in 0..KeyframeMeta.MAX_INDEX)
         val file = File(dir, "$index.frame")
         check(index > through && !file.exists())
-        check(pendingBytes + jpeg.size + bytes.size + 20 <= MAX_PENDING)
+        check(pendingBytes + jpeg.size + bytes.size + 20 + overhead <= MAX_PENDING)
         replace(file) {
             it.writeInt(index)
             it.writeInt(bytes.size)
@@ -116,7 +130,9 @@ internal class PendingWalk private constructor(private val dir: File) {
 
     @Synchronized fun frame(index: Int): Frame {
         check(!closed)
-        return DataInputStream(File(dir, "$index.frame").inputStream()).use { input ->
+        val file = File(dir, "$index.frame")
+        val stream = if (guest == null) file.inputStream() else read(file, MAX_IMAGE + MAX_META + 20).inputStream()
+        return DataInputStream(stream).use { input ->
             require(input.readInt() == index)
             val m = input.readInt()
             val n = input.readInt()
@@ -135,8 +151,7 @@ internal class PendingWalk private constructor(private val dir: File) {
     @Synchronized fun plan(): JsonObject {
         check(!closed)
         if (!end.exists()) return initialPlan
-        require(end.length() in 1..1_100_000)
-        return Json.parseToJsonElement(end.readText()) as JsonObject
+        return Json.parseToJsonElement(read(end, 1_100_000).decodeToString()) as JsonObject
     }
 
     /** Retire atomically before cleanup. An obsolete writer cannot recreate a withdrawn directory. */
@@ -195,11 +210,11 @@ internal class PendingWalk private constructor(private val dir: File) {
 
         /** With no plan this only looks for an interrupted walk. Never overwrite a pending capture. */
         @Synchronized fun acquire(root: File, owner: SentAs, grantId: String, plan: JsonObject? = null): PendingWalk? {
-            require(owner.signedIn() && grantId.isNotBlank())
+            require(owner.recoverable && grantId.isNotBlank())
             val key = owner.localKey() + "-" + UUID.fromString(grantId)
             val dir = File(root, key)
             if (!active.add(dir.absolutePath)) throw IOException()
-            val walk = PendingWalk(dir)
+            val walk = PendingWalk(dir, owner.guest)
             try {
                 if (plan != null) {
                     check(!dir.exists())
@@ -211,8 +226,7 @@ internal class PendingWalk private constructor(private val dir: File) {
                         walk.release()
                         return null
                     }
-                    require(walk.header.length() in 1..8192)
-                    walk.data = Json.parseToJsonElement(walk.header.readText()) as JsonObject
+                    walk.data = Json.parseToJsonElement(walk.read(walk.header, 8192).decodeToString()) as JsonObject
                     require(walk.data["key"]?.jsonPrimitive?.content == key)
                     require(walk.sent in 0..KeyframeMeta.MAX_INDEX + 1)
                     require(walk.sent == 0 || !walk.session.isNullOrBlank())

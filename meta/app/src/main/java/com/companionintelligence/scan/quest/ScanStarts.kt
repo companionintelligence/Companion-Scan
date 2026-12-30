@@ -3,7 +3,6 @@ package com.companionintelligence.scan.quest
 import com.companionintelligence.scan.quest.auth.SentAs
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
 import com.companionintelligence.scan.quest.upload.JoinedRoom
-import com.companionintelligence.scan.quest.upload.signedIn
 import com.companionintelligence.scan.quest.upload.ScanServerClient
 
 /**
@@ -45,7 +44,7 @@ class ScanStarts(private val consent: ScanConsent, private val uploader: Keyfram
     /** A pending session is visible only after the same owner and consent are back. No automatic POST on login. */
     internal fun restore(owner: SentAs?, makeClient: (SentAs) -> ScanServerClient): Boolean {
         if (uploader.busy() || checkedFor == owner) return false
-        if (owner == null || !owner.signedIn()) {
+        if (owner == null || !owner.recoverable) {
             checkedFor = null
             return false
         }
@@ -110,13 +109,17 @@ class ScanStarts(private val consent: ScanConsent, private val uploader: Keyfram
 
     internal fun startWalk(client: ScanServerClient, account: String?, unnamed: String?, destination: JoinedRoom?): Start {
         val server = client.baseUrl.toString()
-        val grant = Grant(server, SentAs(server, account, unnamed).consentAccount)
+        val guest = client.sentAs?.guest
+        if (guest != null && (guest.server != server || account != null || unnamed != null || destination != null)) {
+            return Start.Refused("The guest scan needs its original server and a signed-out headset.")
+        }
+        val grant = Grant(server, SentAs(server, account, unnamed, guest).consentAccount)
         if (!consent.isGranted(grant.server, grant.account)) {
             asking = grant
             return Start.AskConsent(grant)
         }
         asking = null
-        val walk = client.scanAs(account, unnamed.takeIf { account == null })
+        val walk = if (guest != null) client else client.scanAs(account, unnamed.takeIf { account == null })
         try {
             if (!uploader.start(walk, consent.grantId(grant.server, grant.account), destination)) return Start.Busy
         } catch (_: Exception) {
@@ -124,7 +127,7 @@ class ScanStarts(private val consent: ScanConsent, private val uploader: Keyfram
             return Start.Refused("Check headset storage or retry the interrupted scan.")
         }
         checkedFor = walk.sentAs
-        reviewOwner = walk.sentAs?.takeIf { it.signedIn() }
+        reviewOwner = walk.sentAs?.takeIf { it.recoverable }
         reviewHidden = false
         consentedFor = grant
         return Start.Started(grant)

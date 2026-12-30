@@ -91,7 +91,7 @@ class ControlPanelScreensTest {
         shows("03b-main-finding-server", PanelFixtures.findingServer(), ControlPanel.FINDING_SERVER)
         shows("04-details", PanelFixtures.recording(), "session ${PanelFixtures.SESSION_ID}", ControlPanel.Page.DETAILS)
         shows("04a-details-bottom", PanelFixtures.recording(), PanelFixtures.VISION, ControlPanel.Page.DETAILS, scrolled = true)
-        shows("06-settings", PanelFixtures.ready(), PanelStatus.SIGNED_IN_TITLE, ControlPanel.Page.SETTINGS)
+        shows("06-settings", PanelFixtures.ready(), "Manage", ControlPanel.Page.SETTINGS)
         shows("06g-controller-guide", PanelFixtures.ready(), "Swipe forward twice", ControlPanel.Page.CONTROLS)
         shows("06h-settings-sign-in", PanelFixtures.noServer(), "Scan QR", ControlPanel.Page.SETTINGS, typed = "")
         shows("06f-settings-invalid-address", PanelFixtures.ready(), "Not saved", ControlPanel.Page.SETTINGS) { root ->
@@ -225,7 +225,7 @@ class ControlPanelScreensTest {
         panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
         press(root, "Settings")
         assertTrue(shown<View>(root).none { it.contentDescription == "Scan QR" })
-        press(root, PanelStatus.SIGNED_IN_TITLE)
+        press(root, "Manage")
         press(root, "Sign out")
         panel.render(PanelStatus.snapshot(PanelFixtures.noServer()))
         press(root, "Back")
@@ -1026,6 +1026,58 @@ class ControlPanelScreensTest {
             ),
             calls,
         )
+    }
+
+    @Test
+    fun settingsRowsShareFooterColumnsAndKeepBothWristTargetsInReach() {
+        val c = context()
+        val panel = ControlPanel(Recorder(mutableListOf()))
+        val root = panel.build(c, settings(c)) as ViewGroup
+        panel.show(ControlPanel.Page.SETTINGS)
+        fun bounds(view: View) = android.graphics.Rect(0, 0, view.width, view.height).also {
+            root.offsetDescendantRectToMyCoords(view, it)
+        }
+        fun key(name: String) = bounds(button(root, name))
+        fun heading(name: String) = bounds(shown<android.widget.TextView>(root).single { it.text == name })
+        fun aligned(label: String, name: String) {
+            val title = heading(label)
+            val action = key(name)
+            assertEquals(label, key("Back").left, title.left)
+            assertEquals(label, key("Server").left.toDouble(), action.left.toDouble(), 1.0)
+            assertEquals(label, title.exactCenterY().toDouble(), action.exactCenterY().toDouble(), 1.0)
+            assertTrue(label, action.height() >= (52f * DPI / 160f).roundToInt())
+        }
+        for (signedIn in listOf(false, true)) {
+            panel.render(PanelStatus.snapshot(if (signedIn) PanelFixtures.ready() else PanelFixtures.noServer()))
+            lay(root)
+            assertEquals(key("Back").left, heading("SETTING").left)
+            assertEquals(key("Controls").left, heading("CURRENT").left)
+            assertEquals(key("Server").left, heading("ACTION").left)
+            if (signedIn) {
+                aligned("Account", "Manage")
+                aligned("Room", "Join room")
+            } else {
+                aligned("Portal", "Scan QR")
+                aligned("Recovery", "Recover guest scan")
+            }
+            aligned("Menu wrist", "Right wrist")
+            aligned("Typed address", "Save")
+            val field = shown<EditText>(root).first()
+            val address = bounds(field)
+            assertTrue("example URL visible", field.layout.getLineWidth(0) <= address.width() - field.paddingLeft - field.paddingRight)
+            assertEquals(key("Controls").left.toDouble(), address.left.toDouble(), 1.0)
+            assertEquals(key("Server").right.toDouble(), address.right.toDouble(), 1.0)
+            assertEquals(key("Controls").left.toDouble(), key("Clear").left.toDouble(), 1.0)
+            aligned("Splat", "Download")
+            aligned("Visibility", "Hide splat")
+            aligned("Licences", "Read licences")
+            val left = key("Left wrist")
+            val right = key("Right wrist")
+            assertEquals(left.top, right.top)
+            assertEquals(left.bottom, right.bottom)
+            assertEquals(key("Controls").left.toDouble(), left.left.toDouble(), 1.0)
+            assertTrue(left.right < right.left && right.bottom < key("Back").top)
+        }
     }
 
     @Test
@@ -1837,6 +1889,81 @@ class ControlPanelScreensTest {
         assertTrue(button(root, "Load room").isEnabled)
         press(root, "Photos only")
         assertEquals(listOf("room false"), calls)
+    }
+
+    @Test
+    fun guestRecoveryExplainsRawRecordingAndShowsItsOwnConsent() {
+        val c = context()
+        val panel = ControlPanel(Recorder(mutableListOf())) { now }
+        val root = panel.build(c, settings(c).apply { recordLocalDataset = true })
+        val inputs = PanelFixtures.inputs(session = null)
+        panel.render(PanelStatus.snapshot(inputs))
+        panel.openGuest(PanelFixtures.SERVER, false)
+        assertTrue(button(root, "Raw + live").isEnabled)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("unencrypted") })
+        val guestConsent = PanelStatus.snapshot(inputs.copy(guestRecovery = true))
+        assertTrue(guestConsent.consent.body.contains("encrypted"))
+        assertFalse(guestConsent.consent.body.contains("Signed in?"))
+        assertTrue(PanelStatus.snapshot(inputs).consent.body.contains("Signed in?"))
+    }
+
+    @Test
+    fun guestRecoveryRequiresASavedServerBeforeItAsksForACode() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(c, settings(c, typed = ""))
+        panel.render(PanelStatus.snapshot(PanelFixtures.noServer()))
+        panel.show(ControlPanel.Page.SETTINGS)
+        press(root, "Recover guest scan")
+        assertTrue(calls.isEmpty())
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Save the original server") })
+    }
+
+    @Test
+    fun guestRecoveryIsOptionalPrivateAndSeparateFromLogin() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(c, settings(c))
+        val address = PanelFixtures.SERVER
+        panel.render(PanelStatus.snapshot(PanelFixtures.inputs(session = null)))
+        panel.openGuest(address, false)
+        companionSnapshot(root, "14a-guest-choice")
+        press(root, "Live only")
+        assertEquals(listOf("guest live"), calls)
+        calls.clear()
+        panel.openGuest(address, false)
+        press(root, "Get code")
+        assertTrue(calls.isEmpty())
+        val secret = shown<android.widget.TextView>(root).single { it.text.matches(Regex("[0-9]{4}  [0-9]{4}  [0-9]{4}")) }
+        assertFalse(secret.isSaveEnabled)
+        press(root, "I saved it")
+        assertEquals(listOf("guest private"), calls)
+        panel.show(ControlPanel.Page.SETTINGS)
+        assertTrue(secret.text.isEmpty())
+        press(root, "Recover guest scan")
+        assertEquals("recover", calls.last())
+        panel.openGuest(address, true)
+        companionSnapshot(root, "14b-guest-recover")
+        val field = shown<EditText>(root).single()
+        assertFalse(field.isSaveEnabled)
+        assertEquals(android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD, field.inputType and android.text.InputType.TYPE_MASK_VARIATION)
+        field.setText("0001")
+        press(root, "Recover")
+        assertEquals(2, calls.size)
+        field.setText("012345678901")
+        press(root, "Recover")
+        assertTrue(field.text.isEmpty())
+        assertEquals("guest retry", calls.last())
+        assertFalse(button(root, "Recover").isEnabled)
+        panel.guestError("Check the code.")
+        assertTrue(button(root, "Recover").isEnabled)
+        field.setText("1234")
+        press(root, "Back")
+        assertTrue(field.text.isEmpty())
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
+        assertTrue(shown<View>(root).none { it.contentDescription == "Recover guest scan" })
     }
 
     @Test
@@ -3016,6 +3143,8 @@ class ControlPanelScreensTest {
         val scroll = shown<ScrollView>(root).single()
         var view: View = shown<android.widget.TextView>(root).single { it.text.toString() == text }
         var top = 0
+        // Settings headings are centred in their row. Include the row padding and the full value.
+        while (view.parent !== scroll.getChildAt(0) && view.parent !== scroll) view = view.parent as View
         while (view !== scroll) {
             top += view.top
             view = view.parent as View
@@ -3056,6 +3185,16 @@ class ControlPanelScreensTest {
     }
 
     private class Recorder(private val calls: MutableList<String>) : ControlPanel.Actions {
+        override fun onOpenGuestRecovery() { calls += "recover" }
+        override fun onGuestChoice(server: String, code: String?, recover: Boolean) {
+            assertEquals(PanelFixtures.SERVER, server)
+            calls += when {
+                code == null -> "guest live"
+                recover -> "guest retry"
+                else -> "guest private"
+            }
+        }
+
         override fun onJoinRoom(code: String) { calls += "join ${code.length}" }
         override fun onCancelJoin() { calls += "cancel join" }
         override fun onLeaveRoom() { calls += "leave room" }

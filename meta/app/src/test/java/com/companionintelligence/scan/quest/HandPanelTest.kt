@@ -14,6 +14,7 @@ import kotlin.math.exp
 
 class HandPanelTest {
     private val eps = 1e-9
+    private val panelHeight = ImmersiveActivity.PANEL_HEIGHT_M
     private val head = RigidPose(Vec3(0.0, 1.6, 0.0), Quat.IDENTITY) // looking along +Z
     private val hand = Vec3(-0.2, 1.1, 0.4)
 
@@ -32,10 +33,10 @@ class HandPanelTest {
     }
 
     @Test fun raisedLeftWristStaysMountedWhileScanningTheCeilingAndFloor() {
-        val follower = HandPanelFollower(.208)
+        val follower = HandPanelFollower(panelHeight)
         val wrist = Vec3(-.25, 1.28, .4)
         val initial = follower.update(0, .01, head, wrist, null, startScreen = true)
-        assertEquals(HandPanelPlacement.aboveHand(wrist, head.position, .208), initial)
+        assertEquals(HandPanelPlacement.aboveHand(wrist, head.position, panelHeight), initial)
         for (pitch in listOf(-1.20, 1.35)) {
             val eye = head.copy(rotation = Quat.fromAxisAngle(Vec3.X, pitch))
             follower.update(1500, .01, eye, wrist, null, recording = true)
@@ -46,27 +47,28 @@ class HandPanelTest {
 
     @Test fun fallbackReturnsToPreferredWristHeldJustBelowThePanel() {
         for (side in Hand.entries) {
-            val follower = HandPanelFollower(.208)
+            val follower = HandPanelFollower(panelHeight)
             val fallback = follower.update(0, .01, head, null, null, startScreen = true, wrist = side)!!
             assertTrue(fallback.position.x * side.of(-1, 1) > .10)
-            val wrist = fallback.position + fallback.rotation.rotate(Vec3(0.0, -.124, -.05))
+            val wrist = fallback.position + fallback.rotation.rotate(Vec3(0.0, -panelHeight / 2 - HandPanelPlacement.LIFT, -.05))
             for (t in 10L..600L step 10) {
                 follower.update(t, .01, head, wrist, null, startScreen = true, wrist = side)
             }
             assertTrue(follower.onWrist)
-            val expected = HandPanelPlacement.aboveHand(wrist, head.position, .208)
+            val expected = HandPanelPlacement.aboveHand(wrist, head.position, panelHeight)
             assertTrue((expected.position - follower.current!!.position).length() < .005)
         }
     }
 
     @Test fun detachedStartAndRecordingAllowEitherHandToReachBeforeReacquiringTheWrist() {
         for (side in Hand.entries) for (recording in listOf(false, true)) for (usingWrist in listOf(false, true)) {
-            val follower = HandPanelFollower(.208)
+            val follower = HandPanelFollower(panelHeight)
             fun tick(t: Long, eye: RigidPose, wrist: Vec3?, other: Vec3?) =
                 follower.update(t, .01, eye, wrist, other, startScreen = true, recording = recording, wrist = side)
             val placed = tick(0, head, null, null)!!
             assertFalse(follower.onWrist)
-            for (x in listOf(-.12, .12)) for (y in listOf(-.104, .104)) {
+            val halfWidth = ImmersiveActivity.PANEL_WIDTH_M / 2
+            for (x in listOf(-halfWidth, halfWidth)) for (y in listOf(-panelHeight / 2, panelHeight / 2)) {
                 val corner = placed.position + placed.rotation.rotate(Vec3(x, y, 0.0))
                 assertTrue("all four corners in reach", (corner - head.position).length() < .60)
             }
@@ -84,13 +86,13 @@ class HandPanelTest {
             assertFalse(follower.onWrist)
             for (t in 540L..1000L step 10) tick(t, head, lowered, null)
             assertTrue(follower.onWrist)
-            assertTrue((HandPanelPlacement.aboveHand(lowered, head.position, .208).position -
+            assertTrue((HandPanelPlacement.aboveHand(lowered, head.position, panelHeight).position -
                 follower.current!!.position).length() < .005)
         }
     }
 
     @Test fun frontAndPairingStayDetachedDuringAReachAndReleaseOnPageChange() {
-        val follower = HandPanelFollower(.208)
+        val follower = HandPanelFollower(panelHeight)
         val front = follower.update(0, .01, head, null, null)!!
         val reach = front.position - Vec3.Z * .12
         val leaned = head.copy(position = head.position - Vec3.Z * .13)
@@ -110,7 +112,7 @@ class HandPanelTest {
 
     @Test fun detachedReviewIsWithinReachAndDoesNotMoveAsEitherHandApproaches() {
         for (useWristHand in listOf(false, true)) {
-            val follower = HandPanelFollower(.208)
+            val follower = HandPanelFollower(panelHeight)
             follower.update(0, .01, head, hand, null, startScreen = true)
             val placed = glide(follower, 10L..500L step 10) {
                 follower.update(it, .01, head, hand, null, review = true)
@@ -137,7 +139,7 @@ class HandPanelTest {
     }
 
     @Test fun detachedReviewReappearsAfterTurningAwayAndReleasesItsHoldWhenRecordingStarts() {
-        val follower = HandPanelFollower(.208)
+        val follower = HandPanelFollower(panelHeight)
         val placed = follower.update(0, .01, head, hand, null, review = true)!!
         val turned = head.copy(rotation = Quat.fromAxisAngle(Vec3.Y, 1.7))
         val next = glide(follower, 10L..650L step 10) {
@@ -150,11 +152,12 @@ class HandPanelTest {
 
     @Test fun startAndStopStayOnEitherWristAndDoNotMoveUnderAPress() {
         for (side in Hand.entries) {
-            val follower = HandPanelFollower(.208)
+            val follower = HandPanelFollower(panelHeight)
             val wrist = Vec3(side.of(-.22, .22), 1.3, .43)
             val placed = follower.update(0, .01, head, wrist, null, startScreen = true, wrist = side)!!
-            assertEquals(HandPanelPlacement.aboveHand(wrist, head.position, .208), placed)
-            assertTrue((placed.position - wrist).length() < .14)
+            assertEquals(HandPanelPlacement.aboveHand(wrist, head.position, panelHeight), placed)
+            assertEquals(.02, placed.position.y - panelHeight / 2 - wrist.y, eps)
+            assertEquals(.035, (placed.position - wrist - Vec3.Y * (placed.position.y - wrist.y)).length(), eps)
             assertTrue(placed.position.z < wrist.z)
             val shifted = wrist + Vec3(.05, 0.0, .04)
             assertNull(follower.update(10, .01, head, shifted, null, recording = true, interacting = true, wrist = side))
@@ -167,7 +170,7 @@ class HandPanelTest {
 
     @Test fun fallbackAfterOcclusionMirrorsAndRecoversOnEitherSide() {
         for (side in Hand.entries) {
-            val follower = HandPanelFollower(.208)
+            val follower = HandPanelFollower(panelHeight)
             val wrist = Vec3(side.of(-.22, .22), 1.3, .43)
             val placed = follower.update(0, 0.0, head, wrist, null, recording = true, wrist = side)!!
             assertNull(follower.update(180, .01, head, null, null, recording = true, wrist = side))
@@ -193,7 +196,7 @@ class HandPanelTest {
     }
 
     @Test fun restingControllerDoesNotMountWhenLookingDownAtIt() {
-        val follower = HandPanelFollower(.208)
+        val follower = HandPanelFollower(panelHeight)
         val resting = Vec3(-.17, .89, .26)
         val placed = follower.update(0, 0.0, head, resting, null, recording = true)
         for (t in 10L..3000L step 10) {
@@ -206,7 +209,7 @@ class HandPanelTest {
     }
 
     @Test fun scanningIgnoresTremorAtTheHeightCutoffButFollowsDeliberateMotion() {
-        val follower = HandPanelFollower(.208)
+        val follower = HandPanelFollower(panelHeight)
         val wrist = Vec3(-.19, 1.008, .38)
         val placed = follower.update(0, .01, head, wrist, null, recording = true)!!
         assertTrue(follower.onWrist)
@@ -224,7 +227,7 @@ class HandPanelTest {
     }
 
     @Test fun parkedRecordingMenuIgnoresGazeButReturnsWithinReachAfterWalkingAway() {
-        val follower = HandPanelFollower(.208)
+        val follower = HandPanelFollower(panelHeight)
         val wrist = Vec3(-.22, 1.30, .43)
         val placed = follower.update(0, .01, head, wrist, null, recording = true)!!
         for (t in 10L..2000L step 10) {
@@ -244,7 +247,7 @@ class HandPanelTest {
     }
 
     @Test fun reviewKeepsPressStillAndGoesStraightBackToTheWristAfterRelease() {
-        val follower = HandPanelFollower(.208)
+        val follower = HandPanelFollower(panelHeight)
         val wrist = Vec3(-.23, 1.24, .47)
         val placed = follower.update(0, .01, head, wrist, null, recording = true)!!
         assertNull(follower.update(10, .01, head, wrist, null, review = true, interacting = true))
@@ -266,7 +269,7 @@ class HandPanelTest {
     }
 
     @Test fun turningAroundNeverPullsTheDetachedMenuThroughTheWearer() {
-        val follower = HandPanelFollower(.208)
+        val follower = HandPanelFollower(panelHeight)
         follower.update(0, .01, head, null, null, recording = true)
         val turned = head.copy(rotation = Quat.fromAxisAngle(Vec3.Y, Math.PI))
         val placed = glide(follower, 10L..1000L step 10) {
@@ -278,7 +281,7 @@ class HandPanelTest {
 
     @Test fun editingKeepsTheCenterClearAndFiltersSmallWristMovements() {
         for (side in Hand.entries) {
-            val follower = HandPanelFollower(.208)
+            val follower = HandPanelFollower(panelHeight)
             val wrist = Vec3(0.0, 1.49, .43)
             val placed = follower.update(0, .01, head, wrist, null, wrist = side, editing = true)!!
             assertTrue(placed.position.x * side.of(-1, 1) > .16)
@@ -292,7 +295,7 @@ class HandPanelTest {
     }
 
     @Test fun lookingBetweenTheWristAndFloorRayDoesNotShiftTheMenuSideways() {
-        val follower = HandPanelFollower(.208)
+        val follower = HandPanelFollower(panelHeight)
         val wrist = Vec3(-.06, 1.42, .43)
         val initial = follower.update(0, .01, head, wrist, null, recording = true, editing = true)
         val tilted = head.copy(rotation = Quat.fromAxisAngle(Vec3.X, 1.1))
@@ -408,7 +411,7 @@ class HandPanelTest {
     }
 
     @Test fun intermittentHandSamplesCannotBounceAnIdleMenuBetweenDocks() {
-        val follower = HandPanelFollower(.208)
+        val follower = HandPanelFollower(panelHeight)
         val start = follower.update(0, .01, head, null, null, startScreen = true)!!
         for (t in 10L..500L step 10) {
             val flicker = if (t % 50L == 0L) null else hand
@@ -422,7 +425,7 @@ class HandPanelTest {
     }
 
     @Test fun aWristNearTheEdgeHoldsThroughSmallAlternatingHeadTurns() {
-        val follower = HandPanelFollower(.208)
+        val follower = HandPanelFollower(panelHeight)
         val wrist = Vec3(-.22, 1.3, .43)
         val start = follower.update(0, .01, head, wrist, null, startScreen = true)
         val towardEdge = head.copy(rotation = Quat.fromAxisAngle(Vec3.Y, .46))
@@ -437,7 +440,7 @@ class HandPanelTest {
         val turned = head.copy(rotation = Quat.fromAxisAngle(Vec3.Y, .55))
         val target = HandPanelPlacement.inFront(head.position, turned.rotation.rotate(Vec3.Z))
         for (ms in listOf(10L, 20L, 35L)) {
-            val follower = HandPanelFollower(.208)
+            val follower = HandPanelFollower(panelHeight)
             val start = follower.update(0, 0.0, head, null, null)!!
             for (t in ms..140L step ms) {
                 val next = follower.update(t, ms / 1000.0, turned, null, null)!!
@@ -449,7 +452,7 @@ class HandPanelTest {
     }
 
     @Test fun briefLossOfTheOperatingHandDoesNotMoveTheTargetDuringAReach() {
-        val follower = HandPanelFollower(.208)
+        val follower = HandPanelFollower(panelHeight)
         val start = follower.update(0, .01, head, hand, null)!!
         val near = start.position - Vec3.Z * .1
         assertNull(follower.update(10, .01, head, hand, near))
@@ -460,7 +463,7 @@ class HandPanelTest {
     }
 
     @Test fun invalidHeadAndFrameTimingDoNotPoisonTheCurrentPose() {
-        val follower = HandPanelFollower(.208)
+        val follower = HandPanelFollower(panelHeight)
         val start = follower.update(0, .01, head, hand, null)!!
         val bad = head.copy(position = Vec3(Double.NaN, 0.0, 0.0))
         assertNull(follower.update(10, .01, bad, hand, null))
@@ -473,7 +476,7 @@ class HandPanelTest {
     }
 
     @Test fun switchingWristsEasesAcrossEvenWhenTheOldHandIsStillUnderThePanel() {
-        val follower = HandPanelFollower(.208)
+        val follower = HandPanelFollower(panelHeight)
         val left = Vec3(-.22, 1.3, .43)
         val right = Vec3(.22, 1.3, .43)
         val before = follower.update(0, .01, head, left, right)!!
@@ -490,7 +493,7 @@ class HandPanelTest {
     }
 
     @Test fun editRayRemainsClearEvenDuringFallbackWithAnOccludedWrist() {
-        val follower = HandPanelFollower(.208)
+        val follower = HandPanelFollower(panelHeight)
         val wrist = Vec3(0.0, 1.49, .43)
         val start = follower.update(0, .01, head, wrist, null)!!
         assertEquals(0.0, start.position.x, eps)

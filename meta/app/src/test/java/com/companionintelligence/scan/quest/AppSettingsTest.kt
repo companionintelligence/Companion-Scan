@@ -45,6 +45,18 @@ class AppSettingsTest {
 
     private fun settings(key: SecretKey = KEY) = AppSettings(context, AesGcmBox({ key }))
 
+    @Test fun guestGuessDelaySurvivesRestartAndASealedLoginStillCounts() {
+        val a = settings()
+        assertFalse(a.hasAccount())
+        assertTrue(a.reserveRecoveryAttempt(10_000))
+        assertFalse(settings().reserveRecoveryAttempt(12_999))
+        assertTrue(settings().reserveRecoveryAttempt(13_000))
+        a.session = ShellSession("test", "https://example.org/", "person@example.org")
+        assertTrue(settings().hasAccount())
+        a.session = null
+        assertFalse(a.hasAccount())
+    }
+
     @Test fun hideRoomSurvivesReopeningAndCanBeReversed() {
         assertFalse(settings().roomHidden)
         settings().roomHidden = true
