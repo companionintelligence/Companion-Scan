@@ -233,7 +233,8 @@ class KeyframeUploader(
     internal fun start(client: ScanServerClient, grantId: String?, destination: JoinedRoom?): Boolean = synchronized(lock) {
         if (closed || busyLocked()) return false
         val owner = client.sentAs
-        val saved = if (recoveryDir != null && owner != null && owner.signedIn()) {
+        check(owner?.guest == null || recoveryDir != null)
+        val saved = if (recoveryDir != null && owner != null && owner.recoverable) {
             if (grantId == null || owner.server != client.baseUrl.toString()) return false
             PendingWalk.acquire(recoveryDir.invoke(), owner, grantId, client.plan(null, destination, "Interrupted before Stop. Photos only."))
         } else null
@@ -250,7 +251,7 @@ class KeyframeUploader(
     /** Called once when the active identity changes. Never send data just because somebody signed in. */
     internal fun restore(target: ScanServerClient, grantId: String): Boolean = synchronized(lock) {
         val owner = target.sentAs ?: return false
-        if (closed || busyLocked() || recoveryDir == null || !owner.signedIn() || owner.server != target.baseUrl.toString()) return false
+        if (closed || busyLocked() || recoveryDir == null || !owner.recoverable || owner.server != target.baseUrl.toString()) return false
         if (journal != null && client?.sentAs == owner && grant == grantId) {
             if (state != State.FAILED) return false
             signInRequired = false
