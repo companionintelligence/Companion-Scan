@@ -11,7 +11,7 @@ import { asFaces, boundedFile } from '../../scripts/lib/room-geometry.mjs'
 import { hash } from '../../scripts/lib/simulator-gltf.mjs'
 import { alignedRows, inspectPoseLag } from '../../scripts/lib/simulator-lag.mjs'
 import { depthBuffer } from '../../scripts/lib/simulator-surface.mjs'
-import { neighbours, projectView } from '../../scripts/lib/simulator-view.mjs'
+import { neighbours, projectView, supportingViews } from '../../scripts/lib/simulator-view.mjs'
 
 const fps = 24,
   count = 10 * fps,
@@ -138,6 +138,19 @@ export function captureRow(frame, bytes) {
   }
 }
 
+// Preserve every supported observation, including genuine black surfaces.
+// Only the validity mask may admit a new observation.
+export function mergeReturnSupport({ rgb, mask }, repair) {
+  assert.equal(repair.mask.length, mask.length)
+  assert.equal(rgb.length, 3 * mask.length)
+  assert.equal(repair.rgb.length, rgb.length)
+  for (let i = 0; i < mask.length; i++) {
+    if (mask[i] || !repair.mask[i]) continue
+    mask[i] = 1
+    repair.rgb.copy(rgb, 3 * i, 3 * i, 3 * i + 3)
+  }
+}
+
 export async function openRoomRenderer(room) {
   const source = join(room, 'sess-meta-posed')
   const { reference } = JSON.parse(await read(join(room, 'expected.json')))
@@ -154,8 +167,8 @@ export async function openRoomRenderer(room) {
   const sources = alignedRows(rows, intervals)
     .filter((row) => !row.poseUnavailable)
     .map((row) => ({ ...reference[row.simulatorPoseIndex ?? row.index].left, row }))
-  const render = async (camera) => {
-    const angles = neighbours(camera, sources).slice(0, 6)
+  const render = async (camera, recover = false) => {
+    const angles = neighbours(camera, sources).slice(0, recover ? 24 : 6)
     for (const view of angles) {
       if (view.rgb) continue
       assert(view.w > 0 && view.h > 0 && view.w * view.h <= 4096 ** 2)
@@ -167,7 +180,14 @@ export async function openRoomRenderer(room) {
       view.depth = depthBuffer(faces, view)
     }
     const depth = depthBuffer(faces, camera)
-    const { rgb, mask } = projectView({ ...camera, depth }, angles)
+    const target = { ...camera, depth }
+    const { rgb, mask } = projectView(target, angles.slice(0, 6))
+    if (recover && mask.includes(0)) {
+      // Find source cameras that see the holes. A second pass may only
+      // supply colour with the normal occlusion and agreement checks.
+      const others = supportingViews(target, angles, { mask })
+      mergeReturnSupport({ rgb, mask }, projectView(target, others))
+    }
     const bytes = await sharp(rgb, { raw: { width: lens.width, height: lens.height, channels: 3 } })
       .jpeg({ quality: 91 })
       .toBuffer()

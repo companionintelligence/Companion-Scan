@@ -47,6 +47,18 @@ must improve on fixed correspondences and retain at least 45% support. These
 limits are pilot settings. They still need calibration against independent
 walks. The refinement deadline is 45 seconds.
 
+### Rooms with dense furniture
+
+The [placement checks](../../tests/unit/server/registration_bands.test.ts)
+include a room whose low furniture obscures the wall match. For metric pairs
+with measured floors, strong two-way coverage and one broad peak, the matcher
+can ask two upper sections to confirm the same move. Each must pass the usual
+gates independently. All three transforms must agree within 5 cm across the
+moving cloud. A missing or conflicting section leaves a weak match refused.
+A full-room proposal takes precedence over a partial one. The
+[editor message](../../tests/unit/node/wp-15a-register-proposal.test.ts)
+identifies the weaker section's overlap. Review the fit before applying.
+
 ## Inspect a reconstruction
 
 Rebuild the room from a metric tracking segment with registered depth. In
@@ -94,14 +106,15 @@ with Node dependencies installed and the environment above. Each pass uses
 480 × 360 images from archived simulator data.
 
 ~~~sh
-node --test tests/unit/node/simulator_return.test.ts tests/unit/server/open3d*.test.ts tests/unit/server/lidar_layer.test.ts
+node --test tests/unit/server/registration_bands.test.ts tests/unit/node/simulator_return.test.ts tests/unit/server/open3d*.test.ts tests/unit/server/lidar_layer.test.ts
 OMP_NUM_THREADS=2 "$SCAN_OPEN3D_PYTHON" -m unittest discover -s tests/unit/python -p 'test_open3d*.py'
-for pass in level sweep return ceiling-step
+for pass in level sweep return ceiling-step return-support
 do
   arg=
   if [ "$pass" = sweep ]; then arg=--tilt; fi
   if [ "$pass" = return ]; then arg=--return; fi
   if [ "$pass" = ceiling-step ]; then arg=--ceiling-step; fi
+  if [ "$pass" = return-support ]; then arg=--return-support; fi
   dir="$WORK/$pass"
   node tests/support/render-geometry-pairs.mjs "$ROOMS" "$dir/views" $arg
   node tests/support/score-geometry-pairs.mjs "$dir/views" "$dir/alignment" $arg
@@ -110,6 +123,7 @@ do
     "$dir/models" "$dir/alignment" "$dir/scores.json" "$dir/views" --also-second
   node tests/support/score-vertical-depth.mjs "$ROOMS" "$dir/views" "$dir/models" "$dir/vertical"
 done
+node tests/support/check-return-support.mjs "$WORK/ceiling-step/views" "$WORK/return-support/views"
 ~~~
 
 - The [renderer](../../tests/support/render-geometry-pairs.mjs) generates two
@@ -124,6 +138,20 @@ done
   capture ring, with a steeper upward pitch. It keeps the 48-frame budget
   and the held-out views. Compare both horizontal and vertical errors.
   These are virtual camera positions. A person may have furniture in the way.
+- The [return support check](../../tests/support/check-return-support.mjs)
+  compares the ceiling-step capture to a second rendering of the same poses.
+  The [simulator renderer](../../tests/support/render-continuous-walk.mjs)
+  looks beyond the nearest six source photos for missing pixels in the final
+  six first-pass views. It selects supporting cameras from up to 24 candidates
+  and repeats visibility and colour agreement checks. Every original nonzero
+  depth must match. Both other walks must keep their original image and depth
+  hashes. Count additional supported pixels separately from fused surface
+  coverage. This experiment changes the simulator inputs only.
+- For a separate [camera position experiment](../../tests/unit/node/simulator_return.test.ts),
+  pass `--floor-step` to the renderer and registration scorer. It moves only
+  the three downward return cameras inward and pitches them more steeply.
+  Moving closer can lose source coverage. Compare against the original
+  ceiling-step run before recommending a change to the walking path.
 - The [vertical check](../../tests/support/score-vertical-depth.mjs) casts from
   the mean of the first 18 camera positions, straight up and straight down.
   Compare the first surface in the exported GLB with the simulator mesh at
