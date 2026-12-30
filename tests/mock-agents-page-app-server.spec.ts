@@ -115,6 +115,37 @@ test.describe('the Connect an AI agent page in the Android app', () => {
     expect(askedOwnOrigin).toEqual([])
   })
 
+  test('offers the Place to Companion Memory first, and hides the key steps where the server takes no key', async ({ page }) => {
+    let on = false
+    const asked: string[] = []
+    await page.route(`${SERVER}/**`, (route) => answer(route, []))
+    await page.route((url) => url.origin === SERVER && /^\/(memory\/status|worlds\/kitchen\/memory-keep|api\/mcp)$/.test(url.pathname), (route) => {
+      const request = route.request()
+      const headers = {
+        'Access-Control-Allow-Origin': request.headers()['origin'] ?? '*', 'Access-Control-Allow-Credentials': 'true',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, MCP-Protocol-Version, X-No-Queue',
+      }
+      const url = new URL(request.url())
+      if (request.method() === 'OPTIONS') return route.fallback()
+      if (url.pathname === '/api/mcp') return route.fulfill({ status: 404, headers, json: { error: 'Not found' } })
+      if (url.pathname === '/memory/status') return route.fulfill({ headers, json: { enabled: true } })
+      if (request.method() === 'POST') {
+        asked.push(`${url.search} ${request.postData()}`)
+        on = true
+      }
+      return route.fulfill({ headers, json: { on, sent: on ? 2 : 0, scans: 2 } })
+    })
+    await page.goto('/agents.html?world=kitchen&token=edit-kitchen-1')
+    await expect(page.locator('#memory-heading')).toHaveText('Let your AI know Kitchen?')
+    await expect(page.locator('#server-status')).toContainText('Other assistants are off on this server')
+    await expect(page.locator('#client-tabs')).toBeHidden()
+    await page.getByRole('button', { name: 'Turn on' }).click()
+    await expect(page.locator('#memory-heading')).toHaveText('Your AI knows Kitchen')
+    await expect(page.locator('#memory-line')).toContainText('Your Memory has all 2 scans.')
+    await expect(page.locator('#memory-turn-on')).toBeHidden()
+    expect(asked).toEqual(['?token=edit-kitchen-1 {"on":true}'])
+  })
+
   test('ChatGPT keeps the one-day facts key separate from the bridge command and chat URL', async ({ page }) => {
     const seen: Seen[] = []
     await page.route(`${SERVER}/**`, (route) => answer(route, seen))

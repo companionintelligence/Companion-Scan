@@ -158,8 +158,8 @@ const facts = (s: Space) =>
         : '',
     s.area ? formatArea(s.area, spaceUnit(s)) : '',
     s.height ? formatLength(s.height, spaceUnit(s)) + ' high' : '',
-    s.objects + (s.objects === 1 ? ' object' : ' objects'),
-    s.surfaces + (s.surfaces === 1 ? ' surface' : ' surfaces'),
+    s.objects ? s.objects + (s.objects === 1 ? ' object' : ' objects') : '',
+    s.surfaces ? s.surfaces + (s.surfaces === 1 ? ' surface' : ' surfaces') : '',
   ]
     .filter(Boolean)
     .join('  ·  ')
@@ -305,7 +305,9 @@ function showAll(kind: typeof directory = 'all') {
       openSpace(s, s.path ? 'plan' : 'room')
       if (!whole && hits.length) choose(hits[0])
     })
-    card.append(planMap(s, whole ? undefined : hits[0]), element('b', s.name), element('small', facts(s)))
+    const plan = planMap(s, whole ? undefined : hits[0])
+    // The name comes first where there is no drawing to lead with.
+    card.append(...(plan instanceof SVGElement ? [plan, element('b', s.name)] : [element('b', s.name), plan]), element('small', facts(s)))
     media.append(card)
   }
   if (!media.childElementCount)

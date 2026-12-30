@@ -652,6 +652,9 @@ Optional, and only if the owner turns them on:
   address and display address, and the Place's georeference, with each object's description and facts. It also sends the
   scan's notes, each object's notes and typed fields, and where the scan stands on the map now (its position, its height when
   known, and its heading from true north), which a person may have set there. It sends no camera frame.
+  A person sends a scan by hand, or turns on **Keep your Memory up to date** for a Place. The app asks about that once, after
+  the first scan of the Place is saved, and says what goes. Then each scan of the Place goes by itself until it is turned off
+  (`server/memory_keep.ts`, `tests/unit/server/memory_keep.test.ts`). The server keeps who turned it on and when.
 - Off-box person reconstruction on the host named by `FDANYONE_HOST`. It receives every clip of the take, each clip's pose
   track and timing, and where its camera stood in the Place.
 - Object detection on another machine: each capture photo goes to `GDINO_URL` when `INFERENCE_MODE=grounding-dino`, and to

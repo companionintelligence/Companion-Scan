@@ -16,6 +16,8 @@ import { forgetFramesFromBeforeLaunch } from '../capture/held-frames.ts'
 import { sayFramesFromBeforeLaunch } from '../ui/queue-notice.ts'
 import { serverSignInOn } from '../shared/sign-in-status.ts'
 import '../shared/shell-sign-in.ts'
+import { MEMORY_KEEP_COPY, memoryAskTitle, memoryAskWhy, memoryKeepLine, readMemoryKeep, setMemoryKeep } from '../ui/fp/memory-keep.ts'
+import { memoryNotConnected } from '../ui/fp/share-copy.ts'
 import { clearCopyFallback, copyText } from '../ui/copy-text.ts'
 import { mcpCall, probeAgentAccess, readsPlace } from './agent-check.ts'
 import { addressReach, type AgentAccess, AGENT_CLIENTS, type AgentClient, agentEndpoint, agentSetup, CHATGPT_GRANT, CHATGPT_QUESTION, EXAMPLE_QUESTIONS, maskKey, REACH_TEXT } from './agent-setup.ts'
@@ -229,7 +231,54 @@ function renderInventory(state: GrantList) {
   }
 }
 
+const memoryWay = document.getElementById('memory-way')!
+const memoryTurnOn = document.getElementById('memory-turn-on') as HTMLButtonElement
+const memoryText = (id: string, text: string): void => { document.getElementById(id)!.textContent = text }
+const memoryHost = (place: PlaceRow) => ({
+  projectId: '', world: place.slug, placeName: place.name, serverName: 'this server',
+  request: (method: 'GET' | 'POST', path: string, body?: unknown) => fetch(apiUrl(path), {
+    method,
+    credentials: apiCredentials(),
+    headers: { ...noQueueHeaders(), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  }).catch(() => null),
+})
+
+/** The easy way, first on the page: the chosen Place's scans go to the person's own Memory (../ui/fp/memory-keep.ts). */
+async function renderMemory(): Promise<void> {
+  const place = selectedPlace()
+  const memory = await getJson<{ enabled: boolean; hub?: boolean }>('/memory/status').catch(() => null)
+  const keep = memory?.enabled && place ? await readMemoryKeep(memoryHost(place), pageToken ?? '') : null
+  if (place !== selectedPlace()) return
+  // Hidden from someone who can't change the Place, and with a server too old to do it.
+  memoryWay.hidden = !memory || (memory.enabled && !keep)
+  if (memoryWay.hidden) return
+  memoryTurnOn.hidden = !keep || keep.on
+  memoryText('memory-goes', keep && !keep.on ? MEMORY_KEEP_COPY.goes : '')
+  if (!keep || !place) {
+    memoryText('memory-heading', 'Companion Memory is not connected')
+    memoryText('memory-line', memoryNotConnected('this server', memory!.hub ?? null))
+  } else if (keep.on) {
+    memoryText('memory-heading', `Your AI knows ${place.name}`)
+    memoryText('memory-line', `${memoryKeepLine(place.name, keep)} Open Companion Memory and ask where something is.`)
+  } else {
+    memoryText('memory-heading', memoryAskTitle(place.name))
+    memoryText('memory-line', memoryAskWhy(place.name))
+  }
+}
+
+memoryTurnOn.addEventListener('click', async () => {
+  const place = selectedPlace()
+  if (!place) return
+  memoryTurnOn.disabled = true
+  const on = await setMemoryKeep(memoryHost(place), pageToken ?? '', true)
+  memoryTurnOn.disabled = false
+  memoryText('memory-result', on ? '' : 'Could not turn this on. Open this page from Share in the editor, with a link that can edit.')
+  await renderMemory()
+})
+
 async function refreshGrants() {
+  void renderMemory()
   const place = selectedPlace()
   grantState = undefined
   grantList.replaceChildren()
@@ -449,13 +498,15 @@ function render(): void {
 
 const ACCESS_TEXT: Readonly<Record<AgentAccess, { tone: 'ok' | 'check' | 'problem'; title: string; detail: string }>> = {
   on: { tone: 'ok', title: 'Agent access is on', detail: 'This server answers agents that send a Place\'s key.' },
-  off: { tone: 'problem', title: 'Agent access is off', detail: 'Enable private agent access in the Scan server settings and restart Scan. For a manual install, set AGENT_MCP_PRIVATE=1.' },
+  off: { tone: 'check', title: 'Other assistants are off on this server', detail: 'Whoever runs it can turn on private agent access in the Scan server settings and restart Scan. For a manual install, set AGENT_MCP_PRIVATE=1.' },
   'sign-in': { tone: 'check', title: 'A sign-in stands in front of this address', detail: 'An agent has no browser sign-in, so it is turned away before its key is read. Use the Scan server’s private VPN address from a device that can reach it. A working endpoint returns an MCP authentication challenge before you send a key.' },
   unreachable: { tone: 'problem', title: 'This address does not answer', detail: 'Check that the Scan server is running and that this device can reach it.' },
 }
 
 function renderAccess(access: AgentAccess): void {
   const view = ACCESS_TEXT[access]
+  // With nothing to connect to, the steps for a key would only be controls that do nothing.
+  for (const id of ['agent-heading', 'test-heading', 'ask-heading']) document.getElementById(id)!.closest('section')!.hidden = access === 'off'
   statusEl.dataset['tone'] = view.tone
   const title = document.createElement('strong')
   title.textContent = view.title

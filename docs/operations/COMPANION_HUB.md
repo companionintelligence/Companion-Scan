@@ -244,10 +244,24 @@ restart Scan with the new list; that change is CI-Marketplace's to make.
 
 ## Companion Memory
 
-Connecting Companion Memory makes sharing available. An editor chooses what to send from the **World** panel after selecting a scan. There is no automatic delivery. A sign-in or editor credential is required even on an otherwise open Scan server.
+Connecting Companion Memory makes sharing available. An editor chooses what to send from the **World** panel after selecting a scan, or lets a Place's scans go by themselves (below). Nothing goes until a person does one of these. A sign-in or editor credential is required even on an otherwise open Scan server.
 
 - **Send summary** sends common label counts, split into user labels, capture labels and unreviewed photo sightings. A repeated sighting may show the same item. Labels outside a fixed vocabulary count as `other`. The event contains an opaque scan reference, a revision and the time of sharing. Photos, models, coordinates, addresses, object values, custom fields and notes stay on Scan.
 - **Publish** sends the full scan and queues a world export. The full event can include the GLB, a splat, object positions, values, custom fields, notes, capture identifiers and time, GPS, street address and the Place reference frame. Saved edits apply to the event's object list. The original model can still contain hidden information.
+
+### Scans that go by themselves
+
+The phone asks once for each Place, after the first scan the server has of it: **Let your AI know Home?** **Turn on** sends the full event above for every scan the Place has, and for each later one once no other job is waiting to work on it. **Not now** sends nothing. **Keep your Memory up to date** in Share turns it on or off at any time, and `/agents.html` offers it too (`tests/mock-footprint-share.spec.ts`).
+
+- `GET` and `POST /worlds/:slug/memory-keep` (`{"on": true}`) read and set it, with the credential a push by hand needs.
+- With sign-in on, only the scans of the account that said yes go, with those that name no account. They stop when that account leaves the server's allowlist.
+- A version of a scan is sent once. A resave, an edit or a move to another room makes a new version, which goes after the Place's next job or when the server restarts, not at once.
+- A push that fails is tried again after 10 minutes, then after twice as long each time up to a day, and when the server restarts.
+- Turning it off stops the pushes still waiting. Memory keeps what it has.
+
+`server/memory_keep.ts` decides what is due (`tests/unit/server/memory_keep.test.ts`).
+
+### Delivery
 
 The editor posts `{"type":"memory-summary","scanId":"…"}` or `{"type":"memory-push","scanId":"…"}` to `/worlds/:slug/jobs`. Use the distinct summary request name so a legacy server rejects it safely. Both run as `memory-push` jobs, with `payload.memoryMode` set to `summary` only for counts. The two modes never reuse one another's jobs or revision records.
 

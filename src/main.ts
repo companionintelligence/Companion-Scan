@@ -120,7 +120,7 @@ import {
   whenFramesSettled,
   type FrameSyncOutcome,
 } from './project/frame-sync.ts'
-import { placeOfThisPhone } from './project/place-list.ts'
+import { canEditPlace, placeOfThisPhone } from './project/place-list.ts'
 import { serverAnsweredAt } from './project/server-problem.ts'
 import type { CalibrationReferencePhoto, PlaceArea, RoomPlanRoom, ScanReviewStatus, ScenePlane, Vec3 } from './world/types'
 import { AROverlay } from './ui/overlay'
@@ -223,6 +223,7 @@ import { iconLabel, type LucideName } from './ui/icons'
 import { thingIsUnsure, detectionPositionText, detectionDistanceText } from './ui/detection-facts.ts'
 import { followTheme } from './ui/theme.ts'
 import { askSheet } from './ui/ask-sheet.ts'
+import type { ShareHost } from './ui/fp/share.ts'
 import { rememberSavedScan, savedNews, syncNews, takeSavedScan, tallyLine, type SavedScan, type ScanTally } from './ui/scan-summary.ts'
 import { addUploadedScan, problemCopy, readFirstFrame, readPlaceInventory, readPlaces, readScanTiles } from './ui/server-library.ts'
 import { helperPlace } from './shared/place-link.ts'
@@ -935,6 +936,15 @@ async function main() {
       startingWalk: () => startPressed || startSpent,
       roomFirst: takeRoomFirst() ?? (saved?.projectId && saved.areaId ? { projectId: saved.projectId, roomId: saved.areaId } : null),
       savedNews: saved ? savedNews(saved) : null,
+      // The room and its toast are seen first. A walk begun by then, or anything opened, puts the question off to the next save.
+      savedSaid: (place) => {
+        if (saved?.where !== 'uploaded' || saved.projectId !== place.projectId || helperProjectId !== null || isGuestLink(document) || !canEditPlace(place)) return
+        setTimeout(() => {
+          void import('./ui/fp/memory-keep.ts').then(({ askMemoryOnce }) => askMemoryOnce(document, shareHost(place, null, true),
+            () => !startPressed && !startSpent && selectedProject?.projectId === place.projectId && !document.querySelector('dialog[open]')))
+            .catch((error: unknown) => console.warn('[memory] could not ask', error))
+        }, 2500)
+      },
       photosFor3d: roomPhotos,
       placedFirst: takePlacedFirst(),
       // After the takes that read `project=`: this one takes it off.
@@ -5831,26 +5841,31 @@ function takePlacedFirst(): PlacedFirst | null {
   return projectId ? { projectId, scanId, patchId, matchedScanId } : null
 }
 
+/** What Share and the question about Memory are given of a place. */
+function shareHost(place: Project, scanId: string | null, canEdit: boolean): ShareHost {
+  const serverUrl = new URL(apiUrl('/'), location.href).href
+  return {
+    projectId: place.projectId,
+    placeName: place.name,
+    serverName: serverName(serverUrl),
+    serverUrl,
+    scanId,
+    canEdit,
+    token: '',
+    request: (method, path, body) => fetch(apiUrl(path), {
+      method,
+      headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...noQueueHeaders() },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }).catch(() => null),
+    signIn: () => signInFromHome(true),
+  }
+}
+
 /** Share (A29, src/ui/fp/share.ts), from Home or a room's page. Loaded when it is first asked for: a walk never needs it. */
 function openShareSheet(place: Project, scanId: string | null, canEdit: boolean): void {
-  const serverUrl = new URL(apiUrl('/'), location.href).href
-  void import('./ui/fp/share.ts').then(({ openShare }) => {
-    openShare(document, {
-      projectId: place.projectId,
-      placeName: place.name,
-      serverName: serverName(serverUrl),
-      serverUrl,
-      scanId,
-      canEdit,
-      token: '',
-      request: (method, path, body) => fetch(apiUrl(path), {
-        method,
-        headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...noQueueHeaders() },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }).catch(() => null),
-      signIn: () => signInFromHome(true),
-    })
-  }).catch(() => showToast(document, { message: cantReach(serverName(serverUrl)), kind: 'err' }))
+  const host = shareHost(place, scanId, canEdit)
+  void import('./ui/fp/share.ts').then(({ openShare }) => { openShare(document, host) })
+    .catch(() => showToast(document, { message: cantReach(host.serverName), kind: 'err' }))
 }
 
 /** Signs in again at the server in use (signInAgain), from Home or a page over it. `done` runs once Home reads it again. */

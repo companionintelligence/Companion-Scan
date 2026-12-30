@@ -13,8 +13,15 @@
       <header>
         <a class="back" id="back-to-editor" href="/editor">← Back to the editor</a>
         <h1>Connect an AI agent</h1>
-        <p>Ask ChatGPT, Hermes, OpenClaw, Claude or OpenCode what your scan saw. Choose one Place and decide what to share.</p>
+        <p>Let an AI answer questions about your home. Your own Companion Memory is the easy way. Other assistants need a key.</p>
       </header>
+      <section id="memory-way" aria-labelledby="memory-heading" hidden>
+        <h2 id="memory-heading"></h2>
+        <p id="memory-line"></p>
+        <p class="hint" id="memory-goes"></p>
+        <div class="row"><button type="button" class="btn" id="memory-turn-on">Turn on</button></div>
+        <p id="memory-result" role="status"></p>
+      </section>
 
       <div class="server-status" id="server-status" role="status" data-tone="unknown"><strong>Checking this server…</strong></div>
 

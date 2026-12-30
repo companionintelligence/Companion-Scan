@@ -510,7 +510,7 @@ test.describe('the first run', () => {
     const found = page.locator('.fp-sheet.fp-found')
     await expect(found.getByText('Connect to beta-red?')).toBeVisible({ timeout: 15_000 })
     await expect(found.getByText(HOST, { exact: true })).toBeVisible()
-    await expect(found.getByText('Found on your account, with Companion Memory. This phone sends its scans here.')).toBeVisible()
+    await expect(found.getByText('Found on your account, with Companion Memory. This phone sends its scans to your server. You choose if Memory gets them.')).toBeVisible()
     // Nothing connects before Connect.
     expect(await stored(page, SCAN_SERVER_KEY)).toBeNull()
     await found.getByRole('button', { name: 'Connect' }).click()

@@ -2075,6 +2075,11 @@ export interface WorldProject {
   visitVersions?: Record<string, { hash: string; revision: number }>
   /** Server-private publication receipt. Never grant access from this field. */
   memorySpace?: {source: string; revision: number; id?: string}
+  /**
+   * Server-private. A person said yes to each scan of this Place going to Companion Memory by itself (server/memory_keep.ts):
+   * who (null with sign-in off), when, and the version of each scan Memory has. Absent when nobody has, or it was turned off.
+   */
+  memoryKeep?: { by: { sub: string; email: string } | null; at: string; sent: Record<string, string> }
   /** Operator decisions. Geometry is rebuilt from current, visible observations. */
   sceneGraph?: import('./scene-graph.ts').SceneGraphState
   /** Lightweight hint on world reads. Fetch the graph separately with the current role. */

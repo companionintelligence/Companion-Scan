@@ -2428,6 +2428,11 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-ask-given { margin-top: 20px; }
 .page-scan .fp-starts { margin-top: auto; padding-top: 16px; display: flex; flex-direction: column; gap: 8px; }
 .page-scan .fp-first-room .fp-primer { margin-top: 12px; }
+/* A computer's window: one readable column, with the buttons under the question they answer. */
+@media (min-width: 900px) {
+  .page-scan .fp-first-room .fp-page-body { width: 100%; max-width: 560px; margin-inline: auto; }
+  .page-scan .fp-first-room .fp-starts { margin-top: 0; }
+}
 .page-scan .fp-first-room .fp-page-body > .fp-btn.is-text { align-self: flex-start; margin-top: 2px; }
 
 /* Keep both photo choices close to the explanation on shorter screens without shrinking text or tap targets. */
@@ -3396,6 +3401,7 @@ html:has(:where(.page-agents)), .page-agents { background: var(--background); co
 .page-agents header p { color: var(--muted); margin-top: 4px; max-width: 64ch; }
 .page-agents header .back { display: inline-block; margin-bottom: 10px; font-size: 13px; }
 .page-agents section { background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.page-agents section[hidden], .page-agents section [hidden] { display: none; }
 .page-agents section h2 { font-size: 15px; font-weight: 700; display: flex; gap: 10px; align-items: baseline; }
 .page-agents section h2 .step { color: var(--mint); font-variant-numeric: tabular-nums; }
 .page-agents .hint { color: var(--muted); font-size: 13px; }
@@ -4878,7 +4884,7 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
   letter-spacing: -.04em;
   line-height: 1.1;
   max-width: 18ch;
-  text-wrap: balance;
+  text-wrap: pretty;
   outline: none;
 }
 .page-pair p { max-width: 49ch; color: #c8dedd; overflow-wrap: anywhere; }
@@ -6804,7 +6810,7 @@ html:has(> body.page-explore) {
 :where(.page-explore) .grid button:hover {
   border-color: var(--mint);
 }
-:where(.page-explore) .grid svg {
+:where(.page-explore) .grid #media svg {
   display: block;
   width: 100%;
   height: clamp(120px, 18vh, 210px);
