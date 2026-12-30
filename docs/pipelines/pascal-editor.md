@@ -59,3 +59,23 @@ This descriptor requires a capture source consumer. Load the editable `.pascal.j
 In Check floor plan, open the Pascal export section and choose **Compare with a public Pascal project**. Paste an existing public Pascal viewer link, then choose **Preview** to contact Pascal. The read-only frame sends no Scan room identifier, referral URL or model. It cannot publish a design or save changes. The [two-browser replay](../../tests/support/replay-pascal.mjs) uses an intercepted [Pascal viewer](https://editor.pascal.app/docs/developers/embedding) to check the link, request, ready signal and teardown. No public project is required to run it.
 
 The [export regression](../../tests/unit/server/pascal_handoff.test.ts) keeps a distinct ID for each measured scene plane during private IFC conversion. Check nearby faces on site, particularly Office walls 3 and 7. The 100 mm bodies can overlap even when both source faces are real. The [replay](../../tests/support/replay-pascal.mjs) checks this warning, the source and editable wall counts, fallbacks and opening attachment. Standard IFC files are unchanged.
+
+## Edit a copy locally
+
+The optional [local editor](../../scripts/pascal-studio/app.jsx) is a dedicated desktop tool. Build it separately so ordinary mobile, headset and server packages do not include the editor or its optional dependencies. Use a supported Node release with npm.
+
+```sh
+npm ci --prefix scripts/pascal-studio --ignore-scripts
+npm run build --prefix scripts/pascal-studio
+npm run preview --prefix scripts/pascal-studio
+```
+
+Open the loopback address printed by Vite on a trusted computer. Use a fresh browser profile and a trusted Scan export. Select the downloaded scene to open the metric floor plan. Rename the level or adjust the design. Choose **Download edited copy** before closing the tab. Reopen the copy to continue. No cloud save or write-back to a survey is provided. The export audit describes the original handoff. It does not certify later changes.
+
+The [local browser check](../../scripts/pascal-studio/check.cjs) opens a Scan plan, edits a level, tests the saved wall references and heights, and checks for outgoing requests. It needs a local Playwright Chromium install, an exported scene with a Wall 1, and a new output directory. The folder will contain a private screenshot and an edited copy.
+
+```sh
+node scripts/pascal-studio/check.cjs "$OUT/chromium-Office.pascal.json" "$OUT/local-review"
+```
+
+Keep this preview on loopback. Its content policy blocks remote resources. Online catalog, material and plugin features may be missing. Only local 2D plan editing was exercised. The public Pascal comparison above is independent of this editor.

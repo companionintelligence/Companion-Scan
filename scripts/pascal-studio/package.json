@@ -1,0 +1,27 @@
+{
+  "name": "scan-pascal-studio",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "@pascal-app/core": "1.1.6",
+    "@pascal-app/editor": "1.1.6",
+    "@pascal-app/nodes": "1.1.6",
+    "@pascal-app/viewer": "1.1.6",
+    "react": "^19",
+    "react-dom": "^19",
+    "three": "^0.187",
+    "@react-three/fiber": "^9",
+    "@react-three/drei": "^10",
+    "next": "^16",
+    "lucide-react": "1.96.0"
+  },
+  "devDependencies": {
+    "vite": "8.1.7",
+    "@tailwindcss/vite": "^4",
+    "tailwindcss": "^4"
+  }
+}
