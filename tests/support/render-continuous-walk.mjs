@@ -168,15 +168,35 @@ export async function openRoomRenderer(room) {
     .filter((row) => !row.poseUnavailable)
     .map((row) => ({ ...reference[row.simulatorPoseIndex ?? row.index].left, row }))
   const render = async (camera, recover = false) => {
-    const angles = neighbours(camera, sources).slice(0, recover ? 24 : 6)
+    // Bound the optional wider search by both count and total source pixels.
+    // The original six-view projection and 24-view recovery are unchanged.
+    const wide = recover === 'wide-return'
+    const angles = neighbours(camera, sources).slice(0, wide ? 144 : recover ? 24 : 6)
+    if (wide) {
+      let pixels = 0
+      const limit = angles.findIndex(({ w, h }) => {
+        assert([w, h].every(n => Number.isInteger(n) && n > 0 && n <= 4096))
+        pixels += w * h
+        return pixels > 96 * 1024 ** 2
+      })
+      if (limit >= 0) angles.length = limit
+      assert(angles.length >= Math.min(6, sources.length))
+      const selected = new Set(angles)
+      for (const view of sources) if (!selected.has(view)) {
+        delete view.rgb
+        delete view.depth
+      }
+    }
     for (const view of angles) {
       if (view.rgb) continue
       assert(view.w > 0 && view.h > 0 && view.w * view.h <= 4096 ** 2)
-      view.rgb = await sharp(await photo(view.row), { limitInputPixels: 4096 ** 2 })
+      const { data, info } = await sharp(await photo(view.row), { limitInputPixels: 4096 ** 2 })
         .toColourspace('srgb')
         .removeAlpha()
         .raw()
-        .toBuffer()
+        .toBuffer({ resolveWithObject: true })
+      assert(info.width === view.w && info.height === view.h && info.channels === 3)
+      view.rgb = data
       view.depth = depthBuffer(faces, view)
     }
     const depth = depthBuffer(faces, camera)
@@ -185,8 +205,20 @@ export async function openRoomRenderer(room) {
     if (recover && mask.includes(0)) {
       // Find source cameras that see the holes. A second pass may only
       // supply colour with the normal occlusion and agreement checks.
-      const others = supportingViews(target, angles, { mask })
+      const others = supportingViews(target, angles.slice(0, 24), { mask })
       mergeReturnSupport({ rgb, mask }, projectView(target, others))
+      if (wide && angles.length > 24) {
+        // Each pass targets the remaining holes with the same occlusion,
+        // independent colour corroboration and patch checks. Never repaint.
+        let count = mask.reduce((sum, valid) => sum + valid, 0)
+        for (let pass = 0; pass < 3 && count < mask.length; pass++) {
+          const more = supportingViews(target, angles, { mask })
+          mergeReturnSupport({ rgb, mask }, projectView(target, more))
+          const after = mask.reduce((sum, valid) => sum + valid, 0)
+          if (after - count < 100) break
+          count = after
+        }
+      }
     }
     const bytes = await sharp(rgb, { raw: { width: lens.width, height: lens.height, channels: 3 } })
       .jpeg({ quality: 91 })
