@@ -74,8 +74,12 @@ is [mobile/README.md](../../mobile/README.md).
   The iPad Pros that have a LiDAR Scanner ([Apple's list](https://support.apple.com/guide/ipad/aside/ipad8a95fdc0/ipados))
   are the iPad this matters for. The plugin offers the LiDAR layer by what ARKit says
   (`supportsFrameSemantics(.sceneDepth)`, `ScanARPlugin.swift`), not by the kind of device, so the
-  switch is expected there as on an iPhone: expected from the code, not seen. No run on an iPad is
-  recorded, and nothing here says an iPhone-only app gets scene depth in compatibility mode. Making
+  switch is expected there as on an iPhone. On 2026-12-30 a debug build of 0.2.9 (43) opened on an iPad
+  Pro 12.9-inch (5th generation, iPadOS 27.3) and Home showed the LiDAR switch. No scan has run on an
+  iPad, so nothing here says an iPhone-only app gets scene depth in compatibility mode. iPadOS puts
+  its window buttons over the top left corner of the app: `ScanBridgeViewController.swift` lowers the
+  safe area by the corner's height, on an iPad only, so the page starts below them (seen on that iPad
+  Pro and in the iPad Pro 13-inch simulator). Making
   the app universal is the owner's call: it adds iPad screenshots and review to the store listing.
 - The app is for iPhone only (`TARGETED_DEVICE_FAMILY = 1`), iOS 18 or later (16.4 until the splat
   solve was added), portrait only, and its `Info.plist` requires `arkit`, so a phone without ARKit

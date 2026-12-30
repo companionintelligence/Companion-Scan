@@ -11,6 +11,18 @@ class ScanBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(ScanExportPlugin())
     }
 
+    /// iPadOS puts its window buttons over the top left corner of this iPhone app, on top of the page's own controls.
+    /// Lowering the safe area moves everything that starts at env(safe-area-inset-top) below them. The window's insets
+    /// do not include this controller's addition, so the answer does not grow. An iPhone has no such buttons: its
+    /// corner adaptation would only answer for the rounded screen.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard #available(iOS 26.0, *), UIDevice.current.model.hasPrefix("iPad"), let window = view.window else { return }
+        let clear = window.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top
+        let extra = max(0, clear - window.safeAreaInsets.top)
+        if abs(additionalSafeAreaInsets.top - extra) > 0.5 { additionalSafeAreaInsets.top = extra }
+    }
+
     /// Portrait only. The native camera view is fitted to the portrait overlay rect, and a rotation
     /// mid-scan would change the frame under the overlay.
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
