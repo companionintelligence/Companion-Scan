@@ -18,14 +18,19 @@ figcaption{margin-top:10px;display:flex;justify-content:space-between;align-item
 #objects button{width:100%;display:flex;gap:6px;align-items:center;text-align:left;margin:7px 0;justify-content:space-between}
 #objects b{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}button[aria-pressed=true]{outline:1px solid #95bfcb}
 footer{border-top:1px solid #405155;margin-top:24px;padding-top:12px}input{accent-color:#84e9c6}#detail{min-height:4em}
-@media(max-width:780px){.grid{grid-template-columns:1fr;gap:10px}header label{width:100%}.stats div{flex:1 0 44%}.stats{gap:8px;margin:16px 0}h1{margin-bottom:0}nav{gap:6px}nav label{min-width:0}nav button{padding:8px 12px}select{font-size:15px}}
+@media(max-width:780px){#gap{order:4;width:100%}.grid{grid-template-columns:1fr;gap:10px}header label{width:100%}.stats div{flex:1 0 44%}.stats{gap:8px;margin:16px 0}h1{margin-bottom:0}nav{gap:6px}nav label{min-width:0}nav button{padding:8px 12px}select{font-size:15px}}
 </style>
 <main>
 <header><div><small>COMPANION &nbsp; / &nbsp; SCAN → MEMORY → COMPASS</small><h1>Recognition review</h1></div>
 <label><small>Detector and execution environment</small><select id="run"></select></label></header>
 <div id="stats" class="stats"></div>
 <nav><label><small>Environment</small><select id="scene"></select></label>
-<button type="button" id="prev" aria-label="Previous environment">←</button><button type="button" id="next" aria-label="Next environment">→</button></nav>
+<button type="button" id="gap" hidden>Check placement</button><button type="button" id="prev" aria-label="Previous environment">←</button><button type="button" id="next" aria-label="Next environment">→</button></nav>
+<div id="exception" hidden style="margin-bottom:20px">
+<div class="line"><h2 id="exceptionTitle"></h2><button type="button" id="closeGap">Back to overview</button></div>
+<p id="exceptionText"></p>
+<div style="border-radius:10px;overflow:hidden"><svg id="detailCrop" role="img" aria-label="Closer look at reference and detection" style="position:static;background:#233036;max-width:900px;aspect-ratio:2.4;margin:auto"></svg></div>
+</div>
 <div class="grid"><div><figure><img id="photo" alt=""><svg viewBox="0 0 960 720" aria-hidden="true" id="layer"></svg></figure>
 <figcaption class="small"><span>Dashed box and cross · Reviewed object<br>Solid box and dot · Detection and mask anchor</span>
 <label><input type="checkbox" id="all"> Show all proposed anchors</label></figcaption></div>
@@ -54,9 +59,50 @@ function box(b,color,dashed){
  shape('rect',{x:b[0]*960,y:b[1]*720,width:(b[2]-b[0])*960,height:(b[3]-b[1])*720,
    stroke:color,fill:'none','stroke-width':3,'stroke-dasharray':dashed?'8 6':'none'})
 }
+function exception(im,item){
+ const [x,y]=item.pixels.reference,[u,v]=item.pixels.prediction
+ const svg=el('detailCrop'), ns='http://www.w3.org/2000/svg'
+ const add=(tag,attrs)=>{
+   const n=document.createElementNS(ns,tag)
+   for(const [key,value] of Object.entries(attrs))n.setAttribute(key,value)
+   svg.append(n)
+   return n
+ }
+ const width=Math.max(290,Math.abs(u-x)+120,(Math.abs(v-y)+80)*2.4),height=width/2.4
+ const left=(u+x-width)/2,top=(y+v-height)/2
+ svg.setAttribute('viewBox',[left,top,width,height].join(' '))
+ svg.replaceChildren()
+ add('image',{href:'data:image/jpeg;base64,'+im.image,width:960,height:720})
+ function pinpoint(a,b,label,color,side){
+   const end=side<0?left+40:left+width-40
+   add('path',{d:'M'+a+' '+b+'L'+end+' '+b,stroke:color,'stroke-width':.7})
+   add('circle',{cx:a,cy:b,r:2.4,stroke:'#0d1718','stroke-width':1,fill:color})
+   add('rect',{x:end-30,y:b-6,width:60,height:12,rx:3,fill:'#101517'})
+   add('text',{x:end,y:b+2.2,fill:color,'text-anchor':'middle','font-size':6,'font-weight':600}).textContent=label
+ }
+ pinpoint(x,y,'Reference','#fff',x<=u?-1:1)
+ pinpoint(u,v,'Scan','#74ebc5',x<=u?1:-1)
+ const votes=sample=>Object.entries(sample).sort((a,b)=>b[1].length-a[1].length)
+   .slice(0,1).map(([label,views])=>label+' in '+views.length+' views')[0] || 'no mask'
+ el('exceptionTitle').textContent=im.title+' · '+item.label+' · '+item.errorM.toFixed(2)+' m apart'
+ el('exceptionText').textContent='At the reference point, the models found '+votes(item.maskViews.reference)+
+   '. At the Scan point, they found '+votes(item.maskViews.prediction)+'.'+(item.closestRepeatedMaskM===null?'':
+   ' The closest valid point supported by at least two views of the original class was '+(100*item.closestRepeatedMaskM).toFixed(1)+' cm from the reference.')
+ el('exception').hidden=false
+}
 function render(){
  const i=+el('scene').value,im=images[i],run=runs[+el('run').value],row=run.scenes[i],t=run.totals
  el('stats').replaceChildren()
+ el('exception').hidden=true
+ el('gap').hidden=!run.residuals.length
+ el('gap').onclick=()=>{
+   const miss=run.residuals[0],idx=run.scenes.findIndex(s=>s.name===miss.scene)
+   el('scene').value=idx
+   selected=images[idx].refs.findIndex(o=>o.pixel.join()===miss.pixels.reference.join())
+   render()
+ }
+ const audit=run.residuals.find(m=>m.scene===row.name && im.refs[selected]?.pixel.join()===m.pixels.reference.join())
+ if(audit)exception(im,audit)
  for(const [n,title] of [[t.placed+' / 55','Within 25 cm'],[t.boxes+' / 55','Matched in 2D'],[t.within50+' / 55','Within 50 cm'],[t.tags,'Compass markers']]){
    const item=node('div',el('stats'),'')
    node('strong',item,n)
@@ -95,16 +141,24 @@ function render(){
    shape('circle',{cx:tx,cy:ty,r:15,fill:color,stroke:'#101517'})
    shape('text',{x:tx,y:ty+7,'text-anchor':'middle','font-size':20,'font-weight':700,fill:'#101517'})
    el('layer').lastChild.textContent=j+1
-   if(j===selected) el('detail').textContent=match?
-    'Box IoU '+match.iou.toFixed(2)+' · '+candidate.views.length+' mask views · '+distance+' from the reviewed position.'+
-    (candidate.recognition?' Android changed the label from '+candidate.recognition.initialLabel+' to '+candidate.label+' with support from '+candidate.recognition.labelViews.length+' views.':''):
-    'No one-to-one match passed the label and overlap checks.'
+   if(j===selected){
+     let detail='No one-to-one match passed the label and overlap checks.'
+     if(match){
+       const evidence=candidate.recognition
+       detail='Box IoU '+match.iou.toFixed(2)+' · '+candidate.views.length+' mask views · '+distance+' from the reviewed position.'
+       if(evidence?.labelSource==='android-onnx')detail+=' Android changed '+evidence.initialLabel+' to '+candidate.label+'.'
+       if(evidence?.labelSource==='siglip2')detail+=' SigLIP 2 changed '+evidence.initialLabel+' to '+candidate.label+'.'
+       if(evidence?.anchor==='visible-facade')detail+=' The marker avoids foreground trees, cars and fences.'
+     }
+     el('detail').textContent=detail
+   }
  })
 }
 function change(delta=0){selected=-1;el('scene').value=(+el('scene').value+delta+images.length)%images.length;render()}
 el('prev').onclick=()=>change(-1)
 el('next').onclick=()=>change(1)
 el('reset').onclick=()=>change()
+el('closeGap').onclick=()=>change()
 el('scene').onchange=()=>change()
 el('run').onchange=render
 el('all').onchange=render

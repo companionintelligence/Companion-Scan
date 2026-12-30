@@ -24,7 +24,9 @@ def build(output, runs):
         for row, env in zip(report["scenes"], json.loads(Path(inputs).read_text())):
             row["proposals"] = [{k: o.get(k) for k in ("objectId", "label", "pixel", "bbox", "views", "confidence", "recognition")}
                                 for o in env["objects"]]
-        results.append(dict(title=title, **report))
+        audit = Path(folder) / "misses.json"
+        misses = json.loads(audit.read_text()) if audit.exists() else []
+        results.append(dict(title=title, residuals=misses, **report))
     payload = json.dumps(dict(images=data, runs=results), separators=(",", ":")).replace("<", "\\u003c")
     template = Path(__file__).with_name("inspect.html").read_text()
     output.write_text(template.replace("/*REPORT*/null", payload))

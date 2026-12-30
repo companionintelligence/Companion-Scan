@@ -77,11 +77,12 @@ if __name__ == "__main__":
     p.add_argument("--receipts", type=Path)
     p.add_argument("--out", type=Path)
     p.add_argument("--min-placed", type=int, default=0)
+    p.add_argument("--min-boxes", type=int, default=0)
     p.add_argument("--max-tags", type=int)
     opt = p.parse_args()
     if not __debug__:
         p.error("Run with Python assertions enabled")
-    if (opt.min_placed or opt.max_tags is not None) and not opt.receipts:
+    if (opt.min_placed or opt.min_boxes or opt.max_tags is not None) and not opt.receipts:
         p.error("A regression gate requires Compass receipts")
     if opt.out or opt.receipts:
         assert len(opt.files) == 1
@@ -89,6 +90,8 @@ if __name__ == "__main__":
         result = score(file, json.loads(opt.receipts.read_text()) if opt.receipts else None)
         if opt.out:
             opt.out.write_text(json.dumps(result, indent=2))
+        if result["totals"]["boxes"] < opt.min_boxes:
+            raise SystemExit("Fewer reviewed objects detected than required")
         if result["totals"]["placed"] < opt.min_placed:
             raise SystemExit("Fewer reviewed objects reached Compass than required")
         if opt.max_tags is not None and result["totals"]["tags"] > opt.max_tags:

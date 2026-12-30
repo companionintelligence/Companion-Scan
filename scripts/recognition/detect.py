@@ -8,7 +8,6 @@ import time
 
 import cv2
 import numpy as np
-import onnxruntime as ort
 
 from views import cameras, VIEWS, W, H, LABELS
 
@@ -62,6 +61,7 @@ def collect(folder, models, detector):
 
 
 if __name__ == "__main__":
+    import onnxruntime as ort
     parser = argparse.ArgumentParser()
     parser.add_argument("onnx", nargs="+", type=Path)
     for path in parser.parse_args().onnx:

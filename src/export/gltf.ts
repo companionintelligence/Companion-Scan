@@ -196,10 +196,7 @@ function sceneSnapshotOf(sceneGraph: SceneCapability | null | undefined): SceneG
 export interface SimulationTag {
   thingId: string
   simulatorAnchor?: { key: string; size: number[] }
-  recognition?: {
-    initialLabel: string; initialScore: number; labelSource: string
-    labelViews: number[]; labelMaskSha256: string; boxIoU: number
-  }
+  recognition?: import('../shared/recognition').RecognitionEvidence
   mask?: {
     id: string; sha256: string; pixel: [number, number]; iou: number; rangeM: number; ray: [number, number, number]
     views?: number[]; iouBasis?: 'projected-mask-consensus'

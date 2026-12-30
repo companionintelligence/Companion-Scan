@@ -1,14 +1,16 @@
 """Optional heavier local reference. The source pack also used these two model families."""
+import json
 from pathlib import Path
-import torch
+import sys
+
 import cv2
+import torch
 from PIL import Image
 from transformers import AutoProcessor, AutoModelForZeroShotObjectDetection, Sam2Model, Sam2Processor
 
 from detect import collect
+from model_pins import revisions as pinned_revisions
 from views import H, W
-import json
-import sys
 
 profile = sys.argv[1] if len(sys.argv) == 2 else "labels"
 assert profile in ("general", "labels", "context")
@@ -20,8 +22,7 @@ terms = {"house": "residential home"} if profile == "context" else {}
 
 torch.set_num_threads(4)
 device = 'mps' if torch.backends.mps.is_available() else 'cpu'
-revisions = {"IDEA-Research/grounding-dino-tiny": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
-             "facebook/sam2.1-hiera-tiny": "de431c4043854a71d8101e17995dfe596bf101a5"}
+revisions = pinned_revisions('dino', 'sam')
 dino, sam = revisions
 
 

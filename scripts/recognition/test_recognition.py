@@ -3,6 +3,7 @@ import unittest
 import cv2
 import numpy as np
 
+from curate import anchor, nearest, review
 from fuse import Depth, clusters, distinct
 from hybrid import combine
 from score import match
@@ -48,6 +49,62 @@ class Recognition(unittest.TestCase):
         [change] = run([1, 2, 3])
         self.assertEqual(change["label"], "bench")
         self.assertEqual(change["initialLabel"], "chair")
+
+    def test_evidence_requires_distinct_views_and_corroboration(self):
+        raw = dict(obj("one"), confidence=.7, views=[0, 0, 1], maskSha256="abc")
+        scores = {"chair": -1., "bench": -5.}
+        self.assertIsNone(review(raw, scores, []))
+        raw["views"] = [0, 1, 2, 3]
+        result = review(raw, scores, [])
+        self.assertEqual(result["label"], "chair")
+        self.assertEqual(result["recognition"]["support"], 4)
+        rival = {"chair": -8., "bench": -3.}
+        self.assertIsNone(review(raw, rival, []))
+        self.assertIsNone(review(raw, rival, [dict(obj("b", box=(0, 0, .4, 1)), confidence=.8)]))
+        # The crop classifier cannot turn a chair into a different item.
+        confirmed = review(raw, rival, [dict(obj("b"), confidence=.45)])
+        self.assertEqual(confirmed["label"], "chair")
+        self.assertEqual(confirmed["recognition"]["peerConfidence"], .45)
+
+    def test_whole_structure_label_requires_margin(self):
+        raw = dict(obj("h", label="house"), confidence=.6, views=[0, 1, 2, 3])
+        scores = {"house": -3., "greenhouse": -1.}
+        result = review(raw, scores, [])
+        self.assertEqual(result["label"], "greenhouse")
+        self.assertNotEqual(result["objectId"], raw["objectId"])
+        self.assertEqual(result["recognition"]["initialLabel"], "house")
+        self.assertEqual(result["recognition"]["labelSource"], "siglip2")
+        scores["greenhouse"] = -2.8
+        peer = dict(obj("h2", label="house"), confidence=.5)
+        self.assertEqual(review(raw, scores, [peer])["label"], "house")
+
+    def test_occluder_never_wins_facade_snap(self):
+        mask = np.zeros((H, W), dtype="u1")
+        mask[250:450, 300:600] = 1
+        tree = np.zeros_like(mask)
+        tree[200:500, 400:510] = 1
+        group = dict(views={0: mask, 2: mask, 3: mask})
+        method, visible, center = anchor(dict(label="building", pixel=[450, 350]), group, mask, tree)
+        self.assertEqual(method, "visible-facade")
+        self.assertFalse(np.any(visible & tree))
+        self.assertTrue(np.any(visible))
+        self.assertIsNone(nearest(np.zeros_like(visible), center, Depth(cameras()[0])))
+
+    def test_table_anchor_is_on_repeated_surface(self):
+        mask = np.zeros((H, W), dtype="u1")
+        mask[300:430, 340:520] = 1
+        extra = mask.copy()
+        extra[:, :400] = 0
+        group = dict(views={0: mask, 2: mask, 3: extra})
+        method, surface, center = anchor(dict(label="table"), group, mask, np.zeros_like(mask))
+        self.assertEqual(method, "shared-surface")
+        np.testing.assert_array_equal(surface, extra)
+        self.assertGreater(center[0], 400)
+        mask[350:390, 420:450] = 0
+        method, surface, center = anchor(dict(label="table"), group, mask, np.zeros_like(mask))
+        self.assertEqual(method, "open-frame")
+        self.assertFalse(surface[365, 430])
+        self.assertIsNone(anchor(dict(label="table"), dict(views={2: mask}), mask, mask))
 
     def test_view_alignment(self):
         for view in range(len(VIEWS)):
