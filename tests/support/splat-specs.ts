@@ -11,6 +11,7 @@ import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { openEditorTab, openScanPanel } from './editor-page'
 
 /**
  * Whether the server under test serves `/scans/<name>`. With API_URL it is asked; without, the file is looked for in
@@ -33,4 +34,14 @@ export async function openSplatTools(page: Page): Promise<void> {
     await section.locator(':scope > summary').click()
   }
   await expect(section).toHaveJSProperty('open', true)
+}
+
+/** Wait for the initial Place to settle before toggling the Scans panel. */
+export async function openSplatFixture(page: Page): Promise<void> {
+  await page.goto('/viewer.html?world=default')
+  const scan = page.locator('.scan-item[data-filename="splat-fixture.glb"]')
+  await expect(scan).toBeAttached({ timeout: 30_000 })
+  await openEditorTab(page, 'scans')
+  await scan.click()
+  await openScanPanel(page)
 }
