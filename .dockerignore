@@ -12,6 +12,8 @@ docs
 .test-run
 .runtime/grounded-sam2
 .runtime/scan-tags
+.runtime/libreyolo26
+.runtime/libreyolo26-export
 .claude
 .DS_Store
 *.log

@@ -74,7 +74,7 @@ All box-local config lives in `~/.config/cscan/env` (never in the repo):
 | `HTTPS_PORT` | HTTPS beside `PORT`, for phones (unset: off; the Docker image sets `8443`; see **HTTPS for phones without Vite**, below) |
 | `TLS_CERT_FILE` / `TLS_KEY_FILE` | A certificate of your own for `HTTPS_PORT` (unset: a self-signed one, kept in `TLS_DIR`, default `./.runtime/tls`) |
 | `TLS_HOSTS` | Names and addresses the self-signed certificate must carry besides the machine's own |
-| `INFERENCE_MODE` | `ollama` \| `onnx` \| `mock` |
+| `INFERENCE_MODE` | `ollama` \| `onnx` \| `mock` \| `libreyolo26` \| `grounding-dino` |
 | `OLLAMA_MODEL` | vision model tag (install candidates with `npm run setup:models`, pick with `npm run bench:models`) |
 | `OLLAMA_NO_THINK` | `auto` (default) \| `think-false` \| `prefill`: how a thinking model is kept from reasoning (see [Switching the vision model](#switching-the-vision-model)) |
 | `CSCAN_SKIP_BUILD` | `1` = skip `vite build` on cscan-web restart |
