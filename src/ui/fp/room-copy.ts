@@ -20,6 +20,10 @@ export const ROOM_COPY = {
   notLinedUp: 'Not lined up',
   lineUp: 'Line up',
   planCaption: 'Rough plan from your walk',
+  planMeasured: 'Drawn from the walls your phone measured',
+  planReading: 'Drawing your map…',
+  planWaiting: 'Your map comes here once this scan is on your server.',
+  planNone: 'This scan has no floor to draw. Scan the room again to get a map.',
   // A room made from a video, photos or a tripod with no distance measured (A28, 0014).
   shapeOnly: 'Shape only, size not measured.',
   noThings: 'No things.',
@@ -173,4 +177,10 @@ export function signInToRead(server: string, fromLastVisit = false): string {
 /** Ours: a change a server refused. */
 export function notChanged(server: string): string {
   return `${server} didn't take that change. Try again.`
+}
+
+/** What a room's plan is drawn from. Its floor's area is said only when the walls round it were measured, in metres. */
+export function planCaptionOf(measured: boolean, areaM2: number | null = null): string {
+  if (!measured) return ROOM_COPY.planCaption
+  return areaM2 === null ? `${ROOM_COPY.planMeasured}.` : `${ROOM_COPY.planMeasured}. ${areaM2.toFixed(1)} m².`
 }

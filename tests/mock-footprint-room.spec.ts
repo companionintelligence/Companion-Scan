@@ -189,8 +189,9 @@ test.describe('The Room page', () => {
     const drawing = plan.locator('svg')
     await expect(drawing).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('#room-page-plan-caption')).toHaveText(ROOM_COPY.planCaption)
-    // 8 x 6 half metre tiles, at the plan's height and the page's width, with the 1 m bar.
-    await expect(drawing.locator('.fp-seen')).toHaveCount(48)
+    // One floor in place of its tiles, at the plan's height and the page's width, with the 1 m bar.
+    await expect(drawing.locator('.fp-floor')).toHaveCount(1)
+    await expect(drawing.locator('.fp-seen')).toHaveCount(0)
     expect((await plan.boundingBox())!.height).toBe(240)
     expect((await drawing.boundingBox())!.width).toBeLessThanOrEqual((await plan.boundingBox())!.width)
     await expect(drawing).toContainText('1 m')
@@ -213,12 +214,12 @@ test.describe('The Room page', () => {
       : route.fallback()))
     await openRoom(page)
     const frame = page.locator('#room-page-plan > .fp-footprint')
-    const tile = frame.locator('.fp-seen').first()
+    const tile = frame.locator('.fp-floor').first()
     await expect(tile).toBeVisible({ timeout: 15_000 })
     // A pinch replaces the SVG between input frames. Read its bounds in the
     // page in one step, without a handle to the previous frame's tile.
     const tileBounds = () => frame.evaluate(element => {
-      const bounds = element.querySelector('.fp-seen')!.getBoundingClientRect()
+      const bounds = element.querySelector('.fp-floor')!.getBoundingClientRect()
       return { width: bounds.width, y: bounds.y }
     })
     const whole = await tileBounds()
@@ -269,7 +270,7 @@ test.describe('The Room page', () => {
     await openRoom(page)
     await asked
     await expect(page.locator('#room-page-plan.is-empty')).toBeVisible()
-    await expect(page.locator('#room-page-plan')).toHaveText('No floor plan available')
+    await expect(page.locator('#room-page-plan')).toHaveText(ROOM_COPY.planNone)
     await expect(page.locator('#room-page-plan .fp-footprint')).toHaveCount(0)
     await expect(page.locator('#room-page-plan-caption')).toBeHidden()
   })

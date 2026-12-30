@@ -373,7 +373,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     const of = [state.model?.projectId, width, height, ...rooms.map((placed) => `${placed.room.id} ${placed.x} ${placed.y}`)].join('|')
     if (of !== drawnFor) zoom.reset()
     drawnFor = of
-    const { svg, ...at } = drawPlacePlan(doc, rooms, { place: state.placeName, width, height, pad: HOME_PLAN_PAD, view: zoom.view })
+    const { svg, ...at } = drawPlacePlan(doc, rooms, { place: state.placeName, width, height, pad: HOME_PLAN_PAD, dots: false, view: zoom.view })
     drawn = at
     planDrawing.replaceChildren(svg)
     zoom.drawn(at.tile)

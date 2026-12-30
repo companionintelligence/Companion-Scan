@@ -192,8 +192,8 @@ test.describe('a place opening', () => {
       })
       await page.goto('/editor?project=home&mock=editor')
       await sampleHomeDrawn(page)
-      const floor = page.locator('#home-plan .fp-place-room .fp-seen')
-      const onPreview = await floor.count()
+      const floors = () => page.locator('#home-plan .fp-place-room .fp-floor').evaluateAll((drawn) => drawn.map((floor) => floor.getAttribute('d')).join(' | '))
+      const onPreview = await floors()
 
       await page.locator('#find-thing').fill('sofa')
       await page.locator('#find-results [role="option"]').first().click()
@@ -203,8 +203,8 @@ test.describe('a place opening', () => {
       await page.press('#xf-position-x', 'Enter')
 
       send()
-      // The full file is in once the plan draws more of the room's floor than the preview held.
-      await expect.poll(() => floor.count(), { timeout: 30_000 }).toBeGreaterThan(onPreview)
+      // The full file is in once the plan draws another outline of the room's floor than the preview's.
+      await expect.poll(floors, { timeout: 30_000 }).not.toBe(onPreview)
       await expect(page.locator('#xf-position-x')).toHaveValue('0.5')
       await page.click('#move-done')
       const saved = () => home.writes.filter((write) => write.method === 'POST' && JSON.stringify(write.body).includes('sofa'))

@@ -196,6 +196,11 @@ export interface PlanFileData {
   walls: Array<[PlanPoint, PlanPoint]>
   rooms: PlanPoint[][]
   openings: Array<{ a: PlanPoint; b: PlanPoint; kind: 'door' | 'window' }>
+  /** The rooms whose outline is a loop of walls that closes. A floor plane alone is the patch the phone tracked. */
+  closed: PlanPoint[][]
+  /** The footprints of the objects that were measured. */
+  footprints: PlanPoint[][]
+  areaM2: number | null
 }
 
 function readSegment(value: unknown): [PlanPoint, PlanPoint] | null {
@@ -220,9 +225,17 @@ export function readFloorPlanFile(json: unknown): PlanFileData | null {
     if (segment) walls.push(segment)
   }
   const rooms: PlanPoint[][] = []
+  const closed: PlanPoint[][] = []
   for (const room of Array.isArray(plan['rooms']) ? plan['rooms'] : []) {
-    const polygon = readPolygon2((room as { polygon?: unknown } | null)?.polygon)
-    if (polygon && polygon.length >= 3) rooms.push(polygon.map(([u, v]) => ({ u, v })))
+    const polygon = readPolygon2((room as { polygon?: unknown } | null)?.polygon)?.map(([u, v]) => ({ u, v }))
+    if (!polygon || polygon.length < 3) continue
+    rooms.push(polygon)
+    if ((room as { method?: unknown }).method === 'wall-loop') closed.push(polygon)
+  }
+  const footprints: PlanPoint[][] = []
+  for (const object of Array.isArray(plan['objects']) ? plan['objects'] : []) {
+    const polygon = readPolygon2((object as { footprint?: unknown } | null)?.footprint)
+    if (polygon && polygon.length >= 3) footprints.push(polygon.map(([u, v]) => ({ u, v })))
   }
   const openings: PlanFileData['openings'] = []
   for (const opening of Array.isArray(plan['openings']) ? plan['openings'] : []) {
@@ -242,6 +255,9 @@ export function readFloorPlanFile(json: unknown): PlanFileData | null {
     walls,
     rooms,
     openings,
+    closed,
+    footprints,
+    areaM2: finite(plan['areaM2']) ? plan['areaM2'] : null,
   }
 }
 

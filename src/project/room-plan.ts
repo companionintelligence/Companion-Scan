@@ -11,10 +11,15 @@ import { thingTitle } from '../ui/fp/walk-copy.ts'
 import { parseGlb, readAccessor } from '../shared/glb-read.ts'
 import { composeMat4 } from '../shared/object-move.ts'
 import { pointsLayerOf } from '../viewer/layer-rows.ts'
-import { onTiles, tilesFromPoints, type RoomTiles } from '../viewer/room-view-model.ts'
+import { readArtifact } from '../viewer/artifact-read.ts'
+import { floorPlanJsonUrl, readFloorPlanManifest } from '../viewer/floor-plan-layer.ts'
+import { squareOfPoints, squareOfWalls, squareTurn, type Squareness } from '../viewer/room-outline.ts'
+import { mapOf, onTiles, squareTiles, type PlanSpot, type RoomShape, type RoomTiles } from '../viewer/room-view-model.ts'
+import { polygonArea, readFloorPlanFile, type PlanFileData, type PlanPoint } from '../viewer/schematic-map.ts'
 import { fetchOptimizationManifest, type OptimizationManifest } from '../viewer/world-rules.ts'
-import { identityMatrix } from '../world/geo.ts'
+import { identityMatrix, transformPoint } from '../world/geo.ts'
 import { multiplyMat4 } from '../world/mat4.ts'
+import type { ScanManifest } from '../world/types.ts'
 import type { PlanThing } from './room-model.ts'
 
 export type { RoomTiles } from '../viewer/room-view-model.ts'
@@ -70,13 +75,76 @@ export function planFile(filename: string, manifest: OptimizationManifest | null
   return [optimized, ...[...(lods ?? [])].reverse()].find((file) => file.bytes <= ROOM_PLAN_MAX_BYTES)?.filename ?? null
 }
 
+/** A room's floor as it was read, which can be stood square with others on one plan. */
+export interface RoomFloor extends RoomTiles {
+  /** The way its walls run. Null when nothing says. */
+  square?: Squareness | null
+  /** The same floor on a plan turned this far, in radians. */
+  at?(turn: number): RoomTiles
+}
+
+/** The floors on one plan, turned together to stand square on the page (./room-outline.ts `squareTurn`). */
+export function stoodSquare(floors: readonly RoomFloor[]): RoomTiles[] {
+  const turn = squareTurn(floors.map((floor) => floor.square))
+  return floors.map((floor) => (turn === 0 ? floor : floor.at?.(turn) ?? floor))
+}
+
+/** The most points a floor is read from. A whole home has millions and its plan needs no more than this. */
+const FLOOR_POINTS_MAX = 200_000
+
+/** A room's floor from its points (x, y, z triples), with what the phone measured of it. Null for a scan with no points. */
+export function roomFloorOf(points: ArrayLike<number>, shape: RoomShape | null = null): RoomFloor | null {
+  let kept = points
+  const step = Math.ceil(points.length / 3 / FLOOR_POINTS_MAX)
+  if (step > 1) {
+    const thinned = new Float32Array(Math.ceil(points.length / 3 / step) * 3)
+    for (let to = 0; to < thinned.length; to++) thinned[to] = points[Math.floor(to / 3) * step * 3 + (to % 3)]!
+    kept = thinned
+  }
+  const tiles = squareTiles(kept, 0, shape)
+  return tiles && {
+    ...tiles,
+    square: (shape && squareOfWalls(shape.walls)) ?? squareOfPoints(kept),
+    at: (turn) => squareTiles(kept, turn, shape) ?? tiles,
+  }
+}
+
+/** Smaller than this, in square metres, a measured object is a thing on a table and not furniture on the floor. */
+const FURNITURE_MIN_M2 = 0.12
+
+/** A floor plan file's walls, doors, windows and furniture, where `placement` puts the scan. Null for one that can't go over it. */
+export function roomShapeOf(file: PlanFileData, placement: readonly number[] | null): RoomShape | null {
+  if (file.frame !== 'scan' || (file.units !== 'm' && file.units !== 'm-estimated')) return null
+  const spot = ({ u, v }: PlanPoint): PlanSpot => {
+    const at = placement ? transformPoint(placement as number[], { x: u, y: file.floorY ?? 0, z: -v }) : { x: u, z: -v }
+    return [at.x, at.z]
+  }
+  return {
+    walls: file.walls.map(([a, b]) => [...spot(a), ...spot(b)] as const),
+    openings: file.openings.map(({ a, b, kind }) => ({ kind, line: [...spot(a), ...spot(b)] as const })),
+    floor: file.closed.length > 0 ? file.closed.map((loop) => loop.map(spot)) : null,
+    furniture: file.footprints.filter((loop) => polygonArea(loop) >= FURNITURE_MIN_M2).map((loop) => loop.map(spot)),
+    areaM2: file.closed.length > 0 && file.units === 'm' ? file.areaM2 : null,
+  }
+}
+
+/** What the phone measured of the room, from the floor plan the server draws as a scan comes in. Null when it drew none. */
+async function readShape(filename: string, request: (path: string) => Promise<Response>, placement: readonly number[] | null): Promise<RoomShape | null> {
+  const scan = { filename } as ScanManifest
+  const manifest = await readFloorPlanManifest(scan, request)
+  if (manifest.state !== 'found' || manifest.value.status !== 'ok') return null
+  const plan = await readArtifact<unknown>(floorPlanJsonUrl(scan, manifest.value.createdAt || 'ok'), request)
+  const file = plan.state === 'found' ? readFloorPlanFile(plan.value) : null
+  return file && roomShapeOf(file, placement)
+}
+
 /**
  * The floor a scan saw, or null when its model can't be read, is too big to fetch for this or has too few points. It is in
  * the scan's own frame, or in the place's with `placement`, where the scan stands there (Home's plan, ./home-plan.ts).
  */
 export async function readRoomTiles(
   filename: string, request: (path: string) => Promise<Response>, placement: readonly number[] | null = null,
-): Promise<RoomTiles | null> {
+): Promise<RoomFloor | null> {
   try {
     const file = planFile(filename, await fetchOptimizationManifest(filename, request))
     if (!file) return null
@@ -86,7 +154,9 @@ export async function readRoomTiles(
       await response.body?.cancel()
       return null
     }
-    return tilesFromPoints(modelPoints(new Uint8Array(await response.arrayBuffer()), placement))
+    const points = modelPoints(new Uint8Array(await response.arrayBuffer()), placement)
+    const shape = await readShape(filename, request, placement).catch(() => null)
+    return roomFloorOf(points, shape)
   } catch {
     return null
   }
@@ -99,6 +169,7 @@ export function planRoom(name: string, tiles: RoomTiles, things: readonly PlanTh
     cols: tiles.cols,
     rows: tiles.rows,
     tiles: tiles.tiles,
+    ...mapOf(tiles),
     things: things
       .map((thing) => ({
         id: thing.id,
