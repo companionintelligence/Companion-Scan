@@ -1,8 +1,8 @@
 # Companion Scan release guide
 
-## 0.2.8 build 38
+## 0.2.9 build 43
 
-**Candidate under test.** The build number identifies the phone and headset packages. The Editor uses 0.2.8. The [server health endpoint](../../tests/unit/server/health_version.test.ts) reports 0.2.8. Build the browser and tools from the same reviewed commit. Keep the last submission intact until its review outcome and the new candidate are checked separately.
+**Candidate under test.** The build number identifies the phone and headset packages. The Editor uses 0.2.9. The [server health endpoint](../../tests/unit/server/health_version.test.ts) reports 0.2.9. Build the browser and tools from the same reviewed commit. Keep the last submission intact until its review outcome and the new candidate are checked separately.
 
 [Store drafts](store-copy.md) · [Target capabilities](../targets/README.md) · [Hardware checklist](device-load.md) · [Location review](location-behavior.md) · [Diagnostics](optional-error-reports.md) · [Campaign](marketing.md)
 
@@ -31,7 +31,7 @@ The full fixture run requires macOS with Xcode, Bash and jq for the Apple packag
 npm ci
 npm ci --prefix mobile --include=dev --ignore-scripts
 npm ci --prefix spec --include=dev --ignore-scripts
-node scripts/native/check-versions.mjs --tag v0.2.8
+node scripts/native/check-versions.mjs --tag v0.2.9
 node scripts/release/rehearse.mjs --check
 node scripts/release/store-copy.mjs --export ../scan-35-listing-drafts
 node scripts/release/rehearse.mjs --run ../scan-35-fixtures.json
