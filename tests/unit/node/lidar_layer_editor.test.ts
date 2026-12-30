@@ -23,8 +23,9 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { LIDAR_GROUP_NAME, LIDAR_NODE_TYPE, lidarNodeName } from '../../../src/shared/lidar-glb.ts'
 import { MORE_SWITCHES } from '../../../src/viewer/show-menu.ts'
-import { hideDepthLayer, layerHasContent, leaveDepthOutOfRays, pointsLayerOf } from '../../../src/viewer/layer-rows.ts'
+import { hideDepthLayer, layerHasContent, leaveDepthOutOfRays, onlyDepthToDraw, pointsLayerOf } from '../../../src/viewer/layer-rows.ts'
 import { LAYERS_HIDDEN_BY_DEFAULT, defaultLayerIndex } from '../../../src/world/layers.ts'
+import type { LayerType } from '../../../src/world/types.ts'
 import { optimizeScan } from '../../../server/pipeline.ts'
 import { FEATURE_POINTS, exportScan, quietly, twoEpochCloud } from './support/lidar-fixture.ts'
 
@@ -252,6 +253,21 @@ test('viewer.ts draws Depth where it draws the point cloud and Show has its swit
   assert.match(viewer, /lidar: \['depth'\], person: \['splat4d'\],/)
   const switches = MORE_SWITCHES.filter(({ rare }) => rare)
   assert.deepEqual(switches.map(({ key, layers }) => [key, layers]), [['lidar', ['depth']], ['person', ['splat4d']]])
+})
+
+test('the LiDAR points are drawn while they are all there is, and a person\'s own choice is kept', () => {
+  const scan = (counts: Record<string, number>) => new Map(Object.entries(counts).map(([type, size]) => [type as LayerType, { size }]))
+  assert.equal(onlyDepthToDraw([scan({ depth: 1, points: 0, floor: 2, cameraPath: 1 })]), true, 'planes and the path start hidden, so they do not count')
+  assert.equal(onlyDepthToDraw([scan({ depth: 1, points: 1 })]), false)
+  assert.equal(onlyDepthToDraw([scan({ depth: 1, mesh: 1 })]), false)
+  assert.equal(onlyDepthToDraw([scan({ depth: 1, detections: 1 })]), false)
+  assert.equal(onlyDepthToDraw([scan({ depth: 1 }), scan({ points: 1 })]), false, 'another scan has dots')
+  assert.equal(onlyDepthToDraw([scan({ points: 0 })]), false)
+  assert.equal(onlyDepthToDraw([]), false)
+  assert.match(viewer, /showDepthAlone\(\)\s*applyLayerVisibility\(\)/, 'asked as each scan loads')
+  assert.match(viewer, /if \(!DESK_ON \|\| depthChosen\) return/)
+  assert.match(viewer, /if \(key === 'lidar'\) depthChosen = true/)
+  assert.match(viewer, /shapesBefore = false\s*depthChosen = false/, 'and another place starts afresh')
 })
 
 test('viewer.ts takes each Depth node out of the rays as it files it, and the XR world viewer hides the layer before it adds a scan', () => {
