@@ -23,7 +23,7 @@ for (const room of await readdir(root)) {
     const rows = await readKeyframes(sessionDir)
     const { cloud, used } = await fuseRegisteredDepth({ sessionDir, _decodeImage: async () => null }, rows,
       { voxelM: 0.04, minRangeM: 0.1, maxRangeM: 6 })
-    assert.equal(used, mode === '--tilt' && id !== 'holdout' ? 42 : 18)
+    assert.equal(used, id === 'holdout' ? 18 : mode === '--return' ? 48 : mode === '--tilt' ? 42 : 18)
     await writeFile(join(dest, id + '.f32'), new Uint8Array(cloud.positions.buffer))
     return cloud.positions
   }

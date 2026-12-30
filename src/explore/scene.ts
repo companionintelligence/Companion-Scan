@@ -28,8 +28,9 @@ function wire(a: Anchor, selected = true) {
     depthTest: !selected,
     transparent: selected,
   })
-  if (a.role === 'surface' && a.corners && a.corners.length >= 3) {
-    const outline = new T.LineLoop(new T.BufferGeometry().setFromPoints(a.corners.map(vector)), material)
+  if (a.role === 'surface' && a.corners && a.corners.length >= 2) {
+    const geometry = new T.BufferGeometry().setFromPoints(a.corners.map(vector))
+    const outline = a.corners.length === 2 ? new T.Line(geometry, material) : new T.LineLoop(geometry, material)
     outline.renderOrder = selected ? 10 : 0
     return outline
   }
@@ -125,7 +126,9 @@ export class Scene {
   private controls = new OrbitControls(this.camera, this.renderer.domElement)
   private scene = new T.Scene()
   readonly walk: Walk
-  private original = new Map<T.Mesh, T.Material | T.Material[]>()
+  private original = new Map<T.Mesh | T.Points, T.Material | T.Material[]>()
+  private depthSurface = new T.MeshStandardMaterial({ color: 0x227477, side: T.DoubleSide, flatShading: true })
+  private depthPoints = new T.PointsMaterial({ color: 0xffc469, size: 1, sizeAttenuation: false })
   private clay = new T.MeshStandardMaterial({ color: 0xcbd6d7, side: T.DoubleSide, flatShading: true })
   private wireframe = new T.MeshBasicMaterial({ color: 0x87cfc4, wireframe: true })
   private sun = new T.DirectionalLight(0xfff6ea, 1.6)
@@ -318,12 +321,18 @@ export class Scene {
     this.samples.visible = visible
     this.draw()
   }
-  shade(style: Shading) {
-    this.sun.visible = style === 'clay'
+  shade(style: Shading, evidence = false) {
+    this.sun.visible = evidence || style === 'clay'
+    this.samples?.traverse((points) => {
+      if (!(points instanceof T.Points)) return
+      if (!this.original.has(points)) this.original.set(points, points.material)
+      points.material = evidence ? this.depthPoints : this.original.get(points)!
+    })
     this.view?.traverse((mesh) => {
       if (!(mesh instanceof T.Mesh)) return
       if (!this.original.has(mesh)) this.original.set(mesh, mesh.material)
       mesh.material =
+        evidence ? this.depthSurface :
         style === 'original' ? this.original.get(mesh)! : style === 'clay' ? this.clay : this.wireframe
     })
     this.draw()
@@ -482,6 +491,8 @@ export class Scene {
     this.sun.dispose()
     this.clay.dispose()
     this.wireframe.dispose()
+    this.depthPoints.dispose()
+    this.depthSurface.dispose()
     free(this.scene)
     this.renderer.dispose()
     this.renderer.forceContextLoss()

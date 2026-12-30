@@ -1,7 +1,10 @@
 """CPU regression checks in the optional Open3D environment."""
 from pathlib import Path
+import json
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -65,3 +68,60 @@ class VolumeBudget(unittest.TestCase):
         noise = np.random.default_rng(456).integers(100, 6000, flat.shape, dtype=np.uint16)
         with self.assertRaisesRegex(ValueError, "volume budget"):
             geometry.reserve_blocks(tracked, noise, np.eye(4), 165, 125, 320, 240)
+
+
+@unittest.skipIf(geometry is None, 'Run with scripts/requirements-open3d.txt')
+class MeasuredSurfaces(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        # A measured 54 mm jamb, with no depth on either side. The old
+        # 40 mm lattice sees a single column of voxels and loses the jamb.
+        frames, samples = [], []
+        y, x = np.indices((256, 256))
+        for index, dx in enumerate((0., .02)):
+            pose = np.eye(4)
+            pose[0, 3] = dx
+            u = (x + .5 - 128) / 256 + dx
+            valid = (abs(u) > .2) | ((u > 0) & (u < .054))
+            depth = np.where(valid, 1000, 0).astype('<u2')
+            depth.tofile(self.folder / f'{index}.u16')
+            frames.append([256, 256, 256, 256, 128, 128, pose.tolist()])
+            samples.append(np.column_stack([u[valid], (127.5 - y[valid])/256, -np.ones(valid.sum())]))
+        (self.folder/'frames.json').write_text(json.dumps(frames))
+        np.concatenate(samples).astype('<f4').tofile(self.folder/'observed.f32')
+
+    def test_recovers_measured_jamb_without_bridging_empty_pixels(self):
+        geometry.fuse(self.folder)
+        vertices = np.fromfile(self.folder/'vertices.f32', '<f4').reshape(-1, 3)
+        faces = np.fromfile(self.folder/'faces.u32', '<u4').reshape(-1, 3)
+        x = vertices[faces, 0]
+        self.assertTrue(np.any(((x > 0) & (x < .054)).all(axis=1)))
+        self.assertTrue(np.all(((x > 0) & (x < .054)).all(axis=1)
+                               | (x < -.2).all(axis=1) | (x > .2).all(axis=1)))
+        self.assertLess(np.max(np.abs(vertices[:, 2] + 1)), .001)
+        self.assertEqual(json.loads((self.folder/'fusion.json').read_text())['voxelM'], .032)
+
+    def test_fallback_stays_in_budget_and_reports_actual_resolution(self):
+        with patch.object(geometry, 'MAX_FACES', 700):
+            geometry.fuse(self.folder)
+        self.assertLessEqual((self.folder/'faces.u32').stat().st_size, 700 * 12)
+        self.assertEqual(json.loads((self.folder/'fusion.json').read_text())['voxelM'], .04)
+        with patch.object(geometry, 'MAX_FACES', 300):
+            with self.assertRaisesRegex(ValueError, 'budget'):
+                geometry.fuse(self.folder)
+
+    def test_large_cloud_starts_at_the_coarser_resolution(self):
+        with patch.object(geometry, 'MAX_FINE_SAMPLES', 100):
+            with patch.object(geometry, 'integrate', wraps=geometry.integrate) as runner:
+                geometry.fuse(self.folder)
+            self.assertEqual(runner.call_count, 1)
+        self.assertEqual(json.loads((self.folder/'fusion.json').read_text())['voxelM'], .04)
+
+    def test_invalid_input_is_not_retried_at_a_coarser_resolution(self):
+        (self.folder/'0.u16').write_bytes(b'bad')
+        with patch.object(geometry, 'integrate', wraps=geometry.integrate) as runner:
+            with self.assertRaises(ValueError):
+                geometry.fuse(self.folder)
+            self.assertEqual(runner.call_count, 1)

@@ -63,6 +63,8 @@ let data: Space[] = [],
   scene: Scene | undefined
 let saved: ReturnType<Scene['pose']> | undefined
 let shading: Shading = 'original'
+let depthEvidence = false
+let returnLayer: Mode | undefined
 let motion: TimelineState = {}
 let fieldPosition: FieldPosition = {}
 let current: { space: Space; bytes: ArrayBuffer; url: string } | undefined
@@ -237,6 +239,7 @@ function clear() {
   el('layers').replaceChildren()
   notice.hidden = true
   el('hint').textContent = ''
+  el('depth-key').hidden = true
 }
 function showAll(kind: typeof directory = 'all') {
   discardBundle()
@@ -244,6 +247,7 @@ function showAll(kind: typeof directory = 'all') {
   directory = kind
   room = undefined
   selected = undefined
+  el('focus-item').replaceChildren()
   before = false
   clear()
   library()
@@ -311,11 +315,15 @@ function openSpace(s: Space, m: Mode) {
     motion = {}
     fieldPosition = {}
     shading = 'original'
+    depthEvidence = false
+    returnLayer = undefined
     role = 'object'
     selected = undefined
     direct = false
     stillNumber = 0
     resetCutaway(s)
+  } else if (m === 'plan' && (mode === 'room' || mode === 'bounds' || mode === 'points' || mode === 'fusion')) {
+    returnLayer = mode
   }
   mode =
     (s.source || s.file) && current?.space !== s
@@ -375,24 +383,43 @@ function choose(a?: Anchor) {
   } else void view()
   renderList()
   updateUrl()
-  if (a) inventory.querySelector('button[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' })
+  if (!a) return
+  if (matchMedia('(max-width: 760px)').matches) stage.scrollIntoView({ block: 'center' })
+  else selectedRow()?.scrollIntoView({ block: 'nearest' })
+}
+const selectedRow = () => inventory.querySelector<HTMLButtonElement>('button[aria-pressed=true]')
+function backToList() {
+  const row = selectedRow() ?? categories.querySelector<HTMLButtonElement>('button[aria-pressed=true]')
+  row?.scrollIntoView({ block: 'center' })
+  row?.focus({ preventScroll: true })
 }
 function renderList() {
   if (!room) return
   const s = room
   el('minimap').replaceChildren(planMap(s, selected, choose))
   const enlarge = el('enlarge')
-  const target = canShow(s, 'room') ? 'room' : canShow(s, 'points') ? 'points' : undefined
+  const target = returnLayer && canShow(s, returnLayer)
+    ? returnLayer
+    : (['room', 'points', 'fusion', 'bounds'] as const).find((k) => canShow(s, k))
   enlarge.hidden = mode === 'plan' && !target
-  enlarge.onclick = () => openSpace(s, mode === 'plan' && target ? target : 'plan')
+  enlarge.onclick = () => {
+    openSpace(s, mode === 'plan' && target ? target : 'plan')
+    if (matchMedia('(max-width: 760px)').matches) stage.scrollIntoView({ block: 'center' })
+  }
   enlarge.textContent = mode === 'plan' && target ? layers[target] + ' ↗' : 'Expand ↗'
   if (lastCamera) locateCamera(lastCamera)
   const detail = el('detail')
   detail.replaceChildren()
+  const focus = el('focus-item')
+  focus.replaceChildren()
   if (selected) {
     const a = selected
     const text = element('div')
     text.append(element('b', label(a)), element('small', dimensions(a, spaceUnit(s))))
+    if (a.boundary === 'plan-wall') {
+      text.append(element('small', a.size.length === 2 ? 'Plan · length × height' : 'Plan · length only'))
+    }
+    focus.append(text.cloneNode(true), button('Back to list', backToList))
     detail.append(
       text,
       button('Clear', () => choose()),
@@ -471,8 +498,19 @@ function toggleWalk() {
   )
   viewControls()
 }
+function hasSamples() {
+  const scenes = room?.bundle?.scenes
+  return mode === 'fusion' && scenes?.points !== undefined && scenes.points !== scenes.fusion
+}
+const inspectingDepth = () => depthEvidence && hasSamples()
+function applySurfaceStyle() {
+  const inspect = inspectingDepth()
+  scene?.shade(shading, inspect)
+  scene?.showSamples(showSamples || inspect)
+}
 function viewControls() {
   controls.replaceChildren()
+  el('depth-key').hidden = !inspectingDepth()
   const s = room
   if (!s) return
   if (mode === 'room' || mode === 'points' || mode === 'bounds' || mode === 'fusion') {
@@ -482,10 +520,17 @@ function viewControls() {
       style.add(new Option('Original', 'original'))
       style.add(new Option('Clay', 'clay'))
       style.add(new Option('Wireframe', 'wire'))
-      style.value = shading
+      if (hasSamples()) style.add(new Option('Depth evidence', 'evidence'))
+      style.value = inspectingDepth() ? 'evidence' : shading
       style.onchange = () => {
-        shading = style.value as Shading
-        scene?.shade(shading)
+        const previous = inspectingDepth()
+        if (mode === 'fusion') depthEvidence = style.value === 'evidence'
+        if (style.value !== 'evidence') shading = style.value as Shading
+        applySurfaceStyle()
+        if (previous !== inspectingDepth()) {
+          viewControls()
+          controls.querySelector('select')?.focus({ preventScroll: true })
+        }
       }
       controls.append(style)
     }
@@ -512,7 +557,7 @@ function viewControls() {
       button('Top', () => scene?.reset(true)),
       reset,
     )
-    if (mode === 'fusion' && s.bundle?.pointCount) {
+    if (hasSamples() && !inspectingDepth()) {
       controls.append(button('Show samples', () => {
         showSamples = !showSamples
         scene?.showSamples(showSamples)
@@ -823,8 +868,7 @@ async function view(keepPose = false, planFallback = false) {
       section = 'full'
       viewControls()
     }
-    if (mode === 'room' || mode === 'fusion') scene.shade(shading)
-    scene.showSamples(showSamples)
+    if (mode === 'room' || mode === 'fusion') applySurfaceStyle()
     scene.size(dots)
     scene.cut((mode === 'room' || mode === 'fusion') && frontCut, roofHidden())
     scene.section(section)
@@ -848,7 +892,8 @@ async function view(keepPose = false, planFallback = false) {
           : ''
       hint.textContent =
         (mode === 'fusion'
-          ? 'Surface estimated from overlapping depth samples. Check gaps against the point cloud. '
+          ? 'Surface estimated from overlapping depth samples. ' +
+            (hasSamples() ? 'Choose Depth evidence to compare points and surface. ' : '')
           : mode === 'points'
           ? b.pointCount.toLocaleString() +
             (b.pointCount === 1 ? ' point. ' : ' points. ') +

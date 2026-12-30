@@ -60,10 +60,19 @@ evenly spaced millimetre depth maps from one run and epoch. The
 [decoder](../../server/layers/lidar_layer.ts) checks the recorded depth digest
 when present and validates sensor dimensions. Unknown depth registration,
 mixed frames, truncated clouds and unsupported rasters stop fusion. The
-worker uses 4 cm voxels, a 14 cm truncation band and a budget of 2,500
-blocks. Each triangle vertex must be within 5.5 cm of a measured sample.
-Colours come from those samples. The band controls interpolation around a
-depth reading. It does not fill arbitrary holes or set measurement accuracy.
+worker first tries 3.2 cm voxels for up to 160,000 measured cloud points to
+keep narrow surfaces such as [door jambs](../../tests/unit/python/test_open3d_geometry.py).
+Larger clouds use 4 cm voxels directly. If the fine pass falls outside the
+geometry budget, it retries once at 4 cm within the same deadline. Check
+`fusedDepth.voxelM` in the room summary for the actual grid spacing.
+
+Both resolutions allow at most 2,500 blocks and 750,000 vertices, and
+require 20 to 500,000 supported triangles. Each vertex must be within
+5.5 cm of a measured sample. Colours come from those samples. The 14 cm
+truncation band controls interpolation around a depth reading. It does not
+fill arbitrary holes or set measurement accuracy. If the centre of the floor
+or ceiling is missing, turn back toward the middle of the room at several
+points along your walk. Slowly tilt down and then up at each stop.
 
 The [room writer](../../scripts/reconstruct-room.mjs) keeps the original
 default scene. A separate scene marked `open3d-tsdf-v1` carries the mesh.
@@ -85,24 +94,37 @@ with Node dependencies installed and the environment above. Each pass uses
 480 × 360 images from archived simulator data.
 
 ~~~sh
-node --test tests/unit/server/open3d*.test.ts tests/unit/server/lidar_layer.test.ts
+node --test tests/unit/node/simulator_return.test.ts tests/unit/server/open3d*.test.ts tests/unit/server/lidar_layer.test.ts
 OMP_NUM_THREADS=2 "$SCAN_OPEN3D_PYTHON" -m unittest discover -s tests/unit/python -p 'test_open3d*.py'
-for pass in level sweep
+for pass in level sweep return
 do
   arg=
   if [ "$pass" = sweep ]; then arg=--tilt; fi
+  if [ "$pass" = return ]; then arg=--return; fi
   dir="$WORK/$pass"
   node tests/support/render-geometry-pairs.mjs "$ROOMS" "$dir/views" $arg
   node tests/support/score-geometry-pairs.mjs "$dir/views" "$dir/alignment" $arg
   python3 tests/support/replay-fused-depth.py "$dir/views" "$dir/models"
   OMP_NUM_THREADS=2 "$SCAN_TSDF_PYTHON" tests/support/score-fused-depth.py \
     "$dir/models" "$dir/alignment" "$dir/scores.json" "$dir/views" --also-second
+  node tests/support/score-vertical-depth.mjs "$ROOMS" "$dir/views" "$dir/models" "$dir/vertical"
 done
 ~~~
 
 - The [renderer](../../tests/support/render-geometry-pairs.mjs) generates two
   interlaced walks and a third scoring path. The sweep leaves the 18 original
-  views intact and adds 12 down and 12 up on each input walk.
+  views intact and adds 12 down and 12 up on each input walk. The
+  [return pass](../../tests/support/geometry-views.mjs) keeps those 42 images
+  and looks inward, down and up, from three positions on that walk for
+  48 captures per input. The 18 scoring views stay fixed. These horizontal
+  checks alone cannot establish floor or ceiling coverage.
+- The [vertical check](../../tests/support/score-vertical-depth.mjs) casts from
+  the mean of the first 18 camera positions, straight up and straight down.
+  Compare the first surface in the exported GLB with the simulator mesh at
+  each reference pixel between 0.1 and 6 m. Coral means missing, teal is within
+  5 cm, gold is between 5 and 10 cm and purple is over 10 cm. Dark pixels lie
+  outside the reference range. Count furniture and fixtures in view. These
+  images measure visible depth, not total floor area or real device accuracy.
 - The [registration score](../../tests/support/score-geometry-pairs.mjs) uses
   a known 2° yaw and a translation of +6.7 cm X and −4.9 cm Z. Compare RMS
   displacement on the third path after the wall match and after the proposed

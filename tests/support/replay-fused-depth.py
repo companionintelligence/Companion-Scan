@@ -22,8 +22,8 @@ def first_pass(room):
             raise ValueError(f'{room.name}: incomplete {name} pass')
     session = room / 'first'
     frames = (session / 'keyframes.jsonl').read_text().splitlines()
-    if len(frames) not in (18, 42):
-        raise ValueError(f'{room.name}: expected an 18- or 42-view first pass')
+    if len(frames) not in (18, 42, 48):
+        raise ValueError(f'{room.name}: expected an 18-, 42- or 48-view first pass')
     for index, line in enumerate(frames):
         frame = json.loads(line)
         if (frame['index'] != index or frame['epoch'] != 0
@@ -35,7 +35,8 @@ def first_pass(room):
 def verify(out, count):
     summary = json.loads((out / 'summary.json').read_bytes())
     fused = summary.get('fusedDepth')
-    if not fused or fused['frames'] != count or fused['triangles'] <= 0:
+    if (not fused or fused['frames'] != count or not 20 <= fused['triangles'] <= 500000
+            or fused.get('voxelM') not in (.032, .04) or fused.get('truncationM') != .14):
         raise ValueError(f'{out.name}: expected fusedDepth from {count} frames, got {fused}')
     if (summary['scale'] != 'metric' or summary['poseSource'] != 'capture'
             or summary['cameras'] != count or summary['points'] <= 0):
