@@ -10,6 +10,7 @@ import * as path from 'node:path'
 import sharp from 'sharp'
 
 import { createFilePlaceSource } from '../../../server/agent_mcp/place_source.ts'
+import { issueGrant } from '../../../server/world/agent_grants.ts'
 import { scanLabel } from '../../../server/agent_mcp/place_facts.ts'
 import { areaAndBelow, areaList, findArea } from '../../../server/agent_mcp/place_queries.ts'
 import type { WorldProject } from '../../../src/world/types.ts'
@@ -110,6 +111,32 @@ function source(
     },
   })
 }
+
+test('a separate viewer link cannot keep a revoked spatial tour grant alive', async t => {
+  const dir = await fs.mkdtemp(path.join(root, 'tour-'))
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const world = worldFile('tour', 'Tour', ['scan-home'], '2026-11-30T02:00:00.000Z')
+  const member = { memberId: 'tour-key', token: '', role: 'viewer' as const, createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 60_000).toISOString() }
+  const token = issueGrant(member, 'spatial')
+  world.members = [member]
+  const save = () => fs.writeFile(path.join(dir, 'tour.json'), JSON.stringify(world))
+  await save()
+  const reader = createFilePlaceSource({
+    worldsDir: dir, scansDir, findWorld: async () => null, canRead: async () => true,
+    readPlaces: async () => [], sessionDir: async () => null, presentedTokens: ['legacy-viewer', token],
+  })
+  const saved = (await reader.places())[0]!
+  const inputs = await reader.scans(saved)
+  assertEquals(inputs.length, 1)
+  assert(reader.hasSpatialGrant!(saved))
+  assert(!reader.hasSpatialGrant!({ ...saved, members: [] }))
+  assert(await reader.observationsCurrent!(saved, inputs, true))
+  world.members = []
+  await save()
+  assert(await reader.observationsCurrent!(saved, inputs), 'the viewer can still read ordinary facts')
+  assert(!await reader.observationsCurrent!(saved, inputs, true), 'the tour needs the spatial grant at response time')
+})
 
 test('places are only the ones the caller may read, newest first', async () => {
   assertEquals((await source(['home', 'office', 'project-p1']).places()).map((w) => w.shareSlug), ['home', 'office', 'project-p1'])

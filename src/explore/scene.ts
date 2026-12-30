@@ -1,4 +1,5 @@
 import { Walk, type Marker } from './walk'
+import type { TourFrame } from './tour-plan.ts'
 import type { Track } from '../shared/object-tracks.ts'
 import { roomCutaway } from './cutaway'
 import { hideDepthLayer } from '../viewer/layer-rows'
@@ -481,6 +482,54 @@ export class Scene {
         this.dots * this.renderer.getPixelRatio() * Math.min(2, Math.sqrt(this.camera.zoom))
     }
     this.renderer.render(this.scene, this.walk.pose ? this.walk.camera : this.camera)
+  }
+  // The preview reads only the current Three.js scene. Restore the exact
+  // editor pose, selection and pixel ratio on close, including after cancel.
+  tourCamera() {
+    const original = this.pose()
+    const marksVisible = this.marks.visible
+    const pixelRatio = this.renderer.getPixelRatio()
+    const ratio = 16 / 9
+    const { x, y, z } = this.extent
+    const span = Math.max(1, 1.03 * (Math.hypot(x, z) * .65 + y * .77))
+    const focus = (a?: Anchor) => {
+      const center = this.center.clone()
+      return a ? center.lerp(vector(a.center), a.role === 'surface' ? .53 : .85) : center
+    }
+    const zoom = (a?: Anchor) => a ? T.MathUtils.clamp(span / (1.7 * Math.hypot(...a.size.slice(0, 3)) + 1.5), 1, a.role === 'surface' ? 1.5 : 3) : 1
+    const canvas = this.renderer.domElement
+    this.marks.visible = false
+    this.renderer.setPixelRatio(1)
+    return {
+      frame: ({ from, to, progress, blend }: TourFrame, first: Anchor | undefined, count: number, mark?: Anchor) => {
+        if (this.disposed) throw Error('Room closed.')
+        if (canvas.width !== 1280 || canvas.height !== 720) this.renderer.setSize(1280, 720, false)
+        // Place the camera inside the room-facing half of the orbit when
+        // lingering on the first wall, so the cutaway doesn't hide it.
+        const start = first?.role === 'surface'
+          ? Math.atan2(this.center.x - first.center[0], this.center.z - first.center[2]) - 2 * Math.PI * .85 / (count + 1)
+          : T.MathUtils.degToRad(this.space.viewAzimuth ?? 30)
+        const angle = progress * Math.PI * 2 + start
+        const target = this.controls.target.copy(focus(from)).lerp(focus(to), blend)
+        const c = this.camera
+        c.position.set(Math.sin(angle), .84, Math.cos(angle)).normalize().multiplyScalar(80).add(target)
+        c.left = -span * ratio / 2
+        c.right = -c.left
+        c.top = span / 2
+        c.bottom = -c.top
+        c.zoom = T.MathUtils.lerp(zoom(from), zoom(to), blend)
+        c.lookAt(target)
+        c.updateProjectionMatrix()
+        this.draw()
+        return { canvas, point: mark && vector(mark.center).project(c) }
+      },
+      close: () => {
+        if (this.disposed) return
+        this.renderer.setPixelRatio(pixelRatio)
+        this.marks.visible = marksVisible
+        this.restore(original)
+      },
+    }
   }
   dispose() {
     this.disposed = true

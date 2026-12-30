@@ -156,6 +156,7 @@ async function connect(options: Partial<AgentMcpOptions> & { worlds?: WorldProje
     sceneGraph: options.sceneGraph,
     photos: options.photos ?? false,
     factsOnly: options.factsOnly ?? false,
+    scoped: options.scoped ?? false,
     values: options.values ?? false,
     version: '9.9.9',
   }
@@ -273,6 +274,60 @@ test('scene_brief prioritizes a task without changing the inventory or upgrading
     if (task === 'workshop') assert(data.guidance.join(' ').includes('on-site check'))
     if (task === 'recipes') assert(data.guidance.join(' ').includes('Never infer edibility'))
   }
+})
+
+test('a spatial scene brief drafts only observed stops in task or requested order, with redacted copyable JSON', async t => {
+  const objects = ['chair', 'chair', 'lamp', 'desk', 'monitor', 'tree', 'bench', 'book', 'pillow', '12 Example Lane']
+  const source: PlaceSource = {
+    ...fakeSource([HOME]), hasSpatialGrant: () => true,
+    observationsCurrent: async (_, rows, spatial) => !!spatial && rows.length === 1 && rows[0]?.scan.scanId === 'scan-home',
+    scans: async () => [{ scan: HOME.scans[0]!, meta: { detections: objects.map((kind, i) => d(kind, i * 3, 0)) } }],
+  }
+  const client = await connect({ source, scoped: true })
+  t.after(() => client.close())
+  const ask = (tour: Structured) => client.callTool({ name: 'scene_brief', arguments: { scan: 'scan-home', task: 'inventory', tour } })
+  const answer = await ask({})
+  const plan = structured(answer).tour as { kinds: string[] }
+  assertEquals(plan.kinds.length, 6)
+  assertEquals(plan.kinds.slice(0, 2), ['desk', 'monitor'])
+  assertEquals(new Set(plan.kinds).size, 6)
+  assert(!/12 Example Lane|worldPos|sessionId|geoPose/.test(JSON.stringify(answer)))
+  const ordered = await ask({ kinds: ['lamp', 'chair'], seconds: 8 })
+  const expected = { version: 1, scan: 'scan-home', place: 'home', kinds: ['lamp', 'chair'], seconds: 8 }
+  assertEquals(structured(ordered).tour, expected)
+  const content = ordered.content as Array<{ text: string }>
+  assertEquals(JSON.parse(content[1]!.text), expected)
+  assertEquals(JSON.parse(content[0]!.text).tour, expected)
+  for (const bad of [{ kinds: ['chair', 'chair'] }, { kinds: ['object'] }, { kinds: ['oven'] }, { kinds: [] },
+    { kinds: objects.slice(1, 8) }, { seconds: 7 }, { seconds: 61 }, { seconds: 8.5 }, { url: 'file:///tmp/example' }]) {
+    assert((await ask(bad)).isError)
+  }
+  source.redact = async <T>(value: T) => JSON.parse(JSON.stringify(value).replaceAll('scan-home', 'removed'))
+  assert((await ask({})).isError)
+})
+
+test('scene tours require a current spatial grant for this one walk and reject photo-only or cross-walk stops', async t => {
+  const inputs = structuredClone(INPUTS.flat!)
+  inputs[1]!.photoTags = [{ index: 0, detections: [{ label: 'drill', confidence: 0.7, bbox: [0, 0, 0.5, 0.5] }] }]
+  const source = { ...fakeSource([FLAT]), scans: async () => inputs, hasSpatialGrant: () => true, observationsCurrent: async () => true }
+  const query = { place: 'flat', scan: 'flat-2', tour: {} }
+  for (const options of [{ source, factsOnly: true, scoped: true }, { source, scoped: false },
+    { scoped: true, source: { ...source, hasSpatialGrant: () => false } },
+    { scoped: true, source: { ...source, observationsCurrent: async () => false } }]) {
+    const client = await connect(options)
+    t.after(() => client.close())
+    const refused = await client.callTool({ name: 'scene_brief', arguments: query })
+    assert(refused.isError && !refused.structuredContent)
+  }
+  const client = await connect({ source, scoped: true })
+  t.after(() => client.close())
+  const ask = (args: Structured) => client.callTool({ name: 'scene_brief', arguments: args })
+  for (const bad of [{ tour: {} }, { ...query, place: 'unknown' }, { ...query, scan: 'other' },
+    { ...query, tour: { kinds: ['drill'] } }]) assert((await ask(bad)).isError)
+  const plan = structured(await ask(query)).tour as { kinds: string[] }
+  assert(!plan.kinds.includes('drill'))
+  inputs[1]!.meta = { detections: [] }
+  assert((await ask(query)).isError)
 })
 
 test('a facts reader can practice on one saved walk, retry and hand off without claiming readiness', async t => {
@@ -924,6 +979,7 @@ const ID_INPUTS: Record<string, { from: string; values: (answer: Structured) => 
 }
 /** Inputs the agent writes itself; a tool that needs one is given a value of the kind it takes. */
 const FREE_INPUTS: Record<string, unknown> = {
+  tour: undefined, // Optional settings, tested separately with a scoped spatial credential.
   deviceFamily: 'Quest',
   practice: { kind: 'chair', goal: 2 },
   task: 'overview',
@@ -1606,4 +1662,28 @@ test('stale, moved and mixed-generation visits retain only same-scan evidence an
   scaled[0] = scaled[5] = scaled[10] = 1.0005
   inputs[0]!.scan.localToWorld = scaled
   assertEquals((await history({ near }))['rows'], [], 'a scaled scan cannot even prove a local distance')
+})
+
+test('a tour can use the requested walk’s plan even before object recognition', async t => {
+  const plan = {
+    tool: 'scene-planes' as const, frame: 'scan' as const, upAxis: 'y' as const, units: 'm' as const,
+    rooms: [{ polygon: [[0, 0], [4, 0], [4, 3], [0, 3], [0, 0]] as [number, number][], areaM2: 12, method: 'scene-plane' as const }],
+    floorZ: 0, ceilingZ: 3,
+    walls: [{ x1: 0, x2: 4, y1: 0, y2: 0, lengthM: 4, planeId: 'east', bottomZ: 0, topZ: 3 }],
+    openings: [{ kind: 'door', planeId: 'gate', x1: 2, y1: 0, x2: 3, y2: 0, widthM: 1, bottomZ: 0, topZ: 2, wallIndex: 0 }],
+  }
+  const input: ScanInput = { scan: HOME.scans[0]!, meta: {}, floorPlan: { areaM2: 12, roomCount: 1, units: 'm', plan } }
+  const source: PlaceSource = { ...fakeSource([HOME]), hasSpatialGrant: () => true, observationsCurrent: async () => true, scans: async () => [input] }
+  const client = await connect({ source, scoped: true })
+  t.after(() => client.close())
+  const ask = (kinds: string[]) => client.callTool({ name: 'scene_brief', arguments: { scan: 'scan-home', task: 'remodel', tour: { kinds } } })
+  assertEquals(structured(await ask(['door', 'wall'])).tour, { version: 1, place: 'home', scan: 'scan-home', kinds: ['door', 'wall'], seconds: 24 })
+  assert((await ask(['window'])).isError)
+  plan.openings[0]!.topZ = 0
+  assert((await ask(['door'])).isError)
+  plan.openings[0]!.topZ = 2
+  plan.openings[0]!.x2 = 2
+  assert((await ask(['door'])).isError)
+  input.floorPlan!.plan!.frame = 'cloud'
+  assert((await ask(['wall'])).isError)
 })
