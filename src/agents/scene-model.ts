@@ -26,6 +26,7 @@ export function sceneModel(parent: HTMLElement, scopeKey: () => string | undefin
   let owner: string | undefined
   let choice: string | undefined
   let approved: string[] = []
+  let rejected = false
   let busy = false
   let currentSession: (() => boolean) | undefined
   const valid = () => !!owner && owner === scopeKey() && !!currentSession?.()
@@ -42,6 +43,7 @@ export function sceneModel(parent: HTMLElement, scopeKey: () => string | undefin
     currentSession = undefined
     approved = []
     choice = undefined
+    rejected = false
     current.textContent = 'Server default'
   }
   function update(disabled: boolean) {
@@ -58,6 +60,7 @@ export function sceneModel(parent: HTMLElement, scopeKey: () => string | undefin
     if (!valid() || busy || (id && !approved.includes(id))) return false
     select.value = id
     choice = id || undefined
+    rejected = false
     current.textContent = choice ?? 'Server default'
     return true
   }
@@ -86,6 +89,12 @@ export function sceneModel(parent: HTMLElement, scopeKey: () => string | undefin
       approved = [...new Set(catalog.models)]
       select.replaceChildren(new Option('Server default · ' + catalog.defaultModel, ''),
         ...approved.map(id => new Option(id, id)))
+      if (rejected) {
+        const prompt = new Option('Choose a replacement', '?', true, true)
+        prompt.disabled = true
+        select.prepend(prompt)
+        select.selectedIndex = 0
+      }
       select.hidden = false
       note.textContent = 'Applies to your next Hub question in this conversation.'
     } catch {
@@ -107,7 +116,20 @@ export function sceneModel(parent: HTMLElement, scopeKey: () => string | undefin
       return { ids: [...approved], selected: choice }
     },
     choose, update, reset,
+    // A rejected ID is no longer a valid choice. Drop the cached list, not
+    // the conversation or the draft. Never retry under a different model.
+    reject() {
+      if (!valid() || !choice) return
+      cancel()
+      approved = []
+      rejected = true
+      choice = undefined
+      select.replaceChildren()
+      select.hidden = true
+      current.textContent = 'Choose again'
+      details.open = false
+    },
     close: () => { cancel(); details.open = false },
-    selected: () => valid() ? choice : undefined,
+    selected: () => !valid() ? undefined : rejected ? null : choice,
   }
 }

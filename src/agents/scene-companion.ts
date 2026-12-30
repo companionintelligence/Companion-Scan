@@ -1,3 +1,4 @@
+import { PLACE_ACCESS_ENDED } from '../shared/place-access.ts'
 import { sceneModel } from './scene-model.ts'
 import { lucideIcon, type LucideName } from '../ui/icons.ts'
 import { failureText } from '../ui/fp/failure-text.ts'
@@ -9,7 +10,7 @@ import { companionBack } from './scene-companion-back.ts'
 import type { BackStack } from '../ui/fp/back-stack.ts'
 import { connectConversation } from '../ar/xr-conversation.ts'
 import type { WalkFocus } from '../ar/walk-focus.ts'
-import { askScene, FINISH_QUESTION, GUIDE_QUESTION, PLAN_QUESTION, REVIEW_QUESTION, SceneRequestError,
+import { askScene, FINISH_QUESTION, GUIDE_QUESTION, PLAN_QUESTION, REVIEW_QUESTION, SceneRequestError, SceneModelUnavailable,
   observationSummary, type PreviousLive, type WalkTarget } from './scene-client.ts'
 import { localWalkChange } from './walk-context.ts'
 import { liveTagPicker } from './live-tag-picker.ts'
@@ -53,7 +54,7 @@ export type SceneCompanionOptions = {
   stack?: BackStack
 } & (
   | { surface: 'scanner'; walkTarget: () => WalkTarget; ask?: never }
-  | { walkTarget?: never; ask: (question: string, history: readonly SceneTurn[], signal: AbortSignal, modelId?: string) => Promise<SceneReply> }
+  | { walkTarget?: never; ask: (question: string, history: readonly SceneTurn[], signal: AbortSignal, modelId?: string | null) => Promise<SceneReply> }
 )
 
 const examples: Array<[LucideName, string, string, string[]]> = [
@@ -656,6 +657,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
       if (request.signal.aborted) return
       refresh()
       if (request !== active) return
+      if (error instanceof SceneModelUnavailable) models.reject()
       row.remove()
       if (!immersive) input.value = question
       if (immersive) xr?.error(message)
@@ -763,6 +765,9 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     }
   }
   for (const el of [trigger, panel]) el.addEventListener('beforexrselect', event => event.preventDefault())
+  // Abort pending questions and clear the transcript immediately, including
+  // when a second tab ends a cookie session without reloading this page.
+  window.addEventListener(PLACE_ACCESS_ENDED, refresh, { signal: lifetime.signal })
   // Only hides, and leaves the panel's entry: a step back in the history now could get in the way of the page leaving.
   // A page that loads onto that entry counts its layers from there (src/ui/fp/back-stack.ts).
   window.addEventListener('pagehide', () => { hide(); reset() }, { signal: lifetime.signal })

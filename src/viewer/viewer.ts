@@ -252,7 +252,7 @@ import type {
   WorldJobType,
   WorldProject,
 } from '../world/types'
-import { apiBase, apiCredentials, apiUrl, capturePlaceRequest, captureSession, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
+import { apiBase, apiCredentials, apiUrl, capturePlaceRequest, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
 import { mountSceneCompanion } from '../agents/scene-companion.ts'
 import { resolveSighting } from '../agents/scene-evidence.ts'
 import { askScene } from '../agents/scene-client.ts'
@@ -920,7 +920,6 @@ let world: WorldProject | null = null
 let worldGen = 0
 let companionLoaded = -1
 let scanDeletionRevision = 0
-let companionSession: ReturnType<typeof captureSession> | undefined
 let roomGuide: ReturnType<typeof import('./guide/editor.ts').openEditorGuide> | undefined
 const guideButton = document.getElementById('scan-room-guide') as HTMLButtonElement
 function closeRoomGuide() {
@@ -929,7 +928,7 @@ function closeRoomGuide() {
   guideButton?.setAttribute('aria-pressed','false')
 }
 function guideAvailable(){
-  return !!world && !!scene && canEdit() && companionLoaded === worldGen && !!companionSession?.current() && !worldLoadFailed
+  return !!world && !!scene && canEdit() && companionLoaded === worldGen && !!placeWriteScope?.current() && !worldLoadFailed
 }
 guideButton?.addEventListener('click',async()=>{
   if(roomGuide) return closeRoomGuide()
@@ -2075,7 +2074,6 @@ async function loadWorldProject(): Promise<void> {
     // Pin this read's account before the request, never a later account's token.
     if (isNativeShell()) await shellSessionReady()
     if (gen !== worldGen) return
-    const readSession = captureSession()
     const writeScope = { current: capturePlaceRequest(), owner: primeDestination() }
     const [loadedWorld, locations, projects] = await Promise.all([
       fetchJson<WorldProject>(activeWorldUrl()),
@@ -2101,7 +2099,6 @@ async function loadWorldProject(): Promise<void> {
     currentProject = projects.find(project => project.projectId === activeProjectId) ?? null
     placeWriteScope = writeScope
     placeRead = activeProjectId
-    companionSession = readSession
     companionLoaded = gen
     refreshCompanion()
     if (roomView) {
@@ -13771,7 +13768,7 @@ if (solvedSplatId) {
   // The editor picks a scan for export even at Home. Only a visible room or
   // explicit filter narrows a Place. A room may have several overlapping walks.
   function target() {
-    if (!world || !placeIsRead() || !canEdit() || server !== apiBase() || !companionSession?.current() || companionLoaded !== worldGen) return null
+    if (!world || !placeIsRead() || !canEdit() || server !== apiBase() || !placeWriteScope?.current() || companionLoaded !== worldGen) return null
     const room = homePicked
     const filtered = DESK_ON && (scanChoice === 'ticked' || scanChoice === 'newest')
     const whole = !room && !filtered && exportWhole && (DESK_ON || HOME_VIEW_ON)
