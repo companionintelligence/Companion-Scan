@@ -346,7 +346,7 @@ const yieldMacrotask = (): Promise<void> => new Promise((resolve) => setTimeout(
  * probe, the starting values it missed, and the size it recovered. Nothing for a pair that was turned away before a search.
  */
 function comparisonNumbers(proposal: RegistrationProposal): Partial<PlaceRegisterComparison> {
-  const { evidence, globalProbe, startingValues, scale } = proposal.details ?? {}
+  const { evidence, globalProbe, startingValues, scale, heightBands } = proposal.details ?? {}
   return {
     ...(evidence
       ? {
@@ -359,7 +359,13 @@ function comparisonNumbers(proposal: RegistrationProposal): Partial<PlaceRegiste
     ...(globalProbe ? { globalPeakRatio: globalProbe.secondPeakRatio, symmetric: globalProbe.symmetric } : {}),
     ...(startingValues && !startingValues.passed ? { startingValuesFailed: startingValues.failed } : {}),
     ...(scale ? { scaleRecovered: scale.recovered } : {}),
+    ...(heightBands ? { heightBands } : {}),
   }
+}
+
+function proposalRank(proposal: RegistrationProposal): number {
+  if (proposal.status !== 'proposed') return 0
+  return proposal.details.heightBands ? 1 : 2
 }
 
 /**
@@ -367,7 +373,8 @@ function comparisonNumbers(proposal: RegistrationProposal): Partial<PlaceRegiste
  *
  * Every pair that was tried gets a row in `comparisons`, proposed or refused, with its overlap, residual and
  * score: the residual RMS for every Place scan pair is the measurement this package exists to produce. The
- * `proposal` is the highest-scoring proposed pair, or, when none proposed anything, the highest-scoring refusal,
+ * `proposal` prefers a full-room fit to a corroborated partial one. Within a group the highest score wins.
+ * When no pair proposes anything the job shows the highest-scoring refusal,
  * so the editor can say why. A candidate with no cloud is a `'skipped'` row. Null when no pair could be compared
  * at all.
  *
@@ -411,7 +418,10 @@ export async function comparePlacedClouds(
     const proposal = applyStartingValues(await matchScansYielding(
       { positions, floorHintY: floorHintFor(reference, patched) },
       { positions: moving.positions, floorHintY: floorHintFor(moving.scan, patched) },
-      { scaleSearch: unitsDiffer(moving.scan, reference) },
+      {
+        scaleSearch: unitsDiffer(moving.scan, reference),
+        corroborateHeightBands: scaleKindOfScan(moving.scan) === 'metric' && scaleKindOfScan(reference) === 'metric',
+      },
       yieldToServer,
     ))
     rows.push({
@@ -426,9 +436,9 @@ export async function comparePlacedClouds(
       ...comparisonNumbers(proposal),
     })
     if (proposal.details.searchedTranslationM > 0) searched++
-    const better = !best ||
-      (proposal.status === 'proposed' && best.proposal.status !== 'proposed') ||
-      (proposal.status === best.proposal.status && proposal.score > best.proposal.score)
+    // A near-perfect section score must never outrank a full-room proposal.
+    const better = !best || proposalRank(proposal) > proposalRank(best.proposal) ||
+      (proposalRank(proposal) === proposalRank(best.proposal) && proposal.score > best.proposal.score)
     if (better) best = { proposal, reference, positions: options.refine ? positions : undefined }
   }
   if (!best) return null
@@ -474,8 +484,9 @@ export function placeRegisterResultText(result: PlaceRegisterResult): string {
   if (proposal.status === 'proposed' && proposal.boundedCorrection) {
     const move = proposal.boundedCorrection
     const gap = proposal.inlierResidualM === null ? '' : `, about ${Math.round(proposal.inlierResidualM * 100)} cm apart`
+    const scope = proposal.details?.heightBands ? 'the weaker of two upper sections' : 'the smaller scan'
     return `Proposed a move for "${name}": ${Math.round(move.translationM * 100)} cm and a ${Math.abs(move.yawDeg).toFixed(1)}° turn, ` +
-      `from its walls against "${against}"${others}. ${Math.round(proposal.overlapFraction * 100)}% of the smaller scan lines up${gap}.${photos} ` +
+      `from its walls against "${against}"${others}. ${Math.round(proposal.overlapFraction * 100)}% of ${scope} lines up${gap}.${photos} ` +
       'Nothing moves until you apply it in the editor.'
   }
   const wallsRan = result.comparisons.length > 0
