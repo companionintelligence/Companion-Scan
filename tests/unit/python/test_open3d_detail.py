@@ -206,3 +206,146 @@ class ForegroundTests(unittest.TestCase):
         self.assertFalse(accepts(500))
         self.assertFalse(accepts(500, near=True))
         self.assertFalse(accepts(2000, near=True))
+
+
+@unittest.skipIf(geometry is None, "Run with scripts/requirements-open3d.txt")
+class EdgeEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        pose = np.array([[1., 0, 0, 0], [0, 0, 1, 2], [0, -1, 0, 0], [0, 0, 0, 1]])
+        second = pose.copy()
+        second[1, 3] += 0.125
+        self.frames = [[17, 17, 128, 128, 8.5, 8.5, pose], [17, 17, 144, 144, 8.5, 8.5, second]]
+        self.centre = np.array([[0., 1., 0.]])
+        self.normal = np.array([[0., 1., 0.]])
+        np.full((17, 17), 1000, dtype="<u2").tofile(self.folder / "0.u16")
+
+    def accepted(self, adjacent=1125, count=3, direct=0):
+        depth = np.zeros((17, 17), dtype="<u2")
+        # 4 pixels from the centre = 31.25 mm away. Beyond the old 2 cm support.
+        depth[7:7+count, 12] = adjacent
+        depth[8, 8] = direct
+        depth.tofile(self.folder / "1.u16")
+        trees = geometry.edge_samples(self.folder, self.frames)
+        return geometry.consistent_cells(
+            self.folder, self.frames, 0, self.centre, np.array([True]), self.normal, trees
+        )[0]
+
+    def test_occluded_edge_requires_independent_neighbours(self):
+        self.assertTrue(self.accepted(direct=700))
+        self.assertFalse(self.accepted(count=2))
+        self.assertFalse(self.accepted(adjacent=1095))  # 30 mm off the source plane
+        self.frames[1][-1] = self.frames[0][-1]
+        self.assertFalse(self.accepted(adjacent=1000))
+
+    def test_free_space_vetoes_even_coplanar_neighbours(self):
+        self.assertTrue(self.accepted())
+        self.assertFalse(self.accepted(direct=1300))
+
+    def test_single_origin_and_empty_tree_cannot_supply_support(self):
+        self.assertFalse(self.accepted(count=0))
+        self.assertFalse(self.accepted(adjacent=0))
+
+    def test_depth_sample_cap(self):
+        self.frames[0][:2] = [1024, 1024]
+        np.full((1024, 1024), 1000, dtype="<u2").tofile(self.folder / "0.u16")
+        trees = geometry.edge_samples(self.folder, self.frames[:1])
+        self.assertLessEqual(trees[0].n, 45000)
+
+
+@unittest.skipIf(geometry is None, "Run with scripts/requirements-open3d.txt")
+class PatchViewTests(unittest.TestCase):
+    @staticmethod
+    def pose(angle):
+        c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+        return np.array([[1., 0, 0, 0], [0, c, -s, 0], [0, s, c, 0], [0, 0, 0, 1]])
+
+    def test_angles_and_extra_work_are_bounded(self):
+        for n, extra in ((256, 18), (1024, 5)):
+            frames = [[n, n, n, n, n/2, n/2, self.pose(d)]
+                      for d in ([0] + [55] * 35 + [75] * 12)]
+            views = geometry.patch_views(frames)
+            self.assertEqual(views[:12], geometry.steep_views(frames))
+            self.assertEqual(len(views), 12 + extra)
+            self.assertNotIn(0, views)
+            self.assertEqual(len(set(views)), len(views))
+
+    def test_oblique_patch_has_independent_support_and_free_space_veto(self):
+        pose = self.pose(-55)
+        other = pose.copy()
+        other[:3, 3] += pose[:3, 2] * .125
+        first = [17, 17, 128, 128, 8.5, 8.5, pose]
+        second = [17, 17, 144, 144, 8.5, 8.5, other]
+        # Only a steep frame outside the patch should leave recovery enabled.
+        unrelated = [17, 17, 128, 128, 8.5, 8.5, self.pose(90)]
+        y, x = np.indices((17, 17))
+        local = np.column_stack([(x.ravel() - 8) / 128, (8 - y.ravel()) / 128, -np.ones(x.size)])
+        tree = geometry.cKDTree(local @ pose[:3, :3].T)
+        v = np.array([[2., 0, 0], [3., 0, 0], [2., 1, 0]])
+        f = np.array([[0, 1, 2]])
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            def count(mm, conflict):
+                for i, value in enumerate((0, 1000, mm, conflict)):
+                    np.full((17, 17), value, dtype="<u2").tofile(folder / f"{i}.u16")
+                frames = [unrelated, first, second, first]
+                _, tris = geometry.foreground_patches(folder, frames, tree, v, f, 500000)
+                return len(tris) - 1
+
+            self.assertGreater(count(1125, 0), 0)
+            self.assertEqual(count(0, 0), 0)
+            self.assertEqual(count(1125, 1600), 0)
+
+    def test_edge_support_cannot_override_visibility(self):
+        pose = self.pose(-55)
+        centre = -pose[:3, 2]
+        other = pose.copy()
+        other[:3, 3] += pose[:3, 2] * .125
+        third = pose.copy()
+        third[:3, 3] += pose[:3, 2] * .150
+        frames = [[17, 17, 128, 128, 8.5, 8.5, p] for p in (pose, other, third)]
+        samples = centre + np.array([[-.01, 0, 0], [0., 0, 0], [.01, 0, 0]])
+        trees = {1: geometry.cKDTree(samples)}
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            def accepted(mm):
+                for i, value in ((1, 0), (2, mm)):
+                    np.full((17, 17), value, dtype="<u2").tofile(folder / f"{i}.u16")
+                return geometry.consistent_cells(
+                    folder, frames, 0, centre[None], np.array([True]), centre[None], trees
+                )[0]
+
+            self.assertTrue(accepted(0))
+            self.assertFalse(accepted(1700))
+
+
+@unittest.skipIf(geometry is None, "Run with scripts/requirements-open3d.txt")
+class ExtendedPatchTests(unittest.TestCase):
+    def test_sweep_depth_limit_and_independent_evidence(self):
+        pose = np.array([[1., 0, 0, 0], [0, 0, 1, 2], [0, -1, 0, 0], [0, 0, 0, 1]])
+        other = pose.copy()
+        other[1, 3] += .125
+        y, x = np.indices((17, 17))
+        v = np.array([[2., 0, 0], [3., 0, 0], [2., 1, 0]])
+        f = np.array([[0, 1, 2]])
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+
+            def count(mm, second):
+                z = mm / 1000.
+                xyz = np.column_stack([(x.ravel()-8) * z/256, np.full(x.size, 2-z), (y.ravel()-8) * z/256])
+                tree = geometry.cKDTree(xyz)
+                views = [(pose, 256, mm), (other, 256 * (mm+125)/mm, second)]
+                frames = []
+                for i, (p, focal, depth) in enumerate(views):
+                    np.full((17, 17), depth, dtype="<u2").tofile(folder/f"{i}.u16")
+                    frames.append([17, 17, focal, focal, 8.5, 8.5, p])
+                _, tris = geometry.foreground_patches(folder, frames, tree, v, f, 500000)
+                return len(tris) - 1
+
+            self.assertGreater(count(2200, 2325), 0)
+            self.assertEqual(count(2250, 2375), 0)
+            self.assertEqual(count(2200, 0), 0)
+            self.assertEqual(count(2200, 2500), 0)
