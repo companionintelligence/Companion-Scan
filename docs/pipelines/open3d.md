@@ -107,6 +107,7 @@ do
   python3 tests/support/replay-fused-depth.py "$dir/views" "$dir/models"
   OMP_NUM_THREADS=2 "$SCAN_TSDF_PYTHON" tests/support/score-fused-depth.py \
     "$dir/models" "$dir/alignment" "$dir/scores.json" "$dir/views" --also-second
+  node tests/support/score-vertical-depth.mjs "$ROOMS" "$dir/views" "$dir/models" "$dir/vertical"
 done
 ~~~
 
@@ -117,6 +118,13 @@ done
   and looks inward, down and up, from three positions on that walk for
   48 captures per input. The 18 scoring views stay fixed. These horizontal
   checks alone cannot establish floor or ceiling coverage.
+- The [vertical check](../../tests/support/score-vertical-depth.mjs) casts from
+  the mean of the first 18 camera positions, straight up and straight down.
+  Compare the first surface in the exported GLB with the simulator mesh at
+  each reference pixel between 0.1 and 6 m. Coral means missing, teal is within
+  5 cm, gold is between 5 and 10 cm and purple is over 10 cm. Dark pixels lie
+  outside the reference range. Count furniture and fixtures in view. These
+  images measure visible depth, not total floor area or real device accuracy.
 - The [registration score](../../tests/support/score-geometry-pairs.mjs) uses
   a known 2° yaw and a translation of +6.7 cm X and −4.9 cm Z. Compare RMS
   displacement on the third path after the wall match and after the proposed
