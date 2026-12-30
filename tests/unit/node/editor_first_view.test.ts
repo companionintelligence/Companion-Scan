@@ -225,7 +225,7 @@ function nameThings(chips: Chip[], filter = '', findScans: Set<string> | null = 
     'matchesObjectFilter', 'objectFilter', 'findScans', 'NO_ROOM_ID', 'loadedScans', 'scanGeometryBounds',
     `const DESK_ON = true, homePicked = 'kitchen', roomScanIds = new Set()
     let marksStale = true, markCount = 0, deskOtherCopies = new Set()
-    const selectedTransformTarget = null, globalLayerVisible = { detections: false }, homeLabels = [{ id: 'kitchen' }]
+    const selectedTransformTarget = null, sightingSource = undefined, globalLayerVisible = { detections: false }, homeLabels = [{ id: 'kitchen' }]
     const viewRooms = () => [{ room: { id: 'kitchen' }, scanIds: ['s-new', 's-old'] }, { room: { id: 'hall' }, scanIds: ['s-hall'] }]
     const homeRooms = () => [{ id: 'kitchen' }, { id: 'hall' }]
     const openRoomThing = () => {}
