@@ -165,6 +165,11 @@ export class WorldJobPump {
     void this._pump()
   }
 
+  /** Whether nothing runs and nothing waits. What can wait for that is queued then (server/auto_build.ts). */
+  get idle(): boolean {
+    return this._pending.length === 0 && this._deferred.length === 0 && this._running.size === 0
+  }
+
   /** Whether the dispatch of `jobId` is running now. */
   isRunning(jobId: string): boolean {
     return this._running.has(jobId)

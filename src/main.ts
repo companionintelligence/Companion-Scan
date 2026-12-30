@@ -63,6 +63,7 @@ import { roomOrigin } from './project/shared-room.ts'
 import { isGuestLink } from './ui/pair-entry.ts'
 import type { OtherSignIns } from './ui/scan-pair.ts'
 import { PHONE_PAIRED_EVENT } from './ui/scan-pair-dialog.ts'
+import type { ShareHost } from './ui/fp/share.ts'
 import { openSharedRoom, takeCaptureReturn } from './ui/fp/shared-room.ts'
 import { mountKeyframeFrames, roomPhotos } from './ui/keyframe-consent-ui'
 import { createScreenWakeLock } from './capture/wake-lock'
@@ -947,6 +948,7 @@ async function main() {
       // A 404 is a file the server hasn't made yet, which the app says in place of a file it couldn't make.
       download: (filename) => { void downloadFile(document, `/scans/${encodeURIComponent(filename)}`, { name: filename, missing: ROOM_COPY.fileNotReady }) },
       share: (place, scanId, canEdit) => openShareSheet(place, scanId, canEdit),
+      askAi: (place) => openAskAi(place),
       loadPhoto: (url) => fetchPicture(apiUrl(url)),
       firstFrame: (projectId, scanId) => readFirstFrame(projectId, scanId),
       roomTiles: (filename, placement) => readScanTiles(filename, placement),
@@ -5845,26 +5847,38 @@ function takePlacedFirst(): PlacedFirst | null {
   return projectId ? { projectId, scanId, patchId, matchedScanId } : null
 }
 
+/** What Share and Ask an AI work on: the place, its server and how to ask it. */
+function shareHost(place: Project, scanId: string | null, canEdit: boolean): ShareHost {
+  const serverUrl = new URL(apiUrl('/'), location.href).href
+  return {
+    projectId: place.projectId,
+    placeName: place.name,
+    serverName: serverName(serverUrl),
+    serverUrl,
+    scanId,
+    canEdit,
+    token: '',
+    request: (method, path, body) => fetch(apiUrl(path), {
+      method,
+      headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...noQueueHeaders() },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }).catch(() => null),
+    signIn: () => signInFromHome(true),
+  }
+}
+
 /** Share (A29, src/ui/fp/share.ts), from Home or a room's page. Loaded when it is first asked for: a walk never needs it. */
 function openShareSheet(place: Project, scanId: string | null, canEdit: boolean): void {
-  const serverUrl = new URL(apiUrl('/'), location.href).href
-  void import('./ui/fp/share.ts').then(({ openShare }) => {
-    openShare(document, {
-      projectId: place.projectId,
-      placeName: place.name,
-      serverName: serverName(serverUrl),
-      serverUrl,
-      scanId,
-      canEdit,
-      token: '',
-      request: (method, path, body) => fetch(apiUrl(path), {
-        method,
-        headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...noQueueHeaders() },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }).catch(() => null),
-      signIn: () => signInFromHome(true),
-    })
-  }).catch(() => showToast(document, { message: cantReach(serverName(serverUrl)), kind: 'err' }))
+  const host = shareHost(place, scanId, canEdit)
+  void import('./ui/fp/share.ts').then(({ openShare }) => openShare(document, host))
+    .catch(() => showToast(document, { message: cantReach(host.serverName), kind: 'err' }))
+}
+
+/** Ask an AI (A30, src/ui/fp/ask-ai.ts) from Home itself, whose Back is Home. */
+function openAskAi(place: Project): void {
+  const host = shareHost(place, null, true)
+  void import('./ui/fp/ask-ai.ts').then(({ openAskPage }) => openAskPage(document, host, { back: 'Home' }))
+    .catch(() => showToast(document, { message: cantReach(host.serverName), kind: 'err' }))
 }
 
 /** Signs in again at the server in use (signInAgain), from Home or a page over it. `done` runs once Home reads it again. */
@@ -5993,6 +6007,7 @@ function mountHomePage(): void {
     way: runWay,
     // More (A07, 0005).
     share: () => homeScreen?.share(),
+    askAi: () => homeScreen?.askAi(),
     placeSettings: () => homeScreen?.openPlaceSettings(),
     deletePlace: () => { void homeScreen?.deletePlace() },
     // Things in Home (A23, 0013).

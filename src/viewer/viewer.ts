@@ -46,6 +46,7 @@ import { canReviewWalk, type Layer as WalkLayer } from './walk-model.ts'
 import { showScanResults } from './scan-results'
 import { mountSpaceViews, type SpaceSelection } from './space-views.ts'
 import { explorePath } from './space-media.ts'
+import { roomFloorOf, roomShapeOf, stoodSquare, type RoomFloor } from '../project/room-plan'
 import { convexHull, readFloorPlanFile, scanMapData, scanPlan, type PlanFileData } from './schematic-map'
 import { AddObjectTool, PHOTO_TAG_MAX_M, rayOnScanFloor, scanMeshAlong } from './add-object-tool'
 import { promptObjectLabel } from './object-prompt'
@@ -79,7 +80,7 @@ import { newRoomArea, withRoom } from '../project/new-room.ts'
 import { fromPictures, homeModel, NO_ROOM_ID, placeMarks, scanFileReady, scanLinedUp, suggestedFixes, type HomeModel, type HomeRoom } from '../project/home-model.ts'
 import { homeThings } from '../project/home-things.ts'
 import { HOME_COPY, seenIn, SHARED_ROLE_WORDS } from '../ui/fp/home-copy.ts'
-import { removeRoomBody, removeRoomTitle, ROOM_COPY, roomRemoved, scanWhen } from '../ui/fp/room-copy.ts'
+import { planCaptionOf, removeRoomBody, removeRoomTitle, ROOM_COPY, roomRemoved, scanWhen } from '../ui/fp/room-copy.ts'
 import { deletePlaceBody, deletePlaceTitle, marksText, PLACE_SETTINGS_COPY, placeDeletedText, placeNotDeletedText, roomsText } from '../ui/fp/settings-copy.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
 import { readPlaceInventory } from '../ui/server-library.ts'
@@ -89,6 +90,7 @@ import {
   coversFloorTile,
   homeViewWanted,
   lineUpWanted,
+  mapOf,
   namedThingIds,
   needleRad,
   onTiles,
@@ -107,6 +109,7 @@ import {
   wallLength,
   type Box,
   type PlanRoomInput,
+  type RoomShape,
   type RoomTiles,
   type ViewHeading,
   type ViewThing,
@@ -2831,7 +2834,7 @@ interface PanelState {
 }
 let panelNow: PanelState | null = null
 /** Each room's floor, kept until its scans or where they stand change: it is read from every one of its dots. */
-const roomFloors = new Map<string, { of: string; tiles: RoomTiles | null }>()
+const roomFloors = new Map<string, { of: string; tiles: RoomFloor | null }>()
 /** The place's things by id as its inventory has them, for their photos and what the AI wrote of them. */
 let thingPhotos = new Map<string, InventoryThing>()
 /** The place's things as its inventory lists them, which Home in 3D counts as Home does. Null until they are read. */
@@ -2920,32 +2923,55 @@ function pickedRow(rows: readonly CatalogueRow[]): string | null {
 /** The rooms on this floor for the plan: the lined-up ones in the place's frame and each of the others in its own. */
 function panelPlan(rooms: readonly PanelRoom[]): PanelState['plan'] {
   const plan: PanelState['plan'] = { linedUp: [], apart: [] }
-  const together: PlanRoomInput[] = []
+  const together: Array<{ id: string, name: string, floor: RoomFloor, scanIds: string[] }> = []
+  const unread: string[] = []
   for (const room of rooms) {
     if (room.id === NO_ROOM_ID || (deskFloor !== null && room.floor !== null && room.floor !== deskFloor)) continue
     const scanIds = roomStandsOn((world?.scans ?? []).filter((scan) => scan.areaId === room.id && loadedScans.get(scan.scanId)?.loaded)
       .sort((a, b) => (Date.parse(b.capturedAt ?? '') || 0) - (Date.parse(a.capturedAt ?? '') || 0)).map((scan) => scan.scanId))
-    const tiles = scanIds.length > 0 ? roomFloor(room.id, scanIds) : null
-    if (!tiles) continue
-    const input = { id: room.id, name: room.name, tiles, things: planThings(tiles, new Set(scanIds)) }
+    if (scanIds.length > 0 && !floorPlanFiles.has(scanIds[0]!)) unread.push(scanIds[0]!)
+    const floor = scanIds.length > 0 ? roomFloor(room.id, scanIds) : null
+    if (!floor) continue
+    const input = { id: room.id, name: room.name, floor, scanIds }
     if (room.linedUp) together.push(input)
-    else plan.apart.push(...placePlanRooms([input]))
+    else plan.apart.push(...placePlanRooms(squareRooms([input])))
   }
-  if (together.length > 0) plan.linedUp = roomsApart(placePlanRooms(together))
+  if (together.length > 0) plan.linedUp = roomsApart(placePlanRooms(squareRooms(together)))
+  // The walls the phones measured are read once. The plan is drawn again with them.
+  if (unread.length > 0) void ensureFloorPlanFiles(unread).then(() => homePanel?.refresh())
   return plan
 }
 
-function roomFloor(roomId: string, scanIds: readonly string[]): RoomTiles | null {
+/** These rooms' floors turned as one to stand square on the page, with their things where they are on it. */
+function squareRooms(rooms: ReadonlyArray<{ id: string, name: string, floor: RoomFloor, scanIds: readonly string[] }>): PlanRoomInput[] {
+  const square = stoodSquare(rooms.map(({ floor }) => floor))
+  return rooms.map(({ id, name, scanIds }, i) => ({ id, name, tiles: square[i]!, things: planThings(square[i]!, new Set(scanIds)) }))
+}
+
+/** What the phone measured of the first of these scans with a floor plan, where that scan stands now. */
+function measuredShape(scanIds: Iterable<string>): RoomShape | null {
+  for (const id of scanIds) {
+    const file = floorPlanFiles.get(id)?.plan
+    const root = loadedScans.get(id)?.root
+    if (!file || !root) continue
+    root.updateWorldMatrix(true, false)
+    const shape = roomShapeOf(file, root.matrixWorld.elements)
+    if (shape) return shape
+  }
+  return null
+}
+
+function roomFloor(roomId: string, scanIds: readonly string[]): RoomFloor | null {
   const of = scanIds.map((id) => {
     const loaded = loadedScans.get(id)!
     loaded.root.updateWorldMatrix(true, false)
     // Its points, not its clouds: the quick preview a scan opens with is one cloud and so is the full file after it.
     const points = loaded.points.reduce((sum, cloud) => sum + (cloud.geometry.getAttribute('position')?.count ?? 0), 0)
-    return `${id} ${points} ${loaded.root.matrixWorld.elements.map((n) => n.toFixed(3)).join()}`
+    return `${id} ${points} ${floorPlanFiles.get(id)?.plan ? 'walls' : ''} ${loaded.root.matrixWorld.elements.map((n) => n.toFixed(3)).join()}`
   }).join(' ')
   const kept = roomFloors.get(roomId)
   if (kept?.of === of) return kept.tiles
-  const tiles = tilesFromPoints(pointsOf(scanIds))
+  const tiles = roomFloorOf(pointsOf(scanIds), measuredShape(scanIds))
   roomFloors.set(roomId, { of, tiles })
   return tiles
 }
@@ -11280,12 +11306,21 @@ function roomPlanOf(tiles: RoomTiles, things: FootprintThing[]): PlanView {
   }
   const modelBuilt = [...roomScanIds].some((id) => lingbotOverlays.get(id)?.manifest.status === 'ok')
   const heading = roomHeading()
+  const needle = planNeedleDeg(heading)
+  const floor = roomFloorOf(roomPoints(), measuredShape(newest ? [newest.manifest.scanId] : []))
+  const square = floor ? stoodSquare([floor])[0]! : tiles
+  const mapped = mapOf(square)
   const room: FootprintRoom = { cols: tiles.cols, rows: tiles.rows, tiles: tiles.tiles, name: roomArea?.name ?? '', things, ...(walls.length ? { walls } : {}) }
   return {
     room,
     wallLengths: lengths,
-    compass: { deg: planNeedleDeg(heading), north: heading.north },
+    compass: { deg: needle, north: heading.north },
     floorPlan: walls.length ? 'ready' : modelBuilt ? 'none' : 'needs-model',
+    map: {
+      room: { cols: square.cols, rows: square.rows, tiles: square.tiles, name: room.name, things: planThings(square, roomScanIds), ...mapped },
+      compassDeg: needle - (square.turn ?? 0) * 180 / Math.PI,
+      caption: planCaptionOf(mapped.measured === true, square.shape?.areaM2 ?? null),
+    },
   }
 }
 
@@ -13397,15 +13432,14 @@ function openHomeRoom(id: string, lineUp: boolean): void {
 
 /** The place plan: the drawn rooms' tiles at one scale, each with its things. */
 function homePlanView(): { rooms: PlacedRoom[] } | null {
-  const inputs: PlanRoomInput[] = []
+  const rooms: Array<{ id: string, name: string, floor: RoomFloor, scanIds: string[] }> = []
   for (const { room, scanIds } of homeViewRooms()) {
     if (homeHidden.has(room.id)) continue
-    const tiles = tilesFromPoints(pointsOf(scanIds))
-    if (!tiles) continue
-    inputs.push({ id: room.id, name: room.name, tiles, things: planThings(tiles, new Set(scanIds)) })
+    const floor = roomFloorOf(pointsOf(scanIds), measuredShape(scanIds))
+    if (floor) rooms.push({ id: room.id, name: room.name, floor, scanIds })
   }
-  if (inputs.length === 0) return null
-  return { rooms: roomsApart(placePlanRooms(inputs)) }
+  if (rooms.length === 0) return null
+  return { rooms: roomsApart(placePlanRooms(squareRooms(rooms))) }
 }
 
 function homeViewHost(): HomeViewHost {
@@ -13449,7 +13483,7 @@ function roomReady(): void {
   drawRoomTiles()
   decorateRoomChips()
   const newest = newestRoomScan()
-  if (newest) void ensureFloorPlanFiles([newest.manifest.scanId])
+  if (newest) void ensureFloorPlanFiles([newest.manifest.scanId, ...(HOME_VIEW_ON ? homeViewRooms().flatMap(({ scanIds }) => scanIds) : [])])
   drawHomeLabels()
   roomView.ready()
   if (roomIntent.kind === 'thing') openIntentThing(roomIntent.objectId)
