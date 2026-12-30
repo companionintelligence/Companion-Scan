@@ -4,29 +4,43 @@ import UIKit
 
 /// Capacitor finds npm plugins from the generated config. Register app-local plugins here.
 class ScanBridgeViewController: CAPBridgeViewController {
+    private weak var scanner: ScanARPlugin?
+
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(ScanARPlugin())
+        scanner = bridge?.plugin(withName: "ScanAR") as? ScanARPlugin
         bridge?.registerPluginInstance(ScanKeychainPlugin())
         bridge?.registerPluginInstance(ScanDeliveryPlugin())
         bridge?.registerPluginInstance(ScanExportPlugin())
     }
 
-    /// iPadOS puts its window buttons over the top left corner of this iPhone app, on top of the page's own controls.
-    /// Lowering the safe area moves everything that starts at env(safe-area-inset-top) below them. The window's insets
-    /// do not include this controller's addition, so the answer does not grow. An iPhone has no such buttons: its
-    /// corner adaptation would only answer for the rounded screen.
+    private var isPad: Bool { traitCollection.userInterfaceIdiom == .pad }
+
+    /// In a window that does not fill an iPad's screen, iPadOS puts its window buttons over the top left corner, on top of
+    /// the page's own controls. Lowering the safe area moves everything that starts at env(safe-area-inset-top) below
+    /// them. The window's insets do not include this controller's addition, so the answer does not grow. An iPhone has
+    /// no such buttons: its corner adaptation would only answer for the rounded screen.
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        guard #available(iOS 26.0, *), UIDevice.current.model.hasPrefix("iPad"), let window = view.window else { return }
-        let clear = window.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top
-        let extra = max(0, clear - window.safeAreaInsets.top)
-        if abs(additionalSafeAreaInsets.top - extra) > 0.5 { additionalSafeAreaInsets.top = extra }
+        if #available(iOS 26.0, *), isPad, let window = view.window {
+            let clear = window.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top
+            let extra = max(0, clear - window.safeAreaInsets.top)
+            if abs(additionalSafeAreaInsets.top - extra) > 0.5 { additionalSafeAreaInsets.top = extra }
+        }
+        scanner?.layoutCamera()
     }
 
-    /// Portrait only. The native camera view is fitted to the portrait overlay rect, and a rotation
-    /// mid-scan would change the frame under the overlay.
+    /// An iPhone is held upright. An iPad can be any way up, and the camera turns with it (ScanFrameTurn).
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        .portrait
+        isPad ? .all : .portrait
+    }
+
+    /// The screen stays the way up a walk began. A turn part way would turn the camera's axes with it, which can read as
+    /// a tracking jump. iPadOS 26 or later honours this only while the app fills the screen.
+    override var prefersInterfaceOrientationLocked: Bool { scanner?.isScanning ?? false }
+
+    func scanningChanged() {
+        if #available(iOS 26.0, *) { setNeedsUpdateOfPrefersInterfaceOrientationLocked() }
     }
 }
 

@@ -1268,7 +1268,7 @@ test('the plugin is registered under the name the web side looks it up by, and a
     assert.match(java, new RegExp(`@PluginMethod\\s+public void ${method}\\(PluginCall call\\)`), `Android implements ${method}`)
   }
   const listened = [...new Set([...provider.matchAll(/plugin\.addListener\('(\w+)'/g)].map((m) => m[1]!))].sort()
-  assert.deepEqual(listened, ['error', 'failed', 'hits', 'lidar', 'planes', 'points', 'pose', 'reset', 'tracking'])
+  assert.deepEqual(listened, ['error', 'failed', 'hits', 'lidar', 'planes', 'points', 'pose', 'reset', 'tracking', 'viewport'])
   // The LiDAR layer's event is sent from the plugin's extension for it, not from ScanARPlugin.swift itself.
   const lidarSwift = read('mobile/ios/App/App/ScanARPlugin+Lidar.swift')
   const iosEvents = new Set([...withoutComments(`${swift}\n${lidarSwift}`).matchAll(/notifyListeners\("(\w+)"/g)].map((m) => m[1]!))
@@ -1279,7 +1279,8 @@ test('the plugin is registered under the name the web side looks it up by, and a
   // A failure is each platform's own: ARKit's is `failed`, with its error code, after which iOS restarts nothing; ARCore's is `error`.
   // Only ARKit starts a session again in a new frame by itself, and says so with `reset`. Only an iPhone or iPad with a LiDAR
   // scanner sends `lidar` (the layer of src/ar/lidar-layer.ts); the Android plugin has no such sensor path.
-  const iosOnly = ['failed', 'lidar', 'reset']
+  // Only the iOS app turns with the screen, on an iPad, and says where the camera then is with `viewport`.
+  const iosOnly = ['failed', 'lidar', 'reset', 'viewport']
   const androidOnly = ['error']
   for (const event of listened) {
     assert.equal(iosEvents.has(event), !androidOnly.includes(event), `iOS ${androidOnly.includes(event) ? 'does not send' : 'sends'} ${event}`)
@@ -1440,9 +1441,9 @@ test('native frame conversion stays off the display thread and never queues an A
   assert.ok(main && encode)
   assert.match(main, /guard self\.pendingEncodes < 2 else/)
   assert.match(main, /self\.pendingEncodes \+= 1/)
-  assert.doesNotMatch(main, /portraitDepth\(|motionBlurPixels\(|portraitJPEG\(/)
+  assert.doesNotMatch(main, /displayDepth\(|motionBlurPixels\(|displayJPEG\(/)
   assert.doesNotMatch(encode, /\bframe\.\w|\.currentFrame/)
-  assert.match(encode, /motionBlurPixels\([^]*portraitDepth\([^]*portraitJPEG\([^]*DispatchQueue\.main\.async \{/)
+  assert.match(encode, /motionBlurPixels\([^]*displayDepth\([^]*displayJPEG\([^]*DispatchQueue\.main\.async \{/)
   assert.match(encode, /self\.pendingEncodes -= 1\s*guard generation == self\.sessionEnds, run == self\.sessionNumber[^]*call\.resolve\(result\)/)
 
   const java = read('mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARRenderer.java')

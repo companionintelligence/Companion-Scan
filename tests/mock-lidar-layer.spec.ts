@@ -10,8 +10,7 @@
  *   - With it on, the batches the plugin sends are kept, the Stop question says how many, and the model that is saved carries them
  *     as the `lidar-points` group.
  *   - The switch is a touch target with room around it at an iPhone's size and at the sizes of the iPad Pros. The iOS app is
- *     iPhone-only (TARGETED_DEVICE_FAMILY = 1), so on an iPad it runs in iPhone compatibility mode, in a window of a phone's
- *     proportions; the page is held to the full iPad sizes as well, since that window can be scaled up and an iPad can be rotated.
+ *     universal, so an iPad gives the page its whole screen, either way up.
  *
  * The plugin here sends a flat wall of points, so what comes back is exact. What a real LiDAR scanner gives, and where its
  * pixels fall on the camera's colour, are for a LiDAR iPhone or iPad to say (docs/testing/DEVICE_TESTING.md, Checklist D row 24).
@@ -436,8 +435,7 @@ test.describe('the LiDAR layer in a page', () => {
     expect(sidecar['lidar']).toEqual(extras['lidar'])
   })
 
-  // The sizes an iPhone and the iPad Pros give a page: the app is iPhone-only, so an iPad shows it in a phone's window, which
-  // can be scaled up, and rotated.
+  // The sizes an iPhone and the iPad Pros give a page.
   for (const [name, viewport] of [
     ['an iPhone 15', { width: 393, height: 852 }],
     ['an iPad Pro 11-inch, upright', { width: 834, height: 1194 }],

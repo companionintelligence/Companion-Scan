@@ -68,22 +68,20 @@ is [mobile/README.md](../../mobile/README.md).
   session as `stop()` does; the scanner stops the scan and offers to save it, and a camera the
   person refused reads as refused in any language (`tests/unit/node/wp-leave-scanner.test.ts`,
   `tests/unit/node/native_ar_provider.test.ts`; Checklist D row 16).
-- **iPad.** The app is for iPhone only (`TARGETED_DEVICE_FAMILY = 1`), so an iPad runs it in iPhone
-  compatibility mode, and the iPad has no client of its own yet
-  ([the open question](../factory/24-capture-and-solve-lessons/0001-primary-capture-clients-adr.md)).
-  The iPad Pros that have a LiDAR Scanner ([Apple's list](https://support.apple.com/guide/ipad/aside/ipad8a95fdc0/ipados))
-  are the iPad this matters for. The plugin offers the LiDAR layer by what ARKit says
-  (`supportsFrameSemantics(.sceneDepth)`, `ScanARPlugin.swift`), not by the kind of device, so the
-  switch is expected there as on an iPhone. On 2026-12-30 a debug build of 0.2.9 (43) opened on an iPad
-  Pro 12.9-inch (5th generation, iPadOS 27.3) and Home showed the LiDAR switch. No scan has run on an
-  iPad, so nothing here says an iPhone-only app gets scene depth in compatibility mode. iPadOS puts
-  its window buttons over the top left corner of the app: `ScanBridgeViewController.swift` lowers the
-  safe area by the corner's height, on an iPad only, so the page starts below them (seen on that iPad
-  Pro and in the iPad Pro 13-inch simulator). Making
-  the app universal is the owner's call: it adds iPad screenshots and review to the store listing.
-- The app is for iPhone only (`TARGETED_DEVICE_FAMILY = 1`), iOS 18 or later (16.4 until the splat
-  solve was added), portrait only, and its `Info.plist` requires `arkit`, so a phone without ARKit
-  cannot install it. Sign-in runs at the Companion Portal with a code
+- **iPad.** The app is universal, by the owner's decision of 2026-12-30: as an iPhone-only app, an iPad
+  showed it in a phone-shaped window. It fills the screen either way up, and the camera, its pose and
+  its pictures turn with the screen (`ScanFrameTurn`, `ScanARPlugin.swift`). During a walk the screen
+  is held still, on iPadOS 26 or later and only while the app fills the screen. iPadOS keeps the size
+  of an app's last window, so an iPad that had the iPhone-only version opens this one at that size
+  once: tap the green window button, and it opens full screen from then on. The app cannot do this
+  itself (`sizeRestrictions` and `UIRequiresFullScreen` were both tried on iPadOS 27). In a smaller
+  window iPadOS puts its buttons over the app's top left corner, so `ScanBridgeViewController.swift`
+  lowers the safe area by the corner's height. The LiDAR layer is offered by what ARKit says
+  (`supportsFrameSemantics(.sceneDepth)`), not by the kind of device. Seen on an iPad Pro 12.9-inch
+  (5th generation, iPadOS 27.3) and in the iPad Pro simulators.
+- The app is for iPhone and iPad (`TARGETED_DEVICE_FAMILY = "1,2"`), iOS 18 or later (16.4 until the
+  splat solve was added). An iPhone holds it upright; an iPad turns it any way up. Its
+  `Info.plist` requires `arkit`, so a device without ARKit cannot install it. Sign-in runs at the Companion Portal with a code
   (`tests/unit/node/portal_device_sign_in.test.ts`), or at the Scan server in the system browser
   sheet, which comes back on `com.companionintelligence.scan://auth` with a state of the app's own
   that a return must carry (`tests/unit/node/shell_sign_in.test.ts`). The tokens of either are kept

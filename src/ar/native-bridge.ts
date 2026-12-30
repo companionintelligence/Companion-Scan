@@ -108,6 +108,9 @@ export interface NativePermissions {
   camera?: NativePermissionState
 }
 
+/** The camera moved in the WebView: an iPad turned, or its window changed size. iOS only. */
+export type NativeViewportEvent = Pick<NativeStartResult, 'rect' | 'cameraAspect'>
+
 export interface NativeStartResult {
   /**
    * Where the camera view sits, in CSS pixels. The native layer fits the whole camera
@@ -478,6 +481,8 @@ export interface ScanARPlugin {
   addListener(event: 'failed', listener: (e: NativeFailedEvent) => void): Promise<NativeListenerHandle>
   /** The session started again in a new coordinate frame (NativeResetEvent). iOS only. */
   addListener(event: 'reset', listener: (e: NativeResetEvent) => void): Promise<NativeListenerHandle>
+  /** Where the camera is now (NativeViewportEvent). iOS only. */
+  addListener(event: 'viewport', listener: (e: NativeViewportEvent) => void): Promise<NativeListenerHandle>
   /** ARCore's or ARKit's planes, listened to when `capabilities().planes` says the plugin sends them. */
   addListener(event: 'planes', listener: (e: NativePlanesEvent) => void): Promise<NativeListenerHandle>
   /** The geo view closed, by its Close button or by closeGeoView. iOS only, like openGeoView. */

@@ -5,14 +5,14 @@
  * table names where each fact was read. What Scan does is the build's, and this test reads that from the build, so that a change
  * which makes a row false fails here and names the row:
  *
- *  - The iOS app is iPhone-only, so an iPad runs it in compatibility mode, and the plugin asks ARKit what the device supports
- *    instead of asking what kind of device it is. Together they are why the iPad row expects the LiDAR switch on a LiDAR iPad
- *    Pro. Make the app universal, or have the plugin look at the model, and that row is out of date.
+ *  - The iOS app is universal, and the plugin asks ARKit what the device supports instead of asking what kind of device it is.
+ *    Together they are why the iPad row has the LiDAR switch on a LiDAR iPad Pro. Make the app iPhone-only, or have the plugin
+ *    look at the model, and that row is out of date.
  *  - The Android plugin runs ARCore's automatic depth mode and no other, and does not announce `lidar`.
  *  - WebXR's `depth-sensing` is asked for only with `?xrscene=on&xrdepth=on`, and nothing in src reads a depth frame.
  *  - The Quest app (`meta/`) sends no depth, and its consent screen says so.
  *
- * What a LiDAR iPad does with the iPhone-only app is for an iPad to say (docs/testing/DEVICE_TESTING.md, Checklist D row 24).
+ * What a LiDAR iPad does with the depth is for an iPad to say (docs/testing/DEVICE_TESTING.md, Checklist D row 24).
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/wp-docs-depth-targets.test.ts
  * Also run by npm run test:wave, which matches tests/unit/node/wp-*.test.ts.
@@ -72,15 +72,17 @@ test('the depth table has a row for each target that has depth, and every relati
   }
 })
 
-test('iOS: the app is iPhone-only, and the plugin asks ARKit what the device supports, not what kind of device it is', () => {
+test('iOS: the app is universal, and the plugin asks ARKit what the device supports, not what kind of device it is', () => {
   const project = read('mobile/ios/App/App.xcodeproj/project.pbxproj')
   const families = [...project.matchAll(/TARGETED_DEVICE_FAMILY = ([^;]+);/g)].map((match) => match[1]!)
   assert.ok(families.length > 0, 'the Xcode project sets TARGETED_DEVICE_FAMILY')
-  assert.deepEqual([...new Set(families)], ['1'], `the app is iPhone-only: if it is universal now, the iPad row is out of date (${ROW_HINT})`)
+  assert.deepEqual([...new Set(families)], ['"1,2"'], `the app is for iPhone and iPad: if it is not now, the iPad row is out of date (${ROW_HINT})`)
 
   const swift = filesUnder('mobile/ios/App/App', ['.swift'])
   assert.ok(swift.length > 0, 'the app has Swift sources')
   for (const path of swift) {
+    // The view controller may ask, for the way up it allows: an iPhone stays upright and an iPad turns.
+    if (path.endsWith('ScanBridgeViewController.swift')) continue
     assert.doesNotMatch(
       withoutComments(read(path)),
       /userInterfaceIdiom|UIDevice\.current\.model|utsname|hw\.machine/,
