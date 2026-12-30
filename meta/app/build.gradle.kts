@@ -9,6 +9,10 @@ android {
     namespace = "com.companionintelligence.scan.quest"
     buildFeatures { buildConfig = true }
     compileSdk = 36
+    sourceSets["main"].java.srcDir("../../android-local/src")
+    if (providers.gradleProperty("scanModesTest").isPresent) {
+        buildTypes.getByName("debug").applicationIdSuffix = ".modestest"
+    }
     // The MX Ink OpenXR layer (src/main/cpp) is built with this NDK and the CMake version below.
     ndkVersion = "27.3.13750724"
 
@@ -68,6 +72,12 @@ android {
                 val roomFixture = rootDir.parentFile.resolve("tests/fixtures/quest-room.json")
                 test.inputs.file(roomFixture)
                 test.systemProperty("questRoomFixture", roomFixture.absolutePath)
+                val environments = rootDir.parentFile.resolve("public/simulation/environments.json")
+                test.inputs.file(environments)
+                test.systemProperty("scanEnvironments", environments.absolutePath)
+                val maps = layout.buildDirectory.dir("outputs/test-local-maps").get().asFile
+                test.systemProperty("scanMapOutput", maps.absolutePath)
+                test.outputs.dir(maps)
                 test.outputs.dir(screens)
             }
         }
@@ -128,6 +138,7 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
 
     // On-device detection uses the bundled NanoDet model (vision/OnnxVisionModel.kt).
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
 
     testImplementation("junit:junit:4.13.2")

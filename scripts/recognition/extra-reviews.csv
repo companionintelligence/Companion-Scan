@@ -1,0 +1,108 @@
+number,scene,objectId,label,verdict,duplicateOf,confidence,reason
+1,relax_inn_seaview_suite_4k,a0397cd0-9167-5b9e-aa17-c7cc206bd4a4,chandelier,real,,clear,Suspended lantern with several bulbs above the bed.
+2,relax_inn_seaview_suite_4k,6e23ef0d-42ed-526a-ab2e-69fc4b67baef,bed,real,,clear,Bed with two headboards and a red throw.
+3,relax_inn_seaview_suite_4k,493d7a84-7b69-51e2-bb83-7fb4cc0132a0,nightstand,real,,clear,"Right bedside drawer unit, opposite the reviewed one."
+4,relax_inn_seaview_suite_4k,b77ec1cb-0718-57c8-a8f8-63847c239cf1,lamp,real,,clear,"Right bedside lamp, partly outside the frame."
+5,relax_inn_seaview_suite_4k,b747bf53-ea98-533b-8507-26a1d46cfe62,painting,real,,clear,Right boat picture above the bed.
+6,relax_inn_seaview_suite_4k,0f3e774d-7fb2-5715-83b9-19bb1c60e346,painting,real,,clear,"Left boat picture, separate canvas despite repeating the motif."
+7,relax_inn_seaview_suite_4k,f573607b-a67f-5eff-ac2a-fc0a2f5b3ec7,painting,real,,clear,Middle picture of the rowboat.
+8,relax_inn_seaview_suite_4k,0dc3a633-d8f8-5eeb-a49f-5b1513283c5d,window,false,,clear,"Full-height sliding balcony door and sill, labelled as a window."
+9,relax_inn_seaview_suite_4k,b4f33970-8b45-5bb3-a9ad-9f5e15cd7c43,pillow,real,,clear,Patterned pillow at the right headboard.
+10,relax_inn_seaview_suite_4k,634a83c9-4835-565e-844b-559984b932b3,pillow,real,,clear,Patterned pillow at the left headboard.
+11,relax_inn_seaview_suite_4k,87ca3c99-8312-5d0d-ba2a-8de4fc5f7580,painting,duplicate,b747bf53-ea98-533b-8507-26a1d46cfe62 0f3e774d-7fb2-5715-83b9-19bb1c60e346 f573607b-a67f-5eff-ac2a-fc0a2f5b3ec7,clear,One box spans the same three canvases already tagged separately.
+12,relax_inn_seaview_suite_4k,8fa6eeae-12cc-5114-bb75-2d1824d213f8,pillow,real,,clear,White pillow behind the left red cushion. The box overlaps the red cushion.
+13,relax_inn_seaview_suite_4k,4ead1ed5-0a9f-59fa-8f48-008069535553,pillow,real,,clear,"Exposed left edge of the right white pillow, behind the red cushion."
+14,suburban_garden_4k,ab8698e7-1f1f-57ac-9b88-92ad9717ffc2,fence,duplicate,52d9ea44-bfe3-56f6-a2c9-0cf35df1da8c,clear,Right section of the same continuous fence behind the shrubs.
+15,warm_restaurant_4k,35382de1-5537-5e77-96f6-27e0ea05367a,rug,real,,clear,Foreground hide rug at the bottom edge.
+16,warm_restaurant_4k,ddec5e73-4bcf-5ff6-8c5f-e1aa9b3a2052,bench,real,,clear,Long bench on the near side of the wooden dining table.
+17,warm_restaurant_4k,3222a04a-f65b-504e-a5eb-10dd096da445,stool,false,,tentative,End of another long bench. The seat runs under the table beyond the apparent stool.
+18,warm_restaurant_4k,00c8de69-bab2-52fc-9c68-f303d55b9fd2,chair,real,,clear,Woven chair cropped at the left edge.
+19,warm_restaurant_4k,d1788f21-b085-5414-9c6e-9e74c94e3d1d,curtain,real,,clear,Right drape at the rear window.
+20,warm_restaurant_4k,627d1003-e740-5476-90f1-1656aa90d1fc,table,real,,clear,Smaller table against the wall between the white chairs.
+21,warm_restaurant_4k,debc595d-280c-52b8-a48f-40a9b679e456,curtain,real,,clear,Left drape at the rear window.
+22,warm_restaurant_4k,eb007e49-8333-5810-80e7-df55b8191c16,chandelier,real,,tentative,Cluster of hanging bulbs suspended from the rafters.
+23,warm_restaurant_4k,5a4a1fbb-46d0-5f26-8d1b-7971884cc53b,bench,real,,clear,Wooden bench below the back window.
+24,warm_restaurant_4k,c3ad24b4-1f99-5c9e-97b2-414f3bab2e0f,rug,real,,clear,Second hide rug between the rear tables.
+25,buikslotermeerplein_4k,e5fb3388-77dd-5997-bab8-c3ce046362cf,bench,real,,clear,Bench beside the blue bin across the grass.
+26,buikslotermeerplein_4k,f39f3cd3-f8fa-563b-bd73-12565b7e35c1,building,real,,clear,Separate tall apartment building on the right.
+27,buikslotermeerplein_4k,cddb0adc-a955-54a8-b57c-90a93ab14adb,building,real,,clear,Dark office block to the right of the central tower.
+28,cayley_interior_4k,8bc7aae8-b1e2-574a-9573-c24ee9aa21fa,tree,real,,clear,Outdoor tree visible through the right window.
+29,cayley_interior_4k,1828dbe3-b1d3-5d6c-a183-4bf87c818970,lamp,real,,clear,Illuminated wall sconce to the right of the two frames.
+30,cayley_interior_4k,5337886f-ac51-5d25-a122-19bc9ac67730,pillow,real,,clear,Striped cushion at the right end of the sofa.
+31,cayley_interior_4k,1b64c48d-2b25-558d-985e-98af2e361820,pillow,real,,clear,Striped cushion at the left end of the sofa.
+32,cayley_interior_4k,c6bf6fec-fecc-51d8-9dc5-b872980b338e,chair,real,,clear,Chair at the far end of the dining table.
+33,cayley_interior_4k,9c8a7674-0fc6-5ea9-8249-e29f13b925ca,bottle,false,,tentative,Small spice dispenser. A red base and black cap are visible but no clear bottle profile.
+34,cayley_interior_4k,afb38c7a-b7af-5b29-beb2-b54ad56b95c2,curtain,real,,clear,Curtain to the left of the garden window.
+35,cayley_interior_4k,910da53b-3ba5-5224-9c7a-84ba899ad417,chair,real,,clear,Dark chair back across the table.
+36,cayley_interior_4k,a3d661c0-96cf-5d08-9fdd-c18e09bb8295,lamp,real,,clear,Second lit sconce cropped at the left border.
+37,cayley_interior_4k,429c420f-e483-5ef6-afef-97bab5445fa1,painting,real,,tentative,Right framed wall piece. Painting is the vocabulary category for framed pictures.
+38,cayley_interior_4k,92d890b6-df47-5d57-8239-d9eea3c8a6d6,book,real,,tentative,Bound guest folder with pages on the tabletop.
+39,cayley_interior_4k,e7947afe-73d5-5c1b-b8c7-7b162b7a582e,bottle,false,,tentative,Tall pale cylindrical dispenser beside the red one. Bottle label is unsupported.
+40,cayley_interior_4k,12e592a4-5486-5c17-bedc-c9af991f217c,chair,real,,clear,Farther of the two adjacent padded seats along the near side.
+41,cayley_interior_4k,ba4e4d2c-c096-5088-84e6-00b7bdedc075,chair,real,,clear,Foreground padded seat. The anchor is distinct even though the box covers part of its neighbor.
+42,cayley_interior_4k,1ebb9b53-b130-572f-87c9-add686eb5e11,window,real,,clear,Garden-facing window behind the chair.
+43,church_meeting_room_4k,eca1492c-e489-5f9d-b7f0-f943526640df,cabinet,real,,clear,Wall-mounted electrical cabinet with open cover.
+44,church_meeting_room_4k,955943bc-2055-5a3e-9525-4f6f8375870c,window,real,,clear,Separate stained glass window pair right of the clock.
+45,church_meeting_room_4k,49f6ebcf-6419-576f-b05b-4e4361a22bde,window,real,,clear,Stained glass pair to the left of the clock.
+46,church_meeting_room_4k,c8eceeb9-2da9-54b4-9a9f-8fa8282bed1e,bench,real,,clear,Long wooden pew beneath the windows.
+47,church_meeting_room_4k,998b3afa-055f-5438-8365-6138a97e9198,window,duplicate,49f6ebcf-6419-576f-b05b-4e4361a22bde,clear,Right light of the same left-hand window pair.
+48,cowboy_town_hall_4k,14afabc9-65a0-52a6-962a-d72bf8f91f6a,statue,false,,clear,"Mounted animal skulls and horns on the support post, mislabelled as a statue."
+49,cowboy_town_hall_4k,937f0164-f843-5911-a1ad-7f72b693efc0,bench,real,,clear,Slatted bench in the lower left foreground.
+50,cowboy_town_hall_4k,a4b94608-2c3a-54b9-85fb-34dee9fc6d42,table,real,,clear,"Middle wooden table behind the support pole, separate from the rear table."
+51,cowboy_town_hall_4k,390a35a0-1b85-551f-b59c-e18a4e279efb,sign,real,,clear,Text sign on the back wall above the chairs.
+52,cowboy_town_hall_4k,2ac90f21-8337-514b-85ba-3742a38ab3a9,bench,real,,clear,Narrow bench beyond the nearest tabletop.
+53,cowboy_town_hall_4k,4fc56b16-c634-5f93-99bc-c126057e363f,chair,real,,clear,Right chair of the two in front of the back wall.
+54,cowboy_town_hall_4k,c251f3a8-3d5f-5181-95e9-9589f2c6858a,bench,real,,clear,Bench at the left rear table.
+55,cowboy_town_hall_4k,2db9c6b6-ea73-5e03-8c06-a5b1449e1e17,chair,real,,clear,Metal chair to the left of the pole at the back.
+56,cowboy_town_hall_4k,351b9873-073d-5cec-b013-ff39ba03e061,table,false,,tentative,Box spans two chair backs. Its mask mostly traces the chairs and does not isolate a tabletop.
+57,cowboy_town_hall_4k,d5a852ce-4701-5867-ad61-1abeb5686f93,table,real,,clear,Long wooden tabletop at the back left.
+58,empty_play_room_4k,4d1e4cb6-6502-5d7b-9cc1-6f179b3ba6b3,car,real,,clear,Wheel and front of a white vehicle outside the window.
+59,empty_play_room_4k,c042c5ef-7d03-5f7b-bde2-fe4fd69f5ea3,tree,real,,clear,"Tree through the window, above and right of the car."
+60,empty_play_room_4k,090a6319-3680-5f95-9dd1-7b72c02bc62a,door,false,,clear,Shadowed brick recess and a light switch. No door leaf or opening.
+61,glasshouse_interior_4k,fa89c57f-d56e-5d49-b025-56aea36f4e54,refrigerator,real,,clear,Light blue refrigerator cropped by the right edge.
+62,glasshouse_interior_4k,5b5e0cf8-3515-5b6e-9eb1-4bfc6a150026,cabinet,real,,clear,Blue base cabinet beside the cooker.
+63,glasshouse_interior_4k,e44923e7-5c80-50ad-a277-b81f8829f6b7,cabinet,real,,clear,"Separate base cabinet below the sink, beyond the stove pipe."
+64,glasshouse_interior_4k,7c9e8978-2bf6-586f-85b6-a3b179bdfe50,window,false,,clear,"Glazed double doors with handles and a central opening, labelled as a window."
+65,glasshouse_interior_4k,538c85a4-f8f7-5836-a004-eb29120b6f73,window,real,,clear,Main gridded window in the stone wall.
+66,glasshouse_interior_4k,483088bb-e4b9-580b-9033-444e2db1edfe,chair,real,,clear,White cross-back chair on the far side of the table.
+67,glasshouse_interior_4k,0039d5da-5396-5b59-b4d9-dcd11a452e5d,vase,duplicate,5b4aa46f-2b01-5a7e-b3b0-822cf0f20c42,tentative,White vessel already included in the reviewed tabletop floral arrangement.
+68,glasshouse_interior_4k,09864503-acb9-5c81-a225-dfde50ba4eb7,curtain,false,,clear,"Tea towel hanging on the oven handle, labelled as a curtain."
+69,glasshouse_sunset_4k,1a3a0fc8-d2d1-5868-8ae0-c9c2971163f2,window,real,,clear,Distinct bank of translucent window panes on the right facade.
+70,ladybrand_heritage_house_4k,5a6776cd-80e7-50cc-8a08-05b2b9e70c46,potted plant,real,,clear,Freestanding planter below the downstairs windows.
+71,ladybrand_heritage_house_4k,bb2cd162-cb5e-5c70-81cc-96c6a84f12ab,window,real,,clear,"Upstairs window on the right facade, one bay in from the corner."
+72,ladybrand_heritage_house_4k,1a4f8933-d772-5013-8cb5-69d803e8860d,window,real,,clear,Rightmost upstairs window by the floodlight.
+73,ladybrand_heritage_house_4k,5dcb4637-b920-5cdb-b59a-e39e108cb4b0,window,real,,clear,Partial upstairs window on the left edge.
+74,ladybrand_heritage_house_4k,255c32d5-296d-5ae0-98c5-f4768b7d0dfb,window,real,,clear,Downstairs window directly below the penultimate upstairs bay.
+75,ladybrand_heritage_house_4k,c88c7b96-368d-5531-9dcf-8a7183993fc8,tree,real,,clear,Smaller tree just beyond the building corner.
+76,ladybrand_heritage_house_4k,b87a8f03-4526-5f9d-9f8e-16c536a5d115,tree,real,,clear,Taller tree with its own trunk to the right of the smaller tree.
+77,ladybrand_heritage_house_4k,0307a046-c009-53e6-abeb-0afd90643c0a,flower bed,false,,tentative,Clipped border hedge along the right of the path. No identifiable flower bed in the box.
+78,ladybrand_heritage_house_4k,d318f563-eac9-503c-bd38-3f9861bbf727,window,real,,clear,Partial downstairs window at the left edge.
+79,ladybrand_heritage_house_4k,7cad0666-2049-5ec5-88ff-c6f54f39ce7a,window,real,,clear,Downstairs window nearest the right corner.
+80,ladybrand_heritage_house_4k,0d8ec812-8225-534e-88af-13da66701c6d,flower bed,false,,tentative,"Matching clipped hedge on the left of the path, labelled as a flower bed."
+81,ladybrand_heritage_house_4k,88b6cadb-efa9-5fce-8d19-b579f1c883ee,window,real,,clear,Lower window next to the green sign to the right of the entrance.
+82,newman_lobby_4k,165ab362-caac-5df4-97e6-b69f595bb7b9,television,false,,tentative,Logo panel on the black door. No clear evidence of a television.
+83,newman_lobby_4k,7e42a2da-57c7-536c-9527-32a270bcf81b,door,real,,clear,Right-hand leaf of the double doors with its own push label.
+84,newman_lobby_4k,30c4f394-deb9-5818-9ac3-2280a3189550,sign,real,,clear,Wall-mounted sign above the neon lettering.
+85,newman_lobby_4k,4b59f21c-9dd1-5786-bc46-52a6357cef70,television,duplicate,165ab362-caac-5df4-97e6-b69f595bb7b9,clear,Tighter box around the same door branding. The first television claim is also incorrect.
+86,penguin_museum_4k,b4d09b88-8b41-5bc4-86fa-119f97e0f74f,penguin,real,,clear,Large yellow-necked penguin display at the counter.
+87,penguin_museum_4k,1aff21ac-e17a-5797-871d-e6a890693b3a,penguin,real,,clear,Small penguin cutout beside the armchair.
+88,penguin_museum_4k,db02c89e-be2c-5dbd-8c37-c20e78890212,window,real,,clear,Window between the far-left opening and the larger windows on the right.
+89,penguin_museum_4k,894a7e1f-b914-533d-b648-511eccd97670,penguin,real,,clear,Small penguin display beside the crested figure.
+90,penguin_museum_4k,f390636b-3305-531f-9696-4b2bab7cde34,penguin,real,,clear,Large penguin display with an orange beak on the right.
+91,penguin_museum_4k,b0afcbd0-21b5-5ce9-9369-1125c75c2945,bottle,false,,tentative,"Broad screw-top specimen jar on the counter, labelled as a bottle."
+92,penguin_museum_4k,6f5171e7-022b-58d4-ab04-1f039e5f0b9e,bottle,false,,tentative,"Separate tall wide-mouth specimen jar, labelled as a bottle."
+93,penguin_museum_4k,8ac5249d-2a59-5c88-8ddd-12e9679b4f7b,cabinet,real,,clear,Cupboard doors and handles behind the armchair.
+94,penguin_museum_4k,1c21bb66-8245-5ab4-8b2a-c6ef53a37e95,penguin,real,,clear,Additional penguin figure cut off at the right edge.
+95,symmetrical_garden_02_4k,3e3f917d-77f9-5505-81d3-5bd7b81ee50e,house,false,,clear,Low garden shed beside the pergola. No evidence of a residential house.
+96,symmetrical_garden_02_4k,ea44fdd5-b6c5-51ab-980c-c8ca9cfb109d,tree,real,,clear,Tree beside the shelter at the right edge.
+97,symmetrical_garden_02_4k,5c188baa-d8a0-533d-9f56-1347b045b7e2,tree,real,,clear,Third rounded tree along the ridge on the left.
+98,symmetrical_garden_02_4k,2401853e-b734-5c5e-977c-1172abf5ace6,tree,real,,clear,Small distant tree above the shed.
+99,symmetrical_garden_02_4k,90568cfa-d7df-50fd-ad9f-b5761d64412a,tree,real,,clear,Leftmost tree in a distant group on the horizon.
+100,warm_reception_dinner_4k,b6167d3a-61c7-5797-a857-a4a283ee2897,stool,real,,tentative,"Right square wooden seat visible under the cloth, with foot rails."
+101,warm_reception_dinner_4k,e4cedc00-5a16-5745-a8b6-5bb821fc86ba,vase,real,,clear,Tall floor vase supporting the flowers at the left end of the table.
+102,warm_reception_dinner_4k,4175e108-8da0-5da3-8e4b-1700b0606283,stool,real,,tentative,"Left square wooden seat beneath the cloth, separate from the other stool."
+103,warm_reception_dinner_4k,e3c8d8d5-3758-59e3-91b4-789b32de860a,window,false,,tentative,Grid of circular wall decorations beside the doors. No visible glazed opening.
+104,warm_reception_dinner_4k,e0536b13-3fa8-57c2-b425-56b2dbaac742,vase,real,,clear,Round white vase with flowers on the buffet.
+105,warm_reception_dinner_4k,90dc89ac-3ac0-515d-9432-c73a75e0a36e,cabinet,false,,clear,"Cross-braced sliding barn doors on a track, labelled as a cabinet."
+106,warm_reception_dinner_4k,2688f468-9e8a-5a37-b3e7-2e9e3e64d875,flower bed,false,,clear,"Cut-flower arrangement on top of a table, labelled as an outdoor flower bed."
+107,warm_reception_dinner_4k,649564a3-4073-5be1-9862-19ee0014ad2c,chair,real,,clear,Middle chair between the two tagged chairs at the long table.

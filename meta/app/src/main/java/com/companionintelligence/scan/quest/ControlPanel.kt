@@ -143,6 +143,7 @@ class ControlPanel(
         fun onStartCapture()
         fun onPauseForReview(paused: Boolean)
         fun onStopCapture()
+        fun onWalkMode(mode: WalkMode) {}
         fun onRecordDatasetChanged(on: Boolean)
         fun onLoadSplat(input: String)
         fun onShowLocalSplat()
@@ -383,6 +384,7 @@ class ControlPanel(
     private var practiceLine: TextView? = null
     private var shortcutPrompt: String? = null
     private var progressRow: Row? = null
+    private var refreshWalkMode: (() -> Unit)? = null
     private var settingsButton: PanelButton? = null
     private var companionButton: PanelButton? = null
     private var companionPage: CompanionPage? = null
@@ -656,6 +658,7 @@ class ControlPanel(
         // and leaves this page up.
         if (last?.scanning == true && !s.scanning) scenePage?.unfreeze()
         last = s
+        refreshWalkMode?.invoke()
         set(modelValue, s.models.current)
         modelButton?.isEnabled = s.models.signedIn
         if (page == Page.MODELS) modelPage?.render(s)
@@ -2625,6 +2628,28 @@ class ControlPanel(
         column.addView(ui.setting("Menu wrist", PanelIcon.SETTINGS, wrist(Hand.LEFT), wrist(Hand.RIGHT),
             note("").also { wristHint = it }))
         renderWrist(settings.panelWrist, settings.stylus.hand)
+        val names = com.companionintelligence.local.LocalNames.get(ui.context)
+        val modeLabel = label(settings.walkMode.title)
+        val modeHint = note(settings.walkMode.hint)
+        val change = ui.button("Change", PanelIcon.SETTINGS) {
+            val next = WalkMode.entries[(settings.walkMode.ordinal + 1) % WalkMode.entries.size]
+            actions.onWalkMode(next)
+            refreshWalkMode?.invoke()
+        }
+        column.addView(ui.setting("Scan mode", PanelIcon.RECORD, modeLabel, change, modeHint))
+        val downloadLabel = label(names.status())
+        fun modelAction() = if (names.action() == "Download") "Get Gemma" else "${names.action()} Gemma"
+        val download = ui.button(modelAction(), PanelIcon.CAMERA) { names.manage() }
+        column.addView(ui.setting("Gemma 4", PanelIcon.CAMERA, downloadLabel, download,
+            note("Optional local names. Download on Wi-Fi. Detection works without it.")))
+        refreshWalkMode = {
+            modeLabel.text = settings.walkMode.title
+            modeHint.text = settings.walkMode.hint
+            change.isEnabled = last?.scanning != true && last?.saving != true
+            downloadLabel.text = names.status()
+            download.set(modelAction(), PanelIcon.CAMERA, ButtonFill.NORMAL)
+            download.isEnabled = last?.scanning != true
+        }
         val address = ui.field(settings.serverAddress, "https://scan.example.org").apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, Type.SMALL)
             contentDescription = "Typed Scan server address"
@@ -3548,9 +3573,8 @@ class ControlPanel(
 
         /** Settings' Capture row for pinch-identify. */
         const val IDENTIFY_SETTING = "Identify pinched objects"
-        const val IDENTIFY_HINT = "During a scan, sends a picture of an object you pinch or click, and what is around " +
-            "it, to your Scan server, which has its vision model name it. That model may be on another computer. You " +
-            "are asked first. Nothing is sent when a person is detected; the check can miss one."
+        const val IDENTIFY_HINT = "Local and Hybrid identify the crop here. Server asks before sending the object and its " +
+            "surroundings to your server’s vision model, which may be on another computer. The person filter can miss people."
 
         /**
          * Settings' Stylus row: its heading, what it is for, and its buttons. Its words hold with the MX Ink layer and

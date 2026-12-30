@@ -1,0 +1,18 @@
+{
+  "window": ["sliding glass door", "display shelf", "wall with hanging plates", "mirror", "framed photograph", "glass double doors", "decorative wall display", "rack of plates"],
+  "door": ["brick wall", "light switch on a wall", "wall panel", "painting", "brick corner", "brickwork"],
+  "curtain": ["kitchen towel", "hanging cloth on an oven", "vertical blinds", "striped wallpaper", "dish towel", "tea towel", "striped towel"],
+  "stool": ["wooden bench", "chair with a back", "small table", "picnic bench", "wooden table with benches"],
+  "table": ["metal chair back", "seat of a chair", "railings", "back of a chair", "metal chairs"],
+  "chair": ["barrier", "ladder", "wooden fence"],
+  "flower bed": ["flower arrangement on a table", "bouquet", "trimmed hedge", "vase of flowers"],
+  "house": ["shed", "storage container", "low garden wall", "garden fence", "pergola"],
+  "cabinet": ["wooden barn door", "wooden double doors", "wooden wall", "wardrobe", "sliding wooden door", "barn doors with diagonal braces"],
+  "television": ["logo", "sign with text", "reflection in a glass door", "framed picture", "sign on a door", "printed logo on a door", "plaque with a logo", "lettering on a door"],
+  "statue": ["animal skull", "mounted antlers", "mannequin", "poster", "photograph"],
+  "bottle": ["glass jar", "salt shaker", "can", "drinking glass", "condiment shaker", "salt and pepper shakers"],
+  "book": ["stack of papers", "laptop", "tablet computer"],
+  "vase": ["plant pot", "jug", "water bottle"],
+  "lamp": ["electric socket", "light switch", "window blind"],
+  "potted plant": ["plant growing in the ground", "tree", "garden hedge"]
+}

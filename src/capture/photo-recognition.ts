@@ -7,7 +7,7 @@ import type { InferMode } from '../inference/router.ts'
  * The WebGPU worker always has exclusive use of the queue.
  */
 export class PhotoRecognition {
-  private waiting: Array<{ engine: InferMode, run: () => Promise<void> }> = []
+  private waiting: Array<{ engine: InferMode | 'nanodet', run: () => Promise<void> }> = []
   private running = 0
   private onDevice = false
   private limit = 1
@@ -19,7 +19,7 @@ export class PhotoRecognition {
     this.startReady()
   }
 
-  run<T>(engine: InferMode, identify: () => Promise<T>, place: (result: T) => Promise<void>): Promise<void> {
+  run<T>(engine: InferMode | 'nanodet', identify: () => Promise<T>, place: (result: T) => Promise<void>): Promise<void> {
     return new Promise((resolve, reject) => {
       this.waiting.push({
         engine,
@@ -42,10 +42,10 @@ export class PhotoRecognition {
 
   private startReady(): void {
     while (this.waiting.length && this.running < this.limit && !this.onDevice) {
-      if (this.waiting[0].engine === 'webgpu' && this.running > 0) return
+      if (this.waiting[0].engine !== 'server' && this.running > 0) return
       const job = this.waiting.shift()!
       this.running++
-      this.onDevice = job.engine === 'webgpu'
+      this.onDevice = job.engine !== 'server'
       void job.run().finally(() => {
         this.running--
         this.onDevice = false

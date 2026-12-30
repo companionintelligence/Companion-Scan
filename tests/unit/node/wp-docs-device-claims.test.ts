@@ -393,7 +393,7 @@ const arSessionRegistered = [...plugins.android, ...plugins.ios, ...plugins.xcod
 test('the shells register ScanAR, and ArSession only where this test says it is not', () => {
   // ScanExport handles local files on both platforms and provides no AR runtime.
   // ScanKeystore keeps the Android app's Portal sign-in (G9, tests/unit/node/portal_keystore.test.ts): it runs no AR either.
-  assert.deepEqual(plugins.android, ['ScanKeystorePlugin', 'ScanDeliveryPlugin', 'ScanARPlugin', 'ScanExportPlugin', 'ScanDictationPlugin'], 'Android registers keystore, Quick capture delivery, AR, export and local dictation')
+  assert.deepEqual(plugins.android, ['ScanKeystorePlugin', 'ScanDeliveryPlugin', 'ScanARPlugin', 'ScanLocalPlugin', 'ScanExportPlugin', 'ScanDictationPlugin'], 'Android registers keystore, Quick capture delivery, AR, detection on the phone, export and local dictation')
   // ScanKeychain keeps the iOS app's session (A-03): it runs no AR, so the documents below need not name it.
   assert.deepEqual(plugins.ios, ['ScanARPlugin', 'ScanKeychainPlugin', 'ScanDeliveryPlugin', 'ScanExportPlugin'], 'iOS registers the AR, keychain, Quick capture delivery and export plugins')
   assert.ok(read('docs/testing/DEVICE_TEST_KIT.md').includes('`ScanDelivery`'), 'the device kit distinguishes delivery from tracking')

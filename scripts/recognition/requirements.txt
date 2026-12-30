@@ -1,0 +1,14 @@
+# Private model evaluation only. Python 3.12. The release apps never install this environment.
+numpy==2.3.5
+opencv-python==4.11.0.86
+onnxruntime==1.32.0
+scipy==1.18.1
+# Optional export and Grounding DINO + SAM 2 comparison
+pillow==13.0.0
+onnx==1.20.1
+onnxslim==0.1.101
+openai-clip==1.0.1
+torch==2.16.0
+torchvision==0.29.2
+transformers==4.57.6
+ultralytics==8.4.266

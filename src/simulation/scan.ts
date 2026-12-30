@@ -123,7 +123,11 @@ export async function buildScanSimulation({ env, positions, indices, texture }: 
     detections.set(obj.objectId, det)
     tags.set(obj.objectId, {
       thingId: obj.id,
-      mask: { id: obj.maskId, sha256: obj.maskSha256, pixel: obj.pixel, iou: obj.maskIoU, rangeM: hit.distance, ray: obj.ray },
+      ...(obj.recognition ? { recognition: obj.recognition } : {}),
+      mask: {
+        id: obj.maskId, sha256: obj.maskSha256, pixel: obj.pixel, iou: obj.maskIoU, rangeM: hit.distance, ray: obj.ray,
+        ...(obj.views ? { views: obj.views, iouBasis: 'projected-mask-consensus' as const } : {}),
+      },
     })
     const p = det.worldPos
     objects.push({ ...obj, position: [p.x, p.y, p.z], placement: det.placement, rangeM: hit.distance })

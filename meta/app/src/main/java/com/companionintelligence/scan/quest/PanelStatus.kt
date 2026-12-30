@@ -66,6 +66,7 @@ internal data class PanelInputs(
     val cameraNeedsAction: Boolean = false,
     /** One protected guest walk. Signed-in grants keep the existing disclosure and version. */
     val guestRecovery: Boolean = false,
+    val mode: WalkMode = WalkMode.SERVER,
 )
 
 /**
@@ -110,14 +111,14 @@ internal object PanelStatus {
         val sending = u.state == State.OPENING || u.state == State.ACTIVE || u.state == State.FINALIZING
         // Signed in, the account's Scan server not known yet, and a look-up for it out: a Start waits for it (StartWait).
         val lookingUp = i.portal.account != null && i.portal.scanServer == null && i.portal.lookingUp
-        val somewhere = server != null || lookingUp || (parsed == null && i.recordLocalDataset)
+        val somewhere = i.mode == WalkMode.LOCAL || server != null || lookingUp || (i.mode == WalkMode.SERVER && parsed == null && i.recordLocalDataset)
         // A sign-in held for a scan is being kept: the account is about to change, so Start waits for it (StartWait).
         val finishing = !c.capturing && (i.signInHeld || i.signInKeeping || i.portal.finishing)
         val idle = !c.capturing && !sending && !withdrawing && !finishing && !i.startWaiting && somewhere
         val savedWalk = !c.capturing && !withdrawing && u.state == State.FINISHED && u.finalized && u.sent > 0
         val sign = SignIns(i, choice)
         return ControlPanel.Snapshot(
-            badge = badge(i, parsed, server, saving, withdrawing),
+            badge = if (i.mode == WalkMode.LOCAL && !c.capturing && !saving && !withdrawing) Status("LOCAL", Tone.IDLE) else badge(i, parsed, server, saving, withdrawing),
             progress = progress(i, saving, withdrawing),
             canOpenPairing = !c.capturing && !sending && !withdrawing && !finishing && !i.startWaiting &&
                 !i.signInExchanging && i.consentServer == null && i.portal.state != PortalSignIn.State.CHECKING &&
@@ -125,8 +126,9 @@ internal object PanelStatus {
             server = serverRow(i, choice),
             signIn = signInRow(i, sign),
             camera = cameraRow(i),
-            keyframes = keyframesRow(c, u, saving),
-            upload = uploadRow(i, server, withdrawing),
+            keyframes = if (i.mode == WalkMode.LOCAL && c.capturing) Status("On headset · no frames sent", Tone.OK)
+                else keyframesRow(c, u, saving),
+            upload = if (i.mode == WalkMode.LOCAL) Status("Local · no walk uploads", Tone.IDLE) else uploadRow(i, server, withdrawing),
             roomReceipt = u.room?.message?.takeIf { savedWalk },
             savedWalk = savedWalk,
             canRetrySave = u.canRetrySave && !c.capturing,

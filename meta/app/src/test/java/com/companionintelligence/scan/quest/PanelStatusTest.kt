@@ -21,6 +21,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PanelStatusTest {
+    @Test fun localCanStartWithoutServerOrRawDatasetWhileHybridNeedsAPeer() {
+        val ready = PanelFixtures.noServer().copy(recordLocalDataset = false)
+        assertTrue(PanelStatus.snapshot(ready.copy(mode = WalkMode.LOCAL)).canStart)
+        assertFalse(PanelStatus.snapshot(ready.copy(mode = WalkMode.HYBRID)).canStart)
+        assertFalse(PanelStatus.snapshot(ready.copy(mode = WalkMode.HYBRID, recordLocalDataset = true)).canStart)
+        assertTrue(PanelStatus.snapshot(PanelFixtures.ready().copy(mode = WalkMode.HYBRID)).canStart)
+        assertFalse(PanelStatus.snapshot(ready.copy(mode = WalkMode.LOCAL, startRefusal = "Opening")).canStart)
+    }
+
     @Test
     fun aHiddenWalkHasNoTagsDatasetSessionReceiptsOrWithdrawAction() {
         val scan = PanelFixtures.recording()

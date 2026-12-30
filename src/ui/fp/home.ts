@@ -31,7 +31,7 @@ import { simulationLink } from './simulation-link.ts'
 import { phoneCodeButton } from '../pair-entry.ts'
 import { headsetGuidance, isComputerBrowser } from '../platform-advice.ts'
 import { pendingCode } from '../../shared/portal-device-sign-in.ts'
-import { isDesktopShell } from '../../shared/api-base.ts'
+import { androidMode, isDesktopShell } from '../../shared/api-base.ts'
 import { STATION_MIN } from '../../capture/station-capture.ts'
 import { SPLAT_CARD_ID, SPLAT_NOTE_ID } from '../../ar/splat-solve.ts'
 import type { HomeModel, HomeRoom } from '../../project/home-model.ts'
@@ -215,6 +215,22 @@ function serverCard(doc: Document, problem: ServerProblem, state: HomeState, han
     return made
   }
   if (problem.kind === 'no-server') {
+    if (androidMode() === 'local') {
+      return fpErrorCard(doc, {
+        message: 'Local mode · Maps and photos stay on this phone.',
+        actions: [action('home-open-settings', 'Scan mode', () => handlers.settings())],
+        icon: 'info', banner: true, tone: 'neutral',
+      })
+    }
+    const mode = androidMode()
+    if (mode) {
+      return fpErrorCard(doc, {
+        message: (mode === 'hybrid' ? 'Hybrid' : 'Server') + ' mode needs a server. Connect or switch to Local.',
+        actions: [action('home-connect', HOME_COPY.connect, () => handlers.connect()),
+          action('home-open-settings', 'Scan mode', () => handlers.settings())],
+        icon: 'info', banner: true, tone: 'neutral',
+      })
+    }
     const headset = headsetGuidance(doc)
     const actions = [action('home-connect', HOME_COPY.connect, () => handlers.connect())]
     // Open Welcome beneath the code dialog so a grant returns to the first-room prompt.

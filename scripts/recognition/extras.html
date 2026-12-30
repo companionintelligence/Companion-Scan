@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scan · Extra tag review</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f5f1;color:#152d2c;font:16px/1.45 system-ui,sans-serif}
+main{max-width:1280px;margin:auto;padding:clamp(16px,4vw,52px)}
+header,.row,nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+h1{font-size:clamp(32px,4vw,48px);line-height:1.1;letter-spacing:-.04em;margin:12px 0}
+h2{font-size:23px;letter-spacing:-.02em;margin:0}
+small,.minor,footer{font-size:14px;color:#506663}
+small{letter-spacing:.1em;font-weight:650;font-size:12px}
+p{margin:.5em 0}
+aside{color:#f2faf6;background:#163e3b;border-radius:16px;padding:16px 20px}
+aside small{color:#a8d9c8}strong{font-size:28px;letter-spacing:-.03em;display:block}
+nav{margin-top:22px;padding:18px 0;border-top:1px solid #ccd4cf}
+button,select{font:inherit;cursor:pointer;color:inherit;background:white;border:1px solid #ced6d1;border-radius:9px;padding:10px 14px}
+button:hover,select:hover{border-color:#287968}
+button[aria-pressed=true]{background:#153c37;color:white}
+.filters{display:flex;gap:6px;flex-wrap:wrap}
+#grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(min(100%,265px),1fr));margin:16px 0 36px}
+.card{display:flex;flex-direction:column;text-align:left;gap:6px;overflow:hidden;padding:0 15px 15px;border-radius:14px}
+.card .row{width:100%}
+svg{display:block;max-width:100%;border-radius:12px;background:#172e2b}
+.card svg{max-width:none;margin:0 -15px 6px;width:calc(100% + 30px);border-radius:0}
+b{font-weight:630}
+.card b::first-letter{text-transform:uppercase}
+.tag{font-size:12px;font-weight:650;border-radius:6px;padding:4px 7px}
+.real{color:#155548;background:#dbf1e6}
+.duplicate{color:#815106;background:#fff0cd}
+.false{color:#993e32;background:#ffe6dc}
+.reason{font-size:15px;margin:4px 0 10px}
+.bottom{margin-top:auto;font-size:13px;color:#526966}
+#garden{border-top:1px solid #ccd4cf;padding:25px 0;display:grid;gap:26px;grid-template-columns:1.6fr 1fr;align-items:center}
+footer{padding:20px 0;border-top:1px solid #ccd4cf}
+dialog{border:0;border-radius:15px;max-width:min(880px,95vw);padding:20px;color:inherit}
+dialog::backdrop{background:#091917be}
+dialog svg{max-height:55vh;width:100%;margin-top:12px}
+#info{overflow-wrap:anywhere}
+@media(max-width:680px){aside,select{width:100%}#garden{grid-template-columns:1fr;gap:14px}.filters{font-size:14px}.filters button{padding:10px}#grid{gap:12px}header{gap:18px}}
+@media (pointer: coarse){input,select,textarea{font-size:16px}}
+</style>
+<main>
+<header><div><small>COMPANION &nbsp; / &nbsp; SCAN &nbsp; / &nbsp; VISUAL AUDIT</small>
+<h1>Extra tag review</h1><p id="headline"></p></div>
+<aside><small>AUTOMATIC PRECISION</small><strong id="precision"></strong><span id="evidence"></span></aside></header>
+<nav><div class="filters" id="filters"></div><select aria-label="Environment" id="scene"><option value="">All environments</option></select></nav>
+<div class="row"><span class="minor" id="count" aria-live="polite"></span><button id="jump">Garden correction ↓</button></div>
+<section id="grid"></section>
+<section id="garden"></section>
+<footer>Each verdict concerns the visible object and its label. A tag can repeat an earlier error. Tentative decisions flag ambiguous views.
+Only the original 55 objects have reviewed positions. Precision includes those 55 and the distinct extras. These are development scenes with estimated depth.</footer>
+</main>
+<dialog id="detail"><div class="row"><h2 id="title"></h2><button id="close">Close</button></div><div id="info"></div></dialog>
+<script>
+const {entries,summary,images,anchors}=/*DATA*/null
+const $=id=>document.getElementById(id)
+function add(parent,tag,text,cls){
+ const el=document.createElement(tag)
+ if(text)el.textContent=text
+ if(cls)el.className=cls
+ parent.append(el)
+ return el
+}
+const svgNS='http://www.w3.org/2000/svg'
+function shape(parent,type,attrs){
+ const el=document.createElementNS(svgNS,type)
+ for(const [attr,val] of Object.entries(attrs))el.setAttribute(attr,val)
+ parent.append(el)
+ return el
+}
+const sources=Object.fromEntries(Object.entries(images).map(([name,im])=>[name,'data:image/jpeg;base64,'+im.jpeg]))
+function image(parent,name,box){
+ const svg=shape(parent,'svg',{viewBox:box.join(' '),role:'img','aria-label':images[name].title})
+ shape(svg,'image',{href:sources[name],width:960,height:720})
+ return svg
+}
+function scene(parent,item,crop){
+ const [x,y,r,b]=item.bbox.map((val,i)=>val*(i%2?720:960))
+ const w=Math.max(108,r-x+50,(b-y+36)*1.65), h=w/1.65
+ const start=(lo,hi,size,max)=>size>max?(max-size)/2:Math.max(0,Math.min(max-size,(lo+hi-size)/2))
+ const svg=image(parent,item.scene,crop?[start(x,r,w,960),start(y,b,h,720),w,h]:[0,0,960,720])
+ const color={real:'#77ffcb',duplicate:'#ffdb61',false:'#ff805c'}[item.verdict]
+ const stroke=crop?w/165:3
+ for(const [c,s] of [['#17222599',1.8],[color,1]]){
+   shape(svg,'rect',{x,y,width:r-x,height:b-y,fill:'none',stroke:c,'stroke-width':stroke*s})
+ }
+ shape(svg,'circle',{cx:item.pixel[0],cy:item.pixel[1],r:stroke*1.7,stroke:'#172225',fill:color,'stroke-width':stroke*.55})
+}
+const verdict={real:'Real',duplicate:'Duplicate',false:'False positive'}
+const title=item=>'#'+item.number+' · '+item.label
+const state=item=>item.kept?'Retained automatically':'Filtered automatically'
+function inspect(item){
+ $('title').textContent=title(item)
+ const root=$('info')
+ root.replaceChildren()
+ scene(root,item,false)
+ add(root,'p',images[item.scene].title+' · '+verdict[item.verdict]+' · '+item.confidence)
+ add(root,'p',item.reason)
+ add(root,'p',state(item)+(item.rejection?' · '+item.rejection.replaceAll('-',' '):'')+' · '+item.views+' views','minor')
+ add(root,'p','Scan ID  '+item.objectId,'minor')
+ if(item.thingId)add(root,'p','Memory ID  '+item.thingId,'minor')
+ if(item.duplicateOf)add(root,'p','Overlaps  '+item.duplicateOf,'minor')
+ $('detail').showModal()
+}
+$('close').onclick=()=>$('detail').close()
+$('precision').textContent=(summary.precision*100).toFixed(1)+'%'
+$('evidence').textContent=(summary.real+summary.references)+' confirmed out of '+summary.kept+' tags'
+$('headline').textContent=entries.length+' proposals beyond the '+summary.references+' position references across '+Object.keys(images).length+' scenes.'
+let active='all'
+const tests={all:()=>true,real:o=>o.verdict==='real',duplicate:o=>o.verdict==='duplicate',false:o=>o.verdict==='false',
+ tentative:o=>o.confidence==='tentative',remaining:o=>o.kept&&o.verdict!=='real'}
+const names=['All','Real','Duplicates','False positives','Tentative','Remaining errors']
+for(const [key,im] of Object.entries(images))$('scene').add(new Option(im.title,key))
+$('scene').onchange=render
+function render(){
+ const rows=entries.filter(item=>!$('scene').value||item.scene===$('scene').value)
+ const shown=rows.filter(tests[active])
+ $('filters').replaceChildren()
+ Object.entries(tests).forEach(([key,test],i)=>{
+   const button=add($('filters'),'button',names[i]+' '+rows.filter(test).length)
+   button.setAttribute('aria-pressed',key===active)
+   button.onclick=()=>{active=key;render()}
+ })
+ $('count').textContent=shown.length+' shown · Select a tag to see the whole scene'
+ $('grid').replaceChildren()
+ for(const o of shown){
+  const card=add($('grid'),'button',null,'card')
+  scene(card,o,true)
+  const row=add(card,'div',null,'row')
+  add(row,'b',title(o))
+  add(row,'span',verdict[o.verdict],'tag '+o.verdict)
+  add(card,'span',images[o.scene].title,'minor')
+  add(card,'span',o.reason,'reason')
+  add(card,'span',state(o)+(o.confidence==='tentative'?' · Tentative':''),'bottom')
+  card.onclick=()=>inspect(o)
+ }
+}
+$('jump').onclick=()=>$('garden').scrollIntoView()
+for(const a of anchors){
+ const root=$('garden')
+ const svg=image(root,a.scene,[120,120,510,308])
+ for(const [point,label,color,x,y] of [[a.original,'Old reference','#ffd984',210,387],[a.corrected,'Corrected','#fff',420,185],[a.detected,'Scan','#71ffd4',540,374]]){
+   shape(svg,'path',{d:'M'+point.join(' ')+' L'+x+' '+y,stroke:'#0d1919','stroke-width':3})
+   shape(svg,'path',{d:'M'+point.join(' ')+' L'+x+' '+y,stroke:color,'stroke-width':1.4})
+   shape(svg,'circle',{cx:point[0],cy:point[1],r:2.4,fill:color,stroke:'#142622','stroke-width':1})
+   shape(svg,'rect',{x:x-58,y:y-14,width:116,height:28,rx:5,fill:'#122626'})
+   shape(svg,'text',{x,y:y+4,'text-anchor':'middle','font-size':13,fill:color}).textContent=label
+ }
+ const info=add(root,'div')
+ add(info,'small','REFERENCE CORRECTION')
+ add(info,'h2',images[a.scene].title+' · '+a.label)
+ add(info,'p','The original point lands on a tree. The new reference uses the four visible roof corners. Scan independently picks the center of the largest visible patch.')
+ add(info,'p','Compass error is '+(a.errorM*100).toFixed(1)+' cm against the corrected point. The limit remains 25 cm.','minor')
+}
+render()
+</script>

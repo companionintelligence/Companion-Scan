@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ScanKeystorePlugin.class);
         registerPlugin(ScanDeliveryPlugin.class);
         registerPlugin(ScanARPlugin.class);
+        registerPlugin(ScanLocalPlugin.class);
         registerPlugin(ScanExportPlugin.class);
         registerPlugin(ScanDictationPlugin.class);
         super.onCreate(savedInstanceState);
