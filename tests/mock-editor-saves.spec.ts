@@ -121,6 +121,30 @@ test.describe('an edit saves itself', () => {
     })
   }
 
+  test('Done closes a wrapping note in one press and a keyboard edit still saves on blur', async ({ page }) => {
+    const server = await homeThatKeeps(page)
+    await openSampleHome(page)
+    await openThingPanel(page, 'Sofa', { room: 'Living room' })
+    const field = page.locator('#edit-notes')
+    const done = page.locator('#edit-notes-done')
+    const note = 'A comfortable sofa next to the dining table. Add a second seat along the window.'
+    await page.locator('#thing-add-note').click()
+    await field.fill(note)
+    await done.click()
+    await expect(field).toBeHidden()
+    await expect.poll(() => server.posts.map(({ notes }) => notes)).toEqual([note])
+
+    await page.locator('#thing-add-note').click()
+    await expect(field).toHaveValue(note)
+    await field.fill('By the window.')
+    await field.press('Tab')
+    await expect.poll(() => server.posts.map(({ notes }) => notes)).toEqual([note, 'By the window.'])
+    await expect(done).toBeFocused()
+    await done.press('Enter')
+    await expect(field).toBeHidden()
+    expect(server.posts).toHaveLength(2)
+  })
+
   test('what can\'t be read stays as it was typed, is marked and isn\'t sent', async ({ page }) => {
     const server = await homeThatKeeps(page)
     await openSampleHome(page)
