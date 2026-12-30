@@ -224,7 +224,7 @@ test.describe('generic Android WebView', () => {
       await page.goto('/?ar=webxr&firstrun=1')
       await page.locator('.fp-first-room').getByRole('button', { name: 'Other ways to scan' }).click()
       await expect(page.locator('#home-pico-options')).toBeVisible()
-      await expect(page.locator('#home-way-tripod, #home-use-tripod')).toHaveCount(0)
+      await expect(page.locator('#home-way-tripod')).toHaveCount(0)
       await expect(page.locator('#home-tripod-kept')).toBeHidden()
       const way = page.locator('#home-way-' + kind)
       await expect(way).toContainText('Import ' + kind)

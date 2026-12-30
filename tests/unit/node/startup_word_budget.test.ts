@@ -67,16 +67,17 @@ test('every Home screen stays under the word budget, with the boot line counted'
   // copy changed on purpose, re-measure and update these literals, and say in
   // WORDS_BEFORE_CAMERA_MAX why the ceiling is still right.
   const browser = cases.find((c) => !c.shell)!
-  assert.equal(browser.words.total, 111, `the worst browser Home is now ${where(browser)} at ${browser.words.total} words, not 111`)
-  assert.equal(browser.words.withBootHelp, 123, 'with the twelve-word no-runtime line')
+  assert.equal(browser.words.total, 83, `the worst browser Home is now ${where(browser)} at ${browser.words.total} words, not 83`)
+  assert.equal(browser.words.withBootHelp, 97, 'with the fourteen-word boot line')
   const app = cases.find((c) => c.shell)!
-  assert.equal(app.words.total, 138, `the worst app Home is now ${where(app)} at ${app.words.total} words, not 138`)
-  assert.equal(app.words.withBootHelp, 150, 'with the twelve-word no-runtime line')
+  assert.equal(app.words.total, 110, `the worst app Home is now ${where(app)} at ${app.words.total} words, not 110`)
+  assert.equal(app.words.withBootHelp, 124, 'with the fourteen-word boot line')
   // The worst app screen is the iOS app whose address leads to something else: the Wrong server card, a scan waiting to
-  // be sent, Photo-real on this iPhone, the LiDAR switch on and the privacy link.
+  // be sent, Photo-real on this iPhone, the LiDAR switch on and the privacy link,
+  // on a phone that can't scan as you walk.
   assert.deepEqual(
     [app.state.problem, app.state.outbox, app.state.iphone, app.state.lidar, app.state.privacy, app.state.live],
-    ['wrong-server', true, true, 'on', true, true],
+    ['wrong-server', true, true, 'on', true, false],
   )
 })
 
@@ -108,27 +109,28 @@ test('A33: a server that has something wrong puts one card at the top of Home an
   }
 })
 
-test('A06b1: a phone that can\'t scan as you walk sets Whole home and Object apart under one reason, with Use a tripod', () => {
+test('A06b1: a phone that can\'t scan as you walk sets Space and Object apart under one reason', () => {
   const live = homeText(HOME_MOCK.state)
   const off = homeText({ ...HOME_MOCK.state, live: false })
   const apart = WAYS.filter((way) => way.live)
   assert.deepEqual(apart.map((way) => way.id), ['whole-home', 'object'])
   for (const way of apart) {
     assert.ok(off.includes(way.title), `${way.title} is still on the screen, set apart`)
+    if (!way.line) continue
     assert.ok(!off.includes(way.line), `${way.title}'s second line is not shown in the set-apart group`)
     assert.ok(live.includes(way.line))
   }
   assert.ok(off.includes(HOME_COPY.noLiveScanning))
-  assert.equal(off.at(-1), HOME_COPY.useTripod)
-  assert.equal(live.at(-1), HOME_COPY.scanRoom)
-  // The second lines go and the reason comes: 18 words out, 7 in.
+  assert.ok(off.includes(HOME_COPY.space) && !off.includes(HOME_COPY.scanRoom), 'Space keeps its name and loses its press')
+  assert.ok(live.includes(HOME_COPY.scanRoom))
+  // Object's second line and Scan a room go, and the reason comes: 6 words out, 7 in.
   const words = (texts: string[]) => texts.reduce((a, t) => a + countWords(t), 0)
-  assert.equal(words(live) - words(off), 11)
+  assert.equal(words(live) - words(off), -1)
   // The model leaves the set-apart rows' second lines out because the stylesheet does.
-  assert.match(read('public/styles/app.css'), /\.page-scan \.fp-ways-off \.fp-row :is\(\.fp-row-meta, \.fp-row-reason\) \{ display: none; \}/)
+  assert.match(read('public/styles/app.css'), /\.page-scan \.fp-ways-off \.fp-way-line \{ display: none; \}/)
 })
 
-test('a server that can\'t build rooms from Tripod, Video and Photos says so under Photos, in seven words', () => {
+test('a server that can\'t build rooms from Tripod, Video and Photos says so under the tiles, in seven words', () => {
   const yes = homeWords(HOME_MOCK.state, HOME_MOCK.device).total
   const no = homeWords({ ...HOME_MOCK.state, rebuilds: 'no' }, HOME_MOCK.device).total
   assert.equal(no - yes, 7)
@@ -278,5 +280,5 @@ test('the mock screen is the one the Playwright spec measures', () => {
   const mock = homeWords(HOME_MOCK.state, HOME_MOCK.device)
   assert.equal(mock.bootHelp, 0, 'a loaded engine gets no boot line')
   // Pinned so it cannot go stale in silence. If the copy changed on purpose, update it.
-  assert.equal(mock.total, 83, `the model now says ${mock.total} for the mock's Home, not 83`)
+  assert.equal(mock.total, 54, `the model now says ${mock.total} for the mock's Home, not 54`)
 })

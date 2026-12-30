@@ -69,8 +69,9 @@ test('Home says what A06 and A07 say', () => {
     lineUp: 'Line up',
     rooms: 'Rooms',
     ways: 'Ways to scan',
+    space: 'Space',
+    media: 'Media',
     scanRoom: 'Scan a room',
-    useTripod: 'Use a tripod',
     noLiveScanning: 'This phone can\'t scan as you walk',
     noLiveHere: 'Live scanning isn’t available here',
     needsHttps: 'Camera and AR need HTTPS. Ask for the https:// link.',
@@ -83,17 +84,17 @@ test('Home says what A06 and A07 say', () => {
   assert.equal(emptyPlanLabel('Home'), 'Home\'s plan, empty. Each room you scan joins this plan.')
 })
 
-test('the ways to scan are the design\'s, in its order, and only Whole home and Object need live scanning', () => {
+test('the ways to scan are the grid\'s, in its order, and only Whole home and Object need live scanning', () => {
   assert.deepEqual(WAYS.map((way) => [way.title, way.line]), [
-    ['Whole home', 'One walk through every room, saved as one plan.'],
-    ['Object', 'One thing in 3D, scanned as you circle it.'],
-    ['Tripod', 'The room\'s shape from 3 to 5 spots. No walking needed.'],
-    ['Video', 'The room\'s shape from a video.'],
-    ['Photos', 'The room\'s shape from 20 or more photos.'],
+    ['Whole home', ''],
+    ['Object', 'Circle one thing'],
+    ['Tripod control', '3 to 5 spots, no walking'],
+    ['Photos', ''],
+    ['Video', ''],
     ['Photo-real on this iPhone', 'Made on this iPhone. Nothing is sent.'],
   ])
   assert.deepEqual(WAYS.filter((way) => way.live).map((way) => way.id), ['whole-home', 'object'])
-  assert.deepEqual(WAYS.filter((way) => way.rebuilds).map((way) => way.id), ['tripod', 'video', 'photos'])
+  assert.deepEqual(WAYS.filter((way) => way.rebuilds).map((way) => way.id), ['tripod', 'photos', 'video'])
 })
 
 test('a place\'s line and a room\'s line are short sentences', () => {
@@ -546,6 +547,7 @@ function state(overrides: Partial<HomeState> = {}): HomeState {
 }
 
 const wayIds = (list: FakeElement) => list.querySelectorAll('[data-way]').map((row) => row.dataset['way'])
+const tileIds = (list: FakeElement) => list.querySelectorAll('[data-tile]').map((tile) => tile.dataset['tile'])
 
 test('A06: an empty place shows its dots and the ways to scan, and the banner only with no server', () => {
   const { home, byId, shown, text, container } = drawHome()
@@ -564,10 +566,13 @@ test('A06: an empty place shows its dots and the ways to scan, and the banner on
   assert.equal(shown(byId('home-look-around')), false, 'nothing to look around in')
   assert.equal(shown(byId('home-rooms')), false)
   assert.equal(text(byId('home-ways-heading')), 'Ways to scan')
-  assert.deepEqual(wayIds(byId('home-ways')), ['whole-home', 'object', 'tripod', 'video', 'photos', 'iphone'])
+  assert.deepEqual(tileIds(byId('home-ways')), ['space', 'object', 'tripod', 'media'])
+  assert.deepEqual(wayIds(byId('home-ways')), ['whole-home', 'object', 'tripod', 'photos', 'video'])
+  assert.deepEqual(wayIds(byId('home-more-ways')), ['iphone'], 'a way with no tile is a row above the grid')
   assert.equal(shown(byId('home-ways-off')), false)
   assert.equal(shown(byId('start-ar-btn')), true)
-  assert.equal(shown(byId('home-use-tripod')), false)
+  assert.ok(byId('start-ar-btn').classList.contains('is-lead'), 'Space is the tile to press first')
+  assert.equal(byId('home-way-tripod').classList.contains('is-lead'), false)
   assert.equal(text(byId('home-topbar').querySelector('button.fp-bar-btn')), 'Settings')
 
   home.update(state())
@@ -597,14 +602,16 @@ function doc(element: FakeElement | null) {
   return element?.isConnected ? element : null
 }
 
-test('A06b1: a phone that can\'t scan as you walk puts Tripod first and sets Whole home and Object apart', () => {
+test('A06b1: a phone that can\'t scan as you walk puts Tripod control first and sets Space and Object apart', () => {
   const ways: WayId[] = []
   const { home, byId, shown, text } = drawHome({ way: (id) => ways.push(id) })
   home.update(state({ live: false }))
-  assert.deepEqual(wayIds(byId('home-ways')), ['tripod', 'video', 'photos', 'iphone'])
+  assert.deepEqual(tileIds(byId('home-ways')), ['tripod', 'media'])
+  assert.deepEqual(wayIds(byId('home-ways')), ['tripod', 'photos', 'video'])
   const off = byId('home-ways-off')
   assert.ok(shown(off))
   assert.equal(off.getAttribute('role'), 'group')
+  assert.deepEqual(tileIds(off), ['space', 'object'])
   assert.deepEqual(wayIds(off), ['whole-home', 'object'])
   assert.equal(text(byId('home-ways-off-why')), 'This phone can\'t scan as you walk')
   for (const id of ['home-way-whole-home', 'home-way-object']) {
@@ -613,9 +620,8 @@ test('A06b1: a phone that can\'t scan as you walk puts Tripod first and sets Who
   }
   assert.deepEqual(ways, [], 'a way that can\'t run here does nothing')
   assert.equal(shown(byId('start-ar-btn')), false)
-  assert.equal(shown(byId('home-use-tripod')), true)
-  assert.equal(text(byId('home-use-tripod')), 'Use a tripod')
-  byId('home-use-tripod').click()
+  assert.ok(byId('home-way-tripod').classList.contains('is-lead'), 'Tripod control is the tile to press first')
+  byId('home-way-tripod').click()
   byId('home-way-video').click()
   assert.deepEqual(ways, ['tripod', 'video'])
 
@@ -644,7 +650,6 @@ test('on any headset Scan knows, Home says headset where it would say phone, and
     home.update(state({ live: false }))
     assert.equal(text(byId('home-ways-off-why')), headset ? 'Live tracking unavailable' : HOME_COPY.noLiveScanning, name)
     assert.equal(!!doc.getElementById('home-pico-options'), pico, name)
-    assert.equal(!!doc.getElementById('home-use-tripod'), !pico, name)
   }
 })
 
@@ -655,7 +660,6 @@ test('over a plain http link Home says the link is why, in the start screen\'s w
   home.update(state({ live: false }))
   assert.ok(shown(byId('home-ways-off')))
   assert.equal(text(byId('home-ways-off-why')), 'Camera and AR need HTTPS. Ask for the https:// link.')
-  assert.equal(text(byId('home-use-tripod')), 'Use a tripod')
   const insecure = probeVerdict({ secureContext: false, xr8Loaded: true, webxrApi: true, immersiveArAdvertised: true })
   assert.equal(HOME_COPY.needsHttps, insecure.detail, 'the words the start screen has for that page')
 
@@ -697,13 +701,13 @@ test('on a computer, Home with no live scanning says so in the words of the page
     Object.assign(doc.defaultView!, { navigator: { userAgent, maxTouchPoints } })
     home.update(state({ live: false }))
     assert.equal(text(byId('home-ways-off-why')), computer ? HOME_COPY.noLiveHere : HOME_COPY.noLiveScanning, name)
-    // What a phone whose walk failed gets: Tripod, Video and Photos first, Whole home and Object set apart and Use a tripod pinned.
-    assert.deepEqual(wayIds(byId('home-ways')), ['tripod', 'video', 'photos', 'iphone'], name)
+    // What a phone whose walk failed gets: Tripod control and Media first, Space and Object set apart.
+    assert.deepEqual(wayIds(byId('home-ways')), ['tripod', 'photos', 'video'], name)
     assert.deepEqual(wayIds(byId('home-ways-off')), ['whole-home', 'object'], name)
     for (const id of ['home-way-whole-home', 'home-way-object']) byId(id).click()
     assert.deepEqual(ways, [], name)
     assert.equal(shown(byId('start-ar-btn')), false, name)
-    assert.equal(shown(byId('home-use-tripod')), true, name)
+    assert.ok(byId('home-way-tripod').classList.contains('is-lead'), name)
     // While live scanning is on the table, the heading is not drawn.
     home.update(state({ live: true }))
     assert.equal(shown(byId('home-ways-off')), false, name)
@@ -711,15 +715,14 @@ test('on a computer, Home with no live scanning says so in the words of the page
   }
 })
 
-test('a server that can\'t build rooms from Tripod, Video and Photos says so under Photos', () => {
-  const { home, byId, text } = drawHome()
+test('a server that can\'t build rooms from Tripod, Video and Photos says so under the tiles', () => {
+  const { home, byId, shown, text } = drawHome()
   home.update(state({ rebuilds: 'no' }))
-  const line = byId('home-way-photos').querySelector('.fp-way-rebuild')
-  assert.equal(text(line), 'beta-red can\'t build rooms from these yet.')
-  home.update(state({ rebuilds: 'no' }))
-  assert.equal(byId('home-way-photos').querySelectorAll('.fp-way-rebuild').length, 1, 'drawn once')
+  assert.equal(shown(byId('home-ways-rebuild')), true)
+  assert.equal(text(byId('home-ways-rebuild')), 'beta-red can\'t build rooms from these yet.')
   home.update(state({ rebuilds: 'yes' }))
-  assert.equal(byId('home-way-photos').querySelector('.fp-way-rebuild'), null)
+  assert.equal(shown(byId('home-ways-rebuild')), false)
+  assert.equal(text(byId('home-ways-rebuild')), '')
 })
 
 function room(overrides: Partial<HomeRoom> & Pick<HomeRoom, 'id'>): HomeRoom {

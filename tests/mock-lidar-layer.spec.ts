@@ -4,9 +4,8 @@
  * The node tests hold the layer in pieces: the setting (lidar_layer_setting.test.ts), the cloud, the file the exporter writes, the
  * editor's Depth layer. This holds the pieces together in one page, the way a person meets them:
  *
- *   - The start screen's switch is offered only where the plugin says it has a LiDAR scanner, and is off until it is turned on.
- *   - A session asks the plugin for LiDAR, and listens for it, only with the switch on. With it off the session is the one the app
- *     has always started: no `lidar` in start()'s options, no listener, nothing sent.
+ *   - The start screen's switch is offered only where the plugin says it has a LiDAR scanner, and is on until it is turned off.
+ *   - A session asks the plugin for LiDAR, and listens for it, only with the switch on. With it off the session is the plain one: no `lidar` in start()'s options, no listener, nothing sent.
  *   - With it on, the batches the plugin sends are kept, the Stop question says how many, and the model that is saved carries them
  *     as the `lidar-points` group.
  *   - The switch is a touch target with room around it at an iPhone's size and at the sizes of the iPad Pros. The iOS app is
@@ -290,7 +289,7 @@ test.describe('the LiDAR layer in a page', () => {
   test.use({ serviceWorkers: 'block' })
 
   test.describe('the start screen switch', () => {
-    test('is offered where the plugin has a LiDAR scanner, off until turned on, and keeps the choice', async ({ page }) => {
+    test('is offered where the plugin has a LiDAR scanner, on until turned off, and keeps the choice', async ({ page }) => {
       await installFakeIosScanAR(page, true)
       await page.goto('/?ar=native&mock=xr8')
 
@@ -300,27 +299,27 @@ test.describe('the LiDAR layer in a page', () => {
       await expect(row).toBeVisible({ timeout: 30_000 })
       await expect(button).toHaveAttribute('role', 'switch')
       await expect(button).toContainText('LiDAR depth points')
-      await expect(button).toHaveAttribute('aria-checked', 'false')
-      await expect(button.locator('.start-lidar-state')).toHaveText('Off')
-      // Off, nothing is said of what is kept; the note is still the switch's description for a screen reader.
-      await expect(note).toBeHidden()
-      await expect(button).toHaveAttribute('aria-describedby', 'lidar-layer-note')
-      expect(await page.evaluate((key) => localStorage.getItem(key), LIDAR_LAYER_KEY), 'nothing is stored until a choice is made').toBeNull()
-
-      await button.click()
       await expect(button).toHaveAttribute('aria-checked', 'true')
       await expect(button.locator('.start-lidar-state')).toHaveText('On')
       await expect(note).toBeVisible()
       await expect(note).toHaveText('Saved in the 3D model, in colour.')
-      expect(await page.evaluate((key) => localStorage.getItem(key), LIDAR_LAYER_KEY)).toBe('on')
+      await expect(button).toHaveAttribute('aria-describedby', 'lidar-layer-note')
+      expect(await page.evaluate((key) => localStorage.getItem(key), LIDAR_LAYER_KEY), 'nothing is stored until a choice is made').toBeNull()
 
-      // The choice is the person's across visits, and turning it off is as plain as turning it on.
-      await page.reload()
-      await expect(page.locator('#lidar-layer-btn')).toHaveAttribute('aria-checked', 'true', { timeout: 30_000 })
-      await page.locator('#lidar-layer-btn').click()
-      await expect(page.locator('#lidar-layer-btn')).toHaveAttribute('aria-checked', 'false')
-      await expect(page.locator('#lidar-layer-note')).toBeHidden()
+      await button.click()
+      await expect(button).toHaveAttribute('aria-checked', 'false')
+      await expect(button.locator('.start-lidar-state')).toHaveText('Off')
+      // Off, nothing is said of what is kept.
+      await expect(note).toBeHidden()
       expect(await page.evaluate((key) => localStorage.getItem(key), LIDAR_LAYER_KEY)).toBe('off')
+
+      // The choice is the person's across visits, and turning it back on is as plain as turning it off.
+      await page.reload()
+      await expect(page.locator('#lidar-layer-btn')).toHaveAttribute('aria-checked', 'false', { timeout: 30_000 })
+      await page.locator('#lidar-layer-btn').click()
+      await expect(page.locator('#lidar-layer-btn')).toHaveAttribute('aria-checked', 'true')
+      await expect(page.locator('#lidar-layer-note')).toBeVisible()
+      expect(await page.evaluate((key) => localStorage.getItem(key), LIDAR_LAYER_KEY)).toBe('on')
     })
 
     for (const [name, answer] of [
@@ -346,6 +345,7 @@ test.describe('the LiDAR layer in a page', () => {
 
   test('with the switch off, the session asks for no LiDAR, and the saved model has none', async ({ page }) => {
     await installFakeIosScanAR(page, true)
+    await page.addInitScript((key) => localStorage.setItem(key, 'off'), LIDAR_LAYER_KEY)
     const uploads = await captureUploads(page)
     await startArScan(page, { url: '/?ar=native&mock=xr8' })
     await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
@@ -451,8 +451,7 @@ test.describe('the LiDAR layer in a page', () => {
         const row = page.locator('#lidar-layer-row')
         const button = page.locator('#lidar-layer-btn')
         await expect(row).toBeVisible({ timeout: 30_000 })
-        // Turned on, so the note is in the layout too: the row at its tallest.
-        await button.tap()
+        // On, so the note is in the layout too: the row at its tallest.
         await expect(button).toHaveAttribute('aria-checked', 'true')
         await expect(page.locator('#lidar-layer-note')).toBeVisible()
         await row.scrollIntoViewIfNeeded()
