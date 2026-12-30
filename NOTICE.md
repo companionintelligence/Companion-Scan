@@ -111,7 +111,9 @@ Not everything here is under a permissive licence. These are the exceptions:
   service for the app yet (`mobile/README.md` lists the privacy policy among what is not done),
   so writing that into them is the owner's to do.
 
-  Only the Android app includes ARCore. The iOS app's `ScanAR` plugin uses Apple's ARKit,
+  The separate [Android XR Home Space preview](android-xr/scanner/README.md#check-the-home-space-preview)
+  includes ARCore 1.56.0. Home links the Google disclosure and Settings opens its packaged terms.
+  The iOS app's `ScanAR` plugin uses Apple's ARKit,
   and the desktop app has no AR capture.
 
 - **Meta Spatial SDK (Quest app)**: the `com.meta.spatial` libraries, version 0.15.0

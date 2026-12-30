@@ -39,3 +39,22 @@ Use JDK 21 and Android SDK platform 36. Run from `android-xr/` for the arm64 puc
 The APK is `scanner/build/outputs/apk/debug/scanner-debug.apk`. Check the launcher label **Companion Scan** and ID `com.companionintelligence.scan.aura`. This is a debug build. For a cable-only test, run a local Scan server on port 18719 with its own private data directory. Forward only that port on the intended puck with `adb -s "$PUCK" reverse tcp:18719 tcp:18719`. Choose **Settings → Use Mac over USB**. Only that loopback origin permits HTTP. Other servers use HTTPS. Remove the forward with `adb -s "$PUCK" reverse --remove tcp:18719` after testing.
 
 [Capture tests](src/test/java/com/companionintelligence/scan/aura/WalkJournalTest.kt) exercise the recording boundary. [Local storage tests](src/test/java/com/companionintelligence/scan/aura/WalkStoreTest.kt) exercise partial walks. [Transfer tests](src/test/java/com/companionintelligence/scan/aura/AuraServerTest.kt) cover upload receipts and account continuity. [Sign-in](src/test/java/com/companionintelligence/scan/aura/AuraQrTest.kt), [photo questions](src/test/java/com/companionintelligence/scan/aura/AskPhotoTest.kt) and [job status](src/test/java/com/companionintelligence/scan/aura/AuraSolveTest.kt) have separate checks. For a hardware result, record the actual photo count, any tracking interruptions, save confirmation and job outcome separately.
+
+## Check the Home Space preview
+
+Open **Settings → About → Third-party notices** to read the notices offline. Home links the Google privacy policy, terms and Play Services for AR. The [manual Android XR job](../../.github/workflows/quest-build.yml) compares the [release lock](gradle.lockfile) with Gradle and [checks the packaged notices](../../tests/unit/node/aura_notices.test.ts) in the scanner APK. The diagnostic probe remains a separate app.
+
+[ScannerNotices](build.gradle.kts) generates the asset from the reviewed release dependencies for both variants. The 68 runtime coordinates exclude the three Kotlin BOMs. The [ARCore SDK](https://dl.google.com/dl/android/maven2/com/google/ar/core/1.56.0/core-1.56.0.pom) carries the ARCore Additional Terms of Service. The other 67, including the [Impress binary](https://dl.google.com/dl/android/maven2/com/google/ar/impress/1.0.0/impress-1.0.0.pom), declare Apache 2.0 in their Maven metadata or parent POM.
+
+When dependencies change, regenerate the lock in `android-xr/` with `./gradlew :scanner:dependencies --configuration releaseRuntimeClasspath --write-locks`. Review the changed POMs, inherited licences and any notices in the JARs or AARs. Adjust the text and tests if needed before updating the reviewed fingerprint. The fingerprint covers the sorted non-BOM coordinates joined by one newline with no final newline. It does not verify the library binaries.
+
+For a local release rehearsal, use Node from `.node-version` and run from the repo root.
+
+```sh
+(cd android-xr && ./gradlew :scanner:testDebugUnitTest :scanner:assembleRelease)
+apk=android-xr/scanner/build/outputs/apk/release/scanner-release-unsigned.apk
+unzip -p "$apk" assets/THIRD-PARTY-NOTICES.txt > android-xr/scanner/build/packaged-notices.txt
+AURA_NOTICES_FILE=android-xr/scanner/build/packaged-notices.txt node --test tests/unit/node/aura_notices.test.ts
+```
+
+The release APK is an unsigned preview. The job does not sign for distribution, install on a device or submit to a store.
