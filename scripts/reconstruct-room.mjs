@@ -398,7 +398,7 @@ const summary = {
   planePatchAreaM2: patches.reduce((sum, f) => sum + f.area, 0),
   pairedEstimateFraction: pairArea / (faces.reduce((sum, f) => sum + f.area, 0) || 1),
   points: (points?.cloud.length ?? 0) / 3,
-  ...(fused ? { fusedDepth: { frames: fused.frames, triangles: fused.faces.length / 3, voxelM: .04, truncationM: .14 } } : {}),
+  ...(fused ? { fusedDepth: { frames: fused.frames, triangles: fused.faces.length / 3, voxelM: fused.voxelM, truncationM: fused.truncationM } } : {}),
   pointSource: solved.length ? kind + ' (relative scale)' : kind,
   photo,
   estimated,

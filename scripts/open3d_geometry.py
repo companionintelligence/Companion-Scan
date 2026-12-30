@@ -112,12 +112,20 @@ def read_xyz(name):
     return np.fromfile(name + '.f32', dtype='<f4').reshape(-1, 3).astype(float)
 
 
-VOXEL_M = .04
+FINE_M = .032
+COARSE_M = .04
 TRUNC_M = .14
-BLOCK_M = 16 * VOXEL_M
+MAX_FACES = 500000
+# Two triangles per sample cell on a plane, scaled by the finer grid area.
+# This estimate can only skip the fine attempt. Always enforce the real caps.
+MAX_FINE_SAMPLES = int(MAX_FACES / (2 * (COARSE_M / FINE_M)**2))
 
 
-def reserve_blocks(blocks, depth, pose, fx, fy, cx, cy):
+class SurfaceBudget(ValueError):
+    """A smaller grid may fit. Never retry invalid input or a runtime failure."""
+
+
+def reserve_blocks(blocks, depth, pose, fx, fy, cx, cy, voxel_m=COARSE_M):
     """Bound allocation before integration. Each sampled point can touch up
     to eight 16³ voxel blocks. Include a small margin for float conversion."""
     step = depth[::4, ::4]
@@ -125,16 +133,17 @@ def reserve_blocks(blocks, depth, pose, fx, fy, cx, cy):
     z = step[y, x] * .001
     rays = np.column_stack([(4*x + .5-cx)*z/fx, -(4*y + .5-cy)*z/fy, -z])
     points = apply(rays, pose)
+    block_m = 16 * voxel_m
     margin = TRUNC_M + .001
-    lower = np.floor((points-margin)/BLOCK_M).astype(np.int64)
-    upper = np.floor((points+margin)/BLOCK_M).astype(np.int64)
+    lower = np.floor((points-margin)/block_m).astype(np.int64)
+    upper = np.floor((points+margin)/block_m).astype(np.int64)
     # Intrinsic and pose bounds keep the axis spans below 512 blocks.
     for i in range(8):
         side = [bool(i & bit) for bit in (1, 2, 4)]
         keys = np.where(side, upper, lower) @ [1, 512, 512**2]
         blocks.update(np.unique(keys).tolist())
         if len(blocks) > 2500:
-            raise ValueError("TSDF volume budget")
+            raise SurfaceBudget("TSDF volume budget")
 
 
 def fuse(folder):
@@ -143,8 +152,23 @@ def fuse(folder):
     frames = json.loads((folder/'frames.json').read_text())
     if not 2 <= len(frames) <= 48:
         raise ValueError("Invalid frame count")
+    ref = np.fromfile(folder/'observed.f32', dtype='<f4').reshape(-1, 3)
+    if not 100 <= len(ref) <= 4000000:
+        raise ValueError("Mesh budget")
+    support = cKDTree(ref)
+    if len(ref) <= MAX_FINE_SAMPLES:
+        try:
+            integrate(folder, frames, support, FINE_M)
+            return
+        except SurfaceBudget:
+            # Release the finer volume and its arrays before allocating again.
+            pass
+    integrate(folder, frames, support, COARSE_M)
+
+
+def integrate(folder, frames, support, voxel_m):
     volume = o3d.pipelines.integration.ScalableTSDFVolume(
-        voxel_length=VOXEL_M, sdf_trunc=TRUNC_M,
+        voxel_length=voxel_m, sdf_trunc=TRUNC_M,
         color_type=o3d.pipelines.integration.TSDFVolumeColorType.NoColor,
         depth_sampling_stride=4)
     blocks = set()
@@ -165,25 +189,25 @@ def fuse(folder):
         depth = np.fromfile(folder/f'{i}.u16', dtype='<u2').reshape(h, w)
         if depth.max() > 6000 or np.linalg.det(pose[:3,:3]) < .999:
             raise ValueError("Invalid volume input")
-        reserve_blocks(blocks, depth, pose, fx, fy, cx, cy)
+        reserve_blocks(blocks, depth, pose, fx, fy, cx, cy, voxel_m)
         rgbd = o3d.geometry.RGBDImage.create_from_color_and_depth(
             o3d.geometry.Image(np.zeros((h, w, 3), dtype=np.uint8)),
             o3d.geometry.Image(depth), depth_scale=1000., depth_trunc=6.)
         volume.integrate(rgbd, k, extrinsic)
     surface = volume.extract_triangle_mesh()
     v = np.asarray(surface.vertices)
-    ref = np.fromfile(folder/'observed.f32', dtype='<f4').reshape(-1, 3)
-    if len(v) > 750000 or len(ref) < 100 or len(ref) > 4000000:
-        raise ValueError("Mesh budget")
-    distance, ids = cKDTree(ref).query(v)
+    if len(v) > 750000:
+        raise SurfaceBudget("Mesh budget")
+    distance, ids = support.query(v)
     faces = np.asarray(surface.triangles)
     faces = faces[(distance[faces] <= .055).all(axis=1)]
-    if not 20 <= len(faces) <= 500000:
-        raise ValueError("Insufficient or excessive supported surface")
+    if not 20 <= len(faces) <= MAX_FACES:
+        raise SurfaceBudget("Supported surface outside face budget")
     used, inverse = np.unique(faces.ravel(), return_inverse=True)
     v[used].astype('<f4').tofile(folder/'vertices.f32')
     ids[used].astype('<u4').tofile(folder/'colors.u32')
     inverse.astype('<u4').tofile(folder/'faces.u32')
+    (folder/'fusion.json').write_text(json.dumps(dict(voxelM=voxel_m, truncationM=TRUNC_M)))
 
 
 if __name__ == '__main__':

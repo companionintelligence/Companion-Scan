@@ -52,6 +52,10 @@ export async function fuseSurface(python: string, session: string, records: Keyf
       if (!size || size > max || size % 4) throw Error('Invalid geometry size')
       return Uint8Array.from(await readFile(path)).buffer
     }
+    const metadata = join(dir, 'fusion.json')
+    if ((await stat(metadata)).size > 256) throw Error('Invalid geometry metadata size')
+    const { voxelM, truncationM }: { voxelM?: unknown, truncationM?: unknown } = JSON.parse(await readFile(metadata, 'utf8'))
+    if ((voxelM !== .032 && voxelM !== .04) || truncationM !== .14) throw Error('Invalid geometry resolution')
     const positions = new Float32Array(await bytes('vertices.f32', 750000 * 12))
     const ids = new Uint32Array(await bytes('colors.u32', 750000 * 4))
     const faces = new Uint32Array(await bytes('faces.u32', 500000 * 12))
@@ -59,6 +63,6 @@ export async function fuseSurface(python: string, session: string, records: Keyf
       || faces.some(i => i >= ids.length) || ids.some(i => 3 * i >= cloud.colors.length)) throw Error('Invalid geometry')
     const colors = new Float32Array(positions.length)
     for (let i = 0; i < ids.length; i++) colors.set(cloud.colors.subarray(ids[i]*3, ids[i]*3+3), 3*i)
-    return { positions, colors, faces, frames: rows.length }
+    return { positions, colors, faces, frames: rows.length, voxelM, truncationM }
   }, workspace)
 }

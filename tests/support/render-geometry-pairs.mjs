@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { Matrix4, Quaternion, Vector3 } from 'three'
 import { captureRow, openRoomRenderer, pathFor } from './render-continuous-walk.mjs'
+import { captureViews } from './geometry-views.mjs'
 import { registeredDepth } from './guided-confirmation.mjs'
 
 const [rooms, out, mode] = process.argv.slice(2)
@@ -18,19 +19,7 @@ for (const entry of await readdir(rooms, { withFileTypes: true })) {
     const dest = join(dir, name)
     await mkdir(dest, { recursive: true })
     const records = []
-    // Optional return sweeps. Keep the first 18 frames and the entire unseen
-    // scoring set identical. Turn down then up every 30 degrees on the walk.
-    const extra = mode === '--tilt' && name !== 'holdout'
-    for (let index = 0; index < (extra ? 42 : 18); index++) {
-      const sample = index < 18 ? 10 * index : 15 * ((index - 18) % 12)
-      const camera = { ...cameras[6 + sample + offset * 3] }
-      if (index >= 18) {
-        const turn = -2 * Math.PI * (sample + offset * 3) / 180
-        const m = new Matrix4().makeRotationY(turn)
-          .multiply(new Matrix4().makeRotationX(index < 30 ? -.95 : .95))
-          .setPosition(new Vector3(...camera.position)).transpose().elements
-        camera.transform = [0,4,8,12].map(i => m.slice(i,i+4))
-      }
+    for (const [index, camera] of captureViews(cameras, offset, mode).entries()) {
       const { bytes, depth, mask } = await render(camera)
       const matrix = new Matrix4().fromArray(camera.transform.flat()).transpose()
       const position = new Vector3().setFromMatrixPosition(matrix)
@@ -47,5 +36,5 @@ for (const entry of await readdir(rooms, { withFileTypes: true })) {
     }
     await write(join(dest, 'keyframes.jsonl'), records.join('\n') + '\n')
   }
-  console.log(entry.name, mode === '--tilt' ? 102 : 54, 'RGB-D views')
+  console.log(entry.name, mode === '--return' ? 114 : mode === '--tilt' ? 102 : 54, 'RGB-D views')
 }
