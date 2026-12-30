@@ -153,7 +153,7 @@ test('reconstruction waits for the right job, opens its saved file and keeps it 
 
 // A small glTF with four layers. Synthetic positions deliberately change
 // frame and centre so the timeline tests do not need an installed tracker.
-function trackedRoom(status = 'completed') {
+function trackedRoom(status = 'completed', depthOnly = false) {
   const end = 20 + cloud.readUInt32LE(12)
   const gltf = JSON.parse(cloud.subarray(20, end).toString())
   const anchor = {
@@ -187,12 +187,12 @@ function trackedRoom(status = 'completed') {
     },
   )
   gltf.nodes.push({ mesh: 1 })
-  gltf.scenes.push({ nodes: [1] }, { nodes: [2, 3] }, { nodes: [4], extras: { derived: 'open3d-tsdf-v1' } })
-  gltf.scene = 1
+  gltf.scenes.push({ nodes: depthOnly ? [] : [1] }, { nodes: [2, 3] }, { nodes: [4], extras: { derived: 'open3d-tsdf-v1' } })
+  gltf.scene = depthOnly ? 0 : 1
   gltf.extras = {
     roomReconstruction: {
       version: 1,
-      source: 'mesh',
+      source: depthOnly ? 'points' : 'mesh',
       tracking: {
         source: 'WildTrack3D',
         version: 1,
@@ -224,6 +224,20 @@ function trackedRoom(status = 'completed') {
   buffer.writeUInt32LE(padded.length, 12)
   return { ...file, buffer }
 }
+test('measured depth-only rooms open fused depth with the ceiling off and respect a manual change', async ({ page }) => {
+  await page.goto('/explore.html?local=1')
+  await page.locator('#file').setInputFiles(trackedRoom('completed', true))
+  const layers = page.locator('#layers')
+  await layers.getByText('Fused depth').click()
+  await expect(page.locator('#hint')).toContainText('Surface estimated')
+  const roof = page.getByRole('button', { name: 'Hide ceiling' })
+  await expect(roof).toHaveAttribute('aria-pressed', 'true')
+  await roof.click()
+  await layers.getByText('Point cloud').click()
+  await layers.getByText('Fused depth').click()
+  await expect(roof).toHaveAttribute('aria-pressed', 'false')
+})
+
 test('ceiling selection reveals the roof, follows layer switches and restores cutaway on clear', async ({
   page,
 }) => {
