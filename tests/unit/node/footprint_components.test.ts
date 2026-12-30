@@ -10,7 +10,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { LUCIDE_STROKE } from '../../../src/ui/icons.ts'
-import { createBackStack, handleBackButton, type BackStack } from '../../../src/ui/fp/back-stack.ts'
+import { createBackStack, handleBackButton, type BackStack, type CloseReason } from '../../../src/ui/fp/back-stack.ts'
 import { fpButton, setButtonBusy, setButtonUnavailable } from '../../../src/ui/fp/button.ts'
 import { fpChip, fpChips, setChipSelected } from '../../../src/ui/fp/chip.ts'
 import { confirmSheet } from '../../../src/ui/fp/confirm.ts'
@@ -18,6 +18,7 @@ import { iconEl } from '../../../src/ui/fp/dom.ts'
 import { fpField, setFieldError } from '../../../src/ui/fp/field.ts'
 import { fpMark } from '../../../src/ui/fp/mark.ts'
 import { fpEmpty, fpErrorCard, fpPrimer } from '../../../src/ui/fp/notices.ts'
+import { openPage } from '../../../src/ui/fp/page.ts'
 import { fpPill } from '../../../src/ui/fp/pill.ts'
 import { fpList, fpRow } from '../../../src/ui/fp/row.ts'
 import { fpSegmented } from '../../../src/ui/fp/segmented.ts'
@@ -364,7 +365,7 @@ test('a field is labelled and described, and an error goes first in its descript
 })
 
 test('the segmented control is a radio group: one Tab stop, arrows move the choice and skip what isn\'t there', () => {
-  const { doc } = page()
+  const { fakeDoc, doc } = page()
   const chosen: number[] = []
   const group = fake(fpSegmented(doc, {
     label: 'Show',
@@ -372,6 +373,8 @@ test('the segmented control is a radio group: one Tab stop, arrows move the choi
     selected: 0,
     onChange: (index) => chosen.push(index),
   }))
+  // On the page, as a browser only moves focus to what is on it.
+  fakeDoc.body.append(group)
   const items = group.children
   const checked = () => items.map((item) => item.getAttribute('aria-checked'))
   const stops = () => items.map((item) => item.tabIndex)
@@ -703,6 +706,23 @@ test('the toast\'s clock stops while it is touched or focused, and runs on with 
   assert.equal(toast.isConnected, false)
 })
 
+test('a toast for something still going on has no clock, and goes when it is taken away or its action is pressed', () => {
+  const p = page()
+  const clock = new FakeClock()
+  let stopped = 0
+  const preparing = { message: 'Preparing file…', stays: true, action: { label: 'Cancel', run: () => { stopped += 1 } } }
+  const first = showToast(p.doc, preparing, toastClock(clock))
+  for (const type of ['pointerdown', 'pointerup', 'focusin', 'focusout']) fake(first.element).dispatchEvent(new FakeEvent(type))
+  clock.tick(60 * 60_000)
+  assert.ok(first.element.isConnected)
+  first.dismiss()
+  assert.equal(first.element.isConnected, false)
+  assert.equal(stopped, 0)
+  const second = fake(showToast(p.doc, preparing, toastClock(clock)).element)
+  second.querySelector('button')!.click()
+  assert.deepEqual([second.isConnected, stopped], [false, 1])
+})
+
 test('one toast at a time: a new one replaces the one showing', () => {
   const p = page()
   const clock = new FakeClock()
@@ -712,6 +732,94 @@ test('one toast at a time: a new one replaces the one showing', () => {
   assert.ok(second.isConnected)
   assert.equal(p.fakeDoc.querySelectorAll('.fp-toast').length, 1)
   assert.equal(clock.pending, 1)
+})
+
+test('over an open sheet the toast is inside it, so its Undo takes the tap and it goes back to the page when the sheet closes', () => {
+  const p = page()
+  const clock = p.clock
+  const { sheet, dialog } = openTestSheet(p)
+  let undone = 0
+  const gone: boolean[] = []
+  const handle = showToast(p.doc, {
+    message: 'Lamp removed.', icon: 'trash-2', action: { label: 'Undo', run: () => { undone += 1 } }, onDismiss: (acted) => gone.push(acted),
+  }, toastClock(clock))
+  const toast = fake(handle.element)
+  // A modal dialog makes everything outside it inert: a toast in the page's live region would be drawn but not tapped.
+  assert.equal(toast.closest('dialog'), dialog)
+  assert.equal(attr(toast.parentNode, 'role'), 'status')
+  assert.equal(attr(toast.parentNode, 'aria-live'), 'polite')
+  assert.ok(toast.popoverShown, 'still in the top layer')
+  clock.tick(3000)
+  sheet.close()
+  // While the sheet slides away it is still the modal dialog. The toast stays in it.
+  assert.equal(toast.closest('dialog'), dialog)
+  clock.tick(SHEET_LEAVE_MS)
+  assert.equal(dialog.isConnected, false)
+  assert.ok(toast.isConnected, 'the toast outlives its sheet')
+  assert.equal(toast.closest('dialog'), null)
+  assert.equal(toast.parentNode?.parentNode, p.fakeDoc.body)
+  assert.ok(toast.popoverShown)
+  assert.equal(p.fakeDoc.querySelectorAll('.fp-toast-host').length, 1)
+  assert.deepEqual(gone, [])
+  toast.querySelector('button')!.click()
+  assert.equal(undone, 1)
+  assert.deepEqual(gone, [true])
+})
+
+test('a toast over two open sheets goes in the top one, then the one under it and leaves no empty live region', () => {
+  const p = page()
+  const under = openTestSheet(p)
+  const over = openTestSheet(p, { title: 'Rename' })
+  const handle = showToast(p.doc, { message: 'Cabinet removed.' }, toastClock(p.clock))
+  const toast = fake(handle.element)
+  assert.equal(toast.closest('dialog'), over.dialog)
+  over.sheet.close()
+  p.clock.tick(SHEET_LEAVE_MS)
+  assert.equal(toast.closest('dialog'), under.dialog)
+  handle.dismiss()
+  assert.equal(p.fakeDoc.querySelectorAll('.fp-toast-host').length, 0)
+  under.sheet.close()
+  p.clock.tick(SHEET_LEAVE_MS)
+  assert.equal(p.fakeDoc.querySelectorAll('.fp-toast-host').length, 0)
+})
+
+test('a focused toast that moves with its closing sheet runs its clock again once focus has gone', () => {
+  const p = page()
+  const { opener, sheet } = openTestSheet(p)
+  const gone: boolean[] = []
+  const handle = showToast(p.doc, {
+    message: 'Lamp removed.', action: { label: 'Undo', run: () => {} }, onDismiss: (acted) => gone.push(acted),
+  }, toastClock(p.clock))
+  const toast = fake(handle.element)
+  p.clock.tick(3000)
+  toast.querySelector('button')!.focus()
+  // Nothing to give focus back to, so it leaves with the toast and no focusout, as in Firefox.
+  opener.remove()
+  sheet.close()
+  p.clock.tick(SHEET_LEAVE_MS)
+  assert.ok(toast.isConnected)
+  assert.notEqual(p.fakeDoc.activeElement, toast.querySelector('button'))
+  p.clock.tick(TOAST_WITH_ACTION_MS - 3000 - 1)
+  assert.ok(toast.isConnected)
+  p.clock.tick(1)
+  assert.equal(toast.isConnected, false)
+  assert.deepEqual(gone, [false])
+})
+
+test('a toast that moves after its sheet closes stays on screen when the block it sat above has gone', () => {
+  const p = page()
+  const panel = p.doc.createElement('div')
+  fake(panel).rect = { top: 760, left: 0, width: 411, height: 200 }
+  p.doc.body.append(panel)
+  const { sheet } = openTestSheet(p)
+  const toast = fake(showToast(p.doc, { message: 'Storage nearly full', kind: 'warn', above: panel }, toastClock(p.clock)).element)
+  assert.equal(toast.style.getPropertyValue('--fp-toast-over'), '200px')
+  // Leaving the camera hides its panel as the sheet over it closes. Measured now it would put the toast above the window.
+  fake(panel).rect = null
+  sheet.close()
+  p.clock.tick(SHEET_LEAVE_MS)
+  assert.equal(toast.closest('dialog'), null)
+  assert.equal(toast.style.getPropertyValue('--fp-toast-over'), '', 'the bottom inset')
 })
 
 test('a toast sits 12 px above the open sheet\'s pinned actions, or the page\'s pinned block', () => {
@@ -933,6 +1041,67 @@ test('the question a layer asks can itself be a layer: Leave this scan? over the
   assert.equal(camera.open, false)
   assert.equal(p.history.depth, 0)
   assert.equal(p.stack.depth, 0)
+})
+
+// A page whose Back opens what it came from (Ask an AI opens Share again) must not do it when the editor clears its sheets.
+test('a layer is told whether a Back closed it or something else did', async () => {
+  const p = page()
+  const closed: string[] = []
+  const open = (name: string) => p.stack.push({ close: (reason: CloseReason) => closed.push(`${name} ${reason}`) })
+  const share = open('share')
+  open('code')
+  p.stack.back()
+  p.history.flush()
+  open('links')
+  share.dismiss()
+  p.history.flush()
+  assert.deepEqual(closed, ['code back', 'links closed', 'share closed'], 'Back, then a lower layer\'s Close under another')
+
+  closed.length = 0
+  open('share')
+  const ask = open('ask')
+  open('send')
+  ask.dismiss('back')
+  p.history.flush()
+  assert.deepEqual(closed, ['send closed', 'ask back'], 'a layer\'s own Back is a Back for it alone')
+
+  closed.length = 0
+  open('ask')
+  open('send')
+  p.history.go(-2)
+  p.history.flush()
+  assert.deepEqual(closed, ['send closed', 'ask back'], 'Back past two layers goes back from the lower one')
+
+  closed.length = 0
+  open('ask')
+  const cleared = p.stack.clear()
+  p.history.flush()
+  await cleared
+  assert.deepEqual(closed, ['ask closed', 'share closed'], 'clear is no Back')
+})
+
+test('a page tells its onClose whether its Back closed it', () => {
+  const p = page()
+  const reasons: CloseReason[] = []
+  const heading = () => p.doc.createElement('h1')
+  const open = () => {
+    const title = heading()
+    return openPage(p.doc, { heading: title, body: [title], back: { label: 'Share' }, onClose: (reason) => reasons.push(reason) }, p.stack)
+  }
+  const first = open()
+  click(fake(first.element).querySelector('.fp-bar-btn.is-back'))
+  p.history.flush()
+  open()
+  p.stack.back()
+  p.history.flush()
+  open().close()
+  p.history.flush()
+  open()
+  void p.stack.clear()
+  p.history.flush()
+  const root = heading()
+  openPage(p.doc, { heading: root, body: [root], onClose: (reason) => reasons.push(reason) }, p.stack).close()
+  assert.deepEqual(reasons, ['back', 'back', 'closed', 'closed', 'closed'])
 })
 
 test('the fake DOM\'s selectors match as a browser\'s do', () => {

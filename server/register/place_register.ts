@@ -65,7 +65,8 @@ import {
   type SfmResult,
   type StartingValue,
 } from '../../src/world/register-proposal.ts'
-import { scaleKindOfMode } from '../../src/world/scale-mode.ts'
+import type { RefineSurface } from './open3d.ts'
+import { scaleKindOfScan, scaleKindOfMode } from '../../src/world/scale-mode.ts'
 import { isPlaceFrameMethod } from '../../src/world/spatial-frame.ts'
 import { collectPointPositions } from '../panoptic/panoptic_lift.ts'
 import { readScanGlb } from '../world_export.ts'
@@ -325,6 +326,7 @@ export interface ReferenceCandidate {
 }
 
 export interface CompareOptions {
+  refine?: RefineSurface
   now?: () => string
   /**
    * Gives the rest of the server a turn between one pair and the next: a search is minutes of nothing but
@@ -344,7 +346,7 @@ const yieldMacrotask = (): Promise<void> => new Promise((resolve) => setTimeout(
  * probe, the starting values it missed, and the size it recovered. Nothing for a pair that was turned away before a search.
  */
 function comparisonNumbers(proposal: RegistrationProposal): Partial<PlaceRegisterComparison> {
-  const { evidence, globalProbe, startingValues, scale } = proposal.details ?? {}
+  const { evidence, globalProbe, startingValues, scale, heightBands } = proposal.details ?? {}
   return {
     ...(evidence
       ? {
@@ -357,7 +359,13 @@ function comparisonNumbers(proposal: RegistrationProposal): Partial<PlaceRegiste
     ...(globalProbe ? { globalPeakRatio: globalProbe.secondPeakRatio, symmetric: globalProbe.symmetric } : {}),
     ...(startingValues && !startingValues.passed ? { startingValuesFailed: startingValues.failed } : {}),
     ...(scale ? { scaleRecovered: scale.recovered } : {}),
+    ...(heightBands ? { heightBands } : {}),
   }
+}
+
+function proposalRank(proposal: RegistrationProposal): number {
+  if (proposal.status !== 'proposed') return 0
+  return proposal.details.heightBands ? 1 : 2
 }
 
 /**
@@ -365,7 +373,8 @@ function comparisonNumbers(proposal: RegistrationProposal): Partial<PlaceRegiste
  *
  * Every pair that was tried gets a row in `comparisons`, proposed or refused, with its overlap, residual and
  * score: the residual RMS for every Place scan pair is the measurement this package exists to produce. The
- * `proposal` is the highest-scoring proposed pair, or, when none proposed anything, the highest-scoring refusal,
+ * `proposal` prefers a full-room fit to a corroborated partial one. Within a group the highest score wins.
+ * When no pair proposes anything the job shows the highest-scoring refusal,
  * so the editor can say why. A candidate with no cloud is a `'skipped'` row. Null when no pair could be compared
  * at all.
  *
@@ -384,7 +393,7 @@ export async function comparePlacedClouds(
   const patched = options.patchedScanIds ?? new Set<string>()
   const started = performance.now()
   const rows: PlaceRegisterComparison[] = []
-  let best: { proposal: RegistrationProposal; reference: ScanManifest } | null = null
+  let best: { proposal: RegistrationProposal; reference: ScanManifest; positions?: ArrayLike<number> } | null = null
   let searched = 0
 
   for (const candidate of candidates) {
@@ -409,7 +418,10 @@ export async function comparePlacedClouds(
     const proposal = applyStartingValues(await matchScansYielding(
       { positions, floorHintY: floorHintFor(reference, patched) },
       { positions: moving.positions, floorHintY: floorHintFor(moving.scan, patched) },
-      { scaleSearch: unitsDiffer(moving.scan, reference) },
+      {
+        scaleSearch: unitsDiffer(moving.scan, reference),
+        corroborateHeightBands: scaleKindOfScan(moving.scan) === 'metric' && scaleKindOfScan(reference) === 'metric',
+      },
       yieldToServer,
     ))
     rows.push({
@@ -424,14 +436,24 @@ export async function comparePlacedClouds(
       ...comparisonNumbers(proposal),
     })
     if (proposal.details.searchedTranslationM > 0) searched++
-    const better = !best ||
-      (proposal.status === 'proposed' && best.proposal.status !== 'proposed') ||
-      (proposal.status === best.proposal.status && proposal.score > best.proposal.score)
-    if (better) best = { proposal, reference }
+    // A near-perfect section score must never outrank a full-room proposal.
+    const better = !best || proposalRank(proposal) > proposalRank(best.proposal) ||
+      (proposalRank(proposal) === proposalRank(best.proposal) && proposal.score > best.proposal.score)
+    if (better) best = { proposal, reference, positions: options.refine ? positions : undefined }
   }
   if (!best) return null
 
+  let surfaceFit: PlaceRegisterResult['surfaceFit']
+  if (options.refine && best.positions && best.proposal.status === 'proposed' && best.proposal.transform
+    && scaleKindOfScan(moving.scan) === 'metric' && scaleKindOfScan(best.reference) === 'metric') {
+    try {
+      surfaceFit = await options.refine(moving.positions, best.positions, best.proposal.transform)
+    } catch {
+      console.warn('[place-register] Surface refinement unavailable. Keeping the wall proposal.')
+    }
+  }
   return {
+    ...(surfaceFit ? { surfaceFit } : {}),
     proposal: best.proposal,
     moving: refStamp(moving.scan),
     reference: refStamp(best.reference),
@@ -462,8 +484,9 @@ export function placeRegisterResultText(result: PlaceRegisterResult): string {
   if (proposal.status === 'proposed' && proposal.boundedCorrection) {
     const move = proposal.boundedCorrection
     const gap = proposal.inlierResidualM === null ? '' : `, about ${Math.round(proposal.inlierResidualM * 100)} cm apart`
+    const scope = proposal.details?.heightBands ? 'the weaker of two upper sections' : 'the smaller scan'
     return `Proposed a move for "${name}": ${Math.round(move.translationM * 100)} cm and a ${Math.abs(move.yawDeg).toFixed(1)}° turn, ` +
-      `from its walls against "${against}"${others}. ${Math.round(proposal.overlapFraction * 100)}% of the smaller scan lines up${gap}.${photos} ` +
+      `from its walls against "${against}"${others}. ${Math.round(proposal.overlapFraction * 100)}% of ${scope} lines up${gap}.${photos} ` +
       'Nothing moves until you apply it in the editor.'
   }
   const wallsRan = result.comparisons.length > 0
@@ -482,6 +505,7 @@ export function placeRegisterResultText(result: PlaceRegisterResult): string {
 // ─── Reading a scan's points ─────────────────────────────────────────────────
 
 export interface PlaceRegisterHost {
+  refine?: RefineSurface
   /**
    * Starts the job: finds it, checks its scan exists, and hands the scan back, or marks the job failed and
    * returns null. main.ts's `claimJobScan`.
@@ -590,7 +614,7 @@ export async function runPlaceRegisterJob(host: PlaceRegisterHost, slug: string,
         scan: reference,
         load: async () => (await readPlacedCloud(host, reference))?.positions ?? null,
       }))
-      result = await comparePlacedClouds(moving, candidates, { now, patchedScanIds: patchedScanIds(world.editPatches) })
+      result = await comparePlacedClouds(moving, candidates, { now, refine: host.refine, patchedScanIds: patchedScanIds(world.editPatches) })
     }
 
     // ── The photo method: when the wall match proposed nothing, or when this run was asked for it ──
@@ -743,8 +767,8 @@ export function guardRegistrationPatch(
   if (body.provenance === undefined || body.provenance === null) return { kind: 'plain' }
 
   const claimed = body.provenance as Record<string, unknown>
-  // The wall match writes no method; the photo method writes 'sfm'. Anything else is a form this server does not read.
-  const method: RegistrationMethod | null = claimed['method'] === undefined ? 'scan-match' : claimed['method'] === 'sfm' ? 'sfm' : null
+  // The wall match omits the method. Other proposals require their own recorded result.
+  const method: RegistrationMethod | null = claimed['method'] === undefined ? 'scan-match' : claimed['method'] === 'sfm' ? 'sfm' : claimed['method'] === 'open3d' ? 'open3d' : null
   if (
     typeof claimed !== 'object' || Array.isArray(claimed) ||
     method === null ||
@@ -787,7 +811,7 @@ export function guardRegistrationPatch(
       jobId,
       score: proposal.score,
       residualM: proposal.residualM as number,
-      ...(method === 'sfm' ? { method } : {}),
+      ...(method !== 'scan-match' ? { method } : {}),
     },
   }
 }

@@ -276,14 +276,14 @@ test('the drawer\'s label is the one the brief names', () => {
 })
 
 test('the panel\'s empty state says where an earlier run\'s objects are, in the singular and the plural', () => {
-  assert.equal(previousRunPanelNote(1), '1 object from an earlier run is in History, not shown here.')
-  assert.equal(previousRunPanelNote(3), '3 objects from an earlier run are in History, not shown here.')
+  assert.equal(previousRunPanelNote(1), '1 object from an earlier run is in Past scans, not shown here.')
+  assert.equal(previousRunPanelNote(3), '3 objects from an earlier run are in Past scans, not shown here.')
   for (const count of [1, 2, 40]) assert.doesNotMatch(previousRunPanelNote(count), /resumed|restored|exported/i)
 })
 
 test('the boot notice says the scan is kept and the objects are not shown or exported, and never "resumed"', () => {
-  assert.equal(previousRunNotice(3), 'Earlier scan kept in History\n• 3 objects, not shown or exported')
-  assert.equal(previousRunNotice(1), 'Earlier scan kept in History\n• 1 object, not shown or exported')
+  assert.equal(previousRunNotice(3), 'Earlier scan kept in Past scans\n• 3 objects, not shown or exported')
+  assert.equal(previousRunNotice(1), 'Earlier scan kept in Past scans\n• 1 object, not shown or exported')
   for (const count of [1, 2, 40]) assert.doesNotMatch(previousRunNotice(count), /resumed|restored|loaded/i)
 })
 
@@ -329,7 +329,7 @@ test('source shape: main.ts starts the run once AR is running, merges into the r
   assert.doesNotMatch(main, /merge(?:Detections|WithTargets|Targets)\(store\.detections/)
   assert.match(
     main,
-    /const resumed = await store\.resumeLatestSession\(readScanEndedAt\(\)\)\n  if \(resumed > 0\) \{\n(?:\s+\/\/.*\n)*\s+overlay\.setStatus\(previousRunNotice\(store\.previousRunCount\(\)\)\)\n  \}/,
+    /const resumed = await store\.resumeLatestSession\(readScanEndedAt\(\)\)\n(?:.*\n){0,3}  if \(resumed > 0\) \{\n(?:\s+\/\/.*\n)*\s+overlay\.setStatus\(previousRunNotice\(store\.previousRunCount\(\)\)\)\n(?:\s+\/\/.*\n)*\s+sayWhereSeen\(keptWalkNotice\(store\.previousRunCount\(\), .*\), noticePlaces\(\)\)\n  \}/,
     'the boot says what came back is kept, not shown, and says it only when something came back',
   )
   assert.doesNotMatch(main, /Resumed last scan/)

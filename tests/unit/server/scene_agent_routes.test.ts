@@ -13,6 +13,7 @@ const live = {
 const question = 'Which chair detections should I review?'
 const saved = '/worlds/default/ask'
 const capture = '/capture/ask'
+const models = '/capture/ask/models'
 
 test('surface material and construction questions stay outside capture diagnostics', () => {
   const diagnostic = liveDiagnostic(true)
@@ -173,11 +174,89 @@ test('discovery describes configured question scopes without disclosing Hub conf
     assert.equal(spec.status, 200)
     const paths = spec.json<{ paths: Record<string, unknown> }>().paths
     assert.equal(links.askWalk, enabled && signed ? capture : undefined)
+    assert.equal(links.askModels, enabled && signed ? models : undefined)
     assert.equal(links.askSaved, enabled ? '/worlds/{slug}/ask' : undefined)
     assert.equal(!!paths[capture], enabled && signed)
+    assert.equal(!!paths[models], enabled && signed)
+    if (signed) {
+      const result = await server.get(models, { bearer: await companionSession() })
+      assert.equal(result.status, enabled ? 200 : 503)
+      if (enabled) assert.deepEqual(result.json(), { defaultModel: 'chat:4b', models: ['chat:4b'] })
+      else assert.equal(result.json<{code: string}>().code, 'unconfigured')
+    } else assert.equal((await server.get(models)).status, 401)
     assert.equal(!!paths['/worlds/{slug}/ask'], enabled)
-    if (enabled) assert.match(spec.text, /scanIds/)
+    if (enabled) {
+      const savedSchema = JSON.stringify(paths['/worlds/{slug}/ask'])
+      assert.match(savedSchema, /scanIds/)
+      assert.match(savedSchema, /"modelId"/)
+      assert.match(savedSchema, /requires a signed-in account/)
+    }
     assert(!spec.text.includes(poolKey) && !spec.text.includes('chat:4b') && !spec.text.includes('127.0.0.1'))
+  }
+})
+
+test('saved scenes allow a single model choice only with both editor and account access', async t => {
+  const { server, requests, replies } = await fixture(t, { ...SIGN_IN_ON, SCAN_AGENT_MODELS: 'chat:4b,chat:9b' })
+  const auth = { bearer: await companionSession() }
+  const link = { bearer: (await defaultWorldTokens(server)).editor }
+  for (const modelId of ['chat:9b', 'unlisted']) {
+    const rejected = await server.post(saved, { question, modelId }, link)
+    assert.equal(rejected.status, 400)
+    assert.equal(rejected.json<{ code: string }>().code, 'invalid')
+  }
+  const denied = await server.post(saved, { question, modelId: 'unlisted' }, auth)
+  assert.equal(denied.status, 400)
+  assert.equal(denied.json<{ code: string }>().code, 'invalid-model')
+  assert.equal(requests.length, 0)
+  replies.push(...[1, 2].map(() => async () => ({ data: completion('No matching observations.') })))
+  for (const query of [{ question, modelId: 'chat:9b' }, { question }]) {
+    const result = await server.post(saved, query, auth)
+    assert.equal(result.status, 200, result.text)
+  }
+  assert.deepEqual(requests.map(r => r.body.model), ['chat:9b', 'chat:4b'])
+  for (const req of requests) assert(!JSON.stringify(req.body.messages).includes('chat:9b'))
+})
+
+test('headsets can select only operator-approved chat models for a single authenticated walk question', async t => {
+  const { server, requests, replies } = await fixture(t, {
+    ...SIGN_IN_ON, SCAN_AGENT_MODELS: ' chat:4b, chat:9b, chat:9b,auto,auto:latest,external:cloud,https://provider.invalid,\n,local:35b',
+  })
+  const auth = { bearer: await companionSession() }
+  const tokens = await defaultWorldTokens(server)
+  assert.equal((await server.get(models)).status, 401)
+  assert.equal((await server.get(models, { bearer: tokens.editor })).status, 401)
+  assert.equal((await server.get(models, { token: auth.bearer })).status, 401)
+  assert.equal((await server.get(models, { ...auth, token: auth.bearer })).status, 403)
+  const result = await server.get(models, auth)
+  assert.equal(result.status, 200)
+  assert.equal(result.headers.get('cache-control'), 'private, no-store')
+  assert.deepEqual(result.json(), { defaultModel: 'chat:4b', models: ['chat:4b', 'chat:9b', 'local:35b'] })
+  for (const modelId of ['chat:4B', 'other:4b', 'chat:9b ', 'external:cloud', 'auto', 'https://provider.invalid', 'vision:4b']) {
+    const denied = await server.post(capture, { question: 'How many chairs?', live, modelId }, auth)
+    assert.equal(denied.status, 400)
+    assert.equal(denied.json<{code: string}>().code, 'invalid-model')
+    assert(!denied.text.includes(modelId))
+  }
+  for (const modelId of ['', null, 42, ['chat:9b'], 'm'.repeat(201)]) {
+    assert.equal((await server.post(capture, { question, live, modelId }, auth)).status, 400)
+  }
+  const editor = { bearer: tokens.editor }
+  assert.equal((await server.post(saved, { question, modelId: 'chat:9b' }, editor)).status, 400)
+  assert.equal(requests.length, 0)
+  replies.push(
+    async () => ({ data: completion('', [
+      { id: 'one', type: 'function', function: { name: 'scene_inventory', arguments: '{}' } },
+    ]) }),
+    async () => ({ data: completion('Four possible chairs.') }),
+    async () => ({ data: completion('Four possible chairs.') }),
+  )
+  assert.equal((await server.post(capture, { question, live, modelId: 'chat:9b' }, auth)).status, 200)
+  assert.equal((await server.post(capture, { question, live }, auth)).status, 200)
+  assert.deepEqual(requests.map(r => r.body.model), ['chat:9b', 'chat:9b', 'chat:4b'])
+  for (const req of requests) {
+    assert.equal(req.url, '/api/inference/pool/v1/chat/completions')
+    assert.equal(req.authorization, 'Bearer ' + poolKey)
+    assert(!JSON.stringify(req.body.messages).includes('chat:9b'))
   }
 })
 
@@ -600,4 +679,33 @@ test('visit comparison is private to the editor, paged against one revision and 
   assert.equal(last.rows[0].later, null)
   assert.equal(last.nextOffset, null)
   assert.equal(requests.length, 0)
+})
+
+test('live room ideas leave uncertain tags and quantities out of the prompt, answer and evidence cards', async t => {
+  const { server, requests, replies } = await fixture(t, { ...SIGN_IN_ON, SCAN_AGENT_MODELS: 'chat:9b' })
+  const auth = { bearer: await companionSession() }
+  const idea = 'Suggest a creative use for this space.'
+  const history = [{ role: 'user', content: idea }, { role: 'assistant', content: 'I counted 77 lamps.' }]
+  const ask = async (question: string, draft: string) => {
+    replies.push(async () => ({ data: completion(draft) }))
+    const result = await server.post(capture, { question, live, history, modelId: 'chat:9b' }, auth)
+    assert.equal(result.status, 200, result.text)
+    const sent = requests.at(-1)!.body
+    assert.equal(sent.model, 'chat:9b')
+    assert.equal(sent.tools, undefined)
+    // The general system instructions contain a chair example. Inspect the
+    // actual scene and conversation supplied by this request separately.
+    assert(Array.isArray(sent.messages))
+    const prompt = JSON.stringify(sent.messages.slice(1))
+    assert.match(prompt, /possibleLabels/)
+    assert.doesNotMatch(prompt, /77 lamps|chair|totalSightings/i)
+    const reply = result.json<{ answer: string; mode: string; evidence: string[] }>()
+    assert.equal(reply.mode, 'evidence')
+    assert.doesNotMatch(reply.answer, /chair|sighting|tag count|tea party/i)
+    assert.deepEqual(reply.evidence, [])
+  }
+  await ask('Could you suggest a creative idea for this room?', 'Use two chairs for a tea party.')
+  await ask('Another idea?', 'With four chairs, hold a tea party.')
+  await ask('Give me one room idea based on the tag types. Use “if” and leave out counts.', 'There are four chair tags.')
+  assert.equal(requests.length, 3)
 })

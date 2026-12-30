@@ -78,8 +78,7 @@ export type AddressReach = 'this-computer' | 'local-network' | 'tailnet' | 'publ
 
 /**
  * Who can open `url`, read from its host. Only an http or https address is a server address: any other (`javascript:`,
- * `data:`, `file:`) throws, as one that does not parse does, however tailnet-like its host. Share's Open in Memory button
- * (src/ui/fp/share.ts) is offered only for an address this answers tailnet or public for.
+ * `data:`, `file:`) throws, as one that does not parse does, however tailnet-like its host.
  */
 export function addressReach(url: string): AddressReach {
   const parsed = new URL(url)

@@ -58,6 +58,30 @@ test('a flood of distinct keys does not keep growing the map once they expire', 
   assertEquals(limiter.size, 1)
 })
 
+test('a key hit again outlives one hit before it while a refused key keeps its hits', () => {
+  const limiter = new HitLimiter(1, 1000)
+  limiter.allow('a', 0)
+  limiter.allow('b', 100)
+  assertEquals(limiter.allow('b', 900), false, 'b is at its limit')
+  limiter.allow('c', 950)
+  assertEquals(limiter.allow('a', 1000), true, 'a\'s hit at 0 has aged out')
+  limiter.allow('d', 1150)
+  assertEquals(limiter.size, 3, 'b (last hit 100) is gone; c, a and d remain')
+  assertEquals(limiter.allow('c', 1150), false, 'c\'s hit at 950 still counts')
+})
+
+test('many keys do not make each call slower: 65,536 of them, one for each /64 of a /48', () => {
+  const limiter = new HitLimiter(20, 10 * 60_000)
+  const started = performance.now()
+  for (let i = 0; i < 65_536; i++) limiter.allow(`2001:db8:ab:${i.toString(16)}::/64`, i)
+  const took = performance.now() - started
+  assertEquals(limiter.size, 65_536)
+  // Checking every key on every call took about a minute here; the map's order makes it a few milliseconds.
+  assertEquals(took < 5_000, true, `65,536 calls took ${took.toFixed(0)} ms`)
+  limiter.allow('next', 65_535 + 10 * 60_000)
+  assertEquals(limiter.size, 1, 'every key that aged out is dropped on the next call')
+})
+
 test('remoteAddressOf reads the peer address from the Node request the server binds', () => {
   assertEquals(
     remoteAddressOf({ incoming: { socket: { remoteAddress: '100.64.0.7', remotePort: 51234 } }, outgoing: {} }),

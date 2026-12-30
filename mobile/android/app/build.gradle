@@ -55,8 +55,8 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         // In step with the desktop app's version (scripts/native/check-versions.mjs). versionCode
         // goes up by one with every release.
-        versionCode 35
-        versionName "0.2.5"
+        versionCode 43
+        versionName "0.2.9"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -118,6 +118,8 @@ dependencies {
     // (src/ar/native-provider.ts): one declaration, with its version in variables.gradle (arcoreVersion), which NOTICE.md names
     // as the source. Optional at install time: see the manifest. Resolves from Google Maven (see the allprojects repositories).
     implementation "com.google.ar:core:$arcoreVersion"
+    // Delivery jobs must not inherit Capacitor's process-wide WebView cookie jar.
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"

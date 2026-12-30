@@ -120,7 +120,11 @@ function megabytes(bytes: number, of: number): string {
 /** A17's line under the bar: "Sending to beta-red. 3 of 5 MB", or the first half before the bytes are known. */
 export function sendingLine(server: string, sent: number | null, total: number | null): string {
   if (sent === null || total === null || total <= 0) return `Sending to ${server}.`
-  return `Sending to ${server}. ${megabytes(Math.min(sent, total), total)} of ${megabytes(total, total)} MB`
+  // A small, sparse model can otherwise read "0 of 0 MB" all the way through.
+  const at = Math.max(0, Math.min(sent, total))
+  if (total < 1000) return `Sending to ${server}. ${at} of ${total} bytes`
+  if (total < 1e6) return `Sending to ${server}. ${Math.round(at / 1000)} of ${Math.round(total / 1000)} KB`
+  return `Sending to ${server}. ${megabytes(at, total)} of ${megabytes(total, total)} MB`
 }
 
 /** A17c's toast on the page the save goes back to. */
@@ -137,6 +141,12 @@ export function heldPhotosLine(held: number): string {
     ? '1 photo for 3D is waiting to send. It\'s deleted if you close the app first.'
     : `${held.toLocaleString('en-US')} photos for 3D are waiting to send. They're deleted if you close the app first.`
 }
+
+/**
+ * A save the server took that the phone had no room to keep a copy of first (src/capture/scan-outbox.ts): the scan is
+ * safe, but the next one can't wait on this phone for the server. The design has no words for it.
+ */
+export const NOT_KEPT_LINE = 'This phone had no room to keep a copy. Free some space before the next scan.'
 
 /** A17d's button. */
 export function openRoom(name: string): string {

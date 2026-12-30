@@ -20,8 +20,13 @@ export interface JobProblem {
  * COLMAP and LingBot-Map skip such a walk instead of failing on it, so nothing of theirs is here.
  */
 const FEW_PHOTOS = /requires RGB keyframe observations|no keyframes found in session|no usable keyframes|only \d+ usable frames|only \d+ frames were captured|capture at least \d+ frames\./i
-/** Messages that mean the server stopped, not the work: a job it lost track of, or one past its time (server/main.ts). */
-const STOPPED = /could not record how this job ended|ran past its time limit/i
+/**
+ * Messages that mean the server stopped, not the work: a job it lost track of or one past its time (server/main.ts), one
+ * its job deadline stopped (`WorldJob <id> exceeded its <budget> deadline`, which the runners report inside `aborted by
+ * its job (…) and was stopped`, server/world/world_job_pump.ts) and one the server was stopped during too many times
+ * (INTERRUPTED_JOB_NOTE, the same file).
+ */
+const STOPPED = /could not record how this job ended|ran past its time limit|exceeded its [^)]* deadline|server stopped \d+ times while this job was running/i
 
 export function jobProblem(error: string | null | undefined): JobProblem {
   const message = error?.trim() || null

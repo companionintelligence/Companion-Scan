@@ -1,6 +1,8 @@
 /** A room code selects a destination for one other signed-in device. It grants no access to a server. */
 import { apiCredentials, apiUrl, appHasNoServer, isNativeShell } from '../shared/api-base.ts'
+import { boundedSignal } from '../shared/bounded-signal.ts'
 import { readWhoAmI, type WhoAmI } from '../ui/account-chip.ts'
+import { loginAsks } from '../ui/server-setting.ts'
 import { noQueueHeaders } from './frame-sync.ts'
 import { canEditPlace } from './place-list.ts'
 import type { Project } from '../world/types.ts'
@@ -36,7 +38,8 @@ export interface CaptureSetup {
 export const roomProblem = {
   invalid: 'Enter the eight digits shown on the other device.',
   expired: 'This code expired or was used. Start a new room on the first device.',
-  missing: 'This code or room was not found. Check the server and ask for a new code.',
+  // The server forgets a code at its first join, so a used code reads as one it never had (404 'missing').
+  missing: 'This code was already used or does not match a room on this server. Check the digits or start a new room on the first device.',
   forbidden: 'Use the same account on both devices and check you can edit this Place.',
   unsupported: 'This server does not support room codes yet. Update Scan or capture separately.',
   'sign-in': 'Sign in on this server to start or join a room.',
@@ -96,17 +99,6 @@ export function captureSetup(origin: string, identity: WhoAmI, health: unknown, 
   }
 }
 
-// Android WebView versions before 116 lack AbortSignal.any.
-function bounded(signal: AbortSignal, ms: number): AbortSignal {
-  const timeout = AbortSignal.timeout(ms)
-  if (typeof AbortSignal.any === 'function') return AbortSignal.any([signal, timeout])
-  if (signal.aborted) return signal
-  const child = new AbortController()
-  signal.addEventListener('abort', () => child.abort(), { once: true, signal: timeout })
-  timeout.addEventListener('abort', () => child.abort(), { once: true })
-  return child.signal
-}
-
 const options = (signal: AbortSignal): RequestInit => ({
   cache: 'no-store', redirect: 'error', signal,
   credentials: isNativeShell() ? 'omit' : apiCredentials(),
@@ -116,12 +108,12 @@ export async function checkCaptureSetup(origin: string, signal: AbortSignal, sen
   if (roomOrigin() !== origin) throw new RoomError('changed')
   const read = async (path: string) => {
     try {
-      const res = await send(apiUrl(path), options(bounded(signal, 8000)))
+      const res = await send(apiUrl(path), options(boundedSignal(8000, signal)))
       return { status: res.status, body: res.ok ? await res.json().catch(() => null) : null }
     } catch { return { status: 0, body: null } }
   }
   const [identity, health, discovery] = await Promise.all([
-    readWhoAmI((url, init) => send(url, { ...init, redirect: 'error', signal: bounded(signal, 8000) })),
+    readWhoAmI((url, init) => send(url, { ...init, redirect: 'error', signal: boundedSignal(8000, signal) })),
     read('/health'), read('/api/scan/v1'),
   ])
   if (signal.aborted || roomOrigin() !== origin) throw new RoomError('changed')
@@ -170,13 +162,16 @@ export async function requestRoom(
     projectId: action.projectId, areaId: action.areaId,
     ...(action.sessionLabel?.trim() ? { sessionLabel: action.sessionLabel.trim() } : {}),
   }
+  const silent = boundedSignal(12000, signal)
   const response = await send(apiUrl(join ? '/capture/rooms/join' : '/capture/rooms'), {
-    ...options(bounded(signal, 12000)),
+    ...options(silent),
     method: 'POST', headers: { 'Content-Type': 'application/json', ...noQueueHeaders() }, body: JSON.stringify(body),
-  }).catch(() => { throw new RoomError('offline') })
+    // A login in front of the server answers at once, so there is none to ask about where nothing did in all that time.
+  }).catch(async () => { throw new RoomError(!silent.aborted && await loginAsks(0) ? 'sign-in' : 'offline') })
   const data = await response.json().catch(() => null)
   if (roomOrigin() !== origin || signal.aborted) throw new RoomError('changed')
-  if (!join && response.status === 400) throw new RoomError('changed')
+  // Starting a room has no code: its 'missing' means the Place or area was removed.
+  if (!join && (response.status === 400 || (response.status === 404 && record(data).code === 'missing'))) throw new RoomError('changed')
   if (response.status !== (join ? 200 : 201)) throw new RoomError(roomResponseError(response.status, data))
   const room = parseRoomReply(data)
   if (join) return room

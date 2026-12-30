@@ -82,7 +82,7 @@ export function estimatePreview() {
         if (signal.aborted) return
         clear()
         status.textContent =
-          'Estimate unavailable. Close to return to your room or rebuild with the original photos.'
+          'Estimate unavailable. Sign in with the recording account or rebuild with the original photos.'
       }
     }
   }

@@ -2,11 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   atlasPath,
+  planWall,
   datedScans,
   outline,
   dimensions,
   footprint,
   matches,
+  libraryNote,
+  directoryNote,
   label,
   type Space,
   type Anchor,
@@ -83,6 +86,17 @@ test('search works across spaces, object names and original native categories', 
   assert.equal(label(item), 'Unidentified object 1')
   assert.equal(matches(data, 'counter').visible, false)
 })
+test('"No matches" waits for a search: an empty list with nothing typed says nothing was saved instead', () => {
+  assert.equal(libraryNote(0, ''), null, 'a server with no spaces, before anything is typed')
+  assert.equal(libraryNote(0, '   '), null, 'spaces typed into the box are not a search')
+  assert.equal(libraryNote(0, 'sofa'), 'No matches. Try a room name, wall or table.')
+  assert.equal(libraryNote(2, 'kitchen'), null, 'a search that found spaces')
+  assert.equal(libraryNote(2, ''), null)
+  assert.equal(directoryNote('objects', 0, ''), 'No saved spaces found.')
+  assert.equal(directoryNote('surfaces', 3, ''), 'No surfaces in these spaces.')
+  assert.equal(directoryNote('objects', 3, ' sofa '), 'No matches. Try another search or choose a space.')
+  assert.equal(directoryNote('objects', 0, 'sofa'), 'No matches. Try another search or choose a space.')
+})
 test('dimensions preserve original axes and a point is not assigned a size', () => {
   assert.equal(dimensions(chair), '0.90 × 0.60 × 0.50 m')
   assert.deepEqual(chair.size, [0.6, 0.9, 0.5])
@@ -100,4 +114,20 @@ test('the capture picker orders real dates in the selected space without mutatin
   const list = [first, { ...last, slug: 'another' }, data, { ...last, captured: 'unknown' }, last]
   assert.deepEqual(datedScans(list, first), [last, first])
   assert.equal(list[0], first)
+})
+
+test('plan walls preserve both endpoints and only outline a measured height range', () => {
+  const line = { x1: 1, y1: 1, x2: 4, y2: 5 }
+  const measured = planWall({ ...line, bottomZ: 0.25, topZ: 3.25 }, 1, 1)
+  assert.deepEqual(measured.center, [2.5, 1.75, -3])
+  assert.deepEqual(measured.size, [5, 3])
+  assert.equal(dimensions(measured), '5.00 × 3.00 m')
+  assert.equal(dimensions(planWall({ ...line, bottomZ: 1, topZ: 7 }, 0, 1)), '5.00 × 6.00 m')
+  assert.deepEqual(measured.corners, [[1, 0.25, -1], [4, 0.25, -5], [4, 3.25, -5], [1, 3.25, -1]])
+  for (const range of [{}, { bottomZ: 3, topZ: 1 }, { bottomZ: 0, topZ: Infinity }]) {
+    const trace = planWall({ ...line, ...range }, 0, 1)
+    assert.deepEqual(trace.center, [2.5, 1, -3])
+    assert.deepEqual(trace.size, [5])
+    assert.deepEqual(trace.corners, [[1, 1, -1], [4, 1, -5]])
+  }
 })

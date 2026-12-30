@@ -43,7 +43,7 @@ function problem(status: unknown): string {
   switch (status) {
     case 410: return 'This code expired or was declined. Get a new code and try again.'
     case 409: return 'That code is already in use. Get a new code for this device.'
-    case 429: return 'Too many attempts. Wait a minute and try again.'
+    case 429: return 'Too many attempts. Wait a few minutes and try again.'
     case 403: return 'This account cannot sign in to this server. Check the selected Hub or try a different account.'
     case 400: return 'This sign-in request could not be verified. Get a new code and try again.'
     default: return 'Could not reach your Scan server. Check your connection and try again.'

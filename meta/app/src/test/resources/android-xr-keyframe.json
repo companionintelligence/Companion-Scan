@@ -1,0 +1,26 @@
+{
+  "index": 3,
+  "timestamp": 123456.789,
+  "capturedAt": 1763900000123,
+  "pose": {
+    "position": { "x": 0.1, "y": 1.6, "z": -0.4 },
+    "rotation": { "x": 0.0, "y": 0.6, "z": 0.0, "w": 0.8 }
+  },
+  "epoch": 1,
+  "scaleMode": "native-metric",
+  "intrinsics": {
+    "fovYDeg": 90.0,
+    "aspect": 1.7777777777777777,
+    "width": 1920,
+    "height": 1080,
+    "sourceWidth": 1920,
+    "sourceHeight": 1080,
+    "fx": 540.0,
+    "fy": 540.0,
+    "cx": 960.0,
+    "cy": 540.0
+  },
+  "file": "kf-00003.jpg",
+  "bytes": 204800,
+  "receivedAt": 1763900000456
+}

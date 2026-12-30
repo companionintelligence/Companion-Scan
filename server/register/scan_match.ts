@@ -443,6 +443,9 @@ export interface MatchCloud {
  * work with the square of the translation bound and the turn bound, so widen them only as far as the question needs.
  */
 export interface MatchOptions {
+  /** Metric pairs only. A second search in each of two separate height bands may
+   * corroborate a position obscured by dense furniture in the complete slab. */
+  corroborateHeightBands?: boolean
   /** The bound on the move's size, metres. Defaults to {@link MAX_CORRECTION_TRANSLATION_M}. */
   maxTranslationM?: number
   /** The bound on the turn, degrees. Defaults to {@link MAX_CORRECTION_YAW_DEG}. */
@@ -1968,8 +1971,89 @@ function* matchScansSteps(reference: MatchCloud, moving: MatchCloud, options: Ma
   if (overlapFraction < MIN_OVERLAP_FRACTION) return refuse('low-overlap', measured)
   if (residual === null || residual > MAX_INLIER_RESIDUAL_M) return refuse('loose-fit', measured)
   if (!boundedCorrection.withinBound) return refuse('correction-too-large', measured)
-  if (distinctiveness < MIN_DISTINCTIVENESS) return refuse('ambiguous', measured)
-  if (score < MIN_ACCEPT_SCORE) return refuse('low-score', measured)
+  // Projecting every height onto one map can fill the room with furniture.
+  // Preserve the whole-slab verdict and only search again for an otherwise
+  // strongly supported pose. Never retry a second peak, weak overlap, an
+  // open-ended slide, an unknown floor, a scaled pair or unbounded motion.
+  const reason = distinctiveness < MIN_DISTINCTIVENESS ? 'ambiguous' : score < MIN_ACCEPT_SCORE ? 'low-score' : null
+  const failed = details.startingValues?.failed
+  if (options.corroborateHeightBands && !options.scaleSearch && verticalChecked &&
+      (reason || failed?.includes('observability')) && failed?.every(gate => gate === 'observability') &&
+      details.peakRatio < UNIQUE_RATIO && details.nearBestReachM !== null &&
+      found.probe && !found.probe.symmetric && found.probe.secondPeakRatio < .8 &&
+      Math.min(movingMatched, referenceMatched) >= .9 && residual <= FULL_FIT_RESIDUAL_M &&
+      found.evidence?.fieldScore != null && found.evidence.fieldScore >= .9) {
+    const independent = yield* corroborateBands(reference, moving, refFloor.y, movFloor.y, options, correction)
+    if (independent) {
+      const { selected, scores, disagreementM } = independent
+      selected.details.heightBands = {
+        originalReason: reason ?? 'observability', originalScore: score,
+        originalObservability: found.evidence.observability,
+        originalReachM: details.nearBestReachM, scores, disagreementM,
+      }
+      return selected
+    }
+  }
+  if (reason) return refuse(reason, measured)
 
   return { status: 'proposed', transform: correction, reason: null, ...measured }
+}
+
+// Adopted metric thresholds. The two 40 cm bands above ordinary tabletops
+// do not share any wall points. Only the measured floor is retained for both
+// so each run can repeat the vertical check. Hints alone are insufficient.
+function sliceCloud(cloud: MatchCloud, floor: number, low: number, high: number): MatchCloud {
+  const p = cloud.positions
+  const slice = new Float32Array(p.length)
+  let n = 0
+  for (let i = 0; i + 2 < p.length; i += 3) {
+    const h = p[i + 1]! - floor
+    if (!(Math.abs(h) < .09 || (h >= low && h < high))) continue
+    slice[n++] = p[i]!
+    slice[n++] = p[i + 1]!
+    slice[n++] = p[i + 2]!
+  }
+  return { positions: slice.subarray(0, n), floorHintY: floor }
+}
+
+function* corroborateBands(reference: MatchCloud, moving: MatchCloud, refY: number, movY: number,
+  options: MatchOptions, full: number[]): Generator<void, {
+    selected: RegistrationProposal; scores: number[]; disagreementM: number
+  } | null, undefined> {
+  // Match the optional surface worker’s limit of 250,000 XYZ triples per cloud.
+  if (moving.positions.length > 750000 || reference.positions.length > 750000) return null
+  let disagreementM = 0
+  const answers: RegistrationProposal[] = []
+  const transforms = [full]
+  for (const [low, high] of [[1.2, 1.6], [1.6, 2]] as const) {
+    yield
+    const answer = yield* matchScansSteps(
+      sliceCloud(reference, refY, low, high), sliceCloud(moving, movY, low, high),
+      { ...options, corroborateHeightBands: false })
+    const d = answer.details
+    if (!answer.transform || answer.status !== 'proposed' || !d.startingValues?.passed ||
+        !d.verticalChecked || Math.min(d.movingCells, d.referenceCells) < 200) return null
+    // A yaw change can look like a small translation at the pivot but move a
+    // distant object a long way. Require all three corrections to agree to
+    // one matcher cell everywhere the moving scan has a measured point.
+    const t = answer.transform
+    for (const other of transforms) {
+      const p = moving.positions
+      for (let i = 0; i + 2 < p.length; i += 3) {
+        const x = p[i]!, z = p[i + 2]!
+        const gap = Math.hypot(
+          (t[0]! - other[0]!) * x + (t[8]! - other[8]!) * z + t[12]! - other[12]!,
+          t[13]! - other[13]!,
+          (t[2]! - other[2]!) * x + (t[10]! - other[10]!) * z + t[14]! - other[14]!,
+        )
+        if (!(gap <= CELL_M)) return null
+        disagreementM = Math.max(disagreementM, gap)
+      }
+    }
+    transforms.push(t)
+    answers.push(answer)
+  }
+  // Return the weaker accepted band so the displayed confidence is conservative.
+  return { selected: answers[0]!.score <= answers[1]!.score ? answers[0]! : answers[1]!,
+    scores: answers.map(item => item.score), disagreementM }
 }

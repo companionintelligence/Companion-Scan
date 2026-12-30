@@ -106,36 +106,61 @@ class OnnxVisionModel(private val modelDir: File, private val bundled: (() -> By
         val environment = env ?: return null
         val opened = session ?: return null
         val started = System.nanoTime()
-        val buffers = if (tagsFrames) detector ?: DetectorBuffers().also { detector = it } else null
-        val pixels = if (buffers == null) {
-            FloatBuffer.wrap(yuvToPlanarRgb(frame, inputWidth, inputHeight))
-        } else buffers.input.apply {
+        if (tagsFrames) {
+            val grid = NanoDet.Grid(frame.width, frame.height)
+            val layers = detect(environment, opened, frame, null)
+            val tags = NanoDet.decode(grid, layers)
+            val people = NanoDet.people(grid, layers)
+            return VisionResult("${tags.size} tags", (System.nanoTime() - started) / 1_000_000, tags, people)
+        }
+        val pixels = FloatBuffer.wrap(yuvToPlanarRgb(frame, inputWidth, inputHeight))
+        return run(environment, opened, pixels) { result ->
+            val parts = result.take(MAX_OUTPUTS_REPORTED).map { (name, value) ->
+                val out = value as? OnnxTensor
+                if (out == null) {
+                    name
+                } else {
+                    "$name ${out.info.shape.contentToString()}${floatStats(out)}"
+                }
+            }
+            VisionResult(parts.joinToString("; "), (System.nanoTime() - started) / 1_000_000)
+        }
+    }
+
+    /** Only the packaged detector knows a person from anything else. */
+    @Synchronized
+    override fun peopleIn(frame: YuvFrame, region: PixelRegion): List<List<Float>>? {
+        val environment = env ?: return null
+        val opened = session ?: return null
+        if (!tagsFrames) return null
+        return NanoDet.people(NanoDet.Grid(region.width, region.height), detect(environment, opened, frame, region))
+    }
+
+    /** The packaged detector's output for [frame], or a region of it, in scratch arrays the next call reuses. */
+    private fun detect(
+        environment: OrtEnvironment, opened: OrtSession, frame: YuvFrame, region: PixelRegion?,
+    ): Map<Int, FloatArray> {
+        val buffers = detector ?: DetectorBuffers().also { detector = it }
+        val pixels = buffers.input.apply {
             clear()
-            put(NanoDet.input(frame, buffers.pixels))
+            put(NanoDet.input(frame, buffers.pixels, region))
             flip()
         }
+        return run(environment, opened, pixels) { result ->
+            result.associate { (_, output) ->
+                val floats = (output as OnnxTensor).floatBuffer
+                val count = floats.remaining()
+                count to buffers.layers.getOrPut(count) { FloatArray(count) }.also { floats.get(it) }
+            }
+        }
+    }
+
+    private fun <T> run(
+        environment: OrtEnvironment, opened: OrtSession, pixels: FloatBuffer, read: (OrtSession.Result) -> T,
+    ): T {
         val shape = longArrayOf(1, 3, inputHeight.toLong(), inputWidth.toLong())
         return OnnxTensor.createTensor(environment, pixels, shape).use { input ->
-            opened.run(mapOf(inputName to input)).use { result ->
-                if (buffers != null) {
-                    val layers = result.associate { (_, output) ->
-                        val floats = (output as OnnxTensor).floatBuffer
-                        val count = floats.remaining()
-                        count to buffers.layers.getOrPut(count) { FloatArray(count) }.also { floats.get(it) }
-                    }
-                    val tags = NanoDet.decode(NanoDet.Grid(frame.width, frame.height), layers)
-                    return VisionResult("${tags.size} tags", (System.nanoTime() - started) / 1_000_000, tags)
-                }
-                val parts = result.take(MAX_OUTPUTS_REPORTED).map { (name, value) ->
-                    val out = value as? OnnxTensor
-                    if (out == null) {
-                        name
-                    } else {
-                        "$name ${out.info.shape.contentToString()}${floatStats(out)}"
-                    }
-                }
-                VisionResult(parts.joinToString("; "), (System.nanoTime() - started) / 1_000_000)
-            }
+            opened.run(mapOf(inputName to input)).use(read)
         }
     }
 

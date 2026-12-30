@@ -1,0 +1,10 @@
+{
+  "name": "companion-scan-pascal-worker",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@pascal-app/core": "1.1.6",
+    "@pascal-app/ifc-converter": "1.1.6",
+    "web-ifc": "0.0.78"
+  }
+}

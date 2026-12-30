@@ -9,12 +9,15 @@ name: Subsystem Tests
 # Run by hand, as every workflow here is: server-ci.yml keeps its push and pull request triggers gated.
 on:
   workflow_dispatch:
+  # release.yml runs it as one of the tests a release waits for.
+  workflow_call:
 
 permissions:
   contents: read
 
+# github.workflow is the caller's name in a run release.yml started, so a dispatch here never cancels a release's run.
 concurrency:
-  group: subsystem-tests-${{ github.ref }}
+  group: subsystem-tests-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

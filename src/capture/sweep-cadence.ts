@@ -75,6 +75,7 @@
  */
 
 import { isNativeShell } from '../shared/api-base.ts'
+import { TRIPOD_COPY } from '../ui/fp/tripod-copy.ts'
 import { frozenForMs, lookAtVideo } from './video-liveness.ts'
 
 /**
@@ -509,6 +510,10 @@ export function sweepCountLine(captured: number): string {
  * announces what the person just did is noise. The other three are things that
  * happened TO the sweep, and each names what to do next, because each leaves
  * the photos already banked perfectly usable.
+ *
+ * Each names a button Tripod shows while the spot is turning (TRIPOD_COPY in
+ * ../ui/fp/tripod-copy.ts): the camera stopping does not end the turn, so
+ * Spot done is still there under the line.
  */
 export function sweepEndNotice(reason: SweepEndReason, captured: number): string | null {
   const have = `${captured} photo${captured === 1 ? '' : 's'}`
@@ -517,24 +522,14 @@ export function sweepEndNotice(reason: SweepEndReason, captured: number): string
       return null
     case 'stalled':
       return `The camera stopped sending pictures, so this spot has ${have} and no more. `
-        + `Press ${CAMERA_ON_LABEL} to try again, or mark the sweep finished and keep what it took.`
+        + `Press ${TRIPOD_COPY.spotDone} to keep what it took.`
     case 'full':
-      return `That is ${have} from this spot — enough from one place. Mark the sweep finished and move the tripod.`
+      return `That is ${have} from this spot — enough from one place. Press ${TRIPOD_COPY.spotDone} and move the tripod.`
     case 'timeout':
       return `The sweep has been running a while, so the camera has stopped with ${have}. `
-        + 'Mark the sweep finished if the tripod has been all the way round.'
+        + `Press ${TRIPOD_COPY.spotDone} if the tripod has been all the way round.`
   }
 }
-
-/**
- * The button that opens the camera for the spot being swept.
- *
- * It exists because a sweep and its camera can come apart: the sheet can be
- * closed part-way through and re-opened, and a camera refused the first time
- * can be allowed and tried again. Without it, "allow the camera and try again"
- * would mean throwing away the spot in progress to get back to a button.
- */
-export const CAMERA_ON_LABEL = 'Photograph this sweep'
 
 /**
  * Why the camera could not open, and what still works.
@@ -542,23 +537,26 @@ export const CAMERA_ON_LABEL = 'Photograph this sweep'
  * Every one of these leaves the import button in place, which is the point: a
  * phone that will not open its camera to this page can still finish a capture
  * taken some other way, and someone recovering a half-finished capture goes
- * through the same door.
+ * through the same door. The lines name Tripod's buttons (TRIPOD_COPY): the
+ * gallery button sits above the line, so it is named rather than pointed at.
+ * The camera is asked for again by Turn again, which Spot done leads to when
+ * the turn took no photos.
  */
 export function cameraRefusal(cause: 'unsupported' | 'denied' | 'busy' | 'failed'): string {
-  const fallback = 'Photos taken another way can still be added below.'
+  const fallback = `To use photos taken another way, press ${TRIPOD_COPY.gallery}.`
+  const askAgain = `press ${TRIPOD_COPY.spotDone} and then ${TRIPOD_COPY.turnAgain}`
   switch (cause) {
     case 'unsupported':
       return `This browser will not give the page a camera. ${fallback}`
     case 'denied':
       // A Capacitor shell has no per-site camera setting. Its permission lives in the OS settings for the app.
       if (isNativeShell()) {
-        return `Camera access was refused, so the sweep cannot photograph anything. Turn on Camera in this app's permissions in Settings, then come back and press ${CAMERA_ON_LABEL}. ${fallback}`
+        return `Camera access was refused, so the sweep cannot photograph anything. Turn on Camera in this app's permissions in Settings, then come back, ${askAgain}. ${fallback}`
       }
       return `Camera access was refused, so the sweep cannot photograph anything. `
-        + `Allow the camera for this site, then press ${CAMERA_ON_LABEL}. ${fallback}`
+        + `Allow the camera for this site, then ${askAgain}. ${fallback}`
     case 'busy':
-      return `Something else on the phone is holding the camera. Close it, or reload this page, `
-        + `then press ${CAMERA_ON_LABEL}. ${fallback}`
+      return `Something else on the phone is holding the camera. Close it, then ${askAgain}. ${fallback}`
     case 'failed':
       return `The camera would not open. ${fallback}`
   }

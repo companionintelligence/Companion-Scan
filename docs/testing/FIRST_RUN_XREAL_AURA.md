@@ -53,7 +53,7 @@ Android XR.
 
 1. In Chrome on the puck, open `https://<host>:<port>/webxr.html`.
 2. On the computer, open `chrome://inspect`, find the puck's Chrome tab and open its console.
-3. The page forwards to `/?ar=webxr`. Tap **Start AR** (or pinch it) and allow the camera when asked.
+3. The page forwards to `/?ar=webxr`. With sign-in on and no session it stays on **WebXR scanner**: tap **Start WebXR scan** to go on without signing in. Tap **Scan a room** (or pinch it) and allow the camera when asked. On the first open, **Your first room** comes up over Home: start from one of its Start buttons instead.
 
 **Record:**
 
@@ -150,9 +150,11 @@ The run that a calibration needs, and the one that measures how far the pose lag
 
 ## 6. The Unity Aura build (only if it is installed)
 
-The untracked Unity scaffold (`unity/aura-scanner`) has a debug build in the device kit (`scan-unity-aura-debug.apk`,
-`com.companionintelligence.scan.aura`), and its future is the owner's decision. If it goes on, record one thing only:
-whether its IMGUI HUD, and the Start button, show on the glasses at all.
+The Unity scaffold (`unity/aura-scanner`) is in the repository, but no workflow builds an APK of it. Its Unity code
+needs the Unity Editor, so CI runs only its engine-free Core, with a .NET harness (the `aura-core` job in
+`.github/workflows/subsystem-tests.yml`). Its README says nothing has run in the Unity Editor or on an Aura yet. Its
+future is the owner's decision. If someone builds it and it goes on, record one thing only: whether its IMGUI HUD and
+its **Start scan** button show on the glasses at all.
 
 ## What to send back
 

@@ -45,12 +45,15 @@ import { NO_QUEUE_HEADER } from '../shared/offline-queue'
 import { latestSighting, objectKey, resolveEdits, type ResolvedEdits, type ResolvedThing } from '../shared/thing_tags'
 import { createXrMapPlane } from './map-plane-panel'
 import type {
+  PlaceArea,
+  Project,
   ScanManifest,
   ThingObservation,
   TransformPatch,
   Vec3,
   WorldProject,
 } from '../world/types.ts'
+import { aboutScanName, shownScanName } from '../world/scan-name.ts'
 import type { Pose } from '../ar/provider.ts'
 import { paintGlass, paintKey, ALERT_INK } from '../ar/xr-panel-glass.ts'
 import { PANEL_PX, PANEL_SIZE_M, panelPointToWorld, rayPanelHit, type PanelPlacement } from '../ar/xr-panel-layout'
@@ -455,6 +458,8 @@ class HeadsetWorldEditor {
   /** The loaded scans' roots, by scanId. */
   private readonly roots = new Map<string, THREE.Group>()
   private world: WorldProject | null = null
+  /** The Place's areas, read once the world is: what names the room a scan with no name of its own goes by. */
+  private placeAreas: readonly PlaceArea[] | null = null
   private overlayGeneration = 0
   private overlays: ReturnType<typeof sceneCards> | null = null
   /** A `/scans` request of this page answered 401: it has no session, and with a link's token reads scans through the Place. */
@@ -578,6 +583,8 @@ class HeadsetWorldEditor {
 
     const scans = world.scans ?? []
     this.setStatus(`Loading ${scans.length} scan${scans.length === 1 ? '' : 's'}…`)
+    // The Place's rooms, for the names its scans' layers are listed by. A Place that can't be read names no room.
+    if (world.projectId) this.placeAreas = (await this.readJson<Project>(`/projects/${encodeURIComponent(world.projectId)}`))?.areas ?? null
     const results = await Promise.allSettled(scans.map(scan => this.loadScan(scan)))
     results.forEach((result, index) => {
       if (result.status === 'rejected') console.warn(`[xr-world] scan ${scans[index].filename}: ${errorMessage(result.reason)}`)
@@ -1105,9 +1112,11 @@ class HeadsetWorldEditor {
     const root = new THREE.Group()
     root.name = scan.name || scan.filename
     applyLocalToWorld(root, scan.localToWorld)
-    // In the scene before its GLB arrives: the scan's layers hang under the same root, and are drawn without the GLB.
+    // In the scene before its GLB arrives: the scan's layers hang under the same root, and are drawn without the GLB. Its
+    // layers are listed by the name it goes by (shownScanName): one with no name of its own by its room, not its session id.
     this.scanRoots.add(root)
-    void this.layers.addScan(scan, root)
+    const name = shownScanName(scan, aboutScanName(scan, this.world?.editPatches, this.placeAreas), scan.name ? null : scan.filename)
+    void this.layers.addScan({ ...scan, name }, root)
     // The GLB the desktop editor shows at full quality, by the same rule (./world-rules.ts), and with the token on both
     // requests like every other this page makes.
     // A link holder with no session is refused by /scans/*: the link's token reads the scan's files through the Place instead.
@@ -1122,8 +1131,8 @@ class HeadsetWorldEditor {
     // room here, as the editor leaves it out until someone turns it on.
     hideDepthLayer(gltf.scene)
     root.add(gltf.scene)
-    // Its switch, when the scan has one, is among the scan layers' (./xr-scan-layers.ts).
-    this.layers.addPhonePoints(scan, gltf.scene)
+    // Its switch, when the scan has one, is among the scan layers' (./xr-scan-layers.ts), under the same name as its others.
+    this.layers.addPhonePoints({ ...scan, name }, gltf.scene)
     this.roots.set(scan.scanId, root)
     this.editBoxes(scan.scanId, root)
   }

@@ -371,7 +371,19 @@ test('main.ts hands the routes the gate, the deletion state and the handlers the
   assertEquals(main.split('registerPlaceScanFileRoutes(app,').length - 1, 1)
   assertMatch(wiring, /viewerDenial: async \(c, world\) => \(await worldAccess\(c, world, 'viewer'\)\)\.denied,/, 'a viewer, as the GLB\'s route asked')
   assertMatch(wiring, /safeName: safeScanName,/)
-  assertMatch(wiring, /belongsToWorldProject\(world\.projectId \?\? null, scanProjectId\(meta\)\)/, 'filed under the Place')
+  // The rule lives in one function (filedUnderWorldPlace), which the keyframe check (listsScanOfWalk), the frames and the
+  // inventory ask too.
+  assertMatch(wiring, /filedUnderPlace: scanFiledUnderWorldPlace,/, 'filed under the Place')
+  const filedStart = main.indexOf('async function scanFiledUnderWorldPlace(')
+  const filed = main.slice(filedStart, main.indexOf('\n}', filedStart))
+  assert(filedStart > 0, 'one function says whether a scan is filed under a world\'s Place')
+  assertMatch(filed, /return filedUnderWorldPlace\(world, await ownershipRecord\(scanMetaPath\(filename\)\)\)/, 'by the scan\'s own sidecar')
+  assertMatch(filed, /if \(error instanceof OwnershipUnavailable\) return false/, 'a sidecar there but unreadable files it nowhere')
+  const walkStart = main.indexOf('async function listsScanOfWalk(')
+  assert(walkStart > 0, 'the keyframe check')
+  assertMatch(main.slice(walkStart, main.indexOf('\n}', walkStart)), /filedUnderWorldPlace\(world, sidecar\) && !isAnotherAccountsWalk\(sidecar, walk\)/, 'one read of the sidecar for both rules')
+  const ruleStart = main.indexOf('function filedUnderWorldPlace(')
+  assertMatch(main.slice(ruleStart, main.indexOf('\n}', ruleStart)), /belongsToWorldProject\(world\.projectId \?\? null, scanProjectId\(sidecar \?\? \{\}\)\)/)
   assertMatch(wiring, /scanIsBeingDeleted,\n/)
   for (const [dep, handler] of [['glb', 'scanGlbResponse'], ['artifact', 'servedScanArtifact'], ['optimizationManifest', 'servedOptimizationManifest'], ['layers', 'servedScanLayers'], ['sequenceFrame', 'servedScanFolderFile']]) {
     assertMatch(wiring, new RegExp(`${dep}: ${handler},`), `${dep} is what /scans serves`)

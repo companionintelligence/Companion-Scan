@@ -7,6 +7,7 @@
  * group for this device and one for help and privacy follow. Opening account management takes the person to Companion Hub.
  */
 import type { CaptureProfile } from '../../inference/prompt.ts'
+import type { AddressLookup } from '../../shared/server-capabilities.ts'
 import { apiBase, isCapacitorShell, isNativeShell } from '../../shared/api-base.ts'
 import { headsetGuidance, offersGimbalLink } from '../platform-advice.ts'
 import { enterCodeLink, isGuestLink, pairLink, phonePairChoices } from '../pair-entry.ts'
@@ -17,6 +18,7 @@ import type { DeviceModel } from './device-model.ts'
 import { h, iconEl } from './dom.ts'
 import { openPage, type PageHandle } from './page.ts'
 import { fpPill } from './pill.ts'
+import { SERVER_PROBLEM_COPY, serverProblemText } from './problem-copy.ts'
 import { fpList, fpRow } from './row.ts'
 import { fpSegmented } from './segmented.ts'
 import { openSheet } from './sheet.ts'
@@ -29,6 +31,7 @@ import {
   APPEARANCE_COPY,
   foundOnAccount,
   LOCATION_COPY,
+  lookUpLine,
   memoryNotReachableText,
   MODEL_FAILED_LINE,
   NAMING_COPY,
@@ -51,7 +54,8 @@ import {
   waitingToSend,
 } from './settings-copy.ts'
 
-export type ServerState = 'checking' | 'connected' | 'not-answering'
+/** `sign-in`: something in front of the server asks for it, as a Companion Hub's login does. */
+export type ServerState = 'checking' | 'connected' | 'not-answering' | 'sign-in'
 
 export interface SettingsServer {
   /** The short name (beta-red). */
@@ -84,12 +88,18 @@ export interface SettingsView {
   /** The page's own site runs no server (siteHasNoServer, src/ui/ftue-status.ts). A browser has no address to change. */
   siteWithoutServer?: boolean
   account: SettingsAccount
+  /** False where a phone's QR and code can't work at the server (otherSignIns, src/ui/scan-pair.ts): none is offered. */
+  canPair?: boolean
   memory: SettingsMemory
   /** Photos for 3D's switch. */
   photos: boolean
   /** Scans this phone keeps and hasn't sent. */
   waiting: number
-  location: { suggestNearest: boolean, lookUp: boolean }
+  /**
+   * `lookUp` is this device's yes to the server's address lookup. `lookup` is the route it names, null when the server
+   * has none (or has not answered yet). Then the switch is not drawn.
+   */
+  location: { suggestNearest: boolean, lookUp: boolean, lookup: AddressLookup | null }
   theme: ThemeChoice
   /** The app's version, where the app knows one. */
   version: string | null
@@ -155,12 +165,20 @@ export function keyed<T extends HTMLElement>(element: T, key: string): T {
   return element
 }
 
-/** Redraws `into` and puts focus back on the control it was on, when there is one with the same key. */
+/**
+ * Redraws `into` and puts focus back on the control it was on, when there is one with the same key. A choice
+ * (./segmented.ts) is keyed as a whole while the focus is on one of its options, which have no key of their own: the
+ * focus goes to the new choice's checked option, the one the arrow keys or a tap just chose.
+ */
 export function redrawKeepingFocus(doc: Document, into: HTMLElement, parts: readonly HTMLElement[]): void {
   const active = doc.activeElement as HTMLElement | null
-  const key = active && into.contains(active) ? active.getAttribute('data-set') : null
+  const inside = active && into.contains(active) ? active : null
+  const key = inside?.getAttribute('data-set') ?? null
+  const choice = key ? null : inside?.closest<HTMLElement>('[role="radiogroup"][data-set]') ?? null
+  const choiceKey = choice && into.contains(choice) ? choice.getAttribute('data-set') : null
   into.replaceChildren(...parts)
   if (key) into.querySelector<HTMLElement>(`[data-set="${key}"]`)?.focus()
+  else if (choiceKey) into.querySelector<HTMLElement>(`[data-set="${choiceKey}"] [role="radio"][aria-checked="true"]`)?.focus()
 }
 
 /** The heading of a page: the title in 26 / 32. */
@@ -185,15 +203,26 @@ function note(doc: Document, text: string): HTMLElement {
   return h(doc, 'span', 'fp-row-note', {}, [text])
 }
 
+/** What keeps the server from being used, and the one action for it. Null while nothing does. */
+function serverTrouble(server: SettingsServer, handlers: SettingsHandlers) {
+  if (server.state === 'not-answering') {
+    return { words: notAnsweringText(server.name), label: SETTINGS_COPY.tryAgain, icon: 'rotate-ccw', run: () => handlers.retry() } as const
+  }
+  if (server.state === 'sign-in') {
+    return { words: serverProblemText({ kind: 'sign-in' }, server.name), label: SERVER_PROBLEM_COPY.signIn, icon: 'log-in', run: () => handlers.signIn() } as const
+  }
+  return null
+}
+
 /** The server row: its icon, the name with its state in a pill and whether it names things under them. */
-function serverRow(doc: Document, server: SettingsServer, onClick: () => void): HTMLElement {
+function serverRow(doc: Document, server: SettingsServer, trouble: string | null, onClick: () => void): HTMLElement {
   const pill = statusPill(doc, server.state)
   const naming = server.state === 'connected' ? namingWords(server.naming) : null
   const row = h(doc, 'button', 'fp-row fp-set-server', { type: 'button' }, [
     h(doc, 'span', 'fp-row-lead', {}, [iconEl(doc, 'server')]),
     h(doc, 'span', 'fp-row-main', {}, [
       h(doc, 'span', 'fp-row-head', {}, [h(doc, 'span', 'fp-row-title', {}, [server.name]), pill]),
-      server.state === 'not-answering' ? note(doc, notAnsweringText(server.name)) : null,
+      trouble ? note(doc, trouble) : null,
       naming ? h(doc, 'span', 'fp-row-meta', {}, [naming]) : null,
     ]),
     h(doc, 'span', 'fp-row-trail', {}, [iconEl(doc, 'chevron-right')]),
@@ -326,9 +355,10 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
       const parts: HTMLElement[] = [h(doc, 'p', 'fp-page-meta fp-set-host', {}, [s.host])]
       const pill = statusPill(doc, s.state)
       if (pill) parts.push(h(doc, 'p', 'fp-set-status', {}, [pill]))
-      if (s.state === 'not-answering') {
-        parts.push(h(doc, 'p', 'fp-t-body fp-set-problem', {}, [notAnsweringText(s.name)]))
-        parts.push(keyed(fpButton(doc, { label: SETTINGS_COPY.tryAgain, kind: 'secondary', onClick: () => handlers.retry() }), 'retry'))
+      const trouble = serverTrouble(s, handlers)
+      if (trouble) {
+        parts.push(h(doc, 'p', 'fp-t-body fp-set-problem', {}, [trouble.words]))
+        parts.push(keyed(fpButton(doc, { label: trouble.label, kind: 'secondary', onClick: trouble.run }), 'retry'))
       }
       const facts: HTMLElement[] = []
       if (s.state === 'connected' && s.naming === 'ready') {
@@ -381,7 +411,9 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
     })
   }
 
-  const phoneAccount = (): boolean => isCapacitorShell() && !isGuestLink(doc) && !headsetGuidance(doc)
+  const phoneAccount = (next: SettingsView): boolean => (
+    next.canPair !== false && isCapacitorShell() && !isGuestLink(doc) && !headsetGuidance(doc)
+  )
 
   const manageAccount = () => keyed(fpRow(doc, {
     title: SETTINGS_COPY.accountDeletion, secondary: SETTINGS_COPY.accountDestination, icon: 'external-link',
@@ -431,9 +463,9 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
       if (!isGuestLink(doc)) {
         const pair = next.server?.signIn ? pairLink(doc) : null
         if (pair) links.push(pair)
-        if (account.state === 'signed-out' || phoneAccount()) {
+        if (account.state === 'signed-out' || phoneAccount(next)) {
           // Pin an existing selection. Pairing never signs out first or silently changes servers.
-          links.push(...phonePairChoices(doc, apiBase() || undefined))
+          if (next.canPair !== false) links.push(...phonePairChoices(doc, apiBase() || undefined))
           if (account.state === 'signed-out' && pair && !isNativeShell()) links.push(enterCodeLink(doc))
         }
       }
@@ -445,7 +477,7 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
         if (found) facts.push(h(doc, 'div', 'fp-row no-lead is-top', {}, [h(doc, 'p', 'fp-row-main fp-t-body', {}, [found])]))
         const out = fpButton(doc, { label: ACCOUNT_COPY.signOut, icon: 'log-out', kind: 'secondary', block: true, onClick: () => handlers.signOut() })
         out.classList.add('fp-set-change')
-        if (phoneAccount()) {
+        if (phoneAccount(next)) {
           const host = next.server?.host
           const hint = host ? 'Use a sign-in QR code from ' + host + '. You stay signed in until you approve a switch.'
             : 'Scan a sign-in QR code from your computer to connect to its server.'
@@ -463,7 +495,9 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
   const openLocation = (): void => {
     openChild(SETTINGS_COPY.location, 'fp-set-location', (_body, next) => [fpList(doc, [
       switchRow(doc, LOCATION_COPY.suggest, LOCATION_COPY.suggestLine, next.location.suggestNearest, (on) => handlers.setSuggestNearest(on)),
-      switchRow(doc, LOCATION_COPY.lookUp, LOCATION_COPY.lookUpLine, next.location.lookUp, (on) => handlers.setLookUp(on)),
+      ...(next.location.lookup
+        ? [switchRow(doc, LOCATION_COPY.lookUp, lookUpLine(next.location.lookup), next.location.lookUp, (on) => handlers.setLookUp(on))]
+        : []),
     ])])
   }
 
@@ -491,12 +525,12 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
     openChild(NAMING_COPY.title, 'fp-set-naming', (_body, next) => {
       if (!next.naming) return []
       const server = next.server?.name ?? ''
-      return [fpSegmented(doc, {
+      return [keyed(fpSegmented(doc, {
         label: NAMING_COPY.title,
         options: [{ label: namingOnServer(server) }, { label: NAMING_COPY.device, unavailable: !next.naming.device }],
         selected: next.naming.where === 'device' ? 1 : 0,
         onChange: (index) => handlers.setNaming(index === 1 ? 'device' : 'server'),
-      }), ...(next.naming.model ? modelParts(doc, next.naming.model, handlers) : [])]
+      }), 'naming'), ...(next.naming.model ? modelParts(doc, next.naming.model, handlers) : [])]
     })
   }
 
@@ -543,10 +577,9 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
     const serverName = view.server?.name ?? ''
     const first: HTMLElement[] = []
     if (view.server) {
-      first.push(keyed(serverRow(doc, view.server, openServer), 'server'))
-      if (view.server.state === 'not-answering') {
-        first.push(keyed(fpRow(doc, { title: SETTINGS_COPY.tryAgain, icon: 'rotate-ccw', onClick: () => handlers.retry() }), 'retry'))
-      }
+      const trouble = serverTrouble(view.server, handlers)
+      first.push(keyed(serverRow(doc, view.server, trouble?.words ?? null, openServer), 'server'))
+      if (trouble) first.push(keyed(fpRow(doc, { title: trouble.label, icon: trouble.icon, onClick: trouble.run }), 'retry'))
     }
     else if (view.siteWithoutServer) {
       first.push(fpRow(doc, { title: SETTINGS_COPY.siteWithoutServer, secondary: SETTINGS_COPY.siteWithoutServerLine, icon: 'server' }))
@@ -561,7 +594,7 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
     if (view.account.state !== 'hidden') {
       const hint = view.account.state === 'signed-in' ? 'Scan QR or switch account' : 'Sign in with QR or code'
       first.push(keyed(fpRow(doc, {
-        title: SETTINGS_COPY.account, icon: 'circle-user-round', ...(phoneAccount() ? { secondary: hint } : {}),
+        title: SETTINGS_COPY.account, icon: 'circle-user-round', ...(phoneAccount(view) ? { secondary: hint } : {}),
         trailing: { kind: 'chevron' }, onClick: openAccount,
       }), 'account'))
     }

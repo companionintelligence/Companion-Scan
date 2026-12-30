@@ -16,7 +16,7 @@ import {
   stableDetectionIds,
 } from '../../../server/world/scan_replace.ts'
 import * as fs from 'node:fs/promises'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 
 const SESSION = 'sess-1764842400000-abcd1234'
 const OTHER_SESSION = 'sess-1764842400001-ef567890'
@@ -443,15 +443,30 @@ test('a replacement that fails half way leaves the earlier copy as it was, and o
   }
 })
 
-test('the copy aside is removed when its window ends and when the scan is deleted, and a deletion waits for a replacement', async () => {
+const WINDOW_MS = 30
+
+async function checkExpiry(t: TestContext, replacements: ScanReplacements): Promise<void> {
+  // The timer queues forget() without awaiting the file removals. Join that
+  // scan's queue after each tick so we also catch an early or missing timer.
+  const filename = '1_quest.glb'
+  const drain = () => replacements.exclusive(filename, async () => {})
+  t.mock.timers.tick(WINDOW_MS - 1)
+  await drain()
+  assertEquals(replacements.isKept(filename), true)
+  t.mock.timers.tick(1)
+  await drain()
+  assertEquals(replacements.isKept(filename), false)
+}
+
+test('the copy aside is removed when its window ends and when the scan is deleted, and a deletion waits for a replacement', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_800_000_000_000 })
   const d = await dirs()
-  const replacements = new ScanReplacements({ scansDir: d.scansDir, keepMs: 30 })
+  const replacements = new ScanReplacements({ scansDir: d.scansDir, keepMs: WINDOW_MS })
   try {
     await scan(d, '1_quest.glb', 'first', { sessionId: SESSION })
     await replacements.replace({ filename: '1_quest.glb', bytes: new Uint8Array([1]), sidecar: '{}', room: null, stillTarget: async () => true })
     assertEquals((await fs.readdir(`${d.scansDir}/${REPLACED_DIR}`)).sort(), ['1_quest.glb', `1_quest.glb${KEPT_RECORD_SUFFIX}`, '1_quest.json'])
-    await new Promise((resolve) => setTimeout(resolve, 80))
-    assertEquals(replacements.isKept('1_quest.glb'), false)
+    await checkExpiry(t, replacements)
     assertEquals(await fs.readdir(`${d.scansDir}/${REPLACED_DIR}`), [], 'the window ended')
 
     await replacements.replace({ filename: '1_quest.glb', bytes: new Uint8Array([2]), sidecar: '{}', room: null, stillTarget: async () => true })
@@ -561,9 +576,10 @@ test('at start, a window that ended, a record that does not hold and a copy with
   }
 })
 
-test('a window taken up after a restart ends on time, and never later than one window from the restart', async () => {
+test('a window taken up after a restart ends on time, and never later than one window from the restart', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_800_000_000_000 })
   const d = await dirs()
-  const after = new ScanReplacements({ scansDir: d.scansDir, keepMs: 30 })
+  const after = new ScanReplacements({ scansDir: d.scansDir, keepMs: WINDOW_MS })
   try {
     await scan(d, '1_quest.glb', 'second', { sessionId: SESSION })
     const aside = `${d.scansDir}/${REPLACED_DIR}`
@@ -574,8 +590,7 @@ test('a window taken up after a restart ends on time, and never later than one w
     await fs.writeFile(`${aside}/1_quest.glb${KEPT_RECORD_SUFFIX}`, JSON.stringify(record))
     assertEquals((await after.resume()).resumed, ['1_quest.glb'])
     assertEquals(after.isKept('1_quest.glb'), true)
-    await new Promise((resolve) => setTimeout(resolve, 80))
-    assertEquals(after.isKept('1_quest.glb'), false)
+    await checkExpiry(t, after)
     assertEquals(await fs.readdir(aside), [], 'the window ended')
     assertEquals(await fs.readFile(`${d.scansDir}/1_quest.glb`, 'utf8'), 'second')
   } finally {
@@ -630,10 +645,11 @@ test('replace puts the upload\'s photo crops in the scan\'s folder, keeps the ea
   }
 })
 
-test('the earlier crops survive a failed replacement and a restart, and go with the scan or at the end of the window', async () => {
+test('the earlier crops survive a failed replacement and a restart, and go with the scan or at the end of the window', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_800_000_000_000 })
   const d = await dirs()
   const before = new ScanReplacements({ scansDir: d.scansDir })
-  const after = new ScanReplacements({ scansDir: d.scansDir, keepMs: 30 })
+  const after = new ScanReplacements({ scansDir: d.scansDir, keepMs: WINDOW_MS })
   try {
     await scan(d, '1_quest.glb', 'first', { sessionId: SESSION })
     const earlier = { 'chair_001.jpg': 'chair, first' }
@@ -669,7 +685,7 @@ test('the earlier crops survive a failed replacement and a restart, and go with 
     await after.forget('1_quest.glb')
     assertEquals(await fs.readdir(`${d.scansDir}/${REPLACED_DIR}`), [], 'deleted for real')
     await replaceWith(after)
-    await new Promise((resolve) => setTimeout(resolve, 80))
+    await checkExpiry(t, after)
     assertEquals(await fs.readdir(`${d.scansDir}/${REPLACED_DIR}`), [], 'the window ended')
     assertEquals(await cropsOf(d, '1_quest'), { 'chair_001.jpg': 'chair, second' }, 'the scan keeps the copy it has')
   } finally {

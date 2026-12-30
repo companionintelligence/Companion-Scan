@@ -17,6 +17,7 @@ import { fpSwitch } from '../ui/fp/switch.ts'
 import { SHARE_COPY } from '../ui/fp/share-copy.ts'
 import { showToast, type ToastClock } from '../ui/fp/toast.ts'
 import { fpBarButton } from '../ui/fp/topbar.ts'
+import { SERVER_PROBLEM_COPY } from '../ui/fp/problem-copy.ts'
 import { askThingName } from '../ui/fp/walk-sheets.ts'
 import { thingTitle } from '../ui/fp/walk-copy.ts'
 import {
@@ -176,8 +177,11 @@ export interface RoomView {
   loading(on: boolean): void
   /** The place has been read, so the room's name is known: Back, the opening line and the failure say it. */
   named(): void
-  /** Nothing of the room could be drawn: today's sentence for why goes under Details. */
-  failed(detail: string): void
+  /**
+   * Nothing of the room could be drawn: today's sentence for why goes under Details. Where the server asks for a sign-in,
+   * the sentence says so, and it is shown with `signIn` as the one thing to do.
+   */
+  failed(detail: string, signIn?: () => void): void
   /** The room is drawn. */
   ready(): void
   openThing(thing: ViewThing): void
@@ -269,7 +273,7 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
   const root = h(doc, 'div', 'room-view is-opening', { id: 'room-view' })
 
   // ── Top bar ────────────────────────────────────────────────────────────────
-  const backLabel = h(doc, 'span', 'fp-bar-label', { id: 'room-view-back-label' }, [host.roomName()])
+  const backLabel = h(doc, 'span', 'fp-bar-label', { id: 'room-view-back-label' }, [host.roomName() || VIEW_COPY.back])
   const backButton = h(doc, 'button', 'fp-bar-btn is-back', { type: 'button', id: 'room-view-back' }, [iconEl(doc, 'chevron-left'), backLabel])
   backButton.addEventListener('click', () => host.back())
   const modeLabel = h(doc, 'span', 'fp-pill-label', {}, [MODE_WORD[mode]])
@@ -305,12 +309,15 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
     failed.hidden = true
     host.retry()
   } })
+  let signIn: (() => void) | undefined
+  const signInButton = fpButton(doc, { label: SERVER_PROBLEM_COPY.signIn, icon: 'log-in', kind: 'primary', onClick: () => signIn?.() })
+  const failedHint = h(doc, 'p', 'room-view-failed-hint', {}, [VIEW_COPY.failedHint])
   const failed = h(doc, 'div', 'room-view-failed is-glass', { id: 'room-view-failed', role: 'alert', hidden: '' }, [
     iconEl(doc, 'circle-alert'),
     h(doc, 'div', 'room-view-failed-text', {}, [
       failedTitle,
-      h(doc, 'p', 'room-view-failed-hint', {}, [VIEW_COPY.failedHint]),
-      h(doc, 'div', 'room-view-failed-actions', {}, [tryAgain, detailsButton]),
+      failedHint,
+      h(doc, 'div', 'room-view-failed-actions', {}, [tryAgain, signInButton, detailsButton]),
       failDetail,
     ]),
   ])
@@ -860,7 +867,7 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
     roomsLayer,
     named() {
       const name = host.roomName()
-      backLabel.textContent = name
+      backLabel.textContent = name || VIEW_COPY.back
       title.textContent = placeIn3d(name)
       openingWords.textContent = openingText()
       failedTitle.textContent = roomDidntOpen(name)
@@ -885,10 +892,14 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
         stillTimer = timers.setTimeout(() => { stillLine.hidden = false }, STILL_OPENING_MS)
       }
     },
-    failed(detail) {
+    failed(detail, asked) {
       this.loading(false)
       isReady = false
       root.classList.add('is-failed')
+      signIn = asked
+      failedHint.textContent = asked ? detail : VIEW_COPY.failedHint
+      tryAgain.hidden = detailsButton.hidden = asked !== undefined
+      signInButton.hidden = asked === undefined
       failDetail.textContent = detail
       failDetail.hidden = true
       detailsButton.setAttribute('aria-expanded', 'false')

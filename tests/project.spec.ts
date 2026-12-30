@@ -5,7 +5,8 @@
  * Run:
  *   npx playwright test tests/project.spec.ts
  */
-import { test, expect } from '@playwright/test'
+import { test, expect, type APIRequestContext } from '@playwright/test'
+import { tinyGlb } from './support/tiny-place'
 
 // 5173 here is just the last-resort default (matches VITE_PORT's own default in
 // main.ts/vite.config.ts). Set VITE_URL to point at a differently-ported instance.
@@ -154,6 +155,18 @@ test.describe('DELETE /projects/:id', () => {
 
 // ── /process-scan ─────────────────────────────────────────────────────────────
 
+/** A scan the server stores, uploaded as the scanner uploads one. Its filename. */
+async function storedScan(request: APIRequestContext, label: string): Promise<string> {
+  const resp = await request.post(`${BASE}/upload-scan`, {
+    multipart: {
+      file: { name: `${label}.glb`, mimeType: 'model/gltf-binary', buffer: tinyGlb() },
+      metadata: JSON.stringify({ detectionCount: 1, labels: ['chair'], exportedAt: new Date().toISOString() }),
+    },
+  })
+  expect(resp.status()).toBe(200)
+  return (await resp.json() as { filename: string }).filename
+}
+
 test.describe('POST /process-scan', () => {
   // A request names its scan. There is no fallback to the newest scan on the server, which was anyone's (wave 14, F-30).
   test('returns 400 when no scan is named', async ({ request }) => {
@@ -168,9 +181,17 @@ test.describe('POST /process-scan', () => {
     expect(resp.status()).toBe(400)
   })
 
+  // The scan must be one the server stores: the name is kept in the job the action is recorded as.
+  test('returns 404 for a scan the server does not store', async ({ request }) => {
+    const resp = await request.post(`${BASE}/process-scan`, {
+      data: { action: 'object-count', filename: `not-stored-${Date.now()}.glb` },
+    })
+    expect(resp.status()).toBe(404)
+  })
+
   test('object-count returns action + result string', async ({ request }) => {
     const resp = await request.post(`${BASE}/process-scan`, {
-      data: { action: 'object-count', filename: 'scan.glb' },
+      data: { action: 'object-count', filename: await storedScan(request, 'proc-count') },
     })
     expect(resp.status()).toBe(200)
     const body = await resp.json() as { action: string; result: string }
@@ -181,7 +202,7 @@ test.describe('POST /process-scan', () => {
 
   test('scene-description returns action + result string', async ({ request }) => {
     const resp = await request.post(`${BASE}/process-scan`, {
-      data: { action: 'scene-description', filename: 'scan.glb' },
+      data: { action: 'scene-description', filename: await storedScan(request, 'proc-desc') },
     })
     expect(resp.status()).toBe(200)
     const body = await resp.json() as { action: string; result: string }
@@ -191,7 +212,7 @@ test.describe('POST /process-scan', () => {
 
   test('floor-plan returns action + result string', async ({ request }) => {
     const resp = await request.post(`${BASE}/process-scan`, {
-      data: { action: 'floor-plan', filename: 'scan.glb' },
+      data: { action: 'floor-plan', filename: await storedScan(request, 'proc-floor') },
     })
     expect(resp.status()).toBe(200)
     const body = await resp.json() as { action: string; result: string }
@@ -201,7 +222,7 @@ test.describe('POST /process-scan', () => {
 
   test('mesh-cleanup returns recommendations', async ({ request }) => {
     const resp = await request.post(`${BASE}/process-scan`, {
-      data: { action: 'mesh-cleanup', filename: 'scan.glb' },
+      data: { action: 'mesh-cleanup', filename: await storedScan(request, 'proc-mesh') },
     })
     expect(resp.status()).toBe(200)
     const body = await resp.json() as { action: string; result: string }
@@ -211,7 +232,7 @@ test.describe('POST /process-scan', () => {
 
   test('room-segment returns suggestions', async ({ request }) => {
     const resp = await request.post(`${BASE}/process-scan`, {
-      data: { action: 'room-segment', filename: 'scan.glb' },
+      data: { action: 'room-segment', filename: await storedScan(request, 'proc-rooms') },
     })
     expect(resp.status()).toBe(200)
     const body = await resp.json() as { action: string; result: string }
@@ -219,18 +240,19 @@ test.describe('POST /process-scan', () => {
     expect(body.result.length).toBeGreaterThan(0)
   })
 
-  test('unknown action returns result with error message', async ({ request }) => {
+  test('unknown action returns 400 naming the supported ones', async ({ request }) => {
     const resp = await request.post(`${BASE}/process-scan`, {
-      data: { action: 'not-a-real-action', filename: 'scan.glb' },
+      data: { action: 'not-a-real-action', filename: await storedScan(request, 'proc-unknown') },
     })
-    expect(resp.status()).toBe(200)
-    const body = await resp.json() as { result: string }
-    expect(body.result.toLowerCase()).toContain('unknown')
+    expect(resp.status()).toBe(400)
+    const body = await resp.json() as { error: string }
+    expect(body.error.toLowerCase()).toContain('unknown')
+    expect(body.error).toContain('object-count')
   })
 
   test('response includes processedAt timestamp', async ({ request }) => {
     const resp = await request.post(`${BASE}/process-scan`, {
-      data: { action: 'object-count', filename: 'scan.glb' },
+      data: { action: 'object-count', filename: await storedScan(request, 'proc-time') },
     })
     const body = await resp.json() as { processedAt: string }
     expect(typeof body.processedAt).toBe('string')

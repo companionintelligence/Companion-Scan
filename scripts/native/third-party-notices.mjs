@@ -73,6 +73,7 @@ export const TEXTS_DIR = join(ROOT, 'scripts', 'native', 'licence-texts')
 
 /** Where each file in TEXTS_DIR was copied from. */
 export const SUPPLIED_TEXT_SOURCES = {
+  'okhttp-publicsuffix-NOTICE.txt': 'com.squareup.okhttp3:okhttp:4.12.0 JAR, okhttp3/internal/publicsuffix/NOTICE',
   'onnxruntime-LICENSE.txt': 'https://github.com/microsoft/onnxruntime/blob/v1.21.1/LICENSE',
   'webview2-rs-LICENSE.txt': 'https://github.com/wravery/webview2-rs/blob/main/LICENSE',
   'Microsoft.Web.WebView2-LICENSE.txt': 'the licence of the Microsoft.Web.WebView2 1.0.3800.47 package, '
@@ -410,6 +411,8 @@ export const ARCORE_NOTICE = [
  * A library that matches none stops the notices: check its licence, then add it here.
  */
 export const ANDROID_LICENCES = [
+  { match: /^com\.squareup\.okhttp3:okhttp$/, licence: 'Apache-2.0', source: 'https://square.github.io/okhttp/', notice: 'okhttp-publicsuffix-NOTICE.txt' },
+  { match: /^com\.squareup\.okio:okio(?:-jvm)?$/, licence: 'Apache-2.0', source: 'https://github.com/square/okio/' },
   { match: /^androidx\./, licence: 'Apache-2.0', source: 'https://developer.android.com/jetpack/androidx' },
   { match: /^org\.apache\.cordova:framework$/, licence: 'Apache-2.0', source: 'https://github.com/apache/cordova-android', notice: 'cordova-android-NOTICE.txt' },
   { match: /^org\.jetbrains\.kotlin:kotlin-stdlib/, licence: 'Apache-2.0', source: 'https://github.com/JetBrains/kotlin' },
@@ -475,6 +478,12 @@ function addVendored(notices, shell, targets, engineBundled) {
     licence: 'MIT',
     source: 'https://www.nayuki.io/page/qr-code-generator-library',
   }, [qrHeader])
+  notices.add({
+    group: 'vendored',
+    name: 'Microsoft Rocketbox guides and animations in guides/ (Oscar, June and Iris)',
+    licence: 'MIT',
+    source: 'https://github.com/microsoft/Microsoft-Rocketbox',
+  }, [readFileSync(join(ROOT, 'public', 'guides', 'LICENSE.txt'), 'utf8').replace(/\r\n/g, '\n').trim()])
   // The typeface every page sets its text in, served as fonts/ with its licence beside it, and the icons of the
   // redesigned screens, whose geometry src/ui/icons.ts copies from Lucide.
   notices.add({

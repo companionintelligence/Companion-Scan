@@ -106,7 +106,7 @@ test('a thing\'s sheet: where it is, how sure, its facts and its details', () =>
   assert.equal(foundIn(at, at, 214), 'Found in: today\'s scan, photo 214.')
   assert.equal(foundIn(null, at, null), 'Found in: this scan.')
   assert.equal(positionFromStart(1.2, 3.4), 'Position: 1.2 m right and 3.4 m ahead of where the walk started.')
-  assert.equal(positionFromStart(-0.5, -2), 'Position: 0.5 m left and 2 m behind of where the walk started.')
+  assert.equal(positionFromStart(-0.5, -2), 'Position: 0.5 m left and 2 m behind where the walk started.')
   assert.equal(thingId('7640c885-1f2e'), 'Id: 7640c885')
   assert.equal(thingMoved('Cabinet'), 'Cabinet moved.')
   assert.equal(thingRemoved('Cabinet'), 'Cabinet removed.')
@@ -225,7 +225,7 @@ test('a photo\'s crop centres the thing and stops at the photo\'s edges', () => 
 
 // ── The view ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-function viewPage(over: { hintSeen?: boolean, plan?: PlanView | null, look?: boolean, notes?: string, home?: HomeViewHost } = {}) {
+function viewPage(over: { hintSeen?: boolean, plan?: PlanView | null, look?: boolean, notes?: string, home?: HomeViewHost, room?: string } = {}) {
   const fakeDoc = new FakeDocument()
   const doc = asDocument(fakeDoc)
   const history = new FakeHistory()
@@ -236,7 +236,7 @@ function viewPage(over: { hintSeen?: boolean, plan?: PlanView | null, look?: boo
   const layers = new Map<ShowLayer, boolean>([['things', true], ['names', true], ['floorTiles', true]])
   let hintMarked = 0
   const host: RoomViewHost = {
-    roomName: () => 'Living room',
+    roomName: () => over.room ?? 'Living room',
     placeName: () => 'Home',
     serverName: () => 'beta-red',
     canEdit: () => over.look !== true,
@@ -338,6 +338,33 @@ test('didn\'t open: the room\'s name, Try again and today\'s reason under Detail
   assert.equal(detail.textContent, 'Nothing could be drawn.')
   failed.querySelector('.fp-btn.is-primary')!.click()
   assert.deepEqual(p.calls, ['retry'])
+})
+
+test('didn\'t open because the server asks for a sign-in: that is said, and Sign in is the one thing to press', () => {
+  const p = viewPage()
+  const shown = () => p.byId('room-view-failed').querySelectorAll('.fp-btn').filter((button) => !isHidden(button))
+  p.view.failed('beta-red asks you to sign in again.', () => p.calls.push('sign in'))
+  assert.equal(p.byId('room-view-failed').querySelector('.room-view-failed-hint')?.textContent, 'beta-red asks you to sign in again.')
+  assert.deepEqual(shown().map((button) => button.textContent), ['Sign in'])
+  shown()[0]!.click()
+  assert.deepEqual(p.calls, ['sign in'])
+  p.view.failed('The Scan server did not answer.')
+  assert.equal(p.byId('room-view-failed').querySelector('.room-view-failed-hint')?.textContent, VIEW_COPY.failedHint)
+  assert.deepEqual(shown().map((button) => button.textContent), ['Try again', 'Details'])
+})
+
+test('a room with no name yet, as when its place is not on the server: "This room" and a back button that says Back', () => {
+  assert.equal(openingRoom(''), 'Opening this room in 3D.')
+  assert.equal(roomDidntOpen(''), 'This room didn\'t open in 3D.')
+  const p = viewPage({ room: '' })
+  p.view.loading(true)
+  assert.equal(p.byId('room-view-back-label').textContent, 'Back')
+  assert.match(p.byId('room-view-opening').textContent, /Opening this room in 3D\./)
+  p.view.failed('This Place is not on this server.')
+  assert.match(p.byId('room-view-failed').textContent, /This room didn't open in 3D\./)
+  p.view.named()
+  assert.equal(p.byId('room-view-back-label').textContent, 'Back', 'still Back when the name is read again and is still empty')
+  assert.match(p.byId('room-view-failed').textContent, /This room didn't open in 3D\./)
 })
 
 test('the first-time hint shows once the room is drawn; it goes for good at the first drag', () => {

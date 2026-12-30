@@ -37,7 +37,7 @@ Keep the public login in place. Route the private listener to the same Scan proc
 
 ## Connect a private Place
 
-1. Set `AGENT_MCP_PRIVATE=1` or `true` on the Scan **server** and restart Scan. Both access switches default to off. A Hub installation needs a server image that includes this code. An existing app may require a new image even if its settings show a switch.
+1. Set `AGENT_MCP_PRIVATE=1` or `true` on the Scan **server** and restart Scan. Both access switches default to off. On a Hub, turn on **Private agent access** in Scan's settings: the Hub's form has that switch and none of the others in the table below (`form_fields` in CI-Marketplace's `apps/ci-web-xr-scan/config.json`). A Hub installation needs a server image that includes this code. An existing app may require a new image even if its settings show a switch.
 2. From the agent's own host, verify that the private address reaches Scan. A request with no credentials at `/api/mcp` should return HTTP 401 and a JSON-RPC error. A sign-in page, a redirect or an HTML error means the agent has yet to reach Scan. Check the private VPN address and certificate. Keep the public login in place.
 3. Open **Share > Ask an AI** in the editor or use the action after saving a web scan. Sign in with editor or owner access. For an unassigned scan, choose the capture, name a new Place and move it. Wait for active processing to finish. Check the preview, including retained tagged photos. Granting a Place includes **future scans** filed there.
 4. Choose a client and a duration. Start with **Facts and sightings**. If you want coordinates, room boundaries or model downloads, choose **Also share layout and 3D models**. Create one key, copy the setup and any required environment value before leaving, and run **Test the connection**.
@@ -49,7 +49,7 @@ Keep the public login in place. Route the private listener to the same Scan proc
 | `AGENT_MCP_PRIVATE=1` | Scoped grants for one named Place. Wins if both switches are set. Rejects old viewer credentials, Unassigned, and keys in URLs. |
 | `AGENT_MCP=1` alone | Compatibility mode. Older shared viewer credentials still work. Migrate each client before switching to private-only mode. |
 | `AGENT_MCP_URL_KEYS=1` | Legacy URL credentials only. A private key in a URL is always rejected. |
-| `AGENT_MCP_PHOTOS=1`, `AGENT_MCP_VALUES=1` | Additional legacy permissions. Scoped keys always exclude camera photos and prices. Spatial keys can fetch redacted geometry without photos, prices or GPS. |
+| `AGENT_MCP_PHOTOS=1`, `AGENT_MCP_VALUES=1` | Additional legacy permissions. Scoped keys always exclude camera photos and prices. Spatial keys can fetch redacted geometry without photos, prices or GPS. These switches apply on this endpoint only. A legacy key opens none of the Place's own routes and no keyframe by its address. |
 
 Checks live in `tests/unit/server/agent_mcp_key_routes.test.ts`, `tests/unit/node/agent_setup.test.ts`, `tests/mock-agents-page-app-server.spec.ts` and `tests/mock-editor-frame-tags.spec.ts`.
 
@@ -63,9 +63,9 @@ its test (the same two tests).
 ## Keys
 
 - An owner or editor sends `POST /worlds/<place>/members` with e.g. `{"days":7,"label":"Hermes","scope":"facts"}`. Choose `facts` or `spatial`. The response includes a single-use display of the bearer secret. Scan stores the SHA-256 digest. Only MCP reads accept the secret. Editor, session, photo and upload requests need separate credentials.
-- `GET /worlds/<place>/members` returns the preview and scoped key records without credentials. Last use records successful authentication. It is a bounded, in-process indicator that resets on restart.
-- An owner sends `POST /worlds/<place>/members/<memberId>/revoke`. Each request rechecks the credential. An expired or revoked key alone yields HTTP 401. So does a key made by a signed-in account, or with a link such an account made, once a restart without that account on `PORTAL_OIDC_ALLOWED_EMAILS` has taken it off the allowlist (README, "Making a world and whose its tokens are"). A request containing multiple scoped keys uses the most restrictive data permissions. Use one per connection.
-- Compatibility grants omit `scope`. Legacy keys and share links use the old member rules. Avoid issuing either as an agent credential on a new installation.
+- `GET /worlds/<place>/members` returns the preview and scoped key records without credentials. Last use records successful authentication. It is a bounded, in-process indicator that resets on restart. A key whose account is no longer on the allowlist is marked `stopped`: it opens nothing and works again if the account is put back. The setup page and **Ask an AI** show it as stopped, with no Revoke or Turn off.
+- An owner sends `POST /worlds/<place>/members/<memberId>/revoke`. Each request rechecks the credential. An expired or revoked key alone yields HTTP 401. So does a key made by a signed-in account, or with a link such an account made, once a restart without that account on `PORTAL_OIDC_ALLOWED_EMAILS` has taken it off the allowlist (README, "Making a world and whose its tokens are"). Revoking a share link also revokes every key made through it by a request with no Companion account behind it, in the same write. The answer lists those keys in `keys`. A request containing multiple scoped keys uses the most restrictive data permissions. Use one per connection.
+- Compatibility grants omit `scope`. Share links use the old member rules. A legacy key works only on this endpoint and the [scan assist](../../subsystems/scan-assist/README.md) reads: the Place's own routes and its photos refuse it, as they refuse a scoped key. With `AGENT_MCP_PRIVATE=1` it works on neither: the scan assist reads refuse it too, with this endpoint's 401 message. The view link still opens them. Avoid issuing either as an agent credential on a new installation.
 
 See `tests/unit/server/agent_mcp_keys.test.ts` and `tests/unit/server/agent_mcp_key_routes.test.ts`.
 
@@ -129,7 +129,7 @@ trusted publishing). Releases from 0.16 on come from a different repository and 
 
 For a solved capture with several translated views, choose **Check for 3D matches** in the editor. Inspect the highlighted box in each view, edit the name and choose **Confirm one object** only for a convincing match. This creates a user tag at an estimated centre. A changed source or position requires a fresh review. The agent cannot approve anything. A head turn alone cannot provide a depth baseline.
 
-`facts` exposes 11 tools, including search. `spatial` adds the redacted model tool, seven [spatial queries](SPATIAL_MCP.md), `object_history` and `compare_visits`. Compare two dated, aligned scans of the same Area in a verified metric frame. Only stable correspondences support a change in position. Unseen objects may be outside coverage. Neither visibility nor a clearance estimate establishes that a path is safe. Summary sharing with Companion Memory is a [separate editor action](COMPANION_HUB.md).
+`facts` exposes 12 tools, including search. `spatial` adds 12: the redacted model tool, `get_object_tracks`, `query_scene_graph`, seven [spatial queries](SPATIAL_MCP.md), `object_history` and `compare_visits`. Compare two dated, aligned scans of the same Area in a verified metric frame. Only stable correspondences support a change in position. Unseen objects may be outside coverage. Neither visibility nor a clearance estimate establishes that a path is safe. Summary sharing with Companion Memory is a [separate editor action](COMPANION_HUB.md).
 
 See `tests/unit/server/agent_mcp_server.test.ts`, `agent_mcp_spatial.test.ts`, `agent_mcp_spatial_candidates.test.ts`, `photo_candidate_review.test.ts` and `tests/mock-editor-frame-tags.spec.ts`.
 

@@ -5,7 +5,7 @@
  */
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
-import { InferenceBusyError, InferenceEngine, InvalidDetectionReply, type InferRequest, type RawDetection } from './inference.ts'
+import { InferenceBusyError, InferenceEngine, InvalidDetectionReply, isCloudModel, type InferRequest, type RawDetection } from './inference.ts'
 import { loadPreviewDetector, previewDetections } from './nanodet.ts'
 import { PREVIEW_HINT_MIN_SCORE } from '../src/shared/quest-frame-tags.ts'
 
@@ -52,7 +52,7 @@ export async function burstEngine(env: Env, fetchImpl: typeof fetch = fetch) {
   const url = new URL(env('SCAN_BURST_HUB_URL') ?? '')
   const model = env('SCAN_BURST_MODEL')?.trim()
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
-      url.pathname.replace(/\/$/, '') !== '/api/inference/pool' || !model || /(?:^|[-:])cloud$/i.test(model)) {
+      url.pathname.replace(/\/$/, '') !== '/api/inference/pool' || !model || isCloudModel(model)) {
     throw new Error('Expected a private HTTPS Hub pool and a local vision model')
   }
   const budget = env('OLLAMA_NUM_PREDICT')
@@ -71,6 +71,8 @@ export async function burstEngine(env: Env, fetchImpl: typeof fetch = fetch) {
     fetch: (input, init) => fetchImpl(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(5000) }),
   })
   await engine.load()
+  // The tag was checked above; the pool's own listing may still say the model runs elsewhere.
+  if (engine.usesCloudModel) throw new Error('Expected a private HTTPS Hub pool and a local vision model')
   return engine
 }
 

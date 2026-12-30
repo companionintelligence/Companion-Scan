@@ -74,7 +74,8 @@ function fakeIndexedDb() {
   function transaction(stores: Map<string, Store>, names: string | string[], mode: 'readonly' | 'readwrite') {
     const list = Array.isArray(names) ? names : [names]
     const staged = new Map<string, Store>(list.map((name) => [name, new Map(stores.get(name)!)]))
-    const tx: { oncomplete?: () => void; onerror?: () => void; onabort?: () => void; error?: unknown; objectStore: (name: string) => unknown } = {
+    const tx: { oncomplete?: () => void; onerror?: () => void; onabort?: () => void; error?: unknown; abort: () => void; objectStore: (name: string) => unknown } = {
+      abort: () => abort(new DOMException('Transaction aborted', 'AbortError')),
       objectStore: (name: string) => objectStore(name),
     }
     let outstanding = 0
@@ -114,12 +115,16 @@ function fakeIndexedDb() {
         return req
       }
       return {
-        add: (value: Record<string, unknown>) => request(() => {
-          const key = String(value[keyPath])
-          if (store.has(key)) throw new Error('ConstraintError')
-          store.set(key, structuredClone(value))
-          return key
-        }),
+        add: (value: Record<string, unknown>) => {
+          // IndexedDB clones synchronously, before it can return a request.
+          const copy = structuredClone(value)
+          return request(() => {
+            const key = String(copy[keyPath])
+            if (store.has(key)) throw new Error('ConstraintError')
+            store.set(key, copy)
+            return key
+          })
+        },
         put: (value: Record<string, unknown>) => request(() => {
           const key = String(value[keyPath])
           store.set(key, structuredClone(value))
@@ -206,6 +211,19 @@ test('a refused add leaves neither the row nor the body behind', async () => {
   assert.equal((await store.list()).length, 1)
   await store.add(sampleRecord('scan-2'), sampleBody())
   assert.deepEqual((await store.list()).map((r) => r.localId).sort(), ['scan-1', 'scan-2'])
+})
+
+test('a synchronous model clone failure rolls back the pending row and permits a retry under the same id', async () => {
+  const store = indexedDbOutboxStore(fakeIndexedDb().factory)
+  const record = sampleRecord('interrupted')
+  const glb = new Uint8Array(4)
+  structuredClone(glb.buffer, { transfer: [glb.buffer] })
+  await assert.rejects(store.add(record, { ...sampleBody(), glb }), { name: 'DataCloneError' })
+  assert.deepEqual(await store.list(), [])
+  assert.equal(await store.body(record.localId), null)
+  await store.add(record, sampleBody())
+  assert.deepEqual(await store.list(), [record])
+  assert.deepEqual(await store.body(record.localId), sampleBody())
 })
 
 test('a body can be dropped once the server holds the scan, and the row stays', async () => {
@@ -366,7 +384,7 @@ test('the page keeps the fetch from before the page queue, and only the writer p
   const pageQueue = main.indexOf('installPageUploadQueue({ flush: !readOnlyScanner')
   assert.ok(scanFetch > 0, 'the outbox takes the fetch the page had')
   assert.ok(scanFetch < pageQueue, 'before the page queue is put in front of it, so a native shell\'s queue never holds a scan')
-  assert.match(main, /const openOutbox = \(\): void => \{\n\s*if \(outboxOpening \|\| readOnlyScanner \|\| appHasNoServer\(\)\) return\n\s*outboxOpening = true\n\s*const opening = openScanOutbox\(\{\n\s*fetch: scanFetch,\n\s*notify: showQueueNotice,\n\s*synced: \(filename, objectIds, sync\) => \{\n\s*announceScanUploaded\(filename, objectIds\)\n\s*if \(sync\) showToast\(document, syncNews\(sync\)\)\n\s*void clearWalks\(\)\n\s*\},\n\s*\}\)\.then\(\(outbox\) => \{\n\s*if \(!outbox\) return\n\s*mountScanOutbox\(outbox, openOutboxPage\)/)
+  assert.match(main, /const openOutbox = \(\): void => \{\n\s*if \(outboxOpening \|\| readOnlyScanner \|\| appHasNoServer\(\)\) return\n\s*outboxOpening = true\n\s*const opening = openScanOutbox\(\{\n\s*fetch: scanFetch,\n(?:\s*\/\/.*\n)*\s*notify: \(notice\) => \{\n\s*showQueueNotice\(notice\)\n\s*if \(finishSending && notice\.type === 'offline-queue-failed'\) finishSending\.notKept = true\n\s*else sayOutboxNews\(notice\)\n\s*\},\n\s*synced: \(filename, objectIds, sync\) => \{\n\s*announceScanUploaded\(filename, objectIds\)\n\s*if \(sync\) showToast\(document, syncNews\(sync\)\)\n\s*void clearWalks\(\)\n\s*\},\n\s*\}\)\.then\(\(outbox\) => \{\n\s*if \(!outbox\) return\n\s*mountScanOutbox\(outbox, openOutboxPage\)/)
   // At boot and when a phone app connects its first server: that does not load the page again.
   assert.match(main, /\n  openOutbox\(\)\n(?:\s*\/\/.*\n)*\s*globalThis\.addEventListener\(SCAN_SERVER_CHANGE_EVENT, openOutbox\)/)
   // Home's first read waits for it, so a room that is only on this phone is there when a save's reload opens it.

@@ -24,7 +24,8 @@ import type { GpsReceivedEvent, WebcamStartedEvent } from 'locar'
 import { apiBase, apiUrl, isAndroidShell, isCapacitorShell, isNativeShell } from '../shared/api-base.ts'
 import { compassReadingFromEvent } from '../geo/compass-heading.ts'
 import { trueBearingDeg } from '../world/declination.ts'
-import { openLegalNotices } from '../ui/legal-notices.ts'
+import { openInAppSheet, openLegalNotices } from '../ui/legal-notices.ts'
+import { osmCreditElement } from '../geo/osm-credit.ts'
 import { openShellDialog } from '../ui/shell-dialog.ts'
 import type { ProjectLocationEntry } from '../viewer/geomap.ts'
 import { changeServer } from '../viewer/shell-menu.ts'
@@ -162,7 +163,11 @@ function openPlaceCard(place: PinnedPlace): void {
     row('Distance', formatDistance(distanceM))
     row('Direction', `${bearing.toFixed(0)} deg true (${compassPoint(bearing)})`)
   }
-  if (place.address) row('Address', place.address)
+  if (place.address) {
+    row('Address', place.address)
+    // The address is OpenStreetMap data, credited where it is shown (src/geo/osm-credit.ts).
+    rows.push(osmCreditElement(document, 'viewer-card-row', openInAppSheet))
+  }
   row('Pin', `${place.lat.toFixed(5)}°, ${place.lng.toFixed(5)}°`)
   row('Scans', typeof place.scanCount === 'number' ? String(place.scanCount) : 'unknown')
   if (place.capturedAt) row('Last capture', formatCaptured(place.capturedAt))
@@ -280,11 +285,16 @@ function startLocar(): void {
   })
 
   // App starts the camera in its constructor, so listen to the webcam before any of its events can fire.
+  // Capacitor shares one permission callback for camera and location.
+  let cameraAnswered!: () => void
+  const cameraReady = new Promise<void>(resolve => { cameraAnswered = resolve })
   app.webcam.on('webcamstarted', (event: WebcamStartedEvent) => {
+    cameraAnswered()
     flags.camera = `running ${event.videoWidth}x${event.videoHeight}`
     render()
   })
   app.webcam.on('webcamerror', (error: { code: string; message: string }) => {
+    cameraAnswered()
     flags.camera = `error ${error.code}: ${error.message}`
     render()
   })
@@ -381,7 +391,7 @@ function startLocar(): void {
         renderList(latitude, longitude)
         render()
       })
-      locar.startGps().then((started: boolean) => {
+      cameraReady.then(() => locar.startGps()).then((started: boolean) => {
         if (!started) flags.gps = 'not started'
         render()
       })

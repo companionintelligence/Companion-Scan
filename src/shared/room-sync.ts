@@ -19,6 +19,12 @@ function distance(x: number, z: number, [a, b]: Pair, [c, d]: Pair) {
   return Math.hypot(x - a - t * u, z - b - t * v)
 }
 
+/** Include the polygon edge, with a caller-specified allowance for position rounding. */
+export function onFloor(x: number, z: number, poly: Pair[], toleranceM: number): boolean {
+  return poly.length >= 3 && (pointInPolygon(x, z, poly) ||
+    poly.some((v, i) => distance(x, z, v, poly[(i + 1) % poly.length]!) <= toleranceM))
+}
+
 /** Validate the explicitly chosen point in the measured tracking epoch.
  * Permit a ray landing just outside the perimeter when picking a corner.
  * Never keep device IDs, notes, or arbitrary labels from the wire. */
@@ -50,15 +56,7 @@ export function readSyncAnchor(
     Math.abs(Math.hypot(f.x, f.z) - 1) > 0.01
   )
     return
-  if (
-    !floors.some(
-      (poly) =>
-        poly.length >= 3 &&
-        (pointInPolygon(p.x, p.z, poly) ||
-          poly.some((v, i) => distance(p.x, p.z, v, poly[(i + 1) % poly.length]!) <= 0.08)),
-    )
-  )
-    return
+  if (!floors.some(poly => onFloor(p.x, p.z, poly, 0.08))) return
   const length = Math.hypot(f.x, f.z)
   return {
     label: 'Sync point',

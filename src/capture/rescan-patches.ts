@@ -17,6 +17,8 @@ export interface RescanPatch {
   since: number
   /** A previous clear view for parallax, or an obstructed view to look around. */
   origin?: Vec3
+  /** A user-selected camera ray requires focused samples for depth evidence. */
+  aimed?: true
   /** A distinct wall spot requires new focused depth after an explicit skip. */
   nearby?: true
   otherWall?: true
@@ -24,6 +26,8 @@ export interface RescanPatch {
 }
 
 export interface PatchSource {
+  /** Explicit "this wall" requests use the camera axis and never a nearby inset. */
+  aim?(label: string, since: number): RescanPatch | undefined
   /** Pin an inset on the named surface as soon as the runtime maps it. */
   locate?(label: string, since: number): RescanPatch | undefined
   nearby?(previous: RescanPatch, skip: ReadonlySet<string>): RescanPatch | 'check-map' | 'nearer-depth' | undefined
@@ -193,7 +197,21 @@ function nearbyWall(plane: ScenePlane, previous: RescanPatch, lens: PhotoLens,
     if (x<2 || y<2 || x>=g.width-2 || y>=g.height-2) continue
     let count = 0
     for (let b=-1;b<=1;b++) for (let a=-1;a<=1;a++) count+=support[i+b*g.width+a]!
-    if (count<7) continue
+    if (count<7) {
+      // A pan beside a shelf may expose a tall, narrow strip. Require
+      // seven contiguous cells, with at least two on either side. The
+      // farthest sample must actually reach the centre ray's plane.
+      const run = (step:number) => {
+        let n = 0
+        while (n < 4 && support[i+(n+1)*step]) n++
+        return n
+      }
+      const above = run(-g.width), below = run(g.width)
+      if (above<2 || below<2 || above+below<6) continue
+      const z = -poseInverseApply(lens.pose,point).z
+      const excess = g.farthest[i]!/1000 - z
+      if (excess < -1e-6 || excess > Math.max(.025,.01*z)) continue
+    }
     const distance=length(sub(point,previous.point))
     const score = distance + .4*(9-count) + 2*(1-incidence[i]!)
     if (distance<.3 || score>=bestScore || hidden(origin,point,solids)) continue
@@ -243,6 +261,28 @@ export function rescanPatches(
   let solids: ScenePlane[] | undefined
   const surfaces = () => solids ??= planes.slice(0, 64).filter(p => usable(p, epoch))
   return {
+    aim(label, since) {
+      if (!pose || !isUsablePose(pose) || !Number.isSafeInteger(since) || since < 0) return
+      const forward = rotate(pose.rotation, { x:0, y:0, z:-1 })
+      let hit: { plane:ScenePlane, point:Vec3, distance:number } | undefined
+      // Resolve the nearest intersection before filtering by label. A small
+      // or unclassified foreground plane must not send us through a shelf.
+      for (const plane of planes) {
+        if ((plane.epoch ?? 0) !== epoch || !isUsablePose(plane.pose) || !plane.polygon?.length) continue
+        const normal = planeNormal(plane.pose)
+        const facing = dot(normal, forward)
+        if (Math.abs(facing) < 1e-6) continue
+        const distance = dot(normal, sub(plane.pose.position,pose.position)) / facing
+        if (!(distance > 0 && distance <= 16) || (hit && distance >= hit.distance)) continue
+        const point = add(pose.position,scale(forward,distance))
+        if (contains(plane,point)) hit = { plane, point, distance }
+      }
+      if (!hit || hit.distance < .12 || hit.plane.semanticLabel !== label || !usable(hit.plane,epoch) ||
+          openingAt(planes,epoch,hit.plane,hit.point)) return
+      const { plane, point } = hit
+      const key = JSON.stringify([plane.id,label,'aim',...[point.x,point.y,point.z].map(v=>Math.round(v*100))])
+      return { key, point, planeId:plane.id, label, epoch, run, since:Math.max(requested,since), need:'frame', aimed:true }
+    },
     nearby(previous,skip) {
       if (previous.run !== run || previous.epoch !== epoch || previous.label !== 'wall' || previous.nearby) return
       const wall = surfaces().find(p=>p.id===previous.planeId)
@@ -344,6 +384,7 @@ export function rescanPatches(
       for (const lens of lenses) {
         if (lens.requested === undefined || !Number.isSafeInteger(lens.requested) || lens.requested <= target.since) continue
         if (target.nearby && !lens.grid?.focus) continue
+        if (target.aimed && lens.grid && !lens.grid.focus) continue
         if (lens.grid?.focus && lens.grid.focus.key !== target.key) continue
         const seen = sighting(lens, target.point, surfaces(), {surface:plane, key:target.key})
         if (!seen) continue
@@ -375,7 +416,7 @@ export function rescanPatches(
       if (repeatedBlock || (repeatedFailure && (!second || blocked))) return {
         title: !repeatedBlock && first ? 'If clear, retry the first view or skip.' : 'Try another angle or skip.',
         canRetarget: true,
-        detail: target.label + (repeatedBlock ? ' · View blocked twice · Pan to a clear edge' : ' · Depth unclear'),
+        detail: target.label + (repeatedBlock ? ' · View blocked twice · Pan to a clear edge or tilt up' : ' · Depth unclear'),
         ...(repeatedBlock ? { repeatedBlock: true } : {}),
       }
       if (second && !blocked) return {

@@ -104,7 +104,7 @@ test('an icon\'s label and class are escaped, by iconLabel, icon and lucideIcon 
   assert.match(lucideIcon('map-pin', { size: '20px', className: 'fp-icon' }), /^<svg class="fp-icon" width="20px" height="20px" /)
 })
 
-test('only an http or https address has a reach, so a javascript: Memory address gets no button to open it', () => {
+test('only an http or https address has a reach and the Share sheet opens no Memory address at all', () => {
   for (const address of [
     'javascript://memory.example.ts.net/%0aalert(document.domain)',
     'javascript://memory.example.com/%0aalert(1)',
@@ -117,9 +117,8 @@ test('only an http or https address has a reach, so a javascript: Memory address
   assert.equal(addressReach('https://memory.example.ts.net'), 'tailnet')
   assert.equal(addressReach('http://100.101.102.103:8080'), 'tailnet')
   assert.equal(addressReach('https://memory.example.com'), 'public')
-  // The Share sheet asks through reachOf, which reads a throw as no reach, and offers Open only for tailnet or public.
+  // The server knows only Memory's API address, not a page for the scan, so Share has no button that opens it.
   const share = read('src/ui/fp/share.ts')
-  assert.match(share, /const reach = address \? reachOf\(address\) : null/)
-  assert.match(share, /\.\.\.\(address && \(reach === 'tailnet' \|\| reach === 'public'\)\n\s+\? \{ action: \{ label: SHARE_COPY\.openInMemory,/)
-  assert.match(share, /function reachOf\(address: string\): ReturnType<typeof addressReach> \| null \{\n\s+try \{\n\s+return addressReach\(address\)\n\s+\} catch \{\n\s+return null/)
+  assert.doesNotMatch(share, /addressReach|reachOf|openInMemory/)
+  assert.deepEqual(share.match(/defaultView\?\.open\([^)]*\)/g), ["defaultView?.open(host.askHref, '_blank', 'noopener')"], 'the only window Share opens is Ask an AI')
 })

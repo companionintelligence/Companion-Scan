@@ -14,10 +14,12 @@
  * name when the file is claimed. The names themselves are in src/shared/scan-crops.ts, which the scanner and the
  * editor read too. A reference to a crop that did not arrive (refused, or never sent) is taken out, so
  * every `thumbnailUrl` in a stored GLB names a file that is there. A GLB that carries `thumbnailDataUrl` (every scan
- * before this, and a reader of one) is left as it is.
+ * before this, and a reader of one) is left as it is, and so is one whose JSON chunk is too long to read
+ * (MAX_CHECKED_METADATA_CHARS): its references stay as the sender wrote them.
  */
 
 import { CROP_FIELD_PREFIX, CROP_ID, cropReferenceId, cropsDirOf } from '../src/shared/scan-crops.ts'
+import { MAX_CHECKED_METADATA_CHARS } from './world/patch_validate.ts'
 
 export { CROP_FIELD_PREFIX, CROPS_DIR_SUFFIX, cropsDirOf, isCropFileName } from '../src/shared/scan-crops.ts'
 
@@ -27,15 +29,27 @@ export const MAX_CROP_BYTES = 512 * 1024
 
 const isJpeg = (bytes: Uint8Array) => bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
 
+/** A part of an upload as the crops are read from it: its text, or a file's size and a way to read its bytes. */
+export type CropPart = string | { size: number; arrayBuffer(): Promise<ArrayBuffer> }
+
 /**
  * The crops of an upload's form, by objectId, and why any part was left out. A part is kept when its name is a safe
  * objectId, it is a file of at most MAX_CROP_BYTES and it is a JPEG; at most MAX_CROPS are kept. A refused crop never
  * refuses the scan: the GLB is the upload, its pictures are extra.
  */
 export async function cropsOfForm(form: FormData): Promise<{ crops: Map<string, Uint8Array>; refused: string[] }> {
+  return cropsOfParts(form.entries())
+}
+
+/**
+ * cropsOfForm, of an upload's parts in the order they were sent, as `[field name, part]`. A file's bytes are read only
+ * when nothing else refuses it. /upload-scan reads its body as it arrives (server/scan_upload_form.ts) and passes the
+ * file parts it kept in memory.
+ */
+export async function cropsOfParts(parts: Iterable<[string, CropPart]>): Promise<{ crops: Map<string, Uint8Array>; refused: string[] }> {
   const crops = new Map<string, Uint8Array>()
   const refused: string[] = []
-  for (const [field, value] of form.entries()) {
+  for (const [field, value] of parts) {
     if (!field.startsWith(CROP_FIELD_PREFIX)) continue
     const objectId = field.slice(CROP_FIELD_PREFIX.length)
     const problem = !CROP_ID.test(objectId) ? 'not an objectId'
@@ -48,7 +62,7 @@ export async function cropsOfForm(form: FormData): Promise<{ crops: Map<string, 
       refused.push(`${field.slice(0, 120)}: ${problem}`)
       continue
     }
-    const bytes = new Uint8Array(await (value as Blob).arrayBuffer())
+    const bytes = new Uint8Array(await (value as Exclude<CropPart, string>).arrayBuffer())
     if (!isJpeg(bytes)) {
       refused.push(`${field}: not a JPEG`)
       continue
@@ -65,7 +79,9 @@ const CHUNK_JSON = 0x4e4f534a
  * `bytes` (a GLB) with every node's `extras.thumbnailUrl` pointing into the crops folder of the scan stored as
  * `scanFilename`: a reference to a crop in `stored` is rewritten to `<stem>.crops/<objectId>.jpg`, and one to a crop
  * that is not there is taken out. Every other byte of the file is kept: the binary chunk is copied as it is. A file
- * that is not a GLB, or has no such reference, comes back unchanged (the same array).
+ * that is not a GLB, or has no such reference, comes back unchanged (the same array). So does one whose JSON chunk is
+ * longer than MAX_CHECKED_METADATA_CHARS bytes, which is not read: the parse is synchronous, the server has one thread,
+ * and the upload cap allows a chunk of nearly 300 MB. The scanner's chunk is far smaller, with its pictures sent apart.
  */
 export function glbWithCropsAt(bytes: Uint8Array, scanFilename: string, stored: ReadonlySet<string>): Uint8Array {
   if (bytes.length < 20) return bytes
@@ -73,6 +89,8 @@ export function glbWithCropsAt(bytes: Uint8Array, scanFilename: string, stored: 
   if (view.getUint32(0, true) !== GLB_MAGIC || view.getUint32(4, true) !== 2) return bytes
   const jsonLength = view.getUint32(12, true)
   if (view.getUint32(16, true) !== CHUNK_JSON || 20 + jsonLength > bytes.length) return bytes
+  // Bytes, which are never fewer than the characters they decode to.
+  if (jsonLength > MAX_CHECKED_METADATA_CHARS) return bytes
   let gltf: { nodes?: Array<{ extras?: Record<string, unknown> }> }
   try {
     gltf = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + jsonLength)))

@@ -1,6 +1,8 @@
 import type { MeasureUnit } from '../viewer/measure-area.ts'
-import type { FloorPlanUnits } from '../world/manifests.ts'
+import type { FloorPlanFile, FloorPlanUnits, FloorPlanWall } from '../world/manifests.ts'
 import type { ScaleKind } from '../world/scale-mode.ts'
+import { aboutScanName, shownScanName } from '../world/scan-name.ts'
+import type { EditPatch, PlaceArea, ScanSource } from '../world/types.ts'
 import { apiUrl, apiCredentials } from '../shared/api-base.ts'
 import { roomSource, type RoomJob, type RoomSource } from './room-job.ts'
 import type { RoomModel } from './room-model.ts'
@@ -15,12 +17,12 @@ export type Anchor = {
   boundary: string
   corners?: number[][]
 }
-export type Plan = {
+export type Plan = Partial<Pick<FloorPlanFile, 'frame' | 'upAxis'>> & {
   units?: FloorPlanUnits
   floorZ: number
   ceilingZ?: number
   rooms: { polygon: number[][] }[]
-  walls: { x1: number; y1: number; x2: number; y2: number }[]
+  walls: Pick<FloorPlanWall, 'x1' | 'y1' | 'x2' | 'y2' | 'bottomZ' | 'topZ'>[]
   objects?: { objectId: string; label: string; u: number; v: number; z: number; footprint?: number[][] }[]
   areaM2?: number
   ceilingHeightM?: number
@@ -69,6 +71,17 @@ export function matches(space: Space, q: string) {
   const hits = space.anchors.filter((a) => match(label(a), q) || match(a.tag, q))
   return { whole, hits, visible: whole || hits.length > 0 }
 }
+/** The line under the search list, or none. An empty list before anything is typed means nothing is saved yet, which
+ *  the main column already says, so the "No matches" line waits for a search that found nothing. */
+export const libraryNote = (shown: number, q: string) =>
+  shown || !q.trim() ? null : 'No matches. Try a room name, wall or table.'
+/** What an empty All objects or All surfaces list says: "No matches" only after a search. */
+export const directoryNote = (kind: 'objects' | 'surfaces', spaces: number, q: string) =>
+  q.trim()
+    ? 'No matches. Try another search or choose a space.'
+    : spaces
+      ? 'No ' + kind + ' in these spaces.'
+      : 'No saved spaces found.'
 
 async function json<T>(url: string, server = false): Promise<T> {
   const res = await fetch(server ? apiUrl(url) : url, {
@@ -97,19 +110,56 @@ export async function readAtlas() {
   )
 }
 
+// A worker plan can be in an independent cloud frame, or lack a floor.
+// Older scan sidecars omit both coordinate tags. Keep their Y-up convention.
+export function planFitsScan(plan: Plan) {
+  return (plan.frame === undefined || plan.frame === 'scan') &&
+    (plan.upAxis === undefined || plan.upAxis === 'y') && Number.isFinite(plan.floorZ)
+}
+
+// A plan trace does not prove the wall reaches the ceiling. Outline the
+// measured plane when available, otherwise draw only the segment on the floor.
+export function planWall(w: Plan['walls'][number], i: number, floor: number): Anchor {
+  const { x1, y1, x2, y2, bottomZ, topZ } = w
+  const measured = typeof bottomZ === 'number' && typeof topZ === 'number' &&
+    Number.isFinite(bottomZ) && Number.isFinite(topZ) && topZ > bottomZ
+  const base = measured ? bottomZ : floor
+  const size = [Math.hypot(x2 - x1, y2 - y1)]
+  const corners = [[x1, base, -y1], [x2, base, -y2]]
+  if (measured) {
+    size.push(topZ - bottomZ)
+    corners.push([x2, topZ, -y2], [x1, topZ, -y1])
+  }
+  return {
+    id: 'wall-' + i,
+    nodeName: 'Wall ' + (i + 1),
+    tag: 'WALL_FACE',
+    role: 'surface',
+    size,
+    center: [(x1 + x2) / 2, measured ? (bottomZ + topZ) / 2 : base, -(y1 + y2) / 2],
+    rotation: [],
+    boundary: 'plan-wall',
+    corners,
+  }
+}
+
 // Live installations use only the signed-in user's same-origin list. Keep each
 // plan in its own scan frame. A missing plan still gets a link to the editor.
 export async function listScans() {
   const worlds = await json<{ shareSlug: string; name: string; scanCount: number }[]>('/worlds', true)
+  // The Places' rooms, so a scan with no name of its own is called by its room (shownScanName). Unread, none is.
+  const places = await json<{ projectId: string; areas?: PlaceArea[] }[]>('/projects', true).catch(() => [])
+  const areasOf = new Map((Array.isArray(places) ? places : []).map((place) => [place.projectId, place.areas ?? null]))
   const result: Space[] = []
-  type Scan = { filename: string; scanId: string; capturedAt: string; name: string; scaleKind?: ScaleKind }
+  type Scan = { filename: string; scanId: string; capturedAt: string; name: string; scaleKind?: ScaleKind; areaId?: string | null; source?: ScanSource }
   for (const world of worlds.filter((w) => w.scanCount)) {
     const slug = world.shareSlug
-    const entry = await json<{ scans: Scan[]; jobs?: RoomJob[] }>(
+    const entry = await json<{ scans: Scan[]; jobs?: RoomJob[]; projectId?: string | null; editPatches?: EditPatch[] }>(
       '/worlds/' + encodeURIComponent(slug),
       true,
     ).catch(() => null)
     if (!entry) continue
+    const areas = entry.projectId ? areasOf.get(entry.projectId) ?? null : null
     for (const scan of entry.scans) {
       const plan = /^[^/\\]+\.glb$/i.test(scan.filename)
         ? await json<Plan>(
@@ -127,21 +177,8 @@ export async function listScans() {
         rotation: [0, 0, 0, 1],
         boundary: 'point',
       }))
-      for (const [i, w] of (plan?.walls ?? []).entries()) {
-        anchors.push({
-          id: 'wall-' + i,
-          nodeName: 'Wall ' + (i + 1),
-          tag: 'WALL_FACE',
-          role: 'surface',
-          size: [Math.hypot(w.x2 - w.x1, w.y2 - w.y1)],
-          center: [(w.x1 + w.x2) / 2, 0, -(w.y1 + w.y2) / 2],
-          rotation: [],
-          boundary: 'extent',
-          corners: [
-            [w.x1, 0, -w.y1],
-            [w.x2, 0, -w.y2],
-          ],
-        })
+      if (plan) {
+        for (const [i, w] of (plan.walls ?? []).entries()) anchors.push(planWall(w, i, plan.floorZ))
       }
       result.push({
         scaleKind: scan.scaleKind,
@@ -149,7 +186,7 @@ export async function listScans() {
         key: scan.scanId,
         slug,
         scanId: scan.scanId,
-        name: world.name + (entry.scans.length > 1 ? ' · ' + scan.name : ''),
+        name: world.name + (entry.scans.length > 1 ? ' · ' + shownScanName(scan, aboutScanName(scan, entry.editPatches, areas)) : ''),
         objects: plan?.objects?.length ?? 0,
         surfaces: plan?.walls?.length ?? 0,
         height: plan?.ceilingHeightM ?? 0,
@@ -189,10 +226,10 @@ export function spaceUnit(s: Pick<Space, 'bundle' | 'scaleKind' | 'plan'>): Meas
 }
 export function dimensions(a: Anchor, unit: MeasureUnit = 'm') {
   if (a.boundary === 'point') return 'Position only'
-  const dims = a.size
-    .filter((v) => v > 0)
-    .sort((a, b) => b - a)
-    .map((v) => v.toFixed(2))
+  const lengths = a.size.filter((v) => v > 0)
+  // The plan always reads length × height, even in high-ceiling rooms.
+  if (a.boundary !== 'plan-wall') lengths.sort((a, b) => b - a)
+  const dims = lengths.map((v) => v.toFixed(2))
   if (!dims.length) return 'Size unavailable'
   return (unit === 'm-estimated' ? '≈ ' : '') + dims.join(' × ') + (unit === 'units' ? ' units' : ' m')
 }

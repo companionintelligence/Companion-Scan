@@ -18,6 +18,7 @@ import { LINE_UP_COPY } from '../../../src/ui/fp/view-copy.ts'
 import { LINE_UP_NUDGE_M } from '../../../src/viewer/line-up-model.ts'
 import { PICKED_COPY, photoTitle, photoWhere, thingPanelTitle, type PanelPart, type PickedView } from '../../../src/viewer/picked-panel-model.ts'
 import { asDocument, FakeDocument, type FakeElement } from '../../support/fake-dom.ts'
+import { heldNoteId, NOT_SENT_YET, NotesNotSent } from '../../../src/viewer/notes-not-sent.ts'
 
 const VIEWER = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
 
@@ -72,6 +73,7 @@ test('a move started from a photo opens the photo again on Cancel, as Escape doe
     'faceThing', 'moveMode', 'closeSheets', 'updateTransformReadout', 'drawPicked', 'goToRoom', 'openScan', 'calls',
     `let doing = null, picked = 'thing', homePicked = null, planOn = false
     const canEdit = () => true
+    const unsavedAt = () => null
     function endMove(how) {
       if (!doing) return
       calls.push('end ' + how)
@@ -153,7 +155,8 @@ test('a place setting saved elsewhere leaves the words being typed under Part of
     let panelNow = { floors: [], rooms: [] }, deskLevels = new Map()
     const panelState = () => panelNow ?? { floors: [{ id: 'first' }], rooms: [] }
     ${viewerFunction('initialFloor')}
-    const setText = () => {}, refusedForGood = () => false, REFUSED_COPY = 'Refused.'
+    const setText = () => {}, refusedForGood = () => false, REFUSED_COPY = 'Refused.', nameLocatedPlaces = () => {}
+    const placeWriteScope = { current: () => true, owner: Promise.resolve(null) }, accessToken = null, placeOwnerHeaders = () => ({})
     ${viewerFunction('renderProjectHierarchyEditor')}
     ${VIEWER.includes('\nfunction redrawHierarchyKeepingTyped(') ? viewerFunction('redrawHierarchyKeepingTyped') : ''}
     ${viewerFunction('showSavedPlace')}
@@ -190,6 +193,7 @@ test('a note written with a scan\'s page open is that scan\'s, so it shows with 
   const world = { shareSlug: 'home', comments: [] as unknown[], scans: [{ scanId: 'scan-a' }, { scanId: 'scan-b', areaId: 'kitchen' }] }
   const note = new Function(
     'document', 'world', 'fetch', 'withAccessToken', 'NO_ROOM_ID', 'ROOM_COPY', 'refreshPanel', 'errorMessage', 'homeRooms', 'scanWhen',
+    'notesNotSent', 'heldNoteId', 'NOT_SENT_YET',
     `let homePicked = null, page = null, selectedScanId = null
     const pickedPage = () => page
     ${viewerFunction('homeRoomOf')}
@@ -213,9 +217,10 @@ test('a note written with a scan\'s page open is that scan\'s, so it shows with 
     asDocument(doc), world,
     async (_path: string, init: { body: string }) => {
       sent.push(JSON.parse(init.body))
-      return { ok: true, json: async () => ({ commentId: `c${sent.length}`, createdAt: `2026-12-18T10:0${sent.length}:00Z`, ...JSON.parse(init.body) }) }
+      return { ok: true, headers: new Headers(), json: async () => ({ commentId: `c${sent.length}`, createdAt: `2026-12-18T10:0${sent.length}:00Z`, ...JSON.parse(init.body) }) }
     },
     (path: string) => path, '__no_room__', { noNote: 'Write a note first.' }, () => {}, String, () => [{ id: 'kitchen' }], () => 'Today',
+    new NotesNotSent(), heldNoteId, NOT_SENT_YET,
   ) as { write(words: string, room: string | null, scanPage: string | null): Promise<void>; notes(room: string | null): string[] }
 
   // Scan A is in no room and B in the kitchen. With No room open, only a note written on A's page is about anything there.

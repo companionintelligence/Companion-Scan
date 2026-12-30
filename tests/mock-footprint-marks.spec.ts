@@ -11,7 +11,7 @@
  */
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test'
 import { GEOCODE_CONSENT_KEY, ONBOARDING_KEY } from '../src/shared/storage-keys'
-import { GEOCODER_HOST } from '../src/geo/geocode-consent'
+import { addressLookupHost } from '../src/geo/geocode-consent'
 import { MARKS_COPY } from '../src/ui/fp/marks-copy'
 import { openScanMore } from './support/scan-more'
 
@@ -27,7 +27,7 @@ test.use({ viewport: { width: 411, height: 960 } })
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript((key) => window.localStorage.setItem(key, '1'), ONBOARDING_KEY)
-  await context.addInitScript(([key, answer]) => window.localStorage.setItem(key!, answer!), [GEOCODE_CONSENT_KEY, JSON.stringify({ host: GEOCODER_HOST, allowed: false })] as const)
+  await context.addInitScript(([key, answer]) => window.localStorage.setItem(key!, answer!), [GEOCODE_CONSENT_KEY, JSON.stringify({ host: addressLookupHost({ provider: 'opencage', via: 'direct' }), allowed: false })] as const)
   await context.grantPermissions(['geolocation'])
   await context.setGeolocation({ latitude: LAT, longitude: LNG })
 })

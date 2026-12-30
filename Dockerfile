@@ -6,7 +6,7 @@
 # HTTPS 8443 for phones, whose browsers give a page the camera only over HTTPS.
 
 # Stage 1 — build the static viewer bundle (vite)
-FROM node:26-alpine AS web
+FROM node:26.15.1-alpine AS web
 WORKDIR /web
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund --ignore-scripts
@@ -30,18 +30,24 @@ COPY scripts/copy-ort-wasm.mjs ./scripts/copy-ort-wasm.mjs
 # not load. tests/unit/node/wp-docker-server-imports.test.ts holds this stage to vite.config.ts's imports.
 COPY scripts/lib/check-runtime-assets.mjs ./scripts/lib/check-runtime-assets.mjs
 COPY scripts/lib/tailscale-cert.mjs ./scripts/lib/tailscale-cert.mjs
+# And the start-up warning for an open page port, which Vite shares with the API server. It imports only node:net.
+COPY server/listen_host.ts ./server/listen_host.ts
+# Companion Scan's licence, which the build writes to /LICENSE.txt for Legal notices (scripts/lib/app-licence.mjs).
+COPY LICENSE ./LICENSE
+COPY scripts/lib/app-licence.mjs ./scripts/lib/app-licence.mjs
 RUN node scripts/copy-draco.mjs && node scripts/copy-ort-wasm.mjs && npx vite build
 
 # Stage 2 — the API server, on Node 26 (the version .node-version names; see ADR 0016)
 # Debian, not Alpine: onnxruntime-node ships glibc builds only.
-FROM node:26-trixie-slim
+FROM node:26.15.1-trixie-slim
 WORKDIR /app
 
 # ffmpeg powers the /ingest-video and /ingest-photos routes (server/main.ts
 # spawns `node scripts/ingest-*.mjs`, which shell out to ffmpeg/ffprobe).
 # openssl makes the self-signed certificate of the HTTPS port (server/https_listen.ts).
+# tini is the container's first process, so the server is not (ENTRYPOINT below).
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg openssl \
+  && apt-get install -y --no-install-recommends ffmpeg openssl tini \
   && rm -rf /var/lib/apt/lists/*
 
 # The server's packages, from the lockfile, before the source: a source change
@@ -102,11 +108,14 @@ COPY scripts/mapanything_worker.py scripts/mapanything_geometry.py scripts/webxr
 # 'skipped' with a copy hint at run time, which reads like a missing GPU tool
 # rather than a missing file. Keep it beside the workers.
 COPY scripts/_torch_device.py ./scripts/_torch_device.py
+# Optional local converter. The default image adds no Bun runtime or Pascal packages.
+COPY scripts/pascal/package.json scripts/pascal/package-lock.json scripts/pascal/convert.mjs ./scripts/pascal/
 COPY scripts/requirements-yolo-onnx.txt scripts/yolo_masks.py scripts/scan_tag_models.py scripts/mask_geometry.py scripts/room_crosscheck.py scripts/room_furniture.py scripts/room_art.py scripts/indoor_sampling.py scripts/fuse_masks.py scripts/floor_plan_ifc.py scripts/requirements-scan-tags.txt ./scripts/
 COPY scripts/requirements-mask-engines.txt ./scripts/
 COPY scripts/grounded_sam2_worker.py scripts/grounding_dino_server.py scripts/mask_recovery.py ./scripts/
 COPY scripts/inat_species.py scripts/inat-field-v1.json ./scripts/
 COPY scripts/megadetector.py scripts/object_mesh.py scripts/generate_object_mesh.py ./scripts/
+COPY scripts/open3d_geometry.py scripts/open3d_detail.py scripts/requirements-open3d.txt ./scripts/
 COPY scripts/vps_rgbd.py scripts/requirements-vps-cpu.txt ./scripts/
 COPY scripts/setup-grounded-sam2.mjs scripts/requirements-grounded-sam2.txt ./scripts/
 # The repo's Python workers import this sibling to stop when the server is gone. Without it they still run, and say
@@ -140,9 +149,9 @@ COPY --from=web /web/dist ./dist
 # Model files must be mounted at runtime — DO NOT bake 1.5 GB into the image:
 #   docker run -v /path/to/models:/app/public/models ...
 #
-# Persist scans (uploads + optimized artifacts + keyframe sessions) and worlds. The Places registry is in the worlds
-# folder (worlds/places/projects.json, server/places_file.ts):
-#   docker run -v scans:/app/scans -v worlds:/app/worlds ...
+# Persist scans (uploads + optimized artifacts + keyframe sessions), worlds and the walk summaries (SUMMARIES_DIR). The
+# Places registry is in the worlds folder (worlds/places/projects.json, server/places_file.ts):
+#   docker run -v scans:/app/scans -v worlds:/app/worlds -v summaries:/app/summaries ...
 
 # Every interface of the container, so the published port reaches the server. Outside a container it listens on
 # 127.0.0.1 unless LISTEN_HOST says otherwise (server/listen_host.ts). With sign-in off it prints a warning at start
@@ -156,6 +165,20 @@ EXPOSE 8000
 # of yours; keep it across restarts with -v cscan-tls:/app/.runtime/tls, and put the machine's address in TLS_HOSTS.
 ENV HTTPS_PORT=8443
 EXPOSE 8443
+
+# The server runs as the image's node user (uid 1000), not root. The entrypoint starts as root only to give node the
+# data folders, which images before this one left to root on every install that keeps them in bind mounts. Then it
+# drops to node with setpriv. Where it cannot give them (a mount that refuses chown), the server runs as root as before
+# and the log says why. No USER line: the entrypoint needs root for that first step. scripts/docker-entrypoint.sh says
+# more.
+#
+# tini runs first, as PID 1. It hands a stop on to the server, which stops its tools and then ends itself by the
+# signal it was sent (server/subprocess.ts, stopProcessGroupsOnExit). PID 1 ignores a signal it has no listener for,
+# so as PID 1 the server lived on after a docker stop or docker restart. It recorded the stopped tool's exit as the
+# job's failure and was killed 10 s later, so the job it was running was never run again (recoverStuckWorldJobs,
+# server/world/world_job_pump.ts). -s keeps tini reaping when it is not PID 1 itself, as under docker run --init.
+COPY scripts/docker-entrypoint.sh ./scripts/docker-entrypoint.sh
+ENTRYPOINT ["/usr/bin/tini", "-s", "--", "/bin/sh", "/app/scripts/docker-entrypoint.sh"]
 
 # Node runs the TypeScript as it is, stripping its types: there is no build step.
 CMD ["node", "server/main.ts"]

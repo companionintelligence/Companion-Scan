@@ -9,6 +9,8 @@ import { splatManifestUrl, splatFinishManifestUrl } from './splat-layer.ts'
 
 type Options = {
   scan: ScanManifest
+  /** What the dialog calls the scan: its page's title (scanTitle in src/viewer/viewer.ts), never its session id when it has a time. */
+  name: string
   current: () => boolean
   privateView: () => boolean
   read: (path: string, init: RequestInit) => Promise<Response>
@@ -27,6 +29,17 @@ function button(text: string, action: () => void) {
   el.className = 'ed-btn is-line is-small'
   el.addEventListener('click', action)
   return el
+}
+
+/**
+ * The line under a scan's Gaussian splat. Its PLY and the Unsplat Blender package are links in the scan's Download fold
+ * (viewer.html `#scan-download`), not in Splat tools, which trains, shows and detects. A page that can't read the scan's
+ * own files is told what a photoreal view can't do instead.
+ */
+export function splatNote(ready: boolean, privateView: boolean): string {
+  return ready && privateView
+    ? 'The PLY and the Unsplat Blender package are under Download on the scan\'s page. The package contains private scene imagery.'
+    : 'A photoreal view alone cannot verify scale.'
 }
 
 /** Leads to what only somebody who can edit the place has (`data-edit`, public/styles/app.css). */
@@ -125,7 +138,7 @@ export function showScanResults(opts: Options): () => void {
   dialog.className = 'scan-results'
   dialog.setAttribute('aria-labelledby', 'scan-result-name')
   const head = element('header')
-  const name = element('h2', scan.name || scan.filename)
+  const name = element('h2', opts.name)
   name.id = 'scan-result-name'
   const content = element('div')
   const close = () => {
@@ -252,14 +265,7 @@ export function showScanResults(opts: Options): () => void {
             ),
           )
       }
-      pipeline.append(
-        element(
-          'p',
-          state === 'ok' && opts.privateView()
-            ? 'Open Splat tools for PLY and the Unsplat Blender package. The package contains private scene imagery.'
-            : 'A photoreal view alone cannot verify scale.',
-        ),
-      )
+      pipeline.append(element('p', splatNote(state === 'ok', opts.privateView())))
       pipeline.append(
         forEditing(button('Splat tools', () => show('splat'))),
         forEditing(button('Studio jobs', () => show('studio'))),

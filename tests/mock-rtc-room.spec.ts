@@ -22,6 +22,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { openLiveMenu, skipUnlessLiveFeed } from './support/live-feed'
 import { startArScan } from './support/start-scan'
 import { openScanSheet } from './support/scan-sheet'
+import { openScanMore } from './support/scan-more'
 
 /** Open a signalling socket as the viewer and report the first message. */
 async function firstSignallingMessage(page: Page, room: string, timeoutMs = 15_000): Promise<string> {
@@ -77,6 +78,26 @@ test.describe('live-feed room rendezvous', () => {
     const message = await firstSignallingMessage(observer, 'rtc-room-b', 6_000)
 
     expect(message).not.toContain('peer-ready')
+  })
+
+  test('the walk\'s More starts the stream with Share live, in the same room', async ({ page, context }) => {
+    const room = 'rtc-share-live-test'
+    await startArScan(page, { url: `/?mock=xr8&world=${encodeURIComponent(room)}` })
+    await openScanMore(page)
+    await page.locator('dialog.fp-more-sheet[open]:not(.is-closing) #share-live-btn').click()
+
+    const observer = await context.newPage()
+    await observer.goto('/?mock=xr8')
+    expect(await firstSignallingMessage(observer, room)).toContain('peer-ready')
+  })
+
+  test('Watch a scan live connects the panel with its button on Disconnect', async ({ page }) => {
+    await page.goto('/viewer.html?world=some-other-world')
+    await openLiveMenu(page)
+    await page.click('#btn-livefeed')
+
+    // A button left on Connect made the first press disconnect the panel Watch a scan live had connected.
+    await expect(page.locator('#livefeed-connect-btn')).toHaveText('Disconnect')
   })
 
   test('the editor shows the room it is actually using', async ({ page }) => {

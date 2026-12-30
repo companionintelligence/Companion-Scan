@@ -503,6 +503,34 @@ test('metadata too long to read is not read: the scan is stored with a sidecar t
   assertEquals(rejectedTransformMessage(stored), over.rejected)
 })
 
+test('a sidecar the server prints from upload metadata is about as long as the metadata: nested lists are not indented into hundreds of megabytes', () => {
+  // 100 lists deep around 100,000 numbers: about 200,000 characters. Printed with an indent, every number sits on a line
+  // of its own behind 200 spaces, which comes to some 20 million.
+  const nested = `${'['.repeat(100)}[${'0,'.repeat(99_999)}0]${']'.repeat(100)}`
+  const raw = sidecar({ projectTransform: calibrated().slice(0, 15) }).replace(/\}$/, `,"nested":${nested}}`)
+  const result = sanitiseUploadMetadata(raw)
+  assertNotEquals(result.rejected, null)
+  assert(result.metadata.length <= raw.length + 1000, `${result.metadata.length} characters stored for ${raw.length} sent`)
+  const stored = JSON.parse(result.metadata) as Record<string, unknown>
+  assertEquals(stored['projectTransform'], null)
+  assertEquals(stored['detectionCount'], 4, 'the scan\'s other facts are kept')
+})
+
+test('a printed sidecar longer than the bound is not kept: the scan gets the sidecar of metadata too long to check', () => {
+  // A number written short prints long: 1e20 is printed as 100000000000000000000, four times the characters.
+  const count = Math.floor((MAX_CHECKED_METADATA_CHARS - 100) / 5)
+  const numbers = `[${'1e20,'.repeat(count - 1)}1e20]`
+  // Printed when the transform is set aside, when the server takes out a key only it may write and when the text would be
+  // kept as sent: withOwner and a move to a Place print a kept sidecar again.
+  for (const raw of [`{"projectTransform":[1,2,3],"n":${numbers}}`, `{"syncPointStatus":"saved","n":${numbers}}`, `{"projectId":"p","n":${numbers}}`]) {
+    assert(raw.length <= MAX_CHECKED_METADATA_CHARS, 'the metadata itself is short enough to read')
+    const result = sanitiseUploadMetadata(raw)
+    assertStringIncludes(result.rejected ?? '', 'too long')
+    assert(result.metadata.length < 1000, 'the printed text is not stored')
+    assertEquals(rejectedTransformMessage(JSON.parse(result.metadata) as Record<string, unknown>), result.rejected)
+  }
+})
+
 test('a reason that the sidecar no longer gives is cleared from the stored row, not left standing', () => {
   // refreshWorldScans lays the fresh manifest over the stored row: { ...scan, ...next }.
   const stored = { scanId: 'scan-a', projectTransformRejected: 'The scan would be skewed.' }
@@ -888,6 +916,25 @@ test('patchFieldsProblem: facts are checked as the editor checks them, null clea
   assertEquals(fieldsOf({ facts: { composition: { wood: 0.8, metal: 0.4 } } }).ok, false, 'fractions over 1')
   assertEquals(fieldsOf({ facts: 'heavy' }), { ok: false, problem: 'facts must be an object' })
   assertEquals(fieldsOf({ facts: {} }), { ok: true, fields: {} }, 'an empty edit adds nothing')
+})
+
+test('patchFieldsProblem: a value of the vision model\'s a person kept is marked "vision"; nothing else can be marked', () => {
+  assertEquals(fieldsOf({ facts: { colors: ['black'], category: 'lamp' }, factSources: { colors: 'vision' }, description: 'A lamp', descriptionSource: 'vision' }), {
+    ok: true,
+    fields: { description: 'A lamp', descriptionSource: 'vision', facts: { colors: ['black'], category: 'lamp' }, factSources: { colors: 'vision' } },
+  })
+  const markOnly = 'factSources may only mark a fact this patch sets as "vision"'
+  assertEquals(fieldsOf({ facts: { colors: ['black'] }, factSources: { colors: 'user' } }), { ok: false, problem: markOnly }, 'a person\'s value needs no mark')
+  assertEquals(fieldsOf({ facts: { colors: ['black'] }, factSources: { colors: 'measured' } }), { ok: false, problem: markOnly })
+  assertEquals(fieldsOf({ facts: { colors: ['black'] }, factSources: { brand: 'vision' } }), { ok: false, problem: markOnly }, 'a fact the patch does not set')
+  assertEquals(fieldsOf({ facts: { brand: null }, factSources: { brand: 'vision' } }), { ok: false, problem: markOnly }, 'a clear has no source')
+  assertEquals(fieldsOf({ facts: { colors: ['black'] }, factSources: { shine: 'vision' } }), { ok: false, problem: markOnly }, 'no such fact')
+  assertEquals(fieldsOf({ factSources: ['vision'] }), { ok: false, problem: 'factSources must be an object' })
+  const descriptionOnly = 'descriptionSource may only mark a description this patch sets as "vision"'
+  assertEquals(fieldsOf({ descriptionSource: 'vision' }), { ok: false, problem: descriptionOnly })
+  assertEquals(fieldsOf({ description: null, descriptionSource: 'vision' }), { ok: false, problem: descriptionOnly })
+  assertEquals(fieldsOf({ description: 'A lamp', descriptionSource: 'user' }), { ok: false, problem: descriptionOnly })
+  assertEquals(fieldsOf({ facts: { colors: ['black'] } }), { ok: true, fields: { facts: { colors: ['black'] } } }, 'unmarked: the person\'s, as before')
 })
 
 const CREATE = { kind: 'object', origin: 'user', placedFrom: 'editor-3d' }

@@ -28,7 +28,7 @@
  */
 import { questTagPrompt, parseQuestTags } from './quest_detection.ts'
 import { detectionReplies } from './stage_metrics.ts'
-import { filteredOnly, detectionLabels, isDetectionProfile, spatialDetectionPrompt, copiesExampleBox, describePrompt, parseDescription, parseDetections } from './prompt.ts'
+import { filteredOnly, detectionLabels, isDetectionProfile, spatialDetectionPrompt, copiesExampleBox, describePrompt, parseDescription, parseDetections, CORE_LABELS, DESCRIBE_PROMPT } from './prompt.ts'
 import type { DetectionProfile, BoxOrder, RawDetection, RawObjectFacts } from './prompt.ts'
 import { CV_PALETTE, classifyPixel, paletteColorNameFor } from '../src/shared/cv-palette.ts'
 import { defaultCategoryForTag } from '../src/shared/scene-labels.ts'
@@ -61,6 +61,43 @@ export interface InferRequest {
   label?: string
   /** Built-in detection vocabulary. Fixed-vocabulary engines and description requests ignore it. */
   profile?: DetectionProfile
+  /**
+   * Set by POST /infer/describe-local, which a headset sends a pinched object's picture to: it is refused a model that
+   * runs elsewhere (usesCloudModel), and the model is asked only what the headset shows (headsetDescribePrompt) and is
+   * told to say nothing of a person.
+   */
+  localOnly?: boolean
+}
+
+/** True for a model whose tag says Ollama runs it in its cloud (`name:cloud`, `name:tag-cloud`). */
+export function isCloudModel(modelId: string): boolean {
+  return /(?:^|[-:])cloud$/i.test(modelId)
+}
+
+/** True when `url` is Ollama's own service (ollama.com), where model names carry no cloud tag. */
+function isOllamaService(url: string): boolean {
+  try {
+    return /(?:^|\.)ollama\.com\.?$/i.test(new URL(url).hostname)
+  } catch {
+    return false
+  }
+}
+
+/** Ends the describe prompt for a headset's picture, on top of never sending one with a person in it. */
+export const NO_PEOPLE_RULE = 'Never describe or identify a person or a face in the image.'
+
+/**
+ * The prompt for a headset's picture of one object. Its card shows a name and one fact, else the brand or materials
+ * (ObjectDescriber.kt under meta/), so the rest of the editor's record is not asked for and the reply comes sooner.
+ */
+export const HEADSET_DESCRIBE_PROMPT = `This image shows one object. Name it and give one fact about it, as one JSON object. Output ONLY the JSON object, no other text.
+Keys: "label", "name", "description", "brand", "materials".
+EXAMPLE, for a different object (never copy its values): {"label": "chair", "name": "black office chair", "description": "Mesh back on five castors", "brand": null, "materials": ["mesh", "plastic"]}
+"label" is a general category noun such as ${CORE_LABELS.slice(0, 8).join(', ')}. "name" is a short specific name of at most three words. "description" is one short sentence giving one fact you can see that the name does not say. Describe only what you can see in this image. Use null for anything you cannot tell, such as a brand you cannot read.`
+
+/** HEADSET_DESCRIBE_PROMPT, then describePrompt's own line for a label hint, then NO_PEOPLE_RULE. */
+export function headsetDescribePrompt(label?: string): string {
+  return `${HEADSET_DESCRIBE_PROMPT}${describePrompt(label).slice(DESCRIBE_PROMPT.length)}\n${NO_PEOPLE_RULE}`
 }
 
 /** Longest `label` field /infer takes. describePrompt() uses at most 60 characters of it. */
@@ -443,6 +480,8 @@ export class InferenceEngine {
 
   // Ollama configuration
   private ollamaUrl: string
+  /** Why OLLAMA_HOST names no address to call, for load() to say as it says an Ollama that is not there; or null. */
+  private ollamaProblem: string | null = null
   private ollamaModel: string
   /** OLLAMA_API_KEY: sent with every call, for a server that asks for one (a Companion Hub's pool, from outside it). */
   private readonly ollamaKey: string | null
@@ -450,6 +489,8 @@ export class InferenceEngine {
   private readonly exactModel: boolean
   /** The family Ollama reported for the model in use, from /api/tags at load. */
   private ollamaFamily: string | null = null
+  /** Whether /api/tags said at load that the model in use runs on another Ollama host (`remote_model`, `remote_host`). */
+  private ollamaRemote = false
   /** OLLAMA_NO_THINK as read: a fixed method, or `auto` to decide at load. */
   private readonly noThinkSetting: NoThinkMethod | 'auto'
   /** Until load() decides: OLLAMA_NO_THINK, else the prefill for a model named as a Qwen3 one, as before the probe. */
@@ -482,7 +523,13 @@ export class InferenceEngine {
     this.fetchImpl = options.fetch ?? ((input, init) => fetch(input, init))
     this._mode = inferenceModeFrom(env('INFERENCE_MODE'))
     this.compact = this._mode === 'ollama' && env('OLLAMA_DETECTION_PROFILE') === 'compact'
-    this.ollamaUrl = normalizeOllamaHost(env('OLLAMA_HOST'))
+    // Not thrown here: the server is started with the engine, and starts without it as without Ollama.
+    try {
+      this.ollamaUrl = normalizeOllamaHost(env('OLLAMA_HOST'))
+    } catch (error) {
+      this.ollamaUrl = ''
+      this.ollamaProblem = error instanceof Error ? error.message : String(error)
+    }
     this.ollamaModel = env('OLLAMA_MODEL') ?? DEFAULT_MODEL_TAG
     this.ollamaKey = env('OLLAMA_API_KEY')?.trim() || null
     this.exactModel = options.exactModel ?? this.ollamaKey !== null
@@ -503,6 +550,15 @@ export class InferenceEngine {
     return this._mode
   }
 
+  /**
+   * Whether the model in use runs on someone else's machines, as far as this server can tell: its tag says cloud,
+   * Ollama marks it in /api/tags (`remote_model`, `remote_host`), or OLLAMA_HOST is ollama.com. Read after load().
+   */
+  get usesCloudModel(): boolean {
+    return this._mode === 'ollama' &&
+      (this.ollamaRemote || isCloudModel(this.ollamaModel) || isOllamaService(this.ollamaUrl))
+  }
+
   /** Wall time of the most recent successful infer() in ms, or null. */
   get lastInferMs(): number | null {
     return this._lastInferMs
@@ -515,6 +571,7 @@ export class InferenceEngine {
 
   /** One call to the Ollama-shaped server, carrying its key when there is one. The key goes nowhere else. */
   private ollamaFetch(route: string, init?: RequestInit): Promise<Response> {
+    if (this.ollamaProblem) return Promise.reject(new Error(this.ollamaProblem))
     const url = `${this.ollamaUrl}${route}`
     if (!this.ollamaKey) return this.fetchImpl(url, init)
     const headers = { ...(init?.headers as Record<string, string> | undefined), Authorization: `Bearer ${this.ollamaKey}` }
@@ -536,6 +593,7 @@ export class InferenceEngine {
     }
 
     if (this._mode === 'ollama') {
+      if (this.ollamaProblem) throw new Error(this.ollamaProblem)
       console.log(`[engine] Initializing Ollama engine (model: "${this.ollamaModel}" at ${this.ollamaUrl})…`)
       // Only the reachability check belongs in this try. Anything thrown here
       // is reported as "Ollama is unreachable", so a model-selection failure
@@ -547,15 +605,19 @@ export class InferenceEngine {
       let installed: string[] = []
       let refused: number | null = null
       const families = new Map<string, string | null>()
+      const remote = new Set<string>()
       try {
         const res = await this.ollamaFetch('/api/tags')
         if (res.status === 401 || res.status === 403 || (res.status >= 300 && res.status < 400)) {
           refused = res.status
         } else {
           if (!res.ok) throw new Error(`HTTP ${res.status}`)
-          const data = await res.json() as { models: Array<{ name: string; details?: { family?: unknown } }> }
+          const data = await res.json() as {
+            models: Array<{ name: string; details?: { family?: unknown }; remote_model?: unknown; remote_host?: unknown }>
+          }
           installed = data.models.map(m => m.name)
           for (const m of data.models) families.set(m.name, typeof m.details?.family === 'string' ? m.details.family : null)
+          for (const m of data.models) if (m.remote_model || m.remote_host) remote.add(m.name)
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
@@ -601,6 +663,7 @@ export class InferenceEngine {
       }
       this.ollamaModel = choice.model
       this.ollamaFamily = families.get(choice.model) ?? null
+      this.ollamaRemote = remote.has(choice.model)
       const noThink = await this.chooseNoThinkMethod()
       this._noThinkMethod = noThink.method
       console.log(
@@ -664,8 +727,8 @@ export class InferenceEngine {
 
   /**
    * Detections for one image. `request.mode` `describe` answers one detection covering the whole image, with its full
-   * attributes (or none when the reply held nothing usable), and throws DescribeUnsupportedError on an engine that
-   * cannot describe.
+   * attributes, or for a headset the few its card shows (or none when the reply held nothing usable), and throws
+   * DescribeUnsupportedError on an engine that cannot describe.
    */
   async infer(imageBytes: Uint8Array, request: InferRequest = {}): Promise<RawDetection[]> {
     if (this.compact && this.active) throw new InferenceBusyError('Recognition is busy')
@@ -673,7 +736,7 @@ export class InferenceEngine {
     const started = Date.now()
     try {
       const detections = request.mode === 'describe'
-        ? await this._describeDispatch(imageBytes, request.label)
+        ? await this._describeDispatch(imageBytes, request.label, request.localOnly === true)
         : await this._inferDispatch(imageBytes, request.profile, request.questFrame)
       this._lastInferMs = Date.now() - started
       this._lastInferAt = Date.now()
@@ -683,9 +746,9 @@ export class InferenceEngine {
     }
   }
 
-  private _describeDispatch(imageBytes: Uint8Array, label: string | undefined): Promise<RawDetection[]> {
+  private _describeDispatch(imageBytes: Uint8Array, label: string | undefined, headset: boolean): Promise<RawDetection[]> {
     if (this._mode === 'mock') return this._describeMock(imageBytes, label)
-    if (this._mode === 'ollama') return this._describeOllama(imageBytes, label)
+    if (this._mode === 'ollama') return this._describeOllama(imageBytes, label, headset)
     return Promise.reject(new DescribeUnsupportedError(this._mode))
   }
 
@@ -875,8 +938,9 @@ export class InferenceEngine {
     return detections
   }
 
-  private async _describeOllama(imageBytes: Uint8Array, label: string | undefined): Promise<RawDetection[]> {
-    const reply = await this._ollamaGenerate(describePrompt(label), imageBytes, 'describe')
+  private async _describeOllama(imageBytes: Uint8Array, label: string | undefined, headset: boolean): Promise<RawDetection[]> {
+    const prompt = headset ? headsetDescribePrompt(label) : describePrompt(label)
+    const reply = await this._ollamaGenerate(prompt, imageBytes, 'describe', this.numPredict)
     const described = parseDescription(reply.text, label)
     // Counts and timing only, as for a capture: neither the reply nor the label hint is logged (F-07).
     const attributeCount = described?.attributes ? Object.keys(described.attributes).length : 0
@@ -938,9 +1002,10 @@ export class InferenceEngine {
     prompt: string,
     imageBytes: Uint8Array,
     what: 'inference' | 'describe',
+    cap = this.numPredict,
   ): Promise<{ text: string; seconds: string; tokens: number | null; incomplete: boolean }> {
     const image = arrayBufferToBase64(imageBytes)
-    const budget = this.compact && what === 'inference' ? Math.min(this.numPredict, 256) : this.numPredict
+    const budget = this.compact && what === 'inference' ? Math.min(cap, 256) : cap
     const options = { temperature: 0.1, num_ctx: OLLAMA_NUM_CTX, num_predict: budget }
     const closeReasoning = this._noThinkMethod === 'prefill'
     const route = closeReasoning ? '/api/chat' : '/api/generate'

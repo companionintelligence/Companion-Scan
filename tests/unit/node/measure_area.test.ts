@@ -23,6 +23,7 @@ import {
   type PointScale,
   type PointSource,
 } from '../../../src/viewer/measure-area.ts'
+import { measureWords } from '../../../src/ui/fp/view-copy.ts'
 
 const close = (actual: number, expected: number, tolerance = 1e-6, what = ''): void => {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${what} expected ${expected}, got ${actual}`)
@@ -255,13 +256,15 @@ test('a point\'s unit comes from the recorded kind or mode of its scan, and from
   assert.equal(classifyPointScale({ reconstruction: false, scan: { scaleKind: 'metric' }, rootScale: unscaled, edited: true }), 'edited')
 })
 
-test('metres only when every point is on metric geometry; one other point makes the outline unit-less', () => {
+test('metres only when every point is on metric geometry; a unit nobody recorded is likely metres; any other point makes the outline unit-less', () => {
   assert.equal(measureUnitFor([source('metric'), source('metric')]), 'm')
   assert.equal(measureUnitFor([source('metric'), source('estimated-metric')]), 'm-estimated')
   for (const scale of ['arbitrary', 'unrecorded', 'reconstruction', 'resized', 'edited', 'no-scan'] as const) {
-    assert.equal(measureUnitFor([source('metric'), source(scale), source('metric')]), 'units', scale)
+    const likely = scale === 'unrecorded' || scale === 'no-scan'
+    assert.equal(measureUnitFor([source('metric'), source(scale), source('metric')]), likely ? 'm-unconfirmed' : 'units', scale)
     assert.ok(sourceNotes([source(scale)]).some((n) => /^Not (known to be )?metres/.test(n)), `${scale} says why`)
   }
+  assert.equal(measureUnitFor([source('unrecorded'), source('arbitrary')]), 'units', 'one point known not to be metres outweighs the rest')
   assert.equal(measureUnitFor([]), 'units')
   assert.deepEqual(sourceNotes([source('metric'), source('metric')]), [])
 })
@@ -273,6 +276,11 @@ test('formatting writes m and m² only for metric units, and marks an estimate',
   assert.equal(formatArea(12, 'm'), '12.00 m²')
   assert.equal(formatArea(12, 'm-estimated'), '≈ 12.00 m²')
   assert.equal(formatArea(12, 'units'), '12.00 units²')
+  assert.equal(formatLength(3.456, 'm-unconfirmed'), '≈ 3.46 m · unit not confirmed')
+  assert.equal(formatArea(1.92, 'm-unconfirmed'), '≈ 1.92 m² · unit not confirmed')
+  // The strip and the pill read an area as a distance reads.
+  assert.equal(measureWords(formatArea(1.92, 'm-unconfirmed')), 'About 1.9 m², unit not checked')
+  assert.equal(measureWords(formatLength(3.1, 'm-unconfirmed')), 'About 3.1 m, unit not checked')
 })
 
 test('the panel text carries the unit through every number, and notes mixed scans and stand-in models', () => {
@@ -283,7 +291,10 @@ test('the panel text carries the unit through every number, and notes mixed scan
   assert.ok(view.rows.includes('Angle at 3: 90.0°'))
   assert.deepEqual(view.notes, [])
 
-  const unitless = areaView(SQUARE, SQUARE.map(() => source('unrecorded')), true)
+  const unrecorded = areaView(SQUARE, SQUARE.map(() => source('unrecorded')), true)
+  assert.deepEqual(unrecorded.rows.slice(0, 3), ['Area: ≈ 4.00 m²', 'Perimeter: ≈ 8.00 m', 'Edge 1-2: ≈ 2.00 m'])
+  assert.ok(unrecorded.notes.some((n) => /does not record its unit/.test(n)), 'the notes say the metres are not confirmed')
+  const unitless = areaView(SQUARE, SQUARE.map(() => source('arbitrary')), true)
   assert.equal(unitless.rows[0], 'Area: 4.00 units²')
   assert.ok(unitless.rows.every((r) => !/\d m\b|m²/.test(r)), unitless.rows.join('|'))
 

@@ -133,6 +133,14 @@ test('a relabel, a category and a clear in the patch log come out as the editor 
   assertEquals([lamp.category, lamp.categorySource, lamp.categoryAsWritten], [null, 'person', 'lighting'])
 })
 
+test('a category kept from Fill with AI is the vision model\'s, not the person\'s, until a person sets it', () => {
+  const kept = patch({ targetId: CHAIR, facts: { category: 'office' }, factSources: { category: 'vision' } })
+  const chair = byId(buildInventory({ editPatches: [kept] }, [DESK]), CHAIR)
+  assertEquals([chair.category, chair.categorySource, chair.factSources?.category], ['Office', 'scan', 'vision'])
+  const typed = byId(buildInventory({ editPatches: [kept, patch({ targetId: CHAIR, facts: { category: 'office' } })] }, [DESK]), CHAIR)
+  assertEquals([typed.category, typed.categorySource, typed.factSources?.category], ['Office', 'person', 'user'])
+})
+
 test('an old patch naming the GLB node and a patch naming the scan by its file name are the same object\'s', () => {
   const editPatches = [
     patch({ targetId: 'chair_001', label: 'stool' }),

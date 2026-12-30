@@ -16,8 +16,10 @@ import { putPlaceChange } from '../../../src/project/place-write.ts'
 import { ROOM_COPY } from '../../../src/ui/fp/room-copy.ts'
 import { isPermanentEditError, PendingSaves, unsavedChanges } from '../../../src/viewer/editor.ts'
 import { ObjectUndoStack, UNDO_COPY } from '../../../src/viewer/object-undo.ts'
+import { createSaveRetry, SAVE_RETRY_WAITS_MS, type SaveRetry } from '../../../src/viewer/save-retry.ts'
 import { saveScanDetails } from '../../../src/world/scan-geo-client.ts'
-import type { PlaceArea, Project } from '../../../src/world/types.ts'
+import { aboutScanName, ownScanName } from '../../../src/world/scan-name.ts'
+import type { EditPatch, PlaceArea, Project, ScanManifest } from '../../../src/world/types.ts'
 
 const viewerSource = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
 
@@ -48,6 +50,7 @@ function sourceLine(start: string): string {
 
 /** Runs TypeScript `code` with each of `scope`'s names bound to its value, and gives what the code returns. */
 function run<T>(code: string, scope: Record<string, unknown>): T {
+  scope = { capturePlaceRequest: () => () => true, ...scope }
   // Wrapped in a function so the code can return: TypeScript allows no return outside one.
   const body = stripTypeScriptTypes(`function body() {\n${code}\n}`)
   return new Function(...Object.keys(scope), `${body}\nreturn body()`)(...Object.values(scope)) as T
@@ -61,15 +64,40 @@ const refusedForGood = run<(status: number | undefined) => boolean>(`${topLevel(
 
 const place = (over: Partial<Project> = {}): Project => ({ projectId: 'home', name: 'Home', updatedAt: 1, ...over } as Project)
 
-/** What keeps the settings that aren't saved (unsavedSettings, settingAnswered), with no top bar to draw. */
-const keptSettings = (): string => [sourceLine('const unsavedSettings'), topLevel('function settingAnswered'), 'function drawSave() {}'].join('\n')
+/**
+ * What keeps the settings that aren't saved (unsavedSettings, settingAnswered) and sends them again (settingRetry,
+ * sendSettingsAgain), with no top bar to draw. Its retry never sends by itself unless `clocked`: then the scope's
+ * createSaveRetry is the one used, with the test's clock.
+ */
+const keptSettings = (clocked = false): string => [
+  'let worldGen = 0',
+  clocked ? '' : 'const createSaveRetry = () => ({ ran() {}, now() {}, reset() {} })',
+  sourceLine('const unsavedSettings'),
+  sourceLine('const settingRetry'),
+  topLevel('function settingAnswered'),
+  sourceLine('let settingsSending'),
+  topLevel('function sendSettingsAgain'),
+  topLevel('function settingsWait'),
+  'function drawSave() {}',
+].join('\n')
 type Kept = Map<string, (() => Promise<unknown>) | null>
+
+test('an offline edit cannot be sent by the next login on reconnect', async () => {
+  let current = true
+  const retry = run<() => Promise<Kept>>(`
+    ${keptSettings()}
+    settingAnswered('place:form', 'Offline', again)
+    return async () => { await sendSettingsAgain(); return unsavedSettings }`,
+  { capturePlaceRequest: () => () => current, REFUSED_COPY, again: () => assert.fail('sent as the next account') })
+  current = false
+  assert.equal((await retry()).get('place:form'), null)
+})
 
 /** savingSetting with the counter it keeps, and a record of what the Undo button saw each time it was drawn. */
 function settingCounter(): { savingSetting: <T>(save: () => Promise<T>) => Promise<T>; count: () => number; drawn: number[] } {
   const drawn: number[] = []
   const made = run<{ savingSetting: <T>(save: () => Promise<T>) => Promise<T>; count: () => number }>(
-    `let settingSaves = 0\nfunction renderObjectUndo() { drawn.push(settingSaves) }\nfunction drawSave() {}\n${topLevel('async function savingSetting')}\nreturn { savingSetting, count: () => settingSaves }`,
+    `let settingSaves = 0\nfunction renderObjectUndo() { drawn.push(settingSaves) }\nfunction drawSave() {}\nfunction readPlaceHeard() {}\n${topLevel('async function savingSetting')}\nreturn { savingSetting, count: () => settingSaves }`,
     { drawn },
   )
   return { ...made, drawn }
@@ -232,13 +260,16 @@ test('a place setting that isn\'t saved waits for Try again, which sends it once
   assert.equal(editor.unsavedSettings.size, 0)
 })
 
-/** renameRoom run with a stand-in dialog, on a place whose rooms the stand-in saveAreas changes. */
-function roomRenamer(areas: PlaceArea[]) {
+/**
+ * renameRoom run with a stand-in dialog, on a place whose rooms the stand-in saveAreas changes. With `clock`, what isn't
+ * saved is sent again on that clock (./save-retry.ts). `settingRetry` is the editor's.
+ */
+function roomRenamer(areas: PlaceArea[], clock?: Clock) {
   const objectUndo = new ObjectUndoStack()
   const host: { save?: (name: string) => Promise<string | null>; switchTo?: Project; saved: string[]; problem?: string } = { saved: [] }
-  const renamer = run<{ rename: (area: PlaceArea) => void; set: (next: Project) => void; now: () => Project; unsavedSettings: Kept }>(`
+  const renamer = run<{ rename: (area: PlaceArea) => void; set: (next: Project) => void; now: () => Project; unsavedSettings: Kept; settingRetry: SaveRetry }>(`
     let currentProject = start
-    ${keptSettings()}
+    ${keptSettings(!!clock)}
     async function saveAreas(change, again) {
       if (host.problem) return host.problem
       currentProject = { ...currentProject, areas: change(currentProject.areas ?? []) }
@@ -248,8 +279,11 @@ function roomRenamer(areas: PlaceArea[]) {
     }
     function askText(options) { host.save = options.save }
     ${topLevel('function renameRoom')}
-    return { rename: renameRoom, set: (next) => { currentProject = next }, now: () => currentProject, unsavedSettings }`,
-  { start: place({ areas }), host, objectUndo, renderObjectUndo: () => {}, ROOM_COPY, UNDO_COPY, SETTING_CHANGED_SINCE, REFUSED_COPY })
+    return { rename: renameRoom, set: (next) => { currentProject = next }, now: () => currentProject, unsavedSettings, settingRetry }`,
+  {
+    start: place({ areas }), host, objectUndo, renderObjectUndo: () => {}, ROOM_COPY, UNDO_COPY, SETTING_CHANGED_SINCE, REFUSED_COPY,
+    ...(clock ? { createSaveRetry: (send: () => void) => createSaveRetry(send, clock.later, clock.cancel) } : {}),
+  })
   return { ...renamer, host, objectUndo }
 }
 
@@ -288,6 +322,91 @@ test('a room\'s name that isn\'t saved waits for Try again after its dialog is c
   delete rooms.host.problem
   await rooms.unsavedSettings.get('room:a1')!()
   assert.deepEqual([rooms.unsavedSettings.size, rooms.host.saved, rooms.objectUndo.newest()?.what], [0, ['Study'], UNDO_COPY.roomName])
+})
+
+/** A clock of the test's own for the waits of ./save-retry.ts, as save_retry.test.ts has. */
+interface Clock {
+  later: (run: () => void, ms: number) => unknown
+  cancel: (timer: unknown) => void
+  wait: () => number | null
+  pass: () => void
+}
+function clock(): Clock {
+  let waiting: { run: () => void, ms: number } | null = null
+  return {
+    later: (run, ms) => (waiting = { run, ms }),
+    cancel: (timer) => { if (waiting === timer) waiting = null },
+    wait: () => waiting?.ms ?? null,
+    pass() {
+      const due = waiting
+      waiting = null
+      due?.run()
+    },
+  }
+}
+
+test('a room\'s name that isn\'t saved is sent again by itself: after a wait and at once when the server is back', async () => {
+  const time = clock()
+  const den = { areaId: 'a1', name: 'Den' } as PlaceArea
+  const rooms = roomRenamer([den], time)
+  rooms.host.problem = ROOM_COPY.notSaved
+  rooms.rename(den)
+  assert.equal(await rooms.host.save!('Study'), ROOM_COPY.notSaved)
+  assert.equal(time.wait(), SAVE_RETRY_WAITS_MS[0], 'it waits to be sent again')
+  // Still down: sent and kept. The next wait is longer.
+  time.pass()
+  await settled()
+  assert.deepEqual([[...rooms.unsavedSettings.keys()], time.wait()], [['room:a1'], SAVE_RETRY_WAITS_MS[1]])
+  // The server is back (the editor's event stream opens): sent at once and saved. Nothing waits.
+  delete rooms.host.problem
+  rooms.settingRetry.now()
+  await settled()
+  assert.deepEqual([rooms.unsavedSettings.size, rooms.host.saved, time.wait()], [0, ['Study'], null])
+  assert.equal(rooms.objectUndo.newest()?.what, UNDO_COPY.roomName)
+})
+
+test('a setting refused for good is not sent again by itself, one is never sent twice at once, nor after a later change saved', async () => {
+  const time = clock()
+  const den = { areaId: 'a1', name: 'Den' } as PlaceArea
+  const rooms = roomRenamer([den], time)
+  rooms.host.problem = REFUSED_COPY
+  rooms.rename(den)
+  await rooms.host.save!('Study')
+  assert.deepEqual([[...rooms.unsavedSettings], time.wait()], [[['room:a1', null]], null])
+
+  const sent: string[] = []
+  const server: { answer?: () => void } = {}
+  const kept = run<{ sendSettingsAgain: () => Promise<void>; unsavedSettings: Kept }>(`
+    ${keptSettings()}
+    unsavedSettings.set('place:form', () => {
+      sent.push('place:form')
+      return new Promise((resolve) => { server.answer = () => { unsavedSettings.delete('place:form'); resolve() } })
+    })
+    return { sendSettingsAgain, unsavedSettings }`, { sent, server })
+  const first = kept.sendSettingsAgain()
+  const second = kept.sendSettingsAgain()
+  await settled()
+  assert.deepEqual(sent, ['place:form'], 'sent once, though asked twice')
+  server.answer!()
+  await Promise.all([first, second])
+  assert.equal(kept.unsavedSettings.size, 0)
+
+  // One that a later change saved while the one before it was on its way is not sent: it would put the older words back.
+  const older = run<{ sendSettingsAgain: () => Promise<void>; unsavedSettings: Kept }>(`
+    ${keptSettings()}
+    unsavedSettings.set('place:form', async () => { sent.push('place:form'); unsavedSettings.delete('room:a1') })
+    unsavedSettings.set('room:a1', async () => { sent.push('room:a1, the older name') })
+    return { sendSettingsAgain, unsavedSettings }`, { sent })
+  sent.length = 0
+  await older.sendSettingsAgain()
+  assert.deepEqual(sent, ['place:form'])
+})
+
+test('viewer.ts sends the settings again when the server is back and stops when it opens another Place', () => {
+  const opened = between('ws.addEventListener(\'open\', () => {', 'ws.addEventListener(\'close\'')
+  assert.match(opened, /saveRetry\.now\(\)\n\s+settingRetry\.now\(\)/)
+  assert.match(between('window.addEventListener(\'online\'', '\n})\n'), /settingRetry\.now\(\)/)
+  assert.match(topLevel('function initWorldScene('), /\n  unsavedSettings\.clear\(\)\n  settingRetry\.reset\(\)\n/)
 })
 
 /** The listener on the scan's room, run with a stand-in putScanInRoom that files the scan as the server would. */
@@ -400,7 +519,7 @@ test('Undo of a scan\'s notes saves the old ones only while the scan has what th
 test('a scan\'s form shows what an Undo saved and keeps a save for Undo only while its place is on screen', () => {
   const form = topLevel('async function openScanDetailsForm')
   assert.match(form, /form\.addEventListener\('scan-details', \(event\) => take\(\(event as CustomEvent<ScanDetailsAnswer>\)\.detail\)\)/)
-  assert.match(form, /if \(world\?\.shareSlug === slug\) \{\n\s+const saved = outcome\.details\[field\]\n\s+objectUndo\.putBack\(field === 'name' \? UNDO_COPY\.scanName : UNDO_COPY\.scanNotes, \(\) => putScanFieldBack\(slug, scanId, field, before, saved\)\)/)
+  assert.match(form, /if \(world\?\.shareSlug === slug\) \{\n\s+const saved = outcome\.details\[field\]\n\s+objectUndo\.putBack\(field === 'name' \? UNDO_COPY\.scanName : UNDO_COPY\.scanNotes, \(\) => putScanFieldBack\(slug, scanId, field, before, saved, ownBefore\)\)/)
 })
 
 /** undoSetting with the real Undo stack and the toast it would show. */
@@ -436,7 +555,15 @@ test('a setting\'s save is refused for good by a 4xx other than 408, 409 and 429
 })
 
 /** sendPlace with a stand-in server answering each write with the next of `statuses` (null: no answer). */
-async function placeSent(statuses: Array<number | null>): Promise<string | null> {
+async function placeSent(statuses: Array<number | null>, hooks: {
+  retry?: boolean
+  owner?: string | null
+  link?: boolean
+  current?: () => boolean
+  sent?: (init: RequestInit) => void
+  read?: () => void
+  shown?: () => void
+} = {}): Promise<string | null> {
   const send = run<(change: (base: Project) => Project, again: boolean) => Promise<string | null>>(`
     let currentProject = start, panelNow = null
     let knownProjects = []
@@ -445,7 +572,11 @@ async function placeSent(statuses: Array<number | null>): Promise<string | null>
     ${topLevel('async function sendPlace')}
     return sendPlace`, {
     start: place(),
-    fetch: async () => {
+    placeWriteScope: { current: hooks.current ?? (() => true), owner: Promise.resolve(hooks.owner === undefined ? 'first' : hooks.owner) },
+    accessToken: hooks.link ? 'share' : null,
+    placeOwnerHeaders: (owner: string) => ({ 'X-Scan-Owner': owner }),
+    fetch: async (_url: string, init: RequestInit) => {
+      hooks.sent?.(init)
       const status = statuses.shift()
       if (status === null || status === undefined) throw new TypeError('Failed to fetch')
       const body = status === 200 ? place({ name: 'Flat', floors: [] } as Partial<Project>) : status === 409 ? { current: place({ updatedAt: 2 }) } : {}
@@ -453,20 +584,61 @@ async function placeSent(statuses: Array<number | null>): Promise<string | null>
     },
     withAccessToken: (path: string) => path,
     putPlaceChange,
-    readCreatedPlace,
+    readCreatedPlace: async (response: Response) => {
+      const result = await readCreatedPlace(response)
+      hooks.read?.()
+      return result
+    },
     refusedForGood,
     REFUSED_COPY,
     ROOM_COPY,
     setText: () => {},
-    nameThePage: () => {},
+    nameThePage: hooks.shown ?? (() => {}),
+    nameLocatedPlaces: () => {},
     renderPlaceMenu: () => {},
     renderProjectHierarchyEditor: () => {},
     redrawHierarchyKeepingTyped: () => {},
     drawHomeLabels: () => {},
     refreshPanel: () => {},
   })
-  return send((base) => ({ ...base, name: 'Flat' }), true)
+  return send((base) => ({ ...base, name: 'Flat' }), hooks.retry ?? true)
 }
+
+test('a delayed editor Place write cannot retry or repaint a namesake after an account change', async () => {
+  for (const retry of [false, true]) {
+    for (const status of [200, 409]) {
+      const calls: Array<string | null> = []
+      let active = true
+      const result = await placeSent([status, 200], {
+        retry,
+        current: () => active,
+        sent: (init) => {
+          calls.push(new Headers(init.headers).get('X-Scan-Owner'))
+          if (retry && status === 409) active = false
+        },
+        read: () => { active = false },
+        shown: () => assert.fail('a previous account refreshed this editor'),
+      })
+      assert.equal(result, REFUSED_COPY, 'a manual retry must not be offered under the next login')
+      assert.deepEqual(calls, ['first'])
+    }
+  }
+  const calls: Array<string | null> = []
+  assert.equal(await placeSent([409, 200], {
+    sent: (init) => { calls.push(new Headers(init.headers).get('X-Scan-Owner')) },
+  }), null)
+  assert.deepEqual(calls, ['first', 'first'])
+})
+
+test('fresh browser editors bind writes to the scene read, preserving accountless share links', async () => {
+  assert.match(topLevel('async function loadWorldProject'), /owner: primeDestination\(\)[\s\S]+fetchJson<Project\[\]>\('\/projects'\)[\s\S]+placeWriteScope = writeScope/)
+  const calls: Array<string | null> = []
+  for (const link of [false, true]) await placeSent([200], {
+    owner: null, link, sent: (init) => { calls.push(new Headers(init.headers).get('X-Scan-Owner')) },
+  })
+  assert.deepEqual(calls, ['none', null])
+  assert.equal(await placeSent([200], { current: () => false, sent: () => assert.fail('a changed login sent a write') }), REFUSED_COPY)
+})
 
 test('a place setting the server refuses for good says so, and one that may go through later asks for another try', async () => {
   assert.equal(await placeSent([200]), null)
@@ -592,7 +764,7 @@ test('Try again sends the settings not saved one after the other, never a refuse
   const said: unknown[] = []
   let edits = 0
   let press!: () => void
-  run(between('document.getElementById(\'btn-save-changes\')!.addEventListener(\'click\'', 'document.getElementById(\'job-type\')'), {
+  run(`let settingsSending = null\n${topLevel('function sendSettingsAgain')}\n${between('document.getElementById(\'btn-save-changes\')!.addEventListener(\'click\'', 'document.getElementById(\'job-type\')')}`, {
     document: { getElementById: () => ({ addEventListener: (_type: string, listener: () => void) => { press = listener } }) },
     worldGen: 1,
     editSaves: { pendingCount: 0, refusedCount: 0, save: async () => { edits++; return true } },
@@ -614,7 +786,7 @@ test('a setting not saved counts when leaving a place, and so do a scan\'s words
   const selectors: string[] = []
   let asking = 1
   let unreadable = 0
-  const leaves = run<() => boolean>(`${topLevel('function unsavedChangeCount')}\n${topLevel('function unsavedSettingCount')}\n${topLevel('function unreadableCount')}\n${topLevel('function leavesUnsaved')}\nreturn leavesUnsaved`, {
+  const leaves = run<() => boolean>(`${topLevel('function unsavedChangeCount')}\n${topLevel('function unsavedSettingCount')}\n${topLevel('function scanQuestionCount')}\n${topLevel('function unreadableCount')}\n${topLevel('function leavesUnsaved')}\nreturn leavesUnsaved`, {
     detailsPanel: { unreadable: () => unreadable },
     fieldsPanel: { unreadable: () => 0 },
     unsavedChanges,
@@ -650,7 +822,7 @@ test('Back while a field is being typed in leaves the field first, so what it sa
   const saves = { pendingCount: 0, has: () => false, hasDraft: () => false }
   const field = new Field()
   const asked: string[] = []
-  const leaves = run<() => boolean>(`${topLevel('function unsavedChangeCount')}\n${topLevel('function unsavedSettingCount')}\n${topLevel('function unreadableCount')}\n${topLevel('function leavesUnsaved')}\nreturn leavesUnsaved`, {
+  const leaves = run<() => boolean>(`${topLevel('function unsavedChangeCount')}\n${topLevel('function unsavedSettingCount')}\n${topLevel('function scanQuestionCount')}\n${topLevel('function unreadableCount')}\n${topLevel('function leavesUnsaved')}\nreturn leavesUnsaved`, {
     detailsPanel: { unreadable: () => 0 },
     fieldsPanel: { unreadable: () => 0 },
     unsavedChanges,
@@ -668,7 +840,7 @@ test('Back while a field is being typed in leaves the field first, so what it sa
 
 // ─── A scan's name and notes, in its form ────────────────────────────────────────────────────────────────────────────
 
-type Details = { scanId: string; filename: string; revision: number; name: string; notes: string | null }
+type Details = { scanId: string; filename: string; revision: number; name: string; notes: string | null; own?: boolean }
 type Outcome = { status: 'saved'; details: Details; unchanged: boolean } | { status: 'conflict'; current: Details }
   | { status: 'invalid'; reasons: string[] } | { status: 'failed'; reason: string; offline: boolean; httpStatus?: number }
 
@@ -689,11 +861,15 @@ function control(hidden = false) {
 
 /**
  * openScanDetailsForm run on a stand-in form, against a stand-in server: `answers` are what the next saves are answered
- * with (the server's own answer once they run out). Gives the form's controls, the saves sent and what waits for Try again.
+ * with (the server's own answer once they run out). `held` is the world's scans and patches and the Place's rooms the
+ * editor holds, which say whether the scan's name is its own (scanNameAbout). Gives the form's controls, the saves sent
+ * and what waits for Try again.
  */
-async function scanForm(read: Details, answers: Outcome[] = []) {
+async function scanForm(read: Details, answers: Outcome[] = [], held: { scans?: ScanManifest[]; patches?: EditPatch[]; areas?: PlaceArea[] } = {}) {
   let server = { ...read }
   const sent: Array<{ revision: number; field: string; value: string }> = []
+  /** What each Undo the form put on the stack was called with (putScanFieldBack). */
+  const putBacks: unknown[][] = []
   const inputs = { name: control(), notes: control() }
   const done = control()
   const status = control()
@@ -713,10 +889,13 @@ async function scanForm(read: Details, answers: Outcome[] = []) {
   const objectUndo = new ObjectUndoStack()
   const host = run<{ open: (item: unknown, scanId: string) => Promise<void>; unsavedSettings: Kept; count: () => number; world: { shareSlug: string } }>(`
     let settingSaves = 0
-    const world = { shareSlug: 'home' }
+    const world = { shareSlug: 'home', scans, editPatches }
+    const currentProject = { areas }
     function renderObjectUndo() {}
+    function readPlaceHeard() {}
     ${keptSettings()}
     ${topLevel('async function savingSetting')}
+    ${topLevel('function scanNameAbout')}
     ${topLevel('async function openScanDetailsForm')}
     return { open: openScanDetailsForm, unsavedSettings, count: () => settingSaves, world }`, {
     document: { createElement: () => form },
@@ -728,13 +907,23 @@ async function scanForm(read: Details, answers: Outcome[] = []) {
       if (next) return next
       if (revision !== server.revision) return { status: 'conflict', current: { ...server } }
       server = { ...server, revision: server.revision + 1, [field]: field === 'notes' && value === '' ? null : value }
+      // A server that says whether a name is saved says so of the one just saved.
+      if (field === 'name' && server.own !== undefined) server.own = true
       return { status: 'saved', details: { ...server }, unchanged: false }
     },
     objectUndo,
     UNDO_COPY,
-    putScanFieldBack: async () => null,
+    putScanFieldBack: async (...args: unknown[]) => {
+      putBacks.push(args)
+      return null
+    },
     REFUSED_COPY,
     refusedForGood,
+    scans: held.scans ?? [],
+    editPatches: held.patches ?? [],
+    areas: held.areas ?? [],
+    aboutScanName,
+    ownScanName,
   })
   await host.open(item, read.scanId)
   /** Types `value` into `field` and leaves it, as a person does. */
@@ -755,13 +944,118 @@ async function scanForm(read: Details, answers: Outcome[] = []) {
     await settled()
   }
   return {
-    inputs, status, whose, form, sent, objectUndo, type, submit, answer, ...host,
+    inputs, status, whose, form, sent, putBacks, objectUndo, type, submit, answer, ...host,
     server: () => server,
     setServer: (next: Details) => { server = next },
   }
 }
 
 const KITCHEN: Details = { scanId: 's1', filename: 's1.glb', revision: 3, name: 'Kitchen', notes: 'New tiles' }
+
+// Photos the phone's upload page sent into Kitchen, stored under the room's name (src/ui/fp/upload-page.ts).
+const ROOMS = [{ areaId: 'kitchen', name: 'Kitchen', kind: 'room' }] as PlaceArea[]
+const SENT = { scanId: 's2', filename: 'sess-photo-20261228-072957-34473d49.glb', name: 'Kitchen', source: 'photo-ingest', areaId: 'kitchen' } as ScanManifest
+const SENT_READ: Details = { scanId: 's2', filename: SENT.filename, revision: 0, name: 'Kitchen', notes: null }
+
+test('Name and notes opens empty on a scan with no name of its own, and Done with it left empty sends only the notes', async () => {
+  const sent = await scanForm(SENT_READ, [], { scans: [SENT], areas: ROOMS })
+  assert.equal(sent.inputs.name.value, '', 'the room\'s name the phone sent with it is the room\'s')
+  for (const [name, source] of [['sess-photo-20261228-072957-34473d49', 'photo-ingest'], ['room-scan-2026-12-28T07-29-20', undefined]] as const) {
+    const stored = await scanForm({ ...SENT_READ, name }, [], { scans: [{ ...SENT, name, source }], areas: ROOMS })
+    assert.equal(stored.inputs.name.value, '', name)
+  }
+  // Out of that room the name it was sent with is its own, as is one a person gave it.
+  assert.equal((await scanForm(SENT_READ, [], { scans: [{ ...SENT, areaId: null }], areas: ROOMS })).inputs.name.value, 'Kitchen')
+  const named = { ...SENT, name: 'Kitchen corner' }
+  assert.equal((await scanForm({ ...SENT_READ, name: named.name }, [], { scans: [named], areas: ROOMS })).inputs.name.value, 'Kitchen corner')
+  await sent.type('notes', 'By the window')
+  await sent.submit()
+  assert.deepEqual(sent.sent, [{ revision: 0, field: 'notes', value: 'By the window' }])
+  assert.deepEqual([sent.server().name, sent.status.textContent, sent.form.isConnected], ['Kitchen', 'Saved.', false])
+})
+
+test('the room\'s name typed into an empty Name is saved as the scan\'s own, once', async () => {
+  const sent = await scanForm(SENT_READ, [], { scans: [SENT], areas: ROOMS })
+  await sent.type('name', 'Kitchen')
+  assert.deepEqual(sent.sent, [{ revision: 0, field: 'name', value: 'Kitchen' }])
+  assert.equal(sent.status.textContent, 'Saved.')
+  // Done doesn't send it again before the editor has read the world back with the save in it.
+  await sent.submit()
+  assert.deepEqual([sent.sent.length, sent.inputs.name.value, sent.form.isConnected], [1, 'Kitchen', false])
+  assert.equal(sent.objectUndo.newest()?.what, UNDO_COPY.scanName)
+})
+
+test('Undo of the first name saved for a scan puts back the name it was stored under as none of its own, Undo of a later one as it was', async () => {
+  // The server says no name is saved for these photos, stored under the room's name.
+  const sent = await scanForm({ ...SENT_READ, own: false }, [], { scans: [SENT], areas: ROOMS })
+  await sent.type('name', 'Big kitchen')
+  assert.equal(sent.objectUndo.newest()?.what, UNDO_COPY.scanName)
+  await sent.objectUndo.newest()!.back!()
+  assert.deepEqual(sent.putBacks.at(-1), ['home', 's2', 'name', 'Kitchen', 'Big kitchen', false])
+  // Renamed again, the name it had was one a person saved. Undo puts it back as one, as it does notes.
+  await sent.type('name', 'Kitchen corner')
+  await sent.objectUndo.newest()!.back!()
+  assert.deepEqual(sent.putBacks.at(-1), ['home', 's2', 'name', 'Big kitchen', 'Kitchen corner', true])
+  await sent.type('notes', 'By the window')
+  await sent.objectUndo.newest()!.back!()
+  assert.deepEqual(sent.putBacks.at(-1), ['home', 's2', 'notes', '', 'By the window', true])
+})
+
+test('an open Name and notes shows an Undo of the first name as no name of its own: the box is empty again', async () => {
+  const sent = await scanForm({ ...SENT_READ, own: false }, [], { scans: [SENT], areas: ROOMS })
+  await sent.type('name', 'Big kitchen')
+  assert.equal(sent.inputs.name.value, 'Big kitchen')
+  // What putScanFieldBack hands the form open on the scan once the server took the Undo.
+  sent.form.fire('scan-details', { detail: { ...SENT_READ, revision: 2, name: 'Kitchen', own: false } })
+  assert.equal(sent.inputs.name.value, '')
+  await sent.submit()
+  assert.deepEqual([sent.sent.length, sent.form.isConnected], [1, false], 'Done sends no name over it')
+})
+
+test('Undo of a first name tells the server it is no name of its own only where the server says whether one is saved', async () => {
+  let server: Details = { scanId: 's2', filename: SENT.filename, revision: 1, name: 'Big kitchen', notes: null, own: true }
+  const saves: unknown[][] = []
+  const putBack = run<(slug: string, scanId: string, field: 'name' | 'notes', value: string, saved: string | null, own?: boolean) => Promise<string | null>>(
+    `${topLevel('async function putScanFieldBack')}\nreturn putScanFieldBack`, {
+      fetchScanDetails: async () => server,
+      saveScanField: async (_slug: string, _scanId: string, revision: number, field: string, value: string, notOwn?: boolean) => {
+        saves.push([revision, field, value, notOwn])
+        return { status: 'saved', details: { ...server, revision: revision + 1, name: value }, unchanged: false }
+      },
+      scanGeoEnv: () => ({}),
+      ROOM_COPY,
+      SETTING_CHANGED_SINCE,
+      REFUSED_COPY,
+      refusedForGood,
+      document: { querySelectorAll: () => [] },
+      CustomEvent: class {},
+    })
+  assert.equal(await putBack('home', 's2', 'name', 'Kitchen', 'Big kitchen', false), null)
+  assert.deepEqual(saves.at(-1), [1, 'name', 'Kitchen', true])
+  assert.equal(await putBack('home', 's2', 'name', 'Kitchen corner', 'Big kitchen', true), null)
+  assert.deepEqual(saves.at(-1), [1, 'name', 'Kitchen corner', false])
+  // A server older than `own` refuses one it doesn't know, so it gets the name alone.
+  server = { ...server, own: undefined }
+  assert.equal(await putBack('home', 's2', 'name', 'Kitchen', 'Big kitchen', false), null)
+  assert.deepEqual(saves.at(-1), [1, 'name', 'Kitchen', false])
+
+  // saveScanField sends it as the route takes it (server/world/scan_details.ts).
+  const changes: unknown[] = []
+  const saveField = run<(slug: string, scanId: string, revision: number, field: 'name' | 'notes', value: string, notOwn?: boolean) => Promise<unknown>>(
+    `${topLevel('async function saveScanField')}\nreturn saveScanField`, {
+      savingSetting: (send: () => Promise<unknown>) => send(),
+      saveScanDetails: async (_slug: string, _scanId: string, _revision: number, change: unknown) => {
+        changes.push(change)
+        return { status: 'failed', reason: 'No connection.', offline: true }
+      },
+      scanGeoEnv: () => ({}),
+      world: null,
+    })
+  await saveField('home', 's2', 2, 'name', 'Kitchen', true)
+  await saveField('home', 's2', 2, 'name', 'Kitchen')
+  await saveField('home', 's2', 2, 'notes', '')
+  assert.deepEqual(changes, [{ name: 'Kitchen', own: false }, { name: 'Kitchen' }, { notes: null }])
+})
 
 test('a scan\'s name or notes that didn\'t reach the server wait for Try again, which sends them once more', async () => {
   const scan = await scanForm(KITCHEN, [{ status: 'failed', reason: 'No connection.', offline: true }])

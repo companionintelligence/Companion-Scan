@@ -16,11 +16,12 @@
 export const PREVIOUS_RUN_LABEL = 'previous run, different frame'
 
 /**
- * The status line after a reload that found `count` objects saved by an earlier run. Nothing about those
- * objects was resumed into the view, so it does not say "resumed".
+ * The status line after a reload that found `count` objects saved by an earlier run, which Home's card says too
+ * (./seen-notice.ts). Nothing about those objects was resumed into the view, so it does not say "resumed". Past scans
+ * is the drawer's own title (index.html `#history-title`) and the card's button that opens it.
  */
 export function previousRunNotice(count: number): string {
-  return `Earlier scan kept in History\n• ${count} object${count === 1 ? '' : 's'}, not shown or exported`
+  return `Earlier scan kept in Past scans\n• ${count} object${count === 1 ? '' : 's'}, not shown or exported`
 }
 
 /**
@@ -29,5 +30,5 @@ export function previousRunNotice(count: number): string {
  * this is the one that stays.
  */
 export function previousRunPanelNote(count: number): string {
-  return `${count} object${count === 1 ? '' : 's'} from an earlier run ${count === 1 ? 'is' : 'are'} in History, not shown here.`
+  return `${count} object${count === 1 ? '' : 's'} from an earlier run ${count === 1 ? 'is' : 'are'} in Past scans, not shown here.`
 }

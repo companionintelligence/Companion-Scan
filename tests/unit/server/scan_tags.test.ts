@@ -141,6 +141,11 @@ test('opted-in WGS84 tags match the GeoJSON download and keep unknown height abs
     const res=await server.get(path+'/objects.geojson',auth)
     assert.equal(res.status,200,res.text)
     assert.equal(res.headers.get('cache-control'),'private, no-store')
+    // A browser saves under the server's name, so each is the scan's, as the editor's links name them.
+    const name=w.scans[0]!.name||w.scans[0]!.scanId
+    assert.equal(res.headers.get('content-disposition'),`attachment; filename="${name}.geojson"`)
+    for (const [suffix,ending] of [['','tagged.glb'],['?includeGeoPose=1','located.glb']] as const)
+      assert.equal((await server.get(path+'/tagged.glb'+suffix,auth)).headers.get('content-disposition'),`attachment; filename="${name}.${ending}"`)
     const geo=JSON.parse(res.text)
     assert.equal(geo.features.length,1)
     const item=geo.features[0]
@@ -208,6 +213,24 @@ test('RGB-D localization on held-out TUM query pairs uses owner access and no qu
     if (masks) {
       // Replay the existing evidence under the temporary server's fresh IDs.
       const evidence = JSON.parse(await fs.readFile(masks,'utf8'))
+      // The queue stamps uploads with receivedAt. A second upload cannot
+      // reproduce that digest. Direct worker runs use the raw fixture records.
+      const records = masks + '.keyframes.jsonl'
+      const log = join(folder, 'keyframes.jsonl')
+      if (await fs.stat(records).catch(e => { if (e.code !== 'ENOENT') throw e })) {
+        await fs.copyFile(records, log)
+      }
+      const digest = (input: string | Buffer) => createHash('sha256').update(input).digest('hex')
+      const hashes = new Map((await fs.readFile(log, 'utf8')).split(/\r?\n/).filter(Boolean).map(line =>
+        [JSON.parse(line).file as string, digest(line)] as const))
+      for (const frame of evidence.frames) {
+        assert.match(frame.file, /^kf-\d{5}\.jpg$/)
+        const path = join(folder, frame.file)
+        assert.equal(digest(await fs.readFile(path)), frame.sha256)
+        assert.equal(digest(await fs.readFile(path.replace(/\.jpg$/, '.depth'))), frame.depthSha256)
+        assert.equal(hashes.get(frame.file), frame.recordSha256,
+          'Use matching masks and the corresponding .keyframes.jsonl for queue evidence.')
+      }
       await fs.writeFile(join(folder,'grounded-sam2.json'), JSON.stringify({...evidence,scanId,sessionId}))
       const placed = await server.request('PUT',base+'/geo-pose',{bearer,json:{expectedRevision:0,
         anchor:{lat:1,lng:1,height:null,headingDeg:0,accuracyM:4,headingAccuracyDeg:5,source:'map-click'}}})
@@ -562,7 +585,11 @@ for (const real of [false, true]) {
       }
       if (real) {
         console.log('Round-tripped ' + count + ' candidate tags on seven TUM frames')
-        if (process.env.SCAN_TAG_RESULTS) await fs.copyFile(masks, join(process.env.SCAN_TAG_RESULTS, 'masks.json'))
+        if (process.env.SCAN_TAG_RESULTS) {
+          const dest = join(process.env.SCAN_TAG_RESULTS, 'masks.json')
+          await fs.copyFile(join(folder, 'keyframes.jsonl'), dest + '.keyframes.jsonl')
+          await fs.copyFile(masks, dest)
+        }
       }
       await fs.writeFile(join(folder, 'keyframes.jsonl'), '{}\n')
       const stale = await readScanTags(join(server.scansDir, filename.slice(0,-4)), scan, folder)

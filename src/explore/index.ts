@@ -6,11 +6,14 @@ import { processingPanel } from './processing.ts'
 import {
   datedScans,
   matches,
+  libraryNote,
+  directoryNote,
   label,
   dimensions,
   spaceUnit,
   readAtlas,
   listScans,
+  planFitsScan,
   type Anchor,
   type Space,
 } from './model'
@@ -18,6 +21,7 @@ import { planMap, locateCamera } from './map'
 import type { Scene, Section, Shading } from './scene'
 import { timeline, type TimelineState } from './timeline'
 import { formats } from './exports'
+import { loadingNotice, sceneFailureNotice } from './view-notice.ts'
 import type { FieldPosition } from './field'
 
 const el = (id: string) => document.getElementById(id)!
@@ -35,6 +39,7 @@ function button(text: string, fn: () => void, active?: boolean) {
 const layers = {
   room: '3D room',
   points: 'Point cloud',
+  fusion: 'Fused depth',
   video: 'NeRF tour',
   live: 'Look around',
   plan: 'Floor plan',
@@ -59,6 +64,8 @@ let data: Space[] = [],
   scene: Scene | undefined
 let saved: ReturnType<Scene['pose']> | undefined
 let shading: Shading = 'original'
+let depthEvidence = false
+let returnLayer: Mode | undefined
 let motion: TimelineState = {}
 let fieldPosition: FieldPosition = {}
 let current: { space: Space; bytes: ArrayBuffer; url: string } | undefined
@@ -100,9 +107,12 @@ function setBundle(s: Space, bytes: ArrayBuffer) {
     s.height = bundle.plan.ceilingHeightM ?? s.height
     s.area = bundle.plan.areaM2 ?? s.area
   }
+  // The plan remains browsable in 2D. Do not clip the model to an unrelated ceiling.
+  if (!planFitsScan(s.plan)) s.height = 0
 }
 function canShow(s: Space, k: Mode) {
   if (k === 'plan') return true
+  if (k === 'fusion') return !s.path && s.bundle?.scenes.fusion !== undefined
   if (!s.path) {
     if (!s.bundle) return k === 'room' && !!(s.source || s.file)
     if (k === 'live') return !!s.bundle.hasField
@@ -117,6 +127,7 @@ let release: (() => void) | undefined
 let pending: AbortController | undefined
 let lastCamera: Parameters<typeof locateCamera>[0] | undefined
 let detailField = false
+let showSamples = true
 let direct = false,
   stillNumber = 0
 let mode: Mode = 'room',
@@ -127,8 +138,16 @@ let mode: Mode = 'room',
   frontCut = false,
   openRoof = false,
   section: Section = 'open'
+function resetCutaway(s: Space) {
+  const bundle = s.bundle
+  frontCut = !!bundle?.reconstructed
+  // A cloud can have a fused surface but no separate room mesh. Keep its measured
+  // ceiling open when switching from points, without slicing the front of the cloud.
+  const depthOnly = bundle?.scenes.fusion !== undefined && bundle.scenes.room === undefined
+  openRoof = s.height > 0 && (frontCut || depthOnly)
+}
 // Reveal the selected ceiling without changing the user's normal cutaway preference.
-const roofHidden = () => mode === 'room' && openRoof && selected?.tag !== 'CEILING'
+const roofHidden = () => (mode === 'room' || mode === 'fusion') && openRoof && selected?.tag !== 'CEILING'
 const facts = (s: Space) =>
   [
     s.bundle?.scale === 'relative'
@@ -184,7 +203,8 @@ function library() {
   }
   el('stats').textContent =
     count + ' ' + (count === 1 ? 'space' : 'spaces') + '  ·  ' + n + (n === 1 ? ' object' : ' objects')
-  if (!count) list.append(element('p', 'No matches. Try a room name, wall or table.'))
+  const note = libraryNote(count, search.value)
+  if (note) list.append(element('p', note))
   el('all').setAttribute('aria-pressed', String(!room && directory === 'all'))
   el('index').setAttribute('aria-pressed', String(!room && directory !== 'all'))
 }
@@ -222,6 +242,7 @@ function clear() {
   el('layers').replaceChildren()
   notice.hidden = true
   el('hint').textContent = ''
+  el('depth-key').hidden = true
 }
 function showAll(kind: typeof directory = 'all') {
   discardBundle()
@@ -229,6 +250,7 @@ function showAll(kind: typeof directory = 'all') {
   directory = kind
   room = undefined
   selected = undefined
+  el('focus-item').replaceChildren()
   before = false
   clear()
   library()
@@ -268,7 +290,7 @@ function showAll(kind: typeof directory = 'all') {
       media.append(group)
     }
     el('subtitle').textContent = count + ' ' + kind + '. Select one to see where it is.'
-    if (!count) media.append(element('p', 'No matches. Try another search or choose a space.'))
+    if (!count) media.append(element('p', directoryNote(kind, data.length, search.value)))
     return
   }
   stage.className = 'grid'
@@ -296,12 +318,15 @@ function openSpace(s: Space, m: Mode) {
     motion = {}
     fieldPosition = {}
     shading = 'original'
+    depthEvidence = false
+    returnLayer = undefined
     role = 'object'
     selected = undefined
     direct = false
     stillNumber = 0
-    frontCut = !!s.bundle?.reconstructed
-    openRoof = !!s.bundle?.reconstructed && !!s.height
+    resetCutaway(s)
+  } else if (m === 'plan' && (mode === 'room' || mode === 'bounds' || mode === 'points' || mode === 'fusion')) {
+    returnLayer = mode
   }
   mode =
     (s.source || s.file) && current?.space !== s
@@ -349,11 +374,16 @@ function choose(a?: Anchor) {
     scene?.track()
   }
   if (a) role = a.role
+  if (a && scene && room.bundle && !planFitsScan(room.plan) && !room.bundle.anchors.includes(a)) {
+    openSpace(room, 'plan')
+    if (matchMedia('(max-width: 760px)').matches) stage.scrollIntoView({ block: 'center' })
+    return
+  }
   if ((mode === 'video' || mode === 'live') && a) mode = 'plan'
   if (mode === 'points' && room.height && a?.tag === 'CEILING') section = 'ceiling'
   else if (section === 'ceiling' && a?.tag !== 'CEILING') section = 'open'
   if (scene) {
-    if (mode === 'room') scene.cut(frontCut, roofHidden())
+    if (mode === 'room' || mode === 'fusion') scene.cut(frontCut, roofHidden())
     scene.section(section)
     scene.select(a)
     if (section === 'ceiling') scene.reset(true)
@@ -361,24 +391,43 @@ function choose(a?: Anchor) {
   } else void view()
   renderList()
   updateUrl()
-  if (a) inventory.querySelector('button[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' })
+  if (!a) return
+  if (matchMedia('(max-width: 760px)').matches) stage.scrollIntoView({ block: 'center' })
+  else selectedRow()?.scrollIntoView({ block: 'nearest' })
+}
+const selectedRow = () => inventory.querySelector<HTMLButtonElement>('button[aria-pressed=true]')
+function backToList() {
+  const row = selectedRow() ?? categories.querySelector<HTMLButtonElement>('button[aria-pressed=true]')
+  row?.scrollIntoView({ block: 'center' })
+  row?.focus({ preventScroll: true })
 }
 function renderList() {
   if (!room) return
   const s = room
   el('minimap').replaceChildren(planMap(s, selected, choose))
   const enlarge = el('enlarge')
-  const target = canShow(s, 'room') ? 'room' : canShow(s, 'points') ? 'points' : undefined
+  const target = returnLayer && canShow(s, returnLayer)
+    ? returnLayer
+    : (['room', 'points', 'fusion', 'bounds'] as const).find((k) => canShow(s, k))
   enlarge.hidden = mode === 'plan' && !target
-  enlarge.onclick = () => openSpace(s, mode === 'plan' && target ? target : 'plan')
+  enlarge.onclick = () => {
+    openSpace(s, mode === 'plan' && target ? target : 'plan')
+    if (matchMedia('(max-width: 760px)').matches) stage.scrollIntoView({ block: 'center' })
+  }
   enlarge.textContent = mode === 'plan' && target ? layers[target] + ' ↗' : 'Expand ↗'
   if (lastCamera) locateCamera(lastCamera)
   const detail = el('detail')
   detail.replaceChildren()
+  const focus = el('focus-item')
+  focus.replaceChildren()
   if (selected) {
     const a = selected
     const text = element('div')
     text.append(element('b', label(a)), element('small', dimensions(a, spaceUnit(s))))
+    if (a.boundary === 'plan-wall') {
+      text.append(element('small', a.size.length === 2 ? 'Plan · length × height' : 'Plan · length only'))
+    }
+    focus.append(text.cloneNode(true), button('Back to list', backToList))
     detail.append(
       text,
       button('Clear', () => choose()),
@@ -431,6 +480,18 @@ function showNotice(text: string) {
   notice.hidden = false
   notice.textContent = text
 }
+// Offline, a reload loses the room on screen. The address has usually changed since the page loaded,
+// so the service worker keeps no copy of it and opens the scanner's page, or the browser its error page.
+// A file opened beside the library leaves ?local=1 in the address. A page loaded with it lists local
+// files only.
+function reloadPage() {
+  if (navigator.onLine === false) {
+    showNotice('You are offline. Reconnect, then reload the page.')
+    return
+  }
+  if (room?.file && !localOnly) history.replaceState(null, '', location.pathname)
+  location.reload()
+}
 const walkTip = 'Drag to look around. Use the buttons or arrow keys to walk inside the floor plan.'
 const orbitTip = 'Drag to orbit. Scroll to zoom.'
 function toggleWalk() {
@@ -445,21 +506,39 @@ function toggleWalk() {
   )
   viewControls()
 }
+function hasSamples() {
+  const scenes = room?.bundle?.scenes
+  return mode === 'fusion' && scenes?.points !== undefined && scenes.points !== scenes.fusion
+}
+const inspectingDepth = () => depthEvidence && hasSamples()
+function applySurfaceStyle() {
+  const inspect = inspectingDepth()
+  scene?.shade(shading, inspect)
+  scene?.showSamples(showSamples || inspect)
+}
 function viewControls() {
   controls.replaceChildren()
+  el('depth-key').hidden = !inspectingDepth()
   const s = room
   if (!s) return
-  if (mode === 'room' || mode === 'points' || mode === 'bounds') {
-    if (mode === 'room') {
+  if (mode === 'room' || mode === 'points' || mode === 'bounds' || mode === 'fusion') {
+    if (mode === 'room' || mode === 'fusion') {
       const style = element('select')
       style.setAttribute('aria-label', 'Surface style')
       style.add(new Option('Original', 'original'))
       style.add(new Option('Clay', 'clay'))
       style.add(new Option('Wireframe', 'wire'))
-      style.value = shading
+      if (hasSamples()) style.add(new Option('Depth evidence', 'evidence'))
+      style.value = inspectingDepth() ? 'evidence' : shading
       style.onchange = () => {
-        shading = style.value as Shading
-        scene?.shade(shading)
+        const previous = inspectingDepth()
+        if (mode === 'fusion') depthEvidence = style.value === 'evidence'
+        if (style.value !== 'evidence') shading = style.value as Shading
+        applySurfaceStyle()
+        if (previous !== inspectingDepth()) {
+          viewControls()
+          controls.querySelector('select')?.focus({ preventScroll: true })
+        }
       }
       controls.append(style)
     }
@@ -486,8 +565,15 @@ function viewControls() {
       button('Top', () => scene?.reset(true)),
       reset,
     )
-    if (mode === 'room' && (s.joint || s.bundle)) {
-      if (s.bundle?.reconstructed && s.height)
+    if (hasSamples() && !inspectingDepth()) {
+      controls.append(button('Show samples', () => {
+        showSamples = !showSamples
+        scene?.showSamples(showSamples)
+        viewControls()
+      }, showSamples))
+    }
+    if ((mode === 'room' && (s.joint || s.bundle)) || mode === 'fusion') {
+      if ((s.bundle?.reconstructed || mode === 'fusion') && s.height)
         controls.append(
           button(
             'Hide ceiling',
@@ -620,8 +706,7 @@ async function view(keepPose = false, planFallback = false) {
           )
       if (job !== epoch) return
       setBundle(s, bytes)
-      frontCut = !!s.bundle?.reconstructed
-      openRoof = !!s.bundle?.reconstructed && !!s.height
+      resetCutaway(s)
       const id = selected?.id ?? (params.get('room') === s.key ? params.get('item') : undefined)
       selected = s.anchors.find((a) => a.id === id)
       if (selected) role = selected.role
@@ -773,11 +858,18 @@ async function view(keepPose = false, planFallback = false) {
       hint.textContent += ' Test images scored ' + quality.toFixed(1) + ' dB before the final fit.'
     return
   }
-  showNotice('Loading ' + layers[mode].toLowerCase() + '…')
+  showNotice(loadingNotice(mode))
+  let codeLoaded = false
   try {
     const { Scene } = await import('./scene')
+    codeLoaded = true
     if (job !== epoch) return
-    const stageScene = new Scene(media, s, choose, (position) => {
+    const separate = !!s.bundle && !planFitsScan(s.plan)
+    const modelSpace = separate
+      ? { ...s, anchors: s.bundle!.anchors, plan: { floorZ: 0, walls: [], rooms: [] }, height: 0 }
+      : s
+    const stageScene = new Scene(media, modelSpace, choose, (position) => {
+      if (separate) return
       lastCamera = position
       if (position) locateCamera(position)
       else el('minimap').querySelector('path.camera')?.remove()
@@ -789,17 +881,18 @@ async function view(keepPose = false, planFallback = false) {
       section = 'full'
       viewControls()
     }
-    if (mode === 'room') scene.shade(shading)
+    if (mode === 'room' || mode === 'fusion') applySurfaceStyle()
     scene.size(dots)
-    scene.cut(mode === 'room' && frontCut, roofHidden())
+    scene.cut((mode === 'room' || mode === 'fusion') && frontCut, roofHidden())
     scene.section(section)
-    scene.select(selected)
+    scene.select(selected && modelSpace.anchors.includes(selected) ? selected : undefined)
     if (section === 'ceiling') scene.reset(true)
     else if (pose) scene.restore(pose)
     if (scene.walk.pose) scene.section('full')
     viewControls()
-    if (s.bundle?.tracking) release = timeline(scene, s.bundle.tracking, motion, s.anchors, choose)
-    const navigation = scene.walk.pose ? walkTip : orbitTip
+    if (s.bundle?.tracking) release = timeline(scene, s.bundle.tracking, motion, modelSpace.anchors, choose)
+    const navigation = (scene.walk.pose ? walkTip : orbitTip) +
+      (separate ? ' Plan positions are shown in 2D only. The plan has no verified alignment to this model.' : '')
     notice.hidden = true
     if (s.bundle) {
       const b = s.bundle
@@ -812,7 +905,10 @@ async function view(keepPose = false, planFallback = false) {
           ? 'No trained NeRF in this file. ' + (s.file && b.fieldNote ? b.fieldNote + ' ' : '')
           : ''
       hint.textContent =
-        (mode === 'points'
+        (mode === 'fusion'
+          ? 'Surface estimated from overlapping depth samples. ' +
+            (hasSamples() ? 'Choose Depth evidence to compare points and surface. ' : '')
+          : mode === 'points'
           ? b.pointCount.toLocaleString() +
             (b.pointCount === 1 ? ' point. ' : ' points. ') +
             (b.pointSource ? 'Source · ' + b.pointSource + '. ' : '')
@@ -864,8 +960,9 @@ async function view(keepPose = false, planFallback = false) {
     console.warn(err)
     scene?.dispose()
     scene = undefined
-    showNotice('3D could not load. Try the floor plan.')
+    showNotice(sceneFailureNotice(codeLoaded, !!s.file))
     controls.replaceChildren(button('Floor plan', () => openSpace(s, 'plan')))
+    if (!codeLoaded) controls.prepend(button('Reload page', reloadPage))
     if (s.hasVideo) controls.append(button('NeRF tour', () => openSpace(s, 'video')))
   }
 }

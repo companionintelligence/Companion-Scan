@@ -14,6 +14,7 @@ import { noQueueHeaders } from '../project/frame-sync.ts'
 import { apiBase, apiCredentials, apiUrl, editorPath } from '../shared/api-base.ts'
 import { forgetFramesFromBeforeLaunch } from '../capture/held-frames.ts'
 import { sayFramesFromBeforeLaunch } from '../ui/queue-notice.ts'
+import { serverSignInOn } from '../shared/sign-in-status.ts'
 import '../shared/shell-sign-in.ts'
 import { clearCopyFallback, copyText } from '../ui/copy-text.ts'
 import { mcpCall, probeAgentAccess, readsPlace } from './agent-check.ts'
@@ -42,6 +43,8 @@ interface PlaceRow {
   slug: string
   name: string
   scans: number
+  /** A named Place's world, which a key can be made for (the members answer's `assigned`). */
+  named: boolean
 }
 
 const params = new URLSearchParams(location.search)
@@ -55,6 +58,7 @@ const whereEl = document.getElementById('client-where')!
 const stepsEl = document.getElementById('client-steps')!
 const snippetEl = document.getElementById('client-snippet')!
 const notesEl = document.getElementById('client-notes')!
+const privateKeysNote = document.getElementById('private-keys-note')
 const copyButton = document.getElementById('copy-snippet') as HTMLButtonElement
 const copyKeyButton = document.getElementById('copy-private-key') as HTMLButtonElement
 const revealButton = document.getElementById('reveal-snippet') as HTMLButtonElement
@@ -85,12 +89,16 @@ interface GrantRecord {
   agentScope: 'facts' | 'spatial'
   expiresAt: string
   lastUsedAt?: string
+  /** The server no longer lets in the account that made it, so it opens nothing until that account is back. */
+  stopped?: boolean
 }
 interface ScanPreview { scanId: string; name: string; capturedAt: string | null; taggedPhotos: number }
 interface GrantList {
   inventory?: ScanPreview[]
   canFile?: boolean
   enabled: boolean
+  /** Only private keys open `/api/mcp` (AGENT_MCP_PRIVATE=1). A server from before this field leaves it out. */
+  agentPrivate?: boolean
   canRevoke: boolean
   assigned: boolean
   scans: number
@@ -112,6 +120,21 @@ let issued: { token: string; member: GrantRecord } | null = null
 let busy = false
 let generation = 0
 let regularOptions = { scope: scopeField.value, days: daysField.value }
+
+/**
+ * What a members answer last said of AGENT_MCP_PRIVATE=1. It is the server's setting, not the Place's, so it stays when
+ * another Place is chosen, while its answer loads or when it is refused.
+ */
+let agentPrivate: boolean | undefined
+
+/**
+ * The note on AGENT_MCP_PRIVATE=1 goes once a Place's members answer says the server runs with it. With AGENT_MCP=1
+ * alone a view-only link still opens `/api/mcp`, so the note still applies. Until a Place answers, or when its server
+ * doesn't say, the note stays. The access check can't tell: it asks with no key and no cookie.
+ */
+function renderPrivateKeysNote(): void {
+  if (privateKeysNote) privateKeysNote.hidden = agentPrivate === true
+}
 
 function selectedPlace() { return places.find(p => chosen.has(p.slug)) }
 function memberPath(place: PlaceRow) { return '/worlds/' + encodeURIComponent(place.slug) + '/members' }
@@ -215,21 +238,28 @@ async function refreshGrants() {
   render()
   if (!place) return
   try {
-    const state = await getJson<GrantList>(memberPath(place))
+    // With sign-in off nothing hands out a Place's owner link: unless this page holds it (canRevoke), revoking needs
+    // sign-in (src/shared/sign-in-status.ts).
+    const [state, signIn] = await Promise.all([getJson<GrantList>(memberPath(place)), serverSignInOn()])
     if (selectedPlace() !== place) return
     if (!Array.isArray(state.members)) throw new Error('Unsupported')
     grantState = state
+    if (typeof state.agentPrivate === 'boolean') agentPrivate = state.agentPrivate
     renderInventory(state)
     preview.textContent = !state.enabled ? 'Enable agent access on the Scan server first.'
       : !state.assigned ? 'Choose one scan to file in a named Place first.'
-      : place.name + ' · ' + state.scans + ' scans · ' + (state.canRevoke ? 'You can revoke connections below.' : 'The Place owner can revoke connections.')
+      : place.name + ' · ' + state.scans + ' scans · ' + (state.canRevoke ? 'You can revoke connections below.'
+        : signIn === false ? 'Revoking a connection needs sign-in, which is off on this server. Each one ends on its date.'
+        : 'The Place owner can revoke connections.')
     for (const member of state.members) {
       const row = document.createElement('div')
       row.className = 'row'
       const expired = Date.parse(member.expiresAt) <= Date.now()
       const used = member.lastUsedAt ? ' · Used ' + new Date(member.lastUsedAt).toLocaleString() : ''
-      row.textContent = member.label + ' · ' + member.agentScope + ' · ' + (expired ? 'Expired' : 'Expires ' + new Date(member.expiresAt).toLocaleDateString()) + used
-      if (state.canRevoke && !expired) {
+      const status = member.stopped ? 'Stopped: the server no longer lets in the account that made it'
+        : expired ? 'Expired' : 'Expires ' + new Date(member.expiresAt).toLocaleDateString()
+      row.textContent = member.label + ' · ' + member.agentScope + ' · ' + status + used
+      if (state.canRevoke && !expired && !member.stopped) {
         const revoke = document.createElement('button')
         revoke.className = 'btn secondary'
         revoke.textContent = 'Revoke'
@@ -284,15 +314,22 @@ createButton.addEventListener('click', async () => {
 for (const field of [scopeField, daysField]) field.addEventListener('change', () => { resetGrant(); render() })
 
 async function loadPlaces(): Promise<void> {
-  let listed: Array<{ shareSlug: string; name: string; scanCount: number }> = []
+  let listed: Array<{ shareSlug: string; name: string; projectId?: string | null; scanCount: number; scanCountTotal?: number }> = []
   try { listed = await getJson('/worlds') } catch { /* An editor link can still name its own Place. */ }
   if (pageWorld && !listed.some(w => w.shareSlug === pageWorld)) {
     try {
-      const w = await getJson<{ shareSlug: string; name: string; scans: unknown[] }>('/worlds/' + encodeURIComponent(pageWorld))
-      listed.unshift({ shareSlug: w.shareSlug, name: w.name, scanCount: w.scans.length })
+      const w = await getJson<{ shareSlug: string; name: string; projectId?: string | null; scans: unknown[] }>('/worlds/' + encodeURIComponent(pageWorld))
+      listed.unshift({ shareSlug: w.shareSlug, name: w.name, projectId: w.projectId, scanCount: w.scans.length })
     } catch { /* an inaccessible Place grants nothing */ }
   }
-  places = listed.map(w => ({ slug: w.shareSlug, name: w.name, scans: w.scanCount }))
+  const named = (projectId: string | null | undefined) => !!projectId && projectId !== 'proj-default'
+  // GET /worlds reads each world as it is stored. A scan the world takes in on its next read (`refreshWorldScans`) is
+  // counted in `scanCountTotal` only, so a world stored with no scans can still hold scans to file.
+  const counted = (w: (typeof listed)[number]) => Math.max(w.scanCount || 0, w.scanCountTotal || 0)
+  // A world that is no named Place's and holds no scan offers neither a key nor a scan to file in a Place. GET /worlds
+  // answers one on a server with no world saved yet: the legacy default world (server/main.ts, `listWorlds`).
+  places = listed.map(w => ({ slug: w.shareSlug, name: w.name, scans: counted(w), named: named(w.projectId) }))
+    .filter(p => p.slug === pageWorld || p.named || p.scans > 0)
   if (pageWorld) {
     const unassigned = pageWorld === 'default' && !places.some(p => p.slug === 'default' && p.scans) &&
       places.some(p => p.slug === 'project-proj-default' && p.scans)
@@ -304,7 +341,16 @@ async function loadPlaces(): Promise<void> {
 
 function renderPlaces() {
   placesEl.replaceChildren()
-  if (!places.length) placesEl.textContent = 'Open a Place in the editor and choose Share > Ask an AI.'
+  // A Place's world is made when the editor first opens it, so until then only scans to file are listed here, if any.
+  // Opened from the editor's Share > Ask an AI on a world with scans to file, the user has done that already: the next
+  // step is the move below. That is the Place chosen from the address (loadPlaces), not any other listed one.
+  const openedHere = (selectedPlace()?.scans ?? 0) > 0
+  if (!places.some(place => place.named) && !openedHere) {
+    const hint = document.createElement('p')
+    hint.className = 'hint'
+    hint.textContent = 'Open a Place in the editor and choose Share > Ask an AI.'
+    placesEl.append(hint)
+  }
   for (const place of places) {
     const label = document.createElement('label')
     label.className = 'place'
@@ -398,6 +444,7 @@ function render(): void {
   copyButton.disabled = !key
   testButton.hidden = bridge
   testButton.disabled = bridge || !key
+  renderPrivateKeysNote()
 }
 
 const ACCESS_TEXT: Readonly<Record<AgentAccess, { tone: 'ok' | 'check' | 'problem'; title: string; detail: string }>> = {

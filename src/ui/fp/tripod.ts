@@ -34,10 +34,12 @@ import { sweepMotionNotice } from '../../capture/sweep-cadence.ts'
 import { newSpotKey, restoreTripodCapture, tripodMetaOf, type TripodSpotRecord } from '../../capture/tripod-persistence.ts'
 import { ingestBytes, type IngestAnswer, type IngestProgress, type IngestRequest, type IngestSend, type SaveTarget } from '../../capture/ingest-send.ts'
 import type { Project } from '../../world/types.ts'
+import { loginAsks } from '../server-setting.ts'
 import { backStack, type BackStack } from './back-stack.ts'
 import { fpButton, setButtonUnavailable } from './button.ts'
 import { confirmSheet } from './confirm.ts'
 import { h, iconEl } from './dom.ts'
+import { signInCard } from './failure-text.ts'
 import { fpField } from './field.ts'
 import { openPage, type PageHandle } from './page.ts'
 import { pickFiles } from './pick-files.ts'
@@ -68,6 +70,7 @@ import {
   startSpot,
   TRIPOD_COPY,
 } from './tripod-copy.ts'
+import { busyServer, tooBig } from './upload-copy.ts'
 
 /** The camera a turn takes its photos with: sweep-camera.ts's `SweepCamera`, or a fake in a test. */
 export interface TripodCamera {
@@ -115,6 +118,8 @@ export interface TripodHost {
   store: TripodStore
   /** One send of the photos. */
   send(request: IngestRequest, onProgress: IngestProgress): IngestSend
+  /** Signs an app in again where a login in front of the server asks for it (`loginAsks`). `done` runs once it has. */
+  signIn(done: () => void): void
   /** Keeps the screen on while the camera takes photos. */
   wakeLock?: { start(): void, stop(): void }
   /** A read-only page writes nothing to the phone. */
@@ -176,6 +181,9 @@ function stepper(doc: Document, done: number, current: number | null): HTMLEleme
   return row
 }
 
+/** How a send that did not go ended: what the server answered, that it did not answer, or that a login in front of it did. */
+type SendEnding = Exclude<IngestAnswer['kind'], 'sent' | 'cancelled'> | 'sign-in'
+
 export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack = backStack()): TripodPage {
   const server = host.serverName()
   let state: StationCaptureState = createStationCapture()
@@ -186,7 +194,7 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
   let place: Project | null = host.place()
   let roomName = ''
   let sending: IngestSend | null = null
-  let ending: 'refused' | 'not-answering' | null = null
+  let ending: SendEnding | null = null
   let endingDetails = ''
   let distanceSheet: SheetHandle | null = null
   let sentOff = false
@@ -377,6 +385,8 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
     if (key && !host.readOnly) void host.store.deleteSpot(key)
     if (state.spots.length === 0) forget()
     else persist()
+    // Too big asks for fewer photos. A discarded spot is fewer, so the line no longer fits what Send would send.
+    if (ending === 'too-big') ending = null
     render()
   }
 
@@ -449,6 +459,7 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
       route: '/ingest-photos',
       files: files.map((file) => ({ field: 'files' as const, file, name: file.name || 'photo.jpg' })),
       fields: {
+        // The room's name goes with the scan, also into a room, as the upload page sends it.
         name,
         ...(projectId ? { projectId } : {}),
         ...(areaId ? { areaId } : {}),
@@ -459,9 +470,9 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
     const total = ingestBytes(request(null, null))
     sendingBar(files.length, 0, total)
     const target = await host.target(place, name)
+    if (!page.open) return
     if (!target) {
-      sending = null
-      showEnding('not-answering', '')
+      showEnding(await loginAsks(0) ? 'sign-in' : 'not-answering', '')
       return
     }
     place = target.place
@@ -469,7 +480,14 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
     const body = request(target.areaId, target.place?.projectId ?? null)
     sending = host.send(body, (sent, of) => sendingBar(files.length, sent, of))
     const answer = await sending.answer
+    // Still sending until that login has been asked, so that nothing goes twice.
+    const signIn = (answer.kind === 'refused' || answer.kind === 'not-answering') && await loginAsks(answer.status)
     sending = null
+    if (!page.open) return
+    if (signIn) {
+      showEnding('sign-in', '')
+      return
+    }
     if (answer.kind === 'sent') {
       sentOff = true
       unlisten?.()
@@ -486,13 +504,16 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
       render()
       return
     }
-    const details = answer.kind === 'refused' || answer.kind === 'not-answering' ? (answer.error ?? `HTTP ${answer.status}`) : answer.kind
-    showEnding(answer.kind === 'refused' || answer.kind === 'too-big' ? 'refused' : 'not-answering', details)
+    // A 413 and a 503 are answers of their own, said as the Photos page says them (upload-page.ts).
+    const details = answer.kind === 'refused' || answer.kind === 'not-answering' ? (answer.error ?? `HTTP ${answer.status}`) : answer.kind === 'busy' ? 'HTTP 503' : 'HTTP 413'
+    showEnding(answer.kind, details)
   }
-  const showEnding = (kind: 'refused' | 'not-answering', details: string): void => {
+  const showEnding = (kind: SendEnding, details: string): void => {
+    if (!page.open) return
     ending = kind
     endingDetails = details
-    // Not answering: it sends again by itself when the phone comes back online while the page is open.
+    // Not answering: it sends again by itself when the phone comes back online while the page is open. Busy is an
+    // answer from a server that is up, so nothing waits for the phone: Try again is the way back.
     if (kind === 'not-answering' && host.online && !unlisten) {
       unlisten = host.online.on(() => {
         if (ending === 'not-answering' && !sending) void send()
@@ -686,11 +707,13 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
         parts.push(placeRow)
         if (spots >= STATION_MAX) parts.push(h(doc, 'p', 'fp-tripod-note', { id: 'tripod-at-most' }, [TRIPOD_COPY.atMost(STATION_MAX)]))
         if (ending === 'refused') parts.push(h(doc, 'p', 'fp-tripod-note is-warn', { id: 'tripod-refused', role: 'alert' }, [refusedSpots(server)]))
+        if (ending === 'too-big') parts.push(h(doc, 'p', 'fp-tripod-note is-warn', { id: 'tripod-too-big', role: 'alert' }, [tooBig('photos', server)]))
         let errorCard: HTMLElement | null = null
-        if (ending === 'not-answering') {
+        if (ending === 'not-answering' || ending === 'busy') {
+          const message = ending === 'busy' ? busyServer(server) : notAnswering(server)
           const card = fpDetailsCard(doc, {
-            message: notAnswering(server),
-            details: endingDetails || notAnswering(server),
+            message,
+            details: endingDetails || message,
             words: TRIPOD_COPY,
             tryAgain: () => { void send() },
           })
@@ -699,7 +722,14 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
           card.text.id = 'tripod-details-text'
           card.details.setAttribute('aria-controls', card.text.id)
           errorCard = card.element
-          errorCard.id = 'tripod-not-answering'
+          errorCard.id = `tripod-${ending}`
+        }
+        if (ending === 'sign-in') {
+          errorCard = signInCard(doc, () => host.signIn(() => {
+            ending = null
+            if (page.open) render()
+          }))
+          errorCard.id = 'tripod-sign-in'
         }
         const sendButton = button('tripod-send', sendTo(server), 'primary', () => { void send() })
         const sync = (): void => {

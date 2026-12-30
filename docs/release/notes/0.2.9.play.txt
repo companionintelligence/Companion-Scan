@@ -1,0 +1,1 @@
+Choose an AI model in Ask Companion when your server offers a choice. While scanning a wall, take a second photo from another angle. Two views can still leave depth uncertain. Check the camera guide and tap Skip if the view stays blocked. Location is optional and limited to the first minute of a walk.

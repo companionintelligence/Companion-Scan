@@ -118,6 +118,8 @@ test('the scanner arms the teardown once, stops the AR provider last, and reload
   // Finish keeps its own stop, before its reload: closeWalk stops AR after the stream, and goHome waits for it (wave 29, 0009).
   const close = main.slice(main.indexOf('function closeWalk('), main.indexOf('async function goHome('))
   assert.match(close, /kfStreamer\.stop\([\s\S]*try \{ provider\.stop\(\) \} catch/)
+  // The point sampler stops with AR. Nothing else stops it. Under Saved on this phone the page stays.
+  assert.match(close, /\n\s*scanner\.stop\(\)\n\s*try \{ provider\.stop\(\) \} catch/)
   assert.match(main.slice(main.indexOf('async function goHome('), main.indexOf('async function leaveSending(')), /await closeWalk\(end\)[\s\S]*reopenHome\(\)/)
   // Home is a fresh page. A helper's goes to this phone's own Home, not back to the question (0015).
   const home = main.slice(main.indexOf('function reopenHome('), main.indexOf('\n}\n', main.indexOf('function reopenHome(')))
@@ -166,7 +168,7 @@ test('when ARKit stops the session under a scan, the scanner says why, and its a
   // Keep scanning after AR stopped under Finish goes back paused, and Keep the scan open after AR stopped while the scan was
   // saving says so then, since the handler said nothing.
   const stopScan = code(main.slice(main.indexOf('async function stopScan(): Promise<void> {'), stopButton))
-  assert.match(stopScan, /closed: \(\) => \{\n\s*if \(finishSheet === sheet\) finishSheet = null\n\s*if \(!endingScan && !arStopped\) locationWatch\.review\(false\)\n\s*if \(!endingScan\) autoCapture\.paused = arStopped\n/)
+  assert.match(stopScan, /closed: \(draft\) => \{\n\s*if \(finishSheet === sheet\) finishSheet = null\n\s*if \(!endingScan && draft\) finishDraft = \{ name: draft\.name, place \}\n\s*if \(!endingScan && !arStopped\) locationWatch\.review\(false\)\n\s*if \(!endingScan\) autoCapture\.paused = arStopped\n/)
   const reopen = code(main.slice(main.indexOf('function reopenWalk(): void {'), main.indexOf('\n  }\n', main.indexOf('function reopenWalk(): void {'))))
   for (const part of [stopScan, reopen]) assert.doesNotMatch(part, /autoCapture\.paused = false/, 'nothing in the ending unpauses auto-capture under a stopped AR')
   assert.match(reopen, /autoCapture\.paused = arStopped\n\s*if \(arStopped\) overlay\.setStatus\(AR_STOPPED_TEXT, 'sticky'\)/)

@@ -105,6 +105,20 @@ test('fail closed on server change, account mismatch, expired code, or malformed
   assert.equal(roomResponseError(429, {}), 'rate-limit')
 })
 
+test('a used code reads as used and a removed Place does not read as a code problem', async () => {
+  const signal = AbortSignal.timeout(1000)
+  // server/capture_rooms.ts deletes a code at its first join, so a second join gets the 404 an unknown code gets.
+  const used = async () => Response.json({ code: 'missing', error: 'Check the code, server and account.' }, { status: 404 })
+  await assert.rejects(requestRoom(join, origin, signal, used), (error: RoomError) => {
+    assert.equal(error.reason, 'missing')
+    assert.match(error.message, /already used/)
+    assert.match(error.message, /start a new room on the first device/i)
+    return true
+  })
+  const gone = async () => Response.json({ code: 'missing', error: 'The selected Place or area no longer exists.' }, { status: 404 })
+  await assert.rejects(requestRoom(start, origin, signal, gone), { reason: 'changed' })
+})
+
 test('resume setup once on this server, keeping no invitation or private information through sign-in', () => {
   let value = ''
   const storage = {

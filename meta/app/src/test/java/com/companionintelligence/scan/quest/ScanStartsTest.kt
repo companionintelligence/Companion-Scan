@@ -66,6 +66,55 @@ class ScanStartsTest {
     }
 
     @Test
+    fun aRefusedFinalSaveHidesTheReviewEvenBeforeTheOwnerChanges() {
+        scanned()
+        val owner = SentAs(server, alice)
+        assertFalse(starts.hideReviewIfNeeded { owner })
+        https.server.enqueue(json(401, """{"error":"sign in"}"""))
+        uploader.finish()
+        assertTrue(awaitState(KeyframeUploader.State.FAILED).signInRequired)
+        assertTrue(starts.hideReviewIfNeeded { owner })
+        assertTrue(starts.reviewHidden)
+        assertFalse(starts.hideReviewIfNeeded { owner })
+        assertNull(starts.consentedFor)
+        assertEquals(KeyframeUploader.Withdrawn.NOTHING_SENT, starts.withdraw())
+        assertTrue(withdrawn.isEmpty())
+        assertTrue(consent.isGranted(server, alice))
+        assertEquals("sess-1", uploader.status().sessionId)
+        assertEquals(ScanStarts.Start.Started(null), starts.startLocal { null })
+        assertFalse(starts.reviewHidden)
+    }
+
+    @Test
+    fun aSavedReviewIsNotTransferredToAnotherUserOnTheSameServer() {
+        scanned()
+        https.server.enqueue(https.finalized("sess-1", 0))
+        uploader.finish()
+        awaitState(KeyframeUploader.State.FINISHED)
+        assertFalse(starts.hideReviewIfNeeded { SentAs(server, alice) })
+        assertTrue(starts.hideReviewIfNeeded { SentAs(server, "another@example.org") })
+        assertFalse(starts.hideReviewIfNeeded { null })
+        assertTrue(starts.reviewHidden)
+        assertEquals(2, https.server.requestCount)
+    }
+
+    @Test
+    fun aWalkThatBeganPublicRemainsAvailable() {
+        scanned(account = null)
+        assertFalse(starts.hideReviewIfNeeded { null })
+        assertFalse(starts.reviewHidden)
+    }
+
+    @Test
+    fun anUnidentifiedSignInCannotBorrowAPublicOrAnotherLoginsApproval() {
+        consent.grant(server, null)
+        assertTrue(starts.start(https.scanClient(), null, "portal:first") is ScanStarts.Start.AskConsent)
+        starts.answer(true)
+        assertTrue(starts.start(https.scanClient(), null, "portal:second") is ScanStarts.Start.AskConsent)
+        assertEquals(0, https.server.requestCount)
+    }
+
+    @Test
     fun anUngrantedServerAndAccountAreAskedAboutAndNothingIsOpened() {
         val start = starts.start(https.scanClient(), alice)
         assertEquals(ScanStarts.Start.AskConsent(ScanStarts.Grant(server, alice)), start)
@@ -210,7 +259,11 @@ class ScanStartsTest {
         }.build()
         consent.grant(server, null)
         https.server.enqueue(json(201, """{"sessionId":"sess-1"}"""))
-        starts.start(ScanServerClient(https.server.url("/"), tagged), null, "browser:0123456789abcdef")
+        val target = ScanServerClient(https.server.url("/"), tagged)
+        assertTrue(starts.start(target, null, "browser:0123456789abcdef") is ScanStarts.Start.AskConsent)
+        assertEquals(0, https.server.requestCount)
+        starts.answer(true)
+        assertTrue(starts.start(target, null, "browser:0123456789abcdef") is ScanStarts.Start.Started)
         awaitState(KeyframeUploader.State.ACTIVE)
         val tag = tags.single()!!
         assertEquals(SentAs(server, null, "browser:0123456789abcdef"), tag)

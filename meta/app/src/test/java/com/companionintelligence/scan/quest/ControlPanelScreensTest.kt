@@ -27,9 +27,13 @@ import com.companionintelligence.scan.quest.scene.RoomMesh
 import com.companionintelligence.scan.quest.scene.RoomPlane
 import com.companionintelligence.scan.quest.scene.RoomRecovery
 import com.companionintelligence.scan.quest.scene.SceneQuestion
+import com.companionintelligence.scan.quest.scene.PinnedRescan
+import com.companionintelligence.scan.quest.scene.SceneAnchor
+import com.companionintelligence.scan.quest.scene.rescanCommand
 import com.companionintelligence.scan.quest.scene.SpeechIssue
 import com.companionintelligence.scan.quest.scene.SyncMarks
 import com.companionintelligence.scan.quest.upload.CompanionReply
+import com.companionintelligence.scan.quest.upload.ModelOptions
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
 import com.companionintelligence.scan.quest.upload.RoomResult
 import org.junit.Assert.assertEquals
@@ -88,7 +92,7 @@ class ControlPanelScreensTest {
         shows("03b-main-finding-server", PanelFixtures.findingServer(), ControlPanel.FINDING_SERVER)
         shows("04-details", PanelFixtures.recording(), "session ${PanelFixtures.SESSION_ID}", ControlPanel.Page.DETAILS)
         shows("04a-details-bottom", PanelFixtures.recording(), PanelFixtures.VISION, ControlPanel.Page.DETAILS, scrolled = true)
-        shows("06-settings", PanelFixtures.ready(), PanelStatus.SIGNED_IN_TITLE, ControlPanel.Page.SETTINGS)
+        shows("06-settings", PanelFixtures.ready(), "Manage", ControlPanel.Page.SETTINGS)
         shows("06g-controller-guide", PanelFixtures.ready(), "Swipe forward twice", ControlPanel.Page.CONTROLS)
         shows("06h-settings-sign-in", PanelFixtures.noServer(), "Scan QR", ControlPanel.Page.SETTINGS, typed = "")
         shows("06f-settings-invalid-address", PanelFixtures.ready(), "Not saved", ControlPanel.Page.SETTINGS) { root ->
@@ -119,6 +123,9 @@ class ControlPanelScreensTest {
             "MX Ink found in your left hand. Turn Stylus on to move the panel to your right wrist.",
             ControlPanel.Page.SETTINGS,
         ) { scrollTo(it, ControlPanel.STYLUS_TITLE) }
+        shows("06i-settings-identify", PanelFixtures.ready(), ControlPanel.IDENTIFY_HINT, ControlPanel.Page.SETTINGS) {
+            scrollTo(it, "Capture")
+        }
         shows("07-sign-in-code", PanelFixtures.signInCode(), "WDJB-MJHT", ControlPanel.Page.ACCOUNT)
         shows("07a-sign-in-expired", PanelFixtures.signInExpired(), "The code expired", ControlPanel.Page.ACCOUNT)
         shows("07b-sign-in-denied", PanelFixtures.signInDenied(), "Sign-in declined", ControlPanel.Page.ACCOUNT)
@@ -126,6 +133,12 @@ class ControlPanelScreensTest {
         shows("07d-sign-in-code-and-browser", PanelFixtures.signInCodeWithBrowser(), ControlPanel.USE_BROWSER, ControlPanel.Page.ACCOUNT)
         shows("07e-account-while-scanning", PanelFixtures.accountWhileScanning(), PanelStatus.WAIT_FOR_SCAN, ControlPanel.Page.ACCOUNT)
         shows("08-consent", PanelFixtures.ready(), ScanConsent.WORDS.details.first(), ControlPanel.Page.CONSENT)
+        shows(
+            "08a-consent-identify",
+            PanelFixtures.recording().copy(identifyServer = PanelFixtures.SERVER),
+            ScanConsent.IDENTIFY_WORDS.line,
+            ControlPanel.Page.CONSENT,
+        )
         shows("09-withdraw-armed", PanelFixtures.recording(), ControlPanel.CONFIRM_WITHDRAW, ControlPanel.Page.DETAILS) { root -> press(root, ControlPanel.WITHDRAW) }
         shows("09a-withdrawing", PanelFixtures.withdrawing(), "WITHDRAWING")
     }
@@ -213,7 +226,7 @@ class ControlPanelScreensTest {
         panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
         press(root, "Settings")
         assertTrue(shown<View>(root).none { it.contentDescription == "Scan QR" })
-        press(root, PanelStatus.SIGNED_IN_TITLE)
+        press(root, "Manage")
         press(root, "Sign out")
         panel.render(PanelStatus.snapshot(PanelFixtures.noServer()))
         press(root, "Back")
@@ -599,6 +612,30 @@ class ControlPanelScreensTest {
         assertEquals(listOf("open account", "cancel sign-in"), calls)
     }
 
+    /** A Companion Hub's login turns a QR and a code away. The page says who Use phone is for, before a try and after one. */
+    @Test
+    fun pairingPointsToUsePhoneForAScanServerOnACompanionHub() {
+        val calls = mutableListOf<String>()
+        val context = context()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(context, settings(context, ""))
+        panel.render(PanelStatus.snapshot(PanelFixtures.noServer()))
+        panel.openPairing("")
+        panel.renderPairing(WebPairing.View(WebPairing.Step.ENTRY, "Open Companion Scan on your computer."))
+        lay(root)
+        val heading = shown<android.widget.TextView>(root).single { it.text.contains("Companion Hub") }
+        assertTrue("The heading over Use phone", heading.parent === button(root, "Use phone").parent)
+        assertEquals("One line, so the page keeps its layout", 1, heading.lineCount)
+        panel.renderPairing(WebPairing.View(WebPairing.Step.ENTRY, WebPairing.LOGIN_IN_FRONT))
+        lay(root)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.toString() == WebPairing.LOGIN_IN_FRONT })
+        val page = shown<ScrollView>(root).single()
+        assertTrue("Use phone stays in view", page.getChildAt(0).height <= page.height)
+        press(root, "Use phone")
+        assertEquals(ControlPanel.Page.ACCOUNT, panel.shownPage)
+        assertEquals(listOf("open account"), calls)
+    }
+
     @Test
     fun webPairingBeforePanelCreationKeepsTheEntryAndAllowsManualSignInWithoutScanning() {
         val context = context()
@@ -708,6 +745,7 @@ class ControlPanelScreensTest {
         val welcome = shown<ScrollView>(root).single()
         assertTrue("Both choices fit", welcome.getChildAt(0).height <= welcome.height)
         assertTrue(shown<EditText>(root).isEmpty())
+        screen("10e-login-in-front", WebPairing.View(WebPairing.Step.ENTRY, WebPairing.LOGIN_IN_FRONT))
         press(root, "Scan QR")
         screen("10a-reading", WebPairing.View(WebPairing.Step.READING, "Look at the QR on your computer. Keep the code in view above this panel. Images stay on this headset and are never saved."))
         assertTrue(shown<EditText>(root).isEmpty())
@@ -981,7 +1019,7 @@ class ControlPanelScreensTest {
                 "save https://scan.example.org:5174", "save ", "open account", "new code", "cancel sign-in",
                 "stylus left", "stylus right", "stylus off",
                 "load kitchen.splat.ply", "show local", "hide",
-                "dataset true", "mirror false",
+                "dataset true", "identify false", "mirror false",
                 "browser sign-in", "sign out",
                 "consent true", "consent false",
                 "withdraw",
@@ -989,6 +1027,92 @@ class ControlPanelScreensTest {
             ),
             calls,
         )
+    }
+
+    @Test
+    fun settingsRowsShareFooterColumnsAndKeepBothWristTargetsInReach() {
+        val c = context()
+        val panel = ControlPanel(Recorder(mutableListOf()))
+        val root = panel.build(c, settings(c)) as ViewGroup
+        panel.show(ControlPanel.Page.SETTINGS)
+        fun bounds(view: View) = android.graphics.Rect(0, 0, view.width, view.height).also {
+            root.offsetDescendantRectToMyCoords(view, it)
+        }
+        fun key(name: String) = bounds(button(root, name))
+        fun heading(name: String) = bounds(shown<android.widget.TextView>(root).single { it.text == name })
+        fun aligned(label: String, name: String) {
+            val title = heading(label)
+            val action = key(name)
+            assertEquals(label, key("Back").left, title.left)
+            assertEquals(label, key("Server").left.toDouble(), action.left.toDouble(), 1.0)
+            assertEquals(label, title.exactCenterY().toDouble(), action.exactCenterY().toDouble(), 1.0)
+            assertTrue(label, action.height() >= (52f * DPI / 160f).roundToInt())
+        }
+        for (signedIn in listOf(false, true)) {
+            panel.render(PanelStatus.snapshot(if (signedIn) PanelFixtures.ready() else PanelFixtures.noServer()))
+            lay(root)
+            assertEquals(key("Back").left, heading("SETTING").left)
+            assertEquals(key("Controls").left, heading("CURRENT").left)
+            assertEquals(key("Server").left, heading("ACTION").left)
+            if (signedIn) {
+                aligned("Account", "Manage")
+                aligned("Room", "Join room")
+            } else {
+                aligned("Portal", "Scan QR")
+                aligned("Recovery", "Recover guest scan")
+            }
+            aligned("Menu wrist", "Right wrist")
+            aligned("Typed address", "Save")
+            val field = shown<EditText>(root).first()
+            val address = bounds(field)
+            assertTrue("example URL visible", field.layout.getLineWidth(0) <= address.width() - field.paddingLeft - field.paddingRight)
+            assertEquals(key("Controls").left.toDouble(), address.left.toDouble(), 1.0)
+            assertEquals(key("Server").right.toDouble(), address.right.toDouble(), 1.0)
+            assertEquals(key("Controls").left.toDouble(), key("Clear").left.toDouble(), 1.0)
+            aligned("Splat", "Download")
+            aligned("Visibility", "Hide splat")
+            aligned("Licences", "Read licences")
+            val left = key("Left wrist")
+            val right = key("Right wrist")
+            assertEquals(left.top, right.top)
+            assertEquals(left.bottom, right.bottom)
+            assertEquals(key("Controls").left.toDouble(), left.left.toDouble(), 1.0)
+            assertTrue(left.right < right.left && right.bottom < key("Back").top)
+        }
+    }
+
+    @Test
+    fun headerPinAndHandSwitchReturnToTheWristWithoutChangingCapture() {
+        val calls = mutableListOf<String>()
+        val c = context()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(c, settings(c))
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
+        lay(root)
+        val anchor = button(root, "Lock menu here")
+        val swap = button(root, "Move menu to right hand")
+        assertTrue(anchor.left > swap.right && swap.left > button(root, "Help").right)
+        press(root, "Lock menu here")
+        assertTrue(button(root, "Return menu to wrist").isSelected)
+        press(root, "Help")
+        assertEquals(ControlPanel.Page.CONTROLS, panel.shownPage)
+        press(root, "Back")
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+        press(root, "Move menu to right hand")
+        assertFalse(button(root, "Lock menu here").isSelected)
+        assertEquals(listOf("wrist right"), calls)
+        panel.render(PanelStatus.snapshot(PanelFixtures.recording().copy(panelWrist = Hand.RIGHT)))
+        press(root, "Lock menu here")
+        press(root, "Return menu to wrist")
+        assertTrue(button(root, "Move menu to left hand").isEnabled)
+        assertTrue(button(root, "Stop & save").isEnabled)
+        assertEquals(listOf("wrist right"), calls)
+        panel.render(PanelStatus.snapshot(PanelFixtures.stylus(Stylus.RIGHT_HAND)))
+        assertFalse(button(root, "Move menu to right hand").isEnabled)
+        draw("06j-pinned-right", PanelFixtures.ready().copy(panelWrist = Hand.RIGHT), ControlPanel.Page.SETTINGS) {
+            press(it, "Lock menu here")
+            lay(it)
+        }
     }
 
     @Test
@@ -1803,6 +1927,81 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun guestRecoveryExplainsRawRecordingAndShowsItsOwnConsent() {
+        val c = context()
+        val panel = ControlPanel(Recorder(mutableListOf())) { now }
+        val root = panel.build(c, settings(c).apply { recordLocalDataset = true })
+        val inputs = PanelFixtures.inputs(session = null)
+        panel.render(PanelStatus.snapshot(inputs))
+        panel.openGuest(PanelFixtures.SERVER, false)
+        assertTrue(button(root, "Raw + live").isEnabled)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("unencrypted") })
+        val guestConsent = PanelStatus.snapshot(inputs.copy(guestRecovery = true))
+        assertTrue(guestConsent.consent.body.contains("encrypted"))
+        assertFalse(guestConsent.consent.body.contains("Signed in?"))
+        assertTrue(PanelStatus.snapshot(inputs).consent.body.contains("Signed in?"))
+    }
+
+    @Test
+    fun guestRecoveryRequiresASavedServerBeforeItAsksForACode() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(c, settings(c, typed = ""))
+        panel.render(PanelStatus.snapshot(PanelFixtures.noServer()))
+        panel.show(ControlPanel.Page.SETTINGS)
+        press(root, "Recover guest scan")
+        assertTrue(calls.isEmpty())
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Save the original server") })
+    }
+
+    @Test
+    fun guestRecoveryIsOptionalPrivateAndSeparateFromLogin() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(c, settings(c))
+        val address = PanelFixtures.SERVER
+        panel.render(PanelStatus.snapshot(PanelFixtures.inputs(session = null)))
+        panel.openGuest(address, false)
+        companionSnapshot(root, "14a-guest-choice")
+        press(root, "Live only")
+        assertEquals(listOf("guest live"), calls)
+        calls.clear()
+        panel.openGuest(address, false)
+        press(root, "Get code")
+        assertTrue(calls.isEmpty())
+        val secret = shown<android.widget.TextView>(root).single { it.text.matches(Regex("[0-9]{4}  [0-9]{4}  [0-9]{4}")) }
+        assertFalse(secret.isSaveEnabled)
+        press(root, "I saved it")
+        assertEquals(listOf("guest private"), calls)
+        panel.show(ControlPanel.Page.SETTINGS)
+        assertTrue(secret.text.isEmpty())
+        press(root, "Recover guest scan")
+        assertEquals("recover", calls.last())
+        panel.openGuest(address, true)
+        companionSnapshot(root, "14b-guest-recover")
+        val field = shown<EditText>(root).single()
+        assertFalse(field.isSaveEnabled)
+        assertEquals(android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD, field.inputType and android.text.InputType.TYPE_MASK_VARIATION)
+        field.setText("0001")
+        press(root, "Recover")
+        assertEquals(2, calls.size)
+        field.setText("012345678901")
+        press(root, "Recover")
+        assertTrue(field.text.isEmpty())
+        assertEquals("guest retry", calls.last())
+        assertFalse(button(root, "Recover").isEnabled)
+        panel.guestError("Check the code.")
+        assertTrue(button(root, "Recover").isEnabled)
+        field.setText("1234")
+        press(root, "Back")
+        assertTrue(field.text.isEmpty())
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
+        assertTrue(shown<View>(root).none { it.contentDescription == "Recover guest scan" })
+    }
+
+    @Test
     fun signedInRoomJoinIsSeparateFromSignInAndShowsTheOneWalkDestination() {
         val c = context()
         val calls = mutableListOf<String>()
@@ -2296,6 +2495,24 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun aNamedObjectIsStillFoundByWhatItWasDetectedAs() {
+        val c = context()
+        val panel = ControlPanel(Recorder(mutableListOf()))
+        val root = panel.build(c, settings(c))
+        val mug = ControlPanel.SceneItem("1", "Blue mug", "A blue ceramic mug", detectedAs = "cup")
+        val scene = ControlPanel.Scene(
+            frames = listOf(ControlPanel.SceneFrame(7, listOf(mug))), viewer = RigidPose.IDENTITY, sessionId = "capture-a",
+            voiceAvailable = true, voicePermitted = true, canAsk = true,
+        )
+        panel.render(PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene))
+        press(root, "Ask")
+        press(root, "Inventory")
+        press(root, "Count tag")
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Count cup") })
+        assertTrue(button(root, "Find cup").isEnabled)
+    }
+
+    @Test
     fun companionDraftRequiresSendAndFindUsesTheLatestFrameOnly() {
         val c = context()
         val calls = mutableListOf<String>()
@@ -2308,7 +2525,8 @@ class ControlPanelScreensTest {
             frames = listOf(frame), viewer = RigidPose.IDENTITY, sessionId = "capture-a",
             voiceAvailable = true, voicePermitted = true, canAsk = true,
         )
-        val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene, scanGuide = "Check the upper corners.")
+        val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene, scanGuide = "Check the upper corners.",
+            models = ModelOptions(signedIn = true))
         fun says(text: String) = shown<android.widget.TextView>(root).any { it.text.contains(text) }
         panel.render(live)
         press(root, "Ask")
@@ -2558,6 +2776,95 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun companionRescanStaysLocalWithoutSignInAndStopLeavesCaptureRunning() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val guide = PinnedRescan()
+        val first = SceneAnchor(11L, "cabinet", 1f, true, Vec3.Z * 2.0, Quat.IDENTITY, Vec3.X)
+        val boxes = listOf(first, first.copy(id = 12L, center = Vec3(.5, 0.0, 2.0)))
+        var selectedId = first.id
+        val actions = object : ControlPanel.Actions by Recorder(calls) {
+            override fun hasPinnedRescan() = guide.active
+            override fun onClearCompanion() = guide.clear()
+            override fun onLocalRescan(question: String): CompanionReply =
+                guide.answer(requireNotNull(rescanCommand(question)), 100L, 0, RigidPose.IDENTITY, selectedId, boxes, emptyList())
+        }
+        val panel = ControlPanel(actions)
+        val root = panel.build(c, settings(c))
+        val scene = ControlPanel.Scene(viewer = RigidPose.IDENTITY, sessionId = "kitchen", canAsk = false)
+        val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene)
+        panel.render(live)
+        panel.setSceneSelectionFromGaze(first.id.toString())
+        press(root, "Ask")
+        press(root, "Rescan")
+        assertFalse(guide.active)
+        press(root, "Ask locally")
+        assertTrue(guide.active)
+        companionSnapshot(root, "quest-pin")
+        guide.accept(120L, 0, RigidPose(Vec3.X * .35, Quat.IDENTITY),
+            PinholeIntrinsics(500.0, 500.0, 500.0, 250.0, 1000, 500))
+        press(root, "Check view")
+        press(root, "Ask locally")
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Photo saved") && it.text.contains("unverified") })
+        companionSnapshot(root, "quest-checked")
+        panel.render(live.copy(scene = scene.copy(canRead = true)))
+        selectedId = boxes.last().id
+        panel.setSceneSelectionFromGaze(selectedId.toString())
+        shown<EditText>(root).single().setText("Did you get this one?")
+        press(root, "Ask locally")
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("different target") })
+        assertFalse(shown<android.widget.TextView>(root).any { it.text.contains("Photo saved") })
+        assertTrue(button(root, "Rescan").isEnabled)
+        companionSnapshot(root, "quest-other-cabinet")
+        press(root, "Retry pin")
+        assertEquals("Rescan it", shown<EditText>(root).single().text.toString())
+        press(root, "Ask locally")
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("same cabinet") })
+        companionSnapshot(root, "quest-retry")
+        press(root, "Stop guide")
+        assertFalse(guide.active)
+        assertTrue(button(root, "Stop & save").isEnabled)
+        assertTrue(calls.isEmpty())
+        companionSnapshot(root, "quest-stopped")
+        panel.render(live.copy(scene = scene.copy(canAsk = true, canRead = true)))
+        val draft = shown<EditText>(root).single()
+        draft.setText("Rescan, please, my fixture-label")
+        press(root, "Ask locally")
+        assertFalse(guide.active)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Select one box") })
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("stayed on the headset") })
+        assertFalse(shown<android.widget.TextView>(root).any { it.text.contains("fixture-label") })
+        companionSnapshot(root, "quest-clarify")
+        draft.setText("Can you please rescan the cabinet?")
+        assertFalse(shown<android.widget.TextView>(root).any { it.text.contains("tap Send") })
+        companionSnapshot(root, "quest-spoken")
+        press(root, "Ask locally")
+        assertTrue(guide.active)
+        draft.setText("How about now?")
+        press(root, "Ask locally")
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Pause for a photo") })
+        selectedId = first.id
+        panel.setSceneSelectionFromGaze(selectedId.toString())
+        draft.setText("Did you get this cabinet?")
+        press(root, "Ask locally")
+        assertTrue(button(root, "Rescan").isEnabled)
+        press(root, "Rescan")
+        assertEquals("Rescan selected", draft.text.toString())
+        press(root, "Ask locally")
+        assertTrue(guide.active)
+        draft.setText("Stop guiding me")
+        press(root, "Ask locally")
+        assertFalse(guide.active)
+        assertTrue(button(root, "Stop & save").isEnabled)
+        draft.setText("Rescan selected")
+        press(root, "Ask locally")
+        assertTrue(guide.active)
+        panel.render(live.copy(scene = scene.copy(canAsk = true, askEpoch = 1)))
+        assertFalse(guide.active)
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test
     fun companionNeverHighlightsAPreviousWalkWhileIdle() {
         val c = context()
         val calls = mutableListOf<String>()
@@ -2700,6 +3007,31 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun aFrameFrozenDuringAWalkLosesItsIdentifiedNamesWhenAPauseEndsTheWalk() {
+        val context = context()
+        val panel = ControlPanel(Recorder(mutableListOf()))
+        val root = panel.build(context, settings(context))
+        val named = ControlPanel.SceneItem("7", "Blue mug", "A ceramic mug", detectedAs = "cup")
+        val scene = ControlPanel.Scene(frames = listOf(ControlPanel.SceneFrame(1, listOf(named))), sessionId = "walk")
+        fun said() = shown<View>(root).flatMap {
+            listOfNotNull((it as? android.widget.TextView)?.text?.toString(), it.contentDescription?.toString())
+        }
+        panel.render(PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene))
+        press(root, "Scene")
+        lay(root)
+        press(root, "Freeze")
+        press(root, "1 · Blue mug")
+        assertTrue("${said()}", said().any { it.contains("A ceramic mug") })
+
+        // The pause ends the walk and leaves the page up; the walk's history keeps only the detected label.
+        val history = ControlPanel.SceneFrame(1, listOf(ControlPanel.SceneItem("7", "cup", "91% · 2D camera box")))
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()).copy(scene = scene.copy(frames = listOf(history))))
+        assertEquals(ControlPanel.Page.SCENE, panel.shownPage)
+        assertTrue("${said()}", said().none { it.contains("Blue mug") || it.contains("A ceramic mug") })
+        button(root, "1 · cup")
+    }
+
+    @Test
     fun sceneAllowsRoomSetupWithoutFramesAndHidesItDuringCapture() {
         val c = context()
         val calls = mutableListOf<String>()
@@ -2807,7 +3139,8 @@ class ControlPanelScreensTest {
         val context = context()
         val panel = ControlPanel(Recorder(mutableListOf())) { now }
         val root = panel.build(context, settings(context, typed))
-        panel.render(PanelStatus.snapshot(inputs))
+        val snapshot = PanelStatus.snapshot(inputs)
+        panel.render(snapshot.copy(models = ModelOptions(signedIn = snapshot.account.offerSignOut)))
         panel.show(page)
         val (width, height) = lay(root)
         before(root)
@@ -2847,6 +3180,8 @@ class ControlPanelScreensTest {
         val scroll = shown<ScrollView>(root).single()
         var view: View = shown<android.widget.TextView>(root).single { it.text.toString() == text }
         var top = 0
+        // Settings headings are centred in their row. Include the row padding and the full value.
+        while (view.parent !== scroll.getChildAt(0) && view.parent !== scroll) view = view.parent as View
         while (view !== scroll) {
             top += view.top
             view = view.parent as View
@@ -2886,7 +3221,141 @@ class ControlPanelScreensTest {
         if (view is ViewGroup) for (i in 0 until view.childCount) collect(view.getChildAt(i), type, out)
     }
 
+    @Test fun savedWalkQuestionsAreExplicitAndDoNotOfferLiveTools() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val recorder = Recorder(calls)
+        val panel = ControlPanel(recorder)
+        val root = panel.build(c, settings(c))
+        val upload = PanelFixtures.upload(KeyframeUploader.State.FINISHED, "session", sent = 7)
+        val saved = PanelStatus.snapshot(PanelFixtures.inputs(upload = upload)).copy(
+            models = ModelOptions(signedIn = true),
+            scene = ControlPanel.Scene(sessionId = "walk", canAsk = true, savedAsk = true, canRead = true))
+        panel.render(saved)
+        press(root, "Ask")
+        val (width, height) = lay(root)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("last saved walk") })
+        assertEquals("Ask about this saved walk", shown<EditText>(root).single().hint)
+        assertTrue(shown<View>(root).none { it.contentDescription in listOf("Count tag", "Rescan", "Guide", "Stop & save") })
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(bitmap))
+        dir.mkdirs()
+        File(dir, "11t-saved-walk.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        assertEquals(1, recorder.voicePreparations)
+        press(root, "Summary")
+        assertTrue(shown<EditText>(root).single().text.contains("Summarize"))
+        press(root, "Clear chat")
+        assertTrue(shown<EditText>(root).single().text.isEmpty())
+        press(root, "Ideas")
+        press(root, "Inventory")
+        assertTrue(calls.none { it.startsWith("send ") })
+        press(root, "Send")
+        assertTrue("send Which objects were tagged in my saved walk?" in calls)
+        recorder.reply?.invoke(CompanionReply("There are two chair tags."))
+        press(root, "Read aloud")
+        assertTrue("read There are two chair tags." in calls)
+        press(root, "Follow up")
+        assertEquals("What else should I check from your last answer?", shown<EditText>(root).single().text.toString())
+        assertTrue("stop voice" in calls)
+        press(root, "Send")
+        val stale = requireNotNull(recorder.reply)
+        panel.render(saved.copy(scene = ControlPanel.Scene(sessionId = "walk")))
+        assertTrue("cancel question" in calls)
+        stale(CompanionReply("Private reply"))
+        assertTrue(shown<android.widget.TextView>(root).none { it.text.contains("Private reply") })
+        assertTrue(shown<EditText>(root).single().text.isEmpty())
+        assertFalse(button(root, "Send").isEnabled)
+    }
+
+    @Test fun switchingModelRetiresThePreviousAnswerButKeepsAnUnsentDraft() {
+        val c = context()
+        val recorder = Recorder(mutableListOf())
+        val panel = ControlPanel(recorder)
+        val root = panel.build(c, settings(c))
+        val models = ModelOptions(7, signedIn = true, ids = listOf("first", "second"))
+        val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(models = models,
+            scene = ControlPanel.Scene(sessionId = "walk", canAsk = true, canRead = true))
+        panel.render(live)
+        press(root, "Ask")
+        press(root, "Inventory")
+        press(root, "Send")
+        recorder.reply?.invoke(CompanionReply("Check the door.", find = "door", guide = true))
+        press(root, "AI model")
+        press(root, "Back")
+        assertTrue(button(root, "Follow up").isEnabled)
+        press(root, "AI model")
+        press(root, "Use second")
+        panel.render(live.copy(models = models.copy(selected = "second")))
+        assertEquals("Ask about this walk", shown<EditText>(root).single().hint)
+        assertTrue(button(root, "Inventory").isEnabled)
+        assertTrue(shown<android.widget.TextView>(root).none { it.text.contains("Check the door.") })
+        assertTrue(shown<View>(root).none { it.contentDescription in listOf("Read aloud", "Find door", "Guide rescan") })
+        shown<EditText>(root).single().setText("What changed?")
+        press(root, "AI model")
+        press(root, "Use first")
+        panel.render(live)
+        assertEquals("What changed?", shown<EditText>(root).single().text.toString())
+        assertTrue(button(root, "Send").isEnabled)
+    }
+
+    @Test fun modelsRespectSignInRefreshAndReturnToTheCurrentDraft() {
+        val context = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(context, settings(context))
+        val idle = PanelStatus.snapshot(PanelFixtures.signedInFound())
+        panel.render(idle)
+        panel.show(ControlPanel.Page.SETTINGS)
+        assertFalse(button(root, "Choose").isEnabled)
+        val models = ModelOptions(7, signedIn = true, ids = listOf("qwen3:8b", "gemma3:12b", "llama3.2:3b"))
+        panel.render(idle.copy(models = models))
+        press(root, "Choose")
+        assertEquals(ControlPanel.Page.MODELS, panel.shownPage)
+        assertEquals("models", calls.last())
+        assertFalse(button(root, "Using qwen3:8b").isClickable)
+        press(root, "Use gemma3:12b")
+        assertEquals("select 7 gemma3:12b", calls.last())
+        assertEquals(ControlPanel.Page.SETTINGS, panel.shownPage)
+        val recording = PanelStatus.snapshot(PanelFixtures.recording())
+        val live = recording.copy(models = models.copy(selected = "gemma3:12b"),
+            scene = recording.scene.copy(canAsk = true))
+        panel.render(live)
+        panel.show(ControlPanel.Page.COMPANION)
+        shown<EditText>(root).single().setText("What changed?")
+        press(root, "AI model")
+        assertTrue(button(root, "Stop & save").isEnabled)
+        assertFalse(button(root, "Using gemma3:12b").isClickable)
+        companionSnapshot(root, "06k-models")
+        press(root, "Refresh")
+        panel.render(live.copy(models = live.models.copy(ids = emptyList(), failed = true)))
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("is unavailable") })
+        assertTrue(shown<View>(root).none { it.contentDescription == "Use qwen3:8b" })
+        press(root, "Back")
+        assertEquals(ControlPanel.Page.COMPANION, panel.shownPage)
+        assertEquals("What changed?", shown<EditText>(root).single().text.toString())
+        press(root, "AI model")
+        panel.render(live.copy(models = ModelOptions(accountEpoch = 1)))
+        press(root, "Back")
+        assertTrue(shown<EditText>(root).single().text.isEmpty())
+    }
+
     private class Recorder(private val calls: MutableList<String>) : ControlPanel.Actions {
+        override fun onLoadModels() { calls += "models" }
+        override fun onChooseModel(ticket: Long, id: String): Boolean {
+            calls += "select $ticket $id"
+            return true
+        }
+
+        override fun onOpenGuestRecovery() { calls += "recover" }
+        override fun onGuestChoice(server: String, code: String?, recover: Boolean) {
+            assertEquals(PanelFixtures.SERVER, server)
+            calls += when {
+                code == null -> "guest live"
+                recover -> "guest retry"
+                else -> "guest private"
+            }
+        }
+
         override fun onJoinRoom(code: String) { calls += "join ${code.length}" }
         override fun onCancelJoin() { calls += "cancel join" }
         override fun onLeaveRoom() { calls += "leave room" }
@@ -2994,6 +3463,10 @@ class ControlPanelScreensTest {
 
         override fun onRecordDatasetChanged(on: Boolean) {
             calls += "dataset $on"
+        }
+
+        override fun onIdentifyOnPinchChanged(on: Boolean) {
+            calls += "identify $on"
         }
 
         override fun onLoadSplat(input: String) {

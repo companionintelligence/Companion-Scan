@@ -20,8 +20,9 @@
  * imported by a test without starting the server. Node-API-free (ADR 0002); the rules themselves live in
  * src/world/scan-placement.ts so the editor applies the same ones before it asks.
  */
+import { xrSyncStatus } from './xr_sync.ts'
 import { stalePhoneSync } from './phone_sync.ts'
-import { cleanFactsPatch } from '../../src/shared/object-facts.ts'
+import { cleanFactsPatch, OBJECT_FACT_KEYS } from '../../src/shared/object-facts.ts'
 import { cleanTagFieldsPatch, type TagFieldsPatch } from '../../src/shared/tag-fields.ts'
 import {
   MAX_CATEGORY_CHARS,
@@ -31,7 +32,7 @@ import {
   textLimitProblem,
 } from '../../src/shared/tag-limits.ts'
 import { checkPlacementMatrix, checkTransformMatrix } from '../../src/world/scan-placement.ts'
-import type { EditPatch, EditPatchCreate, ObjectFactsPatch, ScanManifest, TransformPatch } from '../../src/world/types.ts'
+import type { EditPatch, EditPatchCreate, ObjectFactKey, ObjectFactSources, ObjectFactsPatch, ScanManifest, TransformPatch } from '../../src/world/types.ts'
 
 export { checkPlacementMatrix, checkTransformMatrix }
 
@@ -116,7 +117,9 @@ export interface CleanPatchFields {
   category?: string | null
   notes?: string | null
   description?: string | null
+  descriptionSource?: 'vision'
   facts?: ObjectFactsPatch
+  factSources?: ObjectFactSources
   fields?: TagFieldsPatch
   create?: EditPatchCreate
 }
@@ -139,6 +142,9 @@ function textOrClear(value: unknown): string | null | undefined {
  *     model's. '' leaves it as it is, as for the other texts.
  *   - `facts`: cleanFactsPatch (src/shared/object-facts.ts), the check the editor runs before it sends: a value sets a
  *     fact, `null` clears it, an unknown key is dropped, a bad value is the problem.
+ *   - `factSources` and `descriptionSource`: 'vision' for a value of the vision model's a person kept (Fill with AI's
+ *     Keep them), so it keeps its AI source. Only 'vision' is taken, only for a fact `facts` sets to a value and a
+ *     `description` that is text. A person's own value needs no source: it is 'user'.
  *   - `fields`: cleanTagFieldsPatch (src/shared/tag-fields.ts): a field sets a key of the person's own, `null` removes it.
  *   - `create`: `{kind: 'object', origin: 'user', placedFrom?}` adds an object by hand. It needs `transform.position`
  *     and a non-empty `label`, and is a scope 'object' or 'thing' patch. For scope 'object' the new object is in a scan
@@ -183,6 +189,26 @@ export function patchFieldsProblem(
   const facts = cleanFactsPatch(body['facts'])
   if (facts.problem) return { ok: false, problem: facts.problem }
   if (facts.patch) fields.facts = facts.patch
+
+  const sources = body['factSources']
+  if (sources !== undefined) {
+    if (!sources || typeof sources !== 'object' || Array.isArray(sources)) return { ok: false, problem: 'factSources must be an object' }
+    const kept: ObjectFactSources = {}
+    for (const [key, source] of Object.entries(sources)) {
+      const value = (OBJECT_FACT_KEYS as readonly string[]).includes(key) ? fields.facts?.[key as ObjectFactKey] : undefined
+      const set = value !== undefined && value !== null
+      if (source !== 'vision' || !set) return { ok: false, problem: 'factSources may only mark a fact this patch sets as "vision"' }
+      kept[key as ObjectFactKey] = 'vision'
+    }
+    if (Object.keys(kept).length > 0) fields.factSources = kept
+  }
+  const descriptionSource = body['descriptionSource']
+  if (descriptionSource !== undefined) {
+    if (descriptionSource !== 'vision' || typeof fields.description !== 'string') {
+      return { ok: false, problem: 'descriptionSource may only mark a description this patch sets as "vision"' }
+    }
+    fields.descriptionSource = 'vision'
+  }
 
   const own = cleanTagFieldsPatch(body['fields'])
   if (!own.ok) return { ok: false, problem: own.problem }
@@ -310,6 +336,7 @@ const MAX_KEPT_ORIGINAL_CHARS = 20_000
  * Most characters of upload metadata that are read at all. Real sidecars are a few tens of kilobytes. Parsing is
  * synchronous, and the server has one thread: a parse of metadata as large as an upload may be (the scan itself
  * is capped at 300 MB) would hold every other request until it finished. Adopted, not measured (ADR 0005 rule 5).
+ * The same bound, in bytes, keeps server/scan_crops.ts from parsing an uploaded GLB's JSON chunk that is longer.
  */
 export const MAX_CHECKED_METADATA_CHARS = 8_000_000
 
@@ -317,6 +344,30 @@ export const MAX_CHECKED_METADATA_CHARS = 8_000_000
 function kept(value: unknown): unknown {
   const text = JSON.stringify(value ?? null)
   return text.length <= MAX_KEPT_ORIGINAL_CHARS ? value ?? null : { omitted: true, characters: text.length }
+}
+
+/** The sidecar of metadata of `characters` that is not kept: it only says the scan's placement was not used. */
+function tooLongToCheck(characters: number): SanitisedUpload {
+  const message = 'The notes sent with this scan were too long to check, so its saved placement was not used.'
+  const only = {
+    projectTransform: null,
+    calibrationMethod: null,
+    calibrationStatus: 'uncalibrated',
+    calibration: null,
+    projectTransformRejected: { reason: 'too-large', message, original: { omitted: true, characters } },
+  }
+  return { metadata: JSON.stringify(only, null, 2), rejected: message }
+}
+
+/**
+ * `meta`, read from `raw`, printed as the sidecar to store. Printed without an indent: an indent grows with the nesting,
+ * so a few megabytes of nested lists would print as hundreds, stored on disk and parsed whole by every later read of the
+ * scan. Without one the print is at most a few times as long as `raw` (a number may print longer than it was written),
+ * and a print longer than {@link MAX_CHECKED_METADATA_CHARS} is not kept either.
+ */
+function printed(meta: Record<string, unknown>, raw: string, rest: Omit<SanitisedUpload, 'metadata'>): SanitisedUpload {
+  const metadata = JSON.stringify(meta)
+  return metadata.length > MAX_CHECKED_METADATA_CHARS ? tooLongToCheck(raw.length) : { ...rest, metadata }
 }
 
 /**
@@ -336,23 +387,14 @@ function kept(value: unknown): unknown {
  * refused transform always, and the calibration record unless it is too long to keep.
  *
  * Metadata too long to read ({@link MAX_CHECKED_METADATA_CHARS}) is not read: the scan is stored with a sidecar that
- * only says its placement was not used, and the phone's own text is not kept.
+ * only says its placement was not used, and the phone's own text is not kept. So is metadata that was read but would
+ * print longer than that, changed or not: text kept as sent is printed again by the server's later writes.
  *
  * `projectTransformRejected` is the server's key. One the phone sends is removed, so an upload
  * cannot flag itself.
  */
 export function sanitiseUploadMetadata(raw: string): SanitisedUpload {
-  if (raw.length > MAX_CHECKED_METADATA_CHARS) {
-    const message = 'The notes sent with this scan were too long to check, so its saved placement was not used.'
-    const only = {
-      projectTransform: null,
-      calibrationMethod: null,
-      calibrationStatus: 'uncalibrated',
-      calibration: null,
-      projectTransformRejected: { reason: 'too-large', message, original: { omitted: true, characters: raw.length } },
-    }
-    return { metadata: JSON.stringify(only, null, 2), rejected: message }
-  }
+  if (raw.length > MAX_CHECKED_METADATA_CHARS) return tooLongToCheck(raw.length)
 
   let parsed: unknown
   try {
@@ -364,17 +406,26 @@ export function sanitiseUploadMetadata(raw: string): SanitisedUpload {
 
   const meta = parsed as Record<string, unknown>
   const graph = meta.sceneGraph as Record<string, unknown> | null
-  const marked = (graph?.source === 'arkit' || graph?.source === 'arcore') && Object.hasOwn(graph, 'syncAnchor')
-  const stale = stalePhoneSync(meta)
+  const xr = xrSyncStatus(meta)
+  const marked = xr !== undefined || (graph?.source === 'arkit' || graph?.source === 'arcore') && Object.hasOwn(graph, 'syncAnchor')
+  const stale = xr === 'rejected' || stalePhoneSync(meta)
   const receipt: Pick<SanitisedUpload, 'syncPointStatus'> = marked ? { syncPointStatus: stale ? 'rejected' : 'saved' } : {}
-  if (stale) delete (meta.sceneGraph as Record<string, unknown>).syncAnchor
+  if (stale && graph) {
+    delete graph.syncAnchor
+    if (xr === 'rejected') delete graph.syncTarget
+  }
   // Only a server-side replacement can establish a receipt. Ignore client-supplied proofs even on the first upload.
   const claimedFlag = 'projectTransformRejected' in meta || 'syncPointStatus' in meta || 'replacementProofs' in meta
   delete meta['replacementProofs']
   delete meta['syncPointStatus']
   if (stale && marked) meta.syncPointStatus = 'rejected'
   delete meta['projectTransformRejected']
-  const unchanged = (): SanitisedUpload => ({ ...receipt, metadata: claimedFlag || stale ? JSON.stringify(meta) : raw, rejected: null })
+  // Printed even when the text is kept as sent: the server prints it again on later writes (withOwner, a move to a Place),
+  // so text that would print past the bound is not kept either.
+  const unchanged = (): SanitisedUpload => {
+    const print = printed(meta, raw, { ...receipt, rejected: null })
+    return claimedFlag || stale || print.rejected !== null ? print : { ...receipt, metadata: raw, rejected: null }
+  }
 
   const candidate = meta['projectTransform']
   if (candidate === undefined || candidate === null) return unchanged()
@@ -387,7 +438,7 @@ export function sanitiseUploadMetadata(raw: string): SanitisedUpload {
   meta['calibrationStatus'] = 'uncalibrated'
   meta['calibration'] = null
   meta['projectTransformRejected'] = { reason: check.reason, message: check.message, original }
-  return { ...receipt, metadata: JSON.stringify(meta, null, 2), rejected: check.message }
+  return printed(meta, raw, { ...receipt, rejected: check.message })
 }
 
 /** The reason a sidecar's transform was set aside, in plain words, or undefined when it was not. */

@@ -2,6 +2,7 @@ import { RescanGuide, type GuideSample, type GuideTarget } from '../../capture/r
 import type { RescanPatch } from '../../capture/rescan-patches.ts'
 import type { GuideTile } from '../../capture/footprint-tiles.ts'
 import { h } from './dom.ts'
+import { prepareRescan, type Pointing, type RescanIntent } from '../../capture/rescan-conversation.ts'
 
 // Keep local keys out of DOM attributes. A new HUD never inherits a previous walk's guide.
 const targets = new WeakMap<HTMLElement, GuideTarget>()
@@ -136,5 +137,13 @@ export function mountRescanGuide(
   // The WebXR panel can request exactly the same local checks without opening a DOM dialog.
   card.addEventListener('scan:xr-guide', () => next || skip ? advance() : start())
   card.addEventListener('scan:xr-dismiss-guide', close)
-  return { start, update, close }
+  function talk(intent: RescanIntent, pointing: Pointing) {
+    return prepareRescan(intent, pointing, read, () => guide, nextGuide => {
+      if (!nextGuide) return close()
+      clearPress()
+      guide = nextGuide
+      update()
+    })
+  }
+  return { start, update, close, talk, guiding: () => !!guide?.subject() }
 }

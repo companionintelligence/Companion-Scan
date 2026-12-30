@@ -3,6 +3,7 @@
  * world and member tokens, one with scans, Things and jobs that carry everything an assist reply must not.
  */
 import * as fs from 'node:fs/promises'
+import { TEST_EMAIL } from './server_core_harness.ts'
 import { BAD_COLMAP, BAD_LINGBOT, GOOD_SUMMARY } from './capture_review_fixtures.ts'
 
 export type AssistDirs = { root: string; scansDir: string; sessionsDir: string; worldsDir: string; projectsFile: string }
@@ -14,12 +15,15 @@ const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0
 const tokensFrom = (start: number) =>
   Object.fromEntries(ROLES.map((role, i) => [role, `${role}-${uuid(start + i)}`])) as Record<Role, string>
 
-/** The member tokens of Place A's world, of Place B's, and of the default world. */
+/** The member tokens of Place A's world, of Place B's, of the default world and of Unassigned's world. */
 export const TOKENS_A = tokensFrom(100)
 export const TOKENS_B = tokensFrom(200)
 export const TOKENS_DEFAULT = tokensFrom(300)
+export const TOKENS_UNASSIGNED = tokensFrom(500)
 export const REVOKED_VIEWER_A = `viewer-${uuid(400)}`
 export const EXPIRED_VIEWER_A = `viewer-${uuid(401)}`
+/** A legacy agent key of Place A: a viewer member that expires, made for one agent (server/world/world_members.ts). */
+export const AGENT_KEY_A = `viewer-${uuid(403)}`
 /** The viewer of a world that has a projectId and is not that project's own world. */
 export const VIEWER_OF_A_COPY = `viewer-${uuid(402)}`
 
@@ -29,6 +33,8 @@ export const PROJECT_B = 'proj-1700000000002'
 export const PROJECT_UNBUILT = 'proj-1700000000003'
 export const SLUG_A = `project-${PROJECT_A}`
 export const SLUG_B = `project-${PROJECT_B}`
+/** Unassigned's own world: the walks nobody filed in a Place (DEFAULT_PROJECT, server/main.ts). */
+export const SLUG_UNASSIGNED = 'project-proj-default'
 
 /** Place A's stored address, and the name the scanner saves for a Place there (composeProjectName, src/main.ts). */
 export const ADDRESS_A = '221B Baker Street'
@@ -41,6 +47,7 @@ export const MUST_NOT_LEAK = [
   ...Object.values(TOKENS_A).filter((token) => !token.startsWith('viewer-')),
   ...Object.values(TOKENS_B),
   ...Object.values(TOKENS_DEFAULT),
+  ...Object.values(TOKENS_UNASSIGNED),
   REVOKED_VIEWER_A,
   TOKENS_A.viewer,
   ADDRESS_A,
@@ -65,7 +72,8 @@ const AT = '2026-11-20T10:00:00.000Z'
 const json = (path: string, value: unknown) => fs.writeFile(path, JSON.stringify(value))
 
 const members = (tokens: Record<Role, string>) =>
-  ROLES.map((role) => ({ memberId: `member-${tokens[role].slice(-12)}-${role}`, role, token: tokens[role], createdAt: AT, expiresAt: null as string | null, revokedAt: null as string | null }))
+  ROLES.map((role) => ({ memberId: `member-${tokens[role].slice(-12)}-${role}`, role, token: tokens[role],
+    createdBy: { sub: 'assist-owner', email: TEST_EMAIL }, accountLink: true, createdAt: AT, expiresAt: null as string | null, revokedAt: null as string | null }))
 
 const geoPose = { lat: 51.523, lng: -0.158, altitudeM: 30, bearing: 0, accuracyM: 5, address: '221B Baker Street', displayAddress: '221B Baker Street' }
 
@@ -187,6 +195,7 @@ export async function assistFixtures(dirs: AssistDirs): Promise<void> {
       ...members(TOKENS_A),
       { memberId: 'revoked', role: 'viewer', token: REVOKED_VIEWER_A, createdAt: AT, revokedAt: AT },
       { memberId: 'expired', role: 'viewer', token: EXPIRED_VIEWER_A, createdAt: AT, expiresAt: '2020-01-01T00:00:00.000Z' },
+      { memberId: 'agent-key', createdBy: { sub: 'assistant', email: TEST_EMAIL }, role: 'viewer', token: AGENT_KEY_A, createdAt: AT, expiresAt: '2999-01-01T00:00:00.000Z', label: 'An assistant' },
     ],
   })
   await json(`${dirs.worldsDir}/${SLUG_B}.json`, world(SLUG_B, PROJECT_B, 'Basement of Place B', TOKENS_B, {
@@ -200,6 +209,7 @@ export async function assistFixtures(dirs: AssistDirs): Promise<void> {
       job('job-default', 'export-world', 'completed', undefined, { result: 'Basement of Place B' }),
     ],
   }))
+  await json(`${dirs.worldsDir}/${SLUG_UNASSIGNED}.json`, world(SLUG_UNASSIGNED, 'proj-default', 'Unassigned', TOKENS_UNASSIGNED))
   const copy = world('copy-of-a', PROJECT_A, 'Copy', TOKENS_B)
   await json(`${dirs.worldsDir}/copy-of-a.json`, { ...copy, members: [{ memberId: 'v', role: 'viewer', token: VIEWER_OF_A_COPY, createdAt: AT }] })
 }

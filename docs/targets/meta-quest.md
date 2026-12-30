@@ -28,12 +28,36 @@ Plan: [wave 13](../factory/13-device-targets/README.md), tickets 0005 and 0006.
   - It is sampled every frame into a ring buffer on the same clock as the camera timestamps.
   - It is interpolated to each frame's time and composed with the lens pose.
   - Every coordinate conversion lives in `pose/CoordinateConversions.kt`, which states its assumptions.
-- **Upload** goes through the existing routes only: `POST /sessions`, `POST /sessions/:id/keyframes` and `POST /sessions/:id/finalize`.
+- **Upload** of the walk goes through the existing routes only: `POST /sessions`, `POST /sessions/:id/keyframes` and `POST /sessions/:id/finalize`.
   - Keyframes are JPEGs, with `meta` in the web scanner's shape.
   - The pose is camera-to-world in OpenGL/Blender axes, which is what the splat dataset builder reads.
   - The app sends at most one keyframe every 1.2 s, and only once the head has moved 0.30 m or turned 20° since
     the last one (`KeyframeSelector`).
   - HTTPS only; plain http is refused.
+- **Identify** (pinching a detected object during a walk) sends one crop of one camera frame to
+  `POST /infer/describe-local`, with the walk's sign-in, after its own consent, which says the server's model may be on
+  another computer. Turning **Identify pinched objects** off in Settings, or choosing **Withdraw**, forgets that consent. Only a
+  pinch, a trigger or the pen sends one, not A
+  ([input test](../../meta/app/src/test/java/com/companionintelligence/scan/quest/identify/PickedByTest.kt)). After **Allow** the app looks for a clear picture for up to 12 seconds, and after a later
+  pinch for up to 5. Nothing is cut while the detector sees a person, or a tracked hand shows, in or near the box, and a
+  cut in which the detector or Android's face finder sees one is not sent; these checks can miss a person. A device whose
+  face finder finds no face in a drawn one sends nothing. A hand that
+  tracking loses is taken to be where it was last seen, for up to 30 seconds: with that in the picture, nothing is cut. The
+  server answers `501` with `code: cloud-model` rather than give the picture to an Ollama cloud or remote model, or to
+  `OLLAMA_HOST` on ollama.com; any other model host it is set to (`OLLAMA_HOST` or a linked Hub) gets it. A server older
+  than the route has none, and the app says to update it. When the server answered but the object was not named, the card
+  says the server got the picture. Nothing is kept from it on the server; the name and fact stay on the headset until the
+  walk ends. See [what is sent](../operations/PRIVACY.md), the
+  [crop checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/capture/ObjectCropTest.kt), the
+  [face finder test](../../meta/app/src/test/java/com/companionintelligence/scan/quest/capture/FaceFinderAbsentTest.kt), the
+  [capture tests on an emulator](../../meta/app/src/androidTest/java/com/companionintelligence/scan/quest/capture/CaptureControllerDeviceTest.kt), the
+  [hand checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/capture/HandTraceTest.kt), the
+  [consent tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ScanConsentTest.kt), the
+  [flow tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/identify/IdentifyFlowTest.kt), the
+  [state tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/identify/PinchIdentifyTest.kt) and the
+  [request tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/upload/ObjectDescriberTest.kt). The
+  server's side is in the [route tests](../../tests/unit/server/infer_route.test.ts).
+  Not tried on a headset.
 - **Sign-in** supports a QR displayed by your Scan server, manual entry of the eight letters beneath
   it and approval on a phone. The browser sign-in route uses `shell=quest` and returns a one-time
   code to `com.companionintelligence.scan.quest://auth`. The app exchanges it for a session token.
@@ -69,7 +93,8 @@ the JVM tests and builds the debug APK.
 - `meta/app/src/main/java/com/companionintelligence/scan/quest/ImmersiveActivity.kt`: the activity.
 - `capture/`: Camera2, calibration, keyframe selection.
 - `pose/`: conversions, clocks, the pose buffer, epochs.
-- `upload/`: the HTTPS client for the three routes.
+- `upload/`: the HTTPS client for the three routes, and `ObjectDescriber.kt` for a pinched object.
+- `identify/`: pinch-identify, from a pinched object to the name on its card.
 - `dataset/`: the local recording.
 - `splat/`: the splat viewer.
 - `scene/` tracks image detections, estimates 3D boxes and draws the camera trail and mapped room planes.
@@ -184,11 +209,16 @@ and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
 2. On your computer, open **Sign in another device** in Scan or visit `/pair.html` on your Scan server.
    Sign in there, select the approval method and keep the tab open. Leaving the page, switching methods
    or generating another QR cancels the pending invitation. **Enlarge QR code** keeps the same
-   invitation. Use a fresh QR for each device.
+   invitation. Use a fresh QR for each device. Skip this step for a Scan server on a Companion Hub, and
+   choose **Use phone** in the next one. The
+   [Hub's own login](../operations/COMPANION_HUB.md#how-the-apps-reach-scan-on-a-hub) stops a QR and its letters.
 3. Choose **Scan QR** and grant camera access when prompted. The panel sits below your line of sight
    so you can see the QR. To sign in without camera access, choose **Enter code**, enter the HTTPS server
    address and eight letters below the QR, then choose **Use code**. Check the server before selecting
-   **Connect**. Without a computer, choose **Use phone** and approve a Companion Account code on your phone.
+   **Connect**. For a Scan server on a Companion Hub, or without a computer, choose **Use phone** and approve
+   a Companion Account code on your phone. When the Hub's login turns a QR or its letters away, the app says
+   so and names **Use phone**
+   ([pairing tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/auth/WebPairingTest.kt)).
    After setup, find **Scan QR** under **Settings** when signed out. To switch accounts, sign out under
    **Account** first.
    See [panel tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)

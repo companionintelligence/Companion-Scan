@@ -347,7 +347,9 @@ Thing whose sightings spread over more than 1.5 times its representative's longe
 node scripts/eval-rooms.mjs --synthetic --seed 1 --noise all --thing-sizes
 ```
 
-With seed 1, giving the matcher the estimated boxes raises high-noise identity recall from 0.89 to 1.00.
+With seed 1, giving the matcher the estimated boxes raises identity recall from 0.90 to 0.95 at medium noise
+and from 0.89 to 1.00 at high noise. Reserving cross-visit matches before assigning duplicate sightings
+lets the matcher recognize a repeated view in the narrow bedroom.
 The other displayed metrics match the baseline. The estimates can also merge distinct objects. The five-seed
 comparison in [ticket 0001](../factory/21-spatial-map-agent-tools/0001-size-relative-thing-merge.md) shows a small
 precision loss at medium noise. `tests/unit/node/eval_rooms_doc.test.ts` checks the table below against the command.
@@ -357,7 +359,7 @@ noise   F1@.25  F1@.5  AP@.25  AP@.5   idP   idR  scale%
 ------  ------  -----  ------  -----  ----  ----  ------
 none      1.00   1.00    1.00   1.00  1.00  1.00     0.0
 low       1.00   1.00    1.00   1.00  1.00  1.00     0.2
-medium    0.79   0.58    0.79   0.55  1.00  0.90     2.2
+medium    0.79   0.58    0.79   0.55  1.00  0.95     2.2
 high      0.33   0.14    0.28   0.15  0.53  1.00     6.6
 ```
 
@@ -374,7 +376,7 @@ noise   Things  F1@.25  F1@.5
 ------  ------  ------  -----
 none        26    1.00   1.00
 low         26    1.00   1.00
-medium      32    0.86   0.59
+medium      31    0.88   0.63
 high        31    0.32   0.07
 ```
 

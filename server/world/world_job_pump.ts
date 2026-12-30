@@ -40,10 +40,11 @@ import { isDeletionJob } from '../scan_job_guard.ts'
  * tests/unit/server/server_core_jobs.test.ts). A runner whose driver spawns a
  * child or calls a service has that child killed or those requests cut short
  * (tests/unit/server/wp-runners-signal.test.ts,
- * tests/unit/server/wp-runners-signal-pump.test.ts). One that computes in this
- * process (optimize-scan, export-world, thing-correspondence, keyframe-purge,
- * the placeholder types) stops at its next check: stopIfOverdue in main.ts, or
- * the purge's own check between sessions. The three in RUNNERS_WITHOUT_SIGNAL
+ * tests/unit/server/wp-runners-signal-pump.test.ts). optimize-scan runs on a
+ * worker thread, which is ended (server/glb_worker.ts). One that computes in
+ * this process (export-world, thing-correspondence, keyframe-purge, the
+ * placeholder types) stops at its next check: stopIfOverdue in main.ts, or the
+ * purge's own check between sessions. The three in RUNNERS_WITHOUT_SIGNAL
  * wait on drivers that take no signal, so an overrunning dispatch of one of
  * those is only waited for, up to the grace period.
  */

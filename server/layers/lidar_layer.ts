@@ -23,6 +23,7 @@
  * measure there is; the manifest says which one this is.
  */
 import { Document, NodeIO, Primitive, VertexLayout } from '@gltf-transform/core'
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import { inflateSync } from 'node:zlib'
 import { inflateDepth } from '../keyframe_depth.ts'
@@ -291,13 +292,13 @@ export async function writeLidarLayerGlb(cloud: FusedCloud, record: ScanLayerRec
 
 // ── Reading one depth map ────────────────────────────────────────────────────────────────────
 
-function depthRecordOf(record: KeyframeRecord): Record<string, unknown> | null {
+export function depthRecordOf(record: KeyframeRecord): Record<string, unknown> | null {
   const depth = (record as unknown as Record<string, unknown>)['depth']
   if (!depth || typeof depth !== 'object' || Array.isArray(depth)) return null
   return typeof (depth as Record<string, unknown>)['file'] === 'string' ? depth as Record<string, unknown> : null
 }
 
-function hasUsablePose(record: KeyframeRecord): boolean {
+export function hasUsablePose(record: KeyframeRecord): boolean {
   const p = record.pose?.position
   const q = record.pose?.rotation
   return !!p && !!q && [p.x, p.y, p.z, q.x, q.y, q.z, q.w].every((v) => typeof v === 'number' && Number.isFinite(v))
@@ -310,7 +311,7 @@ function keyframeIndexOf(record: KeyframeRecord): number {
   return match ? Number(match[1]) : 0
 }
 
-async function loadDepthFrame(sessionDir: string, record: KeyframeRecord, skip: (reason: string) => void): Promise<DepthFrame | null> {
+export async function loadDepthFrame(sessionDir: string, record: KeyframeRecord, skip: (reason: string) => void): Promise<DepthFrame | null> {
   const depth = depthRecordOf(record)!
   const file = depth['file'] as string
   if (!/^kf-\d{5}\.(depth|sensor-depth\.png)$/.test(file)) { skip('unknown-depth-file'); return null }
@@ -319,6 +320,10 @@ async function loadDepthFrame(sessionDir: string, record: KeyframeRecord, skip: 
     bytes = await fs.readFile(`${sessionDir}/${file}`)
   } catch {
     skip('depth-file-missing')
+    return null
+  }
+  if ('depthSha256' in record && record.depthSha256 != null && createHash('sha256').update(bytes).digest('hex') !== record.depthSha256) {
+    skip('depth-hash-mismatch')
     return null
   }
   const keyframeIndex = keyframeIndexOf(record)
@@ -334,6 +339,10 @@ async function loadDepthFrame(sessionDir: string, record: KeyframeRecord, skip: 
       png = decodeGray16Png(bytes)
     } catch {
       skip('sensor-depth-unreadable')
+      return null
+    }
+    if ((depth.width != null && depth.width !== png.width) || (depth.height != null && depth.height !== png.height)) {
+      skip('depth-size-mismatch')
       return null
     }
     return {

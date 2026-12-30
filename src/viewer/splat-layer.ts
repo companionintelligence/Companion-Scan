@@ -778,7 +778,7 @@ export async function fetchScanSplatAlign(
   if (frame === 'capture' || frame === 'mixed') return undefined
   try {
     const response = await fetcher(splatAlignManifestUrl(scan))
-    if (!response.ok) return undefined
+    if (!response.ok || response.status === 204) return undefined
     const align = (await response.json()) as SplatAlignManifest
     return staleSplatDerivative(train, align) ? undefined : align
   } catch {
@@ -825,7 +825,7 @@ export async function fetchScanSplatLayer(
   scan: ScanManifest,
   fetcher: (url: string) => Promise<Response> = fetch,
   /**
-   * The URL SparkJS is handed for a served path. SparkJS makes that request itself and cannot take `fetcher`, so a
+   * The URL `loadSplat` (./splat-viewer.ts) is handed for a served path. Neither it nor SparkJS can take `fetcher`, so a
    * credential the fetcher adds has to be in this URL too: the editor passes its token-adding URL builder. Defaults to
    * the server's origin alone (`apiUrl`).
    */
@@ -833,7 +833,7 @@ export async function fetchScanSplatLayer(
   { deviceClass = detectSplatDeviceClass(), load = loadSplat, place }: SplatLoadPolicy = {},
 ): Promise<ScanSplatLayer | null> {
   const manifestResp = await fetcher(splatManifestUrl(scan))
-  if (!manifestResp.ok) return null
+  if (!manifestResp.ok || manifestResp.status === 204) return null
   const manifest = (await manifestResp.json()) as SplatTrainManifest
 
   if (manifest.status !== 'ok') {
@@ -844,17 +844,17 @@ export async function fetchScanSplatLayer(
     }
   }
 
-  // Discover the (optional) splat-finish outputs for this scan. A 404 is an
+  // Discover the (optional) splat-finish outputs for this scan. A 204 or 404 is an
   // answer ("there is no finish run"); any other failure leaves it unknown.
   let finish: SplatFinishManifest | undefined
   let finishUnread: string | undefined
   let finishResp: Response | undefined
   try {
     finishResp = await fetcher(splatFinishManifestUrl(scan))
-    if (finishResp.ok) {
+    if (finishResp.ok && finishResp.status !== 204) {
       const result = (await finishResp.json()) as SplatFinishManifest
       if (!staleSplatDerivative(manifest, result)) finish = result
-    } else if (finishResp.status !== 404) finishUnread = `HTTP ${finishResp.status}`
+    } else if (finishResp.status !== 204 && finishResp.status !== 404) finishUnread = `HTTP ${finishResp.status}`
   } catch (e) {
     finishUnread = e instanceof Error ? e.message : String(e)
   }

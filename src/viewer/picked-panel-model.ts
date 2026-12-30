@@ -8,12 +8,15 @@
  *
  * DOM-free: tests/unit/node/picked_panel.test.ts reads it.
  */
+import { needsNewWalk } from '../project/job-problem.ts'
 import type { MakeKind, MakeRow } from '../project/room-model.ts'
 import { JOB_PROBLEM_COPY, jobProblemText } from '../ui/fp/problem-copy.ts'
 import { notOnServer, ROOM_COPY, scanLine, scanWhen } from '../ui/fp/room-copy.ts'
 import type { LucideName } from '../ui/icons.ts'
 import { thingQuestion, thingRows, viewThingUnsure, type ViewThing } from './room-view-model.ts'
 import { VIEW_COPY } from '../ui/fp/view-copy.ts'
+import { ownScanName, type ScanNameAbout } from '../world/scan-name.ts'
+import type { ScanManifest } from '../world/types.ts'
 
 export type PickedPage = 'thing' | 'move' | 'lineup' | 'scan' | 'photo' | 'place'
 
@@ -42,7 +45,8 @@ export type PanelPart =
   | { kind: 'facts'; rows: readonly PanelFact[] }
   | { kind: 'pills'; pills: ReadonlyArray<{ word: string; look: 'ok' | 'warn' | 'info'; run?: () => void }> }
   | { kind: 'group'; title: string }
-  | { kind: 'text'; text: string }
+  /** With `action`, the button that does what it says. */
+  | { kind: 'text'; text: string; action?: PanelAction }
   | { kind: 'row'; key: string; title: string; sub?: string; photo?: () => Promise<string | null>; action?: PanelAction; pill?: string; run?: () => void }
   | { kind: 'fade'; label: string; value: number; set(value: number): void }
 
@@ -64,6 +68,8 @@ export const PICKED_COPY = {
   isIt: 'The AI isn\'t sure what this is.',
   lastAsked: 'That was the last question in this scan.',
   move: 'Move',
+  /** A guessed place, on the page of a thing that isn't in the view to move. */
+  guessedNoMove: 'Its place was guessed. Scan that spot again.',
   photos: 'Photos',
   seeIt: 'See it',
   thingsInIt: 'Things in it',
@@ -105,20 +111,33 @@ export function photoWhere(room: string, at: number | null, now: number): string
   return at === null ? room : `${room}, ${lowerFirst(scanWhen(at, now))}`
 }
 
-/** "A scan of Living room. 18 things." */
-export function scanWhereLine(room: string, things: number): string {
-  return `A scan of ${room}. ${things} ${things === 1 ? 'thing' : 'things'}.`
+/** "A scan of Living room. 18 things.", or "A scan in no room. 0 things." when it is in none (null). */
+export function scanWhereLine(room: string | null, things: number): string {
+  return `${room === null ? 'A scan in no room' : `A scan of ${room}`}. ${things} ${things === 1 ? 'thing' : 'things'}.`
+}
+
+type ListedScan = Pick<ScanManifest, 'name' | 'filename' | 'capturedAt' | 'source'>
+
+/**
+ * A scan's title in a room's Scans: its own name, else when it was made ("15 Jan at 21:19"), else its name or file name.
+ * The name a walk's file gets ("room-scan-2026-12-16T08-44-33") is not a name of its own, nor a session's id nor, for one
+ * sent from the phone's upload page or tripod, the name of the room it is in, unless a person saved that name (ownScanName,
+ * with `about`).
+ */
+export function scanListTitle(scan: ListedScan, now: number, about: ScanNameAbout = {}): string {
+  const at = Date.parse(scan.capturedAt ?? '')
+  const when = Number.isFinite(at) ? scanWhen(at, now) : null
+  return ownScanName(scan, about) || when || scan.name || scan.filename
 }
 
 /**
  * A row of a room's Scans: "15 Jan at 21:19" and "8 things. Not lined up." One with a name of its own goes by that, with
- * when it was made in the second line. The name a walk's file gets ("room-scan-2026-12-16T08-44-33") is not one.
+ * when it was made in the second line (`scanListTitle`).
  */
-export function scanRowWords(scan: { name: string; filename: string; capturedAt: string | null | undefined }, things: number, linedUp: boolean, now: number): { title: string; line: string } {
+export function scanRowWords(scan: ListedScan, things: number, linedUp: boolean, now: number, about: ScanNameAbout = {}): { title: string; line: string } {
   const at = Date.parse(scan.capturedAt ?? '')
   const when = Number.isFinite(at) ? scanWhen(at, now) : null
-  const own = /^(autosave-)?room-scan-\d{4}-\d\d-\d\dT/.test(scan.name) ? '' : scan.name
-  const title = own || when || scan.name || scan.filename
+  const title = scanListTitle(scan, now, about)
   const state = linedUp ? ROOM_COPY.linedUp : ROOM_COPY.notLinedUp
   return { title, line: [...(when && when !== title ? [`${when}.`] : []), scanLine(things), `${state}.`].join(' ') }
 }
@@ -150,12 +169,26 @@ export interface ThingPanel {
   yes: () => void
   rename: () => void
   remove: () => void
+  /**
+   * What its scan's checks found to look at on it (`objectFindings`, ./scan-health.ts), the scan page's "things to
+   * check": its code and what to do, in the checklist's own words. Where the page has no Move, a guessed place is
+   * worded without it.
+   */
+  doubts?: ReadonlyArray<{ code: string; suggestion: string }>
+  /** Starts moving it, or null when it isn't in the view to move. */
+  move?: (() => void) | null
 }
 
-/** A picked thing's page, above More details: its photo, the one question when the AI isn't sure and what is known. */
+/**
+ * A picked thing's page, above More details: its photo, the one question when the AI isn't sure, what else is in doubt
+ * about it (for someone who can answer) and what is known.
+ */
 export function thingParts(view: ThingPanel): PanelPart[] {
   const { thing } = view
   const question = view.canEdit ? thingQuestion(thing) : null
+  // The question asks the model's doubt itself. A name somebody gave or confirmed (Yes keeps the AI's own) has answered it,
+  // though the list still counts one confirmed under the AI's own name as unsure.
+  const doubts = view.canEdit ? (view.doubts ?? []).filter((doubt) => !((question || thing.named) && doubt.code === 'object-unsure')) : []
   const rows: PanelFact[] = thingRows(thing, view.now)
     // The question says so already.
     .filter((row) => !(question && row.key === 'what' && !thing.description?.trim()))
@@ -188,6 +221,12 @@ export function thingParts(view: ThingPanel): PanelPart[] {
         { id: 'thing-ask-remove', word: VIEW_COPY.remove, look: 'line' as const, run: view.remove },
       ],
     }] : []),
+    ...doubts.map((doubt): PanelPart => {
+      if (doubt.code !== 'object-position-guessed') return { kind: 'text', text: doubt.suggestion }
+      if (!view.move) return { kind: 'text', text: PICKED_COPY.guessedNoMove }
+      // The question leaves the foot without Move, so the line has it.
+      return { kind: 'text', text: doubt.suggestion, ...(question ? { action: { id: 'thing-move', word: PICKED_COPY.move, icon: 'move', look: 'line', run: view.move } } : {}) }
+    }),
     { kind: 'facts', rows },
   ]
 }
@@ -238,6 +277,10 @@ export interface MakeRowsView {
   shown(kind: MakeKind): boolean
   make(row: MakeRow): void
   show(kind: MakeKind): void
+  /** The scan came from a video, photos or a tripod: a row says its photos were too few, not a walk's (`jobProblemText`). */
+  fromPictures: boolean
+  /** A new walk of the scan's room, for a row the same photos can't build. */
+  scanAgain(): void
 }
 
 /** What can be made from a scan, each by what comes out of it. Someone who can't make any has what's made already. */
@@ -260,10 +303,17 @@ export function makeParts(view: MakeRowsView): PanelPart[] {
             action: { id: `make-${row.kind}`, word: view.shown(row.kind) ? VIEW_COPY.hide : PICKED_COPY.show, look: 'text', run: () => view.show(row.kind) },
           }
         }
-        case 'failed': return {
-          ...base,
-          sub: `${JOB_PROBLEM_COPY.didntBuild}. ${jobProblemText(row.kind, row.problem?.reason ?? 'failed', view.server)}`,
-          action: make(JOB_PROBLEM_COPY.tryAgain),
+        case 'failed': {
+          // The same photos fail the same way, so a scan whose photos were too few or unclear is scanned again: a walk's, a
+          // video's or a tripod's alike.
+          const reason = row.problem?.reason ?? 'failed'
+          return {
+            ...base,
+            sub: `${JOB_PROBLEM_COPY.didntBuild}. ${jobProblemText(row.kind, reason, view.server, view.fromPictures)}`,
+            action: needsNewWalk(reason)
+              ? { id: `make-${row.kind}`, word: JOB_PROBLEM_COPY.scanAgain, icon: 'footprints', look: 'text', run: () => view.scanAgain() }
+              : make(JOB_PROBLEM_COPY.tryAgain),
+          }
         }
         case 'needs-model': return { ...base, sub: `${ROOM_COPY.needsModel}.` }
         case 'needs-photos': return { ...base, sub: ROOM_COPY.noPhotosButOn }

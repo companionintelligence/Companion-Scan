@@ -418,10 +418,18 @@ photo method (its `score` is the share of the scan's photographs that found thei
 because that method has no composite score and a made-up one would claim something nothing
 measured). A patch without a method is the wall match's.
 
-There is no Undo button. The check keeps the scan's placement from before
+The card has no Undo button. The check keeps the scan's placement from before
 (`moving.localToWorld` in the artifact), the sidecar keeps the capture's own
 calibration, and the Edit gizmo can move the scan back; running the check again
 afterwards proposes from where the scan now is.
+
+After Apply the editor counts the scan as saved where the patch put it, so it has
+no move to save or discard. A drag made while Apply was on its way stays, as a move
+of its own (`tests/unit/node/editor_saved_placements.test.ts`). The scan's Undo last
+save takes the patch back like any other; the card then reads **Undone** and says to
+run the check again, because the server takes one patch per job
+(`tests/unit/node/wp-15a-register-proposal.test.ts`,
+`tests/unit/node/wp-15a-register-proposal-card.test.ts`).
 
 The server holds that provenance to what the job proposed (`guardRegistrationPatch`):
 the job exists and proposed a move **by that method** for this scan; neither this scan nor

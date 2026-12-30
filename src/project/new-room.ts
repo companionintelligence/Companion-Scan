@@ -9,9 +9,11 @@
  *
  * Node-API-free (ADR 0002): the network comes in as an argument.
  */
+import { capturePlaceRequest } from '../shared/api-base.ts'
+import { captureDestination, destinationCurrent, placeOwnerHeaders } from '../shared/scan-destination.ts'
 import { isQueuedOffline } from '../shared/offline-queue.ts'
 import type { PlaceArea, Project } from '../world/types.ts'
-import { roomNamed } from '../ui/fp/room-name.ts'
+import { type PlaceRoom, roomNamed } from '../ui/fp/room-name.ts'
 import { browserFrameSyncEnv, fetchWithin, type FrameSyncEnv, readCreatedPlace } from './frame-sync.ts'
 import { putPlaceChange } from './place-write.ts'
 
@@ -56,6 +58,29 @@ export function withWaitingRooms(place: Project, waiting: readonly NewRoom[]): P
 }
 
 /**
+ * The waiting rooms of the place that go into another room of the same name when their scans are sent, by area id: a room
+ * of the place, or a waiting room listed before it. `place` is the phone's, with the waiting rooms in it or not. `listed`
+ * is the rooms to look in, the place's own by default: Place settings passes the ones the editor's panel lists, which
+ * leaves out a floor or a building nobody has scanned. When the scan is sent, `addRoomToPlace` answers with that other
+ * room and the scan is filed there, so the place doesn't get a second room of that name. Of two waiting rooms of one
+ * name, the first sent is added and the next is filed in it.
+ */
+export function waitingRoomsNamedTwice(place: Project, waiting: readonly NewRoom[], listed: readonly PlaceRoom[] = rooms(place)): Set<string> {
+  const owed = waiting.filter((room) => room.projectId === place.projectId).map((room) => room.area)
+  const ids = new Set(owed.map((area) => area.areaId))
+  const shown = new Set(listed.map((room) => room.areaId))
+  const into: PlaceRoom[] = listed.filter((room) => !ids.has(room.areaId))
+  const twice = new Set<string>()
+  for (const area of owed) {
+    // Several waiting scans can bring the one room. It is looked at once.
+    if (twice.has(area.areaId) || into.some((room) => room.areaId === area.areaId)) continue
+    if (roomNamed(into, area.name)) twice.add(area.areaId)
+    else if (shown.has(area.areaId)) into.push(area)
+  }
+  return twice
+}
+
+/**
  * The room a name saves into, with no request: the place's room of that name, else a waiting one, else a new one. `area` is
  * there when the place may not have the room yet, so the scan has to bring it.
  */
@@ -75,24 +100,33 @@ export function roomForSave(place: Project, name: string, waiting: readonly NewR
  * the id is the phone's, so a write whose reply was lost is found by the next ask. Never throws.
  */
 export async function addRoomToPlace(room: NewRoom, env: FrameSyncEnv = browserFrameSyncEnv()): Promise<RoomAnswer> {
+  const active = capturePlaceRequest()
+  const owner = env.bindOwner ? captureDestination() : null
+  const current = () => active() && (!owner || destinationCurrent(owner)) && (!env.current || env.current())
+  const stale = { kind: 'not-now', status: 0 } as const
+  if (!current()) return stale
   const url = env.url(`/projects/${encodeURIComponent(room.projectId)}`)
   const has = (place: Project): string | null =>
     rooms(place).find((area) => area.areaId === room.area.areaId)?.areaId ?? roomNamed(rooms(place), room.area.name)?.areaId ?? null
   try {
     const read = await fetchWithin(env, url, {})
+    if (!current()) return stale
     if (read.status === 404) return { kind: 'none' }
     if (!read.ok) return { kind: 'not-now', status: read.status }
     const place = await read.json() as Project
+    if (!current() || place.projectId !== room.projectId) return stale
     const there = has(place)
     if (there) return { kind: 'room', areaId: there }
     const response = await putPlaceChange((update) => fetchWithin(env, url, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', ...env.noQueue?.() },
+      headers: { 'Content-Type': 'application/json', ...env.noQueue?.(), ...placeOwnerHeaders(owner) },
+      redirect: 'error',
       body: JSON.stringify(update),
     }), place, (base) => (has(base) ? base : withRoom(base, room.area)))
-    if (!response || isQueuedOffline(response)) return { kind: 'not-now', status: 0 }
+    if (!current() || !response || isQueuedOffline(response)) return stale
     if (response.ok) {
       const saved = await readCreatedPlace(response)
+      if (!current()) return stale
       const added = saved.ok ? has(saved.place) : null
       return added ? { kind: 'room', areaId: added } : { kind: 'none' }
     }

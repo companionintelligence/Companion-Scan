@@ -31,7 +31,11 @@ A detected interpreter alone cannot establish that weights are ready.
    to refresh the stored Place GLB. The original upload is unchanged. The
    [signed-in test](../../tests/unit/server/scan_tags.test.ts) exercises both
    paths. Use the session [mask download](grounded-sam2.md#http-and-output)
-   for unplaced masks, per-image review and full-resolution silhouettes.
+   for unplaced masks, per-image review and full-resolution silhouettes. A
+   video or photos the server hasn't built yet has no GLB to tag. **Download
+   tagged GLB** and the located downloads wait until the server has made the
+   scan's GLB. A LingBot-Map cloud doesn't count, as it is a layer beside the
+   GLB ([editor test](../../tests/mock-editor-inventory.spec.ts)).
 4. For one object, use [Export one object (GLB)](object-mesh.md).
    Match `scene.extras.companionScan.objectId` to `observations3D[].meshInputId`
    even when the parent node was merged with a capture tag.
@@ -108,11 +112,56 @@ The test checks suppression on the same examples, not general species accuracy.
 | Capture to GLB and sidecar | Preserve label and fact sources, review, placement, rotation, box basis, normalized XYXY, timestamps, observation count and up to 16 recent observations. The server validates sidecar fields independently. | [GLB test](../../tests/unit/node/glb_provenance.test.ts), [sidecar test](../../tests/unit/server/sidecar_detections.test.ts) |
 | Image to 3D | Lift registered phone depth or reproject sensor depth with the sensor and colour cameras. Reject mixed tracking epochs, unsuitable scale modes, bad poses, changed inputs, sparse and discontinuous depth. A plain RGB mask stays in the session. | [Geometry tests](../../tests/unit/python/test_mask_geometry.py), [worker](../../scripts/mask_geometry.py) |
 | Association | A mask needs at least 24 samples and 50% sampling-adjusted depth coverage. Initial groups require a matching label, at least three shared 5 cm cells and 35% overlap of the smaller set with the group's first view. The 2nd and 98th percentiles bound visible surfaces. | [Geometry tests](../../tests/unit/python/test_mask_geometry.py) |
-| Adjacent objects | Flag a mask that spans two distinct same-label instances in another view for review. Reconcile two groups only if each has one possible partner, they share no image file, and two distinct photos from positions at least 5 cm apart each directly support every member. | [Geometry tests](../../tests/unit/python/test_mask_geometry.py), [worker](../../scripts/mask_geometry.py) |
+| Adjacent objects | Flag a mask that spans two distinct same-label instances in another view for review. By default, reconcile two groups only if each has one possible partner, they share no image file, and two distinct photos from positions at least 5 cm apart each directly support every member. | [Geometry tests](../../tests/unit/python/test_mask_geometry.py), [worker](../../scripts/mask_geometry.py) |
 | Splat boxes | A box and a measured surface more than 1 mm apart cannot link. A near miss within 1 cm still blocks a competing link. Only strong multi-view evidence can dismiss a more distant conflict in the same voxel. Shared point cells remain unassigned. | [Parallel panel and export tests](../../tests/unit/server/splat_mask_match.test.ts) |
 | Other producers | Accept existing panoptic placements. Solved positions require the declared transform back to scan space. Accept splat-detect boxes only on a current trained splat in the capture frame. Skip solver, mixed, unknown and SplatKit exports on this path. | [Frame tests](../../tests/unit/server/scan_tags.test.ts), [join](../../server/scan_tags.ts) |
 | Merge and edits | Join close observations to a unique matching label or original AI label within 8 cm. Replay edits on the export copy. Drop hidden and deleted nodes, preserve original positions on moves, and remove affected point assignments. | [World export tests](../../tests/unit/server/world_export.test.ts) |
 | Distribution | A viewer-authorized scan download and a regenerated Place file include evidence. Agent models rebuild their own allowlist. They keep transforms, labels, available units, candidate status and distinct supporting view counts. They omit the tag overlay geometry, raw evidence and session IDs. Photo and value switches remain independent. | [Route tests](../../tests/unit/server/scan_tags.test.ts), [agent tests](../../tests/unit/server/agent_mcp_model_export.test.ts) |
+
+## Optional matching across voxel boundaries
+
+Set `SCAN_MASK_SURFACE_ASSOCIATION=1` on the Scan server and restart it to
+enable the additional checks for new static mask jobs. Unset it and restart
+to restore the default. The [mask worker](../../scripts/grounded_sam2_worker.py),
+[local fusion](../../scripts/fuse_masks.py) and [indoor sampling](../../scripts/indoor_sampling.py)
+all use [the same association code](../../scripts/mask_geometry.py).
+[Geometry tests](../../tests/unit/python/test_mask_geometry.py) cover these rules.
+
+- Start in filename and mask-index order. A second grid shifted by 1 cm
+  can flag a mask covering two neighbors for review. It adds no votes.
+- For repeated tracks of the same label, require two photos at least 5 cm
+  apart that each support every member directly. Reject repeated image
+  digests and groups sharing a photo. When ordinary cell overlap falls short,
+  require at least three cells on each surface with samples within 1 cm of
+  the other. Credit shared cells and samples within 2.5 cm toward 35% coverage
+  of either view. Keep the original cells and vote counts for downstream use.
+- More than two repeated tracks can join together only with that same pair
+  of witnesses across the whole set. Otherwise keep only mutually unique
+  pairs. Two single sightings need 75% coverage within 1 cm in both directions.
+- An image-edge crop gets a separate reprojection check when its label has
+  just one established track (at least three photos) and no photo contains
+  two instances. The broader mask must have at least twice the area and
+  match projected depths within 2.5 cm, with contact on the retained
+  surface. Two clipped views need the same broader witness. One crop needs
+  two broader witnesses. Cameras must be at least 5 cm apart and photo
+  digests must be unique. Already attached crops cannot supply evidence.
+  Moving animals keep their separate single-frame path.
+- The [seed tests](../../tests/unit/server/mask_identity.test.ts) verify
+  that a new earlier photo or a changed mask index can preserve the same
+  scan's exported ID and mesh reference. The earlier result must belong to
+  the same scan, session and engine. Its first supporting photo, depth,
+  camera record, label, bounds and mask must survive in a unique match.
+  Splits, merges and changed evidence cannot transfer a seed. The new
+  result supplies every observation and measurement. Cross-visit identities
+  still require Place correspondence.
+
+The optional `trace` callback on `lift` receives local seed, comparison,
+split, witness, edge and result events. Treat filenames and labels as private.
+The [synthetic replay](../../tests/unit/python/test_virtual_mask_geometry.py)
+compares both settings with identical inputs. With the option enabled,
+it requires one group for each of 16 labels with exact poses and with
+recorded noise, retaining every accepted mask exactly once. These are
+fixture limits only.
 
 ## Check geometry without model downloads
 
@@ -170,6 +219,8 @@ and a fresh output path. [Dataset and attribution](grounded-sam2.md#real-capture
 The [preparer](../../scripts/eval-grounded-sam2.py) checks the checksum,
 uses the nearest recorded ground truth poses and registered depth, converts
 depth to millimetres and samples the cloud every fourth pixel on each axis.
+It saves the reference timestamps in `timing.json` for the
+[held-out RGB-D replay](visual-positioning.md#reproduce-the-cpu-check).
 It uses the Freiburg 1 pinhole calibration without lens distortion correction.
 The [test](../../tests/unit/server/scan_tags.test.ts) uploads the cloud, seven
 RGB-D pairs and poses, queues the worker, downloads both GLBs and checks
@@ -206,7 +257,8 @@ For a current metric, scan-frame, Y-up floor plan use **Download IFC4** or
 `GET /scans/<filename>.glb/floor-plan.ifc` with a signed-in session.
 The [route test](../../tests/unit/server/floor_plan_scene.test.ts) checks
 wall, space, door and window entities, openings, quantities and refusal of
-unitless plans. The [converter](../../scripts/floor_plan_ifc.py) assumes
+unitless plans. An IFC still being made when its scan is deleted is not sent:
+that request is answered `404` (same test). The [converter](../../scripts/floor_plan_ifc.py) assumes
 100 mm thick walls with unjoined ends and 40 mm panels. Verify every opening,
 height and quantity on site. This is a review model. It has no native Revit
 authoring, MEP inference or survey accuracy certification.

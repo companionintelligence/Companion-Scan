@@ -18,9 +18,10 @@ import {
   type AgentClient,
   type AgentSetup,
 } from '../../agents/agent-setup.ts'
-import { keysInForce, placeWorld, serverBase, type PlaceKey, type PlaceShare } from '../../project/share-model.ts'
+import { keysInForce, linkToken, placeWorld, serverBase, stoppedKeys, type PlaceKey, type PlaceShare } from '../../project/share-model.ts'
 import { apiBase } from '../../shared/api-base.ts'
 import { shareText } from '../../shared/share-text.ts'
+import { serverSignInOn } from '../../shared/sign-in-status.ts'
 import { clearCopyFallback } from '../copy-text.ts'
 import type { WorldMember, WorldProject } from '../../world/types.ts'
 import { backStack, type BackStack } from './back-stack.ts'
@@ -29,6 +30,7 @@ import { fpChip, fpChips, setChipSelected } from './chip.ts'
 import { confirmSheet } from './confirm.ts'
 import { copyAndSay } from './copy.ts'
 import { h, iconEl, uid } from './dom.ts'
+import { failureText } from './failure-text.ts'
 import { fpField, setFieldError } from './field.ts'
 import { fpCaution, fpDetailsCard, fpErrorCard } from './notices.ts'
 import { openPage, type PageHandle } from './page.ts'
@@ -50,10 +52,12 @@ import {
   keyNotMade,
   keysFor,
   keysFull,
+  keysNeedSignIn,
   keyWorks,
   noAnswer,
   ownerOnly,
   SHARE_COPY,
+  stoppedKey,
   turnedOff,
   turnOffKeyBody,
   turnOffKeyTitle,
@@ -81,12 +85,21 @@ export interface AskOptions {
 export function openAskPage(doc: Document, host: ShareHost, options: AskOptions = {}, stack: BackStack = backStack()): PageHandle {
   const { placeName, serverName } = host
   const now = options.now ?? (() => Date.now())
-  const world = encodeURIComponent(placeWorld(host.projectId))
+  // The world Share reads too: the editor names its own, which a Place opened by a link may have under another name.
+  const place = host.world ?? placeWorld(host.projectId)
+  const world = encodeURIComponent(place)
   // Only the web deployment can nominate a private listener. A native shell keeps its selected server.
   const testEndpoint = agentEndpoint(apiBase(), host.serverUrl)
 
   let share: PlaceShare | null = null
+  /** Whether the server has sign-in on, null until it says. With it off, nobody here is given the owner's link. */
+  let signInOn: boolean | null = null
   let members: readonly WorldMember[] = []
+  /**
+   * The Place the world is filed in, as its record says (null for none), or undefined until a record names one. The editor
+   * can open a world by its own name with no Place in the address, so `host.projectId` does not say it there.
+   */
+  let filedIn: string | null | undefined
   let key: MadeKey | null = null
   // Never reuse a regular or spatial key for the bridge, or send the bridge key to a different client.
   let bridgeKey: MadeKey | null = null
@@ -110,11 +123,13 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     ],
     back: { label: SHARE_COPY.share },
     className: 'fp-ask-page',
-    onClose: () => {
+    onClose: (reason) => {
       key = null
       bridgeKey = null
       clearCopyFallback()
-      options.onBack?.()
+      // Share opens again for a Back only. The editor clears its sheets when it goes to another Place, and Share for the
+      // Place left must not open over the next one.
+      if (reason === 'back') options.onBack?.()
     },
   }, stack)
   page.element.id = 'ask-page'
@@ -128,7 +143,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
   const privateMode = (): boolean => share?.agentPrivate === true
   const setup = (): AgentSetup => agentSetup(client, {
     url: endpoint(), key: client === 'chatgpt' ? AGENT_KEY_PLACEHOLDER : key?.token ?? AGENT_KEY_PLACEHOLDER,
-    place: placeWorld(host.projectId),
+    place,
   })
 
   // ── 1 Make a key ───────────────────────────────────────────────────────────
@@ -165,10 +180,23 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     const requested = bridge ? CHATGPT_GRANT.scope : privateMode() ? scope.select.value : undefined
     chips.forEach(chip => { chip.disabled = true })
     scope.select.disabled = true
-    const response = await host.request('POST', `/worlds/${world}/members`, {
-      label, days: bridge ? CHATGPT_GRANT.days : Number(lasts.select.value), ...(requested ? { scope: requested } : {}),
-    })
+    // A phone with sign-in off holds no credential of its own. The server makes a private key only for a caller that
+    // holds a role. The editor link's key is that role, as it is for Share's jobs (./share.ts, `queueJob`).
+    const body = { label, days: bridge ? CHATGPT_GRANT.days : Number(lasts.select.value), ...(requested ? { scope: requested } : {}) }
+    const ask = (credential: string): Promise<Response | null> =>
+      host.request('POST', `/worlds/${world}/members${credential ? `?token=${encodeURIComponent(credential)}` : ''}`, body)
+    const token = linkToken(share, 'editor')
+    let response = await ask(token)
+    // The owner turned that link off while this page was open: the server refuses the old key. The place is read again
+    // and the key asked for once more with the link in force now. Not once the page has closed: nobody would hold it.
+    if (token && response?.status === 403 && page.open) {
+      await readPlace()
+      const current = linkToken(share, 'editor')
+      if (current !== token && page.open) response = await ask(current)
+    }
     const made = response?.ok ? await response.json().catch(() => null) as { member?: WorldMember, token?: string } | null : null
+    const why = response?.status === 409 ? keysFull(placeName)
+      : await failureText(response?.status ?? 0, response ? keyNotMade(serverName) : cantReach(serverName))
     chips.forEach(chip => { chip.disabled = false })
     scope.select.disabled = bridge
     setButtonBusy(doc, makeButton, null)
@@ -178,8 +206,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
       return
     }
     if (!made?.member?.expiresAt || !made.token || !(Date.parse(made.member.expiresAt) > now())) {
-      const full = response?.status === 409
-      keyProblem.replaceChildren(resultLine(doc, full ? keysFull(placeName) : response ? keyNotMade(serverName) : cantReach(serverName), false))
+      keyProblem.replaceChildren(resultLine(doc, why, false))
       return
     }
     const created = { memberId: made.member.memberId, name: made.member.label ?? label, endsAt: Date.parse(made.member.expiresAt), token: made.token }
@@ -279,7 +306,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     result = null
     testResult.replaceChildren()
     setButtonBusy(doc, testButton, ASK_COPY.testing)
-    const answer = await testAgentKey(testEndpoint, tested.token, placeWorld(host.projectId))
+    const answer = await testAgentKey(testEndpoint, tested.token, place)
     setButtonBusy(doc, testButton, null)
     if (!page.open || key !== tested) return
     result = answer
@@ -288,12 +315,18 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
 
   // ── Keys for Home ──────────────────────────────────────────────────────────
   const isOwner = (): boolean => share?.role === 'owner'
+  /**
+   * The line under the keys, for anyone but the owner. With sign-in off a key made here carries the editor link's key
+   * and no account, so the server turns it off with that link too (server/world/world_members.ts, `revokeMember`). With
+   * sign-in on the page can't tell whether a key answers to an account or to the link, so the line stays the design's.
+   */
+  const keysLine = (): string => signInOn === false ? keysNeedSignIn(serverName, linkToken(share, 'editor') !== '') : ownerOnly(placeName)
   const turnOff = async (held: PlaceKey): Promise<void> => {
     const yes = await confirmSheet(doc, { title: turnOffKeyTitle(held.name), body: turnOffKeyBody(placeName), action: ASK_COPY.turnOff, keep: SHARE_COPY.keepOn }, stack)
     if (!yes) return
     const response = await host.request('POST', `/worlds/${world}/members/${encodeURIComponent(held.memberId)}/revoke`)
     if (!response?.ok) {
-      showToast(doc, { message: cantReach(serverName), kind: 'err' })
+      showToast(doc, { message: await failureText(response?.status ?? 0, cantReach(serverName)), kind: 'err' })
       return
     }
     showToast(doc, { message: turnedOff(held.name), kind: 'ok' })
@@ -342,28 +375,34 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
       resultLine(doc, result === 'works' ? keyWorks(placeName, serverName) : result === 'refused' ? ASK_COPY.refused : noAnswer(serverName), result === 'works'),
     ]))
     const keys = keysInForce(members, at)
-    keysPart.hidden = keys.length === 0 || steps.hidden
+    // A key whose account is no longer let in opens nothing. Nothing here would turn it off for good, so it is shown as
+    // stopped, with no Turn off.
+    const stopped = stoppedKeys(members, at)
+    keysPart.hidden = keys.length + stopped.length === 0 || steps.hidden
     keysPart.replaceChildren(
       h(doc, 'h2', 'fp-t-heading fp-h-section', {}, [keysFor(placeName)]),
-      fpList(doc, keys.map((held) => {
+      fpList(doc, [...keys.map((held) => {
         if (!isOwner()) return fpRow(doc, { title: held.name, trailing: { kind: 'value', text: endsWhen(held.endsAt, at) } })
         const off = fpButton(doc, { label: ASK_COPY.turnOff, kind: 'text', onClick: () => { void turnOff(held) } })
         off.setAttribute('aria-label', `${ASK_COPY.turnOff} ${held.name}`)
         return fpRow(doc, { title: held.name, secondary: endsWhen(held.endsAt, at), trailing: { kind: 'control', element: off } })
-      }), keysFor(placeName)),
-      ...(isOwner() ? [] : [h(doc, 'p', 'fp-t-secondary fp-ask-owner', {}, [ownerOnly(placeName)])]),
+      }), ...stopped.map((held) => fpRow(doc, { title: held.name, unavailable: stoppedKey(serverName) }))], keysFor(placeName)),
+      ...(isOwner() ? [] : [h(doc, 'p', 'fp-t-secondary fp-ask-owner', {}, [keysLine()])]),
     )
   }
 
   const showAccess = (answer: AgentAccess): void => {
     steps.hidden = answer !== 'on'
     access.hidden = answer === 'on'
-    if (answer === 'on' && privateMode() && host.projectId === 'proj-default') {
+    // As the server refuses a private key (POST /worlds/:slug/members): for a world in no named Place.
+    const unnamed = filedIn === undefined ? host.projectId === 'proj-default' : !filedIn || filedIn === 'proj-default'
+    if (answer === 'on' && privateMode() && unnamed) {
       steps.hidden = true
       access.hidden = false
       access.replaceChildren(fpErrorCard(doc, { message: 'Move the scan to a named Place before making a private key.', tone: 'neutral' }))
     } else if (answer === 'off') {
-      const card = fpDetailsCard(doc, { message: accessOff(serverName), details: '', words: { tryAgain: SHARE_COPY.tryAgain, details: ASK_COPY.details }, tone: 'neutral' })
+      // Whoever runs the server can turn access on while this page is open, so it can be asked again from here.
+      const card = fpDetailsCard(doc, { message: accessOff(serverName), details: '', words: { tryAgain: SHARE_COPY.tryAgain, details: ASK_COPY.details }, tryAgain: checkAgain, tone: 'neutral' })
       card.text.replaceChildren('The setting is ', h(doc, 'span', 'fp-ask-setting', {}, [ASK_COPY.setting]), '.')
       card.element.id = 'ask-off'
       access.replaceChildren(card.element)
@@ -374,22 +413,26 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     }
     draw()
   }
+  const checkAgain = (): void => {
+    access.replaceChildren(h(doc, 'span', 'fp-spin', { 'aria-hidden': 'true' }))
+    void open()
+  }
   const smallTryAgain = (): HTMLButtonElement => {
-    const button = fpButton(doc, { label: SHARE_COPY.tryAgain, onClick: () => {
-      access.replaceChildren(h(doc, 'span', 'fp-spin', { 'aria-hidden': 'true' }))
-      void open()
-    } })
+    const button = fpButton(doc, { label: SHARE_COPY.tryAgain, onClick: checkAgain })
     button.classList.add('is-small')
     return button
   }
 
   const readPlace = async (): Promise<void> => {
-    const [links, at] = await Promise.all([
+    const [links, at, signIn] = await Promise.all([
       host.request('GET', `/worlds/${world}/share`),
       host.request('GET', `/worlds/${world}`),
+      serverSignInOn(),
     ])
+    signInOn = signIn
     if (links?.ok) share = await links.json().catch(() => null) as PlaceShare | null
     const read = at?.ok ? await at.json().catch(() => null) as WorldProject | null : null
+    if (read && read.projectId !== undefined) filedIn = read.projectId
     // A key made while this was on its way is kept.
     if (read && Array.isArray(read.members)) members = key && !read.members.some((member) => member.memberId === key!.memberId) ? [...read.members, ...members.filter((member) => member.memberId === key!.memberId)] : read.members
   }

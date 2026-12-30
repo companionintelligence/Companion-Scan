@@ -113,6 +113,26 @@ test('.env.example documents the LingBot-Map frame cap, with the default the cod
   assert.equal(exampleValue(read('.env.example'), 'LINGBOT_MAP_MAX_FRAMES'), fallback)
 })
 
+test('every LingBot-Map checkpoint download the docs give is at one pinned commit, the one whose hashes lingbot-map.md lists', () => {
+  // A branch name such as main moves when upstream publishes. The worker unpickles the checkpoint.
+  const docs = { 'README.md': read('README.md'), 'docs/pipelines/lingbot-map.md': read('docs/pipelines/lingbot-map.md') }
+  const pins = new Set<string>()
+  for (const [file, text] of Object.entries(docs)) {
+    const commands = [...text.matchAll(/huggingface-cli download robbyant\/lingbot-map\b(?:[^\n]*\\\n)*[^\n]*/g)].map((m) => m[0])
+    assert.ok(commands.length > 0, `${file} no longer gives the download command this test reads`)
+    for (const command of commands) {
+      const revision = /--revision ([0-9a-f]{40})\b/.exec(command)?.[1]
+      assert.ok(revision, `${file}: ${command} names a commit with --revision`)
+      pins.add(revision)
+    }
+    for (const url of text.matchAll(/https:\/\/huggingface\.co\/robbyant\/lingbot-map\/resolve\/([^/\s`]+)\//g)) {
+      assert.match(url[1]!, /^[0-9a-f]{40}$/, `${file}: ${url[0]} is at a commit, not a branch`)
+      pins.add(url[1]!)
+    }
+  }
+  assert.equal(pins.size, 1, `one commit everywhere: ${[...pins].join(', ')}`)
+})
+
 test('.env.example lists every torch device the workers accept, for both device variables', () => {
   const lines = read('.env.example').split('\n')
   for (const name of ['LINGBOT_MAP_DEVICE', 'PANOPTIC_DEVICE']) {

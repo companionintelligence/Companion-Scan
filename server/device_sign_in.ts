@@ -36,13 +36,15 @@
  * claim), the address the request came from and the code, and connects nothing until both boxes are ticked: the
  * code is on a device I have with me, and I started this sign-in.
  *
- * That address, and the key of every per-address budget below, is the client's (DeviceSignInDeps.clientAddress): the
- * connection's own, or behind a proxy this server trusts, such as Vite on this machine, the address that proxy says it
- * forwarded for (server/forwarded.ts). A client that reaches this port directly cannot name another one.
+ * That address is the client's (DeviceSignInDeps.clientAddress): the connection's own, or behind a proxy this server
+ * trusts, such as Vite on this machine, the address that proxy says it forwarded for (server/forwarded.ts). A client that
+ * reaches this port directly cannot name another one. Every per-address budget below counts it by budgetKey
+ * (server/public_gate.ts), so an IPv6 client is counted by its /64, which one host can send from all of.
  */
 import type { Context, Hono } from 'hono'
 import type { SessionClaims } from './portal_auth.ts'
 import { readTextCapped } from './wp-a-body.ts'
+import { budgetKey } from './public_gate.ts'
 import { HitLimiter } from './wp-a-client-logs.ts'
 
 // ── Parameters ────────────────────────────────────────────────────────────────
@@ -79,9 +81,13 @@ const DEVICE_CODE_SHAPE = /^[A-Za-z0-9_-]{43}$/
 /** What the device says about itself is cut to this many characters before anyone sees it. */
 const DEVICE_TEXT_MAX = 64
 const MAX_BODY_BYTES = 4096
-/** New codes per client address. Charged on every request: there is no live credential to exempt. */
-const CODE_REQUESTS_PER_WINDOW = 20
-const CODE_REQUEST_WINDOW_MS = 10 * 60_000
+/**
+ * New codes per client address over a code's lifetime: a quarter of MAX_PENDING_CODES, so one address holds at most that
+ * many of the codes waiting and cannot turn every other device away. Charged on every request: there is no live
+ * credential to exempt.
+ */
+export const CODE_REQUESTS_PER_WINDOW = MAX_PENDING_CODES / 4
+const CODE_REQUEST_WINDOW_MS = DEVICE_CODE_TTL_MS
 /** Polls that name no live code, per address. A real poll names a live code and is never charged (see the handler). */
 const UNKNOWN_POLLS_PER_WINDOW = 60
 const UNKNOWN_POLL_WINDOW_MS = 60_000
@@ -232,8 +238,9 @@ export interface DeviceSignInDeps {
   /** This server's public origin for the request, the one the OIDC redirect URI uses (portal_auth.ts resolveBaseUrl). */
   baseUrl: (c: Context) => string
   /**
-   * The client's address: the budgets' key, and the address the approval page names. The connection's own, or from a
-   * proxy this server trusts, the one it forwarded for (forwarded.ts ForwardedView.clientAddress).
+   * The client's address: the address the approval page names, and through budgetKey (public_gate.ts) the budgets' key.
+   * The connection's own, or from a proxy this server trusts, the one it forwarded for (forwarded.ts
+   * ForwardedView.clientAddress).
    */
   clientAddress: (c: Context) => string
   /**
@@ -341,7 +348,7 @@ export function registerDeviceSignIn(app: Hono, deps: DeviceSignInDeps): void {
   app.post('/authenticate/device/code', async (c) => {
     noStore(c)
     const now = clock()
-    if (!codeLimiter.allow(deps.clientAddress(c), now)) {
+    if (!codeLimiter.allow(budgetKey(deps.clientAddress(c)), now)) {
       c.header('Retry-After', String(CODE_REQUEST_WINDOW_MS / 1000))
       return oauthError(c, 'temporarily_unavailable', 'Too many sign-in codes asked for. Wait a few minutes.', 429)
     }
@@ -396,7 +403,7 @@ export function registerDeviceSignIn(app: Hono, deps: DeviceSignInDeps): void {
     const deviceCode = params['device_code'] ?? ''
     const grant = DEVICE_CODE_SHAPE.test(deviceCode) ? grants.withHash(await hashDeviceCode(deviceCode)) : undefined
     if (!grant) {
-      if (!unknownPollLimiter.allow(deps.clientAddress(c), now)) {
+      if (!unknownPollLimiter.allow(budgetKey(deps.clientAddress(c)), now)) {
         c.header('Retry-After', String(UNKNOWN_POLL_WINDOW_MS / 1000))
         return oauthError(c, 'slow_down', 'Too many sign-in attempts. Wait a minute and start again.', 429)
       }
@@ -436,7 +443,7 @@ export function registerDeviceSignIn(app: Hono, deps: DeviceSignInDeps): void {
   //    back here with the code still in the address.
   app.get('/authenticate/device', async (c) => {
     const now = clock()
-    if (!pageLimiter.allow(deps.clientAddress(c), now)) {
+    if (!pageLimiter.allow(budgetKey(deps.clientAddress(c)), now)) {
       c.header('Retry-After', String(PAGE_WINDOW_MS / 1000))
       return page(c, 429, 'Too many tries', problemBody('Too many tries from here. Wait a few minutes and open the link again.'))
     }
@@ -461,7 +468,7 @@ export function registerDeviceSignIn(app: Hono, deps: DeviceSignInDeps): void {
   // 4. Approve or deny, from that page.
   app.post('/authenticate/device', async (c) => {
     const now = clock()
-    if (!pageLimiter.allow(deps.clientAddress(c), now)) {
+    if (!pageLimiter.allow(budgetKey(deps.clientAddress(c)), now)) {
       c.header('Retry-After', String(PAGE_WINDOW_MS / 1000))
       return page(c, 429, 'Too many tries', problemBody('Too many tries from here. Wait a few minutes and open the link again.'))
     }

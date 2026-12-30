@@ -45,8 +45,11 @@ test('source shape: the editor draws the cards with the job list, and hands them
   assert.match(viewer, /import \{ mountRegisterProposals, type RegisterProposals \} from '\.\/register-proposal'/)
   const render = viewer.slice(viewer.indexOf('function renderWorldPanel()'))
   assert.match(render.slice(0, render.indexOf('\n}\n')), /registerProposals \?\?= mountRegisterProposals\(registerProposalHost\)\n\s+registerProposals\.render\(\)/)
-  assert.match(viewer, /postPatch: \(body: Parameters<typeof postEditPatch>\[0\]\) => postEditPatch\(body\)/, 'Apply writes through the same save as the Edit gizmo')
+  assert.match(viewer, /postPatch: async \(body: Parameters<typeof postEditPatch>\[0\]\) => \{[\s\S]*?await postEditPatch\(body, undefined, true\)/, 'Apply requires the server to confirm the patch')
   assert.match(viewer, /moveScan: \(scanId: string, matrix: number\[\]\) => \{[\s\S]*?applyMatrix\(loaded\.root, matrix\)/)
+  // Apply saved the move: the editor counts the scan as saved there, so no strip says it is not and Discard has nothing to take
+  // back. A drag made while Apply was on its way stays on top of it (tests/unit/node/editor_saved_placements.test.ts).
+  assert.match(viewer, /moveScan: \(scanId: string, matrix: number\[\]\) => \{[\s\S]*?\n {4}stitch\?\.markSaved\(loaded\.root, matrix\)\n {4}updateTransformReadout\(\)/)
 })
 
 test('source shape: the Advanced queue can queue the job, and Prepare still does not queue it for the person', () => {
@@ -59,7 +62,7 @@ test('source shape: the Advanced queue can queue the job, and Prepare still does
 
 test('source shape: the server dispatches the job type, lists it for the jobs route and queues it when a scan joins a Place', () => {
   const server = read('server/main.ts')
-  assert.match(server, /if \(job\.type === 'place-register'\) \{\s+await _runPlaceRegisterJob\(slug, jobId\)\s+return\s+\}/)
+  assert.match(server, /if \(job\.type === 'place-register'\) \{\s+await _runPlaceRegisterJob\(slug, jobId, signal\)\s+return\s+\}/)
   // The jobs route takes the types the rules table starts by 'jobs-api' (server/world/job_request.ts).
   assert.match(read('server/world/job_request.ts'), /'place-register': \{ needsScan: true, startedBy: \['jobs-api', 'upload'\]/)
   assert.match(server, /parseJobRequest\(await jsonBody\(c\)\)/)

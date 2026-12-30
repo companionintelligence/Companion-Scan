@@ -29,6 +29,24 @@ test('the desktop app opens the editor, from a bundle of its own built without t
   assert.equal(path.resolve(here, '../src-tauri', config.build.frontendDist), path.resolve(here, '../dist'), 'desktop/dist, not the web build in dist/');
 });
 
+test('macOS explains local network access to the chosen Scan server when a phone uses the editor', async () => {
+  const info = await readFile(path.join(here, '../src-tauri/Info.plist'), 'utf8');
+  const reason = info.match(/<key>NSLocalNetworkUsageDescription<\/key>\s*<string>([^<]+)<\/string>/)?.[1];
+  assert.ok(reason, 'give the local network prompt a purpose');
+  assert.match(reason, /Scan server/i);
+  assert.match(reason, /phone/i);
+});
+
+test('the window is made by the app, which on macOS lets the editor save a file', async () => {
+  const main = (await readFile(path.join(here, '../src-tauri/src/main.rs'), 'utf8')).replace(/\/\/.*$/gm, '');
+  // Tauri makes a window it finds in the config before the app can give it a download handler, so the two go together:
+  // with one alone there would be no window, or two.
+  assert.equal(config.app.windows[0].create, false);
+  const made = main.slice(main.indexOf('WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?;'));
+  assert.match(made, /^WebviewWindowBuilder[^\n]+\n\s*#\[cfg\(target_os = "macos"\)\]\n\s*let window = window\.on_download\(\|_webview, _event\| true\);\n\s*window\.build\(\)\?;/);
+  assert.match(await readFile(path.join(here, '../src-tauri/Info.plist'), 'utf8'), /<key>NSDownloadsFolderUsageDescription<\/key>\s*<string>[^<]+<\/string>/);
+});
+
 test('the editor\'s style attributes run under the policy, and its font comes from the app', async () => {
   const csp = config.app.security.csp;
   // A nonce in style-src switches 'unsafe-inline' off, and with it every style attribute the pages use.
@@ -67,6 +85,16 @@ test('a build under the new name replaces an installed Companion Scan', () => {
   assert.deepEqual(config.bundle.linux.deb.replaces, ['companion-scan', 'scan-editor']);
   assert.deepEqual(config.bundle.linux.deb.conflicts, ['companion-scan', 'scan-editor']);
   assert.deepEqual(config.bundle.linux.rpm.obsoletes, ['companion-scan', 'scan-editor']);
+});
+
+test('both Linux launchers pass the sign-in URI to the editor as a single argument', async () => {
+  for (const kind of ['deb', 'rpm']) {
+    const template = config.bundle.linux[kind].desktopTemplate;
+    assert.ok(template, `${kind} needs a URI-aware launcher`);
+    const entry = await readFile(path.join(here, '../src-tauri', template), 'utf8');
+    assert.deepEqual(entry.match(/^Exec=.*$/gm), ['Exec={{exec}} %u']);
+    assert.deepEqual(entry.match(/^MimeType=.*$/gm), ['MimeType={{mime_type}}']);
+  }
 });
 
 const capabilities = JSON.parse(await readFile(path.join(here, '../src-tauri/capabilities/default.json'), 'utf8'));
@@ -161,5 +189,7 @@ test('the phone server is off until asked, speaks only TLS, and adds no sign-in 
   assert.doesNotMatch(mainRs, /phone_server::start\(|phone_server_start\(app/, 'nothing starts it at launch');
   assert.doesNotMatch(phoneRs, /Command::new\(/, 'it runs no program');
   assert.doesNotMatch(phoneRs, /AUTHORIZATION|header::COOKIE/, 'it adds no credential: a phone has only what its link gives it');
-  assert.match(phoneRs, /headers\.remove\(name\);\r?\n    }\r?\n    if websocket/, 'the phone\'s Origin and forwarding claims are dropped');
+  assert.match(phoneRs, /for name in \["origin"\]\.into_iter\(\)\.chain\(CALLER_FORWARDING\) \{\r?\n\s*headers\.remove\(name\);/, 'the phone\'s Origin and forwarding claims are dropped');
+  assert.match(phoneRs, /const CALLER_FORWARDING: \[&str; 5\] =\s*\["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port"\];/, 'every forwarding header a phone can send is among them');
+  assert.match(phoneRs, /set\("x-forwarded-for", &peer\.to_string\(\)\);/, 'the Scan server gets the address that connected here in their place');
 });

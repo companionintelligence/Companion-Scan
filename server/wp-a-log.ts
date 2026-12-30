@@ -8,6 +8,7 @@
  * query from every line it prints.
  */
 import { logger } from 'hono/logger'
+import type { WorldJob } from '../src/world/types.ts'
 
 /**
  * Remove the query string from one request log line:
@@ -73,18 +74,75 @@ export function pageUrlWithoutQuery(url: unknown): string | undefined {
  */
 const API_ROUTE_PREFIXES = ['/scans/', '/sessions/', '/worlds/', '/projects/', '/takes/', '/jobs/', '/authenticate/', '/api/mcp/models/', '/editor', '/viewer.html', '/scanner.html']
 
-/**
- * Text that is about to reach a client (an error reply, a job's error) with every server file path cut to its last
- * name: `No such file or directory (os error 2): readfile '/srv/scan/scans/a.glb'` becomes `…: readfile 'a.glb'`. A file
- * error names the path it failed on, and where this server keeps its files is no client's business (FN-118). The
- * detail stays in the server log, which is written before this is applied. A POSIX path is two or more segments after
- * a slash; a Windows path is a drive letter and a backslash. A link into this API is not a file and is left whole.
- */
+// A folder can have spaces (notably `/Users/First Last` and `C:\\Program Files`). Require a separator
+// immediately after its last word, so a following " or /sessions/..." stays a separate link.
+const PATH_WORD = /[^<>\s'"\x60\\/)\],;:]+/.source
+const PATH_FOLDER = String.raw`${PATH_WORD}(?: +${PATH_WORD})*[\\/]`
+// Require a folder for POSIX paths, so a single word like "/tmp" is left alone. Windows drive,
+// UNC, file: and dot-relative paths already have a distinctive prefix. Runners mix both separators.
+const PATH_ROOT = /(?:[A-Za-z]:[\\/]|\\\\|file:\/\/\/|\.\.?[\\/])/.source
+const SERVER_PATH = new RegExp(
+  String.raw`(^|[\s'"\x60(=:,\[])((?:/(?:${PATH_FOLDER})+|${PATH_ROOT}(?:${PATH_FOLDER})*)(${PATH_WORD}))`, 'g',
+)
+
+/** Keep the file name in a client-facing error or job note, and leave links into the API intact (FN-118). */
 export function withoutServerPaths(text: string): string {
-  return text
-    .replace(/(^|[\s'"`(=:,\[])((?:\/[^\s'"`/)\],;:]+){2,})/g, (whole, lead: string, path: string) =>
-      API_ROUTE_PREFIXES.some((prefix) => path.startsWith(prefix)) ? whole : `${lead}${path.split('/').pop()}`)
-    .replace(/(^|[\s'"`(=:,\[])([A-Za-z]:\\(?:[^\s'"`\\)\],;]+\\)*([^\s'"`\\)\],;]+))/g, (_whole, lead: string, _path: string, last: string) => `${lead}${last}`)
+  return text.replace(SERVER_PATH, (whole, lead: string, path: string, last: string) =>
+    // Preserve the Assist rule that a file URL never discloses even its basename.
+    path.startsWith('file:///') ? lead + '[url]' :
+      API_ROUTE_PREFIXES.some((prefix) => path.startsWith(prefix)) ? whole : lead + last)
+}
+
+/**
+ * The keys of a job artifact's metadata that hold words for a person: why the run was skipped or refused and what to do
+ * about it (`jobSkip` in src/shared/capture-review.ts reads the first three). Every other key holds what code reads
+ * back, such as a session id, a file name or a count, and is left as it is.
+ */
+const JOB_NOTE_KEYS: readonly string[] = ['skippedReason', 'reason', 'remediation', 'message', 'error']
+
+/** The parts of a job that `jobWithoutServerPaths` reads. */
+type JobWords = Pick<WorldJob, 'result' | 'error' | 'artifacts'>
+
+/**
+ * A job with `withoutServerPaths` applied to what it says to a person: its result, its error and the notes in its
+ * artifacts' metadata (JOB_NOTE_KEYS). A skip names where the server looked for its tool ("COLMAP binary not found on
+ * PATH or at /home/node/.local/micromamba/envs/colmap/bin/colmap"), a failure names the file it failed on, and a job is
+ * served to anyone who can read its world, a view link included (FN-118). `commitWorldJob` in server/main.ts applies it
+ * to every job it writes. GET /worlds/:slug/jobs and `redactWorldForCaller` apply it again to what they serve, for the
+ * jobs a server stored before it cut them. Artifact URLs and labels and the other metadata keys are left as they are.
+ * Returns the job itself when nothing in it names a path, else a copy: the job passed in is not changed.
+ */
+export function jobWithoutServerPaths<T extends JobWords>(job: T): T {
+  const words: Partial<JobWords> = {}
+  for (const key of ['result', 'error'] as const) {
+    const text = job[key]
+    if (typeof text !== 'string') continue
+    const cut = withoutServerPaths(text)
+    if (cut !== text) words[key] = cut
+  }
+  let notesCut = false
+  const artifacts = Array.isArray(job.artifacts)
+    ? job.artifacts.map((artifact) => {
+      const notes = artifact?.metadata && typeof artifact.metadata === 'object' ? cutNotes(artifact.metadata) : null
+      if (!notes) return artifact
+      notesCut = true
+      return { ...artifact, metadata: { ...artifact.metadata, ...notes } }
+    })
+    : job.artifacts
+  if (notesCut) words.artifacts = artifacts
+  return Object.keys(words).length > 0 ? { ...job, ...words } : job
+}
+
+/** The JOB_NOTE_KEYS of one artifact's metadata whose text names a server path, cut, or null when none does. */
+function cutNotes(metadata: Record<string, unknown>): Record<string, string> | null {
+  let notes: Record<string, string> | null = null
+  for (const key of JOB_NOTE_KEYS) {
+    const text = metadata[key]
+    if (typeof text !== 'string') continue
+    const cut = withoutServerPaths(text)
+    if (cut !== text) (notes ??= {})[key] = cut
+  }
+  return notes
 }
 
 /**

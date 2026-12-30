@@ -72,6 +72,8 @@ export function createFloorHandles(host: FloorHandlesHost): FloorHandles {
   ring.addEventListener('objectChange', tell)
   ring.addEventListener('dragging-changed', (event) => {
     gizmo.enabled = !event.value
+    // A turn snaps as the arrows do now. Snap dragging to sets the arrows, which can change while the handles are shown.
+    if (event.value) ring.setRotationSnap(gizmo.rotationSnap)
     dragging(event.value as boolean)
   })
   // Where an arrow crosses the ring both are under the pointer: the arrow has it.

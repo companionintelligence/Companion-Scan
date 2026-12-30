@@ -7,6 +7,9 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { thingIsUnsure } from '../../../src/ui/detection-facts.ts'
 import { editedDetection } from '../../../src/scene/store.ts'
 import type { WorldDetection } from '../../../src/spatial/resolver.ts'
@@ -55,11 +58,14 @@ test('the walk\'s words are the design\'s, its counts in the singular too', () =
   assert.equal(photosWaiting(3), '3 photos are still being read.')
   assert.equal(photosWaiting(1), '1 photo is still being read.')
   assert.equal(thingsOffline('beta-red'), 'Things get named when beta-red is back.')
+  assert.equal(thingsOffline('beta-red', true), 'Things get named once you sign in to beta-red again.')
   assert.equal(sendingTo('beta-red'), 'Sending to beta-red.')
   assert.equal(sendingBody('beta-red', 214), 'Sending photos to beta-red to build the room in 3D. 214 sent.')
   assert.equal(sendingStopped('beta-red'), 'Stopped. Photos already sent stay on beta-red until you delete them.')
   assert.equal(discardBody(14, 'beta-red'), 'The walk and its 14 things are deleted from this phone. Photos already sent for 3D stay on beta-red until you delete them in Settings.')
   assert.equal(discardBody(0, ''), 'The walk and its 0 things are deleted from this phone.', 'no server, so no photos were sent')
+  assert.equal(discardBody(1, '127.0.0.1', 'headset'), 'The walk and its 1 thing are deleted from this headset. Photos already sent for 3D stay on 127.0.0.1 until you delete them in Settings.')
+  assert.equal(discardBody(0, '', 'headset'), 'The walk and its 0 things are deleted from this headset.')
   assert.equal(addedToast('toy box'), 'Toy box added.')
   assert.equal(removedToast('Curtain'), 'Curtain removed.')
   assert.equal(notSureLine(0.54), 'Not sure (54%)')
@@ -67,6 +73,12 @@ test('the walk\'s words are the design\'s, its counts in the singular too', () =
   assert.equal(WALK_COPY.plate, 'Point at the thing and tap it.')
   assert.equal(WALK_COPY.pauseLine, 'Stops photos for naming and for 3D until you turn it off.')
   assert.equal(WALK_COPY.leaveBody, 'Save it as a room, or keep scanning.')
+})
+
+test('Discard scan names the headset on any headset Scan knows, not only on a PICO', () => {
+  const main = readFileSync(join(resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), 'src/main.ts'), 'utf8')
+  const ask = main.slice(main.indexOf('async function askDiscard(): Promise<void> {'), main.indexOf('async function discardScan('))
+  assert.match(ask, /body: discardBody\(walkDetections\(\)\.size, walkServerName\(\), headsetGuidance\(\) \? 'headset' : 'phone'\)/)
 })
 
 test('the question on an unsure find takes a or an, and a name in capitals keeps them', () => {
@@ -119,6 +131,36 @@ test('Things lists the finds, Check these and Spot not found, each newest first'
   assert.equal(groups.found[0]!.photo, null)
   const bubble = walkThingGroups([['rug', thing('rug', 3)], ['toy', thing('toy', 2)]], 0.6, new Set(['toy']))
   assert.equal(bubble.count, 1, 'a count bubble lists only its things')
+})
+
+/** A time of day on 28 December 2026, in milliseconds on the wall clock. */
+const at = (time: string): number => Date.parse(`2026-12-28T${time}Z`)
+
+test('Things lists newest found first, whether a photo found it or a person added it (#912)', () => {
+  // Lamp added by hand at 17:09:29, a photo 7 s later (15 s after the page opened, on the camera's clock) that found a
+  // counter, Vase added by hand at 17:09:53. A hand-added thing's captureTimestamp is the wall clock's, a photo's is not.
+  const byHand = { origin: 'user' as const, labelSource: 'user' as const }
+  const groups = walkThingGroups([
+    ['lamp', thing('Lamp', at('17:09:29'), { ...byHand, foundAt: at('17:09:29') })],
+    ['counter', thing('counter', 15_010, { foundAt: at('17:09:36') })],
+    ['sofa', thing('sofa', 15_010, { foundAt: at('17:09:36'), placement: 'fallback' })],
+    ['vase', thing('Vase', at('17:09:53'), { ...byHand, foundAt: at('17:09:53') })],
+  ], 0.6)
+  assert.deepEqual(groups.found.map((row) => row.key), ['vase', 'counter', 'lamp'], 'the counter was found after the lamp')
+  assert.deepEqual(groups.lost.map((row) => row.key), ['sofa'])
+})
+
+test('Things puts what an earlier build saved where it was: a photo\'s find with no time under the rest, by its own clock', () => {
+  // Records written before foundAt: a tag placed by hand has its time of day in captureTimestamp, a photo's find has
+  // the camera's clock there, which says nothing about the time of day.
+  const groups = walkThingGroups([
+    ['old-rug', thing('rug', 12_000)],
+    ['old-lamp', thing('Lamp', at('17:09:29'), { origin: 'user' })],
+    ['old-chair', thing('chair', 15_000)],
+    ['new-vase', thing('Vase', at('17:09:53'), { origin: 'user', foundAt: at('17:09:53') })],
+    ['new-counter', thing('counter', 3_000, { foundAt: at('17:10:20') })],
+  ], 0.6)
+  assert.deepEqual(groups.found.map((row) => row.key), ['new-counter', 'new-vase', 'old-lamp', 'old-chair', 'old-rug'])
 })
 
 test('What is it? suggests the tag menu\'s labels that start with what is typed, and files a menu label under its group', () => {
@@ -257,6 +299,29 @@ test('More\'s rows are the design\'s, in its order, with Room outline and Check 
   assert.deepEqual(all.rowTitles(fake(all.more.open().element)), [
     WALK_COPY.photos3d, WALK_COPY.pausePhotos, WALK_COPY.addThing, WALK_COPY.recordPerson, WALK_COPY.roomOutline, WALK_COPY.checkLinesUp, WALK_COPY.tips,
   ])
+})
+
+test('Share live is in More only in a build with the live stream on, and its switch starts, stops and follows the stream', () => {
+  assert.equal(fake(moreRig().more.open().element).querySelector('#share-live-btn'), null, 'the store build has no live stream')
+  let live = false
+  const asked: boolean[] = []
+  const rig = moreRig({ live: { on: () => live, set: (on) => { asked.push(on); live = on } } })
+  const dialog = fake(rig.more.open().element)
+  assert.deepEqual(rig.rowTitles(dialog), [WALK_COPY.photos3d, WALK_COPY.pausePhotos, WALK_COPY.addThing, WALK_COPY.shareLive, WALK_COPY.tips])
+  assert.match(dialog.textContent, /Shows this walk in the editor as you scan\./)
+  // The editor is reached through the Scan server: a phone app with none hides the row (.needs-server).
+  assert.ok(dialog.querySelectorAll('.needs-server').some((row) => row.textContent.includes(WALK_COPY.shareLive)))
+  const toggle = dialog.querySelector('#share-live-btn')!
+  assert.equal(toggle.getAttribute('aria-checked'), 'false')
+  toggle.click()
+  assert.deepEqual(asked, [true])
+  assert.equal(toggle.getAttribute('aria-checked'), 'true')
+  // Stopped without the switch (the camera's LIVE badge): the switch follows the stream.
+  live = false
+  rig.more.refresh()
+  assert.equal(toggle.getAttribute('aria-checked'), 'false')
+  toggle.click()
+  assert.deepEqual(asked, [true, true])
 })
 
 test('Photos for 3D\'s switch stays on the page with the sheet shut, follows the stream and says where photos go', () => {

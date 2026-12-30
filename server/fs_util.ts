@@ -4,7 +4,7 @@
  *
  * - `readBytes` returns a plain `Uint8Array`, as Deno's `readFile` did. `fs.readFile` returns a
  *   `Buffer`, whose `slice()` is a view rather than a copy, and which compares unequal to a
- *   `Uint8Array` of the same bytes.
+ *   `Uint8Array` of the same bytes. It also reads a file over 2 GiB, which `fs.readFile` refuses.
  * - `makeTempDir` makes a fresh directory under the system temp folder, or under `dir`, named
  *   `prefix` plus random characters.
  * - `isNotFound` and its siblings read an error's `code`. They stand for
@@ -23,9 +23,57 @@ function plainBytes(buffer: Buffer): Uint8Array<ArrayBuffer> {
     : new Uint8Array(buffer)
 }
 
-/** The file's bytes, as a plain `Uint8Array`. */
+/** Replace one artifact only after its complete contents have been written beside it. */
+export async function writeWhole(path: string, data: string | Uint8Array): Promise<void> {
+  const tmp = `${path}.${crypto.randomUUID()}.tmp`
+  try {
+    await fs.writeFile(tmp, data, { flag: 'wx', mode: 0o600 })
+    await fs.rename(tmp, path)
+  } finally {
+    await fs.rm(tmp, { force: true })
+  }
+}
+
+/** What `readAll` needs of a file: `FileHandle#read` at a position, which says how many bytes it read. */
+export interface ByteSource {
+  read(buffer: Uint8Array, offset: number, length: number, position: number): Promise<{ bytesRead: number }>
+}
+
+// FileHandle#read refuses more than 2147483647 bytes at once. The pieces are the size writeAll writes a scan in
+// (server/world/scan_store.ts).
+const READ_PIECE = 16 * 1024 * 1024
+
+/** Fills `bytes` from the start of the file, a piece at a time. The count read: fewer than asked when the file ends sooner. */
+export async function readAll(handle: ByteSource, bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
+  let offset = 0
+  while (offset < bytes.byteLength) {
+    signal?.throwIfAborted()
+    const { bytesRead } = await handle.read(bytes, offset, Math.min(bytes.byteLength - offset, READ_PIECE), offset)
+    if (bytesRead === 0) break
+    offset += bytesRead
+  }
+  return offset
+}
+
+/**
+ * The file's bytes, as a plain `Uint8Array`. `fs.readFile` refuses a file over 2 GiB (`ERR_FS_FILE_TOO_LARGE`), whatever
+ * memory there is. An upload limit (UPLOAD_MAX_SCAN_BYTES) can let a scan that big in, so such a file is read in pieces
+ * into one array instead.
+ */
 export async function readBytes(path: string | URL, options: { signal?: AbortSignal } = {}): Promise<Uint8Array<ArrayBuffer>> {
-  return plainBytes(await fs.readFile(path, options))
+  try {
+    return plainBytes(await fs.readFile(path, options))
+  } catch (error) {
+    if (errorCode(error) !== 'ERR_FS_FILE_TOO_LARGE') throw error
+  }
+  const file = await fs.open(path, 'r')
+  try {
+    const bytes = new Uint8Array((await file.stat()).size)
+    const read = await readAll(file, bytes, options.signal)
+    return read === bytes.byteLength ? bytes : bytes.slice(0, read)
+  } finally {
+    await file.close()
+  }
 }
 
 /** `readBytes`, blocking. */

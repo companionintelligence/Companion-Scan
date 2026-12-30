@@ -5,6 +5,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { readServerStages } from '../../../src/shared/server-capabilities.ts'
 import { SUGGEST_NEAREST_KEY } from '../../../src/shared/storage-keys.ts'
 import type { ProvisioningStatus } from '../../../src/inference/model-provisioning.ts'
@@ -23,14 +24,22 @@ import {
   waitingToSend,
 } from '../../../src/ui/fp/settings-copy.ts'
 import { memoryState, namingState, readSuggestNearest, saveSuggestNearest } from '../../../src/ui/fp/settings-screen.ts'
-import { asDocument, fake, FakeDocument, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
+import { asDocument, fake, FakeDocument, FakeEvent, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
 
 // ── The words ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('the Memory note promises no second try the server does not make', () => {
+  // A send that can't reach Memory fails once, and nothing sends it again when Memory answers.
+  assert.match(readFileSync(new URL('../../../server/memory_push.ts', import.meta.url), 'utf8'), /One attempt, whatever came of it/)
+  const words = memoryNotReachableText('beta-red')
+  assert.doesNotMatch(words, /waits|later|automatically/i)
+  assert.match(words, /Send again from Share/)
+})
 
 test('the design\'s words, with the server\'s name in them', () => {
   assert.equal(notAnsweringText('beta-red'), 'beta-red isn\'t answering.')
   assert.equal(namingNotWorkingText('beta-red'), 'beta-red can\'t name things right now. Scans still save. Things get named once it works again.')
-  assert.equal(memoryNotReachableText('beta-red'), 'beta-red can\'t reach your Memory right now. Sending to Memory waits until it can.')
+  assert.equal(memoryNotReachableText('beta-red'), 'beta-red can\'t reach your Memory right now. Sending won\'t work until it can. Send again from Share once Memory is back.')
   assert.equal(photosLine('beta-red'), 'Sends photos to beta-red while you walk, to build rooms in 3D.')
   assert.equal(scansOnPhone(1), 'Scans on this phone (1)')
   assert.equal(waitingToSend('beta-red'), 'Waiting to send to beta-red')
@@ -144,7 +153,7 @@ const VIEW: SettingsView = {
   memory: 'connected',
   photos: true,
   waiting: 0,
-  location: { suggestNearest: false, lookUp: false },
+  location: { suggestNearest: false, lookUp: false, lookup: null },
   theme: 'system',
   version: '0.2.2',
   naming: null,
@@ -228,6 +237,22 @@ test('A31: Your server with its state, then Account, Memory and Photos for 3D, t
   assert.deepEqual(calls.at(-1), 'accountDeletion')
 })
 
+test('a server behind a login that wants a sign-in says so with Sign in, on Settings and on its own page', () => {
+  const doc = pageWithHistory()
+  const { calls, handlers: h } = handlers()
+  openSettings(asDocument(doc), { ...VIEW, server: { ...SERVER, state: 'sign-in', naming: null }, memory: null }, h)
+  const server = top(doc).querySelector('.fp-set-server')!
+  assert.equal(server.querySelector('.fp-pill'), null)
+  assert.equal(text(server.querySelector('.fp-row-note')), 'beta-red asks you to sign in again.')
+  assert.equal(rowTitled(top(doc), 'Try again'), undefined, 'asking again changes nothing')
+  rowTitled(top(doc), 'Sign in')!.click()
+  assert.deepEqual(calls, ['signIn'])
+  server.click()
+  assert.equal(text(top(doc).querySelector('.fp-set-problem')), 'beta-red asks you to sign in again.')
+  top(doc).querySelectorAll('button').find((button) => text(button) === 'Sign in')!.click()
+  assert.deepEqual(calls, ['signIn', 'signIn'])
+})
+
 test('the server\'s other states: not answering with Try again, Not working and No server yet', () => {
   const doc = pageWithHistory()
   const { calls, handlers: h } = handlers()
@@ -282,7 +307,7 @@ test('Memory not reachable takes a warning pill and says what waits; a waiting s
   const page = top(doc)
   const memory = page.querySelector('.fp-set-memory')!
   assert.ok(memory.querySelector('.fp-pill')?.classList.contains('is-warning'))
-  assert.equal(text(memory.querySelector('.fp-row-note')), 'beta-red can\'t reach your Memory right now. Sending to Memory waits until it can.')
+  assert.equal(text(memory.querySelector('.fp-row-note')), 'beta-red can\'t reach your Memory right now. Sending won\'t work until it can. Send again from Share once Memory is back.')
   assert.equal(rowTitled(page, 'Account'), undefined, 'no account on a server with sign-in off')
   assert.ok(rowTitled(page, 'Manage or delete account'), 'management is still available without server sign-in')
   const waiting = rowTitled(page, 'Scans on this phone (2)')!
@@ -305,6 +330,49 @@ test('Photos for 3D\'s switch says what it does and keeps focus when the page is
   toggle = top(doc).querySelector('[role="switch"]')!
   assert.equal(toggle.getAttribute('aria-checked'), 'true')
   assert.equal(doc.activeElement, toggle, 'the new switch has focus')
+})
+
+test('the arrow keys on Appearance and Where things get named keep the focus on the choice as the page is drawn again', () => {
+  const doc = pageWithHistory()
+  const { calls, handlers: h } = handlers()
+  let view: SettingsView = { ...VIEW, naming: { where: 'server', device: true } }
+  // As the screen does (settings-screen.ts): each choice is saved and the page drawn again at once.
+  const settings = openSettings(asDocument(doc), view, {
+    ...h,
+    setTheme: (theme) => { h.setTheme(theme); view = { ...view, theme }; settings.update(view) },
+    setNaming: (where) => { h.setNaming(where); view = { ...view, naming: { ...view.naming!, where } }; settings.update(view) },
+  })
+  const press = (key: string) => {
+    ;(doc.activeElement as FakeElement).dispatchEvent(new FakeEvent('keydown', { bubbles: true, key }))
+    doc.refocusIfGone()
+  }
+  /** What has the focus: the page itself, a control drawn over and gone, or a radio on the page and whether it is chosen. */
+  const focus = () => {
+    const active = doc.activeElement as FakeElement
+    if (active === doc.body) return 'the page'
+    if (!active.isConnected) return 'a control that is gone'
+    return `${active.getAttribute('role')}: ${text(active)}${active.getAttribute('aria-checked') === 'true' ? ', chosen' : ''}`
+  }
+
+  rowTitled(top(doc), 'Appearance')!.click()
+  top(doc).querySelectorAll('[role="radio"]')[0]!.focus()
+  press('ArrowRight')
+  assert.equal(focus(), 'radio: Light, chosen', 'the page drawn again has Light focused')
+  press('ArrowRight')
+  assert.equal(focus(), 'radio: Dark, chosen', 'a second press goes on to Dark')
+  press('ArrowRight')
+  assert.equal(focus(), 'radio: Match phone, chosen', 'and wraps')
+  top(doc).querySelectorAll('[role="radio"]')[1]!.click()
+  assert.equal(focus(), 'radio: Light, chosen', 'a tap keeps it there too')
+  ;(top(doc).querySelector('.fp-topbar button') as FakeElement).click()
+
+  rowTitled(top(doc), 'Where things get named')!.click()
+  top(doc).querySelectorAll('[role="radio"]')[0]!.focus()
+  press('ArrowRight')
+  assert.equal(focus(), 'radio: On this device, chosen')
+  press('ArrowLeft')
+  assert.equal(focus(), 'radio: On beta-red, chosen')
+  assert.deepEqual(calls, ['setTheme:light', 'setTheme:dark', 'setTheme:system', 'setTheme:light', 'setNaming:device', 'setNaming:server'])
 })
 
 test('Your server: host, state, naming, what it makes, Change server in an app and Details closed', () => {
@@ -391,7 +459,11 @@ test('Scan environment shows on the phone server path, reflects the selection an
 test('Location, Appearance and Where things get named write what is chosen', () => {
   const doc = pageWithHistory()
   const { calls, handlers: h } = handlers()
-  openSettings(asDocument(doc), { ...VIEW, naming: { where: 'server', device: false } }, h)
+  openSettings(asDocument(doc), {
+    ...VIEW,
+    naming: { where: 'server', device: false },
+    location: { suggestNearest: false, lookUp: false, lookup: { provider: 'opencage', via: 'companion-hub' } },
+  }, h)
   assert.equal(text(rowTitled(top(doc), 'Where things get named')?.querySelector('.fp-row-value')), 'On beta-red')
   rowTitled(top(doc), 'Location')!.click()
   let page = top(doc)
@@ -400,8 +472,8 @@ test('Location, Appearance and Where things get named write what is chosen', () 
     ['Suggest the nearest place', 'false'],
     ['Look up street addresses', 'false'],
   ])
-  assert.match(text(page), /Uses this phone's location when you add or switch places\./)
-  assert.match(text(page), /Sends an address you type to OpenStreetMap to find it on the map\./)
+  assert.match(text(page), /When Scan knows where this phone is, a new place is saved there\./)
+  assert.match(text(page), /Your Scan server sends a scan's position, rounded to about 11 m, to OpenCage through Companion's cloud, to name the street\./)
   switches[0]!.click()
   switches[1]!.click()
   ;(doc.body.querySelectorAll('.fp-page').at(-1)!.querySelector('.fp-topbar button') as FakeElement).click()
@@ -419,6 +491,16 @@ test('Location, Appearance and Where things get named write what is chosen', () 
   assert.deepEqual(where.map(text), ['On beta-red', 'On this device'])
   assert.equal(where[1]!.getAttribute('aria-disabled'), 'true', 'no on-device naming on this browser')
   assert.deepEqual(calls, ['setSuggestNearest:true', 'setLookUp:true', 'setTheme:light'])
+})
+
+test('Location has no address switch when the Scan server has no address lookup', () => {
+  const doc = pageWithHistory()
+  const { handlers: h } = handlers()
+  openSettings(asDocument(doc), { ...VIEW, location: { suggestNearest: true, lookUp: true, lookup: null } }, h)
+  rowTitled(top(doc), 'Location')!.click()
+  const page = top(doc)
+  assert.deepEqual(page.querySelectorAll('[role="switch"]').map((element) => element.getAttribute('aria-label')), ['Suggest the nearest place'])
+  assert.doesNotMatch(text(page), /street/)
 })
 
 const GB = 1024 ** 3

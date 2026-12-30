@@ -322,6 +322,20 @@ test('what a person named or made is not doubted again, and a guessed place is c
   assert.equal(healthObject({ ...item, origin: 'user' }, scan(), undefined).reviewed, true)
 })
 
+test('a guessed place a person moved it from is theirs, so it is no longer a thing to check', () => {
+  const item = { id: 'a', scanId: 's1', label: 'chair', userLabel: null, position: { x: 0, y: 0, z: 0 }, confidence: 0.9 }
+  const moved = healthObject({ ...item, moved: true }, scan(), 'fallback')
+  assert.equal(moved.guessed, false)
+  assert.deepEqual(objectFindings(moved, {}), [])
+  assert.deepEqual(objectFindings(healthObject(item, scan(), 'fallback'), {}).map((f) => f.code), ['object-position-guessed'])
+})
+
+test('the lines a thing\'s page shows say remove, the word on its own button', () => {
+  const lines = objectFindings({ key: 'a', label: 'chair', scanId: 's1', position: { x: 0, y: 0, z: 0 }, confidence: 0.5 }, { duplicate: true })
+    .map((f) => f.suggestion)
+  assert.deepEqual(lines, ['It looks like another entry. If both are the same thing, remove one.', 'The model was unsure. Keep it, rename it or remove it.'])
+})
+
 test('only a box the runtime measured is compared, and two that share their space are one object', () => {
   const item = (id: string, x: number) => ({ id, scanId: 's1', label: 'table', userLabel: null, position: { x, y: 0.4, z: 0 }, confidence: 0.9 })
   // A table two metres long, listed twice with middles one metre apart: too far for the distance rule.
@@ -347,7 +361,8 @@ test('viewer.ts fills the checklist from these rules, with each scan\'s own load
   assert.match(source, /box = \{ min: bounds\.min, max: bounds\.max, outline \}/)
   // A Thing moved in one scan moves its boxes in the others after the list is redrawn, so the checklist is redone.
   assert.match(source, /standMovedThings\(loaded\.root, loaded\.manifest, edits, thing\.thingId\)\n.*\n\s*scheduleScanHealth\(\)/)
-  assert.match(source, /return healthObject\(item, scans\.get\(item\.scanId\), node\?\.userData\['placement'\], box\)/)
+  // A person's move of it makes its place theirs (editor_thing_doubts.test.ts reads movedByHand).
+  assert.match(source, /return healthObject\(\{ \.\.\.item, moved: movedByHand\(item, edits\) \}, scans\.get\(item\.scanId\), node\?\.userData\['placement'\], box\)/)
   // A unit problem cannot be mended by Fix size, so it offers the same new scan as a capture problem.
   assert.match(source, /\(row\.id === 'capture' \|\| row\.id === 'photos' \|\| row\.id === 'scale'\) && row\.state !== 'unknown'\) \{\n\s*return \{ label: 'Scan again'/)
   // A loading Place asks for a redraw hundreds of times, and each one works through every scan and object.

@@ -621,3 +621,37 @@ test('a Quest mesh cut stays in plan coordinates and declines a different tracki
   mesh.epoch++
   assertEquals(draw().section, undefined)
 })
+
+test('an IFC still being made when its scan is deleted is not sent: the deletion answered first', {
+  skip: process.platform === 'win32' && 'needs a shell script as the IFC interpreter',
+}, async () => {
+  const base = '1700000000002_ifc'
+  let root = ''
+  const env: Record<string, string> = { FLOORPLAN_AUTO: '0' }
+  const server = await startServer(env, async (dirs) => {
+    root = dirs.root
+    // Stands in for the IFC worker: it says it has started, waits to be let go, then writes its file as the worker does.
+    const worker = `${root}/slow-ifc.sh`
+    await fs.writeFile(worker, `#!/bin/sh\ntouch '${root}/started'\nwhile [ ! -e '${root}/go' ]; do sleep 0.05; done\nprintf 'ISO-10303-21;' > "$3"\n`)
+    await fs.chmod(worker, 0o755)
+    env.SCAN_TAGS_PYTHON = worker
+    await fs.writeFile(`${dirs.scansDir}/${base}.glb`, glb())
+    await fs.writeFile(`${dirs.scansDir}/${base}.floor-plan.json`, JSON.stringify(buildScenePlan(scenePlanSource(roomSidecar())!)))
+  })
+  try {
+    const pending = server.get(`/scans/${base}.glb/floor-plan.ifc`)
+    pending.catch(() => {})
+    for (let tries = 0; !(await fs.access(`${root}/started`).then(() => true, () => false)); tries++) {
+      assert(tries < 400, `the IFC worker never started: ${server.log()}`)
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    const deleted = await server.request('DELETE', `/scans/${base}.glb`)
+    assertEquals(deleted.status, 200, deleted.text)
+    await fs.writeFile(`${root}/go`, '')
+    const reply = await pending
+    assertEquals([reply.status, reply.json()], [404, { error: 'Scan unavailable' }], 'the IFC made before the deletion stays unsent')
+  } finally {
+    await fs.writeFile(`${root}/go`, '').catch(() => {})
+    await server.stop()
+  }
+})

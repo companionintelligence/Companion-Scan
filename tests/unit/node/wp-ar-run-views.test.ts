@@ -289,6 +289,26 @@ test('marks: one whose object left the run is gone on the next frame, before any
   assert.deepEqual(marksOf(), [], 'a frame no longer places it')
 })
 
+test('marks: the names go to the things found last by the wall clock, a photo\'s finds before the room setup\'s older object (#912)', async () => {
+  install(OVERLAY_IDS)
+  const store = new DetectionStore()
+  const overlay = new AROverlay(store, false, provider as never)
+  store.startArRun('run-A')
+  // The room setup gave a table at 17:09:29 (Date.now()), and a photo 7 s later found three things. The photo's
+  // captureTimestamp is the camera's clock, 15 s after the page opened; its foundAt is the time of day.
+  const setupAt = Date.parse('2026-12-28T17:09:29Z')
+  const table = { ...found('table', 0, -2), worldPos: { x: 0, y: -0.75, z: -2 }, origin: 'scene', labelSource: 'scene', captureTimestamp: setupAt, foundAt: setupAt } as WorldDetection
+  const photo = (label: string, y: number): WorldDetection =>
+    ({ ...found(label, 0, -2), worldPos: { x: 0, y, z: -2 }, captureTimestamp: 15_010, foundAt: setupAt + 7_000 }) as WorldDetection
+  await store.upsert(new Map([
+    ['table', table], ['sofa', photo('sofa', -0.25)], ['lamp', photo('lamp', 0.25)], ['plant', photo('plant', 0.75)],
+  ]), new Map())
+  overlay.tick(camera())
+  const named = marksOf().filter((mark) => mark.children.some((child) => child.className.split(' ').includes('fp-ar-name')))
+  assert.equal(marksOf().length, 4, 'all four are in view')
+  assert.deepEqual(named.map((mark) => mark.dataset['key']).sort(), ['lamp', 'plant', 'sofa'], 'three names, the newest three')
+})
+
 // ── The side panel ─────────────────────────────────────────────────────────────────────────────────
 
 function mountPanel(store: Store, onScanReset?: (count: number) => void): InstanceType<typeof SidePanel> {
@@ -310,7 +330,7 @@ test('panel: after a reload it counts and lists nothing, says where the earlier 
 
   assert.equal(badge(), '', 'the badge counts this run\'s objects, and there are none')
   assert.match(listText(), /No objects yet/)
-  assert.match(listText(), /1 object from an earlier run is in History, not shown here\./)
+  assert.match(listText(), /1 object from an earlier run is in Past scans, not shown here\./)
   assert.doesNotMatch(listText(), /sofa/, 'the earlier run\'s object is not listed')
   assert.equal(registry.get('panel-export-glb-btn')?.disabled, true, 'there is nothing of this run to export')
   assert.equal(registry.get('panel-export-hint')?.hidden, false, 'and the panel says why')
@@ -331,7 +351,7 @@ test('panel: an object this run finds is listed and counted, and the earlier run
   assert.equal(badge(), '2')
   store.startArRun('run-C')
   assert.equal(badge(), '', 'a new run empties the view at once')
-  assert.match(listText(), /3 objects from an earlier run are in History, not shown here\./, 'the sofa, the lamp and the desk: all of them are an earlier run\'s now')
+  assert.match(listText(), /3 objects from an earlier run are in Past scans, not shown here\./, 'the sofa, the lamp and the desk: all of them are an earlier run\'s now')
 })
 
 test('panel: opening it recounts the badge from the run, so a stale value cannot survive it after a reload', async () => {

@@ -94,10 +94,11 @@ test.describe('Floor plan: served files, the jobs API, and the editor\'s Floor p
   })
 
   test('the jobs API queues a floor-plan job', async ({ request }) => {
-    // A scan id no world holds: the job is accepted and then fails by name, so it never runs against the fixture scan,
-    // whose session has no LingBot-Map cloud (a run would replace the fixture's plan with a skip).
+    // No scan: the job is accepted and then fails by name, so it never runs against the fixture scan, whose session has no
+    // LingBot-Map cloud (a run would replace the fixture's plan with a skip). A scan id no world holds is refused with a
+    // 404 before anything is queued (tests/unit/server/job_request_bounds.test.ts).
     const resp = await request.post(apiPath('/worlds/default/jobs'), {
-      data: { type: 'floor-plan', scanId: 'scan-does-not-exist' },
+      data: { type: 'floor-plan' },
     })
     expect(resp.status()).toBe(202)
     const job = await resp.json() as { type?: string; status?: string }

@@ -103,4 +103,29 @@ class ScanConsentTest {
         assertEquals("Not now", ScanConsent.DECLINE)
         assertTrue(ScanConsent.WORDS.details.any { it.contains("only to your Scan server") })
     }
+
+    @Test
+    fun aYesToPinchedObjectsIsItsOwnAndForgettingAllAsksAgain() {
+        val pinched = MemoryStore()
+        val identify = ScanConsent(pinched, ScanConsent.IDENTIFY_VERSION) { now }
+        consent.grant(server, "ada@example.org")
+        assertFalse("the walk's yes is not a yes to pinched objects", identify.isGranted(server, "ada@example.org"))
+        identify.grant(server, "ada@example.org")
+        assertTrue(identify.isGranted(server, "ada@example.org"))
+        assertFalse("a yes to older words is not a yes to new ones",
+            ScanConsent(pinched, ScanConsent.IDENTIFY_VERSION + 1) { now }.isGranted(server, "ada@example.org"))
+        identify.forgetAll()
+        assertFalse(identify.isGranted(server, "ada@example.org"))
+        assertTrue("the walk's own record is apart", consent.isGranted(server, "ada@example.org"))
+    }
+
+    @Test
+    fun thePinchedObjectWordsSayTheServersModelMayBeElsewhereAndOlderYesesAreAskedAgain() {
+        assertTrue(ScanConsent.IDENTIFY_WORDS.line.contains("vision model it is set up to use, which may be on another computer"))
+        assertTrue(ControlPanel.IDENTIFY_HINT.contains("may be on another computer"))
+        val pinched = MemoryStore()
+        ScanConsent(pinched, 1) { now }.grant(server, "ada@example.org")
+        assertFalse("a yes to version 1's words",
+            ScanConsent(pinched, ScanConsent.IDENTIFY_VERSION) { now }.isGranted(server, "ada@example.org"))
+    }
 }

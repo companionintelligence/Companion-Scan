@@ -81,7 +81,7 @@ export async function fetchPerson4DManifest(
   const base = scanArtifactBaseOf(scanFilename)
   try {
     const res = await fetch(resolveUrl(`/scans/${encodeURIComponent(`${base}.4d-capture.manifest.json`)}`))
-    if (!res.ok) return null
+    if (!res.ok || res.status === 204) return null
     const manifest = await res.json() as Person4DManifest
     // Only a completed run has a sequence to play. A skipped one (no GPU host
     // configured) is a perfectly normal state and simply has no layer.

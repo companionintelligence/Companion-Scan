@@ -4,8 +4,9 @@
  * the person will get from this answer.
  *
  * The server builds 3D when one of the report's reconstruction stages is ready, can't when the report lists none ready
- * and the answer is unknown when the request fails or the report is missing. It is read once per server and kept for
- * the page's life (the session): the report does not change while someone reads one screen.
+ * and the answer is unknown when the request fails or the report is missing. A report the server gave is read once per
+ * server and kept for the page's life (the session): the report does not change while someone reads one screen. A failed
+ * request is not kept, so a server that was down when the page opened is read by the next screen that asks.
  */
 import { apiBase, apiCredentials, resolveApiUrl } from './api-base.ts'
 
@@ -74,9 +75,24 @@ export function readServerStages(report: unknown): ServerStages | null {
   }
 }
 
+/**
+ * Whether the server can write a floor plan as IFC4: its scan-tags interpreter was found. Without it
+ * server/floor_plan_ifc.ts answers 503 and a browser saves nothing. null when the report doesn't say.
+ */
+export function readIfcExport(report: unknown): boolean | null {
+  const tools = (report as { tools?: unknown } | null)?.tools
+  if (!Array.isArray(tools)) return null
+  const tool = (tools as unknown[]).find((entry) => (entry as { id?: unknown } | null)?.id === 'scan-tags-python')
+  const found = (tool as { found?: unknown } | undefined)?.found
+  return typeof found === 'boolean' ? found : null
+}
+
 const reports = new Map<string, Promise<unknown>>()
 
-/** The report from the server at `base`, once for the page's life; null when the request failed. */
+/**
+ * The report from the server at `base`, once for the page's life; null when the request failed. Callers that ask while
+ * a request is out share it. A failed one is forgotten once it ends, so the next caller asks again.
+ */
 export function serverReport(base: string, fetchFn: typeof fetch = (...args) => fetch(...args)): Promise<unknown> {
   const kept = reports.get(base)
   if (kept) return kept
@@ -95,12 +111,15 @@ export function serverReport(base: string, fetchFn: typeof fetch = (...args) => 
     }
   })()
   reports.set(base, report)
+  void report.then((answer) => {
+    if (answer === null && reports.get(base) === report) reports.delete(base)
+  })
   return report
 }
 
 /**
  * Asks the server at `origin` (the one in use when empty) whether it builds 3D, once for the page's life. A failed
- * request answers `unknown` and is kept too: the screen it is for reads it once.
+ * request answers `unknown` and the next call asks again.
  */
 export async function serverBuilds3d(origin = '', fetchFn: typeof fetch = (...args) => fetch(...args)): Promise<Builds3d> {
   const report = await serverReport(origin || apiBase(), fetchFn)
@@ -110,6 +129,27 @@ export async function serverBuilds3d(origin = '', fetchFn: typeof fetch = (...ar
 /** What the server at `origin` (the one in use when empty) makes, from the same report; null without one. */
 export async function serverStages(origin = '', fetchFn: typeof fetch = (...args) => fetch(...args)): Promise<ServerStages | null> {
   return readServerStages(await serverReport(origin || apiBase(), fetchFn))
+}
+
+/**
+ * Where the server's address lookups go (`addressLookup` in its report, server/gis/scan_address.ts): OpenCage through the
+ * Hub it runs on, or OpenCage directly with its own key. The phone's address question names it (src/geo/geocode-consent.ts).
+ */
+export interface AddressLookup {
+  provider: 'opencage'
+  via: 'companion-hub' | 'direct'
+}
+
+/** Reads a report's `addressLookup`: null when the server has none, a report from before wave 32, or no report. */
+export function readAddressLookup(report: unknown): AddressLookup | null {
+  const value = (report as { addressLookup?: unknown } | null)?.addressLookup as { provider?: unknown; via?: unknown } | null | undefined
+  if (value?.provider !== 'opencage') return null
+  return value.via === 'companion-hub' || value.via === 'direct' ? { provider: 'opencage', via: value.via } : null
+}
+
+/** The server's address lookup, or null when it has none or did not answer. */
+export async function serverAddressLookup(origin = '', fetchFn: typeof fetch = (...args) => fetch(...args)): Promise<AddressLookup | null> {
+  return readAddressLookup(await serverReport(origin || apiBase(), fetchFn))
 }
 
 /** Optional per-client limit for photo recognition. Older and unavailable servers keep the serial path. */

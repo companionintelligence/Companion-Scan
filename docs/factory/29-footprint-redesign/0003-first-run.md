@@ -35,7 +35,8 @@ for a phone that hasn't finished onboarding.
   is shown on a sheet with its full host before anything connects. A02b is today's "Sign in at <host> instead".
 - What you'll get (A04): from `GET /capabilities?versions=0` (`server/capabilities.ts`), read once and cached for
   the session. The server builds 3D when a reconstruction stage in the report is ready, can't when none is, and
-  "can't tell" when the request fails or the report is missing.
+  "can't tell" when the request fails or the report is missing. A failed request is not kept: the next screen that
+  asks (Home, Settings) asks the server again.
 - Photos for 3D: the answer is today's consent record (`src/capture/keyframe-consent.ts`) against this server.
   `KEYFRAME_CONSENT_COPY` takes the design's words, which keep every claim of today's and add the host and how to
   stop; `KEYFRAME_CONSENT_COPY_VERSION` stays 1 (decision 11).
@@ -69,6 +70,11 @@ for a phone that hasn't finished onboarding.
   owner chose it on 2026-12-14 and the design now says so (decision 25). A token with no Hub in it now looks up the
   account's Scan servers (`findServers`): none listed reads as None on the account. A list that names one, or one
   that can't be read, keeps No Hub picked. No server is asked about the token either way.
+- Q: An address on a Companion Hub sends the app to the Hub's own login, and A03 said "No answer from that address."
+  What should it say? A: The design has no words for it. A02b opens with the title "Sign in to connect to beta-red", the
+  line "This address sends the app to another page first. A Companion Hub does that until you sign in with your Companion
+  Account." and Sign in with Companion Account alone, because the Hub's login turns the server's own sign-in and a code
+  away (`tests/unit/node/footprint_hub_login.test.ts`). OPEN: the words.
 
 ## Files impacted
 

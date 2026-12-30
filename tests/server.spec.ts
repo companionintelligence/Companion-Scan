@@ -428,22 +428,35 @@ test.describe('POST /process-scan', () => {
   })
 
   test('mesh-cleanup returns recommendations', async ({ request }) => {
-    const resp = await request.post(`${BASE}/process-scan`, { data: { filename: 'x.glb', action: 'mesh-cleanup' } })
+    const { resp: upResp } = await uploadGlb(request, 'proc-mesh')
+    const { filename } = await upResp.json() as { filename: string }
+    const resp = await request.post(`${BASE}/process-scan`, { data: { filename, action: 'mesh-cleanup' } })
     const body = await resp.json() as { result: string }
     expect(body.result).toContain('Mesh Cleanup')
   })
 
   test('room-segment returns suggestions', async ({ request }) => {
-    const resp = await request.post(`${BASE}/process-scan`, { data: { filename: 'x.glb', action: 'room-segment' } })
+    const { resp: upResp } = await uploadGlb(request, 'proc-rooms')
+    const { filename } = await upResp.json() as { filename: string }
+    const resp = await request.post(`${BASE}/process-scan`, { data: { filename, action: 'room-segment' } })
     const body = await resp.json() as { result: string }
     expect(body.result).toContain('Room Segmentation')
   })
 
-  test('unknown action returns message not 500', async ({ request }) => {
-    const resp = await request.post(`${BASE}/process-scan`, { data: { filename: 'x.glb', action: 'not-a-real-action' } })
-    expect(resp.status()).toBe(200)
-    const body = await resp.json() as { result: string }
-    expect(body.result).toContain('Unknown action')
+  // An unknown action, or a scan the server does not store, is refused before anything is kept in a world's jobs.
+  test('unknown action returns 400 naming the supported ones', async ({ request }) => {
+    const { resp: upResp } = await uploadGlb(request, 'proc-unknown')
+    const { filename } = await upResp.json() as { filename: string }
+    const resp = await request.post(`${BASE}/process-scan`, { data: { filename, action: 'not-a-real-action' } })
+    expect(resp.status()).toBe(400)
+    const body = await resp.json() as { error: string }
+    expect(body.error).toContain('Unknown action')
+    expect(body.error).toContain('room-segment')
+  })
+
+  test('a scan the server does not store returns 404', async ({ request }) => {
+    const resp = await request.post(`${BASE}/process-scan`, { data: { filename: `not-stored-${Date.now()}.glb`, action: 'mesh-cleanup' } })
+    expect(resp.status()).toBe(404)
   })
 
   test('missing action field returns 400', async ({ request }) => {
@@ -452,7 +465,9 @@ test.describe('POST /process-scan', () => {
   })
 
   test('processedAt is a valid ISO timestamp', async ({ request }) => {
-    const resp = await request.post(`${BASE}/process-scan`, { data: { filename: 'x.glb', action: 'mesh-cleanup' } })
+    const { resp: upResp } = await uploadGlb(request, 'proc-time')
+    const { filename } = await upResp.json() as { filename: string }
+    const resp = await request.post(`${BASE}/process-scan`, { data: { filename, action: 'mesh-cleanup' } })
     const body = await resp.json() as { processedAt: string }
     expect(isNaN(Date.parse(body.processedAt))).toBeFalsy()
   })

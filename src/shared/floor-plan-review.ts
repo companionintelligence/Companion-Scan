@@ -5,6 +5,7 @@ type Point = [number, number]
 type Opening = FloorPlanOpening | FloorPlanEstimatedOpening
 export type ReviewPlan = Omit<FloorPlanFile, 'openings'> & { openings?: Opening[]; reviewed?: boolean }
 export type PlanEdit =
+  | { kind: 'height'; wall: number; height: number }
   | { kind: 'corner'; room: number; vertex: number; x: number; y: number }
   | { kind: 'opening'; index: number; wall: number; offset: number }
 export const MAX_PLAN_EDITS = 128
@@ -88,6 +89,20 @@ function attach(plan: ReviewPlan, index: number, wall: number, offset: number, c
 }
 
 function apply(plan: ReviewPlan, edit: PlanEdit) {
+  if (edit.kind === 'height') {
+    const w = plan.walls[edit.wall]
+    const bottom = w?.bottomZ ?? plan.floorZ
+    if (!Number.isInteger(edit.wall) || !w || bottom == null || !Number.isFinite(bottom) ||
+        !Number.isFinite(edit.height) || edit.height < .1 || edit.height > 100) {
+      throw Error('Choose a measured wall and a height from 0.1 to 100 m.')
+    }
+    const top = bottom + round(edit.height)
+    if (plan.openings?.some(o => hostWall(o) === edit.wall && 'topZ' in o && o.topZ > top)) {
+      throw Error('The wall must reach the top of every door and window.')
+    }
+    w.topZ = top
+    return
+  }
   if (edit.kind === 'opening') return attach(plan, edit.index, edit.wall, edit.offset)
   if (edit.kind !== 'corner' || !Number.isInteger(edit.room) || !Number.isInteger(edit.vertex)) throw Error('Choose a corner.')
   const from = plan.rooms[edit.room]?.polygon[edit.vertex]

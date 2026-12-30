@@ -10,9 +10,13 @@ public class MainActivity extends BridgeActivity {
         // A local plugin has to be registered before the bridge loads, so the web app can reach it.
         // ScanKeystore keeps the Companion Portal sign-in, sealed with a Keystore key (src/shared/portal-session.ts).
         registerPlugin(ScanKeystorePlugin.class);
+        registerPlugin(ScanDeliveryPlugin.class);
         registerPlugin(ScanARPlugin.class);
         registerPlugin(ScanExportPlugin.class);
         registerPlugin(ScanDictationPlugin.class);
         super.onCreate(savedInstanceState);
+        // The WebView's permission questions one at a time (ScanWebChromeClient): Capacitor's own client crashes the app
+        // when a page asks for location and the camera together. No bridge means the phone has no WebView to ask.
+        if (bridge != null) bridge.getWebView().setWebChromeClient(new ScanWebChromeClient(bridge));
     }
 }

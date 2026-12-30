@@ -40,6 +40,7 @@ import {
   BEARING_SIGMA_MAX_DEG,
   buildGeoreference,
   georeferenceHeight,
+  heldGeoreferenceAgain,
   MAX_ORIGIN_LATITUDE_DEG,
   ORIGIN_ACCURACY_MAX_M,
   placeFrameToScene,
@@ -68,6 +69,7 @@ import { isHandPlaced } from '../world/scan-hand-placement.ts'
 import type { GeoreferenceSource, Project, ProjectGeoreference, WorldProject } from '../world/types.ts'
 import { parseLatLngPair, parseNumber } from './geo-placement-model.ts'
 import {
+  ALREADY_SAVED_MESSAGE,
   CONFIRMED_MESSAGE,
   HEIGHT_LEFT_BEHIND_NOTE,
   SAVED_APPROXIMATE_MESSAGE,
@@ -564,7 +566,8 @@ export class PlaceGeorefEditor {
       now,
       confirmed,
     })
-    const check = validateGeoreference(record, { now: now.getTime() })
+    // The location the Place holds, saved again: sent as it is, so the server says it is already saved.
+    const check = validateGeoreference(heldGeoreferenceAgain(record, this.place.georeference, now.getTime()) ?? record, { now: now.getTime() })
     return check.ok ? { ok: true, georeference: check.georeference } : { ok: false, reasons: check.errors }
   }
 
@@ -600,7 +603,7 @@ export class PlaceGeorefEditor {
     switch (outcome.status) {
       case 'saved':
         this.adopt(place, world)
-        return { tone: 'ok', text: outcome.unchanged ? 'Already saved: the Place is where this says.' : confirmed ? CONFIRMED_MESSAGE : SAVED_APPROXIMATE_MESSAGE }
+        return { tone: 'ok', text: outcome.unchanged ? ALREADY_SAVED_MESSAGE : confirmed ? CONFIRMED_MESSAGE : SAVED_APPROXIMATE_MESSAGE }
       case 'conflict': {
         const mine = this.draft
         this.adopt(place, world, mine)

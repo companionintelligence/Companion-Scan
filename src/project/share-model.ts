@@ -3,17 +3,19 @@
  * into it with, the files there are to download, and the keys in force. No new kind of any of them (ADR 0001): the
  * links are `GET /worlds/:slug/share`'s, a key is a member of the world that ends (server/world/world_members.ts).
  */
-import type { MemberRole, WorldMember, WorldProject } from '../world/types.ts'
+import type { MemberRole, ScanManifest, WorldJob, WorldMember, WorldProject } from '../world/types.ts'
 import { HELPER_PARAM } from '../shared/place-link.ts'
 import { scanArtifactBaseOf } from '../shared/place-scan-files.ts'
 import { phoneScanLink } from '../viewer/device-link.ts'
-import { scanBuilt } from './home-model.ts'
+import { scanFileReady } from './home-model.ts'
 
 export interface PlaceShare {
   /** Older servers do not advertise URL keys. Only an explicit opt-in permits copying a token URL. */
   agentUrlKeys?: boolean
   /** A private listener accepts only scoped bearer grants to named Places. */
   agentPrivate?: boolean
+  /** The world routes take a request with no token (sign-in off, no strict flag). Older servers do not say. */
+  openInstall?: boolean
   role: MemberRole | null
   links: Partial<Record<MemberRole, string>>
 }
@@ -68,8 +70,11 @@ export function helperLink(share: PlaceShare, projectId: string, fallbackBase: s
   return link.toString()
 }
 
-const isActive = (member: WorldMember, now: number): boolean =>
+/** Neither revoked nor past its end. A stopped member (its account is no longer let in) is neither, yet opens nothing. */
+const isCurrent = (member: WorldMember, now: number): boolean =>
   !member.revokedAt && (!member.expiresAt || Date.parse(member.expiresAt) > now)
+
+const isActive = (member: WorldMember, now: number): boolean => isCurrent(member, now) && !member.stopped
 
 export interface PlaceKey {
   memberId: string
@@ -77,12 +82,25 @@ export interface PlaceKey {
   endsAt: number
 }
 
-/** The keys in force, the one that ends first at the top. */
-export function keysInForce(members: readonly WorldMember[], now: number): PlaceKey[] {
+/** The keys among `members` that `pick` keeps, the one that ends first at the top. */
+function placeKeys(members: readonly WorldMember[], pick: (member: WorldMember) => boolean): PlaceKey[] {
   return members
-    .filter((member) => member.expiresAt && isActive(member, now))
+    .filter((member) => member.expiresAt && pick(member))
     .map((member) => ({ memberId: member.memberId, name: member.label?.trim() || 'Key', endsAt: Date.parse(member.expiresAt!) }))
     .sort((a, b) => a.endsAt - b.endsAt)
+}
+
+/** The keys in force, the one that ends first at the top. */
+export function keysInForce(members: readonly WorldMember[], now: number): PlaceKey[] {
+  return placeKeys(members, (member) => isActive(member, now))
+}
+
+/**
+ * The keys the server refuses only because the account that made them is no longer let in (`stopped`, which a world
+ * read sets). Nothing turns them off from here: they come back if the account is let in again.
+ */
+export function stoppedKeys(members: readonly WorldMember[], now: number): PlaceKey[] {
+  return placeKeys(members, (member) => isCurrent(member, now) && !!member.stopped)
 }
 
 /** The member a role's link belongs to: the first of its role that never ends and isn't revoked, as the server picks it. */
@@ -110,7 +128,7 @@ export function downloadFiles(world: Pick<WorldProject, 'scans' | 'jobs'>, proje
   // A stale room selection must never widen a summary to the whole Place.
   if (scanId !== null && !scan) return []
   const files: DownloadFile[] = []
-  if (scan && scanBuilt(scan, world.jobs)) files.push({ kind: 'room', path: `/scans/${encodeURIComponent(scan.filename)}` })
+  if (scan && scanFileReady(scan, world.jobs)) files.push({ kind: 'room', path: `/scans/${encodeURIComponent(scan.filename)}` })
   if (canEdit) files.push({ kind: 'place', path: null })
   files.push({
     kind: 'summary',
@@ -122,4 +140,100 @@ export function downloadFiles(world: Pick<WorldProject, 'scans' | 'jobs'>, proje
     files.push({ kind: 'floorPlan', path: `/scans/${encodeURIComponent(name)}` })
   }
   return files
+}
+
+// ── Sending to Memory ────────────────────────────────────────────────────────
+
+/** A job as its list reads, for knowing when it has ended and what came of it. */
+export type WatchedJob = Pick<WorldJob, 'jobId' | 'status' | 'outcome' | 'artifacts'>
+
+/** Reads in a row that get no answer before the jobs watched are taken for lost: one is the network, four the server gone. */
+export const WATCH_MISSES = 4
+
+export interface JobWatch {
+  /** Waits for a job to end: true when it completed with something made, false otherwise. */
+  watch(jobId: string): Promise<boolean>
+  /** Waits for a job to end: its row when it completed with something made, null otherwise. */
+  ended(jobId: string): Promise<WatchedJob | null>
+}
+
+/**
+ * Follows any number of jobs with one read of their world's job list per `wait`, however many are watched. A job settles
+ * true when it completed and was not skipped. It settles false when it failed, was skipped or is no longer listed, when
+ * `stopped` says to leave it, or when WATCH_MISSES reads in a row get no answer. The reads stop while nothing is watched.
+ */
+export function jobWatcher(
+  read: () => Promise<readonly WatchedJob[] | null>,
+  wait: () => Promise<void>,
+  stopped: () => boolean = () => false,
+): JobWatch {
+  const watched = new Map<string, Array<(job: WatchedJob | null) => void>>()
+  let reading = false
+  const settle = (jobId: string, job: WatchedJob | null): void => {
+    for (const done of watched.get(jobId) ?? []) done(job)
+    watched.delete(jobId)
+  }
+  const follow = async (): Promise<void> => {
+    reading = true
+    let misses = 0
+    while (watched.size > 0) {
+      await wait()
+      if (stopped()) {
+        for (const jobId of [...watched.keys()]) settle(jobId, null)
+        break
+      }
+      const jobs = await read().catch(() => null)
+      if (!jobs) {
+        misses += 1
+        if (misses >= WATCH_MISSES) for (const jobId of [...watched.keys()]) settle(jobId, null)
+        continue
+      }
+      misses = 0
+      for (const jobId of [...watched.keys()]) {
+        const job = jobs.find((candidate) => candidate.jobId === jobId)
+        if (job && job.status !== 'completed' && job.status !== 'failed') continue
+        settle(jobId, job?.status === 'completed' && job.outcome !== 'skipped' ? job : null)
+      }
+    }
+    reading = false
+  }
+  const ended = (jobId: string): Promise<WatchedJob | null> => new Promise((resolve) => {
+    watched.set(jobId, [...(watched.get(jobId) ?? []), resolve])
+    if (!reading) void follow()
+  })
+  return {
+    ended,
+    watch: async (jobId) => await ended(jobId) !== null,
+  }
+}
+
+/** Why a Memory push went without the scan's 3D model: too big to send, gone, refused by Memory, or not sent. */
+export type ModelLeftOut = 'too-big' | 'missing' | 'refused' | 'failed'
+
+/**
+ * Why a Memory push went without the scan's 3D model, from the reason the server gives (server/memory_push.ts
+ * `glbSkippedReason`, which main.ts keeps in the job's `memory-event` artifact): the model was over the size the server
+ * sends (MEMORY_PUSH_MAX_UPLOAD_BYTES), its file was gone, Memory refused the upload, or the server could not read or
+ * send it. Null when the model went with the push or the job is not a push. Null too for a `scan` with no GLB of its own:
+ * a session can finish without a file. If the server did create one, its size limit or upload failure still matters.
+ */
+export function modelLeftOut(job: WatchedJob, scan?: Pick<ScanManifest, 'filename' | 'sessionId'>): ModelLeftOut | null {
+  const metadata = job.artifacts?.find((artifact) => artifact.type === 'memory-event')?.metadata
+  const reason = metadata?.['glbSkippedReason']
+  if (typeof reason !== 'string' || reason === '' || metadata?.['glbFileId']) return null
+  if (/^glb is \d+ bytes, over the \d+ limit$/.test(reason)) return 'too-big'
+  if (reason === 'glb not found on disk') return scan?.sessionId && scan.filename === `${scan.sessionId}.glb` ? null : 'missing'
+  if (/^upload failed \(HTTP \d+\)$/.test(reason)) return 'refused'
+  return 'failed'
+}
+
+/**
+ * How long to wait before asking again when the server answered that a world has as many jobs waiting as it takes (503
+ * with code `queue-full` and a Retry-After in seconds, server/main.ts), or null for any other answer. A minute at most,
+ * and a minute when the server named no wait that reads as one.
+ */
+export function queueFullWaitMs(status: number, body: unknown, retryAfter: string | null): number | null {
+  if (status !== 503 || !body || typeof body !== 'object' || (body as { code?: unknown }).code !== 'queue-full') return null
+  const seconds = Number(retryAfter)
+  return Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 60) * 1000 : 60_000
 }

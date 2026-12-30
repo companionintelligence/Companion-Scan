@@ -33,7 +33,7 @@ The job takes initial boxes from measured objects or saved frame detections, spl
 
 Save the GLB to preserve the layered room for Explore. Other mesh formats carry the textured surface. An OBJ ZIP includes its material and texture. FBX and USDZ require the configured converter. The separate capture download contains private JPEG copies, poses and calibrated lenses. Larger images are normalized to a maximum dimension of 1920 pixels. The export follows the [SpAItial mobile capture layout](https://docs.spaitial.ai/api/capture-worlds) and keeps independent passes such as left and right eyes in separate archives. Scan does not submit the capture to a third party. Validate any external import independently.
 
-Capture ZIPs are built on demand and capped at 128 MiB for input and output. On a signed-in server the caller must match the recorded owner. A missing association, an expired session or a deleted scan prevents the export. An open server permits export of unowned captures. Restrict access before putting private captures on a server.
+Capture ZIPs are built on demand and capped at 128 MiB for input and output. Sign in with the account that recorded the walk to download a [capture ZIP](../../tests/unit/server/room_export_access.test.ts) or a [MapAnything estimate](../../tests/unit/server/mapanything.test.ts). The server checks the session owner and scan association before preparing the file and again before sending it. Open installations and walks without a recorded owner cannot provide either file. A Place link can still open individual photos. Keep the server's allowlist and shared links limited to trusted people.
 
 ## Regression checks
 

@@ -130,7 +130,7 @@ test('every library app/build.gradle declares is locked for the release build, a
   const { declared } = declaredLibraries()
   const names = declared.map((d) => `${d.group}:${d.artifact}`)
   // The test is reading the file: these are in it, and ARCore is the one that was once declared and left out of the lock.
-  for (const name of ['androidx.appcompat:appcompat', 'androidx.coordinatorlayout:coordinatorlayout', 'androidx.core:core-splashscreen', 'com.google.ar:core']) {
+  for (const name of ['androidx.appcompat:appcompat', 'androidx.coordinatorlayout:coordinatorlayout', 'androidx.core:core-splashscreen', 'com.google.ar:core', 'com.squareup.okhttp3:okhttp']) {
     assert.ok(names.includes(name), `${name} is read from app/build.gradle`)
   }
   const pins = locked()

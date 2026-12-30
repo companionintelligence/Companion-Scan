@@ -20,14 +20,19 @@ def agrees(suggestion, z):
     return bool(valid and abs(float(right) - float(left)) > .10 and (right > left) == (suggestion["side"] == "right"))
 
 
-def evaluate(fixtures, predictions, out):
+def evaluate(fixtures, predictions, out, moge=None):
     # Save all hypotheses before the first access to reference data.
-    rooms = {p.name: pilot.guide(p / "session", predictions / p.name, include_model_only=True)
+    rooms = {p.name: pilot.guide(p / "session", predictions / p.name, include_model_only=True,
+                                 advisor=True, moge=moge / p.name if moge is not None else None)
              for p in sorted(fixtures.iterdir()) if p.is_dir()}
     pilot.require(rooms, "Expected a WebXR suite")
+    pilot.require(len({r["moge"].get("model") for r in rooms.values()}) == 1, "Mixed MoGe checkpoints")
     out.mkdir()
     (out / "predictions.json").write_text(json.dumps(rooms, allow_nan=False))
-    totals = {k: dict(offered=0, correct=0, abstained=0) for k in ("modelOnly", "suggestion")}
+    arms = ["modelOnly", "suggestion", "mapAdvisor"]
+    if moge is not None:
+        arms.append("mogeAdvisor")
+    totals = {k: dict(offered=0, correct=0, abstained=0) for k in arms}
     for room, report in rooms.items():
         folder = fixtures / room
         rows = pilot.st.records(folder / "session")
@@ -39,6 +44,9 @@ def evaluate(fixtures, predictions, out):
             name = "reference.f32" if i == 72 else f"reference-{i}.f32"
             z = np.frombuffer(pilot.st.read(folder / name), "<f4").reshape(lens["height"], lens["width"])
             for key, summary in totals.items():
+                # Advisors run on the identical subset of first-pass abstentions.
+                if key.endswith("Advisor") and frame["suggestion"] is not None:
+                    continue
                 row = frame[key]
                 if row is None:
                     summary["abstained"] += 1
@@ -47,7 +55,10 @@ def evaluate(fixtures, predictions, out):
                 summary["offered"] += 1
                 summary["correct"] += int(row["agrees"])
     metric = "Both endpoints valid, camera-Z difference over 10 cm and farther endpoint on the suggested side"
-    result = dict(metric=metric, totals=totals, rooms=rooms)
+    first = totals["suggestion"]
+    combined = {key: dict(offered=first["offered"]+v["offered"], correct=first["correct"]+v["correct"],
+                          abstained=v["abstained"]) for key, v in totals.items() if key.endswith("Advisor")}
+    result = dict(metric=metric, totals=totals, combined=combined, measured=False, rooms=rooms)
     (out / "scores.json").write_text(json.dumps(result, indent=2, allow_nan=False))
     return totals
 
@@ -57,5 +68,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("fixtures", "predictions", "out"):
         parser.add_argument(arg, type=Path)
+    parser.add_argument("--moge", type=Path, help="Directory of pinned local MoGe predictions, one folder per room")
     args = parser.parse_args()
-    print(json.dumps(evaluate(args.fixtures, args.predictions, args.out)))
+    print(json.dumps(evaluate(args.fixtures, args.predictions, args.out, args.moge)))

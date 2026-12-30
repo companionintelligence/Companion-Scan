@@ -4,6 +4,16 @@ The first release goal is a walk someone can **save, reopen and question**. A se
 
 [System architecture](architecture.md) · [Screen gallery](images/screens/current/README.md) · [Simulator rehearsals](product/SCANNER_REHEARSALS.md) · [Hardware evidence](targets/README.md) · [Exploratory pilots](#later--exploratory)
 
+## Field visits and design handoff
+
+| Workflow | Local verification | Remaining acceptance |
+| --- | --- | --- |
+| Keep a detail without starting a walk | [Quick capture](pipelines/field-observations.md), [account switch](../tests/mock-quick-capture.spec.ts), [server receipts](../tests/unit/server/field_observation.test.ts) | Verify actual cameras and microphones, cold restart offline and recovery on shared devices. Scope a durable per-account upload receipt before introducing native background transfer. |
+| Ask for a specific second view | [Photo request](../tests/unit/node/scene_shot.test.ts), [photo quality hints](../tests/unit/node/observation_detail.test.ts), [duplicate warning](../tests/unit/server/observation_duplicate.test.ts) | Bind verified pose and object identity across real phone and headset visits. Check legibility and evidence independently of human approval. |
+| Review before leaving | [Local preview and queue resume](../tests/unit/node/finish_preview.test.ts), [camera](../tests/unit/node/footprint_camera.test.ts) | Verify haptics and preview timing under load. Test device shutdown independently of app resume. |
+| Review and hand off two photos | [Private comparison and expiry](../tests/unit/server/field_observation.test.ts) | Review accessible guest links on deployed routes. Add typed measurement evidence and team assignment only with scoped review permissions. |
+| Revise an architectural drawing | [Pascal handoff](pipelines/pascal-editor.md), [local edit and undo](../tests/support/check-pascal-scene.py) | Inspect real wall offsets, review mesh fallbacks, register the capture layer and verify a hosted editor workflow on a disposable project. |
+
 ## Spatial research priorities
 
 [Review the December 21 decisions and acceptance exercise](pipelines/spatial-research-decisions.md). P0 pairs a targeted second look with dated, scoped retrieval and an independent training check. Track equal-ray correction separately from added stereo samples. P1 tests streaming pose, masked splat training, editable scene export and mesh inspection on copies. Keep generated views separate from observations.
@@ -297,8 +307,10 @@ explain its next action without exposing a token. Extend the
   move per scan and corrects no drift inside a scan.
 - **Multi-scan align + merge UX** — G22 put a pairwise proposal in the editor (Match to
   neighbour: an unsaved move with its fit, Accept or Discard) and gave `align-scan` a
-  runner that queues a check per unplaced scan; merging and the Open3D refiner are
-  still to do.
+  runner that queues a check per unplaced scan. The optional
+  [Open3D refinement and depth layer](pipelines/open3d.md) add a third preview
+  and a separate fused surface for review. Test ambiguous and repeated rooms
+  on independent walks before considering automatic merges.
 - **Capture evidence for assistants** — publish typed quality signals with the
   existing scan summary, then expose a read-only view of the capture, jobs and
   reconstruction evidence. See the [capture and editor integration plan](product/CAPTURE_ENGINE_INTEGRATIONS.md).

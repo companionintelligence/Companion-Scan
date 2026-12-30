@@ -1,0 +1,1 @@
+While scanning a mapped wall, the guide can keep the same spot marked while you take a second photo. If the view stays blocked, try a different angle or tap Skip. Two angles can still leave depth uncertain. With a compatible server, ask Companion whether it received your photos. Location is optional and limited to the first minute of a walk.

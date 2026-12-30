@@ -8,6 +8,7 @@ import { NANODET_MIN_SCORE, NANODET_OBJECT_LABELS } from '../src/shared/quest-fr
 import type { RawDetection } from './prompt.ts'
 
 const SIDE = 416
+// NanoDet trains on OpenCV images, so the model's planes are blue, green, red, and so are these statistics.
 const MEAN = [103.53, 116.28, 123.675]
 const STD = [57.375, 57.12, 58.395]
 const MAX_OBJECTS = 8
@@ -60,7 +61,7 @@ export async function previewDetections(imageBytes: Uint8Array): Promise<RawDete
     const start = c * SIDE * SIDE
     input.fill(-MEAN[c] / STD[c], start, start + SIDE * SIDE)
     for (let row = 0; row < h; row++) {
-      let i = 3 * row * w + c
+      let i = 3 * row * w + 2 - c // Sharp gives red first; plane c is blue first.
       const output = start + (row + y) * SIDE + x
       for (let col = 0; col < w; col++, i += 3) input[output + col] = (rgb[i] - MEAN[c]) / STD[c]
     }

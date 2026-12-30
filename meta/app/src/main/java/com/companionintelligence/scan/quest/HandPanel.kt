@@ -75,11 +75,17 @@ class HandPanelFollower(private val panelHeight: Double) {
     private var changingWrist = false
     private var lastHeading: Vec3? = null
 
-    private enum class Dock { WRIST, QR, RECORDING, REVIEW, START, PAIR, FRONT }
+    private enum class Dock { WRIST, PINNED, QR, RECORDING, REVIEW, START, PAIR, FRONT }
 
     val current: RigidPose? get() = pose
     /** Only the wrist dock needs protection against a poke from its own hand. */
     val onWrist: Boolean get() = dock == Dock.WRIST
+
+    /** A pin belongs to this tracking frame and can be recovered by stepping away. */
+    fun canKeepPin(head: RigidPose): Boolean {
+        val pinned = pose ?: return false
+        return (pinned.position - head.position).length() <= 1.25
+    }
 
     fun reset() {
         pose = null
@@ -101,12 +107,19 @@ class HandPanelFollower(private val panelHeight: Double) {
         nowMs: Long, dtS: Double, head: RigidPose, panelHand: Vec3?, pressingHand: Vec3?,
         pairing: Boolean = false, readingQr: Boolean = false, recording: Boolean = false,
         review: Boolean = false, startScreen: Boolean = false, interacting: Boolean = false,
-        wrist: Hand = Hand.LEFT, editing: Boolean = false,
+        wrist: Hand = Hand.LEFT, editing: Boolean = false, pinned: Boolean = false,
     ): RigidPose? {
         val current = pose
         if (!head.isFinite() || head.rotation.norm() !in .5..1.5) return null
         // Preserve the hit target through down/move/up, including a page transition.
         if (interacting && current != null) return null
+        // Hold the exact STAGE transform that was touched, including rotation.
+        // Neither hand owns a detached target. QR must still clear the camera.
+        if (pinned && current != null && !readingQr) {
+            dock = Dock.PINNED
+            return null
+        }
+        if (dock == Dock.PINNED) changeWrist()
         val rotation = head.rotation.normalized()
         val forward = rotation.rotate(Vec3.Z)
         val right = rotation.rotate(Vec3.X)

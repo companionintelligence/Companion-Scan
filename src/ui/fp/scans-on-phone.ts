@@ -62,6 +62,15 @@ export function rowTooLarge(row: Pick<ScanOutboxRecord, 'reason'>): boolean {
   return row.reason?.startsWith('too large') === true
 }
 
+/**
+ * Whether a scan on this phone is one Home counts as going to the server later: any the server doesn't hold yet but one
+ * with no server and account (UNBOUND_WAIT). That one stays on this phone and never goes by itself, so Home doesn't say
+ * it is waiting to send. This page still lists it.
+ */
+export function rowGoesLater(row: Pick<ScanOutboxRecord, 'state' | 'destination'>): boolean {
+  return row.state !== 'synced' && row.destination !== undefined
+}
+
 /** The rows the page lists: every scan the server doesn't hold yet, newest first. */
 export function waitingRows(rows: readonly ScanOutboxRecord[]): ScanOutboxRecord[] {
   return rows.filter((row) => row.state !== 'synced').sort((a, b) => b.createdAt - a.createdAt)

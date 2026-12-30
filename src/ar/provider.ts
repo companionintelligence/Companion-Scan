@@ -407,6 +407,9 @@ export interface ARProvider {
    * Optional so a provider without the notion simply omits it.
    */
   getTrackingDiagnostics?(): TrackingDiagnostics
+  /** Elapsed time since this runtime supplied a usable, non-repeated pose.
+   * Sampling the point cloud or reading a cached pose must never reset this clock. */
+  getPoseAgeMs?(): number | null
 
   /**
    * The frame epoch the runtime is in: a number that goes up by one at each

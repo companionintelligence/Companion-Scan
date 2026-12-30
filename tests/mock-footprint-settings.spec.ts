@@ -3,7 +3,8 @@
  * and Back to Home, Your server with Details, the server's warning states, Photos for 3D and Delete photos this phone
  * sent, Location, Appearance (Light at once and after a reload), Other devices and About's Developer tools and the AI
  * model a browser downloads to name things itself. Then Home's
- * More and Place settings: each row's value, Name and Type saved, Delete place asked and done. Settings, Your server,
+ * More and Place settings: each row's value, Place settings again on Back from the editor (not over what a tap opened
+ * first), Name and Type saved, Delete place asked and done. Settings, Your server,
  * More and Place settings are drawn in the dark and the light theme. The words and each row's state are unit-tested in
  * tests/unit/node/footprint_settings.test.ts and tests/unit/node/footprint_place_settings.test.ts.
  *
@@ -25,6 +26,10 @@ test.use({
 interface ServerOptions {
   /** /health: answering with the model ready or failed, or not answering at all. */
   health?: 'ready' | 'failed' | 'none'
+  /** /capabilities: the report with three stages ready, or not answering at all. */
+  capabilities?: 'ready' | 'none'
+  /** /capabilities' `addressLookup`: none, as a server with no Hub and no OpenCage key reports it, unless a test sets one. */
+  addressLookup?: { provider: 'opencage', via: 'companion-hub' | 'direct' } | null
   memory?: { enabled: boolean, reachable?: boolean }
   /** Each DELETE /sessions/:id it was sent. */
   deleted?: string[]
@@ -32,7 +37,7 @@ interface ServerOptions {
 
 /** The Scan server: an empty place, its health, Memory, sign-in off and a report with three stages ready. */
 async function scanServer(page: Page, options: ServerOptions = {}): Promise<ServerOptions> {
-  const state: ServerOptions = { health: 'ready', memory: { enabled: true, reachable: true }, deleted: [], ...options }
+  const state: ServerOptions = { health: 'ready', capabilities: 'ready', memory: { enabled: true, reachable: true }, deleted: [], ...options }
   await page.route('**/projects', (route: Route) => route.fulfill({
     json: [{ projectId: 'home', name: 'Home', floors: [], areas: [], createdAt: 1, updatedAt: 1 }],
   }))
@@ -45,17 +50,21 @@ async function scanServer(page: Page, options: ServerOptions = {}): Promise<Serv
   await page.route('**/memory/status', (route: Route) => route.fulfill({ json: state.memory }))
   await page.route('**/authenticate/status', (route: Route) => route.fulfill({ json: { enabled: false } }))
   await page.route('**/authenticate/whoami', (route: Route) => route.fulfill({ status: 404, json: {} }))
-  await page.route('**/capabilities?versions=0', (route: Route) => route.fulfill({
-    json: {
-      pipelines: [
-        { id: 'capture-inference', status: 'ready' },
-        { id: 'lingbot-map-reconstruct', status: 'ready' },
-        { id: 'floor-plan', status: 'ready' },
-        { id: 'splat-train', status: 'missing' },
-        { id: 'splat-detect', status: 'missing' },
-      ],
-    },
-  }))
+  await page.route('**/capabilities?versions=0', (route: Route) => {
+    if (state.capabilities === 'none') return route.abort('connectionrefused')
+    return route.fulfill({
+      json: {
+        pipelines: [
+          { id: 'capture-inference', status: 'ready' },
+          { id: 'lingbot-map-reconstruct', status: 'ready' },
+          { id: 'floor-plan', status: 'ready' },
+          { id: 'splat-train', status: 'missing' },
+          { id: 'splat-detect', status: 'missing' },
+        ],
+        addressLookup: state.addressLookup ?? null,
+      },
+    })
+  })
   await page.route(/\/sessions\/sess-[a-z0-9-]+/, (route: Route) => {
     if (route.request().method() !== 'DELETE') return route.fallback()
     state.deleted!.push(new URL(route.request().url()).pathname.split('/')[2]! + new URL(route.request().url()).search)
@@ -197,7 +206,7 @@ test.describe('Settings', () => {
     await expect(settings(page).locator('.fp-set-server .fp-row-meta')).toHaveText('Naming things: Not working')
     const memory = settings(page).locator('.fp-set-memory')
     await expect(memory.locator('.fp-pill')).toHaveText('Not reachable')
-    await expect(memory).toContainText('localhost can\'t reach your Memory right now. Sending to Memory waits until it can.')
+    await expect(memory).toContainText('localhost can\'t reach your Memory right now. Sending won\'t work until it can. Send again from Share once Memory is back.')
     await settings(page).locator('.fp-set-server').click()
     await expect(settings(page)).toContainText('localhost can\'t name things right now. Scans still save. Things get named once it works again.')
   })
@@ -219,6 +228,20 @@ test.describe('Settings', () => {
     await retry.click()
     await expect(server.locator('.fp-pill')).toHaveText('Connected')
     await expect(settings(page).getByRole('button', { name: 'Try again' })).toHaveCount(0)
+  })
+
+  test('A server that was down when the page opened says what it makes once it answers', async ({ page }) => {
+    const state = await scanServer(page, { health: 'none', capabilities: 'none' })
+    await openHome(page)
+    await openSettings(page)
+    const server = settings(page).locator('.fp-set-server')
+    await expect(server.locator('.fp-pill')).toHaveText('Not answering')
+    state.health = 'ready'
+    state.capabilities = 'ready'
+    await settings(page).getByRole('button', { name: 'Try again' }).click()
+    await expect(server.locator('.fp-pill')).toHaveText('Connected')
+    await server.click()
+    await expect(settings(page)).toContainText('Makes things with photos, rough plans, 3D models and floor plans. Not on localhost: photo-real 3D and deeper analysis.')
   })
 
   test('Photos for 3D records the yes and the no. Focus stays on the switch', async ({ page }) => {
@@ -255,7 +278,7 @@ test.describe('Settings', () => {
   })
 
   test('Location: both switches start off and write their answers', async ({ page }) => {
-    await scanServer(page)
+    await scanServer(page, { addressLookup: { provider: 'opencage', via: 'companion-hub' } })
     await openHome(page)
     await openSettings(page)
     await row(page, 'Location').click()
@@ -263,8 +286,8 @@ test.describe('Settings', () => {
     await expect(location.getByRole('heading', { level: 1 })).toHaveText('Location')
     const suggest = location.getByRole('switch', { name: 'Suggest the nearest place' })
     const lookUp = location.getByRole('switch', { name: 'Look up street addresses' })
-    await expect(location).toContainText('Uses this phone\'s location when you add or switch places.')
-    await expect(location).toContainText('Sends an address you type to OpenStreetMap to find it on the map.')
+    await expect(location).toContainText('When Scan knows where this phone is, a new place is saved there.')
+    await expect(location).toContainText('Your Scan server sends a scan\'s position, rounded to about 11 m, to OpenCage through Companion\'s cloud, to name the street.')
     await expect(suggest).toHaveAttribute('aria-checked', 'false')
     await expect(lookUp).toHaveAttribute('aria-checked', 'false')
     await suggest.click()
@@ -272,6 +295,16 @@ test.describe('Settings', () => {
     expect(await page.evaluate((key) => localStorage.getItem(key), SUGGEST_NEAREST_KEY)).toBe('1')
     await lookUp.click()
     await expect(lookUp).toHaveAttribute('aria-checked', 'true')
+  })
+
+  test('Location: a server with no address lookup has no address switch', async ({ page }) => {
+    await scanServer(page)
+    await openHome(page)
+    await openSettings(page)
+    await row(page, 'Location').click()
+    const location = settings(page)
+    await expect(location.getByRole('switch', { name: 'Suggest the nearest place' })).toBeVisible()
+    await expect(location.getByRole('switch', { name: 'Look up street addresses' })).toHaveCount(0)
   })
 
   test('Other devices and About\'s Developer tools in a phone browser', async ({ page }) => {
@@ -288,6 +321,66 @@ test.describe('Settings', () => {
     await row(page, 'Developer tools').click()
     await expect(settings(page).locator('.fp-row-title')).toHaveText(['Camera check', 'Compass bench', 'Smoke page', 'Auto photos'])
     await expect(settings(page).getByRole('switch', { name: 'Auto photos' })).toHaveAttribute('aria-checked', 'true')
+  })
+})
+
+test.describe('Settings behind a Companion Hub\'s login', () => {
+  // The page's service worker would send the reload itself, past the login that is stood in for here.
+  test.use({ serviceWorkers: 'block' })
+  const LOGIN = 'https://hub.example.invalid/sign-in'
+
+  /** The login is in front of every path of the site. A request with its cookie passes, and any other is sent to its page. */
+  async function openPastLogin(page: Page, baseURL: string): Promise<void> {
+    await scanServer(page)
+    const site = new URL(baseURL).origin
+    await page.route((url) => url.origin === site, (route) => (
+      route.request().headers()['cookie']?.includes('made-up-hub-session') ? route.fallback() : route.fulfill({ status: 302, headers: { location: LOGIN } })
+    ))
+    await page.context().addCookies([{ name: 'made-up-hub-session', value: '1', url: site }])
+    await openHome(page)
+    await openSettings(page)
+  }
+  /** The page loads again, and the login answers that with its own. */
+  const loadsThroughLogin = (page: Page) => page.waitForRequest((request) => request.url() === LOGIN && request.isNavigationRequest())
+
+  test('a browser asks with its cookie. Once that session ends, Home and Settings say so and Sign in loads the page through the login', async ({ page, context, baseURL }) => {
+    await openPastLogin(page, baseURL!)
+    const server = settings(page).locator('.fp-set-server')
+    await expect(server.locator('.fp-pill')).toHaveText('Connected')
+    await settings(page).locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
+
+    await context.clearCookies()
+    // Home reads its server again when the browser is back online.
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    const card = page.locator('.fp-home-banner')
+    await expect(card).toContainText('localhost asks you to sign in again.', { timeout: 15_000 })
+    await expect(card.getByRole('button')).toHaveText(['Sign in'])
+    await openSettings(page)
+    await expect(server).toContainText('localhost asks you to sign in again.')
+    await expect(row(page, 'Try again')).toHaveCount(0)
+    const again = loadsThroughLogin(page)
+    await row(page, 'Sign in').click()
+    await again
+  })
+
+  test('Help and tips and Check capture setup say so too', async ({ page, context, baseURL }) => {
+    await openPastLogin(page, baseURL!)
+    await context.clearCookies()
+    await row(page, 'Help and tips').click()
+    const next = page.locator('#onboard-next-btn')
+    await next.click()
+    const help = page.locator('#ftue-status')
+    await expect(help).toContainText('asks you to sign in again.')
+    await expect(help.locator('.ftue-signin')).toHaveText('Sign in')
+    await next.click()
+
+    await openSettings(page)
+    await row(page, 'Check capture setup').click()
+    const setup = page.locator('.fp-pair-sheet')
+    await expect(setup).toContainText('localhost asks you to sign in again.')
+    const again = loadsThroughLogin(page)
+    await setup.getByRole('button', { name: 'Sign in' }).click()
+    await again
   })
 })
 
@@ -311,6 +404,22 @@ test.describe('Appearance', () => {
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
     await openSettings(page)
     await expect(row(page, 'Appearance')).toContainText('Light')
+  })
+
+  test('The arrow keys move the choice and the focus stays on it', async ({ page }) => {
+    await scanServer(page)
+    await openHome(page)
+    await openSettings(page)
+    await row(page, 'Appearance').click()
+    await settings(page).getByRole('radio', { name: 'Match phone' }).focus()
+    await page.keyboard.press('ArrowRight')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    await expect(settings(page).getByRole('radio', { name: 'Light' })).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await expect(settings(page).getByRole('radio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'true')
+    await expect(settings(page).getByRole('radio', { name: 'Dark' })).toBeFocused()
+    expect(await page.evaluate((key) => localStorage.getItem(key), THEME_KEY)).toBe('dark')
   })
 })
 
@@ -510,6 +619,62 @@ test.describe('Place settings', () => {
     await placeSettings(page).locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
     await expect(placeSettings(page)).toHaveCount(0)
     await expect(page.locator('#home-place-name')).toHaveText('Home')
+  })
+
+  test('Back from the editor opens Place settings again. A reload after a switch opens the place switched to', async ({ page }) => {
+    await placeServer(page)
+    // The editor isn't under test here: a page in its place, for Back to leave.
+    await page.route(/\/editor\?/, (route: Route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Editor</title>' }))
+    await openPlace(page)
+    await openPlaceSettings(page)
+    await placeRow(page, 'Address').click()
+    await page.waitForURL(/\/editor\?/)
+    await page.goBack()
+    await expect(page.getByRole('heading', { level: 1, name: 'Place settings' })).toBeVisible({ timeout: 30_000 })
+    // Both are taken off as Home reads them: `project=` left on would open Home on every later reload.
+    const query = new URL(page.url()).searchParams
+    expect.soft(query.has('placeSettings')).toBe(false)
+    expect.soft(query.has('project')).toBe(false)
+    await placeSettings(page).locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
+    await expect(placeSettings(page)).toHaveCount(0)
+    await page.locator('#home-place-name').click()
+    await page.getByRole('dialog', { name: 'Your places' }).locator('.fp-place', { hasText: 'Workshop' }).click()
+    await expect(page.locator('#home-place-name')).toHaveText('Workshop')
+    await page.reload()
+    await expect(page.locator('#home-place-name')).toHaveText('Workshop', { timeout: 30_000 })
+    await expect(placeSettings(page)).toHaveCount(0)
+  })
+
+  test('A tap while Home still reads its place keeps Place settings from opening over what the tap opened', async ({ page }) => {
+    await placeServer(page)
+    // The place's world comes 3 s late, so Home is drawn and still reading when the tap lands.
+    await page.route(/\/projects\/home\/world$/, async (route: Route) => {
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+      return route.fallback()
+    })
+    // The address Back from the editor loads (markPlaceSettingsBack).
+    await page.goto('/?mock=xr8&project=home&placeSettings=1')
+    await expect(page.locator('#home-place-name')).toHaveText('Home', { timeout: 30_000 })
+    expect(await page.locator('#home-place-meta').textContent()).not.toBe('4 rooms. 44 things.')
+    await page.locator('#home-place-name').tap()
+    const places = page.getByRole('dialog', { name: 'Your places' })
+    await expect(places).toBeVisible()
+    // The read lands. Place settings would have opened by now, over Your places.
+    await expect(page.locator('#home-place-meta')).toHaveText('4 rooms. 44 things.', { timeout: 30_000 })
+    await page.waitForTimeout(1000)
+    await expect(placeSettings(page)).toHaveCount(0)
+    await expect(places).toBeVisible()
+  })
+
+  test('Back from the editor to Place settings skips Your first room on a phone that has not scanned yet', async ({ page }) => {
+    await placeServer(page)
+    // No mock and no walk yet: Home loaded any other way opens the first run over it.
+    await page.goto('/?project=home')
+    await expect(page.locator('.fp-page.fp-first-room')).toBeVisible({ timeout: 30_000 })
+    // The address Back from the editor loads (markPlaceSettingsBack).
+    await page.goto('/?project=home&placeSettings=1')
+    await expect(page.getByRole('heading', { level: 1, name: 'Place settings' })).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('.fp-page.fp-first-room')).toHaveCount(0)
   })
 
   test('Name saves the new name on the version it read. Home shows it', async ({ page }) => {

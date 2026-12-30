@@ -10,7 +10,9 @@
 import { Hono } from 'hono'
 import {
   configFromEnv,
+  memoryScanName,
   memorySourceId,
+  probeMemory,
   pushScanToMemory,
   registerMemoryPush,
   type MemoryPushConfig,
@@ -22,6 +24,7 @@ import { composeMat4 } from '../../../src/shared/object-move.ts'
 import { multiplyMat4 } from '../../../src/world/mat4.ts'
 import { Document, NodeIO } from '@gltf-transform/core'
 import { optimizeScan } from '../../../server/pipeline.ts'
+import { modelLeftOut } from '../../../src/project/share-model.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 import { makeTempDir } from '../../../server/fs_util.ts'
@@ -59,6 +62,14 @@ test('configFromEnv: inert unless BOTH url and token are present', () => {
 test('configFromEnv: whitespace-only values do not enable the integration', () => {
   const cfg = configFromEnv((k) => ({ CI_SERVER_URL: '  ', CI_SERVER_TOKEN: ' ' } as Record<string, string>)[k])
   assertEquals(cfg.enabled, false)
+})
+
+test('configFromEnv: onHub is set by any name a Companion Hub gives its apps', () => {
+  assertEquals(configFromEnv(() => undefined).onHub, false, 'no Hub names = not on a Hub')
+  for (const name of ['APP_LOCAL_DOMAIN', 'APP_DOMAIN', 'APP_BASE_HOST', 'HUB_GATEWAY_ALLOWED_HOSTS']) {
+    assertEquals(configFromEnv((k) => (k === name ? 'scan.hub.ci.lan' : undefined)).onHub, true, name)
+  }
+  assertEquals(configFromEnv((k) => (k === 'APP_LOCAL_DOMAIN' ? '  ' : undefined)).onHub, false, 'a blank name does not count')
 })
 
 // ── Stub CI-Server ────────────────────────────────────────────────────────────
@@ -565,6 +576,54 @@ test('push: an oversized GLB is skipped but the event still lands', async () => 
   } finally {
     await srv.close()
     await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('push: a GLB over the cap is not read, only its size is looked at', async () => {
+  // A scan can be gigabytes. Reading it whole only to find it too big cost the memory and the time of the read.
+  const srv = await stubServer()
+  const dir = await tempScans('none')
+  const read: string[] = []
+  try {
+    const cfg = { ...cfgFor(srv.base), maxUploadBytes: 4 } // file is 8 bytes
+    const result = await pushScanToMemory(cfg, SCAN, {
+      scansDir: dir,
+      readFile: (path) => {
+        read.push(path)
+        return fs.readFile(path)
+      },
+    })
+    assertEquals(result.glbSkippedReason, 'glb is 8 bytes, over the 4 limit')
+    assert(!read.includes(`${dir}/${SCAN.filename}`), `the GLB was read: ${read.join(', ')}`)
+    assertEquals(result.eventIngested, 1)
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('push: the Share sheet tells each reason the model was left out apart, in the words the push gives it', async () => {
+  // src/project/share-model.ts modelLeftOut reads glbSkippedReason from the job's artifact, as main.ts writes it there.
+  const leftOut = (result: { glbFileId: string | null; glbSkippedReason?: string }) => modelLeftOut({
+    jobId: 'job', status: 'completed',
+    artifacts: [{ type: 'memory-event', label: 'Living Room in Companion Memory', metadata: { glbFileId: result.glbFileId, glbSkippedReason: result.glbSkippedReason ?? null } }],
+  })
+  const cases: Array<[string, { upload?: number; cap?: number; empty?: boolean }, ReturnType<typeof modelLeftOut>]> = [
+    ['sent', {}, null],
+    ['over the cap', { cap: 4 }, 'too-big'],
+    ['not on disk', { empty: true }, 'missing'],
+    ['refused by Memory', { upload: 413 }, 'refused'],
+  ]
+  for (const [what, { upload, cap, empty }, expected] of cases) {
+    const srv = await stubServer(upload ? { uploadStatus: upload } : {})
+    const dir = empty ? await makeTempDir({ prefix: 'memory-push-empty-' }) : await tempScans('none')
+    try {
+      const cfg = { ...cfgFor(srv.base), ...(cap ? { maxUploadBytes: cap } : {}) }
+      assertEquals(leftOut(await pushScanToMemory(cfg, SCAN, { scansDir: dir })), expected, what)
+    } finally {
+      await srv.close()
+      await fs.rm(dir, { recursive: true })
+    }
   }
 })
 
@@ -1860,7 +1919,17 @@ test('GET /memory/status: reports disabled with actionable guidance', async () =
   assertEquals(res.status, 200)
   const body = await res.json()
   assertEquals(body.enabled, false)
+  assertEquals(body.hub, false, 'not on a Hub, so the settings are where Memory gets connected')
   assert(String(body.reason).includes('CI_SERVER_URL'), 'names the env var to set')
+})
+
+test('GET /memory/status: says when the app runs on a Hub, which connects Memory', async () => {
+  const app = new Hono()
+  registerMemoryPush(app, { ...cfgFor('http://x/api'), enabled: false, onHub: true })
+  const body = await (await app.request('http://local/memory/status')).json()
+  assertEquals(body.enabled, false)
+  assertEquals(body.hub, true)
+  assert(String(body.reason).includes('Hub'), 'names the Hub')
 })
 
 test('GET /memory/status: reports enabled without ever exposing the token', async () => {
@@ -1873,6 +1942,41 @@ test('GET /memory/status: reports enabled without ever exposing the token', asyn
   assertEquals(body.enabled, true)
   assertEquals(body.baseUrl, 'http://gateway:8642/api')
   assertEquals(body.reachable, true)
+})
+
+test('the Memory probe: only an answer Memory\'s API gives counts, so a wrong address is not Connected', async () => {
+  const answers: Record<string, () => Response> = {
+    // Memory: the schema refuses an empty batch (at least one event) once the key is taken.
+    memory: () => Response.json({ message: 'Validation failed', errors: [{ code: 'too_small', path: ['events'] }] }, { status: 400 }),
+    // A web server at the address: its page for every path.
+    page: () => new Response('<!doctype html><title>Not found</title><h1>Page not found</h1>', { status: 404, headers: { 'Content-Type': 'text/html' } }),
+    // A JSON API without the route, such as Memory's own address without /api.
+    route: () => Response.json({ message: 'Cannot POST /v1/events', error: 'Not Found', statusCode: 404 }, { status: 404 }),
+    // A site that answers every path with its start page.
+    start: () => new Response('<!doctype html><title>App</title>', { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }),
+    key: () => Response.json({ message: 'Unauthorized' }, { status: 401 }),
+    broken: () => Response.json({ message: 'Internal server error' }, { status: 500 }),
+  }
+  const seen: string[] = []
+  const stub = await serveFetch(async (req) => {
+    const url = new URL(req.url)
+    seen.push(`${req.method} ${url.pathname} ${await req.text()}`)
+    return answers[url.pathname.split('/')[1]!]!()
+  })
+  try {
+    const probe = (name: string) => probeMemory({ baseUrl: `${stub.url}/${name}`, token: 'secret-key' })
+    assertEquals(await probe('memory'), true)
+    for (const name of ['page', 'route', 'start', 'key', 'broken']) assertEquals(await probe(name), false, name)
+    assertEquals(seen[0], 'POST /memory/v1/events {"events":[]}')
+  } finally {
+    await stub.close()
+  }
+  assertEquals(await probeMemory({ baseUrl: stub.url, token: 'secret-key' }), false, 'nothing listens there now')
+})
+
+test('main.ts probes Memory with probeMemory', async () => {
+  const main = await fs.readFile(new URL('../../../server/main.ts', import.meta.url), 'utf8')
+  assert(main.includes('registerMemoryPush(app, memoryPushCfg, { probe: probeMemory })'), 'the status route uses the probe tested above')
 })
 
 // ── What people did in the editor (TAM-2) ────────────────────────────────────
@@ -1967,6 +2071,36 @@ test('push: what people did in the editor is sent: their label, notes, facts, fi
     assertEquals(versionOf(result.sourceId), `${SCAN.scanId}#patch-5`)
     assertEquals(srv.seen.eventBody!.events[0].source_id, result.sourceId)
     assertEquals(payloadOf(srv.seen).edit_revision, 'patch-5')
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('push: a value of the vision model\'s a person kept in the editor is sent as the model\'s, a typed one as theirs', async () => {
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': FACTS_SIDECAR } })
+  await fs.writeFile(`${dir}/room.glb`, await roomGlb())
+  const table = `${SCAN.scanId}:table_001:lod`
+  const patch = (n: number, over: Partial<EditPatch>): EditPatch => ({
+    patchId: `patch-${n}`, worldId: 'world-a', scanId: SCAN.scanId, targetId: table, scope: 'object',
+    createdAt: `2026-12-04T10:0${n}:00.000Z`, ...over,
+  })
+  // Fill with AI's Keep them, then the person types a brand.
+  const patches = [
+    patch(1, { facts: { colors: ['black', 'white'], category: 'lamp' }, factSources: { colors: 'vision', category: 'vision' } }),
+    patch(2, { facts: { brand: 'Ercol', category: 'desk lamp' } }),
+  ]
+  try {
+    const edits = scanObjectEdits({ editPatches: patches, things: [], thingObservations: [] }, SCAN)
+    await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir, edits })
+    const [sent] = payloadOf(srv.seen).mesh_objects as Array<Record<string, unknown>>
+    const sources = sent!.facts_source as Record<string, unknown>
+    assertDeepEquals(sent!.colors, ['black', 'white'])
+    assertEquals(sources.colors, 'vision', 'kept from the vision model: the model\'s, as a value it filled on its own')
+    assertEquals(sources.category, 'user', 'typed over afterwards: the person\'s')
+    assertEquals(sources.brand, 'user')
+    assertEquals(sources.name, 'vision', 'what the scan said and nobody changed keeps its source')
   } finally {
     await srv.close()
     await fs.rm(dir, { recursive: true })
@@ -2158,6 +2292,34 @@ async function pushedEvent(scan: ScanManifest, patches: EditPatch[], geoPose?: u
   }
 }
 
+/** The title of the event one push of `scan` sends, with what tells its own name from its room's. */
+async function pushedTitle(scan: ScanManifest, nameAbout?: { room: string | null, saved: boolean }): Promise<string> {
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': FACTS_SIDECAR } })
+  try {
+    await pushScanToMemory(cfgFor(srv.base), scan, { scansDir: dir, ...(nameAbout ? { nameAbout } : {}) })
+    return srv.seen.eventBody!.events[0].title ?? ''
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+}
+
+test('the event names a scan with no name of its own after its room, or by its id when it is in none', async () => {
+  const ADDRESS = '220 Sample Street, Exampleville, CA'
+  // A scan sent with no name is stored under its session's id (scanNameFor in server/main.ts).
+  const sent = { ...SCAN, name: 'sess-photo-20261225-125459-6e580e31', source: 'photo-ingest' } as ScanManifest
+  const inKitchen = { room: 'Kitchen', saved: false }
+  assertEquals(await pushedTitle({ ...sent, name: 'Kitchen corner' } as ScanManifest, inKitchen), `Scanned Kitchen corner — ${ADDRESS}`)
+  assertEquals(await pushedTitle(sent, inKitchen), `Scanned Kitchen — ${ADDRESS}`)
+  assertEquals(await pushedTitle(sent, { room: null, saved: false }), `Scanned sess-photo-20261225-125459-6e580e31 — ${ADDRESS}`)
+  // One the upload page sent with the room's name as the scan's is named after the room too, as the room has it.
+  assertEquals(await pushedTitle({ ...sent, name: 'kitchen' } as ScanManifest, inKitchen), `Scanned Kitchen — ${ADDRESS}`)
+  // A name a person saved goes as it is; and with nothing said about its room, the scan goes by its stored name.
+  assertEquals(await pushedTitle({ ...sent, name: 'kitchen' } as ScanManifest, { room: 'Kitchen', saved: true }), `Scanned kitchen — ${ADDRESS}`)
+  assertEquals(await pushedTitle(SCAN), `Scanned Living Room — ${ADDRESS}`)
+})
+
 test('push G23: a scan renamed and given notes is a new event of the same scan, with its new name and its notes', async () => {
   const before = await pushedEvent(SCAN, [])
   assertEquals(versionOf(before.sourceId), SCAN.scanId)
@@ -2177,6 +2339,80 @@ test('push G23: a scan renamed and given notes is a new event of the same scan, 
   assertEquals((await pushedEvent(renamed, [details])).sourceId, after.sourceId)
   // Notes of only spaces are none.
   assertEquals('notes' in (await pushedEvent({ ...renamed, notes: '   ' } as ScanManifest, [details])).payload, false)
+})
+
+// ── The room a walk is filed under ────────────────────────────────────────────
+//
+// A walk's scan is named after its file ("room-scan-<time>"). That was the name Memory got: two rooms of one Place could
+// only be told apart by the minute they were walked. The room the scan is filed under, as ./memory_snapshot.ts reads it from
+// the Place, goes in its place and the payload names it. A name a person gave the scan is still the one used.
+
+test('push: a walk filed under a room goes by the room\'s name; a name a person gave it still wins', async () => {
+  const walk = { ...SCAN, name: 'room-scan-2026-12-25T01-59-30', geoPose: null } as unknown as ScanManifest
+  const sent = async (scan: ScanManifest, room?: { areaId: string; name: string } | null) => {
+    const srv = await stubServer()
+    const dir = await tempScans('none', { sidecars: { 'room.json': FACTS_SIDECAR } })
+    try {
+      await pushScanToMemory(cfgFor(srv.base), scan, { scansDir: dir, ...(room !== undefined ? { room } : {}) })
+      return { title: srv.seen.eventBody!.events[0].title, payload: payloadOf(srv.seen) }
+    } finally {
+      await srv.close()
+      await fs.rm(dir, { recursive: true })
+    }
+  }
+  const bedroom = { areaId: 'area-bedroom', name: 'Bedroom' }
+  const filed = await sent(walk, bedroom)
+  assertEquals(filed.title, 'Scanned Bedroom')
+  assertDeepEquals(filed.payload.room, { area_id: 'area-bedroom', name: 'Bedroom' })
+  assertEquals(memoryScanName(walk, bedroom), 'Bedroom', 'the name the job\'s artifact uses too')
+  // An autosave's file name is no name either.
+  assertEquals((await sent({ ...walk, name: 'autosave-room-scan-2026-12-25T01-59-30' } as ScanManifest, bedroom)).title, 'Scanned Bedroom')
+  // A name a person gave the scan, in its details, is kept and the payload still names its room.
+  const named = await sent({ ...walk, name: 'Before the new carpet' } as ScanManifest, bedroom)
+  assertEquals(named.title, 'Scanned Before the new carpet')
+  assertDeepEquals(named.payload.room, { area_id: 'area-bedroom', name: 'Bedroom' })
+  // A walk in no room, or one whose room has no name, is what it was: its own name and no room in the payload.
+  for (const none of [undefined, null, { areaId: 'area-x', name: '  ' }]) {
+    const unfiled = await sent(walk, none)
+    assertEquals(unfiled.title, 'Scanned room-scan-2026-12-25T01-59-30')
+    assertEquals('room' in unfiled.payload, false)
+  }
+  // A room stored with no name is none. The push does not fail on it.
+  const nameless = await sent(walk, { areaId: 'area-x' } as unknown as { areaId: string; name: string })
+  assertEquals(nameless.title, 'Scanned room-scan-2026-12-25T01-59-30')
+  assertEquals('room' in nameless.payload, false)
+  assertEquals(memoryScanName(walk, { areaId: 'area-x' } as unknown as { name: string }), 'room-scan-2026-12-25T01-59-30')
+})
+
+test('push: the job\'s artifact names a scan as its event does, by the rule the editor names it with', async () => {
+  const kitchen = { areaId: 'area-kitchen', name: 'Kitchen' }
+  // A scan sent into a room: stored under its session's id when it came with no name, else named after the room.
+  const sent = { ...SCAN, name: 'sess-photo-20261225-125459-6e580e31', source: 'photo-ingest' } as ScanManifest
+  assertEquals(memoryScanName(sent, kitchen), 'Kitchen', 'a session\'s id is no name of its own')
+  assertEquals(memoryScanName({ ...sent, name: 'kitchen' } as ScanManifest, kitchen), 'Kitchen', 'nor is the room\'s name the upload page sent')
+  assertEquals(memoryScanName({ ...sent, name: 'kitchen' } as ScanManifest, kitchen, { saved: true }), 'kitchen', 'unless a person saved it')
+  assertEquals(memoryScanName(sent, null, { room: 'Kitchen' }), 'Kitchen', 'the room from what tells its name, when the push names none')
+  const main = await fs.readFile(new URL('../../../server/main.ts', import.meta.url), 'utf8')
+  assert(/label: `\$\{memoryScanName\(scan, snapshot\.room, snapshot\.nameAbout\)\} in Companion Memory`/.test(main), 'the artifact label reads the snapshot\'s nameAbout')
+})
+
+test('push: a walk whose room is renamed, or that is filed under another, is a new event; pushed again as it is, a duplicate', async () => {
+  const walk = { ...SCAN, name: 'room-scan-2026-12-25T01-59-30', geoPose: null } as unknown as ScanManifest
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': FACTS_SIDECAR } })
+  try {
+    const push = async (room: { areaId: string; name: string } | null) =>
+      (await pushScanToMemory(cfgFor(srv.base), walk, { scansDir: dir, room })).sourceId
+    const first = await push({ areaId: 'area-bedroom', name: 'Bedroom' })
+    assertEquals(await push({ areaId: 'area-bedroom', name: 'Bedroom' }), first, 'the same room is a duplicate')
+    const renamed = await push({ areaId: 'area-bedroom', name: 'Main bedroom' })
+    assert(renamed !== first, 'the room\'s new name is not dropped as a duplicate of the first push')
+    assertEquals(await push({ areaId: 'area-bedroom', name: 'Main bedroom' }), renamed)
+    assert(await push({ areaId: 'area-study', name: 'Study' }) !== renamed, 'filed under another room is a new event')
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
 })
 
 test('push G23: a move of the scan, its undo and a place on the map change its version; another scan\'s do not', async () => {

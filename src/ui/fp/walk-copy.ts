@@ -4,6 +4,8 @@
  * coach says it (beta-red).
  */
 
+import { addressReach, type AddressReach } from '../../agents/agent-setup.ts'
+
 export const WALK_COPY = {
   // A13, Things
   missing: 'Something missing?',
@@ -37,6 +39,9 @@ export const WALK_COPY = {
   roomOutline: 'Room outline',
   roomOutlineLine: 'When you save, RoomPlan asks you to scan the walls with LiDAR.',
   checkLinesUp: 'Check it lines up',
+  // Only in a build with the live stream on (VITE_ENABLE_WEBRTC_LIVE); the editor's side is Watch a scan live.
+  shareLive: 'Share live',
+  shareLiveLine: 'Shows this walk in the editor as you scan.',
   tips: 'Scanning tips',
   discard: 'Discard scan',
   // A04's question, asked when Photos for 3D is turned on and was never answered
@@ -71,9 +76,28 @@ export function photosWaiting(count: number): string {
   return count === 1 ? '1 photo is still being read.' : `${count} photos are still being read.`
 }
 
-/** A13, while the server can't be reached. */
-export function thingsOffline(server: string): string {
-  return `Things get named when ${server} is back.`
+/** A13, while the server can't be reached. `signIn`: because it wants one first. */
+export function thingsOffline(server: string, signIn = false): string {
+  return signIn ? `Things get named once you sign in to ${server} again.` : `Things get named when ${server} is back.`
+}
+
+/**
+ * The toast when a photo gets no answer from the Scan server while the phone is online: `name` is the server's name and
+ * `address` its address. Tailscale is named only for a tailnet address, the one kind that needs it to be on. Even then
+ * it is named only when nothing answered. `proxyAnswered` is a proxy in front of the server answering for it (a bare
+ * 502), so the phone reached the address and the server is what to check.
+ */
+export function serverNotAnswering(name: string, address: string, proxyAnswered = false): string {
+  let reach: AddressReach | null = null
+  try {
+    reach = addressReach(address)
+  } catch { /* not an http or https address: nothing to say about how it is reached */ }
+  return reach === 'tailnet' && !proxyAnswered ? `✕ Can't reach ${name}\n• Check Tailscale is on` : `✕ Can't reach ${name}\n• Check that it's running`
+}
+
+/** The same toast where a login in front of the server asks for a sign-in. A walk has no button for one, and Home has. */
+export function signInAfterWalk(name: string): string {
+  return `✕ ${name} asks you to sign in again\n• Finish the walk, then sign in`
 }
 
 /** A14's Photos for 3D while it sends. */
@@ -92,8 +116,8 @@ export function sendingStopped(server: string): string {
 }
 
 /** A14c2's body. With no server (''), no photo was sent anywhere, so it says nothing of them. */
-export function discardBody(count: number, server: string): string {
-  const here = `The walk and its ${things(count)} are deleted from this phone.`
+export function discardBody(count: number, server: string, device: 'phone' | 'headset' = 'phone'): string {
+  const here = `The walk and its ${things(count)} are deleted from this ${device}.`
   return server ? `${here} Photos already sent for 3D stay on ${server} until you delete them in Settings.` : here
 }
 

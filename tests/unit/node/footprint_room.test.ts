@@ -223,6 +223,25 @@ test('Make more: what the server reports, Building while its job runs, Ready onc
   assert.equal(report.deeperJob, 'panoptic-scan')
 })
 
+test('Make more: a floor plan the upload drew from the phone\'s planes is Ready where the server has no floor-plan stage', () => {
+  const scans = [scan('s-new', 'living', '2026-12-14T21:20:00Z')]
+  // The store image: no LingBot-Map, so no 3D model and no floor-plan stage, and nothing else to make either.
+  const store: ServerStages = { ...ALL, models: false, floorPlans: false, photoReal: false }
+  const rows = (jobs: WorldJob[]) => roomModel({ place: HOME, world: world(scans, { jobs }), roomId: 'living', stages: store })!.make!
+    .map((r) => [r.kind, r.state])
+  assert.deepEqual(rows([job('floor-plan', 's-new', 'completed')]), [
+    ['model', 'not-here'],
+    ['photoReal', 'not-here'],
+    ['floorPlan', 'ready'],
+    ['deeper', 'not-here'],
+  ], 'the plan the upload drew is there to open')
+  assert.equal(rows([job('floor-plan', 's-new', 'processing')])[2]![1], 'building', 'and says so while it is drawn')
+  assert.equal(rows([job('floor-plan', 's-new', 'completed', 'skipped')])[2]![1], 'not-here', 'a skipped job drew nothing')
+  assert.equal(rows([job('floor-plan', 's-new', 'failed')])[2]![1], 'not-here', 'one that failed cannot be asked for again here')
+  assert.equal(rows([])[2]![1], 'not-here')
+  assert.equal(rows([job('floor-plan', 'other-scan', 'completed')])[2]![1], 'not-here', 'another scan\'s plan is not this one\'s')
+})
+
 test('a walk that sent no photos for 3D: no Make it on what is made from them and the page says what to do', () => {
   assert.equal(ROOM_COPY.noPhotos, 'This scan didn\'t send photos for 3D. Turn on Photos for 3D, then scan the room again.')
   assert.equal(ROOM_COPY.turnOn, 'Turn on')
@@ -250,6 +269,25 @@ test('notes: the place\'s comments on this room, newest first', () => {
   ]
   const model = roomModel({ place: HOME, world: world([scan('s-new', 'living', '2026-12-14T21:20:00Z')], { comments } as Partial<WorldProject>), roomId: 'living' })!
   assert.deepEqual(model.notes.map((n) => n.body), ['New lamp', 'Paint is chipped'])
+})
+
+test('notes: a note on one of the room\'s walks is that room\'s alone, as the editor lists it', () => {
+  const note = (commentId: string, body: string, at: { scanId?: string, areaId?: string }) =>
+    ({ commentId, worldId: 'w', body, ...at, actorId: 'a', actorRole: 'owner', createdAt: `2026-12-1${commentId.slice(1)}T10:00:00Z` })
+  const comments = [
+    note('c1', 'The sofa is new', { areaId: 'living' }),
+    note('c2', 'On the living room walk', { scanId: 's-living' }),
+    note('c3', 'On the kitchen walk', { scanId: 's-kitchen' }),
+    note('c4', 'Check the windows before winter', {}),
+    note('c5', 'On the walk with no room', { scanId: 'loose' }),
+  ]
+  const scans = [scan('s-living', 'living', '2026-12-14T21:20:00Z'), scan('s-kitchen', 'kitchen', '2026-12-14T21:30:00Z'), scan('loose', null, '2026-12-14T21:40:00Z')]
+  const notesOf = (roomId: string): string[] =>
+    roomModel({ place: HOME, world: world(scans, { comments } as Partial<WorldProject>), roomId })!.notes.map((n) => n.body)
+  assert.deepEqual(notesOf('living'), ['On the living room walk', 'The sofa is new'])
+  assert.deepEqual(notesOf('kitchen'), ['On the kitchen walk'])
+  // No room set keeps the notes that name no room, but not one whose walk is in a room: that one is the room's.
+  assert.deepEqual(notesOf(NO_ROOM_ID), ['On the walk with no room', 'Check the windows before winter'])
 })
 
 test('the scans with no room are one row\'s page, as Home files them', () => {

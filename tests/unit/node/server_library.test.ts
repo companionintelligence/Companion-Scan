@@ -16,6 +16,7 @@ import {
   formatDay,
   headsetBrowser,
   placeLine,
+  placeVrEditor,
   problemCopy,
   processingState,
   readPlaces,
@@ -94,6 +95,16 @@ test('the headset editor is offered to a browser with VR only, never to an app',
   }
 })
 
+test('Home\'s Edit this place in VR: the place\'s headset editor on a headset, for a place this person can change', () => {
+  assert.equal(placeVrEditor({ projectId: 'p 1' }, true), '/xr-world.html?world=project-p%201', 'with sign-in off a place has no access to read')
+  assert.equal(placeVrEditor({ projectId: 'p1', access: { owned: false, role: 'editor' } }, true), '/xr-world.html?world=project-p1')
+  assert.equal(placeVrEditor({ projectId: 'p1', access: { owned: true, role: 'viewer' } }, true), '/xr-world.html?world=project-p1', 'its owner')
+  assert.equal(placeVrEditor({ projectId: 'p1', access: { owned: false, role: 'viewer' } }, true), null, 'shared to look at')
+  assert.equal(placeVrEditor({ projectId: 'p1', access: { owned: false, role: 'commenter' } }, true), null)
+  assert.equal(placeVrEditor({ projectId: 'p1' }, false), null, 'not a headset\'s browser')
+  assert.equal(placeVrEditor(null, true), null, 'the Home a first save makes is not on the server yet')
+})
+
 test('Places: the larger of the two counts, empty ones left out, newest first', () => {
   const places = shapePlaces(
     [
@@ -154,6 +165,14 @@ test('a headset walk too short to solve says to scan again and is not offered as
   // Another reason to scan again leaves the model that is there to be seen.
   const poor = shape(walk, [])
   assert.deepEqual([poor.hasModel, poor.verdict.label], [true, 'Scan again'])
+  // A solve that ran and wrote no file, as one COLMAP judges degenerate with nothing to build from, has none to show either.
+  const empty = { ...skipped, artifacts: [{ type: 'colmap-poses', label: 'x', metadata: { degenerate: true } }], result: 'COLMAP registered 0 image(s), 0 point(s).' }
+  assert.deepEqual([shape(walk, [empty]).hasModel, shape(walk, [empty]).verdict.label], [false, 'Scan again'])
+  // A server without COLMAP skips every solve. The walk has no model but walking it again would not give it one.
+  const noColmap = { ...skipped, artifacts: [{ type: 'colmap-poses-skip', label: 'x', metadata: { skippedReason: 'COLMAP was not found on PATH' } }] }
+  const waiting = shape({ ...walk, status: 'processing' }, [noColmap])
+  assert.equal(waiting.hasModel, false)
+  assert.notEqual(waiting.verdict.detail, 'COLMAP was not found on PATH')
 })
 
 test('scans: newest first, only this Place from a shared world, and no model is offered where there is none', () => {

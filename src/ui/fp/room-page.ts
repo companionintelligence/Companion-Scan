@@ -13,7 +13,7 @@ import { ROOM_THINGS_SHOWN } from '../../project/room-model.ts'
 import { planRoom, type RoomTiles } from '../../project/room-plan.ts'
 import type { LucideName } from '../icons.ts'
 import type { BackStack } from './back-stack.ts'
-import { fpButton } from './button.ts'
+import { fpButton, setButtonBusy } from './button.ts'
 import { confirmSheet } from './confirm.ts'
 import { h, iconEl } from './dom.ts'
 import { drawFootprint } from './footprint.ts'
@@ -22,7 +22,7 @@ import { openMenu } from './menu.ts'
 import { openPage } from './page.ts'
 import { fpPill } from './pill.ts'
 import { PlanZoom } from './plan-zoom.ts'
-import { JOB_PROBLEM_COPY, jobProblemText } from './problem-copy.ts'
+import { JOB_PROBLEM_COPY, jobProblemText, SERVER_PROBLEM_COPY } from './problem-copy.ts'
 import {
   buildingNews,
   buildingShape,
@@ -39,6 +39,7 @@ import {
   scanLine,
   scanWhen,
   showAllThings,
+  signInToRead,
   uploadLines,
   waitingNews,
 } from './room-copy.ts'
@@ -55,8 +56,13 @@ export interface RoomPageView {
   /** The place's name: Back's word and the notes' line. */
   placeName: string
   serverName: string
-  /** The place's world couldn't be read: the page shows what it knows by name. */
-  offline: boolean
+  /** The place's world couldn't be read: the page shows what it knows by name. `sign-in`: the server asks for one first. */
+  offline: boolean | 'sign-in'
+  /**
+   * The phone is online, so while the page can't read the room its server is away and Try again asks it again, as Home's
+   * card's Try again does. Offline the network coming back reads it again.
+   */
+  canTryAgain: boolean
   /** The inventory is being read. */
   thingsLoading: boolean
   canEdit: boolean
@@ -68,6 +74,10 @@ export interface RoomPageView {
 export type { ThingAnswer } from './thing-rows.ts'
 
 export interface RoomPageHandlers {
+  /** Signs in again at the server, which asks for it before it says what the room holds. */
+  signIn(): void
+  /** Reads the server again as Home's card's Try again does, then draws the page with what it answers. */
+  tryAgain(): Promise<void>
   lookAround(): void
   /** Share Home, opened on this room (A29). */
   share(): void
@@ -257,7 +267,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     const editable = view.canEdit && view.model.room.id !== NO_ROOM_ID
     const items = [
       ...(editable ? [{ label: ROOM_COPY.rename, icon: 'pencil' as const, run: () => { openRenameSheet() } }] : []),
-      ...(lead?.built ? [{ label: ROOM_COPY.download, icon: 'download' as const, run: () => handlers.download(lead) }] : []),
+      ...(lead?.file ? [{ label: ROOM_COPY.download, icon: 'download' as const, run: () => handlers.download(lead) }] : []),
       ...(editable ? [{ label: ROOM_COPY.removeRoom, icon: 'trash-2' as const, danger: true, separated: true, run: () => { void askRemoveRoom() } }] : []),
     ]
     if (items.length) openMenu(doc, moreButton, items)
@@ -301,6 +311,9 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     placeIt: (thing) => handlers.placeIt(thing),
     canEdit: () => view.canEdit,
     canPlace: () => view.model.lead !== null,
+    // Place it opens the 3D view, which reads the room from the server: offline or signed out it is left out, as Add a
+    // thing is.
+    hidePlace: () => view.offline !== false,
     run,
     busy,
     redraw: () => draw(),
@@ -328,19 +341,34 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     const news: HTMLElement[] = []
     if (model.room.building) news.push(h(doc, 'span', '', {}, [model.buildingShape ? buildingShape(view.serverName) : buildingNews(view.serverName)]))
     if (model.room.waiting > 0) news.push(h(doc, 'span', '', {}, [waitingNews(view.serverName)]))
-    if (view.offline) news.push(h(doc, 'span', '', {}, [cantRead(view.serverName)]))
+    if (view.offline === true) news.push(h(doc, 'span', '', {}, [cantRead(view.serverName, model.things !== null)]))
     if (news.length) {
-      parts.push(h(doc, 'p', 'fp-room-news', { id: 'room-page-news', role: 'status' }, [iconEl(doc, 'info'), h(doc, 'span', 'fp-room-news-lines', {}, news)]))
+      parts.push(h(doc, 'p', 'fp-room-news', { id: 'room-page-news', role: 'status' }, [
+        iconEl(doc, 'info'),
+        h(doc, 'span', 'fp-room-news-lines', {}, news),
+        view.offline === true && view.canTryAgain ? tryAgain() : null,
+      ]))
+    }
+    /** A warning with the button that settles it, or only the words while that button can't work. */
+    const warn = (id: string, words: string, button: { id: string, label: string, run: () => void } | null): void => {
+      let act: HTMLElement | null = null
+      if (button) {
+        act = keyed(smallButton(doc, button.label, button.run), button.id)
+        act.id = `room-page-${button.id}`
+      }
+      parts.push(h(doc, 'div', 'fp-room-news is-warn', { id: `room-page-${id}` }, [
+        iconEl(doc, 'triangle-alert'),
+        h(doc, 'span', 'fp-room-news-lines', {}, [h(doc, 'span', '', {}, [words])]),
+        ...(act ? [act] : []),
+      ]))
+    }
+    if (view.offline === 'sign-in') {
+      warn('signed-out', signInToRead(view.serverName, model.things !== null), { id: 'sign-in', label: SERVER_PROBLEM_COPY.signIn, run: () => handlers.signIn() })
     }
     if (model.lineUpNews && !model.shapeOnly) {
-      const lineUp = keyed(fpButton(doc, { label: ROOM_COPY.lineUp, kind: 'secondary', onClick: () => handlers.lineUp() }), 'line-up')
-      lineUp.classList.add('is-small')
-      lineUp.id = 'room-page-line-up'
-      parts.push(h(doc, 'div', 'fp-room-news is-warn', { id: 'room-page-not-lined-up' }, [
-        iconEl(doc, 'triangle-alert'),
-        h(doc, 'span', 'fp-room-news-lines', {}, [h(doc, 'span', '', {}, [notLinedUpNews(view.placeName)])]),
-        lineUp,
-      ]))
+      // Line up is the 3D view's Edit tab: offline or signed out the line stays and the button waits for the room.
+      warn('not-lined-up', notLinedUpNews(view.placeName),
+        view.offline ? null : { id: 'line-up', label: ROOM_COPY.lineUp, run: () => handlers.lineUp() })
     }
     if (model.shapeOnly && model.lead) {
       drawPhoto(model.lead.scanId)
@@ -349,8 +377,9 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     const look = keyed(fpButton(doc, { label: ROOM_COPY.lookAround, icon: 'orbit', kind: 'primary', block: true, onClick: () => handlers.lookAround() }), 'look')
     look.id = 'room-page-look'
     if (!model.lead) look.disabled = true
-    // Scan again is at the foot of a room made from pictures: a walk is what names its things.
-    const acts = [...(hasShape() ? [look] : []), ...(view.canEdit && !model.fromPictures ? [scanAgain('secondary')] : [])]
+    // Scan again is at the foot of a room made from pictures: a walk is what names its things. Offline there is no Look
+    // around in 3D, as on Home: the 3D view reads the room from the server.
+    const acts = [...(hasShape() && !view.offline ? [look] : []), ...(view.canEdit && !model.fromPictures ? [scanAgain('secondary')] : [])]
     if (acts.length) parts.push(h(doc, 'div', 'fp-room-acts', {}, acts))
     return parts
   }
@@ -359,6 +388,19 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     const again = keyed(fpButton(doc, { label: ROOM_COPY.scanAgain, kind, icon: 'footprints', block: true, onClick: () => handlers.scanAgain() }), 'again')
     again.id = 'room-page-scan-again'
     return again
+  }
+  /** The can't-reach line's Try again: Home's, so the ways into the 3D view come back once the server answers. */
+  const tryAgain = (): HTMLButtonElement => {
+    const button = keyed(smallButton(doc, SERVER_PROBLEM_COPY.tryAgain, () => {
+      void run('try-again', async () => {
+        // A read that throws leaves the page as it was, with Try again to press again.
+        await handlers.tryAgain().catch((error: unknown) => { console.warn('[room-page] Try again failed', error) })
+        return null
+      })
+    }), 'try-again')
+    button.id = 'room-page-try-again'
+    if (busy.has('try-again')) setButtonBusy(doc, button, SERVER_PROBLEM_COPY.trying)
+    return button
   }
   /** Whether the room has something to look at in 3D: one made from pictures has nothing until its shape is built. */
   const hasShape = (): boolean => !view.model.fromPictures || view.model.lead?.built === true
@@ -376,8 +418,9 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
         h(doc, 'p', 'fp-empty-nudge', {}, [ROOM_COPY.onlyNamedLive]),
       ])]
     }
-    // Add a thing ends the list, so a room with nothing found yet still has the way to add one.
-    const canAdd = view.canEdit && view.model.lead !== null
+    // Add a thing ends the list, so a room with nothing found yet still has the way to add one. It opens the 3D view, so
+    // not offline.
+    const canAdd = view.canEdit && view.model.lead !== null && !view.offline
     if (things.sure.length || canAdd) {
       const shown = showAll ? things.sure : things.sure.slice(0, ROOM_THINGS_SHOWN)
       const rows = shown.map((thing) => fpRow(doc, {
@@ -505,23 +548,30 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     const scans = view.model.scans
     if (!scans.length) return []
     const rows = scans.map((scan) => {
-      const more = h(doc, 'button', 'fp-bar-btn', { type: 'button', 'aria-haspopup': 'menu', 'aria-label': `More for the scan ${scan.capturedAt === null ? '' : scanWhen(scan.capturedAt, view.now)}`.trim() }, [
+      const when = scan.capturedAt === null ? null : scanWhen(scan.capturedAt, view.now)
+      const more = h(doc, 'button', 'fp-bar-btn', { type: 'button', 'aria-haspopup': 'menu', 'aria-label': `More for the scan ${scan.name ?? when ?? ''}`.trim() }, [
         iconEl(doc, 'ellipsis'),
         h(doc, 'span', 'fp-walk-more-word', { 'aria-hidden': 'true' }, [ROOM_COPY.more]),
       ])
+      const items = [
+        ...(scan.file ? [{ label: ROOM_COPY.download, icon: 'download' as const, run: () => handlers.download(scan) }] : []),
+        ...(view.canEdit ? [{ label: ROOM_COPY.deleteScan, icon: 'trash-2' as const, danger: true, separated: true, run: () => { void askDeleteScan(scan) } }] : []),
+      ]
+      // Someone who can only look has nothing in it until the scan has a file to download, as the room's More.
+      more.hidden = items.length === 0
       more.addEventListener('click', () => {
-        openMenu(doc, more, [
-          ...(scan.built ? [{ label: ROOM_COPY.download, icon: 'download' as const, run: () => handlers.download(scan) }] : []),
-          ...(view.canEdit ? [{ label: ROOM_COPY.deleteScan, icon: 'trash-2' as const, danger: true, separated: true, run: () => { void askDeleteScan(scan) } }] : []),
-        ])
+        if (items.length) openMenu(doc, more, items)
       })
       const open = h(doc, 'button', 'fp-btn is-text', { type: 'button' }, [h(doc, 'span', 'fp-btn-label', {}, [ROOM_COPY.open])])
       open.addEventListener('click', () => handlers.openScan(scan.scanId))
       const lines = scan.upload ? uploadLines(scan.upload.from, scan.upload.pictures, scan.upload.droppedBlurry) : [scanLine(scan.things)].filter(Boolean)
+      // A scan with a name of its own goes by it, with when it was made in front of its first line, as the editor's Scans list has it.
+      if (scan.name && when) lines[0] = lines[0] ? `${when}. ${lines[0]}` : `${when}.`
       const row = fpRow(doc, {
-        title: scan.capturedAt === null ? ROOM_COPY.scans : scanWhen(scan.capturedAt, view.now),
+        title: scan.name ?? when ?? ROOM_COPY.scans,
         ...(lines[0] ? { secondary: lines[0] } : {}),
-        trailing: { kind: 'control', element: h(doc, 'span', 'fp-room-scan-acts', {}, [...(scan.built ? [open] : []), more]) },
+        // Open is the 3D view on the scan, which reads it from the server.
+        trailing: { kind: 'control', element: h(doc, 'span', 'fp-room-scan-acts', {}, [...(scan.built && !view.offline ? [open] : []), more]) },
       })
       for (const line of lines.slice(1)) row.querySelector('.fp-row-main')?.append(h(doc, 'span', 'fp-row-meta', {}, [line]))
       row.setAttribute('data-scan', scan.scanId)
@@ -576,7 +626,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
 
   const draw = (): void => {
     heading.textContent = view.model.room.name ?? HOME_COPY.noRoom
-    if (moreButton) moreButton.hidden = !(view.canEdit && view.model.room.id !== NO_ROOM_ID) && !view.model.lead?.built
+    if (moreButton) moreButton.hidden = !(view.canEdit && view.model.room.id !== NO_ROOM_ID) && !view.model.lead?.file
     redrawKeepingFocus(doc, content, [...head(), ...thingRows(), ...makeRows(), ...scanRows(), ...noteRows()])
     if (!view.model.shapeOnly) {
       readTiles(view.model.lead)

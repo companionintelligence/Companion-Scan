@@ -1,0 +1,293 @@
+# Refine a pair of walks and inspect fused depth
+
+Open3D runs as an optional CPU worker. Each feature has its own switch. A server
+without either switch keeps its normal wall matcher, depth samples and room model.
+
+## Enable on a test server
+
+Use a private Python 3.11 environment on the server. Point each switch at the
+absolute path to its interpreter. The container includes the worker script and
+[dependency pins](../../scripts/requirements-open3d.txt). Install those dependencies
+in the runtime environment separately. The worker downloads no models.
+
+~~~sh
+python3.11 -m venv "$WORK/o3d"
+"$WORK/o3d/bin/python" -m pip install -r scripts/requirements-open3d.txt
+export SCAN_OPEN3D_PYTHON="$WORK/o3d/bin/python"
+export SCAN_TSDF_PYTHON="$WORK/o3d/bin/python"
+~~~
+
+Pass the variables to the Scan server when starting it. Unset the corresponding
+variable and restart to turn a feature off. Existing job proposals and GLBs
+remain readable. Restrict access to the scratch volume like the scan library.
+The [launcher](../../server/register/open3d.ts) writes normalized arrays to a
+private directory, clears the child environment apart from explicit runtime
+settings and removes the files when the call ends. Nested fusion uses the room
+job's workspace so the parent can clean up on cancellation.
+
+## Check a placement
+
+1. Start a placement check on two calibrated metric walks in the same Place.
+   The [matcher](../../server/register/place_register.ts) chooses the best wall
+   proposal. A refusal, unknown scale or unreadable cloud leaves refinement off.
+2. If the [fit passes](../../scripts/open3d_geometry.py), compare **Wall match**
+   and **Surface refinement** in the editor. Use **Show** to preview the shift.
+   Inspect corners and doorways. The residual measures distances to local
+   tangent planes on held-out samples. It cannot certify room dimensions.
+3. Choose one move with **Apply**. The [patch guard](../../tests/unit/server/open3d.test.ts)
+   checks the job, matrix, score and original placements. A moved reference
+   requires another comparison. Running the check cannot move either walk.
+
+The worker downsamples each input independently and reserves spatial cells
+before point-to-plane ICP. Surface normals must constrain both horizontal axes.
+The correction preserves floor height and scale. It permits at most 2° of yaw
+and 8 cm of motion at the median of the seeded moving voxels, subject to
+[absolute bounds](../../tests/unit/server/open3d-pivot.test.ts). Both directions
+must improve on fixed correspondences and retain at least 45% support. These
+limits are pilot settings. They still need calibration against independent
+walks. The refinement deadline is 45 seconds.
+
+### Rooms with dense furniture
+
+The [placement checks](../../tests/unit/server/registration_bands.test.ts)
+include a room whose low furniture obscures the wall match. For metric pairs
+with measured floors, strong two-way coverage and one broad peak, the matcher
+can ask two upper sections to confirm the same move. Each must pass the usual
+gates independently. All three transforms must agree within 5 cm across the
+moving cloud. A missing or conflicting section leaves a weak match refused.
+A full-room proposal takes precedence over a partial one. The
+[editor message](../../tests/unit/node/wp-15a-register-proposal.test.ts)
+identifies the weaker section's overlap. Review the fit before applying.
+
+## Inspect a reconstruction
+
+Rebuild the room from a metric tracking segment with registered depth. In
+Explore choose **Fused depth**. **Show samples** starts on so thin structures
+remain visible. Toggle it off to inspect just the triangles. Try the cutaway,
+clay and wireframe views. Open **Point cloud** for the measured samples alone.
+See the [browser exercise](../../tests/mock-explore-room-model.spec.ts).
+
+The [frame filter](../../server/layers/open3d_surface.ts) takes up to 48
+evenly spaced millimetre depth maps from one run and epoch. The
+[decoder](../../server/layers/lidar_layer.ts) checks the recorded depth digest
+when present and validates sensor dimensions. Unknown depth registration,
+mixed frames, truncated clouds and unsupported rasters stop fusion. The
+worker first tries 3.2 cm voxels for up to 160,000 measured cloud points to
+keep narrow surfaces such as [door jambs](../../tests/unit/python/test_open3d_geometry.py).
+Larger clouds use 4 cm voxels directly. If the fine pass falls outside the
+geometry budget, it retries once at 4 cm within the same deadline. Check
+`fusedDepth.voxelM` in the room summary for the actual grid spacing.
+
+Both resolutions allow at most 2,500 blocks and 750,000 vertices, and
+require 20 to 500,000 supported triangles. Each vertex must be within
+5.5 cm of a measured sample. Colours come from those samples. The 14 cm
+truncation band controls interpolation around a depth reading. It does not
+fill arbitrary holes or set measurement accuracy. If the centre of the floor
+or ceiling is missing, turn back toward the middle of the room at several
+points along your walk. Slowly tilt down and then up at each stop.
+
+The [room writer](../../scripts/reconstruct-room.mjs) keeps the original
+default scene. A separate scene marked `open3d-tsdf-v1` carries the mesh.
+A timeout after 90 seconds, an unavailable worker or an oversized result
+keeps the previous reconstruction path. The derived layer contributes no
+new area, object sightings, registration evidence or rescan confirmations.
+
+For [persistent identity](scan-tags.md), test the separate
+`SCAN_MASK_SURFACE_ASSOCIATION=1` switch on measured masks before enabling
+it broadly. [Conversational retries](conversational-rescan.md) require a new
+observation on the original target. [Generated objects](object-mesh.md)
+open in a separate review window.
+
+## Repeat the simulator comparison
+
+Use an absolute, fresh directory for WORK and the saved simulator rooms from
+[continuous walks](continuous-walk.md) for ROOMS. Run from the repository root
+with Node dependencies installed and the environment above. Each pass uses
+480 × 360 images from archived simulator data.
+
+~~~sh
+node --test tests/unit/server/registration_bands.test.ts tests/unit/node/simulator_return.test.ts tests/unit/server/open3d*.test.ts tests/unit/server/lidar_layer.test.ts
+OMP_NUM_THREADS=2 "$SCAN_OPEN3D_PYTHON" -m unittest discover -s tests/unit/python -p 'test_open3d*.py'
+for pass in level sweep return ceiling-step return-support
+do
+  arg=
+  if [ "$pass" = sweep ]; then arg=--tilt; fi
+  if [ "$pass" = return ]; then arg=--return; fi
+  if [ "$pass" = ceiling-step ]; then arg=--ceiling-step; fi
+  if [ "$pass" = return-support ]; then arg=--return-support; fi
+  dir="$WORK/$pass"
+  node tests/support/render-geometry-pairs.mjs "$ROOMS" "$dir/views" $arg
+  node tests/support/score-geometry-pairs.mjs "$dir/views" "$dir/alignment" $arg
+  python3 tests/support/replay-fused-depth.py "$dir/views" "$dir/models"
+  OMP_NUM_THREADS=2 "$SCAN_TSDF_PYTHON" tests/support/score-fused-depth.py \
+    "$dir/models" "$dir/alignment" "$dir/scores.json" "$dir/views" --also-second
+  node tests/support/score-vertical-depth.mjs "$ROOMS" "$dir/views" "$dir/models" "$dir/vertical"
+done
+node tests/support/check-return-support.mjs "$WORK/ceiling-step/views" "$WORK/return-support/views"
+~~~
+
+- The [renderer](../../tests/support/render-geometry-pairs.mjs) generates two
+  interlaced walks and a third scoring path. The sweep leaves the 18 original
+  views intact and adds 12 down and 12 up on each input walk. The
+  [return pass](../../tests/support/geometry-views.mjs) keeps those 42 images
+  and looks inward, down and up, from three positions on that walk for
+  48 captures per input. The 18 scoring views stay fixed. These horizontal
+  checks alone cannot establish floor or ceiling coverage.
+- The [ceiling experiment](../../tests/unit/node/simulator_return.test.ts)
+  re-renders only the last three views halfway toward the centre of each
+  capture ring, with a steeper upward pitch. It keeps the 48-frame budget
+  and the held-out views. Compare both horizontal and vertical errors.
+  These are virtual camera positions. A person may have furniture in the way.
+- The [return support check](../../tests/support/check-return-support.mjs)
+  compares the ceiling-step capture to a second rendering of the same poses.
+  The [simulator renderer](../../tests/support/render-continuous-walk.mjs)
+  looks beyond the nearest six source photos for missing pixels in the final
+  six first-pass views. It selects supporting cameras from up to 24 candidates
+  and repeats visibility and colour agreement checks. Every original nonzero
+  depth must match. Both other walks must keep their original image and depth
+  hashes. Count additional supported pixels separately from fused surface
+  coverage. This experiment changes the simulator inputs only.
+- For a separate [camera position experiment](../../tests/unit/node/simulator_return.test.ts),
+  pass `--floor-step` to the renderer and registration scorer. It moves only
+  the three downward return cameras inward and pitches them more steeply.
+  Moving closer can lose source coverage. Compare against the original
+  ceiling-step run before recommending a change to the walking path.
+- The [vertical check](../../tests/support/score-vertical-depth.mjs) casts from
+  the mean of the first 18 camera positions, straight up and straight down.
+  Compare the first surface in the exported GLB with the simulator mesh at
+  each reference pixel between 0.1 and 6 m. Coral means missing, teal is within
+  5 cm, gold is between 5 and 10 cm and purple is over 10 cm. Dark pixels lie
+  outside the reference range. Count furniture and fixtures in view. These
+  images measure visible depth, not total floor area or real device accuracy.
+- The [registration score](../../tests/support/score-geometry-pairs.mjs) uses
+  a known 2° yaw and a translation of +6.7 cm X and −4.9 cm Z. Compare RMS
+  displacement on the third path after the wall match and after the proposed
+  correction. Report refusals separately.
+- The [room replay](../../tests/support/replay-fused-depth.py) reconstructs
+  only the first walk and checks the actual GLB and summary. The
+  [depth score](../../tests/support/score-fused-depth.py) compares displayed
+  points, triangles and their union to held-out samples. This one-way distance
+  can miss extra surfaces. Also check the first triangle hit along every
+  fourth row and column against measured camera Z. Count missing rays and
+  errors over 10 cm separately. The optional second ring checks the original
+  18 views of the other walk, which also took part in registration.
+
+Compare the same inputs before changing coverage. If you tune on the third
+path, reserve the second ring for confirmation and keep new rooms for future
+validation. These synthetic poses and depths have shared source geometry.
+They cannot establish accuracy on a physical headset or phone.
+
+## Try an alternate floor view
+
+This opt-in [selector](../../tests/support/select-return-views.mjs) tests a
+capture policy on the simulator. Use the return-support views above and a
+second rendering with three alternate camera positions. The extra positions
+are a capture cost. Each reconstruction still gets exactly 48 views.
+
+~~~sh
+node --test tests/unit/node/return_view_selection.test.ts tests/unit/node/simulator_return.test.ts
+node tests/support/render-geometry-pairs.mjs "$ROOMS" "$WORK/floor-step/views" --floor-step
+dir="$WORK/selected"
+mkdir "$dir"
+node tests/support/select-return-views.mjs "$WORK/return-support/views" "$WORK/floor-step/views" "$dir/views" > "$dir/choices.json"
+node tests/support/score-geometry-pairs.mjs "$dir/views" "$dir/alignment" --selected-returns
+python3 tests/support/replay-fused-depth.py "$dir/views" "$dir/models"
+OMP_NUM_THREADS=2 "$SCAN_TSDF_PYTHON" tests/support/score-fused-depth.py \
+  "$dir/models" "$dir/alignment" "$dir/scores.json" "$dir/views" --also-second
+node tests/support/score-vertical-depth.mjs "$ROOMS" "$dir/views" "$dir/models" "$dir/vertical"
+~~~
+
+The [tests](../../tests/unit/node/return_view_selection.test.ts) cover
+selection without evaluation paths, repeated surfaces, mismatched tracking
+runs and image/depth integrity. The selector samples registered first-pass
+depth at a stride of four, backprojects it into 4 cm cells and checks all
+eight combinations of return views. It maximizes distinct cells missing from
+the other 45 views. Ties prefer fewer substitutions. The three digits in
+`choices.json` refer to first-pass indices 42, 43 and 44 respectively. A
+one selects the alternate photo, depth and pose together. A zero preserves
+the original capture. Only after all choices are final does the tool copy
+the two evaluation paths unchanged.
+
+Compare against the return-support scores using the same rooms and checks.
+Count missing rays and depth errors separately. A new cell can be noisy or
+obscured by furniture. This metric alone cannot confirm floor coverage or
+certify that a physical walk is safe.
+
+## Check depth at silhouettes and across a floor
+
+The optional [depth worker](../../scripts/open3d_detail.py) checks up to 12
+steep floor or ceiling views from the reconstruction input. On meshes with
+at most 400,000 used vertices it tests a half-voxel correction towards
+observations. It can retract vertices in measured free space and restore
+nearby continuous patches lost at the grid resolution. A patch needs
+support from a second viewpoint at least 12 cm away. A clear sightline
+through its centre vetoes the patch. The [geometry tests](../../tests/unit/python/test_open3d_detail.py)
+cover holes, depth jumps, repeated poses, conflicting observations, face
+orientation, support distance and budgets.
+
+For edges near the camera the worker checks registered samples from
+individual steep views. A sample within 2 cm or three within 5 cm and
+within 2 cm of the local plane can confirm an edge. An unobstructed
+contradictory view still vetoes it. The worker can use oblique sweeps
+at least 45° from horizontal for patches under 2.25 m. It limits the
+patch pass to 30 views, with at most 5 × 1,024² additional pixels.
+See the [edge, sweep and range tests](../../tests/unit/python/test_open3d_detail.py).
+
+The worker checks proposed changes against at most 524,288 sampled rays
+from the input. It requires at least as many hits, more hits within 5 cm
+and no increase in errors over 10 cm compared with the original mesh.
+These checks reuse training observations. Score separate views before
+drawing conclusions about a different camera position.
+
+The [simulator recovery pass](../../tests/support/recover-floor-returns.mjs)
+can try up to six additional captures when at least a quarter of the
+three floor returns have no usable depth. It compares ring and inward
+views with wider source photo support. The camera set still has 48 frames.
+It changes only if the new set gains valid rays and independently confirmed
+cells without reducing the number of distinct cells. See the [selection tests](../../tests/unit/node/recover_floor_returns.test.ts).
+This is a simulated acquisition experiment. It cannot supply new
+measurements to a saved physical scan.
+
+Add `--rebalance` to the recovery command to try up to six extra oblique
+floor views after recovering sparse floor returns. Otherwise, repeated
+depth jumps in overhead returns can trigger three new ceiling candidates.
+The [selector](../../tests/support/rebalance-returns.mjs) can exchange up
+to two nonadjacent upper tilts. The other captures must still see at least
+99% of the original overhead cells. All 18 horizontal views and all three
+ceiling return poses stay fixed. In the ceiling case, the selector also
+tries wider photo support for the original return with the most depth
+edges. It accepts this projection only if it gains valid pixels and
+keeps every previous valid depth exactly. The 48-view limit applies to fusion. It
+excludes candidate exposures. See the [selection tests](../../tests/unit/node/rebalance_floor_views.test.ts)
+and [capture pair checks](../../tests/unit/node/rebalance_masking.test.ts).
+
+Starting with the selected views above, compare a baseline and candidate
+in separate directories. Run the original build on the original inputs
+and the candidate on the recovered inputs. Keep the simulator rooms and
+the two evaluation paths fixed. Use the same scorer for both builds.
+
+~~~sh
+work="$WORK/recovery"
+mkdir "$work"
+node tests/support/recover-floor-returns.mjs "$ROOMS" "$WORK/selected/views" "$work/views" > "$work/selection.json"
+node tests/support/score-geometry-pairs.mjs "$work/views" "$work/alignment" --selected-returns
+python3 tests/support/replay-fused-depth.py "$work/views" "$work/models"
+"$SCAN_TSDF_PYTHON" tests/support/score-fused-depth.py "$work/models" "$work/alignment" "$work/scores.json" "$work/views" --also-second
+node tests/support/score-vertical-depth.mjs "$ROOMS" "$work/views" "$work/models" "$work/vertical"
+node tests/support/score-vertical-depth.mjs "$ROOMS" "$work/views" "$work/models" "$work/offsets" --offsets
+node tests/support/score-vertical-depth.mjs "$ROOMS" "$WORK/selected/views" "$WORK/selected/models" "$WORK/selected/offsets" --offsets
+for group in vertical offsets; do
+  node tests/support/compare-depth-coverage.mjs "$WORK/selected/$group/$group.json" "$work/$group/$group.json"
+done
+~~~
+
+The [offset check](../../tests/unit/node/offset_probes.test.ts) uses four
+positions halfway between the original ring and its centre. Each position
+looks both up and down, tilted 15 degrees inward. The comparison reports
+individual losses and fails on lower room coverage, fewer accurate rays or
+more large errors in the selected group. Inspect the per-view losses even
+when the whole room improves. Append `--require-view-coverage` to the
+comparison command to also fail when any individual view loses coverage.
+Verify that the first 18 poses and check paths match between runs. Equal
+counts alone cannot establish identical camera poses. Coverage includes wrong hits. Report missing
+depth separately from wrong depth.

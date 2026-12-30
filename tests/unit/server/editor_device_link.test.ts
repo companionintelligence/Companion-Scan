@@ -36,6 +36,8 @@ function onServer(server: RunningServer, cookie?: string): typeof fetch {
 test('the real server, sign-in off: a device with no key may change the Place', async () => {
   const server = await startServer()
   try {
+    assertEquals((await server.get('/authenticate/whoami')).status, 404)
+    assertEquals((await server.get('/authenticate/whoami?optional=1')).status, 204)
     assertEquals((await server.get('/worlds/default')).status, 200)
     assertEquals(await fetchDeviceAccess('default', onServer(server)), access('off', false, 'change'))
   } finally {
@@ -47,7 +49,8 @@ test('the real server, the strict settings with no sign-in: look only where the 
   for (const [env, keyless] of [[{ WORLD_STRICT_AUTH: '1' }, 'look'], [{ SCAN_REQUIRE_AUTH: '1' }, 'none']] as const) {
     const server = await startServer(env)
     try {
-      assertEquals((await server.get('/worlds/default')).status, 200)
+      // SCAN_REQUIRE_AUTH=1 refuses a world's record to a request with no key, as sign-in does. The read builds it all the same.
+      assertEquals((await server.get('/worlds/default')).status, keyless === 'none' ? 401 : 200, JSON.stringify(env))
       assertEquals(await fetchDeviceAccess('default', onServer(server)), access('off', false, keyless), JSON.stringify(env))
       // The claim itself: a scan's address answers a keyless device only where the note says it can look.
       assertEquals((await server.get('/scans/none.glb')).status, keyless === 'look' ? 404 : 401, JSON.stringify(env))

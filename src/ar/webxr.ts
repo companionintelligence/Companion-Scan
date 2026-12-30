@@ -68,7 +68,7 @@ import {
   type PendingCapture,
 } from './provider-plumbing.ts'
 import { CameraFrameFeed, unsupportedCameraFeed, type CameraFrame, type CameraFrameOptions, type CameraFrameSubscription } from './camera-frame-feed.ts'
-import { isPicoHeadset } from '../shared/pico.ts'
+import { headsetImportsOnly, isPicoHeadset } from '../shared/pico.ts'
 import { CameraImageReader } from './webxr-camera-image.ts'
 import { intrinsicsFromProjection, intrinsicsProblem } from './fiducial/tag-pose.ts'
 import { XrSessionPanel, shouldShowSessionPanel } from './xr-session-panel.ts'
@@ -234,6 +234,8 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
    * giving tracked poses, because it goes on giving the last one it had.
    */
   private _poseAtMs: number | null = null
+  private trackedAt: number | null = null
+  getPoseAgeMs() { return this.trackedAt === null ? null : performance.now() - this.trackedAt }
   /** The frame time (ms) of the last XR frame seen, whatever it carried. Null before the first. */
   private _frameMs: number | null = null
   /**
@@ -326,9 +328,9 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     // contend for the camera.
     const granted = this.liveSession()
     const ownPicture = cameraImageGranted(granted)
-    // PICO Browser can leave a second getUserMedia prompt behind the immersive display indefinitely.
-    // Render the session immediately. Keep its own camera when granted and any scene features it supplies.
-    this._trackingOnly = !ownPicture && granted.interactionMode === 'world-space' && isPicoHeadset(navigator.userAgent)
+    // A second camera prompt can hang behind the immersive display. The dedicated headset APK
+    // may hide its brand. Preserve any XR images granted by the session, otherwise preview poses.
+    this._trackingOnly = !ownPicture && granted.interactionMode === 'world-space' && headsetImportsOnly()
     if (!ownPicture && !this._trackingOnly) {
       const camera = await this.openCompanionCamera(granted)
       this.liveSession(granted)
@@ -760,10 +762,13 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     // released the session before its GPU resources are torn down — end()'s
     // rejection (e.g. a session already ending elsewhere) is swallowed since
     // teardown should proceed regardless of how it settles.
-    const endPromise = this.session?.end().catch(() => {})
+    // A runtime can dispatch 'end' synchronously inside end(). Detach the
+    // session first so that event cannot start teardown again.
+    const session = this.session
+    this.session = null
+    const endPromise = session?.end().catch(() => {})
     if (endPromise) void endPromise.then(() => renderer?.dispose())
     else renderer?.dispose()
-    this.session = null
     this._trackingOnly = false
     this.hitTestSources = []
     this.hitTestGridState = 'idle'
@@ -778,6 +783,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     this._epochs.noteSessionEnd()
     this._xrStatus = 'UNKNOWN'
     this._poseAtMs = null
+    this.trackedAt = null
     this._frameMs = null
     this._sessionVisibility.reset()
     this.viewerSpace = null
@@ -1117,7 +1123,10 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     // Only a tracked pose is a fresh one. An emulated pose is the last known position again
     // (the spec's way of answering after a loss), so counting it would keep `latestPose`
     // looking current for as long as the runtime keeps answering.
-    if (viewerPose && !viewerPose.emulatedPosition) this._poseAtMs = tMs
+    if (viewerPose && !viewerPose.emulatedPosition) {
+      if (this._poseAtMs !== tMs) this.trackedAt = performance.now()
+      this._poseAtMs = tMs
+    } else this.trackedAt = null
   }
 
   /**

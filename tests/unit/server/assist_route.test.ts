@@ -16,8 +16,8 @@ import { markScansBeingDeleted, markSessionsBeingDeleted, whatOfScanIsBeingDelet
 import { readRegistry } from '../../../server/wp-a-projects.ts'
 import { companionSession, type RunningServer, SIGN_IN_ON, startServer } from './server_core_harness.ts'
 import {
-  type AssistDirs, assistFixtures, EXPIRED_VIEWER_A, MUST_NOT_LEAK, PROJECT_A, PROJECT_B, PROJECT_UNBUILT, REVOKED_VIEWER_A, SLUG_A,
-  SLUG_B, TOKENS_A, TOKENS_B, TOKENS_DEFAULT, tree, VIEWER_OF_A_COPY,
+  AGENT_KEY_A, type AssistDirs, assistFixtures, EXPIRED_VIEWER_A, MUST_NOT_LEAK, PROJECT_A, PROJECT_B, PROJECT_UNBUILT, REVOKED_VIEWER_A, SLUG_A,
+  SLUG_B, SLUG_UNASSIGNED, TOKENS_A, TOKENS_B, TOKENS_DEFAULT, TOKENS_UNASSIGNED, tree, VIEWER_OF_A_COPY,
 } from './assist_fixtures.ts'
 
 const PLACE = `/worlds/${SLUG_A}/assist`
@@ -69,6 +69,16 @@ for (const [name, env] of [['an open install', {}], ['sign-in on', SIGN_IN_ON]] 
         await read(server, SCAN)
       })
 
+      // These reads are an agent surface, as the agent MCP server is, so a legacy agent key opens them outside private mode
+      // (the next test). It opens no world route (world_photo_access.test.ts).
+      await t.test('a legacy agent key of this Place reads', async () => {
+        for (const path of [PLACE, SCAN]) {
+          const reply = await server.get(path, { bearer: AGENT_KEY_A })
+          assertEquals(reply.status, 200, `${path}: ${reply.text}`)
+          for (const secret of [...MUST_NOT_LEAK, AGENT_KEY_A]) assert(!reply.text.includes(secret), reply.text)
+        }
+      })
+
       await t.test('no token, and a token in the query string', async () => {
         for (const path of [PLACE, SCAN]) {
           await refused(path, 401)
@@ -107,8 +117,12 @@ for (const [name, env] of [['an open install', {}], ['sign-in on', SIGN_IN_ON]] 
       })
 
       await t.test('worlds that are not a Place\'s own', async () => {
-        await refused('/worlds/default/assist', 403, { bearer: TOKENS_DEFAULT.viewer })
+        const notOne = await refused('/worlds/default/assist', 403, { bearer: TOKENS_DEFAULT.viewer })
         await refused('/worlds/copy-of-a/assist', 403, { bearer: VIEWER_OF_A_COPY })
+        // Unassigned is its own project's world, but it holds the walks nobody filed in a Place, so it is not a Place.
+        for (const path of [`/worlds/${SLUG_UNASSIGNED}/assist`, `/worlds/${SLUG_UNASSIGNED}/assist/scans/scan-10_good`]) {
+          assertEquals(await refused(path, 403, { bearer: TOKENS_UNASSIGNED.viewer }), notOne)
+        }
       })
 
       await t.test('a scan of another Place, or one moved there', async () => {
@@ -133,6 +147,27 @@ for (const [name, env] of [['an open install', {}], ['sign-in on', SIGN_IN_ON]] 
     }
   })
 }
+
+// With AGENT_MCP_PRIVATE=1 the agent MCP server takes private keys only, so a legacy agent key opens no agent surface: these
+// reads give it the MCP's own refusal. The view link's token reads them as before.
+test('assist reads take no legacy agent key in private mode; the view link still reads them', async () => {
+  for (const env of [{}, SIGN_IN_ON]) {
+    const server = await startServer({ SCAN_ASSIST: '1', AGENT_MCP_PRIVATE: '1', ...env }, assistFixtures)
+    try {
+      for (const path of [PLACE, SCAN]) {
+        const reply = await server.get(path, { bearer: AGENT_KEY_A })
+        assertEquals(reply.status, 401, `${path}: ${reply.text}\n${server.log()}`)
+        assertEquals(reply.json<Any>(), { error: 'Use a private key from the Place owner or editor.' })
+        await read(server, path)
+      }
+      // As the agent MCP server's private keys refuse Unassigned, its view link reads nothing here either.
+      const unassigned = await server.get(`/worlds/${SLUG_UNASSIGNED}/assist`, { bearer: TOKENS_UNASSIGNED.viewer })
+      assertEquals(unassigned.status, 403, `${unassigned.text}\n${server.log()}`)
+    } finally {
+      await server.stop()
+    }
+  }
+})
 
 test('assist reads: what the Place reply and the scan reply hold', async (t) => {
   const server = await startServer({ SCAN_ASSIST: '1' }, assistFixtures)
@@ -338,6 +373,7 @@ async function mountedHere(prepare?: (dirs: AssistDirs) => Promise<void>) {
     isDerivedScanFile: (name) => /\.(opt|lod\d+|lingbot)\.glb$/.test(name),
     readPlaces: () => readRegistry(dirs.projectsFile),
     beingDeleted: whatOfScanIsBeingDeleted,
+    privateAgentMcp: false,
   })
   const get = async (path: string, status = 200): Promise<{ body: Any; text: string }> => {
     const reply = await app.request(path, { headers: { authorization: `Bearer ${TOKENS_A.viewer}` } })

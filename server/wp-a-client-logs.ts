@@ -48,10 +48,14 @@ export class HitLimiter {
     this.prune(now)
     const recent = (this.hits.get(key) ?? []).filter((t) => now - t < this.windowMs)
     if (recent.length >= this.limit) {
-      this.hits.set(key, recent)
+      // Set in place: a refusal records no hit, so the key keeps its place in the order of last hits.
+      if (recent.length > 0) this.hits.set(key, recent)
+      else this.hits.delete(key)
       return false
     }
     recent.push(now)
+    // Moved to the end, so the map stays in the order of each key's last hit (prune relies on it).
+    this.hits.delete(key)
     this.hits.set(key, recent)
     return true
   }
@@ -61,9 +65,16 @@ export class HitLimiter {
     return this.hits.size
   }
 
+  /**
+   * Drops the keys whose last hit is outside the window. They are at the front of the map, so it stops at the first
+   * key still inside it. Checking every key on every call made each request cost time in proportion to the keys: with
+   * one key for each /64 of a /48 (65,536 of them) a call held the event loop for milliseconds.
+   */
   private prune(now: number): void {
     for (const [key, times] of this.hits) {
-      if (!times.some((t) => now - t < this.windowMs)) this.hits.delete(key)
+      const last = times[times.length - 1]
+      if (last !== undefined && now - last < this.windowMs) break
+      this.hits.delete(key)
     }
   }
 }

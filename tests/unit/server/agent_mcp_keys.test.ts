@@ -12,7 +12,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 import { redactForAssist } from '../../../server/assist/assist_redaction.ts'
 import { agentCanRead, agentKeyFor, handleAgentMcpRequest, type PlaceSource } from '../../../server/agent_mcp/mcp_server.ts'
-import { activeMemberForToken } from '../../../server/world/world_access.ts'
+import { activeMemberForToken, agentMemberForToken } from '../../../server/world/world_access.ts'
 import {
   AGENT_KEY_DAYS_DEFAULT,
   AGENT_KEY_DAYS_MAX,
@@ -55,10 +55,11 @@ test('an agent key is one more viewer member, which expires, and opens the Place
   assertEquals([key.role, key.label, key.expiresAt], ['viewer', 'Claude Desktop', new Date(NOW + 30 * DAY).toISOString()])
   assert(/^viewer-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(key.token), 'the shape every member token has')
   assertEquals(world.members.length, 6)
-  assertEquals(activeMemberForToken(world, key.token, NOW)?.memberId, key.memberId)
+  assertEquals(agentMemberForToken(world, key.token, NOW)?.memberId, key.memberId)
+  assertEquals(activeMemberForToken(world, key.token, NOW), null, 'an agent surface opens with it, no world route does')
   assertEquals(agentCanRead(world, [key.token], NOW + 30 * DAY - 1), true)
   assertEquals(agentCanRead(world, [key.token], NOW + 30 * DAY), false, 'expired at its expiry')
-  assertEquals(activeMemberForToken(world, key.token, NOW + 31 * DAY), null, 'every route refuses it, not just the agent endpoint')
+  assertEquals(agentMemberForToken(world, key.token, NOW + 31 * DAY), null, 'the scan assist reads refuse it too, not just the agent endpoint')
 })
 
 test("an agent key is never handed out as the Place's view-only link", () => {
@@ -117,6 +118,30 @@ test("revoking a share link's member replaces it, so the old link stops working 
   assertEquals(agentCanRead(world, [oldLink], NOW), false)
   assertEquals(agentCanRead(world, [newLink], NOW), true)
   assertEquals(agentCanRead(world, [agent.token], NOW), true, 'the agent keys are untouched')
+})
+
+test('revoking a share link turns off the keys made through it and no other key', () => {
+  const world = freshWorld()
+  const through = mint(world, 30, 'Made with the edit link')
+  through.madeWith = 'editor-link'
+  const other = mint(world, 30, 'Made by an account')
+  const viaView = mint(world, 30, 'Made with the view link')
+  viaView.madeWith = 'viewer-link'
+  const result = revokeMember(world, 'editor-link', NOW, uuid)
+  assert(result.status === 'revoked' && result.replacement !== undefined, JSON.stringify(result))
+  assertEquals(result.keys.map((key) => key.memberId), [through.memberId])
+  assertEquals(world.members.find((m) => m.memberId === through.memberId)?.revokedAt, new Date(NOW).toISOString())
+  assertEquals(agentCanRead(world, [through.token], NOW + 1000), false, 'the key made through the link stops with it')
+  assertEquals(agentCanRead(world, [other.token], NOW + 1000), true, 'a key made another way does not')
+  assertEquals(agentCanRead(world, [viaView.token], NOW + 1000), true, 'nor one made through another link')
+  assertEquals(revokeMember(world, through.memberId, NOW + 2000, uuid).status, 'already-revoked')
+
+  // Revoking a key leaves the link it was made through alone.
+  const fresh = mint(world, 30, 'Made with the new edit link')
+  fresh.madeWith = result.replacement.memberId
+  const alone = revokeMember(world, fresh.memberId, NOW + 3000, uuid)
+  assert(alone.status === 'revoked' && alone.keys.length === 0 && alone.replacement === undefined, JSON.stringify(alone))
+  assertEquals(isActiveMember(result.replacement, NOW + 3000), true)
 })
 
 test('an owner cannot be revoked, and an unknown member is not found', () => {

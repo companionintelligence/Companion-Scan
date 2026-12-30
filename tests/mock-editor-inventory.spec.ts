@@ -33,7 +33,10 @@ function layer(type: string, count: number | null) {
 
 const HIDE_PATCH = { patchId: 'patch-hide', worldId: 'world-inventory', scope: 'object', scanId: 'scan-a', targetId: 'scan-a/0-chair', visible: false, createdAt: NOW }
 
-function worldFixture(editPatches: unknown[]): Record<string, unknown> {
+/** What a test changes in the fixture: fields of its one scan and more jobs. */
+interface FixtureChanges { scan?: Record<string, unknown>; jobs?: unknown[] }
+
+function worldFixture(editPatches: unknown[], changes: FixtureChanges = {}): Record<string, unknown> {
   const noGeo = { lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null }
   return {
     worldId: 'world-inventory',
@@ -58,6 +61,7 @@ function worldFixture(editPatches: unknown[]): Record<string, unknown> {
       detectionCount: 0,
       // The capture recorded 40 poses, but there is no frame set to draw them from.
       layerIndex: [layer('points', 1200), layer('cameraPath', 40), layer('cameraFrustums', 40)],
+      ...changes.scan,
     }],
     things: [],
     thingObservations: [],
@@ -78,6 +82,7 @@ function worldFixture(editPatches: unknown[]): Record<string, unknown> {
         artifacts: [{ type: 'world-glb', label: 'export', url: `/worlds/${SLUG}/export.glb` }],
         createdAt: NOW, updatedAt: NOW,
       },
+      ...changes.jobs ?? [],
     ],
     createdAt: NOW,
     updatedAt: NOW,
@@ -89,10 +94,11 @@ interface Captured {
   posts: Array<{ url: string; authorization: string | null; body: Record<string, unknown> }>
 }
 
-async function mockApi(page: Page): Promise<Captured> {
+async function mockApi(page: Page, changes: FixtureChanges = {}): Promise<Captured> {
   const captured: Captured = { urls: [], posts: [] }
   let patches: unknown[] = [HIDE_PATCH]
   const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) })
+  const meshJobs: Record<string, unknown>[] = []
   await page.route('**/worlds/**', async (route) => {
     const request = route.request()
     captured.urls.push(request.url())
@@ -101,21 +107,25 @@ async function mockApi(page: Page): Promise<Captured> {
       const body = request.postDataJSON() as Record<string, unknown>
       captured.posts.push({ url: request.url(), authorization: request.headers()['authorization'] ?? null, body })
       if (path.endsWith('/jobs')) {
-        if (body.type === 'object-mesh') return route.fulfill(json({
-          ...body, jobId:'job-123-1234abcd', status:'completed', updatedAt:NOW,
-          artifacts:[{type:'object-mesh-glb',url:'/scans/scan-a.interactive/job-123-1234abcd.glb'}],
-        }, 202))
+        if (body.type === 'object-mesh') {
+          const completed = {
+            ...body, jobId:'job-123-1234abcd', status:'completed', updatedAt:NOW,
+            artifacts:[{type:'object-mesh-glb',url:'/scans/scan-a.interactive/job-123-1234abcd.glb'}],
+          }
+          meshJobs.unshift(completed)
+          return route.fulfill(json(completed, 202))
+        }
         return route.fulfill(json({ ...body, jobId: 'masks', status: 'completed', updatedAt: NOW,
           artifacts: [{ type: 'grounded-sam2-output' }] }, 202))
       }
       const patch = { ...body, patchId: `patch-${captured.posts.length}`, worldId: 'world-inventory', createdAt: NOW }
       patches = [...patches, patch]
-      await route.fulfill(json({ ok: true, patch, world: worldFixture(patches) }))
+      await route.fulfill(json({ ok: true, patch, world: worldFixture(patches, changes) }))
       return
     }
     if (path.endsWith('/share')) return route.fulfill(json({ worldId: 'world-inventory', shareSlug: SLUG, links: {} }))
-    if (path.endsWith('/jobs')) return route.fulfill(json((worldFixture(patches) as { jobs: unknown[] }).jobs))
-    return route.fulfill(json(worldFixture(patches)))
+    if (path.endsWith('/jobs')) return route.fulfill(json([...meshJobs, ...(worldFixture(patches, changes) as { jobs: unknown[] }).jobs]))
+    return route.fulfill(json(worldFixture(patches, changes)))
   })
   // Every scan artifact is missing: a JSON 404, as the artifact routes answer a missing file. The panoptic sidecar is
   // answered as today's generic /scans/:filename route answers a name that is not a .glb.
@@ -135,8 +145,8 @@ async function mockApi(page: Page): Promise<Captured> {
   return captured
 }
 
-async function openEditor(page: Page): Promise<Captured> {
-  const captured = await mockApi(page)
+async function openEditor(page: Page, changes: FixtureChanges = {}): Promise<Captured> {
+  const captured = await mockApi(page, changes)
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(`/viewer.html?world=${SLUG}&token=${TOKEN}`)
@@ -738,6 +748,51 @@ test.describe('editor inventory fixes with a loaded world', () => {
     await expect(prompt).toHaveValue('chair')
   })
 
+  test('generated assets open for review separately and a swapped tag is refused', async ({ page }) => {
+    const { reviewMeshFixture } = await import('./support/review-mesh-fixture.ts')
+    const captured = await openEditor(page)
+    const objectId = 'rgbd-0123456789abcdef01234567'
+    await page.route('**/scans/scan-a/mesh-inputs*', route => route.fulfill({json:{
+      inputs:[{label:'cup', objectId, views:2, keyframe:'kf-00001.jpg'}], engines:['observed','sam-3d-objects'],
+    }}))
+    let same = true
+    let observed = false
+    await page.route('**/scans/scan-a.interactive/*.glb*', async route => route.fulfill({
+      contentType:'model/gltf-binary', body: await reviewMeshFixture({ objectId, observed, scanId: same ? 'scan-a' : 'scan-b' })
+    }))
+    await openScanPanel(page)
+    await page.locator('#queue-section > summary').click()
+    await page.selectOption('#job-type', 'object-mesh')
+    await expect(page.locator('#object-mesh-input')).toHaveValue(objectId)
+    await page.selectOption('#object-mesh-engine', 'sam-3d-objects')
+    await expect(page.locator('#object-mesh-note')).toContainText('physical scale is unknown')
+    await page.click('#btn-queue-job')
+    const review = page.getByRole('button',{ name:'Review object' })
+    const dialog = page.getByRole('dialog',{ name:'Review object' })
+    await review.click()
+    await expect(dialog).toContainText('Generated from one masked photo')
+    await expect(dialog).toContainText('Source frame 1 · 2 supporting views · 93% depth coverage')
+    await expect(dialog.locator('canvas')).toBeVisible()
+    await dialog.getByLabel('Object style').selectOption('wire')
+    await dialog.getByRole('button',{ name:'Close' }).click()
+    await expect(dialog).toHaveCount(0)
+    same = false
+    await review.click()
+    await expect(dialog).toContainText('Could not verify')
+    await expect(dialog.locator('canvas')).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'Close' }).click()
+    await expect(dialog).toHaveCount(0)
+    expect(captured.posts.length).toBe(1)
+    observed = same = true
+    await page.selectOption('#object-mesh-engine', 'observed')
+    await expect(page.locator('#object-mesh-note')).toContainText('scan coordinates')
+    await page.click('#btn-queue-job')
+    await review.first().click()
+    await expect(dialog).toContainText('Visible surface from one depth view')
+    await expect(dialog.locator('canvas')).toBeVisible()
+    expect(captured.posts.length).toBe(2)
+  })
+
   test('one object goes to the selected mesh worker and returns a separate GLB', async ({ page }) => {
     const captured = await openEditor(page)
     const objectId = 'rgbd-0123456789abcdef01234567'
@@ -774,6 +829,38 @@ test.describe('editor inventory fixes with a loaded world', () => {
     await expect(page.locator('#sensenova-status')).toHaveText(/^SenseNova bbox_detection completed with 2 artifacts\./)
     await expect(page.locator('#sensenova-files')).toHaveText('Output: a.json, b.png.')
     await expect(page.locator('#sensenova-section')).not.toContainText('/srv/out')
+  })
+
+  test('a video the server hasn\'t built offers no tagged GLB, which comes once the server has made its GLB', async ({ page }) => {
+    const video = { source: 'video-ingest', status: 'processing', sessionId: undefined, layerIndex: [] }
+    await openEditor(page, { scan: video })
+    await openScanPanel(page)
+    const tagged = page.locator('#scan-tagged-glb')
+    await expect(tagged).toBeHidden()
+    await expect(tagged).not.toHaveAttribute('href')
+
+    // LingBot-Map writes its cloud beside the scan (<name>.lingbot.glb), not the scan's GLB, so the server keeps the
+    // scan 'processing' and still answers the tagged GLB with 404.
+    const cloud = {
+      jobId: 'job-lingbot', worldId: 'world-inventory', type: 'lingbot-map-reconstruct', status: 'completed', scanId: 'scan-a',
+      capabilities: [], createdAt: NOW, updatedAt: NOW,
+    }
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    const events: { send?: (event: unknown) => void } = {}
+    await page.routeWebSocket('**/events', (ws) => { events.send = (event) => ws.send(JSON.stringify(event)) })
+    const changes: FixtureChanges = { scan: video, jobs: [cloud] }
+    await openEditor(page, changes)
+    await openScanPanel(page)
+    await expect(tagged).toBeHidden()
+
+    // The COLMAP solve writes the scan's GLB and the server calls the scan ready. The open section offers the file then.
+    const solve = { ...cloud, jobId: 'job-colmap', type: 'colmap-poses' }
+    changes.scan = { ...video, status: 'ready' }
+    changes.jobs = [cloud, solve]
+    await expect.poll(() => events.send !== undefined).toBe(true)
+    events.send!({ type: 'world-job-update', job: solve })
+    await expect(tagged).toBeVisible()
+    await expect(tagged).toHaveAttribute('href', /\/worlds\/inventory-fixture\/scans\/scan-a\/tagged\.glb/)
   })
 
   test('the reconstruction and placed-object panels say "not known" when nothing serves their record', async ({ page }) => {

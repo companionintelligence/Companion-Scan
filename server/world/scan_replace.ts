@@ -521,7 +521,8 @@ export class ScanReplacements {
       return
     }
     for (const key of moved) restored[key] = current[key]
-    await this.writeOver(sidecarName, JSON.stringify(restored, null, 2))
+    // No indent: it holds what a phone sent, and an indent grows with the nesting (server/world/patch_validate.ts `printed`).
+    await this.writeOver(sidecarName, JSON.stringify(restored))
     await fs.rm(this.aside(sidecarName), { force: true })
   }
 

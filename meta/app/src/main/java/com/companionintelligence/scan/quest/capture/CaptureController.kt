@@ -14,7 +14,9 @@ import com.companionintelligence.scan.quest.pose.PinholeIntrinsics
 import com.companionintelligence.scan.quest.pose.PoseRingBuffer
 import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.UnixMsMapper
+import com.companionintelligence.scan.quest.pose.Vec3
 import com.companionintelligence.scan.quest.scene.CaptureTrail
+import com.companionintelligence.scan.quest.scene.PinnedRescan
 import com.companionintelligence.scan.quest.scene.SceneGraph
 import com.companionintelligence.scan.quest.scene.SceneSnapshot
 import com.companionintelligence.scan.quest.upload.KeyframeMeta
@@ -34,6 +36,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Joins camera frames to head poses and hands them on: JPEG keyframes to the uploader, raw frames to the local
@@ -107,6 +110,7 @@ class CaptureController(
 
     val sceneGraph = SceneGraph()
     internal val trail = CaptureTrail()
+    internal val rescan = PinnedRescan()
     internal val isCapturing get() = capturing
 
     /** Only observations in the current tracking space may be drawn into the live room. */
@@ -119,6 +123,19 @@ class CaptureController(
     private val datasetGate = RateGate(DATASET_PERIOD_NS)
     private val visionGate = RateGate(VISION_PERIOD_NS)
     private val visionIdle = AtomicBoolean(true)
+
+    /** The one picture a pinch asked for, served from the vision thread; null when none is wanted. */
+    private val cropRequest = AtomicReference<CropRequest?>(null)
+
+    /** Takes the pinched object's picture from coming frames ([CropRequest]); replaces any request still waiting. */
+    internal fun requestCrop(request: CropRequest) = cropRequest.set(request)
+
+    internal fun cancelCrop() = cropRequest.set(null)
+
+    private val hands = HandTrace()
+
+    /** Where the wearer's hands are now, in the scene: a pinched object's picture is kept back while one shows in it. */
+    internal fun handsSeen(epoch: Int, timeNs: Long, left: Vec3?, right: Vec3?) = hands.add(epoch, timeNs, left, right)
 
     private val framesSeen = AtomicInteger()
     private val keyframesTaken = AtomicInteger()
@@ -146,11 +163,13 @@ class CaptureController(
     override fun onCameraOpened(calibration: CameraCalibration, clock: CameraClock) {
         val message = "Left passthrough camera ${calibration.cameraId}, ${calibration.streamWidth}×${calibration.streamHeight} YUV_420_888"
         camera = CameraState(message, calibration, clock)
+        rescan.clear()
         Log.i(TAG, "opened: $message; timestamps ${clock.label}; lens pose reported=${calibration.hasLensPose}")
     }
 
     override fun onCameraClosed(error: String?) {
         camera = CameraState(error ?: "Camera closed", error = error != null)
+        rescan.clear()
         preview = null
         if (error != null) Log.w(TAG, error)
     }
@@ -188,9 +207,7 @@ class CaptureController(
         val frame = image.toYuvFrame(realtime)
         if (plan.dataset && writer != null) handToDataset(writer, frame)
         val previewTask = if (plan.vision && visionIdle.compareAndSet(true, false)) {
-            val task = FutureTask { runVision(frame, generation, cal) }
-            if (submit(visionThread) { try { task.run() } finally { visionIdle.set(true) } }) task
-            else { visionIdle.set(true); null }
+            handToVision(frame, generation, cal) { visionIdle.set(true) }.also { if (it == null) visionIdle.set(true) }
         } else null
         if (plan.keyframe && !submit(processing) { processKeyframe(frame, generation, previewTask, cal) }) framesDropped.incrementAndGet()
     }
@@ -220,6 +237,31 @@ class CaptureController(
         }
     }
 
+    /**
+     * Hands one frame to the vision thread, which finishes its tags before it takes the pinched object's picture from it
+     * ([serveCrop]): that takes a second look, a JPEG and a face check, which a keyframe waiting for the tags must not
+     * wait for. [done] runs there after both. Null when the thread has no room.
+     */
+    internal fun handToVision(
+        frame: YuvFrame, generation: Int, cal: CameraCalibration, done: () -> Unit = {},
+    ): FutureTask<List<FrameTag>>? {
+        var crop: (() -> Unit)? = null
+        val tags = FutureTask { runVision(frame, generation, cal) { people -> crop = { serveCrop(frame, people) } } }
+        return tags.takeIf {
+            submit(visionThread) {
+                try {
+                    tags.run()
+                    crop?.invoke()
+                } catch (_: Exception) {
+                    // The task keeps its own failures, so this is the crop's: its request waits for a later frame.
+                    Log.w(TAG, "pinched object's picture failed")
+                } finally {
+                    done()
+                }
+            }
+        }
+    }
+
     // ── Capture control (main thread) ───────────────────────────────────────────────────────────────────────
 
     /**
@@ -241,6 +283,7 @@ class CaptureController(
         val generation = ++captureGeneration
         sceneGraph.begin(generation)
         trail.begin(generation)
+        rescan.clear()
         synchronized(sweepLock) { sweep = CaptureSweep() }
         visionGate.reset()
         preview = null
@@ -297,8 +340,11 @@ class CaptureController(
         if (!capturing) return
         capturing = false
         uploading = false
+        cancelCrop()
+        hands.clear()
         sceneGraph.stop()
         trail.stop()
+        rescan.clear()
         datasetThread.execute(::closeDataset)
     }
 
@@ -424,9 +470,7 @@ class CaptureController(
         val intrinsics = cal.intrinsicsAt(frame) ?: return
         if (!selector.take(frame.realtimeNs, cameraInScene, KeyframeSelector.denseForRoom(keyframesTaken.get()))) return
         // Reuse a preview only if it is the exact camera frame. Never wait on the camera or UI thread.
-        val task = if (vision.tagsFrames) previewTask ?: FutureTask { runVision(frame, generation, cal) }.takeIf {
-            submit(visionThread) { it.run() }
-        } else null
+        val task = if (vision.tagsFrames) previewTask ?: handToVision(frame, generation, cal) else null
         val jpeg = encodeJpeg(frame)
         jpegFailed = jpeg == null
         if (jpeg == null || jpeg.size > MAX_JPEG_BYTES) {
@@ -452,9 +496,10 @@ class CaptureController(
             return
         }
         // Keep the exposure metadata only. Do not retain a YUV frame while waiting for HTTP.
-        val timeMs = frame.realtimeNs / 1e6
+        val exposureNs = frame.realtimeNs
+        val timeMs = exposureNs / 1e6
         val queued = uploader.offer(jpeg, onAcknowledged = {
-            creditView(generation, cal, cameraInScene, epoch, timeMs, intrinsics)
+            creditView(generation, cal, cameraInScene, epoch, exposureNs, intrinsics)
         }) { index ->
             KeyframeMeta(
                 index = index,
@@ -495,11 +540,12 @@ class CaptureController(
 
     // A late reply must never advance a new walk, a reopened camera or a new tracking frame.
     private fun creditView(
-        generation: Int, cal: CameraCalibration, pose: RigidPose, epoch: Int, timeMs: Double, lens: PinholeIntrinsics?,
+        generation: Int, cal: CameraCalibration, pose: RigidPose, epoch: Int, exposureNs: Long, lens: PinholeIntrinsics?,
     ) {
         synchronized(sweepLock) {
             if (generation != captureGeneration || calibration !== cal || epoch != epochs.current()) return
-            sweep = sweep.including(pose, epoch, timeMs, lens)
+            sweep = sweep.including(pose, epoch, exposureNs / 1e6, lens)
+            if (capturing && cal.hasLensPose && lens != null) rescan.accept(exposureNs, epoch, pose, lens)
         }
     }
 
@@ -514,7 +560,7 @@ class CaptureController(
                 val epoch = stableEpoch(frame.realtimeNs) ?: return
                 val camera = CoordinateConversions.cameraPoseInScene(head, current.lens.headFromCamera)
                 val intrinsics = current.lens.intrinsicsAt(frame)
-                creditView(current.generation, current.lens, camera, epoch, frame.realtimeNs / 1e6, intrinsics)
+                creditView(current.generation, current.lens, camera, epoch, frame.realtimeNs, intrinsics)
                 trail.accept(current.generation, frame.realtimeNs, epoch, camera, intrinsics, emptyList(), current.lens.hasLensPose)
             }
         } catch (e: IOException) {
@@ -549,7 +595,10 @@ class CaptureController(
         sceneGraph.observe(generation, timestamp, epoch, head, cal.headFromCamera, intrinsics, tags)
     }
 
-    private fun runVision(frame: YuvFrame, generation: Int, cal: CameraCalibration): List<FrameTag> {
+    /** [crop] is given where a person may be in a frame a pinched object's picture can be taken from. */
+    private fun runVision(
+        frame: YuvFrame, generation: Int, cal: CameraCalibration, crop: (List<List<Float>>?) -> Unit,
+    ): List<FrameTag> {
         if (!capturing || generation != captureGeneration || calibration !== cal) return emptyList()
         try {
             val result = vision.analyze(frame) ?: return emptyList()
@@ -572,6 +621,7 @@ class CaptureController(
                     preview = Preview(generation, epoch, frame.realtimeNs, quality,
                         if (repeated) quality?.tip else null)
                 }
+                crop(result.people)
             }
             Log.i(TAG, "vision: ${tags.size} suggestions in ${result.elapsedMs} ms")
             return tags
@@ -583,6 +633,19 @@ class CaptureController(
             Log.w(TAG, "vision model failed")
             return emptyList()
         }
+    }
+
+    /** Only the detection made on this very frame says where in it the object is. */
+    private fun serveCrop(frame: YuvFrame, people: List<List<Float>>?) {
+        val request = cropRequest.get() ?: return
+        val seen = sceneGraph.snapshot(frame.realtimeNs)?.takeIf { it.timestampNs == frame.realtimeNs }
+        val box = seen?.nodes?.firstOrNull { it.id == request.objectId }?.bbox
+        val result = request.step(frame, box, people, vision, ObjectCrop::encode, ObjectCrop::faceIn) { region ->
+            // Unknown without the frame's camera pose or without the hands of its moment.
+            seen?.let { hands.shows(frame.realtimeNs, it.cameraPose, it.intrinsics, region) }
+        } ?: return
+        // Cancelled or replaced meanwhile: the picture goes nowhere.
+        if (cropRequest.compareAndSet(request, null)) request.finish(result)
     }
 
     private fun encodeJpeg(frame: YuvFrame): ByteArray? = encodeJpegBytes { out ->
@@ -638,7 +701,7 @@ class CaptureController(
         private const val POSE_ROWS_BEFORE_START = 30L
 
         /** The web client sends quality 0.8 (src/capture/keyframes.ts). */
-        private const val JPEG_QUALITY = 80
+        internal const val JPEG_QUALITY = 80
 
         /** Under server/main.ts UPLOAD_MAX_FRAME_BYTES (12 MB by default) with room for the multipart envelope. */
         private const val MAX_JPEG_BYTES = 11_000_000

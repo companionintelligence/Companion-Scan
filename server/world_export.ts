@@ -114,7 +114,8 @@ import { scanEarthPose, toScanGeoPose } from '../src/world/scan-geo.ts'
 import { objectEarthFrame } from '../src/world/object-earth.ts'
 import { reviewedThings } from './scene_graph/reviewed_things.ts'
 import { attachSceneGraph } from './scene_graph/integration.ts'
-import type { EditPatch, ObjectFacts, ObjectFactSources, ScanManifest, Thing, ThingObservation, Vec3, WorldProject } from '../src/world/types.ts'
+import { aboutScanName, shownScanName } from '../src/world/scan-name.ts'
+import type { EditPatch, ObjectFacts, ObjectFactSources, PlaceArea, ScanManifest, Thing, ThingObservation, Vec3, WorldProject } from '../src/world/types.ts'
 
 export interface WorldExportResult {
   /** The `.world.glb` file contents. */
@@ -142,6 +143,8 @@ export interface ComposeWorldExportOptions {
   onlyScanId?: string
   /** The one timestamp shared by the whole export. Defaults to now. */
   exportedAt?: string
+  /** The Place's areas, so a scan's node is named as the scan goes by (shownScanName): one with no name of its own by its room. */
+  areas?: readonly PlaceArea[] | null
   /**
    * Also write the Place's georeference as an OGC GeoPose (Basic-Quaternion) in the scene extras, and each scan's pose on Earth in
    * its node's extras. Off unless asked: an export job asks with `payload.includeGeoPose`. The scene's is left out for a Place with
@@ -274,7 +277,7 @@ export async function composeWorldDocument(
   let scanCount = 0
   for (const scan of world.scans) {
     if (options.onlyScanId && scan.scanId !== options.onlyScanId) continue
-    const label = scanLabel(scan)
+    const label = exportScanName(scan, world, options.areas)
     const source = scanGlbs.get(scan.scanId)
     if (!source) {
       missingScans.push(scan.scanId)
@@ -396,8 +399,12 @@ export async function composeWorldDocument(
   return { doc, scanCount, thingCount, missingScans, warnings, ...layers }
 }
 
-function scanLabel(scan: ScanManifest): string {
-  return scan.name || scan.filename
+/**
+ * What the export calls a scan, in its node's name and the warnings: the name it goes by (shownScanName), so one sent into a
+ * room with no name of its own is called by the room, not by its session id. One with no name and no room, by its file.
+ */
+export function exportScanName(scan: ScanManifest, world: Pick<WorldProject, 'editPatches'>, areas: readonly PlaceArea[] | null | undefined): string {
+  return shownScanName(scan, aboutScanName(scan, world.editPatches, areas), scan.name ? null : scan.filename)
 }
 
 /**
@@ -524,15 +531,17 @@ function finishTags(root: GltfNode, scan: ScanManifest, world: WorldProject, sin
 
 /** An object's extras with what a person set over what the scan says of it, as the editor shows it. */
 function editedExtras(scanned: Record<string, unknown>, tag: ResolvedThingTag, moved: boolean): Record<string, unknown> {
-  const { label, facts: personFacts, fields: personFields, ...texts } = tag
+  const { label, facts: personFacts, factSources: keptSources, descriptionSource, fields: personFields, ...texts } = tag
   const { facts, factSources, fields: scannedFields, ...rest } = scanned
-  const merged = applyFactsPatch({ facts: (facts ?? {}) as ObjectFacts, sources: (factSources ?? {}) as ObjectFactSources }, personFacts ?? {})
+  const merged = applyFactsPatch({ facts: (facts ?? {}) as ObjectFacts, sources: (factSources ?? {}) as ObjectFactSources }, personFacts ?? {}, keptSources)
   // A person's own fields go over the scan's key by key, as the editor shows them (src/viewer/object-edits.ts) and the
   // Memory push sends them: the scan's other keys stay (TAM-6).
   const fields = personFields ? applyTagFieldsPatch(readTagFields(scannedFields), personFields) : scannedFields
   return {
     ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)),
     ...texts,
+    // A description set in the editor is the person's, or the vision model's they kept.
+    ...(texts.description ? { descriptionSource: descriptionSource ?? 'user' } : {}),
     ...(label ? { label, labelSource: 'user' } : {}),
     ...(Object.keys(merged.facts).length > 0 ? { facts: merged.facts, factSources: merged.sources } : {}),
     ...(fields !== undefined ? { fields } : {}),

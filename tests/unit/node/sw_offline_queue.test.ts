@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER } from '../../../src/shared/offline-queue.ts'
 import { redactTokens, TOKEN_PARAMETERS } from '../../../server/wp-a-log.ts'
+import { rewriteEditorPath } from '../../../server/wp-a-static.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
@@ -177,7 +178,7 @@ function loadFetchHandler(origin = 'https://scan.test') {
       keys: async () => ['companion-scan-v3'],
       delete: async () => true,
     },
-    fetch: (request: Request) => network(request),
+    fetch: (request: Request | string) => network(typeof request === 'string' ? new Request(request) : request),
     Request,
     Response,
     URL,
@@ -187,6 +188,10 @@ function loadFetchHandler(origin = 'https://scan.test') {
   return {
     keep: (path: string, body: string, contentType?: string) => {
       cached.set(keyOf(path), new Response(body, contentType ? { headers: { 'Content-Type': contentType } } : {}))
+    },
+    /** Keeps `body` under `path` with these response headers, as install's precache keeps the server's answer. */
+    keepAs: (path: string, body: string, headers: Record<string, string>) => {
+      cached.set(keyOf(path), new Response(body, { headers }))
     },
     setNetwork: (fn: (request: Request) => Promise<Response>) => {
       network = fn
@@ -204,6 +209,12 @@ function loadFetchHandler(origin = 'https://scan.test') {
     keys: () => [...cached.keys()].sort(),
     /** The response kept under `path`, as the cache would read it back. */
     kept: (path: string) => cached.get(keyOf(path)),
+    /** Runs the worker's message handler to its end with `data`, as a page's postMessage does. */
+    message: async (data: unknown) => {
+      let done: Promise<unknown> = Promise.resolve()
+      listeners.get('message')!({ data, waitUntil: (promise: Promise<unknown>) => { done = promise } })
+      await done
+    },
     /** Runs the worker's activate handler to its end, as a new worker taking over does. */
     activate: async () => {
       let done: Promise<unknown> = Promise.resolve()
@@ -238,6 +249,118 @@ test('a hashed file of the bundle is still answered from the cache first: its ad
   worker.keep('/assets/index-3f9a1c.js', 'kept')
   worker.setNetwork(async () => new Response('from the network'))
   assert.equal(await worker.answer('/assets/index-3f9a1c.js'), 'kept')
+})
+
+test('the bundle files a first visit fetched before the worker served it are kept: offline they are answered', async () => {
+  const worker = loadFetchHandler()
+  worker.keep('/assets/kept-1a2b.js', 'kept before')
+  const asked: string[] = []
+  worker.setNetwork(async (request) => {
+    const url = new URL(request.url)
+    asked.push(`${url.pathname}${url.search}`)
+    if (url.pathname === '/assets/gone-9f9f.js') return new Response('missing', { status: 404 })
+    if (url.pathname === '/assets/broken-0000.js') throw new TypeError('Failed to fetch')
+    // As a Scan server answers a static file.
+    return new Response(`file ${url.pathname}`, { headers: { 'Content-Type': 'text/javascript', Vary: 'Origin' } })
+  })
+  await worker.message({
+    type: 'keepFiles',
+    urls: [
+      'https://scan.test/assets/main-B0nuhtr8.js',
+      '/assets/main-BuEP3vwh.css',
+      'https://scan.test/assets/kept-1a2b.js',
+      'https://scan.test/assets/gone-9f9f.js',
+      'https://scan.test/assets/broken-0000.js',
+      'https://other.test/assets/theirs.js',
+      'https://scan.test/styles/app.css',
+      'https://scan.test/assets/main-B0nuhtr8.js?token=editor-1',
+      'https://scan.test/projects',
+      42,
+      'http://[',
+    ],
+  })
+  assert.deepEqual(asked.sort(), ['/assets/broken-0000.js', '/assets/gone-9f9f.js', '/assets/main-B0nuhtr8.js', '/assets/main-BuEP3vwh.css'],
+    'only the bundle files of this origin with no credential that are not kept yet')
+  assert.deepEqual(worker.keys(), [
+    'https://scan.test/assets/kept-1a2b.js',
+    'https://scan.test/assets/main-B0nuhtr8.js',
+    'https://scan.test/assets/main-BuEP3vwh.css',
+  ], 'a 404 or a failed fetch keeps nothing')
+  // The page asks with an Origin header and this fetch did not: kept with `Vary: Origin`, the copy would never match.
+  const kept = worker.kept('/assets/main-B0nuhtr8.js')!
+  assert.equal(kept.headers.get('Vary'), null)
+  assert.equal(kept.headers.get('Content-Type'), 'text/javascript')
+  worker.setNetwork(async () => {
+    throw new TypeError('Failed to fetch')
+  })
+  assert.equal(await worker.answer('/assets/main-B0nuhtr8.js'), 'file /assets/main-B0nuhtr8.js')
+  // Anything but a list of addresses is ignored.
+  await worker.message({ type: 'keepFiles', urls: 'https://scan.test/assets/x.js' })
+  await worker.message({ type: 'keepFiles' })
+  assert.equal(worker.keys().length, 3)
+})
+
+test('a bundle file install kept with the server\'s Vary: Origin is kept again without it, from the kept copy', async () => {
+  const worker = loadFetchHandler()
+  // As install's precache keeps the scanner's entry (BUILD_SCANNER_SHELL): the server's answer as it came.
+  worker.keepAs('/assets/main-B0nuhtr8.js', 'entry', { 'Content-Type': 'text/javascript', Vary: 'Origin' })
+  worker.keepAs('/assets/plain-4b4b.js', 'plain', { 'Content-Type': 'text/javascript' })
+  const asked: string[] = []
+  worker.setNetwork(async (request) => {
+    asked.push(new URL(request.url).pathname)
+    throw new TypeError('Failed to fetch')
+  })
+  await worker.message({ type: 'keepFiles', urls: ['https://scan.test/assets/main-B0nuhtr8.js', 'https://scan.test/assets/plain-4b4b.js'] })
+  assert.deepEqual(asked, [], 'each copy is already in the cache: nothing is asked of the network')
+  const kept = worker.kept('/assets/main-B0nuhtr8.js')!
+  assert.equal(kept.headers.get('Vary'), null, 'the page asks with an Origin header: a copy that varies on it never matches')
+  assert.equal(kept.headers.get('Content-Type'), 'text/javascript')
+  assert.equal(await kept.clone().text(), 'entry')
+  assert.equal(await worker.kept('/assets/plain-4b4b.js')!.clone().text(), 'plain')
+  assert.equal(await worker.answer('/assets/main-B0nuhtr8.js'), 'entry')
+})
+
+test('a file named again while the worker is still fetching it is fetched once', async () => {
+  const worker = loadFetchHandler()
+  const asked: string[] = []
+  worker.setNetwork(async (request) => {
+    asked.push(new URL(request.url).pathname)
+    await new Promise((resolve) => setImmediate(resolve))
+    return new Response(`file ${request.url}`, { headers: { 'Content-Type': 'text/javascript' } })
+  })
+  await Promise.all([
+    worker.message({ type: 'keepFiles', urls: ['https://scan.test/assets/main-B0nuhtr8.js'] }),
+    worker.message({ type: 'keepFiles', urls: ['https://scan.test/assets/main-B0nuhtr8.js', 'https://scan.test/assets/late-7a7a.js'] }),
+  ])
+  assert.deepEqual(asked.sort(), ['/assets/late-7a7a.js', '/assets/main-B0nuhtr8.js'])
+  assert.deepEqual(worker.keys(), ['https://scan.test/assets/late-7a7a.js', 'https://scan.test/assets/main-B0nuhtr8.js'])
+})
+
+test('a login page answered in place of a bundle file is not kept under its address', async () => {
+  const worker = loadFetchHandler()
+  worker.setNetwork(async (request) => {
+    const url = new URL(request.url)
+    if (url.pathname === '/assets/login-1a2b.js') return new Response('<!doctype html>Sign in', { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
+    const response = new Response('Sign in', { headers: { 'Content-Type': 'text/javascript' } })
+    if (url.pathname === '/assets/moved-3c4d.js') Object.defineProperty(response, 'redirected', { value: true })
+    return response
+  })
+  await worker.message({
+    type: 'keepFiles',
+    urls: ['https://scan.test/assets/login-1a2b.js', 'https://scan.test/assets/moved-3c4d.js', 'https://scan.test/assets/main-5e6f.js'],
+  })
+  assert.deepEqual(worker.keys(), ['https://scan.test/assets/main-5e6f.js'], 'only the file answered as itself')
+})
+
+test('the message and the bundle folder are spelled the same in the worker and in src/shared/first-visit-files.ts', () => {
+  const page = readFileSync(join(ROOT, 'src/shared/first-visit-files.ts'), 'utf8')
+  const worker = readFileSync(join(ROOT, 'public/sw.js'), 'utf8')
+  const message = /KEEP_FILES_MESSAGE = '([A-Za-z]+)'/.exec(page)?.[1]
+  assert.ok(message)
+  assert.match(worker, new RegExp(`event\\.data\\?\\.type === '${message}'`))
+  const prefix = /BUNDLE_PATH_PREFIX = '([^']+)'/.exec(page)?.[1]
+  assert.equal(prefix, '/assets/')
+  assert.match(worker, /const BUNDLE_PATH_PREFIX = '\/assets\/'/)
 })
 
 // ── No credential in the cache ───────────────────────────────────────────────────────────────────
@@ -275,14 +398,45 @@ test('a page opened from a share link is kept under its address without the toke
 test('offline, a share link opens the page an earlier load kept whatever token it carries, as does the address without one', async () => {
   const worker = loadFetchHandler()
   worker.keep('/index.html', 'scanner home', HTML)
+  worker.keep('/viewer.html', 'editor shell', HTML)
   worker.setNetwork(page('editor page'))
   assert.equal(await worker.answer(SHARE_LINK, { navigate: true }), 'editor page')
   worker.setNetwork(unreachable)
   assert.equal(await worker.answer(SHARE_LINK, { navigate: true }), 'editor page', 'the same link')
   assert.equal(await worker.answer('/editor?world=home&token=editor-8d2e4b1c', { navigate: true }), 'editor page', 'another token')
   assert.equal(await worker.answer('/editor?world=home', { navigate: true }), 'editor page', 'no token')
-  assert.equal(await worker.answer('/editor?world=garden&token=editor-8d2e4b1c', { navigate: true }), 'scanner home',
-    'another world is another page, never loaded: the fallback, as before')
+  assert.equal(await worker.answer('/editor?world=garden&token=editor-8d2e4b1c', { navigate: true }), 'editor shell',
+    'another world is another page, never loaded: the editor\'s precached copy, as the server answers /editor with it')
+})
+
+test('offline, the editor\'s address opens the editor\'s precached page, as the server answers it, and no other page does', async () => {
+  const worker = loadFetchHandler()
+  worker.keep('/index.html', 'scanner home', HTML)
+  worker.keep('/viewer.html', 'editor shell', HTML)
+  worker.keep('/webxr.html', 'webxr shell', HTML)
+  worker.setNetwork(unreachable)
+  const opened: Record<string, string | null> = {}
+  for (const path of ['/editor?world=default', '/editor/?world=default&check=1', '/editor', '/viewer.html?world=default', '/webxr.html',
+    '/editorial', '/editor/room', '/x/editor', '/?world=default']) {
+    opened[path] = await worker.answer(path, { navigate: true })
+  }
+  assert.deepEqual(opened, {
+    '/editor?world=default': 'editor shell',
+    '/editor/?world=default&check=1': 'editor shell',
+    '/editor': 'editor shell',
+    '/viewer.html?world=default': 'editor shell',
+    '/webxr.html': 'webxr shell',
+    '/editorial': 'scanner home',
+    '/editor/room': 'scanner home',
+    '/x/editor': 'scanner home',
+    '/?world=default': 'scanner home',
+  })
+  // The same addresses the server sends to viewer.html: the worker's rule is the server's.
+  for (const path of Object.keys(opened).filter((path) => !/\.html/.test(path))) {
+    const query = path.indexOf('?')
+    const pathname = query === -1 ? path : path.slice(0, query)
+    assert.equal(rewriteEditorPath(pathname) !== null, opened[path] === 'editor shell', path)
+  }
 })
 
 test('a page whose query carries no credential is kept under its address exactly as written', async () => {

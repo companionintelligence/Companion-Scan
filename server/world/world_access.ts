@@ -12,7 +12,8 @@
  * passes in (`companionSessionIn`) asks about the Bearer value only. A session in a URL is not read as one, and is
  * refused like any other value that is not this world's token (A-03). Each value is asked whether it is a member token
  * of this world, then whether it is a valid session (F-05). A session sent as Bearer is never "an invalid world
- * token".
+ * token". Nor, on an open install, is the Portal token an app sends there with sign-in off: main.ts (`worldAccess`) leaves
+ * it out before it asks.
  *
  * ## Accounts
  *
@@ -36,8 +37,9 @@
 import { createHash } from 'node:crypto'
 import type { MemberRole, WorldMember, WorldProject } from '../../src/world/types.ts'
 import { NEEDS_SESSION } from '../portal_auth.ts'
+import { jobWithoutServerPaths } from '../wp-a-log.ts'
 import type { ScanOwner } from '../scan_owner.ts'
-import { creatorLeft } from './world_members.ts'
+import { creatorLeft, isActiveMember, isLinkMember, linkForAccount, mintAgentKey, type AgentKeyRequest } from './world_members.ts'
 
 export const ROLE_RANK: Record<MemberRole, number> = {
   scanner: 0,
@@ -67,16 +69,28 @@ export function worldRequestTokens(queryToken: string | undefined | null, author
 
 /**
  * The member a token names, if it is one of this world's and is neither revoked nor expired, nor made by an account that
- * has left the allowlist (`creatorLeft`, ./world_members.ts).
+ * has left the allowlist (`creatorLeft`, ./world_members.ts). An agent's key is never one, so it opens no world route and
+ * no photo: a scoped key is found by its own grant (./agent_grants.ts) and a legacy agent key by `agentMemberForToken`,
+ * on the agent surfaces alone.
  */
 export function activeMemberForToken(world: Pick<WorldProject, 'members'>, token: string | null | undefined, now = Date.now()): WorldMember | null {
-  if (!token) return null
-  return world.members.find((member) => {
-    if (member.agentScope || member.token !== token || member.revokedAt || creatorLeft(member)) return false
-    if (member.expiresAt && Date.parse(member.expiresAt) <= now) return false
-    return true
-  }) ?? null
+  const member = agentMemberForToken(world, token, now)
+  return member && isLinkMember(member) ? member : null
 }
+
+/**
+ * The member a token names on the agent surfaces, the agent MCP server (server/agent_mcp/mcp_server.ts `agentKeyFor`) and
+ * the scan assist reads (server/assist/assist_routes.ts). These take what `activeMemberForToken` takes plus a legacy agent
+ * key, a viewer member that expires (./world_members.ts). A scoped key is not one here either: its grant is found by its
+ * own hash. With AGENT_MCP_PRIVATE=1 both surfaces refuse a legacy key with `PRIVATE_KEYS_ONLY`.
+ */
+export function agentMemberForToken(world: Pick<WorldProject, 'members'>, token: string | null | undefined, now = Date.now()): WorldMember | null {
+  if (!token) return null
+  return world.members.find(member => !member.agentScope && member.token === token && isActiveMember(member, now)) ?? null
+}
+
+/** What the agent surfaces answer a key that is not a private one while AGENT_MCP_PRIVATE=1 is set. */
+export const PRIVATE_KEYS_ONLY = 'Use a private key from the Place owner or editor.'
 
 /** Who is calling one world. */
 export interface WorldCaller {
@@ -117,6 +131,34 @@ export function creatorFor(caller: WorldCaller): ScanOwner | null {
   return caller.accountOwner ?? caller.member?.createdBy ?? null
 }
 
+/**
+ * The share link a key this caller makes is made through (`WorldMember.madeWith`): the member token it came with, when no
+ * Companion account is behind the request. That link is then all the caller holds here, so the key is turned off with it.
+ * Null for a signed-in account, whose own role makes the key. Null too for a caller with no member token.
+ */
+export function madeThroughLink(caller: WorldCaller): string | null {
+  return caller.accountOwner ? null : caller.member?.memberId ?? null
+}
+
+/** Called inside updateWorld after the route has checked editor access. */
+export function mintAgentKeyForCaller(world: Pick<WorldProject, 'members'>, caller: WorldCaller, request: AgentKeyRequest) {
+  const link = madeThroughLink(caller)
+  let creator = creatorFor(caller)
+  if (link !== null) {
+    // The owner may have turned this link off while the request waited for the
+    // lock. Check this exact parent before adding any key to the live world.
+    const parent = activeMemberForToken(world, caller.member?.token)
+    if (!parent || parent.memberId !== link || ROLE_RANK[parent.role] < ROLE_RANK.editor) return null
+    creator = parent.createdBy ?? null
+  }
+  const result = mintAgentKey(world, request)
+  if ('member' in result) {
+    if (creator) result.member.createdBy = creator
+    if (link || caller.accountOwner) result.member.madeWith = link
+  }
+  return result
+}
+
 /** The higher of the caller's member role and its account's: what it may do, or null when it holds neither. */
 export function heldRole(caller: WorldCaller): MemberRole | null {
   const roles = [caller.member?.role, caller.account].filter((role): role is MemberRole => !!role)
@@ -147,6 +189,9 @@ export async function worldCallerFor(
   return { member: null, session, invalid: tokens.length > 0 && !session }
 }
 
+/** What a world route answers a token that is none of the world's members and no Companion session. */
+export const INVALID_WORLD_TOKEN = { error: 'Invalid or expired world token' } as const
+
 /** A refusal a route sends as it is. */
 export interface WorldDenial {
   status: 401 | 403
@@ -165,7 +210,7 @@ export function worldRoleDenial(
   minimumRole: MemberRole,
   opts: { allowAnonymous?: boolean; strict: boolean; signIn?: boolean },
 ): WorldDenial | null {
-  if (caller.invalid) return { status: 403, body: { error: 'Invalid or expired world token' } }
+  if (caller.invalid) return { status: 403, body: { ...INVALID_WORLD_TOKEN } }
   const role = heldRole(caller)
   if (!role) {
     if (opts.allowAnonymous && opts.signIn) return { status: 401, body: { ...NEEDS_SESSION } }
@@ -194,20 +239,26 @@ export function shareableRoles(caller: WorldCaller, strict: boolean): MemberRole
 }
 
 /**
- * A copy of the world for this caller: the other members' tokens are blanked unless the caller is the owner. The
+ * A copy of the world for this caller: an owner with sign-in sees only their own active links. The
  * caller's own token stays, so the editor can keep using it. No member's account (`createdBy`) is sent to anyone: a world
- * reads with no token and the account names a person.
+ * reads with no token and the account names a person. A member whose account has left is marked `stopped` instead, which
+ * names nobody, so the key lists can tell it from one in force. The link a key was made through (`madeWith`) is the
+ * server's to keep too. A job's words lose their server paths (`jobWithoutServerPaths`, FN-118).
  */
 export function redactWorldForCaller(world: WorldProject, caller: WorldCaller): WorldProject {
   const member = caller.member
   const canSeeTokens = heldRole(caller) === 'owner'
-  const { sceneGraph, memorySpace: _receipt, ...visible } = world
+  const { sceneGraph, memorySpace: _receipt, visitVersions: _versions, visitSource: _source, ...visible } = world
   return {
     ...visible,
     ...(sceneGraph ? { sceneGraphSummary: { revision: sceneGraph.revision, annotations: sceneGraph.annotations.length } } : {}),
-    members: world.members.map(({ createdBy: _account, ...item }) => ({
+    // A job stored before the server cut every job's server paths where it writes one (commitWorldJob) still has them.
+    ...(Array.isArray(world.jobs) ? { jobs: world.jobs.map(jobWithoutServerPaths) } : {}),
+    members: world.members.map(({ createdBy, accountLink, madeWith: _link, stopped: _stored, ...item }) => ({
       ...item,
-      token: !item.agentScope && (canSeeTokens || item.memberId === member?.memberId) ? item.token : '',
+      token: !item.agentScope && (item.memberId === member?.memberId ||
+        (canSeeTokens && !item.revokedAt && linkForAccount({ ...item, createdBy, accountLink }, creatorFor(caller)))) ? item.token : '',
+      ...(creatorLeft({ createdBy }) ? { stopped: true as const } : {}),
     })),
   }
 }

@@ -8,7 +8,8 @@
  *   F-04  With strict world auth off, the jobs that send data off the box or delete it need an editor token or a
  *         Companion session. The others keep the open default.
  *   F-05  A Companion session sent as Bearer is never answered 403 "invalid world token" on a world route. A session
- *         in ?token= is not read as one (A-03): a URL carries a member token or nothing.
+ *         in ?token= is not read as one (A-03): a URL carries a member token or nothing. With sign-in off, the Portal
+ *         token an app sends as Bearer counts as no token: it gets what no token gets, and nothing more.
  *
  * Strict world auth covers the /worlds/<slug> routes and the Place and scan writes that change a world from outside them
  * (place_write_roles.test.ts holds those route by route). The README ("Strict world authorisation") says what the Place,
@@ -19,6 +20,7 @@ import {
   companionSession,
   defaultWorldTokens,
   filesUnder,
+  type RequestOptions,
   type RunningServer,
   SIGN_IN_ON,
   startServer,
@@ -28,13 +30,33 @@ import {
   writeWorldLike,
 } from './server_core_harness.ts'
 import { serveFetch } from './http_server.ts'
+import { writeScan } from './georef_server_support.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 
-type ShareReply = { role: string | null; links: Record<string, string> }
+type ShareReply = { role: string | null; links: Record<string, string>; openInstall?: boolean }
+
+/** An access token as the Portal makes one for `client`, with a made-up signature: a server with sign-in off can't check it. */
+function portalToken(client = 'companion-unity-scan'): string {
+  const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
+  return `${part({ alg: 'ML-DSA-65' })}.${part({ aud: [client, 'urn:ci:device:made-up'], azp: client, sub: 'made-up-user' })}.made-up`
+}
 
 async function worldFiles(server: RunningServer): Promise<string[]> {
   return (await filesUnder(server.worldsDir)).filter((name) => name.endsWith('.json'))
+}
+
+/**
+ * The id of a scan in the default world, for a job that works on one: such a request naming no scan of the world is
+ * refused before its credential matters to the test. Written beside the others. The world's next read takes it in, read
+ * with `opts`: with sign-in on the world's record needs a token or a session.
+ */
+async function defaultWorldScanId(server: RunningServer, opts: RequestOptions = {}): Promise<string> {
+  await writeScan(server.scansDir, '1700000000009_pushed', { name: 'Pushed', pointCount: 10 }, Date.now())
+  const rows = (await server.get('/worlds/default', opts)).json<{ scans: Array<{ scanId: string; filename: string }> }>().scans
+  const scan = rows.find((row) => row.filename === '1700000000009_pushed.glb')
+  assert(scan, `the scan is a row of the default world: ${JSON.stringify(rows)}`)
+  return scan.scanId
 }
 
 /**
@@ -159,6 +181,9 @@ test('world access, an install open by design', async (t) => {
       assertEquals(anonymous.status, 200, anonymous.text)
       assertEquals(anonymous.body!.role, 'editor')
       assertFalse(anonymous.text.includes(tokens.owner), 'no owner token for a caller with no token')
+      // So the Share sheet can say a link is not what keeps the Place from being changed here.
+      assertEquals(anonymous.body!.openInstall, true, 'an open install says so')
+      assertEquals(owner.body!.openInstall, true, 'to the owner too')
       assertEquals(Object.keys(anonymous.body!.links).sort(), ['commenter', 'editor', 'scanner', 'viewer'])
 
       assertEquals((await share({ token: tokens.viewer })).status, 403, 'below editor, the route refuses as before')
@@ -175,7 +200,7 @@ test('world access, an install open by design', async (t) => {
         assertMatch(refused.json<{ error: string }>().error, /editor token .* or a Companion sign-in/)
         assertEquals((await server.post('/worlds/default/jobs', body, { token: tokens.viewer })).status, 403, `${body.type}, viewer token`)
       }
-      const withEditor = await server.post('/worlds/default/jobs', { type: 'memory-push', scanId: 'scan-not-there' }, { token: tokens.editor })
+      const withEditor = await server.post('/worlds/default/jobs', { type: 'memory-push', scanId: await defaultWorldScanId(server) }, { token: tokens.editor })
       assertEquals(withEditor.status, 202, why('memory-push with an editor token'))
       const withSession = await server.post('/worlds/default/jobs', { type: 'keyframe-purge', payload: { dryRun: false } }, { bearer: session })
       assertEquals(withSession.status, 202, why('a real purge with a Companion session'))
@@ -205,6 +230,39 @@ test('world access, an install open by design', async (t) => {
       assertEquals((await server.get('/worlds/default', { bearer: await companionSession('someone@example.com') })).status, 403)
       assertEquals((await server.get('/projects/proj-default/world', { bearer: session })).status !== 403, true)
     })
+
+    await t.test('F-05: an app\'s Portal token as Bearer gets what no token gets, and nothing more', async () => {
+      const app = portalToken()
+      const place = (await server.post('/projects', { name: 'Behind a Hub' })).json<{ projectId: string }>()
+      const reads = ['/worlds/default', '/worlds/default/patches', '/worlds/default/comments', '/worlds/default/jobs', '/worlds/default/share', `/projects/${place.projectId}/world`]
+      for (const path of reads) {
+        const [without, withToken] = [await server.get(path), await server.get(path, { bearer: app })]
+        assertEquals([withToken.status, withToken.text], [200, without.text], why(path))
+        assertEquals((await server.get(path, { token: app })).status, 403, why(`${path}, in ?token=`))
+        assertEquals((await server.get(path, { bearer: app, token: 'a-stale-link' })).status, 403, why(`${path}, beside a stale link`))
+      }
+      const note = { scope: 'world', targetId: 'note', notes: 'from an app' }
+      assertEquals((await server.post('/worlds/default/patches', note, { bearer: app })).status, 200, why('a patch, as with no token'))
+      // It never stands for a member or an account. A link beside it still names its member.
+      const purge = { type: 'keyframe-purge', payload: { dryRun: false } }
+      assertEquals((await server.post('/worlds/default/jobs', purge, { bearer: app })).status, 401, why('a job that needs an editor token'))
+      assertEquals((await server.post('/worlds/default/patches', note, { bearer: app, token: tokens.viewer })).status, 403, why('a viewer\'s link'))
+      const comment = await server.post('/worlds/default/comments', { body: 'both' }, { bearer: app, token: tokens.commenter })
+      assertEquals([comment.status, comment.json<{ actorRole: string }>().actorRole], [201, 'commenter'], why('a commenter\'s link'))
+      // Any other token is still refused, one of another Portal client's too.
+      assertEquals((await server.get('/worlds/default', { bearer: portalToken('another-client') })).status, 403)
+    })
+  } finally {
+    await server.stop()
+  }
+})
+
+test('world access, sign-in off with WORLD_STRICT_AUTH=1: an app\'s Portal token opens nothing', async () => {
+  const server = await startServer({ WORLD_STRICT_AUTH: '1' })
+  try {
+    const app = portalToken()
+    assertEquals((await server.get('/worlds/default', { bearer: app })).status, 403, server.log())
+    assertEquals((await server.post('/worlds/default/patches', { scope: 'world', targetId: 'note', notes: 'x' }, { bearer: app })).status, 403)
   } finally {
     await server.stop()
   }
@@ -270,21 +328,24 @@ test('world access, sign-in on (strict world auth)', async (t) => {
       const editor = await server.get('/worlds/default/share', { token: tokens.editor })
       assertEquals(editor.status, 200, editor.text)
       assert(!('owner' in editor.json<ShareReply>().links))
+      assertEquals(editor.json<ShareReply>().openInstall, false, 'sign-in on: a request with no token is refused, so the install is not open')
       assert('owner' in (await server.get('/worlds/default/share', { token: tokens.owner })).json<ShareReply>().links)
     })
 
     await t.test('F-03: no world is made by a read, signed in or not', async () => {
       const before = await worldFiles(server)
-      assertEquals((await server.get('/worlds/never-made')).status, 404)
+      // With no credential the gate answers first, as it does for a world that exists (world_reads_sign_in.test.ts).
+      assertEquals((await server.get('/worlds/never-made')).status, 401)
       assertEquals((await server.get('/worlds/never-made', { bearer: session })).status, 404)
       assertEquals(await worldFiles(server), before)
     })
 
     await t.test('F-04: strict mode already asks every job for an editor, which a token or an account is', async () => {
       assertEquals((await server.post('/worlds/default/jobs', { type: 'export-world' })).status, 401)
-      assertEquals((await server.post('/worlds/default/jobs', { type: 'memory-push', scanId: 'x' })).status, 401, 'no credential')
-      assertEquals((await server.post('/worlds/default/jobs', { type: 'memory-push', scanId: 'x' }, { token: tokens.viewer })).status, 403, 'a viewer')
-      assertEquals((await server.post('/worlds/default/jobs', { type: 'memory-push', scanId: 'x' }, { bearer: session })).status, MEMORY_PUSH_QUEUED, 'an account is an editor, which a job that sends data off the box asks for')
+      const push = { type: 'memory-push', scanId: await defaultWorldScanId(server, { token: tokens.viewer }) }
+      assertEquals((await server.post('/worlds/default/jobs', push)).status, 401, 'no credential')
+      assertEquals((await server.post('/worlds/default/jobs', push, { token: tokens.viewer })).status, 403, 'a viewer')
+      assertEquals((await server.post('/worlds/default/jobs', push, { bearer: session })).status, MEMORY_PUSH_QUEUED, 'an account is an editor, which a job that sends data off the box asks for')
       assertEquals((await server.post('/worlds/default/jobs', { type: 'export-world' }, { token: tokens.editor })).status, 202)
       assertEquals((await server.post('/worlds/default/jobs', { type: 'export-world' }, { bearer: session })).status, 202)
     })
@@ -511,6 +572,10 @@ test('world access, WORLD_STRICT_AUTH=1 alone: strict on the world routes and th
   const server = await startServer({ WORLD_STRICT_AUTH: '1' })
   try {
     await changePlaceWithNoWorldToken(server, {}, 'refused', 'refused')
+    const tokens = await defaultWorldTokens(server)
+    const share = await server.get('/worlds/default/share', { token: tokens.editor })
+    assertEquals(share.status, 200, server.log())
+    assertEquals(share.json<ShareReply>().openInstall, false, 'strict: the world routes refuse a request with no token')
     // Its photos are as open as its GLBs: no guard, so no keyframe check.
     await placesWithPhotos(server)
     assertEquals((await server.get(`/sessions/${PHOTO_SESSION}/keyframes/kf-00000.jpg`)).status, 200, server.log())
@@ -568,12 +633,18 @@ test('a direct /authenticate/oidc sign-in ends in the editor with no token in th
         const opts = { cookie: first.cookie }
         const record = await server.get('/worlds/default', opts)
         assertEquals(record.status, 200, why('read'))
-        for (const [role, token] of Object.entries(tokens)) assert(record.text.includes(token), `the owner sees the ${role} token`)
+        // The harness bearer and Portal cookie use the same email with different subjects.
+        for (const token of Object.values(tokens)) assertFalse(record.text.includes(token), 'no links of another subject')
         const renamed = await server.post('/worlds/default/patches', { scope: 'object', targetId: 'scan-a:chair_1', label: 'Couch' }, opts)
         assertEquals(renamed.status, 200, why('save a rename'))
         assertEquals((await server.get('/worlds/default/patches', opts)).text.includes('Couch'), true, 'the rename is stored')
         const share = (await server.get('/worlds/default/share', opts)).json<ShareReply>()
         assertEquals(share.role, 'owner')
+        assertEquals(Object.keys(share.links).length, 5)
+        for (const link of Object.values(share.links)) {
+          const token = new URL(link).searchParams.get('token')
+          assert(token && record.text.includes(token), 'the owner sees each of their own links')
+        }
         assert('owner' in share.links, 'the owner link is offered, by the share route, to the owner account')
         const made = await server.post('/worlds/default/members', { days: 7, label: 'an agent' }, opts)
         assertEquals(made.status, 201, why('make an agent key'))

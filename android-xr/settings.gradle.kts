@@ -21,3 +21,5 @@ include(":quest-shared")
 
 // Wave 17 ticket 0003's spike: camera 0 and the head pose on one clock, on an XREAL Aura.
 include(":probe")
+
+include(":scanner")

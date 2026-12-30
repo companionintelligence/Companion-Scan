@@ -100,7 +100,7 @@ export function walkFocus(scope: () => string | undefined, read: () => WalkTag[]
     const centered = view && centeredTag(tags, view)
     const name = (t: WalkTag) => t.name.trim().toLowerCase()
     return {
-      selectedKey: selected?.key, heldKey: item?.key, suggestedKey:hint?.key, suggestedName:hint?.name,
+      selectedKey: selected?.key, centeredKey: centered?.key, heldKey: item?.key, suggestedKey:hint?.key, suggestedName:hint?.name,
       spatial: {
         ...(selected && { selected: name(selected) }),
         ...(item && { held: name(item) }),

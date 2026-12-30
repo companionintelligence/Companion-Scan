@@ -82,7 +82,7 @@ export const TILE_RETRY_MS = 3_000
 
 // ── The per-device answer ─────────────────────────────────────────────────────
 //
-// The answer's shape and its storage are ./consent.ts's, which the reverse geocoder's question uses too, under its own
+// The answer's shape and its storage are ./consent.ts's, which the address question uses too, under its own
 // key. They are exported from here as well, under the names this module has always given them.
 
 export type { ConsentAnswer, ConsentStorage }

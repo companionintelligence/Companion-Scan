@@ -34,7 +34,7 @@
  */
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test'
 import { GEOCODE_CONSENT_KEY, ONBOARDING_KEY } from '../src/shared/storage-keys'
-import { GEOCODER_HOST } from '../src/geo/geocode-consent'
+import { addressLookupHost } from '../src/geo/geocode-consent'
 import type { Project, ProjectSpatialFrame } from '../src/world/types'
 import { MARKS_COPY, findMark, markDefaultName, markFound } from '../src/ui/fp/marks-copy'
 import { FakeFrameServer, twoPointScan, type ScanFacts } from './unit/node/support/fake-frame-server'
@@ -47,11 +47,11 @@ test.beforeEach(async ({ context }) => {
   await context.addInitScript((key) => {
     window.localStorage.setItem(key, '1')
   }, ONBOARDING_KEY)
-  // The page asks once before any position goes to the reverse geocoder (src/geo/geocode-consent.ts), and the fix set
-  // below would put that question on screen. This device has answered no: the card stays down, nothing is looked up.
+  // A server with an address lookup (OPENCAGE_API_KEY) has the page ask once about it (src/geo/geocode-consent.ts). The
+  // fix set below would put that question on screen. This device has answered no: the card stays down.
   await context.addInitScript(([key, answer]) => {
     window.localStorage.setItem(key, answer)
-  }, [GEOCODE_CONSENT_KEY, JSON.stringify({ host: GEOCODER_HOST, allowed: false })] as const)
+  }, [GEOCODE_CONSENT_KEY, JSON.stringify({ host: addressLookupHost({ provider: 'opencage', via: 'direct' }), allowed: false })] as const)
   await context.grantPermissions(['geolocation'])
   await context.setGeolocation({ latitude: LAT, longitude: LNG })
 })
@@ -428,8 +428,10 @@ test.describe('replacing a Place\'s reference', () => {
           req.onsuccess = () => resolve(req.result)
           req.onerror = () => reject(req.error)
         })
+        // An open test server still has its own local calibration namespace.
+        const key = '@' + JSON.stringify([location.origin, null, null]) + ':' + projectId
         const row = await new Promise<{ replaces?: unknown; syncState?: string; expectedRevision?: number } | null>((resolve, reject) => {
-          const req = db.transaction('pendingFrame', 'readonly').objectStore('pendingFrame').get(projectId)
+          const req = db.transaction('pendingFrame', 'readonly').objectStore('pendingFrame').get(key)
           req.onsuccess = () => resolve((req.result ?? null) as { replaces?: unknown; syncState?: string; expectedRevision?: number } | null)
           req.onerror = () => reject(req.error)
         })

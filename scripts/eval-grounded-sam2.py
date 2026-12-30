@@ -127,13 +127,16 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("archive", type=Path)
     cli.add_argument("output", type=Path, help="A new directory for the seven RGB-D samples and test results")
-    cli.add_argument("--prepare-tags", action="store_true", help="Prepare the scan_tags.test.ts fixture and exit")
+    cli.add_argument("--prepare-tags", action="store_true", help="Prepare the scan tag fixture and RGB-D replay timing without running inference")
     args = cli.parse_args()
     out = args.output.resolve()
     folder = out / "frames"
     timing = frames(args.archive, folder)
+    source = dict(dataset=SEQUENCE, sha256=SHA256, timing=timing)
     if args.prepare_tags:
         prepare_tag_test(args.archive, folder, timing)
+        with (out / "timing.json").open("x") as replay:
+            replay.write(json.dumps(source, indent=2) + "\n")
         return
     primary = out / "server.json"
     env = dict(os.environ, GROUNDED_SAM2_TEST_FRAMES=str(folder), GROUNDED_SAM2_TEST_RESULT=str(primary),
@@ -144,7 +147,7 @@ def main():
     subprocess.run([sys.executable, "scripts/grounded_sam2_worker.py", "--session-dir", str(folder),
                     "--out", str(alternate), "--prompt", ALTERNATIVE, "--threshold", "0.3", *selection],
                    env=dict(env, OMP_NUM_THREADS="4"), cwd=ROOT, check=True)
-    report = dict(dataset=SEQUENCE, sha256=SHA256, timing=timing,
+    report = dict(**source,
                   server=measure(json.loads(primary.read_text()), folder, PROBES),
                   alternate=measure(json.loads(alternate.read_text()), folder))
     (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")

@@ -10,6 +10,7 @@ import { runTracking } from '../server/tracking/wildtrack.ts'
 import sharp from 'sharp'
 import { readKeyframes, poseToMatrix } from '../server/splat/splat_train_dataset.ts'
 import { runWithDeadline } from '../server/run_with_deadline.ts'
+import { fuseSurface } from '../server/layers/open3d_surface.ts'
 import { fuseRegisteredDepth } from '../server/layers/lidar_layer.ts'
 import { questRoomMesh } from '../server/quest_room.ts'
 import { scenePlanSource } from '../server/floor_plan.ts'
@@ -247,6 +248,7 @@ const native =
     : mesh?.indices.length && !tracking.multiple
       ? asFaces(mesh)
       : []
+let fused = null
 let depth = null
 if (session && tracking.rows.length) {
   const { cloud } = await fuseRegisteredDepth({ sessionDir: session }, tracking.rows, {
@@ -255,6 +257,13 @@ if (session && tracking.rows.length) {
     maxRangeM: 6,
   })
   if (cloud.positions.length) {
+    // Keep both the original points and the measured shell. The optional
+    // derived surface has no role in matching, guidance, or area estimates.
+    const python = process.env.SCAN_TSDF_PYTHON
+    if (python && tracking.scale === 'metric') {
+      fused = await fuseSurface(python, session, tracking.rows, cloud, dir).catch(() => undefined)
+      if (!fused) console.warn('[room] No fused surface. Retaining the original depth samples.')
+    }
     const step = Math.ceil(cloud.positions.length / (3 * 120000))
     depth = { cloud: [], colors: [], allColoured: cloud.coloured === cloud.positions.length / 3 }
     for (let i = 0; i < cloud.positions.length; i += 3 * step) {
@@ -389,6 +398,7 @@ const summary = {
   planePatchAreaM2: patches.reduce((sum, f) => sum + f.area, 0),
   pairedEstimateFraction: pairArea / (faces.reduce((sum, f) => sum + f.area, 0) || 1),
   points: (points?.cloud.length ?? 0) / 3,
+  ...(fused ? { fusedDepth: { frames: fused.frames, triangles: fused.faces.length / 3, voxelM: fused.voxelM, truncationM: fused.truncationM } } : {}),
   pointSource: solved.length ? kind + ' (relative scale)' : kind,
   photo,
   estimated,
@@ -403,24 +413,42 @@ const summary = {
     maskedFrames: temporal.summary.maskedFrames,
   },
 }
-const doc = new Document(),
-  buffer = doc.createBuffer()
-const attr = (type, a) => doc.createAccessor().setBuffer(buffer).setType(type).setArray(Float32Array.from(a))
-const surface = faces.length ? addSurface(doc, attr, faces, image) : null
-const cloud = points ? addPoints(doc, attr, points, kind) : null
-doc
-  .getRoot()
-  .setDefaultScene(surface ?? cloud)
-  .setExtras({ roomReconstruction: { ...summary, tracking: temporal.summary } })
-if (planes.anchors.length) {
-  const anchors = doc.createScene('Measurements')
-  for (const a of planes.anchors)
-    anchors.addChild(doc.createNode(a.nodeName).setTranslation(a.center).setRotation(a.rotation).setExtras(a))
+async function encodeRoom() {
+  const doc = new Document(),
+    buffer = doc.createBuffer()
+  const attr = (type, a) => doc.createAccessor().setBuffer(buffer).setType(type).setArray(Float32Array.from(a))
+  const surface = faces.length ? addSurface(doc, attr, faces, image) : null
+  const cloud = points ? addPoints(doc, attr, points, kind) : null
+  doc
+    .getRoot()
+    .setDefaultScene(surface ?? cloud)
+    .setExtras({ roomReconstruction: { ...summary, tracking: temporal.summary } })
+  if (fused) {
+    const material = doc.createMaterial().setDoubleSided(true)
+      .setExtension('KHR_materials_unlit', doc.createExtension(KHRMaterialsUnlit).createUnlit())
+    const primitive = doc.createPrimitive().setMaterial(material)
+      .setAttribute('POSITION', attr('VEC3', fused.positions))
+      .setAttribute('COLOR_0', attr('VEC3', fused.colors))
+      .setIndices(doc.createAccessor().setBuffer(buffer).setType('SCALAR').setArray(fused.faces))
+    const node = doc.createNode('Fused depth').setMesh(doc.createMesh().addPrimitive(primitive))
+    doc.createScene('Fused depth').setExtras({ derived: 'open3d-tsdf-v1' }).addChild(node)
+  }
+  if (planes.anchors.length) {
+    const anchors = doc.createScene('Measurements')
+    for (const a of planes.anchors)
+      anchors.addChild(doc.createNode(a.nodeName).setTranslation(a.center).setRotation(a.rotation).setExtras(a))
+  }
+  const io = new NodeIO().registerExtensions([KHRMaterialsUnlit]).setVertexLayout(VertexLayout.SEPARATE)
+  const glb = await io.writeBinary(doc)
+  return field.weights ? withField(glb, field.weights, { frames: field.frames }) : glb
 }
-const io = new NodeIO().registerExtensions([KHRMaterialsUnlit]).setVertexLayout(VertexLayout.SEPARATE)
-const glb = await io.writeBinary(doc)
-await writeFile(
-  path('room.glb'),
-  field.weights ? withField(glb, field.weights, { frames: field.frames }) : glb,
-)
+// An optional review layer must never displace the measured geometry or
+// make an otherwise publishable room exceed the server and viewer limit.
+let bytes = await encodeRoom()
+if (fused && bytes.byteLength > 96 * 1024 * 1024) {
+  fused = null
+  delete summary.fusedDepth
+  bytes = await encodeRoom()
+}
+await writeFile(path('room.glb'), bytes)
 await writeFile(path('summary.json'), JSON.stringify(summary))

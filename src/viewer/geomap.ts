@@ -16,6 +16,7 @@
  */
 import type { BasemapHandle } from '../geo/basemap-layer'
 import { escapeHtml as escHtml } from './html.ts'
+import { osmCreditHtml } from '../geo/osm-credit.ts'
 
 export interface ProjectLocationEntry {
   projectId: string
@@ -312,7 +313,7 @@ export function buildPopupHtml(loc: ProjectLocationEntry): string {
         <div class="viewer-geomap-popup-dot ${swatchClass(color)}"></div>
         <div class="viewer-geomap-popup-name">${escHtml(name)}</div>
       </div>
-      ${loc.address ? `<div class="viewer-geomap-popup-address">${escHtml(loc.address)}</div>` : ''}
+      ${loc.address ? `<div class="viewer-geomap-popup-address">${escHtml(loc.address)}</div>${osmCreditHtml('viewer-geomap-popup-credit')}` : ''}
       <div class="viewer-geomap-popup-coords">
         ${loc.lat!.toFixed(5)}°, ${loc.lng!.toFixed(5)}°<br>
         ${date ? `${date}<br>` : ''}

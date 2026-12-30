@@ -11,10 +11,12 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { APP_NOTICE, ARCORE_NOTICE, IOS_NOTICES_FILE, PRIVACY_POLICY_URL, XR_ENGINE_NOTICE, legalSections, mountStartPrivacyLink, openInAppSheet, openLegalNotices } from '../../../src/ui/legal-notices.ts'
+import { APP_NOTICE, ARCORE_NOTICE, OSM_NOTICE, IOS_NOTICES_FILE, LICENSE_FILE, NOTICES_FILE, PRIVACY_POLICY_URL, XR_ENGINE_NOTICE, carriesThirdPartyNotices, legalSections, mountStartPrivacyLink, openInAppSheet, openLegalNotices } from '../../../src/ui/legal-notices.ts'
+import { LICENSE_TXT, appLicence } from '../../../scripts/lib/app-licence.mjs'
 import { engineShipped } from '../../../src/ar/engine-state.ts'
 import { buildForcedRuntime } from '../../../src/ar/runtime-select.ts'
 import { ARCORE_NOTICE as NOTICES_FILE_ARCORE_NOTICE, IOS_NOTICES_NAME } from '../../../scripts/native/third-party-notices.mjs'
@@ -54,15 +56,15 @@ test('the engine section carries what section 1.3.2 of the Agreement asks for', 
 
 test('a build that ships no engine shows no engine notice; the desktop app ships it in the scanner it serves to phones', () => {
   assert.equal(legalSections(false).some((section) => section.heading === XR_ENGINE_NOTICE.name), false)
-  assert.deepEqual(legalSections(false).map((s) => s.heading), [APP_NOTICE.name, THIRD_PARTY])
+  assert.deepEqual(legalSections(false).map((s) => s.heading), [APP_NOTICE.name, OSM_NOTICE.name, THIRD_PARTY])
   assert.equal(engineShipped(buildForcedRuntime(undefined)), true, 'the desktop app, which forces no runtime')
 })
 
 test("the Android app's WebXR-only build leaves the engine out, so it shows no engine notice, and keeps the ARCore one for the library it carries", () => {
   const webxrOnly = legalSections(engineShipped(buildForcedRuntime('webxr')), true).map((s) => s.heading)
-  assert.deepEqual(webxrOnly, [APP_NOTICE.name, ARCORE_NOTICE.name, THIRD_PARTY])
+  assert.deepEqual(webxrOnly, [APP_NOTICE.name, ARCORE_NOTICE.name, OSM_NOTICE.name, THIRD_PARTY])
   const android = legalSections(engineShipped(buildForcedRuntime(undefined)), true).map((s) => s.heading)
-  assert.deepEqual(android, [APP_NOTICE.name, ARCORE_NOTICE.name, XR_ENGINE_NOTICE.name, THIRD_PARTY], 'control: the default Android app')
+  assert.deepEqual(android, [APP_NOTICE.name, ARCORE_NOTICE.name, XR_ENGINE_NOTICE.name, OSM_NOTICE.name, THIRD_PARTY], 'control: the default Android app')
   // The dialog's default reads the build's runtime, so the WebXR-only build needs no flag of its own.
   const source = readFileSync(join(ROOT, 'src/ui/legal-notices.ts'), 'utf8')
   assert.match(source, /engineBundled = engineShipped\(buildForcedRuntime\(import\.meta\.env\?\.VITE_AR_RUNTIME as string \| undefined\)\)/)
@@ -92,12 +94,24 @@ test('the Android app shows the ARCore disclosure: the sentence, the terms the S
 
 test('each build shows its own sections in order, and ARCore only where it runs', () => {
   const headings = (engineBundled: boolean, arcoreBundled?: boolean) => legalSections(engineBundled, arcoreBundled).map((s) => s.heading)
-  assert.deepEqual(headings(true, true), [APP_NOTICE.name, ARCORE_NOTICE.name, XR_ENGINE_NOTICE.name, THIRD_PARTY],
+  assert.deepEqual(headings(true, true), [APP_NOTICE.name, ARCORE_NOTICE.name, XR_ENGINE_NOTICE.name, OSM_NOTICE.name, THIRD_PARTY],
     "Android: ARCore ahead of the engine, whose five paragraphs fill a phone's first screen and would push Google's sentence below the fold")
-  assert.deepEqual(headings(true), [APP_NOTICE.name, XR_ENGINE_NOTICE.name, THIRD_PARTY], 'iOS: the engine, and no ARCore unless the build says so')
-  assert.deepEqual(headings(true, false), [APP_NOTICE.name, XR_ENGINE_NOTICE.name, THIRD_PARTY])
-  assert.deepEqual(headings(false), [APP_NOTICE.name, THIRD_PARTY], 'a build with neither')
-  assert.deepEqual(headings(false, false), [APP_NOTICE.name, THIRD_PARTY])
+  assert.deepEqual(headings(true), [APP_NOTICE.name, XR_ENGINE_NOTICE.name, OSM_NOTICE.name, THIRD_PARTY], 'iOS: the engine, and no ARCore unless the build says so')
+  assert.deepEqual(headings(true, false), [APP_NOTICE.name, XR_ENGINE_NOTICE.name, OSM_NOTICE.name, THIRD_PARTY])
+  assert.deepEqual(headings(false), [APP_NOTICE.name, OSM_NOTICE.name, THIRD_PARTY], 'a build with neither')
+  assert.deepEqual(headings(false, false), [APP_NOTICE.name, OSM_NOTICE.name, THIRD_PARTY])
+})
+
+test('every build credits OpenStreetMap for street addresses, with its copyright page', () => {
+  for (const [engine, arcore, notices] of [[true, true, true], [true, false, true], [false, false, false], [false, true, true]] as const) {
+    const osm = legalSections(engine, arcore, notices).filter((section) => section.heading === OSM_NOTICE.name)
+    assert.equal(osm.length, 1, `one OpenStreetMap section (engine ${engine}, ARCore ${arcore}, notices ${notices})`)
+    assert.match(osm[0]!.paragraphs.join(' '), /© OpenStreetMap contributors/)
+    assert.match(osm[0]!.paragraphs.join(' '), /Open Database License/)
+    assert.deepEqual(osm[0]!.links, [{ text: 'OpenStreetMap copyright and licence', href: 'https://www.openstreetmap.org/copyright' }])
+  }
+  // Scan Web, the one build without THIRD-PARTY-NOTICES.txt, shows it too.
+  assert.deepEqual(legalSections(false, false, false).map((s) => s.heading), [APP_NOTICE.name, OSM_NOTICE.name])
 })
 
 test('the iOS and desktop apps do not run ARCore, so nothing they show mentions it', () => {
@@ -201,10 +215,10 @@ const anchorsIn = (el: FakeElement) => el.all().filter((child) => child.tag === 
 
 test('each shell is drawn the sections it runs: ARCore in the Android app alone', () => {
   const shown = (shell: DialogShell) => blocks(draw(shell)).map(headingOf)
-  assert.deepEqual(shown('android'), [APP_NOTICE.name, ARCORE_NOTICE.name, XR_ENGINE_NOTICE.name, THIRD_PARTY])
-  assert.deepEqual(shown('ios'), [APP_NOTICE.name, XR_ENGINE_NOTICE.name, THIRD_PARTY], 'iOS is a Capacitor shell too, and runs ARKit')
-  assert.deepEqual(shown('tauri'), [APP_NOTICE.name, XR_ENGINE_NOTICE.name, THIRD_PARTY], 'the desktop app has no AR, and ships the engine for phones')
-  assert.deepEqual(shown('browser'), [APP_NOTICE.name, XR_ENGINE_NOTICE.name, THIRD_PARTY], 'outside a shell: the engine as before, and no ARCore')
+  assert.deepEqual(shown('android'), [APP_NOTICE.name, ARCORE_NOTICE.name, XR_ENGINE_NOTICE.name, OSM_NOTICE.name, THIRD_PARTY])
+  assert.deepEqual(shown('ios'), [APP_NOTICE.name, XR_ENGINE_NOTICE.name, OSM_NOTICE.name, THIRD_PARTY], 'iOS is a Capacitor shell too, and runs ARKit')
+  assert.deepEqual(shown('tauri'), [APP_NOTICE.name, XR_ENGINE_NOTICE.name, OSM_NOTICE.name, THIRD_PARTY], 'the desktop app has no AR, and ships the engine for phones')
+  assert.deepEqual(shown('browser'), [APP_NOTICE.name, XR_ENGINE_NOTICE.name, OSM_NOTICE.name], 'Scan Web: the engine as before, the OpenStreetMap credit, no ARCore and no third-party list, which its build lacks')
 })
 
 test('the Android dialog draws the ARCore sentence in view, and its three links as real links that leave the app', () => {
@@ -232,9 +246,50 @@ test('the dialog keeps what it had: its title, the engine and licence links, and
 })
 
 test('the two flags override what the shell says, in both directions', () => {
-  assert.deepEqual(blocks(draw('browser', true, true)).map(headingOf), [APP_NOTICE.name, ARCORE_NOTICE.name, XR_ENGINE_NOTICE.name, THIRD_PARTY])
-  assert.deepEqual(blocks(draw('android', false, false)).map(headingOf), [APP_NOTICE.name, THIRD_PARTY])
-  assert.deepEqual(blocks(draw('tauri', true)).map(headingOf), [APP_NOTICE.name, XR_ENGINE_NOTICE.name, THIRD_PARTY], 'one flag given: the other still follows the shell')
+  assert.deepEqual(blocks(draw('browser', true, true)).map(headingOf), [APP_NOTICE.name, ARCORE_NOTICE.name, XR_ENGINE_NOTICE.name, OSM_NOTICE.name])
+  assert.deepEqual(blocks(draw('android', false, false)).map(headingOf), [APP_NOTICE.name, OSM_NOTICE.name, THIRD_PARTY])
+  assert.deepEqual(blocks(draw('tauri', true)).map(headingOf), [APP_NOTICE.name, XR_ENGINE_NOTICE.name, OSM_NOTICE.name, THIRD_PARTY], 'one flag given: the other still follows the shell')
+})
+
+test("Scan Web offers only the licence its build carries; a bundle build-web.mjs makes offers the third-party list too", () => {
+  const buttons = (dialog: FakeElement) => dialog.all().filter((el) => el.tag === 'button' && el.className.includes('cs-btn-quiet')).map((el) => el.textContent)
+  const web = draw('browser')
+  assert.deepEqual(buttons(web), ['Show the Companion Scan licence'], 'no button for a file Scan Web does not have')
+  assert.ok(!web.all().some((el) => /third-party software/i.test(el.textContent)), 'nor a section that says the list is below')
+  const served = draw('browser', undefined, undefined, undefined, true)
+  assert.deepEqual(buttons(served), ['Show third-party licences', 'Show the Companion Scan licence'], 'the scanner the desktop app serves to phones')
+  assert.equal(blocks(served).map(headingOf).at(-1), THIRD_PARTY)
+  assert.equal(carriesThirdPartyNotices('1'), true, 'a build-web.mjs bundle, in or out of a shell')
+  assert.equal(carriesThirdPartyNotices(undefined), false, 'Scan Web, outside a shell')
+  const build = read('scripts/native/build-web.mjs')
+  assert.match(build, /VITE_THIRD_PARTY_NOTICES: '1'/, 'build-web.mjs tells the vite step')
+  assert.match(build, /\n  writeFileSync\(join\(outDir, 'THIRD-PARTY-NOTICES\.txt'\)/, 'and writes the list into every bundle it makes, not only one shell\'s')
+  assert.equal(NOTICES_FILE, '/THIRD-PARTY-NOTICES.txt')
+})
+
+test('every web build and the dev server carry LICENSE.txt, the file the licence button reads', async () => {
+  assert.equal(`/${LICENSE_TXT}`, LICENSE_FILE)
+  const out = mkdtempSync(join(tmpdir(), 'scan-licence-'))
+  try {
+    const plugin = appLicence(ROOT)
+    plugin.writeBundle({ dir: out })
+    assert.equal(readFileSync(join(out, LICENSE_TXT), 'utf8'), read('LICENSE'), 'a vite build writes LICENSE as LICENSE.txt')
+    let route = ''
+    let handler: ((request: unknown, response: { setHeader(name: string, value: string): void, end(body: Buffer): void }) => void) | null = null
+    plugin.configureServer({ middlewares: { use: (path: string, fn: typeof handler) => { route = path; handler = fn } } })
+    assert.equal(route, LICENSE_FILE)
+    const headers: Record<string, string> = {}
+    let body = ''
+    handler!({}, { setHeader: (name, value) => { headers[name.toLowerCase()] = value }, end: (data) => { body = data.toString('utf8') } })
+    assert.match(headers['content-type'] ?? '', /^text\/plain/, 'not html, which the view takes for a missing file')
+    assert.equal(body, read('LICENSE'))
+  } finally {
+    rmSync(out, { recursive: true, force: true })
+  }
+  assert.match(read('vite.config.ts'), /\n    appLicence\(\),\n/, 'vite.config.ts adds the plugin to every build')
+  const web = read('Dockerfile').split(/\nFROM /)[1] ?? ''
+  assert.ok(web.startsWith('node:') && web.includes('AS web'), "the Dockerfile's first stage is the web build")
+  assert.ok(web.indexOf('COPY LICENSE ./LICENSE') > -1 && web.indexOf('COPY LICENSE ./LICENSE') < web.indexOf('npx vite build'), 'the web stage has LICENSE before it builds')
 })
 
 test('the iOS app alone also shows the licences of its splat solve, from the file the mobile build writes', () => {

@@ -1,16 +1,21 @@
 /**
  * URL tokens (A-03): what a native shell puts in a URL that cannot carry a header, in place of its session.
  *
- * A media element's `src`, a download link and a WebSocket send no Authorization header, and a URL is kept in logs,
- * in history and wherever it is shared. So the shell asks the server (POST /authenticate/url-token,
+ * A link opened in the person's browser, a WebSocket and a map tile send no Authorization header, and a URL is kept in
+ * logs, in history and wherever it is shared. So the shell asks the server (POST /authenticate/url-token,
  * server/portal_auth.ts) for a token of a few minutes that covers one path and one use, and the session guard accepts
  * it there and nowhere else. The session itself goes in the Authorization header only (src/shared/shell-sign-in.ts).
  *
- *  - An image or texture: `signedMediaUrl`, which waits for the token.
+ *  - A picture and a file to save need none: the shell reads them with the page's fetch, which has the header
+ *    (src/shared/server-picture.ts, src/ui/fp/download-file.ts).
+ *  - A file too large for that, which the person's browser gets: `signedMediaUrl`, which waits for the token.
  *  - A WebSocket: `signedWsUrl`, which does the same for the socket's opening request.
- *  - A download link: `signedHref` gives it an href at once, with a token the page already holds. A tap on a link to
- *    the server whose token has lapsed, or that has none yet, is held back, signed and followed (installLinkSigning), so
- *    a link left on the screen for an hour still opens.
+ *  - A link: `signedHref` gives it an href at once, with a token the page already holds. A tap on a link to the server
+ *    whose token has lapsed, or that has none yet, is held back, signed and followed (installLinkSigning), so a link left
+ *    on the screen for an hour still opens.
+ *
+ * A Companion Hub's login in front of the server reads the header alone, so no URL token passes it
+ * (docs/operations/COMPANION_HUB.md).
  *
  * A browser holds the session as a cookie, which goes with these requests by itself, so it asks for nothing and its
  * URLs are as they were. A server that answers 404 makes no URL tokens, and its sign-in status says why
@@ -80,8 +85,8 @@ function keep(key: string, token: HeldToken): void {
  * status, which every Scan server answers (GET /authenticate/status), tells the two cases apart:
  *  - Off: nothing there needs a credential, so this page does not ask it again.
  *  - On: the server is from before URL tokens. It would take the session in the URL, which this app never puts there
- *    (A-03), so a signed-in app's pictures, downloads and live sockets get 401 there until the server is updated. The
- *    console says so, once, and the server is asked again after OUTDATED_RECHECK_MS.
+ *    (A-03), so a signed-in app's live sockets, and the links it opens in a browser, get 401 there until the server is
+ *    updated. The console says so, once, and the server is asked again after OUTDATED_RECHECK_MS.
  *  - No answer: nothing is kept, and the next URL asks again.
  */
 async function noUrlTokens(server: string, fetchFn: typeof fetch): Promise<void> {
@@ -104,7 +109,7 @@ async function noUrlTokens(server: string, fetchFn: typeof fetch): Promise<void>
       outdatedNamed.add(server)
       console.warn(
         `[url-token] ${server} has sign-in on and makes no URL tokens, so it is older than this app: update the Scan server. ` +
-          'Until then it refuses the pictures, download links and live updates this app asks it for.',
+          'Until then it refuses this app\'s live updates and the links it opens in a browser.',
       )
     }
   }
@@ -172,13 +177,12 @@ export async function urlTokenLease(path: string, use: UrlTokenUse, fetchFn: typ
 }
 
 /**
- * The path a URL token for the server path `url` covers. By `name`, the file's name up to its first `.`, so one token
- * opens the files of one scan: `/scans/<name>.` covers `<name>.glb`, `<name>.floor-plan.svg`, and the files a page
- * derives from one link, such as the floor plan's DXF beside its JSON. By `folder`, the folder the file is in, so one
- * token opens a run of camera frames. A path whose last name has no `.` is its own scope. Null for a URL that is not a
- * path on the Scan server, and for a world route, which takes the world's own token (src/shared/access-token.ts).
+ * The path a URL token for the server path `url` covers: the file's name up to its first `.`, so one token opens the files
+ * of one scan. `/scans/<name>.` covers `<name>.glb`, `<name>.floor-plan.svg`, and the files a page derives from one link,
+ * such as the floor plan's DXF beside its JSON. A path whose last name has no `.` is its own scope. Null for a URL that is
+ * not a path on the Scan server, and for a world route, which takes the world's own token (src/shared/access-token.ts).
  */
-export function urlTokenScope(url: string, by: 'name' | 'folder' = 'name'): string | null {
+export function urlTokenScope(url: string): string | null {
   if (!url.startsWith('/') || url.startsWith('//') || url.startsWith('/worlds/')) return null
   let pathname: string
   try {
@@ -187,18 +191,14 @@ export function urlTokenScope(url: string, by: 'name' | 'folder' = 'name'): stri
     return null
   }
   const slash = pathname.lastIndexOf('/')
-  if (by === 'folder') return slash > 0 ? pathname.slice(0, slash + 1) : null
   // From the name's second character: a name that starts with a dot is its own scope.
   const dot = pathname.indexOf('.', slash + 2)
   return dot > 0 ? pathname.slice(0, dot + 1) : pathname
 }
 
-/**
- * `mediaUrl` (src/shared/access-token.ts) for an element that loads the server path `url` by itself (an image, a
- * texture), with a URL token in a shell. `by` is the token's scope (`urlTokenScope`).
- */
-export async function signedMediaUrl(url: string, accessToken: string, by: 'name' | 'folder' = 'name'): Promise<string> {
-  const scope = urlTokenScope(url, by)
+/** `mediaUrl` (src/shared/access-token.ts) for a link the page follows to the server path `url`, with a URL token in a shell. */
+export async function signedMediaUrl(url: string, accessToken: string): Promise<string> {
+  const scope = urlTokenScope(url)
   return mediaUrl(url, accessToken, scope ? await urlTokenFor(scope, 'get') : null)
 }
 

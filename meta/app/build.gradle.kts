@@ -16,14 +16,17 @@ android {
         applicationId = "com.companionintelligence.scan.quest"
         minSdk = 34
         targetSdk = 34
-        versionCode = 35
-        versionName = "0.2.5"
+        versionCode = 43
+        versionName = "0.2.9"
         // Only public Sentry ingest DSNs may enter the binary. Never accept an auth token or secret DSN.
         val dsn = providers.environmentVariable("SENTRY_DSN").orNull?.trim().orEmpty()
         require(dsn.isEmpty() || Regex("https://[a-fA-F0-9]{32}@o[0-9]+[.]ingest(?:[.][a-z0-9-]+)?[.]sentry[.]io/[1-9][0-9]*").matches(dsn)) {
             "SENTRY_DSN must be an HTTPS Sentry Cloud public project DSN or empty"
         }
         buildConfigField("String", "SENTRY_DSN", "\"$dsn\"")
+
+        // The instrumented tests (src/androidTest) run on a plain Android emulator: meta/emulator-tests.sh.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Quest 3 and 3S run arm64 only. Without this filter ONNX Runtime would add its armeabi-v7a, x86 and
         // x86_64 libraries to the APK as well. Filtering needs no NDK.
@@ -131,4 +134,12 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.9.1")
     testImplementation("com.squareup.okhttp3:okhttp-tls:4.9.1")
+
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("junit:junit:4.13.2")
+    // Newer than androidx.test 1.7 asks for.
+    androidTestImplementation("androidx.annotation:annotation:1.8.1")
+    androidTestImplementation("androidx.tracing:tracing:1.2.0")
+    androidTestImplementation("androidx.lifecycle:lifecycle-common:2.6.2")
 }

@@ -45,6 +45,15 @@
  * SCAN PAGE (index.html) and main.ts
  * ################################################################ */
 
+/* Scan Unity / AuraWrist.Palette. Keep reflection on panel chrome only.
+   Camera pixels, colour-coded depth, plans and evidence photos stay clear. */
+html:has(> body:is(.page-scan, .page-viewer, .page-explore, .page-scanner, .page-webxr, .page-quest, .page-xr-world)) {
+  --wrist-accent: #74e6cd;
+  --wrist-active: #4fd1b5;
+  --wrist-rule: rgb(116 230 205 / 0.28);
+  --wrist-glass: linear-gradient(110deg, transparent 33%, rgb(195 247 239 / 0.055) 33% 47%, transparent 47% 72%, rgb(195 247 239 / 0.025) 72% 81%, transparent 81%);
+}
+
 /* ===== TOKENS: scan ===== */
 html:has(> body.page-scan) {
         --aqua: #00a9a7;
@@ -396,6 +405,16 @@ html:has(> body.page-scan),
 .page-scan #geo-map {
         width: 100%;
         height: 100%;
+      }
+
+/* The OpenStreetMap credit under a scan's address in a pin's popup (src/geo/osm-credit.ts). */
+.page-scan .geo-osm-credit {
+        font-size: 11px;
+        opacity: 0.75;
+      }
+
+.page-scan .geo-osm-credit a {
+        color: inherit;
       }
 
 .page-scan #geo-map-label {
@@ -1288,7 +1307,7 @@ body.page-scan.is-recording-person #scan-more-btn::after {
 .scan-no-server .page-scan .no-server-only:not([hidden]) { display: block; }
 
 /* The apps' privacy policy, last on the start screen (src/ui/legal-notices.ts), a finger's height to tap. */
-.page-scan #start-privacy-link { flex-shrink: 0; padding: 0 12px; line-height: 44px; font-size: 12px; color: var(--ci-muted); }
+.page-scan #start-privacy-link { flex-shrink: 0; padding: 0 12px; line-height: 44px; font-size: 12px; color: var(--muted-foreground); }
 
 /* The models kept on the phone (src/ui/kept-models.ts): the way to them, and each in the list. */
 .page-scan #kept-models-btn { min-height: 44px; font-size: 13px; }
@@ -1826,6 +1845,8 @@ body.page-scan.is-recording-person #scan-more-btn::after {
 .page-scan .scan-signal-desc { color: rgba(255,255,255,0.55); font-size: 12px; line-height: 1.4; margin: 0; }
 .page-scan .scan-signal-pos { color: rgba(255,255,255,0.25); font-size: 10px; font-family: monospace; }
 .page-scan .scan-signal-hint { text-align: center; padding: 6px 0 2px; color: rgba(255,255,255,0.25); font-size: 10px; }
+/* The photo's result says it in its header, beside Close, where the list's scroll and the toast leave it in view. */
+.page-scan #infer-dialog-hint { margin-left: auto; padding: 0 4px; color: rgba(255, 255, 255, 0.6); }
 .page-scan .scan-signal-text { color: rgba(255,255,255,0.8); font-size: 13px; line-height: 1.6; white-space: pre-wrap; }
 
 /* ===== COMPONENT: scan-geo-marker (Leaflet divIcons) ===== */
@@ -2370,6 +2391,15 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-found-host { margin: 2px 0 0; }
 .page-scan .fp-found-what { margin: 12px 0 0; text-wrap: pretty; }
 
+/* On a short viewport, pinned sign-in actions can squeeze the Hub explanation down to half a line.
+   Let this sheet use the space above the keyboard and scroll as one when all the choices cannot fit. */
+.page-scan .fp-sheet.fp-server-sign-in {
+        max-height: calc(var(--vv-h, 100dvh) - max(8px, env(safe-area-inset-top, 0px)));
+        overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere;
+      }
+.page-scan .fp-server-sign-in .fp-sheet-body { flex: none; overflow: visible; }
+.page-scan .fp-server-sign-in .fp-btn { white-space: normal; }
+
 /* Type the address (A03): the sheet sits on the keyboard with the field in view. While Connect is busy the field is
    locked, in the unavailable look: a dashed line and Muted text. */
 .page-scan .fp-address .fp-sheet-body { padding-bottom: 12px; }
@@ -2425,6 +2455,13 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan #start-ar-btn[aria-busy="true"]:disabled { cursor: progress; animation: fp-preparing 1.7s ease-in-out infinite; }
 @keyframes fp-preparing { 0%, 100% { opacity: 0.55; } 50% { opacity: 0.85; } }
 .page-scan .fp-home-banner { margin: 8px 0 4px; }
+/* What the phone kept or couldn't send (src/ui/seen-notice.ts): cards under the server's, newest first. */
+.page-scan .fp-home-notices { display: grid; gap: 8px; margin: 8px 0 4px; }
+.page-scan .fp-home-notices[hidden] { display: none; }
+/* Leave the empty live region in the accessibility tree without reserving space. */
+.page-scan #home-body > .scan-upload-progress:not(:empty) {
+        margin: 8px 0 4px; max-width: none; text-align: left; font: var(--scan-type-secondary); color: var(--foreground);
+      }
 .page-scan .fp-place-head { display: flex; align-items: center; gap: 4px; min-height: 48px; margin-top: 4px; }
 .page-scan .fp-place-title { min-width: 0; margin: 0; font: inherit; }
 .page-scan .fp-place-switch {
@@ -2511,8 +2548,10 @@ html:has(> body.page-scan) .fp-stage {
 /* Photo-real on this iPhone is last and hidden on every other phone, so the row above it closes the list. */
 .page-scan #home-ways > .fp-list-item:not(:has(~ .fp-list-item > .fp-row:not([hidden]))) > .fp-row::after { content: none; }
 /* What Home keeps from the start screen until its own pages take them over: the LiDAR switch, the scans and models kept on
-   this phone, the upload's progress and the privacy link. */
+   this phone, the help line and the privacy link. */
 .page-scan .fp-home-extras { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 16px; }
+/* The help line in Home's words and colours: the start screen's own (above) was light text for a dark screen. */
+.page-scan .fp-home-extras > .scan-ar-help { max-width: none; text-align: left; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
 .page-scan .fp-home-extras:not(:has(> :not([hidden], .is-hidden))) { display: none; }
 
 /* Your places: a card per place, the current one checked. A place with no rooms has a dashed plan. */
@@ -2665,10 +2704,11 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-share .fp-btn-pair { margin-top: 16px; }
 .page-scan .fp-share .fp-btn-pair + .copy-fallback { margin-top: 12px; }
 .page-scan .fp-share .fp-caution { margin-top: 12px; }
+/* The open server's line, until the server says it takes a request with no token: `display` above beats `[hidden]`. */
+.page-scan .fp-share-open[hidden] { display: none; }
 .page-scan .fp-share-in-use:not(:empty) { margin-top: 24px; }
 .page-scan .fp-share-link:not([hidden]) ~ .fp-share-rows > .fp-list { margin-top: 16px; border-top: 1px solid var(--border); }
 .page-scan .fp-share-rows .fp-row.is-top .fp-row-trail { align-self: center; }
-.page-scan .fp-share-open-settings { align-self: flex-start; margin: 10px 0 6px; }
 
 /* A code on its white plate, the mark in its middle. The plate stays white in both themes: cameras read dark on light. */
 .page-scan .fp-code-plate { display: flex; justify-content: center; padding: 8px 0 20px; line-height: 0; }
@@ -2782,6 +2822,11 @@ html:has(> body.page-scan) .fp-stage {
         padding: 12px 16px; border-radius: var(--radius-xl); text-align: center;
       }
 .page-scan .fp-coach-ctx { font: var(--scan-type-label); letter-spacing: 0; color: var(--muted-foreground); margin-bottom: 4px; }
+/* Keep a pending alignment legible even in layouts that collapse the ordinary room caption. */
+.page-scan .fp-camera .fp-cam-grid .fp-coach-ctx.is-unsynced {
+        display: block; color: var(--warning); font-size: 13px; line-height: 16px;
+        white-space: normal; text-wrap: balance; margin-bottom: 2px;
+      }
 .page-scan .fp-coach-line { font: var(--scan-type-coach); letter-spacing: 0; color: var(--foreground); text-wrap: balance; }
 .page-scan .fp-coach-line > :is(svg, .fp-spin) { display: inline-block; vertical-align: -3px; margin-right: 8px; }
 .page-scan .fp-coach-line > .fp-spin { width: 18px; height: 18px; box-sizing: border-box; }
@@ -4876,8 +4921,10 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
   width: min(46vw, 46rem, max(21rem, 100dvh - 16rem), max(12rem, 100dvh - 7rem));
   align-self: start;
 }
+/* Behind another login the letters stand alone until a QR is asked for. */
+.page-pair aside:has(#qr-zoom[hidden]) { width: min(100%, 21rem); align-self: center; }
+.page-pair #qr-zoom:not([hidden]) { display: block; }
 .page-pair #qr-zoom {
-  display: block;
   width: 100%;
   padding: 0;
   border: 0;
@@ -4936,6 +4983,7 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
 @media (max-width: 740px) {
   .page-pair main { grid-template-columns: minmax(0, 1fr); padding-top: 1rem; }
   .page-pair aside { width: min(100%, 32rem, max(12rem, 100dvh - 11rem)); grid-row: 1; margin-bottom: 1.5rem; }
+  .page-pair main:has(#guarded:not([hidden])) aside { grid-row: auto; margin-block: 1.5rem 0; }
   .page-pair ol { margin-top: 1rem; font-size: 1rem; }
   .page-pair li { margin-block: .85rem; }
   .page-pair header { gap: .3rem 1rem; }
@@ -5067,7 +5115,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .ed-btn:hover { background: var(--popover); }
 .page-viewer .ed-btn svg { flex: none; }
 .page-viewer .ed-btn.is-line { border-color: var(--scan-control-line); }
-.page-viewer .ed-btn.is-fill { background: var(--primary); color: var(--primary-foreground); }
+.page-viewer .ed-btn.is-fill { background: var(--wrist-accent); color: var(--primary-foreground); }
 .page-viewer .ed-btn.is-small { height: 32px; font: var(--ed-label); }
 .page-viewer .ed-btn.is-text { padding: 0 8px; color: var(--primary); }
 .page-viewer .ed-btn.is-quiet { padding: 0 8px; color: var(--muted-foreground); }
@@ -5319,7 +5367,11 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
    job's words. The place's name doesn't. */
 .page-viewer #top-toolbar { position: relative; z-index: 50; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 4px; height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) 0 env(safe-area-inset-left); background: var(--background); border-bottom: 1px solid var(--ed-line); color: var(--foreground); font: var(--ed-body); letter-spacing: 0; }
 .page-viewer #bar-place { flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 4px; width: 336px; padding: 0 8px 0 16px; }
-.page-viewer #bar-place > .editor-symbol { flex: none; color: var(--primary); }
+.page-viewer #top-toolbar, .page-viewer .ed-menu {
+  background-image: var(--wrist-glass);
+  border-color: var(--wrist-rule);
+}
+.page-viewer #bar-place > .editor-symbol { flex: none; color: var(--wrist-accent); }
 .page-viewer #place-menu { position: relative; min-width: 0; margin-right: auto; }
 .page-viewer #top-toolbar summary, .page-viewer #show-menu > summary { list-style: none; cursor: pointer; }
 .page-viewer #top-toolbar summary::-webkit-details-marker, .page-viewer #show-menu > summary::-webkit-details-marker { display: none; }
@@ -5420,7 +5472,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .ed-tool { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 11px; border: 0; border-radius: 8px; background: none; color: var(--foreground); font: var(--ed-control); letter-spacing: 0; white-space: nowrap; cursor: pointer; }
 .page-viewer .ed-tool svg { flex: none; color: var(--muted-foreground); }
 .page-viewer .ed-tool:is(:hover, [aria-pressed="true"]), .page-viewer [open] > .ed-tool { background: var(--popover); }
-.page-viewer .ed-tool[aria-pressed="true"] svg { color: var(--primary); }
+.page-viewer .ed-tool[aria-pressed="true"] svg { color: var(--wrist-accent); }
 .page-viewer :is(.ed-tool, #top-toolbar summary, #scale-widget):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .page-viewer #show-menu .ed-menu { right: 0; bottom: calc(100% + 12px); width: 336px; max-height: min(640px, calc(100dvh - 140px)); }
 .page-viewer #show-menu .ed-say:not(:empty) { margin-top: -6px; }
@@ -5465,6 +5517,8 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
   .page-viewer #desk-sheets .fp-seg-item { font: var(--ed-row); }
   .page-viewer #desk-sheets .fp-share-heading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .page-viewer #desk-sheets .fp-share .fp-btn-pair > :first-child { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+  /* A page Share opens over the editor in the apps (Ask an AI) keeps its lines to a reading width, as Settings does. */
+  .page-viewer #desk-sheets .fp-page-body { width: 100%; max-width: 680px; margin-inline: auto; }
 }
 
 /* ---- the left panel: the plan stays and what is under it changes (src/viewer/home-panel.ts) */
@@ -5488,7 +5542,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .ed-tabs { flex: none; display: flex; gap: 20px; margin: 4px 16px 0; border-bottom: 1px solid var(--ed-line); }
 .page-viewer .ed-tab { height: 36px; margin: 0 0 -1px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted-foreground); font: var(--ed-control); cursor: pointer; }
 .page-viewer .ed-tab:hover { color: var(--foreground); }
-.page-viewer .ed-tab[aria-selected="true"] { color: var(--foreground); border-color: var(--primary); }
+.page-viewer .ed-tab[aria-selected="true"] { color: var(--wrist-accent); border-color: var(--wrist-accent); }
 .page-viewer #sidebar-body { flex: 1; position: relative; min-height: 0; overflow: hidden auto; padding: 4px 0; scrollbar-width: thin; scrollbar-color: var(--scan-control-line) transparent; }
 .page-viewer .sidebar-panel { display: none; }
 .page-viewer .sidebar-panel.active:not([hidden]) { display: block; }
@@ -5531,6 +5585,8 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .photo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 4px 16px 12px; }
 .page-viewer .photo-card { position: relative; aspect-ratio: 1; padding: 0; border: 0; border-radius: 8px; background: var(--card); overflow: hidden; cursor: pointer; }
 .page-viewer .photo-card img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* An app reads a photo before its image has an address (src/shared/server-picture.ts). Its words show only once there is no photo. */
+.page-viewer :is(.photo-card, .pv-stage, .frame-tags-stage) img:not([src]) { color: transparent; }
 .page-viewer .photo-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .page-viewer .photo-card.active { outline: 2px solid var(--primary); outline-offset: 2px; }
 
@@ -5618,6 +5674,13 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .ed-strip { position: relative; flex: none; display: flex; align-items: center; gap: 8px; max-width: 100%; box-sizing: border-box; padding: 4px; border-radius: 12px; background: var(--popover); box-shadow: var(--ed-lift); pointer-events: auto; }
 .page-viewer .ed-strip .ed-btn:not(.is-fill):hover { background: var(--card); }
 .page-viewer .ed-strip .ed-say { padding: 0 10px 0 4px; }
+.page-viewer .pv-strip { flex-wrap: wrap; justify-content: center; }
+.page-viewer .pv-strip .pv-note { flex: 1 1 144px; min-width: 0; }
+.page-viewer .pv-strip .ed-btn { min-height: 44px; }
+@media (max-width: 520px) {
+  .page-viewer .pv-strip .pv-note { flex-basis: 100%; order: 1; text-align: center; }
+  .page-viewer .pv-strip .ed-btn:last-child { width: 100%; }
+}
 .page-viewer .pv-count { font: var(--ed-control); white-space: nowrap; }
 .page-viewer #viewport:has(#photo-viewer:not([hidden])) :is(#view-dock, #room-here) { display: none; }
 
@@ -5860,6 +5923,8 @@ html[data-left="open"] .page-viewer #btn-panel .ed-start-rail { display: none; }
 .page-viewer .viewer-geomap-popup-name { font: var(--ed-heading); overflow-wrap: anywhere; }
 .page-viewer .viewer-geomap-popup-coords { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .page-viewer :is(.viewer-geomap-popup-link, .map-plane-credit a) { color: var(--primary); }
+.page-viewer .viewer-geomap-popup-credit { color: var(--muted-foreground); }
+.page-viewer .viewer-geomap-popup-credit a { color: inherit; }
 .page-viewer .geo-placement { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; background: rgb(4 22 32 / 0.72); }
 .page-viewer .geo-placement-card { display: flex; flex-direction: column; width: min(1100px, calc(100vw - 24px)); height: min(760px, calc(100vh - 24px)); border-radius: 14px; background: var(--background); color: var(--foreground); font: var(--ed-body); box-shadow: var(--ed-lift); overflow: hidden; }
 .page-viewer .geo-placement-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--ed-line); }
@@ -5915,7 +5980,8 @@ html[data-left="open"] .page-viewer #btn-panel .ed-start-rail { display: none; }
 .page-viewer #livefeed-video { display: block; width: 100%; height: 170px; object-fit: cover; }
 .page-viewer #livefeed-placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted-foreground); pointer-events: none; }
 .page-viewer #livefeed-room-row { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
-.page-viewer #livefeed-room-label { padding: 0; }
+.page-viewer #livefeed-room-label { flex: none; padding: 0; white-space: nowrap; }
+.page-viewer #livefeed-room-input { flex: 1; min-width: 0; }
 
 /* ---- Spatial authoring under a thing's Advanced and what it draws over the view (src/viewer/scene-authoring.ts) */
 #scene-authoring { min-width: 0; padding-top: 12px; border-top: 1px solid var(--ed-line); font: var(--ed-second); overflow-wrap: anywhere; }
@@ -6044,6 +6110,9 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   .page-viewer :is(#sidebar-reopen-tab, #details-reopen-tab), .page-viewer #details-drawer.collapsed + #details-reopen-tab:not([hidden]) { display: inline-flex; top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); width: calc(50% - 16px); height: 48px; }
   .page-viewer #sidebar-reopen-tab { left: 12px; }
   .page-viewer #details-reopen-tab { right: 12px; }
+  /* Leave the two sheet handles accessible below the photo actions. */
+  .page-viewer #photo-viewer { padding-bottom: calc(68px + env(safe-area-inset-bottom)); }
+  .page-viewer .pv-strip .pv-note:empty { display: none; }
   /* The map dialog: the map over its form. */
   .page-viewer .geo-placement-body { flex-direction: column; }
   .page-viewer .geo-placement-map { flex: 0 0 42%; min-height: 160px; }
@@ -6299,13 +6368,17 @@ html:has(> body.page-explore) {
     14px Manrope,
     system-ui,
     sans-serif;
-  color: #f2f7f6;
-  background: #11191c;
+  --background: #041620;
+  --card: #0c323c;
+  --foreground: #e8f2f4;
+  --popover: #143e48;
+  color: var(--foreground);
+  background: var(--background);
   color-scheme: dark;
-  --line: #314044;
-  --fg: #a8bdc1;
-  --mint: #83edc7;
-  --shade: #192428;
+  --line: var(--wrist-rule);
+  --fg: #b6ced2;
+  --mint: var(--wrist-accent);
+  --shade: var(--card);
 }
 :where(.page-explore), :where(.page-explore) * {
   box-sizing: border-box;
@@ -6329,7 +6402,7 @@ html:has(> body.page-explore) {
   border-bottom: 1px solid var(--line);
   padding: 0 22px;
   gap: 22px;
-  background: #11191c;
+  background: var(--wrist-glass), var(--background);
 }
 :where(.page-explore) header a:first-child {
   color: white;
@@ -6348,7 +6421,7 @@ html:has(> body.page-explore) {
 }
 :where(.page-explore) #editor {
   margin-left: auto;
-  color: #102821;
+  color: var(--background);
   background: var(--mint);
   padding: 10px 16px;
   border-radius: 9px;
@@ -6369,7 +6442,7 @@ html:has(> body.page-explore) {
   border: 1px solid transparent;
   border-radius: 8px;
   padding: 9px 11px;
-  color: #c7d8db;
+  color: var(--foreground);
 }
 :where(.page-explore) input[type='search'],
 :where(.page-explore) select,
@@ -6377,16 +6450,25 @@ html:has(> body.page-explore) {
   background: var(--shade);
   border: 1px solid var(--line);
 }
+:where(.page-explore) :is(#layers, #categories) button[aria-pressed='true'] {
+  color: var(--background);
+  background: var(--mint);
+  border-color: var(--mint);
+}
+:where(.page-explore) :is(#layers, #categories) button:focus-visible,
+:where(.page-explore) #editor:focus-visible {
+  outline-offset: 2px;
+}
 :where(.page-explore) button:hover,
 :where(.page-explore) select:hover {
-  background: #243337;
+  background: var(--popover);
   color: white;
 }
 :where(.page-explore) button[aria-pressed='true'],
 :where(.page-explore) #all[aria-pressed='true'] {
   color: var(--mint);
-  background: #193b36;
-  border-color: #306759;
+  background: var(--card);
+  border-color: var(--wrist-active);
 }
 :where(.page-explore) :focus-visible {
   outline: 2px solid var(--mint);
@@ -6463,7 +6545,7 @@ html:has(> body.page-explore) {
   margin-top: 3px;
 }
 :where(.page-explore) main {
-  background: #0b1216;
+  background: var(--background);
   padding: 24px;
   gap: 13px;
   overflow: auto;
@@ -6494,9 +6576,9 @@ html:has(> body.page-explore) {
   position: relative;
   overflow: hidden;
   flex: 1;
-  background: radial-gradient(ellipse at 50% 43%, #2c4649, #162528 75%);
+  background: radial-gradient(ellipse at 50% 43%, #20404a, #09232e 75%);
   border-radius: 14px;
-  border: 1px solid #2b3c40;
+  border: 1px solid var(--line);
 }
 :where(.page-explore) #media {
   width: 100%;
@@ -6558,11 +6640,11 @@ html:has(> body.page-explore) {
   padding: 7px 10px;
 }
 :where(.page-explore) #controls > button {
-  background: #19272a;
+  background: var(--card);
   min-width: 34px;
 }
 :where(.page-explore) #controls > button:hover {
-  background: #2b4648;
+  background: var(--popover);
 }
 :where(.page-explore) #controls label {
   display: flex;
@@ -7486,4 +7568,18 @@ html:has(> body.page-explore) {
 .page-scan .fp-camera.is-loading .fp-cam-head { display: contents; }
 .page-scan .fp-camera.is-loading .fp-cam-grid .fp-coach {
   grid-area: 1 / 1 / -1 / -1; place-self: center; max-height: 100%;
+}
+
+.page-viewer .object-review-viewport { height: min(54dvh, 480px); background: radial-gradient(ellipse, #2b4949, #10191f); }
+.page-viewer .object-review-viewport canvas { display: block; width: 100%; height: 100%; }
+.page-viewer .object-review header { flex-wrap: wrap; }
+.page-viewer .object-review p { margin: 0; padding: 12px 20px 16px; color: var(--muted-foreground); }
+.page-viewer .object-review p.object-review-source { border-top: 1px solid var(--ed-line); color: var(--foreground); }
+
+/* Keep both capture actions reachable above the inset on portrait phones. */
+.page-scan .fp-pinned.fp-home-actions { flex-direction: row; flex-wrap: wrap; }
+.page-scan .fp-pinned.fp-home-actions > .fp-btn { width: auto; flex: 1 1 9rem; padding-inline: 8px; white-space: normal; }
+@media (max-width: 374px) {
+  .page-scan .fp-home-actions .fp-icon { display: none; }
+  .page-scan .fp-pinned.fp-home-actions > .fp-btn { flex-basis: 7rem; font-size: 15px; }
 }

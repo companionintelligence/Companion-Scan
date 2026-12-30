@@ -44,6 +44,8 @@ export interface CameraState {
   coach: CoachLine
   /** The re-anchor flow's held line, under the sentence (the kit's marks-mode line), or null. */
   hint: string | null
+  /** Outstanding alignment, independent of photo inference events and the upload indicator. */
+  frameNotice?: string | null
   /** New room in Home. */
   context: string
   things: number
@@ -51,6 +53,8 @@ export interface CameraState {
   sweep?: MissingSweep | null
   photos?: PhotoGuide | null
   coverage?: RoomCoverage
+  /** Present only during a usable, actively recording room frame. */
+  recordingEpoch?: number
   /** Points in the walk's cloud, for tests: `data-points`, set from the first update after the camera is ready. */
   points: number
   /** Auto photos is off in Developer tools, so the shutter shows (decision 6). */
@@ -152,7 +156,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
   const panel = h(doc, 'button', 'fp-cam-panel is-glass', {
     type: 'button', 'aria-label': CAMERA_COPY.mapButton,
   }, [panelView.el, legend])
-  const metric = (name: string, value: number) => h(doc, 'span', 'fp-radar-metric', {}, [
+  const metric = (name: string, value: number) => h(doc, 'span', 'fp-radar-metric', { 'data-observed': String(value > 0) }, [
     h(doc, 'span', 'fp-sr-only', {}, [name === 'Floor' ? 'Planes · ' : ' · ']),
     name + ' ', h(doc, 'strong', '', {}, [String(value)]),
   ])
@@ -167,9 +171,13 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     h(doc, 'span', 'fp-pill-label', {}, [CAMERA_COPY.live]),
   ])
   // A photo's result when the shutter took it, or a server action's (src/main.ts showInferDialog, showProcessingResult).
+  // The photo's says it closes on a tap, in its header, where no scrolling list or toast can hide the words.
+  const resultHint = h(doc, 'span', 'scan-signal-hint', { id: 'infer-dialog-hint' }, [CAMERA_COPY.tapToDismiss])
+  resultHint.hidden = true
   const result = h(doc, 'div', 'fp-cam-result is-glass', { id: 'infer-dialog' }, [
     h(doc, 'div', '', { id: 'infer-dialog-header' }, [
       h(doc, 'span', '', { id: 'infer-dialog-title' }, ['Latest scan']),
+      resultHint,
       h(doc, 'button', '', { id: 'infer-dialog-close', type: 'button', 'aria-label': 'Close' }, ['✕']),
     ]),
     h(doc, 'div', '', { id: 'infer-dialog-body' }),
@@ -307,8 +315,9 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
       const views = state.photos ? viewSummary(state.photos) : ''
       if (mapViews.textContent !== views) mapViews.textContent = views
     }
-    const label = adding === null ? state.context : addingTitle
-    const key = `${line.id}|${line.text}|${blocking ? '' : label}`
+    const note = !blocking && !state.hint && adding === null ? state.frameNotice : null
+    const label = note ?? (adding === null ? state.context : addingTitle)
+    const key = `${line.id}|${line.text}|${blocking ? '' : label}|${!!note}`
     const changed = key !== shownCoach || state.hint !== shownHint
     if (key !== shownCoach) {
       shownCoach = key
@@ -322,6 +331,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
         coach.removeAttribute('role')
         coach.setAttribute('aria-live', 'polite')
       }
+      context.classList.toggle('is-unsynced', !!note)
       context.hidden = blocking
       context.textContent = label
       const icon = line.icon === 'spinner'
@@ -340,13 +350,43 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     if (changed && linedTimer !== null) showAlignment()
   }
 
+  // Cue a newly observed type once per tracking segment. Plane IDs and counts
+  // can flicker, so require two active samples and never count an angle alone.
+  let lastEpoch: number | undefined
+  let previous = 0
+  let announced = 0
+  let lastPulse = -Infinity
+  const pulse = (duration: number, now: number): void => {
+    if (doc.hidden || element.hidden || now - lastPulse < 1200) return
+    lastPulse = now
+    try { doc.defaultView?.navigator?.vibrate?.(duration) } catch { /* Haptics are optional. */ }
+  }
+  const surfaceFeedback = (state: CameraState): void => {
+    const epoch = state.recordingEpoch
+    const counts = state.coverage?.counts
+    if (epoch === undefined || !counts || state.loading || state.coach.kind === 'block' ||
+        doc.hidden || element.hidden || !pausedPill.hidden || mapSheet?.open || adding !== null) {
+      previous = 0
+      return
+    }
+    if (epoch !== lastEpoch) {
+      previous = announced = 0
+      lastEpoch = epoch
+    }
+    const seen = Number(counts.floors > 0) | (Number(counts.walls > 0) << 1) | (Number(counts.ceilings > 0) << 2)
+    const fresh = seen & previous & ~announced
+    previous = seen
+    if (!fresh) return
+    announced |= fresh
+    pulse(14, state.walkMs)
+  }
   const setReady = (on: boolean): void => {
     if (on === ready) return
     ready = on
     finish.classList.toggle('is-ready', on)
     finishIcon.replaceChildren(...(on ? [iconEl(doc, 'circle-check', 20)] : []))
     // One soft haptic as Finish fills, where the phone has one.
-    if (on) doc.defaultView?.navigator?.vibrate?.(10)
+    if (on && lastState) pulse(10, lastState.walkMs)
   }
 
   let mapZoom = new PlanZoom()
@@ -439,6 +479,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
         things.setAttribute('aria-label', thingsLabel(state.things))
       }
       setReady(state.verdict === 'ready' && !state.sweep && !state.photos?.next && !state.loading)
+      surfaceFeedback(state)
     },
     drawFootprint(room, options, nowMs) {
       lastRoom = { room, options }
@@ -483,6 +524,17 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
 
 /** The map sheet's last line, for tests: Up is the way you faced when you started. */
 export const MAP_NOTE = FOOTPRINT_LEGEND.up
+
+/**
+ * Whether a tap on the camera's result card (#infer-dialog) closes it. A photo's result says "tap to dismiss", so any
+ * tap on it does; a scroll is no tap. A server action's result can be long, so a tap in its body is left for reading.
+ */
+export function resultTapCloses(result: Element, target: EventTarget | null): boolean {
+  const hint = result.querySelector<HTMLElement>('#infer-dialog-hint')
+  if (hint && !hint.hidden) return true
+  const body = result.querySelector('#infer-dialog-body')
+  return !!target && !(body?.contains(target as Node) ?? false)
+}
 
 /** A thing the walk placed, as the footprint draws it: where it stands on the walk's plan, how big and how sure. */
 export interface WalkThingSource {

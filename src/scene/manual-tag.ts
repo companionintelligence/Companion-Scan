@@ -64,6 +64,7 @@ export interface ManualTagInput {
   /** Where the tap or ray hit, scan frame, metres. */
   worldPos: Vec3
   label: string
+  /** When it was placed, in milliseconds on the wall clock (Date.now()). */
   now: number
   sessionId: string
   /** The camera's rotation when the tag was placed: its heading becomes the tag's worldRot. */
@@ -114,6 +115,7 @@ export function manualTagDetection(input: ManualTagInput): WorldDetection | null
     worldPos,
     worldRot,
     captureTimestamp: input.now,
+    foundAt: input.now,
     origin: 'user',
     labelSource: 'user',
     placement: 'manual',

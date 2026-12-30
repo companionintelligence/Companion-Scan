@@ -14,6 +14,8 @@ export interface SpaceSelection {
   root: THREE.Object3D
   choices: Record<string, Choice>
   motion?: Splat4DLayer
+  /** The scan the editor picked itself as the place opened. One layer alone waits until someone picks it. */
+  opening?: boolean
 }
 
 interface Host {
@@ -217,7 +219,8 @@ export function mountSpaceViews(host: Host) {
       frameNumber = -1
       tick()
     }
-    const list = selection ? choices(selection) : {}
+    // Nobody picked the scan the place opened on, so One layer alone offers nothing, as with no scan picked.
+    const list = selection && !selection.opening ? choices(selection) : {}
     const keys = Object.keys(list)
     visual.parentElement!.hidden = !keys.length
     bar.hidden = !keys.length && !clock

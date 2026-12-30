@@ -34,7 +34,7 @@ import { tracksForAgent, tracksOutput, type ObjectTracks } from './object_tracks
 import { sceneGraphForAgent, sceneOutput } from './scene_read.ts'
 import type { PlaceArea, ScanManifest, WorldMember, WorldProject } from '../../src/world/types.ts'
 import { scanTakesPartInThingMatching } from '../thing_match.ts'
-import { activeMemberForToken } from '../world/world_access.ts'
+import { agentMemberForToken } from '../world/world_access.ts'
 import { type Confidence, cutNames, DATA_NOTICE, figure, newestIds, oneLine, pageOf } from './answer_contract.ts'
 import {
   type ColorSwatch,
@@ -50,6 +50,7 @@ import {
   type PlaceObject,
   placeObjects,
   scanLabel,
+  resolveScanName,
   scanUnits,
   sessionUnitNotes,
   type ScanInput,
@@ -161,7 +162,19 @@ export interface AgentMcpOptions {
   photos: boolean
   /** Whether inventory gives objects' values (AGENT_MCP_VALUES=1): a list of what is worth taking. */
   values?: boolean
+  /** A scoped key (AGENT_MCP_PRIVATE=1): it never gets photos or values, whatever the server allows. */
+  scoped?: boolean
   version: string
+}
+
+/**
+ * The inventory's note on values: why it has them, or why not. A scoped key never gets them, whatever AGENT_MCP_VALUES says
+ * (server/main.ts), so its note names the key's scope, as a facts key's does, and not a setting that may well be on.
+ */
+export function inventoryValuesNote(values: boolean, factsOnly: boolean, scoped: boolean): string {
+  if (values) return 'Values are the vision model\'s estimates unless their basis says a person entered them: not an appraisal.'
+  if (factsOnly || scoped) return 'Monetary values are outside this connection’s scope.'
+  return 'Values are not shared by this server (AGENT_MCP_VALUES is off): an inventory with values is a list of what is worth taking.'
 }
 
 const INSTRUCTIONS = [
@@ -215,9 +228,9 @@ async function resolvePlace(source: PlaceSource, place: string | undefined): Pro
 }
 
 function scanSummaries(inputs: readonly ScanInput[]) {
-  return inputs.map(({ scan, meta, frameCount, photoTags }) => ({
+  return inputs.map(({ scan, meta, frameCount, photoTags, nameAbout }) => ({
     scan: scan.scanId,
-    name: scanLabel(scan),
+    name: scanLabel({ scan, nameAbout }),
     capturedAt: scan.capturedAt ?? null,
     device: typeof (meta['device'] as { model?: unknown } | undefined)?.model === 'string' ? oneLine((meta['device'] as { model: string }).model) : null,
     // The same test thing matching uses: only a scan measured in the Place frame can be compared with the others.
@@ -504,10 +517,12 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     if (typeof world === 'string') return refusal(world)
     const scans = await source.scans(world)
     const { objects } = placeObjects(world, scans)
-    // The scan asked for, matched as its frames are looked up: by its id, its file or its name. The object colours do not
-    // depend on it, so a scan that is none of this Place's leaves only the palette out, and the notes say why.
-    const named = scan ? scans.find((input) => input.scan.scanId === scan || input.scan.filename === scan || input.scan.name === scan || scanLabel(input.scan) === scan) ?? null : null
-    const palette = scan && !named ? null : await source.palette(world, scan)
+    // The scan asked for, matched as its frames are looked up (scansNamed): by its id, its file or its name. The object
+    // colours do not depend on it, so a scan that is none of this Place's leaves only the palette out, and the notes say why.
+    const match = scan ? resolveScanName(scans, scan) : null
+    const several = match === 'ambiguous'
+    const named = several ? null : match
+    const palette = scan && !named ? null : await source.palette(world, named?.scan.scanId)
     return answer(source, [world], {
       place: world.shareSlug,
       objectColors: objectColors(objects),
@@ -524,8 +539,9 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       notes: [
         'framePalette is the share of pixels in the sampled camera frames. The upper part of a frame is mostly wall and ceiling and the lower part floor and furniture, but neither is measured per surface. Dim frames are brightened first; warm lamplight still tints colours towards brown and amber.',
         ...(palette ? [] : [
-          scan && !named ? `No scan "${scan}" is in this Place, so there is no frame palette: describe_place lists its scans.`
-            : named ? `No camera frames are kept for "${scanLabel(named.scan)}", so there is no frame palette.`
+          several ? `Several scans go by "${scan}", so there is no frame palette: ask for one by its id, as describe_place lists them.`
+            : scan && !named ? `No scan "${scan}" is in this Place, so there is no frame palette: describe_place lists its scans.`
+            : named ? `No camera frames are kept for "${scanLabel(named)}", so there is no frame palette.`
             : 'No camera frames are kept for this Place\'s scans, so there is no frame palette.',
         ]),
       ],
@@ -681,7 +697,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       scansSince: changes.scansSince.filter((scan) => newest.listed(scan.scan)),
       changes: shown.map(sharePosition),
       ...(more > 0 ? { truncated: more } : {}),
-      scansNotPlaced: notPlaced.filter((input) => newest.listed(input.scan.scanId)).map((input) => ({ scan: input.scan.scanId, name: scanLabel(input.scan) })),
+      scansNotPlaced: notPlaced.filter((input) => newest.listed(input.scan.scanId)).map((input) => ({ scan: input.scan.scanId, name: scanLabel(input) })),
       notes: [
         ...(since ? [] : ['No date was given, so these are the changes the newest placed scan showed.']),
         ...moreNote(more, skip + shown.length, 'changes'),
@@ -733,10 +749,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       ...(more > 0 ? { truncated: more } : {}),
       notes: [
         ...moreNote(more, from + shown.length, 'objects'),
-        values
-          ? 'Values are the vision model\'s estimates unless their basis says a person entered them: not an appraisal.'
-          : factsOnly ? 'Monetary values are outside this connection’s scope.'
-          : 'Values are not shared by this server (AGENT_MCP_VALUES is off): an inventory with values is a list of what is worth taking.',
+        inventoryValuesNote(values, factsOnly, options.scoped === true),
         'Facts are the vision model\'s unless their basis says otherwise. Use find_object to check the Area where each object was last seen.',
         AREA_NOTE,
         ...notes,
@@ -805,7 +818,9 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     }, async ({ place, scan, frame }) => {
       const world = await resolvePlace(source, place)
       if (typeof world === 'string') return refusal(world)
-      const photo = await source.photo(world, scan, frame)
+      const match = scan ? resolveScanName(await source.scans(world), scan) : null
+      if (match === 'ambiguous') return refusal('Several scans share that name. Ask for one by its id from describe_place.')
+      const photo = scan && !match ? null : await source.photo(world, match?.scan.scanId, frame)
       if (!photo) return refusal('No camera frame is kept for that scan or frame number. describe_place says how many frames each scan keeps.')
       let about: Record<string, unknown>
       try {
@@ -843,7 +858,7 @@ export function agentMcpTokens(queryToken: string | undefined | null, authorizat
  */
 export function agentKeyFor(world: WorldProject, tokens: readonly string[], now = Date.now()): WorldMember | null {
   for (const token of tokens) {
-    const member = activeMemberForToken(world, token, now)
+    const member = agentMemberForToken(world, token, now)
     if (member?.role === 'viewer') return member
   }
   return null

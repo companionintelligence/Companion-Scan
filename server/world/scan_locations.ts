@@ -31,7 +31,8 @@
 import type { Hono } from 'hono'
 import type { NorthReference } from '../../src/world/declination.ts'
 import { scanGeoPoseOf, type ScanEarthPoseSource, type ScanGeoPoseExport } from '../../src/world/scan-geo.ts'
-import type { ScanManifest, WorldProject } from '../../src/world/types.ts'
+import { aboutScanName, shownScanName } from '../../src/world/scan-name.ts'
+import type { PlaceArea, Project, ScanManifest, WorldProject } from '../../src/world/types.ts'
 
 /** One scan on the map. The first fields are the ones the route always answered; `bearing` now says its north. */
 export interface ScanLocation {
@@ -56,7 +57,10 @@ export interface ScanLocation {
   capturedAt: string | null
   pointCount: number | null
   detectionCount: number | null
-  /** The scan's name: the world row's (folded from the names people gave it), else the sidecar's. */
+  /**
+   * The scan's name: the one its world row's scan goes by (shownScanName: its own, folded from the names people gave it,
+   * else its room's, else what it is stored under), else the sidecar's.
+   */
   scanName: string | null
 }
 
@@ -98,6 +102,18 @@ function rowsByFilename(worlds: readonly WorldProject[]): Map<string, Row[]> {
   return rows
 }
 
+/** The areas of a Place, by its id: what names the room a scan is filed in. */
+export type PlaceAreasOf = (projectId: string) => readonly PlaceArea[] | null | undefined
+
+/**
+ * The name a world row gives its scan on the map: the name it goes by (shownScanName), so a scan sent into a room with no
+ * name of its own is called by the room, not by its session id. Null when the row has no name and puts the scan in no room.
+ */
+function rowName(row: Row, areasOf: PlaceAreasOf): string | null {
+  const about = aboutScanName(row.scan, row.world.editPatches, row.world.projectId ? areasOf(row.world.projectId) : null)
+  return asString(row.scan.name) || about.room ? shownScanName(row.scan, about) : null
+}
+
 /** Whether a world is the scan's own Place world: the world of the Place its sidecar files it under. */
 function isOwnPlace(world: WorldProject, meta: Record<string, unknown>): boolean {
   const projectId = asString(meta['projectId'])
@@ -111,9 +127,9 @@ function drawable(lat: number | null, lng: number | null): lat is number {
 
 /**
  * The map's entries for the stored scans, newest first (by `capturedAt`, as the route always sorted). Pure: the route hands in the
- * listing and the worlds as they are read.
+ * listing, the worlds as they are read and the Places' areas.
  */
-export function scanLocations(scans: readonly StoredScanSidecar[], worlds: readonly WorldProject[]): ScanLocation[] {
+export function scanLocations(scans: readonly StoredScanSidecar[], worlds: readonly WorldProject[], areasOf: PlaceAreasOf = () => null): ScanLocation[] {
   const rows = rowsByFilename(worlds)
   const locations: ScanLocation[] = []
   for (const { filename, meta } of scans) {
@@ -150,7 +166,7 @@ export function scanLocations(scans: readonly StoredScanSidecar[], worlds: reado
         placedBy: pose.source,
         accuracyM: pose.accuracyM,
         geopose,
-        scanName: asString(best.row.scan.name) ?? asString(meta['scanName']),
+        scanName: rowName(best.row, areasOf) ?? asString(meta['scanName']),
       })
       continue
     }
@@ -169,7 +185,7 @@ export function scanLocations(scans: readonly StoredScanSidecar[], worlds: reado
       placedBy: null,
       accuracyM: asNumber(meta['geoAccuracy']),
       geopose: null,
-      scanName: asString(ordered[0]?.scan.name) ?? asString(meta['scanName']),
+      scanName: (ordered[0] ? rowName(ordered[0], areasOf) : null) ?? asString(meta['scanName']),
     })
   }
   locations.sort((a, b) => (b.capturedAt ?? '').localeCompare(a.capturedAt ?? ''))
@@ -186,6 +202,8 @@ export interface ScanLocationsRouteDeps {
    * in memory, as a GET /worlds/:slug would have them.
    */
   worlds: () => Promise<WorldProject[]>
+  /** The Places, for the rooms their scans are filed in. Left out, or unreadable, no scan is called by its room. */
+  places?: () => Promise<ReadonlyArray<Pick<Project, 'projectId' | 'areas'>>>
 }
 
 /** GET /scan-locations. A failure answers an empty list, as the route always did, and worlds that cannot be read leave the capture fixes. */
@@ -200,7 +218,14 @@ export function registerScanLocationsRoute(app: Hono, deps: ScanLocationsRouteDe
       } catch (err) {
         console.warn('[scan-locations] the worlds could not be read; the capture fixes are shown:', err)
       }
-      return c.json(scanLocations(scans, worlds))
+      let places: ReadonlyArray<Pick<Project, 'projectId' | 'areas'>> = []
+      try {
+        places = await deps.places?.() ?? []
+      } catch (err) {
+        console.warn('[scan-locations] the Places could not be read; no scan is named by its room:', err)
+      }
+      const areas = new Map(places.map((place) => [place.projectId, place.areas]))
+      return c.json(scanLocations(scans, worlds, (projectId) => areas.get(projectId)))
     } catch (err) {
       console.error('[scan-locations error]', err)
       return c.json([], 200)

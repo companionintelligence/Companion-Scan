@@ -16,7 +16,7 @@ async function setup(page: Page, options: {
   let signedIn = options.signedIn
   await page.routeWebSocket('**/*', () => {})
   await page.route('**/authenticate/status', route => route.fulfill({ json: { enabled: !options.off } }))
-  await page.route('**/authenticate/whoami', route => route.fulfill({ status: signedIn ? 200 : 401, json: { name: 'Ada' } }))
+  await page.route(/\/authenticate\/whoami(?:\?optional=1)?$/, route => route.fulfill({ status: signedIn ? 200 : 401, json: signedIn ? { name: 'Ada', sub: 'xr-ada' } : {} }))
   await page.route('**/authenticate/pair/*', async route => {
     const req = route.request()
     const url = new URL(req.url())

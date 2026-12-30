@@ -150,6 +150,21 @@ test('a page loaded again opens what was asked for, in the same place and only o
   assert.match(read('src/main.ts'), /history\.replaceState\(history\.state, '', read\.rest\)/)
 })
 
+test('Video and Photos in place of a walk that couldn\'t start send into the room it was asked for, also on a page loaded again', () => {
+  const main = read('src/main.ts')
+  assert.match(main, /video: round\('video', \(\) => homeWays\.upload\?\.\('video', walkRoomName\)\)/)
+  assert.match(main, /photos: round\('photos', \(\) => homeWays\.upload\?\.\('photos', walkRoomName\)\)/)
+  // The page loaded again (A32's round, when Home is gone) is asked for them with the room's name. It opens them on that room.
+  const again = main.slice(main.indexOf('async function reopenAt('))
+  assert.match(again.slice(0, again.indexOf('\n}\n')), /request\.open === 'video' \|\| request\.open === 'photos' \? room : \{\}/)
+  assert.match(main, /homeWays\.upload\(openFirst\.open, openFirst\.name\)/)
+  const href = openFirstHref('https://scan.example/?project=home', { open: 'video', name: 'Hall' })
+  assert.deepEqual(readOpenFirst(href)?.request, { open: 'video', name: 'Hall' })
+  // The upload page is given it. Home's own Video and Photos give none (runWay).
+  assert.match(main, /homeWays\.upload = \(kind, room\) => openWay\(\(\) => openUpload\(kind, room\)\)/)
+  assert.match(main, /kind,\n\s*\.\.\.\(room \? \{ room \} : \{\}\),/)
+})
+
 test('the camera is allowed only when the phone or the browser says so', async () => {
   const plugin = (camera: string) => ({ checkPermissions: async () => ({ camera }) }) as never
   const browser = (state: string) => ({ query: async () => ({ state }) }) as never
@@ -197,6 +212,8 @@ test('A33: one card at a time, the first that is true', () => {
   assert.deepEqual(problem({ failure: down, check: 'no-answer', lastAnswerAt: 5, waiting: 3 }), { kind: 'not-answering', status: null, lastAnswerAt: 5 })
   assert.deepEqual(problem({ failure: down, check: 'not-scan' }), { kind: 'wrong-server' })
   assert.deepEqual(problem({ failure: down, check: 'not-scan', addressCanChange: false }), { kind: 'not-answering', status: null, lastAnswerAt: null }, 'a browser has no address to check')
+  assert.deepEqual(problem({ failure: down, check: 'redirected', lastAnswerAt: 5, waiting: 3 }), { kind: 'sign-in', redirected: true }, 'a Hub\'s login is in front of it, and it won\'t answer again by itself')
+  assert.deepEqual(problem({ failure: down, check: 'redirected', addressCanChange: false }), { kind: 'sign-in', redirected: true }, 'a browser asks with that login\'s cookie, so its session there has ended')
   assert.deepEqual(problem({ failure: { status: 503 }, check: 'ok' }), { kind: 'not-answering', status: 503, lastAnswerAt: null }, 'up and it can\'t list the places')
   assert.deepEqual(problem({ failure: down, online: false, check: null, waiting: 3 }), { kind: 'offline' })
   assert.deepEqual(problem({ online: false }), { kind: 'offline' }, 'the places were read before the phone went offline')
@@ -207,6 +224,8 @@ test('A33: one card at a time, the first that is true', () => {
 test('A33: a site that answers 404 and never had a server has none. A server that is away is only away', () => {
   const site: Partial<ServerReading> = { failure: { status: 404 }, check: 'not-scan', addressCanChange: false }
   assert.deepEqual(problem(site), { kind: 'site-without-server' })
+  assert.deepEqual(problem({ ...site, failure: { status: 405 } }), { kind: 'site-without-server' })
+  assert.deepEqual(problem({ ...site, failure: { status: 405 }, lastAnswerAt: 5 }), { kind: 'not-answering', status: 405, lastAnswerAt: 5 })
   assert.deepEqual(problem({ ...site, waiting: 2 }), { kind: 'site-without-server' }, 'nothing sends from here')
   // A Hub's proxy answers 404 for the app while it restarts. Its page is still open, or kept by the service worker.
   assert.deepEqual(problem({ ...site, lastAnswerAt: 5 }), { kind: 'not-answering', status: 404, lastAnswerAt: 5 })
@@ -221,6 +240,7 @@ test('A33: a 404 for the places is not the server\'s own answer. Every other one
   assert.equal(serverAnswered({ status: 401 }), true)
   assert.equal(serverAnswered({ status: 503 }), true)
   assert.equal(serverAnswered({ status: 404 }), false)
+  assert.equal(serverAnswered({ status: 405 }), false)
   assert.equal(serverAnswered({ status: null }), false)
 })
 
@@ -276,6 +296,10 @@ test('A33c: the reason is read from the message the server writes, which its own
     ['mobile/ios/SplatKit/Sources/SplatSolve/Core/CaptureSummary.swift', 'Aim for \\(Self.minimumViews) different positions.', 'Aim for 10 different positions. If clear, step sideways and keep the subject centered.', 'no-baseline'],
     ['server/main.ts', 'could not record how this job ended', 'The server could not record how this job ended, so it is shown as failed. Queue it again.', 'stopped'],
     ['server/main.ts', 'ran past its time limit', 'Stopped after it ran past its time limit.', 'stopped'],
+    // The job deadline, as the photo-real finish and LingBot-Map record it once it stopped their tool.
+    ['server/world/world_job_pump.ts', 'exceeded its ${describeBudget(deadlineMs)} deadline', 'splat-transform (sog) aborted by its job (WorldJob job-1798047388820-7b4eab49 exceeded its 30 s deadline) and was stopped', 'stopped'],
+    ['server/run_with_deadline.ts', 'aborted by its job (${text})', 'worker aborted by its job (WorldJob job-1 exceeded its 1 min deadline) and was stopped', 'stopped'],
+    ['server/world/world_job_pump.ts', 'The server stopped ${MAX_INTERRUPTED_RUNS} times while this job was running', 'The server stopped 3 times while this job was running, so it was not run again.', 'stopped'],
   ]
   for (const [file, source, message, reason] of written) {
     assert.ok(read(file).includes(source), `${file} still writes "${source}"`)
@@ -291,6 +315,9 @@ test('A33c: the reason is read from the message the server writes, which its own
 
 test('A33c: the row says what beta-red couldn\'t build and why, never the tool\'s message', () => {
   assert.equal(jobProblemText('model', 'few-photos', 'beta-red'), 'beta-red couldn\'t build the 3D model. The walk sent too few photos for 3D. Scan the room again with Photos for 3D on.')
+  // A video, photos or a tripod had no walk and no Photos for 3D to turn on.
+  assert.equal(jobProblemText('model', 'few-photos', 'beta-red', true), 'beta-red couldn\'t build the 3D model. Too few photos were usable for 3D. Scan the room again.')
+  assert.equal(jobProblemText('photoReal', 'unclear-views', 'beta-red', true), jobProblemText('photoReal', 'unclear-views', 'beta-red'))
   assert.equal(jobProblemText('model', 'stopped', 'beta-red'), 'beta-red stopped while building the 3D model.')
   assert.equal(jobProblemText('model', 'failed', 'beta-red'), 'beta-red couldn\'t build the 3D model.')
   assert.equal(jobProblemText('photoReal', 'stopped', 'beta-red'), 'beta-red stopped while building the photo-real 3D.')

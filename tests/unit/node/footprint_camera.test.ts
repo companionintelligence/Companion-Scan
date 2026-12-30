@@ -4,6 +4,7 @@
  * (tests/support/fake-dom.ts). tests/mock-footprint-camera.spec.ts walks the same in Chromium.
  */
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import { readWalk } from '../../../src/ar/xr-walk-hud.ts'
 import assert from 'node:assert/strict'
 import {
@@ -40,7 +41,7 @@ import {
   type ArThing,
   type ArZone,
 } from '../../../src/ui/ar-marks.ts'
-import { eventToast, MAP_NOTE, mountCamera, walkThings, type CameraState } from '../../../src/ui/fp/camera.ts'
+import { eventToast, MAP_NOTE, mountCamera, resultTapCloses, walkThings, type CameraState } from '../../../src/ui/fp/camera.ts'
 import { mountRescanGuide } from '../../../src/ui/fp/rescan-guide.ts'
 import { CAMERA_COPY, contextText, thingsLabel, timerLabel, timerText } from '../../../src/ui/fp/camera-copy.ts'
 import { canonicalRoom } from '../../../src/ui/fp/footprint-rooms.ts'
@@ -65,6 +66,7 @@ test('the coach\'s sentences are the design\'s, each ending with a period', () =
   assert.equal(COACH_COPY.loading, 'Getting the camera ready. The first time can take a minute.')
   assert.equal(COACH_COPY.complete, 'Looks complete. Finish when you\'re ready.')
   assert.equal(notReachingText('beta-red'), 'Photos for 3D aren\'t reaching beta-red. Check the connection.')
+  assert.equal(notReachingText('beta-red', true), 'Photos for 3D aren\'t reaching beta-red. Sign in after the walk.')
   assert.equal(gapText('left'), 'The floor to your left isn\'t covered yet.')
   assert.equal(gapText('right'), 'The floor to your right isn\'t covered yet.')
   assert.equal(gapText('ahead'), 'The floor ahead isn\'t covered yet.')
@@ -111,6 +113,7 @@ test('section 5\'s order, highest first', () => {
   assert.equal(said({ driftRisk: 'high', catchingUp: true }), COACH_COPY.slowDown)
   assert.equal(said({ catchingUp: true, notReaching: true }), COACH_COPY.catchingUp)
   assert.equal(said({ notReaching: true, walkMs: COACH_LONG_WALK_MS }), notReachingText('beta-red'))
+  assert.equal(said({ notReaching: 'sign-in', walkMs: COACH_LONG_WALK_MS }), notReachingText('beta-red', true))
   assert.equal(said({ walkMs: COACH_LONG_WALK_MS, reflective: true }), COACH_COPY.longWalk)
   assert.equal(said({ verdict: 'needs-review', gap: 'left', reflective: true }), gapText('left'))
   assert.equal(said({ reflective: true, lighting: 'dim' }), COACH_COPY.mirrors)
@@ -276,9 +279,105 @@ test('the Sending pill: none, Offline, Not sending and Sending', () => {
   assert.equal(watch.state(0, true), 'sending')
   assert.equal(watch.state(0, false), 'offline', 'the browser is offline')
   watch.observe(streamer({ offline: true }), 0)
-  assert.equal(watch.state(0, true), 'offline')
+  assert.equal(watch.state(0, false), 'offline')
+  assert.equal(watch.state(0, true), 'sending', 'the phone is online: the server has only just gone quiet')
   watch.observe(streamer({ signInNeeded: true }), 0)
   assert.equal(watch.state(0, true), 'not-sending')
+})
+
+test('a server that gives no answer while the phone is online reads Not sending after 10 s, never Offline', () => {
+  const watch = new SendingWatch()
+  watch.observe(streamer({ sent: 3 }), 0)
+  // The server stopped: every photo is kept unsent, so nothing counts as failed. The stream says it got no answer.
+  watch.observe(streamer({ sent: 3, offline: true }), 1_000)
+  watch.observe(streamer({ sent: 3, offline: true }), 4_000)
+  // Between tries the stream's back-off ends and its flag drops, with still nothing sent: the server is still silent.
+  watch.observe(streamer({ sent: 3 }), 6_000)
+  watch.observe(streamer({ sent: 3, offline: true }), 8_000)
+  assert.equal(watch.state(1_000 + SENDING_STALL_MS - 1, true), 'sending')
+  assert.equal(watch.state(1_000 + SENDING_STALL_MS, true), 'not-sending')
+  watch.observe(streamer({ sent: 3 }), 20_000)
+  assert.equal(watch.state(30_000, true), 'not-sending', 'for as long as nothing is sent')
+  assert.equal(watch.state(30_000, false), 'offline', 'Offline is the phone\'s own network')
+  assert.equal(watch.away(true), true, 'what the server does waits for it')
+  // It answers again.
+  watch.observe(streamer({ sent: 4 }), 31_000)
+  assert.equal(watch.state(31_000, true), 'sending')
+  assert.equal(watch.away(true), false)
+  assert.equal(watch.away(false), true)
+  watch.observe(streamer({ sent: 4, offline: true }), 40_000)
+  watch.observe(streamer({ sessionId: 's2', offline: true }), 45_000)
+  assert.equal(watch.state(45_000 + SENDING_STALL_MS - 1, true), 'sending', 'a new walk counts from its own start')
+  watch.observe(streamer({ active: false, offline: true }), 60_000)
+  assert.equal(watch.away(false), false, 'no walk, nothing waits')
+})
+
+test('a frame sent while the back-off of an earlier failure lasts does not start the wait again', () => {
+  const watch = new SendingWatch()
+  watch.observe(streamer({ sent: 3 }), 0)
+  // A frame the server refused: the stream's flag stays up for its 10 s back-off, past the next frame it sends.
+  watch.observe(streamer({ sent: 3, failed: 1, offline: true }), 1_000)
+  watch.observe(streamer({ sent: 4, failed: 1, offline: true }), 2_000)
+  assert.equal(watch.state(2_000 + SENDING_STALL_MS, true), 'sending')
+  assert.equal(watch.away(true), false, 'the server took a frame')
+})
+
+test('a login in front of the server is told from a server that is away: it is asked once each time the server goes quiet', async () => {
+  const asked: Array<(asks: boolean) => void> = []
+  const watch = new SendingWatch(() => new Promise((answer) => { asked.push(answer) }))
+  const now = () => [watch.away(true), watch.signIn]
+  const answer = async (index: number, asks: boolean): Promise<void> => {
+    asked[index]!(asks)
+    await new Promise((done) => { setImmediate(done) })
+  }
+  watch.observe(streamer({ sent: 3 }), 0)
+  assert.equal(asked.length, 0, 'nothing to ask about while photos go')
+  watch.observe(streamer({ sent: 3, offline: true }), 1_000)
+  watch.observe(streamer({ sent: 3, offline: true }), 9_000)
+  assert.equal(asked.length, 1)
+  assert.deepEqual(now(), [true, false], 'until the login has answered')
+  await answer(0, true)
+  assert.deepEqual(now(), ['sign-in', true])
+  assert.equal(watch.state(1_000 + SENDING_STALL_MS, true), 'not-sending')
+  assert.equal(watch.away(false), true, 'with no connection there is none to sign in over')
+  watch.observe(streamer({ sent: 4 }), 20_000)
+  assert.deepEqual(now(), [false, false], 'after a sign-in photos go again')
+
+  // What it answers about one silence says nothing of the next.
+  watch.observe(streamer({ sent: 4, offline: true }), 30_000)
+  watch.observe(streamer({ sent: 5 }), 31_000)
+  watch.observe(streamer({ sent: 5, offline: true }), 40_000)
+  await answer(1, true)
+  assert.deepEqual(now(), [true, false])
+  await answer(2, false)
+  assert.deepEqual(now(), [true, false])
+  watch.serverChanged()
+  watch.observe(streamer({ sent: 5, signInNeeded: true }), 50_000)
+  assert.deepEqual([watch.state(50_000, true), watch.away(true), watch.signIn], ['not-sending', 'sign-in', true], 'the server\'s own refusal')
+})
+
+test('time the phone spends offline is not counted against the server', () => {
+  const watch = new SendingWatch()
+  watch.observe(streamer({ sent: 3 }), 0)
+  watch.observe(streamer({ sent: 3, offline: true }), 1_000, false)
+  watch.observe(streamer({ sent: 3, offline: true }), 20_000, false)
+  assert.equal(watch.state(30_000, false), 'offline')
+  // Back online: the server has not been asked since, so it is not blamed.
+  assert.equal(watch.state(31_000, true), 'sending')
+  watch.observe(streamer({ sent: 3, offline: true }), 32_000)
+  assert.equal(watch.state(32_000 + SENDING_STALL_MS - 1, true), 'sending')
+  assert.equal(watch.state(32_000 + SENDING_STALL_MS, true), 'not-sending')
+})
+
+test('another server set starts the wait again: the last one\'s silence says nothing of it', () => {
+  const watch = new SendingWatch()
+  watch.observe(streamer({ sent: 3 }), 0)
+  watch.observe(streamer({ sent: 3, offline: true }), 1_000)
+  assert.equal(watch.state(20_000, true), 'not-sending')
+  watch.serverChanged()
+  watch.observe(streamer({ sent: 3 }), 20_000)
+  assert.equal(watch.state(20_001, true), 'sending')
+  assert.equal(watch.away(true), false)
 })
 
 test('a failure with nothing sent for 10 s reads Not sending; one frame sent clears it', () => {
@@ -605,6 +704,21 @@ test('the shutter shows only when Auto photos is off, and never while the camera
   assert.ok(!shown(q('#capture-btn')))
 })
 
+test('the shutter and the photos follow one reading of Auto photos, taken as the walk starts', () => {
+  // Developer tools turns the switch over on Home with no reload. A value read as the page loaded left a walk with no
+  // shutter and no photos, or with both.
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  const body = main.slice(main.indexOf('async function main() {'), main.indexOf('\n// ─── Helpers'))
+  const started = body.indexOf('\n  await startArPressed\n')
+  assert.notEqual(started, -1, 'main() waits for the walk to be started')
+  const reads = [...body.matchAll(/autoCaptureWanted\(\)/g)].map((match) => match.index)
+  const read = body.indexOf('\n  photosByThemselves = autoCaptureWanted()\n')
+  assert.ok(read > started, 'read again once the walk is started')
+  assert.deepEqual(reads.filter((at) => at > started), [read + '\n  photosByThemselves = '.length], 'the walk reads the switch in one place')
+  assert.match(body, /if \(!readOnlyScanner && photosByThemselves\) autoCapture\.enable\(\)/)
+  assert.match(body, /shutter: !photosByThemselves && !trackingOnly && !timeoutAtLastFrame,/)
+})
+
 test('the re-anchor hint sits under the sentence while it is held', () => {
   const { hud, q } = mounted()
   hud.update(state({ hint: 'Tap the floor where you started.' }))
@@ -737,6 +851,29 @@ test('the immersive panel reads upload status from the grouped controls and igno
     hud.update(state({ sending }))
     assert.equal(status(), text)
   }
+})
+
+test('a waiting alignment stays visible through unrelated capture errors and clears on confirmation', () => {
+  const { hud, q } = mounted()
+  hud.show()
+  const label = q('.fp-coach-ctx')
+  const frameNotice = 'Alignment not synced yet'
+  hud.update(state({ frameNotice }))
+  assert.equal(label.textContent, frameNotice)
+  assert.ok(label.classList.contains('is-unsynced'))
+  // An inference error or a camera tip may replace a toast, never the pending state.
+  q('#status-text').textContent = 'You are offline'
+  hud.update(state({ frameNotice, sending: 'offline' }))
+  assert.equal(label.textContent, frameNotice)
+  hud.update(state({ frameNotice, coach: coachLine(walk({ lostSustained: true })) }))
+  assert.ok(!shown(label))
+  hud.update(state({ frameNotice }))
+  assert.ok(shown(label))
+  assert.equal(label.textContent, frameNotice)
+  hud.update(state())
+  assert.equal(label.textContent, contextText('Home'))
+  assert.ok(!label.classList.contains('is-unsynced'))
+  hud.hide()
 })
 
 test('the alignment message yields to tracking recovery and clears between walks', () => {
@@ -880,4 +1017,68 @@ test('a new measured surface immediately replaces Ready in the shared coach and 
   assert.equal(q('#room-sweep-hint').textContent, photos.framingHint)
   assert.ok(!q('#stop-scan-btn').classList.contains('is-ready'))
   assert.equal(said({ ...ready, photos, lostSustained: true }), COACH_COPY.lostPlace)
+})
+
+test("a photo's result says tap to dismiss in its header and any tap on it closes it; a server action's keeps taps in its body", () => {
+  const { doc, q } = mounted()
+  const result = q('#infer-dialog')
+  const hint = q('#infer-dialog-hint')
+  assert.equal(hint.textContent, 'tap to dismiss')
+  assert.equal(hint.parentNode, q('#infer-dialog-header'), 'in the header, not at the end of the scrolling list')
+  assert.ok(!shown(hint), 'hidden until a photo shows its result')
+  const body = q('#infer-dialog-body')
+  const row = doc.createElement('div')
+  body.append(row)
+  const closes = (target: FakeElement) => resultTapCloses(result as unknown as Element, target as unknown as EventTarget)
+
+  // A server action's result: a tap in the body is for reading it.
+  assert.equal(closes(row), false)
+  assert.equal(closes(q('#infer-dialog-title')), true)
+  // A photo's result: the hint shows and a tap anywhere on the card closes it, its rows included.
+  ;(hint as unknown as { hidden: boolean }).hidden = false
+  assert.equal(closes(row), true)
+  assert.equal(closes(body), true)
+  assert.equal(closes(q('#infer-dialog-title')), true)
+})
+
+test('the photo result shows its hint and a server action hides it; neither writes it into the scrolling list', () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  const fn = (name: string) => main.slice(main.indexOf(`function ${name}(`), main.indexOf('\n}\n', main.indexOf(`function ${name}(`)))
+  assert.match(fn('showInferDialog'), /const hint = document\.getElementById\('infer-dialog-hint'\)\s*if \(hint\) hint\.hidden = false/)
+  assert.doesNotMatch(fn('showInferDialog'), /'scan-signal-hint'|appendChild\(hint\)/)
+  assert.match(fn('showProcessingResult'), /const hint = document\.getElementById\('infer-dialog-hint'\)\s*if \(hint\) hint\.hidden = true/)
+  assert.match(fn('mountCameraHud'), /dialog\?\.addEventListener\('click', event => \{\s*if \(resultTapCloses\(dialog, event\.target\)\) hideInferDialog\(\)/)
+})
+
+test('only stable measured surfaces pulse once per type and frame, even after a count flickers', () => {
+  const { hud, doc, q } = mounted()
+  const pulses: number[] = []
+  Object.assign(doc.defaultView!, { navigator: { vibrate: (duration: number) => pulses.push(duration) } })
+  hud.show()
+  const update = (floors: number, ceilings: number, epoch: number | undefined, walkMs: number) => {
+    hud.update(state({
+      recordingEpoch: epoch, walkMs, coverage: {
+        counts: { floors, walls: 0, ceilings }, summary: floors + '/' + ceilings, next: 'Look up', photos: '',
+      },
+    }))
+  }
+  update(1, 0, undefined, 0)
+  update(1, 0, 1, 750)
+  assert.deepEqual(pulses, [])
+  update(1, 0, 1, 1500)
+  assert.equal(q('.fp-radar-metric').getAttribute('data-observed'), 'true')
+  update(0, 0, 1, 2250)
+  update(1, 0, 1, 3000)
+  update(1, 0, 1, 3750)
+  assert.deepEqual(pulses, [14])
+  hud.setPhotosPaused(true)
+  update(1, 1, 1, 4500)
+  update(1, 1, 1, 5250)
+  assert.deepEqual(pulses, [14])
+  hud.setPhotosPaused(false)
+  update(1, 1, 1, 6000)
+  update(1, 1, 1, 6750)
+  update(1, 1, 2, 7500)
+  update(1, 1, 2, 8250)
+  assert.deepEqual(pulses, [14, 14, 14])
 })

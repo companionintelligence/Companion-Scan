@@ -17,7 +17,9 @@ For a headset, start with [browser sign-in](../../tests/mock-xr-browser-sign-in.
   (`src/ar/fallback-provider.ts`).
 - `?ar=webxr` is WebXR alone, with no hand-over. `?ar=8thwall` is 8th Wall first.
 - `/webxr.html` asks `navigator.xr.isSessionSupported('immersive-ar')`. When the answer is yes, it
-  forwards to the scanner at `/?ar=webxr`, keeping the rest of the query. When it is no, it says
+  forwards to the scanner at `/?ar=webxr`, keeping the rest of the query. With sign-in on and no
+  session it stays instead, with **Sign in with QR or code** and **Start WebXR scan** (`detect()`
+  in `webxr.html`, `offersSignIn` in `src/ui/xr-account.ts`). When the answer is no, it says
   so and offers the 8th Wall scanner. On iOS it also offers
   [HelloXR](https://apps.apple.com/us/app/helloxr/id6757726359), a WebXR-enabled iOS browser,
   because Safari has no WebXR AR.
@@ -135,8 +137,9 @@ desktop app can serve it to a phone on its network
 2. Android: put the device on the tailnet, run `npm run qr -- "/webxr.html"` on the box and scan
    the code. Quest: type `https://<host>:5173/quest.html` into the Quest Browser for scene mode
    (run Space Setup in the room first), or `/webxr.html` for phone mode.
-3. The page forwards into the scanner (on `/quest.html`, after **Allow camera and start**). Tap
-   **Start AR** and grant the camera.
+3. The page forwards into the scanner (on `/quest.html`, after **Allow camera and start**). With
+   sign-in on and no session `/webxr.html` stays: sign in, or press **Start WebXR scan** to go on
+   without signing in. Tap **Scan a room** and grant the camera.
 
 For the headset editor, open `https://<host>:5173/xr-world.html?world=<slug>` in the Quest Browser
 and press Enter VR.

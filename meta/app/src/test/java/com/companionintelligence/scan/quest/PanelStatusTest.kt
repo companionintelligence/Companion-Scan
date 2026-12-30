@@ -22,6 +22,24 @@ import org.junit.Test
 
 class PanelStatusTest {
     @Test
+    fun aHiddenWalkHasNoTagsDatasetSessionReceiptsOrWithdrawAction() {
+        val scan = PanelFixtures.recording()
+        val hidden = PanelStatus.withoutReview(scan.copy(
+            capture = scan.capture.copy(dataset = "private-folder", vision = "private-tag", liveTags = listOf("private-tag")),
+            upload = scan.upload.copy(state = KeyframeUploader.State.FINISHED, sessionId = "private-session", finalized = true),
+        ))
+        val panel = PanelStatus.snapshot(hidden)
+        assertFalse(panel.scanning)
+        assertFalse(panel.savedWalk)
+        assertFalse(panel.canWithdraw)
+        assertNull(panel.tags)
+        assertNull(panel.roomReceipt)
+        assertNull(hidden.upload.sessionId)
+        assertNull(hidden.capture.dataset)
+        assertFalse(panel.toString().contains("private-"))
+    }
+
+    @Test
     fun tagsOnlyShowDistinctCurrentLabelsWhileScanning() {
         val scan = PanelFixtures.recording()
         val recording = scan.capture.copy(
@@ -200,6 +218,16 @@ class PanelStatusTest {
         assertEquals(Status("No frames saved", Tone.BAD), snapshot(done.copy(sent = 0)).progress)
         assertNull(snapshot(done.copy(finalized = false)).progress)
         assertEquals(Status("Scan upload failed", Tone.BAD), snapshot(done.copy(state = KeyframeUploader.State.FAILED)).progress)
+    }
+
+    @Test
+    fun aPinchedObjectIsItsOwnQuestionOnTheConsentPageAndNamesItsServer() {
+        val walk = PanelStatus.snapshot(PanelFixtures.ready()).consent
+        assertEquals(ScanConsent.WORDS.title, walk.title)
+        val pinched = PanelStatus.snapshot(PanelFixtures.recording().copy(identifyServer = PanelFixtures.SERVER)).consent
+        assertEquals(ScanConsent.IDENTIFY_WORDS.title, pinched.title)
+        assertTrue(pinched.body, pinched.body.startsWith(ScanConsent.IDENTIFY_WORDS.line))
+        assertTrue(pinched.body, pinched.body.endsWith("Server: ${PanelFixtures.SERVER}"))
     }
 
     @Test

@@ -24,6 +24,8 @@ import {
   backoffMs,
   createScanOutbox,
   nextRecord,
+  rowArea,
+  rowPlace,
   rowRoom,
   scanOutboxStateText,
   uploadKeyOf,
@@ -36,6 +38,7 @@ import {
   type ScanOutboxStore,
 } from '../../../src/capture/scan-outbox.ts'
 import { HELD_RETRY_MS, type QueueNotice } from '../../../src/page-upload-queue.ts'
+import { destinationGuard, sameDestination } from '../../../src/shared/scan-destination.ts'
 import type { NewRoom, RoomAnswer } from '../../../src/project/new-room.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -259,6 +262,17 @@ test('waiting for a connection is not a failed try: the count stays, and the row
   assert.equal(waiting.state, 'queued')
   assert.equal(waiting.attempts, 2)
   assert.equal(waiting.nextAttemptAt, 0)
+})
+
+test('a scan waits for the server from before a try too, and never once it is on the server or failed', () => {
+  for (const state of ['local', 'queued'] as const) {
+    const waiting = nextRecord(row({ state, attempts: 1, reason: DESTINATION_WAIT }), { type: 'waiting', at: T0 })
+    assert.equal(waiting.state, 'queued')
+    assert.equal(waiting.attempts, 1)
+    assert.equal(waiting.reason, 'waiting for a connection')
+  }
+  assert.throws(() => nextRecord(row({ state: 'synced' }), { type: 'waiting', at: T0 }), /not a change from synced/)
+  assert.throws(() => nextRecord(row({ state: 'failed' }), { type: 'waiting', at: T0 }), /not a change from failed/)
 })
 
 test('an interrupted send is due again, with its count and its key kept', () => {
@@ -1141,6 +1155,48 @@ test('with no copy on the phone, the room is asked for and the one upload follow
   assert.equal(sentRoom(broken.sent[0]!), null)
 })
 
+test('a kept scan names its Place, so it counts for that Place while it waits even with no scan entry on the phone', async () => {
+  // A Places store that couldn't be opened keeps no scan entry. Home and Delete place then read the Place from the row.
+  const h = harness({ online: false })
+  assert.equal((await h.outbox.capture(scan('a', { projectId: 'garage', scanKey: 'entry-never-kept' }))).outcome, 'queued')
+  const [kept] = await h.outbox.list()
+  assert.equal(kept!.projectId, 'garage')
+  assert.equal(rowPlace(kept!, null), 'garage')
+  // A scan entry the phone kept still says where the scan is.
+  assert.equal(rowPlace(kept!, { projectId: 'kitchen-place' }), 'kitchen-place')
+  assert.equal(rowPlace(kept!, { projectId: null }), null)
+  // A row an older build wrote names its Place only when it brings a room.
+  assert.equal(rowPlace(row({ newRoom: STUDY }), null), 'home')
+  assert.equal(rowPlace(row(), null), null)
+  const none = harness({ online: false })
+  await none.outbox.capture(scan('b'))
+  assert.equal('projectId' in (await none.outbox.list())[0]!, false, 'a scan saved into no Place names none')
+  assert.equal('areaId' in (await none.outbox.list())[0]!, false, 'a scan saved into no room names none')
+})
+
+test('a kept scan walked into a room its place has names that room, so Home shows it waiting there with no scan entry', async () => {
+  const h = harness({ online: false })
+  await h.outbox.capture(scan('a', { projectId: 'garage', areaId: 'area-bench', scanKey: 'entry-never-kept' }))
+  const [kept] = await h.outbox.list()
+  assert.equal(kept!.areaId, 'area-bench')
+  assert.equal(rowArea(kept!, null), 'area-bench')
+  // A scan entry the phone kept still says which room the scan is in.
+  assert.equal(rowArea(kept!, { areaId: 'area-loft' }), 'area-loft')
+  assert.equal(rowArea(kept!, { areaId: null }), null)
+  // The room a scan brings, or the one its place answered with, comes first.
+  assert.equal(rowArea(row({ newRoom: STUDY, areaId: 'area-bench' }), { areaId: 'area-loft' }), 'area-study')
+  assert.equal(rowArea(row({ newRoom: STUDY, filedIn: null }), null), null)
+  // A row an older build wrote names no room of its own.
+  assert.equal(rowArea(row(), null), null)
+})
+
+test('the export names the scan entry\'s Place and room on the row and Home counts a waiting scan by rowPlace and rowArea', () => {
+  assert.match(readFileSync(join(ROOT, 'src/export/gltf.ts'), 'utf8'), /\.\.\.\(scanEntry\?\.projectId \? \{ projectId: scanEntry\.projectId \} : \{\}\),\n\s*\.\.\.\(scanEntry\?\.areaId \? \{ areaId: scanEntry\.areaId \} : \{\}\),\n\s*body: \{/)
+  const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8')
+  const unsent = main.slice(main.indexOf('\nasync function unsentScans('), main.indexOf('\n}\n', main.indexOf('\nasync function unsentScans(')))
+  assert.match(unsent, /return \{ projectId: rowPlace\(row, entry\), areaId: rowArea\(row, entry\),/)
+})
+
 test('a row is filed once, while it is being sent and only when it brings a room', () => {
   const sending = row({ state: 'uploading', newRoom: STUDY })
   const filed = nextRecord(sending, { type: 'filed', areaId: 'area-study', at: T0 + 1 })
@@ -1245,4 +1301,104 @@ test('a browser account change while checking health blocks the model before dis
   await h.outbox.capture(scan())
   assert.equal(h.sent.length, 0)
   assert.equal((await h.outbox.list())[0]!.reason, DESTINATION_WAIT)
+})
+
+test('a scan saved or retried while its server does not answer waits for the server, not for another server or account', async () => {
+  for (const kind of ['scan', 'room'] as const) {
+    const h = harness({ online: true })
+    // The page's check asks the server who this is, so with the server away it gets no answer and fails.
+    let there = false
+    h.setServerThere(false)
+    h.env.verifyDestination = async () => there
+    const result = await h.outbox.capture(kind === 'room' ? roomScan() : scan())
+    assert.deepEqual(result, { outcome: 'queued', localId: (await h.outbox.list())[0]!.localId }, 'not held for a sign-in or an account')
+    const [saved] = await h.outbox.list()
+    assert.equal(saved!.reason, 'waiting for a connection')
+    assert.equal(scanOutboxStateText(saved!), 'Saved on this phone. It is sent when the phone is online.')
+    await h.outbox.retry(saved!.localId)
+    await settle()
+    assert.equal((await h.outbox.list())[0]!.reason, 'waiting for a connection', 'Try again with the server still away')
+    assert.equal(h.sent.length + h.asked.length, 0)
+    there = true
+    h.setServerThere(true)
+    await h.outbox.flush('timer')
+    assert.equal(h.sent.length, 1)
+    assert.equal((await h.outbox.list())[0]!.state, 'synced')
+  }
+})
+
+test('a scan the server answers for with another account, or one for another server, is still held for its own', async () => {
+  const answered = harness({ online: true })
+  answered.env.verifyDestination = async () => false
+  await answered.outbox.capture(scan())
+  assert.equal((await answered.outbox.list())[0]!.reason, DESTINATION_WAIT)
+  const moved = harness({ online: true })
+  moved.env.verifyDestination = async () => false
+  moved.env.server = () => 'https://office.example'
+  moved.setServerThere(false)
+  await moved.outbox.capture(scan())
+  assert.equal((await moved.outbox.list())[0]!.reason, DESTINATION_WAIT, 'whatever the server the app uses now answers')
+  assert.equal(answered.sent.length + moved.sent.length, 0)
+})
+
+test('Hub-only autosaves keep a refused GLB separate from a second login and from old unscoped jobs', async () => {
+  const h = harness({ online: false })
+  const guest = { server: original.server, subject: null }
+  const first = { ...guest, hubScope: 'login-a' }
+  const second = { ...guest, hubScope: 'login-b' }
+  await h.outbox.capture(scan('legacy', { autoSaved: true, destination: guest }))
+  h.setOnline(true)
+  h.answerWith(async () => json(403, {}))
+  await h.outbox.capture(scan('first', { autoSaved: true, destination: first }))
+  assert.equal(h.sent.length, 1)
+  h.setOnline(false)
+  await h.outbox.capture(scan('second', { autoSaved: true, destination: second }))
+  assert.equal(h.memory.bodies.size, 3)
+  h.env.verifyDestination = async d => sameDestination(d, second)
+  h.env.destinationCurrent = d => sameDestination(d, second)
+  h.answerWith(async () => json(200, { filename: 'second.glb' }))
+  h.setOnline(true)
+  await h.outbox.flush('retry')
+  assert.deepEqual(h.sent.map(s => s.filename), ['room-scan-first.glb', 'room-scan-second.glb'])
+  assert.equal(h.memory.bodies.size, 2)
+})
+
+test('a concurrent identity read during health or room creation cannot lose or transfer a manual export', async () => {
+  for (const phase of ['health', 'room', 'room-storage-full']) {
+    for (const answer of ['original', 'other', 'refused']) {
+      const h = harness()
+      let concurrent = false
+      let parsed!: () => void
+      const parsing = new Promise<void>(resolve => { parsed = resolve })
+      const guard = destinationGuard({
+        origin: () => original.server, ready: async () => {}, session: () => ({ signed: false, current: () => true }),
+        async read() {
+          if (!concurrent) return Response.json({ sub: original.subject })
+          const response = Response.json({ sub: answer })
+          response.json = async () => {
+            parsed()
+            await new Promise(resolve => setImmediate(resolve))
+            if (answer === 'refused') throw new Error('no readable subject')
+            return { sub: answer }
+          }
+          return response
+        },
+      })
+      h.env.verifyDestination = guard.verify
+      h.env.destinationCurrent = guard.current
+      h.env.pendingDestination = guard.pending
+      const check = async () => {
+        concurrent = true
+        void guard.prime()
+        await parsing
+        assert.equal(guard.capture(), null, 'no prior identity while parsing')
+        assert.equal(h.sent.length, 0)
+      }
+      if (phase === 'health') h.env.serverAnswers = async () => { await check(); return true }
+      else h.placeAnswers(async () => { await check(); return { kind: 'room', areaId: 'office' } })
+      if (phase === 'room-storage-full') h.memory.store.add = async () => { throw new Error('storage full') }
+      await h.outbox.capture(phase === 'health' ? scan() : roomScan())
+      assert.equal(h.sent.length, answer === 'original' ? 1 : 0, phase + ' ' + answer)
+    }
+  }
 })

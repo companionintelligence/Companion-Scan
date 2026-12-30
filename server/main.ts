@@ -1,7 +1,8 @@
 /**
  * Companion Scan's API server — Hono on Node 26 (@hono/node-server), on :8000
  *
- * POST /infer              multipart { image: File, profile?: string }   → RawDetection[]
+ * POST /infer              multipart { image: File, mode?, label?, profile? } → RawDetection[]
+ * POST /infer/describe-local  multipart { image: File, label? } → RawDetection[] — describe, never by an Ollama cloud or remote model
  * POST /upload-scan        multipart { file: File(.glb), metadata?: JSON } → { filename, job }; a repeat with the same Idempotency-Key and bytes gets the first reply
  * GET  /scans              → [{ filename, size, uploadedAt, optimized, job, owner }]; owner is { sub, email } or null
  *                            (server/scan_owner.ts). ?mine=1: the signed-in caller's own only
@@ -103,7 +104,7 @@ import { serve } from '@hono/node-server'
 import { createNodeWebSocket } from '@hono/node-ws'
 import { createServer as createHttpsServer } from 'node:https'
 import { startWsHeartbeat } from './ws_heartbeat.ts'
-import { type Context, Hono } from 'hono'
+import { type Context, Hono, type MiddlewareHandler } from 'hono'
 import { registerCaptureDiscovery } from './capture_discovery.ts'
 import { canRetry, registerCaptureReceipts } from './capture_receipts.ts'
 import { captureProtocol, registerCaptureRooms } from './capture_rooms.ts'
@@ -115,9 +116,13 @@ import { type CapabilityReport, formatCapabilityReport, probeCapabilities, witho
 import { hubLinkAtBoot } from './hub_link.ts'
 import { BASEMAP_ENV_VAR, basemapFromEnv, basemapProblemText, tileProxyFromEnv } from '../src/geo/tile-source.ts'
 import { registerTileProxyRoutes } from './gis/tile_proxy.ts'
+import {
+  addressLookupCapability, addressLookupFrom, type AddressSource, type AddressWrite, type FoundAddress, queueWhenListed, runScanAddressJob,
+} from './gis/scan_address.ts'
 import { fileTileCacheStore } from './gis/tile_cache_store.ts'
 import type { Job, JobStatus, OptimizeScanManifest } from './jobs.ts'
-import { optimizeScan } from './pipeline.ts'
+import { optimizeScanOnWorker } from './glb_worker.ts'
+import type { PipelineResult } from './pipeline.ts'
 import {
   isLostWorldJob,
   lostWorldJobs,
@@ -129,6 +134,7 @@ import {
 } from './world/world_job_pump.ts'
 import { stampJobOutcome } from './world/job_outcome.ts'
 import { publishSpace, spaceSnapshot } from './space_publish.ts'
+import { attachmentDisposition, scanDownloadName } from './download_name.ts'
 import { retainedFrameTags } from '../src/shared/quest-frame-tags.ts'
 import { tryWithWorldLock, withWorldLock } from './world/world_lock.ts'
 import { legacyScanId, safeSlug, scanIdFor } from './scan_id.ts'
@@ -146,12 +152,12 @@ import { isClientId, isTakeId } from './take_id.ts'
 import { buildTakeSync, exchangeFailed } from './world/take_sync.ts'
 import { type FileBody, fileBody, notModified, rangedResponse, readFileRange } from './http_range.ts'
 import { isJsonContentType, photoUploadRefusal, readFormDataCapped, readTextCapped } from './wp-a-body.ts'
-import { HUB_APP_HOST_VARIABLES, hostAllowlist, hostGuard, hubAllowedHosts } from './host_check.ts'
+import { HUB_APP_HOST_VARIABLES, hostAllowlist, hostGuard, hubAllowedHosts, hubAppNames, onCompanionHub } from './host_check.ts'
 import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './multipart_stream.ts'
 import { createIngestSlots, INGEST_MAX_CONCURRENT_ENV, ingestSlotGuard, ingestSlotLimit } from './ingest_slots.ts'
 import { API_SERVER_OPTIONS } from './http_server_options.ts'
-import { escapeControlChars, jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
-import { rewriteEditorPath, staticCacheControl } from './wp-a-static.ts'
+import { escapeControlChars, jobWithoutServerPaths, jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
+import { dropCorsHeaders, staticCacheControl, staticFilePath, staticFrameHeaders, staticHandlerServes } from './wp-a-static.ts'
 import {
   appendClientLog,
   CLIENT_LOG_DEFAULT_MAX_ENTRIES,
@@ -255,13 +261,16 @@ import {
   sendAll,
   WS_OPEN,
 } from './world/rtc_rooms.ts'
-import { pruneScansMissingFromDisk } from './world/world_prune.ts'
+import { isFileBackedScan, pruneScansMissingFromDisk } from './world/world_prune.ts'
 import {
   accountId,
   accountRole,
   creatorFor,
   effectiveRole,
   heldRole,
+  INVALID_WORLD_TOKEN,
+  mintAgentKeyForCaller,
+  PRIVATE_KEYS_ONLY,
   redactWorldForCaller,
   ROLE_RANK,
   shareableRoles,
@@ -270,17 +279,21 @@ import {
   worldRequestTokens,
   worldRoleDenial,
 } from './world/world_access.ts'
-import { linkTokensByRole, memberRecord, mintAgentKey, parseAgentKeyRequest, revokeMember, useCreatorCheck } from './world/world_members.ts'
+import { creatorLeft, linkTokensByRole, memberRecord, parseAgentKeyRequest, retireSharedLinks, revokeMember, useCreatorCheck } from './world/world_members.ts'
+import { createWorldTokenIndex } from './world/world_token_index.ts'
 import {
   credentialRequiredMessage,
   dedupeKeyFor,
   floorPlanFollowsReconstruct,
   jobNeedsCredential,
   jobNeedsScan,
+  jobQueueIsFull,
+  JOB_REQUEST_MAX_WAITING,
   MASK_SAVE_SOURCE,
   panopticLiftFollowsScan,
   parseJobRequest,
   reuseWorldJob,
+  scanIdIsTarget,
 } from './world/job_request.ts'
 import { runLingBotMapReconstruction } from './lingbot-map/lingbot_map.ts'
 import { runColmapPoses } from './colmap/colmap_poses.ts'
@@ -305,7 +318,7 @@ import { readObjectTracks } from './agent_mcp/object_tracks.ts'
 import { captureArchive, CaptureExportError, hasCaptureMetadata } from './room/capture-export.ts'
 import { canExportCapture, readRoomModel, roomArtifacts, roomExportIdentity, ROOM_EXPORTS, type RoomExport } from './room/exports.ts'
 import { mapEnabled, stageMapEstimate, readMapEstimate } from './room/mapanything.ts'
-import { reconstructRoom, roomFile, ROOM_SUFFIX } from './room/reconstruct.ts'
+import { reconstructRoom, roomBuiltNote, roomFile, ROOM_SUFFIX } from './room/reconstruct.ts'
 import { currentReconstructionSource, reconstructionGrants, verifyReconstructionInput } from './world/reconstruction_grants.ts'
 import { createHash } from 'node:crypto'
 import { stagedTrain } from './splat/splat_candidate.ts'
@@ -337,7 +350,7 @@ import {
   floorPlanCloud, type FloorPlanManifest, floorPlanFromScenePlanes, isUncalibratedScan, runFloorPlan, scaleKindOfScan,
   scenePlanHasWall, scenePlanSource, sidecarHasRoomPlanes,
 } from './floor_plan.ts'
-import { asPointCloudSource, POINT_CLOUD_LAS_MIME, scanPointCloudLas } from './point_cloud_las.ts'
+import { asPointCloudSource, POINT_CLOUD_LAS_MIME, pointCloudLasSessionId, scanPointCloudLas } from './point_cloud_las.ts'
 import {
   bearerClaimsFor,
   configFromEnv as portalAuthConfig,
@@ -345,16 +358,18 @@ import {
   isAllowedEmail,
   isOwnerEmail,
   isPersonClipFetch,
+  NEEDS_SESSION,
   portalConfigProblem,
   refuseCrossOriginCookieWrites,
   registerPortalAuth,
   requireScanSession,
+  saysScanAppToken,
   scanSessionFor,
   sessionClaimsFor,
   setFallbackSessionSecret,
   signInEnabled,
 } from './portal_auth.ts'
-import { PUBLIC_GATE_LINE, publicGateOn, refuseInternetRequests } from './public_gate.ts'
+import { budgetKey, PUBLIC_GATE_LINE, publicGateOn, refuseInternetRequests } from './public_gate.ts'
 import { isAnotherAccounts, isAnotherAccountsWalk, isOwnedBy, ownerFromRecord, ownerOf, recordSessionOwner, type ScanOwner, wantsOwnOnly, withOwner } from './scan_owner.ts'
 import { sessionSecretAtBoot } from './session_secret.ts'
 import { keepSessionRevocationsIn } from './session_revocations.ts'
@@ -380,7 +395,9 @@ import {
 } from './origin.ts'
 import {
   configFromEnv as memoryPushConfig,
+  memoryScanName,
   pushScanToMemory,
+  probeMemory,
   pushMemorySummary,
   registerMemoryPush,
 } from './memory_push.ts'
@@ -402,17 +419,20 @@ import {
 import { storeUploadedScan } from './world/scan_store.ts'
 import { baseRevisionOf, currentPatchRevision, expectedVersionOf, newerConflicts, nextUpdatedAt, stampPatchRevision } from '../src/world/patch-revision.ts'
 import { memorySnapshot } from './memory_snapshot.ts'
+import { reviewedVisits, roomReviewRequest, type VisitSelection } from './room_replay.ts'
 import { namesObjectPatch, planObjectRevert } from '../src/world/object-revert.ts'
 import { planScanTagEdit } from './world/scan_tag_edit.ts'
 import { ScanReplacements, mergeReplacementSidecar, scanReplacedByUpload } from './world/scan_replace.ts'
-import { hasReplacementProof, recordReplacementProof, ScanUploadReplays, type UploadClaim, UPLOAD_KEY_HEADER, UPLOAD_REPLAYED_HEADER, uploadReplayKey } from './scan_upload_replay.ts'
+import { hasReplacementProof, recordReplacementProof, ScanUploadReplays, type UploadClaim, UPLOAD_KEY_HEADER, UPLOAD_REPLAYED_HEADER, uploadReplayKeyInSlices } from './scan_upload_replay.ts'
 import { ROOM_PLAN_SUFFIX, uploadedRoomPlan } from './room_plan.ts'
 import { ROOM_PLAN_PART } from '../src/world/room-plan.ts'
-import { CROPS_DIR_SUFFIX, cropsOfForm, glbWithCropsAt, isCropFileName } from './scan_crops.ts'
+import { CROPS_DIR_SUFFIX, glbWithCropsAt, isCropFileName } from './scan_crops.ts'
+import { readScanUploadForm } from './scan_upload_form.ts'
 import { patchesAfterScanRemoval } from './world/scan_removal_patches.ts'
 import { calibrationEvidenceFromMeta } from './calibration_fields.ts'
 import { scanSourceChanged, scanSourceFromMeta } from './scan_source_fields.ts'
 import { buildRevertPatch, planRevert, stampFirstSightPlacements } from '../src/world/scan-placement.ts'
+import { aboutScanName, shownScanName } from '../src/world/scan-name.ts'
 import { composeYUpTransform, geoToEnu, hasGeoPose } from '../src/world/geo.ts'
 import { defaultLayerIndex, LAYERS_HIDDEN_BY_DEFAULT } from '../src/world/layers.ts'
 import { EVENT, type EventPayload } from '../src/shared/events.ts'
@@ -457,6 +477,8 @@ import { readSidecarDetections } from './world/sidecar_detections.ts'
 import { buildInventory, INVENTORY_SCHEMA_VERSION, inventoryCsv, type InventoryRow } from './inventory.ts'
 import { tallyScansByFrame } from './place_frames.ts'
 import { createPlaceMoves } from './place_moves.ts'
+import { registerObservations } from './observations/routes.ts'
+import { ObservationStore } from './observations/store.ts'
 import { registerPlaceFrameRoutes } from './place_frame_routes.ts'
 import { unsplatDownload } from './unsplat/download.ts'
 import { registerCaptureReviewRoute } from './capture/capture_review_route.ts'
@@ -465,7 +487,8 @@ import type { EvictedScan } from './world/scan_carry.ts'
 import { fileQuestSession, type FilingResult, type QuestDestination } from './world/file_quest_session.ts'
 import { createWorldHandOver, handOverAnswer } from './world/world_hand_over.ts'
 import { frameIdOf, type FrameMismatchBody, type HandOverReport, type ScanFrameCounts } from '../src/world/frame-generations.ts'
-import { composeWorldDocument, composeWorldExport, readScanGlb } from './world_export.ts'
+import { composeWorldDocument, composeWorldExport, exportScanName, readScanGlb } from './world_export.ts'
+import { surfaceRefiner } from './register/open3d.ts'
 import { guardRegistrationPatch, type PlaceRegisterSfmHost, queuePlaceRegisterForScan, runPlaceRegisterJob } from './register/place_register.ts'
 import {
   answerNeighbourMatch,
@@ -485,6 +508,7 @@ import type {
   FrameObservation,
   GeoPose,
   MemberRole,
+  PlaceArea,
   Project,
   ScanCalibration,
   ScanManifest,
@@ -505,6 +529,7 @@ import * as fs from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runCommand, stopLeftoverProcessGroups, stopProcessGroupsOnExit } from './subprocess.ts'
+import { missingArtifact } from './optional_manifest.ts'
 import { errorKind, isNotFound, readBytes } from './fs_util.ts'
 import { readFileSync, type Stats, statSync } from 'node:fs'
 import { scopedToken, issueGrant, findGrant } from './world/agent_grants.ts'
@@ -514,6 +539,7 @@ import { photoSessionMatches } from './photo_session.ts'
 import { readPhotoCandidates } from './agent_mcp/spatial_candidates.ts'
 import { createFilePlaceSource } from './agent_mcp/place_source.ts'
 import { registerSceneAgent } from './scene_agent/routes.ts'
+import { transferRequest, visitPair, versionPair } from './scene_agent/visit_transfer.ts'
 import { sceneHubConfigured } from './scene_agent/hub.ts'
 import { resolvePlacesFile } from './places_file.ts'
 
@@ -600,11 +626,19 @@ const { hostname: TAILSCALE_HOSTNAME, source: HOSTNAME_SOURCE } = await resolveH
 })
 /** False when nothing named this machine and TAILSCALE_HOSTNAME is the neutral fallback, which no other device can reach. */
 const HOSTNAME_FOUND = HOSTNAME_SOURCE !== 'default'
+/**
+ * On a Companion Hub (server/host_check.ts) the Hub gives phones this app's address, and Scan's install form has no host name
+ * field, so the warning that tells a server of its own to set one is left out there, and the start log names the Hub's names.
+ */
+const ON_HUB = onCompanionHub(process.env)
 console.log(`[server] Hostname: ${TAILSCALE_HOSTNAME} (via ${HOSTNAME_SOURCE})`)
-if (!HOSTNAME_FOUND) console.warn(`[server] ${HOSTNAME_FALLBACK_WARNING}`)
+if (!HOSTNAME_FOUND && !ON_HUB) console.warn(`[server] ${HOSTNAME_FALLBACK_WARNING}`)
+if (ON_HUB) console.log(`[server] On a Companion Hub: phones reach Scan through the Hub, which routes to it by ${hubAppNames(process.env).join(', ')}.`)
 const ALLOWED_ORIGIN_PREFIX = process.env.ALLOWED_ORIGIN_PREFIX ?? `https://${TAILSCALE_HOSTNAME}`
 
 const SCANS_DIR    = process.env.SCANS_DIR    ?? './scans'
+/** The mark a scans folder keeps once it has held a stored scan (markScansFolderHeld). */
+const SCANS_HELD_MARK = '.held-a-scan'
 // Companion Memory (CI-Server) target. Read once at boot so the memory-push job and
 // the status route agree on whether the integration is wired.
 const memoryPushCfg = memoryPushConfig()
@@ -740,6 +774,8 @@ function isAllowedOrigin(origin: string): boolean {
 // Before the loop below, which would make these unseen (openScansDir). The scans folder first: the sessions folder is in
 // it unless SESSIONS_DIR says otherwise, and making that one would make it.
 const SCANS = await openScansDir(SCANS_DIR)
+// A scans folder that holds a scan at start is this install's own from then on (markScansFolderHeld).
+if ((await storedScanNames()).length > 0) await markScansFolderHeld()
 const SESSIONS = await openSessionsDir(SESSIONS_DIR)
 for (const dir of [SCANS_DIR, SUMMARIES_DIR, SESSIONS_DIR, WORLDS_DIR]) {
   try { await fs.mkdir(dir, { recursive: true }) } catch { /* already exists */ }
@@ -817,6 +853,25 @@ function broadcast(event: EventPayload, scope?: EventScope): void {
     try {
       if (ws.readyState === WS_OPEN) ws.send(msg)
     } catch { /* client gone — close handler will clean up */ }
+  }
+}
+
+/**
+ * `broadcast` for an event about several worlds, each socket told once. A socket that asked for one of `scopes` gets it with
+ * that world's scope. One that asked for none gets it with the first: the editor asks for none, so a message per world would
+ * reach it once per world.
+ */
+function broadcastToWorlds(event: EventPayload, scopes: readonly EventScope[]): void {
+  const first = scopes[0]
+  if (!first) return broadcast(event)
+  const at = Date.now()
+  const messages = new Map(scopes.map((scope) => [scope.slug, JSON.stringify({ ...event, scope, at })]))
+  for (const [ws, subscription] of eventSockets) {
+    const msg = messages.get(subscription.world ?? first.slug)
+    if (msg === undefined) continue
+    try {
+      if (ws.readyState === WS_OPEN) ws.send(msg)
+    } catch { /* the client is gone: its close handler cleans up */ }
   }
 }
 
@@ -979,6 +1034,12 @@ async function jsonBody(c: { req: { raw: Request } }): Promise<unknown> {
 app.onError((err, c) => {
   if (err instanceof OwnershipUnavailable) return c.json({ error: 'The server could not verify ownership. Try again later.' }, 503)
   if (err instanceof WorldNotFoundError) return c.json(WORLD_NOT_FOUND, 404)
+  if (err instanceof JobQueueFullError) {
+    return c.json({
+      error: `${JOB_REQUEST_MAX_WAITING} jobs are already waiting in this world. Try again when some have finished.`,
+      code: 'queue-full',
+    }, 503, { 'Retry-After': '60' })
+  }
   if (err instanceof JsonBodyTooLargeError) return c.json({ error: `The request is over ${PLACE_JSON_MAX_BYTES} bytes.` }, 413)
   if (err instanceof JsonContentTypeError) return c.json(NOT_JSON_BODY, 415)
   console.error('[server-error]', err)
@@ -1030,6 +1091,14 @@ if (TRUSTED_PROXIES.ranges.length > 0) {
   console.log(`[server] Forwarded headers are believed from this machine and from ${TRUSTED_PROXIES_VARIABLE}: ${TRUSTED_PROXIES.ranges.join(', ')}`)
 }
 const FORWARDED = forwardedView({ proxies: TRUSTED_PROXIES, hosts: HOST_ALLOWLIST, warn: (line) => console.warn(`[server] ${line}`) })
+// A file of the bundle, as the static handler at the end of this file serves it, goes out without the headers the CORS
+// layer below adds to every answer (dropCorsHeaders in server/wp-a-static.ts says why). This runs ahead of the layer, so
+// it sees the answer after the layer has added them.
+const STATIC_FILE_REQUESTS = new WeakSet<Request>()
+app.use(async (c, next) => {
+  await next()
+  if (STATIC_FILE_REQUESTS.has(c.req.raw)) dropCorsHeaders(c.res.headers)
+})
 app.use(
   cors({
     origin: (origin, c) => {
@@ -1081,7 +1150,7 @@ const scanAuthCfg = portalAuthConfig()
 // With sign-in on, a world's member token made by an account answers to it (WorldMember.createdBy): once the account is
 // off the allowlist the token opens nothing, as a revoked one, wherever it is presented. The server's own tokens and
 // those made with no account behind them answer to nobody (server/world/world_members.ts).
-if (signInEnabled(scanAuthCfg)) useCreatorCheck((creator) => isAllowedEmail(scanAuthCfg, creator.email))
+if (signInEnabled(scanAuthCfg)) useCreatorCheck((creator) => isAllowedEmail(scanAuthCfg, creator.email), true)
 // The off-box 4d-capture service has no Companion Account. It fetches a take's clips and pose tracks with this token,
 // and the guard admits it on exactly those two GET routes (portal_auth.ts isPersonClipFetch). server/person4d sends the
 // same token to the service.
@@ -1103,9 +1172,12 @@ if (SESSION_GUARD_ON) {
     app.use(path, sessionGuard)
     app.use(`${path}/*`, sessionGuard)
   }
-  // The world list and creation need a session. A single world's routes are not behind this guard:
-  // each asks worldAccess, which wants that world's token or a session, for its reads too once sign-in is on.
+  // The world list and creation need a session.
   app.use('/worlds', sessionGuard)
+  // One world's routes take that world's token in place of a session, so a link works with no account. Their own gate
+  // answers a request that brings neither before any route looks for the world (worldRouteGate). Hono's
+  // `/worlds/:slug/*` matches `/worlds/<slug>` itself too.
+  app.use('/worlds/:slug/*', worldRouteGate)
 }
 // SCAN_REQUIRE_AUTH=public, with sign-in off: the same routes, and every /worlds/<slug> route, answer this machine and
 // private networks only, and a request from the internet gets 403 (LOGIN-10, server/public_gate.ts says why it is not the
@@ -1248,9 +1320,9 @@ app.get('/health', (c) => c.json({
  * is on, or SCAN_REQUIRE_AUTH=1, it is behind the Companion session guard like
  * the data routes (it is the first of SESSION_GUARDED_PATHS, above): an anonymous
  * request is answered 401. /health is not behind the guard. Nor is a single world
- * (`/worlds/:slug`): it answers by the world's own token rules, and some of its reads,
- * `GET /worlds/:slug` among them, answer a request that carries no token (the comment
- * on the guard says so). This route names absolute install paths and versions, the
+ * (`/worlds/:slug`): it answers by the world's own token rules (worldRouteGate), and on
+ * an install open by design some of its reads, `GET /worlds/:slug` among them, answer a
+ * request that carries no token. This route names absolute install paths and versions, the
  * same class of host detail /health returns (model id, mode, uptime); an install that
  * is open by design is one whose reachable surface is Tailscale/LAN (see
  * `isAllowedOrigin`).
@@ -1283,6 +1355,11 @@ const BASEMAP = basemapFromEnv((name) => process.env[name])
 if (BASEMAP.problem) {
   console.warn(`[server] ${BASEMAP_ENV_VAR} is set but not used, so the maps show no basemap. ${basemapProblemText(BASEMAP.problem)}`)
 }
+/**
+ * With SCAN_EXTERNAL_GEOCODING=1 the server can look up an address through the Hub this server runs on (HUB_URL, HUB_APP_KEY
+ * and CI_APP_URN, which a Hub sets), to OpenCage with OPENCAGE_API_KEY, or nowhere. /capabilities says which.
+ */
+const ADDRESS_LOOKUP = addressLookupFrom((name) => process.env[name])
 // With `"proxy": true` in the setting, the pages ask this server for their tiles (GET /map-tiles/:z/:x/:y, behind the session
 // guard once sign-in is on) and it asks the provider, keeping a small cache in TILE_CACHE_DIR: server/gis/tile_proxy.ts.
 // BASEMAP above is then this server's own tile path, and the provider's address, which may hold a key, stays here.
@@ -1340,10 +1417,18 @@ app.get('/capabilities', async (c) => {
   // The text rendering is the same one the CLI prints, so a curl from a phone
   // and a shell on the box read identically.
   if (c.req.query('format') === 'text') return c.text(formatCapabilityReport(report))
-  return c.json({ ...report, basemap: BASEMAP, ...recognition.capabilities(), mapAnything: mapEnabled() })
+  // addressLookup: where a scan's address lookup goes, or null. The phone words its question from it (server/gis/scan_address.ts).
+  return c.json({ ...report, basemap: BASEMAP, ...recognition.capabilities(), mapAnything: mapEnabled(), addressLookup: addressLookupCapability(ADDRESS_LOOKUP) })
 })
 
-app.post('/infer', async (c) => {
+app.post('/infer', (c) => answerInfer(c, false))
+
+// What a headset sends a pinched object's picture to: describe, never by an Ollama cloud or remote model
+// (engine.usesCloudModel). A route of its own, not a field of /infer, so that a server without it answers 404 and its
+// model never sees the picture.
+app.post('/infer/describe-local', (c) => answerInfer(c, true))
+
+async function answerInfer(c: Context, localOnly: boolean): Promise<Response> {
   // Reject oversized uploads before buffering them: a declared length over the cap is refused
   // up front, and a chunked body is cut off at the same cap as its bytes arrive.
   const form = await readFormDataCapped(c.req.raw, INFER_MAX_IMAGE_BYTES)
@@ -1357,9 +1442,10 @@ app.post('/infer', async (c) => {
   // `mode` detect (the default: objects in a frame) or describe (one object filling the image), and describe's `label`.
   // Preview is opt-in, local and independent of the slower vision model. Older clients
   // keep the original detect/describe contract, including validation and status codes.
-  const preview = form.get('mode') === 'preview' && recognition.previewEnabled
-  const asked = inferRequestFrom(preview ? 'detect' : form.get('mode'), form.get('label'), form.get('profile'))
+  const preview = !localOnly && form.get('mode') === 'preview' && recognition.previewEnabled
+  const asked = inferRequestFrom(localOnly ? 'describe' : preview ? 'detect' : form.get('mode'), form.get('label'), form.get('profile'))
   if (!asked.ok) return c.json({ error: asked.error, code: 'bad-request' }, 400)
+  if (localOnly) asked.request.localOnly = true
   const mode = preview ? 'preview' : asked.request.mode ?? 'detect'
 
   // Bounded wait for model load — never park phone requests indefinitely. A load that failed is tried again here.
@@ -1368,6 +1454,10 @@ app.post('/infer', async (c) => {
     return engineLoading
       ? c.json({ error: `Model still loading after ${ENGINE_LOAD_WAIT_MS / 1000}s — retry shortly.`, code: 'model-loading' }, 503)
       : c.json({ error: HUB_LINK_ADVICE ? HUB_POOL_NOT_LOADED : 'Model failed to load on server — install local models or use WebGPU fallback.', code: 'model-failed' }, 503)
+  }
+  // Checked once the model is loaded: load may put another tag in place of the one configured.
+  if (localOnly && engine.usesCloudModel) {
+    return c.json({ error: "This server's vision model runs in the cloud, so this picture was not given to it.", code: 'cloud-model' }, 501)
   }
 
   try {
@@ -1441,7 +1531,7 @@ app.post('/infer', async (c) => {
     console.error('[infer error]', err)
     return c.json({ error: 'Internal server error' }, 500)
   }
-})
+}
 
 /** Container sniff — JPEG (SOI), PNG, WebP (RIFF….WEBP). */
 function looksLikeImage(bytes: Uint8Array): boolean {
@@ -1471,7 +1561,8 @@ function isDecodeError(err: unknown): boolean {
 }
 
 // ── Phone-side console relay (?debug=remote pages POST here) ─────────────────
-// Keyed on the connection's address. A header the client sets (X-Forwarded-For) is not a key.
+// Keyed on the connection's address, an IPv6 one by its /64 (public_gate.ts budgetKey). A header the client sets
+// (X-Forwarded-For) is not a key.
 const clientLogLimiter = new HitLimiter(60, 60_000)
 // Most entries one POST may carry (the phone relay buffers 50 per flush), and the size at which
 // client-logs.jsonl rotates to client-logs.jsonl.1. Both take an env override. The fixed limits (a 16 KiB
@@ -1490,7 +1581,7 @@ const CLIENT_LOGS_MAX_BYTES = Number(process.env.CLIENT_LOGS_MAX_BYTES ?? '') ||
 app.post('/client-logs', async (c) => {
   const now = Date.now()
   const ip = remoteAddressOf(c.env)
-  if (!clientLogLimiter.allow(ip, now)) return c.json({ error: 'Rate limit exceeded' }, 429)
+  if (!clientLogLimiter.allow(budgetKey(ip), now)) return c.json({ error: 'Rate limit exceeded' }, 429)
 
   // Refused before it is read when declared over the body cap, and cut off there if it arrives without a length.
   const raw = await readTextCapped(c.req.raw, CLIENT_LOG_MAX_BODY_BYTES)
@@ -1549,6 +1640,15 @@ function destinationMatches(c: Context, owner: ScanOwner | null): boolean {
   }
 }
 
+// The field inbox is account-only even on an otherwise open install. The
+// recipient endpoint can read only one explicitly prepared share projection.
+registerObservations(app, {
+  store: new ObservationStore(SCANS_DIR),
+  owner: async c => ownerOf(await headerSessionFor(c, scanAuthCfg)),
+  matches: destinationMatches,
+  allowed: email => signInEnabled(scanAuthCfg) && isAllowedEmail(scanAuthCfg, email),
+})
+
 /** The uploads stored with an Idempotency-Key lately, so that a retry of one is not stored twice. */
 const scanUploads = new ScanUploadReplays()
 await scanUploads.resume(SCANS_DIR)
@@ -1571,10 +1671,18 @@ app.post('/upload-scan', async (c) => {
   // Read before the upload, which can outlast a Portal token of an hour (LOGIN-08).
   const owner = await requestOwner(c)
   if (!destinationMatches(c, owner)) return c.json({ error: 'Return to the original scan account.' }, 403)
-  const form = await readFormDataCapped(c.req.raw, UPLOAD_MAX_SCAN_BYTES)
+  // Read as it arrives, the scan file through the scans folder's tmp/, so a large body never holds this thread while it
+  // is parsed. The same answers as Response.formData() gave (server/scan_upload_form.ts).
+  const form = await readScanUploadForm(c.req.raw, {
+    maxBytes: UPLOAD_MAX_SCAN_BYTES,
+    tmpDir: `${SCANS_DIR}/${INGEST_TMP_DIR}`,
+    fileField: 'file',
+    textFields: ['metadata', ROOM_PLAN_PART],
+    inFlight: ingestsInFlight,
+  })
   if (!form) return c.json({ error: `scan exceeds ${UPLOAD_MAX_SCAN_BYTES} bytes`, maxBytes: UPLOAD_MAX_SCAN_BYTES }, 413)
   const file = form.get('file')
-  if (!file || !(file instanceof File)) {
+  if (!file || typeof file === 'string') {
     console.warn('[server] /upload-scan: Missing file field')
     return c.json({ error: 'Missing file field (expected .glb)' }, 400)
   }
@@ -1608,8 +1716,8 @@ app.post('/upload-scan', async (c) => {
     const roomRaw = form.get(ROOM_PLAN_PART)
     // A repeat of an upload this server stored, whose reply was lost on the way back, gets that upload's reply, and
     // nothing is stored or queued again (server/scan_upload_replay.ts).
-    const { crops, refused: cropsRefused } = await cropsOfForm(form)
-    const replayKey = uploadReplayKey(
+    const { crops, refused: cropsRefused } = await form.crops()
+    const replayKey = await uploadReplayKeyInSlices(
       c.req.header(UPLOAD_KEY_HEADER),
       new Uint8Array(buffer),
       typeof metaRaw === 'string' ? metaRaw : null,
@@ -1690,10 +1798,21 @@ app.post('/upload-scan', async (c) => {
       const sidecar = async (id: string) => {
         const replacing = await scanReplacedByUpload(query)
         if (!replacing || replacing.filename !== target.filename || !storedSidecar) throw new Error('Scan changed during upload')
-        const replacement = mergeReplacementSidecar(replacing.previous, parseJsonObject(storedSidecar) ?? {}, new Date().toISOString())
+        const replacedAt = new Date().toISOString()
+        let replacement = mergeReplacementSidecar(replacing.previous, parseJsonObject(storedSidecar) ?? {}, replacedAt)
         if (replayKey) recordReplacementProof(replacement, id)
+        // No indent, as writeJsonAtomic writes a sidecar.
+        let merged = JSON.stringify(replacement)
+        if (merged.length > MAX_CHECKED_METADATA_CHARS) {
+          // The merge keeps every field of the earlier sidecar that the new copy leaves out, so resends under new names would
+          // grow it without end, and every read of the scan parses it whole. Past the bound the earlier sidecar stays as it
+          // was, its owner and Place with it, and takes only what every resend sets. The scan's bytes are still the new copy's.
+          console.warn(`[scan] Kept the sidecar of ${target.filename} as it was: merged with the copy sent again it would be ${merged.length} characters`)
+          replacement = mergeReplacementSidecar(replacing.previous, {}, replacedAt)
+          if (replayKey) recordReplacementProof(replacement, id)
+          merged = JSON.stringify(replacement)
+        }
         replacementCount = Number(replacement['replacements'])
-        const merged = JSON.stringify(replacement, null, 2)
         storedSidecar = withOwner(merged, ownerFromRecord(replacing.previous) ?? owner) ?? merged
         return storedSidecar
       }
@@ -1728,6 +1847,7 @@ app.post('/upload-scan', async (c) => {
       room: room && 'text' in room ? room.text : null,
     })
     await SCANS.made(filename)
+    await markScansFolderHeld()
     console.log(`[scan] Saved ${filename} (${(buffer.byteLength / 1024).toFixed(0)} KB${crops.size > 0 ? `, ${crops.size} crop(s)` : ''})`)
     if (sanitised) console.log(`[scan] Saved metadata for ${filename}`)
     if (projectTransformRejected) console.warn(`[scan] Set aside the projectTransform of ${filename}: ${projectTransformRejected}`)
@@ -1746,6 +1866,8 @@ app.post('/upload-scan', async (c) => {
       // A scan that brings the AR runtime's floor or wall planes gets its floor plan drawn from them (FLOORPLAN_AUTO=0 stops
       // it). Not awaited either, for the same reason.
       void queueFloorPlanOnUpload(filename, sanitised?.metadata ?? null)
+      // A scan from a phone that said yes to address lookups, with a position and no address, gets named (wave 32).
+      void queueScanAddressOnUpload(filename, sanitised?.metadata ?? null)
     }
     const addedTo = storedSidecar ? scanProjectIdOfText(storedSidecar) : null
     broadcast(
@@ -1896,40 +2018,53 @@ app.get('/scans/:filename/point-cloud.las', async (c) => {
   if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
   const source = asPointCloudSource(c.req.query('source') ?? 'lingbot-map')
   if (!source) return c.json({ error: 'source is lingbot-map or live' }, 400)
-  try {
-    const sidecar = await readScanSidecar(filename)
-    // A video or photo ingest scan has a sidecar and, until a solve writes one, no GLB.
-    const stored = sidecar !== null || await fs.stat(`${SCANS_DIR}/${filename}`).then(() => true, () => false)
-    if (!stored) return c.json({ error: 'Scan not found' }, 404)
-    const result = await scanPointCloudLas({
-      filename,
-      source,
-      scansDir: SCANS_DIR,
-      sessionsDir: SESSIONS_DIR,
-      meta: await readScanMeta(filename, await loadSessionIndex(SESSIONS_DIR)),
-      sidecar,
-    })
-    if (!result.ok) return c.json(result.body, result.status)
-    return new Response(result.bytes, {
-      headers: {
-        'Content-Type': POINT_CLOUD_LAS_MIME,
-        'Content-Disposition': `attachment; filename="${result.downloadName}"`,
-        'X-Content-Type-Options': 'nosniff',
-        ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
-        // Session-guarded once sign-in is on, so no shared cache may keep it. Made afresh each time.
-        'Cache-Control': 'private, no-store',
-      },
-    })
-  } catch (err) {
-    console.error('[point-cloud las error]', err)
-    return c.json({ error: 'Internal server error' }, 500)
-  }
+  // Each one reads the whole cloud and every session record, so it shares the cap the other built downloads keep.
+  return buildTagDownload(c, async () => {
+    try {
+      const sidecar = await readScanSidecar(filename)
+      const glbStored = () => fs.stat(`${SCANS_DIR}/${filename}`).then(() => true, () => false)
+      // A video or photo ingest scan has a sidecar and, until a solve writes one, no GLB.
+      if (sidecar === null && !(await glbStored())) return c.json({ error: 'Scan not found' }, 404)
+      const meta = await readScanMeta(filename, await loadSessionIndex(SESSIONS_DIR))
+      // Frames whose deletion has been asked for are not read (C-01): the file is made as it will be once they are gone.
+      const sessionId = pointCloudLasSessionId(filename, meta)
+      const framesHere = async () => !sessionIsBeingDeleted(sessionId) && await resolveSessionDir(SESSIONS_DIR, sessionId) !== null
+      const hadFrames = await framesHere()
+      const made = (framesGone: (id: string) => boolean) =>
+        scanPointCloudLas({ filename, source, scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, meta, sidecar, framesGone })
+      let result = await made(sessionIsBeingDeleted)
+      // Their deletion began while it was made: what was read from them is not sent. It is made again without them.
+      if (hadFrames && !(await framesHere())) result = await made(() => true)
+      // A deletion answered while the file was being made took the scan: what was read before it is not sent (C-01).
+      if (scanIsBeingDeleted(filename) || (await readScanSidecar(filename) === null && !(await glbStored()))) {
+        return c.json({ error: 'Scan not found' }, 404)
+      }
+      if (!result.ok) return c.json(result.body, result.status)
+      return new Response(result.bytes, {
+        headers: {
+          'Content-Type': POINT_CLOUD_LAS_MIME,
+          'Content-Disposition': `attachment; filename="${result.downloadName}"`,
+          'X-Content-Type-Options': 'nosniff',
+          ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
+          // Session-guarded once sign-in is on, so no shared cache may keep it. Made afresh each time.
+          'Cache-Control': 'private, no-store',
+        },
+      })
+    } catch (err) {
+      console.error('[point-cloud las error]', err)
+      return c.json({ error: 'Internal server error' }, 500)
+    }
+  })
 })
 
-// Bound memory across the on-demand model downloads. Neither route creates a permanent copy.
+// Bound memory across the downloads built on request: the floor plan's review and IFC, the tagged GLB and GeoJSON
+// and the LAS point cloud, two at a time between them. None creates a permanent copy. A refused one is told when to ask
+// again, as the room exports' busy answer is.
 let tagDownloads = 0
 async function buildTagDownload(c: Context, build: () => Promise<Response>) {
-  if (tagDownloads >= 2) return c.json({ error: 'Two model downloads are already being built. Try again shortly.' }, 503)
+  if (tagDownloads >= 2) {
+    return c.json({ error: 'Two model downloads are already being built. Try again shortly.' }, 503, { 'Retry-After': '5' })
+  }
   tagDownloads++
   try {
     return await build()
@@ -1951,15 +2086,26 @@ app.post('/scans/:filename/floor-plan-review', async c => {
   if (!sentAsJson(c.req.raw, text)) return c.json(NOT_JSON_BODY, 415)
   const body = parseJsonObject(text)
   if (!body) return c.json({ error: 'Expected review operations.' }, 400)
-  return buildTagDownload(c, () => floorPlanReview(SCANS_DIR + '/' + filename.slice(0, -4), body))
+  return buildTagDownload(c, async () => unlessScanDeleted(c, filename, await floorPlanReview(SCANS_DIR + '/' + filename.slice(0, -4), body)))
 })
 
 app.get('/scans/:filename/floor-plan.ifc', async (c) => {
   const filename = safeScanName(c.req.param('filename'))
   if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
   if (scanIsBeingDeleted(filename)) return c.json({ error: 'Scan unavailable' }, 404)
-  return buildTagDownload(c, () => floorPlanIfc(SCANS_DIR + '/' + filename.slice(0, -4)))
+  return buildTagDownload(c, async () => unlessScanDeleted(c, filename, await floorPlanIfc(SCANS_DIR + '/' + filename.slice(0, -4))))
 })
+
+/**
+ * What the floor plan's review or IFC build answered, unless the scan's deletion was asked for while it ran (C-01): what it
+ * read before is not sent then. Both builds need the scan's GLB, so a GLB that is gone is a deleted scan.
+ */
+async function unlessScanDeleted(c: Context, filename: string, built: Response): Promise<Response> {
+  const stored = await fs.stat(`${SCANS_DIR}/${filename}`).then(() => true, () => false)
+  if (stored && !scanIsBeingDeleted(filename)) return built
+  await built.body?.cancel()
+  return c.json({ error: 'Scan unavailable' }, 404)
+}
 
 // Session-guarded like the other on-demand downloads. No corresponding Place share route.
 app.get('/scans/:filename/unsplat.zip', async (c) => {
@@ -2030,8 +2176,12 @@ for (const file of Object.keys(ROOM_EXPORTS) as RoomExport[]) {
       let bytes: Uint8Array
       if (format === 'capture' || format === 'estimate') {
         if (format === 'estimate' && !mapEnabled()) return gone()
-        const caller = await requestOwner(c)
         const authorized = async () => {
+          // A link to a photo or even a URL lease for this exact path is not
+          // consent to export the whole walk. Recheck before returning bytes.
+          if (!SESSION_GUARD_ON) return null
+          const caller = ownerOf(await headerSessionFor(c, scanAuthCfg))
+          if (!caller) return null
           const index = await loadSessionIndex(SESSIONS_DIR)
           const record = index.byGlb.get(filename)
           const id = record?.sessionId
@@ -2040,7 +2190,7 @@ for (const file of Object.keys(ROOM_EXPORTS) as RoomExport[]) {
           if (!dir || !(await fs.lstat(dir)).isDirectory()) return null
           // readScanMeta merges the session into the sidecar, hiding a missing reverse link.
           const scan = await readScanSidecar(filename)
-          return scan && canExportCapture(filename, id, record, scan, caller, SESSION_GUARD_ON) ? dir : null
+          return scan && canExportCapture(filename, id, record, scan, caller) ? dir : null
         }
         const dir = await authorized()
         if (!dir) return gone()
@@ -2174,7 +2324,7 @@ if (process.env.SCAN_ASSIST === '1') {
   const readPlaces = () => readRegistry(PROJECTS_FILE)
   registerAssistRoutes(app, {
     scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, worldsDir: WORLDS_DIR, projectWorldSlug, readScanMeta, isDerivedScanFile, readPlaces,
-    beingDeleted: whatOfScanIsBeingDeleted,
+    beingDeleted: whatOfScanIsBeingDeleted, privateAgentMcp: PRIVATE_AGENT_MCP,
   })
 }
 
@@ -2187,6 +2337,10 @@ app.post('/scans/:filename/optimize', async (c) => {
     await fs.stat(`${SCANS_DIR}/${filename}`)
   } catch {
     return c.json({ error: 'Scan not found' }, 404)
+  }
+  // It writes the scan's optimized copies: the scan's owner's to ask for, as a job on it is (POST /worlds/:slug/jobs).
+  if (await madeByAnotherAccount(c, () => scanOwnershipRecord(filename))) {
+    return c.json({ error: 'Only the owner of this scan can start a job on it.' }, 403)
   }
   const job = await enqueueOptimizeScanJob(filename)
   return c.json(job, 202)
@@ -2378,8 +2532,9 @@ async function servedScanArtifact(c: Context, filename: string): Promise<Respons
         ...(entry.mime === 'image/svg+xml' || entry.mime === 'image/vnd.dxf' ? FLOOR_PLAN_SVG_HEADERS : {}),
       },
     })
-  } catch {
-    return c.json({ error: 'Splat artifact not found' }, 404)
+  } catch (error) {
+    const parent = filename.slice(0, -entry.suffix.length) + '.glb'
+    return missingArtifact(error, c.req.query('optional'), filename, `${SCANS_DIR}/${parent}`, 'Splat artifact not found')
   }
 }
 
@@ -2491,6 +2646,8 @@ function scanDeletionDeps(
  */
 function deleteScanAndReplaced(filename: string, deps: ScanDeletionDeps = scanDeletionDeps()): Promise<ScanDeleteReply> {
   return scanReplacements.exclusive(filename, async () => {
+    // Before any of its files goes: a try that stops after them is finished when asked again (markScansFolderHeld).
+    if (await fs.lstat(`${SCANS_DIR}/${filename}`).then(() => true, () => false)) await markScansFolderHeld()
     const reply = await deleteScan(filename, deps)
     if (reply.status !== 400 && reply.status !== 500) await scanReplacements.forgetHeld(filename)
     if (reply.status === 200) await scanUploads.forget(filename)
@@ -2511,8 +2668,9 @@ function sessionDeletionJobs(
 
 // DELETE /scans/:filename answers 200, 202 (a job was still working on the scan: it was asked to stop, and the deletion
 // finishes as soon as it has ended), 404 (nothing of it is here), 500 or 503 (the scan is not found, and the scans folder
-// cannot tell that it is gone). Never 409 for a running job (C-01). Before any of them, 401 or 403 for a caller that is not
-// an editor of the scan's world (scanWorldsDenial).
+// cannot tell that it is gone, or holds no scan and never has while a world still lists this one). Never 409 for a running
+// job (C-01).
+// Before any of them, 401 or 403 for a caller that is not an editor of the scan's world (scanWorldsDenial).
 // A scan an upload replaced in the last few minutes (server/world/scan_replace.ts) gets its earlier copy back instead: the
 // Quest app takes back a resave whose finalize failed by deleting "the new copy". The scan is not gone then, so the answer
 // is 409 with `restored`: the withdrawal contract's `reply.restored`, neither gone (`status`: 200, 404) nor taken on
@@ -2533,8 +2691,9 @@ app.delete('/scans/:filename', async (c) => {
     : await worldsDenial(c, await worldsListingScan(filename))
   if (denied) return denied
   // A 404, and a 200 that removed nothing of the scan itself, tell the app that it is deleted. So with neither its GLB nor
-  // its sidecar here, the folder has to be able to tell (openScansDir). Asked before anything, a world's row too, is touched.
-  const why = held.includes(true) ? null : await SCANS.whyCannotTell(filename)
+  // its sidecar here, the folder has to be able to tell (openScansDir) and must not look stale (whyScansFolderLooksStale).
+  // Asked before anything, a world's row too, is touched.
+  const why = held.includes(true) ? null : await SCANS.whyCannotTell(filename) ?? await whyScansFolderLooksStale(filename)
   if (why !== null) {
     console.error(`[scan delete] ${escapeControlChars(filename)} is answered 503, not as deleted: ${why}`)
     return c.json({ error: 'The server cannot read this scan at the moment. Try again later.' }, 503)
@@ -2594,12 +2753,16 @@ app.delete('/scans', async (c) => {
   // This answers that everything is deleted: not from a folder that cannot tell what it should hold. A sessions folder
   // directly in such a scans folder has only to be there, the one from the start: it may count as new just because nothing
   // was ever streamed to it (an install that only uploads). One set apart (SESSIONS_DIR) may be on a disk that was away.
+  // Nor from a scans folder that holds no scan and never has while a world still lists one (whyScansFolderLooksStale).
   const inScans = dirname(resolve(SESSIONS_DIR)) === resolve(SCANS_DIR)
   const why = await SCANS.whyCannotTell() ?? await (inScans ? SESSIONS.whyNotThere() : SESSIONS.whyCannotTell())
+    ?? (names.length === 0 ? await whyScansFolderLooksStale() : null)
   if (why !== null) {
-    console.error(`[scans clear] answered 503, and nothing was deleted: ${why}`)
+    console.error(`[scans clear] answered 503 and deleted nothing: ${why}`)
     return c.json({ error: 'The server cannot read its scans and camera frames at the moment, so nothing was deleted. Try again later.' }, 503)
   }
+  // Before any scan goes, as for one scan: a try that stops after the files is finished when asked again.
+  if (names.length > 0) await markScansFolderHeld()
   const reply = await deleteAllScans({
     scansDir: SCANS_DIR,
     sessionsDir: SESSIONS_DIR,
@@ -2664,6 +2827,8 @@ async function sessionUnread(
   return c.json({ error: 'The server cannot read this session at the moment. Try again later.' }, 503)
 }
 
+/** The queue records a refused frame as failed without a word, so why is logged here, once. */
+let questCloudRefusalLogged = false
 // Only enable on servers whose configured recognition Hubs may process Quest photographs.
 // This client identifies itself at finalize; no photo leaves the server before registration.
 const questEnrichment = process.env.SCAN_QUEST_ENRICH === '1' && engine.mode === 'ollama'
@@ -2676,7 +2841,13 @@ const questEnrichment = process.env.SCAN_QUEST_ENRICH === '1' && engine.mode ===
         return modelLoaded ? recognition.backgroundAvailable : 0
       },
       infer(bytes) {
-        if (/(?:^|[-:])cloud$/i.test(engine.modelId)) throw new Error('Quest frames require a local vision model')
+        if (engine.usesCloudModel) {
+          if (!questCloudRefusalLogged) {
+            console.warn("[quest] Saved frames are not recognised: this server's vision model is an Ollama cloud or remote one, or OLLAMA_HOST is ollama.com")
+            questCloudRefusalLogged = true
+          }
+          throw new Error('Quest frames require a local vision model')
+        }
         return recognition.inferBackground(bytes)
       },
     }, process.env.SCAN_QUEST_ENRICH_MAX_FRAMES)
@@ -2864,28 +3035,69 @@ app.delete('/sessions/:id', async (c) => {
 })
 
 
-/** Every world on disk, for a check that has to find which of them a token opens. */
-async function worldsOnDisk(): Promise<WorldProject[]> {
-  const worlds: WorldProject[] = []
+/**
+ * The worlds whose file holds a token, for a check that has to find which of them a token opens (keyframeDenial). Each
+ * file's tokens are kept with the file's stat and read again only once it changed, so a token no world holds is refused
+ * without reading a world file (server/world/world_token_index.ts).
+ */
+const worldTokenIndex = createWorldTokenIndex({ worldsDir: WORLDS_DIR })
+
+/**
+ * Whether the scan whose sidecar is `sidecar` is filed under the Place of `world` (for a world that is no Place's, under
+ * none). A world's file can still list a scan since filed under another Place: the default world keeps every scan it
+ * lists (`belongsToWorldProject` given the listing). A Place's world keeps one until its next read hands it over. The
+ * rule the agent's reads keep (server/agent_mcp/place_source.ts), so such a row opens none of the scan's files or photos.
+ */
+function filedUnderWorldPlace(world: WorldProject, sidecar: Record<string, unknown> | null): boolean {
+  return belongsToWorldProject(world.projectId ?? null, scanProjectId(sidecar ?? {}))
+}
+
+/**
+ * filedUnderWorldPlace for the scan `filename` (a plain file name), by its own sidecar. A sidecar that is there but cannot
+ * be read or is not an object says nothing of where the scan is filed (ownershipRecord), so the scan is filed nowhere, as
+ * the world export refuses it (exportSourceRevision): read as no Place's, it would open a scan filed into a Place to the
+ * default world's link. Only a scan with no sidecar at all is one no Place has taken.
+ */
+async function scanFiledUnderWorldPlace(world: WorldProject, filename: string): Promise<boolean> {
   try {
-    for (const entry of await fs.readdir(WORLDS_DIR, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith('.json')) continue
-      try {
-        const world = JSON.parse(await fs.readFile(`${WORLDS_DIR}/${entry.name}`, 'utf8')) as WorldProject
-        if (Array.isArray(world.scans)) worlds.push(world)
-      } catch { /* one broken world */ }
-    }
-  } catch { /* no worlds directory yet */ }
-  return worlds
+    return filedUnderWorldPlace(world, await ownershipRecord(scanMetaPath(filename)))
+  } catch (error) {
+    if (error instanceof OwnershipUnavailable) return false
+    throw error
+  }
+}
+
+/** scanFiledUnderWorldPlace for one of the world's rows. A row whose file name holds a path is filed nowhere. */
+async function rowFiledUnderWorldPlace(world: WorldProject, row: ScanManifest): Promise<boolean> {
+  const name = typeof row?.filename === 'string' ? safeScanName(row.filename) : null
+  return name !== null && await scanFiledUnderWorldPlace(world, name)
+}
+
+/**
+ * Whether a request reads a scan's photos with a world's token rather than a session: the session guard is on and the
+ * request holds no Companion session, which keyframeDenial asks first. Such a caller opens a scan's photos only through
+ * the world the scan is filed under, so the world routes that name them (the frames, the inventory and the summary) answer
+ * it for those scans alone. The default world keeps listing a scan since filed into a Place: that Place's link opens it.
+ */
+async function readsPhotosByWorldToken(c: Context): Promise<boolean> {
+  return SESSION_GUARD_ON && !(await scanSessionFor(c, scanAuthCfg))
+}
+
+/** `world` with only the rows a caller that reads photos by a world's token may read the scan data of (readsPhotosByWorldToken). */
+async function worldForPhotoReader(c: Context, world: WorldProject): Promise<WorldProject> {
+  if (!(await readsPhotosByWorldToken(c))) return world
+  const filed = await Promise.all(world.scans.map((row) => rowFiledUnderWorldPlace(world, row)))
+  return { ...world, scans: world.scans.filter((_, index) => filed[index]) }
 }
 
 /**
  * Who may see a session's keyframes (wave 25, ticket 0009). On an open install, anyone, as every world read there.
  * Otherwise a Companion session (the session guard's rule for every /sessions route), or a viewer token, or better, of a
- * Place that lists a scan of this session: the photos `GET /worlds/:slug/frames` and `/inventory` name are readable
- * with the token those routes took. A token of another Place is a 403. A token no Place knows is no credential, so it is
- * the guard's 401. The guard lets the request through to here (isKeyframeFetch) so that this check, not the guard's,
- * decides.
+ * Place that lists a scan of this session filed under that Place: the photos `GET /worlds/:slug/frames` and `/inventory`
+ * name are readable with the token those routes took. A token of another Place is a 403. An agent's key, scoped or legacy,
+ * opens no world route (activeMemberForToken), so it is no credential here and gets the guard's 401. A token no Place knows
+ * gets that 401 without reading a world file. The guard lets the request through to here (isKeyframeFetch) so that this check,
+ * not the guard's, decides.
  */
 async function keyframeDenial(c: Context, sessionId: string): Promise<Response | null> {
   // Keyframes are behind a credential where the session guard is (SESSION_GUARD_ON). With WORLD_STRICT_AUTH=1 alone the
@@ -2895,14 +3107,13 @@ async function keyframeDenial(c: Context, sessionId: string): Promise<Response |
   if (await scanSessionFor(c, scanAuthCfg)) return null
   const tokens = worldRequestTokens(c.req.query('token'), c.req.header('authorization'))
   let known = false
-  if (tokens.length > 0) {
-    for (const world of await worldsOnDisk()) {
-      // Member tokens only: a session was checked above.
-      const caller = await worldCallerFor(world, tokens, async () => false)
-      if (!caller.member) continue
-      known = true
-      if (await listsScanOfWalk(world, sessionId) && !worldRoleDenial(caller, 'viewer', { strict: true })) return null
-    }
+  for (const world of await worldTokenIndex.worldsHolding(tokens)) {
+    // Member tokens only: a session was checked above. An agent's key is none (activeMemberForToken), so it is the 401.
+    const caller = await worldCallerFor(world, tokens, async () => false)
+    if (!caller.member) continue
+    known = true
+    if (worldRoleDenial(caller, 'viewer', { strict: true })) continue
+    if (await listsScanOfWalk(world, sessionId)) return null
   }
   return known
     ? c.json({ error: 'This key does not open a Place this photo belongs to.' }, 403)
@@ -2910,10 +3121,12 @@ async function keyframeDenial(c: Context, sessionId: string): Promise<Response |
 }
 
 /**
- * Whether `world`, as its file holds it, lists a scan of walk `sessionId`: a row that names the walk, of a scan whose own
- * sidecar does not record another account than the walk's (scan_owner.ts isAnotherAccountsWalk). Read from the file,
- * which a world's next read brings up to date (refreshWorldScans, readScanMeta): until then a row written before uploads
- * and finalize were checked may still name another account's walk for a scan.
+ * Whether `world`, as its file holds it, lists a scan of walk `sessionId` whose photos its token opens: a row that names
+ * the walk, of a scan whose own sidecar files it under the world's Place (filedUnderWorldPlace) and does not record another
+ * account than the walk's (scan_owner.ts isAnotherAccountsWalk). Each row's sidecar is read once, for both. One that is
+ * there but cannot be read throws (ownershipRecord), so the answer is 503, not a photo. Read from the file, which a
+ * world's next read brings up to date (refreshWorldScans, readScanMeta): until then a row written before uploads and
+ * finalize were checked may still name another account's walk for a scan.
  */
 async function listsScanOfWalk(world: WorldProject, sessionId: string): Promise<boolean> {
   const rows = world.scans.filter((scan) => scan?.sessionId === sessionId)
@@ -2921,7 +3134,9 @@ async function listsScanOfWalk(world: WorldProject, sessionId: string): Promise<
   const walk = await sessionRecordOf(sessionId)
   for (const row of rows) {
     const name = typeof row.filename === 'string' ? safeScanName(row.filename) : null
-    if (name && !isAnotherAccountsWalk(await ownershipRecord(scanMetaPath(name)), walk)) return true
+    if (!name) continue
+    const sidecar = await ownershipRecord(scanMetaPath(name))
+    if (filedUnderWorldPlace(world, sidecar) && !isAnotherAccountsWalk(sidecar, walk)) return true
   }
   return false
 }
@@ -3142,8 +3357,8 @@ app.get('/sessions/:id/:artifact{(?:(?:grounded|megadetector)-sam2\\.json|lingbo
     return new Response(body, {
       headers: { 'Content-Type': mime, 'Cache-Control': 'private, max-age=300' },
     })
-  } catch {
-    return c.json({ error: 'Artifact not found' }, 404)
+  } catch (error) {
+    return missingArtifact(error, c.req.query('optional'), artifact, `${dir}/session.json`, 'Artifact not found')
   }
 })
 
@@ -3691,7 +3906,8 @@ const ingestSlots = createIngestSlots(INGEST_MAX_CONCURRENT)
 app.use('/ingest-video', ingestSlotGuard(ingestSlots))
 app.use('/ingest-photos', ingestSlotGuard(ingestSlots))
 
-// The names in the scans folder's tmp/ of the uploads being taken now: delete-all leaves those (server/scan_deletion.ts).
+// The names in the scans folder's tmp/ of the uploads being taken now, the ingests' and /upload-scan's: delete-all
+// leaves those (server/scan_deletion.ts).
 const ingestsInFlight = new Set<string>()
 const ingestInFlight = (name: string): boolean => [...ingestsInFlight].some((stem) => name === stem || name.startsWith(`${stem}.`))
 
@@ -4446,6 +4662,13 @@ app.post('/takes/:takeId/sync', async (c) => {
   // A member whose frames are being deleted is neither counted nor written to, as GET /takes/:takeId does not list it.
   const memberIds = (index.byTakeId.get(takeId) ?? []).filter((id) => !sessionIsBeingDeleted(id))
   if (memberIds.length === 0) return c.json({ error: 'Take has no member sessions' }, 404)
+  // A member reports its own offset: the walk it is written to is its owner's to time, as its frames and readings are. With
+  // sign-in on, a report for another account's walk is refused before anything is written (madeByAnotherAccount). The
+  // walk asked about is the one the loop below writes the report to: the last member with the reporting clientId.
+  const reporter = memberIds.findLast((id) => asString(index.bySessionId.get(id)?.['clientId']) === body.clientId)
+  if (reporter && await madeByAnotherAccount(c, () => sessionRecordOf(reporter))) {
+    return c.json({ error: 'Only the owner of this walk can report its clock offset.' }, 403)
+  }
 
   const measuredAt = new Date().toISOString()
 
@@ -4518,6 +4741,7 @@ registerScanLocationsRoute(app, {
   },
   readSidecar: readScanSidecar,
   worlds: () => worldsForScanLocations(),
+  places: () => loadProjects(),
 })
 
 // ── GET /project-locations — one map marker per saved project ───────────────
@@ -4946,9 +5170,32 @@ function registerSessionScan(
   return manifest
 }
 
-function createWorldMembers(): WorldMember[] {
+// A signed-in account receives only its own share links, up to the role it holds without a URL token.
+// Never turn a borrowed owner link into permanent owner authority for another account.
+async function worldWithLinks(world: WorldProject, caller: WorldCaller): Promise<WorldProject> {
+  const account = caller.accountOwner
+  if (!account || !caller.account) return world
+  const roles = shareableRoles({ ...caller, member: null }, true)
+  const missing = (w: WorldProject) => {
+    const active = linkTokensByRole(w, account)
+    return roles.filter(role => !active.has(role))
+  }
+  if (!missing(world).length) return world
+  return withWorldLock(world.shareSlug, async () => {
+    const current = await readWorldUnlocked(world.shareSlug, false)
+    const needed = missing(current)
+    if (needed.length) {
+      current.members.push(...createWorldMembers(account).filter(m => needed.includes(m.role)))
+      await writeWorldUnlocked(current)
+    }
+    return current
+  })
+}
+
+function createWorldMembers(account?: ScanOwner): WorldMember[] {
   const now = new Date().toISOString()
   return (['owner', 'editor', 'commenter', 'viewer', 'scanner'] as const).map((role) => ({
+    ...(account ? { createdBy: account, accountLink: true as const } : {}),
     memberId: `${role}-${crypto.randomUUID()}`,
     role,
     token: `${role}-${crypto.randomUUID()}`,
@@ -4968,7 +5215,8 @@ function createWorldMembers(): WorldMember[] {
 async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
   const tmp = `${path}.${crypto.randomUUID()}.tmp`
   try {
-    await fs.writeFile(tmp, JSON.stringify(value, null, 2))
+    // No indent: a sidecar holds what a phone sent, and an indent grows with its nesting (sanitiseUploadMetadata's `printed`).
+    await fs.writeFile(tmp, JSON.stringify(value))
     await fs.rename(tmp, path)
   } catch (err) {
     await fs.rm(tmp).catch(() => {})
@@ -5039,7 +5287,7 @@ async function synthesizeWorld(slug: string, projectId: string | null = null): P
     scans: [],
     things: [],
     thingObservations: [],
-    members: createWorldMembers(),
+    members: signInEnabled(scanAuthCfg) ? [] : createWorldMembers(),
     comments: [],
     jobs: [],
     editPatches: [],
@@ -5253,6 +5501,17 @@ class WorldNotFoundError extends Error {
   constructor() {
     super('World not found')
     this.name = 'WorldNotFoundError'
+  }
+}
+
+/**
+ * POST /worlds/:slug/jobs asked for a new job in a world that already holds `JOB_REQUEST_MAX_WAITING` waiting ones.
+ * Thrown inside `updateWorld`, so the world file is not written. app.onError answers 503 with Retry-After.
+ */
+class JobQueueFullError extends Error {
+  constructor() {
+    super('Too many jobs are waiting in this world')
+    this.name = 'JobQueueFullError'
   }
 }
 
@@ -5782,10 +6041,13 @@ function shareLinks(
   c: ForwardedRequestLike,
   world: WorldProject,
   roles: readonly MemberRole[],
+  caller: WorldCaller,
 ): Partial<Record<MemberRole, string>> {
   const base = clientBaseUrl(c)
   // Each role's share link, never an agent key (server/world/world_members.ts).
-  const byRole = linkTokensByRole(world)
+  const byRole = linkTokensByRole(world, creatorFor(caller))
+  // An editor arriving via an explicit owner invitation already holds that exact link.
+  if (caller.member?.role === 'owner' && !byRole.has('owner')) byRole.set('owner', caller.member.token)
   const links: Partial<Record<MemberRole, string>> = {}
   for (const role of roles) {
     // A role with no link in force, such as one whose link answers to an account that has left, gets none: a link with an
@@ -5809,6 +6071,38 @@ function companionSessionIn(authorization: string | undefined): (token: string) 
   return async (token) => token === bearer && (await bearerClaimsFor(token, scanAuthCfg)) !== null
 }
 
+/**
+ * The world routes that read a credential of their own before anything else, and answer a Place that does not exist as
+ * they answer one the caller may not open: the assist reads (server/assist/assist_routes.ts) and the compute grants
+ * (server/world/reconstruction_grants.ts). The gate below passes them on as they are.
+ */
+const OWN_CREDENTIAL_WORLD_ROUTE = /^\/worlds\/[^/]+\/(?:assist(?:\/|$)|compute\/)/
+
+/**
+ * The gate in front of one world's routes while the session guard is on (sign-in, or SCAN_REQUIRE_AUTH=1). They take that
+ * world's token in place of a session, so a link works with no account. A request with neither is answered here, before
+ * the route looks for the world, so the answer is the same whether a world of that name exists or not:
+ *   - a Companion session, or a URL token the guard takes, goes on to the route, which gives the account its role;
+ *   - a request with no token gets the guard's 401 (`NEEDS_SESSION`), on every route;
+ *   - a token that is none of the world's members gets the 403 the routes give such a token, on every route;
+ *   - a token of one of its members goes on to the route, which checks its role and whether it was revoked.
+ * A request with no token still makes the lookup the routes make first, so the server's own worlds (`default`, a Place's
+ * `project-<id>`) are built on their first read as before. With SCAN_REQUIRE_AUTH=1 and sign-in off no session can be made,
+ * and their links are read from the world's file.
+ */
+async function worldRouteGate(c: Context, next: () => Promise<void>): Promise<Response | void> {
+  if (OWN_CREDENTIAL_WORLD_ROUTE.test(c.req.path) || await scanSessionFor(c, scanAuthCfg)) return await next()
+  const slug = safeSlug(c.req.param('slug'))
+  const tokens = worldRequestTokens(c.req.query('token'), c.req.header('authorization'))
+  if (tokens.length === 0) {
+    // Whatever the lookup finds, or fails on, the answer is the same.
+    await findWorld(slug).catch(() => null)
+    return c.json(NEEDS_SESSION, 401)
+  }
+  if (await worldTokenIndex.holds(slug, tokens)) return await next()
+  return c.json(INVALID_WORLD_TOKEN, 403)
+}
+
 type WorldRequest = {
   json: (body: unknown, status?: number) => Response
   req: { query: (name: string) => string | undefined; header: (name: string) => string | undefined }
@@ -5822,6 +6116,11 @@ type WorldRequest = {
  *
  * `requireToken` asks for a member token on every install, whatever WORLD_STRICT_AUTH says: a caller with none is a 401 on an
  * open install too. Only the owner's routes of a Place's visual maps pass it (server/vps/vps_map_routes.ts, ADR 0018).
+ *
+ * On an open install an app's Companion Account token, as Bearer, counts as no token. The app sends it with every request to
+ * a server its Portal sign-in found, for the login a Companion Hub puts in front of that server
+ * (docs/operations/COMPANION_HUB.md, "How the apps reach Scan on a Hub"). It names no member, and with sign-in off it cannot
+ * be checked. It gives nothing: the request without it would be let in as well.
  */
 async function worldAccess(
   c: WorldRequest,
@@ -5829,7 +6128,9 @@ async function worldAccess(
   minimumRole: MemberRole,
   opts: { allowAnonymous?: boolean; requireToken?: boolean } = {},
 ): Promise<{ caller: WorldCaller; denied: Response | null }> {
-  const authorization = c.req.header('authorization')
+  const strict = opts.requireToken === true || WORLD_STRICT_AUTH
+  const sent = c.req.header('authorization')
+  const authorization = !strict && saysScanAppToken(worldRequestTokens(null, sent)[0], scanAuthCfg) ? undefined : sent
   const seen = await worldCallerFor(world, worldRequestTokens(c.req.query('token'), authorization), companionSessionIn(authorization))
   // A signed-in account holds a role here (SSO-01), and a valid one beside a stale link is not a refusal. The owner's routes
   // of a Place's visual maps ask for a member token and for nothing else, so they read no account.
@@ -5837,7 +6138,6 @@ async function worldAccess(
   const caller: WorldCaller = account
     ? { ...seen, invalid: false, account: account.role, accountId: account.id, accountOwner: account.owner }
     : seen
-  const strict = opts.requireToken === true || WORLD_STRICT_AUTH
   // With sign-in on, a route's open read needs the world's token or an account too: `account` above is how this request's
   // session was read, so one with neither holds no role here.
   const denial = worldRoleDenial(caller, minimumRole, { allowAnonymous: opts.allowAnonymous, strict, signIn: signInEnabled(scanAuthCfg) })
@@ -6046,8 +6346,9 @@ async function storedWorldMembers(slug: string): Promise<WorldProject['members']
  * link) is a 403 with strict world auth on, which sign-in turns on. On an install without it, it counts as no token here, as
  * the request without it would be let in: the editor sends its page's link with every request, so an editor that opened one
  * Place's link and acts on another, a merge or a move between Places, is not refused for the link it holds. The `/worlds/<slug>`
- * routes still refuse such a token (`worldAccess`). A world whose members cannot be read (no file, or one that is not a world)
- * lets in no member token: only an account, or the open install's request, whose roles do not come from the world.
+ * routes still refuse such a token, all but an app's Portal token (`worldAccess`). A world whose members cannot be read (no
+ * file, or one that is not a world) lets in no member token: only an account, or the open install's request, whose roles do
+ * not come from the world.
  */
 async function worldEditorDenial(c: WorldRequest, slug: string | null): Promise<Response | null> {
   const members = slug === null ? [] : await storedWorldMembers(slug)
@@ -6078,6 +6379,46 @@ async function placeWorldsOrUnknown(projectId: string): Promise<Array<string | n
  * cannot be read is asked about as a world with no members (null), since it may list the scan.
  */
 async function worldsListingScan(filename: string): Promise<Array<string | null>> {
+  return await worldsWithRow((row) => row.filename === filename)
+}
+
+/**
+ * world_prune.ts's `empty-listing` rule, for a deletion that finds no file of what it deletes: a scans folder that holds no
+ * scan and never has (markScansFolderHeld) while a world still lists one with a file of its own (isFileBackedScan) is read
+ * as the stale side, as a world refresh reads it. Nothing is answered as deleted then. A container started on another, empty
+ * volume (a mistyped volume name) has that folder at start, so openScansDir takes it as one that can tell. An install that
+ * has never stored a scan lists none. A walk with only its camera frames has no file. Neither sees a change, nor does a
+ * folder that has held a scan, where a deletion that stopped after the files is asked again. Null when the deletion may go
+ * on; otherwise why not, for the log. `filename` is the scan asked about; left out, any scan.
+ */
+async function whyScansFolderLooksStale(filename?: string): Promise<string | null> {
+  if ((await storedScanNames()).length > 0 || await scansFolderHasHeldAScan()) return null
+  const listing = await worldsWithRow((row) => (filename === undefined || row.filename === filename) && isFileBackedScan(row))
+  if (listing.length === 0) return null
+  const what = filename === undefined ? 'one' : 'it'
+  return `the scans folder holds no scan while a world still lists ${what}: check SCANS_DIR and what is mounted there`
+}
+
+/**
+ * Marks the scans folder as one that has held a stored scan, so this install's own and not an empty volume a container was
+ * started on by mistake (whyScansFolderLooksStale). Written at start when a scan is there, when an upload is stored and
+ * before a deletion takes a scan out. Kept from then on: a deletion leaves it, so one that stopped after a scan's files is
+ * finished when asked again, also after a restart. One that cannot be written is tried again the next time.
+ */
+async function markScansFolderHeld(): Promise<void> {
+  await fs.writeFile(`${SCANS_DIR}/${SCANS_HELD_MARK}`, '').catch(() => undefined)
+}
+
+/** Whether the scans folder has the mark markScansFolderHeld writes. One that cannot be looked for counts as not there. */
+async function scansFolderHasHeldAScan(): Promise<boolean> {
+  return await fs.lstat(`${SCANS_DIR}/${SCANS_HELD_MARK}`).then(() => true, () => false)
+}
+
+/** A row of a world file as it is read, before anything says what it holds. */
+type StoredWorldRow = { filename?: unknown; sessionId?: unknown }
+
+/** worldsListingScan for any row `matches`. */
+async function worldsWithRow(matches: (row: StoredWorldRow) => boolean): Promise<Array<string | null>> {
   let names: string[]
   try {
     names = (await fs.readdir(WORLDS_DIR, { withFileTypes: true }))
@@ -6091,7 +6432,7 @@ async function worldsListingScan(filename: string): Promise<Array<string | null>
     try {
       const stored: unknown = JSON.parse(await fs.readFile(`${WORLDS_DIR}/${name}`, 'utf8'))
       const rows = stored && typeof stored === 'object' ? (stored as { scans?: unknown }).scans : undefined
-      if (Array.isArray(rows) && rows.some((row) => (row as { filename?: unknown } | null)?.filename === filename)) {
+      if (Array.isArray(rows) && rows.some((row) => !!row && typeof row === 'object' && matches(row as StoredWorldRow))) {
         slugs.push(name.slice(0, -'.json'.length))
       }
     } catch (error) {
@@ -6125,21 +6466,27 @@ async function scanWorldsDenial(c: WorldRequest, filenames: readonly string[]): 
 }
 
 /**
+ * The actions POST /process-scan answers, each with the placeholder job it is recorded as (src/shared/placeholder-jobs.ts),
+ * or null for one that queues nothing. The route refuses any other action before it reads or stores anything.
+ */
+const PROCESS_SCAN_ACTIONS: ReadonlyMap<string, WorldJobType | null> = new Map([
+  ['object-count', 'semantic-pass'],
+  ['scene-description', 'semantic-pass'],
+  ['floor-plan', 'extract-layers'],
+  ['mesh-cleanup', 'merge-points'],
+  // room-segment queues nothing. It used to queue align-scan, a placeholder then; align-scan now queues an alignment
+  // check for every unplaced scan of the Place (server/register/align_scan.ts), which room segmentation never asked for.
+  ['room-segment', null],
+])
+
+/**
  * Legacy shim (FN-110): POST /process-scan's actions predate the WorldJob system, and each is recorded as the
  * placeholder job that stands for it (src/shared/placeholder-jobs.ts). Filed in the scan's own world, its Place's
  * when it has one (F-30): a scan in a Place is not in the default world, so a job filed there failed with
  * "requires a selected scan".
  */
 async function enqueueLegacyProcessJob(action: string, filename: string): Promise<string | null> {
-  const mapping: Record<string, WorldJobType> = {
-    'object-count': 'semantic-pass',
-    'scene-description': 'semantic-pass',
-    'floor-plan': 'extract-layers',
-    'mesh-cleanup': 'merge-points',
-    // 'room-segment' queues nothing. It used to queue align-scan, a placeholder then; align-scan now queues an alignment
-    // check for every unplaced scan of the Place (server/register/align_scan.ts), which room segmentation never asked for.
-  }
-  const type = mapping[action]
+  const type = PROCESS_SCAN_ACTIONS.get(action)
   if (!type) return null
   const place = await worldOfStoredScan(filename)
   // The refresh inside loadProjectWorld is what adds a new scan to its Place's world (as queuePlaceRegisterOnJoin does).
@@ -6178,10 +6525,13 @@ async function enqueueOptimizeScanJob(filename: string): Promise<WorldJob> {
  * A scan has just been uploaded into a Place: when the Place already has another calibrated scan, queue a place-register
  * job for it (server/register/place_register.ts). The upload route has already answered by the time this settles, and a
  * failure here is logged and nothing more: the proposal is a convenience, and the editor can queue the same job by hand.
+ * Metadata too long to read (MAX_CHECKED_METADATA_CHARS) is not read here either: the parse would hold the server's one
+ * thread, and sanitiseUploadMetadata stored the scan with a sidecar that names no Place.
  */
 async function queuePlaceRegisterOnJoin(filename: string, metaRaw: string | null): Promise<void> {
+  if (metaRaw === null || metaRaw.length > MAX_CHECKED_METADATA_CHARS) return
   try {
-    const projectId = metaRaw ? scanProjectId(JSON.parse(metaRaw) as Record<string, unknown>) : null
+    const projectId = scanProjectIdOfText(metaRaw)
     // A Place the registry knows. An upload names any projectId it likes, and this must not create a world for one that does not exist.
     if (!projectId || !(await loadProjects()).some((project) => project.projectId === projectId)) return
     // The refresh inside loadProjectWorld is what adds the new scan to the Place's world.
@@ -6216,6 +6566,44 @@ async function queueFloorPlanOnUpload(filename: string, metaText: string | null)
     else console.warn(`[floor-plan] ${filename} is in no world yet, so its floor plan was not queued`)
   } catch (err) {
     console.warn(`[floor-plan] could not queue the floor plan of ${filename}:`, err)
+  }
+}
+
+/**
+ * A scan has just been uploaded by a phone that said yes to address lookups (`geoAddressLookup: true` in its sidecar),
+ * with a GPS position and no address: queue its scan-address job (server/gis/scan_address.ts). Filed in the scan's own
+ * world, as queueFloorPlanOnUpload files its job. A scan not in its world yet is looked for again (queueWhenListed). A
+ * failure is logged and nothing more: the jobs API queues the same job.
+ */
+async function queueScanAddressOnUpload(filename: string, metaText: string | null): Promise<void> {
+  if (metaText === null || metaText.length > MAX_CHECKED_METADATA_CHARS) return
+  let meta: Record<string, unknown>
+  try {
+    const parsed: unknown = JSON.parse(metaText)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+    meta = parsed as Record<string, unknown>
+  } catch {
+    return
+  }
+  if (meta['geoAddressLookup'] !== true || asString(meta['geoAddress']) !== null) return
+  if (asNumber(meta['geoLat']) === null || asNumber(meta['geoLng']) === null) return
+  try {
+    const result = await queueWhenListed(async () => {
+      if (scanIsBeingDeleted(filename)) return 'gone'
+      const place = await worldOfStoredScan(filename)
+      // The refresh inside loadProjectWorld is what adds the new scan to its Place's world (as queuePlaceRegisterOnJoin does).
+      if (place.projectId) await loadProjectWorld(place.projectId)
+      const { world, value: job } = await updateWorld(place.slug, (world) => {
+        const scan = world.scans.find((candidate) => candidate.filename === filename)
+        return scan ? createWorldJob(world, 'scan-address', scan.scanId, { source: 'upload' }) : null
+      })
+      if (!job) return 'not-listed'
+      await completeJobSoon(world.shareSlug, job.jobId)
+      return 'queued'
+    })
+    if (result === 'not-listed') console.warn(`[scan-address] ${filename} is in no world yet, so its address was not queued`)
+  } catch (err) {
+    console.warn(`[scan-address] could not queue the address of ${filename}:`, err)
   }
 }
 
@@ -6366,6 +6754,8 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
                 ? 'sensenova-vision'
               : job.type === 'memory-push'
                 ? 'companion-memory'
+              : job.type === 'scan-address'
+                ? 'address-lookup'
                 : job.type === 'place-register'
                   ? 'scan-match'
                   : job.type === 'floor-plan'
@@ -6509,7 +6899,12 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
     }
 
     if (job.type === 'place-register') {
-      await _runPlaceRegisterJob(slug, jobId)
+      await _runPlaceRegisterJob(slug, jobId, signal)
+      return
+    }
+
+    if (job.type === 'scan-address') {
+      await _runScanAddressJob(slug, jobId, signal)
       return
     }
 
@@ -6783,6 +7178,9 @@ async function exportSourceRevision(world: WorldProject, includeLayers: boolean)
     world.patchRevision, world.things, world.thingObservations, includeLayers,
     world.jobs.filter(j => j.type === 'sensenova-vision' && j.status === 'completed').map(j => j.jobId),
   ]))
+  // Each scan's node is named as the scan goes by (exportScanName), which can be its room's name: renaming the room
+  // makes a built export stale, as renaming the scan does.
+  const areas = world.projectId ? await placeAreasOf(world.projectId) : null
   for (const scan of world.scans) {
     if (!safeScanName(scan.filename) || !scan.filename.endsWith('.glb') || whatOfScanIsBeingDeleted(scan)) return null
     const base = SCANS_DIR + '/' + scan.filename.slice(0, -4)
@@ -6798,8 +7196,11 @@ async function exportSourceRevision(world: WorldProject, includeLayers: boolean)
     const stamps = await Promise.all(files.map(exportFileStamp))
     const meta = await readScanSidecar(scan.filename)
     if ((stamps[1] && !meta) || !belongsToWorldProject(world.projectId ?? null, scanProjectId(meta ?? {}))) return null
+    // The node's name goes in only where it is not the stored name the node always had, so an export built before scans
+    // were named by their rooms stays current where its nodes' names are unchanged.
+    const label = exportScanName(scan, world, areas)
     hash.update(JSON.stringify([scan.scanId, scan.filename, scan.name, scan.capturedAt, scan.localToWorld, scan.areaId,
-      scan.sessionId, scan.scaleMode, scan.scaleKind, stamps]))
+      scan.sessionId, scan.scaleMode, scan.scaleKind, stamps, ...(label === (scan.name || scan.filename) ? [] : [label])]))
   }
   return hash.digest('hex')
 }
@@ -6820,6 +7221,8 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
     const scanGlbs = new Map<string, Document>()
     const unreadable: string[] = []
     const tags = new Map<string, ScanTags>()
+    // The Place's rooms, so a scan is named as it goes by (shownScanName) in the file's nodes and in what the job says.
+    const areas = world.projectId ? await placeAreasOf(world.projectId) : null
     for (const scan of world.scans) {
       stopIfOverdue(signal)
       const bytes = await scanGlbBytesForExport(scan.filename)
@@ -6828,7 +7231,7 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
       try {
         scanGlbs.set(scan.scanId, await readScanGlb(bytes))
       } catch (err) {
-        unreadable.push(`Could not read the GLB for "${scan.name || scan.filename}": ${errorMessage(err)}.`)
+        unreadable.push(`Could not read the GLB for "${exportScanName(scan, world, areas)}": ${errorMessage(err)}.`)
       }
     }
 
@@ -6842,7 +7245,7 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
     const includeGeoPose = world.jobs.find(candidate => candidate.jobId === jobId)?.payload?.['includeGeoPose'] === true
     // So are the scans' layers (payload.includeLayers), each under its scan's node, within one splat budget (G16).
     const scanLayers = includeLayers ? await exportLayerSources(world.scans.filter((scan) => scanGlbs.has(scan.scanId))) : undefined
-    const exported = await composeWorldExport(world, scanGlbs, { includeGeoPose, includeLayers, scanLayers, tags })
+    const exported = await composeWorldExport(world, scanGlbs, { includeGeoPose, includeLayers, scanLayers, tags, areas })
     stopIfOverdue(signal)
     if (sourceRevision !== await exportSourceRevision(listedWorld(await loadWorld(slug)), includeLayers)) {
       throw new Error('The scans changed while building the export. Try again.')
@@ -7522,9 +7925,9 @@ async function _runFloorPlanJob(slug: string, jobId: string, signal?: AbortSigna
         })
       } else if (result.status === 'skipped') {
         currentJob.status = 'completed'
-        // The fix rides with the reason, as every other skip's does (FN-136). A skip names the interpreter or worker it
-        // looked for, and the job is served to anyone who can read the world, so the path is cut to its name (FN-118).
-        const skippedReason = withoutServerPaths(result.manifest.skippedReason ?? 'unknown reason')
+        // The fix rides with the reason, as every other skip's does (FN-136). The path of the interpreter or worker it
+        // looked for is cut to its name where the job is written (commitWorldJob, FN-118).
+        const skippedReason = result.manifest.skippedReason ?? 'unknown reason'
         currentJob.result = `Floor plan skipped: ${skippedReason}` +
           (result.manifest.remediation ? ` — ${result.manifest.remediation}` : '')
         currentJob.artifacts = [{
@@ -7660,9 +8063,9 @@ async function _runPanopticScanJob(slug: string, jobId: string, signal?: AbortSi
         applyCompletedJobToWorld(currentJob, current)
       } else if (result.status === 'skipped') {
         currentJob.status = 'completed'
-        // A skip names the interpreter or worker it looked for. The job is served to anyone who can read the world, so
-        // the path is cut to its file name (FN-118), as the floor plan's is. The manifest on disk keeps it whole.
-        const reason = result.skippedReason ? withoutServerPaths(result.skippedReason) : null
+        // The path of the interpreter or worker it looked for is cut to its name where the job is written
+        // (commitWorldJob, FN-118). The manifest on disk keeps it whole.
+        const reason = result.skippedReason || null
         currentJob.result = `Panoptic scan skipped: ${result.remediation ?? reason ?? 'runtime unavailable'}`
         currentJob.artifacts = [{
           type: 'panoptic-skip',
@@ -8150,7 +8553,7 @@ async function _runRoomReconstructJob(slug: string, jobId: string, signal?: Abor
       job.status = 'completed'
       job.progress = 1
       job.updatedAt = new Date().toISOString()
-      job.result = `Room built from ${result.cameras} camera views. ${result.triangles} triangles, ${result.points} points. ${result.fieldNote}`
+      job.result = roomBuiltNote(result)
       job.artifacts = [{
         type: 'room-model', label: '3D room', url: `/scans/${encodeURIComponent(filename)}/room.glb`,
         metadata: { ...result, ...(requestedMap ? { mapAnything: estimate ? 'ready' : 'unavailable' } : {}) },
@@ -8281,7 +8684,8 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
         currentJob.artifacts = [{
           type: 'splat-skip',
           label: 'Splat training skipped',
-          url: `/scans/${encodeURIComponent(`${base}.splat-train.manifest.json`)}`,
+          // A skipped retrain leaves the previous fit's manifest beside the scan (stagedTrain), so there is no file of this run's to link.
+          ...(result.keptPrevious ? {} : { url: `/scans/${encodeURIComponent(`${base}.splat-train.manifest.json`)}` }),
           metadata: {
             sessionId,
             skippedReason: result.manifest.skippedReason ?? null,
@@ -8419,7 +8823,8 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
     const claimed = await claimJobScan(slug, jobId)
     if (!claimed) return
     const mode = claimed.payload?.['memoryMode']
-    if (mode !== undefined && mode !== 'summary') throw new Error('Unsupported Memory sharing mode.')
+    const roomReplay = mode === 'room-visit'
+    if (mode !== undefined && mode !== 'summary' && !roomReplay) throw new Error('Unsupported Memory sharing mode.')
     const summary = mode === 'summary'
 
     // No Companion Memory on this install is a configuration state, not a failure of the scan: a completed job with
@@ -8442,9 +8847,10 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
     const snapshot = await memorySnapshot({
       scan: claimed.scan,
       jobId,
-      summary,
+      summary, roomReplay,
       scansDir: SCANS_DIR,
       readWorld: () => loadWorld(slug),
+      readPlace: async (projectId) => (await loadProjects()).find(project => project.projectId === projectId) ?? null,
       sessionDir: resolveSessionDirFor,
       scanIsBeingDeleted,
       sessionIsBeingDeleted,
@@ -8465,7 +8871,14 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
       return
     }
 
-    const pushed = await pushScanToMemory(memoryPushCfg, scan, deps)
+    const approved = roomReplay ? await reviewedMemoryDelivery(slug, scan, claimed.payload) : null
+    const pushed = await pushScanToMemory(memoryPushCfg, scan, approved ? {
+      ...deps, replay: { visit: approved.visit, pairId: approved.pairId },
+      assertCurrent: async () => {
+        await approved.check()
+        await snapshot.assertCurrent()
+      },
+    } : deps)
     await commitWorldJob(slug, jobId, (currentJob) => {
       currentJob.progress = 1
       currentJob.status = 'completed'
@@ -8478,15 +8891,17 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
       if (!pushed.revisionSaved) currentJob.result += warning
       currentJob.artifacts = [{
         type: 'memory-event',
-        label: `${scan.name} in Companion Memory`,
+        label: `${memoryScanName(scan, snapshot.room, snapshot.nameAbout)} in Companion Memory`,
         metadata: {
           sourceSystem: memoryPushCfg.sourceSystem,
           sourceId: pushed.sourceId,
+          ...(approved ? { roomVisitRevision: approved.visit.revision } : {}),
           revisionSaved: pushed.revisionSaved,
           promotionRequested: pushed.observationPromotion.ok,
           meshObjectCount: pushed.meshObjectCount,
           glbFileId: pushed.glbFileId,
-          glbSkippedReason: pushed.glbSkippedReason ?? null,
+          // Read by anyone who may list the world's jobs (the Share sheet's modelLeftOut): a read error can name a server path.
+          glbSkippedReason: pushed.glbSkippedReason ? withoutServerPaths(pushed.glbSkippedReason) : null,
           detectionCount: pushed.detectionCount,
           extentCount: pushed.extentCount,
           ingested: pushed.eventIngested,
@@ -8507,8 +8922,10 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
  * server/register/place_register.ts; this hands it this file's world and job plumbing.
  * The proposal is a job artifact. Nothing here moves a scan or sets its status.
  */
-function _runPlaceRegisterJob(slug: string, jobId: string): Promise<void> {
+function _runPlaceRegisterJob(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
+  const python = process.env.SCAN_OPEN3D_PYTHON
   return runPlaceRegisterJob({
+    refine: python ? surfaceRefiner(python, signal) : undefined,
     claim: claimJobScan,
     loadWorld,
     readScanGlbBytes: scanGlbBytesForExport,
@@ -8516,6 +8933,52 @@ function _runPlaceRegisterJob(slug: string, jobId: string): Promise<void> {
     fail: failWorldJob,
     sfm: placeRegisterSfmHost(),
   }, slug, jobId)
+}
+
+/**
+ * scan-address: name a scan with its street address (server/gis/scan_address.ts says from what, in which order). This
+ * hands it this file's world, sidecar and job plumbing.
+ */
+function _runScanAddressJob(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
+  return runScanAddressJob({
+    claim: claimJobScan,
+    loadWorld,
+    placeAddress: async (projectId) => {
+      const typed = (await loadProjects()).find((project) => project.projectId === projectId)?.address
+      return typeof typed === 'string' && typed.trim() ? typed.trim() : null
+    },
+    lookupAllowed: async (filename) => (await readScanSidecar(filename))?.['geoAddressLookup'] === true,
+    write: writeScanAddress,
+    lookup: ADDRESS_LOOKUP,
+    fetch: (input, init) => fetch(input, init),
+    commit: commitWorldJob,
+    fail: failWorldJob,
+  }, slug, jobId, signal)
+}
+
+/**
+ * Write a found address into the scan's sidecar and its row, under the world's lock so that no other write of the world
+ * lands in between, and only when the sidecar still asks for one: the scan is not being deleted, has no address by now
+ * and still says yes. The row is updated as well so the world reads the address at once; its next refresh reads the same
+ * from the sidecar.
+ */
+async function writeScanAddress(slug: string, scan: ScanManifest, found: FoundAddress, source: AddressSource): Promise<AddressWrite> {
+  const { value } = await updateWorld(slug, async (world): Promise<AddressWrite> => {
+    const previous = await readScanSidecar(scan.filename)
+    if (!previous || scanIsBeingDeleted(scan.filename)) return 'gone'
+    if (asString(previous['geoAddress']) !== null) return 'named-already'
+    if (previous['geoAddressLookup'] !== true) return 'not-asked'
+    await writeJsonAtomic(scanMetaPath(scan.filename), {
+      ...previous,
+      geoAddress: found.address,
+      geoDisplayAddress: found.displayAddress,
+      geoAddressSource: source,
+    })
+    const row = world.scans.find((candidate) => candidate.scanId === scan.scanId)
+    if (row) row.geoPose = { ...row.geoPose, address: found.address, displayAddress: found.displayAddress }
+    return 'written'
+  }, { create: false })
+  return value
 }
 
 /**
@@ -8741,9 +9204,16 @@ async function _runOptimizeScanJob(slug: string, jobId: string, signal?: AbortSi
     // are identical by construction — and deriving also works in the window
     // between an upload and `refreshWorldScans` adding the entry, where a
     // lookup would find nothing and silently stamp nothing.
-    const result = await optimizeScan(glb, { provenance: { scanId: scanIdFor(filename) } })
-    // optimizeScan (server/pipeline.ts) cannot stop part way; its outputs are not written once the deadline has passed.
-    stopIfOverdue(signal)
+    // On a worker thread (server/glb_worker.ts): the parse of a large JSON chunk and the transforms after it would hold
+    // this thread for seconds. The worker takes `glb`, which is empty afterwards. The pump's signal ends the worker, and
+    // nothing it made is written then.
+    const sourceBytes = glb.byteLength
+    let result: PipelineResult
+    try {
+      result = await optimizeScanOnWorker(glb, { provenance: { scanId: scanIdFor(filename) } }, signal)
+    } finally {
+      stopIfOverdue(signal)
+    }
     if (result.skipped) {
       // A file the optimizer must not touch (a Gaussian splat and nothing else): it stays as it was uploaded, and nothing is written
       // beside it, not even a copy of it under the optimized name. The job says so, as every runner that does nothing does.
@@ -8800,8 +9270,8 @@ async function _runOptimizeScanJob(slug: string, jobId: string, signal?: AbortSi
     }
     await fs.writeFile(`${SCANS_DIR}/${base}.manifest.json`, JSON.stringify(manifest, null, 2))
 
-    const ratio = result.optimized.bytes.byteLength / glb.byteLength
-    const note = `${(glb.byteLength / 1024).toFixed(0)} KB → ${(result.optimized.bytes.byteLength / 1024).toFixed(0)} KB (${Math.round(ratio * 100)}%)` +
+    const ratio = result.optimized.bytes.byteLength / sourceBytes
+    const note = `${(sourceBytes / 1024).toFixed(0)} KB → ${(result.optimized.bytes.byteLength / 1024).toFixed(0)} KB (${Math.round(ratio * 100)}%)` +
       (lodEntries.length ? ` + ${lodEntries.length} LODs` : '')
     console.log(`[world-jobs] ${filename}: ${note}`)
     // ── End ported section ────────────────────────────────────────────────
@@ -8943,12 +9413,10 @@ async function commitWorldJob<T>(
     const out = mutate(job, world)
     // A skip is a completed job that did nothing: say so in the job, whichever runner wrote it.
     stampJobOutcome(job)
-    // A failed job's words are served to anyone who can read the world, so a server path in them is cut to its file
-    // name (FN-118). The runner's manifest on disk and the server log keep the whole message.
-    if (job.status === 'failed') {
-      if (job.error) job.error = withoutServerPaths(job.error)
-      if (job.result) job.result = withoutServerPaths(job.result)
-    }
+    // A job's words are served to anyone who can read the world, so a server path in them is cut to its file name
+    // (FN-118): a failure's, and a skip's, which names where the runner looked for its tool. The runner's manifest on
+    // disk and the server log keep the whole message.
+    Object.assign(job, jobWithoutServerPaths(job))
     return { job, out }
   })
   if (!value) return null
@@ -9041,7 +9509,7 @@ function errorMessage(err: unknown): string {
   return withoutServerPaths(err instanceof Error ? err.message : String(err))
 }
 
-function scanForJob(job: WorldJob, world: WorldProject): ScanManifest | null {
+function scanForJob(job: Pick<WorldJob, 'scanId'>, world: WorldProject): ScanManifest | null {
   if (!job.scanId) return null
   return world.scans.find(scan => scan.scanId === job.scanId || scan.filename === job.scanId) ?? null
 }
@@ -9264,6 +9732,10 @@ function jobResultFor(job: WorldJob): string {
       return 'PhysAg3D made an interactive asset of a Thing from one keyframe. The GLB and the delivery report are on the job.'
     case 'memory-push':
       return 'Scan pushed to Companion Memory as a capture.scan event with the GLB attached.'
+    case 'scan-address':
+      // Dead branch at runtime: runScanAddressJob (server/gis/scan_address.ts) writes the result itself, naming which step
+      // gave the address. Present only so this switch stays exhaustive under `npm run typecheck:server`.
+      return 'The scan was named with its street address.'
     case 'export-world':
       // Dead branch at runtime: _runExportWorldJob always sets currentJob.result
       // itself (it names any scan left out), and never calls jobResultFor.
@@ -9535,7 +10007,7 @@ if (AGENT_MCP) {
   const restrictions = new WeakMap<PlaceSource, { factsOnly: boolean; scoped: boolean }>()
   const agentReads = async (queryKey: string | undefined, authorization: string | undefined): Promise<PlaceSource | Response> => {
     const tokens = agentMcpTokens(queryKey, authorization, AGENT_MCP_URL_KEYS)
-    if (PRIVATE_AGENT_MCP && tokens.some(t => !scopedToken(t))) return agentMcpUnauthorized('Use a private key from the Place owner or editor.')
+    if (PRIVATE_AGENT_MCP && tokens.some(t => !scopedToken(t))) return agentMcpUnauthorized(PRIVATE_KEYS_ONLY)
     if (tokens.length === 0) {
       return agentMcpUnauthorized(queryKey
         ? 'A key in the URL is off on this server. Use the Authorization header or connect ChatGPT through the Scan OAuth bridge.'
@@ -9578,6 +10050,8 @@ if (AGENT_MCP) {
       ? (filename: string) => readObjectTracks(SCANS_DIR, filename) : undefined,
     photos: !restrictions.get(source)?.scoped && AGENT_MCP_PHOTOS,
     values: !restrictions.get(source)?.scoped && AGENT_MCP_VALUES,
+    // So that inventory says a scoped key's scope is why it has no values, not AGENT_MCP_VALUES.
+    scoped: restrictions.get(source)?.scoped === true,
     version: PACKAGE_VERSION,
     sceneGraph: async (world: WorldProject) => {
       const result = await loadSceneInput(world, agentGraphReaders)
@@ -9639,6 +10113,53 @@ async function readSavedScene(slug: string): Promise<WorldProject | null> {
   }
 }
 
+// Prepare the exact reviewed pair as its owner. No URL tokens, media, remote writes or shared Memory API key.
+app.post('/worlds/:slug/visit-transfer', async c => {
+  c.header('Cache-Control', 'private, no-store')
+  const slug = c.req.param('slug')
+  if (!slug || safeSlug(slug) !== slug || c.req.query('token') !== undefined) return c.json({ error: 'Invalid request.' }, 400)
+  if (!isJsonContentType(c.req.raw.headers.get('content-type'))) return c.json({ error: 'Expected JSON.' }, 415)
+  const text = await readTextCapped(c.req.raw, 4096).catch(() => '')
+  if (text === null) return c.json({ error: 'Too large.' }, 413)
+  const parsed = transferRequest.safeParse(parseVisitRequest(text))
+  if (!parsed.success) return c.json({ error: 'Choose two dated visits and compare first.' }, 400)
+  return withWorldLock(slug, async () => {
+    const world = await readSavedScene(slug)
+    if (!world) return c.json(WORLD_NOT_FOUND, 404)
+    const canRead = async (record: WorldProject) => {
+      const { caller, denied } = await worldAccess(c, record, 'owner')
+      return !denied && heldRole(caller) === 'owner' && record.worldId === world.worldId && record.shareSlug === slug
+    }
+    if (!await canRead(world)) return c.json({ error: 'Only the Place owner can transfer visits.' }, 403)
+    const source = createFilePlaceSource({
+      worldsDir: WORLDS_DIR, scansDir: SCANS_DIR, findWorld: readSavedScene, canRead,
+      sessionDir: resolveSessionDirFor, readPlaces: () => readRegistry(PROJECTS_FILE),
+      presentedTokens: worldRequestTokens(null, c.req.header('authorization')), beingDeleted: whatOfScanIsBeingDeleted,
+    })
+    const scans = await source.scans(world)
+    const pair = visitPair(world, scans, await source.areas(world), parsed.data)
+    if (pair === 'capture-time-required') return c.json({ error: 'Both source scans need a matching capture time.' }, 422)
+    if (!pair) return c.json({ error: 'Recheck the visits, their shared frame and measured objects (1–200 per visit).' }, 409)
+    const safe = await source.redact(pair, [world])
+    if (!await source.observationsCurrent?.(world, scans) || !await canRead(world)) return c.json({ error: 'Review the changes again.' }, 409)
+    const transfer = versionPair(world, safe)
+    await writeWorldUnlocked(world)
+    // One public web origin per installation. Never derive it from the request or the Memory API endpoint.
+    const receiver = process.env.CI_MEMORY_WEB_ORIGIN?.trim()
+    if (receiver) {
+      try {
+        const destination = new URL(receiver)
+        if (destination.protocol === 'https:' && destination.origin === receiver) c.header('X-Companion-Memory-Origin', receiver)
+      } catch { /* Missing or invalid configuration leaves the private file available. */ }
+    }
+    return c.json(transfer)
+  })
+})
+
+function parseVisitRequest(text: string): unknown {
+  try { return JSON.parse(text) } catch { return null }
+}
+
 // Questions spend Hub capacity and disclose scene facts. Even on an open
 // installation, require a signed-in person or a saved Place's editing grant.
 registerSceneAgent(app, {
@@ -9657,6 +10178,7 @@ registerSceneAgent(app, {
 })
 
 app.get('/worlds', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const worlds = await listWorlds()
   const stored = await listedStoredScans().catch(() => [])
   // Counted as GET /worlds/:slug lists them: a scan being deleted is not one.
@@ -9673,6 +10195,7 @@ app.get('/worlds', async (c) => {
 })
 
 app.post('/worlds', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const body = await jsonBody(c) as { name?: string; shareSlug?: string; projectId?: string | null }
   const slug = safeSlug(body.shareSlug ?? body.name ?? `world-${Date.now()}`)
   // Made here under one of the server's names, a world would be read as that Place's own or as `default`. Whoever made it
@@ -9708,7 +10231,7 @@ app.post('/worlds', async (c) => {
     const made = await synthesizeWorld(slug)
     if (body.name?.trim()) made.name = body.name.trim()
     if (body.projectId !== undefined) made.projectId = body.projectId
-    if (creator) for (const member of made.members) member.createdBy = creator
+    if (creator) made.members = createWorldMembers(creator)
     await writeWorldUnlocked(made)
     return made
   })
@@ -9730,16 +10253,19 @@ function listedWorld(world: WorldProject): WorldProject {
 }
 
 app.get('/worlds/:slug', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const world = await findWorld(c.req.param('slug'))
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { caller, denied } = await worldAccess(c, world, 'viewer', { allowAnonymous: true })
   if (denied) return denied
-  return c.json(redactWorldForCaller(listedWorld(world), caller))
+  return c.json(redactWorldForCaller(listedWorld(await worldWithLinks(world, caller)), caller))
 })
 
 // The links carry tokens, so a caller gets those at or below its own role (F-02): an editor never gets the owner's.
-// `role` says which role the links were cut for.
+// `role` says which role the links were cut for. `openInstall` says the world routes take a caller with no token at all
+// (sign-in off and no strict flag), so Share can say a link is not what keeps the Place from being changed.
 app.get('/worlds/:slug/share', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const world = await findWorld(c.req.param('slug'))
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { caller, denied } = await worldAccess(c, world, 'editor')
@@ -9750,7 +10276,8 @@ app.get('/worlds/:slug/share', async (c) => {
     role: effectiveRole(caller, WORLD_STRICT_AUTH),
     agentUrlKeys: AGENT_MCP_URL_KEYS,
     agentPrivate: PRIVATE_AGENT_MCP,
-    links: shareLinks(c, world, shareableRoles(caller, WORLD_STRICT_AUTH)),
+    openInstall: !WORLD_STRICT_AUTH,
+    links: shareLinks(c, await worldWithLinks(world, caller), shareableRoles(caller, WORLD_STRICT_AUTH), caller),
   })
 })
 
@@ -9758,6 +10285,8 @@ app.get('/worlds/:slug/share', async (c) => {
 // count retained tagged photos, even if the original capture saw more.
 async function previewAgentScans(world: WorldProject) {
   const rows = []
+  // Each scan by the name the agent tools give it (shownScanName): a scan with no name of its own by its room.
+  const areas = world.projectId ? await placeAreasOf(world.projectId) : null
   for (const scan of world.scans) {
     if (whatOfScanIsBeingDeleted(scan) === 'scan' || /[/\\]/.test(scan.filename)) continue
     const meta = await readScanSidecar(scan.filename)
@@ -9770,7 +10299,7 @@ async function previewAgentScans(world: WorldProject) {
         taggedPhotos = savedFrameTags(meta['frameTags'], MAX_KEYFRAMES_PER_SESSION).filter(f => stored.has(f.index)).length
       }
     }
-    rows.push({ scanId: scan.scanId, name: scan.name, capturedAt: scan.capturedAt, taggedPhotos })
+    rows.push({ scanId: scan.scanId, name: shownScanName(scan, aboutScanName(scan, world.editPatches, areas)), capturedAt: scan.capturedAt, taggedPhotos })
   }
   return rows
 }
@@ -9785,16 +10314,20 @@ app.get('/worlds/:slug/members', async (c) => {
   const inventory = await previewAgentScans(world)
   c.header('Cache-Control', 'no-store')
   return c.json({ canRevoke: heldRole(caller) === 'owner', enabled: AGENT_MCP,
+    // Only private keys open /api/mcp (AGENT_MCP_PRIVATE=1), as GET /worlds/:slug/share tells the same editor.
+    agentPrivate: PRIVATE_AGENT_MCP,
     scans: inventory.length, inventory, canFile: !!caller.account,
     assigned: !!world.projectId && world.projectId !== 'proj-default',
+    // A key whose account has left is refused wherever it is presented (creatorLeft) and comes back with the account:
+    // it is listed as stopped, which the setup page shows with no Revoke.
     members: world.members.filter(m => m.agentScope && !m.revokedAt).map(m => ({
-      ...memberRecord(m), lastUsedAt: agentUse.get(m.memberId) ?? null,
+      ...memberRecord(m), lastUsedAt: agentUse.get(m.memberId) ?? null, ...(creatorLeft(m) ? { stopped: true } : {}),
     })) })
 })
 
 // Agent keys (server/world/world_members.ts, docs/operations/AGENT_MCP.md "Keys"): one more viewer token, made for one
 // agent, that expires. An editor may make one, as an editor may already copy the view-only link, which never expires.
-// The token is in this answer; afterwards only the owner sees it (GET /worlds/:slug), anyone else only the record.
+// An account receives a new key only in this answer. Subsequent reads show metadata only.
 app.post('/worlds/:slug/members', async (c) => {
   const slug = c.req.param('slug')
   const world = await findWorld(slug)
@@ -9810,15 +10343,15 @@ app.post('/worlds/:slug/members', async (c) => {
   if (PRIVATE_AGENT_MCP && (!world.projectId || world.projectId === 'proj-default')) return c.json({ error: 'Save these scans in a named Place first.' }, 409)
   if (scope && !heldRole(caller)) return c.json({ error: 'Open this Place with an editor or owner credential.' }, 401)
   if (scope && !AGENT_MCP) return c.json({ error: 'Enable Scan MCP on this server before creating a connection.' }, 409)
-  // The key answers to the account behind the request (WorldMember.createdBy), or to the one its token answers to.
-  const creator = creatorFor(caller)
+  // The key answers to the account behind the request (WorldMember.createdBy), or to the one its token answers to. Made
+  // with a share link and no account, it is turned off with that link (WorldMember.madeWith).
   const { value } = await updateWorld(slug, (w) => {
-    const result = mintAgentKey(w, request.value)
-    if ('error' in result) return result
-    if (creator) result.member.createdBy = creator
+    const result = mintAgentKeyForCaller(w, caller, request.value)
+    if (!result || 'error' in result) return result
     const token = scope ? issueGrant(result.member, scope) : result.member.token
     return { member: result.member, token }
   }, { create: false })
+  if (value === null) return c.json(INVALID_WORLD_TOKEN, 403)
   if ('error' in value) return c.json({ error: value.error }, 409)
   c.header('Cache-Control', 'no-store')
   return c.json({ member: memberRecord(value.member), token: value.token }, 201)
@@ -9827,7 +10360,7 @@ app.post('/worlds/:slug/members', async (c) => {
 // Revoking a member: the world's owner only, by its owner token or as the owner account, on every install (an install
 // without strict world auth lets a request with no token act as an editor, never as an owner). Any member but an owner; a
 // share link's member is replaced by a new one of its role, so the old link stops working and the Place keeps a link for
-// that role.
+// that role. The keys made through that link with no account behind them stop with it. `keys` lists them.
 app.post('/worlds/:slug/members/:memberId/revoke', async (c) => {
   const slug = c.req.param('slug')
   const memberId = c.req.param('memberId')
@@ -9843,7 +10376,10 @@ app.post('/worlds/:slug/members/:memberId/revoke', async (c) => {
   const creator = creatorFor(caller)
   const { value } = await updateWorld(slug, (w) => {
     const result = revokeMember(w, memberId)
-    if (result.status === 'revoked' && result.replacement && creator) result.replacement.createdBy = creator
+    if (result.status === 'revoked' && result.replacement && creator) {
+      result.replacement.createdBy = creator
+      result.replacement.accountLink = true
+    }
     return result
   }, { create: false })
   if (value.status === 'not-found') return c.json({ error: 'No such member in this Place' }, 404)
@@ -9852,6 +10388,7 @@ app.post('/worlds/:slug/members/:memberId/revoke', async (c) => {
     status: value.status,
     member: memberRecord(value.member),
     ...(value.replacement ? { replacement: memberRecord(value.replacement) } : {}),
+    ...(value.status === 'revoked' && value.keys.length > 0 ? { keys: value.keys.map(memberRecord) } : {}),
   })
 })
 
@@ -9897,6 +10434,7 @@ app.get('/worlds/:slug/photo-candidates/:scanId', async (c) => {
 })
 
 app.post('/worlds/:slug/patches', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const slug = c.req.param('slug')
   const authWorld = await findWorld(slug)
   if (!authWorld) return c.json(WORLD_NOT_FOUND, 404)
@@ -9969,7 +10507,9 @@ app.post('/worlds/:slug/patches', async (c) => {
       category: fields.category,
       notes: fields.notes,
       ...(fields.description !== undefined ? { description: fields.description } : {}),
+      ...(fields.descriptionSource ? { descriptionSource: fields.descriptionSource } : {}),
       ...(fields.facts ? { facts: fields.facts } : {}),
+      ...(fields.factSources ? { factSources: fields.factSources } : {}),
       ...(fields.fields ? { fields: fields.fields } : {}),
       ...(fields.create ? { create: fields.create } : {}),
       visible: typeof body.visible === 'boolean' ? body.visible : undefined,
@@ -10022,6 +10562,7 @@ function announcePatch(world: WorldProject, patch: EditPatch): void {
 // refused with 409 if another move came after it, which also makes a request replayed later from the offline queue
 // harmless. A body that is not a JSON object, or an id that is not text, is a 400: it is never read as "not given".
 app.post('/worlds/:slug/patches/revert', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const slug = c.req.param('slug')
   const authWorld = await findWorld(slug)
   if (!authWorld) return c.json(WORLD_NOT_FOUND, 404)
@@ -10206,12 +10747,119 @@ if (process.env.SCAN_RECONSTRUCTION_GRANTS === '1') {
   }))
 }
 
+// A room replay is two ordinary full exports with separately acknowledged events. Only this
+// path may mint a pair request. A generic job cannot attach operator-supplied geometry.
+async function reviewRoom(world: WorldProject, selection: VisitSelection, requester?: Context) {
+  const ids = [selection.earlierScan, selection.laterScan]
+  const pair = world.scans.filter(scan => ids.includes(scan.scanId))
+  if (pair.length !== 2 || !world.projectId || pair.some(s => !safeScanName(s.filename))) return null
+  const owners = await Promise.all(pair.map(async s => ownerFromRecord(await scanOwnershipRecord(s.filename))))
+  if (SESSION_GUARD_ON || owners.some(Boolean)) {
+    if (!owners[0] || !owners[1] || owners[0].sub !== owners[1].sub) return null
+    if (requester && !isOwnedBy(owners[0], await requestOwner(requester))) return null
+  }
+  const source = createFilePlaceSource({
+    worldsDir: WORLDS_DIR, scansDir: SCANS_DIR, findWorld: readSavedScene,
+    canRead: async current => current.worldId === world.worldId && current.shareSlug === world.shareSlug &&
+      JSON.stringify(current.localFrame) === JSON.stringify(world.localFrame) &&
+      JSON.stringify(current.georeference) === JSON.stringify(world.georeference),
+    sessionDir: resolveSessionDirFor, readPlaces: () => readRegistry(PROJECTS_FILE),
+    presentedTokens: [], beingDeleted: whatOfScanIsBeingDeleted,
+  })
+  const inputs = await source.scans(world)
+  const reviewed = reviewedVisits(world, inputs, await source.areas(world), selection)
+  if (!reviewed) return null
+  const stillFiled = async () => {
+    const places = await readRegistry(PROJECTS_FILE)
+    const place = places?.find(p => p.projectId === world.projectId)
+    const rooms = place?.areas?.filter(a => a.areaId === reviewed.earlier.areaId)
+    return !!place && rooms?.length === 1 && rooms[0]?.kind === 'room' &&
+      rooms[0].name.trim() === reviewed.earlier.room &&
+      frameIdOf(place.spatialFrame) === pair[0]?.calibrationFrameId
+  }
+  if (!await stillFiled()) return null
+  const files = async () => Promise.all(pair.map(async scan => {
+    const file = await exportFileStat(SCANS_DIR + '/' + scan.filename)
+    return file && exportFileGeneration(file)
+  }))
+  const generations = await files()
+  if (generations.some(v => !v)) return null
+  const roomReview = createHash('sha256').update(JSON.stringify([
+    reviewed.review, owners.map(o => o?.sub), generations, memoryPushCfg.baseUrl, memoryPushCfg.sourceSystem,
+  ])).digest('hex')
+  const check = async () => {
+    if (!await source.observationsCurrent?.(world, inputs) || !await stillFiled() ||
+        JSON.stringify(generations) !== JSON.stringify(await files())) {
+      throw new Error('Visits changed. Review them again.')
+    }
+  }
+  await check()
+  return { ...reviewed, roomReview, check }
+}
+
+async function reviewedMemoryDelivery(slug: string, scan: ScanManifest, payload: WorldJob['payload']) {
+  const { memoryMode: _mode, ...request } = payload ?? {}
+  const selection = roomReviewRequest.parse(request)
+  const world = await readSavedScene(slug)
+  const review = world && await reviewRoom(world, selection)
+  const visit = review && [review.earlier, review.later].find(v => v.scanId === scan.scanId)
+  if (!review || review.roomReview !== selection.roomReview || !visit || visit.sessionId !== scan.sessionId ||
+      visit.areaId !== scan.areaId) throw new Error('The reviewed room changed. Compare both visits again before sending.')
+  return { visit, pairId: review.pairId, check: review.check }
+}
+
+app.post('/worlds/:slug/visit-comparison/memory', async c => {
+  c.header('Cache-Control', 'private, no-store')
+  const slug = c.req.param('slug')
+  if (c.req.query('token') !== undefined || !isJsonContentType(c.req.raw.headers.get('Content-Type'))) {
+    return c.json({error:'Use an authenticated JSON request.'}, 400)
+  }
+  const raw = await readTextCapped(c.req.raw, 4096).catch(() => null)
+  let body: unknown
+  try { body = JSON.parse(raw ?? '') } catch { return c.json({error:'Use a JSON request.'}, 400) }
+  const request = roomReviewRequest.safeParse(body)
+  if (!request.success) return c.json({error:'Choose and review two visits.'}, 400)
+  const world = await readSavedScene(slug)
+  if (!world) return c.json(WORLD_NOT_FOUND, 404)
+  const canSend = async (w: WorldProject) => {
+    const { caller, denied } = await worldAccess(c, w, 'editor')
+    const role = heldRole(caller)
+    return !denied && (role === 'editor' || role === 'owner')
+  }
+  if (!await canSend(world)) return c.json({error:'Sign in as the editor who captured these scans.'}, 403)
+  if (!memoryPushCfg.enabled) return c.json({error:'Connect Companion Memory on the Hub first.'}, 503)
+  const selection = request.data
+  const stale = {error:'Use two of your own aligned walks in the same room. Run Understand, check the matches and compare again.'}
+  const preview = await reviewRoom(world, selection, c)
+  if (!preview) return c.json(stale, 409)
+  if (!selection.roomReview) {
+    return c.json({ roomReview: preview.roomReview, room: preview.earlier.room, simulated: preview.earlier.simulated,
+      originAccuracyM: preview.originAccuracyM, earlier: preview.earlier.objects.length, later: preview.later.objects.length, shared: preview.shared })
+  }
+  if (preview.roomReview !== selection.roomReview) return c.json(stale, 409)
+  const {value: receipts} = await updateWorld(slug, async current => {
+    if (!await canSend(current)) return null
+    const approved = await reviewRoom(current, selection, c)
+    if (!approved || approved.roomReview !== selection.roomReview) return null
+    return [approved.earlier, approved.later].map(visit => {
+      const full = jobQueueIsFull(current.jobs, j => isLostWorldJob(j, worldJobPump))
+      const queued = findOrCreateWorldJob(current, 'memory-push', visit.scanId, {memoryMode:'room-visit', ...selection})
+      if (queued.created && full) throw new JobQueueFullError()
+      return {jobId:queued.job.jobId, scanId:visit.scanId, revision:visit.revision}
+    })
+  }, { create:false })
+  if (!receipts) return c.json(stale, 409)
+  for (const receipt of receipts) await completeJobSoon(slug, receipt.jobId)
+  return c.json({receipts}, 202)
+})
+
 app.get('/worlds/:slug/jobs', async (c) => {
   const world = await findWorld(c.req.param('slug'))
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { denied } = await worldAccess(c, world, 'viewer', { allowAnonymous: true })
   if (denied) return denied
-  return c.json(world.jobs.sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
+  // A job stored before commitWorldJob cut every job's server paths keeps them in the file: they are cut here too.
+  return c.json(world.jobs.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(jobWithoutServerPaths))
 })
 
 app.post('/worlds/:slug/jobs', async (c) => {
@@ -10234,7 +10882,29 @@ app.post('/worlds/:slug/jobs', async (c) => {
   if (!WORLD_STRICT_AUTH && jobNeedsCredential(type, payload) && !editorOrBetter && !caller.session) {
     return c.json({ error: credentialRequiredMessage(type) }, 401)
   }
-  const { value: queued } = await updateWorld(slug, (world) => findOrCreateWorldJob(world, type, scanId, payload), { create: false })
+  // A job that works on one scan names a scan of this world, found as its runner finds it (scanForJob). One that names
+  // none is refused before it is stored, where it would have waited only to fail. A whole-world job ignores the scan the
+  // editor sends with it (FN-148), so that one is not checked.
+  const target = scanId !== undefined && scanIdIsTarget(type) ? scanForJob({ scanId }, world) : null
+  if (scanId !== undefined && scanIdIsTarget(type) && !target) {
+    return c.json({ error: 'Scan not found' }, 404)
+  }
+  // A job on one scan works on that scan's data: a Memory push sends it off this server, and most jobs write its layers.
+  // So with sign-in on it is the scan's owner's to start, as deleting the scan is (madeByAnotherAccount), whatever role a
+  // link or the account holds on the Place. A link with no session names no account, so it starts none on a scan that
+  // records one. Asked before anything is stored.
+  if (target && await madeByAnotherAccount(c, () => scanOwnershipRecord(target.filename))) {
+    return c.json({ error: 'Only the owner of this scan can start a job on it.' }, 403)
+  }
+  const { value: queued } = await updateWorld(slug, (world) => {
+    // Counted under the world's lock, so requests sent together cannot all pass. A request that a waiting job already
+    // does is answered with that job; a new one past the bound is thrown, before updateWorld writes (job_request.ts).
+    // A job nothing will run is not counted, as findOrCreateWorldJob does not hand one back.
+    const full = jobQueueIsFull(world.jobs, (job) => isLostWorldJob(job, worldJobPump))
+    const queued = findOrCreateWorldJob(world, type, scanId, payload)
+    if (queued.created && full) throw new JobQueueFullError()
+    return queued
+  }, { create: false })
   await completeJobSoon(slug, queued.job.jobId)
   // A request for what is already waiting is answered with that job, and says so: the payload on it is the one it was
   // queued with. Another prompt, model or keyframe is another job (dedupeKeyFor), so it does what was asked, not other
@@ -10251,7 +10921,10 @@ app.get('/worlds/:slug/frames/:scanId', async (c) => {
   if (denied) return denied
   const scan = world.scans.find(s => s.scanId === c.req.param('scanId'))
   // A scan whose deletion has been asked for, or whose frames are being deleted, has none to show (server/scan_deletion.ts).
-  if (!scan || scanIsBeingDeleted(scan.filename) || (scan.sessionId && sessionIsBeingDeleted(scan.sessionId))) {
+  // Nor has a scan filed under another Place, for a caller that reads its photos by this world's token, which opens none
+  // of them (readsPhotosByWorldToken).
+  if (!scan || scanIsBeingDeleted(scan.filename) || (scan.sessionId && sessionIsBeingDeleted(scan.sessionId))
+    || (await readsPhotosByWorldToken(c) && !(await rowFiledUnderWorldPlace(world, scan)))) {
     return c.json({ error: 'Scan not found' }, 404)
   }
   // A limit that is not a number is no limit at all, not every keyframe line: it gets the default (FN-123).
@@ -10291,7 +10964,8 @@ app.get('/worlds/:slug/inventory', async (c) => {
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { denied } = await worldAccess(c, world, 'viewer')
   if (denied) return denied
-  const rows = await inventoryRows(world)
+  // A link's token reads the scans filed under its own Place (readsPhotosByWorldToken).
+  const rows = await inventoryRows(await worldForPhotoReader(c, world))
   const headers = { 'Cache-Control': 'private, no-store' }
   if (c.req.query('format') === 'csv') {
     // A spreadsheet opens a photo by its whole address: the one a browser reaches this server at (clientBaseUrl).
@@ -10316,11 +10990,13 @@ app.get('/worlds/:slug/summary.md', async (c) => {
   if (denied) return denied
   const place = world.projectId ? (await loadProjects()).find((project) => project.projectId === world.projectId) : undefined
   const scanId = c.req.query('scan') || null
+  // A link's token reads the scans filed under its own Place (readsPhotosByWorldToken).
+  const read = await worldForPhotoReader(c, world)
   const summary = placeSummary({
     placeName: place?.name ?? world.name,
     areas: place?.areas ?? [],
-    scans: world.scans,
-    things: await inventoryRows(world),
+    scans: read.scans,
+    things: await inventoryRows(read),
     scanId,
   })
   if (summary === null) return c.json({ error: 'Scan not found' }, 404)
@@ -10433,6 +11109,11 @@ async function loadSceneInput(world: WorldProject, readers = graphReaders) {
   } finally { giveBack() }
 }
 
+/** What a request that is not the owner's is told on a server with sign-in off, where nobody is given the owner's link. */
+const PUBLISH_NEEDS_SIGN_IN = 'Publishing needs sign-in, which is off on this server.'
+/** What a member or account below the owner is told, with sign-in on, in place of the role check's own words. */
+const PUBLISH_NEEDS_OWNER = "Only the Place's owner can publish it to Memory."
+
 app.post('/worlds/:slug/scene-graph/publish', async c => {
   c.header('Cache-Control','private, no-store')
   const world = await findWorld(c.req.param('slug'))
@@ -10442,8 +11123,19 @@ app.post('/worlds/:slug/scene-graph/publish', async c => {
     return await withWorldLock(world.shareSlug,async () => {
       const current = await readWorldUnlocked(world.shareSlug,false)
       const {caller,denied} = await worldAccess(c,current,'owner')
+      // With sign-in off nothing hands out a Place's owner link (shareableRoles). So a request that is not the owner's
+      // gets the same 403 saying that publishing needs sign-in, instead of being sent to an owner nobody can be. An owner
+      // token still publishes. A request with no token on a strict install, or with a token no member holds, is refused
+      // as before.
+      if (!signInEnabled(scanAuthCfg) && heldRole(caller) !== 'owner' && !caller.invalid && denied?.status !== 401) {
+        return c.json({error:PUBLISH_NEEDS_SIGN_IN},403)
+      }
+      // A role below the owner's hears that in words ("owner capability required" is the role check's). A token no member
+      // holds, or none on a strict install, is refused as before.
+      const role = heldRole(caller)
+      if (denied?.status === 403 && role && !caller.invalid) return c.json({error:PUBLISH_NEEDS_OWNER,role},403)
       if (denied) return denied
-      if (heldRole(caller) !== 'owner') return c.json({error:'Open this Place as its owner to publish.'},403)
+      if (role !== 'owner') return c.json({error:PUBLISH_NEEDS_OWNER},403)
       if (!memoryPushCfg.enabled) return c.json({error:'Connect Companion Memory on the Hub first.'},503)
       const input = await loadSceneInput(current)
       const graph = projectSceneGraph(input.world,input.tags,true)
@@ -10480,6 +11172,7 @@ app.post('/worlds/:slug/scene-graph/publish', async c => {
       }
       const receipt = await publishSpace(memoryPushCfg,current.memorySpace,snapshot).catch(()=>null)
       if (receipt === 'conflict') return c.json({error:'Memory has a different revision or the Place was removed. Check Memory.'},409)
+      if (receipt === 'unsupported') return c.json({error:'The connected Memory can\'t take Places yet. Update Companion Memory, then publish again.'},502)
       if (!receipt || receipt === 'rejected') return c.json({error:'Publication unconfirmed. Check the Memory connection and capture permission, then retry.'},502)
       current.memorySpace = {...current.memorySpace,...receipt}
       await writeWorldUnlocked(current)
@@ -10588,6 +11281,15 @@ app.get('/worlds/:slug/scans/:scanId/mesh-inputs', async (c) => {
   return c.json({engines: meshEngines(), inputs})
 })
 
+/**
+ * The areas of the Place `projectId` names, as GET /projects serves them: a scan with no name of its own is named after its room.
+ * A Places registry that cannot be read names no room, as the world's read and the Memory snapshot have it, so the file still goes.
+ */
+async function placeAreasOf(projectId: string): Promise<readonly PlaceArea[] | undefined> {
+  const projects = await loadProjects().catch(() => null)
+  return projects?.find((project) => project.projectId === projectId)?.areas
+}
+
 // The GeoJSON and both GLBs use the same resolved, edited object centres.
 app.get('/worlds/:slug/scans/:scanId/tagged.glb', taggedDownload)
 app.get('/worlds/:slug/scans/:scanId/objects.geojson', taggedDownload)
@@ -10603,12 +11305,14 @@ async function taggedDownload(c: Context) {
   }
   const geojson = c.req.path.endsWith('/objects.geojson')
   const includeGeoPose = geojson || c.req.query('includeGeoPose') === '1'
+  // The Place's rooms, so the GLB's node is named as the Place export names it (exportScanName).
+  const areas = world.projectId ? await placeAreasOf(world.projectId) : null
   return buildTagDownload(c, async () => {
     const bytes = await scanGlbBytesForExport(scan.filename)
     if (!bytes) return c.json({ error: 'This scan has no GLB yet.' }, 404)
     const tags = await exportTagsForScan(scan)
     const inputs = new Map([[scan.scanId, await readScanGlb(bytes)]])
-    const options = {onlyScanId:scan.scanId, tags:new Map([[scan.scanId,tags]]), includeGeoPose}
+    const options = {onlyScanId:scan.scanId, tags:new Map([[scan.scanId,tags]]), includeGeoPose, areas}
     if (geojson) {
       const {doc} = await composeWorldDocument(world,inputs,options)
       if (scanIsBeingDeleted(scan.filename)) return c.json({error:'Scan unavailable'},404)
@@ -10626,7 +11330,7 @@ async function taggedDownload(c: Context) {
       if (!features.length) return c.json({error:'No located tags. Place this scan on the map and check its tags.'},409)
       return new Response(JSON.stringify({type:'FeatureCollection',features}),{headers:{
         'Content-Type':'application/geo+json','Cache-Control':'private, no-store',
-        'Content-Disposition':'attachment; filename="objects.geojson"',
+        'Content-Disposition':attachmentDisposition(scanDownloadName(scan,'geojson')),
       }})
     }
     const result = await composeWorldExport(world,inputs,options)
@@ -10635,7 +11339,8 @@ async function taggedDownload(c: Context) {
     }
     return new Response(new Uint8Array(result.bytes), { headers: {
       'Content-Type': 'model/gltf-binary', 'Cache-Control': 'private, no-store',
-      'Content-Disposition': includeGeoPose ? 'attachment; filename="located.glb"' : 'attachment; filename="tagged.glb"',
+      // Named after the scan, as the editor's link names it: a browser saves under this name (server/download_name.ts).
+      'Content-Disposition': attachmentDisposition(scanDownloadName(scan, includeGeoPose ? 'located.glb' : 'tagged.glb')),
     } })
   })
 }
@@ -10651,11 +11356,7 @@ registerPlaceScanFileRoutes(app, {
   worldNotFound: WORLD_NOT_FOUND,
   viewerDenial: async (c, world) => (await worldAccess(c, world, 'viewer')).denied,
   safeName: safeScanName,
-  filedUnderPlace: async (world, filename) => {
-    const sidecar = await fs.readFile(scanMetaPath(filename), 'utf8').then((text): unknown => JSON.parse(text)).catch(() => null)
-    const meta = sidecar && typeof sidecar === 'object' && !Array.isArray(sidecar) ? sidecar as Record<string, unknown> : {}
-    return belongsToWorldProject(world.projectId ?? null, scanProjectId(meta))
-  },
+  filedUnderPlace: scanFiledUnderWorldPlace,
   scanIsBeingDeleted,
   glb: scanGlbResponse,
   artifact: servedScanArtifact,
@@ -10731,6 +11432,10 @@ app.post('/process-scan', async (c) => {
   const { filename = '', action = '', sessionId = '' } = body
 
   if (!action) return c.json({ error: 'Missing action' }, 400)
+  // Not echoed: the action is the request's own text, up to the body's cap.
+  if (!PROCESS_SCAN_ACTIONS.has(action)) {
+    return c.json({ error: `Unknown action. Supported actions: ${[...PROCESS_SCAN_ACTIONS.keys()].join(', ')}.` }, 400)
+  }
 
   let targetFilename = filename
   if (!targetFilename && sessionId) {
@@ -10748,14 +11453,21 @@ app.post('/process-scan', async (c) => {
     return c.json({ error: 'Name the scan: send its filename, or the sessionId it was captured in. Export a scan first if there is none.' }, 400)
   }
 
-  // Prevent path traversal
-  const safeName = targetFilename.replace(/[^a-zA-Z0-9._-]/g, '_')
-  const metaPath = `${SCANS_DIR}/${safeName}`.replace(/\.glb$/, '.json')
+  // The name is kept in the job the action is recorded as, in its world's file, so it must be a scan this server stores,
+  // checked as POST /scans/:filename/optimize checks one: its GLB, or for a scan made from a capture session, which may
+  // have no GLB yet, its sidecar. Anything else is refused here, before a world is read or written.
+  const scanName = typeof targetFilename === 'string' ? safeScanName(targetFilename) : null
+  if (!scanName || !scanName.endsWith('.glb') || isDerivedScanFile(scanName)) {
+    return c.json({ error: 'Invalid filename' }, 400)
+  }
+  if (!isStoredFile(scanName) && !isStoredFile(scanName.replace(/\.glb$/, '.json'))) {
+    return c.json({ error: 'Scan not found' }, 404)
+  }
 
   // Read stored metadata (.json companion file saved alongside .glb)
   let meta: Record<string, unknown> = {}
   try {
-    const raw = await fs.readFile(metaPath, 'utf8')
+    const raw = await fs.readFile(scanMetaPath(scanName), 'utf8')
     meta = JSON.parse(raw) as Record<string, unknown>
   } catch { /* no metadata file — use empty object */ }
 
@@ -10810,13 +11522,10 @@ app.post('/process-scan', async (c) => {
     case 'room-segment':
       result = `Room Segmentation Suggestions:\n\n  • Dominant floor region detected — single contiguous room likely.\n  • For multi-room isolation: cluster SLAM points by elevation band, then apply 2D connected-component labelling on the XZ projection.\n  • Doorway detection: look for gaps (< 1 m) in vertical SLAM density at floor level.\n\nTip: scan each room separately for best per-room GLB accuracy.`
       break
-
-    default:
-      result = `Unknown action: "${action}". Supported actions: object-count, scene-description, floor-plan, mesh-cleanup, room-segment.`
   }
 
-  console.log(`[process] action=${escapeControlChars(action)} file=${escapeControlChars(filename)}`)
-  const jobId = await enqueueLegacyProcessJob(action, targetFilename).catch((err) => {
+  console.log(`[process] action=${escapeControlChars(action)} file=${escapeControlChars(scanName)}`)
+  const jobId = await enqueueLegacyProcessJob(action, scanName).catch((err) => {
     console.error('[process] queue bridge failed:', err)
     return null
   })
@@ -10987,13 +11696,14 @@ app.post('/projects', async (c) => {
 })
 
 app.get('/projects/:id/world', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   const projectId = c.req.param('id')
   const project = (await loadProjects()).find(item => item.projectId === projectId)
   if (!project) return c.json({ error: 'Project not found' }, 404)
   const world = await loadProjectWorld(projectId)
   const { caller, denied } = await worldAccess(c, world, 'viewer', { allowAnonymous: true })
   if (denied) return denied
-  return c.json(redactWorldForCaller(listedWorld(world), caller))
+  return c.json(redactWorldForCaller(listedWorld(await worldWithLinks(world, caller)), caller))
 })
 
 app.get('/projects/:id', async (c) => {
@@ -11092,24 +11802,55 @@ app.patch('/projects/:id/scans/:scanId', async (c) => {
   const walk = plan.kind === 'none' && scanId.startsWith('scan-') ? safeScanName(`${scanId.slice('scan-'.length)}.glb`) : null
   // Before the frame mismatch's 409 too: its body describes the frame of the Place the scans are in now, and a caller that may
   // not move them is not asked to confirm a move it will be refused.
-  const sourceDenied = await scanWorldsDenial(c, plan.kind === 'none' ? (walk ? [walk] : []) : plan.filenames)
+  const moving = plan.kind === 'none' ? (walk ? [walk] : []) : plan.filenames
+  const sourceDenied = await scanWorldsDenial(c, moving)
   if (sourceDenied) return sourceDenied
   if (plan.kind === 'refused') return c.json(plan.body, 409)
+  // Read before the move: once the scans are filed, their sidecars name this Place.
+  const from = await Promise.all(moving.map((filename) => worldOfStoredScan(filename).catch(() => null)))
   if (plan.kind === 'none') {
     const moved = await fileUnassignedWalk(scanId, project, destination, await requestOwner(c))
     if (moved.status !== 200) return c.json({ error: moved.error }, moved.status)
+    broadcastScanFiled(scanId, [scanId], projectId, from)
     return c.json({ ok: true })
   }
   const handOver = await rewriteScanProject(new Set(plan.filenames), projectId, destination.floorId, destination.roomId, destination.areaId)
   if (!handOver) return c.json({ error: 'Scan not found' }, 404)
   await plan.commit()
+  // The request can name the scans by a file name or their capture session: each one moved is named by its own id.
+  broadcastScanFiled(scanId, plan.filenames.map(scanIdFor), projectId, from)
   return c.json({ ok: true, ...handOverAnswer(handOver) })
 })
 
-app.put('/projects/:id', async (c) => {
+/**
+ * Tells the editors of the Place a scan is filed in now that it moved (EVENT.SCAN_FILED), with the id of every scan it
+ * moved (`scanIds`). Each world it was in is told too, so an editor with either Place open shows it in its new room without
+ * a reload. Each socket is told once (broadcastToWorlds).
+ */
+function broadcastScanFiled(
+  scanId: string,
+  scanIds: readonly string[],
+  projectId: string,
+  from: ReadonlyArray<{ slug: string; projectId: string | null } | null>,
+): void {
+  const scopes = new Map([[projectWorldSlug(projectId), scopeOfSlug(projectWorldSlug(projectId), projectId)]])
+  for (const world of from) if (world && !scopes.has(world.slug)) scopes.set(world.slug, scopeOfSlug(world.slug, world.projectId))
+  broadcastToWorlds({ type: EVENT.SCAN_FILED, scanId, scanIds: [...new Set(scanIds)], projectId }, [...scopes.values()])
+}
+
+// A calibration may retry its photos after the frame itself was saved. Check
+// each independent write before reading the body, even for older Places whose
+// reference photos use the route without a frame id.
+const requireOriginalAccount: MiddlewareHandler = async (c, next) => {
   if (c.req.header('X-Scan-Owner') !== undefined && !destinationMatches(c, await requestOwner(c))) {
     return c.json({ error: 'Return to the original scan account.' }, 403)
   }
+  await next()
+}
+app.on('PUT', ['/projects/:id', '/projects/:id/spatial-frame'], requireOriginalAccount)
+app.on('POST', ['/projects/:id/reference-photos', '/projects/:id/frames/:frameId/reference-photos'], requireOriginalAccount)
+
+app.put('/projects/:id', async (c) => {
   const id = c.req.param('id')
   // An editor of the Place's own world, before the body is read (worldEditorDenial).
   const denied = await worldEditorDenial(c, projectWorldSlug(id))
@@ -11152,6 +11893,8 @@ app.put('/projects/:id', async (c) => {
     return c.json({ error: 'This Place was changed by someone else after you opened it. Their version is shown.', current: updated.current }, 409)
   }
   if (!updated.project) return c.json({ error: 'Not found' }, 404)
+  // Another editor with this Place open shows the change without a reload: its address, say (EVENT.PLACE_CHANGED).
+  broadcast({ type: EVENT.PLACE_CHANGED, projectId: id, updatedAt: updated.project.updatedAt }, scopeOfSlug(projectWorldSlug(id), id))
   return c.json(updated.project)
 })
 
@@ -11349,10 +12092,20 @@ registerPlaceFrameRoutes(app, { loadProjects, countScansByFrame, mediaDir: PROJE
 // world this removes with it: each world on disk that says it is this Place's (placeWorldSlugs), as one POST /worlds made with
 // the Place's `projectId`. A Place that is gone and left no `project-<id>` world is asked about as a world with no members. So
 // is one whose world cannot be read, and so are the worlds while they cannot be listed.
+//
+// With sign-in on, a Place is then its owner's to delete: the server's owner, the first account on the allowlist, which holds
+// the owner's role on every world (isOwnerEmail, world_access.ts accountRole). GET /projects tells the apps that this account
+// owns the Place (Project.access). It is the only one they offer Delete place to (src/project/place-list.ts canDeletePlace).
+// The other accounts edit every Place and delete none, as DELETE /scans?confirm=delete-all holds them. This is asked before
+// anything is counted, so another account's refusal says nothing of what the Place holds. With sign-in off no account asks:
+// a Place is deleted as before.
 app.delete('/projects/:id', async (c) => {
   const id = c.req.param('id')
   const denied = await worldsDenial(c, [projectWorldSlug(id), ...await placeWorldsOrUnknown(id)])
   if (denied) return denied
+  if (SESSION_GUARD_ON && !isOwnerEmail(scanAuthCfg, (await requestOwner(c))?.email)) {
+    return c.json({ error: 'Only the owner of this place can delete it.' }, 403)
+  }
   const scanCount = await countScansForProject(id) + (await uploadScansOfPlace(SCANS_DIR, id)).length
   if (scanCount > 0) return c.json({ error: 'project has scans', scanCount }, 409)
   try {
@@ -11415,6 +12168,10 @@ app.delete('/projects/:id', async (c) => {
 // A merge files every scan of the source Place under the target and removes the source. So it asks what a move and a Place's
 // deletion ask (PATCH /projects/:id/scans/:scanId, DELETE /projects/:id): an editor of both Places' worlds, and of every other
 // world that says it is the source's, which goes with it, before anything moves (worldEditorDenial).
+//
+// The source's world and its notes go with it (docs/operations/PRIVACY.md), so with sign-in on a merge is then the server's
+// owner's alone, as deleting a Place is. Another account is refused before anything moves. With sign-in off no account asks:
+// a merge is as before.
 app.post('/projects/:id/merge', async (c) => {
   const targetProjectId = c.req.param('id')
   const body = await jsonBody(c) as { sourceProjectId?: string; acceptFrameMismatch?: boolean }
@@ -11427,6 +12184,9 @@ app.post('/projects/:id/merge', async (c) => {
     ...await placeWorldsOrUnknown(String(sourceProjectId)),
   ])
   if (denied) return denied
+  if (SESSION_GUARD_ON && !isOwnerEmail(scanAuthCfg, (await requestOwner(c))?.email)) {
+    return c.json({ error: 'Only the owner of these places can merge them.' }, 403)
+  }
 
   const merged = await mutateProjects<{ target: ProjectRecord | null; alreadyMerged?: boolean; photosFailed?: boolean; mapsFailed?: boolean; mapJobs?: Array<{ jobId: string; type: string }>; mismatch?: FrameMismatchBody }>(async (projects) => {
     const target = projects.find(p => p.projectId === targetProjectId) ?? null
@@ -11676,7 +12436,16 @@ async function rewriteScanProject(
   for (const filename of filenames) {
     const path = scanMetaPath(filename)
     try {
-      const meta = JSON.parse(await fs.readFile(path, 'utf8')) as Record<string, unknown>
+      let meta: Record<string, unknown>
+      try {
+        meta = JSON.parse(await fs.readFile(path, 'utf8')) as Record<string, unknown>
+      } catch (error) {
+        // A scan sent with only its file and no account to own it has no sidecar (the upload route): its Place starts
+        // one. A scan that is going, or gone, gets none.
+        if (!isNotFound(error) || scanIsBeingDeleted(filename)) throw error
+        await fs.lstat(`${SCANS_DIR}/${filename}`)
+        meta = {}
+      }
       meta['projectId'] = projectId
       meta['floorId'] = floorId
       meta['roomId'] = roomId
@@ -11951,29 +12720,17 @@ app.get('/rtc-signal', (c, next) => {
 registerPortalAuth(app, portalAuthConfig(), {
   // The client's address, scheme and origin behind Vite or a Hub's Traefik (FORWARDED, above).
   forwarded: FORWARDED,
+  // Whether the static handler below answers a path with the pairing page, at any spelling it opens that file by, so the
+  // pairing page's own framing rule (qr_sign_in.ts) reaches each one.
+  servesPairingPage: async (pathname) => staticAvailable && await staticHandlerServes(STATIC_DIR, pathname, '/pair.html'),
 })
 
 // ── Companion Memory (CI-Server) ────────────────────────────────────────────
 // Exposes GET /memory/status. The push itself runs as the 'memory-push' world
 // job; inert until the Hub connects Companion Memory (or CI_SERVER_URL +
 // CI_SERVER_TOKEN are set by hand). See memory_push.ts.
-registerMemoryPush(app, memoryPushCfg, {
-  probe: async (cfg) => {
-    try {
-      const resp = await fetch(`${cfg.baseUrl}/v1/events`, {
-        method: 'POST',
-        headers: { 'x-api-key': cfg.token, 'Content-Type': 'application/json' },
-        // An empty batch is rejected by the schema (min 1) without writing
-        // anything — a 4xx that is not 401/403 proves creds reach the API.
-        body: JSON.stringify({ events: [] }),
-        signal: AbortSignal.timeout(5_000),
-      })
-      return resp.status !== 401 && resp.status !== 403 && resp.status < 500
-    } catch {
-      return false
-    }
-  },
-})
+// The probe counts only an answer Memory's API gives, so a mistyped address is not shown as Connected.
+registerMemoryPush(app, memoryPushCfg, { probe: probeMemory })
 
 // ── Static viewer bundle (production) ────────────────────────────────────────
 // In dev, the viewer is served by Vite. In production (Docker / Hub install)
@@ -12008,20 +12765,21 @@ if (staticAvailable) {
   }
   console.log(`[server] serving static bundle from ${STATIC_DIR}`)
   app.get('*', async (c) => {
-    let p = new URL(c.req.url).pathname
-    if (p === '/') p = '/index.html'
-    p = rewriteEditorPath(p) ?? p
-    if (p.includes('..')) return c.notFound()
+    const p = staticFilePath(new URL(c.req.url).pathname)
+    if (p === null) return c.notFound()
     const file = `${STATIC_DIR}${p}`
     // Scrubbing a pre-rendered NeRF path needs byte ranges, particularly in WebKit.
     if (p.endsWith('.mp4')) return await servedBinarySidecar(c, file, 'video/mp4')
     try {
       const bytes = await readBytes(file)
       const ext = p.slice(p.lastIndexOf('.'))
+      STATIC_FILE_REQUESTS.add(c.req.raw)
       return new Response(bytes, {
         headers: {
           'Content-Type': STATIC_MIME[ext] ?? 'application/octet-stream',
           'Cache-Control': staticCacheControl(p),
+          // A page answers only a frame of this server's own (index.html, viewer.html behind /editor, every other page).
+          ...staticFrameHeaders(p),
         },
       })
     } catch {
@@ -12195,6 +12953,34 @@ const interrupted = [
 const interruptedCount = (key: 'removed' | 'failed'): number => interrupted.reduce((sum, run) => sum + run[key], 0)
 if (interruptedCount('removed') > 0) console.log(`[boot] removed ${interruptedCount('removed')} file(s) left by interrupted uploads and writes`)
 if (interruptedCount('failed') > 0) console.warn(`[boot] could not remove ${interruptedCount('failed')} file(s) left by interrupted uploads and writes`)
+// Older share links cannot be attributed to the accounts that copied them. Retire them before serving.
+// Each completed rename stands on its own. A failed write stops startup and the next boot resumes.
+async function prepareShareLinks(): Promise<void> {
+  for (const entry of await fs.readdir(WORLDS_DIR, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.json')) continue
+    const slug = entry.name.slice(0, -5)
+    if (slug !== safeSlug(slug)) continue
+    await withWorldLock(slug, async () => {
+      const path = worldPath(slug)
+      const raw = await fs.readFile(path, 'utf8')
+      let world: WorldProject
+      try { world = JSON.parse(raw) } catch { return } // Unreadable worlds cannot authorize a request.
+      if (world?.shareSlug !== slug || !Array.isArray(world.scans) || !Array.isArray(world.members)) return
+      if (signInEnabled(scanAuthCfg)) {
+        if (!retireSharedLinks(world)) return
+      } else {
+        // A switch to an open server must never expose a link that would survive re-enabling sign-in.
+        if (!world.members.some(m => m.accountLink)) return
+        const existing = linkTokensByRole(world)
+        const needed = createWorldMembers().filter(m => !existing.has(m.role))
+        if (!needed.length) return
+        world.members.push(...needed)
+      }
+      await writeJsonAtomic(path, world)
+    })
+  }
+}
+await prepareShareLinks()
 // A replaced scan's window outlives a restart: its earlier copy stays aside until the window ends, so the Quest app's
 // take-back still puts it back instead of deleting the scan. Copies whose window ended are removed (server/world/scan_replace.ts).
 await scanReplacements.resume()
@@ -12256,7 +13042,7 @@ if (HTTPS.settings) {
       serverOptions: { ...API_SERVER_OPTIONS, cert, key },
     }, (info) => {
       const open = openListenWarning(LISTEN_HOST, info.port, SESSION_GUARD_ON) !== null
-      for (const line of httpsListeningLines(LISTEN_HOST, info.port, source, open)) console.log(line)
+      for (const line of httpsListeningLines(LISTEN_HOST, info.port, source, open, ON_HUB)) console.log(line)
     })
     secure.on('error', (err) => console.error(`[server] HTTPS listener: ${err.message}`))
     injectWebSocket(secure)

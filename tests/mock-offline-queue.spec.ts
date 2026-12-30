@@ -19,7 +19,7 @@
  */
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test'
 import { OFFLINE_QUEUE_DB_NAME, GEOCODE_CONSENT_KEY, ONBOARDING_KEY, OVERDUE_ASKED_KEY } from '../src/shared/storage-keys'
-import { GEOCODER_HOST } from '../src/geo/geocode-consent'
+import { addressLookupHost } from '../src/geo/geocode-consent'
 import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER } from '../src/shared/offline-queue'
 import type { Project, ProjectSpatialFrame } from '../src/world/types'
 import { markDefaultName, markSet } from '../src/ui/fp/marks-copy'
@@ -315,11 +315,11 @@ test.describe('a calibration made offline', () => {
     await context.addInitScript((key) => {
       window.localStorage.setItem(key, '1')
     }, ONBOARDING_KEY)
-    // The page asks once before any position goes to the reverse geocoder (src/geo/geocode-consent.ts), and the fix set
-    // below would put that question on screen. This device has answered no: the card stays down, nothing is looked up.
+    // A server with an address lookup (OPENCAGE_API_KEY) has the page ask once about it (src/geo/geocode-consent.ts). The
+    // fix set below would put that question on screen. This device has answered no: the card stays down.
     await context.addInitScript(([key, answer]) => {
       window.localStorage.setItem(key, answer)
-    }, [GEOCODE_CONSENT_KEY, JSON.stringify({ host: GEOCODER_HOST, allowed: false })] as const)
+    }, [GEOCODE_CONSENT_KEY, JSON.stringify({ host: addressLookupHost({ provider: 'opencage', via: 'direct' }), allowed: false })] as const)
     await context.grantPermissions(['geolocation'])
     await context.setGeolocation({ latitude: LAT, longitude: LNG })
   })
@@ -486,12 +486,19 @@ test.describe('a calibration made offline', () => {
       await expect(card).toHaveCount(0)
 
       // Not delivered, and not said to be. The phone holds it, and so do its photos; the worker holds neither.
-      await expect(page.locator('#status-text')).toContainText('Alignment not synced yet', { timeout: 10_000 })
+      // The phone hides #status-text and a later photo can replace its event line.
+      // Assert the visible state instead, both now and after checking the offline queue.
+      const alignment = page.locator('#camera-hud .fp-coach-ctx.is-unsynced')
+      await expect(alignment).toBeVisible({ timeout: 10_000 })
+      await expect(alignment).toHaveText('Alignment not synced yet')
+      await expect(alignment).toBeInViewport()
+      const key = '@' + JSON.stringify([new URL(page.url()).origin, null, null]) + ':' + place.id
       await expect.poll(async () => (await waitingFrames(page)).map((row) => [row.projectId, row.syncState]), { timeout: 15_000 })
-        .toEqual([[place.id, 'failed']])
+        .toEqual([[key, 'failed']])
       expect((await queueKeys(page)).some((key) => key.split('-')[1] === 'place'), 'the worker holds nothing for it').toBe(false)
       const before = (await (await request.get(`/projects/${place.id}`)).json()) as Project
       expect(before.spatialFrame ?? null, 'the server has nothing yet').toBeNull()
+      await expect(alignment).toBeVisible()
 
       // The connection returns: the page sends the frame again (the event is sent by hand as well, so that this
       // does not depend on the browser raising it for a context that was switched back on).
@@ -523,6 +530,7 @@ test.describe('a calibration made offline', () => {
         message: 'a photo of each marker was sent to the frame\'s route',
         timeout: 45_000,
       }).toBeGreaterThanOrEqual(2)
+      await expect(alignment).toHaveCount(0)
       expect(posts).not.toContain(`/projects/${place.id}/reference-photos`)
       // The page's copy of the intent goes once the server holds the frame and its photos. A server with no route for a frame's
       // photos (one built before ADR 0011) holds the frame, and the page keeps the row for the photos alone, to send them when it has.

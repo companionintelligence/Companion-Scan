@@ -76,10 +76,11 @@ To read a second Place, register a second server with its own id and token.
 - **Viewer token only.** The MCP server will not start with anything else, so an owner or editor token or a Companion
   session is never sent by it. The Scan server checks again, on every install, with strict world auth on or off: no
   token, `?token=`, a session, another Place's token, a revoked or expired token and every other role are refused.
-- **One Place.** The world must be `project-<id>` of the configured Place. A scan is listed only while its own sidecar
-  or session files it under that Place. A capture session that a scan of another Place also names, or whose record names
-  another Place, is not read: the review reports its stages and frames as unavailable. A session record usually names
-  no Place, so a session that no other Place's scan names is taken as this one's.
+- **One Place.** The world must be `project-<id>` of the configured Place. Unassigned (`project-proj-default`), which
+  holds the walks nobody filed in a Place, is refused like the legacy `default` world. A scan is listed only while its
+  own sidecar or session files it under that Place. A capture session that a scan of another Place also names, or whose
+  record names another Place, is not read: the review reports its stages and frames as unavailable. A session record
+  usually names no Place, so a session that no other Place's scan names is taken as this one's.
 - **Any viewer of the Place.** The token is the ordinary viewer share link's, or an agent key. Once `SCAN_ASSIST=1` is set, anyone who
   holds a viewer link of a Place can use these reads, including people it was shared with earlier, and can point their
   own model at them. An editor, and anyone on an install without strict world auth, can obtain that link.
@@ -87,12 +88,14 @@ To read a second Place, register a second server with its own id and token.
   `GET /worlds/project-<id>` would, with new member tokens.
 - **No write path.** The MCP server sends only `GET`, only to the two assist reads, and follows no redirect. The tool
   annotations say read-only, but the code is what holds it, not the annotations.
-- **The token is still a viewer token.** Whoever holds it can also read that Place's world, its frames and its export
-  through the ordinary routes. On an install without strict world auth, anyone who can reach the server can already
+- **The token is still a viewer token.** Whoever holds the view link's token can also read that Place's world, its
+  frames and its export through the ordinary routes. An agent key cannot: it opens only these reads and the agent MCP
+  endpoint. With `AGENT_MCP_PRIVATE=1` it opens neither. On an install without strict world auth, anyone who can reach the server can already
   do far more with no token at all (README, Strict world authorisation); this server does not change that.
 - **Revoking it.** Give the assistant an agent key of its own: a viewer member that expires, which an editor can make and
   the owner can revoke (`POST /worlds/project-<id>/members`, then `.../members/<memberId>/revoke`; see
-  [Keys](../../docs/operations/AGENT_MCP.md#keys)). A revoked or expired key is refused at once. The owner can also
+  [Keys](../../docs/operations/AGENT_MCP.md#keys)). A revoked or expired key is refused at once. With
+  `AGENT_MCP_PRIVATE=1` these reads take no such key, only the view-only link's token. The owner can also
   revoke the view-only link's token, which gives the Place a new view-only link.
 
 The tests are `tests/unit/server/assist_route.test.ts` and `tests/unit/server/capture_suggestions.test.ts` (in

@@ -138,7 +138,7 @@ export async function fetchScanDetectLayer(
   place: SplatPlace = {},
 ): Promise<ScanDetectLayer | null> {
   const manifestResp = await fetcher(detectManifestUrl(scan))
-  if (!manifestResp.ok) return null
+  if (!manifestResp.ok || manifestResp.status === 204) return null
   const manifest = (await manifestResp.json()) as SplatDetectManifest
 
   const empty = new THREE.Group()
@@ -158,7 +158,7 @@ export async function fetchScanDetectLayer(
   let train: SplatTrainManifest | undefined
   if (manifest.input !== 'lingbot-point-cloud') {
     const response = await fetcher(splatManifestUrl(scan))
-    if (response.ok) train = (await response.json()) as SplatTrainManifest
+    if (response.ok && response.status !== 204) train = (await response.json()) as SplatTrainManifest
     if (manifest.input === 'splat' && train?.status !== 'ok') {
       return unavailable('The source splat is unavailable. Check training before reviewing objects.')
     }

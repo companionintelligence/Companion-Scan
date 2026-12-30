@@ -69,7 +69,8 @@ test('the hazard the helper exists for: a listener added after load never runs, 
 test('source shape: the service worker is registered through the helper, not a bare load listener', () => {
   const pwa = readFileSync(new URL('../../../src/pwa.ts', import.meta.url), 'utf8')
   assert.match(pwa, /import \{ whenPageLoaded \} from '\.\/shared\/page-load'/)
-  assert.match(pwa, /whenPageLoaded\(window, document, \(\) => \{\s*navigator\.serviceWorker\.register\('\/sw\.js'/)
+  // Only the read of the page's controller, which the worker's files need (src/shared/first-visit-files.ts), comes first.
+  assert.match(pwa, /whenPageLoaded\(window, document, \(\) => \{\s*\/\/[^\n]*\n\s*const unserved = !navigator\.serviceWorker\.controller\s*navigator\.serviceWorker\.register\('\/sw\.js'/)
   assert.doesNotMatch(pwa, /addEventListener\('load'/, 'a bare load listener is the bug')
 })
 

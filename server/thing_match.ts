@@ -701,7 +701,7 @@ function settlePosition(run: MatchRun, thing: Thing): void {
  *  2. Assign new sightings to free Things of their kind, nearest candidate pair first. Record ambiguous choices.
  *  3. Match remaining sightings against this scan's anchors (`sameScanDistance`), else make new Things.
  */
-function matchScan(run: MatchRun, scanId: string, group: DetectionLike[]): void {
+function matchScan(run: MatchRun, scanId: string, group: DetectionLike[], retained: readonly ThingObservation[]): void {
   const { things, observations } = run
   const kindOf = (detection: DetectionLike): string => detection.aiLabel || detection.label
 
@@ -739,6 +739,16 @@ function matchScan(run: MatchRun, scanId: string, group: DetectionLike[]): void 
     if (held) held.push(at)
     else anchors.set(thing.thingId, [at])
   }
+  // A partial rerun can omit a sighting that is still on file. That Thing
+  // already belongs to this scan and is only available at same-scan range.
+  // Keep its original box first and never rewrite the omitted sighting.
+  for (const sighting of retained) {
+    const thing = things.get(sighting.thingId)
+    if (!thing) continue
+    if (thing.representativeTargetId === sighting.targetId) {
+      anchors.set(thing.thingId, [sighting, ...(anchors.get(thing.thingId) ?? [])])
+    } else if (!onFile.has(sighting.thingId)) claim(thing, sighting)
+  }
   const fresh = group.filter(detection => !filed.has(detection) || released.has(detection))
 
   // 2. The nearest pairs of new sighting and free Thing first.
@@ -769,6 +779,11 @@ function matchScan(run: MatchRun, scanId: string, group: DetectionLike[]): void 
     matched.set(pair.index, pair.thing)
     taken.add(pair.thing.thingId)
   }
+
+  // Reserve all winning sightings before checking repeats. Otherwise a
+  // crop that precedes its nearer, winning view can create a duplicate.
+  // Keep the actual writes in sidecar order for the existing facts rules.
+  for (const [index, thing] of matched) claim(thing, fresh[index]!)
 
   // Each new sighting in turn: its match, else the same object seen again (3), else a Thing of its own.
   fresh.forEach((detection, index) => {
@@ -808,7 +823,7 @@ function matchScan(run: MatchRun, scanId: string, group: DetectionLike[]): void 
       }
       things.set(thing.thingId, thing)
     }
-    claim(thing, detection)
+    if (!matched.has(index)) claim(thing, detection)
     writeObservation(run, detection, thing)
 
     const found = candidates.get(index)
@@ -865,7 +880,15 @@ export function runThingCorrespondence(
     return Number.isNaN(time) ? -Infinity : time
   }
   const inOrder = [...byScan].sort(([, a], [, b]) => (capturedAt(a) < capturedAt(b) ? -1 : capturedAt(a) > capturedAt(b) ? 1 : 0))
-  for (const [scanId, group] of inOrder) matchScan(run, scanId, group)
+  const incoming = new Set(detections.map(naturalKey))
+  const retained = new Map<string, ThingObservation[]>()
+  for (const [key, sighting] of observations) {
+    if (!byScan.has(sighting.scanId) || incoming.has(key)) continue
+    const bucket = retained.get(sighting.scanId)
+    if (bucket) bucket.push(sighting)
+    else retained.set(sighting.scanId, [sighting])
+  }
+  for (const [scanId, group] of inOrder) matchScan(run, scanId, group, retained.get(scanId) ?? [])
 
   // Each Thing as its sightings (this run's and the ones kept from before) make it: its facts and description, and, for one the
   // matcher made, where it is and the scan that saw it last.

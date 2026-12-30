@@ -120,9 +120,9 @@ about to create this codebase's third `ScanManifest` — don't.
   fall back to `localhost` with a warning. See
   `docs/factory/foundation-updates/0002-fix-allowed-origin-prefix-autodetect.md`.
 - **One toolchain: Node 26 and `npm ci`.** The server, the scripts, Vite, Playwright and the
-  app builds all run on Node 26: `.node-version` is 26.13.1, and `package.json`'s `engines`
+  app builds all run on Node 26: `.node-version` is 26.15.1, and `package.json`'s `engines`
   says `>=26.13.0`, with `engine-strict` on, so an older Node refuses to install. Until wave
-  18 the server ran on Deno (ADR 0016). On this machine, `nvm use 26.13.1`; other trees still
+  18 the server ran on Deno (ADR 0016). On this machine, `nvm install 26.15.1`; other trees still
   use 22.23.2 beside it.
   **Install with `npm ci`, not `npm install`**, and export `ONNXRUNTIME_NODE_INSTALL_CUDA=skip`
   first: onnxruntime-node's install script otherwise tries a CUDA download that answers 404.

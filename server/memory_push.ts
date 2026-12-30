@@ -67,6 +67,10 @@
  *                                it, heading from true north
  *                                (./memory_geo_pose.ts), when given one
  *   notes                        what a person wrote about the scan
+ *   room                         the room of its Place the scan is filed
+ *                                under, its area id and name, when it is in
+ *                                one; the title goes by that name for a walk
+ *                                (memoryScanName)
  */
 import type { Context, Hono } from 'hono'
 import type {
@@ -84,6 +88,7 @@ import { type DetectObjectRecord, parseDetectRecords } from '../src/world/detect
 import { asScaleKind, type ScaleKind, scaleKindOfScan } from '../src/world/scale-mode.ts'
 import { splatPoseFrame } from '../src/world/splat-frame.ts'
 import { georeferenceBlock } from '../src/world/georef.ts'
+import { shownScanName, type ScanNameAbout } from '../src/world/scan-name.ts'
 import { factSourcesToMemory, factsToMemoryProperties } from '../src/shared/object-facts.ts'
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
@@ -95,9 +100,10 @@ import { capText, MAX_CATEGORY_CHARS, MAX_LABEL_CHARS, MAX_NOTES_CHARS } from '.
 import { applyFactsPatch, isFactsEmpty } from '../src/shared/object-facts.ts'
 import { applyTagFieldsPatch } from '../src/shared/tag-fields.ts'
 import { multiplyQuat, tagMotion } from '../src/shared/object-move.ts'
-import { transformPoint } from '../src/world/geo.ts'
+import { hasGeoPose, transformPoint } from '../src/world/geo.ts'
 import { readScanTagFrames, type ScanTagFrames } from './world/scan_tag_frames.ts'
 import { memoryLabelSummary } from './memory_summary.ts'
+import { HUB_ALLOWED_HOSTS_VARIABLE, HUB_APP_HOST_VARIABLES } from './host_check.ts'
 import type { QuestFrameTags } from '../src/shared/quest-frame-tags.ts'
 import { memoryGeoPose, type ScanGeoPoseInput } from './memory_geo_pose.ts'
 
@@ -120,6 +126,11 @@ export interface MemoryPushConfig {
    * filename and size of whatever was too big to send.
    */
   maxUploadBytes: number
+  /**
+   * The app runs on a Companion Hub: one of the names a Hub sets for every app is there (server/host_check.ts). There
+   * the Hub connects Memory (its Connect Memory button), so GET /memory/status says so to a phone with none.
+   */
+  onHub?: boolean
 }
 
 export function configFromEnv(env: (k: string) => string | undefined = (k) => process.env[k]): MemoryPushConfig {
@@ -136,6 +147,7 @@ export function configFromEnv(env: (k: string) => string | undefined = (k) => pr
     // CI-Server accepts up to 10 GiB; cap far lower by default — a room scan is
     // megabytes, and a runaway file would otherwise stall the job for minutes.
     maxUploadBytes: Number.isFinite(maxRaw) && maxRaw > 0 ? maxRaw : 512 * 1024 * 1024,
+    onHub: [HUB_ALLOWED_HOSTS_VARIABLE, ...HUB_APP_HOST_VARIABLES].some((name) => (env(name) ?? '').trim() !== ''),
   }
 }
 
@@ -179,6 +191,8 @@ export interface ObservationPromotion {
 }
 
 export interface PushDeps {
+  /** Only set by the explicit pair workflow after permission and alignment checks on both scans. */
+  replay?: { visit: import('./room_replay.ts').RoomVisit; pairId: string }
   /** Use the same reviewed snapshot for tag edits and for each outbound request. */
   capture?: Record<string, unknown>
   assertCurrent?: () => Promise<void>
@@ -207,6 +221,12 @@ export interface PushDeps {
    */
   place?: { georeference: ProjectGeoreference | null; georefVersion: number }
   /**
+   * Whether a person saved the scan's name, and the room it is filed in when `room` names none (ScanNameAbout,
+   * src/world/scan-name.ts). The event's title names a scan with no name of its own after its room (memoryScanName). Absent,
+   * a saved name that reads like its room's is not kept.
+   */
+  nameAbout?: ScanNameAbout
+  /**
    * What people did to the scan's tags in the editor (src/shared/scan-object-edits.ts, TAM-2): applied to the capture's
    * detections before they are sent, and the objects added by hand sent with them. Absent, the capture is sent as uploaded.
    * Its `scanRevision` names the version sent: the last patch to the tags or to the scan itself (G23).
@@ -218,6 +238,12 @@ export interface PushDeps {
    * pose, the event has no `geo_pose`: the capture's own fix still goes as `location`.
    */
   geoPose?: ScanGeoPoseInput | null
+  /**
+   * The room of its Place the scan is filed under (its `areaId`), as ./memory_snapshot.ts reads it from the Place. A walk's
+   * scan is named after its file ("room-scan-<time>"), so the event goes by this name instead. Its payload names the room.
+   * Absent or null for a scan in no room, whose event is what it was.
+   */
+  room?: { areaId: string; name: string } | null
 }
 
 /**
@@ -884,7 +910,7 @@ async function requestObservationPromotion(cfg: MemoryPushConfig, doFetch: typeo
 function meshObjectWire(d: SidecarDetection, edit: ObjectEdit = {}, frames?: ScanTagFrames) {
   const measured = d.obb && MEASURED_BOX_BASES.has(d.obb.basis) ? d.obb : null
   const motion = edit.move && frames ? tagMotion(frames, edit.move) : null
-  const applied = edit.facts ? applyFactsPatch({ facts: d.facts ?? {}, sources: d.factSources ?? {} }, edit.facts) : null
+  const applied = edit.facts ? applyFactsPatch({ facts: d.facts ?? {}, sources: d.factSources ?? {} }, edit.facts, edit.factSources) : null
   const facts = applied ? (isFactsEmpty(applied.facts) ? undefined : applied.facts) : d.facts
   const factSources = applied ? applied.sources : d.factSources
   // A person's fields go over the scan's key by key, as the editor shows them (src/viewer/object-edits.ts): a key they
@@ -928,7 +954,7 @@ function addedObjectWire(object: ScanObjectEdits['added'][number]) {
     object_id: object.targetId,
     ...(edit.description ? { description: edit.description } : {}),
     ...(edit.facts ? factsToMemoryProperties(edit.facts) : {}),
-    ...(edit.facts ? { facts_source: factSourcesToMemory(applyFactsPatch({ facts: {}, sources: {} }, edit.facts).sources) } : {}),
+    ...(edit.facts ? { facts_source: factSourcesToMemory(applyFactsPatch({ facts: {}, sources: {} }, edit.facts, edit.factSources).sources) } : {}),
     label_source: 'user',
     origin: 'user',
     ...(edit.category ? { tag_category: capText(edit.category, MAX_CATEGORY_CHARS) } : {}),
@@ -1119,10 +1145,33 @@ function scanNotesOf(scan: ScanManifest): string | null {
   return typeof notes === 'string' && notes.trim() !== '' ? notes : null
 }
 
-/** Human-readable one-liner for the memory event title. */
-function scanTitle(scan: Pick<ScanManifest, 'name' | 'scanId'>, geo: GeoPose | null | undefined): string {
+/**
+ * Whether the capture says where the scan was: a fix, an address or a compass heading. A walk made with no location still has
+ * a geoPose, with every field null (server/main.ts geoPoseFromMeta). That is no location to send: as a block of nulls it
+ * reads as a located scan to anyone checking `location !== null`, with a "magnetic" north for a heading nobody took. A fix is
+ * what `hasGeoPose` says it is everywhere else: both coordinates, never a literal 0,0. An address of only spaces is none.
+ */
+function hasLocation(geo: GeoPose): boolean {
+  return hasGeoPose(geo)
+    || [geo.address, geo.displayAddress].some((text) => typeof text === 'string' && text.trim() !== '')
+    || geo.bearing != null
+}
+
+/**
+ * What Memory calls a scan: the name it goes by (shownScanName, src/world/scan-name.ts). That is the name a person gave it,
+ * else the room it is filed under (`room`, else `about.room`), else its own name, file or id. A walk's file name, a
+ * session's id and a video, photos or tripod scan named after its room are no name a person gave it, so the room's name
+ * comes first. One a person saved in Name and notes (`about.saved`) is kept even when it reads as its room's.
+ */
+export function memoryScanName(scan: Pick<ScanManifest, 'name' | 'source' | 'scanId'>, room: { name: string } | null | undefined, about: ScanNameAbout = {}): string {
+  const roomName = typeof room?.name === 'string' ? room.name.trim() : ''
+  return shownScanName(scan, { ...about, room: roomName || about.room || null }).trim() || roomName || scan.scanId
+}
+
+/** Human-readable one-liner for the memory event title: the name the scan goes by (memoryScanName) and where it is. */
+function scanTitle(scan: Pick<ScanManifest, 'name' | 'source' | 'scanId'>, geo: GeoPose | null | undefined, room: { name: string } | null | undefined, about: ScanNameAbout | undefined): string {
   const place = geo?.address ?? geo?.displayAddress
-  const base = scan.name?.trim() || scan.scanId
+  const base = memoryScanName(scan, room, about)
   return place ? `Scanned ${base} — ${place}` : `Scanned ${base}`
 }
 
@@ -1143,6 +1192,14 @@ export async function pushScanToMemory(
 ): Promise<MemoryPushResult> {
   if (!cfg.enabled) throw new Error('Companion Memory is not configured (CI_SERVER_URL / CI_SERVER_TOKEN)')
 
+  const replay = deps.replay
+  if (replay && (!deps.assertCurrent || !/^[a-f0-9]{64}$/.test(replay.pairId) ||
+    replay.visit.scanId !== scan.scanId || replay.visit.sessionId !== scan.sessionId ||
+    replay.visit.areaId !== scan.areaId || replay.visit.areaId !== deps.room?.areaId ||
+    replay.visit.room !== deps.room?.name.trim() || !scan.capturedAt ||
+    Date.parse(replay.visit.capturedAt) !== Date.parse(scan.capturedAt))) {
+    throw new Error('Room visit no longer matches the approved scan.')
+  }
   const doFetch = memoryFetch(deps)
   const readFile = deps.readFile ?? ((path: string) => readBytes(path))
   const readTextFile = deps.readTextFile ?? ((path: string) => fs.readFile(path, 'utf8'))
@@ -1156,15 +1213,21 @@ export async function pushScanToMemory(
   let glbSkippedReason: string | undefined
   const glbPath = `${deps.scansDir}/${scan.filename}`
   try {
-    const bytes = await readFile(glbPath)
-    const uploaded = await uploadFile(cfg, doFetch, {
-      name: scan.filename,
-      label: 'glb',
-      bytes,
-      mime: 'model/gltf-binary',
-    })
-    glbFileId = uploaded.id
-    glbSkippedReason = uploaded.skippedReason
+    // A file over the cap is not read for the upload. A scan can be gigabytes. Its size alone says it stays here.
+    // A moved tag still has readScanTagFrames (below) read the GLB the editor draws: the optimized copy when there is one.
+    const size = (await statFile(glbPath)).size
+    if (size > cfg.maxUploadBytes) {
+      glbSkippedReason = overLimitReason('glb', size, cfg)
+    } else {
+      const uploaded = await uploadFile(cfg, doFetch, {
+        name: scan.filename,
+        label: 'glb',
+        bytes: await readFile(glbPath),
+        mime: 'model/gltf-binary',
+      })
+      glbFileId = uploaded.id
+      glbSkippedReason = uploaded.skippedReason
+    }
   } catch (err) {
     glbSkippedReason = isNotFound(err)
       ? 'glb not found on disk'
@@ -1255,15 +1318,25 @@ export async function pushScanToMemory(
   // row as the notes are (a scan's details patches are folded onto its row).
   const geoPose = memoryGeoPose(deps.geoPose)
   const scanNotes = scanNotesOf(scan)
+  // The room the scan is filed under, as it goes in the payload. Absent for a scan in no room, or a room with no name.
+  const roomName = typeof deps.room?.name === 'string' ? deps.room.name.trim() : ''
+  const room = deps.room && roomName ? { area_id: deps.room.areaId, name: roomName } : null
 
   // The source_id (see `nextSourceId`), and whether the Tags go out. They go out when there are some, and when the
   // last push sent some and now there are none: `mesh_objects: []` is how Memory learns every Tag was removed.
   const recordPath = `${deps.scansDir}/${base}.memory-push.json`
   const previous = recordOf(await readManifest<unknown>(readTextFile, recordPath), scan.scanId)
-  const version = memorySourceId(scan.scanId, replacements, edits.scanRevision)
+  // Distinguish an approved replay from a prior full export, even on installations
+  // with legacy push receipts that predate contextRevision.
+  const version = memorySourceId(scan.scanId, replacements, edits.scanRevision) +
+    (replay ? '#visit-' + replay.visit.revision.slice(0, 16) : '')
+  // The room goes in only when there is one, so the revision of a scan in no room is what it was: a room renamed, or the
+  // scan filed under another, is a new event instead of a duplicate of the one Memory has.
   const contextRevision = meshRevision([
     deps.place, geoPose, scan.geoPose, objects, alignManifest, trainManifest, finishManifest,
     splatArtifacts.map(({ filename, bytes }) => [filename, bytes]),
+    ...(room ? [room] : []),
+    ...(replay ? [replay] : []),
   ])
   const sourceId = nextSourceId(scan.scanId, version, previous, meshObjects, contextRevision)
   const sendMesh = meshObjects.length > 0 || previous?.hadTags === true
@@ -1292,10 +1365,11 @@ export async function pushScanToMemory(
     source_id: sourceId,
     kind: 'capture.scan',
     occurred_at: occurredAt,
-    title: scanTitle(scan, geo),
+    title: scanTitle(scan, geo, deps.room, deps.nameAbout),
     description: descriptionParts.join(' ') || 'A 3D room scan.',
     payload: {
       scan_id: scan.scanId,
+      ...(replay ? { room_visit: replay.visit, room_pair_id: replay.pairId } : {}),
       // What the scan's content is as of, only when it changed after the upload: how many times a resave of its capture
       // replaced it, and the last editor patch laid over it or over the scan itself (a move, a rename, its notes, its place
       // on the map). `source_id` carries both, so each version is its own event (memorySourceId). Absent for a scan as
@@ -1303,6 +1377,8 @@ export async function pushScanToMemory(
       ...(replacements > 0 ? { scan_replacements: replacements } : {}),
       ...(edits.scanRevision ? { edit_revision: edits.scanRevision } : {}),
       ...(scanNotes ? { notes: scanNotes } : {}),
+      // The room of its Place the scan is filed under. Absent for a scan in no room, whose payload stays what it was.
+      ...(room ? { room } : {}),
       session_id: scan.sessionId ?? null,
       glb_filename: scan.filename,
       glb_file_id: glbFileId,
@@ -1335,8 +1411,8 @@ export async function pushScanToMemory(
         }
         : {}),
       // Flat lat/lon mirrors the shape the (draft) unified capture spec uses,
-      // so this payload can be promoted to real geo columns without a migration.
-      location: geo
+      // so this payload can be promoted to real geo columns without a migration. Null when the capture has no location at all.
+      location: geo && hasLocation(geo)
         ? {
           lat: geo.lat ?? null,
           lon: geo.lng ?? null,
@@ -1482,6 +1558,29 @@ export async function pushMemorySummary(
 
 // ── Routes ────────────────────────────────────────────────────────────────────
 
+/**
+ * Whether Companion Memory answers at `cfg.baseUrl` and takes the token: `reachable` in GET /memory/status, which Settings
+ * shows as Connected. It posts an empty event batch, which Memory's schema refuses (at least one event) without writing
+ * anything: a 400 with a JSON body, after the token was taken (401 or 403 if not). A wrong address answers too, with a web
+ * server's 404 page or a JSON API's 404 for a route it doesn't have, so only an answer Memory's API gives counts: JSON, from
+ * a route that is there, with no server error.
+ */
+export async function probeMemory(cfg: Pick<MemoryPushConfig, 'baseUrl' | 'token'>): Promise<boolean> {
+  try {
+    const resp = await fetch(`${cfg.baseUrl}/v1/events`, {
+      method: 'POST',
+      headers: { 'x-api-key': cfg.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ events: [] }),
+      signal: AbortSignal.timeout(5_000),
+    })
+    await resp.body?.cancel()
+    if (resp.status === 401 || resp.status === 403 || resp.status === 404 || resp.status >= 500) return false
+    return /\bjson\b/i.test(resp.headers.get('content-type') ?? '')
+  } catch {
+    return false
+  }
+}
+
 export interface MemoryPushDeps {
   /** Reachability probe against the configured Companion Memory. */
   probe?: (cfg: MemoryPushConfig) => Promise<boolean>
@@ -1490,7 +1589,8 @@ export interface MemoryPushDeps {
 /**
  * Registers `GET /memory/status` so the editor (and a human debugging an
  * install) can tell whether Companion Memory is wired up, without exposing the
- * token. Always registered — a disabled install must be able to say so.
+ * token. Always registered — a disabled install must be able to say so. Its
+ * `hub` says where Memory is connected there: in the Hub, or with the two settings.
  */
 export function registerMemoryPush(app: Hono, cfg: MemoryPushConfig, deps: MemoryPushDeps = {}) {
   if (cfg.enabled) {
@@ -1501,6 +1601,7 @@ export function registerMemoryPush(app: Hono, cfg: MemoryPushConfig, deps: Memor
     if (!cfg.enabled) {
       return c.json({
         enabled: false,
+        hub: cfg.onHub === true,
         reason: 'Set CI_SERVER_URL and CI_SERVER_TOKEN, or connect Companion Memory from the Hub.',
       })
     }

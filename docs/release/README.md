@@ -1,12 +1,19 @@
 # Companion Scan release guide
 
-## 0.2.5 build 35
+## 0.2.9 build 43
 
-**Candidate under test.** The build number identifies the phone and headset packages. The Editor uses 0.2.5. The [server health endpoint](../../tests/unit/server/health_version.test.ts) reports 0.2.5. Build the browser and tools from the same reviewed commit. Keep the last submission intact until its review outcome and the new candidate are checked separately.
+**Candidate under test.** The build number identifies the phone and headset packages. The Editor uses 0.2.9. The [server health endpoint](../../tests/unit/server/health_version.test.ts) reports 0.2.9. Build the browser and tools from the same reviewed commit. Keep the last submission intact until its review outcome and the new candidate are checked separately.
 
 [Store drafts](store-copy.md) · [Target capabilities](../targets/README.md) · [Hardware checklist](device-load.md) · [Location review](location-behavior.md) · [Diagnostics](optional-error-reports.md) · [Campaign](marketing.md)
 
 ### What changes for someone scanning
+
+- **Choose an AI model.** Sign in to a server that offers a choice. Open Ask Companion in a live walk or an editable saved Place. Check that signing out in another tab clears the conversation. A shared edit link alone uses the server default. [Conversation checks](../../tests/mock-scene-companion.spec.ts) · [Immersive browser checks](../../tests/mock-webxr-conversation.spec.ts)
+- **Use the Quest wrist menu.** Switch hands, pin the menu, then release it. Select a model and check that a previous answer does not carry into the new conversation. [Panel checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)
+
+- **Shared devices.** An offline import can resume when the connection returns under the same login. If you need to sign in again, choose your photos or video again. For a recording made in Scan, choose whether to keep it or discard it before signing in. A previous login’s room changes cannot retry under the next account. [Import tests](../../tests/mock-footprint-upload.spec.ts) · [Sign-in flow](../../tests/mock-footprint-first-run.spec.ts) · [Room changes](../../tests/unit/node/place_write.test.ts) · [Editor retries](../../tests/unit/node/setting_saves.test.ts)
+- **Browser startup.** The built scanner caches its launch scripts for offline use. Check both first and repeat launches under the installed app URL. [Offline launch test](../../scripts/release/check-cold-pwa.cjs)
+- **Desktop.** A local browser gives phone users instructions for finding their Scan server. The Mac app explains why it requests local network access. [Browser tests](../../tests/unit/node/wp-14-scanner-ui-boot.test.ts) · [Mac packaging tests](../../desktop/tests/native-config.test.mjs)
 
 - **iPhone, Android and Scan Web.** Guide rescan keeps one wall spot marked while you take another view. A photo pointing elsewhere leaves it open. Two angles without matching depth still leave depth uncertain. If the view stays blocked, choose another angle or Skip. [Camera and XR controls](../../tests/mock-rescan-patches.spec.ts) · [Depth and occlusion checks](../../tests/unit/node/rescan_patches.test.ts)
 - **Ask Companion.** Ask “Did we get the marked spot?” A compatible server can distinguish acknowledged photos, two angles, depth support and changed tracking. For a saved walk, check the retained photos and alignment before combining visits. [Ask tests](../../tests/unit/server/scene_agent_routes.test.ts) · [Scoped library access](../operations/SCAN_LIBRARY.md)
@@ -25,8 +32,9 @@ The full fixture run requires macOS with Xcode, Bash and jq for the Apple packag
 
 ```sh
 npm ci
-npm ci --prefix mobile --ignore-scripts
-node scripts/native/check-versions.mjs --tag v0.2.5
+npm ci --prefix mobile --include=dev --ignore-scripts
+npm ci --prefix spec --include=dev --ignore-scripts
+node scripts/native/check-versions.mjs --tag v0.2.9
 node scripts/release/rehearse.mjs --check
 node scripts/release/store-copy.mjs --export ../scan-35-listing-drafts
 node scripts/release/rehearse.mjs --run ../scan-35-fixtures.json
@@ -38,11 +46,37 @@ node scripts/release/check-web.mjs dist
 node scripts/release/check-pwa.mjs dist
 ```
 
+The [fixture inventory](../../tests/unit/node/release_rehearsal.test.ts) includes the pinned spec tool versions, Capacitor bridge lifecycle and mobile notices. The [native provider tests](../../tests/unit/node/native_provider.test.ts) check that both shells register ScanAR and keep the alternate ArSession plugin off the bridge.
+
 The [manual workflow](../../.github/workflows/release-rehearsal.yml) uses Node 24 for the browser download. It runs the browser jobs separately, uses local test accounts and saves only an aggregate fixture receipt. A missing group, skipped case, timeout, malformed summary or failed test blocks the fixture run. A dirty checkout is recorded. Reproduce on a clean commit before handing off. The browser jobs report separately in Actions. Quest SDK notice checks run after the Gradle build has resolved the actual AARs in [Quest release](../../.github/workflows/quest-release.yml). A receipt covers just the [listed fixtures](../../scripts/release/rehearse.mjs).
 
 The [offline browser check](../../scripts/release/check-pwa.mjs) installs the built service worker in a clean Chromium profile, warms the scanner, stops the server and reloads offline. It covers shell availability only. Separately test queued image uploads, account expiry and conflict recovery before promising offline saves.
 
 Run the [full simulation](../SIMULATION.md), the [load sweep](device-load.md) and [server CI](../../.github/workflows/server-ci.yml) too. For any model claims, retain input identifiers, model and worker versions, false positives, misses and a held-out view. A mock answer or a generated room demonstrates the interface only.
+
+### Release in one run
+
+[release.yml](../../.github/workflows/release.yml) ships a release from main in one run. It runs the tests, then publishes the server image, makes the GitHub Release with the desktop installers and the Android APK, sends the Android app to Google Play internal testing and the iOS build to TestFlight. It also attaches the signed Quest APK. Write the [release notes](notes/README.md) for the version and commit them first: the run stops within a minute without them, before anything builds.
+
+Check the plan and the notes, rehearse, then release:
+
+```sh
+node scripts/release/release-plan.mjs --tag v0.2.9
+gh workflow run release.yml -R companionintelligence/Companion-Scan --ref main -f tag=v0.2.9
+gh workflow run release.yml -R companionintelligence/Companion-Scan --ref main -f tag=v0.2.9 -f dry_run=false
+```
+
+A dispatch without `-f dry_run=false` is a dry run, as in Companion Memory's release: every build and test runs. Nothing is signed, uploaded, tagged or published. A release takes the last line. `android` and `ios` take `auto` (the default), `always` or `skip`. With `auto` an app ships only when something it contains changed since its `android-v` or `ios-v` tag, which the run sets on the commit each upload was built from. `-f image=false` and `-f quest=false` leave those out.
+
+The run makes the tag on the commit it builds, so the tag must not exist yet. Each signing job waits for its environment's reviewer, as when its workflow runs on its own. The Android upload needs `PLAY_SERVICE_ACCOUNT_JSON` in the `android-signing` environment. Without it a release stops there. While the release runs, merge nothing into main that changes `.github/workflows`: the workflow token can't make a tag on a commit whose workflow files differ from main's.
+
+The last job prints a table from [release-check.mjs](../../scripts/release/release-check.mjs) and the image reference for the CI-Marketplace pin PR. Run the check again whenever you like. The Play rows need a service-account key:
+
+```sh
+PLAY_KEY_FILE=~/path/to/play-key.json node scripts/release/release-check.mjs --version 0.2.9
+```
+
+Still by hand afterwards: the CI-Marketplace pin PR and its deploys, Google Play production, App Store review, the Meta Horizon Store upload and [the public site](../operations/DEPLOY.md#the-public-site-scancicomputer). The workflows in the table below still run on their own.
 
 ### Route each build
 
@@ -53,7 +87,8 @@ Run the [full simulation](../SIMULATION.md), the [load sweep](device-load.md) an
 | Android phone | [Android release](../../.github/workflows/android-release.yml) → signed phone AAB → Play internal → production | Test ARCore, 16 KB alignment, release certificate, saved-room upgrade, permission disclosures and Play delivery. Check the production regions and 13+ audience. |
 | PICO 4 Ultra | Same workflow, signed **headset APK** → PICO Global | Check the .webxr package and open a practice room. On hardware enter and leave immersive preview and verify floor plan navigation. Keep camera capture claims out of the listing. |
 | Quest | [Native Quest](../../.github/workflows/quest-release.yml) → private QA | **Store hold for 18+**. Resolve the audience setting first. Check sharing, rating, private review access, device screenshots and binary. Test wrist controls, pinch, controller, floor marks and room receipt on a headset. |
-| Android XR and XREAL Aura | [.webxr package and browser](../targets/xreal-aura.md) → compatibility lab | Verify input, camera permission, depth availability and safe fallback. Keep the native probe internal. No dedicated store claim. |
+| XREAL Aura | [Home Space panel](../../android-xr/scanner/README.md) → private QA | Check the `.aura` package and build number before updating the panel. Test connecting, saving offline, reconnecting and reviewing a walk under the same account. Keep the diagnostic probe internal. |
+| Android XR and XREAL browsers | [.webxr and browser](../targets/xreal-aura.md) → compatibility lab | Check input, camera permission, depth availability and fallback. A working preview does not establish camera capture. |
 | 8th Wall | [Separate Android test variant](../targets/android-8thwall.md) and [web runtime](../targets/web-8thwall.md) | Check engine notices and runtime selection. Keep the .eighthwall build away from the Play track. |
 | macOS | [Editor](../../desktop/README.md) → universal DMG | Verify both slices, Developer ID, notarization and clean-machine launch. Local solver requires Apple silicon. |
 | Windows | [Desktop build](../../.github/workflows/desktop-build.yml) → x64 setup and MSI | Check signatures, WebView launch, update and uninstall. Microsoft Store requires its own approved listing and packaging test. |

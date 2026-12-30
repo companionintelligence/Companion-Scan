@@ -1,4 +1,11 @@
-# Android XR probe (XREAL Aura)
+# Android XR on XREAL Aura
+
+**For a room walk, open [Companion Scan](scanner/README.md)**. Build it with
+`./gradlew :scanner:testDebugUnitTest :scanner:assembleDebug`. It runs as a native
+Home Space panel. Save locally or send photos during a walk to a connected Scan server. For the immersive OpenXR build see
+[Scan Unity](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md).
+
+## Scan Probe diagnostics
 
 Looking for the scanner? Start with the [XREAL checklist](../docs/testing/FIRST_RUN_XREAL_AURA.md) and [WebXR controls](../docs/product/SCAN_A_ROOM.md#browser). Record [browser panel checks](../tests/mock-webxr-session-panel.spec.ts) separately from this camera probe.
 
@@ -74,7 +81,8 @@ change in `meta/` that breaks the probe shows there. The probe's tests test what
 - the Jetpack XR pose conversion, pinned to Jetpack XR's own math classes and to the server's `poseToMatrix` fixture
   (`meta/app/src/test/resources/pose-to-matrix.fixture.json`);
 - the tracking gate;
-- the recording's names and lines, against the server's own source (`server/wp-a-keyframes.ts`);
+- the recording's names and lines against a [shared fixture](../meta/app/src/test/resources/android-xr-keyframe.json).
+  The [server queue test](../tests/unit/server/wp-s-keyframe_queue.test.ts) checks the initial write and retry against the same record.
 - the camera choice, the intrinsics estimate, the pairing (live and after the run) and the statistics.
 
 The Camera2 code is the probe's own. The Quest's `PassthroughCamera` finds its camera by Meta's vendor keys.

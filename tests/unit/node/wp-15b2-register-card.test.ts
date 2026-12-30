@@ -452,3 +452,21 @@ test('a photo method whose reference scan has moved is not offered, while the wa
   assert.deepEqual(list.children[0]!.buttons().map((button) => button.textContent), ['Show wall match', 'Apply wall match'], 'only the wall match is left, still named for its method')
   assert.match(text, /has moved since the check\. Run the check again\./)
 })
+
+test('surface refinement previews one bounded delta on the wall match and applies exactly once', async () => {
+  const { card, world, log } = editor(walls(), null)
+  const delta = yawTranslation(.01, .012, 0, -.04)
+  const metadata = world.jobs[0].artifacts![0].metadata!
+  metadata['surfaceFit'] = { beforeM: .015, residualM: .005, samples: 480, overlap: .8, delta }
+  card.render()
+  assert.match(list.children[0].text(), /15.0 → 5.0 mm/)
+  list.children[0].button('Show surface refinement')!.click()
+  assert.equal(log.posts.length, 0)
+  list.children[0].button('Apply surface refinement')!.click()
+  await settle()
+  assert.equal(log.posts.length, 1)
+  assert.deepEqual(log.posts[0].transform.matrix, multiplyMat4(multiplyMat4(delta, WALL_CORRECTION), MOVING_PLACEMENT))
+  assert.deepEqual(log.posts[0].provenance, { jobId:'job-1', source:'place-register', method:'open3d', score:.8, residualM:.005 })
+  assert.match(list.children[0].text(), /by the surface refinement/)
+  assert.equal(list.children[0].buttons().length, 0)
+})

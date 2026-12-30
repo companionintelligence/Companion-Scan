@@ -111,6 +111,12 @@ export type WorldJobType =
    */
   | 'floor-plan'
   | 'memory-push'
+  /**
+   * Name an uploaded scan with its street address, when the phone that made it said yes: from its Place's typed
+   * address, from a scan of the same Place within 25 m, or with one lookup of its 11 m square through the Hub and
+   * Companion Portal (OpenCage). See server/gis/scan_address.ts.
+   */
+  | 'scan-address'
   | 'export-world'
   | 'optimize-scan'
   /**
@@ -1353,8 +1359,8 @@ export interface EditPatchProvenance {
   score: number
   /** The measured gap between the two scans' walls after the move, metres. For the photo method, between the recorded and solved camera positions. */
   residualM: number
-  /** `'sfm'` when the proposal came from the photo method. Absent on a wall-match patch, and on every patch written before there was a photo method. */
-  method?: 'sfm'
+  /** Absent for a wall match. For Open3D the score is overlap and residualM is the held-out plane RMS. */
+  method?: 'sfm' | 'open3d'
 }
 
 /** What an EditPatch that adds an object by hand records about it (see EditPatch.create). */
@@ -1414,6 +1420,14 @@ export interface EditPatch {
   /** A person's edit to the object's facts: each value sets that field, `null` clears it. Absent keys are untouched. */
   facts?: ObjectFactsPatch
   /**
+   * The facts this patch sets that are the vision model's, kept by a person (the editor's Fill with AI, Keep them): 'vision'
+   * for each such key. A key `facts` sets that is not named here is the person's own ('user'). The server takes only
+   * 'vision' and only for a key `facts` sets to a value.
+   */
+  factSources?: ObjectFactSources
+  /** 'vision' when the `description` this patch sets is the vision model's, kept by a person. Absent: the person's own. */
+  descriptionSource?: 'vision'
+  /**
    * A person's edit to the object's own fields (src/shared/tag-fields.ts, the Quest's typed `fields`): each field sets
    * that key, `null` removes it. Absent keys are untouched.
    */
@@ -1460,8 +1474,10 @@ export interface EditPatch {
    * server/world/scan_details.ts, TAM-9): the name and notes a person gave the scan. A field left out is not changed, and a null
    * `notes` clears them. The log is the record: the row's `name` and `notes` are the patches folded in order
    * (`settleScanDetails`), so they travel with the scan's other patches when it changes Places (server/world/scan_carry.ts).
+   * `own: false` with a name says it is not one a person gave the scan: Undo of its first name puts back the name it was
+   * stored under, which is the scan's own no more than it was before (nameSaved, src/world/scan-name.ts).
    */
-  scanDetails?: { name?: string; notes?: string | null }
+  scanDetails?: { name?: string; notes?: string | null; own?: false }
   createdAt: string
 }
 
@@ -1678,7 +1694,7 @@ export interface ScanManifest {
 }
 
 /**
- * One credential of a world. A world is made with one member per role, its share links, which never expire. An agent
+ * One credential of a world. Share links never expire and are issued per role and, with sign-in, per account. An agent
  * key is one more viewer member, with an `expiresAt` and a `label` saying which agent it was made for
  * (server/world/world_members.ts). A revoked or expired member opens nothing (`activeMemberForToken`).
  */
@@ -1697,11 +1713,25 @@ export interface WorldMember {
    * The Companion Account this token answers to, as a scan or a capture session records the account that made it
    * (`ScanOwner`, server/scan_owner.ts): the account of the request that made it, or the one the member token that
    * request came with answers to. With sign-in on, a token whose account is no longer on the allowlist opens nothing
-   * (`creatorLeft`, server/world/world_members.ts). Absent on the tokens the server makes itself (`default`, a Place's
-   * own world), on those made with no account behind them and on every token made before the field existed. The
+   * (`creatorLeft`, server/world/world_members.ts). Absent on tokens issued without sign-in and
+   * on tokens made before the field existed. The
    * server's to keep: a world read never carries it (`redactWorldForCaller`).
    */
   createdBy?: { sub: string; email: string } | null
+  /** Server-only. Issued per account. Older links could have a creator but be handed out to every account. */
+  accountLink?: true
+  /**
+   * The share link an agent key was made through, by its `memberId`, when no Companion account was behind the request:
+   * that link was all the key's maker held, so turning the link off turns the key off in the same write (`revokeMember`,
+   * server/world/world_members.ts). Null for a direct grant by a signed-in account. Absent on share links and on every key made
+   * before the field existed. The server's to keep, as `createdBy` is.
+   */
+  madeWith?: string | null
+  /**
+   * Set by a world read, never stored: the account this token answers to is no longer on the allowlist, so it opens
+   * nothing until the account is put back (`creatorLeft`). The key lists show such a key as stopped.
+   */
+  stopped?: true
 }
 
 /**
@@ -2039,6 +2069,10 @@ export interface ThingObservation {
 }
 
 export interface WorldProject {
+  /** Private namespace. Two Scan servers may both call their first Place world-default. */
+  visitSource?: string
+  /** Private per-visit content digests and source revisions for reviewed transfers. */
+  visitVersions?: Record<string, { hash: string; revision: number }>
   /** Server-private publication receipt. Never grant access from this field. */
   memorySpace?: {source: string; revision: number; id?: string}
   /** Operator decisions. Geometry is rebuilt from current, visible observations. */

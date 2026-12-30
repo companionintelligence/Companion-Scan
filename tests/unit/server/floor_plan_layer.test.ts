@@ -19,10 +19,12 @@ import {
   floorPlanPanelView,
   floorPlanReadyText,
   floorPlanStatsText,
+  floorPlanMissingText,
   floorPlanSvgUrl,
   readFloorPlanManifest,
 } from '../../../src/viewer/floor-plan-layer.ts'
 import { showFloorPlanDxfLink } from '../../../src/viewer/floor-plan-dxf-link.ts'
+import { readIfcExport } from '../../../src/shared/server-capabilities.ts'
 import type { FloorPlanManifest, ScanManifest } from '../../../src/world/types.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
@@ -190,6 +192,24 @@ test('the section is under Advanced on a scan\'s page and its files under Downlo
   }
   const layer = await fs.readFile(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
   assert(layer.includes('showFloorPlanDxfLink(dxfLink, plan, authorize)'), 'the scan page authorizes the DXF link')
+  // Named as the scan's other downloads are, by the name it is stored under.
+  for (const kind of ['svg', 'json']) assert(layer.includes(`floorPlanDownloadName(plan.scan, '${kind}')`), `the ${kind} download`)
+})
+
+test('Download IFC4 is left out where the server reports no scan-tags interpreter, which it writes IFC with', async () => {
+  // The /capabilities row the store's image gives, and the same row where the interpreter is installed.
+  const report = (found: boolean) => ({ tools: [{ id: 'scan-tags-python', label: 'Scan tags and IFC interpreter', found,
+    usedBy: 'RF-DETR-Seg, EoMT, BioCLIP 2 and architectural IFC4 exports' }] })
+  assertEquals(readIfcExport(report(false)), false)
+  assertEquals(readIfcExport(report(true)), true)
+  assertEquals(readIfcExport({ tools: [] }), null)
+  assertEquals(readIfcExport(null), null)
+  const route = await fs.readFile(new URL('../../../server/floor_plan_ifc.ts', import.meta.url), 'utf8')
+  assert(route.includes("locateTool(runnerToolLookup('scan-tags-python'))"), 'the IFC route needs that interpreter')
+  const viewer = await fs.readFile(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
+  assert(viewer.includes('ifcExport = readIfcExport(report)'), 'the editor reads it from its capabilities report')
+  assert(/const offered = plan\?\.manifest\.units === 'm' && !scansRefused && ifcExport !== false\n\s*ifc\.hidden = !offered\n/.test(viewer),
+    'and leaves the link out once the server says it can\'t')
 })
 
 function link() {
@@ -240,4 +260,18 @@ test('an unavailable DXF clears a previously signed link immediately, including 
     assertEquals(dxf.hidden, true)
     assertEquals(dxf.attributes, {})
   }
+})
+
+test('two walks of one room with no name typed save their plans under their own file names, as their other downloads do', () => {
+  const walks = ['room-scan-2026-12-28T09-01-00', 'room-scan-2026-12-28T09-02-00'].map((name) => ({ ...scan, name, areaId: 'area-kitchen' }) as ScanManifest)
+  assertEquals(walks.map((walk) => floorPlanDownloadName(walk, 'svg')), ['room-scan-2026-12-28T09-01-00.floor-plan.svg', 'room-scan-2026-12-28T09-02-00.floor-plan.svg'])
+  const dxf = link()
+  showFloorPlanDxfLink(dxf, { scan: walks[1]!, version: 'v1', manifest: dxfManifest() }, path => path)
+  assertEquals(dxf.attributes['download'], 'room-scan-2026-12-28T09-02-00.floor-plan.dxf')
+})
+
+test('partial Quest pose support is visible even on a complete plan', () => {
+  const brief = floorPlanMissingText(manifest({ poseSupport: { inside: 19, total: 20 } }))
+  assert(brief.includes('19 of 20') && !brief.includes('Check the alignment'))
+  assert(floorPlanMissingText(manifest({ poseSupport: { inside: 2, total: 5 } })).includes('2 of 5'))
 })

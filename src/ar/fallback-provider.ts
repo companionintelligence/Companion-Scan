@@ -119,6 +119,8 @@ export class FallbackARProvider implements ARProvider, ImageHitTestContract {
     return this.current.getScene?.() ?? null
   }
 
+  getPoseAgeMs() { return this.current.getPoseAgeMs?.() ?? null }
+
   getTrackingDiagnostics(): TrackingDiagnostics {
     return this.current.getTrackingDiagnostics
       ? this.current.getTrackingDiagnostics()

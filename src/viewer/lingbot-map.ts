@@ -184,7 +184,7 @@ export async function fetchLingBotMapArtifacts(
   const sessionId = scan.sessionId
   const base = `/sessions/${encodeURIComponent(sessionId)}`
   const manifestResp = await fetcher(`${base}/lingbot-map.manifest.json`)
-  if (!manifestResp.ok) return null
+  if (!manifestResp.ok || manifestResp.status === 204) return null
   const manifest = (await manifestResp.json()) as LingBotMapManifest
   if (manifest.status !== 'ok') {
     const empty = new THREE.Group()

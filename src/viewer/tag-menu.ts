@@ -13,7 +13,13 @@ import { categoryOf, categoryWhose, openTagGroup, type PhotoObject } from './pho
 import type { ObjectFieldsPatch } from './object-edits.ts'
 
 /** A thing as the menu reads it. */
-export type TaggedThing = Pick<PhotoObject, 'id' | 'label' | 'category' | 'categorySource'>
+export type TaggedThing = Pick<PhotoObject, 'id' | 'label' | 'category' | 'categorySource'> & {
+  /** The category is the vision model's, kept by a person from Fill with AI (keptVisionValues): it can be taken back out too. */
+  categoryKept?: boolean
+}
+
+/** Whose the category is, in words: a person's, one they kept from Fill with AI, or the scan's. */
+const whoseCategory = (thing: TaggedThing): string => (thing.categoryKept ? 'Kept from Fill with AI' : categoryWhose(thing))
 
 export interface TagMenu {
   /** Shows the menu for a thing, or nothing with null. */
@@ -56,8 +62,8 @@ export function createTagMenu(box: HTMLElement, save: (fields: ObjectFieldsPatch
     const now = h(doc, 'p', 'pv-current', {}, [
       h(doc, 'strong', '', {}, [shown.label]), ' ',
       h(doc, 'span', '', {}, [current ?? (suggested ? `${suggested}?` : 'No category')]), ' ',
-      // Whose the category is: a person's can be taken back out, the scan's cannot.
-      h(doc, 'span', 'pv-category-source', {}, [current ? categoryWhose(shown) : 'No category set']),
+      // Whose the category is: a person's (or one they kept from Fill with AI) can be taken back out, the scan's cannot.
+      h(doc, 'span', 'pv-category-source', {}, [current ? whoseCategory(shown) : 'No category set']),
     ])
     const groups = h(doc, 'div', 'pv-chips', { role: 'group', 'aria-label': 'Companion Memory category' })
     for (const group of TAG_MENU.filter((candidate) => candidate.quick)) {
@@ -65,7 +71,7 @@ export function createTagMenu(box: HTMLElement, save: (fields: ObjectFieldsPatch
       const guess = group.category !== null && group.category === suggested
       const el = chip(
         group.name, `${set ? ' active' : ''}${group === openGroup ? ' open' : ''}${guess ? ' suggested' : ''}`,
-        set ? categoryWhose(shown) : guess ? 'Suggested from its name' : group.category ? '' : 'Labels Companion Memory has no category for',
+        set ? whoseCategory(shown) : guess ? 'Suggested from its name' : group.category ? '' : 'Labels Companion Memory has no category for',
         () => choose(group),
       )
       el.setAttribute('aria-expanded', String(group === openGroup))
@@ -81,8 +87,9 @@ export function createTagMenu(box: HTMLElement, save: (fields: ObjectFieldsPatch
       if (group) choose(group)
     })
     groups.append(more)
-    // Only a person's category can be taken back out; a category the scan gave is the scan's own.
-    if (shown.category && shown.categorySource === 'user') {
+    // Only a person's category, or one they kept from Fill with AI, can be taken back out; a category the scan gave is the
+    // scan's own.
+    if (shown.category && (shown.categorySource === 'user' || shown.categoryKept)) {
       groups.append(chip('Scan’s category', '', 'Take your category back out: the scan’s own shows again', () => keep({ facts: { category: null } }, 'Category')))
     }
 

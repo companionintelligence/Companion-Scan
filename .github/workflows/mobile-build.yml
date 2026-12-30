@@ -12,6 +12,8 @@ name: Mobile Build
 # secret is built in.
 on:
   workflow_dispatch:
+  # release.yml runs it as one of the tests a release waits for.
+  workflow_call:
 
 permissions:
   contents: read
@@ -24,8 +26,9 @@ env:
   VITE_SENTRY_DSN: ${{ vars.SENTRY_DSN }}
   ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
+# github.workflow is the caller's name in a run release.yml started, so a dispatch here never cancels a release's run.
 concurrency:
-  group: mobile-build-${{ github.ref }}
+  group: mobile-build-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -204,6 +207,10 @@ jobs:
         run: npm ci --prefix mobile
       - name: Check shell config
         run: npm run test:native --prefix mobile
+      - name: Test interrupted RoomPlan saves against the app's file store
+        run: |
+          xcrun swiftc mobile/ios/App/App/KeptModels.swift mobile/ios/Tests/KeptModelsTests.swift -o "$RUNNER_TEMP/check-kept"
+          "$RUNNER_TEMP/check-kept"
       - name: Build and sync web app
         run: npm run build --prefix mobile
       # The on-device splat solve (mobile/ios/SplatKit) links MLX, whose Metal kernels need the Metal compiler.

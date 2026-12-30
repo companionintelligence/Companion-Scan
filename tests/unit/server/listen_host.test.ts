@@ -115,6 +115,28 @@ test('the warning: off the loopback address with no session guard, and only then
   assertStringIncludes(openListenWarning('fd7a:115c:a1e0::1', 8000, false) ?? '', 'port 8000 at [fd7a:115c:a1e0::1] ')
 })
 
+test("the page port's warning: the same rule and the same words, for Vite, which forwards the routes whatever LISTEN_HOST is", () => {
+  // Vite gives it (vite.config.ts openPageWarning), with the address it listens on and the API's answer on sign-in.
+  assertEquals(openListenWarning('127.0.0.1', 5173, false, 'page'), null)
+  assertEquals(openListenWarning('::1', 5173, false, 'page'), null)
+  assertEquals(openListenWarning('::', 5173, true, 'page'), null)
+  for (const host of ['0.0.0.0', '::']) {
+    const page = openListenWarning(host, 5173, false, 'page')
+    assert(page !== null, host)
+    assertMatch(page, /^WARNING: Vite listens on every interface and sign-in is off/)
+    // The API's own sentence on who can reach the port and what they can do, with its fix.
+    const api = openListenWarning(host, 5173, false) ?? ''
+    for (const shared of ['anyone who can reach port 5173 on any address of this machine can read, change and delete every scan and Place', 'Turn sign-in on (PORTAL_OIDC_ENABLED with OIDC_ISSUER_URL).']) {
+      assertStringIncludes(api, shared)
+      assertStringIncludes(page, shared)
+    }
+    assertStringIncludes(page, 'it forwards the scan and Place routes to the API whatever LISTEN_HOST is')
+    // The page port speaks HTTPS. The API's advice about LISTEN_HOST and containers is not its own.
+    for (const notHere of ['plain HTTP', 'leaving LISTEN_HOST unset', 'docker run']) assert(!page.includes(notHere), `${notHere}: ${page}`)
+  }
+  assertStringIncludes(openListenWarning('100.101.102.103', 5173, false, 'page') ?? '', 'Vite listens on 100.101.102.103 and')
+})
+
 // ── The files that must agree with the default ──────────────────────────────
 
 test("Vite's API_TARGET default reaches the address the server listens on by default, by the name localhost", async () => {

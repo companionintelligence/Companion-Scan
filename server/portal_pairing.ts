@@ -61,6 +61,7 @@ import { join } from 'node:path'
 import { crossSitePost, esc, page, readParams } from './device_sign_in.ts'
 import { errorCodeOf, readKeptFile, removeKeptFile, writeKeptFile } from './kept_file.ts'
 import type { SessionClaims } from './portal_auth.ts'
+import { budgetKey } from './public_gate.ts'
 import { HitLimiter } from './wp-a-client-logs.ts'
 
 // ── Parameters ────────────────────────────────────────────────────────────────
@@ -426,7 +427,7 @@ export interface PortalPairingDeps {
   audienceInEffect: () => string | null
   /** This server's origin for the request, for the cross-site check (portal_auth.ts resolveBaseUrl). */
   baseUrl: (c: Context) => string
-  /** The client's address: the page budget's key (forwarded.ts). */
+  /** The client's address (forwarded.ts). The page budget counts it by budgetKey (public_gate.ts). */
   clientAddress: (c: Context) => string
   /**
    * The browser's own Companion session, read from the session cookie only, and only for an allowlisted account. Never a
@@ -481,7 +482,7 @@ export function registerPortalPairing(app: Hono, deps: PortalPairingDeps): void 
 
   // 1. The owner's page. A browser without a session signs in first and comes back here.
   app.get(PORTAL_PAIRING_PATH, async (c) => {
-    if (!pageLimiter.allow(deps.clientAddress(c), clock())) return tooMany(c)
+    if (!pageLimiter.allow(budgetKey(deps.clientAddress(c)), clock())) return tooMany(c)
     const session = await deps.webSession(c)
     if (!session) return c.redirect(`/authenticate/oidc?redirect=${encodeURIComponent(PORTAL_PAIRING_PATH)}`, 302)
     const address = pairingAddress(deps.publicBaseUrl, portalOrigin)
@@ -499,7 +500,7 @@ export function registerPortalPairing(app: Hono, deps: PortalPairingDeps): void 
   // 2. Pair or Unpair, from that page.
   app.post(PORTAL_PAIRING_PATH, async (c) => {
     const now = clock()
-    if (!pageLimiter.allow(deps.clientAddress(c), now)) return tooMany(c)
+    if (!pageLimiter.allow(budgetKey(deps.clientAddress(c)), now)) return tooMany(c)
     if (crossSitePost(c, deps.baseUrl(c))) {
       return page(c, 403, 'Not sent from this page', problemBody('This form only works from its own page. Open the pairing page again.'))
     }

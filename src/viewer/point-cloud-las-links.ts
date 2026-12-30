@@ -39,17 +39,22 @@ export function pointCloudLasUrl(scan: ScanManifest, source: PointCloudSource): 
  * with points (`lingbotPoints`, 0 until the section has loaded one). The live one needs a scan whose upload recorded
  * points from the scanner (`pointCount`): a video or photo ingest has none. `toHref` adds the token the link has to
  * carry, since a followed link sends no header.
+ *
+ * Both files come only from the gated scan routes. A page they have refused (`scansRefused`: a link's visitor with no
+ * session, whose scans load through the Place) would get a 401 for either, so neither is offered, as Download tagged GLB
+ * isn't (viewer.ts `showLasDownloads`).
  */
 export function showPointCloudLasLinks(
   elements: LasElements,
   scan: ScanManifest | null,
   lingbotPoints: number,
   toHref: (url: string) => string,
+  scansRefused: boolean,
 ): void {
   const offer = (link: LasLinkElement | null, source: PointCloudSource, has: boolean) => {
     if (!link) return
-    link.hidden = !(scan && has)
-    if (!scan || !has) {
+    link.hidden = !(scan && has) || scansRefused
+    if (!scan || !has || scansRefused) {
       // The last scan's file must not stay behind a hidden link.
       link.removeAttribute('href')
       return
@@ -60,5 +65,5 @@ export function showPointCloudLasLinks(
   const hasLive = (scan?.pointCount ?? 0) > 0
   offer(elements.lingbot, 'lingbot-map', hasLingbot)
   offer(elements.live, 'live', hasLive)
-  if (elements.note) elements.note.hidden = !(scan && (hasLingbot || hasLive))
+  if (elements.note) elements.note.hidden = !(scan && (hasLingbot || hasLive)) || scansRefused
 }

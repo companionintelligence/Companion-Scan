@@ -26,6 +26,19 @@ class LiveCompanionTest {
     private val floor = RoomPlane(991L, "Floor", listOf(Vec3.Y))
 
     @Test
+    fun localCommandsNeverEnterTheRequestOrItsHistory() {
+        for (local in listOf("Rescan selected", "Rescan status", "Stop guiding", "Rescan my private nickname",
+            "Rescan: my fixture-label", "Rescan, please, my fixture-label", "Rescan:my fixture-label",
+            "Could you please re-scan the private nickname?", "Did we get my private nickname yet?",
+            "Can you please rescan this wall?", "How about now?", "Stop guide", "Stop guiding me")) {
+            assertTrue(runCatching { LiveCompanion.summary(local, emptyList(), true, 1, null) }.isFailure)
+            assertTrue(runCatching {
+                LiveCompanion.summary("Count chairs", emptyList(), true, 1, null, listOf(CompanionTurn(local, "Private")))
+            }.isFailure)
+        }
+    }
+
+    @Test
     fun onlyTwoCompletePairsStayWithinTheCurrentOwnerCaptureAndOrigin() {
         val memory = CompanionHistory()
         val owner = SentAs("https://scan.example", "owner@example.org")
@@ -119,6 +132,30 @@ class LiveCompanionTest {
             store.session = ShellSession("other", owner.server, "someone@example.org")
             assertTrue(ask().text.contains("unavailable"))
             assertEquals(3, https.server.requestCount)
+        } finally {
+            https.close()
+        }
+    }
+
+    @Test
+    fun aRefusalSaysWhetherAnotherSignInWouldHelp() {
+        val https = HttpsTestServer()
+        try {
+            val owner = SentAs(https.server.url("/").toString(), "me@example.org")
+            val signedIn = https.client.newBuilder().addInterceptor {
+                it.proceed(it.request().newBuilder().header("Authorization", "Bearer sample").build())
+            }.build()
+            val refusals = mapOf(
+                401 to "Check your sign-in after saving.",
+                // A server with its sign-in off knows nobody, whatever token comes (server/scene_agent/routes.ts).
+                403 to "Hub answers need a server with sign-in on. The local guide still works.",
+            )
+            for ((status, words) in refusals) {
+                https.server.enqueue(MockResponse().setResponseCode(status).setBody("private detail"))
+                val q = ArrayBlockingQueue<CompanionReply>(1)
+                LiveCompanion(signedIn).ask(owner, "What is here?", emptyList(), true, 1, null) { q.offer(it) }
+                assertEquals(CompanionReply(words, answered = false), q.poll(4, TimeUnit.SECONDS))
+            }
         } finally {
             https.close()
         }

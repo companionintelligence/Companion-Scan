@@ -17,7 +17,7 @@
  *      from -1 km to 850 km: 10660 points, the poles and the 180th meridian among them) the largest difference
  *      measured, when this was written, was 1.3e-10 nT in X, Y, Z, H and F, 7.8e-14 degrees in inclination, and
  *      3.6e-12 degrees in declination (at a point where H is 52 nT, where declination is ill-conditioned). That is
- *      double-precision rounding. It is reproduced, not run by default:
+ *      double-precision rounding. Server CI checks the dense grid. To repeat it locally:
  *
  *          python3 -I -B tests/unit/server/wmm_reference.py grid > /tmp/wmm-grid.json
  *          WMM_GRID_JSON=/tmp/wmm-grid.json node --test tests/unit/server/declination.test.ts

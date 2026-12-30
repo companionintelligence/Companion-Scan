@@ -40,6 +40,7 @@ import {
   type GeoreferenceHeight,
   georeferenceFrameState,
   georeferenceHeight,
+  heldGeoreferenceAgain,
   isConfirmedGeoreference,
   isGeoidModelName,
   isGeoreferenceHeightM,
@@ -101,6 +102,8 @@ export const OLD_SCANS_TEXT = 'Scans from before this update have no compass rec
 /** What a save says once the server has it. A scan a person moved by hand does not move, so the words do not say every scan was placed. */
 export const SAVED_APPROXIMATE_MESSAGE = 'Saved as approximate. Scans you have not moved by hand follow it.'
 export const CONFIRMED_MESSAGE = 'Confirmed. Scans you have not moved by hand follow it.'
+/** What a save of the location the Place already holds says: the server stored nothing new. */
+export const ALREADY_SAVED_MESSAGE = 'Already saved: the Place is where this says.'
 
 /** "Use compass estimate from 3 scans". */
 export function useEstimateLabel(scans: number): string {
@@ -387,18 +390,27 @@ export function buildFromForm(state: FormState, project: Pick<Project, 'spatialF
     return { ok: false, reasons: reasons.length > 0 ? reasons : ['Fill in every field.'] }
   }
 
+  // A number whose field still reads as the saved record shows it is the saved number, to the last digit, as the height is. A field
+  // shows it rounded. A record made from the rounded text would move the Place by the rounding and never be the one it holds (Place
+  // on map saves full-precision numbers). A saved accuracy under today's floor is not kept: the shown one cleared it above.
+  const saved = state.seed ? null : project?.georeference
+  const shown = saved ? valuesFromRecord(saved) : null
+  const exact = (field: keyof FormValues, typed: number, held: unknown): number =>
+    shown && state.values[field] === shown[field] && typeof held === 'number' && Number.isFinite(held) ? held : typed
+  const savedFloored = (held: number | undefined, min: number) => (held !== undefined && held >= min ? held : undefined)
+
   const frame = project?.spatialFrame as { frameId?: unknown } | undefined
   const reply = state.seed?.reply
   const georeference = buildGeoreference({
-    lat,
-    lng,
+    lat: exact('lat', lat, saved?.origin.lat),
+    lng: exact('lng', lng, saved?.origin.lng),
     altitudeM: height.height?.datum === 'ellipsoid' ? height.height.heightM : null,
     orthometricHeight: height.height?.datum === 'orthometric'
       ? { heightM: height.height.heightM, geoidModel: height.height.geoidModel }
       : null,
-    originAccuracyM,
-    bearingDeg: heading,
-    bearingAccuracyDeg: headingAccuracyDeg,
+    originAccuracyM: exact('originAccuracyM', originAccuracyM, savedFloored(saved?.origin.accuracyM, floor.originM)),
+    bearingDeg: exact('heading', heading, saved?.bearingDeg),
+    bearingAccuracyDeg: exact('headingAccuracyDeg', headingAccuracyDeg, savedFloored(saved?.bearingAccuracyDeg, floor.bearingDeg)),
     source,
     ...(source === 'gps-compass' && reply?.declination ? { declination: reply.declination } : {}),
     ...(state.seed && reply?.bearing
@@ -417,7 +429,8 @@ export function buildFromForm(state: FormState, project: Pick<Project, 'spatialF
     now,
     confirmed,
   })
-  const check = validateGeoreference(georeference, { now: now.getTime() })
+  // The location the Place holds, saved again: sent as it is, so the server says it is already saved.
+  const check = validateGeoreference(heldGeoreferenceAgain(georeference, project?.georeference, now.getTime()) ?? georeference, { now: now.getTime() })
   if (!check.ok) return { ok: false, reasons: check.errors }
   return { ok: true, georeference: check.georeference, source }
 }

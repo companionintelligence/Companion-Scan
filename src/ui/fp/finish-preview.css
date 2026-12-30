@@ -1,0 +1,44 @@
+.page-scan .fp-finish-hero.has-local-preview {
+  width: 100%;
+  border: 1px solid #34515e;
+  border-radius: 14px;
+  overflow: hidden;
+  box-sizing: border-box;
+  background: #041620;
+  color: #e7fffa;
+}
+.page-scan .fp-finish-hero.has-local-preview > .fp-footprint[hidden],
+.page-scan .fp-preview-controls > [hidden] { display: none; }
+.page-scan .fp-preview-model {
+  width: 100%;
+  max-height: min(27dvh, 216px);
+  object-fit: contain;
+}
+.page-scan .fp-finish-sheet.has-sync:not(.is-saving) .fp-preview-model { max-height: min(14dvh, 106px); }
+/** With the sync form gone, even a short landscape display has room to review. */
+.page-scan .fp-finish-sheet.has-sync.is-processing .fp-finish-hero.has-local-preview { display: grid; }
+.page-scan .fp-preview-controls {
+  border-top: 1px solid #34515e;
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 4px;
+  font: 600 14px/1.3 var(--font-sans);
+}
+.page-scan .fp-preview-caption { flex: 1; padding: 6px 0 6px 12px; }
+.page-scan .fp-preview-controls button {
+  padding: 0 10px;
+  min-width: 48px;
+  min-height: 44px;
+  font: inherit;
+  background: none;
+  color: #74e6cd;
+  border: none;
+  cursor: pointer;
+  outline-offset: -4px;
+}
+.page-scan .fp-preview-controls button:is(:focus-visible,:active) { background: #13404a; }
+
+/* A zero remains a visible count. A newly tracked type lights up without a flashing overlay. */
+.page-scan .fp-cam-panel .fp-radar-metric[data-observed="true"] strong { color: #74e6cd; }
+.page-scan .fp-cam-panel .fp-radar-metric[data-observed="false"] strong { color: #ffce86; }

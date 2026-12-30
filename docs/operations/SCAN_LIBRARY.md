@@ -62,6 +62,7 @@ The model stays on the Scan server. The assistant receives one rendered perspect
 
 ## When an answer looks wrong
 
+- **No approval alert or a link has expired.** Library approval opens in your browser. Use the same browser profile for the entire connection and choose **Connect library** within five minutes. If you see an expired link, start a fresh connection in ChatGPT. Other pending tabs keep their own approvals. [Browser regression](../../tests/mock-scan-library-consent.spec.ts) · [Timeout and retry tests](../../tests/unit/server/library_login.test.ts)
 - **Only generic labels.** Check the selected connection. The [inventory bridge](CHATGPT_BRIDGE.md) and [evidence export](SCAN_EVIDENCE.md) have their own permissions. Library access is a separate sign-in.
 - **No photo tool.** Verify that the operator offers photos and that the account holder opted in. Reconnect to change the choice. An empty list of frames can also mean that a walk has no linked images.
 - **No camera tools.** Check `SCAN_LIBRARY_SPLATS`, then reconnect and select 3D views. Photo approval alone does not enable camera tools. Refresh the client’s tool list and start a new chat.

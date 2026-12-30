@@ -21,6 +21,8 @@
  *
  * These tests construct the store WITHOUT calling open(), so `db` stays null and
  * persist() early-returns — the merge is exercised purely in memory, no IndexedDB.
+ * Two tests of a frame's age open the store on the fake IndexedDB the store tests
+ * share, to read back a record an older build wrote.
  *
  * Run: npm run test:store
  */
@@ -31,6 +33,7 @@ import { newArRunId } from '../../../src/shared/ar-run-id.ts'
 import type { WorldDetection } from '../../../src/spatial/resolver.ts'
 import type { CaptureResult } from '../../../src/capture/capture.ts'
 import { isServerSessionId } from '../../../src/shared/session-id.ts'
+import { fakeScanIdb, type FakeScanIdb } from './support/fake-scan-idb.ts'
 
 /** Minimal WorldDetection — only the fields upsert() spreads are load-bearing here. */
 function detection(label: string, x = 0): WorldDetection {
@@ -255,6 +258,187 @@ test('discardFrame: a frame kept after a server failure is still re-inferrable',
   assert.ok(stored?.blob, 'the frame outlives an error that had nothing to do with it')
   assert.equal(stored?.frameDropped, undefined)
   assert.equal(store.captureCounts().retained, 1)
+})
+
+// ── A frame's age ───────────────────────────────────────────────────────────
+//
+// The retention budget releases a frame stored more than 7 days ago. A record's `timestamp` is the
+// camera's clock, not a date: 8th Wall and WebXR count milliseconds from the page's start, the phone
+// apps seconds on the device's clock. Aged by it, every frame read as about 20,800 days old and lost
+// its picture at the next eviction, a moment after it was taken (Companion-Scan#905). The tests above
+// stamp frames with Date.now(), which hid it.
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+test('eviction: a frame stamped with a camera clock keeps its picture after it settles', async () => {
+  const clocks = {
+    'a page clock (8th Wall, WebXR)': [3662, 6466],
+    'a native clock in seconds (the phone apps)': [86_412.5, 86_415.3],
+  }
+  for (const [clock, [first, second]] of Object.entries(clocks)) {
+    for (const outcome of ['failed', 'named'] as const) {
+      const store = new DetectionStore()
+      const rec = await store.putCapture({ captureIndex: 1, timestamp: first, pose: pose(), blob: frame(140842) })
+      assert.ok(rec)
+      if (outcome === 'failed') await store.markCaptureFailed(rec.captureId, 'No Scan server here')
+      else await store.attachDetections(rec.captureId, ['chair:0,0,0'])
+      await store.putCapture({ captureIndex: 2, timestamp: second, pose: pose(), blob: frame(140842) })
+
+      const stored = store.getCapture(rec.captureId)
+      assert.ok(stored?.blob, `${clock}, ${outcome}: the picture is kept, it was taken seconds ago`)
+      assert.equal(stored?.frameDropped, undefined, `${clock}, ${outcome}`)
+      assert.equal(store.captureCounts().retained, 2, `${clock}, ${outcome}`)
+    }
+  }
+})
+
+test('eviction: a frame stored more than 7 days ago still loses its picture, whatever its camera clock says', async (t) => {
+  const t0 = Date.UTC(2026, 11, 28, 12)
+  t.mock.timers.enable({ apis: ['Date'], now: t0 })
+  const store = new DetectionStore()
+  const old = await store.putCapture({ captureIndex: 1, timestamp: 3662, pose: pose(), blob: frame() })
+  assert.ok(old)
+  await store.markCaptureFailed(old.captureId, 'You are offline')
+
+  t.mock.timers.setTime(t0 + 7 * DAY_MS - 60_000)
+  const recent = await store.putCapture({ captureIndex: 2, timestamp: 5000, pose: pose(), blob: frame() })
+  assert.ok(recent)
+  await store.attachDetections(recent.captureId, ['chair:0,0,0'])
+  assert.ok(store.getCapture(old.captureId)?.blob, 'a minute short of 7 days it is kept')
+  assert.equal(old.capturedAt, t0, 'it was stamped with the wall clock when it was stored')
+
+  t.mock.timers.setTime(t0 + 8 * DAY_MS)
+  await store.putCapture({ captureIndex: 3, timestamp: 9_000_000, pose: pose(), blob: frame() })
+  assert.equal(store.getCapture(old.captureId)?.blob, null, 'at 8 days its picture goes')
+  assert.equal(store.getCapture(old.captureId)?.frameDropped, 'budget')
+  assert.equal(store.getCapture(old.captureId)?.status, 'failed', 'and the record stays')
+  assert.ok(store.getCapture(recent.captureId)?.blob, 'the frame stored a day later is kept')
+})
+
+test('eviction: a frame stored while the clock was ahead counts its 7 days from when the clock is set back', async (t) => {
+  const t0 = Date.UTC(2026, 11, 28, 12)
+  // The phone's clock reads a year ahead when the photo is taken, then is put right.
+  t.mock.timers.enable({ apis: ['Date'], now: t0 + 365 * DAY_MS })
+  const store = new DetectionStore()
+  const early = await store.putCapture({ captureIndex: 1, timestamp: 3662, pose: pose(), blob: frame() })
+  assert.ok(early)
+  await store.markCaptureFailed(early.captureId, 'You are offline')
+
+  t.mock.timers.setTime(t0)
+  await store.putCapture({ captureIndex: 2, timestamp: 6466, pose: pose(), blob: frame() })
+  assert.ok(store.getCapture(early.captureId)?.blob, 'once the clock is right the picture is kept')
+  assert.equal(store.getCapture(early.captureId)?.capturedAt, t0, 'and counted from then')
+
+  t.mock.timers.setTime(t0 + 8 * DAY_MS)
+  await store.putCapture({ captureIndex: 3, timestamp: 9240, pose: pose(), blob: frame() })
+  assert.equal(store.getCapture(early.captureId)?.blob, null, '8 days later it goes, not a year and 8 days later')
+})
+
+test('eviction: the oldest stored frame goes first, not the one with the smallest camera time', async (t) => {
+  const t0 = Date.UTC(2026, 11, 28, 12)
+  t.mock.timers.enable({ apis: ['Date'], now: t0 })
+  const store = new DetectionStore()
+  // Yesterday's walk, an hour into its page, and today's, a few seconds into a new page.
+  const yesterday = await store.putCapture({ captureIndex: 1, timestamp: 3_600_000, pose: pose(), blob: frame(1) })
+  assert.ok(yesterday)
+  await store.attachDetections(yesterday.captureId, ['a:0,0,0'])
+  t.mock.timers.setTime(t0 + DAY_MS)
+  const today = await store.putCapture({ captureIndex: 2, timestamp: 4000, pose: pose(), blob: frame(1) })
+  assert.ok(today)
+  await store.attachDetections(today.captureId, ['b:0,0,0'])
+  // Pending frames fill the store to its cap. The next one puts it one over.
+  for (let i = 3; i <= MAX_CAPTURE_ITEMS + 1; i++) {
+    await store.putCapture({ captureIndex: i, timestamp: 4000 + i, pose: pose(), blob: frame(1) })
+  }
+
+  assert.equal(store.captures.size, MAX_CAPTURE_ITEMS)
+  assert.equal(store.getCapture(yesterday.captureId), undefined, 'yesterday\'s capture is the one that goes')
+  assert.ok(store.getCapture(today.captureId), 'today\'s stays')
+})
+
+/** Put one row in the fake IndexedDB as an older build wrote it, before any store opens it. */
+async function seedCaptureRow(idb: FakeScanIdb, row: Record<string, unknown>): Promise<void> {
+  type Req = { result: unknown, onsuccess: (() => void) | null }
+  type Tx = { objectStore(name: string): { put(row: unknown): unknown }, oncomplete: (() => void) | null }
+  const open = (idb.factory as { open(): Req }).open()
+  const db = await new Promise<{ transaction(name: string, mode: string): Tx }>((resolve) => {
+    open.onsuccess = () => resolve(open.result as { transaction(name: string, mode: string): Tx })
+  })
+  await new Promise<void>((resolve) => {
+    const tx = db.transaction('captures', 'readwrite')
+    tx.objectStore('captures').put(row)
+    tx.oncomplete = () => resolve()
+  })
+}
+
+test('eviction: a frame an older build stored with no wall-clock time gets 7 days from the first eviction that finds it', async (t) => {
+  const idb = fakeScanIdb()
+  Object.defineProperty(globalThis, 'indexedDB', { value: idb.factory, configurable: true, writable: true })
+  t.after(() => Reflect.deleteProperty(globalThis, 'indexedDB'))
+  // A photo of an earlier walk, held for naming later when the app closed. Its only time is the camera's.
+  const legacyId = 'local-earlier-walk-c4'
+  await seedCaptureRow(idb, {
+    captureId: legacyId, sessionId: 'local-earlier-walk', captureIndex: 4, timestamp: 12_043, pose: pose(),
+    blob: frame(140842), byteSize: 140842, status: 'failed', detectionKeys: [], engine: 'server',
+    error: 'Inference network error: Failed to fetch',
+  })
+  const legacyRow = () => idb.rows('captures').find((row) => row['captureId'] === legacyId)
+  const t0 = Date.UTC(2026, 11, 28, 12)
+  t.mock.timers.enable({ apis: ['Date'], now: t0 })
+
+  const first = new DetectionStore()
+  await first.open()
+  assert.ok(first.getCapture(legacyId)?.blob, 'the stored picture is read back')
+  await first.putCapture({ captureIndex: 1, timestamp: 3662, pose: pose(), blob: frame() })
+  assert.ok(first.getCapture(legacyId)?.blob, 'the first eviction keeps it')
+  // A moment before the photo just stored at t0, so it still sorts as the older of the two.
+  assert.equal(first.getCapture(legacyId)?.capturedAt, t0 - 1, 'and stamps it with the time just before the earliest stored one')
+  assert.equal(legacyRow()?.['capturedAt'], t0 - 1, 'on disk too')
+  assert.ok(legacyRow()?.['blob'], 'with the picture still in the row')
+
+  // A reload six days on does not start its seven days again.
+  t.mock.timers.setTime(t0 + 6 * DAY_MS)
+  const second = new DetectionStore()
+  await second.open()
+  await second.putCapture({ captureIndex: 1, timestamp: 3662, pose: pose(), blob: frame() })
+  assert.ok(second.getCapture(legacyId)?.blob, 'six days on it is kept')
+  assert.equal(legacyRow()?.['capturedAt'], t0 - 1)
+
+  t.mock.timers.setTime(t0 + 8 * DAY_MS)
+  const third = new DetectionStore()
+  await third.open()
+  await third.putCapture({ captureIndex: 1, timestamp: 3662, pose: pose(), blob: frame() })
+  assert.equal(third.getCapture(legacyId)?.blob, null, 'eight days on its picture goes')
+  assert.equal(legacyRow()?.['blob'], null)
+  assert.equal(legacyRow()?.['frameDropped'], 'budget')
+  assert.equal(third.getCapture(legacyId)?.status, 'failed', 'and the record stays')
+})
+
+test('eviction: once given a time, a frame an older build stored still goes before the first photo taken after the update', async (t) => {
+  const idb = fakeScanIdb()
+  Object.defineProperty(globalThis, 'indexedDB', { value: idb.factory, configurable: true, writable: true })
+  t.after(() => Reflect.deleteProperty(globalThis, 'indexedDB'))
+  const MB = 1024 * 1024
+  const legacyId = 'local-earlier-walk-c2'
+  await seedCaptureRow(idb, {
+    captureId: legacyId, sessionId: 'local-earlier-walk', captureIndex: 2, timestamp: 50_000, pose: pose(),
+    blob: frame(40 * MB), byteSize: 40 * MB, status: 'inferred', detectionKeys: ['a:0,0,0'], engine: 'server',
+  })
+  const t0 = Date.UTC(2026, 11, 28, 12)
+  t.mock.timers.enable({ apis: ['Date'], now: t0 })
+  const store = new DetectionStore()
+  await store.open()
+  // The first photo after the update. Its eviction gives the older frame a time.
+  const first = await store.putCapture({ captureIndex: 1, timestamp: 3662, pose: pose(), blob: frame(20 * MB) })
+  assert.ok(first)
+  t.mock.timers.setTime(t0 + 1000)
+  await store.attachDetections(first.captureId, ['b:0,0,0'])
+  // The next one puts the held frames over the byte budget.
+  t.mock.timers.setTime(t0 + 2000)
+  await store.putCapture({ captureIndex: 2, timestamp: 6466, pose: pose(), blob: frame(10 * MB) })
+
+  assert.equal(store.getCapture(legacyId)?.blob, null, 'the older build\'s frame is the one released')
+  assert.ok(store.getCapture(first.captureId)?.blob, 'the photo taken after the update keeps its picture')
 })
 
 // ── Session identity (07-scan-identity/0002) ───────────────────────────────
@@ -796,4 +980,15 @@ test('serverSessionOfThisRun: only a server session this run opened, never a loc
   assert.equal(store.serverSessionOfThisRun, again)
   assert.equal(await store.adoptServerSession('local-not-a-server-id'), false)
   assert.equal(store.serverSessionOfThisRun, again, 'a refused id changes nothing')
+})
+
+test('an in-memory photo is not durable and the warning ends with its walk', async () => {
+  const store = new DetectionStore()
+  assert.equal(store.hasUnsavedPhotos, false)
+  const record = await store.putCapture({ captureIndex: 1, timestamp: 42, pose: pose(), blob: frame() })
+  assert.ok(record)
+  assert.equal(store.hasUnsavedPhotos, true)
+  assert.equal(store.getCapture(record.captureId)?.blob?.size, 8)
+  assert.equal(store.beginSession(), true)
+  assert.equal(store.hasUnsavedPhotos, false)
 })

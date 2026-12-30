@@ -44,6 +44,23 @@ test('candidate requires overlapping translation in one calibrated epoch, never 
   )
 })
 
+test('prefer spatial coverage to repeated viewpoints and never bridge unusable calibration', () => {
+  const views = [0,1,2,3,4,5].map(row)
+  assert.deepEqual(mapSequence([row(0),row(1),{ ...row(2), pose:row(0).pose }]), [])
+  const tight = views.map((r, i) => ({
+    ...row(i + 6), epoch: 1, pose: { ...r.pose, position: { x: i * 0.03, y: 0, z: 0 } },
+  }))
+  assert.deepEqual(mapSequence([...views, ...tight]), views)
+  for (const invalid of [{ cx: -1 }, { fx: NaN }, { width: 0 }, { fy: 400 }]) {
+    const bad = { ...row(1), intrinsics: { ...row(1).intrinsics, ...invalid } }
+    assert.deepEqual(mapSequence([row(0), bad, row(2)]), [])
+  }
+  const large = Array.from({ length: 12 }, (_, i) => ({
+    ...row(i), intrinsics: { ...row(i).intrinsics, width: 3200, height: 2400, fx: 2500, fy: 2500 },
+  }))
+  assert.deepEqual(mapSequence(large), large.slice(-6))
+})
+
 test('calibrated Quest JPEGs enter a single posed run, with a hard boundary on restart', async () => {
   const path = new URL('../../../meta/app/src/test/resources/quest-keyframe.json', import.meta.url)
   const frame = JSON.parse(await readFile(path, 'utf8'))
@@ -82,7 +99,8 @@ test('download requires the same completed room job and exact first-party URL', 
 
 const digest = (b: Buffer | string) => createHash('sha256').update(b).digest('hex')
 test('experimental points require an owner, current source bytes, reviewed model and matching room', async (t) => {
-  const s = await startServer({ ...SIGN_IN_ON, SCAN_MAPANYTHING: '1' })
+  const guest = 'other@test.invalid'
+  const s = await startServer({ ...SIGN_IN_ON, PORTAL_OIDC_ALLOWED_EMAILS: TEST_EMAIL + ',' + guest, SCAN_MAPANYTHING: '1' })
   t.after(() => s.stop())
   const sessionId = 'sess-38a6a54f-ff8b-4481-aba3-b51486778e10'
   const dir = join(s.sessionsDir, sessionId)
@@ -146,6 +164,7 @@ test('experimental points require an owner, current source bytes, reviewed model
   }
   await save()
   assert.equal((await s.get(url)).status, 401)
+  assert.equal((await s.get(url, { bearer: await companionSession(guest) })).status, 404)
   const res = await s.get(url, auth)
   assert.equal(res.status, 200, res.text.slice(0, 80))
   assert.equal(res.headers.get('content-type'), 'model/gltf-binary')
@@ -160,6 +179,13 @@ test('experimental points require an owner, current source bytes, reviewed model
   ]) {
     await save(change)
     assert.equal((await s.get(url, auth)).status, 404)
+  }
+  for (const offset of [20 + n, 24 + n, 28 + n]) {
+    const previous = cloud.readUInt32LE(offset)
+    cloud.writeUInt32LE(0x7fc00000, offset)
+    await save({ cloudSha256: digest(cloud) })
+    assert.equal((await s.get(url, auth)).status, 404)
+    cloud.writeUInt32LE(previous, offset)
   }
   await save()
   await writeFile(join(dir, row(0).file), 'changed')

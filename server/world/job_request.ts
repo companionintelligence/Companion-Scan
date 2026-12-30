@@ -96,6 +96,9 @@ export const WORLD_JOB_RULES: Record<WorldJobType, JobRule> = {
   // Sends the scan to Companion Memory. Request-only, and needs a credential on an open install.
   'memory-push': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: false },
   'place-register': { needsScan: true, startedBy: ['jobs-api', 'upload'], dedupe: 'target', readsSession: true },
+  // An upload from a phone that said yes to address lookups queues it. The jobs API queues it again after a failed
+  // lookup. It can send the scan's 11 m square off this server, so it needs a credential on an open install.
+  'scan-address': { needsScan: true, startedBy: ['jobs-api', 'upload'], dedupe: 'target', readsSession: false },
   // The whole server's camera frames, queued in the default world. A real one needs a credential on an open install.
   'keyframe-purge': { needsScan: false, startedBy: ['jobs-api', 'timer'], dedupe: 'world', readsSession: false },
   // Not requestable through the jobs API: an upload queues it, and POST /scans/:filename/optimize queues it again.
@@ -127,6 +130,14 @@ export function jobNeedsScan(type: WorldJobType): boolean {
 /** Whether a job of this type reads a capture session's camera frames. A type the table does not know reads none. */
 export function jobReadsSession(type: string): boolean {
   return WORLD_JOB_RULES[type as WorldJobType]?.readsSession ?? false
+}
+
+/**
+ * Whether the `scanId` a request carries is what the job works on, so that it must name a scan of the world: every
+ * type but the whole-world ones, which the editor sends with its selected scan whatever they work on (FN-148).
+ */
+export function scanIdIsTarget(type: WorldJobType): boolean {
+  return WORLD_JOB_RULES[type].dedupe === 'target'
 }
 
 // ── What makes two requests the same job ─────────────────────────────────────
@@ -192,7 +203,7 @@ const REQUEST_VALUES: Partial<Record<WorldJobType, ReadonlyArray<readonly [field
   'sensenova-vision': [['task', nonEmptyText], ['query', nonEmptyText]],
   'floor-plan': [['minWallM', fromZero]],
   // A label summary and a full media export have different consent and must never reuse one another.
-  'memory-push': [['memoryMode', nonEmptyText]],
+  'memory-push': [['memoryMode', nonEmptyText], ['roomReview', nonEmptyText]],
   'place-register': [['method', photoMethod]],
   // One keyframe goes to the service, and the Thing it shows is named in the report: another of either is another asset.
   'thing-interactive-asset': [['keyframe', nonEmptyText], ['thingId', nonEmptyText]],
@@ -404,22 +415,56 @@ export function parseJobRequest(body: unknown): ParsedJobRequest {
     const problem = meshRequestProblem(payload)
     if (problem) return refuse(problem)
   }
+  // A reviewed pair is created only by the comparison endpoint, never this generic jobs API.
+  if (type === 'memory-push' && 'roomReview' in payload) return refuse('Review both visits in the editor first.')
   if (type === 'memory-push' && payload['memoryMode'] !== undefined && payload['memoryMode'] !== 'summary') {
     return refuse('Use payload.memoryMode = "summary" for label counts or omit it for a full push.')
   }
   return { ok: true, type: type as WorldJobType, scanId, payload }
 }
 
+// ── How many may wait ────────────────────────────────────────────────────────
+
+/**
+ * Jobs a world may hold waiting before POST /worlds/:slug/jobs refuses a new one. Each waiting job keeps its payload in
+ * the world file, which every read parses and every job change rewrites. The bounded history keeps every waiting job
+ * (trimWorldJobHistory) and the pump runs one job at a time, so before this bound a request with a new scanId, prompt
+ * or file each time added one more behind a job of hours, without end. The bound is the history's own because the
+ * Memory send queues one job for each scan of a Place at once (src/ui/fp/share.ts). A request that a waiting job
+ * already does is answered with that job however many wait. A job the server queues itself (an upload's, a chain's)
+ * is queued whatever the count. It still counts toward it.
+ *
+ * Written out rather than read from world_job_pump.ts, which a test holds it equal to. The pump imports
+ * scan_job_guard.ts, which imports this module, so when the pump is loaded first this line runs before the pump has
+ * set its constant, and reading it there throws.
+ */
+export const JOB_REQUEST_MAX_WAITING = 200
+
+/**
+ * Whether `jobs` already holds as many waiting jobs as a request may add to (`JOB_REQUEST_MAX_WAITING`). A queued job
+ * that `isLost` says nothing will run (isLostWorldJob) waits for nothing and is not counted: it is failed only after the
+ * next job of its world has run, so counting it could leave a world refusing every request until a restart.
+ */
+export function jobQueueIsFull<J extends Pick<WorldJob, 'status'>>(
+  jobs: readonly J[],
+  isLost: (job: J) => boolean = () => false,
+): boolean {
+  let waiting = 0
+  for (const job of jobs) if (job.status === 'queued' && !isLost(job)) waiting += 1
+  return waiting >= JOB_REQUEST_MAX_WAITING
+}
+
 // ── F-04 ─────────────────────────────────────────────────────────────────────
 
 /**
  * Whether a request for this job sends data off this server or deletes it: a PhysAg3D asset (a keyframe goes to the
- * agent service), a memory push (the scan goes to Companion Memory), and a keyframe purge that is not a dry run (only an
+ * agent service), a memory push (the scan goes to Companion Memory), an address lookup (the scan's 11 m square goes to
+ * OpenCage, through the Hub or directly) and a keyframe purge that is not a dry run (only an
  * explicit `dryRun: false` deletes, server/keyframe_retention.ts). On an install without strict world auth these need
  * an editor-or-better member token or a Companion session; every other type keeps the open default.
  */
 export function jobNeedsCredential(type: WorldJobType, payload: Record<string, unknown> | undefined): boolean {
-  if (type === 'thing-interactive-asset' || type === 'memory-push') return true
+  if (type === 'thing-interactive-asset' || type === 'memory-push' || type === 'scan-address') return true
   return type === 'keyframe-purge' && payload?.['dryRun'] === false
 }
 
@@ -429,6 +474,8 @@ export function credentialRequiredMessage(type: WorldJobType): string {
     ? 'deletes camera frames'
     : type === 'memory-push'
     ? 'sends this scan to Companion Memory, off this server'
+    : type === 'scan-address'
+    ? 'can send this scan\'s position, rounded to about 11 m, to an address lookup off this server'
     : 'sends a keyframe to the PhysAg3D service, off this server'
   return `${type} ${what}, so it needs an editor token (open the editor from its share link) or a Companion sign-in.`
 }

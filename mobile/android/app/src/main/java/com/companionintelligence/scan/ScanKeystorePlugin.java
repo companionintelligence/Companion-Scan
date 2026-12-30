@@ -115,6 +115,7 @@ public class ScanKeystorePlugin extends Plugin {
             call.reject("No value was given.", "NO_VALUE");
             return;
         }
+        if (DeliveryBoundary.sessionKey(name)) ScanDeliveryPlugin.cancel(getContext());
         // Anything held is older than this value. A later page must not read it in place of this one, even if sealing fails.
         HELD.remove(name);
         AtomicFile file = fileFor(name);
@@ -139,6 +140,9 @@ public class ScanKeystorePlugin extends Plugin {
     public void remove(PluginCall call) {
         String name = nameOf(call);
         if (name == null) return;
+        if (DeliveryBoundary.sessionKey(name)) {
+            ScanDeliveryPlugin.cancel(getContext());
+        }
         HELD.remove(name);
         fileFor(name).delete();
         call.resolve();
@@ -154,6 +158,7 @@ public class ScanKeystorePlugin extends Plugin {
             call.reject("No value was given.", "NO_VALUE");
             return;
         }
+        if (DeliveryBoundary.sessionKey(name)) ScanDeliveryPlugin.cancel(getContext());
         HELD.put(name, value);
         call.resolve();
     }
@@ -184,7 +189,8 @@ public class ScanKeystorePlugin extends Plugin {
     }
 
     /** Forgets a sealed value that can no longer be opened, and says so. */
-    private static void lost(PluginCall call, String name, AtomicFile file, boolean dropKey) {
+    private void lost(PluginCall call, String name, AtomicFile file, boolean dropKey) {
+        if (dropKey || DeliveryBoundary.sessionKey(name)) ScanDeliveryPlugin.cancel(getContext());
         file.delete();
         HELD.remove(name);
         if (dropKey) deleteKey();
@@ -194,7 +200,7 @@ public class ScanKeystorePlugin extends Plugin {
     }
 
     /** The app's Keystore key, or null when it has none. */
-    private static Key storedKey() throws GeneralSecurityException, IOException {
+    static Key storedKey() throws GeneralSecurityException, IOException {
         KeyStore store = KeyStore.getInstance(KEYSTORE);
         store.load(null);
         return store.getKey(KEY_ALIAS, null);
@@ -210,6 +216,12 @@ public class ScanKeystorePlugin extends Plugin {
             .setRandomizedEncryptionRequired(true)
             .build());
         return generator.generateKey();
+    }
+
+    /** A failed send must never replace an existing login key. */
+    static Key deliveryKey() throws GeneralSecurityException, IOException {
+        Key key = storedKey();
+        return key != null ? key : newKey();
     }
 
     private static void deleteKey() {

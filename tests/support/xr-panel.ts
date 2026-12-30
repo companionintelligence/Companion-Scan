@@ -45,6 +45,15 @@ export async function panel(page: Page): Promise<PanelHook | null> {
   return page.evaluate(() => (window as never as { __xrSessionPanel?: PanelHook }).__xrSessionPanel ?? null)
 }
 
+// IWER consumes each input edge at frame start. On a busy runner a press and
+// release 300 ms apart can land in one frame and cancel each other.
+async function waitForInputFrames(page: Page): Promise<void> {
+  await Promise.all([
+    page.waitForTimeout(300),
+    page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))),
+  ])
+}
+
 /** Points the given input from `origin` at the panel button for `action`, then presses and releases it. */
 export async function pressButton(page: Page, action: string, input: 'controller' | 'hand'): Promise<void> {
   const hook = await panel(page)
@@ -64,11 +73,11 @@ export async function pressButton(page: Page, action: string, input: 'controller
     else source.updateButtonValue('trigger', 1)
   }, { origin, q, input })
   // The press is applied at the next frame start, which fires `select`; then let it go.
-  await page.waitForTimeout(300)
+  await waitForInputFrames(page)
   await page.evaluate((input) => {
     const device = (window as never as { __iwerDevice: any }).__iwerDevice
     if (input === 'hand') device.hands.right.updatePinchValue(0)
     else device.controllers.right.updateButtonValue('trigger', 0)
   }, input)
-  await page.waitForTimeout(300)
+  await waitForInputFrames(page)
 }

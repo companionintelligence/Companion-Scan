@@ -110,12 +110,12 @@ export const SCAN_SERVER_KEY = 'companion-scan-server'
 export const BASEMAP_CONSENT_KEY = 'companion-scan-basemap-consent'
 
 /**
- * localStorage key: this device's answer to "look up the street address at <host>?", the reverse
- * geocoder GeoTracker would send the position to, as JSON `{ "host": string, "allowed": boolean }`
- * (the same shape as BASEMAP_CONSENT_KEY's, through src/geo/consent.ts). Read/written by
- * src/geo/geocode-consent.ts, once per device. No answer means no request (wave 14, F-08). Brand
- * new; treat it as frozen from here on, because renaming it would ask every device again, and a
- * declined answer would be forgotten.
+ * localStorage key: this device's answer to "may the Scan server look up the street address?", for
+ * the route the server's lookup takes (`addressLookupHost`, src/geo/geocode-consent.ts), as JSON
+ * `{ "host": string, "allowed": boolean }` (the same shape as BASEMAP_CONSENT_KEY's, through
+ * src/geo/consent.ts). Read/written by src/geo/geocode-consent.ts, once per device and route. No
+ * answer means the scan goes without `geoAddressLookup` (wave 14, F-08; wave 32). Treat it as
+ * frozen, because renaming it would ask every device again and a declined answer would be forgotten.
  */
 export const GEOCODE_CONSENT_KEY = 'companion-scan-geocode-consent'
 
@@ -136,6 +136,9 @@ export const GEO_FIX_SESSION_KEY = 'ci-xr-geo-fix'
  * opens none, the first save creates Home and exports use projectId:null.
  */
 export const PLACE_SELECTION_SESSION_KEY = 'ci-xr-place-selection'
+
+/** Server and ids from the last authorized place list. Cleared on sign-out, never contains names or credentials. */
+export const PLACE_ACCESS_KEY = 'ci-xr-place-access-v1'
 
 /**
  * IndexedDB database name for the scan-session store (detections keyed by
@@ -327,6 +330,22 @@ export const KEYFRAME_SESSIONS_KEY = 'companion-scan-keyframe-sessions'
 export const SCAN_ENDED_AT_KEY = 'companion-scan-ended-at'
 
 /**
+ * sessionStorage key: when a walk last ended in this tab, in epoch milliseconds. The fix that walk kept (GEO_FIX_SESSION_KEY)
+ * is in this tab's sessionStorage too, so its age is counted from this and not from SCAN_ENDED_AT_KEY, which every tab of
+ * the device writes. Read/written by src/main.ts. Brand new, frozen from here on: renaming it only makes a fix kept before
+ * the rename count from when it was read.
+ */
+export const WALK_ENDED_SESSION_KEY = 'companion-scan-walk-ended-at'
+
+/**
+ * sessionStorage key: `'1'` once a computer's browser in this tab has said "Live scanning isn't available here". From then
+ * on Home offers the ways that need no walking first, as on a phone whose walk failed. That page goes back to Home by
+ * loading the page again, so the mark has to outlive a reload. It goes with the tab, so the next visit tries a walk again.
+ * Read/written by src/main.ts. Brand new: renaming it only makes one tab offer Scan a room again.
+ */
+export const NO_LIVE_HERE_SESSION_KEY = 'companion-scan-no-live-here'
+
+/**
  * localStorage key: whether auto-capture takes photos by itself while scanning, `'on'` or `'off'`. Absent means on.
  * Written when the person toggles Auto.
  */
@@ -395,3 +414,11 @@ export const CAPTURE_RETURN_KEY = 'companion-scan-capture-return'
 
 /** Device-local opt-in for fixed Sentry error categories. Separate from the debug relay. */
 export const DIAGNOSTICS_KEY = 'scan.diagnostics.v1'
+
+/** A previous account left this browser. Never infer ownership of an older,
+ * unscoped walk. A signed Hub login can replace the lock with a random
+ * local queue partition that expires at the next account boundary. */
+export const WALK_ACCOUNT_BOUNDARY_KEY = 'companion-scan-walk-account-boundary'
+
+/** Quick capture. Private drafts and their upload state are partitioned by owner and server. */
+export const FIELD_OBSERVATIONS_DB_NAME = 'companion-scan-field-observations'

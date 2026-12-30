@@ -24,9 +24,9 @@
  *
  * "m" is written only when every picked point is on a scan whose AR session recorded a metre unit (`ScanManifest`'s
  * `scaleKind`, or the kind of its `scaleMode`), at the size that scan was captured, and on no object that has been
- * moved or resized in the editor since. Anything else reads "units", with the reason: a unit nobody recorded is not
- * known to be metres, which is the rule the floor plan follows too (server/floor_plan.ts). The distance tool reads the
- * same rule and words an unrecorded unit more softly (`distanceLabel`, ./measure.ts).
+ * moved or resized in the editor since. A point on a scan that records no unit, or on geometry of no stored scan, is
+ * likely metres and not shown to be: it reads "≈ m · unit not confirmed", in the distance tool (`distanceLabel`,
+ * ./measure.ts) and for an area alike. Anything else reads "units", with the reason.
  */
 import { asScaleKind, asScaleMode, scaleKindOfMode } from '../world/scale-mode.ts'
 import type { ScanManifest } from '../world/types.ts'
@@ -383,13 +383,18 @@ export function classifyPointScale(hit: {
   return asScaleKind(hit.scan.scaleKind) ?? (mode === undefined ? 'unrecorded' : scaleKindOfMode(mode))
 }
 
-export type MeasureUnit = 'm' | 'm-estimated' | 'units'
+/** `m-unconfirmed`: likely metres but not shown to be, as on a scan that records no unit. */
+export type MeasureUnit = 'm' | 'm-estimated' | 'm-unconfirmed' | 'units'
+
+/** Scales that are no evidence against metres: a unit nobody recorded may be one. */
+export const MAYBE_METRES: ReadonlySet<PointScale> = new Set(['metric', 'estimated-metric', 'unrecorded', 'no-scan'])
 
 /** The unit an outline reads in: the weakest of its points'. */
 export function measureUnitFor(sources: readonly PointSource[]): MeasureUnit {
   if (sources.length === 0) return 'units'
   if (sources.every((s) => s.scale === 'metric')) return 'm'
   if (sources.every((s) => s.scale === 'metric' || s.scale === 'estimated-metric')) return 'm-estimated'
+  if (sources.every((s) => MAYBE_METRES.has(s.scale))) return 'm-unconfirmed'
   return 'units'
 }
 
@@ -422,11 +427,13 @@ export function sourceNotes(sources: readonly PointSource[]): string[] {
 
 export function formatLength(value: number, unit: MeasureUnit): string {
   if (unit === 'units') return `${value.toFixed(2)} units`
+  if (unit === 'm-unconfirmed') return `≈ ${value.toFixed(2)} m · unit not confirmed`
   return `${unit === 'm-estimated' ? '≈ ' : ''}${value.toFixed(2)} m`
 }
 
 export function formatArea(value: number, unit: MeasureUnit): string {
   if (unit === 'units') return `${value.toFixed(2)} units²`
+  if (unit === 'm-unconfirmed') return `≈ ${value.toFixed(2)} m² · unit not confirmed`
   return `${unit === 'm-estimated' ? '≈ ' : ''}${value.toFixed(2)} m²`
 }
 
@@ -451,7 +458,9 @@ const edgeName = (i: number, n: number): string => `${CORNER(i)}-${CORNER((i + 1
 /** The numbers for the points picked so far. `closed` once the person has closed the outline. */
 export function areaView(points: readonly Point3[], sources: readonly PointSource[], closed: boolean): AreaView {
   const n = points.length
-  const unit = measureUnitFor(sources)
+  const read = measureUnitFor(sources)
+  // Every number in the list would say its unit is not confirmed: they read as approximate metres and the notes say why.
+  const unit = read === 'm-unconfirmed' ? 'm-estimated' : read
   const notes = sourceNotes(sources)
   if (!closed) return { rows: n < 2 ? [] : [`Path so far: ${formatLength(pathLength(points), unit)}`], warnings: [], notes }
 

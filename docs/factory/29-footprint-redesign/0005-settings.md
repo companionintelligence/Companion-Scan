@@ -33,7 +33,8 @@ The ticket lands in two commits: Settings first, then Place settings.
   gives an example and not a rule, the rule is stated there.
 - **ADR 0001.** Nothing new is stored on a place or sent to the server. Settings reads what exists:
   - the server's address (`savedServerAddress`, `serverName`), `GET /health` (`checkServer`, the model and
-    `engineLoadState`), `GET /capabilities?versions=0` (`serverBuilds3d`) and `GET /authenticate/status`;
+    `engineLoadState`), `GET /capabilities?versions=0` (`serverBuilds3d`), `GET /authenticate/status` and, in an
+    app, `GET /authenticate/pair/status` (`otherSignIns`);
   - the Companion Account (`readAccountState`, `src/ui/account-chip.ts` and the Portal session);
   - `GET /memory/status`, as the overlay's Memory row reads it;
   - photos for 3D: `KeyframeConsent`, its ledger of sent walks and `deleteSentFrames` (today's
@@ -43,7 +44,9 @@ The ticket lands in two commits: Settings first, then Place settings.
     the inference mode (`INFER_MODE_KEY`), Auto photos (`AUTO_CAPTURE_KEY`).
 - One new key, `companion-scan-suggest-nearest` (`SUGGEST_NEAREST_KEY`), off at first, as the design says for both
   Location switches. With it off New place sends no pose: the design says the switch "Uses this phone's location
-  when you add or switch places". The walk's own geo fix is unchanged.
+  when you add or switch places". Nothing suggests a place yet and switching places reads no location, so the line on
+  screen says what the switch changes instead: "When Scan knows where this phone is, a new place is saved there." The
+  walk's own geo fix is unchanged.
 - Place settings writes a place with `putPlaceChange` (`PUT /projects/:id` with `expectedUpdatedAt`, TAM-7) and
   deletes an empty place with `DELETE /projects/:id`. Home never deletes scans from the cached list. A scan may
   have moved, or the server may refuse to remove a parent place (`tests/mock-footprint-settings.spec.ts`).
@@ -139,13 +142,17 @@ None.
   it loads, rather than invent a word.
 - Q: Look up street addresses says "an address you type". No lookup of a typed address exists yet (A31c1 is a
   non-goal). A: The switch is the device's OpenStreetMap answer (`GEOCODE_CONSENT_KEY`), which the design's map
-  moves to Place settings > Address. Today that same yes also lets a walk name its street from its position, which the
-  switch's line doesn't say. OPEN for the owner: reword the line, or keep the walk's lookup on its own answer.
+  moves to Place settings > Address. Today that same yes also lets a walk name its street from its position, so the
+  line says that instead of the design's words: "Sends this phone's position to OpenStreetMap during a scan, to name
+  the street." OPEN for the owner: keep the walk's lookup on this answer, or give it its own.
 - Q: Details lists the version. The server named none. A: `GET /health` names `version` now (package.json's).
 - Q: Change server in a browser. A: Not offered: a browser's server is the page's own. A phone app and the desktop app
   get it. It opens the first run's Type the address. No server yet opens the same sheet.
 - Q: Account on a server with sign-in off, or Companion Memory with no answer or one that wants a sign-in. A: Neither
-  row is drawn. There is nothing to sign in to and nothing known about Memory yet.
+  row is drawn. There is nothing to sign in to and nothing known about Memory yet. An app that holds a Companion Account
+  sign-in for that server has the Account row all the same, because a Companion Hub's login lets the app in by it. Its
+  page has Sign out, and a QR or a code only where the server can take one
+  (`tests/unit/node/footprint_hub_login.test.ts`).
 - Q: Where Where things get named goes. A: After Appearance, with its value and a chevron.
 - Q: On this device needs a 2.2 GB model in the browser first. Its Download and Remove were on the scan sheet's Settings
   tab, which nobody could open once 0008 took the rail away and the design draws only the two choices. A: They are under

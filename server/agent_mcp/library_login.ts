@@ -17,7 +17,8 @@ const headers = {
   'X-Content-Type-Options': 'nosniff',
 }
 const direct = (location: string) => new Response(null, { status: 303, headers: { ...headers, location } })
-const invalid = () => new Response('Link unavailable. Start again from ChatGPT.', { status: 403, headers })
+const invalid = () =>
+  new Response('Link unavailable. Reconnect from ChatGPT in the same browser within five minutes.', { status: 403, headers })
 const mount = '/authenticate/scan-library/'
 type Binding = { link: string; until: number; form?: string; session?: string }
 type Options = {
@@ -135,6 +136,10 @@ export function createLibraryLogin(opts: Options) {
       const request = random()
       requests.set(digest(request), { link, until: now() + 300_000 })
       return opts.scanOrigin + mount + '?request=' + request
+    },
+    pendingLink(receipt) {
+      expire()
+      return receipts.get(digest(receipt))?.link
     },
     redeem(link, receipt) {
       expire()

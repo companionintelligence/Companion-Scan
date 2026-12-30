@@ -32,8 +32,9 @@ import {
 } from '../../../src/ui/fp/finish-copy.ts'
 import { openFinishSheet, type FinishDeps, type FinishFacts } from '../../../src/ui/fp/finish-sheet.ts'
 import { roomChips, roomNamed, startingName, suggestRoomName } from '../../../src/ui/fp/room-name.ts'
-import { openScansOnPhone, outboxRowState, rowRefused, rowTooLarge, waitingRows } from '../../../src/ui/fp/scans-on-phone.ts'
-import { asDocument, FakeDocument, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
+import { openScansOnPhone, outboxRowState, rowGoesLater, rowRefused, rowTooLarge, waitingRows } from '../../../src/ui/fp/scans-on-phone.ts'
+import { readFileSync } from 'node:fs'
+import { asDocument, FakeDocument, FakeEvent, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
 
 function page() {
   const fakeDoc = new FakeDocument()
@@ -69,9 +70,11 @@ test("Finish's words are the design's, with its examples as rules", () => {
   assert.equal(FINISH_COPY.coachReady, "Looks complete. Finish when you're ready.")
 })
 
-test("saving's words are the design's: sizes in MB, never a bare percentage", () => {
+test("saving's words are the design's: a readable size, never a bare percentage", () => {
   assert.equal(savingTitle('Living room'), 'Saving Living room')
   assert.equal(savingTitle(' '), 'Saving the scan')
+  assert.equal(sendingLine('beta-red', 20, 50), 'Sending to beta-red. 20 of 50 bytes')
+  assert.equal(sendingLine('beta-red', 20_000, 47_000), 'Sending to beta-red. 20 of 47 KB')
   assert.equal(sendingLine('beta-red', 3e6, 5e6), 'Sending to beta-red. 3 of 5 MB')
   assert.equal(sendingLine('beta-red', 1.25e6, 4.5e6), 'Sending to beta-red. 1.3 of 4.5 MB')
   assert.equal(sendingLine('beta-red', 12.4e6, 48e6), 'Sending to beta-red. 12 of 48 MB')
@@ -355,6 +358,10 @@ test('saving keeps the picture, shows the bytes and, after 20 s, the way out; Ba
   finish.progress(3e6, 5e6)
   assert.equal(sheet.querySelector('.fp-progress-meta')!.textContent, 'Sending to beta-red. 3 of 5 MB')
   assert.equal(sheet.querySelector('.fp-progress')!.getAttribute('aria-valuetext'), '3 of 5 MB')
+  finish.progress(5e6, 5e6)
+  assert.equal(sheet.querySelector('.fp-progress')!.getAttribute('aria-valuetext'), 'Waiting for beta-red to confirm the save.')
+  assert.match(sheet.querySelector('.fp-progress-meta')!.textContent, /Waiting for confirmation/)
+  assert.equal(sheet.querySelector('.fp-sheet-title')!.textContent, 'Saving Living room')
   assert.equal(sheet.querySelectorAll('.fp-sheet-actions button').length, 0)
   stack.back()
   history.flush()
@@ -434,6 +441,16 @@ test("a waiting scan's state is said in the design's words", () => {
   }
   assert.equal(outboxRowState(row({ state: 'uploading' }), 'beta-red'), 'Sending.')
   assert.deepEqual(waitingRows([row({ localId: 'a', createdAt: 1 }), row({ localId: 'b', createdAt: 2 }), row({ localId: 'c', state: 'synced' })]).map((r) => r.localId), ['b', 'a'])
+})
+
+test('Home counts a scan with no server and account as staying on this phone, never as waiting to send', () => {
+  const home = { server: 'https://home.example', subject: null }
+  for (const state of ['local', 'queued', 'uploading', 'failed'] as const) {
+    assert.equal(rowGoesLater(row({ state, destination: home })), true, state)
+    assert.equal(rowGoesLater(row({ state, reason: 'Original server or account unknown. This scan stays on this device.' })), false, state)
+  }
+  assert.equal(rowGoesLater(row({ state: 'synced', destination: home })), false)
+  assert.deepEqual(waitingRows([row({ localId: 'kept' }), row({ localId: 'bound', destination: home })]).map((r) => r.localId).sort(), ['bound', 'kept'], 'this page still lists both')
 })
 
 test('a save the server answered and refused ends on A17e; one waiting for a connection, a sign-in or an answer on A17d', () => {
@@ -612,4 +629,57 @@ test('fast motion alone does not claim a tracking reset or an unseen floor', () 
   assert.match(verdictLine(false, 1, 1000, ['no-uploaded-keyframe']), /connection/)
   assert.match(verdictLine(false, 1, 1000, ['tracking-interrupted']), /walls line up/)
   assert.doesNotMatch(verdictLine(false, 1, 1000, []), /floor/)
+})
+
+test('Keep scanning and Back hand over the name typed on Finish; a name still suggested is not kept', async () => {
+  const drafts: unknown[] = []
+  const { d } = deps({ closed: (draft) => drafts.push(draft) })
+  const keepScanning = (fakeDoc: FakeDocument) => sheetOf(fakeDoc).querySelectorAll('.fp-sheet-actions button')[1]!.click()
+
+  const one = page()
+  openFinishSheet(one.doc, facts(), d, one.stack)
+  assert.equal((sheetOf(one.fakeDoc).querySelector('.fp-finish-name input') as unknown as { value: string }).value, 'Living room')
+  keepScanning(one.fakeDoc)
+  assert.deepEqual(drafts, [{ name: null }], 'the suggested name stays a suggestion')
+
+  const two = page()
+  openFinishSheet(two.doc, facts(), d, two.stack)
+  const input = sheetOf(two.fakeDoc).querySelector('.fp-finish-name input') as unknown as FakeElement & { value: string }
+  input.value = '  Test room '
+  input.dispatchEvent(new FakeEvent('input'))
+  assert.deepEqual(buttonsOf(sheetOf(two.fakeDoc)), ['Save room', 'Keep scanning', 'Discard scan'])
+  keepScanning(two.fakeDoc)
+  assert.deepEqual(drafts[1], { name: 'Test room' })
+
+  // A name the walk already had (Scan again, or the draft itself) is kept as it is. Back hands it over too.
+  const three = page()
+  openFinishSheet(three.doc, facts({ roomName: 'Test room' }), d, three.stack)
+  // Back asks the sheet first, then takes its entry off the history.
+  three.stack.back()
+  three.history.flush()
+  await settle()
+  three.history.flush()
+  assert.deepEqual(drafts[2], { name: 'Test room' })
+})
+
+test("the walk keeps the Finish sheet's name and Place when it closes without a save", () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  assert.match(main, /closed: \(draft\) => \{\s*if \(finishSheet === sheet\) finishSheet = null\s*(\/\/[^\n]*\s*)?if \(!endingScan && draft\) finishDraft = \{ name: draft\.name, place \}/)
+  // The next Finish reads it back: the place picked with Change and the name unless it was still a suggestion.
+  assert.match(main, /let place = finishDraft \? finishDraft\.place : selectedProject/)
+  assert.match(main, /roomName: finishDraft\?\.name \?\? walkRoomName,/)
+})
+
+test('an offline room without usable geometry offers a partial save and a way back to scanning', () => {
+  const { fakeDoc, doc, stack } = page()
+  const { d, saved } = deps()
+  const finish = openFinishSheet(doc, facts({ partialRoom: true, ready: true, things: 0, server: null, photosSent: 0 }), d, stack)
+  const sheet = sheetOf(fakeDoc)
+  assert.match(sheet.textContent, /Move around the room/)
+  assert.deepEqual(buttonsOf(sheet), ['Save partial scan', 'Keep scanning', 'Discard scan'])
+  sheet.querySelectorAll('.fp-sheet-actions button')[0]!.click()
+  assert.equal((saved[0] as { partialRoom?: boolean }).partialRoom, true)
+  finish.ended({ kind: 'kept-model', partialRoom: true, name: 'Hall', open: () => {} })
+  assert.match(sheet.textContent, /Partial scan saved/)
+  assert.doesNotMatch(sheet.textContent, /saved model/i)
 })

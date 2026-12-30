@@ -86,7 +86,18 @@ export interface ScanLasOptions {
   meta: Record<string, unknown>
   /** The sidecar `<base>.json` by itself, or null when there is none. It says whether the scan has a calibration. */
   sidecar: Record<string, unknown> | null
+  /**
+   * Whether the camera frames of the session `sessionId` are being deleted (scan_job_guard.ts). Such a session is not read:
+   * the file is made as it will be once they are gone. When left out, no session is.
+   */
+  framesGone?: (sessionId: string) => boolean
   now?: Date
+}
+
+/** The session `scanPointCloudLas` reads a scan's clouds from: the one `meta` names, else the one the scan is named for. */
+export function pointCloudLasSessionId(filename: string, meta: Record<string, unknown>): string {
+  // A video or photo ingest scan is named for its session, so the name finds the session when the sidecar does not.
+  return typeof meta['sessionId'] === 'string' ? meta['sessionId'] : filename.replace(/\.glb$/, '')
 }
 
 export type ScanLasResult =
@@ -346,9 +357,8 @@ function finitePoints(cloud: Cloud): { positions: Float64Array; rgb: Uint16Array
 
 export async function scanPointCloudLas(opts: ScanLasOptions): Promise<ScanLasResult> {
   const base = opts.filename.replace(/\.glb$/, '')
-  // A video or photo ingest scan is named for its session, so the name finds the session when the sidecar does not.
-  const named = typeof opts.meta['sessionId'] === 'string' ? opts.meta['sessionId'] : base
-  const sessionDir = sessionDirPath(opts.sessionsDir, named)
+  const named = pointCloudLasSessionId(opts.filename, opts.meta)
+  const sessionDir = opts.framesGone?.(named) ? null : sessionDirPath(opts.sessionsDir, named)
 
   const cloud = opts.source === 'lingbot-map' ? await lingBotCloud(opts, sessionDir) : await liveCloud(opts, sessionDir)
   if ('ok' in cloud) return cloud

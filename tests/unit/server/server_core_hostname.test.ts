@@ -70,6 +70,10 @@ test('hostname: main.ts and vite.config.ts keep the same fallback, and main.ts w
   assertMatch(vite, /const FALLBACK_HOSTNAME = 'localhost'/)
   assert(main.includes('resolveHostnameWith('), 'main.ts resolves through server/origin.ts')
   assert(main.includes('HOSTNAME_FALLBACK_WARNING'), 'main.ts prints the warning when the fallback is used')
+  // Except on a Companion Hub, which gives phones the app's address and has no host name field to set.
+  assert(main.includes('const ON_HUB = onCompanionHub(process.env)'), 'main.ts asks server/host_check.ts whether it runs on a Hub')
+  assert(main.includes('if (!HOSTNAME_FOUND && !ON_HUB) console.warn(`[server] ${HOSTNAME_FALLBACK_WARNING}`)'), 'and warns only off a Hub')
+  assert(main.includes('httpsListeningLines(LISTEN_HOST, info.port, source, open, ON_HUB)'), 'and the HTTPS lines know it too')
   // Neither file names a tailnet machine of its own: a `<name>.<tailnet>.ts.net` literal in quotes.
   for (const [name, text] of [['server/main.ts', main], ['vite.config.ts', vite]] as const) {
     assertEquals(text.match(/['"`][a-z0-9-]+\.[a-z0-9-]+\.ts\.net/gi), null, `${name} holds a tailnet host literal`)
