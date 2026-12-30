@@ -24,7 +24,10 @@ def verify(root, version, code):
     if sdk is None or sdk.get(ANDROID + "targetSdkVersion") != "36":
         raise ValueError("Review the Play target SDK before release")
     permissions = {node.get(ANDROID + "name") for node in root if node.tag.startswith("uses-permission")}
+    # ACCESS_NETWORK_STATE is for the opt-in delivery job of a Quick capture, which waits for a network
+    # (ScanDeliveryPlugin.java). Android grants it without asking, and it collects nothing to disclose.
     expected_permissions = {
+        "android.permission.ACCESS_NETWORK_STATE",
         "android.permission.INTERNET", "android.permission.CAMERA", "android.permission.RECORD_AUDIO",
         "android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION",
         "com.companionintelligence.scan.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
