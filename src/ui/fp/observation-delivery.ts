@@ -1,4 +1,4 @@
-import { isAndroidShell } from '../../shared/api-base.ts'
+import { isCapacitorShell } from '../../shared/api-base.ts'
 import { matchesReceipt, privateRequest, readDraft, type Draft, type ObservationScope } from './observation-store.ts'
 
 interface DeliveryPlugin {
@@ -7,9 +7,9 @@ interface DeliveryPlugin {
   cancelOne(options:{origin:string,id:string}): Promise<void>
 }
 
-export function androidDelivery(): DeliveryPlugin | undefined {
+export function nativeDelivery(): DeliveryPlugin | undefined {
   const plugin = (globalThis as {Capacitor?:{Plugins?:{ScanDelivery?:DeliveryPlugin}}}).Capacitor?.Plugins?.ScanDelivery
-  return isAndroidShell() && typeof plugin?.stage === 'function' ? plugin : undefined
+  return isCapacitorShell() && typeof plugin?.stage === 'function' ? plugin : undefined
 }
 
 export async function packetFor(draft:Draft) {
@@ -23,9 +23,9 @@ export async function packetFor(draft:Draft) {
 }
 
 /** Store only an opaque fingerprint in IndexedDB. No login or grant enters
- * browser storage. Wait for a private receipt even when Android accepts work. */
+ * browser storage. Wait for a private receipt even when the OS accepts work. */
 export async function beginDelivery(scope:ObservationScope,draft:Draft,body:string) {
-  const plugin=androidDelivery()
+  const plugin=nativeDelivery()
   const origin=scope.owner?.server
   const {id,updatedAt}=draft.data
   const reference={id,fingerprint:draft.delivery}
@@ -50,7 +50,7 @@ export async function beginDelivery(scope:ObservationScope,draft:Draft,body:stri
 export async function checkDelivery(scope:ObservationScope,draft:Draft,cancel:boolean):Promise<Draft> {
   const {data,delivery}=draft
   if (!scope.owner || !delivery) throw Error('Unavailable')
-  if (cancel) await androidDelivery()?.cancelOne({origin:scope.owner.server,id:data.id})
+  if (cancel) await nativeDelivery()?.cancelOne({origin:scope.owner.server,id:data.id})
   const response=await privateRequest(scope,'/delivery/'+(cancel?'cancel':'status'),'POST',{id:data.id,fingerprint:delivery})
   if (!response.ok) throw Error('Unavailable')
   const result=await response.json()

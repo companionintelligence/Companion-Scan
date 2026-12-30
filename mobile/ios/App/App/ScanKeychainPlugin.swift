@@ -105,6 +105,9 @@ public class ScanKeychainPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("A Keychain key is 1 to 128 letters, digits, '.', '_' or '-'.")
             return
         }
+        if key == "companion-scan-portal-session" || key == "companion-scan-shell-session" {
+            FieldDispatch.shared.cancel()
+        }
         let status = SecItemDelete(query(key) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             call.reject("The Keychain could not be cleared (\(status)).")

@@ -3,7 +3,7 @@ import { SCAN_SERVER_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
 
 test.use({ serviceWorkers: 'block', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
 
-test('Android Quick capture requires explicit dispatch and reconciles from a receipt only', async ({ page }) => {
+for (const platform of ['android', 'ios']) test(platform + ' Quick capture requires explicit dispatch and reconciles from a receipt only', async ({ page }) => {
   test.setTimeout(90_000)
   const server = 'https://field.example.invalid'
   let sends = 0
@@ -27,20 +27,21 @@ test('Android Quick capture requires explicit dispatch and reconciles from a rec
     }
     return route.abort()
   })
+  await page.routeWebSocket('**/*', () => {})
   await page.goto('/404.html')
-  await page.evaluate(async ({ serverKey, sessionKey, server, entry }) => {
+  await page.evaluate(async ({ serverKey, sessionKey, server, entry, platform }) => {
     localStorage.setItem(serverKey,server)
     localStorage.setItem(sessionKey,'fixture-login')
     document.body.replaceChildren()
     Object.assign(window,{ Capacitor:{
-      isNativePlatform:()=>true, getPlatform:()=>'android',
+      isNativePlatform:()=>true, getPlatform:()=>platform,
       Plugins:{ ScanDelivery:{
         stage:async (packet:unknown)=>{ Object.assign(window,{packet}) },
       } },
     } })
     const { openQuickCapture } = await import(/* @vite-ignore */ entry)
     await openQuickCapture(document,{ placeName:'Exercise' })
-  },{ serverKey:SCAN_SERVER_KEY, sessionKey:SHELL_SESSION_KEY, server, entry:'/src/ui/fp/quick-capture.ts' })
+  },{ serverKey:SCAN_SERVER_KEY, sessionKey:SHELL_SESSION_KEY, server, platform, entry:'/src/ui/fp/quick-capture.ts' })
   const action = page.getByRole('button',{name:'Send in background'})
   await page.getByLabel('Title',{exact:true}).fill('South door')
   await action.click()

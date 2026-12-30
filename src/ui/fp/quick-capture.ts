@@ -1,4 +1,4 @@
-import { androidDelivery, beginDelivery, checkDelivery, packetFor } from './observation-delivery.ts'
+import { nativeDelivery, beginDelivery, checkDelivery, packetFor } from './observation-delivery.ts'
 import type { FieldObservation } from '../../shared/field-observation.ts'
 import type { HomeState } from './home.ts'
 import { fpButton, setButtonBusy } from './button.ts'
@@ -71,7 +71,7 @@ function edit(doc: Document, home: HomeState, scope: ObservationScope, initial?:
       row.receivedAt ? 'Received by server · ' + new Date(row.receivedAt).toLocaleTimeString() :
       row.delivery ? 'Saved here · Check delivery to confirm or retry' :
       row.queued ? 'Saved here · Waiting to send' : empty ? 'No room required' : 'Saved on this device'
-    startJob.hidden = !scope.owner?.server.startsWith('https://') || !androidDelivery() || !!row.receivedAt ||
+    startJob.hidden = !scope.owner?.server.startsWith('https://') || !nativeDelivery() || !!row.receivedAt ||
       !!row.queued || !!row.conflict || row.baseUpdatedAt !== undefined || empty
     checkJob.hidden = cancelJob.hidden = !row.delivery
     startJob.disabled = cancelJob.disabled = checkJob.disabled = recording || uploading || converting || dirty
@@ -177,7 +177,7 @@ function edit(doc: Document, home: HomeState, scope: ObservationScope, initial?:
     if (!scope.owner || !active() || dirty || uploading || recording || converting) return
     if (action === 'start' && !await confirmSheet(doc, {
       title:'Send after leaving Scan?',
-      body:'Android can try for 10 minutes, even with Scan closed. This sends the new capture and notes to '+
+      body:'This device can try for up to 10 minutes in the background. This sends the new capture and notes to '+
         scope.owner.server+'. One at a time, up to 4 MB. Reopen this capture to confirm delivery.',
       action:'Allow one send', keep:'Keep local',
     })) return
@@ -200,7 +200,7 @@ function edit(doc: Document, home: HomeState, scope: ObservationScope, initial?:
       }
     } catch {
       if (active()) error.textContent=row.delivery ? 'Delivery unconfirmed. Reconnect and check before retrying.' :
-        'Use Send for larger files or if Android delivery is unavailable.'
+        'Use Send for larger files or if background delivery is unavailable.'
     } finally {
       uploading=false
       if(active()) renderStatus()
