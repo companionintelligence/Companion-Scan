@@ -257,8 +257,10 @@ import type {
 } from '../world/types'
 import { apiBase, apiCredentials, apiUrl, capturePlaceRequest, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
 import { mountSceneCompanion } from '../agents/scene-companion.ts'
+import { honestReply } from './guide/honestReply.ts'
+import { urgentReply } from './guide/urgentReply.ts'
 import { resolveSighting } from '../agents/scene-evidence.ts'
-import { askScene } from '../agents/scene-client.ts'
+import { askScene, SceneRequestError } from '../agents/scene-client.ts'
 import { companionEdits } from './companion-edits.ts'
 import { mountVisitMemory } from './visit-memory.ts'
 import './companion-edits.css'
@@ -923,39 +925,22 @@ let world: WorldProject | null = null
 let worldGen = 0
 let companionLoaded = -1
 let scanDeletionRevision = 0
-let roomGuide: ReturnType<typeof import('./guide/editor.ts').openEditorGuide> | undefined
-const guideButton = document.getElementById('scan-room-guide') as HTMLButtonElement
-function closeRoomGuide() {
-  roomGuide?.dispose()
-  roomGuide = undefined
-  guideButton?.setAttribute('aria-pressed','false')
+/** The assistant standing in the scene, asked for in its panel (./guide/assistant.ts). */
+let assistantFigure: ReturnType<typeof import('./guide/assistant.ts').openAssistantFigure> | undefined
+function hideAssistantFigure() {
+  assistantFigure = undefined
+  editorCompanion?.hideFigure()
 }
-function guideAvailable(){
+function figureAvailable() {
   return !!world && !!scene && canEdit() && companionLoaded === worldGen && !!placeWriteScope?.current() && !worldLoadFailed
 }
-guideButton?.addEventListener('click',async()=>{
-  if(roomGuide) return closeRoomGuide()
-  if(!guideAvailable()) return
-  const gen=worldGen
-  const current=()=>gen===worldGen && guideAvailable()
-  guideButton.disabled=true
-  try {
-    const {openEditorGuide}=await import('./guide/editor.ts')
-    if(!current())return
-    roomGuide=openEditorGuide({camera, current, exit:closeRoomGuide, target:()=>controls.target, updateCamera:()=>controls.update(),
-      scans:()=>shownScans().filter(s=>loadedScans.get(s.scanId)?.root.visible).map(s=>s.name)})
-    guideButton.setAttribute('aria-pressed','true')
-  } catch {say({message:'Could not load the guide. Try again when connected.',kind:'info'})}
-  finally{guideButton.disabled=false}
-})
-window.addEventListener('pagehide',closeRoomGuide)
+window.addEventListener('pagehide', hideAssistantFigure)
 let editorCompanion: ReturnType<typeof mountSceneCompanion> | undefined
 let visitMemory: ReturnType<typeof mountVisitMemory> | undefined
 function refreshCompanion() {
   const host = document.getElementById('editor-companion')
   if (host) host.hidden = !canEdit() || companionLoaded !== worldGen
-  if(guideButton) guideButton.hidden=!guideAvailable()
-  if(roomGuide && !guideAvailable())closeRoomGuide()
+  if (assistantFigure && !figureAvailable()) hideAssistantFigure()
   editorCompanion?.refresh()
   visitMemory?.refresh()
 }
@@ -1722,8 +1707,8 @@ function startRenderLoop(): void {
       mapPlane.frame()
       // Plan's walls stay on a scan that is being moved or lined up.
       if (planOn) planView.frame()
-      roomGuide?.draw(scene,now)
-      try { renderer.render(scene, camera) } finally { roomGuide?.after() }
+      assistantFigure?.draw(scene, now)
+      try { renderer.render(scene, camera) } finally { assistantFigure?.after() }
       // Sample layout together, before writing any label positions. The scale
       // bar otherwise forces layout again while choosing a measurement.
       const width = viewport.clientWidth, height = viewport.clientHeight
@@ -2049,7 +2034,7 @@ function isLabelVisible(label: Label3D): boolean {
 // ─── World loading ───────────────────────────────────────────────────────────
 
 async function loadWorldProject(): Promise<void> {
-  closeRoomGuide()
+  hideAssistantFigure()
   const gen = ++worldGen
   // Share's sheets and its Ask an AI page are about the Place they were opened on. A switch to another one closes them
   // now. A read that brings another world closes them below. The Place read again (a scan deleted on another device,
@@ -14080,13 +14065,36 @@ if (solvedSplatId) {
   if (host) editorCompanion = mountSceneCompanion({
     host, surface: 'editor',
     scope: target,
+    figure: {
+      available: figureAvailable,
+      async open(panel) {
+        const gen = worldGen
+        const current = () => gen === worldGen && figureAvailable()
+        const { openAssistantFigure } = await import('./guide/assistant.ts')
+        if (!current()) return undefined
+        assistantFigure?.dispose()
+        const figure = openAssistantFigure({
+          camera, current, exit: hideAssistantFigure, target: () => controls.target, updateCamera: () => controls.update(),
+        }, panel)
+        assistantFigure = figure
+        return { ...figure, dispose() { if (assistantFigure === figure) assistantFigure = undefined; figure.dispose() } }
+      },
+    },
     ask: async (question, history, signal, modelId) => {
       const scene = target()
       if (!scene) throw new Error('No saved scene')
+      // The app's own words for somebody in danger, and for whether this is a person, come before any model's.
+      const plain = urgentReply(question)?.response ?? honestReply(question)
+      if (plain) return { answer: plain, local: true, source: 'On this device' }
       const command = edits.command(question)
       if (command) return command
       const reply = await askScene({ ...scene, token: accessToken }, question, history, signal, undefined,
-        scene.allowModels ? modelId : undefined)
+        scene.allowModels ? modelId : undefined).catch((error: unknown) => {
+        // No Hub to ask, or it won't answer: what the scan's own labels say is still an answer.
+        const labels = signal.aborted || !(error instanceof SceneRequestError || error instanceof TypeError) ? null : edits.fromLabels(question)
+        if (labels) return labels
+        throw error
+      })
       // An exact historical sighting must never fall back to a current label match.
       return signal.aborted || scene.key !== target()?.key || reply.citations?.length ? reply : edits.addHighlights(reply)
     },

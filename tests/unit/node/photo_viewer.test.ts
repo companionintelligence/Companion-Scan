@@ -8,7 +8,7 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
-import { createPhotoInventory, recordedPhoto, type PhotoInventoryHost, type PhotoObject } from '../../../src/viewer/photo-inventory.ts'
+import { createPhotoInventory, playGap, recordedPhoto, type PhotoInventoryHost, type PhotoObject } from '../../../src/viewer/photo-inventory.ts'
 import type { FrameObservation } from '../../../src/world/types.ts'
 import { asDocument, FakeDocument, type FakeElement } from '../../support/fake-dom.ts'
 
@@ -121,4 +121,11 @@ test('evidence stays on the recorded frame after a move and marks projected alte
   photos.render()
   assert.match(summary.textContent, /Possible views of sofa · Projected/)
   assert.equal(list.querySelector('.photo-card')!.dataset['frameId'], 'kf-00002')
+})
+
+test('a played walk goes four times as fast as it was walked, never too fast to see nor too slow to seem stopped', () => {
+  assert.equal(playGap(2000), 500)
+  assert.equal(playGap(100), 250)
+  assert.equal(playGap(60_000), 700)
+  for (const odd of [-5, Number.NaN, Infinity]) assert.equal(playGap(odd), 250)
 })

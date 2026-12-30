@@ -509,6 +509,45 @@ test.describe('photo tags', () => {
   })
 })
 
+test('Play the walk turns through the photos in order, faded into the 3D view behind them, and stops where it is told', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const state: MockState = { patches: [], posted: [] }
+  const frames = Array.from({ length: 12 }, (_, i) => ({ ...frameAt(i + 1, { x: i * 0.1, y: 0.5, z: 0 }), timestamp: 1000 + i * 1600 }))
+  await mockPlace(page, state, frames)
+  await page.goto('/viewer.html?world=default&mock=editor')
+  await expect(page.locator('.scan-item')).toHaveCount(1, { timeout: 30_000 })
+  await openEditorTab(page, 'photos')
+  await page.locator('.photo-card').first().click()
+  const count = page.locator('.pv-count')
+  await expect(count).toHaveText('Photo 1 of 12')
+  // Faded, it stays faded from photo to photo.
+  const fade = page.locator('#picked-photo input[type=range]')
+  await fade.fill(String(await fade.evaluate((input: HTMLInputElement) => (Number(input.min) + Number(input.max)) / 2)))
+  const faded = await page.locator('.pv-stage').evaluate((stage) => Number((stage as HTMLElement).style.opacity))
+  expect(faded).toBeLessThan(0.9)
+  await page.getByRole('button', { name: 'Play the walk' }).click()
+  await expect(count).toHaveText('Photo 3 of 12')
+  await page.getByRole('button', { name: 'Pause' }).click()
+  const stopped = await count.textContent()
+  await page.waitForTimeout(900)
+  await expect(count, 'Pause stays on the photo').toHaveText(stopped!)
+  expect(await page.locator('.pv-stage').evaluate((stage) => Number((stage as HTMLElement).style.opacity))).toBe(faded)
+  // On to the end, where it stops by itself and can be played again.
+  await page.getByRole('button', { name: 'Play the walk' }).click()
+  await expect(count).toHaveText('Photo 12 of 12', { timeout: 15_000 })
+  await expect(page.getByRole('button', { name: 'Play the walk' })).toBeVisible()
+  await page.getByRole('button', { name: 'Play the walk' }).click()
+  await expect(count).toHaveText('Photo 2 of 12')
+  // A step by hand ends it too.
+  await page.getByRole('button', { name: 'Previous' }).click()
+  await expect(page.getByRole('button', { name: 'Play the walk' })).toBeVisible()
+  await page.getByRole('button', { name: 'Play the walk' }).click()
+  await page.getByRole('button', { name: 'Close photo', exact: true }).click()
+  await page.waitForTimeout(900)
+  await expect(page.locator('#photo-viewer')).toBeHidden()
+  expect(state.posted).toEqual([])
+})
+
 test('phone photo actions are above the sheet handles and the photo can be closed', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await mockPlace(page, { patches: [], posted: [] }, [{ ...FRAME, posed: false }])

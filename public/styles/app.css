@@ -7641,7 +7641,7 @@ html:has(> body.page-explore) {
 .page-scan .fp-way-part .fp-way-title { font: 600 14px/18px var(--font-sans); }
 .page-scan .fp-way-part > .fp-icon { color: var(--primary); }
 .page-scan .fp-way button:active { background: var(--accent); }
-.page-scan .fp-way button:focus-visible { outline: 3px solid var(--ring); outline-offset: -3px; }
+.page-scan :is(.fp-way-main, .fp-way-part):focus-visible { outline: 3px solid var(--ring); outline-offset: -3px; }
 /* The tile to press first. */
 .page-scan .fp-way-main.is-lead { background: var(--primary); }
 .page-scan .fp-way-main.is-lead:active { background: color-mix(in srgb, var(--primary) 90%, var(--background)); }
