@@ -1,3 +1,4 @@
+import { fieldPins } from './field-pins.ts'
 import './floor-plan-review.css'
 import { planHandoff } from './plan-handoff.ts'
 import { apiCredentials, apiUrl } from '../shared/api-base.ts'
@@ -70,6 +71,7 @@ export async function reviewFloorPlan(file: Response, filename: string, current:
       refresh()
     },
   })
+  const pins = fieldPins(dialog, source, filename, revision, current, draw)
   const corners = source.rooms.flatMap(({polygon}, room) => polygon.map((_, vertex) => ({room, vertex})))
   for (const [i, {room, vertex}] of corners.entries()) {
     select.add(new Option('Room ' + (room + 1) + ' · Corner ' + (vertex + 1), String(i)))
@@ -182,6 +184,7 @@ export async function reviewFloorPlan(file: Response, filename: string, current:
         ctx.fillText(String(corner.vertex + 1), ...p)
       }
     }
+    if (!dragging) pins.draw(ctx, project)
   }
 
   function refresh() {
@@ -212,6 +215,7 @@ export async function reviewFloorPlan(file: Response, filename: string, current:
       offset.valueAsNumber = Math.max(0, Number(hostOffset(plan.walls[wall.selectedIndex], o).toFixed(3)))
     }
     handoff(plan, busy)
+    pins.refresh(edits.length > 0, busy)
     find<HTMLButtonElement>('.pr-apply').disabled = busy
     undo.disabled = !edits.length || busy
     redo.disabled = !future.length || busy

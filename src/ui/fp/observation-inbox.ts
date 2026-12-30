@@ -1,3 +1,4 @@
+import { fieldTeam } from './field-team.ts'
 import type { FieldObservation } from '../../shared/field-observation.ts'
 import { fpButton } from './button.ts'
 import { h } from './dom.ts'
@@ -26,9 +27,11 @@ export function openInbox(doc: Document, scope: ObservationScope, select: (draft
   const info = h(doc, 'p', 'fp-field-help', { role: 'status' }, ['Opening…'])
   const leave = () => page.close()
   const add = fpButton(doc, { label: 'New capture', kind: 'primary', icon: 'plus', block: true, onClick: () => pick() })
+  const team = fpButton(doc, { label: 'Team tasks', block: true, onClick: () => { if (active()) fieldTeam(doc, scope) } })
+  team.hidden = !scope.owner
   const page = openPage(doc, {
     back: { label: 'Home' }, heading, className: 'fp-observation',
-    body: [heading, h(doc, 'div', 'fp-input', {}, [search]), info, rows], pinned: [add],
+    body: [heading, h(doc, 'div', 'fp-input', {}, [search]), info, team, rows], pinned: [add],
     onClose() {
       unbind()
     },

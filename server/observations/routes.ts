@@ -6,6 +6,7 @@ import { OBSERVATION_BYTES, previewOf, record, validObservation } from './eviden
 import { buildObservationBrief, selection } from './brief.ts'
 import type { ObservationDetail, ObservationStore } from './store.ts'
 import { observationView } from './view.ts'
+import { validPin } from './work.ts'
 
 const VIEW = '/api/scan/observation-view'
 
@@ -102,6 +103,67 @@ export function registerObservations(app: Hono, options: Options): void {
     const issued = now()
     const token = store.issuePair(owner, refs, photos, issued)
     return token ? c.json({ path: VIEW + '#' + token, expiresAt: issued + 3600000 }) : conflict(c)
+  })
+
+  store.enableWorkExpiry(now)
+  api.post('/pins/list', async (c) => {
+    const body = await parse(c, 256)
+    if ('refusal' in body) return body.refusal
+    const source = record(body.data) && body.data.source
+    if (typeof source !== 'string' || !/^[0-9a-f]{64}$/.test(source)) return c.json({ error: 'Choose a plan.' }, 400)
+    return c.json({ pins: store.work().pins(c.get('owner'), source) })
+  })
+  api.post('/pins/move', async (c) => {
+    const body = await parse(c, 1024)
+    if ('refusal' in body) return body.refusal
+    if (!record(body.data) || !validPin(body.data.pin) || !validPin(body.data.previous))
+      return c.json({ error: 'Check the manual reference.' }, 400)
+    return store.work().move(c.get('owner'), body.data.pin, body.data.previous) ? c.json({ saved: true }) : conflict(c)
+  })
+  api.on('POST', ['/pins', '/pins/remove'], async (c) => {
+    const body = await parse(c, 1024)
+    if ('refusal' in body) return body.refusal
+    if (!validPin(body.data)) return c.json({ error: 'Check the manual reference.' }, 400)
+    return store.work().pin(c.get('owner'), body.data, c.req.path.endsWith('/remove'))
+      ? c.json({ saved: true })
+      : conflict(c)
+  })
+  api.get('/team', (c) => c.json(store.work().team(c.get('owner'), now(), options.allowed)))
+  api.post('/team/:action{code|cancel|assign|report|revoke|valid}', async (c) => {
+    const body = await parse(c, 2048)
+    if ('refusal' in body) return body.refusal
+    const data = body.data,
+      action = c.req.param('action'),
+      owner = c.get('owner')
+    const invalid = () => c.json({ error: 'Check the task and receiving code.' }, 400)
+    if (!record(data)) return invalid()
+    if (action === 'valid')
+      return c.json({ valid: typeof data.code === 'string' && store.work().activeCode(owner, data.code, now()) })
+    if (action === 'code' || action === 'cancel')
+      return c.json(store.work().receive(owner, now(), action === 'cancel'))
+    if (action === 'assign') {
+      const { id, taskId, updatedAt, code } = data
+      if (
+        typeof id !== 'string' ||
+        typeof updatedAt !== 'number' ||
+        typeof taskId !== 'string' ||
+        typeof code !== 'string' ||
+        !/^[a-f0-9]{24}$/.test(code)
+      )
+        return invalid()
+      const source = store.read(owner, id, now())?.observation
+      const task = source?.checklist.find((t) => t.id === taskId)
+      if (!task || task.text !== data.text || task.review === 'verified' || source?.updatedAt !== updatedAt)
+        return conflict(c)
+      const result = store
+        .work()
+        .assign(owner, now(), options.allowed, { id, taskId, updatedAt, code, text: task.text })
+      return result ? c.json(result) : conflict(c)
+    }
+    return typeof data.ticket === 'string' &&
+      store.work().change(owner, now(), options.allowed, data.ticket, action === 'revoke')
+      ? c.json({ changed: true })
+      : missing(c)
   })
 
   api.get('/:id', c => {
