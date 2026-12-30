@@ -154,6 +154,9 @@ test('with no Hub, how many, is there, where is and what is here are answered fr
     assert.deepEqual(reply!.actions?.map(a => a.label), ['Highlight Chair', 'Highlight Office chair'], input)
   }
   assert.match(editor.fromLabels('Is there a knife?')!.answer, /^1 labelled: Knife \(not sure\) · Kitchen\./)
+  all.push(thing('5', 'Lamp', 'Kitchen'), thing('6', 'Lamp', 'Kitchen'), thing('7', 'Lamp', 'Office'))
+  assert.match(editor.fromLabels('How many lamps?')!.answer, /^3 labelled: Lamp · Kitchen \(2\), Lamp · Office\./)
+  all.length = 4
   // Never a flat no: a label the scan lacks says nothing about the room.
   const none = editor.fromLabels('how many sofas do I have')!
   assert.match(none.answer, /^No sofa is labelled here\. .*A scan can miss a thing/)

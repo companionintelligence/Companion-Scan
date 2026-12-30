@@ -228,8 +228,13 @@ export function companionEdits(editor: Editor) {
       return own === kind || own.endsWith(' ' + kind)
     })
     if (!found.length) return reply('No ' + kind + ' is labelled here.', [{ id: 'photos', label: 'Check photos' }, ...show])
-    const each = found.slice(0, 8).map((t) => t.name + (t.unsure ? ' (not sure)' : '') + ' · ' + t.room)
-    return reply(found.length + ' labelled: ' + each.join(', ') + (found.length > each.length ? ' and ' + (found.length - each.length) + ' more.' : '.'),
+    const places = new Map<string, number>()
+    for (const t of found) {
+      const place = t.name + (t.unsure ? ' (not sure)' : '') + ' · ' + t.room
+      places.set(place, (places.get(place) ?? 0) + 1)
+    }
+    const each = [...places].slice(0, 8).map(([place, n]) => n > 1 ? place + ' (' + n + ')' : place)
+    return reply(found.length + ' labelled: ' + each.join(', ') + (places.size > each.length ? ' and more.' : '.'),
       found.length > 3 ? show : found.map((t) => offer('Highlight ' + t.name, () => void choose(t))))
   }
 
