@@ -1,0 +1,313 @@
+"""Bounded first-pass corrections for registered depth. No reference scene or scoring view."""
+
+import numpy as np
+import open3d as o3d
+from scipy.ndimage import maximum_filter, minimum_filter
+from scipy.spatial import cKDTree
+
+
+def steep_views(frames):
+    # Inspect the closest-to-vertical sweeps first and bound the extra work.
+    return sorted(
+        (i for i, frame in enumerate(frames) if abs(frame[-1][1][2]) >= 0.85),
+        key=lambda i: -abs(frames[i][-1][1][2]),
+    )[:12]
+
+
+def scene(points, faces):
+    result = o3d.t.geometry.RaycastingScene(nthreads=2)
+    result.add_triangles(
+        o3d.core.Tensor(points.astype("f4", copy=False)), o3d.core.Tensor(faces.astype("u4", copy=False))
+    )
+    return result
+
+
+def measured_rays(folder, frames):
+    """Check only training frames at the volume stride, up to 512k rays."""
+    limit = 524288 // len(frames)
+    for i, (w, h, fx, fy, cx, cy, transform) in enumerate(frames):
+        step = 4
+        while ((w + step - 1) // step) * ((h + step - 1) // step) > limit:
+            step *= 2
+        pose = np.asarray(transform, dtype=float)
+        depth = np.fromfile(folder / f"{i}.u16", dtype="<u2").reshape(h, w)[::step, ::step]
+        y, x = np.nonzero(depth)
+        if not len(x):
+            continue
+        # Preserve axial depth. Pixel centres are at +.5 and camera Z is -1.
+        camera = np.column_stack(
+            [(step * x + 0.5 - cx) / fx, -(step * y + 0.5 - cy) / fy, -np.ones(len(x))]
+        )
+        rays = np.empty((len(x), 6), np.float32)
+        rays[:, :3] = pose[:3, 3]
+        rays[:, 3:] = camera @ pose[:3, :3].T
+        yield o3d.core.Tensor(rays), depth[y, x] * 0.001
+
+
+def first_hits(folder, frames, points, faces):
+    mesh = scene(points, faces)
+    hits = close = wrong = 0
+    for rays, z in measured_rays(folder, frames):
+        t = mesh.cast_rays(rays, nthreads=2)["t_hit"].numpy()
+        measured = np.isfinite(t)
+        error = np.abs(t[measured] - z[measured])
+        hits += len(error)
+        close += np.count_nonzero(error <= 0.05)
+        wrong += np.count_nonzero(error > 0.10)
+    return hits, close, wrong
+
+
+def improves(before, after):
+    hits, close, wrong = before
+    new_hits, new_close, new_wrong = after
+    return new_hits >= hits and new_close > close and new_wrong <= wrong
+
+
+def refine_surface(v, faces, support, voxel_m, ids=None):
+    """Pull TSDF vertices toward their observed color samples by at most half a cell.
+
+    Keep the same triangles, colors and support radius. Reverse a correction
+    if any incident triangle folds or shrinks below 1/4 of its projected area.
+    Restoring one triangle can affect a neighbour, so check again or return
+    the original surface when the fixed iteration budget is exhausted.
+    """
+    if ids is None:
+        _, ids = support.query(v)
+    delta = support.data[ids] - v
+    distance = np.linalg.norm(delta, axis=1)
+    weight = np.minimum(1.0, (voxel_m / 2) / np.maximum(distance, 1.0e-9))
+    candidate = (v + delta * weight[:, None]).astype(np.float32)
+    source = v.astype(np.float32, copy=False)
+
+    def normals(points, tri):
+        origin = points[tri[:, 0]]
+        return np.cross(points[tri[:, 1]] - origin, points[tri[:, 2]] - origin)
+
+    original = normals(source, faces)
+    minimum = np.einsum("ij,ij->i", original, original) * 0.25
+    affected = np.arange(len(faces))
+    changed = np.empty(len(v), dtype=bool)
+    for _ in range(16):
+        current = normals(candidate, faces[affected])
+        projected = np.einsum("ij,ij->i", original[affected], current)
+        bad = affected[projected < minimum[affected]]
+        if not len(bad):
+            return candidate
+        changed[:] = False
+        changed[faces[bad].ravel()] = True
+        candidate[changed] = source[changed]
+        affected = np.flatnonzero(changed[faces[:, 0]] | changed[faces[:, 1]] | changed[faces[:, 2]])
+    return v
+
+
+def trim_foreground(folder, frames, support, v, faces, original=None):
+    """Retract TSDF vertices hanging in measured free space toward observed edges."""
+    bestdist = np.full(len(v), np.inf)
+    bestxyz = v.copy()
+    agree = np.zeros(len(v), dtype=bool)
+    for i in steep_views(frames):
+        w, h, fx, fy, cx, cy, transform = frames[i]
+        pose = np.asarray(transform)
+        local = (v - pose[:3, 3]) @ pose[:3, :3]
+        z = -local[:, 2]
+        idx = np.flatnonzero((z > 0.10) & (z < 2.4))
+        x = np.floor(cx + local[idx, 0] * fx / z[idx]).astype(int)
+        y = np.floor(cy - local[idx, 1] * fy / z[idx]).astype(int)
+        good = (x >= 0) & (y >= 0) & (x < w) & (y < h)
+        idx = idx[good]
+        depth = np.fromfile(folder / f"{i}.u16", dtype="<u2").reshape(h, w)
+        delta = depth[y[good], x[good]] * 0.001 - z[idx]
+        agree[idx] |= abs(delta) < 0.02
+        idx = idx[(delta > 0.045) & ~agree[idx]]
+        if not len(idx):
+            continue
+        # Limit density of the local tree even for high-resolution frames.
+        stride = max(1, int(np.ceil(np.sqrt(w * h / 200000))))
+        sample = depth[::stride, ::stride]
+        y, x = np.where((sample > 100) & (sample < 2450))
+        z = sample[y, x] * 0.001
+        xyz = np.column_stack([(x * stride + 0.5 - cx) * z / fx, -(y * stride + 0.5 - cy) * z / fy, -z])
+        dist, nn = cKDTree(xyz).query(local[idx], distance_upper_bound=0.045)
+        better = dist < bestdist[idx]
+        target = idx[better]
+        bestxyz[target] = xyz[nn[better]] @ pose[:3, :3].T + pose[:3, 3]
+        bestdist[target] = dist[better]
+    idx = np.flatnonzero(~agree & np.isfinite(bestdist))
+    if not len(idx):
+        return v
+    result = v.copy()
+    affected = faces[np.isin(faces, idx).any(axis=1)]
+
+    def normals(points):
+        a, b, c = points[affected].astype(np.float32, copy=False).transpose(1, 0, 2)
+        return np.cross(b - a, c - a)
+
+    bases = [normals(v)]
+    if original is not None and original is not v:
+        bases.append(normals(original))
+    # Avoid folding or collapsing thin triangles.
+    shift = bestxyz[idx] - v[idx]
+    for _ in range(6):
+        result[idx] = (v[idx] + shift).astype(np.float32)
+        updated = normals(result)
+        # Compare both to the incoming surface and to the original TSDF.
+        # Otherwise two independently valid rotations could flip a face.
+        degenerate = np.zeros(len(affected), dtype=bool)
+        for before in bases:
+            degenerate |= np.sum(before * updated, axis=1) < 0.05 * np.sum(before * before, axis=1)
+        reject = np.isin(idx, affected[degenerate]) | (support.query(result[idx])[0] > 0.055)
+        if not np.any(reject):
+            return result
+        shift[reject] *= 0.5
+    return v
+
+
+def consistent_cells(folder, frames, index, centres, near):
+    """Require depth in a second view at least 12 cm away. A clear sightline
+    through a proposed cell vetoes it even when another view supports it.
+    Nearer obstacles and missing observations cannot disprove a surface.
+    """
+    supported = np.zeros(len(centres), dtype=bool)
+    conflict = np.zeros(len(centres), dtype=bool)
+    origin = np.asarray(frames[index][-1])[:3, 3]
+    for i, (w, h, fx, fy, cx, cy, transform) in enumerate(frames):
+        if i == index:
+            continue
+        pose = np.asarray(transform)
+        local = (centres - pose[:3, 3]) @ pose[:3, :3]
+        z = -local[:, 2]
+        ids = np.flatnonzero((z > 0.10) & (z < 6))
+        x = np.floor(cx + local[ids, 0] * fx / z[ids]).astype(int)
+        y = np.floor(cy - local[ids, 1] * fy / z[ids]).astype(int)
+        inside = (x >= 0) & (y >= 0) & (x < w) & (y < h)
+        ids = ids[inside]
+        if not len(ids):
+            continue
+        depth = np.fromfile(folder / f"{i}.u16", dtype="<u2").reshape(h, w)
+        difference = depth[y[inside], x[inside]] * 0.001 - z[ids]
+        conflict[ids] |= difference > 0.055
+        if np.linalg.norm(origin - pose[:3, 3]) >= 0.12:
+            supported[ids] |= np.abs(difference) < 0.03
+            # A thin edge can fall beside the reprojected pixel. For close
+            # patches, accept a neighbouring measurement within 2 cm in 3D.
+            check = near[ids] & ~supported[ids] & ~conflict[ids]
+            if not check.any():
+                continue
+            targets = ids[check]
+            xx, yy = x[inside][check], y[inside][check]
+            radius = np.maximum(1, np.minimum(6, np.floor(0.014 * min(fx, fy) / z[targets]).astype(int)))
+            for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+                u = np.clip(xx + radius * dx, 0, w - 1)
+                t = np.clip(yy + radius * dy, 0, h - 1)
+                d = depth[t, u] * 0.001
+                p = np.column_stack(((u + 0.5 - cx) * d / fx, (cy - t - 0.5) * d / fy, -d))
+                supported[targets] |= np.linalg.norm(p - local[targets], axis=1) < 0.02
+    return supported & ~conflict
+
+
+def foreground_patches(folder, frames, support, v, faces, max_faces):
+    """Restore near-field detail from overhead and floor sweeps on the review mesh.
+
+    Only append measured, locally continuous quads. Never synthesize a patch
+    across a missing depth sample or transfer a colour from beyond 55 mm.
+    """
+    # Worst case is four independent vertices for two triangles per cell.
+    budget = min(min(65536, max_faces - len(faces)), (750000 - len(v)) // 2)
+    extra_v, extra_f = [v], [faces]
+    offset = len(v)
+    mesh = scene(v, faces)
+    patches = o3d.t.geometry.RaycastingScene(nthreads=2)
+    used_views = set()
+    for i in steep_views(frames):
+        w, h, fx, fy, cx, cy, transform = frames[i]
+        pose = np.asarray(transform, dtype=float)
+        if budget < 2:
+            break
+        # Identical pose and intrinsics provide no new baseline.
+        key = (w, h, fx, fy, cx, cy, pose.tobytes())
+        if key in used_views:
+            continue
+        used_views.add(key)
+        depth = np.fromfile(folder / f"{i}.u16", dtype="<u2").reshape(h, w)
+        if not np.any((depth > 100) & (depth < 1800)):
+            continue
+        # Split cells at silhouettes and holes. Examine every enclosed pixel,
+        # not just the corners. Keep the projected footprint below 40 mm.
+        y, x = np.mgrid[: h - 1 : 8, : w - 1 : 8]
+        y, x = y.ravel(), x.ravel()
+        cells = []
+        for step in (8, 4, 2, 1):
+            if not len(x):
+                break
+            opts = {"size": step + 1, "origin": -((step + 1) // 2)}
+            lo = minimum_filter(depth, **opts)[y, x]
+            hi = maximum_filter(depth, **opts)[y, x]
+            near = (lo < 1800) & (hi > 100)
+            ok = (
+                (lo > 100)
+                & (hi < 1800)
+                & (hi - lo < 10 + 0.02 * lo)
+                & (hi.astype(float) * step <= 40 * min(fx, fy))
+                & (x + step < w)
+                & (y + step < h)
+            )
+            cells.append((y[ok] * w + x[ok])[:, None] + np.array([0, step, w * step, (w + 1) * step]))
+            if step > 1:
+                split = near & ~ok
+                x = (x[split, None] + np.array([0, 1, 0, 1]) * (step // 2)).ravel()
+                y = (y[split, None] + np.array([0, 0, 1, 1]) * (step // 2)).ravel()
+                inside = (x < w - 1) & (y < h - 1)
+                x, y = x[inside], y[inside]
+        if not cells:
+            continue
+        # Bound the sort and support lookup even on noisy megapixel inputs.
+        pix, q = np.unique(np.vstack(cells)[:65536].ravel(), return_inverse=True)
+        q = q.reshape(-1, 4)
+        y, x = np.divmod(pix, w)
+        z = depth[y, x] * 0.001
+        local = np.column_stack([(x + 0.5 - cx) * z / fx, -(y + 0.5 - cy) * z / fy, -z])
+        xyz = local @ pose[:3, :3].T + pose[:3, 3]
+        confirmed = support.query(xyz, distance_upper_bound=0.055)[0] < 0.055
+        q = q[confirmed[q].all(axis=1)]
+        if not len(q):
+            continue
+        # Avoid overlaying an already accurate patch with a duplicate surface.
+        directions = (local / z[:, None]) @ pose[:3, :3].T
+        rays = np.column_stack((np.broadcast_to(pose[:3, 3], directions.shape), directions))
+        tensor = o3d.core.Tensor(rays.astype("f4"))
+        hit = mesh.cast_rays(tensor, nthreads=2)["t_hit"].numpy()
+        if offset > len(v):
+            hit = np.minimum(hit, patches.cast_rays(tensor, nthreads=2)["t_hit"].numpy())
+        q = q[(hit - z > 0.010)[q].any(axis=1)]
+        if not len(q):
+            continue
+        near = z[q].max(axis=1) < 1.4
+        q = q[consistent_cells(folder, frames, i, xyz[q].mean(axis=1), near)][: budget // 2]
+        if not len(q):
+            continue
+        keep, inv = np.unique(q.ravel(), return_inverse=True)
+        tris = inv.reshape(-1, 4)[:, [0, 2, 3, 0, 3, 1]].reshape(-1, 3)
+        patches.add_triangles(o3d.core.Tensor(xyz[keep].astype("f4")), o3d.core.Tensor(tris.astype("u4")))
+        extra_f.append(tris + offset)
+        extra_v.append(xyz[keep])
+        offset += len(keep)
+        budget -= len(tris)
+    return np.vstack(extra_v), np.vstack(extra_f)
+
+
+def recover_detail(folder, frames, support, v, faces, voxel_m, ids, max_faces):
+    """A proposed surface has to beat the original on measured camera rays."""
+    if not steep_views(frames) or len(v) > 400000:
+        return v, faces, ids
+    original = first_hits(folder, frames, v, faces)
+    refined = refine_surface(v, faces, support, voxel_m, ids)
+    if not improves(original, first_hits(folder, frames, refined, faces)):
+        refined = v
+    moved = trim_foreground(folder, frames, support, refined, faces, v)
+    points, tris = foreground_patches(folder, frames, support, moved, faces, max_faces)
+    if not improves(original, first_hits(folder, frames, points, tris)):
+        return refined, faces, ids
+    distance, nearest = support.query(points.astype("f4"))
+    if distance.max() > 0.055:
+        return refined, faces, ids
+    return points, tris, nearest

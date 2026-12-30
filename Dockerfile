@@ -115,7 +115,7 @@ COPY scripts/requirements-mask-engines.txt ./scripts/
 COPY scripts/grounded_sam2_worker.py scripts/grounding_dino_server.py scripts/mask_recovery.py ./scripts/
 COPY scripts/inat_species.py scripts/inat-field-v1.json ./scripts/
 COPY scripts/megadetector.py scripts/object_mesh.py scripts/generate_object_mesh.py ./scripts/
-COPY scripts/open3d_geometry.py scripts/requirements-open3d.txt ./scripts/
+COPY scripts/open3d_geometry.py scripts/open3d_detail.py scripts/requirements-open3d.txt ./scripts/
 COPY scripts/vps_rgbd.py scripts/requirements-vps-cpu.txt ./scripts/
 COPY scripts/setup-grounded-sam2.mjs scripts/requirements-grounded-sam2.txt ./scripts/
 # The repo's Python workers import this sibling to stop when the server is gone. Without it they still run, and say

@@ -195,6 +195,7 @@ def integrate(folder, frames, support, voxel_m):
             o3d.geometry.Image(depth), depth_scale=1000., depth_trunc=6.)
         volume.integrate(rgbd, k, extrinsic)
     surface = volume.extract_triangle_mesh()
+    del volume
     v = np.asarray(surface.vertices)
     if len(v) > 750000:
         raise SurfaceBudget("Mesh budget")
@@ -204,9 +205,12 @@ def integrate(folder, frames, support, voxel_m):
     if not 20 <= len(faces) <= MAX_FACES:
         raise SurfaceBudget("Supported surface outside face budget")
     used, inverse = np.unique(faces.ravel(), return_inverse=True)
-    v[used].astype('<f4').tofile(folder/'vertices.f32')
-    ids[used].astype('<u4').tofile(folder/'colors.u32')
-    inverse.astype('<u4').tofile(folder/'faces.u32')
+    from open3d_detail import recover_detail
+    points, triangles, colors = recover_detail(
+        folder, frames, support, v[used], inverse.reshape(-1, 3), voxel_m, ids[used], MAX_FACES)
+    points.astype('<f4').tofile(folder/'vertices.f32')
+    colors.astype('<u4').tofile(folder/'colors.u32')
+    triangles.astype('<u4').tofile(folder/'faces.u32')
     (folder/'fusion.json').write_text(json.dumps(dict(voxelM=voxel_m, truncationM=TRUNC_M)))
 
 
