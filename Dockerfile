@@ -108,6 +108,8 @@ COPY scripts/mapanything_worker.py scripts/mapanything_geometry.py scripts/webxr
 # 'skipped' with a copy hint at run time, which reads like a missing GPU tool
 # rather than a missing file. Keep it beside the workers.
 COPY scripts/_torch_device.py ./scripts/_torch_device.py
+# Optional local converter. The default image adds no Bun runtime or Pascal packages.
+COPY scripts/pascal/package.json scripts/pascal/package-lock.json scripts/pascal/convert.mjs ./scripts/pascal/
 COPY scripts/requirements-yolo-onnx.txt scripts/yolo_masks.py scripts/scan_tag_models.py scripts/mask_geometry.py scripts/room_crosscheck.py scripts/room_furniture.py scripts/room_art.py scripts/indoor_sampling.py scripts/fuse_masks.py scripts/floor_plan_ifc.py scripts/requirements-scan-tags.txt ./scripts/
 COPY scripts/requirements-mask-engines.txt ./scripts/
 COPY scripts/grounded_sam2_worker.py scripts/grounding_dino_server.py scripts/mask_recovery.py ./scripts/
