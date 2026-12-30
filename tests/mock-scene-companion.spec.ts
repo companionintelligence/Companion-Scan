@@ -45,6 +45,40 @@ test('iOS editor waits for the Keychain before binding Companion to its saved Pl
   expect((await request).headers()['authorization']).toBe('Bearer mock-ios-grant')
 })
 
+test('signed-in editors can select a Hub model for a saved room without sharing a Place token', async ({ page }) => {
+  await sampleHome(page)
+  const requests: unknown[] = []
+  let reads = 0
+  await page.route(/\/authenticate\/status$/, route => route.fulfill({ json: { enabled: true } }))
+  await page.route(/\/authenticate\/whoami$/, route => route.fulfill({ json: { name: 'Editor' } }))
+  await page.route(/\/capture\/ask\/models$/, route => {
+    reads++
+    expect(route.request().headers()['authorization']).toBeUndefined()
+    return route.fulfill({ json: { defaultModel: 'chat:4b', models: ['chat:4b', 'chat:9b'] } })
+  })
+  await page.route(/\/worlds\/project-home\/ask$/, route => {
+    requests.push(route.request().postDataJSON())
+    return route.fulfill({ json: { answer: 'Here is a plan for the room.' } })
+  })
+  await openSampleHome(page)
+  await expect(page.locator('#account-say')).toHaveText(/Editor/)
+  await page.locator('#editor-companion').getByRole('button', { name: 'Ask Companion' }).click()
+  const chat = panel(page)
+  expect(reads).toBe(0)
+  await chat.locator('.sc-models summary').click()
+  const choice = chat.getByLabel('AI model for this conversation')
+  await expect(choice.locator('option[value="chat:9b"]')).toHaveCount(1)
+  await choice.selectOption('chat:9b')
+  await shot(page, 'editor-model')
+  const question = chat.getByRole('textbox', { name: 'Question' })
+  await question.fill('How would you arrange the room for a party?')
+  await question.press('Enter')
+  await expect(chat).toContainText('Here is a plan for the room.')
+  expect(reads).toBe(1)
+  expect(requests).toHaveLength(1)
+  expect(requests[0]).toMatchObject({ modelId: 'chat:9b' })
+})
+
 test('saved Place • review the evidence before choosing a view', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 960 })
   const home = await sampleHome(page, { photos: true })

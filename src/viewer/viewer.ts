@@ -13793,6 +13793,8 @@ if (solvedSplatId) {
     return {
       slug: world.shareSlug, scanIds,
       canCompare: scanIds?.length === 2,
+      // The model catalog requires an account, never a Place edit link.
+      allowModels: accountState === 'signed-in' && !accessToken,
       key: JSON.stringify([server, worldGen, world.worldId, activeProjectId, room, scanIds, accountState]),
       label: homePanelHost.placeName() + ' · ' + label,
     }
@@ -14034,12 +14036,13 @@ if (solvedSplatId) {
   if (host) editorCompanion = mountSceneCompanion({
     host, surface: 'editor',
     scope: target,
-    ask: async (question, history, signal) => {
+    ask: async (question, history, signal, modelId) => {
       const scene = target()
       if (!scene) throw new Error('No saved scene')
       const command = edits.command(question)
       if (command) return command
-      const reply = await askScene({ ...scene, token: accessToken }, question, history, signal)
+      const reply = await askScene({ ...scene, token: accessToken }, question, history, signal, undefined,
+        scene.allowModels ? modelId : undefined)
       // An exact historical sighting must never fall back to a current label match.
       return signal.aborted || scene.key !== target()?.key || reply.citations?.length ? reply : edits.addHighlights(reply)
     },
