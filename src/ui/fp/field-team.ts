@@ -21,6 +21,7 @@ export function fieldTeam(doc: Document, scope: ObservationScope, source?: Field
     body: [heading, status, target, assignments, invitation],
     pinned: [reload],
     onClose() {
+      forgetCode()
       unbind()
     },
   })
@@ -47,6 +48,7 @@ export function fieldTeam(doc: Document, scope: ObservationScope, source?: Field
       status.textContent =
         message ?? 'Only task text and progress are shared. Captures, notes, pins and Place access stay private.'
     } catch {
+      forgetCode()
       target.replaceChildren()
       assignments.replaceChildren()
       invitation.replaceChildren()
@@ -58,8 +60,47 @@ export function fieldTeam(doc: Document, scope: ObservationScope, source?: Field
       reload.disabled = false
     }
   }
-  reload.onclick = () => {
+  let retained: HTMLElement | undefined
+  let stopWatching: (() => void) | undefined
+  function forgetCode() {
+    stopWatching?.()
+    stopWatching = undefined
+    retained?.remove()
     retained = undefined
+  }
+  function watchCode(node: HTMLElement, code: string, expires: number) {
+    forgetCode()
+    retained = node
+    const win = doc.defaultView!
+    const hide = () => {
+      if (node !== retained) return
+      forgetCode()
+      if (current()) status.textContent = 'Code no longer available. Refresh to check your tasks.'
+    }
+    let checking = false
+    const check = async () => {
+      if (Date.now() >= expires) return hide()
+      if (checking || busy || doc.hidden || !current()) return
+      checking = true
+      try {
+        if (!(await task('/valid', { code })).valid) hide()
+      } catch {
+        hide()
+      } finally {
+        checking = false
+      }
+    }
+    const timeout = win.setTimeout(hide, Math.max(0, Math.min(600_000, expires - Date.now())))
+    const interval = win.setInterval(check, 15_000)
+    doc.addEventListener('visibilitychange', check)
+    stopWatching = () => {
+      doc.removeEventListener('visibilitychange', check)
+      win.clearTimeout(timeout)
+      win.clearInterval(interval)
+    }
+  }
+  reload.onclick = () => {
+    forgetCode()
     void refresh()
   }
   function assign(team: TeamWork) {
@@ -143,13 +184,14 @@ export function fieldTeam(doc: Document, scope: ObservationScope, source?: Field
     const result = h(doc, 'div', 'obs-section')
     generate.onclick = () =>
       void refresh(async () => {
-        const { code } = await task('/code', {})
+        forgetCode()
+        const { code, expires } = await task('/code', {})
         if (!current()) return ''
         const value = h(doc, 'input', 'fp-input-el', { readonly: '', 'aria-label': 'My receiving code' })
         value.value = code
         const copy = fpButton(doc, { label: 'Copy code', block: true })
         copy.onclick = async () => {
-          if (!current() || !value.isConnected) return
+          if (!current() || !value.isConnected || Date.now() >= expires) return
           value.select()
           try {
             await doc.defaultView!.navigator.clipboard.writeText(code)
@@ -158,13 +200,13 @@ export function fieldTeam(doc: Document, scope: ObservationScope, source?: Field
             status.textContent = 'Select the code to copy it.'
           }
         }
-        retained = h(doc, 'div', 'obs-section', {}, [h(doc, 'div', 'fp-input', {}, [value]), copy])
+        watchCode(h(doc, 'div', 'obs-section', {}, [h(doc, 'div', 'fp-input', {}, [value]), copy]), code, expires)
         return 'A new code replaces the previous one. Send it to one trusted teammate.'
       })
     cancel.onclick = () =>
       void refresh(async () => {
         await task('/cancel', {})
-        retained = undefined
+        forgetCode()
         return 'Any unused receiving code is off.'
       })
     if (retained) result.append(retained)
@@ -176,6 +218,5 @@ export function fieldTeam(doc: Document, scope: ObservationScope, source?: Field
       cancel,
     )
   }
-  let retained: HTMLElement | undefined
   void refresh()
 }

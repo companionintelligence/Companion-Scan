@@ -204,7 +204,7 @@ export function fieldPins(
       })
       const [captures, locations] = await Promise.all([
         privateRequest(access, '', 'GET'),
-        privateRequest(access, '/pins', 'GET'),
+        privateRequest(access, '/pins/list', 'POST', { source }),
       ])
       if (!captures.ok || !locations.ok) throw Error()
       const rows = await captures.json(),
@@ -260,7 +260,16 @@ export function fieldPins(
     void run(async () => {
       const p = drop ? existing() : next()
       if (!visible() || !scope || !p || !wallPoint(original, source, p)) throw Error()
-      const res = await privateRequest(scope, drop ? '/pins/remove' : '/pins', 'POST', p)
+      const previous = existing()
+      const res =
+        previous && !drop
+          ? await privateRequest(scope, '/pins/move', 'POST', { pin: p, previous })
+          : await privateRequest(scope, drop ? '/pins/remove' : '/pins', 'POST', p)
+      if (res.status === 409) {
+        clear()
+        state.textContent = 'Reload your captures. The pin changed or this capture already has pins on eight plans.'
+        return
+      }
       if (!res.ok || !(await res.json()).saved) throw Error()
       if (!active()) return
       pins = pins.filter((pin) => pin.id !== p.id)

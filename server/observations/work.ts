@@ -21,6 +21,9 @@ export const workTables = `
     recipient TEXT NOT NULL, text TEXT NOT NULL, expires INTEGER NOT NULL,
     reported INTEGER NOT NULL DEFAULT 0, UNIQUE(subject,id,taskId)
   ) STRICT;
+  CREATE INDEX IF NOT EXISTS pinSource ON wallPins(subject,source);
+  CREATE INDEX IF NOT EXISTS taskExpiry ON tasks(expires);
+  CREATE INDEX IF NOT EXISTS codeExpiry ON receiveCodes(expires);
   CREATE INDEX IF NOT EXISTS taskInbox ON tasks(recipient,expires);
   CREATE TRIGGER IF NOT EXISTS forgetWork AFTER UPDATE OF entry ON inbox
   BEGIN
@@ -54,10 +57,32 @@ export class FieldWork {
     this.db = db
   }
 
-  pins(owner: ScanOwner) {
+  purge(now: number): void {
+    this.db.prepare('DELETE FROM tasks WHERE expires<=?').run(now)
+    this.db.prepare('DELETE FROM receiveCodes WHERE expires<=?').run(now)
+  }
+
+  activeCode(owner: ScanOwner, code: string, now: number) {
+    return !!this.db
+      .prepare('SELECT 1 FROM receiveCodes WHERE recipient=? AND digest=? AND expires>?')
+      .get(owner.sub, digest(code), now)
+  }
+
+  pins(owner: ScanOwner, source: string) {
     return this.db
-      .prepare('SELECT id, updatedAt, source, wall, along, up FROM wallPins WHERE subject = ?')
-      .all(owner.sub)
+      .prepare('SELECT id, updatedAt, source, wall, along, up FROM wallPins WHERE subject=? AND source=?')
+      .all(owner.sub, source)
+  }
+
+  move(owner: ScanOwner, p: WallPin, previous: WallPin) {
+    if (previous.id !== p.id || previous.updatedAt !== p.updatedAt || previous.source !== p.source) return false
+    return !!this.db
+      .prepare(
+        `UPDATE wallPins SET wall=?, along=?, up=?
+      WHERE subject=? AND id=? AND updatedAt=? AND source=? AND wall=? AND along=? AND up=?`,
+      )
+      .run(p.wall, p.along, p.up, owner.sub, p.id, p.updatedAt, p.source, previous.wall, previous.along, previous.up)
+      .changes
   }
 
   pin(owner: ScanOwner, p: WallPin, remove: boolean) {
@@ -68,16 +93,20 @@ export class FieldWork {
       AND source=? AND wall=? AND along=? AND up=?`,
         )
         .run(owner.sub, p.id, p.updatedAt, p.source, p.wall, p.along, p.up).changes
+    // Creation cannot overwrite a point saved in another editor. Count and
+    // insert in one SQLite statement, including when two processes race.
     return !!this.db
       .prepare(
-        `INSERT OR REPLACE INTO wallPins
+        `INSERT OR IGNORE INTO wallPins
       SELECT subject, id, updatedAt, ?, ?, ?, ? FROM inbox
-      WHERE subject=? AND id=? AND updatedAt=? AND entry IS NOT NULL`,
+      WHERE subject=? AND id=? AND updatedAt=? AND entry IS NOT NULL
+      AND (SELECT COUNT(*) FROM wallPins WHERE subject=? AND id=?) < 8`,
       )
-      .run(p.source, p.wall, p.along, p.up, owner.sub, p.id, p.updatedAt).changes
+      .run(p.source, p.wall, p.along, p.up, owner.sub, p.id, p.updatedAt, owner.sub, p.id).changes
   }
 
   receive(owner: ScanOwner, now: number, cancel: boolean) {
+    this.purge(now)
     if (cancel) {
       this.db.prepare('DELETE FROM receiveCodes WHERE recipient=?').run(owner.sub)
       return { cancelled: true }
@@ -133,6 +162,7 @@ export class FieldWork {
   }
 
   team(owner: ScanOwner, now: number, allowed: (email: string) => boolean): TeamWork {
+    this.purge(now)
     const rows = this.db
       .prepare(`SELECT * FROM tasks WHERE (subject=? OR recipient=?) AND expires>? ORDER BY expires DESC`)
       .all(owner.sub, owner.sub, now)

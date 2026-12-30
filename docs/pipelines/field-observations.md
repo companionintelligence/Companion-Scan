@@ -23,16 +23,16 @@ For a single capture, **Preview & share** opens **Share a copy**. It includes th
 
 Open **Check floor plan → Pin field evidence → Load my captures** on an original plan. Choose your synced capture, then a wall. Tap the elevation or enter distances in metres from the wall start and above its base. Check the point on the plan, its XYZ readout and **View evidence** before choosing **Save pin**. **Remove pin** keeps the capture. Undo draft edits to use this panel.
 
-The [geometry tests](../../tests/unit/node/field_position.test.ts) cover measured wall limits, vertical offsets, axis direction and plan changes. A pin records your manual placement. It cannot verify camera pose or identify an object by its name. Each pin belongs to an account, a saved capture revision and one exact plan file and revision. A revised plan needs a fresh placement. No pin is part of the exported drawing or photo link.
+The [geometry tests](../../tests/unit/node/field_position.test.ts) cover measured wall limits, vertical offsets, axis direction and plan changes. A pin records your manual placement. It cannot verify camera pose or identify an object by its name. Each pin belongs to an account, a saved capture revision and one exact plan file and revision. A revised plan needs a fresh placement. Each capture can have one point per plan across up to eight plans. Moving or removing a pin checks its previous position to avoid overwriting changes from your other devices. No pin is part of the exported drawing or photo link.
 
 To delegate one checklist item, sign in with separate accounts on the same Scan server.
 
-1. The recipient opens **Quick capture → Inbox → Team tasks → Get receiving code** and privately sends the code to the person assigning the work. A new code replaces the old one. Each works once for ten minutes.
+1. The recipient opens **Quick capture → Inbox → Team tasks → Get receiving code** and privately sends the code to the person assigning the work. A new code replaces the old one. Each works once for ten minutes. The app hides the code at expiry and checks whether it was used or cancelled every 15 seconds while the page is visible.
 2. The sender opens a synced capture, chooses **Assign a task**, checks the source of the code and reviews the exact text before choosing **Assign this text for 7 days**. Remove sensitive details from the task before sharing.
 3. The recipient chooses **Refresh tasks**, does the work and selects **Report done**. The sender refreshes to see the report and checks the evidence separately. A report leaves the original review state unchanged.
 4. The sender can use **Revoke task** to block future requests. Updating or deleting the server capture clears its tasks and pins. Recipients can retain text they have already read.
 
-The [access tests](../../tests/unit/server/field_work.test.ts) cover account changes, expiry, one-use codes, revocation and stale revisions. The recipient sees task text, deadline and report status. The task grants no access to the Place, capture, annotations or media.
+The server checks access at request time and removes expired team records during its minute sweep and on restart. The [access tests](../../tests/unit/server/field_work.test.ts) cover account changes, expiry, one-use codes, revocation and stale revisions. The recipient sees task text, deadline and report status. The task grants no access to the Place, capture, annotations or media.
 
 ## Private HTTP API
 
@@ -49,10 +49,12 @@ All routes in this table are relative to `/api/scan/observations`. Use a verifie
 | DELETE /{id}/share | Stops the single link only. |
 | POST /brief | Accepts `{ receipts: [...] }` with one or two references. Returns a deterministic draft and citations. Never calls a model or sends a message. |
 | POST /pair/share | Accepts exactly two distinct saved JPEG references in preview order. Returns one path and expiry one hour after issue. |
-| GET /pins | Lists private wall references for this account. |
-| POST /pins or /pins/remove | Upserts one [wall reference](../../src/shared/field-work.ts) or removes the exact matching pin. The viewer checks geometry against the original plan. |
+| POST /pins/list | Supply the exact plan fingerprint in `source` to list your pins on this revision. |
+| POST /pins/move | Supply `previous` and `pin` references for the same capture and plan revision. A stale edit receives HTTP 409. |
+| POST /pins or /pins/remove | Creates one [wall reference](../../src/shared/field-work.ts) or removes the exact matching pin. The viewer checks geometry against the original plan. |
 | GET /team | Lists active sent and received tasks. |
 | POST /team/code or /team/cancel | Send `{}` to issue a one-use receiving code or cancel it. |
+| POST /team/valid | Supply `code` to check whether your own invitation is still valid. |
 | POST /team/assign | Supply `id`, `updatedAt`, `taskId`, matching `text` and receiving `code`. |
 | POST /team/report or /team/revoke | Supply `ticket`. Only the recipient can report and only the sender can revoke. |
 | POST /pair/revoke | Accepts the same two references in either order. Stops the pair without disclosing whether it was active. |

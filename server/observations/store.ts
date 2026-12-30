@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
@@ -20,6 +20,8 @@ export interface ObservationDetail {
 export class ObservationStore {
   private readonly dir: string
   private db?: DatabaseSync
+  private expiry?: ReturnType<typeof setInterval>
+  private clock = Date.now
 
   constructor(scansDir: string) {
     this.dir = join(scansDir, '.field-observations')
@@ -54,9 +56,30 @@ export class ObservationStore {
     return db
   }
 
-  work(): FieldWork { return new FieldWork(this.open()) }
+  /** Avoid creating an empty database solely for housekeeping. On restart,
+   * sweep a pre-existing inbox even if nobody opens Team tasks again. */
+  enableWorkExpiry(clock: () => number) {
+    this.clock = clock
+    if (existsSync(join(this.dir, 'observations.sqlite'))) this.work()
+  }
+
+  work(): FieldWork {
+    const work = new FieldWork(this.open())
+    if (!this.expiry) {
+      const sweep = () => {
+        try { work.purge(this.clock()) }
+        catch { /* A busy database is retried next minute. Reads still enforce expiry. */ }
+      }
+      sweep()
+      this.expiry = setInterval(sweep, 60_000)
+      this.expiry.unref()
+    }
+    return work
+  }
 
   close(): void {
+    clearInterval(this.expiry)
+    this.expiry = undefined
     this.db?.close()
     this.db = undefined
   }

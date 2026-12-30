@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test, { type TestContext } from 'node:test'
 import { Hono } from 'hono'
 import { OBSERVATIONS_PATH as root } from '../../../src/shared/field-observation.ts'
@@ -58,6 +59,7 @@ async function setup(t: TestContext) {
   }
   await ok('owner', '', example)
   return {
+    dir,
     call,
     ok,
     store,
@@ -73,6 +75,8 @@ test('one invitation grants one checklist row only. Revoke, replay, stale edits 
   assert.equal((await call('', '/team')).status, 401)
   assert.equal((await call('owner', '/team', undefined, 'other')).status, 403)
   const { code } = await ok('recipient', '/team/code', {})
+  assert.equal((await ok('recipient', '/team/valid', { code })).valid, true)
+  assert.equal((await ok('stranger', '/team/valid', { code })).valid, false)
   const request = { ...ref, code, taskId: 'target', text: 'Photograph the hinge' }
   assert.equal((await call('stranger', '/team/assign', request)).status, 409)
   assert.equal((await call('owner', '/team/assign', { ...request, updatedAt: 121 })).status, 409)
@@ -81,6 +85,7 @@ test('one invitation grants one checklist row only. Revoke, replay, stale edits 
   assert.equal((await call('owner', '/team/assign', request)).status, 409)
   blocked.clear()
   const { ticket } = await ok('owner', '/team/assign', request)
+  assert.equal((await ok('recipient', '/team/valid', { code })).valid, false)
   store.close()
   assert.equal((await call('owner', '/team/assign', request)).status, 409)
   assert.deepEqual(await ok('stranger', '/team'), { sent: [], received: [] })
@@ -141,15 +146,56 @@ test('wall references are private, revision-bound and invalidated by replacement
   assert.equal((await call('owner', '/pins', { ...pin, along: '0.1' })).status, 400)
   assert.equal((await call('owner', '/pins', { ...pin, updatedAt: 100 })).status, 409)
   await ok('owner', '/pins', pin)
-  assert.deepEqual((await ok('other', '/pins')).pins, [])
-  assert.deepEqual((await ok('owner', '/pins')).pins, [pin])
+  assert.deepEqual((await ok('other', '/pins/list', { source: pin.source })).pins, [])
+  assert.deepEqual((await ok('owner', '/pins/list', { source: pin.source })).pins, [pin])
   store.close()
   await ok('owner', '/pins/remove', pin)
-  assert.deepEqual((await ok('owner', '/pins')).pins, [])
+  assert.deepEqual((await ok('owner', '/pins/list', { source: pin.source })).pins, [])
   await ok('owner', '/pins', pin)
   await ok('owner', '?baseUpdatedAt=120', { ...example, updatedAt: 140 })
-  assert.deepEqual((await ok('owner', '/pins')).pins, [])
+  assert.deepEqual((await ok('owner', '/pins/list', { source: pin.source })).pins, [])
   await ok('owner', '/pins', { ...pin, updatedAt: 140 })
   assert.ok(store.forget({ sub: 'owner', email: 'owner@test.com' }, ref.id, 140))
-  assert.deepEqual((await ok('owner', '/pins')).pins, [])
+  assert.deepEqual((await ok('owner', '/pins/list', { source: pin.source })).pins, [])
+})
+
+test('wall edits compare the previous point, limit plans per capture and return one plan only', async (t) => {
+  const { call, ok } = await setup(t)
+  const pin = { ...ref, source: '0'.repeat(64), wall: 1, along: 0.4, up: 0.7 }
+  for (let i = 0; i < 8; i++) await ok('owner', '/pins', { ...pin, source: String(i).repeat(64) })
+  assert.equal((await call('owner', '/pins', { ...pin, source: '8'.repeat(64) })).status, 409)
+  assert.equal((await call('owner', '/pins/list', {})).status, 400)
+  assert.deepEqual((await ok('owner', '/pins/list', { source: pin.source })).pins, [pin])
+  const moved = { ...pin, up: 1 }
+  assert.equal((await call('owner', '/pins', moved)).status, 409)
+  const move = { previous: pin, pin: moved }
+  assert.equal((await call('other', '/pins/move', move)).status, 409)
+  await ok('owner', '/pins/move', move)
+  assert.equal((await call('owner', '/pins/move', move)).status, 409)
+  assert.equal((await call('owner', '/pins/remove', pin)).status, 409)
+  assert.deepEqual((await ok('owner', '/pins/list', { source: pin.source })).pins, [moved])
+  await ok('owner', '/pins/remove', moved)
+  await ok('owner', '/pins', { ...pin, source: '8'.repeat(64) })
+})
+
+test('the periodic sweep removes expired codes and task records even when nobody opens the inbox', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { ok, advance, dir } = await setup(t)
+  const { code } = await ok('recipient', '/team/code', {})
+  await ok('owner', '/team/assign', { ...ref, code, taskId: 'target', text: 'Photograph the hinge' })
+  await ok('recipient', '/team/code', {})
+  const db = new DatabaseSync(join(dir, '.field-observations', 'observations.sqlite'), { readOnly: true })
+  try {
+    const counts = () =>
+      ['receiveCodes', 'tasks'].map((table) => db.prepare('SELECT count(*) AS n FROM ' + table).get()!.n)
+    assert.deepEqual(counts(), [1, 1])
+    advance(600001)
+    t.mock.timers.tick(60000)
+    assert.deepEqual(counts(), [0, 1])
+    advance(7 * 86400000)
+    t.mock.timers.tick(60000)
+    assert.deepEqual(counts(), [0, 0])
+  } finally {
+    db.close()
+  }
 })

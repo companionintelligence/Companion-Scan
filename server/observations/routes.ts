@@ -105,7 +105,21 @@ export function registerObservations(app: Hono, options: Options): void {
     return token ? c.json({ path: VIEW + '#' + token, expiresAt: issued + 3600000 }) : conflict(c)
   })
 
-  api.get('/pins', (c) => c.json({ pins: store.work().pins(c.get('owner')) }))
+  store.enableWorkExpiry(now)
+  api.post('/pins/list', async (c) => {
+    const body = await parse(c, 256)
+    if ('refusal' in body) return body.refusal
+    const source = record(body.data) && body.data.source
+    if (typeof source !== 'string' || !/^[0-9a-f]{64}$/.test(source)) return c.json({ error: 'Choose a plan.' }, 400)
+    return c.json({ pins: store.work().pins(c.get('owner'), source) })
+  })
+  api.post('/pins/move', async (c) => {
+    const body = await parse(c, 1024)
+    if ('refusal' in body) return body.refusal
+    if (!record(body.data) || !validPin(body.data.pin) || !validPin(body.data.previous))
+      return c.json({ error: 'Check the manual reference.' }, 400)
+    return store.work().move(c.get('owner'), body.data.pin, body.data.previous) ? c.json({ saved: true }) : conflict(c)
+  })
   api.on('POST', ['/pins', '/pins/remove'], async (c) => {
     const body = await parse(c, 1024)
     if ('refusal' in body) return body.refusal
@@ -115,7 +129,7 @@ export function registerObservations(app: Hono, options: Options): void {
       : conflict(c)
   })
   api.get('/team', (c) => c.json(store.work().team(c.get('owner'), now(), options.allowed)))
-  api.post('/team/:action{code|cancel|assign|report|revoke}', async (c) => {
+  api.post('/team/:action{code|cancel|assign|report|revoke|valid}', async (c) => {
     const body = await parse(c, 2048)
     if ('refusal' in body) return body.refusal
     const data = body.data,
@@ -123,6 +137,8 @@ export function registerObservations(app: Hono, options: Options): void {
       owner = c.get('owner')
     const invalid = () => c.json({ error: 'Check the task and receiving code.' }, 400)
     if (!record(data)) return invalid()
+    if (action === 'valid')
+      return c.json({ valid: typeof data.code === 'string' && store.work().activeCode(owner, data.code, now()) })
     if (action === 'code' || action === 'cancel')
       return c.json(store.work().receive(owner, now(), action === 'cancel'))
     if (action === 'assign') {
