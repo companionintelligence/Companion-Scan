@@ -12,6 +12,8 @@ name: Mobile Build
 # secret is built in.
 on:
   workflow_dispatch:
+  # release.yml runs it as one of the tests a release waits for.
+  workflow_call:
 
 permissions:
   contents: read
@@ -24,8 +26,9 @@ env:
   VITE_SENTRY_DSN: ${{ vars.SENTRY_DSN }}
   ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
+# github.workflow is the caller's name in a run release.yml started, so a dispatch here never cancels a release's run.
 concurrency:
-  group: mobile-build-${{ github.ref }}
+  group: mobile-build-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

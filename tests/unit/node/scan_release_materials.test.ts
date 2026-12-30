@@ -139,7 +139,7 @@ test('offline listing handoff preserves exact copy, separates holds and refuses 
 })
 
 test('release guides link to existing evidence and illustrations', () => {
-  for (const name of ['product/SCAN_A_ROOM.md', 'testing/SCAN_CONTROLS.md', 'partners/amd-evaluation.md', 'release/store-copy.md', 'release/README.md']) {
+  for (const name of ['product/SCAN_A_ROOM.md', 'testing/SCAN_CONTROLS.md', 'partners/amd-evaluation.md', 'release/store-copy.md', 'release/README.md', 'release/notes/README.md']) {
     const doc = new URL(name, docs)
     for (const match of read(name).matchAll(/(?:\]\(|<img src=")([^)"#\s]+)/g)) {
       const target = new URL(match[1]!, doc)

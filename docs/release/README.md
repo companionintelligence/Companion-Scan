@@ -54,6 +54,30 @@ The [offline browser check](../../scripts/release/check-pwa.mjs) installs the bu
 
 Run the [full simulation](../SIMULATION.md), the [load sweep](device-load.md) and [server CI](../../.github/workflows/server-ci.yml) too. For any model claims, retain input identifiers, model and worker versions, false positives, misses and a held-out view. A mock answer or a generated room demonstrates the interface only.
 
+### Release in one run
+
+[release.yml](../../.github/workflows/release.yml) ships a release from main in one run. It runs the tests, then publishes the server image, makes the GitHub Release with the desktop installers and the Android APK, sends the Android app to Google Play internal testing and the iOS build to TestFlight. It also attaches the signed Quest APK. Write the [release notes](notes/README.md) for the version and commit them first: the run stops within a minute without them, before anything builds.
+
+Check the plan and the notes, rehearse, then release:
+
+```sh
+node scripts/release/release-plan.mjs --tag v0.2.9
+gh workflow run release.yml -R companionintelligence/Companion-Scan --ref main -f tag=v0.2.9
+gh workflow run release.yml -R companionintelligence/Companion-Scan --ref main -f tag=v0.2.9 -f dry_run=false
+```
+
+A dispatch without `-f dry_run=false` is a dry run, as in Companion Memory's release: every build and test runs. Nothing is signed, uploaded, tagged or published. A release takes the last line. `android` and `ios` take `auto` (the default), `always` or `skip`. With `auto` an app ships only when something it contains changed since its `android-v` or `ios-v` tag, which the run sets on the commit each upload was built from. `-f image=false` and `-f quest=false` leave those out.
+
+The run makes the tag on the commit it builds, so the tag must not exist yet. Each signing job waits for its environment's reviewer, as when its workflow runs on its own. The Android upload needs `PLAY_SERVICE_ACCOUNT_JSON` in the `android-signing` environment. Without it a release stops there. While the release runs, merge nothing into main that changes `.github/workflows`: the workflow token can't make a tag on a commit whose workflow files differ from main's.
+
+The last job prints a table from [release-check.mjs](../../scripts/release/release-check.mjs) and the image reference for the CI-Marketplace pin PR. Run the check again whenever you like. The Play rows need a service-account key:
+
+```sh
+PLAY_KEY_FILE=~/path/to/play-key.json node scripts/release/release-check.mjs --version 0.2.9
+```
+
+Still by hand afterwards: the CI-Marketplace pin PR and its deploys, Google Play production, App Store review, the Meta Horizon Store upload and [the public site](../operations/DEPLOY.md#the-public-site-scancicomputer). The workflows in the table below still run on their own.
+
 ### Route each build
 
 | Audience | Build and delivery | Evidence required before promotion |
