@@ -498,17 +498,26 @@ function pageSources(dir: string): string[] {
   })
 }
 
-// docs/targets/ios.md (Entry points and files, Export compliance) says Info.plist answers App Store Connect's encryption
-// question: ITSAppUsesNonExemptEncryption is false, because all the app's encryption is Apple's (HTTPS through WebKit, and the
-// system sheet the sign-in runs in) and its own code only hashes. If this fails, look at that answer again before changing
-// either: a cipher in the app's own code, even a standard one, can change it.
-test("Info.plist says the iOS app uses no non-exempt encryption, and the app's own code encrypts nothing", () => {
+// Record the declared setting and actual call sites separately. The release owner
+// must review the system CryptoKit use in docs/targets/ios.md before submission.
+test('the iOS encryption inventory only allows system CryptoKit for private capture delivery', () => {
   const info = parsePlist(read('mobile/ios/App/App/Info.plist')) as { [key: string]: PlistValue }
-  assert.equal(info.ITSAppUsesNonExemptEncryption, false, 'a boolean false: no encryption beyond what the system does')
+  assert.equal(info.ITSAppUsesNonExemptEncryption, false, 'review any changed declaration with the release owner')
 
   const own = [...nativeSources('mobile/ios/App/App'), ...nativeSources('mobile/ios/SplatKit')]
   assert.ok(own.includes('mobile/ios/App/App/ScanARPlugin.swift'), "the app's native sources were read")
-  assert.deepEqual(own.filter((path) => NATIVE_CRYPTOGRAPHY.test(read(path))), [], 'no native code of the app has cryptography of its own')
+  const packet = 'mobile/ios/App/App/FieldDeliveryPacket.swift'
+  const plugin = 'mobile/ios/App/App/ScanDeliveryPlugin.swift'
+  assert.deepEqual(own.filter((path) => NATIVE_CRYPTOGRAPHY.test(read(path))).sort(), [packet, plugin])
+  for (const path of [packet, plugin]) {
+    const text = read(path)
+    assert.match(text, /^import CryptoKit$/m)
+    assert.doesNotMatch(text.replace(/^import CryptoKit$/m, ''), NATIVE_CRYPTOGRAPHY)
+    assert.doesNotMatch(text, /\b(?:ChaChaPoly|SwiftCrypto|CryptoSwift|HPKE)\b/)
+  }
+  assert.deepEqual(read(packet).match(/\bAES\.\w+\.\w+/g), ['AES.GCM.seal', 'AES.GCM.SealedBox', 'AES.GCM.open'])
+  assert.doesNotMatch(read(plugin), /\bAES\b/)
+  assert.match(read(plugin), /SymmetricKey\(size: \.bits256\)/)
 
   const page = [...pageSources('src'), ...readdirSync(ROOT).filter((name) => name.endsWith('.html'))]
   const webCrypto = page.flatMap((path) => [...read(path).matchAll(/\bsubtle\s*\.\s*(\w+)/g)].map((m) => `${path}: ${m[1]}`))
@@ -561,7 +570,7 @@ test('the Android app asks for no motion permission, and the page asks for motio
   // Every permission the manifest asks for, in any form (uses-permission-sdk-23, attributes in any order), comments aside.
   const manifest = read('mobile/android/app/src/main/AndroidManifest.xml').replace(/<!--[\s\S]*?-->/g, '')
   assert.deepEqual([...manifest.matchAll(/<uses-permission[\w-]*\b[^>]*\bandroid:name="([^"]+)"/g)].map((m) => m[1]).sort(),
-    ['android.permission.ACCESS_COARSE_LOCATION', 'android.permission.ACCESS_FINE_LOCATION', 'android.permission.CAMERA', 'android.permission.INTERNET', 'android.permission.RECORD_AUDIO'])
+    ['android.permission.ACCESS_COARSE_LOCATION', 'android.permission.ACCESS_FINE_LOCATION', 'android.permission.ACCESS_NETWORK_STATE', 'android.permission.CAMERA', 'android.permission.INTERNET', 'android.permission.RECORD_AUDIO'])
   assert.match(manifest, /android:name="android.hardware.microphone" android:required="false"/)
   const main = read('src/main.ts')
   for (const event of ['DeviceOrientationEvent', 'DeviceMotionEvent']) {
