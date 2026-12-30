@@ -223,6 +223,18 @@ test('Make more: what the server reports, Building while its job runs, Ready onc
   assert.equal(report.deeperJob, 'panoptic-scan')
 })
 
+test('Make more: what a server makes by itself says so for a walk just saved, and not for an old one or a server that waits to be asked', () => {
+  const soon = (capturedAt: string, stages: ServerStages) => roomModel({
+    place: HOME, world: world([scan('s-new', 'living', capturedAt)]), roomId: 'living', stages,
+  })!.make!.filter((row) => row.soon).map((row) => row.kind)
+  const now = new Date().toISOString()
+  assert.deepEqual(soon(now, { ...ALL, buildsAfterMin: 5 }), ['model', 'photoReal'])
+  assert.deepEqual(soon(now, ALL), [])
+  assert.deepEqual(soon(new Date(Date.now() - 3 * 3_600_000).toISOString(), { ...ALL, buildsAfterMin: 5 }), [])
+  assert.equal(readServerStages({ pipelines: [], buildsAfterMin: 5 })!.buildsAfterMin, 5)
+  assert.equal(readServerStages({ pipelines: [], buildsAfterMin: null })!.buildsAfterMin, undefined)
+})
+
 test('Make more: a floor plan the upload drew from the phone\'s planes is Ready where the server has no floor-plan stage', () => {
   const scans = [scan('s-new', 'living', '2026-12-14T21:20:00Z')]
   // The store image: no LingBot-Map, so no 3D model and no floor-plan stage, and nothing else to make either.

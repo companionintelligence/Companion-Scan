@@ -530,13 +530,13 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
           smallButton(doc, ROOM_COPY.open, () => handlers.openMade(row)),
         ])
       } else if (row.state === 'make' && view.canEdit) {
-        trailing = smallButton(doc, ROOM_COPY.makeIt, () => { void run(key, () => handlers.make(row)) })
+        trailing = smallButton(doc, row.soon ? ROOM_COPY.makeNow : ROOM_COPY.makeIt, () => { void run(key, () => handlers.make(row)) })
       } else if (row.state === 'needs-model') reason = { icon: 'clock', text: ROOM_COPY.needsModel }
       else if (row.state === 'not-here') reason = { icon: 'circle-slash', text: notOnServer(view.serverName) }
       const element = h(doc, 'div', `fp-row no-lead fp-room-make${reason || row.state === 'needs-photos' ? ' is-unavailable' : ''}`, { 'data-make': row.kind, id: `room-page-make-${row.kind}` }, [
         h(doc, 'span', 'fp-row-main', {}, [
           h(doc, 'span', 'fp-row-title', {}, [words.title]),
-          h(doc, 'span', 'fp-row-meta', {}, [words.meta]),
+          h(doc, 'span', 'fp-row-meta', {}, [row.soon ? ROOM_COPY.makesItself : words.meta]),
           reason ? h(doc, 'span', 'fp-row-reason fp-room-reason', {}, [iconEl(doc, reason.icon, 16), reason.text]) : null,
         ]),
         trailing,

@@ -44,6 +44,8 @@ export const ROOM_COPY = {
   floorPlan: { title: 'Floor plan', meta: 'Walls drawn from the 3D model. Rough, not a survey.' },
   deeper: { title: 'Deeper analysis', meta: 'Finds every surface and object in the photos.' },
   makeIt: 'Make it',
+  makeNow: 'Make it now',
+  makesItself: 'Starts by itself when you finish scanning.',
   building: 'Building',
   ready: 'Ready',
   open: 'Open',
