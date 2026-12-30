@@ -400,10 +400,12 @@ test.describe('live walk', () => {
     await verifyConversationRevoked(page)
   })
 
-  test('a rejected model can be refreshed without losing the unsent question', async ({ page }) => {
+  for (const offline of [false, true]) test(offline
+    ? 'a rejected model allows explicit default selection during a catalog outage'
+    : 'a rejected model can be refreshed without losing the unsent question', async ({ page }) => {
     let reads = 0
-    const sent: string[] = []
-    await page.route(/\/capture\/ask\/models$/, route => route.fulfill({ json: {
+    const sent: (string | undefined)[] = []
+    await page.route(/\/capture\/ask\/models$/, route => route.fulfill(offline && reads ? { status: 503 } : { json: {
       defaultModel: 'chat:4b', models: ['chat:4b', ++reads === 1 ? 'chat:9b' : 'chat:8b'],
     } }))
     await page.route(/\/capture\/ask$/, route => {
@@ -429,12 +431,14 @@ test.describe('live walk', () => {
     await expect(chat).toContainText('Choose another AI model or use the server default.')
     expect(sent).toEqual(['chat:9b'])
     await model.locator('summary').tap()
-    await expect(choice.locator('option[value="chat:8b"]')).toHaveCount(1)
-    await choice.selectOption('chat:8b')
+    if (offline) await expect(model).toContainText('Model list unavailable')
+    await expect(choice).toHaveValue('?')
+    await expect(input).toHaveValue(question)
+    await choice.selectOption(offline ? '' : 'chat:8b')
     expect(sent).toEqual(['chat:9b'])
     await input.press('Enter')
     await expect(chat).toContainText('Try the kitchen.')
-    expect(sent).toEqual(['chat:9b', 'chat:8b'])
+    expect(sent).toEqual(['chat:9b', offline ? undefined : 'chat:8b'])
   })
   test('Clear reprioritizes prompts for tags added while Ask stayed open', async ({ page }) => {
     await startArScan(page)

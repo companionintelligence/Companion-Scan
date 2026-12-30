@@ -330,4 +330,35 @@ test.describe('PICO model selection', () => {
     await expect.poll(() => questions[0]?.modelId).toBe('chat:9b')
     await expect.poll(() => body(page)).toContain('Check the table.')
   })
+  test('a stale model and a failed refresh offer one explicit fallback without resending', async ({ page }) => {
+    const questions: { modelId?: string }[] = []
+    await page.route('**/capture/ask/models', route => route.fulfill(questions.length
+      ? { status: 503 } : { json: { defaultModel: 'local:4b', models: ['local:4b', 'chat:9b'] } }))
+    await page.route('**/capture/ask', route => {
+      questions.push(route.request().postDataJSON())
+      return route.fulfill(questions.length === 1
+        ? { status: 400, json: { code: 'invalid-model' } }
+        : { json: { answer: 'Check the table.' } })
+    })
+    await start(page)
+    await pressButton(page, 'chat-model', 'hand')
+    await expect.poll(() => body(page)).toContain('Server default')
+    await pressButton(page, 'chat-prev-model', 'controller')
+    await expect.poll(() => body(page)).toContain('chat:9b')
+    await pressButton(page, 'chat-use-model', 'hand')
+    await pressButton(page, 'chat-overview', 'controller')
+    await expect.poll(() => body(page)).toContain('That AI model is unavailable')
+    expect(questions[0]?.modelId).toBe('chat:9b')
+    await pressButton(page, 'chat-again', 'hand')
+    await pressButton(page, 'chat-model', 'controller')
+    await expect.poll(() => body(page)).toContain('Model list unavailable')
+    expect(await choices(page)).not.toContain('chat-next-model')
+    await pressButton(page, 'chat-use-model', 'hand')
+    await expect.poll(() => body(page)).toContain('AI model set to Server default')
+    expect(questions).toHaveLength(1)
+    await pressButton(page, 'chat-overview', 'controller')
+    await expect.poll(() => body(page)).toContain('Check the table.')
+    expect(questions).toHaveLength(2)
+    expect(questions[1]).not.toHaveProperty('modelId')
+  })
 })

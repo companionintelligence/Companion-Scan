@@ -65,6 +65,17 @@ export function sceneModel(parent: HTMLElement, scopeKey: () => string | undefin
     return true
   }
   select.onchange = () => { choose(select.value) }
+  function offerModels(label: string) {
+    select.replaceChildren(new Option(label, ''),
+      ...approved.map(id => new Option(id, id)))
+    if (rejected) {
+      const prompt = new Option('Choose a replacement', '?', true, true)
+      prompt.disabled = true
+      select.prepend(prompt)
+      select.selectedIndex = 0
+    }
+    select.hidden = false
+  }
   async function load() {
     cancel()
     if (!owner || scopeKey() !== owner || approved.length) return
@@ -87,18 +98,13 @@ export function sceneModel(parent: HTMLElement, scopeKey: () => string | undefin
       }
       if (!approvedCatalog(catalog)) throw Error()
       approved = [...new Set(catalog.models)]
-      select.replaceChildren(new Option('Server default · ' + catalog.defaultModel, ''),
-        ...approved.map(id => new Option(id, id)))
-      if (rejected) {
-        const prompt = new Option('Choose a replacement', '?', true, true)
-        prompt.disabled = true
-        select.prepend(prompt)
-        select.selectedIndex = 0
-      }
-      select.hidden = false
+      offerModels('Server default · ' + catalog.defaultModel)
       note.textContent = 'Applies to your next Hub question in this conversation.'
     } catch {
       if (pending === request && valid()) {
+        // Keep the rejected turn blocked until the user explicitly chooses a
+        // replacement. The server default needs no model ID or catalog entry.
+        if (rejected) offerModels('Server default')
         note.textContent = 'Model list unavailable. Reopen to try again or use the server default.'
       }
     } finally {
@@ -112,7 +118,7 @@ export function sceneModel(parent: HTMLElement, scopeKey: () => string | undefin
     async options() {
       if (currentSession && !currentSession()) reset()
       await load()
-      if (!valid() || !approved.length) return { error: note.textContent || 'Reopen to check models.' }
+      if (!valid() || select.hidden) return { error: note.textContent || 'Reopen to check models.' }
       return { ids: [...approved], selected: choice }
     },
     choose, update, reset,
