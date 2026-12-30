@@ -118,6 +118,8 @@ dependencies {
     // (src/ar/native-provider.ts): one declaration, with its version in variables.gradle (arcoreVersion), which NOTICE.md names
     // as the source. Optional at install time: see the manifest. Resolves from Google Maven (see the allprojects repositories).
     implementation "com.google.ar:core:$arcoreVersion"
+    // Delivery jobs must not inherit Capacitor's process-wide WebView cookie jar.
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"

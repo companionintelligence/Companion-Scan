@@ -19,6 +19,7 @@
  * in localStorage. That first read moves it into the Keychain, then removes the old key. A move that fails leaves the old
  * key where it was, and it is still read, so nobody is signed out by it.
  */
+import { stopNativeDeliveries } from './field-dispatch.ts'
 import { forgetPlaceAccess } from './place-access.ts'
 import { SHELL_SESSION_KEY } from './storage-keys.ts'
 
@@ -180,6 +181,10 @@ export async function keepShellSession(server: string, token: string): Promise<b
   if (!plugin) {
     if (!writeWebStorage(token)) return false
     forgetPlaceAccess()
+    // Android's direct shell token lives in the WebView. Its native callback
+    // must also be invalidated when no draft watcher is mounted.
+    const stopped = stopNativeDeliveries()
+    if (stopped) await stopped
     return true
   }
   await loadShellSession(server)
@@ -202,9 +207,15 @@ export async function keepShellSession(server: string, token: string): Promise<b
  */
 export async function dropShellSession(token?: string): Promise<void> {
   const mine = (value: string | null | undefined) => token === undefined || value === token
-  if (mine(readWebStorage())) writeWebStorage(null)
+  const previous = readWebStorage()
+  if (mine(previous)) writeWebStorage(null)
   const plugin = keychain()
-  if (!plugin) return
+  if (!plugin) {
+    // Explicit logout already waits for cancellation. A refusal of a specific
+    // token can also arrive outside that flow, including from a stale request.
+    if (token !== undefined && previous === token) await stopNativeDeliveries()
+    return
+  }
   const known = stateFor(plugin)
   if (known) {
     await known.ready

@@ -34,6 +34,10 @@ export class ObservationStore {
     db.exec(`
       PRAGMA secure_delete = ON;
       PRAGMA busy_timeout = 1000;
+      CREATE TABLE IF NOT EXISTS delivery (
+        hash TEXT PRIMARY KEY, subject TEXT NOT NULL, email TEXT NOT NULL, id TEXT NOT NULL,
+        fingerprint TEXT NOT NULL, expires INTEGER NOT NULL, UNIQUE(subject,id)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS inbox (
         subject TEXT NOT NULL, id TEXT NOT NULL,
         capturedAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, receivedAt INTEGER NOT NULL,
@@ -53,6 +57,22 @@ export class ObservationStore {
       ${workTables}
     `)
     this.db = db
+    // Start on the first inbox operation, including a reservation on a fresh
+    // installation where nobody has ever opened Team tasks.
+    const work = new FieldWork(db)
+    const sweep = () => {
+      try {
+        const now = this.clock()
+        work.purge(now)
+        db.prepare('DELETE FROM delivery WHERE expires <= ?').run(now)
+        db.prepare('DELETE FROM photoPairs WHERE expires <= ?').run(now)
+        db.prepare(`UPDATE inbox SET grantHash=NULL, expires=NULL, issuer=NULL, projection=NULL
+                    WHERE expires <= ?`).run(now)
+      } catch { /* A busy database is retried next minute. Reads still enforce expiry. */ }
+    }
+    sweep()
+    this.expiry = setInterval(sweep, 60_000)
+    this.expiry.unref()
     return db
   }
 
@@ -60,21 +80,11 @@ export class ObservationStore {
    * sweep a pre-existing inbox even if nobody opens Team tasks again. */
   enableWorkExpiry(clock: () => number) {
     this.clock = clock
-    if (existsSync(join(this.dir, 'observations.sqlite'))) this.work()
+    if (existsSync(join(this.dir, 'observations.sqlite'))) this.open()
   }
 
   work(): FieldWork {
-    const work = new FieldWork(this.open())
-    if (!this.expiry) {
-      const sweep = () => {
-        try { work.purge(this.clock()) }
-        catch { /* A busy database is retried next minute. Reads still enforce expiry. */ }
-      }
-      sweep()
-      this.expiry = setInterval(sweep, 60_000)
-      this.expiry.unref()
-    }
-    return work
+    return new FieldWork(this.open())
   }
 
   close(): void {
@@ -82,6 +92,64 @@ export class ObservationStore {
     this.expiry = undefined
     this.db?.close()
     this.db = undefined
+  }
+
+  /** At most one short-lived grant for a NEW capture. No session credential
+   * survives the app, and the job cannot update, restore or read an entry. */
+  reserveDelivery(owner: ScanOwner, id: string, fingerprint: string, now: number) {
+    const db = this.open()
+    db.prepare('DELETE FROM delivery WHERE expires <= ?').run(now)
+    const grant = randomBytes(32).toString('hex')
+    const expires = now + 600_000
+    const result = db.prepare(`
+      INSERT INTO delivery (hash,subject,email,id,fingerprint,expires)
+      SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM inbox WHERE subject=? AND id=?)
+        AND (SELECT count(*) FROM delivery WHERE subject=?) < 8
+      ON CONFLICT DO NOTHING
+    `).run(digest(grant),owner.sub,owner.email,id,fingerprint,expires,owner.sub,id,owner.sub)
+    return result.changes ? { grant, expires } : null
+  }
+
+  /** Resolving a delivery always requires the original authenticated owner.
+   * After a lost acknowledgement derive the receipt from the actual stored body. */
+  deliveryState(owner: ScanOwner, id: string, fingerprint: string, now: number, cancel: boolean) {
+    const db = this.open()
+    if (cancel) db.prepare('DELETE FROM delivery WHERE subject=? AND id=? AND fingerprint=?')
+      .run(owner.sub,id,fingerprint)
+    const row = db.prepare('SELECT entry,updatedAt,receivedAt FROM inbox WHERE subject=? AND id=?').get(owner.sub,id)
+    if (row) {
+      if (typeof row.entry !== 'string' || digest(row.entry) !== fingerprint) return { status:'conflict' }
+      return { status:'received', id, updatedAt:row.updatedAt, receivedAt:row.receivedAt }
+    }
+    const pending = db.prepare('SELECT expires FROM delivery WHERE subject=? AND id=? AND fingerprint=?')
+      .get(owner.sub,id,fingerprint)
+    return { status:pending && Number(pending.expires) > now ? 'waiting' : 'held' }
+  }
+
+  deliveryAllowed(grant: string, now: number, allowed: (email:string)=>boolean): boolean {
+    const row = this.open().prepare('SELECT email FROM delivery WHERE hash=? AND expires>?').get(digest(grant),now)
+    return !!row && allowed(String(row.email))
+  }
+
+  /** Check expiry, revocation and the precise authorized payload again AFTER
+   * reading the body. Consuming the grant and recording its receipt are atomic. */
+  deliver(grant:string, observation:FieldObservation, now:number, allowed:(email:string)=>boolean) {
+    const db = this.open()
+    const fingerprint = digest(JSON.stringify(observation))
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const row = db.prepare(`
+        DELETE FROM delivery WHERE hash=? AND expires>? AND id=? AND fingerprint=?
+        RETURNING subject,email
+      `).get(digest(grant),now,observation.id,fingerprint)
+      const saved = row && allowed(String(row.email)) &&
+        this.save({sub:String(row.subject),email:String(row.email)},observation,now)
+      db.exec('COMMIT')
+      return !!saved
+    } catch (e) {
+      db.exec('ROLLBACK')
+      throw e
+    }
   }
 
   list(owner: ScanOwner) {
