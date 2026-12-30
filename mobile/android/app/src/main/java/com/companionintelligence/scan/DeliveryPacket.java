@@ -2,7 +2,16 @@ package com.companionintelligence.scan;
 
 import java.io.*;
 import java.net.URI;
-import javax.net.ssl.HttpsURLConnection;
+import java.util.concurrent.TimeUnit;
+import okhttp3.Authenticator;
+import okhttp3.Call;
+import okhttp3.CookieJar;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okio.BufferedSink;
 
 /** No cookie, sign-in token, refresh, redirect, application log or ambient server choice.
  * The authorization can only insert these exact bytes under the issuing account. */
@@ -53,39 +62,59 @@ final class DeliveryPacket {
     }
 
     interface Monitor {
-        boolean active(HttpsURLConnection connection);
+        boolean active(Runnable cancel);
+    }
+
+    // Capacitor installs a process-wide CookieHandler backed by the WebView.
+    // Keep this client local to delivery. Never swap the process-wide handler,
+    // consult it for a login, accept Set-Cookie, or retry via an authenticator.
+    private static final class Transport {
+        static final OkHttpClient CLIENT = new OkHttpClient.Builder()
+                .cookieJar(CookieJar.NO_COOKIES)
+                .authenticator(Authenticator.NONE)
+                .proxyAuthenticator(Authenticator.NONE)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .retryOnConnectionFailure(false)
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .writeTimeout(20, TimeUnit.SECONDS)
+                .callTimeout(45, TimeUnit.SECONDS)
+                .build();
     }
 
     /** True only on a transient transport failure that may merit an OS retry.
      * The app independently reconciles success against the private, durable receipt. */
     boolean retry(Monitor monitor) {
         if (System.currentTimeMillis() >= expires) return false;
-        HttpsURLConnection connection = null;
-        try {
-            URI endpoint = URI.create(origin + "/api/scan/observation-delivery");
-            connection = (HttpsURLConnection) endpoint.toURL().openConnection();
-            connection.setInstanceFollowRedirects(false);
-            connection.setUseCaches(false);
-            connection.setConnectTimeout(10000);
-            connection.setReadTimeout(20000);
-            connection.setDoOutput(true);
-            connection.setRequestMethod("POST");
-            connection.setRequestProperty("Content-Type","application/json");
-            connection.setRequestProperty("X-Scan-Delivery",grant);
-            connection.setFixedLengthStreamingMode(body.length);
-            if (!monitor.active(connection)) return false;
-            try (OutputStream out = connection.getOutputStream()) {
-                for (int i=0; i<body.length; i+=65536) {
-                    if (!monitor.active(connection) || System.currentTimeMillis() >= expires) return false;
-                    out.write(body, i, Math.min(body.length-i, 65536));
+        final class Payload extends RequestBody {
+            Runnable cancel;
+            @Override public MediaType contentType() { return MediaType.get("application/json"); }
+            @Override public long contentLength() { return body.length; }
+            // A single scheduled attempt may never replay an upload behind our back.
+            @Override public boolean isOneShot() { return true; }
+            @Override public void writeTo(BufferedSink sink) throws IOException {
+                for (int i = 0; i < body.length; i += 65536) {
+                    if (!monitor.active(cancel) || System.currentTimeMillis() >= expires) {
+                        throw new InterruptedIOException("Dispatch stopped");
+                    }
+                    sink.write(body, i, Math.min(body.length-i, 65536));
                 }
             }
-            int status = connection.getResponseCode();
+        }
+        Payload payload = new Payload();
+        Request request = new Request.Builder().url(origin + "/api/scan/observation-delivery")
+                .header("X-Scan-Delivery", grant)
+                .post(payload)
+                .build();
+        Call call = Transport.CLIENT.newCall(request);
+        payload.cancel = call::cancel;
+        if (!monitor.active(payload.cancel)) return false;
+        try (Response response = call.execute()) {
+            int status = response.code();
             return status == 408 || status == 429 || status >= 500;
         } catch (IOException failure) {
-            return System.currentTimeMillis() < expires;
-        } finally {
-            if (connection != null) connection.disconnect();
+            return System.currentTimeMillis() < expires && monitor.active(payload.cancel);
         }
     }
 }

@@ -2,10 +2,8 @@ package com.companionintelligence.scan;
 
 import android.app.job.JobParameters;
 import java.io.File;
-import java.security.cert.Certificate;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import javax.net.ssl.HttpsURLConnection;
 
 /** Exercise the real service callbacks with a blocked transport and distinct stop parcel. */
 public final class StopProcess {
@@ -59,24 +57,18 @@ final class ScanDeliveryPlugin {
     void delete() { slot.delete(); }
 }
 
-final class DeliveryPacket extends HttpsURLConnection {
+final class DeliveryPacket {
     final long expires;
     final CountDownLatch started = new CountDownLatch(1);
     final CountDownLatch disconnected = new CountDownLatch(1);
     final CountDownLatch resume = new CountDownLatch(1);
     Thread worker;
-    DeliveryPacket(long expires) { super(null); this.expires = expires; }
-    boolean retry(java.util.function.Predicate<HttpsURLConnection> active) throws Exception {
+    DeliveryPacket(long expires) { this.expires = expires; }
+    boolean retry(java.util.function.Predicate<Runnable> active) throws Exception {
         worker = Thread.currentThread();
-        StopProcess.check(active.test(this));
+        StopProcess.check(active.test(disconnected::countDown));
         started.countDown();
         resume.await(15, TimeUnit.SECONDS);
         return false;
     }
-    public void connect() {}
-    public void disconnect() { disconnected.countDown(); }
-    public boolean usingProxy() { return false; }
-    public String getCipherSuite() { return null; }
-    public Certificate[] getLocalCertificates() { return null; }
-    public Certificate[] getServerCertificates() { return null; }
 }

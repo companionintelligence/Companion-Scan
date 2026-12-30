@@ -2,7 +2,6 @@ package com.companionintelligence.scan;
 
 import android.app.job.JobParameters;
 import android.app.job.JobService;
-import javax.net.ssl.HttpsURLConnection;
 
 /** Started by Android even when the previous web activity and process are gone. */
 public final class ScanDeliveryService extends JobService {
@@ -13,7 +12,7 @@ public final class ScanDeliveryService extends JobService {
     private static final class Attempt {
         final int job;
         final long generation, expires;
-        HttpsURLConnection connection;
+        Runnable cancel;
 
         Attempt(JobParameters params) {
             job = params.getJobId();
@@ -48,10 +47,10 @@ public final class ScanDeliveryService extends JobService {
                     packet = ScanDeliveryPlugin.read(this);
                 }
                 if (packet.expires != attempt.expires) return;
-                again = packet.retry(link -> {
+                again = packet.retry(cancel -> {
                     synchronized (ScanDeliveryPlugin.LOCK) {
                         if (!current(attempt)) return false;
-                        attempt.connection = link;
+                        attempt.cancel = cancel;
                         return true;
                     }
                 });
@@ -77,8 +76,8 @@ public final class ScanDeliveryService extends JobService {
             // A stop callback may carry a newly unmarshalled JobParameters.
             if (stopped == null || !stopped.matches(params)) return false;
             active = null; // Fence this worker even if the same job restarts immediately.
-            HttpsURLConnection link = stopped.connection;
-            if (link != null) new Thread(link::disconnect, "scan-field-stop").start();
+            Runnable cancel = stopped.cancel;
+            if (cancel != null) new Thread(cancel, "scan-field-stop").start();
             if (stopped.generation != ScanDeliveryPlugin.generation) return false;
             if (System.currentTimeMillis() >= stopped.expires) {
                 ScanDeliveryPlugin.file(this).delete();
