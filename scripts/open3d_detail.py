@@ -6,6 +6,10 @@ from scipy.ndimage import maximum_filter, minimum_filter
 from scipy.spatial import cKDTree
 
 
+# Bound near-field detail recovery to the tested range.
+PATCH_MAX_MM = 2250
+
+
 def steep_views(frames):
     # Inspect the closest-to-vertical sweeps first and bound the extra work.
     return sorted(
@@ -162,7 +166,53 @@ def trim_foreground(folder, frames, support, v, faces, original=None):
     return v
 
 
-def consistent_cells(folder, frames, index, centres, near):
+def edge_samples(folder, frames):
+    """Source-separated metric samples for occluded and clipped silhouettes.
+
+    Keep at most 12 x 45,000 points. Samples are only supporting evidence,
+    never vertices. New triangles still come from one continuous depth cell.
+    """
+    trees = {}
+    for i in steep_views(frames):
+        w, h, fx, fy, cx, cy, transform = frames[i]
+        pose = np.asarray(transform, dtype=float)
+        step = max(1, int(np.ceil(np.sqrt(w * h / 45000))))
+        while ((w + step - 1) // step) * ((h + step - 1) // step) > 45000:
+            step += 1
+        depth = np.fromfile(folder / f"{i}.u16", dtype="<u2").reshape(h, w)[::step, ::step]
+        y, x = np.where((depth > 100) & (depth < 3000))
+        if len(x) < 3:
+            continue
+        z = depth[y, x] * 0.001
+        xyz = np.column_stack(((x * step + 0.5 - cx) * z / fx, (cy - y * step - 0.5) * z / fy, -z))
+        trees[i] = cKDTree(xyz @ pose[:3, :3].T + pose[:3, 3])
+    return trees
+
+
+def edge_support(frames, index, centres, normals, trees):
+    """A second view must measure a close sample or three coplanar neighbours."""
+    origin = np.asarray(frames[index][-1])[:3, 3]
+    confirmed = np.zeros(len(centres), dtype=bool)
+    for i, tree in trees.items():
+        pose = np.asarray(frames[i][-1])
+        if i == index or np.linalg.norm(origin - pose[:3, 3]) < 0.12:
+            continue
+        targets = np.flatnonzero(~confirmed)
+        if not len(targets):
+            break
+        distance, nn = tree.query(centres[targets], k=3, distance_upper_bound=0.05)
+        confirmed[targets] |= distance[:, 0] < 0.02
+        valid = np.isfinite(distance[:, -1])
+        ids = targets[valid]
+        if not len(ids):
+            continue
+        delta = tree.data[nn[valid]] - centres[ids, None]
+        plane_distance = np.abs(np.einsum("ijk,ik->ij", delta, normals[ids]))
+        confirmed[ids] |= (plane_distance < 0.02).all(axis=1)
+    return confirmed
+
+
+def consistent_cells(folder, frames, index, centres, near, normals=None, trees=None):
     """Require depth in a second view at least 12 cm away. A clear sightline
     through a proposed cell vetoes it even when another view supports it.
     Nearer obstacles and missing observations cannot disprove a surface.
@@ -202,7 +252,28 @@ def consistent_cells(folder, frames, index, centres, near):
                 d = depth[t, u] * 0.001
                 p = np.column_stack(((u + 0.5 - cx) * d / fx, (cy - t - 0.5) * d / fy, -d))
                 supported[targets] |= np.linalg.norm(p - local[targets], axis=1) < 0.02
+    if trees and normals is not None:
+        todo = np.flatnonzero(~supported & ~conflict)
+        supported[todo] = edge_support(frames, index, centres[todo], normals[todo], trees)
     return supported & ~conflict
+
+
+def patch_views(frames):
+    """Use steep sweeps first. Add corroborated oblique floor/ceiling views.
+
+    Preserve the original 12-view pass and its separate edge sample limit.
+    Extra views are capped at 30 total and 5 megapixels of additional input.
+    """
+    selected = steep_views(frames)
+    remaining = 5 * 1024 * 1024
+    for i, (w, h, *_, pose) in enumerate(frames):
+        if len(selected) >= 30:
+            break
+        if i in selected or abs(pose[1][2]) < np.sqrt(.5) or w * h > remaining:
+            continue
+        selected.append(i)
+        remaining -= w * h
+    return selected
 
 
 def foreground_patches(folder, frames, support, v, faces, max_faces):
@@ -218,7 +289,8 @@ def foreground_patches(folder, frames, support, v, faces, max_faces):
     mesh = scene(v, faces)
     patches = o3d.t.geometry.RaycastingScene(nthreads=2)
     used_views = set()
-    for i in steep_views(frames):
+    trees = edge_samples(folder, frames) if budget >= 2 else {}
+    for i in patch_views(frames):
         w, h, fx, fy, cx, cy, transform = frames[i]
         pose = np.asarray(transform, dtype=float)
         if budget < 2:
@@ -229,7 +301,7 @@ def foreground_patches(folder, frames, support, v, faces, max_faces):
             continue
         used_views.add(key)
         depth = np.fromfile(folder / f"{i}.u16", dtype="<u2").reshape(h, w)
-        if not np.any((depth > 100) & (depth < 1800)):
+        if not np.any((depth > 100) & (depth < PATCH_MAX_MM)):
             continue
         # Split cells at silhouettes and holes. Examine every enclosed pixel,
         # not just the corners. Keep the projected footprint below 40 mm.
@@ -242,10 +314,10 @@ def foreground_patches(folder, frames, support, v, faces, max_faces):
             opts = {"size": step + 1, "origin": -((step + 1) // 2)}
             lo = minimum_filter(depth, **opts)[y, x]
             hi = maximum_filter(depth, **opts)[y, x]
-            near = (lo < 1800) & (hi > 100)
+            near = (lo < PATCH_MAX_MM) & (hi > 100)
             ok = (
                 (lo > 100)
-                & (hi < 1800)
+                & (hi < PATCH_MAX_MM)
                 & (hi - lo < 10 + 0.02 * lo)
                 & (hi.astype(float) * step <= 40 * min(fx, fy))
                 & (x + step < w)
@@ -282,7 +354,11 @@ def foreground_patches(folder, frames, support, v, faces, max_faces):
         if not len(q):
             continue
         near = z[q].max(axis=1) < 1.4
-        q = q[consistent_cells(folder, frames, i, xyz[q].mean(axis=1), near)][: budget // 2]
+        pts = xyz[q]
+        normals = np.cross(pts[:, 1] - pts[:, 0], pts[:, 2] - pts[:, 0])
+        normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-10)
+        accepted = consistent_cells(folder, frames, i, pts.mean(axis=1), near, normals, trees)
+        q = q[accepted][: budget // 2]
         if not len(q):
             continue
         keep, inv = np.unique(q.ravel(), return_inverse=True)
