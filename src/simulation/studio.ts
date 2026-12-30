@@ -18,6 +18,12 @@ interface MaskObservation extends ObjectBase {
   bbox: [number, number, number, number];
   pixel: [number, number];
   maskIoU: number;
+  /** Source perspective indices for detector replay. Omitted for reviewed fixtures. */
+  views?: number[];
+  recognition?: {
+    initialLabel: string; initialScore: number; labelSource: string
+    labelViews: number[]; labelMaskSha256: string; boxIoU: number
+  };
   maskSha256: string;
 }
 interface RoomAnchor extends ObjectBase {

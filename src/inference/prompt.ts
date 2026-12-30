@@ -142,6 +142,8 @@ export interface RawObjectFacts {
 
 export interface RawDetection {
   label: string
+  /** Normalized interior pixel from a local segmentation mask, in the same image as bbox. */
+  maskPoint?: [number, number]
   /** Normalised [x1,y1,x2,y2] bounding box from VLM inference */
   bbox: [number, number, number, number]
   confidence: number

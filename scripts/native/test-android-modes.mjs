@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { once } from 'node:events'
 import sharp from 'sharp'
@@ -69,7 +70,9 @@ try {
     socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params }))
     return response
   }
-  if (process.env.SCAN_ANDROID_EXPORTS) {
+  if (process.env.SCAN_RECOGNITION_MODEL) {
+    await captureMasks(evaluate, process.env.SCAN_RECOGNITION_MODEL)
+  } else if (process.env.SCAN_ANDROID_EXPORTS) {
     await exportWalks(evaluate, process.env.SCAN_ANDROID_EXPORTS)
   } else {
     const detect = input => evaluate(args => window.Capacitor.Plugins.ScanLocal.detect(args), input)
@@ -81,11 +84,46 @@ try {
   adb('forward', '--remove', 'tcp:' + port)
 }
 
+// Evaluate the QA-only ONNX profile through ScanLocal. No catalog hints reach the plugin.
+async function captureMasks(evaluate, model) {
+  const dir = process.env.SCAN_RECOGNITION_DIR
+  assert.ok(dir)
+  const sha = file => createHash('sha256').update(readFileSync(file)).digest('hex')
+  const digest = sha(model)
+  for (const [name, expected] of [['detector.onnx', digest], ['labels.json', sha(new URL('../recognition/labels.json', import.meta.url))]]) {
+    const actual = adb('shell', 'run-as', 'com.companionintelligence.scan.modestest', 'sha256sum', 'no_backup/' + name)
+    assert.equal(actual.split(' ')[0], expected)
+  }
+  const out = join(dir, 'android-' + digest.slice(0, 12))
+  mkdirSync(out, { recursive: true })
+  writeFileSync(join(out, 'models.json'), JSON.stringify({ 'android-onnx': digest }))
+  const start = Date.now()
+  for (const { name } of environments) {
+    const results = []
+    for (let view = 0; view < 10; view++) {
+      const jpeg = readFileSync(join(dir, 'frames', name, view + '.jpg')).toString('base64')
+      const result = await evaluate(data => window.Capacitor.Plugins.ScanLocal.detect({ jpeg: data, masks: true }), jpeg)
+      assert.equal(result.profile, 'seg640')
+      for (const tag of result.detections) {
+        assert.notEqual(tag.label, 'person')
+        assert.equal(Buffer.from(tag.maskBits, 'base64').length, 3200)
+        results.push({ ...tag, view })
+      }
+    }
+    writeFileSync(join(out, name + '.json'), JSON.stringify(results))
+    console.log(name, results.length, 'mask proposals', (Date.now() - start) / 1000, 'seconds')
+  }
+}
+
 async function detectViews() {
   let nonempty = 0, total = 0
   for (const env of environments) {
     const detections = await detectHere(await frame(env), false)
-    for (const { bbox, confidence, label } of detections) {
+    for (const { bbox, confidence, label, maskPoint } of detections) {
+      if (process.env.SCAN_REQUIRE_MASK_POINT) {
+        assert.ok(maskPoint && maskPoint.length === 2)
+        assert.ok(maskPoint.every((p, i) => Number.isFinite(p) && p >= bbox[i] && p <= bbox[i + 2]))
+      }
       assert.ok(label && label !== 'person' && confidence >= .45 && confidence <= 1)
       assert.ok(bbox.length === 4 && bbox.every(v => v >= 0 && v <= 1))
       assert.ok(bbox[0] < bbox[2] && bbox[1] < bbox[3])
@@ -94,7 +132,7 @@ async function detectViews() {
     total += detections.length
     if (detections.length) nonempty++
   }
-  console.log('Android NanoDet:', total, 'candidates in', nonempty, 'of', environments.length, 'views')
+  console.log('Android ScanLocal:', total, 'candidates in', nonempty, 'of', environments.length, 'views')
   assert.ok(nonempty > 0, 'No detections across the entire pack')
 }
 

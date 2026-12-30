@@ -21,6 +21,7 @@ class ScanLocalPlugin : Plugin() {
     private val worker = Executors.newSingleThreadExecutor()
     private val busy = AtomicBoolean()
     private var detector: OrtSession? = null
+    private val segmenter = lazy { LocalSegmenter.open(context) }
     private val names by lazy { LocalNames.get(context) }
 
     @PluginMethod fun state(call: PluginCall) {
@@ -48,7 +49,7 @@ class ScanLocalPlugin : Plugin() {
                 while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize.coerceAtLeast(1) > 2048)
                     opts.inSampleSize = 2 * opts.inSampleSize.coerceAtLeast(1)
                 val frame = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts))
-                try { infer(frame, call.getBoolean("name", false) == true) } finally { frame.recycle() }
+                try { infer(frame, call.getBoolean("name", false) == true, call.getBoolean("masks", false) == true) } finally { frame.recycle() }
             } catch (_: Exception) {
                 busy.set(false)
                 call.reject("On-device detection unavailable")
@@ -73,7 +74,8 @@ class ScanLocalPlugin : Plugin() {
         }
     }
 
-    private fun infer(frame: Bitmap, manual: Boolean): Pair<JSObject, ByteArray?> {
+    private fun infer(frame: Bitmap, manual: Boolean, masks: Boolean): Pair<JSObject, ByteArray?> {
+        segmenter.value?.let { return it.detect(frame, masks) to null }
         val env = OrtEnvironment.getEnvironment()
         val session = detector ?: OrtSession.SessionOptions().use { options ->
             env.setTelemetry(false)
@@ -132,7 +134,7 @@ class ScanLocalPlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
-        worker.execute { detector?.close() }
+        worker.execute { detector?.close(); if (segmenter.isInitialized()) segmenter.value?.close() }
         worker.shutdown()
         names.release()
     }

@@ -601,8 +601,12 @@ export async function resolveDetections(
   for (const det of detections) {
     console.log(`[resolver] Resolving object "${det.label}" with bbox:`, JSON.stringify(det.bbox))
     const [x1, y1, x2, y2] = det.bbox
-    const imageCx = (x1 + x2) / 2
-    const imageCy = (y1 + y2) / 2
+    // Masks can be concave. Keep the full box for sizing and thumbnail capture.
+    const pixel = det.maskPoint
+    const interior = pixel && pixel[0] >= x1 && pixel[0] <= x2 && pixel[1] >= y1 && pixel[1] <= y2
+      && pixel.every(n => Number.isFinite(n) && n >= 0 && n <= 1)
+    const imageCx = interior ? pixel[0] : (x1 + x2) / 2
+    const imageCy = interior ? pixel[1] : (y1 + y2) / 2
     const mapped = hitTestPointFor(opts.provider, imageCx, imageCy, opts.imageSize, opts.viewportSize)
     const cx = mapped.x
     const cy = mapped.y
