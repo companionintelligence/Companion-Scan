@@ -34,6 +34,7 @@ const camera = readFileSync(join(ROOT, 'src/ui/fp/camera.ts'), 'utf8')
 const cameraCopy = readFileSync(join(ROOT, 'src/ui/fp/camera-copy.ts'), 'utf8')
 /** More during a walk is built by src/ui/fp/walk-sheets.ts, from the words in walk-copy.ts. */
 const walkCopy = readFileSync(join(ROOT, 'src/ui/fp/walk-copy.ts'), 'utf8')
+const homeCopy = readFileSync(join(ROOT, 'src/ui/fp/home-copy.ts'), 'utf8')
 const walkSheets = readFileSync(join(ROOT, 'src/ui/fp/walk-sheets.ts'), 'utf8')
 const editor = readFileSync(join(ROOT, 'viewer.html'), 'utf8')
 const PLACES: HelpPlace[] = ['phone', 'desktop', 'browser']
@@ -171,8 +172,8 @@ test('every control the scanner Help names is in the scanner, as its caption or 
     assert.equal(controls.heading, 'The controls')
     for (const line of controls.lines) {
       const name = line.name!
-      const onCamera = cameraCopy.includes(`: '${name}',`) || camera.includes(`'aria-label': '${name}'`) || walkCopy.includes(`: '${name}',`)
-      assert.ok(namedOn(scanner, name) || onCamera, `index.html, the camera or More has ${name} (${place})`)
+      const onCamera = cameraCopy.includes(`: '${name}',`) || camera.includes(`'aria-label': '${name}'`) || walkCopy.includes(`: '${name}',`) || homeCopy.includes(`: '${name}',`)
+      assert.ok(namedOn(scanner, name) || onCamera, `index.html, Home, the camera or More has ${name} (${place})`)
     }
   }
 })

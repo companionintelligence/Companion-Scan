@@ -1,5 +1,5 @@
 /**
- * The LiDAR layer's setting: off unless the person turned it on, offered only where the plugin says the device has a LiDAR
+ * The LiDAR layer's setting: on unless the person turned it off, offered only where the plugin says the device has a LiDAR
  * scanner, asked for on the start screen inside the screen's word budget, and wired into the scan so that, with it off, nothing
  * about the scan changes.
  *
@@ -51,9 +51,9 @@ test('the layer is offered where the native plugin says there is a LiDAR scanner
   assert.equal(lidarLayerOffered(null, true), false, 'no native layer')
 })
 
-test('the layer is off unless the person turned it on, and only the word "on" turns it on', () => {
+test('the layer is on until the person turns it off, and where the choice cannot be read it is off', () => {
   assert.equal(LIDAR_LAYER_KEY, 'companion-scan-lidar-layer', 'a name that is kept on people\'s phones')
-  assert.equal(lidarLayerWanted(storage()), false, 'off by default')
+  assert.equal(lidarLayerWanted(storage()), true, 'on by default')
   assert.equal(lidarLayerWanted(storage({ [LIDAR_LAYER_KEY]: 'on' })), true)
   assert.equal(lidarLayerWanted(storage({ [LIDAR_LAYER_KEY]: 'off' })), false)
   assert.equal(lidarLayerWanted(storage({ [LIDAR_LAYER_KEY]: 'yes' })), false)
@@ -108,15 +108,16 @@ test('the status line with the layer on is the Tracking line with a second line,
 const html = read('index.html')
 const rowMarkup = html.match(/<div id="lidar-layer-row"[\s\S]*?<\/div>\s*<\/div>/)?.[0] ?? ''
 
-test('the switch ships hidden, off and described, so it is nobody\'s screen until main.ts offers it', () => {
+test('the switch ships hidden, on and described, so it is nobody\'s screen until main.ts offers it', () => {
   assert.match(rowMarkup, /^<div id="lidar-layer-row" class="start-lidar" hidden>/, 'the row ships hidden')
   const button = rowMarkup.match(/<button[^>]*\bid="lidar-layer-btn"[^>]*>/)?.[0] ?? ''
   assert.match(button, /type="button"/)
   assert.match(button, /role="switch"/)
-  assert.match(button, /aria-checked="false"/, 'off in the markup')
+  assert.match(button, /aria-checked="true"/, 'on in the markup')
   assert.match(button, /aria-describedby="lidar-layer-note"/)
-  assert.match(rowMarkup, /<div id="lidar-layer-note"[^>]*\bhidden\b[^>]*>/, 'the note shows only once the switch is on')
-  assert.match(rowMarkup, /<span class="start-lidar-state"[^>]*>Off<\/span>/)
+  assert.match(rowMarkup, /<div id="lidar-layer-note"/)
+  assert.doesNotMatch(rowMarkup, /<div id="lidar-layer-note"[^>]*\bhidden\b[^>]*>/, 'the switch is on, so the note shows with it')
+  assert.match(rowMarkup, /<span class="start-lidar-state"[^>]*>On<\/span>/)
 })
 
 test('the start screen\'s own count of words leaves the hidden switch out, as it leaves out every hidden card', () => {

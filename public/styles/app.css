@@ -2545,25 +2545,13 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-home-answers-list { margin-top: 8px; }
 .page-scan .fp-home-answers-list:empty { display: none; }
 /* While a search is typed, Home is its head, the field and the answers; each part keeps its own hidden for afterwards. */
-.page-scan .fp-home.is-searching :is(#home-place-meta, #home-plan, .fp-home-look, .fp-home-tray, #home-switch, #home-rooms, #home-things, #home-ways-heading, #home-ways, #home-ways-off, #home-extras) { display: none !important; }
+.page-scan .fp-home.is-searching :is(#home-place-meta, #home-plan, .fp-home-look, .fp-home-tray, #home-switch, #home-rooms, #home-things, #home-more-ways, #home-quick-capture, #home-extras) { display: none !important; }
 /* A room's 48 px footprint. A scan with none has the empty tile. */
 .page-scan :is(.fp-thumb-room, .fp-thumb-empty) { display: grid; place-items: center; width: 100%; height: 100%; background: var(--card); }
 .page-scan :is(.fp-thumb-room, .fp-place-plan) > .fp-icon { color: var(--muted-foreground); }
 .page-scan .fp-home-switch .is-on .fp-icon { color: var(--primary); }
 .page-scan .fp-btn.is-small { min-height: 40px; padding: 0 14px; font: 600 15px/20px var(--font-sans); }
 .page-scan .fp-btn.is-small::after { content: ""; position: absolute; inset: -4px 0; }
-/* The ways this phone can't run: one group with a dashed edge, Muted words, no second lines and one reason under both. */
-.page-scan .fp-ways-off {
-        margin-top: 12px; padding: 0 12px 10px;
-        border: 1px dashed var(--scan-control-line); border-radius: var(--radius-lg);
-      }
-.page-scan .fp-ways-off .fp-row { min-height: 52px; cursor: default; }
-.page-scan .fp-ways-off .fp-row :is(.fp-row-meta, .fp-row-reason) { display: none; }
-.page-scan .fp-ways-off > .fp-row-reason { margin-top: 0; padding-left: 36px; }
-.page-scan .fp-row.is-unavailable:active { background: transparent; }
-.page-scan .fp-way-rebuild { display: block; }
-/* Photo-real on this iPhone is last and hidden on every other phone, so the row above it closes the list. */
-.page-scan #home-ways > .fp-list-item:not(:has(~ .fp-list-item > .fp-row:not([hidden]))) > .fp-row::after { content: none; }
 /* What Home keeps from the start screen until its own pages take them over: the LiDAR switch, the scans and models kept on
    this phone, the help line and the privacy link. */
 .page-scan .fp-home-extras { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 16px; }
@@ -7619,10 +7607,64 @@ html:has(> body.page-explore) {
 .page-viewer .object-review p { margin: 0; padding: 12px 20px 16px; color: var(--muted-foreground); }
 .page-viewer .object-review p.object-review-source { border-top: 1px solid var(--ed-line); color: var(--foreground); }
 
-/* Keep both capture actions reachable above the inset on portrait phones. */
-.page-scan .fp-pinned.fp-home-actions { flex-direction: row; flex-wrap: wrap; }
-.page-scan .fp-pinned.fp-home-actions > .fp-btn { width: auto; flex: 1 1 9rem; padding-inline: 8px; white-space: normal; }
-@media (max-width: 374px) {
-  .page-scan .fp-home-actions .fp-icon { display: none; }
-  .page-scan .fp-pinned.fp-home-actions > .fp-btn { flex-basis: 7rem; font-size: 15px; }
+/* Home's ways to scan: four tiles pinned at the foot, two by two on a phone. The block's own ground runs to the screen's
+   bottom edge, and only the home indicator's strip is kept clear of buttons. */
+.page-scan .fp-page.fp-home { padding-bottom: 0; }
+.page-scan .fp-pinned.fp-home-actions {
+        gap: 12px;
+        padding: 16px max(16px, env(safe-area-inset-right, 0px)) max(16px, calc(env(safe-area-inset-bottom, 0px) - 6px)) max(16px, env(safe-area-inset-left, 0px));
+      }
+.page-scan .fp-pinned.fp-home-actions > * { width: 100%; max-width: 760px; margin-inline: auto; }
+.page-scan .fp-pinned.fp-home-actions > .fp-sr-only { width: 1px; margin: -1px; }
+.page-scan .fp-ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.page-scan .fp-way {
+        display: flex; flex-direction: column; min-height: 124px; overflow: hidden;
+        background: var(--card); border: 1px solid var(--scan-control-line); border-radius: var(--radius-xl);
+      }
+.page-scan .fp-way-main {
+        flex: 1; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px;
+        width: 100%; min-height: 72px; margin: 0; padding: 14px 16px; border: 0; border-radius: 0;
+        background: transparent; color: var(--foreground); text-align: left; cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+.page-scan .fp-way-main > .fp-icon { width: 26px; height: 26px; margin-bottom: 6px; color: var(--primary); }
+.page-scan .fp-way-main.is-name { cursor: default; }
+.page-scan .fp-way-title { font: var(--scan-type-button); letter-spacing: 0; }
+.page-scan :is(.fp-way-line, .fp-way-main > .fp-btn-label) { font: var(--scan-type-label); font-weight: 500; letter-spacing: 0.1pt; color: var(--muted-foreground); }
+.page-scan .fp-way-parts { display: flex; border-top: 1px solid var(--scan-control-line); }
+.page-scan .fp-way-part {
+        flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+        min-height: 48px; padding: 0 6px; border: 0; background: transparent; color: var(--foreground); cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+.page-scan .fp-way-part + .fp-way-part { border-left: 1px solid var(--scan-control-line); }
+.page-scan .fp-way-part .fp-way-title { font: 600 14px/18px var(--font-sans); }
+.page-scan .fp-way-part > .fp-icon { color: var(--primary); }
+.page-scan .fp-way button:active { background: var(--accent); }
+.page-scan .fp-way button:focus-visible { outline: 3px solid var(--ring); outline-offset: -3px; }
+/* The tile to press first. */
+.page-scan .fp-way-main.is-lead { background: var(--primary); }
+.page-scan .fp-way-main.is-lead:active { background: color-mix(in srgb, var(--primary) 90%, var(--background)); }
+.page-scan .fp-way-main.is-lead :is(.fp-icon, .fp-way-title, .fp-way-line, .fp-btn-label) { color: var(--primary-foreground); }
+/* The two tiles this phone can't run. */
+.page-scan .fp-ways-off .fp-way { min-height: 0; background: transparent; border-style: dashed; }
+.page-scan .fp-ways-off :is(.fp-way-title, .fp-icon) { color: var(--muted-foreground); }
+.page-scan .fp-ways-off .fp-way-line { display: none; }
+.page-scan .fp-ways-off button { cursor: default; }
+.page-scan .fp-ways-off button:active { background: transparent; }
+.page-scan .fp-ways-note { margin: 8px 0 0; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan .fp-pinned.fp-home-actions > .fp-ways-note { margin-top: 0; margin-bottom: 0; }
+.page-scan .fp-home-more-ways { margin-top: 24px; }
+.page-scan .fp-home-more-ways:not(:has(.fp-row:not([hidden]))) { display: none; }
+.page-scan .fp-home-quick { margin-top: 24px; }
+/* While a search is typed the keyboard has the foot of the screen. */
+.page-scan .fp-home.is-searching > .fp-home-actions { display: none; }
+/* One row of four where the screen is wide or short: iPads and a phone on its side. */
+@media (min-width: 700px), (max-height: 520px) and (min-width: 560px) {
+  .page-scan #home-ways:has(> :nth-child(4)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-height: 520px) {
+  .page-scan .fp-way { min-height: 0; }
+  .page-scan .fp-way-main { min-height: 52px; padding-block: 8px; }
+  .page-scan .fp-way-main > .fp-icon { display: none; }
 }

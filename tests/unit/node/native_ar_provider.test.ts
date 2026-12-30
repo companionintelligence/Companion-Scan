@@ -133,6 +133,35 @@ test('a pose that steps further than a hand can between two frames is counted as
   assert.ok(Math.abs(diagnostics.lastJumpM - 0.9) < 1e-9, `lastJumpM ${diagnostics.lastJumpM}`)
 })
 
+test('a turned iPad screen is not a jump, and a map that turns under a still camera still is', async () => {
+  // Looking straight down, where a turn of the screen is a turn about the vertical: the pose's axes go round 90 degrees between two
+  // frames and the sensor's stay.
+  const down = (deg: number) => {
+    const [c, s] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)]
+    // Columns: right, up, back (straight up, since the camera looks down).
+    return [c, 0, -s, 0, -s, 0, -c, 0, 0, 1, 0, 0, 0, 0, 0, 1]
+  }
+  const jumps = async (sensors: (number[] | undefined)[]) => {
+    const plugin = fakePlugin()
+    const provider = new NativeARProvider(options(plugin))
+    await provider.start(fakeCanvas())
+    ;[0, 0, 90].forEach((deg, n) => {
+      const sensorRotation = sensors[n]
+      plugin.emit('pose', {
+        timestamp: 1 + n * FRAME_S, transform: down(deg), projection: perspective(60, 0.75), tracking: 'normal',
+        ...(sensorRotation ? { sensorRotation } : {}),
+      })
+    })
+    return provider.getTrackingDiagnostics().poseJumps
+  }
+  const still = [-Math.SQRT1_2, 0, 0, Math.SQRT1_2]
+  const turned = [-0.5, 0.5, 0.5, 0.5]
+  assert.equal(await jumps([still, still, still]), 0, 'only the screen turned')
+  assert.equal(await jumps([still, still, turned]), 1, 'the world turned under the sensor')
+  assert.equal(await jumps([undefined, undefined, undefined]), 1, 'with no sensor rotation the pose itself is watched')
+  assert.equal(await jumps([still, still, [Number.NaN, 0, 0, 1]]), 1, 'and a rotation that does not read is not used')
+})
+
 test('featurePoints returns each point once, kept only inside the distance band', async () => {
   const plugin = fakePlugin()
   const provider = new NativeARProvider(options(plugin))
@@ -216,7 +245,7 @@ test('a failed start without a fallback rejects, and removes every listener it a
   const provider = new NativeARProvider(options(plugin))
   await assert.rejects(provider.start(fakeCanvas()), /camera permission denied/)
   // pose, points, hits, tracking, error, failed and reset.
-  assert.equal(plugin.removed, 7)
+  assert.equal(plugin.removed, 8)
   assert.equal(provider.activeRuntime(), 'idle')
   assert.equal(plugin.stopped, 0, 'a session that never started is not stopped')
 })
@@ -267,7 +296,7 @@ test('when the native session fails to start, the web runtime takes over and ans
   assert.equal(fallbackBuilt, 1)
   assert.equal(provider.activeRuntime(), 'fallback')
   assert.equal(provider.nativeFailure(), 'ARCore session could not be created')
-  assert.equal(plugin.removed, 7, 'the native listeners are removed before the fallback starts')
+  assert.equal(plugin.removed, 8, 'the native listeners are removed before the fallback starts')
   assert.equal(provider.getPose().position.x, 4)
   assert.equal(provider.trackingStatus(), 'LIMITED')
   assert.equal(provider.getCameraFovY(), 42)
@@ -287,6 +316,25 @@ test('the preflight callback is told the verdict at start and again on the first
   assert.equal(verdicts.at(-1), 'ready')
 })
 
+test('an iPad that turns moves the overlay to where the camera went, and a rect that is no rect is ignored', async () => {
+  const plugin = fakePlugin()
+  const renderer = fakeRenderer()
+  const { sizes } = renderer
+  const provider = new NativeARProvider(options(plugin, { createRenderer: () => renderer }))
+  const canvas = fakeCanvas()
+  const style = canvas.style as unknown as Record<string, string>
+  await provider.start(canvas)
+  plugin.emit('viewport', { rect: { x: 0, y: 5, width: 800, height: 600 }, cameraAspect: 4 / 3 })
+  assert.deepEqual(['x', 'y', 'w', 'h'].map((side) => style[`--ar-native-${side}`]), ['0px', '5px', '800px', '600px'])
+  assert.deepEqual(sizes.at(-1), [800, 600])
+  assert.equal(provider.getCameraAspect(), 4 / 3)
+  const before = sizes.length
+  plugin.emit('viewport', { rect: { x: 0, y: 0, width: 0, height: 600 }, cameraAspect: 1 })
+  plugin.emit('viewport', { rect: { x: Number.NaN, y: 0, width: 10, height: 10 }, cameraAspect: 1 })
+  assert.equal(sizes.length, before)
+  assert.equal(provider.getCameraAspect(), 4 / 3)
+})
+
 test('stop ends the native session, removes the listeners, and disposes the renderer', async () => {
   const plugin = fakePlugin()
   const renderer = fakeRenderer()
@@ -295,7 +343,7 @@ test('stop ends the native session, removes the listeners, and disposes the rend
   provider.stop()
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(plugin.stopped, 1)
-  assert.equal(plugin.removed, 7)
+  assert.equal(plugin.removed, 8)
   assert.equal(renderer.disposed, 1)
   assert.equal(provider.activeRuntime(), 'idle')
 })
@@ -380,7 +428,7 @@ test('stop asks the plugin to stop before it removes a listener, and removes the
   assert.equal(plugin.listenerCount('pose'), 1)
   release()
   await settle()
-  assert.equal(plugin.removed, 7, 'every listener goes once the plugin has answered')
+  assert.equal(plugin.removed, 8, 'every listener goes once the plugin has answered')
   assert.equal(plugin.listenerCount('pose'), 0)
   assert.equal(provider.activeRuntime(), 'idle')
 })
@@ -634,7 +682,7 @@ test('a camera the Android plugin was refused ends the start there: the web runt
   assert.equal(provider.activeRuntime(), 'idle')
   assert.equal(provider.webRuntime(), null)
   assert.equal(provider.nativeFailure(), null, 'no web runtime took over')
-  assert.equal(plugin.removed, 7, 'the native listeners are removed')
+  assert.equal(plugin.removed, 8, 'the native listeners are removed')
   assert.equal(startFailureVerdict(thrown, { appShell: true }).headline, 'Camera access is blocked', 'the page says what happened')
 
   // Allowed in Settings afterwards, the next start runs natively: nothing of the refusal is kept.
@@ -1003,7 +1051,7 @@ function heldStart(plugin: ReturnType<typeof fakePlugin>): { calls: string[]; an
   return { calls, answer: (refuse) => answer(refuse) }
 }
 
-const SESSION_EVENTS = ['pose', 'points', 'hits', 'tracking', 'error', 'failed', 'reset']
+const SESSION_EVENTS = ['pose', 'points', 'hits', 'tracking', 'error', 'failed', 'reset', 'viewport']
 
 test('a stop while the plugin is starting reaches the plugin after the start, and the session the start answers with is not run', async () => {
   const plugin = fakePlugin()

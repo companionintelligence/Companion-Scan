@@ -286,7 +286,7 @@ import {
   FRAME_LAYER_TYPES,
   hiddenObjects,
   layerHasContent,
-  leaveDepthOutOfRays,
+  leaveDepthOutOfRays, onlyDepthToDraw,
   pointsLayerOf,
   unhidePatch,
   visibilitySaveKey,
@@ -2571,6 +2571,7 @@ function openPlace(projectId: string, roomId: string | null = null): void {
   // by kind keep the things' shapes they colour (setColour). The grid stays as it was left (initWorldScene).
   if (DESK_ON) {
     shapesBefore = false
+    depthChosen = false
     for (const type of LAYER_ORDER) {
       const on = layerStartsOn(type) || (type === 'detections' && dotColour === 'kind')
       if (globalLayerVisible[type] !== on) setLayerVisible(type, on)
@@ -3864,6 +3865,7 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
   editor.setScene(scene!)
   editor.setMode(editor.mode)
   colourDots()
+  showDepthAlone()
   applyLayerVisibility()
 
   if (reselectId) {
@@ -8036,7 +8038,8 @@ function applyLayerVisibility(): void {
 
   for (const [scanId, loaded] of loadedScans) {
     loaded.root.visible = scanRendered(loaded)
-    const splatInstead = photoRealAlone && Boolean(scanSplatLayers.get(scanId)?.loaded)
+    // Where the trained splat is drawn, asked for or as the place opened, it stands in for the dots, as Show says.
+    const splatInstead = trainedSplatShown(scanId) && Boolean(scanSplatLayers.get(scanId)?.loaded)
     for (const [type, nodes] of loaded.layerNodes) {
       for (const node of nodes) {
         const visible = scanRendered(loaded) && globalLayerVisible[type]
@@ -8089,6 +8092,15 @@ function setLayerVisible(type: LayerType, visible: boolean): void {
     for (const label of labels) if (label.target) drawShapeOf(label)
   }
   applyLayerVisibility()
+}
+
+/** Whether a person switched the LiDAR points on or off in this place, which is then kept. */
+let depthChosen = false
+
+/** Draws the LiDAR points while they are all the place's loaded scans have, and hides them again once a scan brings more. */
+function showDepthAlone(): void {
+  if (!DESK_ON || depthChosen) return
+  globalLayerVisible.depth = onlyDepthToDraw([...loadedScans.values()].filter((scan) => scan.loaded).map((scan) => scan.layerNodes))
 }
 
 /** Whether a patch hid `obj` or one of its ancestors (`userData.hidden`, written from the patch log). */
@@ -9456,6 +9468,7 @@ const showHost: ShowHost = {
   },
   set(key, on) {
     const layers = SHOWN_LAYERS[key]
+    if (key === 'lidar') depthChosen = true
     if (layers) for (const layer of layers) setLayerVisible(layer, on)
     else if (key === 'names') document.body.classList.toggle('room-view-no-names', !on)
     else if (key === 'floorTiles') {

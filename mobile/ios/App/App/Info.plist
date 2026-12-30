@@ -75,6 +75,9 @@
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan reads sign-in QR codes on this device and uses the camera to map rooms and make 3D models. Optional LiDAR capture adds room geometry and colored depth points. When you scan with a server, photos, room data and walkthrough videos can be sent there.</string>

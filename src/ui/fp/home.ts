@@ -2,10 +2,10 @@
  * Home (A06, A07; docs/factory/29-footprint-redesign/0004): one place at a time. The top bar with Settings, the
  * No server yet banner, the place's name (it opens the place switcher, ./places.ts) and what it holds, its plan, Look
  * around in 3D, the rooms not lined up yet, the search and Rooms | Things (A23, 0013), its rooms or its things, the
- * ways to scan and Scan a room pinned at the foot.
+ * ways to scan pinned at the foot, as four tiles: Space, Object, Tripod control and Media.
  *
  * It is drawn in `#start-screen`, which keeps its id: the walk removes it when AR starts, as it removed the start
- * screen. `#start-ar-btn` is the pinned Scan a room and keeps its id and its boot state (`disabled aria-busy` in
+ * screen. `#start-ar-btn` is the Space tile's Scan a room and keeps its id and its boot state (`disabled aria-busy` in
  * index.html until the boot wires it). Home is a root page: no layer on the back stack.
  *
  * The plan of the lined-up rooms and the rooms' 48 px footprints are drawn by the footprint (0006) from the floors
@@ -18,9 +18,9 @@
  * something is typed the page shows the place's head, the field and the answers: `is-searching` on the container sets
  * the rest aside in CSS, so what each part's own `hidden` says is kept for when the search is cleared.
  *
- * The ways to scan are built once, so a row another module wires keeps its listener: Photo-real on this iPhone is
- * `#start-splat-card`, which src/ar/splat-solve.ts shows and wires on an iPhone that can. Each other row calls
- * `handlers.way`, and `update()` only orders them and marks the ones that can't run here.
+ * The ways to scan are built once, so a button another module wires keeps its listener: Photo-real on this iPhone is
+ * `#start-splat-card`, which src/ar/splat-solve.ts shows and wires on an iPhone that can. Each other way calls
+ * `handlers.way`, and `update()` only orders the tiles and sets apart the ones that can't run here.
  *
  * Under the server's card, `notice()` puts a card for each warning the phone has for Home (src/ui/seen-notice.ts): the
  * storage nearly full, a walk kept after the app closed, a waiting scan the server refused or the phone gave up on.
@@ -100,7 +100,7 @@ export interface HomeHandlers {
   askAi?(): void
   openRoom(room: HomeRoom): void
   lineUp(room: HomeRoom): void
-  /** A way to scan, or the pinned Use a tripod (`'tripod'`). Scan a room is `#start-ar-btn`'s own handler. */
+  /** A way to scan. Scan a room is `#start-ar-btn`'s own handler. */
   way(id: WayId): void
   /** Share Home (A29). */
   share(): void
@@ -186,10 +186,10 @@ export interface Home {
 
 /** The ways that need a phone that scans as you walk. */
 const LIVE_WAYS: ReadonlySet<WayId> = new Set<WayId>(['whole-home', 'object'])
-/** The order with no live scanning (A06b1): Tripod first, then what still works. */
-const NO_LIVE_ORDER: readonly WayId[] = ['tripod', 'video', 'photos', 'person', 'iphone']
+/** The ways with a place in the grid; the others are rows above it. */
+const GRID_WAYS: ReadonlySet<WayId> = new Set<WayId>(['whole-home', 'object', 'tripod', 'photos', 'video'])
 
-/** A way's row, as a button with an id the specs and src/ar/splat-solve.ts find it by. */
+/** A way with a row of its own, as a button with an id the specs and src/ar/splat-solve.ts find it by. */
 function wayRow(doc: Document, way: Way, onClick: () => void): HTMLButtonElement {
   const row = fpRow(doc, { title: way.title, secondary: way.line, icon: way.icon, onClick }) as HTMLButtonElement
   row.classList.add('is-top')
@@ -204,7 +204,17 @@ function wayRow(doc: Document, way: Way, onClick: () => void): HTMLButtonElement
   return row
 }
 
-/** Marks a way's row as one that can't run here: Muted, no second line, not pressable. */
+/** A way's button in the grid: a tile of its own (Object, Tripod control), or a part of one (Whole home, Photos, Video). */
+function wayButton(doc: Document, way: Way, part: boolean, onClick: () => void): HTMLButtonElement {
+  const button = h(doc, 'button', part ? 'fp-way-part' : 'fp-way-main', { type: 'button', id: `home-way-${way.id}` }, part
+    ? [iconEl(doc, way.icon, 18), h(doc, 'span', 'fp-way-title', {}, [way.title])]
+    : [iconEl(doc, way.icon, 26), h(doc, 'span', 'fp-way-title', {}, [way.title]), h(doc, 'span', 'fp-way-line', {}, [way.line])])
+  button.dataset.way = way.id
+  button.addEventListener('click', onClick)
+  return button
+}
+
+/** Marks a way as one that can't run here: Muted, no second line, not pressable. */
 function setWayOff(row: HTMLElement, off: boolean): void {
   row.classList.toggle('is-unavailable', off)
   if (off) row.setAttribute('aria-disabled', 'true')
@@ -495,27 +505,67 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   const thumbs = thingThumbs(doc, (photo) => handlers.thingPhoto(photo))
 
   // ── The ways to scan ──
-  const waysHeading = h(doc, 'h2', 'fp-t-heading fp-h-section', { id: 'home-ways-heading' }, [HOME_COPY.ways])
-  const rows = new Map<WayId, HTMLButtonElement>()
+  const waysHeading = h(doc, 'h2', 'fp-sr-only', { id: 'home-ways-heading' }, [HOME_COPY.ways])
+  const ways = new Map<WayId, HTMLButtonElement>()
   for (const way of WAYS) {
     if (handlers.picoOptions && way.id === 'tripod') continue
-    const display = !handlers.picoOptions ? way
-      : way.id === 'video' ? { ...way, title: 'Import video', line: 'Choose a room recording from your files.' }
-      : way.id === 'photos' ? { ...way, title: 'Import photos', line: 'Choose 20 or more overlapping photos from your files.' }
-      : way
-    rows.set(way.id, wayRow(doc, display, () => {
-      const row = rows.get(way.id)
-      if (row?.getAttribute('aria-disabled') === 'true') return
+    const press = (): void => {
+      if (ways.get(way.id)?.getAttribute('aria-disabled') === 'true') return
       // Photo-real on this iPhone is wired by its own module.
       if (way.id !== 'iphone') handlers.way(way.id)
-    }))
+    }
+    // A headset imports what another device recorded: it has no camera of its own to open here.
+    const display = !handlers.picoOptions ? way
+      : way.id === 'video' ? { ...way, title: 'Import video' }
+      : way.id === 'photos' ? { ...way, title: 'Import photos' }
+      : way
+    ways.set(way.id, GRID_WAYS.has(way.id) ? wayButton(doc, display, way.id !== 'object' && way.id !== 'tripod', press) : wayRow(doc, display, press))
   }
-  const waysOn = h(doc, 'ul', 'fp-list', { 'aria-labelledby': 'home-ways-heading', id: 'home-ways' })
-  const offReason = h(doc, 'p', 'fp-row-reason', { id: 'home-ways-off-why' })
-  const waysOffList = h(doc, 'ul', 'fp-list')
+  /** One tile of the grid: what is pressed or named on top, and under a line the other ways it holds. */
+  const tile = (name: string, top: readonly HTMLElement[], parts: readonly HTMLElement[] = []): HTMLElement =>
+    h(doc, 'li', 'fp-way', { 'data-tile': name }, [...top, parts.length ? h(doc, 'div', 'fp-way-parts', {}, [...parts]) : null])
+  const wayOf = (id: WayId): HTMLButtonElement[] => {
+    const button = ways.get(id)
+    return button ? [button] : []
+  }
+  // Space is Scan a room (#start-ar-btn, from index.html, with its own words) under the tile's name. Where nothing scans as
+  // you walk that button is hidden and the name alone stays.
+  startButton.classList.remove('fp-btn', 'is-primary', 'is-block')
+  startButton.classList.add('fp-way-main', 'is-lead')
+  startButton.querySelector('.fp-icon')?.after(h(doc, 'span', 'fp-way-title', {}, [HOME_COPY.space]))
+  const spaceOff = h(doc, 'div', 'fp-way-main is-name', { hidden: '' }, [iconEl(doc, 'footprints', 26), h(doc, 'span', 'fp-way-title', {}, [HOME_COPY.space])])
+  const tiles = {
+    space: tile('space', [startButton, spaceOff], wayOf('whole-home')),
+    object: tile('object', wayOf('object')),
+    tripod: tile('tripod', wayOf('tripod')),
+    media: tile('media', [h(doc, 'div', 'fp-way-main is-name', {}, [iconEl(doc, 'images', 26), h(doc, 'span', 'fp-way-title', {}, [HOME_COPY.media])])], [...wayOf('photos'), ...wayOf('video')]),
+  }
+  const waysOn = h(doc, 'ul', 'fp-ways', { 'aria-labelledby': 'home-ways-heading', id: 'home-ways' })
+  const offReason = h(doc, 'p', 'fp-ways-note', { id: 'home-ways-off-why' })
+  const waysOffList = h(doc, 'ul', 'fp-ways')
   const waysOff = h(doc, 'div', 'fp-ways-off', { role: 'group', 'aria-describedby': 'home-ways-off-why', id: 'home-ways-off', hidden: '' }, [waysOffList, offReason])
+  const rebuildNote = h(doc, 'p', 'fp-ways-note', { id: 'home-ways-rebuild', hidden: '' })
+  // The ways with no tile, above the grid with the rest of the page.
+  const rowWays = [...ways].filter(([id]) => !GRID_WAYS.has(id)).map(([, row]) => row)
+  const moreWays = h(doc, 'ul', 'fp-list fp-home-more-ways', { id: 'home-more-ways', 'aria-labelledby': 'home-ways-heading' },
+    rowWays.map((row) => h(doc, 'li', 'fp-list-item', {}, [row])))
 
   const extras = h(doc, 'div', 'fp-home-extras', { id: 'home-extras' })
+
+  const quick = fpButton(doc, { label: 'Quick capture', icon: 'camera', block: true, onClick: () => {
+    if (!lastState) return
+    const state = lastState
+    void busyWhile(doc, quick, 'Opening', async () => {
+      try {
+        const { openQuickCapture } = await import('./quick-capture.ts')
+        if (container.isConnected && !container.hidden) await openQuickCapture(doc, state)
+      } catch {
+        showToast(doc, { kind: 'err', message: 'Could not open Quick capture. Check sign-in, connection and local storage.' })
+      }
+    })
+  } })
+  quick.id = 'home-quick-capture'
+  quick.classList.add('fp-home-quick')
 
   const body = h(doc, 'div', 'fp-page-body', { id: 'home-body' }, [
     banner,
@@ -538,34 +588,22 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
       title: HOME_COPY.sharedRoom, secondary: HOME_COPY.sharedRoomLine,
       icon: 'map-pin', trailing: { kind: 'chevron' }, onClick: handlers.sharedRoom,
     }) : null,
-    waysHeading,
-    waysOn,
-    waysOff,
+    moreWays,
+    quick,
     simulationLink(doc, 'start-simulation'),
     extras,
   ])
   body.addEventListener('scroll', () => setTopBarScrolled(topbar, body.scrollTop > 0), { passive: true })
 
-  // The pinned block: Scan a room (#start-ar-btn, from index.html), or Use a tripod on a phone that can't walk.
-  const alternative = handlers.picoOptions
+  // The pinned block: the grid, with a PICO's own way in under it.
+  const pico = handlers.picoOptions
     ? fpButton(doc, { label: 'Other ways to scan', kind: 'primary', block: true, onClick: handlers.picoOptions })
-    : fpButton(doc, { label: HOME_COPY.useTripod, kind: 'primary', icon: 'rotate-3d', block: true, onClick: () => handlers.way('tripod') })
-  alternative.id = handlers.picoOptions ? 'home-pico-options' : 'home-use-tripod'
-  alternative.hidden = true
-  const quick = fpButton(doc, { label: 'Quick capture', icon: 'camera', onClick: () => {
-    if (!lastState) return
-    const state = lastState
-    void busyWhile(doc, quick, 'Opening', async () => {
-      try {
-        const { openQuickCapture } = await import('./quick-capture.ts')
-        if (container.isConnected && !container.hidden) await openQuickCapture(doc, state)
-      } catch {
-        showToast(doc, { kind: 'err', message: 'Could not open Quick capture. Check sign-in, connection and local storage.' })
-      }
-    })
-  } })
-  quick.id = 'home-quick-capture'
-  const pinned = h(doc, 'div', 'fp-pinned fp-home-actions', {}, [startButton, alternative, quick])
+    : null
+  if (pico) {
+    pico.id = 'home-pico-options'
+    pico.hidden = true
+  }
+  const pinned = h(doc, 'div', 'fp-pinned fp-home-actions', {}, [waysHeading, waysOn, waysOff, rebuildNote, pico])
   if (doc.defaultView) watchDrafts(doc.defaultView)
   // Fetch the lazy UI on the first connected Home visit so the service worker
   // can keep its hashed assets before the first field capture.
@@ -741,19 +779,17 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
 
   const drawWays = (state: HomeState): void => {
     const live = state.live
-    // The design's order, or with no live scanning, Tripod first and the two that need it set apart.
-    const order: WayId[] = live ? WAYS.map((way) => way.id) : [...NO_LIVE_ORDER]
-    const rebuildOff = state.rebuilds === 'no'
-    waysOn.replaceChildren()
-    waysOffList.replaceChildren()
-    for (const id of order) {
-      const row = rows.get(id)
-      if (row) waysOn.append(h(doc, 'li', 'fp-list-item', {}, [row]))
-    }
-    for (const [id, row] of rows) {
-      const off = !live && LIVE_WAYS.has(id)
-      setWayOff(row, off)
-      if (off) waysOffList.append(h(doc, 'li', 'fp-list-item', {}, [row]))
+    if (lastLive !== live) {
+      // With no live scanning, Tripod control leads and the two tiles that need it are set apart under it.
+      const tripod = ways.has('tripod') ? [tiles.tripod] : []
+      waysOn.replaceChildren(...(live ? [tiles.space, tiles.object, ...tripod, tiles.media] : [...tripod, tiles.media]))
+      waysOffList.replaceChildren(...(live ? [] : [tiles.space, tiles.object]))
+      for (const [id, button] of ways) setWayOff(button, !live && LIVE_WAYS.has(id))
+      ways.get('tripod')?.classList.toggle('is-lead', !live)
+      startButton.hidden = !live
+      spaceOff.hidden = live
+      if (pico) pico.hidden = live
+      lastLive = live
     }
     waysOff.hidden = live
     // Over a plain http link nothing can scan as you walk, whatever the device: the link is why, as the boot found
@@ -765,22 +801,9 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
       : headsetGuidance(doc) ? 'Live tracking unavailable'
       : isDesktopShell() || isComputerBrowser(doc) ? HOME_COPY.noLiveHere
       : HOME_COPY.noLiveScanning
-    // A server that can't build rooms from Tripod, Video and Photos says so under Photos.
-    const rebuildNote = rows.get('photos')?.querySelector<HTMLElement>('.fp-way-rebuild')
-    const photos = rows.get('photos')
-    if (rebuildOff && photos && !rebuildNote) {
-      photos.querySelector('.fp-row-main')?.append(h(doc, 'span', 'fp-row-reason fp-way-rebuild', {}, [cantRebuildLine(state.serverName)]))
-    } else if (rebuildNote) {
-      if (rebuildOff) rebuildNote.textContent = cantRebuildLine(state.serverName)
-      else rebuildNote.remove()
-    }
-
-    // The pinned button: Scan a room, or Use a tripod when this phone can't scan as you walk.
-    if (lastLive !== live) {
-      startButton.hidden = !live
-      alternative.hidden = live
-      lastLive = live
-    }
+    // A server that can't build rooms from Tripod control and Media says so under the grid.
+    rebuildNote.hidden = state.rebuilds !== 'no'
+    rebuildNote.textContent = rebuildNote.hidden ? '' : cantRebuildLine(state.serverName)
   }
 
   // One card at a time at the top of Home, which it pushes down (A33). It is drawn again only when what it says changes,

@@ -111,7 +111,7 @@ import {
   type NativePointsEvent,
   type NativePoseEvent,
   type NativeRect,
-  type NativeResetEvent,
+  type NativeResetEvent, type NativeViewportEvent,
   type NativeWorldMapSaved,
   type NativeWorldMapStart,
   type ScanARPlugin,
@@ -695,6 +695,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
       // iOS only: ARKit failed the session, or started it again in a new coordinate frame. Android sends neither.
       plugin.addListener('failed', (e) => this.onFailed(e)),
       plugin.addListener('reset', (e) => this.onReset(e)),
+      plugin.addListener('viewport', (e) => this.onViewport(canvas, e)),
     ])
     // Only a platform that keeps world maps is asked for one. Android would ignore the name, and a null result would
     // then read as "none was asked for", so 'unsupported' says what happened instead.
@@ -890,7 +891,12 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     const reason = trackingReasonFromNative(event.tracking)
     this.logTracking(status, reason)
     try {
-      this.watchFrame(event.timestamp, pose, status, reason)
+      // A turned screen turns the pose's axes in one frame, which is not the tracking jumping. The sensor's axes stay.
+      const sensor = event.sensorRotation
+      const watched = Array.isArray(sensor) && sensor.length === 4 && sensor.every(Number.isFinite)
+        ? { ...pose, rotation: { x: sensor[0]!, y: sensor[1]!, z: sensor[2]!, w: sensor[3]! } }
+        : pose
+      this.watchFrame(event.timestamp, watched, status, reason)
       // Preserve the native clock for tracking. Only the display freshness
       // budget is reduced by time already spent awaiting native delivery.
       const age = event.ageMs === undefined ? 0 : event.ageMs
@@ -1134,6 +1140,19 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   private refuseAfterFailure(): void {
     if (this.sessionFailure !== null) throw new Error(`AR stopped: ${this.sessionFailure}`)
     if (this.roomCaptureOpen) throw new Error('AR stopped: the scan ended for the room capture')
+  }
+
+  /** Moves the overlay with the camera. The poses after it carry the projection for the new shape. */
+  private onViewport(canvas: HTMLCanvasElement, event: NativeViewportEvent): void {
+    if (!this.sessionEvents || !this.nativeRunning || !this.renderer) return
+    const { rect, cameraAspect } = event
+    if (![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) || rect.width <= 0 || rect.height <= 0) return
+    this.aspect = cameraAspect > 0 ? cameraAspect : rect.width / rect.height
+    placeCanvas(canvas, rect)
+    this.renderer.setSize(rect.width, rect.height, false)
+    // The last pose was for the old shape.
+    this.drawnTransform = null
+    this.floorPoseAt = null
   }
 
   /**

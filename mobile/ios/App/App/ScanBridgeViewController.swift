@@ -4,17 +4,37 @@ import UIKit
 
 /// Capacitor finds npm plugins from the generated config. Register app-local plugins here.
 class ScanBridgeViewController: CAPBridgeViewController {
+    private weak var scanner: ScanARPlugin?
+
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(ScanARPlugin())
+        scanner = bridge?.plugin(withName: "ScanAR") as? ScanARPlugin
         bridge?.registerPluginInstance(ScanKeychainPlugin())
         bridge?.registerPluginInstance(ScanDeliveryPlugin())
         bridge?.registerPluginInstance(ScanExportPlugin())
     }
 
-    /// Portrait only. The native camera view is fitted to the portrait overlay rect, and a rotation
-    /// mid-scan would change the frame under the overlay.
+    private var isPad: Bool { traitCollection.userInterfaceIdiom == .pad }
+
+    /// In a window that does not fill an iPad's screen, iPadOS puts its window buttons over the top left corner, on top of
+    /// the page's own controls. Lowering the safe area moves everything that starts at env(safe-area-inset-top) below
+    /// them. The window's insets do not include this controller's addition, so the answer does not grow. An iPhone has
+    /// no such buttons: its corner adaptation would only answer for the rounded screen.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if #available(iOS 26.0, *), isPad, let window = view.window {
+            let clear = window.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top
+            let extra = max(0, clear - window.safeAreaInsets.top)
+            if abs(additionalSafeAreaInsets.top - extra) > 0.5 { additionalSafeAreaInsets.top = extra }
+        }
+        scanner?.layoutCamera()
+    }
+
+    /// An iPhone is held upright. An iPad can be any way up, and the camera turns with it (ScanFrameTurn).
+    /// Do not lock the screen during a walk: ARView turns its picture with the device whatever the window is locked to,
+    /// and the page's marks would then lie across it.
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        .portrait
+        isPad ? .all : .portrait
     }
 }
 

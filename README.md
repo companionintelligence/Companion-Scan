@@ -47,7 +47,7 @@ The iPhone app and the Android ARCore app are named **Companion Scan**, as the a
 build is named **Scan** plus what sets it apart from the other builds on the same device, and the desktop app is
 **Companion Scan Editor**. The device in your hand already says which platform you are on, so the name leaves that
 out and this table adds it. See [store listing copy](docs/release/store-copy.md) for the names used in each store. The iPhone app and the
-Android ARCore app wear the room alone, and every other app adds a badge to it
+Android ARCore app wear the mark alone, and every other app adds a badge to it
 (`scripts/icon-source/badges.mjs`). `npm run gen-icons` draws this repository's icons, and
 `node scripts/generate-icons.mjs others <dir>` the copies kept in companion-unity and
 Companion-Scan-Meta.
