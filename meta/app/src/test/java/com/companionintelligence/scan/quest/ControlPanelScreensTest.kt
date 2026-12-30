@@ -3221,6 +3221,52 @@ class ControlPanelScreensTest {
         if (view is ViewGroup) for (i in 0 until view.childCount) collect(view.getChildAt(i), type, out)
     }
 
+    @Test fun savedWalkQuestionsAreExplicitAndDoNotOfferLiveTools() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val recorder = Recorder(calls)
+        val panel = ControlPanel(recorder)
+        val root = panel.build(c, settings(c))
+        val upload = PanelFixtures.upload(KeyframeUploader.State.FINISHED, "session", sent = 7)
+        val saved = PanelStatus.snapshot(PanelFixtures.inputs(upload = upload)).copy(
+            models = ModelOptions(signedIn = true),
+            scene = ControlPanel.Scene(sessionId = "walk", canAsk = true, savedAsk = true, canRead = true))
+        panel.render(saved)
+        press(root, "Ask")
+        val (width, height) = lay(root)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("last saved walk") })
+        assertEquals("Ask about this saved walk", shown<EditText>(root).single().hint)
+        assertTrue(shown<View>(root).none { it.contentDescription in listOf("Count tag", "Rescan", "Guide", "Stop & save") })
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(bitmap))
+        dir.mkdirs()
+        File(dir, "11t-saved-walk.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        assertEquals(1, recorder.voicePreparations)
+        press(root, "Summary")
+        assertTrue(shown<EditText>(root).single().text.contains("Summarize"))
+        press(root, "Clear chat")
+        assertTrue(shown<EditText>(root).single().text.isEmpty())
+        press(root, "Ideas")
+        press(root, "Inventory")
+        assertTrue(calls.none { it.startsWith("send ") })
+        press(root, "Send")
+        assertTrue("send Which objects were tagged in my saved walk?" in calls)
+        recorder.reply?.invoke(CompanionReply("There are two chair tags."))
+        press(root, "Read aloud")
+        assertTrue("read There are two chair tags." in calls)
+        press(root, "Follow up")
+        assertEquals("What else should I check from your last answer?", shown<EditText>(root).single().text.toString())
+        assertTrue("stop voice" in calls)
+        press(root, "Send")
+        val stale = requireNotNull(recorder.reply)
+        panel.render(saved.copy(scene = ControlPanel.Scene(sessionId = "walk")))
+        assertTrue("cancel question" in calls)
+        stale(CompanionReply("Private reply"))
+        assertTrue(shown<android.widget.TextView>(root).none { it.text.contains("Private reply") })
+        assertTrue(shown<EditText>(root).single().text.isEmpty())
+        assertFalse(button(root, "Send").isEnabled)
+    }
+
     @Test fun switchingModelRetiresThePreviousAnswerButKeepsAnUnsentDraft() {
         val c = context()
         val recorder = Recorder(mutableListOf())

@@ -56,6 +56,37 @@ internal class CompanionHistory {
     }
 }
 
+/** Freeze only the bounded payload. No references to the underlying anchors or planes. */
+internal class WalkCounts(anchors: List<SceneAnchor>, private val tracking: Boolean, planes: List<String>?) {
+    private val truncated: Boolean
+    private val observations: JsonArray
+    private val structure = if (!tracking || planes == null) JsonNull else buildJsonObject {
+        put("floors", planes.count { it == "Floor" }.coerceAtMost(100000))
+        put("walls", planes.count { it == "Wall" }.coerceAtMost(100000))
+        put("ceilings", planes.count { it == "Ceiling" }.coerceAtMost(100000))
+    }
+
+    init {
+        val buckets = if (tracking) anchors.groupBy { NanoDet.knownKind(it.label) ?: "object" } else emptyMap()
+        truncated = buckets.size > 32
+        observations = buildJsonArray {
+            for ((kind, items) in buckets.entries.take(32)) add(buildJsonObject {
+                put("kind", kind)
+                put("count", items.size.coerceAtMost(100000))
+                put("uncertain", items.count { it.uncertain }.coerceAtMost(100000))
+            })
+        }
+    }
+
+    fun live(photos: Int) = buildJsonObject {
+        put("tracking", tracking)
+        put("photos", photos.coerceIn(0, 100000))
+        put("truncated", truncated || photos > 100000)
+        put("observations", observations)
+        put("planes", structure)
+    }
+}
+
 /** One explicit question about this live view, independent of the frame upload queue. */
 internal class LiveCompanion(authenticated: OkHttpClient) {
     private val client = authenticated.newBuilder()
@@ -92,9 +123,14 @@ internal class LiveCompanion(authenticated: OkHttpClient) {
     fun ask(owner: SentAs, question: String, anchors: List<SceneAnchor>, tracking: Boolean,
             photos: Int, planes: List<RoomPlane>?, history: List<CompanionTurn> = emptyList(),
             modelId: String? = null, done: (CompanionReply) -> Unit): Call {
+        return ask(owner, question, WalkCounts(anchors, tracking, planes?.map { it.label }), photos, history, modelId, done)
+    }
+
+    fun ask(owner: SentAs, question: String, counts: WalkCounts, photos: Int,
+            history: List<CompanionTurn>, modelId: String?, done: (CompanionReply) -> Unit): Call {
         val base = owner.server.toHttpUrl()
         require(base.isHttps && owner.signedIn())
-        val body = summary(question, anchors, tracking, photos, planes, history, modelId)
+        val body = summary(question, counts, photos, history, modelId)
         val request = Request.Builder().url(ServerAddress.route(base, "capture", "ask"))
             .tag(SentAs::class.java, owner)
             .post(body.toString().toRequestBody("application/json".toMediaType())).build()
@@ -129,10 +165,13 @@ internal class LiveCompanion(authenticated: OkHttpClient) {
         /** Counts plus at most two previous completed exchanges. No image bytes, poses or anchor IDs. */
         internal fun summary(question: String, anchors: List<SceneAnchor>, tracking: Boolean,
                              photos: Int, planes: List<RoomPlane>?, history: List<CompanionTurn> = emptyList(),
-                             modelId: String? = null): JsonObject {
+                             modelId: String? = null) =
+            summary(question, WalkCounts(anchors, tracking, planes?.map { it.label }), photos, history, modelId)
+
+        internal fun summary(question: String, counts: WalkCounts, photos: Int,
+                             history: List<CompanionTurn>, modelId: String?): JsonObject {
             require(question.isNotBlank() && question.length <= 240)
             require(rescanCommand(question) == null) { "Rescan commands stay on the headset" }
-            val buckets = if (tracking) anchors.groupBy { NanoDet.knownKind(it.label) ?: "object" } else emptyMap()
             return buildJsonObject {
                 put("question", question)
                 if (modelId != null) {
@@ -148,23 +187,7 @@ internal class LiveCompanion(authenticated: OkHttpClient) {
                         add(buildJsonObject { put("role", "assistant"); put("content", turn.answer) })
                     }
                 })
-                put("live", buildJsonObject {
-                    put("tracking", tracking)
-                    put("photos", photos.coerceIn(0, 100000))
-                    put("truncated", buckets.size > 32 || photos > 100000)
-                    put("observations", buildJsonArray {
-                        for ((kind, items) in buckets.entries.take(32)) add(buildJsonObject {
-                            put("kind", kind)
-                            put("count", items.size.coerceAtMost(100000))
-                            put("uncertain", items.count { it.uncertain }.coerceAtMost(100000))
-                        })
-                    })
-                    put("planes", if (!tracking || planes == null) JsonNull else buildJsonObject {
-                        put("floors", planes.count { it.label == "Floor" }.coerceAtMost(100000))
-                        put("walls", planes.count { it.label == "Wall" }.coerceAtMost(100000))
-                        put("ceilings", planes.count { it.label == "Ceiling" }.coerceAtMost(100000))
-                    })
-                })
+                put("live", counts.live(photos))
             }
         }
 
