@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Vector3 } from 'three'
 import { offsetProbes } from '../../support/offset-probes.mjs'
-import { compareViews } from '../../support/compare-depth-coverage.mjs'
+import { compareViews, regressed } from '../../support/compare-depth-coverage.mjs'
 
 test('eight fixed off-centre views look inward across the same first-pass ring', () => {
   const centre = new Vector3(3, 1.6, -8)
@@ -30,7 +30,12 @@ test('compare the same rays and expose a loss on one side despite overall gains'
   const centre = [0, 1.6, 0]
   const before = { centre, up: view(10, 2), down: view(1, 4) }
   const after = { centre, up: view(3, 1), down: view(2, 1) }
-  assert.deepEqual(compareViews(before, after), {
+  const delta = compareViews(before, after)
+  assert.equal(regressed(delta), false)
+  assert.equal(regressed(delta, true), true)
+  assert.equal(regressed(compareViews(before, before), true), false)
+  assert.equal(regressed(compareViews(after, before)), true)
+  assert.deepEqual(delta, {
     addedHits: 6, addedAccurate: 10, fewerLargeErrors: 4,
     losses: [{ view: 'down', missingDelta: 1, largeErrorDelta: -3, accurateDelta: 2 }],
   })
