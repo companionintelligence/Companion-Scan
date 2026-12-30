@@ -121,6 +121,9 @@ export async function openShow(page: Page): Promise<void> {
   if (!await menu.evaluate((element) => (element as HTMLDetailsElement).open)) await menu.locator('> summary').click()
   await expect(menu).toHaveJSProperty('open', true)
   await unfold(page, '#show-menu')
+  // The browser opens <details> before its toggle handler draws the switches.
+  // An empty list also writes a key. Wait for that first paint before reading any values.
+  await expect(menu.locator('#show-ticks')).toHaveAttribute('data-of', /.+/)
 }
 
 export async function closeShow(page: Page): Promise<void> {
