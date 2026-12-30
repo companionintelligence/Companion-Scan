@@ -27,3 +27,21 @@ test('a return sweep preserves the full tilt set and both independent 18-view ch
     }
   }
 })
+
+test('ceiling step changes only three upward inputs and keeps the matching view matrices and held-out cameras', () => {
+  const original = structuredClone(cameras)
+  for (const offset of [0, 1, 2]) {
+    const regular = captureViews(cameras, offset, '--return')
+    const stepped = captureViews(cameras, offset, '--ceiling-step')
+    assert.equal(stepped.length, offset === 2 ? 18 : 48)
+    assert.deepEqual(stepped.slice(0, 45), regular.slice(0, 45))
+    for (const camera of stepped.slice(45)) {
+      const matrix = new Matrix4().fromArray(camera.transform.flat()).transpose()
+      const position = new Vector3().setFromMatrixPosition(matrix)
+      assert.deepEqual(position.toArray(), camera.position)
+      assert.ok(Math.abs(position.distanceTo(new Vector3(3, 1.6, 7)) - 0.5) < 1e-6)
+      assert.ok(new Vector3(0, 0, -1).transformDirection(matrix).y > 0.9)
+    }
+  }
+  assert.deepEqual(cameras, original)
+})

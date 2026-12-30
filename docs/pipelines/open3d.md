@@ -96,11 +96,12 @@ with Node dependencies installed and the environment above. Each pass uses
 ~~~sh
 node --test tests/unit/node/simulator_return.test.ts tests/unit/server/open3d*.test.ts tests/unit/server/lidar_layer.test.ts
 OMP_NUM_THREADS=2 "$SCAN_OPEN3D_PYTHON" -m unittest discover -s tests/unit/python -p 'test_open3d*.py'
-for pass in level sweep return
+for pass in level sweep return ceiling-step
 do
   arg=
   if [ "$pass" = sweep ]; then arg=--tilt; fi
   if [ "$pass" = return ]; then arg=--return; fi
+  if [ "$pass" = ceiling-step ]; then arg=--ceiling-step; fi
   dir="$WORK/$pass"
   node tests/support/render-geometry-pairs.mjs "$ROOMS" "$dir/views" $arg
   node tests/support/score-geometry-pairs.mjs "$dir/views" "$dir/alignment" $arg
@@ -118,6 +119,11 @@ done
   and looks inward, down and up, from three positions on that walk for
   48 captures per input. The 18 scoring views stay fixed. These horizontal
   checks alone cannot establish floor or ceiling coverage.
+- The [ceiling experiment](../../tests/unit/node/simulator_return.test.ts)
+  re-renders only the last three views halfway toward the centre of each
+  capture ring, with a steeper upward pitch. It keeps the 48-frame budget
+  and the held-out views. Compare both horizontal and vertical errors.
+  These are virtual camera positions. A person may have furniture in the way.
 - The [vertical check](../../tests/support/score-vertical-depth.mjs) casts from
   the mean of the first 18 camera positions, straight up and straight down.
   Compare the first surface in the exported GLB with the simulator mesh at
