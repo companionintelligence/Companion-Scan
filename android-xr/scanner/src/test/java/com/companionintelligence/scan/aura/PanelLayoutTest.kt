@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PanelLayoutTest {
+    @Test fun shortOfflineWalkCanJoinALibraryWithoutStartingReconstruction() {
+        assertNull(walkTransferLabel(0, connected = false, pending = false))
+        for (photos in 1..7) {
+            assertEquals("Connect a server", walkTransferLabel(photos, connected = false, pending = false))
+            assertNull(walkTransferLabel(photos, connected = true, pending = false))
+            assertNull(walkTransferLabel(photos, connected = true, pending = true))
+        }
+        assertEquals("Connect a server", walkTransferLabel(8, connected = false, pending = false))
+        assertEquals("Send for reconstruction", walkTransferLabel(8, connected = true, pending = false))
+        assertEquals("Finish upload and reconstruct", walkTransferLabel(8, connected = true, pending = true))
+    }
+
     @Test fun columnsUseAvailableWindowWidthAndRespectLargerText() {
         assertFalse(PanelLayout.split(699, 1f, 700))
         assertTrue(PanelLayout.split(700, 1f, 700))

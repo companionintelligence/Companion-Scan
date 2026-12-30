@@ -7,9 +7,8 @@ name: Quest Build
 # (docs/targets/meta-quest.md). No server address, key or secret is built in: the person types their
 # own Scan server's address on the app's panel.
 #
-# The Android XR probe (android-xr/) has a job of its own here, because it compiles eight of the Quest
-# app's files from meta/ (android-xr/quest-shared/build.gradle.kts): a change to one of them must keep
-# both builds passing. Its JVM unit tests run, and its debug APK is kept like the Quest app's.
+# Android XR's diagnostic probe and Home Space scanner both compile code from meta/ through
+# android-xr/quest-shared. Test both in one job and keep separate debug APKs for private QA.
 #
 # Run by hand, as every workflow here is: server-ci.yml keeps its push and pull request triggers gated.
 on:
@@ -75,7 +74,7 @@ jobs:
           retention-days: 14
 
   android-xr:
-    name: Android XR probe (unit tests and debug APK)
+    name: Android XR probe and scanner (unit tests and debug APKs)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -97,21 +96,29 @@ jobs:
       # The probe's own tests (the boot-clock stamp, the Jetpack XR pose conversion against the poseToMatrix
       # fixture, the tracking gate, the recording's shape). The quest-shared files they build on are tested in
       # the Quest app's job, where they live.
-      - name: Probe unit tests
+      - name: Probe and scanner unit tests
         working-directory: android-xr
-        run: ./gradlew :probe:testDebugUnitTest --no-daemon
-      - name: Build the probe's debug APK
+        run: ./gradlew :probe:testDebugUnitTest :scanner:testDebugUnitTest --no-daemon
+      - name: Build both Android XR debug APKs
         working-directory: android-xr
-        run: ./gradlew :probe:assembleDebug --no-daemon
+        run: ./gradlew :probe:assembleDebug :scanner:assembleDebug --no-daemon
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
-          name: androidxr-probe-test-reports
-          path: android-xr/probe/build/reports/tests/
+          name: androidxr-test-reports
+          path: |
+            android-xr/probe/build/reports/tests/
+            android-xr/scanner/build/reports/tests/
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: scan-androidxr-probe-debug-apk
           path: android-xr/probe/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: scan-androidxr-scanner-debug-apk
+          path: android-xr/scanner/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
