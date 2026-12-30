@@ -9,8 +9,9 @@
  *  2. The job files no Thing from a guess, says it left them out, and the inventory still lists them, with no position.
  *  3. A world an earlier build filed a guess in is made right by the next run, with the patches of the Thing that went.
  */
-import { assert, assertEquals } from './assert.ts'
+import { assert, assertAlmostEquals, assertEquals } from './assert.ts'
 import type { WorldProject } from '../../../src/world/types.ts'
+import { LANDMARK } from './world_placement_fixtures.ts'
 import { readWorld } from './georef_server_support.ts'
 import { type Walk, WORLD, ownerToken, scanIdOf, startHouse, understand } from './thing_route_fixtures.ts'
 import * as fs from 'node:fs/promises'
@@ -18,13 +19,16 @@ import { test } from 'node:test'
 
 /** Eye height, 2 m along the ray: where a capture that hit nothing puts a chair. */
 const GUESS_Y = 1.44
+const SOFA_Y = 0.4
+// The two floor marks define the project origin. Session Y is relative to the camera frame.
+const SOFA_HEIGHT = SOFA_Y - LANDMARK.y
 
 const WALKS: Walk[] = [
   {
     name: 'walk-1',
     capturedAt: '2026-11-10T10:00:00.000Z',
     found: [
-      { label: 'sofa', objectId: 'sofa_001', placement: 'depth', at: { x: 3, y: 0.4, z: 2 } },
+      { label: 'sofa', objectId: 'sofa_001', placement: 'depth', at: { x: 3, y: SOFA_Y, z: 2 } },
       { label: 'chair', objectId: 'chair_001', placement: 'fallback', at: { x: 0, y: GUESS_Y, z: 2 } },
     ],
   },
@@ -32,7 +36,7 @@ const WALKS: Walk[] = [
     name: 'walk-2',
     capturedAt: '2026-11-12T10:00:00.000Z',
     found: [
-      { label: 'sofa', objectId: 'sofa_001', placement: 'hit-test', at: { x: 3.1, y: 0.4, z: 2 } },
+      { label: 'sofa', objectId: 'sofa_001', placement: 'hit-test', at: { x: 3.1, y: SOFA_Y, z: 2 } },
       { label: 'chair', objectId: 'chair_001', placement: 'fallback', at: { x: 0.2, y: GUESS_Y, z: 2 } },
     ],
   },
@@ -65,7 +69,15 @@ test('the job makes no Thing of a guess, keeps the sofa the scans measured, and 
     const world = await understand(server)
     assertEquals(world.things.map((thing) => thing.canonicalLabel), ['sofa'])
     assertEquals(world.thingObservations.map((o) => o.canonicalLabel), ['sofa', 'sofa'])
-    assert(!JSON.stringify(world.things).includes(`${GUESS_Y}`), 'nothing is at eye height')
+    // A timestamp such as 10:00:01.440Z contains "1.44" too. Check the
+    // actual height of the measured sofa and each sighting, not the JSON.
+    for (const thing of world.things) {
+      assert(thing.position, 'the sofa keeps its measured position')
+      assertAlmostEquals(thing.position.y, SOFA_HEIGHT, 1e-6, 'the sofa keeps its measured height')
+    }
+    for (const sighting of world.thingObservations) {
+      assertAlmostEquals(sighting.worldPos.y, SOFA_HEIGHT, 1e-6, 'each sighting keeps its measured height')
+    }
 
     const job = world.jobs.find((candidate) => candidate.type === 'thing-correspondence')!
     assert(job.result?.includes('2 sightings were left out: the scan could not measure where they stood.'), job.result)
@@ -74,7 +86,11 @@ test('the job makes no Thing of a guess, keeps the sofa the scans measured, and 
 
     const rows = await inventoryOf(server, world)
     assert(rows.some((row) => row.thingId !== null && row.label === 'sofa'), 'the sofa is a Thing\'s row')
-    assert(!rows.some((row) => row.position?.y === GUESS_Y), 'no row says a chair stands at eye height')
+    for (const row of rows) {
+      if (!row.position) continue
+      assertEquals(row.label, 'sofa')
+      assertAlmostEquals(row.position.y, SOFA_HEIGHT, 1e-6)
+    }
     // The chair is not lost: each walk saw one, and the list says so, with no place for it.
     assertEquals(rows.filter((row) => row.label === 'chair').map((row) => [row.thingId, row.position]), [[null, null], [null, null]])
   } finally {
