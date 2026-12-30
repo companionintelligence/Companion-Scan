@@ -2,6 +2,8 @@
 
 Start with the [current screen tour](../images/screens/current/README.md) and [scan a room](SCAN_A_ROOM.md). Use the [scanner checklist](../testing/SCAN_CONTROLS.md) to repeat the checks.
 
+See the [interface standard](SCAN_INTERFACE.md) for headset sign-in, model selection and layout checks.
+
 ## Current controls
 
 | Task | Where to go | Check |

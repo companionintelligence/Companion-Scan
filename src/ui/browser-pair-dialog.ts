@@ -1,6 +1,7 @@
 /** The same pre-session choices in a headset, a WebXR phone and the scanner. No XR permission or UA check is needed. */
 import { signInBrowser, type BrowserChallenge, type BrowserPairOptions, type BrowserPairStart } from './browser-pair.ts'
 import { icon } from './icons.ts'
+import { iconEl } from './fp/dom.ts'
 import { qrCodeSvg } from './qr-code.ts'
 import { readCamera } from './read-sign-in-qr.ts'
 import { manualPairInvite, scannedPairInvite } from './scan-pair.ts'
@@ -53,7 +54,10 @@ function problem(status: unknown): string {
 export function openBrowserPair(options: BrowserPairOptions): void {
   const body = document.createElement('div')
   body.className = 'cs-browser-pair'
-  const dialog = openShellDialog(LABEL, [body])
+  const dialog = openShellDialog('Sign in to Scan', [body])
+  const heading = dialog.querySelector('h2')!
+  dialog.classList.add('cs-pair-dialog')
+  const camera = typeof navigator.mediaDevices?.getUserMedia === 'function'
   let task: AbortController | undefined
   const stop = () => task?.abort()
   const start = () => {
@@ -61,11 +65,19 @@ export function openBrowserPair(options: BrowserPairOptions): void {
     task = new AbortController()
     return task.signal
   }
-  const cancel = () => button('Cancel', () => choose())
-  const show = (...nodes: HTMLElement[]) => {
+  const cancel = () => button('Cancel', close)
+  const back = () => button('Back', () => choose())
+  const show = (title: string, ...nodes: HTMLElement[]) => {
+    heading.textContent = title
     body.replaceChildren(...nodes)
     body.parentElement?.scrollTo(0, 0)
+    body.focus({ preventScroll: true })
   }
+  // A method replaces the previous one in this dialog. Keep Close available
+  // even when the camera is busy or approval is still pending.
+  body.tabIndex = -1
+  body.setAttribute('role', 'group')
+  body.setAttribute('aria-labelledby', heading.id)
   dialog.addEventListener('close', () => {
     stop()
     window.removeEventListener('pagehide', close)
@@ -75,11 +87,36 @@ export function openBrowserPair(options: BrowserPairOptions): void {
 
   function choose(error?: string): void {
     stop()
-    const prompt = text('On another screen, open this Scan server and choose “Sign in another device”.')
-    const camera = typeof navigator.mediaDevices?.getUserMedia === 'function'
-    const choices: HTMLElement[] = [prompt]
-    if (camera) choices.push(button('Scan sign-in QR', scan))
-    else choices.push(text('This browser has no camera access. Type the code or use your phone.'))
+    if (!camera) return enterCode(error)
+    const reader = button('Scan sign-in QR', scan)
+    reader.classList.add('cs-btn-primary')
+    reader.prepend(iconEl(document, 'qr-code'))
+    const code = button('Enter a code', () => enterCode())
+    code.prepend(iconEl(document, 'keyboard'))
+    show('Sign in to Scan', text('On another screen, open ' + location.host + ' and choose “Sign in another device”.'), reader, code, phone())
+    warn(error)
+  }
+
+  function warn(error?: string): void {
+    if (!error) return
+    const warning = text(error)
+    warning.setAttribute('role', 'alert')
+    body.prepend(warning)
+  }
+
+  function phone(): HTMLButtonElement {
+    const choice = button('Use my phone', () => {
+      if (!options.portal) return join({ mode: 'server' })
+      show('Use my phone', text('Choose where to approve this sign-in.'),
+        button('Scan server', () => join({ mode: 'server' })),
+        button('CI-Portal', () => join({ mode: 'portal' })), back())
+    })
+    choice.prepend(iconEl(document, 'smartphone'))
+    return choice
+  }
+
+  function enterCode(error?: string): void {
+    stop()
     const form = document.createElement('form')
     form.className = 'cs-server-form'
     const label = document.createElement('label')
@@ -109,16 +146,8 @@ export function openBrowserPair(options: BrowserPairOptions): void {
       input.value = ''
       join({ invite })
     })
-    const heading = document.createElement('h3')
-    heading.textContent = 'Approve with your phone'
-    const server = button('Scan server', () => join({ mode: 'server' }))
-    show(...choices, form, heading, server)
-    if (options.portal) body.append(button('CI-Portal', () => join({ mode: 'portal' })))
-    if (error) {
-      const warning = text(error)
-      warning.setAttribute('role', 'alert')
-      body.prepend(warning)
-    }
+    show('Sign in with a code', text('Use the eight letters beside the QR code on ' + location.host + '.'), form, camera ? back() : phone())
+    warn(error)
   }
 
   function scan(): void {
@@ -128,7 +157,7 @@ export function openBrowserPair(options: BrowserPairOptions): void {
     video.muted = true
     video.playsInline = true
     video.setAttribute('aria-label', 'Sign-in QR scanner')
-    show(text('Point the camera at the QR code for ' + location.host + '.'), video, button('Use a code instead', () => choose()))
+    show('Scan the QR code', text('Point the camera at the code on ' + location.host + '.'), video, button('Use a code instead', () => enterCode()))
     document.addEventListener('visibilitychange', () => { if (document.hidden) choose() }, { signal })
     void readCamera(video, signal, value => {
       if (signal.aborted || !dialog.open) return
@@ -136,7 +165,7 @@ export function openBrowserPair(options: BrowserPairOptions): void {
       if (!entry) return choose('Use a sign-in QR code from ' + location.host + '.')
       join({ invite: entry.invite })
     }).catch(() => {
-      if (!signal.aborted && dialog.open) choose('Camera unavailable. Enter a code or approve with your phone.')
+      if (!signal.aborted && dialog.open) enterCode('Camera unavailable. Try a code instead.')
     })
   }
 
@@ -144,7 +173,7 @@ export function openBrowserPair(options: BrowserPairOptions): void {
     const signal = start()
     const status = text('Connecting to Scan…')
     status.setAttribute('role', 'status')
-    show(status, cancel())
+    show('Signing in', status, cancel())
     void signInBrowser(request, options, signal, view => drawChallenge(view, signal)).then(() => {
       if (!signal.aborted && dialog.open) location.reload()
     }).catch(error => {
@@ -172,9 +201,9 @@ export function openBrowserPair(options: BrowserPairOptions): void {
       qr.innerHTML = qrCodeSvg(view.approval.url, { size: 240, label: label + ' approval QR code' })
       const fallback = text(label + ' · ' + view.approval.url.split('?')[0])
       fallback.className = 'cs-browser-address'
-      show(text('Scan with your phone. Approve only if the letters match.'), qr, code, fallback, remaining, cancel())
+      show('Approve on your phone', text('Scan with your phone. Approve only if the letters match.'), qr, code, fallback, remaining, cancel())
     } else {
-      show(text('Compare these digits on the other screen. Approve only if they match.'), code, remaining, cancel())
+      show('Check the numbers', text('Approve on the other screen only if these numbers match.'), code, remaining, cancel())
     }
   }
 

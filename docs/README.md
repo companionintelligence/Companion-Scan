@@ -75,6 +75,7 @@
 | [Camera exchange](product/RECONSTRUCTION_INTERCHANGE.md) · [Local splat inspection](product/SPLAT_INSPECTION.md) | Convert calibrated captures, check depth and inspect Gaussian centres without editing a Place. |
 | [Capture integrations](product/CAPTURE_ENGINE_INTEGRATIONS.md) · [Spatial tool review](product/SPATIAL_TOOL_REVIEW.md) | Implemented inspection paths and proposed integrations. |
 | [Station handoff pilot](product/SCENE_COACH.md) · [EducationXR comparison](product/EDUCATIONXR_COMPARISON.md) | Open-book exercise, evaluation results and proposed training workflows. |
+| [Scan interface standard](product/SCAN_INTERFACE.md) | Portal colours, wrist and phone layout, editor controls and sign-in checks. |
 | [product/SCANNER_REHEARSALS.md](product/SCANNER_REHEARSALS.md) | 22 conversations, automation and review criteria for the camera and editor. |
 | [product/SCAN_A_ROOM.md](product/SCAN_A_ROOM.md) | Scan a room from QR sign-in through phone, Quest or browser capture, verify floor marks, and compare walks in the editor. |
 | [product/PLACE_SCAN_DESIGN.md](product/PLACE_SCAN_DESIGN.md) | **Current product contract** — Place/Area/Scan/Layer/Thing vocabulary, capture and upload flows, alignment, processing, sharing, GIS, and migration rules. |
