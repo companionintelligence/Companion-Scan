@@ -33,6 +33,7 @@ import * as THREE from 'three'
 import { paintGlass, paintKey, paintWell, ALERT_INK } from './xr-panel-glass.ts'
 import { drawWalk, readWalk, walkLabels } from './xr-walk-hud.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
+import { LUCIDE_STROKE, type LucideName } from '../ui/icons.ts'
 import {
   buttonAt,
   cameraLine,
@@ -967,7 +968,8 @@ export class XrSessionPanel {
       const fill = finish && (hot || ready)
       const primary = fill || button.action === 'chat' || button.action === 'chat-send'
       paintKey(ctx, button, hot, { primary, outline: finish && !fill ? '#c5e8dc' : undefined })
-      ctx.fillStyle = primary ? '#042622' : enabled ? '#ffffff' : 'rgba(255, 255, 255, 0.5)'
+      // Disabled primary keys use the same dark face as other disabled keys.
+      ctx.fillStyle = !enabled ? '#a3babf' : primary ? '#041620' : '#f3faf7'
       ctx.font = `600 ${button.w >= 300 ? 38 : 32}px Manrope, system-ui, sans-serif`
       ctx.textBaseline = 'middle'
       ctx.textAlign = 'center'
@@ -979,7 +981,7 @@ export class XrSessionPanel {
         while (chars.length && ctx.measureText(chars.join('') + suffix).width > button.w - 20) chars.pop()
         label = chars.join('') + suffix
       }
-      ctx.fillText(label, button.x + button.w / 2, button.y + button.h / 2, button.w - 20)
+      paintKeyLabel(ctx, button, label)
       ctx.textAlign = 'start'
       ctx.textBaseline = 'top'
     }
@@ -1002,6 +1004,51 @@ export class XrSessionPanel {
       tags: this.tagsPlaced.map((t) => ({ ...t, worldPos: { ...t.worldPos } })),
       aim: this.aim ? { ...this.aim.point } : null,
     }
+  }
+}
+
+// Reuse the phone's Lucide shapes. Convert only these static path/circle
+// glyphs once, never process user labels or load image data into the panel.
+const KEY_ICONS: Partial<Record<PanelAction, LucideName>> = {
+  more: 'ellipsis', back: 'chevron-left', things: 'box', ask: 'message-circle-question',
+  'tag-sync': 'map-pin', 'finish-scan': 'check', capture: 'camera', 'chat-send': 'send',
+}
+const glyphs = new Map<LucideName, Path2D>()
+
+function keyGlyph(doc: Document, name: LucideName): Path2D {
+  const cached = glyphs.get(name)
+  if (cached) return cached
+  const glyph = new Path2D()
+  for (const node of iconEl(doc, name).children) {
+    if (node.localName === 'path') glyph.addPath(new Path2D(node.getAttribute('d')!))
+    if (node.localName === 'circle') {
+      const x = Number(node.getAttribute('cx')), y = Number(node.getAttribute('cy')), r = Number(node.getAttribute('r'))
+      glyph.moveTo(x + r, y)
+      glyph.arc(x, y, r, 0, Math.PI * 2)
+    }
+  }
+  glyphs.set(name, glyph)
+  return glyph
+}
+
+function paintKeyLabel(ctx: CanvasRenderingContext2D, button: PanelButton, label: string): void {
+  const x = button.x + button.w / 2, y = button.y + button.h / 2
+  const name = KEY_ICONS[button.action]
+  const size = 36, space = size + 10
+  // Keep labels at their existing size. In tighter rows, drop just the icon.
+  const width = name && ctx.measureText(label).width
+  if (name && width && width + space <= button.w - 24) {
+    ctx.save()
+    ctx.translate(x - (width + space) / 2, y - size / 2)
+    ctx.scale(size / 24, size / 24)
+    ctx.strokeStyle = ctx.fillStyle
+    ctx.lineWidth = LUCIDE_STROKE
+    ctx.lineJoin = ctx.lineCap = 'round'
+    ctx.stroke(keyGlyph(ctx.canvas.ownerDocument, name))
+    ctx.restore()
+    ctx.fillText(label, x + space / 2, y)
+  } else {
+    ctx.fillText(label, x, y, button.w - 20)
   }
 }
 

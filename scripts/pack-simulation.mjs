@@ -5,6 +5,7 @@ import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import assert from 'node:assert/strict'
+import { reviewAnchors } from './review-simulation-anchors.mjs'
 
 const [, , lab, panos, out = 'public/simulation'] = process.argv
 assert(lab && panos, 'node scripts/pack-simulation.mjs WALK_DIRECTORY PANORAMA_DIRECTORY [OUTPUT]')
@@ -76,6 +77,7 @@ for (const [slug, title] of catalog) {
     exrSha256:input.source.sha256,gridSha256:digest(grid),textureSha256:digest(readFileSync(image)),objects,projection})
   console.log(name,objects.length)
 }
+reviewAnchors(result, out)
 const json = JSON.stringify(result,null,2)+'\n'
 writeFileSync(join(out,'environments.json'),json)
 console.log('Manifest SHA-256',digest(json))

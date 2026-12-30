@@ -1,6 +1,7 @@
 /** Private, read-only view of one verified Companion subject on the Scan host.
  * Re-resolve ownership on each operation. Neither a scan alias nor a session
  * filename supplied by an assistant can grant access or become a path. */
+import { cameraBinding, cameraBundle, lens, snapshot, withRenderSlot, type Lens } from './splat_camera.ts'
 import { createHash } from 'node:crypto'
 import { constants, lstat, open, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -25,6 +26,7 @@ export interface AccountScanSummary {
   hasPlan: boolean
   partial: boolean
   frames: number[]
+  hasSplatViews?: true
 }
 export interface AccountObservation {
   id: string
@@ -55,6 +57,7 @@ export interface AccountSourceOptions {
   /** Never supplied by MCP arguments. The bridge verifies the current account. */
   sub: string
   photos?: boolean
+  splats?: boolean
   /** Optional operator-provided byte pins, never a source of account authority. */
   reviews?: AccountReviews
   scanIsBeingDeleted?: (filename: string, glb: boolean) => boolean
@@ -384,7 +387,38 @@ export function createAccountSource(options: AccountSourceOptions) {
     const planPath = join(scansDir, base + '.floor-plan.json')
     const plan = await jsonFile(planPath, undefined, !!pin)
     const { types, objects, floor, unaligned, selected, reviewEpoch } = project(meta, plan?.data)
+    // An optional, operator-registered model belongs to this exact owner, session
+    // and scan. Uploaded JSON fields never choose the model or the file path.
+    const bundlePath =
+      dir && linked && reverse && owner?.sub === sub && glb && options.splats && reviewMode !== 'peer'
+        ? join(dir, 'mcp-cameras.json')
+        : null
+    const descriptor = bundlePath ? await jsonFile(bundlePath, 65536) : null
+    const parsed = descriptor && cameraBundle.safeParse(descriptor.data)
+    const bundle =
+      parsed?.success &&
+      parsed.data.sessionId === id &&
+      parsed.data.binding === cameraBinding(sub, filename, parsed.data.sessionId) &&
+      parsed.data.scanId === scanIdFor(filename) &&
+      parsed.data.simulated === (meta.simulated === true)
+        ? parsed.data
+        : null
+    const modelPath = bundle && dir ? join(dir, 'mcp-splat.ply') : null
+    const modelStamp = modelPath ? await stamp(modelPath) : null
+    async function modelCurrent() {
+      return !!(
+        bundle &&
+        bundlePath &&
+        descriptor &&
+        modelStamp &&
+        modelPath &&
+        (await current()) &&
+        (await stamp(bundlePath)) === descriptor.version &&
+        (await stamp(modelPath)) === modelStamp
+      )
+    }
     const summary: AccountScanSummary = {
+      ...(modelStamp ? { hasSplatViews: true as const } : {}),
       scan,
       ...(name ? { name } : {}),
       uploadedAt,
@@ -428,7 +462,18 @@ export function createAccountSource(options: AccountSourceOptions) {
         (await current())
       )
     }
-    return { summary, walk, dir: linked ? dir : null, current, pinned, reviewCurrent }
+    return {
+      summary,
+      walk,
+      dir: linked ? dir : null,
+      current,
+      pinned,
+      reviewCurrent,
+      bundle,
+      modelPath,
+      modelStamp,
+      modelCurrent,
+    }
   }
 
   async function find(scan: string, includeReview = false) {
@@ -510,5 +555,32 @@ export function createAccountSource(options: AccountSourceOptions) {
     const data = await jpeg(file).catch(() => null)
     return data && (await result.current()) ? data : null
   }
-  return { list, get, photo }
+  async function cameras(scan: string) {
+    if (!options.splats) return null
+    const result = await find(scan)
+    if (!result?.bundle || !(await result.modelCurrent())) return null
+    return {
+      simulated: result.bundle.simulated,
+      cameras: result.bundle.cameras.map(({ frame, description }) => ({ frame, description })),
+    }
+  }
+  async function render(scan: string, view: Lens) {
+    if (!options.splats || !lens.safeParse(view).success) return null
+    const result = await find(scan)
+    if (!result?.bundle || !result.modelPath || !result.bundle.cameras.some((c) => c.frame === view.frame)) return null
+    const { modelPath, bundle } = result
+    return withRenderSlot(async () => {
+      if (!(await result.modelCurrent())) return null
+      const file = await read(modelPath, 128 * 1024 * 1024).catch(() => null)
+      if (
+        !file ||
+        file.version !== result.modelStamp ||
+        createHash('sha256').update(file.bytes).digest('hex') !== bundle.sha256
+      )
+        return null
+      const image = await snapshot({ bytes: file.bytes, bundle, view })
+      return image && (await result.modelCurrent()) ? { ...image, simulated: bundle.simulated } : null
+    })
+  }
+  return { list, get, photo, cameras, render }
 }

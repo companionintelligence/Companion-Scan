@@ -101,10 +101,10 @@ internal class PinchIdentify {
         return when (val entry = entries[id] ?: return null) {
             Entry.OnMenu -> ObjectCard(id, "Identify it?", "Answer on the menu in front of you.")
             is Entry.Looking -> ObjectCard(id, "Identifying…", "Keep looking at it, with your hands off to the side.",
-                "A picture of it goes to ${entry.host}; its vision model may be on another computer")
-            is Entry.Asking -> ObjectCard(id, "Identifying…", "A picture of it was sent.",
+                if (entry.host == LOCAL) "On this headset" else "A picture of it goes to ${entry.host}; its vision model may be on another computer")
+            is Entry.Asking -> if (entry.host == LOCAL) ObjectCard(id, "Identifying…", "On this headset") else ObjectCard(id, "Identifying…", "A picture of it was sent.",
                 "To ${entry.host}; its vision model may be on another computer")
-            is Entry.Named -> ObjectCard(id, entry.name, entry.fact, "From your Scan server, ${entry.host}")
+            is Entry.Named -> ObjectCard(id, entry.name, entry.fact, if (entry.host == LOCAL) "Local suggestion · check the name" else "From your Scan server, ${entry.host}")
             is Entry.Failed -> ObjectCard(id, "Not identified", entry.message,
                 entry.receivedBy?.let { "Your Scan server, $it, got the picture." })
         }
@@ -120,6 +120,7 @@ internal class PinchIdentify {
     }
 
     companion object {
+        const val LOCAL = "<device>"
         /** How much longer than its crop request's wait a request with no picture ends, so that the crop speaks first. */
         private const val PICTURE_GRACE_MS = 3_000L
 

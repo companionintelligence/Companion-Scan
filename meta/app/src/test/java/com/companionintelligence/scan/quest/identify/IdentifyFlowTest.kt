@@ -31,6 +31,12 @@ class IdentifyFlowTest {
     }
 
     private class FakeHeadset(var owner: SentAs?) : IdentifyFlow.Headset {
+        override var local = false
+        var callback: ((String?) -> Unit)? = null
+        override fun nameHere(jpeg: ByteArray, done: (String?) -> Unit): () -> Unit {
+            callback = done
+            return { callback = null }
+        }
         override var identifyOn = true
         override var capturing = true
         override var page = Page.MAIN
@@ -78,6 +84,29 @@ class IdentifyFlowTest {
     private val flow = IdentifyFlow(headset, consent)
 
     private fun allow() = consent.grant(walk.server, walk.account)
+
+    @Test
+    fun localAndHybridDoNotFallThroughToApprovedServer() {
+        allow()
+        headset.local = true
+        flow.pinched(3, "cup")
+        headset.crops.last().finish(CropResult.Picture(byteArrayOf(1)))
+        headset.run()
+        headset.callback!!("mug")
+        headset.run()
+        assertEquals("mug", flow.names[3L])
+        headset.owner = null
+        flow.pinched(4, "chair")
+        headset.crops.last().finish(CropResult.Picture(byteArrayOf(2)))
+        headset.run()
+        val late = headset.callback!!
+        flow.reset()
+        late("stool")
+        headset.run()
+        assertTrue(flow.names.isEmpty())
+        assertTrue(headset.sends.isEmpty())
+        assertNull(flow.askingServer)
+    }
 
     @Test
     fun nothingIsAskedForOrSentWithoutAYes() {

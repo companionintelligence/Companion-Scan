@@ -53,6 +53,7 @@ async function consent(page: Page, retry: boolean) {
       scansDir: '/unused',
       loopback: 'http://127.0.0.1:18080',
       enablePhotos: false,
+      enableSplats: true,
       fetchFn: async (_input, init) => {
         if (new Headers(init?.headers).get('cookie') !== 'cs_session=test') return new Response(null, { status: 401 })
         return Response.json({ via: 'session', sub: 'owner', email: 'owner@example.test' })
@@ -107,6 +108,10 @@ async function consent(page: Page, retry: boolean) {
       expect(await page.context().cookies(origin)).toHaveLength(0)
       return
     }
+    const camera = page.getByRole('checkbox', { name: /Allow 3D camera views on request/ })
+    await expect(camera).not.toBeChecked()
+    await camera.check()
+    await expect(camera).toBeChecked()
     await page.getByRole('button', { name: 'Connect library' }).click()
     await expect(page.locator('body')).toHaveText('Approved browser')
     expect(steps).toEqual([

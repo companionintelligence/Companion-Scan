@@ -1,5 +1,7 @@
 # Roadmap
 
+[Guided tours, media export and the Captures Studio comparison](product/CAPTURES_STUDIO.md) cover the editor prototype, operator handoff and remaining release checks.
+
 The first release goal is a walk someone can **save, reopen and question**. A second walk should make the room easier to understand without risking either original. The next decisions depend on evidence from the scanner, server and editor.
 
 [System architecture](architecture.md) · [Screen gallery](images/screens/current/README.md) · [Simulator rehearsals](product/SCANNER_REHEARSALS.md) · [Hardware evidence](targets/README.md) · [Exploratory pilots](#later--exploratory)

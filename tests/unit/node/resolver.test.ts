@@ -64,6 +64,19 @@ const detection: RawDetection = {
   description: 'a chair',
 }
 
+test('resolveDetections: a mask can select a foreground pixel without changing the crop', async () => {
+  for (const [maskPoint, expected] of [
+    [[.43, .56], [.43, .56]], [[.9, .43], [.5, .5]], [[NaN, .46], [.5, .5]],
+  ] as Array<[[number, number], [number, number]]>) {
+    const provider = providerReturning(FINITE_HIT)
+    const hits: number[][] = []
+    provider.hitTest = (x, y) => { hits.push([x, y]); return FINITE_HIT }
+    const [obj] = await resolveDetections([{ ...detection, maskPoint }], 1000, { provider })
+    assert.deepEqual(hits[0], expected)
+    assert.deepEqual(obj.bbox, detection.bbox)
+  }
+})
+
 test('resolveDetections: a finite hitTest position resolves normally', async () => {
   const results = await resolveDetections([detection], 1000, {
     provider: providerReturning(FINITE_HIT),

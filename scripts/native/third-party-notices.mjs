@@ -62,7 +62,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { crc32, inflateRawSync } from 'node:zlib'
+import { crc32, gunzipSync, inflateRawSync } from 'node:zlib'
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
@@ -74,6 +74,8 @@ export const TEXTS_DIR = join(ROOT, 'scripts', 'native', 'licence-texts')
 /** Where each file in TEXTS_DIR was copied from. */
 export const SUPPLIED_TEXT_SOURCES = {
   'okhttp-publicsuffix-NOTICE.txt': 'com.squareup.okhttp3:okhttp:4.12.0 JAR, okhttp3/internal/publicsuffix/NOTICE',
+  'litert-2.5.0-THIRD_PARTY_NOTICE.txt.gz': 'THIRD_PARTY_NOTICE.txt in com.google.ai.edge.litert:litert-api:2.5.0 (contact addresses use [at])',
+  'litertlm-0.21.0-THIRD_PARTY_NOTICE.txt.gz': 'THIRD_PARTY_NOTICE.txt in com.google.ai.edge.litertlm:litertlm-android:0.21.0 (contact addresses use [at])',
   'onnxruntime-LICENSE.txt': 'https://github.com/microsoft/onnxruntime/blob/v1.21.1/LICENSE',
   'webview2-rs-LICENSE.txt': 'https://github.com/wravery/webview2-rs/blob/main/LICENSE',
   'Microsoft.Web.WebView2-LICENSE.txt': 'the licence of the Microsoft.Web.WebView2 1.0.3800.47 package, '
@@ -123,7 +125,8 @@ export const CRATE_TEXTS_FROM = { 'alloc-stdlib': 'alloc-no-stdlib' }
 
 /** A text from TEXTS_DIR, as the notices print it. */
 function suppliedText(file) {
-  return readFileSync(join(TEXTS_DIR, file), 'utf8').replace(/\r\n/g, '\n').trim()
+  const bytes = readFileSync(join(TEXTS_DIR, file))
+  return (file.endsWith('.gz') ? gunzipSync(bytes) : bytes).toString('utf8').replace(/\r\n/g, '\n').trim()
 }
 
 /** The note for a component whose texts come from SUPPLIED_TEXTS. */
@@ -345,6 +348,7 @@ function addIosRuntime(notices) {
 
 /** Capacitor's Android runtime, from mobile/package-lock.json, and every library in the APK, from the Gradle lockfile. */
 function addAndroid(notices) {
+  addQuestDetector(notices)
   const lock = readJson(join(ROOT, 'mobile', 'package-lock.json'))
   for (const name of ['@capacitor/android', '@capacitor/app', '@capacitor/browser', '@capacitor/share', '@capacitor/core']) {
     addMobilePackage(notices, lock, 'android', name)
@@ -404,15 +408,29 @@ export const ARCORE_NOTICE = [
 /**
  * The licence of each library the Android app's release build pins, by `group:artifact`, as each
  * library's POM declares it (and the LICENSE.txt the AndroidX AARs carry). All but ARCore are under
- * the Apache License 2.0, whose text each one gets (androidLicenceTexts); Cordova also has a NOTICE file
+ * the Apache License 2.0 or MIT, whose text each one gets (androidLicenceTexts); Cordova also has a NOTICE file
  * (`notice`), which section 4(d) of that licence asks to pass on. ARCore's AAR carries no licence file, so
  * its entry names Google's ARCore Additional Terms of Service, supplies their text (`text`, a file in
  * licence-texts/) and carries the disclosure Google asks an app that uses ARCore to make (`disclosure`).
  * A library that matches none stops the notices: check its licence, then add it here.
  */
+// The three LiteRT AARs have byte-identical THIRD_PARTY_NOTICE.txt. The LM AAR has its own.
+// Keep the notices compressed here so a web-only build needs no Gradle cache.
+const LOCAL_LICENCES = [
+  { match: /^com\.google\.ai\.edge\.litert:litert-(api|gpu|ynnpack)$/, licence: 'Apache-2.0', source: 'https://github.com/google-ai-edge/LiteRT', notice: 'litert-2.5.0-THIRD_PARTY_NOTICE.txt.gz' },
+  { match: /^com\.google\.ai\.edge\.litertlm:litertlm-android$/, licence: 'Apache-2.0', source: 'https://github.com/google-ai-edge/LiteRT-LM', notice: 'litertlm-0.21.0-THIRD_PARTY_NOTICE.txt.gz' },
+  { match: /^com\.google\.code\.gson:gson$/, licence: 'Apache-2.0', source: 'https://github.com/google/gson' },
+  { match: /^com\.google\.errorprone:error_prone_annotations$/, licence: 'Apache-2.0', source: 'https://github.com/google/error-prone' },
+  { match: /^com\.google\.guava:(failureaccess|guava)$/, licence: 'Apache-2.0', source: 'https://github.com/google/guava' },
+  { match: /^com\.google\.j2objc:j2objc-annotations$/, licence: 'Apache-2.0', source: 'https://github.com/google/j2objc' },
+  { match: /^org\.jetbrains\.kotlin:kotlin-reflect$/, licence: 'Apache-2.0', source: 'https://github.com/JetBrains/kotlin' },
+]
 export const ANDROID_LICENCES = [
   { match: /^com\.squareup\.okhttp3:okhttp$/, licence: 'Apache-2.0', source: 'https://square.github.io/okhttp/', notice: 'okhttp-publicsuffix-NOTICE.txt' },
   { match: /^com\.squareup\.okio:okio(?:-jvm)?$/, licence: 'Apache-2.0', source: 'https://github.com/square/okio/' },
+  ...LOCAL_LICENCES,
+  { match: /^com\.microsoft\.onnxruntime:onnxruntime-android$/, licence: 'MIT', source: 'https://github.com/microsoft/onnxruntime', text: 'onnxruntime-LICENSE.txt' },
+  { match: /^org\.jetbrains\.kotlinx:kotlinx-serialization-core(-jvm)?$/, licence: 'Apache-2.0', source: 'https://github.com/Kotlin/kotlinx.serialization' },
   { match: /^androidx\./, licence: 'Apache-2.0', source: 'https://developer.android.com/jetpack/androidx' },
   { match: /^org\.apache\.cordova:framework$/, licence: 'Apache-2.0', source: 'https://github.com/apache/cordova-android', notice: 'cordova-android-NOTICE.txt' },
   { match: /^org\.jetbrains\.kotlin:kotlin-stdlib/, licence: 'Apache-2.0', source: 'https://github.com/JetBrains/kotlin' },
@@ -660,6 +678,11 @@ export const META_SPATIAL_SDK_NOTICE = [
  * (questLicenceTexts). A `source` or `note` may be a function of the library, `{ group, artifact, version }`.
  */
 export const QUEST_LICENCES = [
+  ...LOCAL_LICENCES,
+  { match: /^androidx\./, licence: 'Apache-2.0', source: 'https://developer.android.com/jetpack/androidx' },
+  { match: /^com\.google\.guava:listenablefuture$/, licence: 'Apache-2.0', source: 'https://github.com/google/guava' },
+  { match: /^org\.jspecify:jspecify$/, licence: 'Apache-2.0', source: 'https://github.com/jspecify/jspecify' },
+  { match: /^org\.jetbrains\.kotlinx:kotlinx-coroutines-guava$/, licence: 'Apache-2.0', source: 'https://github.com/Kotlin/kotlinx.coroutines' },
   { match: /^com\.google\.zxing:core$/, licence: 'Apache-2.0', source: 'https://github.com/zxing/zxing' },
   {
     match: /^com\.meta\.spatial:meta-spatial-sdk(?:-isdk|-mruk|-physics|-splat|-toolkit|-vr)?$/,

@@ -52,8 +52,35 @@ async function setup(page: Page, options: {
 async function open(page: Page, path: string): Promise<void> {
   await page.goto(path)
   await page.getByRole('button', { name: START }).tap({ timeout: 20_000 })
-  await expect(page.getByRole('dialog', { name: START })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: /^Sign in (to Scan|with a code)$/ })).toBeVisible()
 }
+
+test('the narrow headset sign-in sheet fits and closes without starting XR or a login request', async ({ page }) => {
+  const calls = await setup(page, { xr: true })
+  await open(page, '/quest.html')
+  const dialog = page.getByRole('dialog')
+  const close = dialog.getByRole('button', { name: 'Close' })
+  await expect(close).toBeInViewport({ ratio: 1 })
+  await expect(dialog.getByRole('button', { name: 'Scan sign-in QR' })).toBeInViewport({ ratio: 1 })
+  expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+  await expect(dialog.getByRole('textbox')).toHaveCount(0)
+  await expect(dialog.getByRole('img')).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'CI-Portal' })).toHaveCount(0)
+  await page.screenshot({ path: test.info().outputPath('quest-sign-in.png') })
+  await dialog.getByRole('button', { name: 'Enter a code' }).tap()
+  await expect(dialog).toHaveAccessibleName('Sign in with a code')
+  await expect(dialog.getByLabel('Enter sign-in code')).toBeInViewport({ ratio: 1 })
+  await page.screenshot({ path: test.info().outputPath('quest-code.png') })
+  await dialog.getByRole('button', { name: 'Back' }).tap()
+  await dialog.getByRole('button', { name: 'Use my phone' }).tap()
+  await expect(dialog).toHaveAccessibleName('Use my phone')
+  await expect(dialog.getByRole('button', { name: 'CI-Portal' })).toBeVisible()
+  await close.tap()
+  await expect(dialog).toHaveCount(0)
+  await page.screenshot({ path: test.info().outputPath('quest-launch.png') })
+  await expect(page.locator('body')).not.toHaveAttribute('data-xr-request')
+  expect(calls).toEqual([])
+})
 
 async function camera(page: Page, wrong = false): Promise<void> {
   const origin = wrong ? 'https://other.example.invalid' : new URL(page.url()).origin
@@ -132,6 +159,7 @@ test('a camera refusal leaves manual codes available and cancel stops polling', 
   await page.getByRole('button', { name: 'Continue' }).tap()
   await expect(page.getByText('012345')).toBeVisible()
   await page.getByRole('button', { name: 'Cancel' }).tap()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect.poll(() => calls.map(c => c.action)).toEqual(['join', 'cancel'])
   expect(calls[0]?.body['invite']).toBe('ABCD-EFGH')
   expect(calls[1]?.body['deviceCode']).toBe(DEVICE)
@@ -143,6 +171,7 @@ for (const mode of ['server', 'portal'] as const) {
     const calls = await setup(page, { noCamera: true })
     await open(page, '/webxr.html')
     await expect(page.getByRole('button', { name: 'Scan sign-in QR' })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Use my phone' }).tap()
     const label = mode === 'portal' ? 'CI-Portal' : 'Scan server'
     await page.getByRole('button', { name: label, exact: true }).tap()
     await expect(page.getByRole('img', { name: label + ' approval QR code' })).toBeVisible()
@@ -176,8 +205,12 @@ for (const state of ['guest', 'off', 'signed in'] as const) {
   test('WebXR keeps automatic forwarding for ' + state + ' visits', async ({ page }) => {
     await setup(page, { xr: true, signedIn: state === 'signed in', off: state === 'off' })
     await page.goto('/webxr.html?mock=xr8&world=room' + (state === 'guest' ? '&token=guest' : ''))
-    await expect(page).toHaveURL(url => url.pathname === '/' && url.searchParams.get('ar') === 'webxr'
-      && url.searchParams.get('world') === 'room' && (state !== 'guest' || url.searchParams.get('token') === 'guest'))
+    // Wait for the scanner document before checking which account controls
+    // it mounted. The XR mock can take longer on a busy simulator host.
+    await page.waitForURL(url => url.pathname === '/' && url.searchParams.get('ar') === 'webxr'
+      && url.searchParams.get('world') === 'room' && (state !== 'guest' || url.searchParams.get('token') === 'guest'),
+      { waitUntil: 'domcontentloaded', timeout: 30_000 })
+    await expect(page.locator('body.page-scan')).toBeAttached()
     await expect(page.getByRole('button', { name: START })).toHaveCount(0)
   })
 }

@@ -103,7 +103,7 @@ class AppSettings(
     // must not turn an upgrade into a second onboarding flow or prompt for an account switch.
     internal fun offerPairingAtLaunch(): Boolean {
         if (prefs.getBoolean(KEY_WELCOME_DONE, false)) return false
-        val configured = serverAddress.isNotBlank() || recordLocalDataset ||
+        val configured = walkMode == WalkMode.LOCAL || serverAddress.isNotBlank() || recordLocalDataset ||
             listOf(KEY_SEALED_SESSION, KEY_SEALED_PORTAL, KEY_SEALED_PENDING, KEY_CONSENT,
                 OLD_TOKEN, OLD_PENDING_VERIFIER).any(prefs::contains)
         if (configured) finishWelcome()
@@ -122,6 +122,10 @@ class AppSettings(
     var serverAddress: String
         get() = prefs.getString(KEY_SERVER, "") ?: ""
         set(value) = prefs.edit().putString(KEY_SERVER, value).apply()
+
+    var walkMode: WalkMode
+        get() = WalkMode.read(prefs.getString("walkMode", null))
+        set(value) = prefs.edit().putString("walkMode", value.name).apply()
 
     var recordLocalDataset: Boolean
         get() = prefs.getBoolean(KEY_DATASET, false)

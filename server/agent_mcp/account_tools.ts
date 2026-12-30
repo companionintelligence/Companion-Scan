@@ -1,4 +1,5 @@
 /** A per-account read-only MCP catalogue. Only the source resolves identities, aliases and storage. */
+import { lens } from './splat_camera.ts'
 import { z } from 'zod'
 import type { AccountWalk, createAccountSource } from './account_source.ts'
 import { surfaceEvidence } from './evidence_geometry.ts'
@@ -153,7 +154,12 @@ function outlinePage(outlines: AccountWalk['outlines'], start: number) {
   return { outlines: outlines.slice(start, end), nextOutlineOffset: end < outlines.length ? end : null }
 }
 
-export function accountTools(source: ReturnType<typeof createAccountSource>, photos: boolean) {
+type Source = ReturnType<typeof createAccountSource>
+export function accountTools(
+  source: Pick<Source, 'list' | 'get' | 'photo'>,
+  photos: boolean,
+  camera?: Pick<Source, 'cameras' | 'render'>,
+) {
   const listing = tool(
     'list_scans',
     'Browse owned scans, including walks without plans. Filter by an exact detection label across all scans. total and withFloorPlan cover every matching scan. Use object_locations on scans with reviewedTypes for cross-visit landmarks. Follow nextOffset until null. Detection tags are incomplete.',
@@ -168,8 +174,17 @@ export function accountTools(source: ReturnType<typeof createAccountSource>, pho
       // inventory means fewer scans fit in this response.
       const scans = []
       let remaining = 44 * 1024
-      for (const { scan, name, uploadedAt, hasPlan, types, reviewedTypes, partial } of page.scans) {
-        const row = { scan, name, uploadedAt, hasPlan, types, reviewedTypes, partial }
+      for (const { scan, name, uploadedAt, hasPlan, types, reviewedTypes, partial, hasSplatViews } of page.scans) {
+        const row = {
+          scan,
+          name,
+          uploadedAt,
+          hasPlan,
+          types,
+          reviewedTypes,
+          partial,
+          ...(camera && hasSplatViews ? { hasSplatViews } : {}),
+        }
         remaining -= Buffer.byteLength(JSON.stringify(row)) + 1
         if (remaining < 0) break
         scans.push(row)
@@ -203,6 +218,7 @@ export function accountTools(source: ReturnType<typeof createAccountSource>, pho
           name: walk.name,
           uploadedAt: walk.uploadedAt,
           hasPlan: walk.hasPlan,
+          ...(camera && walk.hasSplatViews ? { hasSplatViews: true } : {}),
           types: walk.types,
           partial: walk.partial,
           ...unknownCount,
@@ -323,7 +339,57 @@ export function accountTools(source: ReturnType<typeof createAccountSource>, pho
       }
     },
   )
-  return [listing, inventory, locations, measure, floor, ...(photos ? [photo] : [])] as const
+  const cameras = tool(
+    'scene_cameras',
+    'Choose where to look in a 3D Gaussian splat. Use a scan with hasSplatViews. These are navigation hints. Call render_view to see the actual perspective.',
+    z.strictObject({ scan }),
+    async ({ scan }) => {
+      const catalog = await camera?.cameras(scan)
+      if (!catalog) return { error: 'Camera list unavailable for this scan.' }
+      return {
+        value: {
+          scan,
+          ...catalog,
+          controls:
+            'Pick frame, yaw (-30 to 30 degrees right), pitch (-20 to 20 degrees up), fov (45 to 80 horizontal degrees). Integers only.',
+        },
+      }
+    },
+  )
+  const render = tool(
+    'render_view',
+    'Inspect one new perspective of an owned 3D Gaussian splat. Choose a camera from scene_cameras and set angles relative to that pose. Select another frame for a different position. Returns an image, not a measurement.',
+    lens.extend({ scan }),
+    async ({ scan, ...view }) => {
+      const image = await camera?.render(scan, view)
+      if (!image || image.jpeg.length > 700000 || !image.jpeg.startsWith('/9j/'))
+        return { error: 'View unavailable. Check scene_cameras or try a different angle.' }
+      const { jpeg, simulated, width, height, gaussians, sha256 } = image
+      return {
+        value: {
+          scan,
+          ...view,
+          simulated,
+          width,
+          height,
+          gaussians,
+          sha256,
+          kind: 'Gaussian splat render',
+          note: 'Based on saved views. Occlusions, gaps and artifacts are possible. Do not infer exact distances, clearances or hidden details.',
+        },
+        jpeg,
+      }
+    },
+  )
+  return [
+    listing,
+    inventory,
+    locations,
+    measure,
+    floor,
+    ...(photos ? [photo] : []),
+    ...(camera ? [cameras, render] : []),
+  ] as const
 }
 
 export type AccountTools = ReturnType<typeof accountTools>

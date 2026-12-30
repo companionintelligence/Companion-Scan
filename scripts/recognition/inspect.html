@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scan · Recognition review</title>
+<style>
+*{box-sizing:border-box}body{font:16px/1.5 system-ui,sans-serif;color:#eef2f5;background:#101517;margin:0}
+main{max-width:1220px;margin:auto;padding:clamp(16px,3vw,44px)}header,nav,.line{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.line{justify-content:space-between}h1{font-size:clamp(24px,3vw,34px);letter-spacing:-.035em;line-height:1.2;margin:6px 0 20px}
+h2{font-size:19px;margin:0}small,.small,p,footer{font-size:14px;color:#b6c6cc}a{color:#98cdef}
+button,select{font:inherit;color:inherit;background:#1d272c;border:1px solid #3f4b50;border-radius:8px;padding:10px 13px;cursor:pointer;min-height:44px;max-width:100%}
+select{width:100%;margin-top:4px}header label{width:min(100%,360px)}nav label{flex:1}nav{align-items:end;margin:8px 0 16px}
+button:hover,button[aria-pressed=true]{background:#273941;border-color:#95bfcb}
+.stats{display:flex;gap:10px;margin:24px 0;flex-wrap:wrap}.stats div{border-top:1px solid #405155;padding-top:10px;flex:1}
+strong{font-size:clamp(23px,3vw,34px);font-weight:600;display:block;font-variant-numeric:tabular-nums}
+aside{padding:4px 0}.grid{display:grid;grid-template-columns:minmax(0,1fr) 302px;gap:24px}
+figure{margin:0;position:relative}img,svg{width:100%;display:block;border-radius:10px}svg{position:absolute;inset:0}
+figcaption{margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+#objects button{width:100%;display:flex;gap:6px;align-items:center;text-align:left;margin:7px 0;justify-content:space-between}
+#objects b{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}button[aria-pressed=true]{outline:1px solid #95bfcb}
+footer{border-top:1px solid #405155;margin-top:24px;padding-top:12px}input{accent-color:#84e9c6}#detail{min-height:4em}
+@media(max-width:780px){#gap{order:4;width:100%}.grid{grid-template-columns:1fr;gap:10px}header label{width:100%}.stats div{flex:1 0 44%}.stats{gap:8px;margin:16px 0}h1{margin-bottom:0}nav{gap:6px}nav label{min-width:0}nav button{padding:8px 12px}select{font-size:15px}}
+@media (pointer: coarse){input,select,textarea{font-size:16px}}
+</style>
+<main>
+<header><div><small>COMPANION &nbsp; / &nbsp; SCAN → MEMORY → COMPASS</small><h1>Recognition review</h1></div>
+<label><small>Detector and execution environment</small><select id="run"></select></label></header>
+<div id="stats" class="stats"></div>
+<nav><label><small>Environment</small><select id="scene"></select></label>
+<button type="button" id="gap" hidden>Check placement</button><button type="button" id="prev" aria-label="Previous environment">←</button><button type="button" id="next" aria-label="Next environment">→</button></nav>
+<div id="exception" hidden style="margin-bottom:20px">
+<div class="line"><h2 id="exceptionTitle"></h2><button type="button" id="closeGap">Back to overview</button></div>
+<p id="exceptionText"></p>
+<div style="border-radius:10px;overflow:hidden"><svg id="detailCrop" role="img" aria-label="Closer look at reference and detection" style="position:static;background:#233036;max-width:900px;aspect-ratio:2.4;margin:auto"></svg></div>
+</div>
+<div class="grid"><div><figure><img id="photo" alt=""><svg viewBox="0 0 960 720" aria-hidden="true" id="layer"></svg></figure>
+<figcaption class="small"><span>Dashed box and cross · Reviewed object<br>Solid box and dot · Detection and mask anchor</span>
+<label><input type="checkbox" id="all"> Show all proposed anchors</label></figcaption></div>
+<aside><div class="line"><h2 id="score"></h2><button type="button" id="reset">Show scene</button></div>
+<div id="objects"></div><p id="detail" aria-live="polite"></p><a class="small" id="source" target="_blank" rel="noopener">Poly Haven source ↗</a></aside></div>
+<footer>Each reviewed object can match one prediction with the same class and a box IoU of at least 0.50. Distance is measured at the Compass marker after glTF export and a simulated Memory grant. The green cutoff is 25 cm. Each environment has a single camera center and estimated depth. The reviewed set covers 55 selected objects, so additional proposals are ungraded. Android refers to the QA app on an emulator. Fusion, export and playback ran on the Mac. The fixed vocabularies were tuned on this pack. The heavier detector shares model families with the original labels.</footer>
+</main>
+<script>
+const {images,runs}=/*REPORT*/null
+const el=id=>document.getElementById(id)
+runs.forEach((r,i)=>el('run').add(new Option(r.title,i)))
+images.forEach((im,i)=>el('scene').add(new Option((i+1)+' / '+images.length+'  ·  '+im.title,i)))
+let selected=-1
+function node(tag,parent,text){
+ const child=document.createElement(tag)
+ child.textContent=text
+ parent.append(child)
+ return child
+}
+function shape(tag,attrs){
+ const s=document.createElementNS('http://www.w3.org/2000/svg',tag)
+ for(const [k,v] of Object.entries(attrs))s.setAttribute(k,v)
+ el('layer').append(s)
+}
+function box(b,color,dashed){
+ shape('rect',{x:b[0]*960,y:b[1]*720,width:(b[2]-b[0])*960,height:(b[3]-b[1])*720,
+   stroke:color,fill:'none','stroke-width':3,'stroke-dasharray':dashed?'8 6':'none'})
+}
+function exception(im,item){
+ const [x,y]=item.pixels.reference,[u,v]=item.pixels.prediction
+ const svg=el('detailCrop'), ns='http://www.w3.org/2000/svg'
+ const add=(tag,attrs)=>{
+   const n=document.createElementNS(ns,tag)
+   for(const [key,value] of Object.entries(attrs))n.setAttribute(key,value)
+   svg.append(n)
+   return n
+ }
+ const width=Math.max(290,Math.abs(u-x)+120,(Math.abs(v-y)+80)*2.4),height=width/2.4
+ const left=(u+x-width)/2,top=(y+v-height)/2
+ svg.setAttribute('viewBox',[left,top,width,height].join(' '))
+ svg.replaceChildren()
+ add('image',{href:'data:image/jpeg;base64,'+im.image,width:960,height:720})
+ function pinpoint(a,b,label,color,side){
+   const end=side<0?left+40:left+width-40
+   add('path',{d:'M'+a+' '+b+'L'+end+' '+b,stroke:color,'stroke-width':.7})
+   add('circle',{cx:a,cy:b,r:2.4,stroke:'#0d1718','stroke-width':1,fill:color})
+   add('rect',{x:end-30,y:b-6,width:60,height:12,rx:3,fill:'#101517'})
+   add('text',{x:end,y:b+2.2,fill:color,'text-anchor':'middle','font-size':6,'font-weight':600}).textContent=label
+ }
+ pinpoint(x,y,'Reference','#fff',x<=u?-1:1)
+ pinpoint(u,v,'Scan','#74ebc5',x<=u?1:-1)
+ const votes=sample=>Object.entries(sample).sort((a,b)=>b[1].length-a[1].length)
+   .slice(0,1).map(([label,views])=>label+' in '+views.length+' views')[0] || 'no mask'
+ el('exceptionTitle').textContent=im.title+' · '+item.label+' · '+item.errorM.toFixed(2)+' m apart'
+ el('exceptionText').textContent='At the reference point, the models found '+votes(item.maskViews.reference)+
+   '. At the Scan point, they found '+votes(item.maskViews.prediction)+'.'+(item.closestRepeatedMaskM===null?'':
+   ' The closest valid point supported by at least two views of the original class was '+(100*item.closestRepeatedMaskM).toFixed(1)+' cm from the reference.')
+ el('exception').hidden=false
+}
+function render(){
+ const i=+el('scene').value,im=images[i],run=runs[+el('run').value],row=run.scenes[i],t=run.totals
+ el('stats').replaceChildren()
+ el('exception').hidden=true
+ el('gap').hidden=!run.residuals.length
+ el('gap').onclick=()=>{
+   const miss=run.residuals[0],idx=run.scenes.findIndex(s=>s.name===miss.scene)
+   el('scene').value=idx
+   selected=images[idx].refs.findIndex(o=>o.pixel.join()===miss.pixels.reference.join())
+   render()
+ }
+ const audit=run.residuals.find(m=>m.scene===row.name && im.refs[selected]?.pixel.join()===m.pixels.reference.join())
+ if(audit)exception(im,audit)
+ for(const [n,title] of [[t.placed+' / 55','Within 25 cm'],[t.boxes+' / 55','Matched in 2D'],[t.within50+' / 55','Within 50 cm'],[t.tags,'Compass markers']]){
+   const item=node('div',el('stats'),'')
+   node('strong',item,n)
+   node('small',item,title)
+ }
+ el('score').textContent=row.placed+' / '+row.total+' placed'
+ el('photo').src='data:image/jpeg;base64,'+im.image
+ el('photo').alt=im.title+' full frame'
+ el('source').href=im.source
+ el('objects').replaceChildren()
+ el('layer').replaceChildren()
+ el('detail').textContent=row.tags+' markers in this scene. Select an object to isolate its position and check the match.'
+ if(el('all').checked)for(const p of row.proposals)shape('circle',{cx:p.pixel[0],cy:p.pixel[1],r:5,fill:'#a5c7ff',stroke:'black'})
+ im.refs.forEach((r,j)=>{
+   const find=m=>m.reference===r.objectId
+   const hit=row.matches.find(find),match=hit || row.detections.find(find)
+   const candidate=match && row.proposals.find(p=>p.objectId===match.objectId)
+   const color=hit?'#74ebc5':match?'#ffc067':'#ff9696'
+   const button=node('button',el('objects'),'')
+   node('span',button,(j+1)+' · '+r.label)
+   const distance=match?(100*match.errorM).toFixed(1)+' cm':'Missed'
+   node('b',button,distance).style.color=color
+   button.setAttribute('aria-pressed',j===selected)
+   button.onclick=()=>{selected=j===selected?-1:j;render();el('objects').children[j].focus({preventScroll:true})}
+   if(selected>=0 && j!==selected)return
+   const [x,y]=r.pixel
+   box(r.bbox,color,true)
+   shape('path',{d:'M'+(x-9)+' '+y+'h18M'+x+' '+(y-9)+'v18',stroke:'white','stroke-width':4})
+   if(match){
+     const [u,v]=candidate.pixel
+     box(candidate.bbox,color,false)
+     shape('line',{x1:x,x2:u,y1:y,y2:v,stroke:color,'stroke-width':3})
+     shape('circle',{cx:u,cy:v,r:6,fill:color,stroke:'#101517','stroke-width':2})
+   }
+   const tx=Math.max(18,Math.min(942,960*r.bbox[0])),ty=Math.max(18,720*r.bbox[1]-16)
+   shape('circle',{cx:tx,cy:ty,r:15,fill:color,stroke:'#101517'})
+   shape('text',{x:tx,y:ty+7,'text-anchor':'middle','font-size':20,'font-weight':700,fill:'#101517'})
+   el('layer').lastChild.textContent=j+1
+   if(j===selected){
+     let detail='No one-to-one match passed the label and overlap checks.'
+     if(match){
+       const evidence=candidate.recognition
+       detail='Box IoU '+match.iou.toFixed(2)+' · '+candidate.views.length+' mask views · '+distance+' from the reviewed position.'
+       if(evidence?.labelSource==='android-onnx')detail+=' Android changed '+evidence.initialLabel+' to '+candidate.label+'.'
+       if(evidence?.labelSource==='siglip2')detail+=' SigLIP 2 changed '+evidence.initialLabel+' to '+candidate.label+'.'
+       if(evidence?.anchor==='visible-facade')detail+=' The marker avoids foreground trees, cars and fences.'
+     }
+     el('detail').textContent=detail
+   }
+ })
+}
+function change(delta=0){selected=-1;el('scene').value=(+el('scene').value+delta+images.length)%images.length;render()}
+el('prev').onclick=()=>change(-1)
+el('next').onclick=()=>change(1)
+el('reset').onclick=()=>change()
+el('closeGap').onclick=()=>change()
+el('scene').onchange=()=>change()
+el('run').onchange=render
+el('all').onchange=render
+render()
+</script></html>

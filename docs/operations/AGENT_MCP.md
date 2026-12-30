@@ -1,5 +1,7 @@
 # Ask an agent about a scanned Place
 
+See the [single-walk tour example](../product/CAPTURES_STUDIO.md#try-it-on-this-branch) for a spatial key and an editor preview on this branch.
+
 For the green orb in the scanner and editor, see [Ask Companion](SCENE_COMPANION.md). For an external assistant, choose how much of your saved work it should be able to read.
 
 ## Choose a connection

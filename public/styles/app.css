@@ -2594,6 +2594,9 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-settings .fp-row-value:has(+ .fp-row-trail) { margin-right: -6px; }
 .page-scan .fp-settings .fp-set-rows { display: flex; flex-direction: column; }
 .page-scan .fp-settings .fp-set-rows > * { flex-shrink: 0; }
+.page-scan .fp-set-mode .fp-set-rows { gap: 12px; }
+.page-scan .fp-set-mode .fp-list + .fp-list { margin-top: 8px; }
+.page-scan .fp-set-mode [role="status"] { align-self: center; }
 .page-scan .fp-settings .fp-set-title { margin-top: 12px; }
 .page-scan .fp-settings .fp-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .page-scan .fp-settings .fp-row-head > .fp-row-title { flex: 1 1 96px; min-width: 0; }
@@ -5020,12 +5023,32 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
 
 /* Browser sign-in before a headset session, including browsers with no camera access. */
 #xr-account { margin-bottom: 12px; }
-#xr-account .cs-pair { width: 100%; border-radius: 8px; font-size: 16px; min-height: 52px; }
+#xr-account .cs-pair { width: 100%; border-radius: 10px; font-size: 16px; min-height: 52px; }
+.cs-dialog.cs-pair-dialog {
+  width: min(428px, 100vw - 32px); border-radius: 18px; border-color: transparent;
+  background: #0c323c; color: #e8f2f4; box-shadow: var(--scan-fx-panel);
+  font: 500 16px/1.45 'Manrope', system-ui, sans-serif;
+}
+.cs-pair-dialog .cs-dialog-head { padding: 10px 12px 10px 20px; }
+.cs-pair-dialog .cs-dialog-head h2 { font-size: 19px; letter-spacing: -.02em; }
+.cs-pair-dialog .cs-dialog-body { padding: 16px 20px 20px; }
 .cs-browser-pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; font-size: 16px; }
 .cs-browser-pair [role="alert"] { color: #ffb4a9; }
-.cs-browser-pair .cs-btn { font-size: 16px; min-height: 48px; }
-.cs-browser-pair .cs-server-form input { user-select: text; -webkit-user-select: text; text-transform: uppercase; }
-.cs-browser-pair h3 { border-top: 1px solid var(--scan-sheet-edge, #1f4a55); margin-top: 4px; padding-top: 14px; font-size: 16px; }
+.cs-browser-pair .cs-btn {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  font-size: 16px; min-height: 50px; border-color: #446068; color: #e8f2f4;
+}
+.cs-browser-pair .cs-btn-primary { background-color: #c5e8dc; color: #041620; border-color: transparent; }
+#xr-account .cs-pair, .cs-browser-pair .cs-btn {
+  background-image: var(--scan-fx-sheen); box-shadow: var(--scan-fx-raised);
+}
+#xr-account .cs-pair:active, .cs-browser-pair .cs-btn:active {
+  background-image: none; box-shadow: var(--scan-fx-pressed);
+}
+.cs-browser-pair .cs-server-form input {
+  box-sizing: border-box; border-radius: 10px; min-height: 50px; box-shadow: var(--scan-fx-recess);
+  user-select: text; -webkit-user-select: text; text-transform: uppercase; letter-spacing: .12em;
+}
 .cs-browser-pair .cs-portal-code { text-align: center; }
 .cs-browser-address { font-size: 14px; line-height: 1.35; text-align: center; }
 .cs-browser-qr { width: min(240px, 100%, max(180px, 31dvh)); justify-self: center; }

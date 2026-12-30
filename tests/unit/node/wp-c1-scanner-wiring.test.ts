@@ -68,7 +68,7 @@ test('C1-13: the stream toggle ignores a tap during its own start or stop', () =
     main.indexOf('let streamToggleBusy = false'),
     main.indexOf('// ── 4b. Onboarding overlay'),
   )
-  const guard = handler.indexOf('if (streamToggleBusy || kfStreamer.isTransitioning) return')
+  const guard = handler.indexOf('if (streamToggleBusy || kfStreamer.isTransitioning || (appHasNoServer() && !kfStreamer.active)) return')
   assert.ok(guard > 0, 'a tap during a transition returns early')
   assert.ok(guard < handler.indexOf('if (kfStreamer.active)'), 'the guard comes before choosing stop or start')
   assert.match(handler, /\.finally\(settleStreamToggle\)/, 'the guard clears once the transition settles, success or failure')

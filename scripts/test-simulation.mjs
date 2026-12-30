@@ -12,7 +12,18 @@ import { chromium } from 'playwright'
 import { createServer as createViteServer } from 'vite'
 
 const { values } = parseArgs({ options: { server: { type: 'boolean' }, out: { type: 'string' } } })
-const environments = JSON.parse(await readFile('public/simulation/environments.json', 'utf8'))
+const catalog = JSON.parse(await readFile('public/simulation/environments.json', 'utf8'))
+const recognized = process.env.SCAN_RECOGNITION_SCENES
+const environments = recognized ? JSON.parse(await readFile(recognized, 'utf8')) : catalog
+if (recognized) {
+  assert.deepEqual(environments.map(e => e.name), catalog.map(e => e.name))
+  const knownIds = new Set(catalog.flatMap(e => e.objects.map(o => o.objectId)))
+  for (const [i, env] of environments.entries()) {
+    assert.equal(env.gridSha256, catalog[i].gridSha256)
+    assert.equal(env.yaw, catalog[i].yaw)
+    assert.ok(!env.projection && env.objects.every(o => !knownIds.has(o.objectId)))
+  }
+}
 assert.equal(environments.length, 15)
 assert.equal(new Set(environments.map(env => env.name)).size, environments.length)
 const html = await readFile('index.html', 'utf8')
@@ -81,6 +92,11 @@ function checkExport(env, glb, metadata) {
       assert.deepEqual(record.mask.pixel, obj.pixel)
       assert.deepEqual(record.mask.ray, obj.ray)
       assert.equal(record.mask.iou, obj.maskIoU)
+      if (obj.recognition) assert.deepEqual(record.recognition, obj.recognition)
+      if (obj.views) {
+        assert.deepEqual(record.mask.views, obj.views)
+        assert.equal(record.mask.iouBasis, 'projected-mask-consensus')
+      }
       assert.ok(Math.abs(record.mask.rangeM - obj.rangeM) < .002)
       assert.deepEqual(record.worldPos, record.captureObservations[0].worldPos)
     }
@@ -128,6 +144,7 @@ async function run(output) {
         console.error('Unexpected request', request.method(), url.pathname)
         return route.abort()
       }
+      if (recognized && url.pathname === '/simulation/environments.json') return route.fulfill({ json: environments })
       return route.continue()
     })
     await page.addInitScript(() => {

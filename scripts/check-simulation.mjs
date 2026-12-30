@@ -10,7 +10,7 @@ import { join } from 'node:path';
 const folder = fileURLToPath(new URL('../public/simulation/', import.meta.url));
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const manifest = readFileSync(join(folder, 'environments.json'), 'utf8').replace(/\r\n/g, '\n');
-assert.equal(sha(manifest), '2e105cfb47fd20ff0c0a38b52f86bf37b6333c1e2bfaf8a9582a0b5ca9bdbc87', 'The reviewed simulation baseline changed');
+assert.equal(sha(manifest), '239bb580565058b414e45dfddd77477d5be2a39ea9c21095ffd4a8260a00881e', 'The reviewed simulation baseline changed');
 const environments = JSON.parse(manifest);
 assert.equal(environments.length, 15);
 assert.equal(new Set(environments.map(e => e.name)).size, 15);

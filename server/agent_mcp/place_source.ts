@@ -26,6 +26,7 @@ import { readKeyframes } from '../splat/splat_train_dataset.ts'
 import { withDerivedAreas, withTextNames } from '../wp-a-projects.ts'
 import { scanTakesPartInThingMatching } from '../thing_match.ts'
 import { belongsToWorldProject, scanProjectId } from '../world/world_membership.ts'
+import { findGrant } from '../world/agent_grants.ts'
 import { photoSessionMatches } from '../photo_session.ts'
 import { receiptReader } from './capture_diagnostics.ts'
 import { readPhotoCandidates } from './spatial_candidates.ts'
@@ -325,9 +326,13 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
     return models
   }
 
+  // A legacy viewer link may still open this Place after its spatial grant is revoked.
+  const hasSpatialGrant = (world: WorldProject) =>
+    Array.isArray(world.members) && findGrant(world, deps.presentedTokens)?.agentScope === 'spatial'
+
   // Re-read the original world file without refreshing or rewriting the world.
   // Do this last to catch grant revocation and edits during image or geometry work.
-  async function observationsCurrent(world: WorldProject, inputs: readonly ScanInput[]) {
+  async function observationsCurrent(world: WorldProject, inputs: readonly ScanInput[], requireSpatialGrant = false) {
     for (const input of inputs) {
       const { scan } = input
       const original = retainedFiles.get(input)
@@ -355,6 +360,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
       JSON.stringify(fresh.sceneGraph) !== JSON.stringify(world.sceneGraph) ||
       JSON.stringify(fresh.things) !== JSON.stringify(world.things) ||
       JSON.stringify(fresh.thingObservations) !== JSON.stringify(world.thingObservations) || !await deps.canRead(fresh)) return false
+    if (requireSpatialGrant && !hasSpatialGrant(fresh)) return false
     const byId = new Map(fresh.scans.map(scan => [scan.scanId, scan]))
     return inputs.every(({ scan, frameCount, cameraPath }) => {
       const deleting = deps.beingDeleted?.(scan)
@@ -407,6 +413,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
     },
 
     observationsCurrent,
+    hasSpatialGrant,
 
     async palette(world, scanId) {
       const frames = await framesFor(world, scanId)

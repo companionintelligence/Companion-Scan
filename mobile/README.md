@@ -6,6 +6,8 @@ Capacitor 8 iOS and Android shell around the Scan web app in the repo root.
 
 [Scan a room](../docs/product/SCAN_A_ROOM.md#phone) shows the phone camera, map legend and floor guide. For two devices see [Scan the same room twice](../docs/paired-room.md). Check the [native camera cases](../tests/mock-native-ar.spec.ts) and [save and retry flow](../docs/testing/SCAN_CONTROLS.md#verify-the-saved-room) on each build.
 
+On Android, [choose Local, Hybrid or Server](../docs/testing/ANDROID_SCAN_MODES.md) in **Settings → Scan mode** before starting a walk.
+
 ## First walk
 
 | Account | Portrait camera | Find a tag |

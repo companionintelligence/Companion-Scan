@@ -226,9 +226,9 @@ test('source shape: MAIN7-1: every write that follows an analysis checks that it
   assert.ok(analysed > kept, 'inference is awaited after the record is kept')
 
   const routing = main.slice(docStart, analysed)
-  assert.match(routing, /const photoEngine = router.path[\s\S]*const photoProfile = captureProfile[\s\S]*await capture.capture\(/)
+  assert.match(routing, /const photoEngine = nativeDetection\(photoMode\) \? 'nanodet' : router.path[\s\S]*const photoProfile = captureProfile[\s\S]*await capture.capture\(/)
   assert.match(routing, /store.putCapture\(\{[^}]*engine: photoEngine \}\)/)
-  assert.match(routing, /if \(!sameWalk\(\) \|\| router.path !== photoEngine\) throw/)
+  assert.match(routing, /if \(!sameWalk\(\)\) throw[^\n]*\n\s+if \(photoEngine === 'nanodet'\) \{[^}]*return detections\s*\}\s*if \(router.path !== photoEngine\) throw/, 'both engines need the same walk, and the server path needs its engine too')
   assert.match(main.slice(analysed), /if \(!sameWalk\(\) \|\| router.path !== photoEngine\) throw error\s*return router.infer\(blob, photoProfile\)/)
 
   // The untracked branch awaits the frame write, then marks the record. Guarded there too.
