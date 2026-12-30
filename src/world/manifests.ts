@@ -672,6 +672,8 @@ export interface SplatTrainManifest extends PipelineManifestBase {
   poseCoverage?: SplatPoseCoverage
   /** Present when frames were left out: how many carry a pose from another stretch of tracking than the set's. */
   otherEpochFrames?: number
+  /** Set when the splat started from the phone's own depth (server/layers/depth_seed.ts): the points, and the keyframes they are from. */
+  depthSeed?: { points: number; keyframes: number }
   /** Present when the run was asked for the pose-refine job's poses (server/colmap/pose_refine.ts). */
   refinedPoses?: RefinedPoseUse
   /** Present when the run was asked to hold frames out (`evalHoldout`) and its trainer scored them. */

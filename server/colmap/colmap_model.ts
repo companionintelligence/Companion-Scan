@@ -442,7 +442,7 @@ export function rotationToQuat(R: number[][]): [number, number, number, number] 
  * (Brush's PLY importer treats a plain coloured cloud as SfM init), so the
  * COLMAP cloud drops into the same slot LingBot-Map's cloud occupies.
  */
-export function pointsToPly(points: ColmapPoint3D[]): Uint8Array<ArrayBuffer> {
+export function pointsToPly(points: readonly (Pick<ColmapPoint3D, 'xyz' | 'rgb'> & Partial<ColmapPoint3D>)[]): Uint8Array<ArrayBuffer> {
   const header =
     'ply\n' +
     'format binary_little_endian 1.0\n' +

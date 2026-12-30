@@ -18,7 +18,7 @@ import { intrinsicsFromProjection, intrinsicsProblem } from '../../../src/ar/fid
 import type { ARProvider, CaptureRequest, RawDepth, RawFrame } from '../../../src/ar/provider.ts'
 import type { NativeFrame } from '../../../src/ar/native-bridge.ts'
 import { deflateDepth, depthToMillimetreBytes, encodeKeyframeDepth } from '../../../src/capture/keyframe-depth.ts'
-import { KEYFRAME_DEPTH_ENABLED } from '../../../src/capture/keyframe-depth-feature.ts'
+import { KEYFRAME_DEPTH_ENABLED, keyframeDepthWanted } from '../../../src/capture/keyframe-depth-feature.ts'
 import { KeyframeStreamer, type KeyframeStreamerOptions, type StreamerStatus } from '../../../src/capture/keyframes.ts'
 import type { KeyframeDepthMeta } from '../../../src/shared/keyframe-depth.ts'
 import { inflateDepth } from '../../../server/keyframe_depth.ts'
@@ -179,6 +179,14 @@ test('depth is off by default: a device that has it starts without it, and no ca
   const frame = await provider.captureFrame(1000, { depth: true })
   assert.deepEqual(plugin.captureOptions, [{ depth: false }])
   assert.equal('depth' in frame, false)
+})
+
+test('a build that sends depth sends an iPhone\'s and not ARCore\'s, unless a session is asked for it by name', () => {
+  assert.equal(keyframeDepthWanted(undefined, 'arkit', true), true)
+  assert.equal(keyframeDepthWanted(undefined, 'arcore', true), false, 'the server can place none of it')
+  assert.equal(keyframeDepthWanted(undefined, 'arkit', false), false)
+  assert.equal(keyframeDepthWanted(true, 'arcore', false), true)
+  assert.equal(keyframeDepthWanted(false, 'arkit', true), false)
 })
 
 test('turned on, the session starts with depth and one captureFrame returns the JPEG and its depth together', async () => {
