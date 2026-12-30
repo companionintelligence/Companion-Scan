@@ -82,7 +82,7 @@ test('source shape: a stream tap is ignored while the streamer is transitioning,
   // More's Photos for 3D switch (#stream-btn) and the Sending sheet both go through toggleStream.
   const start = main.indexOf('function toggleStream(): void {')
   const handler = main.slice(start, main.indexOf('\n  }\n', start))
-  assert.match(handler, /if \(streamToggleBusy \|\| kfStreamer\.isTransitioning\) return/, 'a transition started from anywhere else also ignores the tap')
+  assert.match(handler, /if \(streamToggleBusy \|\| kfStreamer\.isTransitioning \|\| \(appHasNoServer\(\) && !kfStreamer\.active\)\) return/, 'a transition started from anywhere else also ignores the tap')
   assert.match(read('src/capture/keyframes.ts'), /get isTransitioning\(\): boolean/, 'the streamer exposes the getter the handler reads')
   assert.match(handler, /let transitionStarted = false\n\s+try \{/)
   assert.match(handler, /\} finally \{\n\s+if \(!transitionStarted\) settleStreamToggle\(\)\n\s+\}/, 'the flag is cleared on a throw, and left to the transition otherwise')
