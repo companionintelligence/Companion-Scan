@@ -1,7 +1,7 @@
 // Verify that only holes in the six first-pass return views could change.
 // node tests/support/check-return-support.mjs CEILING_STEP_INPUTS RETURN_SUPPORT_INPUTS
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { readFrame } from './select-return-views.mjs'
 import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -12,21 +12,6 @@ assert(rooms.length)
 assert.deepEqual((await readdir(trial)).sort(), rooms)
 const report = {}
 
-async function readFrame(dir, index, row) {
-  const name = 'kf-' + String(index).padStart(5, '0')
-  assert.equal(row.index, index)
-  assert.equal(row.file, name + '.jpg')
-  assert.equal(row.depth.file, name + '.depth')
-  assert.equal(row.depth.type, 'uint16le')
-  const photo = await readFile(join(dir, row.file))
-  const depth = await readFile(join(dir, row.depth.file))
-  assert.equal(photo.length, row.bytes)
-  assert.equal(depth.length, 2 * row.depth.width * row.depth.height)
-  assert.equal(createHash('sha256').update(photo).digest('hex'), row.sha256)
-  assert.equal(createHash('sha256').update(depth).digest('hex'), row.depthSha256)
-  return depth
-}
-
 for (const room of rooms) {
   let added = 0, retained = 0
   for (const pass of ['first', 'second', 'holdout']) {
@@ -36,8 +21,8 @@ for (const room of rooms) {
     assert.equal(left.length, pass === 'holdout' ? 18 : 48)
     assert.equal(right.length, left.length)
     for (let i = 0; i < left.length; i++) {
-      const a = await readFrame(dirs[0], i, left[i])
-      const b = await readFrame(dirs[1], i, right[i])
+      const { depth: a } = await readFrame(dirs[0], i, left[i])
+      const { depth: b } = await readFrame(dirs[1], i, right[i])
       if (pass !== 'first' || i < 42) {
         assert.deepEqual(left[i], right[i])
         continue

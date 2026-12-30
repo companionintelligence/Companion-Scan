@@ -176,3 +176,39 @@ Compare the same inputs before changing coverage. If you tune on the third
 path, reserve the second ring for confirmation and keep new rooms for future
 validation. These synthetic poses and depths have shared source geometry.
 They cannot establish accuracy on a physical headset or phone.
+
+## Try an alternate floor view
+
+This opt-in [selector](../../tests/support/select-return-views.mjs) tests a
+capture policy on the simulator. Use the return-support views above and a
+second rendering with three alternate camera positions. The extra positions
+are a capture cost. Each reconstruction still gets exactly 48 views.
+
+~~~sh
+node --test tests/unit/node/return_view_selection.test.ts tests/unit/node/simulator_return.test.ts
+node tests/support/render-geometry-pairs.mjs "$ROOMS" "$WORK/floor-step/views" --floor-step
+dir="$WORK/selected"
+mkdir "$dir"
+node tests/support/select-return-views.mjs "$WORK/return-support/views" "$WORK/floor-step/views" "$dir/views" > "$dir/choices.json"
+node tests/support/score-geometry-pairs.mjs "$dir/views" "$dir/alignment" --selected-returns
+python3 tests/support/replay-fused-depth.py "$dir/views" "$dir/models"
+OMP_NUM_THREADS=2 "$SCAN_TSDF_PYTHON" tests/support/score-fused-depth.py \
+  "$dir/models" "$dir/alignment" "$dir/scores.json" "$dir/views" --also-second
+node tests/support/score-vertical-depth.mjs "$ROOMS" "$dir/views" "$dir/models" "$dir/vertical"
+~~~
+
+The [tests](../../tests/unit/node/return_view_selection.test.ts) cover
+selection without evaluation paths, repeated surfaces, mismatched tracking
+runs and image/depth integrity. The selector samples registered first-pass
+depth at a stride of four, backprojects it into 4 cm cells and checks all
+eight combinations of return views. It maximizes distinct cells missing from
+the other 45 views. Ties prefer fewer substitutions. The three digits in
+`choices.json` refer to first-pass indices 42, 43 and 44 respectively. A
+one selects the alternate photo, depth and pose together. A zero preserves
+the original capture. Only after all choices are final does the tool copy
+the two evaluation paths unchanged.
+
+Compare against the return-support scores using the same rooms and checks.
+Count missing rays and depth errors separately. A new cell can be noisy or
+obscured by furniture. This metric alone cannot confirm floor coverage or
+certify that a physical walk is safe.
