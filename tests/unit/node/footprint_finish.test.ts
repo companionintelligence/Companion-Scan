@@ -70,9 +70,11 @@ test("Finish's words are the design's, with its examples as rules", () => {
   assert.equal(FINISH_COPY.coachReady, "Looks complete. Finish when you're ready.")
 })
 
-test("saving's words are the design's: sizes in MB, never a bare percentage", () => {
+test("saving's words are the design's: a readable size, never a bare percentage", () => {
   assert.equal(savingTitle('Living room'), 'Saving Living room')
   assert.equal(savingTitle(' '), 'Saving the scan')
+  assert.equal(sendingLine('beta-red', 20, 50), 'Sending to beta-red. 20 of 50 bytes')
+  assert.equal(sendingLine('beta-red', 20_000, 47_000), 'Sending to beta-red. 20 of 47 KB')
   assert.equal(sendingLine('beta-red', 3e6, 5e6), 'Sending to beta-red. 3 of 5 MB')
   assert.equal(sendingLine('beta-red', 1.25e6, 4.5e6), 'Sending to beta-red. 1.3 of 4.5 MB')
   assert.equal(sendingLine('beta-red', 12.4e6, 48e6), 'Sending to beta-red. 12 of 48 MB')
@@ -356,6 +358,10 @@ test('saving keeps the picture, shows the bytes and, after 20 s, the way out; Ba
   finish.progress(3e6, 5e6)
   assert.equal(sheet.querySelector('.fp-progress-meta')!.textContent, 'Sending to beta-red. 3 of 5 MB')
   assert.equal(sheet.querySelector('.fp-progress')!.getAttribute('aria-valuetext'), '3 of 5 MB')
+  finish.progress(5e6, 5e6)
+  assert.equal(sheet.querySelector('.fp-progress')!.getAttribute('aria-valuetext'), 'Waiting for beta-red to confirm the save.')
+  assert.match(sheet.querySelector('.fp-progress-meta')!.textContent, /Waiting for confirmation/)
+  assert.equal(sheet.querySelector('.fp-sheet-title')!.textContent, 'Saving Living room')
   assert.equal(sheet.querySelectorAll('.fp-sheet-actions button').length, 0)
   stack.back()
   history.flush()

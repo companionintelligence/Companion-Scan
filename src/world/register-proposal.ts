@@ -107,6 +107,15 @@ export type FloorSource = 'cloud' | 'hint' | 'hint-over-cloud'
 
 /** What the matcher measured along the way. Kept so a later tuning run can see why a pair passed or failed. */
 export interface RegistrationDetails {
+  /** Optional corroboration of a broad, dense match in two separate upper slabs. */
+  heightBands?: {
+    originalReason: 'ambiguous' | 'low-score' | 'observability'
+    originalScore: number
+    originalObservability: number | null
+    originalReachM: number
+    scores: number[]
+    disagreementM: number
+  }
   /** Wall and obstacle cells the new scan contributed. */
   movingCells: number
   /** Wall and obstacle cells the reference contributed. */
@@ -272,6 +281,8 @@ export interface PlaceRegisterScanRef {
 
 /** One reference scan compared with the new scan. Every pair the job tried gets a row, refused or not. */
 export interface PlaceRegisterComparison {
+  /** Identifies comparisons scored on two upper sections rather than the full scan. */
+  heightBands?: RegistrationDetails['heightBands']
   referenceScanId: string
   referenceName: string
   /** `'skipped'` means no comparison ran: the reference had no readable geometry. */
@@ -955,9 +966,12 @@ export function describeRegisterResult(result: PlaceRegisterResult, nameOf: (ref
   const headline = shift !== null && turn !== null
     ? `Proposed move: ${shift} cm and a ${turn}° turn`
     : 'Proposed move'
-  lines.push(
-    `${percent(proposal.overlapFraction)} of the smaller scan lines up${gap !== null ? `, about ${gap} cm apart` : ''}.`,
-  )
+  if (proposal.details?.heightBands) {
+    lines.push('The full room was unclear. Two upper sections agree on the move. Check the fit before applying.')
+    lines.push(`${percent(proposal.overlapFraction)} overlaps in the weaker section${gap !== null ? `, about ${gap} cm apart` : ''}.`)
+  } else {
+    lines.push(`${percent(proposal.overlapFraction)} of the smaller scan lines up${gap !== null ? `, about ${gap} cm apart` : ''}.`)
+  }
   if (lift !== null && lift !== '0') lines.push(`Height changes by ${lift} cm.`)
   lines.push(`Score ${proposal.score.toFixed(2)} out of 1.`)
   lines.push(NOTHING_MOVES_LINE)

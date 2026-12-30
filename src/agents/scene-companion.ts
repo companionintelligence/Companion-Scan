@@ -15,6 +15,7 @@ import { askScene, FINISH_QUESTION, GUIDE_QUESTION, PLAN_QUESTION, REVIEW_QUESTI
 import { localWalkChange } from './walk-context.ts'
 import { liveTagPicker } from './live-tag-picker.ts'
 import { renderSighting, type EvidenceView, type SightingCard } from './scene-evidence.ts'
+import { shotControls, type SaveShot, type Shot } from './scene-shot.ts'
 import './scene-companion.css'
 
 export interface SceneTurn { role: 'user' | 'assistant'; content: string }
@@ -26,6 +27,8 @@ export interface SceneReply {
   comparedLive?: boolean
   source?: string
   evidence?: string[]
+  /** Generated locally from this walk. Never accept a draft supplied by a model. */
+  shots?: Shot[]
   /** Observed kinds mentioned in the answer. Only locally resolved references are actionable. */
   references?: string[]
   proofs?: Array<{ label:string; id:string }>
@@ -48,6 +51,7 @@ export type SceneCompanionOptions = {
   scope: () => { key: string; label: string; walkKey?: string; limitedMs?: number; canCompare?: boolean; preview?: boolean; allowModels?: boolean } | null
   /** Live tag names for the on-device picker only. Never add them to a turn. */
   walkLabels?: () => string[]
+  saveShot?: SaveShot
   onAction?: (id: string) => void
   onSighting?: (citation: SightingCard, view: EvidenceView, signal: AbortSignal) => Promise<boolean>
   /** The page's back stack, so Back closes the open panel. The walk passes it; the editor has none. */
@@ -93,7 +97,7 @@ function control(name: string, icon: LucideName): HTMLButtonElement {
 let nextId = 0
 
 /** A HUD on the live and saved scenes. All text from scans, models and tools stays plain text. */
-export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onAction, onSighting, walkLabels, immersiveHost, focus, stack, guiding }: SceneCompanionOptions) {
+export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onAction, onSighting, walkLabels, saveShot, immersiveHost, focus, stack, guiding }: SceneCompanionOptions) {
   const panel = document.createElement('section')
   panel.id = 'scene-companion-' + ++nextId
   panel.className = 'scene-companion'
@@ -479,6 +483,12 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     const answer = document.createElement('p')
     answer.textContent = reply.answer
     entry.append(answer)
+    if (surface === 'scanner' && saveShot && canCompare && reply.shots?.length) {
+      const at = key
+      entry.append(shotControls(document, reply.shots, () =>
+        !document.hidden && !panel.hidden && !active && !listening && !!at && at === scope()?.key &&
+          at === key && log.contains(entry), saveShot))
+    }
     if (onSighting && reply.citations?.length) {
       const group = document.createElement('details')
       group.className = 'sc-sightings'

@@ -120,7 +120,11 @@ function megabytes(bytes: number, of: number): string {
 /** A17's line under the bar: "Sending to beta-red. 3 of 5 MB", or the first half before the bytes are known. */
 export function sendingLine(server: string, sent: number | null, total: number | null): string {
   if (sent === null || total === null || total <= 0) return `Sending to ${server}.`
-  return `Sending to ${server}. ${megabytes(Math.min(sent, total), total)} of ${megabytes(total, total)} MB`
+  // A small, sparse model can otherwise read "0 of 0 MB" all the way through.
+  const at = Math.max(0, Math.min(sent, total))
+  if (total < 1000) return `Sending to ${server}. ${at} of ${total} bytes`
+  if (total < 1e6) return `Sending to ${server}. ${Math.round(at / 1000)} of ${Math.round(total / 1000)} KB`
+  return `Sending to ${server}. ${megabytes(at, total)} of ${megabytes(total, total)} MB`
 }
 
 /** A17c's toast on the page the save goes back to. */

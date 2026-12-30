@@ -254,6 +254,9 @@ function signedOutView(result: SignOutResult): SignInView {
     }
   }
   const parts: ViewPart[] = [{ kind: 'status', text: 'Signed out on this device.', tone: 'good' }]
+  if (result.deliveryUnconfirmed) {
+    parts.push({ kind: 'text', text: 'A background capture may still finish sending. Sign back in to check its receipt.' })
+  }
   if (result.serverTold === false) {
     parts.push({ kind: 'text', text: 'The Scan server could not be told, so this device\'s sign-in still works there until it runs out.' })
   }
@@ -396,7 +399,7 @@ export function resumePortalSignIn(options: PortalSignInOptions = {}): boolean {
 
 /** Says how a sign-out went, when there is more to say than that it worked: the Portal or the server was not told. */
 export function openSignOutResult(result: SignOutResult, doc: Document = document): HTMLDialogElement | null {
-  if (result.portalTold !== false && result.serverTold !== false) return null
+  if (result.portalTold !== false && result.serverTold !== false && !result.deliveryUnconfirmed) return null
   const view = signedOutView(result)
   const nodes = view.parts.map((part) => drawPart(doc, part))
   const done = doc.createElement('button')

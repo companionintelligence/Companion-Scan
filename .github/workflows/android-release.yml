@@ -21,6 +21,11 @@ name: Android Release
 # PLAY_SERVICE_ACCOUNT_JSON (also in android-signing). It never touches the production track, and sends no listing.
 # Google Play refuses a versionCode it has had: raise the versions first (scripts/native/check-versions.mjs).
 #
+# release.yml calls this workflow (workflow_call) with three more inputs: release_status completed, so internal testers
+# get the build without anyone releasing the draft; play_notes, the file with the release's "What's new" for Play
+# (docs/release/notes/<version>.play.txt); and strict, which makes a missing key or service account fail the run
+# instead of a warning, so a release never passes with nothing uploaded.
+#
 # Only the sign and upload jobs see the secrets. Create the environment (Settings, Environments) with a required
 # reviewer and main as its only deployment branch before adding them: GitHub creates a missing environment on first
 # use, with no protection.
@@ -39,6 +44,33 @@ on:
         required: false
         default: false
         type: boolean
+  workflow_call:
+    inputs:
+      sign:
+        description: Sign with the upload key of the android-signing environment (off builds unsigned)
+        required: false
+        default: false
+        type: boolean
+      upload:
+        description: Send the signed app bundle to Google Play's internal testing track (needs sign)
+        required: false
+        default: false
+        type: boolean
+      release_status:
+        description: The internal testing release's status, draft or completed (completed reaches the testers)
+        required: false
+        default: draft
+        type: string
+      play_notes:
+        description: A file in the repository with Google Play's "What's new" for this build (empty sends none)
+        required: false
+        default: ''
+        type: string
+      strict:
+        description: Fail instead of warning when the key or the Play service account is missing
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -51,8 +83,9 @@ env:
   ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
 # A newer run cancels an older one, but never a signing run, which may be waiting for its environment's approval.
+# github.workflow is the caller's name in a run release.yml started, so a dispatch here never cancels a release's run.
 concurrency:
-  group: android-release-${{ github.ref }}-${{ inputs.sign }}
+  group: android-release-${{ github.workflow }}-${{ github.ref }}-${{ inputs.sign }}
   cancel-in-progress: ${{ !inputs.sign }}
 
 jobs:
@@ -258,6 +291,7 @@ jobs:
         id: secrets
         env:
           UPLOAD: ${{ inputs.upload }}
+          STRICT: ${{ inputs.strict }}
           HAS_ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
           HAS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
           HAS_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
@@ -274,8 +308,9 @@ jobs:
               echo "sign=true" >> "$GITHUB_OUTPUT"
               echo "Signing with the upload key." >> "$GITHUB_STEP_SUMMARY" ;;
             4)
-              echo "sign=false" >> "$GITHUB_OUTPUT"
               said="Nothing is signed: the environment android-signing has no upload key (${missing[*]}). The unsigned builds stand."
+              [ "${STRICT:-}" != true ] || { echo "::error::A release needs the app signed. $said"; exit 1; }
+              echo "sign=false" >> "$GITHUB_OUTPUT"
               [ "$UPLOAD" != true ] || said="$said Nothing is uploaded: the store takes only a signed build."
               echo "$said" >> "$GITHUB_STEP_SUMMARY"
               echo "::warning::$said" ;;
@@ -333,7 +368,7 @@ jobs:
           retention-days: 14
 
   upload:
-    name: Google Play, internal testing (draft)
+    name: Google Play, internal testing
     needs: sign
     if: inputs.upload && inputs.sign && github.ref == 'refs/heads/main' && needs.sign.outputs.signed == 'true'
     runs-on: ubuntu-24.04
@@ -344,37 +379,58 @@ jobs:
         id: secrets
         env:
           HAS_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+          STRICT: ${{ inputs.strict }}
         run: |
           if [ "$HAS_PLAY_SERVICE_ACCOUNT_JSON" = true ]; then
             echo "upload=true" >> "$GITHUB_OUTPUT"
           else
-            echo "upload=false" >> "$GITHUB_OUTPUT"
             said="Nothing is uploaded: the environment android-signing has no PLAY_SERVICE_ACCOUNT_JSON."
+            [ "${STRICT:-}" != true ] || { echo "::error::A release needs the app bundle uploaded. $said"; exit 1; }
+            echo "upload=false" >> "$GITHUB_OUTPUT"
             echo "$said" >> "$GITHUB_STEP_SUMMARY"
             echo "::warning::$said"
           fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+        if: steps.secrets.outputs.upload == 'true' && inputs.play_notes != ''
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: steps.secrets.outputs.upload == 'true'
         with:
           name: scan-android-release-signed
           path: ${{ runner.temp }}/signed
-      # fastlane is part of the runner image. Internal testing only, as a draft for a person to release: never
-      # production, and no listing, changelog or screenshot.
-      - name: Send the app bundle to the internal testing track as a draft
+      # fastlane is part of the runner image. Internal testing only: a draft for a person to release, or with
+      # release_status completed (release.yml) a release the internal testers get. Never production. No listing or
+      # screenshot goes up: the only text is the release's "What's new" when play_notes names it.
+      - name: Send the app bundle to the internal testing track
         if: steps.secrets.outputs.upload == 'true'
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          RELEASE_STATUS: ${{ inputs.release_status || 'draft' }}
+          PLAY_NOTES: ${{ inputs.play_notes }}
           FASTLANE_SKIP_UPDATE_CHECK: 'true'
           FASTLANE_HIDE_CHANGELOG: 'true'
         run: |
           set -euo pipefail
+          case "$RELEASE_STATUS" in
+            draft|completed) ;;
+            *) echo "::error::release_status must be draft or completed, not $RELEASE_STATUS"; exit 1 ;;
+          esac
           key="$RUNNER_TEMP/play-service-account.json"
           trap 'rm -f "$key"' EXIT
           (umask 077 && printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" > "$key")
           aabs=("$RUNNER_TEMP"/signed/*_android-phone-upload-key.aab)
           [ "${#aabs[@]}" -eq 1 ] && [ -f "${aabs[0]}" ] || { echo "::error::expected one signed app bundle"; exit 1; }
+          notes=(--skip_upload_changelogs true)
+          if [ -n "${PLAY_NOTES:-}" ]; then
+            [ -s "$PLAY_NOTES" ] || { echo "::error::$PLAY_NOTES is missing or empty"; exit 1; }
+            # fastlane takes the text for every version code of the upload from changelogs/default.txt.
+            mkdir -p "$RUNNER_TEMP/play-metadata/en-US/changelogs"
+            sed -e 's/[[:space:]]*$//' "$PLAY_NOTES" > "$RUNNER_TEMP/play-metadata/en-US/changelogs/default.txt"
+            notes=(--metadata_path "$RUNNER_TEMP/play-metadata" --skip_upload_changelogs false)
+          fi
           fastlane supply --package_name com.companionintelligence.scan --aab "${aabs[0]}" --json_key "$key" \
-            --track internal --release_status draft \
-            --skip_upload_apk true --skip_upload_metadata true --skip_upload_changelogs true \
+            --track internal --release_status "$RELEASE_STATUS" "${notes[@]}" \
+            --skip_upload_apk true --skip_upload_metadata true \
             --skip_upload_images true --skip_upload_screenshots true
-          echo "Uploaded $(basename "${aabs[0]}") to Google Play's internal testing track as a draft release." >> "$GITHUB_STEP_SUMMARY"
+          echo "Uploaded $(basename "${aabs[0]}") to Google Play's internal testing track, release status $RELEASE_STATUS." >> "$GITHUB_STEP_SUMMARY"

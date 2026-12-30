@@ -1,5 +1,6 @@
 """Convert a metric Companion floor plan to reviewable IFC4, with explicit assumptions and quantities."""
 import json
+import hashlib
 import math
 import sys
 
@@ -18,7 +19,7 @@ def number(n):
     return float(n)
 
 
-def convert(plan, filename):
+def convert(plan, filename, *, pascal_revision=None):
     import ifcopenshell
     import numpy as np
     import ifcopenshell.validate
@@ -94,6 +95,13 @@ def convert(plan, filename):
         wall = entity("Wall", "Wall "+str(i+1))
         wall.Tag = str(item.get("planeId", i))[:100]
         wall.Description = "Assumed 100 mm thickness. Unjoined ends. Verify against site."
+        # Only the private design handoff sets an identity. A measured return
+        # can resemble cladding when two assumed wall bodies overlap. The
+        # converter honours identified walls rather than collapsing one face.
+        if pascal_revision and plan.get("tool") == "scene-planes" and item.get("planeId"):
+            ident = hashlib.sha256(f"{pascal_revision}:wall:{i}".encode()).hexdigest()[:16]
+            props = pset.add_pset(f, product=wall, name="Pascal")
+            pset.edit_pset(f, pset=props, properties={"NodeId": "wall_"+ident, "NodeType": "wall"})
         spatial.assign_container(f, products=[wall], relating_structure=storey)
         box(wall, position(x, y, low, dx, dy), length, high-low, THICKNESS)
         area = length*(high-low)
@@ -153,7 +161,8 @@ if __name__ == "__main__":
     exit_with_parent("floor-plan-ifc")
     try:
         with open(sys.argv[1], encoding="utf-8") as source:
-            convert(json.load(source), sys.argv[2])
+            revision = sys.argv[4] if len(sys.argv) == 5 and sys.argv[3] == "--pascal-revision" else None
+            convert(json.load(source), sys.argv[2], pascal_revision=revision)
     except ModuleNotFoundError as error:
         # The optional mask-only runtime shares this interpreter but omits IFC dependencies.
         if error.name not in {"ifcopenshell", "numpy", "shapely"}:

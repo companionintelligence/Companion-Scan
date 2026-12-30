@@ -1,0 +1,44 @@
+/* Match the scanner controls. Each label can wrap without shrinking a tap target. */
+.page-scan .fp-observation .fp-page-body, .page-scan .fp-observation .fp-pinned {
+  width: 100%; max-width: 700px; align-self: center; gap: 14px; overflow-wrap: anywhere;
+}
+.page-scan .fp-observation .fp-page-body > * { flex: none; min-width: 0; }
+.page-scan .fp-observation .fp-pinned { gap: 6px; }
+.page-scan .fp-observation .fp-btn { padding-inline: 10px; white-space: normal; }
+.page-scan .fp-observation :is(.obs-head,.obs-bottom,.obs-tools,.obs-task-form,.obs-tasks li,.obs-section h2) {
+  display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+}
+.page-scan .fp-observation .obs-media-tools {
+  display: grid; gap: 8px; grid-template-columns: repeat(auto-fit,minmax(64px,1fr));
+}
+.page-scan .fp-observation .obs-media-tools .fp-btn {
+  flex-direction: column; gap: 5px; padding: 12px 2px; font: var(--scan-type-label);
+}
+.page-scan .fp-observation .obs-media-tools .fp-icon { color: var(--primary); width: 24px; height: 24px; }
+.page-scan .fp-observation :is(.obs-stage,.obs-sound,.obs-error,.obs-tasks,.obs-media-tools,.obs-section p):empty { display: none; }
+.page-scan .fp-observation :is(img,video,audio,canvas) {
+  display: block; width: 100%; border-radius: var(--radius-lg);
+}
+.page-scan .fp-observation :is(img, video) { max-height: 45dvh; object-fit: contain; }
+.page-scan .fp-observation .obs-photo { touch-action: none; cursor: crosshair; }
+.page-scan .fp-observation .obs-tools { margin-top: 8px; }
+.page-scan .fp-observation .obs-bottom > *, .page-scan .fp-observation .obs-tools > * { flex: 1 1 auto; }
+.page-scan .fp-observation .obs-state { color: var(--primary); text-align: center; font: var(--scan-type-secondary); margin: 0; }
+.page-scan .fp-observation .obs-error { font: var(--scan-type-secondary); color: var(--destructive); margin: 0; }
+.page-scan .fp-observation :is(.obs-details,.obs-section) { border-top: 1px solid var(--border); padding-top: 8px; }
+.page-scan .fp-observation .obs-section { display: grid; gap: 8px; }
+.page-scan .fp-observation summary { cursor: pointer; line-height: 48px; color: var(--primary); }
+.page-scan .fp-observation textarea {
+  resize: vertical; display: block; width: 100%; border-radius: var(--radius-lg); background: transparent;
+  border: 1px solid var(--scan-control-line); font: var(--scan-type-body); color: var(--foreground); padding: 12px;
+}
+.page-scan .fp-observation .obs-tasks { list-style: none; padding: 0; }
+.page-scan .fp-observation .obs-tasks li { padding-block: 8px; border-bottom: 1px solid var(--border); }
+.page-scan .fp-observation :is(.obs-task-form,.obs-tasks li) > div { flex: 1 1 90px; min-width: 0; }
+.page-scan .fp-observation .obs-tasks li span { display: block; }
+.page-scan .fp-observation :is(.obs-tasks,.obs-task-form,.obs-tools) button {
+  padding: 0 8px; min-width: 48px; min-height: 48px; cursor: pointer; background: transparent;
+  border-radius: var(--radius-lg); border: 1px solid var(--scan-control-line); color: var(--primary); font: var(--scan-type-label);
+}
+.page-scan .fp-observation .obs-tools button[aria-pressed=true] { background: var(--primary); color: var(--primary-foreground); }
+.page-scan .fp-observation button:disabled { cursor: default; color: var(--muted-foreground); border-style: dashed; }

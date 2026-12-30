@@ -208,7 +208,9 @@ Release (below) builds a release WebXR-only APK.
 
 ### Store builds
 
-Each workflow is started by hand. With its `sign` input off, the default, it builds unsigned and
+Each workflow is started by hand, on its own or as part of the
+[Release](../../.github/workflows/release.yml) workflow, which runs them all after the tests
+([the release guide](../release/README.md#release-in-one-run)). With its `sign` input off, the default, it builds unsigned and
 uploads nothing. With `sign` on, on `main` only, it signs with the secrets of a GitHub environment,
 and says what it did not sign when one is missing. Create each environment with a required
 reviewer and `main` as its only deployment branch before adding secrets.
@@ -216,7 +218,7 @@ reviewer and `main` as its only deployment branch before adding secrets.
 | Workflow | Builds | Signs and uploads |
 |---|---|---|
 | [Desktop Build](../../.github/workflows/desktop-build.yml) | The desktop installers | `sign`, environment `desktop-signing`: Developer ID with notarization on macOS, Azure Artifact Signing on Windows ([desktop/README.md](../../desktop/README.md#signing)) |
-| [Android Release](../../.github/workflows/android-release.yml) | The Android app: an app bundle and a release APK for phones, a release WebXR-only APK for headsets | `sign`, environment `android-signing`: the upload key (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`). `upload`: Google Play's internal testing track, as a draft, with `PLAY_SERVICE_ACCOUNT_JSON`. Never production |
+| [Android Release](../../.github/workflows/android-release.yml) | The Android app: an app bundle and a release APK for phones, a release WebXR-only APK for headsets | `sign`, environment `android-signing`: the upload key (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`). `upload`: Google Play's internal testing track, as a draft (a release the testers get when Release runs it), with `PLAY_SERVICE_ACCOUNT_JSON`. Never production |
 | [iOS Release](../../.github/workflows/ios-release.yml) | The iOS app: an unsigned archive; signed, an App Store Connect `.ipa` | `sign`, environment `ios-signing`: `APPLE_TEAM_ID`, `IOS_DIST_CERT_P12_BASE64`, `IOS_DIST_CERT_PASSWORD`, `IOS_PROVISIONING_PROFILE_BASE64`. `upload`: App Store Connect (TestFlight) with `APPSTORE_ISSUER_ID`, `APPSTORE_KEY_ID`, `APPSTORE_PRIVATE_KEY`; nothing is submitted for review. `runner` `xcode-27` builds with the iOS 27 SDK, required from April 2027 |
 | [Quest Release](../../.github/workflows/quest-release.yml) | The Quest app's release APK, checked as Meta asks | `sign`, environment `quest-release`: `QUEST_KEYSTORE_BASE64`, `QUEST_KEYSTORE_PASSWORD`, variables `QUEST_KEY_ALIAS` and `QUEST_CERT_SHA256`, the release certificate's SHA-256: the job fails without it. Nothing is uploaded to Meta ([meta-quest.md](meta-quest.md#release-build)) |
 

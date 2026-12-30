@@ -7,6 +7,7 @@ class ScanBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(ScanARPlugin())
         bridge?.registerPluginInstance(ScanKeychainPlugin())
+        bridge?.registerPluginInstance(ScanDeliveryPlugin())
         bridge?.registerPluginInstance(ScanExportPlugin())
     }
 

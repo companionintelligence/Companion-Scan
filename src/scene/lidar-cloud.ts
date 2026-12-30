@@ -1,4 +1,4 @@
-import { spansWithinEpoch } from './point-span.ts'
+import { samplePositions, spansWithinEpoch } from './point-span.ts'
 
 /**
  * LidarCloud: the raw LiDAR depth points of one scan, kept as a layer of their own.
@@ -153,6 +153,10 @@ class EpochLayer {
     this.resize(INITIAL_CAPACITY)
   }
 
+  previewPositions(): Float32Array {
+    return samplePositions(this.xyz, this.count)
+  }
+
   hasSpan(metres: number): boolean {
     return spansWithinEpoch(this.xyz, this.count, metres)
   }
@@ -284,6 +288,11 @@ export class LidarCloud {
     this.startVoxelM = typeof voxelM === 'number' && voxelM > 0 && Number.isFinite(voxelM) ? voxelM : LIDAR_VOXEL_M
     this.maxPoints = typeof maxPoints === 'number' && maxPoints >= 1 && Number.isFinite(maxPoints) ? Math.floor(maxPoints) : LIDAR_MAX_POINTS
     this.voxel = this.startVoxelM
+  }
+
+  /** Preview one layer without allocating a full copy of the depth buffers. */
+  previewPositions(epoch: number): Float32Array {
+    return this.layers.get(epoch)?.previewPositions() ?? new Float32Array()
   }
 
   /** How many points the cloud holds, across every epoch. */

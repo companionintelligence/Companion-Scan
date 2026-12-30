@@ -1,3 +1,4 @@
+import { OBSERVATIONS_PATH } from '../src/shared/field-observation.ts'
 import { SESSION_COOKIE } from './portal_auth.ts'
 import type { Hono } from 'hono'
 import { captureProtocol } from './capture_rooms.ts'
@@ -25,6 +26,8 @@ export function registerCaptureDiscovery(app: Hono, signed: boolean, mcp: boolea
           startRoom: '/capture/rooms',
           joinRoom: '/capture/rooms/join',
           receipts: '/capture/receipts',
+          observations: OBSERVATIONS_PATH,
+          observationBrief: OBSERVATIONS_PATH + '/brief',
           status: '/capture/status',
           console: '/capture/console',
           admin: '/capture/admin',
@@ -57,6 +60,14 @@ export function registerCaptureDiscovery(app: Hono, signed: boolean, mcp: boolea
     404: { description: 'Unavailable' },
   }
   const session = [{ browser: [] }, { app: [] }]
+  const boundOwner = {
+    name: 'X-Scan-Owner', in: 'header', required: true, schema: text,
+    description: 'Percent-encoded signed-in subject at capture. A session must independently match it.',
+  }
+  const revision = {
+    type: 'object', required: ['id', 'updatedAt'], additionalProperties: false,
+    properties: { id: { type: 'string', format: 'uuid' }, updatedAt: { type: 'integer' }, receivedAt: { type: 'integer' } },
+  }
   const ask = (live: boolean) => ({
     operationId: live ? 'askWalk' : 'askSaved',
     security: session,
@@ -151,6 +162,25 @@ export function registerCaptureDiscovery(app: Hono, signed: boolean, mcp: boolea
         },
         ...(signed
           ? {
+              [OBSERVATIONS_PATH]: { get: {
+                ...read('listFieldObservations'), parameters: [boundOwner],
+                description: 'Private receipt summaries for this account only. Excludes source media and notes.',
+              } },
+              [OBSERVATIONS_PATH + '/brief']: { post: {
+                operationId: 'observationBrief', security: session, parameters: [boundOwner],
+                description: 'Draft a checklist brief from one or two explicit saved revisions. No sharing or external model.',
+                requestBody: { required: true, content: json({
+                  type: 'object', required: ['receipts'], additionalProperties: false,
+                  properties: { receipts: { type: 'array', minItems: 1, maxItems: 2, items: revision } },
+                }) },
+                responses: {
+                  ...errors, 400: { description: 'Invalid selection' }, 409: { description: 'Saved revision changed' },
+                  200: response('Draft and cited receipts', {
+                    type: 'object', required: ['draft', 'sources'],
+                    properties: { draft: text, sources: { type: 'array', items: { type: 'object' } } },
+                  }),
+                },
+              } },
               '/capture/status': { get: read('setup') },
               '/capture/admin': { get: read('computeStatus') },
               '/capture/rooms': { post: room(true) },

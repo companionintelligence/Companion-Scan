@@ -61,3 +61,42 @@
   .plan-review .pr-hint { margin: 0; }
   .plan-review footer button { flex: 1; }
 }
+.plan-review .pr-handoff { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; align-items: start; }
+.plan-review .pr-handoff details { border: 1px solid #31545e; border-radius: 12px; padding: 0 14px; min-width: 0; }
+.plan-review .pr-handoff details[open] { padding-bottom: 14px; }
+.plan-review .pr-handoff summary { padding: 12px 0; cursor: pointer; color: #90ebd6; font-weight: 650; }
+.plan-review .pr-handoff :is(.pr-height,.pr-versions) { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.plan-review .pr-height label { flex: 1 1 110px; min-width: 0; }
+.plan-review .pr-versions label { width: 100%; }
+.plan-review .pr-handoff input[type=text] { display: block; width: 100%; padding: 10px; font: inherit; margin-top: 4px; border: 1px solid #36616d; border-radius: 9px; background: #103541; color: inherit; }
+.plan-review .pr-handoff :is([role=status],.pr-fits,.pr-get,.pr-export) { margin-top: 10px; overflow-wrap: anywhere; }
+.plan-review .pr-fits { color: #ffda9f; }
+.plan-review .pr-fits ul { padding-left: 18px; margin-bottom: 8px; }
+.plan-review .pr-get { background: #a2e9dc; color: #051f2b; }
+@media (max-width: 900px) { .plan-review .pr-handoff { grid-template-columns: minmax(0, 1fr); } }
+.plan-review .pr-elevation svg { display: block; width: 100%; border-radius: 8px; margin: 10px 0; }
+.plan-review .pr-view { margin-bottom: 12px; }
+.plan-review .pr-pins { margin-top: 10px; padding: 0 14px; border: 1px solid #31545e; border-radius: 12px; }
+.plan-review .pr-pins summary { cursor: pointer; color: #90ebd6; font-weight: 650; padding: 12px 0; }
+.plan-review .pr-pins[open] { padding-bottom: 12px; }
+.plan-review .pin-editor:not([hidden]) { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(280px,100%),1fr)); gap: 14px; margin-top: 12px; }
+.plan-review .pin-editor > div { min-width: 0; }
+.plan-review .pin-editor label { display: block; margin-bottom: 10px; }
+.plan-review .pin-editor :is(select,input) { display: block; width: 100%; margin-top: 5px; }
+.plan-review .pin-wall-view svg, .plan-review .pin-source img { width: 100%; border-radius: 8px; }
+.plan-review .pin-editor select {
+  appearance: none; height: 44px; padding-right: 30px; text-overflow: ellipsis;
+  background: linear-gradient(45deg,transparent 50%,#90ebd6 50%) right 16px center/6px 6px no-repeat,
+              linear-gradient(135deg,#90ebd6 50%,transparent 50%) right 10px center/6px 6px no-repeat #103541;
+}
+.plan-review .pin-wall-view { overflow: hidden; border-radius: 8px; }
+.plan-review .pin-wall-view svg { display: block; cursor: crosshair; }
+.plan-review .pin-source { overflow-wrap: anywhere; margin-top: 8px; }
+.plan-review .pr-pins .pin-status { color: #a2e9dc; }
+/* WebKit measures the widest option past the closed control. Contain its
+   intrinsic width within the label while keeping focus outlines visible. */
+.plan-review .pin-editor label:has(select) { overflow: clip; overflow-clip-margin: 3px; }
+.plan-review .pin-editor select:focus-visible { outline-offset: -3px; }
+.plan-review .pr-public-view { margin-top: 12px; border-top: 1px solid #31545e; padding-top: 12px; }
+.plan-review .pr-public-view :is(output, input, iframe) { display:block; width:100%; margin-block:8px; box-sizing:border-box; }
+.plan-review .pr-public-view iframe { border:0; border-radius:8px; height:clamp(280px,48vh,560px); }

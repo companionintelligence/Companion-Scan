@@ -477,6 +477,8 @@ import { readSidecarDetections } from './world/sidecar_detections.ts'
 import { buildInventory, INVENTORY_SCHEMA_VERSION, inventoryCsv, type InventoryRow } from './inventory.ts'
 import { tallyScansByFrame } from './place_frames.ts'
 import { createPlaceMoves } from './place_moves.ts'
+import { registerObservations } from './observations/routes.ts'
+import { ObservationStore } from './observations/store.ts'
 import { registerPlaceFrameRoutes } from './place_frame_routes.ts'
 import { unsplatDownload } from './unsplat/download.ts'
 import { registerCaptureReviewRoute } from './capture/capture_review_route.ts'
@@ -1637,6 +1639,15 @@ function destinationMatches(c: Context, owner: ScanOwner | null): boolean {
     return false
   }
 }
+
+// The field inbox is account-only even on an otherwise open install. The
+// recipient endpoint can read only one explicitly prepared share projection.
+registerObservations(app, {
+  store: new ObservationStore(SCANS_DIR),
+  owner: async c => ownerOf(await headerSessionFor(c, scanAuthCfg)),
+  matches: destinationMatches,
+  allowed: email => signInEnabled(scanAuthCfg) && isAllowedEmail(scanAuthCfg, email),
+})
 
 /** The uploads stored with an Idempotency-Key lately, so that a retry of one is not stored twice. */
 const scanUploads = new ScanUploadReplays()

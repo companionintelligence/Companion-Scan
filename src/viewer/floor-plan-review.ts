@@ -1,4 +1,6 @@
+import { fieldPins } from './field-pins.ts'
 import './floor-plan-review.css'
+import { planHandoff } from './plan-handoff.ts'
 import { apiCredentials, apiUrl } from '../shared/api-base.ts'
 import { cornerRooms, sharedDoor, checkReviewPlan, MAX_PLAN_EDITS, hostOffset, hostWall, reviewPlan, sectionSupport, type ReviewPlan, type PlanEdit } from '../shared/floor-plan-review.ts'
 import { saveFile } from '../shared/save-file.ts'
@@ -57,6 +59,19 @@ export async function reviewFloorPlan(file: Response, filename: string, current:
   const files = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-file]'))
   let plan = source, busy = false, downloaded = ''
   const edits: PlanEdit[] = [], future: PlanEdit[] = []
+  const handoff = planHandoff({
+    dialog, source, filename, revision, edits, commit, dirty, active: () => dialog.open && current(),
+    saved: () => { downloaded = JSON.stringify(edits) },
+    busy: value => { busy = value; refresh() },
+    setPlan: (next, commands) => {
+      plan = next
+      edits.splice(0, edits.length, ...commands)
+      future.length = 0
+      downloaded = JSON.stringify(edits)
+      refresh()
+    },
+  })
+  const pins = fieldPins(dialog, source, filename, revision, current, draw)
   const corners = source.rooms.flatMap(({polygon}, room) => polygon.map((_, vertex) => ({room, vertex})))
   for (const [i, {room, vertex}] of corners.entries()) {
     select.add(new Option('Room ' + (room + 1) + ' · Corner ' + (vertex + 1), String(i)))
@@ -169,6 +184,7 @@ export async function reviewFloorPlan(file: Response, filename: string, current:
         ctx.fillText(String(corner.vertex + 1), ...p)
       }
     }
+    if (!dragging) pins.draw(ctx, project)
   }
 
   function refresh() {
@@ -198,6 +214,9 @@ export async function reviewFloorPlan(file: Response, filename: string, current:
       wall.selectedIndex = host !== undefined && plan.walls[host] ? host : 0
       offset.valueAsNumber = Math.max(0, Number(hostOffset(plan.walls[wall.selectedIndex], o).toFixed(3)))
     }
+    handoff(plan, busy)
+    pins.refresh(edits.length > 0, busy)
+    find<HTMLButtonElement>('.pr-apply').disabled = busy
     undo.disabled = !edits.length || busy
     redo.disabled = !future.length || busy
     for (const button of files) button.disabled = !edits.length || busy || (!revision && button.dataset.file !== 'json')
@@ -248,7 +267,7 @@ export async function reviewFloorPlan(file: Response, filename: string, current:
     refresh()
   }
   canvas.onpointermove = e => {
-    if (dragging?.id !== e.pointerId) return
+    if (busy || dragging?.id !== e.pointerId) return
     const [u,v] = fromScreen([e.offsetX, e.offsetY])
     dragging.preview = [Math.round(u*100)/100, Math.round(v*100)/100]
     dragging.moved = true

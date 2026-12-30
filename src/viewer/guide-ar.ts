@@ -1,5 +1,7 @@
-/** Session-only guide placement. The runtime owns passthrough, Scan never reads its pixels. */
+/** Guide placement and optional Memory room calibration. The runtime owns passthrough, Scan never reads its pixels. */
 import * as THREE from 'three'
+import { ANCHORS_FEATURE, createWebXRAnchors } from '../ar/anchors.ts'
+import { guideRoomSession, type GuideARRoom } from './guide-ar-room.ts'
 import { guidePanel } from './guide-ar-panel.ts'
 
 export interface GuideARHost {
@@ -12,6 +14,10 @@ export interface GuideARHost {
   onStop(): void
   status(): string
   overlay: HTMLElement
+  room?: GuideARRoom
+  /** A separately requested room scan. Never enable mesh access for guide placement. */
+  capture?(frame: XRFrame, floor: XRReferenceSpace): string | void
+  captureLost?(): void
 }
 
 export async function canPlaceGuide(): Promise<boolean> {
@@ -25,7 +31,9 @@ export async function canPlaceGuide(): Promise<boolean> {
 /** A hit is a candidate for user placement, not evidence of scan alignment.
  * Reject walls, nearby tabletops, distant hits and invalid or lost tracking. */
 export function guideFooting(
-  viewer: ArrayLike<number>, hit: ArrayLike<number> | undefined, floor: number | undefined,
+  viewer: ArrayLike<number>,
+  hit: ArrayLike<number> | undefined,
+  floor: number | undefined,
 ): THREE.Vector3 | null {
   const eye = new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(viewer))
   const feet = new THREE.Vector3()
@@ -82,10 +90,19 @@ function roomLights(scene: THREE.Scene) {
 }
 
 export async function startGuideAR(host: GuideARHost): Promise<void> {
-  if (!navigator.xr || !host.current()) throw new Error('AR is unavailable for this scan.')
+  const { room, capture } = host
+  const current = () => host.current() && (!room || room.current())
+  if (room && capture) throw new Error('Capture and placement are separate sessions.')
+  if (!navigator.xr || !current()) throw new Error('AR is unavailable for this scan.')
   // Call directly in the tap. Do not await a model download or capability check here.
   const session = await navigator.xr.requestSession('immersive-ar', {
-    optionalFeatures: ['hit-test', 'local-floor', 'dom-overlay'],
+    optionalFeatures: [
+      ...(capture ? [] : ['hit-test']),
+      'local-floor',
+      'dom-overlay',
+      ...(room ? [ANCHORS_FEATURE] : []),
+      ...(capture ? ['mesh-detection', 'plane-detection'] : []),
+    ],
     domOverlay: { root: host.overlay },
   })
   const events = new AbortController()
@@ -95,6 +112,14 @@ export async function startGuideAR(host: GuideARHost): Promise<void> {
   let restore: (() => void) | undefined
   let source: XRHitTestSource | undefined
   let ending = false
+  let anchors: ReturnType<typeof createWebXRAnchors> = null
+  let calibration: ReturnType<typeof guideRoomSession> | undefined
+  let capturing = false
+  const invalidateCapture = () => {
+    if (!capturing) return
+    capturing = false
+    host.captureLost?.()
+  }
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(0.145, 0.165, 48),
     new THREE.MeshBasicMaterial({ color: 0x64ffce, side: THREE.DoubleSide }),
@@ -107,8 +132,14 @@ export async function startGuideAR(host: GuideARHost): Promise<void> {
     ending = true
     events.abort()
     renderer?.setAnimationLoop(null)
+    calibration?.dispose()
+    anchors?.dispose()
     restore?.()
-    try { source?.cancel() } catch { /* A closed runtime may already have released the source. */ }
+    try {
+      source?.cancel()
+    } catch {
+      /* A closed runtime may already have released the source. */
+    }
     panel?.dispose()
     ring.geometry.dispose()
     ring.material.dispose()
@@ -126,101 +157,193 @@ export async function startGuideAR(host: GuideARHost): Promise<void> {
   session.addEventListener('end', finish, { once: true })
   window.addEventListener('pagehide', exit, { signal })
   try {
-    if (!host.current()) return exit()
+    if (!current()) return exit()
     if (session.environmentBlendMode === 'opaque') throw new Error('This device cannot show passthrough.')
     host.onReady(session)
-    if (ending || !host.current()) return exit()
+    if (ending || !current()) return exit()
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera()
     scene.add(camera, ring)
     roomLights(scene)
-    const controls = panel = guidePanel(scene)
-    const gl = renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true })
+    const controls = (panel = guidePanel(scene, !!capture))
+    const gl = (renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true }))
     gl.setClearColor(0x000000, 0)
     gl.domElement.addEventListener('webglcontextlost', exit, { signal })
     gl.xr.enabled = true
     gl.xr.setReferenceSpaceType('local')
     await gl.xr.setSession(session)
-    if (ending || !host.current()) return exit()
+    if (ending || !current()) return exit()
     const reference = gl.xr.getReferenceSpace()
     if (!reference) throw new Error('No local tracking frame.')
     const viewer = await session.requestReferenceSpace('viewer')
     const floor = await session.requestReferenceSpace('local-floor').catch(() => undefined)
-    if (ending || !host.current()) return exit()
-    try { source = await session.requestHitTestSource?.({ space: viewer }) } catch { /* Use tracked floor below. */ }
-    if (ending || !host.current()) {
+    if (ending || !current()) return exit()
+    try {
+      if (!capture) source = await session.requestHitTestSource?.({ space: viewer })
+    } catch {
+      /* Use tracked floor below. */
+    }
+    if (ending || !current()) {
       source?.cancel()
       return exit()
     }
     if (!source && !floor) throw new Error('Guide placement requires floor tracking or surface hit tests.')
+    if ((room || capture) && !floor) throw new Error('Room alignment requires tracked floor.')
+    if (room) {
+      anchors = createWebXRAnchors(session)
+      calibration = guideRoomSession(room, anchors)
+    }
     restore = borrowGuide(host.actor, scene)
-    let moving = true
+    let moving = !capture
+    let captureFloor: number | undefined
     let previous = 0
     let candidate: THREE.Vector3 | null = null
     let lastHit = 0
     let projected = false
     const eye = new THREE.Vector3()
     const reset = () => {
+      if (ending) return
+      if (capturing) {
+        invalidateCapture()
+        exit()
+        return
+      }
+      calibration?.lost()
       candidate = null
       controls.reset()
       ring.visible = host.actor.visible = false
-      moving = true
+      moving = !capture
     }
     reference.addEventListener('reset', reset, { signal })
     floor?.addEventListener('reset', reset, { signal })
-    session.addEventListener('visibilitychange', () => {
-      if (session.visibilityState !== 'visible') {
-        host.onStop()
-        reset()
-      }
-    }, { signal })
-    session.addEventListener('squeeze', () => controls.reset(), { signal })
-    host.overlay.addEventListener('beforexrselect', event => {
-      if (event.target instanceof Element && event.target.closest('button, input, select, a')) event.preventDefault()
-    }, { signal })
-    session.addEventListener('select', event => {
-      if (ending || session.visibilityState !== 'visible') return
-      if (!host.current()) return exit()
-      const ray = event.frame.getPose(event.inputSource.targetRaySpace, reference)
-      if (!ray) return
-      const target = controls.hit(ray.transform)
-      if (target) {
-        switch (target.action) {
-          case 'talk': host.onTalk(); break
-          case 'stop': host.onStop(); break
-          case 'move': moving = true; candidate = null; break
-          case 'exit': exit(); break
+    session.addEventListener(
+      'visibilitychange',
+      () => {
+        if (session.visibilityState !== 'visible') {
+          host.onStop()
+          reset()
         }
-        return
-      }
-      if (!moving || !candidate || performance.now() - lastHit > 250) return
-      const actor = host.actor
-      actor.position.copy(candidate)
-      actor.rotation.set(0, Math.atan2(eye.x - candidate.x, eye.z - candidate.z), 0)
-      actor.visible = true
-      moving = ring.visible = false
-      candidate = null
-    }, { signal })
-    gl.setAnimationLoop((time, frame) => {
-      if (!frame || ending) return
-      if (!host.current()) return exit()
-      if (session.visibilityState !== 'visible') return
-      try {
-        const pose = frame.getViewerPose(reference)
-        if (!pose) {
+      },
+      { signal },
+    )
+    session.addEventListener('squeeze', () => controls.reset(), { signal })
+    host.overlay.addEventListener(
+      'beforexrselect',
+      (event) => {
+        if (event.target instanceof Element && event.target.closest('button, input, select, a'))
+          event.preventDefault()
+      },
+      { signal },
+    )
+    session.addEventListener(
+      'select',
+      (event) => {
+        if (ending || session.visibilityState !== 'visible') return
+        if (!current() || (calibration && !calibration.current())) return exit()
+        const ray = event.frame.getPose(event.inputSource.targetRaySpace, reference)
+        if (!ray) return
+        const target = controls.hit(ray.transform)
+        if (target) {
+          switch (target.action) {
+            case 'talk':
+              host.onTalk()
+              break
+            case 'stop':
+              host.onStop()
+              break
+            case 'move':
+              calibration?.move()
+              moving = true
+              candidate = null
+              break
+            case 'forget':
+              void calibration?.forget()
+              candidate = null
+              break
+            case 'exit':
+              exit()
+              break
+          }
+          return
+        }
+        if (!moving || !candidate || performance.now() - lastHit > 250) return
+        if (calibration) {
+          calibration.select(candidate)
           candidate = null
           ring.visible = false
           return
         }
+        const actor = host.actor
+        actor.position.copy(candidate)
+        actor.rotation.set(0, Math.atan2(eye.x - candidate.x, eye.z - candidate.z), 0)
+        actor.visible = true
+        moving = ring.visible = false
+        candidate = null
+      },
+      { signal },
+    )
+    gl.setAnimationLoop((time, frame) => {
+      if (!frame || ending) return
+      if (!current() || (calibration && !calibration.current())) {
+        invalidateCapture()
+        return exit()
+      }
+      if (session.visibilityState !== 'visible') return
+      try {
+        const pose = frame.getViewerPose(reference)
+        if (!pose || pose.emulatedPosition) {
+          reset()
+          gl.clear()
+          return
+        }
         eye.copy(pose.transform.position)
+        const floorPose = floor ? frame.getPose(floor, reference) : undefined
+        const floorY =
+          floorPose &&
+          (!(room || capture) || !floorPose.emulatedPosition) &&
+          Number.isFinite(floorPose.transform.position.y)
+            ? floorPose.transform.position.y
+            : undefined
+        let captureText: string | void = undefined
+        if (capture && floor) {
+          if (floorY === undefined || (captureFloor !== undefined && Math.abs(floorY - captureFloor) > 0.08)) {
+            reset()
+            if (ending) return
+            captureText = 'Waiting for floor tracking'
+          } else {
+            captureFloor ??= floorY
+            capturing = true
+            captureText = capture(frame, floor)
+          }
+        }
+        if (calibration) {
+          anchors?.onFrame(frame, reference, time)
+          const tracked = calibration.track(floorY)
+          const feet = tracked && calibration.feet()
+          host.actor.visible = !!feet
+          if (feet) {
+            host.actor.position.copy(feet)
+            host.actor.rotation.set(0, Math.atan2(eye.x - feet.x, eye.z - feet.z), 0)
+          }
+          moving = tracked && calibration.needsPoint()
+          if (!moving) {
+            candidate = null
+            ring.visible = false
+          }
+        }
         if (moving) {
           const hit = source ? frame.getHitTestResults(source)[0]?.getPose(reference) : undefined
-          const floorY = floor ? frame.getPose(floor, reference)?.transform.position.y : undefined
           // Some headsets expose hit tests before a room mesh exists. In
           // that case mark an estimate from the tracked floor explicitly.
           // Reject a wall or table hit rather than projecting through it.
           projected = !hit
           candidate = guideFooting(pose.transform.matrix, hit?.transform.matrix, floorY)
+          if (
+            candidate &&
+            calibration &&
+            (floorY === undefined || Math.abs(candidate.y - floorY) > 0.1 || hit?.emulatedPosition)
+          )
+            candidate = null
           ring.visible = !!candidate
           if (candidate) {
             lastHit = performance.now()
@@ -234,14 +357,30 @@ export async function startGuideAR(host: GuideARHost): Promise<void> {
           if (ray) rays.push(ray.transform)
         }
         const instruction = moving
-          ? candidate ? projected ? 'Estimated floor · select to place' : 'Select to place at the ring'
+          ? candidate
+            ? projected
+              ? 'Estimated floor · select to place'
+              : 'Select to place at the ring'
             : 'Look down at open floor 1–5 m away'
           : 'Placed for this session · squeeze to recenter'
-        controls.draw(pose.transform, rays, instruction, host.status(), moving)
+        const hint = captureText || calibration?.hint() || (capture ? 'Looking for mapped surfaces…' : instruction)
+        const estimated = projected && candidate ? 'Estimated floor. ' : ''
+        const status = calibration ? estimated + [calibration.detail(), host.status()].join(' ') : host.status()
+        controls.draw(
+          pose.transform,
+          rays,
+          hint,
+          status,
+          moving,
+          calibration?.prompt(),
+          calibration?.moveLabel(),
+          calibration?.forgetLabel(),
+        )
         if (host.actor.visible) host.update(time, previous ? Math.min(0.1, (time - previous) / 1000) : 0)
         previous = time
         gl.render(scene, camera)
       } catch {
+        invalidateCapture()
         exit()
       }
     })

@@ -6,8 +6,9 @@
  *     prints one file name: windows-setup, windows-msi, macos-dmg, linux-deb, linux-rpm or
  *     android-apk (whose name says how it is signed: release-key, throwaway-key or unsigned).
  *   node scripts/native/release-notes.mjs --notes --version 0.2.0 --signing <mode>
- *        [--cert <sha256>] [--commit <sha>] --out notes.md
- *     fills .github/native-release-notes.md.
+ *        [--cert <sha256>] [--commit <sha>] [--whats-new docs/release/notes/0.2.0.md] --out notes.md
+ *     fills .github/native-release-notes.md, with the version's "What's new" on top when --whats-new names it
+ *     (docs/release/notes/README.md).
  *
  * .github/workflows/native-release.yml names every file with --asset, so the files and the
  * notes that list them cannot drift apart.
@@ -56,8 +57,8 @@ export function androidSigningText(signing, cert) {
   }
 }
 
-/** The release notes, from .github/native-release-notes.md. */
-export function releaseNotes({ version, signing, cert, commit }) {
+/** The release notes, from .github/native-release-notes.md, under the version's "What's new" when there is one. */
+export function releaseNotes({ version, signing, cert, commit, whatsNew }) {
   const values = {
     VERSION: version,
     WINDOWS_SETUP: assetName('windows-setup', version),
@@ -74,7 +75,8 @@ export function releaseNotes({ version, signing, cert, commit }) {
     if (!(key in values)) throw new Error(`the notes template uses {{${key}}}, which nothing fills`)
     return values[key]
   })
-  return notes
+  const news = whatsNew?.replace(/\r\n/g, '\n').trim()
+  return news ? `## What's new\n\n${news}\n\n${notes}` : notes
 }
 
 function parseArgs(argv) {
@@ -94,7 +96,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   if (args.asset) {
     console.log(assetName(args.asset, args.version, args.signing))
   } else if (args.notes) {
-    const notes = releaseNotes({ version: args.version, signing: args.signing, cert: args.cert, commit: args.commit })
+    const whatsNew = typeof args['whats-new'] === 'string' ? readFileSync(args['whats-new'], 'utf8') : undefined
+    const notes = releaseNotes({ version: args.version, signing: args.signing, cert: args.cert, commit: args.commit, whatsNew })
     if (args.out) writeFileSync(args.out, notes)
     else process.stdout.write(notes)
   } else {

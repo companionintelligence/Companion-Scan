@@ -211,6 +211,13 @@ export function unansweredUploads(ids: readonly string[], asked: Asked, now: num
   return ids.filter((id) => !((asked[unstalled(id)] ?? 0) > now))
 }
 
+function retryPageAndWorker(): void {
+  globalThis.dispatchEvent(new Event(RETRY_HELD_EVENT))
+  // Some embedded browsers expose serviceWorker but deny a registration.
+  // This is only a wake-up. The worker keeps its queue for its next start.
+  void navigator.serviceWorker?.ready?.then(registration => registration?.active?.postMessage({ type: 'flushQueue' })).catch(() => {})
+}
+
 /** The calls the question makes on the device. A test replaces them. */
 export const overdueEnvironment = {
   store: (): QueueStore => indexedDbQueueStore(),
@@ -218,8 +225,7 @@ export const overdueEnvironment = {
   now: (): number => Date.now(),
   /** Has the page's own queue try what it holds, and the worker's. */
   sendNow: (): void => {
-    globalThis.dispatchEvent(new Event(RETRY_HELD_EVENT))
-    void navigator.serviceWorker?.ready.then((registration) => registration.active?.postMessage({ type: 'flushQueue' }))
+    retryPageAndWorker()
   },
 }
 
@@ -506,8 +512,7 @@ function startedSignIn(): void {
   watchingForReturn = true
   document.addEventListener('visibilitychange', () => {
     if (Date.now() >= signingInUntil || document.visibilityState !== 'visible') return
-    globalThis.dispatchEvent(new Event(RETRY_HELD_EVENT))
-    void navigator.serviceWorker?.ready.then((registration) => registration.active?.postMessage({ type: 'flushQueue' }))
+    retryPageAndWorker()
   })
 }
 

@@ -420,3 +420,6 @@ export const DIAGNOSTICS_KEY = 'scan.diagnostics.v1'
  * unscoped walk. A signed Hub login can replace the lock with a random
  * local queue partition that expires at the next account boundary. */
 export const WALK_ACCOUNT_BOUNDARY_KEY = 'companion-scan-walk-account-boundary'
+
+/** Quick capture. Private drafts and their upload state are partitioned by owner and server. */
+export const FIELD_OBSERVATIONS_DB_NAME = 'companion-scan-field-observations'

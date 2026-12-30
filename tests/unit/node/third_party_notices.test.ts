@@ -156,6 +156,8 @@ test('every library the release APK holds is locked, transitive ones included, a
   }
   const unknown = names.filter((name) => !name.endsWith('-bom') && !ANDROID_LICENCES.some((entry: { match: RegExp }) => entry.match.test(name)))
   assert.deepEqual(unknown, [], 'a library with no known licence stops the notices')
+  const transport = ANDROID_LICENCES.find((entry: { match: RegExp }) => entry.match.test('com.squareup.okhttp3:okhttp')) as { notice?: string }
+  assert.equal(transport.notice, 'okhttp-publicsuffix-NOTICE.txt')
   const cordova = ANDROID_LICENCES.find((entry: { match: RegExp }) => entry.match.test('org.apache.cordova:framework')) as { notice?: string }
   assert.equal(cordova.notice, 'cordova-android-NOTICE.txt', "Cordova's NOTICE goes with it (Apache-2.0 section 4(d))")
 })

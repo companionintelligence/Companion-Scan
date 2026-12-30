@@ -25,6 +25,8 @@
  * Under the server's card, `notice()` puts a card for each warning the phone has for Home (src/ui/seen-notice.ts): the
  * storage nearly full, a walk kept after the app closed, a waiting scan the server refused or the phone gave up on.
  */
+import { watchDrafts } from './observation-store.ts'
+import { showToast } from './toast.ts'
 import { simulationLink } from './simulation-link.ts'
 import { phoneCodeButton } from '../pair-entry.ts'
 import { headsetGuidance, isComputerBrowser } from '../platform-advice.ts'
@@ -539,7 +541,24 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     : fpButton(doc, { label: HOME_COPY.useTripod, kind: 'primary', icon: 'rotate-3d', block: true, onClick: () => handlers.way('tripod') })
   alternative.id = handlers.picoOptions ? 'home-pico-options' : 'home-use-tripod'
   alternative.hidden = true
-  const pinned = h(doc, 'div', 'fp-pinned', {}, [startButton, alternative])
+  const quick = fpButton(doc, { label: 'Quick capture', icon: 'camera', onClick: () => {
+    if (!lastState) return
+    const state = lastState
+    void busyWhile(doc, quick, 'Opening', async () => {
+      try {
+        const { openQuickCapture } = await import('./quick-capture.ts')
+        if (container.isConnected && !container.hidden) await openQuickCapture(doc, state)
+      } catch {
+        showToast(doc, { kind: 'err', message: 'Could not open Quick capture. Check sign-in, connection and local storage.' })
+      }
+    })
+  } })
+  quick.id = 'home-quick-capture'
+  const pinned = h(doc, 'div', 'fp-pinned fp-home-actions', {}, [startButton, alternative, quick])
+  if (doc.defaultView) watchDrafts(doc.defaultView)
+  // Fetch the lazy UI on the first connected Home visit so the service worker
+  // can keep its hashed assets before the first field capture.
+  if (doc.defaultView?.navigator?.onLine) void import('./quick-capture.ts').catch(() => {})
 
   container.replaceChildren(topbar, body, pinned)
 

@@ -1049,3 +1049,36 @@ test('the photo result shows its hint and a server action hides it; neither writ
   assert.match(fn('showProcessingResult'), /const hint = document\.getElementById\('infer-dialog-hint'\)\s*if \(hint\) hint\.hidden = true/)
   assert.match(fn('mountCameraHud'), /dialog\?\.addEventListener\('click', event => \{\s*if \(resultTapCloses\(dialog, event\.target\)\) hideInferDialog\(\)/)
 })
+
+test('only stable measured surfaces pulse once per type and frame, even after a count flickers', () => {
+  const { hud, doc, q } = mounted()
+  const pulses: number[] = []
+  Object.assign(doc.defaultView!, { navigator: { vibrate: (duration: number) => pulses.push(duration) } })
+  hud.show()
+  const update = (floors: number, ceilings: number, epoch: number | undefined, walkMs: number) => {
+    hud.update(state({
+      recordingEpoch: epoch, walkMs, coverage: {
+        counts: { floors, walls: 0, ceilings }, summary: floors + '/' + ceilings, next: 'Look up', photos: '',
+      },
+    }))
+  }
+  update(1, 0, undefined, 0)
+  update(1, 0, 1, 750)
+  assert.deepEqual(pulses, [])
+  update(1, 0, 1, 1500)
+  assert.equal(q('.fp-radar-metric').getAttribute('data-observed'), 'true')
+  update(0, 0, 1, 2250)
+  update(1, 0, 1, 3000)
+  update(1, 0, 1, 3750)
+  assert.deepEqual(pulses, [14])
+  hud.setPhotosPaused(true)
+  update(1, 1, 1, 4500)
+  update(1, 1, 1, 5250)
+  assert.deepEqual(pulses, [14])
+  hud.setPhotosPaused(false)
+  update(1, 1, 1, 6000)
+  update(1, 1, 1, 6750)
+  update(1, 1, 2, 7500)
+  update(1, 1, 2, 8250)
+  assert.deepEqual(pulses, [14, 14, 14])
+})

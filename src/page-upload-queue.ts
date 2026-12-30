@@ -891,6 +891,32 @@ export const PAGE_QUEUE_RETRY_MS = 60_000
 /** Fired on globalThis to have the page's queue try its held uploads now (src/ui/queue-notice.ts). */
 export const RETRY_HELD_EVENT = 'companion-scan-retry-held'
 
+/**
+ * Shell timers can be frozen while another app is in front. On return, catch
+ * up a missed retry once, including when the OS never sent an online event.
+ * A resume is an ordinary timer pass, never a request to bypass an account
+ * hold. Gate the timer through the same clock to avoid a second immediate try.
+ */
+export function schedulePageQueue(
+  page: Pick<Document, 'addEventListener' | 'visibilityState'> | undefined, flush: () => void, clock = Date.now,
+): void {
+  let last = clock()
+  const tick = () => {
+    last = clock()
+    flush()
+  }
+  let interval = setInterval(tick, PAGE_QUEUE_RETRY_MS)
+  page?.addEventListener('visibilitychange', () => {
+    if (page.visibilityState !== 'visible') return
+    const now = clock()
+    if (now >= last && now - last < PAGE_QUEUE_RETRY_MS) return
+    clearInterval(interval)
+    interval = setInterval(tick, PAGE_QUEUE_RETRY_MS)
+    tick()
+  })
+  tick()
+}
+
 let installed = false
 let installedQueue: PageUploadQueue | null = null
 
@@ -921,10 +947,9 @@ export function installPageUploadQueue(options: { flush: boolean, notify: (notic
   for (const event of ['online', RETRY_HELD_EVENT, SCAN_SERVER_CHANGE_EVENT]) {
     globalThis.addEventListener?.(event, () => { void queue.flush({ retryHeld: true }) })
   }
-  setInterval(flushIfOnline, PAGE_QUEUE_RETRY_MS)
   // Asked even when the page starts offline, where no pass runs: what waited past its bound is still owed an answer.
   void queue.reportOverdue().catch((error: unknown) => console.warn('[page-queue] could not say what is overdue:', error))
-  flushIfOnline()
+  schedulePageQueue(typeof document === 'undefined' ? undefined : document, flushIfOnline)
 }
 
 // ── An export the server refused while the page was online ──────────────────────────────────────

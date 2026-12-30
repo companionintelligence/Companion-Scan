@@ -73,6 +73,7 @@ export const TEXTS_DIR = join(ROOT, 'scripts', 'native', 'licence-texts')
 
 /** Where each file in TEXTS_DIR was copied from. */
 export const SUPPLIED_TEXT_SOURCES = {
+  'okhttp-publicsuffix-NOTICE.txt': 'com.squareup.okhttp3:okhttp:4.12.0 JAR, okhttp3/internal/publicsuffix/NOTICE',
   'litert-2.5.0-THIRD_PARTY_NOTICE.txt.gz': 'THIRD_PARTY_NOTICE.txt in com.google.ai.edge.litert:litert-api:2.5.0 (contact addresses use [at])',
   'litertlm-0.21.0-THIRD_PARTY_NOTICE.txt.gz': 'THIRD_PARTY_NOTICE.txt in com.google.ai.edge.litertlm:litertlm-android:0.21.0 (contact addresses use [at])',
   'onnxruntime-LICENSE.txt': 'https://github.com/microsoft/onnxruntime/blob/v1.21.1/LICENSE',
@@ -425,6 +426,8 @@ const LOCAL_LICENCES = [
   { match: /^org\.jetbrains\.kotlin:kotlin-reflect$/, licence: 'Apache-2.0', source: 'https://github.com/JetBrains/kotlin' },
 ]
 export const ANDROID_LICENCES = [
+  { match: /^com\.squareup\.okhttp3:okhttp$/, licence: 'Apache-2.0', source: 'https://square.github.io/okhttp/', notice: 'okhttp-publicsuffix-NOTICE.txt' },
+  { match: /^com\.squareup\.okio:okio(?:-jvm)?$/, licence: 'Apache-2.0', source: 'https://github.com/square/okio/' },
   ...LOCAL_LICENCES,
   { match: /^com\.microsoft\.onnxruntime:onnxruntime-android$/, licence: 'MIT', source: 'https://github.com/microsoft/onnxruntime', text: 'onnxruntime-LICENSE.txt' },
   { match: /^org\.jetbrains\.kotlinx:kotlinx-serialization-core(-jvm)?$/, licence: 'Apache-2.0', source: 'https://github.com/Kotlin/kotlinx.serialization' },
