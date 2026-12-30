@@ -1,6 +1,6 @@
 # Companion Scan listing drafts
 
-English · 0.2.8 build 38 · [Release checklist](README.md) · [Store fields](store-copy.json) · [Browser listing](../../public/manifest.json)
+English · 0.2.9 build 43 · [Release checklist](README.md) · [Store fields](store-copy.json) · [Browser listing](../../public/manifest.json)
 
 Use the [store fields](store-copy.json) for the five store records and the Scan Web manifest for the browser. Keep existing titles and package IDs. Make sure a reviewer can reach the screen in the first picture on the submitted build.
 

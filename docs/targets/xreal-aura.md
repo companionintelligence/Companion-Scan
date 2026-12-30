@@ -1,9 +1,14 @@
 # XREAL Aura
 
-XREAL Aura is a pair of wired XR glasses. The glasses have optical see-through displays and do
-their own tracking, and apps run on Android XR on the Compute Puck the glasses plug into. Scan has
-two ways onto it. The Android app was installed on one Aura on 2026-11-24; the browser path remains
-untested ([device report](#status)):
+## Choose the app before testing
+
+- **Companion Scan** is the [native Home Space panel](../../android-xr/scanner/README.md) on the Android XR puck. Use it for local walks and optional live upload. Its Android ID ends in `.aura`. Check the [app version and build](../../tests/unit/node/native_release.test.ts) before an update.
+- **Scan Unity** has [in-room controls and tags](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md). It has its own build, permissions and queue. Check the server on this app separately.
+- **Scan Probe** is the [camera and pose diagnostic](../../android-xr/README.md). Keep it out of store packages and customer walkthroughs.
+
+## Browser compatibility paths
+
+The device observations below describe a WebView test from 2026-11-24. They do not certify the current native panel, Unity build or Chrome capture.
 
 1. **The [WebXR-only Android build](android-webxr.md)**: the Android shell, built to run WebXR
    alone. On the tested puck, `navigator.xr` was undefined in its WebView, so that build opened as

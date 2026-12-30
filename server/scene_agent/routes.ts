@@ -53,9 +53,12 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
     try { input = JSON.parse(text) } catch { return c.json(invalid, 400) }
     const parsed = (live ? liveQuestion : savedQuestion).safeParse(input)
     if (!parsed.success) return c.json(invalid, 400)
+    const { modelId } = parsed.data
+    // A Place edit link alone does not grant access to the operator's model list.
+    // Reject the field before looking it up, including on evidence-only paths.
+    if (world && modelId !== undefined && !await deps.signedIn(c)) return c.json(invalid, 400)
     const catalog = sceneHubModels(deps.env)
     if (!catalog) return c.json(unconfigured, 503)
-    const modelId = 'live' in parsed.data ? parsed.data.modelId : undefined
     // Stale or fabricated selections must fail even on evidence-only answers.
     if (modelId !== undefined && !catalog.models.includes(modelId))
       return c.json({ error: new SceneHubError('invalid-model').message, code: 'invalid-model' }, 400)
@@ -87,7 +90,8 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
         const inputs = await source.scans(selected ? { ...world, scans: world.scans.filter(s => selected.has(s.scanId)) } : world)
         if (selected && (inputs.some(row => !selected.has(row.scan.scanId)) || inputs.length !== selected.size ||
           new Set(inputs.map(row => row.scan.scanId)).size !== selected.size)) return c.json(stale, 409)
-        check = async () => !!await source.observationsCurrent?.(world, inputs)
+        check = async () => (modelId === undefined || await deps.signedIn(c)) &&
+          !!await source.observationsCurrent?.(world, inputs)
         const { brief, index } = cutNames(await source.redact(sceneForTask(world, inputs, task), worlds))
         facts = savedFacts(brief, inputs.length, index)
         compare = () => compareScans(world, inputs)

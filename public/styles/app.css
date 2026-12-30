@@ -45,6 +45,15 @@
  * SCAN PAGE (index.html) and main.ts
  * ################################################################ */
 
+/* Scan Unity / AuraWrist.Palette. Keep reflection on panel chrome only.
+   Camera pixels, colour-coded depth, plans and evidence photos stay clear. */
+html:has(> body:is(.page-scan, .page-viewer, .page-explore, .page-scanner, .page-webxr, .page-quest, .page-xr-world)) {
+  --wrist-accent: #74e6cd;
+  --wrist-active: #4fd1b5;
+  --wrist-rule: rgb(116 230 205 / 0.28);
+  --wrist-glass: linear-gradient(110deg, transparent 33%, rgb(195 247 239 / 0.055) 33% 47%, transparent 47% 72%, rgb(195 247 239 / 0.025) 72% 81%, transparent 81%);
+}
+
 /* ===== TOKENS: scan ===== */
 html:has(> body.page-scan) {
         --aqua: #00a9a7;
@@ -5106,7 +5115,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .ed-btn:hover { background: var(--popover); }
 .page-viewer .ed-btn svg { flex: none; }
 .page-viewer .ed-btn.is-line { border-color: var(--scan-control-line); }
-.page-viewer .ed-btn.is-fill { background: var(--primary); color: var(--primary-foreground); }
+.page-viewer .ed-btn.is-fill { background: var(--wrist-accent); color: var(--primary-foreground); }
 .page-viewer .ed-btn.is-small { height: 32px; font: var(--ed-label); }
 .page-viewer .ed-btn.is-text { padding: 0 8px; color: var(--primary); }
 .page-viewer .ed-btn.is-quiet { padding: 0 8px; color: var(--muted-foreground); }
@@ -5358,7 +5367,11 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
    job's words. The place's name doesn't. */
 .page-viewer #top-toolbar { position: relative; z-index: 50; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 4px; height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) 0 env(safe-area-inset-left); background: var(--background); border-bottom: 1px solid var(--ed-line); color: var(--foreground); font: var(--ed-body); letter-spacing: 0; }
 .page-viewer #bar-place { flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 4px; width: 336px; padding: 0 8px 0 16px; }
-.page-viewer #bar-place > .editor-symbol { flex: none; color: var(--primary); }
+.page-viewer #top-toolbar, .page-viewer .ed-menu {
+  background-image: var(--wrist-glass);
+  border-color: var(--wrist-rule);
+}
+.page-viewer #bar-place > .editor-symbol { flex: none; color: var(--wrist-accent); }
 .page-viewer #place-menu { position: relative; min-width: 0; margin-right: auto; }
 .page-viewer #top-toolbar summary, .page-viewer #show-menu > summary { list-style: none; cursor: pointer; }
 .page-viewer #top-toolbar summary::-webkit-details-marker, .page-viewer #show-menu > summary::-webkit-details-marker { display: none; }
@@ -5459,7 +5472,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .ed-tool { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 11px; border: 0; border-radius: 8px; background: none; color: var(--foreground); font: var(--ed-control); letter-spacing: 0; white-space: nowrap; cursor: pointer; }
 .page-viewer .ed-tool svg { flex: none; color: var(--muted-foreground); }
 .page-viewer .ed-tool:is(:hover, [aria-pressed="true"]), .page-viewer [open] > .ed-tool { background: var(--popover); }
-.page-viewer .ed-tool[aria-pressed="true"] svg { color: var(--primary); }
+.page-viewer .ed-tool[aria-pressed="true"] svg { color: var(--wrist-accent); }
 .page-viewer :is(.ed-tool, #top-toolbar summary, #scale-widget):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .page-viewer #show-menu .ed-menu { right: 0; bottom: calc(100% + 12px); width: 336px; max-height: min(640px, calc(100dvh - 140px)); }
 .page-viewer #show-menu .ed-say:not(:empty) { margin-top: -6px; }
@@ -5529,7 +5542,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .ed-tabs { flex: none; display: flex; gap: 20px; margin: 4px 16px 0; border-bottom: 1px solid var(--ed-line); }
 .page-viewer .ed-tab { height: 36px; margin: 0 0 -1px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted-foreground); font: var(--ed-control); cursor: pointer; }
 .page-viewer .ed-tab:hover { color: var(--foreground); }
-.page-viewer .ed-tab[aria-selected="true"] { color: var(--foreground); border-color: var(--primary); }
+.page-viewer .ed-tab[aria-selected="true"] { color: var(--wrist-accent); border-color: var(--wrist-accent); }
 .page-viewer #sidebar-body { flex: 1; position: relative; min-height: 0; overflow: hidden auto; padding: 4px 0; scrollbar-width: thin; scrollbar-color: var(--scan-control-line) transparent; }
 .page-viewer .sidebar-panel { display: none; }
 .page-viewer .sidebar-panel.active:not([hidden]) { display: block; }
@@ -6355,13 +6368,17 @@ html:has(> body.page-explore) {
     14px Manrope,
     system-ui,
     sans-serif;
-  color: #f2f7f6;
-  background: #11191c;
+  --background: #041620;
+  --card: #0c323c;
+  --foreground: #e8f2f4;
+  --popover: #143e48;
+  color: var(--foreground);
+  background: var(--background);
   color-scheme: dark;
-  --line: #314044;
-  --fg: #a8bdc1;
-  --mint: #83edc7;
-  --shade: #192428;
+  --line: var(--wrist-rule);
+  --fg: #b6ced2;
+  --mint: var(--wrist-accent);
+  --shade: var(--card);
 }
 :where(.page-explore), :where(.page-explore) * {
   box-sizing: border-box;
@@ -6385,7 +6402,7 @@ html:has(> body.page-explore) {
   border-bottom: 1px solid var(--line);
   padding: 0 22px;
   gap: 22px;
-  background: #11191c;
+  background: var(--wrist-glass), var(--background);
 }
 :where(.page-explore) header a:first-child {
   color: white;
@@ -6404,7 +6421,7 @@ html:has(> body.page-explore) {
 }
 :where(.page-explore) #editor {
   margin-left: auto;
-  color: #102821;
+  color: var(--background);
   background: var(--mint);
   padding: 10px 16px;
   border-radius: 9px;
@@ -6425,7 +6442,7 @@ html:has(> body.page-explore) {
   border: 1px solid transparent;
   border-radius: 8px;
   padding: 9px 11px;
-  color: #c7d8db;
+  color: var(--foreground);
 }
 :where(.page-explore) input[type='search'],
 :where(.page-explore) select,
@@ -6433,16 +6450,25 @@ html:has(> body.page-explore) {
   background: var(--shade);
   border: 1px solid var(--line);
 }
+:where(.page-explore) :is(#layers, #categories) button[aria-pressed='true'] {
+  color: var(--background);
+  background: var(--mint);
+  border-color: var(--mint);
+}
+:where(.page-explore) :is(#layers, #categories) button:focus-visible,
+:where(.page-explore) #editor:focus-visible {
+  outline-offset: 2px;
+}
 :where(.page-explore) button:hover,
 :where(.page-explore) select:hover {
-  background: #243337;
+  background: var(--popover);
   color: white;
 }
 :where(.page-explore) button[aria-pressed='true'],
 :where(.page-explore) #all[aria-pressed='true'] {
   color: var(--mint);
-  background: #193b36;
-  border-color: #306759;
+  background: var(--card);
+  border-color: var(--wrist-active);
 }
 :where(.page-explore) :focus-visible {
   outline: 2px solid var(--mint);
@@ -6519,7 +6545,7 @@ html:has(> body.page-explore) {
   margin-top: 3px;
 }
 :where(.page-explore) main {
-  background: #0b1216;
+  background: var(--background);
   padding: 24px;
   gap: 13px;
   overflow: auto;
@@ -6550,9 +6576,9 @@ html:has(> body.page-explore) {
   position: relative;
   overflow: hidden;
   flex: 1;
-  background: radial-gradient(ellipse at 50% 43%, #2c4649, #162528 75%);
+  background: radial-gradient(ellipse at 50% 43%, #20404a, #09232e 75%);
   border-radius: 14px;
-  border: 1px solid #2b3c40;
+  border: 1px solid var(--line);
 }
 :where(.page-explore) #media {
   width: 100%;
@@ -6614,11 +6640,11 @@ html:has(> body.page-explore) {
   padding: 7px 10px;
 }
 :where(.page-explore) #controls > button {
-  background: #19272a;
+  background: var(--card);
   min-width: 34px;
 }
 :where(.page-explore) #controls > button:hover {
-  background: #2b4648;
+  background: var(--popover);
 }
 :where(.page-explore) #controls label {
   display: flex;

@@ -38,6 +38,10 @@ import com.companionintelligence.scan.quest.upload.CompanionReply
 import com.companionintelligence.scan.quest.upload.Described
 import com.companionintelligence.scan.quest.upload.ObjectDescriber
 import com.companionintelligence.scan.quest.upload.LiveCompanion
+import com.companionintelligence.scan.quest.upload.SavedAsk
+import com.companionintelligence.scan.quest.upload.WalkCounts
+import com.companionintelligence.scan.quest.upload.LiveModels
+import com.companionintelligence.scan.quest.upload.ModelOptions
 import com.companionintelligence.scan.quest.scene.viewQuestion
 import com.companionintelligence.scan.quest.upload.CompanionHistory
 import com.companionintelligence.scan.quest.upload.JoinedRoom
@@ -374,7 +378,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private var trailOverlay: CaptureTrailOverlay? = null
     private var sceneGeneration = 0L
     private val companion by lazy { LiveCompanion(http) }
+    private val models = LiveModels()
+    private var modelsCall: okhttp3.Call? = null
     private val conversation = CompanionHistory()
+    private var walkGrant: String? = null
+    private var stoppedAsk: SavedAsk? = null
     /** Pinch-identify: the walk's server names pinched objects (identify/IdentifyFlow). */
     private val identify by lazy { identifyFlow() }
     private val describer by lazy { ObjectDescriber(http) }
@@ -693,6 +701,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     override fun onPause() {
         scannerResumed = false
+        panel.releaseAnchor()
         guestAttempt++
         if (queuedGuest != null && panel.shownPage == ControlPanel.Page.CONSENT) {
             starts.answer(false)
@@ -730,6 +739,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     override fun onDestroy() {
+        modelsCall?.cancel()
         onClearCompanion()
         removeContactObserver?.invoke()
         removeContactObserver = null
@@ -768,6 +778,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         super.onRecenter(isUserInitiated)
         Log.i(TAG, "setup: recenter user=$isUserInitiated")
         epochs.bump(SystemClock.elapsedRealtimeNanos())
+        panel.releaseAnchor()
         panelFollower.reset()
         resetShortcuts()
         trailOverlay?.hide()
@@ -861,6 +872,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             return
         }
         val session = settings.session
+        modelsCall?.cancel()
+        modelsCall = null
+        models.bind(null)
         roomJoin.clear()
         forgetScene()
         portal.signOut()
@@ -1262,6 +1276,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 return
             }
             is ScanStarts.Start.Started -> {
+                stoppedAsk = null
+                walkGrant = start.grant?.let { consent.grantId(it.server, it.account) }
                 activeGuest = guest?.takeIf { it.guest != null }
                 queuedGuest = null
             }
@@ -1330,17 +1346,32 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     override fun onStopCapture() {
         if (!capture.isCapturing) return
         Log.i(TAG, "capture: stop requested")
-        finishCapture()
+        finishCapture(keepCounts = !interruptedByTracking)
         panel.show(ControlPanel.Page.MAIN)
         panel.render(snapshot())
     }
 
     /** Send exactly the pre-approved payload once, on either Stop or loss of focus. */
-    private fun finishCapture() {
+    private fun finishCapture(keepCounts: Boolean = false) {
         identify.reset()
         onClearCompanion()
-        if (panel.shownPage == ControlPanel.Page.COMPANION) panel.show(ControlPanel.Page.MAIN)
+        if (panel.shownPage == ControlPanel.Page.COMPANION || panel.shownPage == ControlPanel.Page.MODELS) {
+            panel.show(ControlPanel.Page.MAIN)
+        }
         onCancelCompanion()
+        // Capture the last tracked counts only for a deliberate Stop. Never let an
+        // unavailable assistant or invalid sign-in interrupt saving the walk.
+        val owner = if (keepCounts) uploader.questionOwner() else null
+        val session = if (owner != null) uploader.status().sessionId else null
+        val grant = walkGrant
+        walkGrant = null
+        val origin = epochs.current()
+        val tracked = owner != null && freshHead() != null
+        val anchors = if (tracked) {
+            val tags = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
+                ?.takeUnless { it.doorwayPreview }?.anchors.orEmpty()
+            liveEditor()?.merged(tags) ?: tags
+        } else emptyList()
         capture.stop()
         resetShortcuts()
         trailOverlay?.hide()
@@ -1353,6 +1384,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             if (approved.epoch == boxEpoch) approved.withBoxes(boxEditor.edits) else approved
         }
         uploader.finish(roomToSave, save?.notice, captureDestination)
+        stoppedAsk = if (owner != null && session != null && grant != null && save?.notice == null)
+            SavedAsk(owner, grant, session, sceneGeneration, origin, roomToSave?.count ?: 0,
+                WalkCounts(anchors, tracked, roomToSave?.planeLabels)) else null
         resetBoxes(-1)
         captureDestination = null
         if (save != null) Log.i(TAG, when {
@@ -1580,6 +1614,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val previous = lastPose
         if (previous != null && EpochTracker.isTrackingJump(previous, pose, stamp.realtimeNs - lastPoseNs)) {
             if (epochs.noteJump(stamp.realtimeNs)) {
+                panel.releaseAnchor()
                 Log.i(TAG, "setup: pose discontinuity")
                 room.invalidate()
             }
@@ -1856,6 +1891,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             panel.cancelContact()
             return
         }
+        // A pin lives only in the current tracking frame. Walking out of reach
+        // must not strand Stop or leave the menu behind the wearer indefinitely.
+        if (panel.anchored && !touching && (panel.readingQr || !panelFollower.canKeepPin(head))) {
+            panel.releaseAnchor()
+        }
         val next = panelFollower.update(
             now, dt, head,
             panelHand = hands.panel.of(left, right),
@@ -1868,6 +1908,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             startScreen = panel.shownPage == ControlPanel.Page.MAIN,
             interacting = touching || (input?.isActive == true && picking && down && pointer == null),
             wrist = hands.panel,
+            pinned = panel.anchored,
             editing = panel.shownPage == ControlPanel.Page.EDIT || syncing,
         )
         val changes = directTouch.update(hands, held, detachedPanel = !panelFollower.onWrist) { hand ->
@@ -2014,6 +2055,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     private fun forgetScene() {
+        stoppedAsk = null
+        walkGrant = null
         identify.reset()
         onClearCompanion()
         onCancelCompanion()
@@ -2119,14 +2162,29 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         readback.stop()
     }
 
+    private fun verifiedSave(): SavedAsk? {
+        val saved = stoppedAsk ?: return null
+        val upload = uploader.status()
+        val owner = roomUser()
+        val grant = owner?.let { consent.grantId(it.server, it.consentAccount) }
+        if (capture.isCapturing || starts.reviewHidden ||
+            !saved.sameWalk(owner, grant, sceneGeneration, epochs.current(), upload, room.permitted())) {
+            stoppedAsk = null
+            return null
+        }
+        return saved.takeIf { it.verified(upload) }
+    }
+
+    private fun mayReadAnswer() = panel.shownPage == ControlPanel.Page.COMPANION &&
+        (if (capture.isCapturing) uploader.questionOwner()?.let { it == roomUser() } == true
+         else verifiedSave() != null)
+
     override fun onPrepareReadback() {
-        if (capture.isCapturing && panel.shownPage == ControlPanel.Page.COMPANION &&
-            uploader.questionOwner()?.let { it == roomUser() } == true) readback.prepareForRead()
+        if (mayReadAnswer()) readback.prepareForRead()
     }
 
     override fun onReadCompanion(answer: String, started: () -> Unit, done: (Boolean) -> Unit) {
-        if (!capture.isCapturing || panel.shownPage != ControlPanel.Page.COMPANION ||
-            uploader.questionOwner()?.let { it == roomUser() } != true) return done(false)
+        if (!mayReadAnswer()) return done(false)
         readback.read(answer, started, done)
     }
 
@@ -2161,10 +2219,45 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             liveEditor()?.merged(tags) ?: tags, if (room.loaded && room.permitted()) room.planes else emptyList())
     }
 
+    private fun canChooseFor(user: SentAs?) = !capture.isCapturing || (user != null && user == uploader.questionOwner())
+
+    override fun onLoadModels() {
+        if (panel.shownPage != ControlPanel.Page.MODELS) return
+        val owner = roomUser()
+        models.bind(owner)
+        if (owner != null && models.view.signedIn && canChooseFor(owner)) {
+            modelsCall?.cancel()
+            val ticket = models.begin()
+            modelsCall = companion.models(owner) { ids ->
+                main.post {
+                    if (isDestroyed || ticket != models.view.revision) return@post
+                    modelsCall = null
+                    models.bind(roomUser())
+                    models.receive(ticket, ids.takeIf { canChooseFor(owner) })
+                    panel.render(snapshot())
+                }
+            }
+        }
+        panel.render(snapshot())
+    }
+
+    override fun onChooseModel(ticket: Long, id: String): Boolean {
+        if (panel.shownPage != ControlPanel.Page.MODELS) return false
+        val owner = roomUser()
+        models.bind(owner)
+        val previous = models.view.selected
+        val changed = canChooseFor(owner) && models.select(ticket, id)
+        if (changed && previous != models.view.selected) conversation.clear()
+        panel.render(snapshot())
+        return changed
+    }
+
     override fun onAskCompanion(question: String, done: (CompanionReply) -> Unit) {
-        if (rescanCommand(question) != null) return done(onLocalRescan(question))
-        val owner = uploader.questionOwner()
-        if (!capture.isCapturing || owner == null || owner != roomUser() ||
+        if (rescanCommand(question) != null) return done(if (capture.isCapturing) onLocalRescan(question)
+            else CompanionReply("Start a walk to rescan.", answered = false))
+        val saved = verifiedSave()
+        val owner = saved?.owner ?: uploader.questionOwner().takeIf { capture.isCapturing }
+        if (owner == null || owner != roomUser() ||
             panel.shownPage != ControlPanel.Page.COMPANION || question.isBlank() || question.length > 240
         ) {
             onClearCompanion()
@@ -2174,37 +2267,49 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         onCancelCompanion()
         val generation = sceneGeneration
         val scope = CompanionHistory.Scope(owner, generation, epochs.current())
-        val eye = freshHead()
-        val tracking = eye != null
-        val anchors = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())?.anchors.orEmpty()
-        val live = liveEditor()?.merged(anchors) ?: anchors
-        viewQuestion(question, eye, selection, live, if (room.permitted()) room.planes else emptyList()) {
-            val body = Query.where { has(AvatarBody.id) }.eval()
-                .firstOrNull { it.isLocal() && it.getComponent<AvatarBody>().isPlayerControlled }
-                ?.getComponent<AvatarBody>()
-            listOfNotNull(body?.leftHand, body?.rightHand).mapNotNull { hand ->
-                val input = hand.tryGetComponent<Controller>()
-                if (input?.isActive == true && input.type == ControllerType.HAND) trackedPosition(hand, input) else null
+        val counts = saved?.counts ?: run {
+            val eye = freshHead()
+            val tracking = eye != null
+            val anchors = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())?.anchors.orEmpty()
+            val live = liveEditor()?.merged(anchors) ?: anchors
+            viewQuestion(question, eye, selection, live, if (room.permitted()) room.planes else emptyList()) {
+                val body = Query.where { has(AvatarBody.id) }.eval()
+                    .firstOrNull { it.isLocal() && it.getComponent<AvatarBody>().isPlayerControlled }
+                    ?.getComponent<AvatarBody>()
+                listOfNotNull(body?.leftHand, body?.rightHand).mapNotNull { hand ->
+                    val input = hand.tryGetComponent<Controller>()
+                    if (input?.isActive == true && input.type == ControllerType.HAND) trackedPosition(hand, input) else null
+                }
+            }?.let { return done(it) }
+            // A visible local room map is not consent to share its counts on a photos-only walk.
+            val planes = room.planes.takeIf {
+                tracking && room.loaded && room.permitted() && captureRoom?.let { walk ->
+                    walk.mismatch(epochs.current(), it) == null
+                } == true
             }
-        }?.let { return done(it) }
-        // A visible local room map is not consent to share its counts on a photos-only walk.
-        val planes = room.planes.takeIf {
-            tracking && room.loaded && room.permitted() && captureRoom?.let { walk ->
-                walk.mismatch(epochs.current(), it) == null
-            } == true
+            WalkCounts(live, tracking, planes?.map { it.label })
+        }
+        models.bind(owner)
+        val choice = models.view
+        if (choice.blocked || choice.loading) {
+            return done(CompanionReply(if (choice.loading) "Checking AI models. Try again in a moment."
+                else "Model unavailable. Choose another AI model.", answered = false))
         }
         val revision = questionRevision
-        questionCall = companion.ask(owner, question, live, tracking, uploader.status().sent, planes,
-            conversation.previous(scope)) { reply ->
+        questionCall = companion.ask(owner, question, counts, uploader.status().sent,
+            conversation.previous(scope), modelId = choice.selected) { reply ->
             main.post {
                 if (revision != questionRevision) return@post
                 questionCall = null
                 if (!isDestroyed && generation == sceneGeneration && panel.shownPage == ControlPanel.Page.COMPANION) {
-                    if (capture.isCapturing && scope.epoch == epochs.current() &&
-                        owner == uploader.questionOwner() && owner == roomUser()) {
+                    val current = if (saved != null) verifiedSave() === saved
+                        else capture.isCapturing && owner == uploader.questionOwner() && owner == roomUser()
+                    if (current && scope.epoch == epochs.current()) {
                         if (!reply.answered) readback.stop()
-                        conversation.remember(scope, question, reply)
-                        done(reply)
+                        if (reply.modelRejected && choice.revision == models.view.revision) models.reject()
+                        val answer = if (saved == null) reply else reply.copy(find = null, guide = false)
+                        conversation.remember(scope, question, answer)
+                        done(answer)
                     } else {
                         onClearCompanion()
                         done(CompanionReply("Scan or account changed. Start a new question.", answered = false))
@@ -2437,6 +2542,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         }
         val canSync = scanning && uploading && walk != null &&
             walk.mismatch(epochs.current(), mapped) == null && mapped.any { it.label == "Floor" }
+        val saved = !scanning && verifiedSave() != null
         return ControlPanel.Scene(
             frames = frames,
             roomLoaded = room.loaded,
@@ -2481,11 +2587,12 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             roomAction = if (scanBusy()) null else room.action,
             voiceAvailable = speech.available,
             voicePermitted = speech.granted,
-            canAsk = scanning && uploading && uploader.questionOwner()?.let {
+            savedAsk = saved,
+            canAsk = saved || scanning && uploading && uploader.questionOwner()?.let {
                 panel.shownPage != ControlPanel.Page.COMPANION || it == roomUser()
             } == true,
             askEpoch = epochs.current(),
-            canRead = scanning && readback.available,
+            canRead = (scanning || saved) && readback.available,
         )
     }
 
@@ -2557,7 +2664,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             withdrawals.resume()
         }
         val found = view.scanServer
-        val withdrawal = withdrawals.view(captureOwner() ?: choice().baseUrl?.let { SentAs(it.toString(), null) })
+        val currentUser = captureOwner()
+        models.bind(currentUser)
+        val withdrawal = withdrawals.view(currentUser ?: choice().baseUrl?.let { SentAs(it.toString(), null) })
         val upload = uploader.status()
         settings.diagnostics?.observe(
             camera = c.cameraError,
@@ -2604,6 +2713,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         ).copy(
             scene = if (starts.reviewHidden && roomQuestion == null) ControlPanel.Scene(sessionId = sceneGeneration.toString())
                 else sceneForPanel(c.capturing, c.uploading, current),
+            models = if (canChooseFor(currentUser)) models.view else ModelOptions(),
             join = ControlPanel.Join(joinUser?.server, roomJoin.destination?.place,
                 roomJoin.destination?.sessionLabel, roomJoin.busy, roomJoin.error),
         )

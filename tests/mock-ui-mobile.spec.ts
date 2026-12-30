@@ -366,3 +366,63 @@ test.describe('New place on a small phone', () => {
     measurements['newPlace@375x340 (keyboard simulated)'] = await measureNewPlace(page)
   })
 })
+
+test('live Ask chooses an approved Hub model for this walk without sending a question on open', async ({ page }) => {
+  let catalogs = 0
+  const sent: { modelId?: string }[] = []
+  await page.route('**/capture/ask/models', route => {
+    catalogs++
+    return route.fulfill({ json: { defaultModel: 'local:4b', models: ['local:4b', 'chat:9b'] } })
+  })
+  await page.route('**/capture/ask', route => {
+    sent.push(route.request().postDataJSON())
+    return route.fulfill({ json: { answer: 'Try another angle.' } })
+  })
+  await walk(page)
+  await page.getByRole('button', { name: 'Ask Companion' }).tap()
+  const panel = page.getByRole('dialog', { name: 'Ask Companion' })
+  expect(catalogs).toBe(0)
+  await panel.locator('summary').filter({ hasText: 'AI model' }).tap({ timeout: 5000 })
+  const model = panel.getByLabel('AI model for this conversation')
+  await model.selectOption('chat:9b')
+  expect(catalogs).toBe(1)
+  expect(sent).toHaveLength(0)
+  await shot(page, '22-live-model')
+  const ask = async () => {
+    await panel.getByRole('textbox', { name: 'Question' }).fill('How could I rearrange my room?')
+    await panel.getByRole('button', { name: 'Send question' }).tap()
+    await expect(panel.getByRole('log')).toContainText('Try another angle.')
+  }
+  await ask()
+  expect(sent[0]?.modelId).toBe('chat:9b')
+  await model.selectOption('')
+  await ask()
+  await expect.poll(() => sent.length).toBe(2)
+  expect(sent[1]).not.toHaveProperty('modelId')
+  await model.selectOption('chat:9b')
+  await panel.getByRole('button', { name: 'Clear conversation' }).tap()
+  await expect(panel.locator('.sc-models summary')).toContainText('Server default')
+  await expect(model).toBeHidden()
+})
+
+test('live Ask keeps the default when model access is denied or the catalog is malformed', async ({ page }) => {
+  let catalogs = 0
+  await page.route('**/capture/ask/models', route => {
+    catalogs++
+    return route.fulfill(catalogs === 1 ? { status: 401 } : {
+      json: { defaultModel: 'cloud:remote', models: ['cloud:remote'] },
+    })
+  })
+  await walk(page)
+  await page.getByRole('button', { name: 'Ask Companion' }).tap()
+  const picker = page.locator('.sc-models')
+  const toggle = picker.locator('summary')
+  await toggle.tap()
+  await expect(picker).toContainText('Sign in to Scan')
+  await toggle.tap()
+  await toggle.tap()
+  await expect(picker).toContainText('Model list unavailable')
+  await expect(picker.locator('select')).toBeHidden()
+  await expect(toggle).toContainText('Server default')
+  expect(catalogs).toBe(2)
+})

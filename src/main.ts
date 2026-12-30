@@ -27,6 +27,7 @@ import { RoomSweep } from './capture/room-sweep'
 import { roomCoverage, type RoomCoverage } from './capture/room-coverage'
 import { mountRescanGuide } from './ui/fp/rescan-guide.ts'
 import './ui/fp/rescan-guide.css'
+import './ui/fp/wrist.css'
 import { mountSceneCompanion } from './agents/scene-companion.ts'
 import { walkReview, type CaptureDiagnostic } from './agents/scene-client.ts'
 import { connectWalkTags, readWalkTags, walkTag, type WalkTag } from './ar/walk-tags.ts'
@@ -181,7 +182,7 @@ import type { WaitingScan } from './project/home-model.ts'
 import { roomForSave, type NewRoom } from './project/new-room.ts'
 import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
 import { HEADSET_STEPS, openHelp } from './ui/help-page.ts'
-import { apiBase, apiUrl, appHasNoServer, staticScanSite, captureSession, editorPath, isAndroidShell, isCapacitorShell, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionReady } from './shared/api-base.ts'
+import { apiBase, apiUrl, appHasNoServer, staticScanSite, capturePlaceRequest, captureSession, editorPath, isAndroidShell, isCapacitorShell, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionReady } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
 import { announceScanUploaded, exportToGLB, onScanUploaded, type UploadOutcome } from './export/gltf'
 import { fetchPicture } from './shared/server-picture.ts'
@@ -4143,14 +4144,16 @@ async function main() {
     cameraBar.append(host)
     const server = apiBase()
     // Keep rendering while the native credential store finishes its first read.
-    let session = isNativeShell() ? undefined : captureSession()
+    // Cookie sign-out in a different tab also retires this walk's chat. Keep
+    // capture and recovery independent of permission to send another question.
+    let session = isNativeShell() ? undefined : capturePlaceRequest()
     if (!session) void shellSessionReady().then(() => {
       if (server !== apiBase() || !host.isConnected) return
-      session = captureSession()
+      session = capturePlaceRequest()
       walkCompanion?.refresh()
     })
     function liveScope() {
-      return endingScan || arStopped || finishSheet?.open || server !== apiBase() || !session?.current() ? null
+      return endingScan || arStopped || finishSheet?.open || server !== apiBase() || !session?.() ? null
         : { key: JSON.stringify([server, store.sessionId, store.arRunId, scanFrameEpochs.currentEpoch]),
           walkKey: JSON.stringify([server, store.sessionId, store.arRunId]), label: 'Current walk' }
     }

@@ -1,6 +1,6 @@
 # Scan for Quest
 
-[0.2.8 build 38](../docs/release/README.md) is a private Quest candidate. Public release remains on hold for the 18+ requirement. Compare the [package check](../scripts/native/check-quest-apk.mjs) with the [wrist and room tests](../docs/targets/meta-quest.md) before headset QA.
+[0.2.9 build 43](../docs/release/README.md) is a private Quest candidate. Public release remains on hold for the 18+ requirement. Compare the [package check](../scripts/native/check-quest-apk.mjs) with the [wrist and room tests](../docs/targets/meta-quest.md) before headset QA.
 
 Use this directory for the native Quest app. For the browser path, follow the [WebXR guide](../docs/targets/web-webxr.md). The [illustrated walkthrough](../docs/product/SCAN_A_ROOM.md#quest) shows the wrist panel, room preview and leftmost square for starting and saving.
 
@@ -19,7 +19,10 @@ The [Quest 3 field record](../docs/targets/meta-quest.md#status) covers an earli
 
 ## Hands and controllers
 
-Raise your left wrist and operate the panel with your right hand. In **Settings → Menu wrist**, choose **Left wrist** or **Right wrist**. The check mark shows which side is selected. During a walk you can look down or rest your wrist. The [panel](app/src/test/java/com/companionintelligence/scan/quest/HandPanelTest.kt) stays near its last position while it’s in reach. Raise your wrist to bring it back. Room review comes forward for a separate choice. Sign-in sits lower to leave the QR visible. **Settings → Controls** shows the guide and labels beside raised controllers.
+Raise your left wrist and operate the panel with your right hand. On the main screen or in Settings, **Right hand** moves the menu to your right wrist. **Left hand** moves it back. **Help** opens a practice screen and **Back** returns to where you started. In **Settings → Menu wrist**, the check mark shows the saved side. While using MX Ink, the pen hand stays free and the quick switch is disabled.
+
+Tap the **anchor** at the upper right to keep the menu in place. Either hand can touch the locked menu. Tap the highlighted anchor again or select a wrist to bring it back. The lock clears when you move more than 1.25 m from the panel, open the QR reader, pause the app, recenter or change tracking origins.
+ During a walk you can look down or rest your wrist. The [panel](app/src/test/java/com/companionintelligence/scan/quest/HandPanelTest.kt) stays near its last position while it’s in reach. Raise your wrist to bring it back. Room review comes forward for a separate choice. Sign-in sits lower to leave the QR visible. **Settings → Controls** shows the guide and labels beside raised controllers.
 
 [Settings](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) lists the setting, current value and action in columns. Choose **Manage** beside **Account** to sign out. **Server** stays at the bottom and jumps to the wide address field. After **Save** or **Clear**, check **In use** before starting a scan. This line shows which server receives the photos.
 
@@ -50,17 +53,20 @@ After the server confirms the save, choose **Review** to see recent tagged frame
 
 ## Ask Companion on your wrist
 
+Once signed in, use **Settings → AI model → Choose** or **Ask → AI model**. The list comes from your Scan server. The selected model applies to this app session and clears on sign-out or a server change. If it disappears, refresh and choose again. Scan will not silently switch an explicit choice to another model. Local guidance stays available.
+
 1. Before starting a walk, open **Ask**. If your headset supports on-device English recognition, choose **Enable mic** to allow dictation. The permission prompt can pause the app, so Scan only offers it between walks. You can always use the presets or keyboard.
 2. Sign in and start a scan. Open **Ask** on the main panel. Tap **Ideas** to draft a question based on current tags. For instance, a laptop suggests an office inventory. Tap again to cycle through [ten prompts](app/src/test/java/com/companionintelligence/scan/quest/WalkIdeasTest.kt). You can also choose **Inventory**, **Rescan** or **Dictate**. Review the draft and tap **Send** when ready.
 3. Tap **Find** on a match to select a current box in **Scene**. If it disappeared, look again and retry. Use **Edit box** and **Undo** there to correct a live label or position. The assistant cannot change a box itself. **Guide rescan** shows the current capture guidance, including tracking loss and any suggested tag. **Stop & save** remains available during a request.
 4. After an answer, **Follow up** prepares an editable question. Check it before pressing **Send**. If **Read aloud** is available, tap it to hear the answer using an installed offline English voice. **Stop voice** interrupts playback. Starting a new question also stops it.
 5. **Cancel** stops waiting. A request already sent may have reached the server. Leave **Ask** with **Back** to clear the conversation. Use **Scene → Ask** for local questions about a selected tag. [Wrist controls and voice tests](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)
+6. After **Stop & save**, wait for confirmation and open **Ask** again. **Inventory** and **Summary** draft questions about the last saved walk. **Clear chat** clears your questions and answers. Live guidance requires a new walk. The headset keeps the counts at Stop in memory for the same signed-in walk, consent and tracking origin. Guest walks, recovered uploads and incomplete saves are excluded. [Saved walk checks](app/src/test/java/com/companionintelligence/scan/quest/upload/SavedAskTest.kt)
 
-**Send** shares your question, up to two completed question and answer pairs, and a summary of the current view with your signed-in Scan server for processing with Companion Hub. The app clears this context when you leave Ask, the account or walk changes, or the tracking origin resets. Check your draft for private information before sending it.
+**Send** shares your question, up to two completed question and answer pairs, and a summary of the current view or last saved walk with your signed-in Scan server for processing with Companion Hub. The app clears recent chat when you leave Ask, the account or walk changes, or the tracking origin resets. Check your draft for private information before sending it.
 
-The summary includes category and uncertainty counts, tracking status and a photo count. Plane counts require a reviewed room and current tracking. The app adds no photos, raw audio, coordinates, object IDs or custom tag names to the summary. The regular scan upload is separate. The local guide works without an assistant connection. [Request and history tests](app/src/test/java/com/companionintelligence/scan/quest/upload/LiveCompanionTest.kt)
+The summary includes category and uncertainty counts, tracking status and a photo count. Plane counts require a reviewed room and tracking at the time of the observation. The app adds no photos, raw audio, coordinates, object IDs or custom tag names to the summary. The regular scan upload is separate. The local guide works without an assistant connection. [Request and history tests](app/src/test/java/com/companionintelligence/scan/quest/upload/LiveCompanionTest.kt)
 
-The [web scanner’s previous-view comparison](../docs/operations/SCENE_COMPANION.md#compare-live-counts) uses a different request. The native wrist sends its current summary and recent exchanges. Use [saved scan review](../desktop/README.md#review-a-saved-space) to compare two finished walks.
+The [web scanner’s previous-view comparison](../docs/operations/SCENE_COMPANION.md#compare-live-counts) uses a different request. The native wrist sends one summary and recent exchanges. Use [saved scan review](../desktop/README.md#review-a-saved-space) to compare two finished walks.
 
 ### Find a tag without sending a question
 

@@ -42,6 +42,7 @@ export function summarizeMaskFrame(instances: readonly unknown[]) {
 }
 
 export class SceneRequestError extends Error {}
+export class SceneModelUnavailable extends SceneRequestError {}
 export { GUIDE_QUESTION }
 export const PLAN_QUESTION = 'How should I plan a room scan before I start taking photos?'
 export const REVIEW_QUESTION = 'Which tags need a closer look?'
@@ -300,13 +301,13 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
 }
 
 export async function askScene(target: Target, question: string, history: readonly SceneTurn[], signal: AbortSignal,
-  previousLive?: PreviousLive): Promise<SceneReply> {
+  previousLive?: PreviousLive, modelId?: string | null): Promise<SceneReply> {
   signal.throwIfAborted()
   if ('live' in target) {
     const local = walkCommand(target, question)
     if (local) return local
   }
-  return requestAnswer(target, question, history, signal, previousLive).catch(error => {
+  return requestAnswer(target, question, history, signal, previousLive, modelId).catch(error => {
     // A cancelled question must never change the camera. The guide only needs local evidence.
     signal.throwIfAborted()
     if ('live' in target && question.trim() === GUIDE_QUESTION && (error instanceof TypeError || error instanceof GuideUnavailable)) {
@@ -321,7 +322,10 @@ class GuideUnavailable extends SceneRequestError {}
 /** A walk's question on a server with sign-in off. */
 const SIGN_IN_OFF_ANSWERS = 'Hub answers need a server with sign-in on. Find a tag and Guide rescan still work on this walk.'
 async function requestAnswer(target: Target, question: string, history: readonly SceneTurn[], signal: AbortSignal,
-  previousLive?: PreviousLive): Promise<SceneReply> {
+  previousLive?: PreviousLive, modelId?: string | null): Promise<SceneReply> {
+  // Undefined means the user allows the default. Null requires a new
+  // selection after a rejection. Local intents have already had their turn.
+  if (modelId === null) throw new SceneRequestError('Choose another AI model or use the server default.')
   if (appHasNoServer()) throw new GuideUnavailable('Connect to a Scan server to ask Companion.')
   const live = 'live' in target
   const path = live ? '/capture/ask' : '/worlds/' + encodeURIComponent(target.slug) + '/ask'
@@ -335,11 +339,11 @@ async function requestAnswer(target: Target, question: string, history: readonly
     method: 'POST', credentials: apiCredentials(), signal, redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
     headers: { 'Content-Type': 'application/json', ...noQueueHeaders(),
       ...(!live && target.token ? { Authorization: 'Bearer ' + target.token } : {}) },
-    body: JSON.stringify({ question, history, ...fields, ...(compare ? { previousLive: observationSummary(previousLive) } : {}) }),
+    body: JSON.stringify({ question, history, ...(modelId ? { modelId } : {}), ...fields, ...(compare ? { previousLive: observationSummary(previousLive) } : {}) }),
   })
   let response = await send(capture && data.live ? { live: { ...data.live, capture } } : data)
   // Older Scan servers reject additive fields before starting a turn.
-  if (capture && response.status === 400 && (await response.json().catch(() => null))?.code === 'invalid') {
+  if (capture && response.status === 400 && (await response.clone().json().catch(() => null))?.code === 'invalid') {
     signal.throwIfAborted()
     response = await send(data)
   }
@@ -349,6 +353,9 @@ async function requestAnswer(target: Target, question: string, history: readonly
     // Find a tag and Guide rescan run on the device, and askScene answers the camera guide's question from this walk.
     if (live && (response.status === 401 || response.status === 403) && await readWhoAmI() === 'off') {
       throw new GuideUnavailable(SIGN_IN_OFF_ANSWERS)
+    }
+    if (modelId && response.status === 400 && (await response.json().catch(() => null))?.code === 'invalid-model') {
+      throw new SceneModelUnavailable('That AI model is unavailable. Choose another or use the server default.')
     }
     const messages: Record<number, string> = {
       401: 'Sign in to Scan to ask Companion.',

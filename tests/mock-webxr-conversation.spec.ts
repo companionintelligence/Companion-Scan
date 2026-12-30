@@ -305,3 +305,29 @@ test.describe('Spatial conversation on IWER', () => {
     await expect(finishSheet(page)).toBeVisible()
   })
 })
+
+test.describe('PICO model selection', () => {
+  test.use({ serviceWorkers: 'block', userAgent: profiles.PICO })
+  test('a model can be reviewed and applied in immersion before asking', async ({ page }) => {
+    const questions: { modelId?: string }[] = []
+    await page.route('**/capture/ask/models', route => route.fulfill({
+      json: { defaultModel: 'local:4b', models: ['local:4b', 'chat:9b'] },
+    }))
+    await page.route('**/capture/ask', route => {
+      questions.push(route.request().postDataJSON())
+      return route.fulfill({ json: { answer: 'Check the table.' } })
+    })
+    await start(page)
+    await pressButton(page, 'chat-model', 'hand')
+    await expect.poll(() => body(page)).toContain('Server default')
+    await pressButton(page, 'chat-prev-model', 'controller')
+    await expect.poll(() => body(page)).toContain('chat:9b')
+    await capturePanel(page, 'model')
+    await pressButton(page, 'chat-use-model', 'hand')
+    await expect.poll(() => body(page)).toContain('AI model set to chat:9b')
+    expect(questions).toHaveLength(0)
+    await pressButton(page, 'chat-overview', 'controller')
+    await expect.poll(() => questions[0]?.modelId).toBe('chat:9b')
+    await expect.poll(() => body(page)).toContain('Check the table.')
+  })
+})

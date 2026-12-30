@@ -13,22 +13,23 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { androidVersionCode, apkVersionProblems, appVersions, iosBuildNumber, questVersionCode, versionProblems } from '../../../scripts/native/check-versions.mjs'
+import { androidVersionCode, apkVersionProblems, auraVersionCode, appVersions, iosBuildNumber, questVersionCode, versionProblems } from '../../../scripts/native/check-versions.mjs'
 import { runStep, stepScript } from './support/workflow-steps.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 
-const releaseVersion = '0.2.8'
-const releaseBuild = 38
+const releaseVersion = '0.2.9'
+const releaseBuild = 43
 const releaseTag = 'v' + releaseVersion
 const badging = (suffix = '') => `package: name='com.companionintelligence.scan${suffix}' versionCode='${releaseBuild}' versionName='${releaseVersion}' compileSdkVersion='36'`
 
-test('server, desktop, Android, Quest, iOS and diagnostics agree on the release version and build', () => {
+test('server, desktop, Android, Quest, Aura, iOS and diagnostics agree on the release version and build', () => {
   const versions = appVersions()
   for (const [file, version] of Object.entries(versions)) assert.equal(version, releaseVersion, file)
   assert.equal(androidVersionCode(), releaseBuild)
   assert.equal(questVersionCode(), androidVersionCode())
+  assert.equal(auraVersionCode(), androidVersionCode())
   assert.equal(iosBuildNumber(), androidVersionCode())
   assert.deepEqual(versionProblems(), [])
 })
@@ -43,10 +44,13 @@ test('a release tag must be v and the apps\' version, with no suffix the MSI ins
 test('the preflight rejects a stale artifact source even if every other file agrees', () => {
   const ios = 'mobile/ios/App/App.xcodeproj/project.pbxproj'
   const quest = 'meta/app/build.gradle.kts'
+  const aura = 'android-xr/scanner/build.gradle.kts'
   const drift = (file: string, pattern: RegExp, change: string) =>
     versionProblems(undefined, (path: string) => path === file ? read(path).replace(pattern, change) : read(path)).join()
   assert.match(drift(quest, /versionName = "[^"]+"/, 'versionName = "0.1.1"'), /meta\/app\/build.gradle.kts/)
   assert.match(drift(quest, /versionCode = \d+/, 'versionCode = 1'), /Quest versionCode/)
+  assert.match(drift(aura, /versionCode = \d+/, 'versionCode = 4'), /Aura versionCode/)
+  assert.match(drift(aura, /versionName = "[^"]+"/, 'versionName = "0.1.1"'), /android-xr\/scanner\/build.gradle.kts/)
   assert.match(drift(ios, /MARKETING_VERSION = [^;]+;/, ''), /MARKETING_VERSION/)
   assert.match(drift(ios, /CURRENT_PROJECT_VERSION = \d+;/, ''), /CURRENT_PROJECT_VERSION/)
   assert.match(drift(ios, /CURRENT_PROJECT_VERSION = \d+;/, 'CURRENT_PROJECT_VERSION = 1;'), /CURRENT_PROJECT_VERSION/)
@@ -69,9 +73,9 @@ test('the preflight CLI never silently skips a requested tag check', () => {
 })
 
 test('APK verification covers each Android ID, rejects stale and debug packages and only needs that Gradle project', () => {
-  for (const [variant, suffix] of [['phone', ''], ['headset', '.webxr'], ['8thwall', '.eighthwall'], ['quest', '.quest']] as const) {
+  for (const [variant, suffix] of [['phone', ''], ['headset', '.webxr'], ['8thwall', '.eighthwall'], ['quest', '.quest'], ['aura', '.aura']] as const) {
     const source = (path: string) => {
-      assert.equal(path, variant === 'quest' ? 'meta/app/build.gradle.kts' : 'mobile/android/app/build.gradle')
+      assert.equal(path, variant === 'quest' ? 'meta/app/build.gradle.kts' : variant === 'aura' ? 'android-xr/scanner/build.gradle.kts' : 'mobile/android/app/build.gradle')
       return read(path)
     }
     const badge = badging(suffix)

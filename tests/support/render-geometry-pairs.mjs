@@ -36,5 +36,5 @@ for (const entry of await readdir(rooms, { withFileTypes: true })) {
     }
     await write(join(dest, 'keyframes.jsonl'), records.join('\n') + '\n')
   }
-  console.log(entry.name, mode === '--return' ? 114 : mode === '--tilt' ? 102 : 54, 'RGB-D views')
+  console.log(entry.name, (mode === '--return' || mode === '--ceiling-step') ? 114 : mode === '--tilt' ? 102 : 54, 'RGB-D views')
 }

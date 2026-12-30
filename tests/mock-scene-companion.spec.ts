@@ -1,5 +1,6 @@
 /** Real editor and live walk, with a scripted answer at each Scan API boundary. */
 import { test, expect, type Page } from '@playwright/test'
+import { PLACE_ACCESS_KEY } from '../src/shared/storage-keys'
 import { openSampleHome, sampleHome, sampleHomeDrawn } from './support/sample-home'
 import { closeShow, openShow } from './support/editor-page'
 import { expectInitialCapture, startArScan, withoutSavedPlaces } from './support/start-scan'
@@ -43,6 +44,96 @@ test('iOS editor waits for the Keychain before binding Companion to its saved Pl
   await input.press('Enter')
   await expect(chat).toContainText('The saved Place has a desk.')
   expect((await request).headers()['authorization']).toBe('Bearer mock-ios-grant')
+})
+
+test('signed-in editors can select a Hub model for a saved room without sharing a Place token', async ({ page }) => {
+  await sampleHome(page)
+  const requests: unknown[] = []
+  let reads = 0
+  await page.route(/\/authenticate\/status$/, route => route.fulfill({ json: { enabled: true } }))
+  await page.route(/\/authenticate\/whoami$/, route => route.fulfill({ json: { name: 'Editor' } }))
+  await page.route(/\/capture\/ask\/models$/, route => {
+    reads++
+    expect(route.request().headers()['authorization']).toBeUndefined()
+    return route.fulfill({ json: { defaultModel: 'chat:4b', models: ['chat:4b', 'chat:9b'] } })
+  })
+  await page.route(/\/worlds\/project-home\/ask$/, route => {
+    requests.push(route.request().postDataJSON())
+    return route.fulfill({ json: { answer: 'Here is a plan for the room.' } })
+  })
+  await openSampleHome(page)
+  await expect(page.locator('#account-say')).toHaveText(/Editor/)
+  await page.locator('#editor-companion').getByRole('button', { name: 'Ask Companion' }).click()
+  const chat = panel(page)
+  expect(reads).toBe(0)
+  await chat.locator('.sc-models summary').click()
+  const choice = chat.getByLabel('AI model for this conversation')
+  await expect(choice.locator('option[value="chat:9b"]')).toHaveCount(1)
+  await choice.selectOption('chat:9b')
+  await shot(page, 'editor-model')
+  const question = chat.getByRole('textbox', { name: 'Question' })
+  await question.fill('How would you arrange the room for a party?')
+  await question.press('Enter')
+  await expect(chat).toContainText('Here is a plan for the room.')
+  expect(reads).toBe(1)
+  expect(requests).toHaveLength(1)
+  expect(requests[0]).toMatchObject({ modelId: 'chat:9b' })
+})
+
+// A browser's session cookie can change in a second tab without a reload here.
+// Exercise the same storage notification as beginPlaceSignOut/forgetPlaceAccess.
+async function switchAccountInOtherTab(page: Page) {
+  const other = await page.context().newPage()
+  await other.route('**/mock-account', route => route.fulfill({ contentType: 'text/html', body: '<title>Sign out</title>' }))
+  await other.goto('/mock-account')
+  await other.evaluate(async () => {
+    // @ts-expect-error Vite resolves the application module inside the second tab.
+    const { signOut } = await import('/src/shared/sign-out.ts') as typeof import('../src/shared/sign-out')
+    await signOut({ fetchFn: async () => new Response(null, { status: 204 }) })
+    document.cookie = 'mock-login=next; path=/'
+  })
+  await other.close()
+  await page.bringToFront()
+}
+
+async function verifyConversationRevoked(page: Page) {
+  let turns = 0
+  await page.route(/\/capture\/ask\/models$/, route => route.fulfill({ json: {
+    defaultModel: 'chat:4b', models: ['chat:4b', 'chat:9b'],
+  } }))
+  await page.route(/\/(capture|worlds\/project-home)\/ask$/, route => {
+    turns++
+    return route.fulfill({ json: { answer: 'Private room ideas.' } })
+  })
+  const chat = panel(page)
+  await chat.locator('.sc-models summary').click()
+  const choice = chat.getByLabel('AI model for this conversation')
+  await choice.selectOption('chat:9b')
+  const input = chat.getByRole('textbox', { name: 'Question' })
+  await input.fill('How should I rearrange the room?')
+  await input.press('Enter')
+  await expect(chat).toContainText('Private room ideas.')
+  await input.fill('Private draft')
+  await switchAccountInOtherTab(page)
+  await expect(chat).not.toContainText('Private room ideas.')
+  await expect(choice.locator('option')).toHaveCount(0)
+  await expect(input).toHaveValue('')
+  await expect(input).toBeDisabled()
+  await input.evaluate(el => (el as HTMLTextAreaElement).form!.requestSubmit())
+  expect(turns).toBe(1)
+}
+
+test('saved Ask retires its transcript, draft and model when another tab signs out', async ({ page }) => {
+  await sampleHome(page)
+  await page.route(/\/authenticate\/status$/, route => route.fulfill({ json: { enabled: true } }))
+  await page.route(/\/authenticate\/whoami$/, route => route.fulfill({ json: { name: 'Editor' } }))
+  await openSampleHome(page)
+  await expect(page.locator('#account-say')).toHaveText(/Editor/)
+  await page.locator('#editor-companion').getByRole('button', { name: 'Ask Companion' }).click()
+  // Browsing a shared Place can happen before loading a list. Even when
+  // there is no mirror to remove, sign-out must still notify the first tab.
+  await page.evaluate(key => localStorage.removeItem(key), PLACE_ACCESS_KEY)
+  await verifyConversationRevoked(page)
 })
 
 test('saved Place • review the evidence before choosing a view', async ({ page }) => {
@@ -301,6 +392,50 @@ test('dictation • only an installed local language can fill a draft, and sendi
 test.describe('live walk', () => {
   test.use({ viewport: { width: 411, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
   test.beforeEach(withoutSavedPlaces)
+
+  test('live Ask retires its transcript, draft and model when another tab signs out', async ({ page }) => {
+    await startArScan(page)
+    await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
+    await page.evaluate(key => localStorage.setItem(key, JSON.stringify({ server: location.origin, signed: false, ids: ['home'] })), PLACE_ACCESS_KEY)
+    await verifyConversationRevoked(page)
+  })
+
+  test('a rejected model can be refreshed without losing the unsent question', async ({ page }) => {
+    let reads = 0
+    const sent: string[] = []
+    await page.route(/\/capture\/ask\/models$/, route => route.fulfill({ json: {
+      defaultModel: 'chat:4b', models: ['chat:4b', ++reads === 1 ? 'chat:9b' : 'chat:8b'],
+    } }))
+    await page.route(/\/capture\/ask$/, route => {
+      sent.push(route.request().postDataJSON().modelId)
+      return route.fulfill(sent.length === 1
+        ? { status: 400, json: { code: 'invalid-model' } }
+        : { json: { answer: 'Try the kitchen.' } })
+    })
+    await startArScan(page)
+    await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
+    const chat = panel(page)
+    const model = chat.locator('.sc-models')
+    await model.locator('summary').tap()
+    const choice = chat.getByLabel('AI model for this conversation')
+    await choice.selectOption('chat:9b')
+    const input = chat.getByRole('textbox', { name: 'Question' })
+    const question = 'Which area should I scan next?'
+    await input.fill(question)
+    await input.press('Enter')
+    await expect(chat).toContainText('That AI model is unavailable')
+    await expect(input).toHaveValue(question)
+    await input.press('Enter')
+    await expect(chat).toContainText('Choose another AI model or use the server default.')
+    expect(sent).toEqual(['chat:9b'])
+    await model.locator('summary').tap()
+    await expect(choice.locator('option[value="chat:8b"]')).toHaveCount(1)
+    await choice.selectOption('chat:8b')
+    expect(sent).toEqual(['chat:9b'])
+    await input.press('Enter')
+    await expect(chat).toContainText('Try the kitchen.')
+    expect(sent).toEqual(['chat:9b', 'chat:8b'])
+  })
   test('Clear reprioritizes prompts for tags added while Ask stayed open', async ({ page }) => {
     await startArScan(page)
     await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()

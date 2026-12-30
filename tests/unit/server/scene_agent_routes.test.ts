@@ -185,9 +185,36 @@ test('discovery describes configured question scopes without disclosing Hub conf
       else assert.equal(result.json<{code: string}>().code, 'unconfigured')
     } else assert.equal((await server.get(models)).status, 401)
     assert.equal(!!paths['/worlds/{slug}/ask'], enabled)
-    if (enabled) assert.match(spec.text, /scanIds/)
+    if (enabled) {
+      const savedSchema = JSON.stringify(paths['/worlds/{slug}/ask'])
+      assert.match(savedSchema, /scanIds/)
+      assert.match(savedSchema, /"modelId"/)
+      assert.match(savedSchema, /requires a signed-in account/)
+    }
     assert(!spec.text.includes(poolKey) && !spec.text.includes('chat:4b') && !spec.text.includes('127.0.0.1'))
   }
+})
+
+test('saved scenes allow a single model choice only with both editor and account access', async t => {
+  const { server, requests, replies } = await fixture(t, { ...SIGN_IN_ON, SCAN_AGENT_MODELS: 'chat:4b,chat:9b' })
+  const auth = { bearer: await companionSession() }
+  const link = { bearer: (await defaultWorldTokens(server)).editor }
+  for (const modelId of ['chat:9b', 'unlisted']) {
+    const rejected = await server.post(saved, { question, modelId }, link)
+    assert.equal(rejected.status, 400)
+    assert.equal(rejected.json<{ code: string }>().code, 'invalid')
+  }
+  const denied = await server.post(saved, { question, modelId: 'unlisted' }, auth)
+  assert.equal(denied.status, 400)
+  assert.equal(denied.json<{ code: string }>().code, 'invalid-model')
+  assert.equal(requests.length, 0)
+  replies.push(...[1, 2].map(() => async () => ({ data: completion('No matching observations.') })))
+  for (const query of [{ question, modelId: 'chat:9b' }, { question }]) {
+    const result = await server.post(saved, query, auth)
+    assert.equal(result.status, 200, result.text)
+  }
+  assert.deepEqual(requests.map(r => r.body.model), ['chat:9b', 'chat:4b'])
+  for (const req of requests) assert(!JSON.stringify(req.body.messages).includes('chat:9b'))
 })
 
 test('headsets can select only operator-approved chat models for a single authenticated walk question', async t => {
