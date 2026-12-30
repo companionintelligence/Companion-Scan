@@ -1,3 +1,4 @@
+import { mountPublishedViewer } from './pascal-viewer.ts'
 import { wallElevation } from '../shared/wall-elevation.ts'
 import { apiCredentials, apiUrl } from '../shared/api-base.ts'
 import { preparePascalPlan, readPlanRevision } from '../shared/pascal-plan.ts'
@@ -63,6 +64,7 @@ export function planHandoff(c: Context) {
   const report=field('details:last-child [role=status]')
   const get=field<HTMLButtonElement>('.pr-get')
   const prepare=field<HTMLButtonElement>('.pr-export')
+  mountPublishedViewer(dialog, prepare.closest("details")!)
   let plan=source, previous='', scene: Blob | undefined
   wall.replaceChildren(...source.walls.map((w,i)=>new Option('Wall '+(i+1)+' · '+Math.hypot(w.x2-w.x1,w.y2-w.y1).toFixed(2)+' m',String(i))))
   const showHeight=()=>{
@@ -144,6 +146,7 @@ export function planHandoff(c: Context) {
         (m.meshFallbacks ? ' Mesh copies ('+m.meshFallbacks+').' : '')+
         (m.unmatchedWalls.length ? ' Check walls '+m.unmatchedWalls.join(', ')+'.' : '')+
         (m.separators ? ' Check inferred boundaries ('+m.separators+').' : '')+
+        (m.nearbyFaces?.length ? ' Check the assumed thickness at '+m.nearbyFaces.slice(0,3).map((pair:string[])=>pair.join(' and ')).join(', ')+'. Wall bodies may overlap.' : '')+
         (m.changedWalls.length ? ' Geometry changed on walls '+m.changedWalls.join(', ')+'.' : '')+
         (m.unverifiedOpenings.length ? ' Check missing or changed openings '+m.unverifiedOpenings.join(', ')+'.' : '')
       scene=blob

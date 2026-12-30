@@ -15,7 +15,7 @@ function fixture(): ReviewPlan {
     areaM2:12, perimeterM:14, tool:'scene-planes', disclaimer:'test', wallCount:4,
     rooms:[{polygon,areaM2:12,method:'scene-plane'}], walls:polygon.map(([x1,y1],i) => {
       const [x2,y2]=polygon[(i+1)%4]!
-      return {x1,y1,x2,y2,lengthM:Math.hypot(x2-x1,y2-y1),bottomZ:0,topZ:3}
+      return {planeId:'private-source-'+i,x1,y1,x2,y2,lengthM:Math.hypot(x2-x1,y2-y1),bottomZ:0,topZ:3}
     }), openings:[
       {kind:'window',wallIndex:0,planeId:'w',widthM:1,x1:1,y1:.128,x2:2,y2:.128,bottomZ:1,topZ:2.1},
       {kind:'door',wallIndex:1,planeId:'d',widthM:1,x1:4,y1:1,x2:4,y2:2,bottomZ:-.021,topZ:2.2},
@@ -69,6 +69,11 @@ test('Pascal review checks stale source, exports geometry only and leaves both o
     assert.equal(r.status,200,text.slice(0,120))
     const graph=JSON.parse(text)
     assert.ok(!text.includes('omit-me'))
+    assert.ok(!text.includes('private-source-'))
+    const walls = (Object.values(graph.nodes) as {type:string,id:string,metadata:{pascalNodeId?:string}}[])
+      .filter(n => n.type === 'wall')
+    assert.equal(walls.length,4)
+    for(const wall of walls) assert.equal(wall.metadata.pascalNodeId,wall.id)
     // The converter may reverse the wall. Test position along the original room axes.
     const nodes = Object.values(graph.nodes) as {name:string,wallId:string,position:number[]}[]
     for(const [name,axis,centre,up] of [['Window 1',0,1.5,1.55],['Door 2',1,-1.5,1.1]] as const){
