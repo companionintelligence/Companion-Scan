@@ -429,3 +429,15 @@ test('describeRegisterResult: no figure is printed that does not exist', () => {
   assert.doesNotMatch(describeRegisterResult(sparse).headline, /NaN|undefined/)
   assert.equal(describeRegisterResult(sparse).headline, 'Proposed move')
 })
+
+test('the editor distinguishes two agreeing height slices from whole-room overlap', () => {
+  const partial = proposed()
+  partial.details.heightBands = {
+    originalReason: 'ambiguous', originalScore: 0, originalObservability: .15,
+    originalReachM: 1.4, scores: [.86, .9], disagreementM: .02,
+  }
+  const { lines } = describeRegisterResult(makeResult(partial))
+  assert.match(lines.join(' '), /full room was unclear.*91% overlaps in the weaker section/)
+  assert.doesNotMatch(lines.join(' '), /smaller scan lines up/)
+  assert.equal(lines.at(-1), 'Nothing moves until you apply it.')
+})

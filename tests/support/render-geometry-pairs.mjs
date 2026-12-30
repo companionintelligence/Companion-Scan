@@ -13,6 +13,7 @@ const write = (file, data) => writeFile(file, data, { flag: 'wx', mode: 0o600 })
 for (const entry of await readdir(rooms, { withFileTypes: true })) {
   if (!entry.isDirectory()) continue
   const dir = join(out, entry.name)
+  let frameCount = 0
   const { reference, render } = await openRoomRenderer(join(rooms, entry.name))
   const { cameras } = pathFor(reference.map(pair => pair.left), 'simulated')
   for (const [offset, name] of ['first', 'second', 'holdout'].entries()) {
@@ -20,7 +21,7 @@ for (const entry of await readdir(rooms, { withFileTypes: true })) {
     await mkdir(dest, { recursive: true })
     const records = []
     for (const [index, camera] of captureViews(cameras, offset, mode).entries()) {
-      const { bytes, depth, mask } = await render(camera)
+      const { bytes, depth, mask } = await render(camera, mode === '--return-support' && offset === 0 && index >= 42)
       const matrix = new Matrix4().fromArray(camera.transform.flat()).transpose()
       const position = new Vector3().setFromMatrixPosition(matrix)
       const { x, y, z, w } = new Quaternion().setFromRotationMatrix(matrix)
@@ -34,7 +35,8 @@ for (const entry of await readdir(rooms, { withFileTypes: true })) {
       await write(join(dest, row.depth.file), raw)
       records.push(JSON.stringify(row))
     }
+    frameCount += records.length
     await write(join(dest, 'keyframes.jsonl'), records.join('\n') + '\n')
   }
-  console.log(entry.name, (mode === '--return' || mode === '--ceiling-step') ? 114 : mode === '--tilt' ? 102 : 54, 'RGB-D views')
+  console.log(entry.name, frameCount, 'RGB-D views')
 }
