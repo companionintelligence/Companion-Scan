@@ -401,7 +401,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     )
 
     /**
-     * The compact wrist panel keeps the same display resolution and aspect.
+     * Keep the width and physical size of the controls fixed while extending the wrist panel vertically.
      * Ray exclusion below uses the same physical dimensions as the rendered surface.
      */
     override fun registerPanels(): List<PanelRegistration> = listOf(
@@ -2624,9 +2624,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
          * screenshot test (ControlPanelScreensTest), which draws it at this size.
          */
         const val PANEL_WIDTH_M = 0.24
-        const val PANEL_HEIGHT_M = 0.208
         const val PANEL_WIDTH_DP = 600f
-        const val PANEL_HEIGHT_DP = 520f
+        const val PANEL_HEIGHT_DP = 608f
+        // One aspect ratio for the texture, the wrist pose and hit testing.
+        const val PANEL_HEIGHT_M = PANEL_WIDTH_M * PANEL_HEIGHT_DP / PANEL_WIDTH_DP
 
         /** Passthrough Camera API permission (Horizon OS v74+). */
         private const val CAMERA_UNAVAILABLE =

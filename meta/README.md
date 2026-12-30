@@ -19,7 +19,9 @@ The [Quest 3 field record](../docs/targets/meta-quest.md#status) covers an earli
 
 ## Hands and controllers
 
-Raise your left wrist and operate the panel with your right hand. To swap sides, choose **Settings → Right wrist**. During a walk you can look down or rest your wrist. The [panel](app/src/test/java/com/companionintelligence/scan/quest/HandPanelTest.kt) stays near its last position while it’s in reach. Raise your wrist to bring it back. Room review comes forward for a separate choice. Sign-in sits lower to leave the QR visible. **Settings → Controls** shows the guide and labels beside raised controllers.
+Raise your left wrist and operate the panel with your right hand. In **Settings → Menu wrist**, choose **Left wrist** or **Right wrist**. The check mark shows which side is selected. During a walk you can look down or rest your wrist. The [panel](app/src/test/java/com/companionintelligence/scan/quest/HandPanelTest.kt) stays near its last position while it’s in reach. Raise your wrist to bring it back. Room review comes forward for a separate choice. Sign-in sits lower to leave the QR visible. **Settings → Controls** shows the guide and labels beside raised controllers.
+
+[Settings](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) lists the setting, current value and action in columns. Choose **Manage** beside **Account** to sign out. **Server** stays at the bottom and jumps to the wide address field. After **Save** or **Clear**, check **In use** before starting a scan. This line shows which server receives the photos.
 
 <img src="../docs/images/screens/scan-controls/quest-controls.png" width="510" alt="Controls guide for Quest showing X, B, Y, A, trigger, pinch and double thumb gestures">
 

@@ -91,7 +91,7 @@ class ControlPanelScreensTest {
         shows("03b-main-finding-server", PanelFixtures.findingServer(), ControlPanel.FINDING_SERVER)
         shows("04-details", PanelFixtures.recording(), "session ${PanelFixtures.SESSION_ID}", ControlPanel.Page.DETAILS)
         shows("04a-details-bottom", PanelFixtures.recording(), PanelFixtures.VISION, ControlPanel.Page.DETAILS, scrolled = true)
-        shows("06-settings", PanelFixtures.ready(), PanelStatus.SIGNED_IN_TITLE, ControlPanel.Page.SETTINGS)
+        shows("06-settings", PanelFixtures.ready(), "Manage", ControlPanel.Page.SETTINGS)
         shows("06g-controller-guide", PanelFixtures.ready(), "Swipe forward twice", ControlPanel.Page.CONTROLS)
         shows("06h-settings-sign-in", PanelFixtures.noServer(), "Scan QR", ControlPanel.Page.SETTINGS, typed = "")
         shows("06f-settings-invalid-address", PanelFixtures.ready(), "Not saved", ControlPanel.Page.SETTINGS) { root ->
@@ -225,7 +225,7 @@ class ControlPanelScreensTest {
         panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
         press(root, "Settings")
         assertTrue(shown<View>(root).none { it.contentDescription == "Scan QR" })
-        press(root, PanelStatus.SIGNED_IN_TITLE)
+        press(root, "Manage")
         press(root, "Sign out")
         panel.render(PanelStatus.snapshot(PanelFixtures.noServer()))
         press(root, "Back")
@@ -1026,6 +1026,58 @@ class ControlPanelScreensTest {
             ),
             calls,
         )
+    }
+
+    @Test
+    fun settingsRowsShareFooterColumnsAndKeepBothWristTargetsInReach() {
+        val c = context()
+        val panel = ControlPanel(Recorder(mutableListOf()))
+        val root = panel.build(c, settings(c)) as ViewGroup
+        panel.show(ControlPanel.Page.SETTINGS)
+        fun bounds(view: View) = android.graphics.Rect(0, 0, view.width, view.height).also {
+            root.offsetDescendantRectToMyCoords(view, it)
+        }
+        fun key(name: String) = bounds(button(root, name))
+        fun heading(name: String) = bounds(shown<android.widget.TextView>(root).single { it.text == name })
+        fun aligned(label: String, name: String) {
+            val title = heading(label)
+            val action = key(name)
+            assertEquals(label, key("Back").left, title.left)
+            assertEquals(label, key("Server").left.toDouble(), action.left.toDouble(), 1.0)
+            assertEquals(label, title.exactCenterY().toDouble(), action.exactCenterY().toDouble(), 1.0)
+            assertTrue(label, action.height() >= (52f * DPI / 160f).roundToInt())
+        }
+        for (signedIn in listOf(false, true)) {
+            panel.render(PanelStatus.snapshot(if (signedIn) PanelFixtures.ready() else PanelFixtures.noServer()))
+            lay(root)
+            assertEquals(key("Back").left, heading("SETTING").left)
+            assertEquals(key("Controls").left, heading("CURRENT").left)
+            assertEquals(key("Server").left, heading("ACTION").left)
+            if (signedIn) {
+                aligned("Account", "Manage")
+                aligned("Room", "Join room")
+            } else {
+                aligned("Portal", "Scan QR")
+                aligned("Recovery", "Recover guest scan")
+            }
+            aligned("Menu wrist", "Right wrist")
+            aligned("Typed address", "Save")
+            val field = shown<EditText>(root).first()
+            val address = bounds(field)
+            assertTrue("example URL visible", field.layout.getLineWidth(0) <= address.width() - field.paddingLeft - field.paddingRight)
+            assertEquals(key("Controls").left.toDouble(), address.left.toDouble(), 1.0)
+            assertEquals(key("Server").right.toDouble(), address.right.toDouble(), 1.0)
+            assertEquals(key("Controls").left.toDouble(), key("Clear").left.toDouble(), 1.0)
+            aligned("Splat", "Download")
+            aligned("Visibility", "Hide splat")
+            aligned("Licences", "Read licences")
+            val left = key("Left wrist")
+            val right = key("Right wrist")
+            assertEquals(left.top, right.top)
+            assertEquals(left.bottom, right.bottom)
+            assertEquals(key("Controls").left.toDouble(), left.left.toDouble(), 1.0)
+            assertTrue(left.right < right.left && right.bottom < key("Back").top)
+        }
     }
 
     @Test
@@ -3091,6 +3143,8 @@ class ControlPanelScreensTest {
         val scroll = shown<ScrollView>(root).single()
         var view: View = shown<android.widget.TextView>(root).single { it.text.toString() == text }
         var top = 0
+        // Settings headings are centred in their row. Include the row padding and the full value.
+        while (view.parent !== scroll.getChildAt(0) && view.parent !== scroll) view = view.parent as View
         while (view !== scroll) {
             top += view.top
             view = view.parent as View
