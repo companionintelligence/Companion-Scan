@@ -142,3 +142,37 @@ test('replacing a Portal sign-in locks its mirror but normal token rotation reta
   assert.equal(await f.restore(), null)
   assert.deepEqual((await f.offline()).places, [])
 })
+
+test('sign-out waits on the same cancellation as the account boundary event before revoking the session', async t => {
+  native(t)
+  const { stopNativeDeliveries } = await import('../../../src/shared/field-dispatch.ts')
+  const gate = Promise.withResolvers<void>()
+  let stops = 0
+  let revocations = 0
+  assert.ok(await keepShellSession('https://scan.test', 'fixture-A'))
+  Reflect.get(globalThis, 'Capacitor').Plugins.ScanDelivery = {
+    stage: async () => {},
+    cancelAll: () => { stops++; return gate.promise },
+  }
+  const first = stopNativeDeliveries()
+  const logout = signOut({ fetchFn: async () => { revocations++; return Response.json({}) } })
+  assert.equal(stops, 1)
+  assert.equal(revocations, 0)
+  gate.resolve()
+  assert.equal(await first, true)
+  assert.equal((await logout).deliveryUnconfirmed, undefined)
+  assert.equal(revocations, 1)
+})
+
+test('a failed native cancellation warns the owner but never retains their sign-in', async t => {
+  native(t)
+  assert.ok(await keepShellSession('https://scan.test', 'fixture-B'))
+  Reflect.get(globalThis, 'Capacitor').Plugins.ScanDelivery = {
+    stage: async () => {},
+    cancelAll: async () => { throw Error('unavailable') },
+  }
+  const logout = await signOut({ fetchFn: async () => Response.json({}) })
+  assert.equal(logout.deliveryUnconfirmed, true)
+  assert.equal(logout.forgotten, true)
+  assert.equal((await import('../../../src/shared/api-base.ts')).shellSessionToken() ?? null, null)
+})

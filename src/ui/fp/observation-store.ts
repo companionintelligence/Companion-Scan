@@ -2,6 +2,7 @@
  * reconstruction and never infer its owner or permission to upload from a room name. */
 import { OBSERVATIONS_PATH, type FieldObservation, type ObservationReceipt } from '../../shared/field-observation.ts'
 import { SCAN_SERVER_CHANGE_EVENT, apiCredentials, capturePlaceRequest, isNativeShell, shellSessionToken } from '../../shared/api-base.ts'
+import { stopNativeDeliveries } from '../../shared/field-dispatch.ts'
 import { PLACE_ACCESS_ENDED, hubLoginScope } from '../../shared/place-access.ts'
 import { FIELD_OBSERVATIONS_DB_NAME } from '../../shared/storage-keys.ts'
 import { captureDestination, destinationServer, placeOwnerHeaders, startDestination, verifyDestination, type ScanDestination } from '../../shared/scan-destination.ts'
@@ -209,10 +210,7 @@ export function watchDrafts(win: Window): void {
   if (installed || !win.document || typeof win.setInterval !== 'function') return
   try { if (!win.indexedDB) return } catch { return }
   installed = true
-  const cancel = () => {
-    const cap = (globalThis as { Capacitor?: { Plugins?: { ScanDelivery?: { cancelAll(): Promise<void> } } } }).Capacitor
-    void cap?.Plugins?.ScanDelivery?.cancelAll().catch(() => {})
-  }
+  const cancel = () => { void stopNativeDeliveries() }
   win.addEventListener(PLACE_ACCESS_ENDED, cancel)
   win.addEventListener(SCAN_SERVER_CHANGE_EVENT, cancel)
   let busy = false
