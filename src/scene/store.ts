@@ -211,13 +211,13 @@ export interface CaptureRecord {
    */
   arRunId?: string
   /**
-   * Which inference path this capture was sent to — 'server' or 'webgpu'.
+   * Which inference path this capture used, including Android's bundled NanoDet.
    * Wave 05 ticket 0004: recorded on both success and failure (the field
    * names what was *attempted*, not just what succeeded), which is what
    * makes a mixed-provenance scan legible instead of opaque. Optional
    * because captures written before this ticket landed have no such field.
    */
-  engine?: InferMode
+  engine?: InferMode | 'nanodet'
   /** Why inference failed, on the failed path */
   error?: string
   /**
@@ -1329,7 +1329,7 @@ export class DetectionStore {
      * callers in tests/unit/node/detection_store.test.ts that predate
      * provenance don't need updating for a field they aren't testing.
      */
-    engine?: InferMode
+    engine?: InferMode | 'nanodet'
   }): Promise<CaptureRecord | false> {
     // Refused before any id is minted: a frame taken now would land under the moved scan's id.
     if (!this.writable) return false

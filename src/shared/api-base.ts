@@ -2,7 +2,7 @@
 import { forgetPlaceAccess, placeAccess } from './place-access.ts'
 import { isLocalHttpOrigin, portalSessionReady, portalTokenFor } from './portal-session.ts'
 import { dropShellSession, loadShellSession, storedShellToken } from './shell-session-store.ts'
-import { SCAN_SERVER_KEY, SHELL_SIGN_IN_PENDING_KEY } from './storage-keys.ts'
+import { ANDROID_SCAN_MODE_KEY as MODE_KEY, SCAN_SERVER_KEY, SHELL_SIGN_IN_PENDING_KEY } from './storage-keys.ts'
 
 /**
  * Where the Scan server is, as seen from the page.
@@ -183,7 +183,32 @@ export function savedServerAddress(): string | null {
  * the public site leaves unset.
  */
 export function apiBase(): string {
+  if (androidMode() === 'local') return ''
+  return configuredBase()
+}
+
+function configuredBase(): string {
   return (isNativeShell() ? savedServerAddress() : null) ?? BUILD_API_BASE
+}
+
+export type ScanMode = 'local' | 'hybrid' | 'server'
+let preference: ScanMode | null | undefined
+
+/** The mode is pinned until a fresh page opens. Changing it cannot reroute a photo in flight. */
+export function androidMode(): ScanMode | null {
+  if (!isAndroidShell() || !isShellBundlePage()) return null
+  if (preference === undefined) {
+    const saved = readStored(MODE_KEY)
+    preference = saved === null || saved === 'server' || saved === 'hybrid' ? saved : 'local'
+  }
+  return preference ?? (configuredBase() ? 'server' : 'local')
+}
+
+export function saveAndroidMode(mode: ScanMode): boolean {
+  // Settings is opened from Home, between walks. Make the preference durable before reloading.
+  if (!androidMode() || !writeStored(MODE_KEY, mode) || readStored(MODE_KEY) !== mode) return false
+  globalThis.location.reload()
+  return true
 }
 
 /** Fired on `globalThis` after the saved server address changes, so a page can redraw what it read from the old one. */

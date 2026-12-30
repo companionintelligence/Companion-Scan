@@ -112,5 +112,7 @@
                 <data android:scheme="com.companionintelligence.scan.quest" android:host="pair" />
             </intent-filter>
         </activity>
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
     </application>
 </manifest>

@@ -9,6 +9,8 @@
  * The footer is one element, built once. Each of its controls carries data-tab, and the sheet's CSS shows the ones
  * for the open tab (index.html #side-panel); anything added without one belongs to Settings.
  */
+import { androidMode } from '../shared/api-base.ts'
+import { modeCopy } from '../inference/android.ts'
 import type { DetectionStore, StoredDetection } from '../scene/store'
 import type { InferMode } from '../inference/router'
 import { formatBytes, type ProvisioningStatus } from '../inference/model-provisioning'
@@ -315,7 +317,14 @@ export class SidePanel {
     this.footer.appendChild(clearBtn)
 
     // ── AI Engine settings ─────────────────────────────────────────────────
-    if (this.onInferMode) {
+    const scanMode = androidMode()
+    if (scanMode) {
+      const note = document.createElement('div')
+      note.dataset['tab'] = 'settings'
+      note.className = 'ui-panel-group'
+      note.textContent = modeCopy[scanMode].title + ' · ' + modeCopy[scanMode].hint + ' Change modes in Home settings.'
+      this.footer.appendChild(note)
+    } else if (this.onInferMode) {
       const aiWrap = document.createElement('div')
       aiWrap.dataset['tab'] = 'settings'
       aiWrap.className = 'ui-panel-group'

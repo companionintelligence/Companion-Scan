@@ -6,6 +6,7 @@
  *
  * Run: npm run test:notices
  */
+import { gunzipSync } from 'node:zlib'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -293,7 +294,8 @@ test('every supplied licence text is on file, says where it came from, and carri
   assert.deepEqual(files, Object.keys(SUPPLIED_TEXT_SOURCES).sort(), 'each file has its origin, and each origin its file')
   for (const used of Object.values(SUPPLIED_TEXTS as Record<string, string[]>).flat()) assert.ok(files.includes(used), used)
   for (const file of files) {
-    const text = readFileSync(join(TEXTS_DIR, file), 'utf8')
+    const bytes = readFileSync(join(TEXTS_DIR, file))
+    const text = (file.endsWith('.gz') ? gunzipSync(bytes) : bytes).toString('utf8')
     assert.ok(text.trim().length > 100, `${file} holds a licence`)
     assert.doesNotMatch(text, /[\w.+-]+@[\w-]+\.[\w.-]+/, `${file}: no e-mail address`)
   }

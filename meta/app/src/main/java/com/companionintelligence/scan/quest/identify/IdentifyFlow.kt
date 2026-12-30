@@ -16,6 +16,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 internal class IdentifyFlow(private val headset: Headset, private val consent: ScanConsent) {
     /** What the flow needs of the headset, which the tests stand in for. */
     interface Headset {
+        val local: Boolean get() = false
+        fun nameHere(jpeg: ByteArray, done: (String?) -> Unit): () -> Unit = { }
         val identifyOn: Boolean
         val capturing: Boolean
         val page: ControlPanel.Page
@@ -58,6 +60,28 @@ internal class IdentifyFlow(private val headset: Headset, private val consent: S
         if (!headset.identifyOn || !headset.capturing || kind == null) return
         // The box editor picks a box to change it, not to ask about it.
         if (headset.page == ControlPanel.Page.EDIT || objects.named(objectId) != null) return
+        if (headset.local) {
+            val ticket = objects.start(objectId, PinchIdentify.LOCAL, headset.uptimeMs()) ?: return
+            headset.requestCrop(CropRequest(objectId, headset.elapsedRealtimeNs() + PinchIdentify.CROP_WAIT_NS) { crop ->
+                headset.post {
+                    if (!objects.current(ticket) || !headset.capturing || !headset.local) return@post
+                    when (crop) {
+                        is CropResult.Refused -> objects.refused(ticket, crop.reason)
+                        is CropResult.Picture -> if (objects.sending(ticket)) {
+                            cancelSend = headset.nameHere(crop.jpeg) { name ->
+                                headset.post finish@{
+                                    if (!objects.current(ticket) || !headset.capturing || !headset.local) return@finish
+                                    cancelSend = null
+                                    if (name == null) objects.failed(ticket, "Check the Gemma download and device memory in Settings.")
+                                    else objects.named(ticket, name, null, PinchIdentify.LOCAL)
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            return
+        }
         val owner = headset.walkOwner() ?: return
         if (consent.isGranted(owner.server, owner.consentAccount)) return begin(owner, objectId, kind)
         if (declined) return

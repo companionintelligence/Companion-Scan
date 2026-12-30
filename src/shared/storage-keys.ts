@@ -97,6 +97,7 @@ export const THEME_KEY = 'vite-ui-theme'
  * reads it. Renaming it silently disconnects every installed app from its
  * server until the person types the address again.
  */
+export const ANDROID_SCAN_MODE_KEY = 'companion.scan.android.mode.v1'
 export const SCAN_SERVER_KEY = 'companion-scan-server'
 
 /**

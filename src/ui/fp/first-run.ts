@@ -24,7 +24,7 @@ import { otherSignIns } from '../scan-pair.ts'
 import { PHONE_PAIRED_EVENT } from '../scan-pair-dialog.ts'
 import { canKeepModels } from '../kept-models.ts'
 import { simulationLink } from './simulation-link.ts'
-import { apiBase, appHasNoServer, noteStaticScanSite, isNativeShell, parseServerAddress, saveServerAddress, type ServerAddress } from '../../shared/api-base.ts'
+import { androidMode, apiBase, appHasNoServer, noteStaticScanSite, isNativeShell, parseServerAddress, saveServerAddress, type ServerAddress } from '../../shared/api-base.ts'
 import { pendingCode, portalAddress } from '../../shared/portal-device-sign-in.ts'
 import { serverBuilds3d, type Builds3d } from '../../shared/server-capabilities.ts'
 import { beginShellSignIn, systemBrowser } from '../../shared/shell-sign-in.ts'
@@ -548,7 +548,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     const heading = h(doc, 'h1', 'fp-t-display fp-welcome-title', {}, [welcome.title])
     const signIn = fpButton(doc, { label: WELCOME_COPY.signIn, kind: 'primary', icon: 'log-in', block: true })
     const type = fpButton(doc, { label: WELCOME_COPY.typeAddress, kind: 'secondary', icon: 'keyboard', block: true })
-    const noServer = fpButton(doc, { label: WELCOME_COPY.noServer, kind: 'text' })
+    const noServer = fpButton(doc, { label: androidMode() === 'local' ? 'Use Local mode' : WELCOME_COPY.noServer, kind: 'text' })
     noServer.classList.add('is-flush')
     signIn.addEventListener('click', () => { openSignIn() })
     type.addEventListener('click', () => { openAddress() })
@@ -559,7 +559,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
       body: [
         fpMark(doc, 32),
         heading,
-        h(doc, 'p', 'fp-t-body fp-welcome-lede', {}, [welcome.body]),
+        h(doc, 'p', 'fp-t-body fp-welcome-lede', {}, [androidMode() === 'local' ? 'Detect objects and save a map on this phone. Connect your server for reconstruction and Companion Memory.' : welcome.body]),
         fpRoomArt(doc),
         h(doc, 'section', 'fp-welcome-connect', {}, [
           h(doc, 'h2', 'fp-t-heading', {}, [WELCOME_COPY.heading]),
@@ -589,7 +589,9 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     const setUp = fpButton(doc, { label: NO_SERVER_COPY.setUp, kind: 'primary', block: true })
     const without = fpButton(doc, { label: NO_SERVER_COPY.without, kind: 'secondary', block: true })
     const local = !headset && canKeepModels()
-    const body = h(doc, 'p', 'fp-t-body fp-sheet-text', {}, [local
+    const body = h(doc, 'p', 'fp-t-body fp-sheet-text', {}, [local && androidMode() === 'local'
+      ? 'Object detection and 3D maps work on this phone. Choose Hybrid or Server in Settings to share future walks.'
+      : local
       ? 'You can save a walk on this phone. Connect a Scan server for object names and 3D reconstruction.'
       : NO_SERVER_COPY.body])
     const sheet = openSheet(doc, {

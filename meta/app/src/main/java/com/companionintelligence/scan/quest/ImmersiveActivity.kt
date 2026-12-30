@@ -151,6 +151,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private lateinit var settings: AppSettings
+    private var activeMode = WalkMode.SERVER
     private val poses = PoseRingBuffer()
     private val epochs = EpochTracker(::endMappedSegment)
     private val uploader = KeyframeUploader(recoveryDir = { File(noBackupFilesDir, "pending-walks") }, log = { Log.i(TAG, "[upload] $it") }, warn = { m, e -> Log.w(TAG, "[upload] $m", e) })
@@ -749,6 +750,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         roomQuestion = null
         roomJoin.clear()
         roomIo.shutdown()
+        com.companionintelligence.local.LocalNames.get(this).release()
         qrReader.stop()
         if (panel.shownPage == ControlPanel.Page.PAIR) pairing.cancel()
         pairingIo.shutdown()
@@ -1152,6 +1154,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
      */
     override fun onStartCapture() {
         if (!panel.startAvailable || scanBusy() || startWait.waiting) return
+        if (!settings.walkMode.uploads && uploader.status().canRetrySave) {
+            message = "Resolve the interrupted upload in Server mode first."
+            panel.render(snapshot())
+            return
+        }
         if (!starts.reviewHidden && uploader.status().canRetrySave) {
             message = if (starts.retrySave(captureOwner())) "Retrying the interrupted scan." else "Check the original sign-in and server."
             panel.render(snapshot())
@@ -1159,7 +1166,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         }
         queuedGuest = null
         Log.i(TAG, "capture: start requested")
-        startWait.press()
+        if (settings.walkMode.uploads) startWait.press() else startNow()
         panel.render(snapshot())
     }
 
@@ -1172,7 +1179,18 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             Log.i(TAG, "capture: waiting for join")
             return
         }
+        val mode = settings.walkMode
         val guest = queuedGuest
+        if (mode.keepsMap && guest?.guest != null) {
+            queuedGuest = null
+            message = "Guest walks use Server mode. Choose Server in Settings to continue."
+            return
+        }
+        if (!mode.uploads && (guest != null || roomJoin.destination != null || offer != null)) {
+            queuedGuest = null
+            message = "Leave the shared room or choose Server in Settings."
+            return
+        }
         if (guest != null && guest.server != guestServer()) {
             queuedGuest = null
             message = "Server or account changed. Start again."
@@ -1181,13 +1199,13 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         // Never leave a parallel raw YUV dataset for a code-protected guest.
         val local = settings.recordLocalDataset && guest?.guest == null
         var client: ScanServerClient? = null
-        when (val parsed = choice().parsed) {
+        if (mode.uploads) when (val parsed = choice().parsed) {
             is ServerAddress.Parsed.Ok -> client = ScanServerClient(parsed.baseUrl, http, guest)
             is ServerAddress.Parsed.Refused -> {
                 message = parsed.reason
                 return
             }
-            null -> if (!local) {
+            null -> if (!local || mode == WalkMode.HYBRID) {
                 // Signed in, what is missing is the account's server, not a sign-in: Settings says why it is not in use.
                 message = if (portal.signedIn()) NO_ACCOUNT_SERVER else "Save a server address, sign in, or turn on the local dataset, before starting"
                 return
@@ -1293,6 +1311,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         syncTool.clear()
         syncLost = false
         interruptedByTracking = false
+        activeMode = mode
         captureRoom = approved
         inviteSync = approved != null
         captureDestination = roomJoin.consume()
@@ -1306,7 +1325,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             captureDestination?.let { append("${it.place} · ") }
             if (captureRoom != null) append("Room included. ")
             else if (client != null) append("Photos only. ")
-            append("Capturing")
+            append("Capturing · ${activeMode.title}")
             if (client != null) append(", uploading to ${client.baseUrl.host}")
             if (datasetDir != null) append(", recording ${datasetDir.name}")
         }
@@ -1353,6 +1372,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     /** Send exactly the pre-approved payload once, on either Stop or loss of focus. */
     private fun finishCapture(keepCounts: Boolean = false) {
+        val keepMap = keepCounts && activeMode.keepsMap && !interruptedByTracking
+        val suggestions = if (keepMap) identify.names.toMap() else emptyMap()
         identify.reset()
         onClearCompanion()
         if (panel.shownPage == ControlPanel.Page.COMPANION || panel.shownPage == ControlPanel.Page.MODELS) {
@@ -1366,7 +1387,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val grant = walkGrant
         walkGrant = null
         val origin = epochs.current()
-        val tracked = owner != null && freshHead() != null
+        val tracked = (owner != null || keepMap) && freshHead() != null
         val anchors = if (tracked) {
             val tags = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
                 ?.takeUnless { it.doorwayPreview }?.anchors.orEmpty()
@@ -1396,6 +1417,30 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         })
         // The upload receipt, never the act of queuing, confirms the save.
         message = save?.notice
+        if (keepMap) {
+            val mapped = anchors.filterNot { it.uncertain }
+            val planes = if (tracked && origin == epochs.current()) trackedPlanes().toList() else emptyList()
+            if (!tracked || origin != epochs.current() || (mapped.isEmpty() && planes.isEmpty())) {
+                message = listOfNotNull(message, "No local map saved. Move around objects or load a room first.").joinToString(" ")
+                return
+            }
+            val generation = sceneGeneration
+            val directory = File(getExternalFilesDir(null) ?: filesDir, "local-maps")
+            val notice = message
+            message = listOfNotNull(notice, "Saving local map…").joinToString(" ")
+            roomIo.execute {
+                val result = try {
+                    val file = com.companionintelligence.scan.quest.scene.LocalMap.save(directory, mapped, suggestions, planes, origin)
+                    "Saved ${mapped.size} tags in local-maps/${file.name}"
+                } catch (_: Exception) { "Local map could not be saved. Check storage." }
+                main.post {
+                    if (!isDestroyed && generation == sceneGeneration && !capture.isCapturing) {
+                        message = listOfNotNull(notice, result).joinToString(" ")
+                        panel.render(snapshot())
+                    }
+                }
+            }
+        }
     }
 
     override fun onCancelRoom() {
@@ -1478,6 +1523,19 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         if (withdrawn == KeyframeUploader.Withdrawn.NOTHING_SENT) withdrawals.nothingSent()
         message = null
         withdrawalMessage = true
+    }
+
+    override fun onWalkMode(mode: WalkMode) {
+        if (scanBusy() || startWait.waiting || starts.asking != null || roomQuestion != null ||
+            roomJoin.busy || queuedGuest != null || (!mode.uploads && uploader.status().canRetrySave)) return
+        if (!mode.uploads && roomJoin.destination != null) {
+            message = "Leave the shared room first."
+            return
+        }
+        identify.reset()
+        settings.walkMode = mode
+        message = mode.hint
+        panel.render(snapshot())
     }
 
     override fun onRecordDatasetChanged(on: Boolean) {
@@ -2472,6 +2530,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     /** Pinch-identify on this headset: its setting, panel, walk, camera and HTTP client. */
     private fun identifyFlow() = IdentifyFlow(object : IdentifyFlow.Headset {
+        override val local get() = activeMode.keepsMap
+        override fun nameHere(jpeg: ByteArray, done: (String?) -> Unit): () -> Unit {
+            val cancel = com.companionintelligence.local.LocalNames.get(this@ImmersiveActivity).suggest(jpeg) { done(it) }
+            return { cancel.run() }
+        }
         override val identifyOn get() = settings.identifyOnPinch
         override val capturing get() = ::capture.isInitialized && capture.isCapturing
         override val page get() = panel.shownPage
@@ -2678,6 +2741,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         )
         return PanelStatus.snapshot(
             PanelInputs(
+                mode = settings.walkMode,
                 capture = c,
                 upload = upload,
                 serverAddress = settings.serverAddress,
@@ -2686,7 +2750,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 signInWaiting = signIn.waiting(),
                 cameraSize = capture.calibration?.let { "${it.streamWidth}×${it.streamHeight}" },
                 cameraNeedsAction = cameraNeedsAction(),
-                startRefusal = capture.refusal(upload = choice().baseUrl != null),
+                startRefusal = capture.refusal(upload = settings.walkMode.uploads && choice().baseUrl != null),
                 scanSeconds = if (c.capturing) (SystemClock.elapsedRealtime() - scanStartedMs) / 1000 else 0,
                 message = when {
                     splatMessage -> splats.status

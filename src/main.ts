@@ -182,7 +182,8 @@ import type { WaitingScan } from './project/home-model.ts'
 import { roomForSave, type NewRoom } from './project/new-room.ts'
 import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
 import { HEADSET_STEPS, openHelp } from './ui/help-page.ts'
-import { apiBase, apiUrl, appHasNoServer, staticScanSite, capturePlaceRequest, captureSession, editorPath, isAndroidShell, isCapacitorShell, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionReady } from './shared/api-base.ts'
+import { detectHere, nativeDetection, modeCopy } from './inference/android.ts'
+import { androidMode, apiBase, apiUrl, appHasNoServer, staticScanSite, capturePlaceRequest, captureSession, editorPath, isAndroidShell, isCapacitorShell, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionReady } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
 import { announceScanUploaded, exportToGLB, onScanUploaded, type UploadOutcome } from './export/gltf'
 import { fetchPicture } from './shared/server-picture.ts'
@@ -610,6 +611,10 @@ async function main() {
   let arRuntimeProblem: StartProblem = 'no-live'
   const beginArSession = async (tapped = true) => {
     if (startPressed) return
+    if (androidMode() && androidMode() !== 'local' && appHasNoServer()) {
+      showToast(document, { message: 'Connect a Scan server or choose Local in Settings.', kind: 'warn' })
+      return
+    }
     // Nothing downstream is left to honour this tap once section 3 has given
     // up, so report the real reason and leave the start screen (and the
     // still-usable Upload path) standing rather than tearing it down for an
@@ -1477,6 +1482,11 @@ async function main() {
       })
       if (review && result.upload === 'uploaded') review.receipt = result.syncPointStatus ?? 'unconfirmed'
       savedScanNeedsSignIn = result.heldForSignIn === true
+      if (androidMode() === 'hybrid' && canKeepModels()) {
+        await keepModel(result.glb, result.filename, roomForUpload).catch(() => {
+          showToast(document, { message: 'Could not keep the local copy. Check phone storage.', kind: 'warn' })
+        })
+      }
       if (!noServer || !canKeepModels()) return result
       await keepModel(result.glb, result.filename, roomForUpload)
       savedPartialRoom = partial
@@ -1689,7 +1699,8 @@ async function main() {
       panel.updateInferMode(mode)
     },
   )
-  overlay.setStatus(`AI: ${router.path === 'server' ? 'Server' : 'WebGPU'}`)
+  const mode = androidMode()
+  overlay.setStatus(mode ? `Scan · ${modeCopy[mode].title}` : `AI: ${router.path === 'server' ? 'Server' : 'WebGPU'}`)
   // SidePanel was built before init, when the router had not read its saved mode
   // yet, and init() never calls onModeChange for it. Without this the panel says Server.
   panel.updateInferMode(router.path)
@@ -1904,7 +1915,7 @@ async function main() {
   const cameraRetry = 'Camera timed out. Restart the scan to retry.'
   keyframes = new KeyframeStreamer(provider, {
     objectWalk: () => walkKind === 'object',
-    hold: () => reanchor.recordingHeld || photosPaused || endingScan || finishSheet !== null || cameraTimedOut(),
+    hold: () => appHasNoServer() || reanchor.recordingHeld || photosPaused || endingScan || finishSheet !== null || cameraTimedOut(),
     runId: () => store.arRunId,
   })
   const arOverlay = new AROverlay(store, use8thWall, provider)
@@ -1940,7 +1951,8 @@ async function main() {
     captureInFlight = true
     // Bind the destination and model choice when the shutter fires, before any camera or queue delay.
     const photoServer = apiBase()
-    const photoEngine = router.path
+    const photoMode = androidMode()
+    const photoEngine = nativeDetection(photoMode) ? 'nanodet' : router.path
     const photoProfile = captureProfile
     const photoRun = store.arRunId
     // The person pressed the shutter for this photo: auto-capture is off. Read now, as Finish turns auto off while a
@@ -2058,12 +2070,18 @@ async function main() {
         })
       }
       const photoId = pendingCaptureId
-      const sameWalk = () => store.arRunId === photoRun && apiBase() === photoServer &&
+      const sameWalk = () => store.arRunId === photoRun && apiBase() === photoServer && androidMode() === photoMode &&
         isSameCapture(store.getCapture(photoId), storedCapture, store.sessionId)
       let identified = false
       const identify = async () => {
         // A queued on-device photo must never become a server request after a settings change.
-        if (!sameWalk() || router.path !== photoEngine) throw new Error('Scan or detection setting changed')
+        if (!sameWalk()) throw new Error('Scan or detection setting changed')
+        if (photoEngine === 'nanodet') {
+          const detections = await detectHere(blob, photoTapped)
+          identified = true
+          return detections
+        }
+        if (router.path !== photoEngine) throw new Error('Scan or detection setting changed')
         const rawDets = await router.infer(blob, photoProfile).catch(async (error: unknown) => {
           // A 504 is a single expired model call. The normal network client already retries
           // transport failures. Retry once after a brief pause, bound to this photo and server.
@@ -2080,7 +2098,7 @@ async function main() {
         if (!sameWalk()) throw new Error('Scan changed during recognition')
         // Stamp the observation too. Replies from different workers can arrive in either order.
         const sightings = rawDets.map((det) => ({ ...det, captureIndex }))
-        const worldDets = await resolveDetections(sightings, timestamp, {
+        const resolved = await resolveDetections(sightings, timestamp, {
           provider,
           asyncHitTest,
           cameraPose: pose,
@@ -2093,7 +2111,8 @@ async function main() {
           // from another's and orders nothing else (WorldDetection.foundAt).
           foundAt: capturedAt,
         })
-        console.log(`[main] World detections (${worldDets.length}):`, JSON.stringify(worldDets))
+        // A detector supplies bearings, never distances. Wait for an AR hit before saving a local pin.
+        const worldDets = photoEngine === 'nanodet' ? resolved.filter(d => d.placement && d.placement !== 'fallback') : resolved
 
         // Each object gets the frame cropped to ITS OWN box — handing every row the
         // same whole-frame thumbnail (which is what this did) made the review panel
@@ -2228,7 +2247,7 @@ async function main() {
               // why instead, as nothing else on the camera says it (NoServerPhotoLines): once a walk for each reason
               // on auto, every time for a tap of the shutter.
               const quality = frameQuality ? await frameQuality.catch(() => null) : null
-              const said = noServerPhotoLines.line(quality, photoTapped)
+              const said = photoEngine === 'nanodet' ? 'Photo kept · Local detection unavailable' : noServerPhotoLines.line(quality, photoTapped)
               if (said) overlay.setStatus(said, 'sticky')
             } else if (awayServer) {
               const server = new URL(apiUrl('/'), location.href).href
@@ -2376,6 +2395,11 @@ async function main() {
         { store, pointCloud, poseHistory, scanEntry, ...geoSession.exportFields(geoTracker.snapshot()), ...addressAnswer(geoTracker), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, walkUpload: { destination: walkDestination, send: scanFetch } },
         { download: true, upload: !noServer, filenamePrefix: noServer ? keptModelPrefix(partial) : 'room-scan', autoSaved: false },
       ))
+      if (androidMode() === 'hybrid' && canKeepModels()) {
+        await keepModel(result.glb, result.filename, null).catch(() => {
+          showToast(document, { message: 'Could not keep the local copy. Check phone storage.', kind: 'warn' })
+        })
+      }
       if (noServer) {
         await keepModel(result.glb, result.filename, null)
         overlay.setStatus(partial ? 'Partial scan saved. More views are needed to map the room.'
@@ -2890,8 +2914,8 @@ async function main() {
   // A scan streams by default only once it has been given. It also owns the panel's "Camera frames" row.
   const cameraFrames = mountKeyframeFrames({
     streamer: kfStreamer,
-    footer: document.getElementById('panel-footer'),
-    readOnly: readOnlyScanner,
+    footer: androidMode() === 'local' ? null : document.getElementById('panel-footer'),
+    readOnly: readOnlyScanner || androidMode() === 'local',
     finalizePayload: () => ({
       glbFilename: currentSessionGlbFilename,
       pointCount: pointCloud.count,
@@ -2899,7 +2923,7 @@ async function main() {
       poseCount: poseHistory.length,
       qualitySummary: currentQualitySummary(),
     }),
-    canStreamNow: () => !document.getElementById('start-screen') && !cameraTimedOut() &&
+    canStreamNow: () => !appHasNoServer() && !document.getElementById('start-screen') && !cameraTimedOut() &&
       !headsetPreview(provider) && activeXR8(provider)?.hasCameraStream !== false,
   })
   kfStreamer.coverageTarget = () => arOverlay.patch
@@ -2972,7 +2996,7 @@ async function main() {
   }
   /** Photos for 3D (More's switch, `#stream-btn`, which the headset panel presses too): starts or stops sending. */
   function toggleStream(): void {
-    if (streamToggleBusy || kfStreamer.isTransitioning) return
+    if (streamToggleBusy || kfStreamer.isTransitioning || (appHasNoServer() && !kfStreamer.active)) return
     if (!kfStreamer.active && cameraTimedOut()) {
       overlay.setStatus(cameraRetry, 'sticky')
       return
@@ -4698,7 +4722,7 @@ async function main() {
   // A scan streams camera frames by default (D15), in a Place or not, but only on a device that has agreed to it.
   const startPhotos = () => {
     if (endingScan || arStopped || finishSheet?.open) return
-    cameraFrames.autoStart()
+    if (!appHasNoServer()) cameraFrames.autoStart()
     // Photos are taken as the person walks unless they have turned that off.
     if (!readOnlyScanner && photosByThemselves) autoCapture.enable()
   }

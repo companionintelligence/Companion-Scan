@@ -2594,6 +2594,9 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-settings .fp-row-value:has(+ .fp-row-trail) { margin-right: -6px; }
 .page-scan .fp-settings .fp-set-rows { display: flex; flex-direction: column; }
 .page-scan .fp-settings .fp-set-rows > * { flex-shrink: 0; }
+.page-scan .fp-set-mode .fp-set-rows { gap: 12px; }
+.page-scan .fp-set-mode .fp-list + .fp-list { margin-top: 8px; }
+.page-scan .fp-set-mode [role="status"] { align-self: center; }
 .page-scan .fp-settings .fp-set-title { margin-top: 12px; }
 .page-scan .fp-settings .fp-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .page-scan .fp-settings .fp-row-head > .fp-row-title { flex: 1 1 96px; min-width: 0; }

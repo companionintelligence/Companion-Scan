@@ -8,7 +8,8 @@
  */
 import type { CaptureProfile } from '../../inference/prompt.ts'
 import type { AddressLookup } from '../../shared/server-capabilities.ts'
-import { apiBase, isCapacitorShell, isNativeShell } from '../../shared/api-base.ts'
+import { localBridge, modeCopy } from '../../inference/android.ts'
+import { androidMode, apiBase, isCapacitorShell, isNativeShell, saveAndroidMode, type ScanMode } from '../../shared/api-base.ts'
 import { headsetGuidance, offersGimbalLink } from '../platform-advice.ts'
 import { enterCodeLink, isGuestLink, pairLink, phonePairChoices } from '../pair-entry.ts'
 import { formatBytes } from '../../inference/model-provisioning.ts'
@@ -300,6 +301,7 @@ function modelParts(doc: Document, model: DeviceModel, handlers: SettingsHandler
 /** Opens Settings over Home. */
 export function openSettings(doc: Document, initial: SettingsView, handlers: SettingsHandlers): SettingsPage {
   let view = initial
+  let stopPolling: (() => void) | undefined
   /** The pages open over Settings, redrawn with it. */
   let children: Array<{ page: PageHandle, draw: (view: SettingsView) => void }> = []
   const heading = title(doc, SETTINGS_COPY.title)
@@ -310,6 +312,7 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
     className: 'fp-settings',
     body: [heading, content],
     onClose: () => {
+      stopPolling?.()
       for (const open of [...children].reverse()) open.page.close()
       handlers.closed?.()
     },
@@ -521,6 +524,49 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
     ])
   }
 
+  const openMode = (): void => {
+    openChild('Scan mode', 'fp-set-mode', () => {
+      stopPolling?.()
+      const hint = note(doc, 'Choosing a mode reopens Scan. Existing local maps stay on this phone.')
+      const choices = (['local', 'hybrid', 'server'] as const).map((key: ScanMode) => {
+        const active = key === androidMode()
+        return keyed(fpRow(doc, {
+          title: modeCopy[key].title,
+          secondary: modeCopy[key].hint,
+          icon: key === 'local' ? 'smartphone' : key === 'hybrid' ? 'cloud-upload' : 'server',
+          trailing: active ? { kind: 'check', text: 'Selected' } : undefined,
+          onClick: () => {
+            if (!saveAndroidMode(key)) hint.textContent = 'Could not save this mode. Check phone storage.'
+          },
+        }), 'mode-' + key)
+      })
+      const bridge = localBridge()
+      if (!bridge) return [hint, fpList(doc, choices)]
+      const status = note(doc, 'Checking optional model…')
+      status.setAttribute('role', 'status')
+      const button = fpButton(doc, { label: 'Download', kind: 'secondary', onClick: () => {
+        button.disabled = true
+        void bridge.manage().then(show, unavailable)
+      } })
+      const unavailable = () => { status.textContent = 'Local naming unavailable'; button.disabled = true }
+      const show = (state: { status: string, action: string }) => {
+        status.textContent = state.status
+        button.textContent = state.action
+        button.disabled = false
+      }
+      button.disabled = true
+      void bridge.state().then(show, unavailable)
+      const timer = setInterval(() => {
+        if (!status.isConnected) { clearInterval(timer); return }
+        void bridge.state().then(show, unavailable)
+      }, 1200)
+      stopPolling = () => clearInterval(timer)
+      return [hint, fpList(doc, choices), fpList(doc, [fpRow(doc, {
+        title: 'Gemma 4', secondary: 'Suggest names on manual shots in Local and Hybrid. Download on Wi-Fi.',
+      })]), status, button]
+    })
+  }
+
   const openNaming = (): void => {
     openChild(NAMING_COPY.title, 'fp-set-naming', (_body, next) => {
       if (!next.naming) return []
@@ -576,7 +622,14 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
   const draw = (): void => {
     const serverName = view.server?.name ?? ''
     const first: HTMLElement[] = []
-    if (view.server) {
+    const mode = androidMode()
+    if (mode) first.push(keyed(fpRow(doc, {
+      title: 'Scan mode', icon: 'scan-line', secondary: modeCopy[mode].hint,
+      trailing: { kind: 'value', text: modeCopy[mode].title, opens: true }, onClick: openMode,
+    }), 'scan-mode'))
+    if (mode === 'local') {
+      first.push(fpRow(doc, { title: 'Server paused', icon: 'server', secondary: 'Choose Hybrid or Server to connect.' }))
+    } else if (view.server) {
       const trouble = serverTrouble(view.server, handlers)
       first.push(keyed(serverRow(doc, view.server, trouble?.words ?? null, openServer), 'server'))
       if (trouble) first.push(keyed(fpRow(doc, { title: trouble.label, icon: trouble.icon, onClick: trouble.run }), 'retry'))
@@ -587,11 +640,11 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
       if (view.waiting > 0) first.push(waitingRow(view))
     }
     else first.push(fpRow(doc, { title: SETTINGS_COPY.noServer, icon: 'server', trailing: { kind: 'chevron' }, onClick: () => handlers.changeServer() }))
-    if (handlers.captureSetup) first.push(fpRow(doc, {
+    if (mode !== 'local' && handlers.captureSetup) first.push(fpRow(doc, {
       title: 'Check capture setup', secondary: 'Server, account, Place and processing',
       icon: 'grid-2x2-check', trailing: { kind: 'chevron' }, onClick: handlers.captureSetup,
     }))
-    if (view.account.state !== 'hidden') {
+    if (mode !== 'local' && view.account.state !== 'hidden') {
       const hint = view.account.state === 'signed-in' ? 'Scan QR or switch account' : 'Sign in with QR or code'
       first.push(keyed(fpRow(doc, {
         title: SETTINGS_COPY.account, icon: 'circle-user-round', ...(phoneAccount(view) ? { secondary: hint } : {}),

@@ -170,7 +170,11 @@ export async function withServer(run, expectedCount = 15, memory = null) {
         assert.equal(receipt.objects,env.objects.length)
         assert.equal(receipt.simulated,true)
         assert.deepEqual(await request('POST',route,body),receipt,'Retry created a duplicate')
-        await memory.verify(receipt,actual,env)
+        const thingIds = Object.fromEntries(tags.map(node => {
+          const { objectId, thingId } = node.getExtras()
+          return [objectId, thingId]
+        }))
+        await memory.verify(receipt, actual, env, thingIds)
       }
       seen.add(env.name)
     })
