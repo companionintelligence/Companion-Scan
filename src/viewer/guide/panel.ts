@@ -9,7 +9,13 @@ import { thread } from './thread.ts'
 import { button, el, labelled } from './dom.ts'
 
 import type { flatView } from './flat.ts'
+import type { GuideARRoom } from '../guide-ar-room.ts'
+import type { createCapture } from './reconstruction.ts'
 type Host = {
+  room?: () => GuideARRoom | undefined
+  roomAccess?: () => boolean
+  roomActive?: (on: boolean) => void
+  roomSupport?: (ok: boolean) => void
   portrait?: ReturnType<typeof flatView>['frame']
   panel: HTMLElement
   root: THREE.Group
@@ -18,7 +24,7 @@ type Host = {
   selection?: VisitSelection
   localAnswer?(question: string): string
   focus?(): { record: Turn['record']; objectId: string | null }
-  saved?(plans: Plans | undefined, last: Turn | undefined): void
+  saved?(plans: Plans | undefined, last: Turn | undefined, ready: boolean): void
 }
 const names = { oscar: 'Oscar', june: 'June', iris: 'Iris' }
 const stopWords =
@@ -57,7 +63,8 @@ export function mountGuide(host: Host) {
   const xrStatus = el('span')
   const xrExit = button('Exit AR', () => void session?.end())
   const xrTalk = button('Talk', toggleChat)
-  overlay.append(xrStatus, xrTalk, button('Stop', stop), xrExit)
+  const xrStop = button('Stop', stop)
+  overlay.append(xrStatus, xrTalk, xrStop, xrExit)
   document.body.append(overlay)
   const say = (message: string) => {
     note.textContent = message
@@ -102,7 +109,7 @@ export function mountGuide(host: Host) {
   const dictate = button('Dictate', () => void run('dictate'))
   const interrupt = button('Interrupt and listen', toggleChat)
   const end = button('Stop voice chat', stop)
-  const ar = button('Place in my room', enterAR)
+  const ar = button('Place in my room', () => enterAR())
   ar.disabled = true
   const arHint = el('p', 'sg-helper', 'Checking headset support…')
   const arRow = el('div', 'sg-row')
@@ -235,7 +242,7 @@ export function mountGuide(host: Host) {
     status.textContent = convo.status()
     const { turns, plans } = convo.state()
     const last = turns.at(-1)
-    host.saved?.(plans, last)
+    host.saved?.(plans, last, !convo.blocked())
     const greeting = selection
       ? 'Ask what changed, where a landmark was or how far apart two points are.'
       : 'Ask which scans are visible or what you can do with this room.'
@@ -382,25 +389,42 @@ export function mountGuide(host: Host) {
     host.portrait?.(guide, now, pose)
     actor?.update(now, dt, pose)
   }
+  let afterCapture: (() => void) | undefined
   function exitAR() {
+    if (!placing) return
     session = undefined
     placing = false
+    host.roomActive?.(false)
     overlay.hidden = true
     stop()
     ar.disabled = false
+    const finish = afterCapture
+    afterCapture = undefined
+    finish?.()
   }
-  function enterAR() {
-    if (placing || !current()) return
+  function enterAR(capture?: ReturnType<typeof createCapture>, finish?: () => void) {
+    if (placing || !current() || ar.disabled) return false
+    if (!capture && host.roomAccess && !host.roomAccess()) {
+      say('Finish room setup or reload the room before entering AR.')
+      return false
+    }
     if (!actor) {
       say('Wait for the guide to load, then try again.')
-      return
+      return false
     }
+    const room = capture ? undefined : host.room?.()
     stop()
+    xrTalk.hidden = xrStop.hidden = !!capture
+    afterCapture = finish
     placing = true
+    host.roomActive?.(true)
     say('Check the headset for a permission request.')
     ar.disabled = true
     void startGuideAR({
       actor: body,
+      room,
+      capture: capture?.frame,
+      captureLost: capture?.lost,
       update: frame,
       current,
       overlay,
@@ -418,9 +442,11 @@ export function mountGuide(host: Host) {
       onStop: stop,
       status: () => note.textContent || names[guide],
     }).catch(() => {
+      capture?.lost()
       exitAR()
       if (current()) say('Could not start AR. Check headset permissions and floor tracking.')
     })
+    return true
   }
   input.oninput = update
   const { signal } = life
@@ -449,13 +475,18 @@ export function mountGuide(host: Host) {
     .then((ok) => {
       if (!current()) return
       ar.disabled = !ok || !!host.portrait
+      host.roomSupport?.(!ar.disabled)
       arHint.textContent = !ar.disabled
-        ? 'Aim at the floor to place your guide. This does not align the scan.'
+        ? host.roomAccess
+          ? 'Match the numbered floor points for a saved spot. With no marks, placement is temporary.'
+          : 'Aim at the floor to place your guide. This does not align the scan.'
         : 'Real-world placement needs an AR-capable browser.'
     })
   return {
     frame,
     immersive: () => !!session,
+    capture: enterAR,
+    arPending: () => placing,
     dispose() {
       if (signal.aborted) return
       life.abort()

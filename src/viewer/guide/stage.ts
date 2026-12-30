@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import type { Plan } from './guideChannel.ts'
+import { roomSurface, type Mesh } from './reconstruction-geometry.ts'
+import type { Plan, Point } from './guideChannel.ts'
 import type { Visit } from './spatialVisits.ts'
 
 /** Floor sketches and surveyed landmarks have independent frames. Never fit them to each other. */
@@ -40,6 +41,54 @@ export function stage(canvas: HTMLCanvasElement, root: THREE.Group) {
     geometry.clear()
   }
   let span = 4
+  const centre = new THREE.Vector3()
+  const pins = new THREE.Group()
+  scene.add(pins)
+  function clearPins() {
+    for (const pin of pins.children) {
+      if (pin instanceof THREE.Sprite) {
+        pin.material.map?.dispose()
+        pin.material.dispose()
+      }
+    }
+    pins.clear()
+  }
+  function mark(marks: Point[], position: Point | null) {
+    clearPins()
+    for (const [index, [x, z]] of marks.entries()) {
+      const card = document.createElement('canvas')
+      card.width = card.height = 90
+      const ctx = card.getContext('2d')!
+      ctx.beginPath()
+      ctx.arc(45, 45, 40, 0, Math.PI * 2)
+      ctx.fillStyle = ['#ffe4a1', '#b1f4fc', '#eac4ff'][index]
+      ctx.fill()
+      ctx.lineWidth = 5
+      ctx.strokeStyle = '#062333'
+      ctx.stroke()
+      ctx.font = 'bold 50px system-ui'
+      ctx.textAlign = 'center'
+      ctx.fillStyle = '#062333'
+      ctx.fillText(String(index + 1), 45, 62)
+      const texture = new THREE.CanvasTexture(card)
+      texture.colorSpace = THREE.SRGBColorSpace
+      const pin = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: texture, depthTest: false, depthWrite: false, sizeAttenuation: false }),
+      )
+      pin.scale.setScalar(0.068)
+      pin.renderOrder = 900
+      pin.position.set(x - centre.x, 0.04, z - centre.z)
+      pins.add(pin)
+    }
+    if (position) root.position.set(position[0] - centre.x, 0, position[1] - centre.z)
+  }
+  function overhead() {
+    orbit.target.set(0, 0, 0)
+    const distance = Math.max(2.5, span * 1.52) / Math.max(0.25, Math.min(1, camera.aspect))
+    camera.position.set(0, distance, 0.001)
+    orbit.update()
+    camera.updateMatrixWorld()
+  }
   function home() {
     const d = Math.max(3.5, span * 1.42) / Math.min(1, Math.max(0.48, camera.aspect))
     orbit.target.set(0, 0.62, 0)
@@ -52,15 +101,18 @@ export function stage(canvas: HTMLCanvasElement, root: THREE.Group) {
     camera.position.copy(feet).add(new THREE.Vector3(0.4, 1.5, 1.6))
     orbit.update()
   }
-  function show(visit: Visit, plan: Plan | undefined, focus: string | null) {
+  function show(visit: Visit, plan: Plan | undefined, focus: string | null, mesh?: Mesh) {
+    clearPins()
     clear()
     const points = visit.objects.filter((o) => o.confirmed && o.positionM)
     const coords = plan
       ? plan.outlines.flat().map(([x, z]) => new THREE.Vector3(x, 0, z))
       : points.map((o) => new THREE.Vector3(...o.positionM!))
-    const box = new THREE.Box3().setFromPoints(coords)
-    const centre = box.getCenter(new THREE.Vector3())
-    if (!plan && !box.isEmpty()) centre.y = box.min.y - 0.4
+    const surface = mesh ? roomSurface(mesh) : undefined
+    const box = surface?.geometry.boundingBox ?? new THREE.Box3().setFromPoints(coords)
+    box.getCenter(centre)
+    if (surface) centre.y = 0
+    else if (!plan && !box.isEmpty()) centre.y = box.min.y - 0.4
     span = Math.max(2.25, box.getSize(new THREE.Vector3()).length())
     const grid = new THREE.GridHelper(
       Math.ceil(span + 4),
@@ -78,7 +130,10 @@ export function stage(canvas: HTMLCanvasElement, root: THREE.Group) {
       )
       geometry.add(wire)
     }
-    if (plan) {
+    if (surface) {
+      surface.position.set(-centre.x, 0, -centre.z)
+      geometry.add(surface)
+    } else if (plan) {
       for (const path of plan.outlines) {
         const outline = path.map(([x, z]) => relative(x, z))
         const shape = new THREE.Shape(outline.map((p) => new THREE.Vector2(p.x, -p.z)))
@@ -127,26 +182,35 @@ export function stage(canvas: HTMLCanvasElement, root: THREE.Group) {
   }
   const ray = new THREE.Raycaster()
   const ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
-  function place(e: PointerEvent) {
+  function groundPoint(e: PointerEvent): Point | null {
     const r = canvas.getBoundingClientRect()
     ray.setFromCamera(
       new THREE.Vector2((2 * (e.clientX - r.left)) / r.width - 1, 1 - (2 * (e.clientY - r.top)) / r.height),
       camera,
     )
     const point = ray.ray.intersectPlane(ground, new THREE.Vector3())
-    if (point && point.length() <= span + 2) root.position.copy(point)
+    if (!point || point.length() > span + 2) return null
+    return [Math.round((point.x + centre.x) * 1000) / 1000, Math.round((point.z + centre.z) * 1000) / 1000]
+  }
+  function place(e: PointerEvent) {
+    const p = groundPoint(e)
+    if (p) root.position.set(p[0] - centre.x, 0, p[1] - centre.z)
   }
   return {
     home,
     meet,
     show,
     place,
+    groundPoint,
+    mark,
+    overhead,
     frame() {
       orbit.update()
       root.rotation.y = Math.atan2(camera.position.x - root.position.x, camera.position.z - root.position.z)
       renderer.render(scene, camera)
     },
     dispose() {
+      clearPins()
       resize.disconnect()
       orbit.dispose()
       clear()

@@ -6,11 +6,13 @@ import type { Plans } from './guideChannel.ts'
 import type { Turn } from './guideDialogue.ts'
 import { mountGuide } from './panel.ts'
 import { flatView } from './flat.ts'
+import { roomTools } from './roomTools.ts'
 import { stage } from './stage.ts'
 
 export function openReview() {
   const source = reviewOrigin(location.hash)
   const saved = new URLSearchParams(location.search).get('voiceReview') === '1'
+  const withRoom = saved && new URLSearchParams(location.search).get('roomReview') === '1'
   const app = document.getElementById('app')!
   const canvas = document.getElementById('viewer-canvas') as HTMLCanvasElement
   const viewport = document.getElementById('viewport')!
@@ -46,6 +48,7 @@ export function openReview() {
     },
     ended,
     saved,
+    withRoom,
   )
   const open = button('Open in Scan', () => {
     if (channel.confirm()) message.replaceChildren(el('p', '', 'Opening the selected visits…'))
@@ -63,6 +66,15 @@ export function openReview() {
         ? 'Your plans and guide conversation stay in Memory. Sending a message saves it and the reply there.'
         : 'The guide conversation stays in this tab.',
     ),
+    ...(withRoom
+      ? [
+          el(
+            'p',
+            '',
+            'Room access is on. This editor can read and save room surfaces, alignment marks and guide positions for each visit. Raw photos and camera feeds stay out of Memory.',
+          ),
+        ]
+      : []),
     el('p', '', 'Keep Memory open. Leaving this review clears its contents from the editor.'),
     open,
   )
@@ -72,11 +84,17 @@ export function openReview() {
     let record: Turn['record'] = focus?.record ?? 'a'
     let point = focus?.objectId ?? null
     let plans: Plans | undefined
-    let planMode = true,
-      moving = false
+    let view: 'plan' | 'model' | 'points' = 'plan'
+    let moving = false
+    let tip = ''
+    let setup: ReturnType<typeof roomTools> | undefined
+    const selectedPlan = () => plans?.[record === 'a' ? 0 : 1]
     let previous = ''
     const header = el('div', 'sg-title')
-    header.append(el('strong', '', roomLabel(pair.before)), el('span', '', 'Memory · Review only'))
+    header.append(
+      el('strong', '', roomLabel(pair.before)),
+      el('span', '', selection.dialogue?.room ? 'Memory · Private' : 'Memory · Review only'),
+    )
     toolbar.replaceChildren(logo, el('strong', '', 'Scan Editor'), header, done)
     const actions = el('div', 'sg-toolbar')
     const info = el('span', 'sg-time')
@@ -84,11 +102,16 @@ export function openReview() {
     const a = button('Record A', () => pick('a')),
       b = button('Record B', () => pick('b'))
     const plan = button('Scan plan', () => {
-      planMode = true
+      view = 'plan'
       paint()
     })
+    const model = button('3D room', () => {
+      view = 'model'
+      paint()
+    })
+    model.hidden = true
     const marks = button('Reviewed points', () => {
-      planMode = false
+      view = 'points'
       paint()
     })
     const help = el('p', 'sg-help')
@@ -98,7 +121,7 @@ export function openReview() {
     const remount = el('div', 'sg-work')
     canvas.setAttribute('aria-label', 'Scan editor. Drag to orbit, scroll or pinch to zoom.')
     viewport.replaceChildren(canvas, help, objects)
-    buttons.append(a, b, plan, marks)
+    buttons.append(a, b, model, plan, marks)
     actions.append(buttons, info)
     remount.append(viewport, panel)
     app.replaceChildren(toolbar, actions, remount)
@@ -109,9 +132,18 @@ export function openReview() {
       canvas.hidden = true
     }
     const flat = stage3d ? undefined : flatView(viewport)
-    const follow = button('Face guide', () => stage3d?.meet())
-    const reset = button('Fit room', () => stage3d?.home())
+    function showCamera(mode: 'meet' | 'home' | 'overhead') {
+      // Short landscape displays scroll the viewport and panel together.
+      remount.scrollTop = 0
+      stage3d?.[mode]()
+    }
+    const follow = button('Face guide', () => showCamera('meet'))
+    const reset = button('Fit room', () => showCamera('home'))
     const move = button('Move guide', () => {
+      if (setup?.savedSpot()) {
+        setup.move()
+        return
+      }
       moving = !moving
       move.setAttribute('aria-pressed', String(moving))
       advice()
@@ -119,41 +151,89 @@ export function openReview() {
     const controls = el('div', 'sg-row sg-controls')
     controls.append(reset, follow, move)
     if (stage3d) viewport.append(controls)
+    let press: { x: number; y: number; id: number } | undefined
     canvas.onpointerdown = (e) => {
-      if (!moving || !e.isPrimary || e.button !== 0) return
+      press = e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY, id: e.pointerId } : undefined
+    }
+    canvas.onpointercancel = () => {
+      press = undefined
+    }
+    canvas.onpointerup = (e) => {
+      const down = press
+      press = undefined
+      if (!down || down.id !== e.pointerId || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) return
+      if (setup?.picking() && stage3d) {
+        setup.pick(stage3d.groundPoint(e))
+        drawPins()
+        return
+      }
+      if (!moving) return
       stage3d?.place(e)
       moving = false
       move.setAttribute('aria-pressed', 'false')
       advice()
     }
     function pick(next: Turn['record']) {
+      if (next === record || setup?.locked() || guide.arPending()) return
       record = next
+      view = 'plan'
+      setup?.change()
       paint()
     }
     function advice() {
-      help.textContent = !stage3d
-        ? 'Top view · 3D unavailable on this device.'
-        : moving
-          ? 'Tap a place on the grid for the guide.'
-          : plans && planMode
-            ? 'Saved scan outline · wall heights are illustrative.'
-            : 'Reviewed points · separate from the floor sketch.'
+      help.textContent =
+        tip ||
+        (view === 'model'
+          ? setup?.mesh()?.origin === 'headset'
+            ? 'Headset capture · separate from the original upload.'
+            : 'Imported room · independent of reviewed points.'
+          : !stage3d
+            ? 'Top view · 3D unavailable on this device.'
+            : moving
+              ? 'Tap a place on the grid for the guide.'
+              : plans && view === 'plan'
+                ? 'Saved scan outline · wall heights are illustrative.'
+                : 'Reviewed points · separate from the floor sketch.')
+    }
+    function drawPins() {
+      const r = setup?.frame()
+      if (!stage3d || !setup || view === 'points' || (view === 'plan' && setup.mesh())) return
+      stage3d.mark(setup.marks(), r?.position ?? null)
+    }
+    function block() {
+      const locked = !!setup?.locked()
+      a.disabled = b.disabled = locked
+      model.disabled = marks.disabled = locked
+      plan.disabled = locked || !plans
+      move.disabled = locked
+      move.textContent = setup?.savedSpot() ? 'Move saved guide' : 'Move guide'
+      controls.hidden = !!setup?.editing()
+      viewport.classList.toggle('sg-editing', controls.hidden)
+      info.hidden = !!setup?.picking()
+      if (info.hidden && help.parentElement !== actions) actions.append(help)
+      else if (!info.hidden && help.parentElement !== viewport) viewport.append(help)
     }
     function paint() {
+      moving = false
+      move.setAttribute('aria-pressed', 'false')
+      const mesh = view === 'model' ? setup?.mesh() : undefined
+      if (view === 'model' && !mesh) view = 'plan'
+      model.hidden = !setup?.mesh()
       const visit = record === 'a' ? pair.before : pair.after
-      const planHere = planMode ? plans?.[record === 'a' ? 0 : 1] : undefined
+      const planHere = view === 'plan' ? selectedPlan() : undefined
       info.textContent =
         (isUploadTime(visit) ? 'Uploaded ' : 'Captured ') + new Date(visit.observedAt).toLocaleString()
       for (const [btn, on] of [
         [a, record === 'a'],
         [b, record === 'b'],
         [plan, !!planHere],
-        [marks, !planHere],
+        [marks, !planHere && !mesh],
+        [model, !!mesh],
       ] as const)
         btn.setAttribute('aria-pressed', String(on))
-      plan.disabled = !plans
+      block()
       objects.replaceChildren()
-      if (!planHere)
+      if (!planHere && !mesh)
         for (const o of visit.objects.filter((o) => o.confirmed && !!o.positionM)) {
           const mark = button(o.label, () => {
             point = o.objectId
@@ -164,11 +244,42 @@ export function openReview() {
         }
       advice()
       flat?.show(visit, planHere, point)
-      stage3d?.show(visit, planHere, point)
+      stage3d?.show(visit, planHere, point, mesh ?? undefined)
+      drawPins()
     }
     paint()
     let planStamp = ''
+    let inAR: () => boolean = () => false
+    if (selection.dialogue?.room && stage3d) {
+      setup = roomTools({
+        source: source!,
+        api: selection.dialogue.room,
+        current: selection.current,
+        record: () => record,
+        plan: selectedPlan,
+        guideVisible: (on) => {
+          root.visible = on
+        },
+        overhead: () => showCamera('overhead'),
+        hint: (value) => {
+          tip = value ?? ''
+          block()
+          advice()
+        },
+        draw: (mode) => {
+          if (mode) view = mode
+          paint()
+        },
+        capture: (c, end) => guide.capture(c, end),
+      })
+    }
     const guide = mountGuide({
+      ...(setup && {
+        room: () => setup?.binding(),
+        roomAccess: () => !!setup?.canEnterAR(),
+        roomActive: (on: boolean) => setup?.setActive(on),
+        roomSupport: (ok: boolean) => setup?.setXR(ok),
+      }),
       panel,
       root,
       selection,
@@ -176,19 +287,33 @@ export function openReview() {
       current: selection.current,
       portrait: flat?.frame,
       focus: () => ({ record, objectId: point }),
-      saved(next, last) {
+      saved(next, last, ready) {
+        if (!ready) return
         const stamp = JSON.stringify(next ?? null)
         const changed = stamp !== planStamp
         planStamp = stamp
         plans = next
-        if (last && last.id !== previous) {
-          previous = last.id
+        const followTurn = last && last.id !== previous
+        if (followTurn) previous = last.id
+        if (last && followTurn && !setup?.locked() && !inAR()) {
+          if (record !== last.record) view = 'plan'
           record = last.record
           point = last.objectId
+        }
+        if (changed || followTurn) {
+          setup?.change()
           paint()
-        } else if (changed) paint()
+        }
       },
     })
+    inAR = guide.arPending
+    if (setup) {
+      panel.querySelector('.sg-head')?.after(setup.box)
+    } else if (selection.dialogue?.room) {
+      panel.prepend(
+        el('p', 'sg-helper', 'Room models and anchoring need WebGL. You can still review plans and use voice.'),
+      )
+    }
     let before = performance.now(),
       frame = 0
     function tick(now: number) {
@@ -203,9 +328,10 @@ export function openReview() {
     frame = requestAnimationFrame(tick)
     return () => {
       cancelAnimationFrame(frame)
+      setup?.dispose()
       guide.dispose()
       stage3d?.dispose()
-      canvas.onpointerdown = null
+      canvas.onpointercancel = canvas.onpointerup = canvas.onpointerdown = null
       toolbar.replaceChildren(logo, el('strong', '', 'Scan Editor'))
       remount.replaceChildren()
       viewport.replaceChildren()

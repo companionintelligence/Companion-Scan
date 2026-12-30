@@ -51,6 +51,7 @@ export function receiveSelection(
   show: (selection: VisitSelection) => void,
   ended: () => void,
   saved: boolean,
+  withRoom = false,
 ) {
   let port: MessagePort | undefined
   let timer: number | undefined
@@ -112,7 +113,7 @@ export function receiveSelection(
       if (Object.keys(data).length !== (focused ? 3 : 2) + Number(optedIn)) return close()
       const pair = parseVisitSelection(data.pair)
       const focus = focused ? selectedPoint(pair, data.selection) : undefined
-      if (optedIn && port) dialogue = createDialogue(data.dialogue, pair, port, current)
+      if (optedIn && port) dialogue = createDialogue(data.dialogue, pair, port, current, withRoom)
       if (!current()) return
       open = true
       renew()
