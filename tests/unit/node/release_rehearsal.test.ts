@@ -65,7 +65,7 @@ test('the actual Play module must match the release, permission boundary and pac
   const { spawnSync } = await import('node:child_process')
   const base = '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.companionintelligence.scan" android:versionName="0.2.5" android:versionCode="35">' +
     '<uses-sdk android:targetSdkVersion="36"/><uses-permission android:name="android.permission.CAMERA"/>' +
-    '<uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.RECORD_AUDIO"/>' +
+    '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/><uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.RECORD_AUDIO"/>' +
     '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/><uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>' +
     '<uses-permission android:name="com.companionintelligence.scan.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"/><application/></manifest>'
   const run = (input: string) => spawnSync('python3', ['scripts/release/play-manifest.py', '-', '0.2.5', '35'], { input, encoding: 'utf8' })
@@ -73,7 +73,7 @@ test('the actual Play module must match the release, permission boundary and pac
   assert.equal(valid.status, 0, valid.stderr)
   for (const invalid of [
     base.replace('scan"', 'scan.webxr"'), base.replace('0.2.5', '0.2.4'), base.replace('35', '34'),
-    base.replace('36', '35'), base.replace('CAMERA', 'RECORD_AUDIO'),
+    base.replace('36', '35'), base.replace('CAMERA', 'RECORD_AUDIO'), base.replace('ACCESS_NETWORK_STATE', 'INTERNET'),
     base.replace('<application', '<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/><application'),
     base.replace('ACCESS_COARSE_LOCATION', 'FOREGROUND_SERVICE_LOCATION'),
     base.replace('ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION'),

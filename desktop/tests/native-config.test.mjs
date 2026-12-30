@@ -38,7 +38,8 @@ test('macOS explains local network access to the chosen Scan server when a phone
 });
 
 test('the window is made by the app, which on macOS lets the editor save a file', async () => {
-  const main = (await readFile(path.join(here, '../src-tauri/src/main.rs'), 'utf8')).replace(/\/\/.*$/gm, '');
+  // Git for Windows can check the file out with CRLF, so the shape below is read with LF.
+  const main = (await readFile(path.join(here, '../src-tauri/src/main.rs'), 'utf8')).replace(/\r\n/g, '\n').replace(/\/\/.*$/gm, '');
   // Tauri makes a window it finds in the config before the app can give it a download handler, so the two go together:
   // with one alone there would be no window, or two.
   assert.equal(config.app.windows[0].create, false);
