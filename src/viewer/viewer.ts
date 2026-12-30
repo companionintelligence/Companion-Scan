@@ -13820,7 +13820,7 @@ if (solvedSplatId) {
     if (origin && from) {
       const revision = editBases.revision, generation = worldGen
       sightingSource = { node: origin, valid: () => selectedTransformTarget === node && revision === editBases.revision &&
-        generation === worldGen && !!companionSession?.current() && canEdit() &&
+        generation === worldGen && !!placeWriteScope?.current() && canEdit() &&
         scanRendered(loadedScans.get(from.scanId)) && scanRendered(loadedScans.get(scanId)) }
       box.expandByObject(origin)
     }
