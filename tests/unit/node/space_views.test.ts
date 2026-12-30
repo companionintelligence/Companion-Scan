@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import { checkPublicGlb, explorePath, roomMedia } from '../../../src/viewer/space-media.ts'
 import { isolateLayer, pointCutaway } from '../../../src/viewer/space-focus.ts'
 import { scanGeometryBounds } from '../../../src/viewer/scan-geometry-bounds.ts'
+import { mountSpaceViews, type SpaceSelection } from '../../../src/viewer/space-views.ts'
 import { buildGlb } from '../server/khr_glb_fixture.ts'
 
 test('optional imagery needs an explicit local page, private editor and unique room and scan match', () => {
@@ -74,4 +75,50 @@ test('cutaway follows the eye on a translated rotated room, leaving the interior
   assert.ok(near.every(p => p.distanceToPoint(world(-2)) > 0))
   assert.ok(clip(world(-6)).every(p => p.distanceToPoint(world(2)) > 0))
   assert.ok(clip(world(0)).every(p => p.distanceToPoint(world(2)) > 0))
+})
+
+/** Show's Space views on a page of stand-in elements, one per id, with the scan the host says is selected. */
+function spaceViewsOn(selected: () => SpaceSelection | null) {
+  type Stand = Record<string, unknown> & { hidden: boolean, children: Array<{ value: string }> }
+  const stand = (): Stand => {
+    const element: Stand = {
+      hidden: false, textContent: '', value: '', checked: false, dataset: {}, children: [],
+      parentElement: { hidden: false }, contains: () => false,
+      addEventListener() {}, removeAttribute() {}, setAttribute() {}, pause() {}, load() {}, close() {},
+      querySelector: () => stand(),
+      replaceChildren(...children: Array<{ value: string }>) { element.children = children },
+    }
+    return element
+  }
+  const elements = new Map<string, Stand>()
+  const byId = (id: string) => elements.get(id) ?? elements.set(id, stand()).get(id)!
+  const globals = globalThis as unknown as Record<string, unknown>
+  const before = { document: globals.document, location: globals.location, Option: globals.Option }
+  globals.document = { getElementById: byId, querySelector: () => null }
+  globals.location = { origin: 'https://local.test' }
+  globals.Option = function Option(text: string, value: string) { return { text, value } }
+  const views = mountSpaceViews({
+    slug: () => undefined, privateView: () => false, selected, parse: async () => new THREE.Group(),
+    dispose() {}, changed() {}, motion() {},
+  })
+  return {
+    sync() {
+      views.sync()
+      const visual = byId('space-visual')
+      const shown = !byId('space-views').hidden && !(visual.parentElement as Stand).hidden
+      return { shown, offers: visual.children.map((option) => option.value) }
+    },
+    restore: () => Object.assign(globals, before),
+  }
+}
+
+test('One layer alone offers nothing for the scan the place opened on until someone picks it', (t) => {
+  const root = new THREE.Group()
+  let opening = true
+  const cloud = { label: 'Point cloud', points: true, read: () => [] }
+  const show = spaceViewsOn(() => ({ id: 'kitchen-1140', root, opening, choices: { cloud } }))
+  t.after(show.restore)
+  assert.deepEqual(show.sync(), { shown: false, offers: [''] })
+  opening = false
+  assert.deepEqual(show.sync(), { shown: true, offers: ['', 'cloud'] })
 })

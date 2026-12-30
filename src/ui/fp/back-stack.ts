@@ -13,18 +13,31 @@
  * A layer may ask first (the camera's Leave this scan? sheet): Back then puts its entry back and asks, and closes it
  * only on a yes. A layer closed by its own control (Close, the scrim, an answer) closes at once, and its entry (with
  * those of any layers above it) is taken off the history after it in one step, without asking.
+ *
+ * A layer is told why it closed. `back` is a Back on it: the browser's, the phone's, the Back control or the layer's own
+ * Back that dismisses it. Anything else is `closed`: its Close, a layer under it closing, or {@link BackStack.clear}. So
+ * a page whose Back opens what it came from (Ask an AI opens Share again) does that for a Back only, and not when the
+ * editor clears its sheets for another Place.
  */
 
+import { topDialog } from '../top-layer.ts'
+
+/** Why a layer closed (above). */
+export type CloseReason = 'back' | 'closed'
+
 export interface BackLayer {
-  /** Takes the layer off the screen. Called once. */
-  close(): void
+  /** Takes the layer off the screen. Called once, with why. */
+  close(reason: CloseReason): void
   /** Asked before Back closes the layer: resolve true to let it close. A layer that never asks leaves this out. */
   ask?(): boolean | Promise<boolean>
 }
 
 export interface LayerHandle {
-  /** Closes this layer (and any opened above it) from its own control, without asking. */
-  dismiss(): void
+  /**
+   * Closes this layer (and any opened above it) from its own control, without asking. `back` when that control is the
+   * layer's Back; the layers above it close as `closed`.
+   */
+  dismiss(reason?: CloseReason): void
   /** Whether the layer is still open. */
   readonly open: boolean
 }
@@ -35,8 +48,9 @@ export interface BackStack {
   /** Back: closes the top layer, asking first if it asks. With nothing open it does nothing. */
   back(): void
   /**
-   * Closes every open layer without asking and resolves once their entries are off the history, for a page about to leave
-   * by reloading. Left on, the reloaded page starts on one of them and its first Back is spent stepping off it.
+   * Closes every open layer without asking, as `closed`, and resolves once their entries are off the history, for a page
+   * about to leave by reloading or a part of one about to show another Place. Left on, the reloaded page starts on one of
+   * them and its first Back is spent stepping off it.
    */
   clear(): Promise<void>
   /** How many layers are open. */
@@ -90,11 +104,11 @@ export function createBackStack(history: HistoryLike, events: PopSource): BackSt
     history.pushState({ ...(history.state as object | null), [STATE_KEY]: base + entries.length - waiting }, '')
   }
 
-  const closeTop = (): void => {
+  const closeTop = (reason: CloseReason): void => {
     const top = entries.pop()
     if (!top || top.closed) return
     top.closed = true
-    top.layer.close()
+    top.layer.close(reason)
   }
 
   /** Takes `count` entries off the history in one step. */
@@ -143,14 +157,18 @@ export function createBackStack(history: HistoryLike, events: PopSource): BackSt
         })
         return
       }
-      closeTop()
+      // A Back past several layers goes back from the lowest one. Those above it closed on the way.
+      closeTop(entries.length - 1 === target ? 'back' : 'closed')
     }
   })
 
-  /** Closes the layer at `at` and everything opened above it, now; then takes their entries off the history. */
-  const closeFrom = (at: number): void => {
+  /**
+   * Closes the layer at `at` and everything opened above it, now; then takes their entries off the history. The one at
+   * `at` closes for `reason`, the rest as `closed`.
+   */
+  const closeFrom = (at: number, reason: CloseReason): void => {
     const above = entries.length - at
-    for (let i = 0; i < above; i += 1) closeTop()
+    for (let i = 0; i < above; i += 1) closeTop(i === above - 1 ? reason : 'closed')
     const unpushed = Math.min(waiting, above)
     waiting -= unpushed
     stepBack(above - unpushed)
@@ -166,10 +184,10 @@ export function createBackStack(history: HistoryLike, events: PopSource): BackSt
         get open() {
           return !entry.closed
         },
-        dismiss() {
+        dismiss(reason = 'closed') {
           if (entry.closed) return
           const at = entries.indexOf(entry)
-          if (at >= 0) closeFrom(at)
+          if (at >= 0) closeFrom(at, reason)
         },
       }
     },
@@ -178,7 +196,7 @@ export function createBackStack(history: HistoryLike, events: PopSource): BackSt
       history.back()
     },
     clear() {
-      if (entries.length > 0) closeFrom(0)
+      if (entries.length > 0) closeFrom(0, 'closed')
       if (ownPops === 0) return Promise.resolve()
       // Bounded: a history that never answers must not hold the page that is leaving.
       return new Promise((resolve) => {
@@ -228,8 +246,15 @@ export interface BackButtonSource {
  * a page opened when the server answered, the room's page after a save, a second sheet after a first Back (seen on a
  * Fold7). Going back from the page passes over nothing. With no layer open Back goes where the WebView could, or nowhere.
  */
-export function handleBackButton(stack: BackStack, history: Pick<HistoryLike, 'back'>, app: BackButtonSource | undefined): void {
+export function handleBackButton(stack: BackStack, history: Pick<HistoryLike, 'back'>, app: BackButtonSource | undefined, doc?: Document): void {
   app?.addListener?.('backButton', ({ canGoBack }) => {
+    // A shell dialog can be above the current page without a history entry, even on Home. Give only the
+    // top dialog the equivalent of its Close button. In particular, closing a Delete question means Keep.
+    const top = doc && topDialog(doc)
+    if (top?.classList.contains('cs-dialog')) {
+      top.close()
+      return
+    }
     if (stack.depth > 0) stack.back()
     else if (canGoBack) history.back()
   })
@@ -241,7 +266,7 @@ let shared: BackStack | null = null
 export function backStack(): BackStack {
   if (!shared) {
     shared = createBackStack(window.history, window)
-    handleBackButton(shared, window.history, (globalThis as { Capacitor?: { Plugins?: { App?: BackButtonSource } } }).Capacitor?.Plugins?.App)
+    handleBackButton(shared, window.history, (globalThis as { Capacitor?: { Plugins?: { App?: BackButtonSource } } }).Capacitor?.Plugins?.App, window.document)
   }
   return shared
 }

@@ -315,15 +315,23 @@ export function cropMesh(mesh: Geometry, b: Body) {
   return { xyz: Float32Array.from(xyz), uv: Float32Array.from(uv), image: mesh.image }
 }
 
+// glTF Transform requires ArrayBuffer-backed views. Keep normal room
+// meshes zero-copy and take an owned copy if shared memory supplied a view.
+function exportArray(values: Float32Array) {
+  return values.buffer instanceof ArrayBuffer
+    ? new Float32Array(values.buffer, values.byteOffset, values.length)
+    : values.slice()
+}
+
 async function glb(name: string, xyz: Float32Array, texture?: Geometry) {
   const doc = new Document(),
     buffer = doc.createBuffer()
   const prim = doc
     .createPrimitive()
-    .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(xyz).setBuffer(buffer))
+    .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(exportArray(xyz)).setBuffer(buffer))
   const mat = doc.createMaterial().setDoubleSided(true).setMetallicFactor(0)
   if (texture) {
-    prim.setAttribute('TEXCOORD_0', doc.createAccessor().setType('VEC2').setArray(texture.uv).setBuffer(buffer))
+    prim.setAttribute('TEXCOORD_0', doc.createAccessor().setType('VEC2').setArray(exportArray(texture.uv)).setBuffer(buffer))
     const image = doc.createTexture().setImage(texture.image).setMimeType('image/jpeg')
     mat
       .setBaseColorTexture(image)

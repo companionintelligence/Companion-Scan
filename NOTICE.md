@@ -5,6 +5,55 @@ upstream projects legally require us to reproduce. It is not a full dependency
 list — see [THIRD_PARTY.md](THIRD_PARTY.md) for that, and [CREDITS.md](CREDITS.md)
 for acknowledgements.
 
+## Optional speech in the Scan web editor
+
+The editor uses [Transformers.js](https://github.com/huggingface/transformers.js/tree/3.8.1) (Apache-2.0)
+and [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT) with the
+[quantized conversion](https://huggingface.co/onnx-community/whisper-tiny.en/tree/794207fec2761281fe63a23a94b7e9f53a4efbc1)
+of [Whisper tiny.en](https://github.com/openai/whisper/blob/main/LICENSE) by OpenAI.
+
+The optional voices use [vits-web](https://github.com/diffusionstudio/vits-web)
+1.0.3 and [piper-wasm](https://www.npmjs.com/package/@diffusionstudio/piper-wasm)
+1.0.0 by Konstantin Paulus (Diffusion Studio). The browser downloads model
+weights separately. The following training data credits refer to the model
+cards for the pinned revision.
+
+- Oscar uses [Joe](https://huggingface.co/diffusionstudio/piper-voices/blob/840e38a7e26d813bd6221b78cfbaefa3585b3f71/en/en_US/joe/medium/MODEL_CARD),
+  trained on the [Nabu Casa voice collection](https://github.com/NabuCasa/voice-datasets) (CC0).
+- June uses [Cori](https://huggingface.co/diffusionstudio/piper-voices/blob/840e38a7e26d813bd6221b78cfbaefa3585b3f71/en/en_GB/cori/medium/MODEL_CARD),
+  trained on public-domain LibriVox recordings collected by Bryce Beattie.
+- Iris uses [Alba](https://huggingface.co/diffusionstudio/piper-voices/blob/840e38a7e26d813bd6221b78cfbaefa3585b3f71/en/en_GB/alba/medium/MODEL_CARD),
+  trained on the [University of Edinburgh dataset](https://datashare.ed.ac.uk/handle/10283/3270)
+  under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+<details>
+<summary>MIT licence for vits-web</summary>
+
+```
+The MIT License
+
+Konstantin Paulus, Diffusion Studio
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+</details>
+
 ## Proprietary, copyleft and reciprocal-licence components
 
 <!-- Maintained by hand. scripts/generate-attribution.mjs (CI-Engineering) reads package
@@ -62,7 +111,9 @@ Not everything here is under a permissive licence. These are the exceptions:
   service for the app yet (`mobile/README.md` lists the privacy policy among what is not done),
   so writing that into them is the owner's to do.
 
-  Only the Android app includes ARCore. The iOS app's `ScanAR` plugin uses Apple's ARKit,
+  The separate [Android XR Home Space preview](android-xr/scanner/README.md#check-the-home-space-preview)
+  includes ARCore 1.56.0. Home links the Google disclosure and Settings opens its packaged terms.
+  The iOS app's `ScanAR` plugin uses Apple's ARKit,
   and the desktop app has no AR capture.
 
 - **Meta Spatial SDK (Quest app)**: the `com.meta.spatial` libraries, version 0.15.0

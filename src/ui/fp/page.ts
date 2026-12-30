@@ -6,8 +6,10 @@
  * is the screen. A page with a Back is a layer (./back-stack.ts), so the phone's Back closes it as the bar's Back does.
  * Whatever is behind a page is inert while it is open, so neither a tap nor a screen reader reaches it; the sheets and
  * the toast's live region are left alone. Focus goes to the page's heading on open and back to what opened it on close.
+ * A page opened on a stack with a root (`innerBackStack`) goes in that root, as its sheets do: the editor's Share puts
+ * them in a `.page-scan` part of a page that is not the scanner's, so the pages there are drawn as the scanner draws them.
  */
-import { backStack, type BackStack, type LayerHandle } from './back-stack.ts'
+import { backStack, type BackStack, type CloseReason, type LayerHandle } from './back-stack.ts'
 import { h, uid, type Child } from './dom.ts'
 import { fpTopBar, setTopBarScrolled, type BarAction } from './topbar.ts'
 
@@ -27,8 +29,8 @@ export interface PageOptions {
   ask?: () => boolean | Promise<boolean>
   /** Extra classes on the page. */
   className?: string
-  /** Called once the page is closed, by any route. */
-  onClose?: () => void
+  /** Called once the page is closed, by any route, with why: `back` for a Back, the bar's, the browser's or the phone's. */
+  onClose?: (reason: CloseReason) => void
 }
 
 export interface PageHandle {
@@ -40,14 +42,19 @@ export interface PageHandle {
   close(): void
 }
 
-/** Sets `inert` on everything at the top of the body but `page` and what must stay live and returns what undoes it. */
+/**
+ * Sets `inert` on everything beside `page` and beside each element it is in, up to the body, except what must stay live.
+ * Returns what undoes it.
+ */
 function inertBehind(doc: Document, page: HTMLElement): () => void {
   const marked: Element[] = []
-  for (const child of [...doc.body.children]) {
-    if (child === page || child.hasAttribute('inert')) continue
-    if (child.matches('.fp-sheet, .fp-toast-host, script, style, template')) continue
-    child.setAttribute('inert', '')
-    marked.push(child)
+  for (let at = page; at !== doc.body && at.parentElement; at = at.parentElement) {
+    for (const child of [...at.parentElement.children]) {
+      if (child === at || child.hasAttribute('inert')) continue
+      if (child.matches('.fp-sheet, .fp-toast-host, script, style, template')) continue
+      child.setAttribute('inert', '')
+      marked.push(child)
+    }
   }
   return () => {
     for (const element of marked) element.removeAttribute('inert')
@@ -67,7 +74,7 @@ export function openPage(doc: Document, options: PageOptions, stack: BackStack =
     // A page that asks goes through Back, which asks. The rest close at once.
     const onBack = (): void => {
       if (ask) stack.back()
-      else layer?.dismiss()
+      else layer?.dismiss('back')
     }
     const bar = fpTopBar(doc, { kind: 'page', back: { label: options.back.label, onBack }, ...(options.actions ? { actions: options.actions } : {}) })
     body.addEventListener('scroll', () => setTopBarScrolled(bar, body.scrollTop > 0), { passive: true })
@@ -78,15 +85,15 @@ export function openPage(doc: Document, options: PageOptions, stack: BackStack =
 
   const active = doc.activeElement as HTMLElement | null
   const opener = active && active !== doc.body && typeof active.focus === 'function' ? active : null
-  doc.body.append(page)
+  ;(stack.root ?? doc.body).append(page)
   const restore = inertBehind(doc, page)
   let closed = false
-  const finish = (): void => {
+  const finish = (reason: CloseReason): void => {
     if (closed) return
     closed = true
     restore()
     page.remove()
-    options.onClose?.()
+    options.onClose?.(reason)
     if (opener && opener.isConnected) opener.focus()
   }
   if (options.back) layer = stack.push({ close: finish, ...(ask ? { ask } : {}) })
@@ -100,7 +107,7 @@ export function openPage(doc: Document, options: PageOptions, stack: BackStack =
     },
     close() {
       if (layer) layer.dismiss()
-      else finish()
+      else finish('closed')
     },
   }
 }

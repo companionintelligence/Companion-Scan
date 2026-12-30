@@ -145,3 +145,35 @@ test('an explicit two-ray sync point becomes a plan tag, a stale mark cannot dis
   ok(typeof stale!=='string')
   equal(stale.syncAnchor,undefined)
 })
+
+test('replayed walls can change winding and start vertex, nearby parallel walls remain distinct', () => {
+  const wall = original.planes.find((p: { label: string }) => p.label === 'Wall')
+  const [a, b, c, d] = wall.corners
+  const repeated = { ...wall, corners: [b, a, d, c] }
+  const other = { ...wall, corners: wall.corners.map(([x,y,z]:number[]) => [x! + .01, y, z! + .01]) }
+  const baseline = parse(original)
+  equal(parse({ ...original, planes: [...original.planes, repeated] }), baseline)
+  const room = parse({ ...original, planes: [...original.planes, repeated, other] })
+  ok(typeof room !== 'string')
+  equal(room.planes.length, original.planes.length + 1)
+})
+
+test('flag weak Quest overlap without rejecting a brief trip through the doorway', () => {
+  const out = { ...camera, position: { ...camera.position, x: 103 } }
+  const walk = (inside: number) => questRoom(original, Array.from({ length: 20 }, (_, i) => i < inside ? camera : out))
+  equal(walk(0), 'epoch-mismatch')
+  equal(walk(1), 'epoch-mismatch')
+  const brief = walk(18)
+  ok(typeof brief !== 'string')
+  equal(brief.poseSupport, { inside: 18, total: 20 })
+  equal(walk(20), parse(original))
+})
+
+test('partial coverage is reported on the plan without deleting a connected multi-room walk', () => {
+  const nextRoom = { ...camera, position: { ...camera.position, x: 7 } }
+  const graph = questRoom(original, [camera, camera, nextRoom, nextRoom])
+  ok(typeof graph !== 'string')
+  const plan = buildScenePlan(scenePlanSource({ sceneGraph: graph })!)
+  equal(plan.poseSupport, { inside: 2, total: 4 })
+  equal(plan.wallCount, 4)
+})

@@ -7,23 +7,27 @@
  * lookup cannot slip past unexercised. A separate test checks every id and selector the tools look up
  * against viewer.html, so the markup and the code cannot drift apart. What is left to a real browser is
  * layout, the gizmo's own pointer handling and the look of the page: tests/mock-editor-stitching.spec.ts.
- * Also here: what else takes a move back or counts it as unsaved, in viewer.ts and src/viewer/editor.ts.
+ * Also here: what else takes a move back or counts it as unsaved, in viewer.ts and src/viewer/editor.ts. Line up's 15°
+ * buttons are here too: viewer.ts's own functions run over the real tools.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/stitch_tools_dom.test.ts
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import * as THREE from 'three'
 import { twoPointToProjectTransform, composeYUpTransform } from '../../../src/world/geo.ts'
 import { PLACEMENT_SCALE_MAX, PLACEMENT_SCALE_MIN, buildRevertPatch, checkPlacementMatrix, normaliseZeros, placementTransform, planRevert, stampFirstSightPlacements } from '../../../src/world/scan-placement.ts'
 import { createStitchTools, type NeighbourMatchRefused, type NeighbourProposal, type StitchHost, type StitchTools } from '../../../src/viewer/stitch-tools.ts'
 import { createServerNeighbourMatch } from '../../../src/viewer/neighbour-match.ts'
+import { scanLinedUp } from '../../../src/project/home-model.ts'
 import type { NeighbourMatchAnswer, NeighbourMatchRequest } from '../../../src/world/neighbour-match.ts'
 import { matrixOf, type GizmoLike } from '../../../src/viewer/stitch-session.ts'
+import { movedBy, turnStep } from '../../../src/viewer/line-up-model.ts'
 import { PendingSaves, SceneEditor, unsavedChanges, type ViewMode } from '../../../src/viewer/editor.ts'
 import { GHOST_OPACITY_FACTOR, TINT_PALETTE, baseMaterial } from '../../../src/viewer/compare-style.ts'
-import { degreesToRadians, matricesClose, NUDGE_COARSE_DEG, NUDGE_COARSE_M, NUDGE_FINE_DEG, NUDGE_FINE_M, pivotWorld, scaleOf, yawMatrix, type Matrix16 } from '../../../src/viewer/transform-tools.ts'
+import { degreesToRadians, matricesClose, NUDGE_COARSE_DEG, NUDGE_COARSE_M, NUDGE_FINE_DEG, NUDGE_FINE_M, pivotWorld, rotateAbout, scaleOf, yawMatrix, type Matrix16 } from '../../../src/viewer/transform-tools.ts'
 import type { EditPatch, ScanManifest, Vec3, WorldProject } from '../../../src/world/types.ts'
 
 // ─── A small DOM ─────────────────────────────────────────────────────────────
@@ -435,6 +439,117 @@ test('a nudge moves the scan, fills the field, marks the scan and arms the leave
   nudgeButton(r, 'yaw', 2).click()
   assert.ok(distance(pivotOf(r), { x: before.x + 0.01, y: before.y, z: before.z }) < 1e-12, 'a turn leaves the pivot')
   assert.equal(el(r, 'stitch-yaw').value, '2')
+})
+
+// ─── Line up's 15° buttons (viewer.ts) ───────────────────────────────────────
+
+/** A top-level function of viewer.ts, types stripped. viewer.ts runs its DOM code when imported, so it is read. */
+function viewerFunction(name: string): string {
+  const source = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
+  const from = source.search(new RegExp(`\\n(async )?function ${name}\\(`))
+  assert.notEqual(from, -1, `viewer.ts declares ${name}`)
+  return stripTypeScriptTypes(source.slice(from + 1, source.indexOf('\n}\n', from) + 3))
+}
+
+/**
+ * The rig's scan made a room's walls, 4 m by 3 m with one corner cut off 30 cm across, so its box is a little different
+ * once it is turned. Its middle is 5 m across the floor from the calibrated landmark, the point Place by numbers turns it
+ * about.
+ */
+function farRoom(r: Rig): Vec3[] {
+  const landmark = twoPointLandmark()
+  const middle = { x: landmark.x + 3, z: landmark.z + 4 }
+  const points: Vec3[] = []
+  const wall = (x0: number, z0: number, x1: number, z1: number): void => {
+    const steps = Math.max(1, Math.round(Math.hypot(x1 - x0, z1 - z0) / 0.05))
+    for (let i = 0; i <= steps; i++) {
+      for (const y of [0, 2.4]) points.push({ x: middle.x + x0 + ((x1 - x0) * i) / steps, y, z: middle.z + z0 + ((z1 - z0) * i) / steps })
+    }
+  }
+  wall(-2, -1.5, 2, -1.5)
+  wall(-2, -1.5, -2, 1.5)
+  wall(-2, 1.5, 1.7, 1.5)
+  wall(2, -1.5, 2, 1.2)
+  wall(1.7, 1.5, 2, 1.2)
+  r.clouds.get('scan-a')!.geometry.setAttribute('position', new THREE.Float32BufferAttribute(points.flatMap((p) => [p.x, p.y, p.z]), 3))
+  return points
+}
+
+/** The box of `points` placed by `matrix`, in the Place: what scansBox reads in the editor. */
+function placedBox(points: readonly Vec3[], matrix: readonly number[]): THREE.Box3 {
+  const placed = new THREE.Matrix4().fromArray([...matrix])
+  return new THREE.Box3().setFromPoints(points.map((p) => new THREE.Vector3(p.x, p.y, p.z).applyMatrix4(placed)))
+}
+
+function boxMiddle(points: readonly Vec3[], matrix: readonly number[]): Vec3 {
+  const middle = placedBox(points, matrix).getCenter(new THREE.Vector3())
+  return { x: middle.x, y: middle.y, z: middle.z }
+}
+
+/**
+ * Line up by hand opened on the rig's scan with viewer.ts's own startLineUp and turnRoomBy, over the real line-up tools.
+ * What they call that has no part in a turn stands in. The scan's box is read from its points where they lie now.
+ */
+function openLineUp(r: Rig, points: readonly Vec3[]): { turn(yawDeg: number): void, reads(): number } {
+  const root = r.roots.get('scan-a')!
+  const loadedScans = new Map([['scan-a', { loaded: true, root, manifest: r.world.scans[0]! }]])
+  const scansBox = (): { min: number[], max: number[] } => {
+    const box = placedBox(points, matrixOf(root))
+    return { min: box.min.toArray(), max: box.max.toArray() }
+  }
+  let reads = 0
+  const select = (scanId: string): THREE.Object3D => {
+    r.select(scanId)
+    return r.roots.get(scanId)!
+  }
+  const page = new Function('THREE', 'stitch', 'loadedScans', 'scansBox', 'matrixOf', 'movedBy', 'select', 'readMatch', `
+    let doing = null
+    let selectedTransformTarget = null
+    const canEdit = () => true, scanRendered = () => true, floorHandles = { show() {} }, moveMode = null
+    const say = (said) => { throw new Error(said.message) }, PICKED_COPY = { notBuilt: 'Not built yet.' }
+    const endMove = () => {}, goToRoom = () => {}, setPlan = () => {}, closeSheets = () => {}, drawPicked = () => {}, placeBox = () => null
+    const homePicked = null, picked = 'scan', planOn = false, lineUpName = () => 'Living room'
+    const selectScan = (scanId) => { selectedTransformTarget = select(scanId) }
+    ${viewerFunction('unsavedAt')}
+    ${viewerFunction('startLineUp')}
+    ${viewerFunction('turnRoomBy')}
+    return { startLineUp, turnRoomBy }
+  `)(THREE, r.tools, loadedScans, scansBox, matrixOf, movedBy, select, () => { reads++ }) as { startLineUp(scanId: string): void, turnRoomBy(yawDeg: number): void }
+  page.startLineUp('scan-a')
+  return { turn: (yawDeg) => page.turnRoomBy(yawDeg), reads: () => reads }
+}
+
+test('Line up\'s 15° right undoes 15° left exactly, on a room whose box changes as it turns', () => {
+  const r = rig()
+  const line = openLineUp(r, farRoom(r))
+  const start = rootMatrix(r)
+  const reads = line.reads()
+  line.turn(turnStep('left'))
+  assert.equal(el(r, 'stitch-yaw').value, '15')
+  assert.equal(r.tools.unsavedCount(), 1, 'a move not saved, as the ring makes')
+  assert.equal(line.reads(), reads + 1, 'the match note is read again')
+  line.turn(turnStep('right'))
+  sameMatrix(rootMatrix(r), start, 'back where it started')
+  assert.deepEqual(['stitch-x', 'stitch-z', 'stitch-y', 'stitch-yaw'].map((id) => el(r, id).value), ['0', '0', '0', '0'])
+  assert.equal(r.tools.unsavedCount(), 0)
+})
+
+test('Line up\'s 15° turns the room where it lies, though the point Place by numbers turns it about is 5 m away', () => {
+  const r = rig()
+  const points = farRoom(r)
+  const line = openLineUp(r, points)
+  const start = rootMatrix(r)
+  const before = boxMiddle(points, start)
+  const pivot = pivotOf(r)
+  assert.ok(Math.hypot(pivot.x - before.x, pivot.z - before.z) > 4.9, 'the landmark is 5 m from the room\'s middle')
+  // A turn about the landmark swings the room's middle across the floor: 2 x 5 m x sin 7.5° is 1.3 m.
+  assert.ok(distance(boxMiddle(points, rotateAbout(start, pivot, turnStep('left'))), before) > 1.25)
+  line.turn(turnStep('left'))
+  const moved = distance(boxMiddle(points, rootMatrix(r)), before)
+  // A turn about the middle of the room's box: its middle moves only as far as a turned box's middle moves.
+  const boxTurn = distance(boxMiddle(points, movedBy(start, { yawDeg: turnStep('left'), about: { x: before.x, z: before.z } })), before)
+  assert.ok(moved <= boxTurn + 1e-9, `${moved} m, against ${boxTurn} m for a turn about the box's middle`)
+  assert.ok(moved < 0.1, `${moved} m`)
 })
 
 test('typing a number and leaving the field moves the scan to it, and a bad entry is put back', () => {
@@ -1666,4 +1781,97 @@ test('a match that would leave the scan where it is says it already lines up, wi
   assert.equal(el(r, 'stitch-proposal').hidden, true)
   assert.equal(r.tools.unsavedCount(), 1, 'the nudge is still not saved')
   sameMatrix(rootMatrix(r), nudged, 'and the scan has not moved')
+})
+
+test('a match whose move is too small to measure says a room that is lined up already lines up and leaves it where it is', async () => {
+  const r = rig()
+  r.select('scan-a')
+  assert.equal(scanLinedUp(r.world.scans[0]!, r.world), true, 'the rig\'s scan is calibrated, so lined up')
+  const here = rootMatrix(r)
+  const closeBy = [...here]
+  closeBy[12] += 0.0098
+  r.tools.setNeighbourMatch(provider(async () => ({ matrix: closeBy, label: 'a match to "Kitchen"', move: 'Moves it 1 cm and turns it 0.1°.', fit: KITCHEN_FIT, linedUp: true })).source)
+  el(r, 'stitch-match').click()
+  await settle()
+  assert.equal(el(r, 'stitch-status').textContent, `Already lines up: a match to "Kitchen" leaves it where it is. ${KITCHEN_FIT}`)
+  assert.equal(el(r, 'stitch-proposal').hidden, true, 'nothing to accept')
+  assert.equal(r.tools.unsavedCount(), 0, 'and nothing to save')
+  sameMatrix(rootMatrix(r), here, 'the scan has not moved')
+})
+
+test('a lined-up room moved and not saved yet is offered the small move: where it is saved says nothing of where it is shown', async () => {
+  const r = rig()
+  r.select('scan-a')
+  assert.equal(scanLinedUp(r.world.scans[0]!, r.world), true, 'lined up where it is saved')
+  nudgeButton(r, 'x', 5).click()
+  const closeBy = [...rootMatrix(r)]
+  closeBy[12] += 0.0098
+  r.tools.setNeighbourMatch(provider(async () => ({ matrix: closeBy, label: 'a match to "Kitchen"', move: 'Moves it 1 cm and turns it 0.1°.', fit: KITCHEN_FIT, linedUp: true })).source)
+  el(r, 'stitch-match').click()
+  await settle()
+  assert.equal(el(r, 'stitch-status').textContent, 'Placed by a match to "Kitchen". Not saved yet.')
+  assert.equal(el(r, 'stitch-proposal').hidden, false, 'Accept is offered')
+  sameMatrix(rootMatrix(r), closeBy, 'the match is on the scan')
+})
+
+test('a room not lined up yet is offered the small move all the same: Accept match lines it up', async () => {
+  const r = rig(['scan-a'], { 'scan-a': { calibrationStatus: 'uncalibrated' } })
+  r.select('scan-a')
+  const scan = r.world.scans[0]!
+  assert.equal(scanLinedUp(scan, r.world), false, 'not lined up yet')
+  const closeBy = [...rootMatrix(r)]
+  closeBy[12] += 0.0098
+  r.tools.setNeighbourMatch(provider(async () => ({ matrix: closeBy, label: 'a match to "Kitchen"', move: 'Moves it 1 cm and turns it 0.1°.', fit: KITCHEN_FIT, linedUp: true })).source)
+  el(r, 'stitch-match').click()
+  await settle()
+  assert.equal(el(r, 'stitch-status').textContent, 'Placed by a match to "Kitchen". Not saved yet.')
+  assert.equal(el(r, 'stitch-proposal').hidden, false, 'Accept is offered')
+  sameMatrix(rootMatrix(r), closeBy, 'the match is on the scan')
+  el(r, 'stitch-proposal-accept').click()
+  await settle()
+  assert.equal(r.calls.post.length, 1)
+  assert.deepEqual(r.calls.post[0]!.transform, placementTransform(closeBy), 'saved where the match put it')
+  assert.equal(el(r, 'stitch-status').textContent, 'Match saved.')
+  assert.equal(scanLinedUp(scan, r.world), true, 'and the room is lined up, as Home and the Scans tab say it')
+})
+
+test('Match judges a small move by how far the scan\'s farthest wall moves: a loose fit\'s 4.5 cm and an 18 m room\'s 9 cm can be accepted', async () => {
+  /** A match of scan-b to scan-a that moves it `movedM` along x, with `move` and `rmsM` as the server measured them. */
+  async function matched(movedM: number, move: NeighbourMatchAnswer['move'], rmsM: number) {
+    const r = rig(['scan-a', 'scan-b'])
+    r.select('scan-b')
+    const here = rootMatrix(r, 'scan-b')
+    const there = [...here]
+    there[12] += movedM
+    r.tools.setNeighbourMatch(serverMatch(r, (body) => Response.json({
+      status: 'proposed', scanId: body.scanId, referenceScanId: body.referenceScanId,
+      referenceName: r.world.scans.find((scan) => scan.scanId === body.referenceScanId)!.name, from: body.placement ?? [], matrix: there,
+      move, fit: { inliers: 300, cells: 520, overlapFraction: 300 / 520, rmsM, score: 0.6 }, reason: null, message: '',
+    } satisfies NeighbourMatchAnswer)).source)
+    el(r, 'stitch-match').click()
+    await settle()
+    await settle()
+    return { r, here, there }
+  }
+  async function offered(movedM: number, move: NeighbourMatchAnswer['move'], rmsM: number, what: string) {
+    const { r, there } = await matched(movedM, move, rmsM)
+    assert.equal(el(r, 'stitch-status').textContent, 'Placed by a match to "scan-a". Not saved yet.', what)
+    assert.equal(el(r, 'stitch-proposal').hidden, false, `Accept is offered (${what})`)
+    sameMatrix(rootMatrix(r, 'scan-b'), there, `the match is on the scan (${what})`)
+    el(r, 'stitch-proposal-accept').click()
+    await settle()
+    assert.equal(r.calls.post.length, 1)
+    assert.deepEqual(r.calls.post[0]!.transform, placementTransform(normaliseZeros(there)), `saved where the match put it (${what})`)
+    assert.equal(el(r, 'stitch-status').textContent, 'Match saved.')
+  }
+
+  // The walls 4.5 cm apart, the loosest fit the server accepts (MAX_ACCEPT_RMS_M in server/register/scan_match.ts).
+  await offered(0.045, { translationM: 0.045, yawDeg: 0, dyM: 0, sizeRatio: 1, maxShiftM: 0.045 }, 0.045, 'a loose fit\'s 4.5 cm')
+  // 1.8 cm at the matcher's pivot and 0.24 degrees, each small on its own, move the far wall of an 18 m room 9 cm.
+  await offered(0.018, { translationM: 0.018, yawDeg: 0.24, dyM: 0, sizeRatio: 0.996, maxShiftM: 0.09 }, 0.019, 'an 18 m room\'s 9 cm')
+
+  const near = await matched(0.02, { translationM: 0.02, yawDeg: 0, dyM: 0, sizeRatio: 1, maxShiftM: 0.02 }, 0.045)
+  assert.match(el(near.r, 'stitch-status').textContent ?? '', /^Already lines up: a match to "scan-a" leaves it where it is\. /, '2 cm on a lined-up room')
+  assert.equal(el(near.r, 'stitch-proposal').hidden, true, 'nothing to accept')
+  sameMatrix(rootMatrix(near.r, 'scan-b'), near.here, 'the scan has not moved')
 })

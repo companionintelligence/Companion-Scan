@@ -20,8 +20,9 @@
  * imported by a test without starting the server. Node-API-free (ADR 0002); the rules themselves live in
  * src/world/scan-placement.ts so the editor applies the same ones before it asks.
  */
+import { xrSyncStatus } from './xr_sync.ts'
 import { stalePhoneSync } from './phone_sync.ts'
-import { cleanFactsPatch } from '../../src/shared/object-facts.ts'
+import { cleanFactsPatch, OBJECT_FACT_KEYS } from '../../src/shared/object-facts.ts'
 import { cleanTagFieldsPatch, type TagFieldsPatch } from '../../src/shared/tag-fields.ts'
 import {
   MAX_CATEGORY_CHARS,
@@ -31,7 +32,7 @@ import {
   textLimitProblem,
 } from '../../src/shared/tag-limits.ts'
 import { checkPlacementMatrix, checkTransformMatrix } from '../../src/world/scan-placement.ts'
-import type { EditPatch, EditPatchCreate, ObjectFactsPatch, ScanManifest, TransformPatch } from '../../src/world/types.ts'
+import type { EditPatch, EditPatchCreate, ObjectFactKey, ObjectFactSources, ObjectFactsPatch, ScanManifest, TransformPatch } from '../../src/world/types.ts'
 
 export { checkPlacementMatrix, checkTransformMatrix }
 
@@ -116,7 +117,9 @@ export interface CleanPatchFields {
   category?: string | null
   notes?: string | null
   description?: string | null
+  descriptionSource?: 'vision'
   facts?: ObjectFactsPatch
+  factSources?: ObjectFactSources
   fields?: TagFieldsPatch
   create?: EditPatchCreate
 }
@@ -139,6 +142,9 @@ function textOrClear(value: unknown): string | null | undefined {
  *     model's. '' leaves it as it is, as for the other texts.
  *   - `facts`: cleanFactsPatch (src/shared/object-facts.ts), the check the editor runs before it sends: a value sets a
  *     fact, `null` clears it, an unknown key is dropped, a bad value is the problem.
+ *   - `factSources` and `descriptionSource`: 'vision' for a value of the vision model's a person kept (Fill with AI's
+ *     Keep them), so it keeps its AI source. Only 'vision' is taken, only for a fact `facts` sets to a value and a
+ *     `description` that is text. A person's own value needs no source: it is 'user'.
  *   - `fields`: cleanTagFieldsPatch (src/shared/tag-fields.ts): a field sets a key of the person's own, `null` removes it.
  *   - `create`: `{kind: 'object', origin: 'user', placedFrom?}` adds an object by hand. It needs `transform.position`
  *     and a non-empty `label`, and is a scope 'object' or 'thing' patch. For scope 'object' the new object is in a scan
@@ -183,6 +189,26 @@ export function patchFieldsProblem(
   const facts = cleanFactsPatch(body['facts'])
   if (facts.problem) return { ok: false, problem: facts.problem }
   if (facts.patch) fields.facts = facts.patch
+
+  const sources = body['factSources']
+  if (sources !== undefined) {
+    if (!sources || typeof sources !== 'object' || Array.isArray(sources)) return { ok: false, problem: 'factSources must be an object' }
+    const kept: ObjectFactSources = {}
+    for (const [key, source] of Object.entries(sources)) {
+      const value = (OBJECT_FACT_KEYS as readonly string[]).includes(key) ? fields.facts?.[key as ObjectFactKey] : undefined
+      const set = value !== undefined && value !== null
+      if (source !== 'vision' || !set) return { ok: false, problem: 'factSources may only mark a fact this patch sets as "vision"' }
+      kept[key as ObjectFactKey] = 'vision'
+    }
+    if (Object.keys(kept).length > 0) fields.factSources = kept
+  }
+  const descriptionSource = body['descriptionSource']
+  if (descriptionSource !== undefined) {
+    if (descriptionSource !== 'vision' || typeof fields.description !== 'string') {
+      return { ok: false, problem: 'descriptionSource may only mark a description this patch sets as "vision"' }
+    }
+    fields.descriptionSource = 'vision'
+  }
 
   const own = cleanTagFieldsPatch(body['fields'])
   if (!own.ok) return { ok: false, problem: own.problem }
@@ -380,10 +406,14 @@ export function sanitiseUploadMetadata(raw: string): SanitisedUpload {
 
   const meta = parsed as Record<string, unknown>
   const graph = meta.sceneGraph as Record<string, unknown> | null
-  const marked = (graph?.source === 'arkit' || graph?.source === 'arcore') && Object.hasOwn(graph, 'syncAnchor')
-  const stale = stalePhoneSync(meta)
+  const xr = xrSyncStatus(meta)
+  const marked = xr !== undefined || (graph?.source === 'arkit' || graph?.source === 'arcore') && Object.hasOwn(graph, 'syncAnchor')
+  const stale = xr === 'rejected' || stalePhoneSync(meta)
   const receipt: Pick<SanitisedUpload, 'syncPointStatus'> = marked ? { syncPointStatus: stale ? 'rejected' : 'saved' } : {}
-  if (stale) delete (meta.sceneGraph as Record<string, unknown>).syncAnchor
+  if (stale && graph) {
+    delete graph.syncAnchor
+    if (xr === 'rejected') delete graph.syncTarget
+  }
   // Only a server-side replacement can establish a receipt. Ignore client-supplied proofs even on the first upload.
   const claimedFlag = 'projectTransformRejected' in meta || 'syncPointStatus' in meta || 'replacementProofs' in meta
   delete meta['replacementProofs']

@@ -7,7 +7,7 @@
  * (src/page-upload-queue.ts) is put in front of it, so a native shell's page queue never holds a scan as well.
  */
 import { apiUrl, sendWalkRequest } from '../shared/api-base.ts'
-import { destinationCurrent, destinationServer, primeDestination, verifyDestination, type ScanDestination } from '../shared/scan-destination.ts'
+import { destinationCurrent, destinationServer, pendingDestination, primeDestination, verifyDestination, type ScanDestination } from '../shared/scan-destination.ts'
 import { CROP_FIELD_PREFIX } from '../shared/scan-crops.ts'
 import { SCAN_OUTBOX_DB_NAME } from '../shared/storage-keys.ts'
 import { ROOM_PLAN_PART } from '../world/room-plan.ts'
@@ -64,7 +64,15 @@ async function transact<T>(
   try {
     return await new Promise<T | undefined>((resolve, reject) => {
       const tx = db.transaction(names, mode)
-      const request = work(tx)
+      let request: IDBRequest<T> | null
+      try {
+        request = work(tx)
+      } catch (error) {
+        // A synchronous failure (e.g. cloning the model) creates no failed
+        // request. Without an explicit abort, earlier writes can still commit.
+        try { tx.abort() } catch { /* Already finished. Keep the original error. */ }
+        throw error
+      }
       tx.oncomplete = () => resolve(request?.result)
       tx.onerror = () => reject(tx.error)
       tx.onabort = () => reject(tx.error ?? new Error('the scan outbox transaction was aborted'))
@@ -246,6 +254,7 @@ export async function openScanOutbox(options: ScanOutboxPageOptions): Promise<Sc
   const outbox = createScanOutbox({
     store: askingForPersistence(store),
     verifyDestination,
+    pendingDestination,
     destinationCurrent,
     send: (body, filename, uploadKey, onProgress, target) =>
       sendScan(destinationFetch(options.fetch, target), body, filename, uploadKey, onProgress),

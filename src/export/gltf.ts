@@ -47,6 +47,7 @@ import type { Pose, SceneCapability } from '../ar/provider'
 import { isQueuedOffline } from '../shared/offline-queue.ts'
 import { SIGN_IN_STATUSES, holdScanUpload, tagQueuedScan } from '../page-upload-queue.ts'
 import { showQueueNotice } from '../ui/queue-notice.ts'
+import { loginAsks } from '../ui/server-setting.ts'
 import type { ScanProvenance } from '../shared/provenance'
 import type { ScanEntry } from '../project/project-store'
 import type { GeoFix } from '../geo/geo-tracker'
@@ -60,7 +61,7 @@ import { apiUrl, isCapacitorShell } from '../shared/api-base.ts'
 import { labelDisplayHex } from '../shared/cv-palette.ts'
 import { calibrationFrameIdOf } from '../world/frame-replacement.ts'
 import { CROP_FIELD_PREFIX, cropReference } from '../shared/scan-crops.ts'
-import { type ScanDestination, verifyDestination } from '../shared/scan-destination.ts'
+import { captureDestination, type ScanDestination, verifyDestination } from '../shared/scan-destination.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
 import { destinationFetch, scanOutboxForCapture } from '../capture/scan-outbox-page.ts'
 import { syncReceipt, type SyncPointStatus, type FinishedWalk, type UploadProgress } from '../capture/scan-outbox.ts'
@@ -361,6 +362,32 @@ function tellUploadListeners(filename: string, objectIds: readonly string[]): vo
 /** Tells the same listeners of a scan the outbox sent after its export had returned (src/main.ts, the outbox's `synced`). */
 export function announceScanUploaded(filename: string, objectIds: readonly string[]): void {
   tellUploadListeners(filename, objectIds)
+}
+
+// Three's binary writer uses FileReader.loadend, which also fires after errors and aborts.
+// Its final read can return null, and a failed earlier read can leave the promise unsettled.
+async function packScan(scene: THREE.Scene): Promise<ArrayBuffer> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Timed out preparing the GLB')), 60_000)
+  })
+  try {
+    // Bound only serialization. A late result must never reach the outbox or the network.
+    const result = await Promise.race([
+      new GLTFExporter().parseAsync(scene, { binary: true, includeCustomExtensions: false }),
+      deadline,
+    ])
+    // Check the GLB v2 header and first JSON chunk without copying a potentially large scan.
+    if (!(result instanceof ArrayBuffer) || result.byteLength < 20) throw new Error('Incomplete GLB')
+    const header = new DataView(result, 0, 20)
+    const jsonBytes = header.getUint32(12, true)
+    if (header.getUint32(0, true) !== 0x46546c67 || header.getUint32(4, true) !== 2 ||
+        header.getUint32(8, true) !== result.byteLength || header.getUint32(16, true) !== 0x4e4f534a ||
+        !jsonBytes || jsonBytes > result.byteLength - 20) throw new Error('Incomplete GLB')
+    return result
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export async function exportToGLB(data: ExportData, options: ExportOptions = {}): Promise<ExportResult> {
@@ -754,22 +781,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   }
 
   // ── 6. Pack as GLB, trigger local download, and upload to server ──────────
-  const exporter = new GLTFExporter()
-  const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
-    exporter.parse(
-      scene,
-      (result) => {
-        if (result instanceof ArrayBuffer) {
-          resolve(result)
-        } else {
-          const enc = new TextEncoder().encode(JSON.stringify(result))
-          resolve(enc.buffer)
-        }
-      },
-      reject,
-      { binary: true, includeCustomExtensions: false },
-    )
-  })
+  const buffer = await packScan(scene)
 
   const savedLocally = download ? triggerDownload(buffer, filename) : false
   console.log(
@@ -792,7 +804,8 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     syncPointStatus = result.syncPointStatus
     uploadOutcome = result.outcome
     keptOnDevice = result.keptOnDevice ?? false
-    heldForSignIn = result.heldForSignIn === true
+    // What it waits for can be the login in front of the server, whose answer looks like none.
+    heldForSignIn = result.heldForSignIn === true || (uploadOutcome === 'queued-offline' && await loginAsks(0))
     if (uploadedFilename) tellUploadListeners(uploadedFilename, objectIds)
   }
   return {
@@ -967,6 +980,8 @@ async function uploadToServer(
         ...(data.walk ? { walk: data.walk } : {}),
         ...(data.reviewedSync ? { syncPointRequested: true } : {}),
         ...(scanEntry?.projectId && scanEntry.newArea ? { newRoom: { projectId: scanEntry.projectId, area: scanEntry.newArea } } : {}),
+        ...(scanEntry?.projectId ? { projectId: scanEntry.projectId } : {}),
+        ...(scanEntry?.areaId ? { areaId: scanEntry.areaId } : {}),
         body: {
           glb: new Uint8Array(buffer),
           metadata,
@@ -992,6 +1007,8 @@ async function uploadToServer(
     // A walk without working IndexedDB gets one checked attempt. Keep it open on
     // refusal instead of copying it into an older queue without an owner.
     if (data.walkUpload && (!target || !await verifyDestination(target))) return { outcome: 'failed' }
+    // A different account might be active when a refused export returns.
+    const ownerAtSend = captureDestination()
     const resp = data.walkUpload && target
       ? await destinationFetch(data.walkUpload.send, target)(url, { method: 'POST', body: form, headers: noQueueHeaders() })
       : await fetch(url, { method: 'POST', body: form, redirect: 'error' })
@@ -1018,7 +1035,7 @@ async function uploadToServer(
     }
     // The server wants a sign-in. Nothing is wrong with the scan, and in an app this is its only copy, so it is kept on
     // the device and sent once the person has signed in. When it cannot be kept, this is the failure it looks like.
-    if (!data.walkUpload && SIGN_IN_STATUSES.includes(resp.status) && await holdScanUpload(url, form, resp.status, tag, showQueueNotice)) {
+    if (!data.walkUpload && SIGN_IN_STATUSES.includes(resp.status) && await holdScanUpload(url, form, resp.status, tag, showQueueNotice, ownerAtSend)) {
       console.warn(`[export] The server wants a sign-in (${resp.status}): the scan is kept on this device until then`)
       return { outcome: 'queued-offline', heldForSignIn: true }
     }

@@ -65,10 +65,12 @@ import {
   type FrameSyncEnv,
 } from '../../../src/project/frame-sync.ts'
 import type { PendingReferencePhoto } from '../../../src/ar/reference-photo.ts'
-import { SCAN_SERVER_KEY } from '../../../src/shared/storage-keys.ts'
+import { captureDestination, forgetDestination, primeDestination } from '../../../src/shared/scan-destination.ts'
+import { SCAN_SERVER_KEY, SHELL_SESSION_KEY } from '../../../src/shared/storage-keys.ts'
 import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER } from '../../../src/shared/offline-queue.ts'
 import { statusIsHeld, writeStatus } from '../../../src/ui/status-line.ts'
 import { DB, install, opened, settle, type StoreSpec } from './support/fake-indexeddb.ts'
+import { deletePlace } from '../../../src/project/place-list.ts'
 import type { Project, ProjectSpatialFrame } from '../../../src/world/types.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -347,6 +349,74 @@ test('without a database the scan bookkeeping is skipped, so a scan can still be
   assert.equal(working.rows(DB, 'scans').length, 1, 'with a database it is kept')
   working.failNext('scans', 'put')
   await assert.rejects(() => store.updateScan({ ...kept, status: 'ready' }), /QuotaExceededError/)
+})
+
+test('a scan entry the phone has no room for is not kept: the save goes on to send the scan', async () => {
+  const { fake, store } = await opened()
+  const warn = mock.method(console, 'warn', () => {})
+  try {
+    fake.failNext('scans', 'put')
+    const entry = await store.addScan({ projectId: 'proj-1', areaId: null, sessionId: 'sess-9', name: 'x', status: 'draft', capturedAt: 1 } as never)
+    assert.match(entry.scanId, /^scan-/, 'the entry exists for the export to use')
+    assert.equal(fake.rows(DB, 'scans').length, 0, 'and nothing was kept')
+    assert.match(String(warn.mock.calls[0]?.arguments[0]), /could not be kept on this phone/)
+    // Space freed: the next write keeps it.
+    await store.updateScan({ ...entry, status: 'ready' })
+    assert.equal(fake.rows(DB, 'scans').length, 1)
+  } finally {
+    warn.mock.restore()
+  }
+})
+
+test('a connection the browser closed is opened again on the next use: a later scan entry is kept', async () => {
+  const { fake, store } = await opened()
+  await store.addScan({ projectId: 'proj-1', areaId: null, sessionId: 'sess-1', name: 'one', status: 'draft', capturedAt: 1 } as never)
+  const [connection] = fake.connections.get(DB) ?? []
+  assert.ok(connection)
+  connection.lose()
+  await store.addScan({ projectId: 'proj-1', areaId: null, sessionId: 'sess-2', name: 'two', status: 'draft', capturedAt: 2 } as never)
+  assert.equal(fake.rows(DB, 'scans').length, 2)
+  assert.equal((await store.listScans('proj-1')).length, 2)
+})
+
+test('while the browser refuses to open the database again, a scan is still sent and reads fail, so Delete place keeps the Place', async () => {
+  const { fake, store } = await opened()
+  const kept = await store.addScan({ projectId: 'proj-1', areaId: null, sessionId: 'sess-1', name: 'one', status: 'draft', capturedAt: 1 } as never)
+  const [connection] = fake.connections.get(DB) ?? []
+  assert.ok(connection)
+  const warn = mock.method(console, 'warn', () => {})
+  try {
+    fake.refuseOpen(DB)
+    connection.lose()
+    const entry = await store.addScan({ projectId: 'proj-1', areaId: null, sessionId: 'sess-2', name: 'two', status: 'draft', capturedAt: 2 } as never)
+    assert.match(entry.scanId, /^scan-/, 'the entry exists for the export to use')
+    assert.equal(fake.rows(DB, 'scans').length, 1, 'what was kept before stays')
+    // The rows are still on the phone and can't be read. A read fails. It is not an empty list.
+    await assert.rejects(() => store.listScans('proj-1'), /Could not reopen local storage/)
+    await assert.rejects(() => store.getPendingFrame('proj-1'), /Could not reopen local storage/)
+    await assert.rejects(() => store.listReferencePhotos('proj-1'), /Could not reopen local storage/)
+    // So Delete place, which asks what this phone has not sent for the Place, keeps the Place.
+    const sent: string[] = []
+    const outcome = await deletePlace('proj-1', async (_method, path) => {
+      sent.push(path)
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    }, async () => (await store.getPendingFrame('proj-1')) !== null)
+    assert.deepEqual(outcome, { ok: false, reason: 'pending' })
+    assert.deepEqual(sent, [])
+    // Once the browser opens it again, so does the store.
+    fake.refuseOpen(DB, false)
+    await store.updateScan({ ...kept, status: 'ready' })
+    assert.deepEqual((await store.listScans('proj-1')).map((scan) => scan.status), ['ready'])
+  } finally {
+    warn.mock.restore()
+  }
+})
+
+test('a store that never opened a database still reads as empty', async () => {
+  install()
+  const store = new ProjectStore()
+  assert.deepEqual(await store.listScans('proj-1'), [])
+  assert.equal(await store.getPendingFrame('proj-1'), null)
 })
 
 test('the store lets a newer build upgrade the database instead of holding it open', async () => {
@@ -1652,7 +1722,7 @@ const mainSource = () => readFileSync(join(ROOT, 'src/main.ts'), 'utf8')
 test('source shape: the calibration commit hands the frame to the sync module, and its status says when it is not saved', () => {
   const main = mainSource()
   // WP-08: a frame that replaces one the Place holds says which generation it replaces and why, so the call carries `replaces` too.
-  assert.match(main, /frameSync = await persistProjectSpatialFrame\(projectStore, selectedProject, calibration\.spatialFrame, \{\n\s+photos: calibration\.referencePhotos,\n(?:\s+\/\/.*\n)*\s+replaces: calibration\.replaces,\n\s+\}\)/)
+  assert.match(main, /frameSync = await persistProjectSpatialFrame\(projectStore, selectedProject, calibration\.spatialFrame, \{\n\s+destination: await walkDestination,\n\s+photos: calibration\.referencePhotos,\n(?:\s+\/\/.*\n)*\s+replaces: calibration\.replaces,\n\s+\}\)/)
   assert.doesNotMatch(main, /await projectStore\.updateProject\(selectedProject\)/, 'the unguarded IndexedDB write that skipped the server is gone')
   assert.doesNotMatch(main, /async function persistProjectSpatialFrame/, 'the whole-record PUT of the Place is gone')
   assert.doesNotMatch(main, /async function storeReferencePhotos|async function uploadReferencePhoto/, 'photos are stored and uploaded by the sync module, after the frame is saved')
@@ -1672,7 +1742,7 @@ test('source shape: a waiting frame is sent when the page loads, when the connec
 
 test('source shape: what the server says about a frame reaches the Place the page works with, and a lost race stops the stamp', () => {
   const main = mainSource()
-  assert.match(main, /onFrameSettled\(\(\{ projectId, outcome \}\) => \{\n\s+if \(selectedProject\?\.projectId !== projectId\) return\n\s+adoptFrameOutcome\(selectedProject, outcome\)\n\s+if \(outcome\.status !== 'conflict' \|\| !sessionCalibration\) return\n(?:\s+\/\/.*\n)?\s+sessionCalibration = undefined\n\s+if \(sessionScanEntry\) \{\n\s+sessionScanEntry\.calibration = undefined\n\s+void projectStore\.updateScan\(sessionScanEntry\)\.catch\(\(\) => \{\}\)\n\s+\}\n\s+overlay\.setStatus\(FRAME_CONFLICT_TEXT, 'sticky'\)/)
+  assert.match(main, /onFrameSettled\(\(\{ projectId, frame, outcome \}\) => \{\n\s+if \(selectedProject\?\.projectId !== projectId\) return\n\s+if \(pendingAlignments\.get\(selectedProject\) === frame\.createdAt &&\n\s+\(outcome\.status === 'saved' \|\| outcome\.status === 'conflict'\)\) pendingAlignments\.delete\(selectedProject\)\n\s+adoptFrameOutcome\(selectedProject, outcome\)\n\s+if \(outcome\.status !== 'conflict' \|\| !sessionCalibration\) return\n(?:\s+\/\/.*\n)?\s+sessionCalibration = undefined\n\s+if \(sessionScanEntry\) \{\n\s+sessionScanEntry\.calibration = undefined\n\s+void projectStore\.updateScan\(sessionScanEntry\)\.catch\(\(\) => \{\}\)\n\s+\}\n\s+overlay\.setStatus\(FRAME_CONFLICT_TEXT, 'sticky'\)/)
   const listener = main.indexOf('onFrameSettled(')
   const declared = main.indexOf('let sessionCalibration: ScanCalibration | undefined')
   const calibrationOpens = main.indexOf('const calibration = await runProjectCalibration({')
@@ -1705,3 +1775,217 @@ test('the two refusals read as short sentences', () => {
   assert.equal(PLACE_NEEDS_CONNECTION, 'Creating a Place needs a connection')
   assert.equal(AREA_NEEDS_CONNECTION, 'Adding an Area needs a connection')
 })
+
+
+test('a delayed calibration and its two photos stay with the original account and server, even in the same run', async (t) => {
+  install()
+  const legacy = new ProjectStore()
+  await legacy.open()
+  await legacy.putPendingFrame(row({ projectId: 'proj-legacy', syncState: 'failed' }))
+  await legacy.putReferencePhoto({ ...PHOTO('proj-1:landmark', 'proj-1', 'landmark'), role: 'landmark' })
+  const originals = ['location', 'localStorage', 'Capacitor'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const)
+  const memory = new Map<string, string>()
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: new URL('https://localhost/') })
+  Object.defineProperty(globalThis, 'Capacitor', { configurable: true, value: { isNativePlatform: () => true, getPlatform: () => 'android' } })
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (k: string) => memory.get(k) ?? null,
+    setItem: (k: string, value: string) => memory.set(k, value),
+    removeItem: (k: string) => memory.delete(k),
+  } })
+  t.after(() => {
+    forgetDestination()
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else Reflect.deleteProperty(globalThis, key)
+    }
+  })
+  let subject = 'alice'
+  let refuse = true
+  let afterPut = false
+  const calls: string[] = []
+  const owners: string[] = []
+  const urls: string[] = []
+  t.mock.method(console, 'warn', () => {})
+  t.mock.method(globalThis, 'fetch', async (input: string, init: RequestInit) => {
+    if (input.endsWith('/authenticate/whoami?optional=1')) return json({ sub: subject })
+    calls.push(init.method ?? 'GET')
+    const header = new Headers(init.headers)
+    assert.equal(header.get('Authorization'), 'Bearer alice-test-session')
+    assert.equal(init.redirect, 'error')
+    assert.equal(init.credentials, 'omit')
+    owners.push(header.get('X-Scan-Owner') ?? '')
+    urls.push(input)
+    if (refuse) return json({}, 403)
+    if (init.method === 'POST') return json({ ok: true })
+    if (afterPut) subject = 'bob'
+    return saved(1, JSON.parse(String(init.body)).frame)
+  })
+  const switchTo = async (name: string, server = 'https://a.invalid') => {
+    subject = name
+    memory.set(SCAN_SERVER_KEY, server)
+    memory.set(SHELL_SESSION_KEY, name + '-test-session')
+    forgetDestination()
+    assert.equal((await primeDestination())?.subject, name)
+  }
+  const env = { ...browserFrameSyncEnv(), run: async () => 'same-run' }
+  const store = new ProjectStore()
+  await store.open()
+  await switchTo('alice')
+  assert.equal(await store.getReferencePhoto('proj-1:landmark'), null, 'do not adopt a legacy photo at the same key')
+  const alice = captureDestination()
+  const first = await persistProjectSpatialFrame(store, place('proj-1'), F1, { photos: BOTH() }, env)
+  assert.equal(first.status, 'failed')
+  assert.deepEqual(calls, ['PUT'])
+  assert.equal((await store.listReferencePhotos('proj-1')).length, 2)
+  for (const [name, server] of [['alice', 'https://other.invalid'], ['bob', 'https://a.invalid']] as const) {
+    await switchTo(name, server)
+    await retryPendingFrames(store, env, 'online')
+    assert.deepEqual(calls, ['PUT'], 'no calibration or marker upload under a different login')
+    assert.equal(await store.getReferencePhoto(referencePhotoKey('proj-1', 'landmark')), null)
+    assert.deepEqual(await store.listReferencePhotos('proj-1'), [])
+    assert.deepEqual(await store.listPendingFrames(), [])
+    assert.equal(await store.clearPendingFrame('proj-1', F1.createdAt), false)
+    await store.deleteReferencePhoto(referencePhotoKey('proj-1', 'landmark'))
+  }
+  assert.equal((await persistProjectSpatialFrame(store, place('proj-1'), F1, { destination: alice }, env)).status, 'failed')
+  assert.equal(await store.getPendingFrame('proj-1'), null, 'an old walk must not be reassigned to its current login')
+  await switchTo('alice')
+  assert.equal((await store.listReferencePhotos('proj-1')).length, 2)
+  assert.equal((await store.listPendingFrames()).length, 1)
+  refuse = false
+  afterPut = true
+  await retryPendingFrames(store, env)
+  assert.deepEqual(calls, ['PUT', 'PUT'], 'identity changed before the first reference photo')
+  await switchTo('bob')
+  await retryPendingFrames(store, env)
+  assert.deepEqual(calls, ['PUT', 'PUT'])
+  await switchTo('alice')
+  afterPut = false
+  await retryPendingFrames(store, env)
+  assert.deepEqual(calls.slice(-2), ['POST', 'POST'])
+  assert(owners.every(owner => owner === 'alice'))
+  assert(urls.every(url => url.startsWith('https://a.invalid/projects/proj-1/')))
+  assert.equal(await store.getPendingFrame('proj-1'), null)
+  assert(await legacy.getPendingFrame('proj-legacy'), 'legacy rows stay untouched')
+  assert.equal(await (await legacy.getReferencePhoto('proj-1:landmark'))?.blob.text(), 'jpeg bytes for proj-1:landmark')
+
+  const project = place('proj-1', { spatialFrame: F1 })
+  const sent = calls.length
+  t.mock.method(store, 'getPendingFrame', async () => {
+    await switchTo('bob')
+    return null
+  })
+  const replacement = await persistProjectSpatialFrame(store, project, F2, {
+    destination: alice, replaces: { frameId: null, reason: 'override' },
+  }, env)
+  assert.equal(replacement.status, 'failed')
+  assert.equal(project.spatialFrame, F1, 'an identity change during the earlier-frame read stops the in-memory update')
+  memory.delete(SCAN_SERVER_KEY)
+  memory.delete(SHELL_SESSION_KEY)
+  forgetDestination()
+  await retryPendingFrames(store, env)
+  assert.equal(calls.length, sent, 'no automatic send from a standalone client')
+})
+
+for (const overlap of ['save', 'owner changed at save', 'frame', 'first photo', 'changed owner', 'malformed identity', 'sign-out'] as const) {
+  test('calibration during a concurrent identity refresh: ' + overlap, async (t) => {
+    install()
+    const documentBefore = Object.getOwnPropertyDescriptor(globalThis, 'document')
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: {} })
+    const store = new ProjectStore() // use the browser's owner-scoped IndexedDB keys
+    if (documentBefore) Object.defineProperty(globalThis, 'document', documentBefore)
+    else Reflect.deleteProperty(globalThis, 'document')
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'location')
+    Object.defineProperty(globalThis, 'location', { configurable: true, value: new URL('https://scan.example/') })
+    t.after(() => {
+      forgetDestination()
+      if (previous) Object.defineProperty(globalThis, 'location', previous)
+      else Reflect.deleteProperty(globalThis, 'location')
+    })
+    const decoding = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    let slow = false
+    t.mock.method(globalThis, 'fetch', async (input: string) => {
+      assert.equal(input, '/authenticate/whoami?optional=1')
+      const reply = json({ sub: 'alice' })
+      if (slow) {
+        slow = false
+        reply.json = async () => {
+          decoding.resolve()
+          await finish.promise
+          if (overlap === 'malformed identity') throw new SyntaxError('Unreadable body')
+          return { sub: overlap === 'changed owner' || overlap === 'owner changed at save' ? 'bob' : 'alice' }
+        }
+      }
+      return reply
+    })
+    forgetDestination()
+    assert.equal((await primeDestination())?.subject, 'alice')
+    await store.open()
+    const sent: string[] = []
+    let refresh: ReturnType<typeof primeDestination> | undefined
+    let online = false
+    const env: FrameSyncEnv = {
+      ...browserFrameSyncEnv(), run: async () => 'one-run', online: () => true,
+      fetchFn: async (_url, init) => {
+        if (!online) return json({}, 503)
+        assert.equal(new Headers(init?.headers).get('X-Scan-Owner'), 'alice')
+        sent.push(init!.method!)
+        if (!refresh && sent.length === (overlap === 'first photo' ? 2 : 1)) {
+          slow = true
+          refresh = primeDestination()
+          await decoding.promise
+        }
+        return init?.method === 'PUT' ? saved(1, JSON.parse(String(init.body)).frame) : json({ ok: true })
+      },
+    }
+    const project = place('proj-1')
+    if (overlap === 'save' || overlap === 'owner changed at save') {
+      const destination = captureDestination()
+      online = true
+      slow = true
+      refresh = primeDestination()
+      // The tap captures a valid owner. The identity response arrives while the
+      // save is waiting to acquire the Place lock, before the first queue write.
+      const saving = persistProjectSpatialFrame(store, project, F1, { photos: BOTH(), destination }, env)
+      await decoding.promise
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(captureDestination(), null)
+      assert.deepEqual(sent, [])
+      finish.resolve()
+      await refresh
+      const result = await saving
+      if (overlap === 'save') {
+        assert.equal(result.status, 'saved')
+        assert.deepEqual(sent, ['PUT', 'POST', 'POST'])
+      } else {
+        assert.equal(result.status, 'failed')
+        assert.deepEqual(sent, [])
+        assert.equal(project.spatialFrame, undefined)
+        assert.equal((await primeDestination())?.subject, 'alice')
+      }
+      assert.equal((await store.listPendingFrames()).length, 0)
+      return
+    }
+    await persistProjectSpatialFrame(store, project, F1, { photos: BOTH() }, env)
+    online = true
+    const retry = retryPendingFrames(store, env)
+    await Promise.race([decoding.promise, retry.then(() => assert.fail('no overlapping identity read'))])
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(captureDestination(), null, 'no stale permission while the answer is unknown')
+    const before = [...sent]
+    if (overlap === 'sign-out') forgetDestination()
+    finish.resolve()
+    await Promise.all([refresh, retry])
+    assert.deepEqual(before, overlap === 'first photo' ? ['PUT', 'POST'] : ['PUT'])
+    if (overlap === 'frame' || overlap === 'first photo') {
+      assert.deepEqual(sent, ['PUT', 'POST', 'POST'], 'no second trigger or duplicate PUT required')
+      assert.equal(await store.getPendingFrame('proj-1'), null)
+    } else {
+      assert.deepEqual(sent, ['PUT'], 'no photos after account loss')
+      assert.equal((await store.listPendingFrames()).length, 0, 'no access while the owner is absent')
+      assert.equal((await primeDestination())?.subject, 'alice')
+      assert.equal((await store.listPendingFrames()).length, 1, 'original work retained')
+    }
+  })
+}

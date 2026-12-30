@@ -1,10 +1,13 @@
 /** Hold a queued model for the server and account that captured it. Only the
- * origin and stable account subject may be serialized, never a credential. */
+ * origin, stable subject and an optional random local login scope may be
+ * serialized. Credentials never enter a queue. */
+import { hubLoginScope } from './place-access.ts'
 import {
   apiBase,
   apiCredentials,
   apiUrl,
   appHasNoServer,
+  staticScanSite,
   isNativeShell,
   SCAN_SERVER_CHANGE_EVENT,
   shellSessionReady,
@@ -15,14 +18,37 @@ export interface ScanDestination {
   server: string
   /** null requires an explicit answer that sign-in is disabled. */
   subject: string | null
+  /** Device-local only. Never a server identity or an HTTP header. */
+  hubScope?: string
+}
+
+export function sameDestination(a: ScanDestination, b: ScanDestination): boolean {
+  return a.server === b.server && a.subject === b.subject && a.hubScope === b.hubScope
+}
+
+/** A server-side precondition for a browser cookie changing in another tab.
+ * Do not send a local Hub scope. A literal subject "none" is not a guest. */
+export function placeOwnerHeaders(owner: ScanDestination | null): Record<string, string> {
+  if (!owner) return {}
+  const { subject } = owner
+  return { 'X-Scan-Owner': subject === null ? 'none' : subject === 'none' ? '%6Eone' : encodeURIComponent(subject) }
+}
+
+// Scan behind a Hub can accept uploads with no inner account. That transport
+// permission cannot bind private, interrupted work to a shared local guest.
+export function localCaptureOwner(destination: ScanDestination | null, signed: boolean): ScanDestination | null {
+  return signed && destination?.subject === null ? null : destination
 }
 
 type Runtime = {
   origin(): string | null
   ready(): Promise<void>
+  loginScope?(): string | null
   /** Only for checking a change during an asynchronous read. */
   session(): { signed: boolean; current(): boolean }
   read(path: string): Promise<Response>
+  /** The server that last said sign-in is off, kept for this tab through a reload. Only its origin is kept. */
+  openServer?: { get(): string | null; set(server: string | null): void }
 }
 
 export function destinationGuard(env: Runtime) {
@@ -33,6 +59,7 @@ export function destinationGuard(env: Runtime) {
     generation++
     last = null
     request = null
+    env.openServer?.set(null)
   }
   function capture(): ScanDestination | null {
     if (!last || !last.current()) return null
@@ -40,7 +67,7 @@ export function destinationGuard(env: Runtime) {
   }
   function current(expected: ScanDestination): boolean {
     const actual = capture()
-    return !!expected && !!actual && actual.server === expected.server && actual.subject === expected.subject
+    return !!expected && !!actual && sameDestination(actual, expected)
   }
   async function discover(ticket: number): Promise<ScanDestination | null> {
     const server = env.origin()
@@ -49,11 +76,13 @@ export function destinationGuard(env: Runtime) {
     const session = env.session()
     const valid = () => ticket === generation && server === env.origin() && session.current()
     if (!valid()) return null
-    const reply = await env.read('/authenticate/whoami')
+    const reply = await env.read('/authenticate/whoami?optional=1')
     if (!valid()) return null
     last = null // Any real response supersedes the previous identity, including an unreadable one.
+    env.openServer?.set(null)
     let subject: string | null
-    if (reply.status === 404) {
+    // An empty answer alone never authorizes an anonymous destination.
+    if (reply.status === 204 || reply.status === 404) {
       const status = await env.read('/authenticate/status')
       if (!status.ok || (await status.json())?.enabled !== false) return null
       subject = null
@@ -64,7 +93,18 @@ export function destinationGuard(env: Runtime) {
       subject = id
     }
     if (!valid()) return null
-    last = { destination: { server, subject }, current: valid }
+    const destination: ScanDestination = { server, subject }
+    if (subject === null && session.signed) {
+      // A Hub may validate a bearer while the inner Scan server has sign-in
+      // disabled. Origin alone must never authorize a prior login's bytes.
+      const scope = env.loginScope?.()
+      if (!scope) return null
+      destination.hubScope = scope
+      last = { destination, current: () => valid() && env.loginScope?.() === scope }
+    } else {
+      last = { destination, current: valid }
+      if (subject === null) env.openServer?.set(server)
+    }
     return capture()
   }
   function prime() {
@@ -88,7 +128,9 @@ export function destinationGuard(env: Runtime) {
   // opened names the walk only where nothing can have changed it: an
   // unchanged, verified native credential, or this server saying sign-in is
   // off, which leaves no account to change. Each send asks the server again,
-  // so a server that turned sign-in on since holds the scan.
+  // so a server that turned sign-in on since holds the scan. Every walk ends
+  // in a reload, so the open server's answer is also kept for this tab: a
+  // second walk started offline after a save gets it too.
   async function start(): Promise<ScanDestination | null> {
     const ticket = generation
     const server = env.origin()
@@ -98,14 +140,17 @@ export function destinationGuard(env: Runtime) {
     if (ticket !== generation || server !== env.origin()) return null
     if (result) return result
     const known = capture()
-    return known && (env.session().signed || known.subject === null) ? known : null
+    if (known) return env.session().signed || known.subject === null ? known : null
+    if (env.session().signed) return null
+    const open = env.openServer?.get() ?? null
+    return open !== null && open === server ? { server: open, subject: null } : null
   }
-  return { prime, start, capture, verify, current, forget }
+  return { prime, start, capture, verify, current, forget, pending: () => request }
 }
 
 /** The origin of the Scan server the app uses now, or null with none. */
 export function destinationServer(): string | null {
-  if (appHasNoServer()) return null
+  if (appHasNoServer() || staticScanSite()) return null
   try {
     const url = new URL(apiBase() || globalThis.location.origin)
     return /^https?:$/.test(url.protocol) ? url.origin : null
@@ -114,10 +159,14 @@ export function destinationServer(): string | null {
   }
 }
 
+/** sessionStorage: the origin of the server that last said sign-in is off in this tab. */
+const OPEN_SERVER_KEY = 'companion-scan-open-server'
+
 const guard = destinationGuard({
   origin: destinationServer,
   ready: shellSessionReady,
   session: captureSession,
+  loginScope: hubLoginScope,
   read: (path) =>
     fetch(apiUrl(path), {
       credentials: isNativeShell() ? 'omit' : apiCredentials(),
@@ -125,10 +174,30 @@ const guard = destinationGuard({
       redirect: 'error',
       signal: AbortSignal.timeout(5000),
     }),
+  openServer: {
+    get: () => {
+      try {
+        return globalThis.sessionStorage?.getItem(OPEN_SERVER_KEY) ?? null
+      } catch {
+        return null
+      }
+    },
+    set: (server) => {
+      try {
+        if (server === null) globalThis.sessionStorage?.removeItem(OPEN_SERVER_KEY)
+        else globalThis.sessionStorage?.setItem(OPEN_SERVER_KEY, server)
+      } catch {
+        // No storage: the answer lasts until the next reload, as it did before.
+      }
+    },
+  },
 })
 export const startDestination = guard.start
 export const captureDestination = guard.capture
 export const destinationCurrent = guard.current
+/** Join a check already in progress without starting a new login lookup.
+ * The caller must still recheck its original session and destination. */
+export const pendingDestination = guard.pending
 export const primeDestination = guard.prime
 export const verifyDestination = guard.verify
 export const forgetDestination = guard.forget

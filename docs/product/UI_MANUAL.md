@@ -6,7 +6,7 @@ Start with the [current screen tour](../images/screens/current/README.md) and [s
 
 | Task | Where to go | Check |
 | --- | --- | --- |
-| Connect a phone or switch accounts | **Home → Settings → Account** when sign-in is enabled. Choose **Scan sign-in QR** or **Enter code**. Cancel to keep the old account. | [Paired and first-run cases](../../tests/mock-pair-entry.spec.ts) |
+| Connect a phone or switch accounts | **Home → Settings → Account** when sign-in is enabled. Choose **Scan sign-in QR** or **Enter code**. Cancel to keep the old account. Behind a [Companion Hub's login](../operations/COMPANION_HUB.md#how-the-apps-reach-scan-on-a-hub), sign out and sign in with the account instead. | [Paired and first-run cases](../../tests/mock-pair-entry.spec.ts) |
 | Change the photo destination | Under **Settings → Your server**, check the server address and **Photos for 3D** before sending media. | [Settings](../../tests/mock-footprint-settings.spec.ts) |
 | Manage a space | Use the Place name to switch spaces. **More → Place settings** shows its name, type, rooms and marks. | [Home](../../tests/mock-footprint-home.spec.ts) |
 | Line up two walks | On a supported phone, open **Set sync point**. Mark the start and a second point in the same direction on both walks. | [Floor guide](../../tests/mock-native-ar.spec.ts) |
@@ -80,7 +80,7 @@ action.
 | Control | What it does | Source |
 |---|---|---|
 | **Start AR** button | Resolves the boot sequence: synchronously calls `DeviceOrientationEvent/DeviceMotionEvent.requestPermission()` (Safari requires this inside a real click handler with **no awaits before it**), removes the start screen, then starts the AR provider. | `src/main.ts:448-466`; rationale comment at `index.html:1106` and `src/main.ts:443-446` |
-| **`#ar-help` hint** (hidden by default) | Populated and revealed only when no AR runtime is available — per-platform guidance (Safari/HelloXR on iOS, Chrome+ARCore on Android, "open on a phone" on desktop). | `src/main.ts:625-639`, markup `index.html:1116` |
+| **`#ar-help` hint** (hidden by default) | Populated and revealed when no AR runtime is available, with per-platform guidance (Safari/HelloXR on iOS, Chrome+ARCore on Android, "open on a phone" on desktop). A computer's browser gets the "open on a phone" line even when its engine loads (`showPhoneAdvice` in `src/main.ts`). | `src/main.ts:625-639`, markup `index.html:1116` |
 
 ### Scans on your server
 
@@ -202,7 +202,7 @@ like a camera shutter (`#capture-btn`, `index.html:1194`, CSS `121-153`).
 | Tap → `doCapture()`: waits up to 2.5 s for tracking, grabs the next camera frame, runs quality analysis, and frees the shutter. Then, one photo at a time, it sends the JPEG to `/infer` (or the WebGPU worker), resolves detections into world space from where the photo was taken, merges them into the store, shows the latest-scan dialog when auto-capture is off, and queues an autosave. | `src/main.ts` (`doCapture`) |
 | While busy: `.busy` class → 50 % opacity, pointer-events off, plus `aria-busy`/`aria-disabled`. Re-entrant taps get "Capture already processing...". | CSS `index.html:150-153`, `src/main.ts:201-207,641-647` |
 | During auto-capture inference a mint ring pulses around it (`.auto-busy::after`). | CSS `index.html:254-266`, toggled `src/main.ts:395-397` |
-| Failures map typed `InferServerError` codes to actionable copy: timeout → "Server took too long", network → "is Tailscale connected?" / "You are offline", model-loading → "retry in a few seconds", unavailable → "try WebGPU in the panel". | `src/main.ts:288-315` |
+| Failures map typed `InferServerError` codes to actionable copy: timeout → "Server took too long", network → `Can't reach <server>` with "Check Tailscale is on" for a tailnet address that gave no answer at all and "Check that it's running" for any other or when a proxy in front of it answered 502 (`tests/unit/node/server_not_answering.test.ts`) / "You are offline" / in an app, `<server> asks you to sign in again` when a login in front of the server turned the photo away (`tests/mock-walk-hub-login.spec.ts`), model-loading → "retry in a few seconds", unavailable → "try WebGPU in the panel". | `src/main.ts:288-315` |
 
 ### Design intent
 
@@ -442,7 +442,7 @@ hasn't got. Where it is off they take the request from anybody, so only the edit
 | **The Place's name** | Opens the list of places, **Place settings**, **Explore 3D rooms** (the page that builds a room and shows its surfaces, points and NeRF, opened on the picked scan) and **Open a room file** (a GLB or a point cloud from this device). The last two are not there on a link. | `#place-menu`, `src/viewer/place-menu.ts`, `src/viewer/space-views.ts` |
 | **Hide panel / Show panel** | Closes the left panel to a rail, or opens it (10.2). | `#btn-panel` |
 | **Find a thing** | Looks in every room. The answers are listed under it and marked in the view and one goes there. A comma or a space looks for several and a minus leaves one out, as in `-wall -floor`. The `/` key goes to it. | `#find-thing`, `src/viewer/find-box.ts` |
-| **What the server is making** | "Building Kitchen's photo-real 3D", or what didn't build. It opens the list for the whole Place, with the reason and **Try again**. Not there when nothing is being made. | `#jobs-menu`, `src/viewer/jobs-line.ts`; `tests/unit/node/editor_tools.test.ts` |
+| **What the server is making** | "Building Kitchen's photo-real 3D", or what didn't build. It opens the list for the whole Place, with the reason and **Try again**. A scan whose photos were too few or unclear, from a walk, a video, photos or a tripod, gets **Scan again** instead, which opens Scan with a phone for its room, because the same photos would fail the same way. A failure leaves the list once a later scan of the same room has built that thing or is building it. The old scan's own panel still says it didn't build. Not there when nothing is being made. | `#jobs-menu`, `src/viewer/jobs-line.ts`; `tests/unit/node/editor_tools.test.ts` |
 | **Undo** | Takes back this window's last change and then the ones before it, up to fifty. Its title says which. Not there with nothing to take back. | `#edit-undo-btn`, `src/viewer/object-undo.ts` |
 | **Not saved** | There while a change hasn't reached the server. **Try again** sends it at once. A change the server refused says why on a press. | `#btn-save-changes`, `src/viewer/save-retry.ts` |
 | **Help** | How to turn, slide, zoom and pick, worded for touch or a mouse and the keys. | `#help-menu` |
@@ -496,8 +496,9 @@ the test hook `window.__measureTool` is set only in a dev build or under `?mock=
 **Area** (`src/viewer/measure-area-tool.ts`): click the corners in order and close the shape on point 1, with Enter or with **Close shape**
 (`tests/unit/node/measure_area_tool.test.ts`). The strip says the area. **All the numbers** lists the area on the best-fit plane, the perimeter, edge
 lengths, interior angles and the out-of-plane distance. An outline that crosses itself gets no area (`tests/unit/node/measure_area.test.ts`). It writes "m" only where the scan records a metre
-unit; the seeded test homes record none, so there it reads "units" (`tests/mock-measure-area.spec.ts`). It reads
-"units" as well for a point on an object moved or resized in the editor (`tests/unit/node/measure_area_tool.test.ts`).
+unit. Where a scan records none, as in the seeded test homes, the area reads as a distance does, "About 2 m², unit not checked",
+and the numbers are approximate metres (`tests/mock-measure-area.spec.ts`). It reads
+"units" for a point on an object moved or resized in the editor (`tests/unit/node/measure_area_tool.test.ts`).
 A loaded floor plan's room areas are listed under the numbers, read only (`tests/mock-measure-area.spec.ts`).
 
 ### 10.2 Left panel: the plan and the lists
@@ -505,7 +506,9 @@ A loaded floor plan's room areas are listed under the numbers, read only (`tests
 The Place's plan is at the top. Under it are **Rooms**, **Things**, **Photos** and **Notes** for
 the whole Place, or **Things**, **Scans**, **Photos** and **Notes** for the room the view is in,
 with the room's name, when it was scanned and **More** (Rename, Scan again, Download the 3D file,
-Remove the room). A press on a room in the plan, in the list or in the view goes there.
+Remove the room). Download is there once the server has made the room's 3D file: a video's
+LingBot-Map cloud comes first and is not that file (`tests/unit/node/home_panel_wiring.test.ts`). A
+press on a room in the plan, in the list or in the view goes there.
 
 | Control | What it does | Source |
 |---|---|---|

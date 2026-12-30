@@ -18,7 +18,8 @@ const GLB = /\/scans\/(s-[a-z]+)\.glb$/
 
 /** The page as HTML and CSS draw it: the editor's own script never runs. editor-start.js, in the head, still does. */
 async function firstPaint(page: Page): Promise<void> {
-  await page.route(/\/src\/viewer\/viewer\.ts/, (route) => route.abort())
+  // An empty module leaves the first paint alone. A broken download would run the editor's startup recovery.
+  await page.route(/\/src\/viewer\/viewer\.ts/, (route) => route.fulfill({ contentType: 'text/javascript', body: '' }))
   await page.goto('/editor?project=home&mock=editor')
   await expect(page.locator('#sidebar')).toBeAttached()
 }
@@ -94,6 +95,8 @@ test.describe('a place opening', () => {
       await sampleHome(page)
       const release = await holdRoom(page, 's-bedroom')
       await page.goto('/editor?project=home&mock=editor')
+      // Wait for the place metadata. The held bedroom keeps the opening state observable.
+      await page.locator('#rooms-list [data-room="bedroom"] .ed-row-main').waitFor({ state: 'attached' })
       await expect(page.locator('#loading-text')).toHaveText('Opening Home in 3D. 4 rooms.')
       const chips = page.locator('#opening-rooms .ed-room-chip')
       await expect(chips).toHaveText(ROOMS.map((room) => room.name))
@@ -101,6 +104,8 @@ test.describe('a place opening', () => {
       // The room on its way keeps its name in the list and waits for its second line. Search and the tools wait too.
       const bedroom = page.locator('#rooms-list .ed-row[data-room="bedroom"]')
       await expect(bedroom.locator('.ed-wait.ed-row-sub')).toBeVisible()
+      // A real press can span this redraw. Check the same node, not a locator that finds a replacement.
+      const roomButton = await bedroom.locator('button.ed-row-main').elementHandle()
       await expect(page.locator('#rooms-list .ed-row[data-room="kitchen"] .ed-row-sub')).not.toHaveClass(/ed-wait/)
       await expect(page.locator('#rooms-list')).toHaveAttribute('aria-busy', 'true')
       await expect(page.locator('#find-thing')).toBeDisabled()
@@ -117,6 +122,7 @@ test.describe('a place opening', () => {
       await expect(page.locator('#tool-dock')).not.toHaveAttribute('inert', '')
       await expect(page.locator('#rooms-list')).not.toHaveAttribute('aria-busy', 'true')
       await expect(page.locator('#rooms-list .ed-wait')).toHaveCount(0)
+      expect(await roomButton?.evaluate(el => el.isConnected), 'loading room updates keep the press target attached').toBe(true)
       await expect(page.locator('#strip-rooms')).toBeHidden()
     })
 

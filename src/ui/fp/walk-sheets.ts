@@ -38,13 +38,14 @@ export interface ThingsSheetDeps {
   groups(only?: ReadonlySet<string>): WalkThingGroups
   /** Photos taken and not yet named. */
   waiting(): number
-  /** The Scan server can't be reached. */
-  offline(): boolean
+  /** The Scan server can't be reached. `sign-in`: because it wants one first. */
+  offline(): boolean | 'sign-in'
   /** The server's name, as the coach says it. */
   server(): string
   /** Called when the walk's things change; returns the unsubscribe. */
   subscribe(listener: () => void): () => void
   addThing(): void
+  rescan?(key: string, label: string): void
   rename(key: string): void
   confirm(key: string): void
   remove(key: string): void
@@ -69,7 +70,7 @@ const thumb = (doc: Document, row: WalkThingRow): HTMLElement => {
   return img
 }
 
-/** The row's More: Rename and Remove. */
+/** Keep single-object actions tied to the exact row, even when two names match. */
 const rowMenu = (doc: Document, row: WalkThingRow, deps: ThingsSheetDeps): HTMLElement => {
   const name = thingTitle(row.label)
   const button = h(doc, 'button', 'fp-bar-btn fp-walk-more', { type: 'button', 'aria-label': `More for ${name}`, 'aria-haspopup': 'menu' }, [
@@ -78,6 +79,7 @@ const rowMenu = (doc: Document, row: WalkThingRow, deps: ThingsSheetDeps): HTMLE
   ])
   button.addEventListener('click', () => {
     openMenu(doc, button, [
+      ...(deps.rescan ? [{ label: 'Rescan this one', icon: 'scan-line' as const, run: () => deps.rescan?.(row.key, row.label) }] : []),
       { label: WALK_COPY.rename, icon: 'pencil', run: () => deps.rename(row.key) },
       { label: WALK_COPY.remove, icon: 'trash-2', danger: true, run: () => deps.remove(row.key) },
     ])
@@ -88,7 +90,8 @@ const rowMenu = (doc: Document, row: WalkThingRow, deps: ThingsSheetDeps): HTMLE
 function thingsBody(doc: Document, deps: ThingsSheetDeps, groups: WalkThingGroups, addThing: () => void): HTMLElement[] {
   const parts: HTMLElement[] = []
   const waiting = deps.waiting()
-  if (deps.offline()) parts.push(fpSheetNote(doc, thingsOffline(deps.server())))
+  const offline = deps.offline()
+  if (offline) parts.push(fpSheetNote(doc, thingsOffline(deps.server(), offline === 'sign-in')))
   else if (waiting > 0) parts.push(fpSheetNote(doc, photosWaiting(waiting)))
   parts.push(h(doc, 'div', 'fp-walk-add', {}, [
     fpSheetNote(doc, WALK_COPY.missing),
@@ -112,6 +115,7 @@ function thingsBody(doc: Document, deps: ThingsSheetDeps, groups: WalkThingGroup
       const ask = h(doc, 'span', 'fp-walk-ask', {}, [
         h(doc, 'span', 'fp-row-meta', {}, [isItA(row.label)]),
         smallButton(doc, WALK_COPY.yes, () => deps.confirm(row.key)),
+        ...(deps.rescan ? [smallButton(doc, 'Rescan', () => deps.rescan?.(row.key, row.label), 'scan-line')] : []),
         smallButton(doc, WALK_COPY.rename, () => deps.rename(row.key)),
         removeButton(doc, () => deps.remove(row.key)),
       ])
@@ -153,7 +157,12 @@ export function openThingsSheet(doc: Document, deps: ThingsSheetDeps, only?: rea
     opened?.close()
     deps.addThing()
   }
-  body.replaceChildren(...thingsBody(doc, deps, first, addThing))
+  const actions = !deps.rescan ? deps : { ...deps, rescan(key: string, label: string) {
+    if (!opened?.open) return
+    opened.close()
+    deps.rescan?.(key, label)
+  } }
+  body.replaceChildren(...thingsBody(doc, actions, first, addThing))
   let unsubscribe: () => void = () => {}
   const sheet = openSheet(doc, {
     title: title(first),
@@ -172,7 +181,7 @@ export function openThingsSheet(doc: Document, deps: ThingsSheetDeps, only?: rea
     shown = key
     const heading = sheet.element.querySelector('.fp-sheet-title')
     if (heading) heading.textContent = title(groups)
-    body.replaceChildren(...thingsBody(doc, deps, groups, addThing))
+    body.replaceChildren(...thingsBody(doc, actions, groups, addThing))
   }
   shown = JSON.stringify([first, deps.waiting(), deps.offline()])
   unsubscribe = deps.subscribe(draw)
@@ -192,6 +201,7 @@ export interface ThingCard {
 }
 
 export interface ThingCardActions {
+  rescan?(): void
   rename(): void
   confirm(): void
   remove(): void
@@ -213,6 +223,7 @@ export function openThingCard(doc: Document, card: ThingCard, actions: ThingCard
     body.push(h(doc, 'p', 'fp-walk-card-ask', {}, [isItA(card.label)]))
     buttons.push(smallButton(doc, WALK_COPY.yes, run(actions.confirm)))
   }
+  if (actions.rescan) buttons.push(smallButton(doc, 'Rescan', run(actions.rescan), 'scan-line'))
   buttons.push(smallButton(doc, WALK_COPY.rename, run(actions.rename)), removeButton(doc, run(actions.remove)))
   body.push(h(doc, 'div', 'fp-walk-card-actions', {}, buttons))
   sheet = openSheet(doc, { title: thingTitle(card.label), body, className: 'fp-thing-card' }, stack)

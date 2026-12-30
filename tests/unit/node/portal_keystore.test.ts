@@ -780,7 +780,7 @@ test('a value that can no longer be opened is deleted and reported lost; an unus
   assert.match(get, /catch \(KeystoreSeal\.Unusable changed\) \{[^}]*lost\(call, name, file, false\)/)
   assert.match(get, /catch \(UnrecoverableKeyException \| InvalidKeyException unusableKey\) \{[^}]*lost\(call, name, file, true\)/)
   assert.match(plugin, /KeyPermanentlyInvalidatedException is an InvalidKeyException/)
-  const lost = plugin.slice(plugin.indexOf('private static void lost('))
+  const lost = plugin.slice(plugin.indexOf('private void lost('))
   assert.match(lost, /file\.delete\(\);\s*HELD\.remove\(name\);\s*if \(dropKey\) deleteKey\(\);/)
   assert.match(lost, /answer\.put\("lost", true\)/)
   const replace = plugin.slice(plugin.indexOf('private static byte[] sealWithUsableKey('))

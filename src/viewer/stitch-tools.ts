@@ -73,6 +73,7 @@ import {
   type NudgeAxis,
   type SnapMode,
 } from './transform-tools.ts'
+import { scanLinedUp } from '../project/home-model.ts'
 import { matchingTo, matchTo } from '../ui/fp/view-copy.ts'
 import { checkPlacementMatrix, liveScanPlacementPatches, placementTransform } from '../world/scan-placement.ts'
 import type { EditPatch, ScanManifest, WorldProject } from '../world/types.ts'
@@ -88,12 +89,20 @@ export interface NeighbourProposal {
   fit?: string
   /** The scan it was matched to, when there is one: the match is offered only while that scan is drawn where it was then. */
   reference?: NeighbourReference
+  /**
+   * The move is too small for the match to measure (src/world/neighbour-match.ts `alreadyLinedUp`): for a scan that is lined up
+   * already there is nothing to place.
+   */
+  linedUp?: boolean
 }
 
 /** The scan a match lines the selected scan up with, as it was when the match was asked for. */
 export interface NeighbourReference {
   scanId: string
-  /** Its name, for the sentence that says the match is out of date. */
+  /**
+   * Its name as a sentence says it, for the sentence that says the match is out of date and for the toast after Accept
+   * match: `"Kitchen"`, or "the scan from today at 2:16" for a scan the editor lists by its time (./neighbour-match.ts).
+   */
   name: string
   /** Its root's matrix when the request went out, column-major. */
   matrix: number[]
@@ -254,6 +263,12 @@ export function createStitchTools(host: StitchHost): StitchTools {
     return host.world()?.scans.find((scan) => scan.scanId === scanId) ?? host.loadedScan(scanId)?.manifest ?? null
   }
 
+  /** Whether the scan is lined up where it is saved, as Home and the Scans tab say it (`scanLinedUp`). */
+  function roomLinedUp(root: THREE.Object3D): boolean {
+    const manifest = manifestOf(root)
+    return manifest !== null && scanLinedUp(manifest, host.world())
+  }
+
   function inScene(object: THREE.Object3D): boolean {
     const scene = host.scene()
     if (!scene) return false
@@ -283,7 +298,7 @@ export function createStitchTools(host: StitchHost): StitchTools {
     if (!referenceUnmoved(pending.reference)) {
       const name = pending.reference!.name
       pending = null
-      setNote(`The match is out of date: "${name}" has moved since it was found. Match again from here, or discard the move.`)
+      setNote(`The match is out of date: ${name} has moved since it was found. Match again from here, or discard the move.`)
       return null
     }
     return pending
@@ -585,11 +600,14 @@ export function createStitchTools(host: StitchHost): StitchTools {
         setNote('Not placed: the scan was moved while the match was found. Match again from here.')
       } else if (reference && !referenceUnmoved(reference)) {
         // The match lines the scan up with where its reference was then, which is not where it is drawn now.
-        setNote(`Not placed: "${reference.name}" was moved while the match was found. Match again from here.`)
+        setNote(`Not placed: ${reference.name} was moved while the match was found. Match again from here.`)
       } else if (!checkPlacementMatrix(proposal.matrix).ok) {
         setNote('The match was not a placement the server would take.')
-      } else if (matricesClose(proposal.matrix, before, 1e-9)) {
-        // Nothing to place and nothing to accept: the scan is where the match would put it. Only the fit is news.
+      } else if (matricesClose(proposal.matrix, before, 1e-9) || (proposal.linedUp && !tracker.isDirty(root) && roomLinedUp(root))) {
+        // Nothing to place and nothing to accept: the scan is where the match would put it, or it is lined up already and
+        // closer to that than the match can measure. Only the fit is news. A room not lined up yet gets the small move to
+        // accept, since saving it is what lines the room up. So does a scan with a move not saved: whether it is lined up
+        // where it is saved says nothing of where it is shown, which is where the match started.
         setNote(`Already lines up: ${proposal.label} leaves it where it is.${proposal.fit ? ` ${proposal.fit}` : ''}`)
       } else {
         session.setMatrix(proposal.matrix)

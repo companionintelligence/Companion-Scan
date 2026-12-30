@@ -233,7 +233,8 @@ interface StoredDetection {
   bbox: [number, number, number, number]; // [x1, y1, x2, y2] normalized bounds
   worldPos: { x: number; y: number; z: number }; // 3D coordinates relative to SLAM origin
   worldRot: { x: number; y: number; z: number; w: number }; // Quaternion camera rotation
-  captureTimestamp: number;   // Epoch timestamp of frame capture
+  captureTimestamp: number;   // First sighting on its source's clock: the camera frame's for a photo, Date.now() for a tag or a room-setup object
+  foundAt?: number;           // When it was found, Date.now() ms: the photo's time, or when it was placed (orders Things, the summary's Captured At)
   thumbnailDataUrl?: string;  // Base64 thumbnail data url
   captureIndex?: number;      // Sequence ID of capture
 }
@@ -355,7 +356,7 @@ In a capable web browser the user can select on-device WebGPU. The app builds us
 | `/worlds/:slug/*.splat` | GET | — | Splat binary | Trained 3DGS splat sidecar. |
 | `/jobs` / `/jobs/:id` | GET | — | legacy `Job[]` / `Job` | Back-compat view of `optimize-scan` WorldJobs, translated to the retired JobQueue's response shape (ADR 0003) — response is byte-identical to the pre-merge API. |
 | `/rtc-signal` | GET | Query `room`, `role` | WebSocket upgrade (101) | WebRTC signaling relay between `phone` and `viewer`. |
-| `/events` | GET | None | WebSocket upgrade (101) | Broadcast stream: `scan-added`, `job-update`, `session-*`. The viewer subscribes to refresh scans and job chips live. |
+| `/events` | GET | None | WebSocket upgrade (101) | Broadcast stream: `scan-added`, `job-update`, `session-*`, `place-changed` (a Place was saved with `PUT /projects/:id`) and `scan-filed` (a scan was filed in another room or Place). The viewer subscribes to refresh scans, job chips and the open Place live. It skips any type it doesn't know. |
 | `/client-logs` | POST | JSON `{ entries: [{ ts, level, msg, stack?, url? }], ua? }` | `204` | Remote debug-log sink from phones. More than `CLIENT_LOG_MAX_ENTRIES` entries (default 50) is refused with `413`, and so is a body over 16 KiB. `level` is kept to 16 characters, `msg` to 1000, `stack` to 2000 and `ua` to 256. The server's console line escapes control characters in `level` and `msg`, so an entry prints as one line. Records go to `scans/client-logs.jsonl`, which rotates to `.1` at `CLIENT_LOGS_MAX_BYTES` (default 10 MiB). |
 | `/projects` | GET | None | `Project[]` | Lists projects from `projects.json`. |
 | `/projects` | POST | JSON `{ name, address, notes }` | `Project` (201) | Creates a project with a default ground floor. |
@@ -457,6 +458,7 @@ world, and the capture review route needs a session, which is not tied to a Plac
 
 - They take the **viewer** member token of a Place's own `project-<id>` world, as a Bearer header, on every install.
   Every other credential and no credential are refused, and a world that does not exist reads like a wrong token.
+  Unassigned's `project-proj-default` is not a Place and is refused, as the agent MCP server's private keys refuse it.
 - They only read. The world file is read as it lies, so a scan uploaded since the world was last saved is not listed
   yet; `worldUpdatedAt` says when that was.
 - A sign-in install admits them with the viewer token alone, as it does the frames and export routes.

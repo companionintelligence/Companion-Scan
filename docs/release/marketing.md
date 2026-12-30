@@ -1,6 +1,6 @@
 # Where did I put it?
 
-**A two-week launch plan for Companion Scan 0.2.5.** Start with an object someone wants to find. Show how to check the result. Only then introduce the option to give an assistant access to a saved Place.
+**A two-week launch plan for Companion Scan 0.2.9.** Start with an object someone wants to find. Show how to check the result. Only then introduce the option to give an assistant access to a saved Place.
 
 [14 post drafts](social.json) · [Video production and source files](../../video/campaign/README.md) · [Walkthrough](../product/SCAN_A_ROOM.md) · [Agent setup](../operations/AGENT_MCP.md) · [Store gates](README.md)
 
@@ -37,7 +37,7 @@ Times in the draft are Pacific test windows. Recheck timing and existing posts b
 
 **Can I find something that moved?** “The tag points to the recorded position. Check the date, then scan the area again if the object moved.”
 
-**Does this need a server?** “Choose a compatible Companion-hosted or self-hosted server. Check the address before you scan. Ask and 3D processing depend on the services available there.”
+**Does this need a server?** “Connect to a compatible self-hosted Scan server. Check the address before you scan. Ask and 3D processing depend on the services available there.”
 
 **Can the assistant see every room?** “A grant covers the selected Place, including future scans during its lifetime. Use separate Places for rooms you want to keep apart. Revoking access stops future requests. Previously shared copies may remain with the recipient.” [Access guide](../operations/AGENT_MCP.md)
 

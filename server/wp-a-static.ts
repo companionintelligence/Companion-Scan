@@ -76,3 +76,20 @@ export function staticFrameHeaders(pathname: string): Record<string, string> {
   if (!pathname.endsWith('.html')) return {}
   return { 'Content-Security-Policy': "frame-ancestors 'self'", 'X-Frame-Options': 'SAMEORIGIN' }
 }
+
+/** The headers the CORS layer in main.ts (Hono's `cors`) puts on every answer. */
+const CORS_ANSWER_HEADERS = ['Access-Control-Allow-Origin', 'Access-Control-Allow-Credentials', 'Access-Control-Expose-Headers']
+
+/**
+ * Takes the CORS layer's headers off a file the static handler serves, which then answers the same whoever asks. Only
+ * this server's own pages read the bundle's files: the phone and desktop apps carry their own copy of the bundle and read
+ * the server's API, which keeps its CORS headers. The layer's `Vary: Origin` split the browser's cache in two. The page
+ * asks for a script with an Origin header and the offline worker's install (public/sw.js) asks for the same file with
+ * none, so neither could use the other's copy and a first visit downloaded most of the bundle twice. Any other Vary stays.
+ */
+export function dropCorsHeaders(headers: Headers): void {
+  for (const name of CORS_ANSWER_HEADERS) headers.delete(name)
+  const vary = (headers.get('Vary') ?? '').split(',').map((name) => name.trim()).filter((name) => name !== '' && name.toLowerCase() !== 'origin')
+  if (vary.length > 0) headers.set('Vary', vary.join(', '))
+  else headers.delete('Vary')
+}

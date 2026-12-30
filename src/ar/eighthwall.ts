@@ -36,7 +36,8 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { ARProvider, BurstFrameListener, HitBurst, HitResult, Pose, RawFrame } from './provider'
 import { collectBurst } from './hit-burst.ts'
-import { isNativeShell } from '../shared/api-base.ts'
+import { isAndroidShell, isNativeShell } from '../shared/api-base.ts'
+import { scanARPlugin } from './native-bridge.ts'
 import { trackingIsUsable, type TrackingStatus } from './tracking-quality.ts'
 import { isUnstableTrackingReason } from './tracking-reasons.ts'
 import {
@@ -455,6 +456,9 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
   private _epochs = new FrameEpochTracker({}, { deferNotify: true })
   /** When the pose in `latestPose` was read, on the engine's frame clock (ms). Null before the first. */
   private _poseAtMs: number | null = null
+  private trackedAt: number | null = null
+
+  getPoseAgeMs() { return this.trackedAt === null ? null : performance.now() - this.trackedAt }
   /** The frame clock (ms) of the last reality frame seen, whatever it carried. Null before the first. */
   private _frameMs: number | null = null
   /**
@@ -632,6 +636,8 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     // camera slower than the page reads a plain turn of 120 degrees a second as a shift.
     this._frameMs = tMs
     const usable = trackingIsUsable(status) && !isUnstableTrackingReason(reason)
+    if (!usable) this.trackedAt = null
+    else if (!repeatFrame) this.trackedAt = performance.now()
     if (!usable) this._clearMap()
     if (!repeatFrame) {
       const shift = this._epochs.observe({ tMs, pose, status, reason })
@@ -919,6 +925,16 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     // SLAM chunk may already be preloaded via data-preload-chunks="slam";
     // calling loadChunk again is a no-op if already loaded.
     await XR8.loadChunk('slam')
+
+    // On Android without ARCore, the WebView can prompt again on the engine's next
+    // camera attempt. Resolve the one permission before registering the pipeline.
+    if (isAndroidShell()) {
+      const plugin = scanARPlugin()
+      if (plugin?.requestPermissions && (await plugin.checkPermissions?.())?.camera !== 'granted') {
+        const answer = await plugin.requestPermissions({ permissions: ['camera'] })
+        if (answer?.camera !== 'granted') throw new Error('Camera permission was not granted, so AR cannot start.')
+      }
+    }
 
     // The unit of every coordinate this session produces is fixed here: after the chunk loads, and before
     // XrController.pipelineModule() is called below and before XR8.run(). It is applied again on every
@@ -1335,6 +1351,9 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     this._feedPoseAtMs = null
     this._clearMap()
     this._hasPointMap = false
+    // A stopped engine has no map. Hit tests asked of it grew the engine's memory until the page froze (Chrome on
+    // Android), so featurePoints() asks nothing until a new session's first pose.
+    this._slamReady = false
     this._engineScale.reset()
     this._disarmCameraPromptRuling()
     // A pending ruling outlives the session it was judging otherwise, and would
@@ -1353,6 +1372,7 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     // instead of being compared with a pose from this session.
     this._epochs.noteSessionEnd()
     this._poseAtMs = null
+    this.trackedAt = null
     this._frameMs = null
     this._poseHeld = false
     this._pageVisibility.reset()

@@ -85,6 +85,32 @@ class KeyframeUploaderTest {
     }
 
     @Test
+    fun savedQuestionsWaitForTheConfirmedHttpsWalkAndExpireOnWithdrawal() {
+        https.server.enqueue(json(201, """{"sessionId":"saved-1"}"""))
+        https.server.enqueue(json(200, """{"ok":true,"index":0}"""))
+        https.server.enqueue(https.finalized("saved-1", 1))
+        val u = newUploader()
+        val client = https.scanClient("/team/").scanAs("first@example.org")
+        assertTrue(u.start(client))
+        val active = awaitState(u, KeyframeUploader.State.ACTIVE)
+        val owner = requireNotNull(u.questionOwner())
+        assertTrue(u.offer(byteArrayOf(1)) { index -> """{"index":$index,"epoch":7}""" })
+        val counts = WalkCounts(emptyList(), true, null)
+        val saved = SavedAsk(owner, "approved", requireNotNull(active.sessionId), 6L, 7, 0, counts)
+        fun ready(status: KeyframeUploader.Status) =
+            saved.sameWalk(owner, "approved", 6L, 7, status, false) && saved.verified(status)
+        assertFalse(ready(active))
+        u.finish()
+        assertEquals(null, u.questionOwner())
+        val confirmed = awaitState(u, KeyframeUploader.State.FINISHED)
+        assertTrue(ready(confirmed))
+        assertEquals(1, confirmed.sent)
+        assertEquals(3, https.server.requestCount)
+        u.withdraw()
+        assertFalse(ready(u.status()))
+    }
+
+    @Test
     fun aPinchedObjectsPictureGoesOnlyToTheActiveWalksServer() {
         holdingServer()
         val u = newUploader()

@@ -108,6 +108,7 @@ export function sceneVolumeDetection(volume: SceneVolume, now: number, sessionId
     worldPos: center,
     worldRot: rotation,
     captureTimestamp: now,
+    foundAt: now,
     origin: 'scene',
     labelSource: 'scene',
     placement: 'scene-volume',

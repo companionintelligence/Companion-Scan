@@ -16,7 +16,8 @@ name: Publish container
 # from main with publish on, or the marketplace keeps serving the previous build.
 #
 # Only a publishing run from main moves :latest; every publishing run also pushes an immutable
-# :sha-<short> so a feature-branch build can be tested without touching it.
+# :sha-<short> so a feature-branch build can be tested without touching it. version_tag (main only) adds
+# :<version> too: release.yml passes the release's version, so the image a release shipped keeps its name.
 
 # >>> ci-local:gated original triggers below, restore with `ci-local restore`
 # on:
@@ -46,6 +47,29 @@ on:
         required: false
         default: false
         type: boolean
+      version_tag:
+        description: Also tag the image with this x.y.z version, from main only (empty adds no version tag)
+        required: false
+        default: ''
+        type: string
+  # release.yml publishes the image with its version through this.
+  workflow_call:
+    inputs:
+      publish:
+        description: Push the multi-arch image to GHCR (off builds and smoke-tests it but pushes nothing)
+        required: false
+        default: false
+        type: boolean
+      rehearse_arm64:
+        description: Also smoke-test on a native ARM runner with publishing disabled
+        required: false
+        default: false
+        type: boolean
+      version_tag:
+        description: Also tag the image with this x.y.z version, from main only (empty adds no version tag)
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -105,6 +129,8 @@ jobs:
       - name: Compute tags
         id: meta
         shell: bash
+        env:
+          VERSION_TAG: ${{ inputs.version_tag }}
         run: |
           set -euo pipefail
           short="$(git rev-parse --short HEAD)"
@@ -121,6 +147,17 @@ jobs:
           fi
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             tags="${tags},${IMAGE_NAME}:${GITHUB_REF_NAME}"
+          fi
+          if [ -n "${VERSION_TAG:-}" ]; then
+            if ! [[ "${VERSION_TAG}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::version_tag \"${VERSION_TAG}\" is not a plain x.y.z version"
+              exit 1
+            fi
+            if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+              tags="${tags},${IMAGE_NAME}:${VERSION_TAG}"
+            else
+              echo "::notice::ref ${GITHUB_REF} is not main, so :${VERSION_TAG} is left out, as :latest is"
+            fi
           fi
           echo "tags=${tags}" >> "$GITHUB_OUTPUT"
 

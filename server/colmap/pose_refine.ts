@@ -29,7 +29,8 @@
  *
  * It never writes `keyframes.jsonl`, `colmap.poses.json` or anything else a reconstruction reads by default. An accepted
  * run writes `pose-refine.poses.json` beside them, and only a trainer asked for it reads that
- * ({@link loadRefinedPoses}). A refused, skipped or failed run leaves no refined poses behind.
+ * ({@link loadRefinedPoses}). A refused solve invalidates the previous answer.
+ * A cancelled or failed retry keeps the previous poses subject to the input fingerprint.
  *
  * ## The lens
  *
@@ -69,7 +70,7 @@ import type {
   PoseRefineThresholds,
   RefinedPoseUse,
 } from '../../src/world/manifests.ts'
-import { readBytes } from '../fs_util.ts'
+import { readBytes, writeWhole } from '../fs_util.ts'
 import { planMatching } from '../register/pair_list.ts'
 import { INLIER_GATE_M } from '../register/scan_match.ts'
 import { chooseSessionEpoch, frameKey, pairImagesFromKeyframes, recordEpoch } from '../register/session_priors.ts'
@@ -88,7 +89,7 @@ import {
 } from '../splat/splat_train_dataset.ts'
 import {
   buildJointPosesJson,
-  type ColmapPoint3D,
+  meanReprojectionError,
   parseCamerasBin,
   parseImagesBin,
   parsePoints3DBin,
@@ -261,6 +262,7 @@ function fullPose(record: KeyframeRecord): CameraPose | null {
   const rotation = record.pose?.rotation
   if (!position || !rotation) return null
   if (![position.x, position.y, position.z, rotation.x, rotation.y, rotation.z, rotation.w].every(finite)) return null
+  if (Math.abs(Math.hypot(rotation.x!, rotation.y!, rotation.z!, rotation.w!) - 1) > 0.001) return null
   const m = poseToMatrix(record.pose!)
   return {
     centre: [m[0]![3]!, m[1]![3]!, m[2]![3]!],
@@ -300,6 +302,9 @@ export function planPoseRefine(
     )
   }
   const inEpoch = posed.filter((record) => recordEpoch(record) === choice.epoch)
+  if (new Set(inEpoch.map(record => record.arRunId ?? null)).size > 1) {
+    return skip('The cameras belong to different tracking runs.', 'Refine each walk separately.')
+  }
   // One record per file: a frame that was sent twice is one photograph, and the last line is the one the file holds.
   const byFile = new Map(inEpoch.map((record) => [record.file!, record]))
   const readable: JointFrame[] = []
@@ -614,7 +619,7 @@ export function evaluateRefinement(input: RefinementInput): RefinementEvaluation
     metrics,
   })
 
-  if (input.pointCount < thresholds.minPoints3D) {
+  if (!Number.isSafeInteger(input.pointCount) || input.pointCount < thresholds.minPoints3D) {
     return refuse('too-few-points', `COLMAP triangulated ${input.pointCount} point(s) from the recorded poses; ${thresholds.minPoints3D} are needed.`)
   }
   if (observed.length < thresholds.minFrames) {
@@ -624,11 +629,10 @@ export function evaluateRefinement(input: RefinementInput): RefinementEvaluation
     )
   }
   const reprojection = input.meanReprojectionPx
-  // Written as "not at most", so a NaN is refused too.
-  if (reprojection === null || !(reprojection <= thresholds.maxMeanReprojectionPx)) {
+  if (!finite(reprojection) || reprojection < 0 || reprojection > thresholds.maxMeanReprojectionPx) {
     return refuse(
       'reprojection-too-high',
-      `The solved points miss the pictures by ${reprojection === null ? 'an unknown amount' : `${reprojection.toPrecision(3)} px`} ` +
+      `The solved points miss the pictures by ${!finite(reprojection) || reprojection < 0 ? 'an unknown amount' : `${reprojection.toPrecision(3)} px`} ` +
         `on average; ${thresholds.maxMeanReprojectionPx} px is the most allowed.`,
     )
   }
@@ -733,6 +737,7 @@ export interface PoseRefineArtifact {
   camera: { fx: number; fy: number; cx: number; cy: number; width: number; height: number } | null
   /** The triangulated cloud in the same frame, beside this file, or null. */
   pointCloud: string | null
+  pointCloudSha256?: string
   frames: Array<{
     file: string
     pose: { position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number; w: number } }
@@ -765,7 +770,8 @@ export async function loadRefinedPoses(sessionDir: string): Promise<LoadedRefine
   } catch {
     return no('the session has no accepted refinement (no readable pose-refine.poses.json)')
   }
-  if (artifact?.schemaVersion !== 1 || artifact.frame !== 'capture' || !Array.isArray(artifact.frames)) {
+  if (artifact?.schemaVersion !== 1 || artifact.tool !== 'colmap' || artifact.sessionId !== basename(sessionDir) ||
+      artifact.frame !== 'capture' || !Array.isArray(artifact.frames)) {
     return no('pose-refine.poses.json is not in a form this server reads')
   }
   let fingerprint: string
@@ -779,9 +785,8 @@ export async function loadRefinedPoses(sessionDir: string): Promise<LoadedRefine
   }
   const poses = new Map<string, number[][]>()
   for (const frame of artifact.frames) {
-    const { position, rotation } = frame?.pose ?? {}
-    if (typeof frame?.file !== 'string' || !position || !rotation) continue
-    if (![position.x, position.y, position.z, rotation.x, rotation.y, rotation.z, rotation.w].every(finite)) continue
+    if (typeof frame?.file !== 'string' || !KEYFRAME_RE.test(frame.file) ||
+        poses.has(frame.file) || !fullPose(frame)) return no('Invalid or duplicate refined frame')
     poses.set(frame.file, poseToMatrix(frame.pose))
   }
   if (poses.size === 0) return no('pose-refine.poses.json holds no usable pose')
@@ -789,13 +794,13 @@ export async function loadRefinedPoses(sessionDir: string): Promise<LoadedRefine
   const cameraOk = camera && [camera.fx, camera.fy, camera.cx, camera.cy, camera.width, camera.height].every((v) => finite(v) && v > 0)
   if (camera && !cameraOk) return no('pose-refine.poses.json holds an unusable lens')
   let seedCloudPath: string | null = null
-  if (artifact.pointCloud === POSE_REFINE_CLOUD_FILE) {
+  if (artifact.pointCloud === POSE_REFINE_CLOUD_FILE && artifact.pointCloudSha256) {
     try {
-      await fs.stat(`${sessionDir}/${POSE_REFINE_CLOUD_FILE}`)
-      seedCloudPath = `${sessionDir}/${POSE_REFINE_CLOUD_FILE}`
+      const path = `${sessionDir}/${POSE_REFINE_CLOUD_FILE}`
+      if (await sha256Hex(await readBytes(path)) === artifact.pointCloudSha256) seedCloudPath = path
     } catch { /* no cloud: the trainer starts without a seed */ }
   }
-  return { ok: true, set: { poses, camera: camera ?? null, seedCloudPath } }
+  return { ok: true, set: { poses, camera: camera ?? null, seedCloudPath, seedSha256: artifact.pointCloudSha256 } }
 }
 
 /** What a training manifest records of a request for refined poses. */
@@ -852,13 +857,6 @@ async function removeOutputs(sessionDir: string): Promise<void> {
   await fs.rm(`${sessionDir}/${POSE_REFINE_CLOUD_FILE}`, { force: true })
 }
 
-/** Write through a temporary name, so a trainer reading beside this never sees half a file. */
-async function writeWhole(path: string, data: string | Uint8Array): Promise<void> {
-  const tmp = `${path}.${crypto.randomUUID()}.tmp`
-  await fs.writeFile(tmp, data)
-  await fs.rename(tmp, path)
-}
-
 export async function runPoseRefine(opts: PoseRefineRunOptions): Promise<PoseRefineResult> {
   const params = resolveParams({
     sessionDir: opts.sessionDir,
@@ -902,6 +900,7 @@ export async function runPoseRefine(opts: PoseRefineRunOptions): Promise<PoseRef
   const spelled = spellParams(params, colmapOptions.spelling)
 
   try {
+    opts.signal?.throwIfAborted()
     const records = await readKeyframes(sessionDir)
     const sizes = new Map<string, { width: number; height: number }>()
     for (const file of new Set(records.map((record) => record.file))) {
@@ -945,9 +944,6 @@ export async function runPoseRefine(opts: PoseRefineRunOptions): Promise<PoseRef
       }, 0)
     }
     base.matching = { pairCount: pairing.pairs.length }
-
-    // From here the answer is being computed again, so an earlier one goes: it must not outlive a run that refuses.
-    await removeOutputs(sessionDir)
 
     const work = `${sessionDir}/${POSE_REFINE_WORK_DIR}`
     await fs.rm(work, { recursive: true, force: true })
@@ -1004,8 +1000,15 @@ export async function runPoseRefine(opts: PoseRefineRunOptions): Promise<PoseRef
       }
 
       const images = parseImagesBin(await readBytes(`${model}/images.bin`))
-      const points: ColmapPoint3D[] = parsePoints3DBin(await readBytes(`${model}/points3D.bin`))
-      const camera = parseCamerasBin(await readBytes(`${model}/cameras.bin`))[0]
+      const points = parsePoints3DBin(await readBytes(`${model}/points3D.bin`))
+      const cameras = parseCamerasBin(await readBytes(`${model}/cameras.bin`), true)
+      const camera = cameras[0]
+      if (cameras.length !== 1 || !camera || camera.width !== plan.frames[0]!.width ||
+          camera.height !== plan.frames[0]!.height || images.some(image =>
+            image.cameraId !== camera.cameraId || !image.name.startsWith(`${folder}/`) ||
+            !plan.poses.has(image.name.slice(folder.length + 1)))) {
+        throw Error('The adjusted cameras do not match the offered keyframes')
+      }
       // The audited reader of a COLMAP pose: world-to-camera OpenCV in, camera-to-world OpenGL out.
       const cameraToWorld = buildJointPosesJson(images, {}).frames
       const solved = new Map<string, SolvedCameraPose>()
@@ -1026,11 +1029,13 @@ export async function runPoseRefine(opts: PoseRefineRunOptions): Promise<PoseRef
         recorded: plan.poses,
         solved,
         pointCount: points.length,
-        meanReprojectionPx: points.length > 0 ? points.reduce((sum, point) => sum + point.error, 0) / points.length : null,
+        meanReprojectionPx: meanReprojectionError(points),
         lens,
         thresholds,
       })
+      opts.signal?.throwIfAborted()
       if (!evaluation.accepted) {
+        await removeOutputs(sessionDir)
         return await finish({
           status: 'ok',
           decision: 'refused',
@@ -1043,6 +1048,11 @@ export async function runPoseRefine(opts: PoseRefineRunOptions): Promise<PoseRef
       }
 
       const { captureFromSolver } = evaluation
+      if (await poseRefineInputFingerprint(sessionDir) !== inputFingerprint) {
+        throw Error('Keyframes changed during pose refinement')
+      }
+      opts.signal?.throwIfAborted()
+      const cloud = pointsToPly(points.map((point) => ({ ...point, xyz: applySim3(captureFromSolver, point.xyz) })))
       const artifact: PoseRefineArtifact = {
         schemaVersion: 1,
         tool: 'colmap',
@@ -1056,6 +1066,7 @@ export async function runPoseRefine(opts: PoseRefineRunOptions): Promise<PoseRef
           ? { fx: camera.fx, fy: camera.fy, cx: camera.cx, cy: camera.cy, width: camera.width, height: camera.height }
           : null,
         pointCloud: POSE_REFINE_CLOUD_FILE,
+        pointCloudSha256: await sha256Hex(cloud),
         frames: [...evaluation.refined].map(([file, frame]) => {
           const [w, x, y, z] = rotationToQuat(frame.rotation)
           return {
@@ -1066,10 +1077,8 @@ export async function runPoseRefine(opts: PoseRefineRunOptions): Promise<PoseRef
           }
         }),
       }
-      await writeWhole(
-        `${sessionDir}/${POSE_REFINE_CLOUD_FILE}`,
-        pointsToPly(points.map((point) => ({ ...point, xyz: applySim3(captureFromSolver, point.xyz) }))),
-      )
+      await writeWhole(`${sessionDir}/${POSE_REFINE_CLOUD_FILE}`, cloud)
+      opts.signal?.throwIfAborted()
       const posesPath = `${sessionDir}/${POSE_REFINE_POSES_FILE}`
       await writeWhole(posesPath, JSON.stringify(artifact, null, 2))
       return await finish({
@@ -1085,7 +1094,6 @@ export async function runPoseRefine(opts: PoseRefineRunOptions): Promise<PoseRef
       await fs.rm(work, { recursive: true, force: true })
     }
   } catch (e) {
-    await removeOutputs(sessionDir).catch(() => {})
     return await finish({ error: e instanceof Error ? e.message : String(e) }, 2)
   }
 }

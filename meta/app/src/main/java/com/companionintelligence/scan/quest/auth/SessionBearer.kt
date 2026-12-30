@@ -1,11 +1,17 @@
 package com.companionintelligence.scan.quest.auth
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
+import java.io.IOException
 import java.security.MessageDigest
+
+/** A walk that began signed in must never fall back to an anonymous upload. */
+internal class ScanSignInRequired : IOException("The scan's sign-in is unavailable.")
 
 /**
  * The Companion Account sign-in that goes with each request to a Scan server, as `Authorization: Bearer <token>`: the
@@ -16,23 +22,24 @@ import java.security.MessageDigest
  * 2. Otherwise the CI Portal's access token ([portal], PortalSignIn), on requests to the Scan server the Portal found for
  *    the account, and to no other origin. The token is addressed to the appliance the person picked when approving (its
  *    Memory and its Scan server share it), and a Memory accepts it, so it must not reach a server the person typed in:
- *    that server could replay it against the Memory. A 401 renews it once and sends the request again; a second 401 means
- *    the server does not take Portal tokens (an older server, or one that knows no appliance: neither on a Companion Hub
- *    nor paired with the account), so that origin is noted as refusing them for the rest of the run and the account page
- *    offers the browser sign-in for it.
+ *    that server could replay it against the Memory. PortalSignIn sends it with the GET /health that finds the server,
+ *    too. A 401 renews it once and sends the request again; a second 401 means the server does not take Portal tokens (an
+ *    older server, or one that knows no appliance: neither on a Companion Hub nor paired with the account), so that origin
+ *    is noted as refusing them for the rest of the run and the account page offers the browser sign-in for it. A 401 that
+ *    a route gives everyone, because the server's sign-in is off ([signInOff]), refuses no token, so it does neither: with
+ *    a Companion Hub's login in front, a scan sent without the token from then on would not be saved.
  *
- * A request to any other origin never gets a token: the splat viewer also fetches https:// URLs on other hosts. A request
- * that sets its own Authorization keeps it.
+ * A request to any other origin never gets a token: the splat viewer also fetches https:// URLs on other hosts. An untagged
+ * request that sets its own Authorization keeps it. Only this interceptor may authenticate a tagged request.
  *
  * A scan's own requests (its session's open, frames and finalize) carry the server and the sign-in its consent was given
  * for ([SentAs], ScanStarts): they get a sign-in only on that server's origin, and only the one that signs that account in,
  * as sentAs in ImmersiveActivity names it (the browser sign-in's email for its server, else the Companion Account's), or,
- * for a sign-in that named no one, that same sign-in ([unnamed], [PortalBearer.unnamed]). Another sign-in that arrives
- * during the scan, named or not, sends them with none, and so does any sign-in for a scan begun signed out: the server may
- * then refuse them (401), but they never go as an account the person did not consent to send the scan as.
+ * for a sign-in that named no one, that same sign-in ([unnamed], [PortalBearer.unnamed]). A request that loses its
+ * signed-in owner stops here, before its body leaves the headset. A scan begun signed out remains anonymous.
  *
  * A token no header can carry ([sendable]) is never sent: the sign-ins refuse one where it arrives and AppSettings drops a
- * kept one, so only a store that skipped both could hand one over, and its request then goes with none.
+ * kept one, so only a store that skipped both could hand one over, and the same rule applies there.
  *
  * An application interceptor, so it sees each call once, before redirects; OkHttp drops the Authorization header on a
  * redirect to another host, and the client follows no redirect that changes scheme (ScanServerClient).
@@ -57,7 +64,7 @@ class SessionBearer(private val store: SignInStore, private val portal: PortalBe
 
         fun renewAfterUnauthorized(refused: String): Boolean
 
-        /** Who the token signs in, as consent names an account (the email, else the name); null when signed out or unnamed. */
+        /** Who the token signs in, as consent names an account (the email); null when signed out or unnamed. */
         fun account(): String?
 
         /**
@@ -69,10 +76,16 @@ class SessionBearer(private val store: SignInStore, private val portal: PortalBe
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        if (request.header("Authorization") != null) return chain.proceed(request)
         val pin = request.tag(SentAs::class.java)
-        if (pin != null && !sameOrigin(request.url, pin.server)) return chain.proceed(request)
+        if (request.header("Authorization") != null) {
+            if (pin != null) throw ScanSignInRequired()
+            return chain.proceed(request)
+        }
+        if (pin != null && !sameOrigin(request.url, pin.server)) throw ScanSignInRequired()
         val session = store.session?.takeIf { sendable(it.token) }
+        // A guest recovery cannot cross into a signed-in session, even on the same server.
+        if (pin?.guest != null && (session != null || portal?.foundScanServer() != null ||
+                portal?.account() != null || portal?.unnamed() != null)) throw ScanSignInRequired()
         // The browser sign-in comes first for its server, unless the scan was given for another sign-in.
         if (session != null && sameOrigin(request.url, session.server) && (pin == null || pin.allows(session.email, unnamed(session)))) {
             return withSession(chain, request, session)
@@ -91,20 +104,30 @@ class SessionBearer(private val store: SignInStore, private val portal: PortalBe
     }
 
     private fun withPortalToken(chain: Interceptor.Chain, request: Request, pin: SentAs?): Response {
-        val portal = portal ?: return chain.proceed(request)
-        val found = portal.foundScanServer() ?: return chain.proceed(request)
-        if (!sameOrigin(request.url, found) || portal.refuses(found)) return chain.proceed(request)
-        if (pin != null && !pin.allows(portal.account(), portal.unnamed())) return chain.proceed(request)
-        val token = portal.accessToken()?.takeIf(::sendable) ?: return chain.proceed(request)
+        fun withoutToken(): Response {
+            if (pin?.account != null || pin?.unnamed != null) throw ScanSignInRequired()
+            return chain.proceed(request)
+        }
+        val portal = portal ?: return withoutToken()
+        val found = portal.foundScanServer() ?: return withoutToken()
+        fun stillAllowed(): Boolean = portal.foundScanServer() == found && !portal.refuses(found) &&
+            (pin == null || pin.allows(portal.account(), portal.unnamed()))
+
+        if (!sameOrigin(request.url, found) || !stillAllowed()) return withoutToken()
+        // Both token lookup and a 401 refresh may wait for I/O. The owner or destination can change during either.
+        val token = portal.accessToken()?.takeIf(::sendable) ?: return withoutToken()
+        if (!stillAllowed()) return withoutToken()
         val response = chain.proceed(request.bearer(token))
-        if (response.code != 401) return response
+        if (response.code != 401 || signInOff(response)) return response
         // Renewed (or another token by now): sent once more. Not renewed: the Portal could not be reached or ended the
         // sign-in, which says nothing about this server, so it is not marked.
-        if (!portal.renewAfterUnauthorized(token)) return response
+        if (!portal.renewAfterUnauthorized(token) || !stillAllowed()) return response
         val fresh = portal.accessToken()?.takeIf(::sendable) ?: return response
+        if (!stillAllowed()) return response
         response.close()
         val again = chain.proceed(request.bearer(fresh))
-        if (again.code == 401) portal.markRefused(found)
+        // The route's own answer may come only now, when a login in front of the server refused the first token.
+        if (again.code == 401 && !signInOff(again)) portal.markRefused(found)
         return again
     }
 
@@ -126,6 +149,20 @@ class SessionBearer(private val store: SignInStore, private val portal: PortalBe
         fun sendable(token: String?): Boolean = !token.isNullOrEmpty() && token.all { it in '!'..'~' }
 
         /**
+         * True when [response] is the 401 a room code gets from a server with sign-in off, whatever token came with it:
+         * `code: "sign-in"` (server/capture_rooms.ts). With sign-in on, the session guard in front of that route refuses a
+         * token first, as `needs-session` (server/portal_auth.ts), and a Companion Hub's login sends no body. Read ahead,
+         * so the caller can still read the body.
+         */
+        internal fun signInOff(response: Response): Boolean = response.code == 401 &&
+            PortalSignIn.text(
+                runCatching { Json.parseToJsonElement(response.peekBody(REFUSAL_BYTES).string()) }.getOrNull() as? JsonObject,
+                "code",
+            ) == "sign-in"
+
+        private const val REFUSAL_BYTES = 4_096L
+
+        /**
          * Which browser sign-in [session] is when it names no one, for [SentAs.unnamed]: the first eight bytes of its
          * token's SHA-256 in hex, never the token, the same for the session's life and another for the next sign-in's;
          * null when it names someone.
@@ -141,11 +178,22 @@ class SessionBearer(private val store: SignInStore, private val portal: PortalBe
 /**
  * The server and the sign-in a scan's consent was given for (ScanStarts.Grant), on each of the scan's requests as their
  * tag: SessionBearer sends them with a sign-in only to that server's origin, and only the same sign-in. [account] names
- * whom the sign-in signs in, when it names someone (an email, else a name); [unnamed] says which sign-in it was when it
+ * whom the sign-in signs in, when it names someone (an email); [unnamed] says which sign-in it was when it
  * named no one (SessionBearer.unnamed, PortalBearer.unnamed), never its token. A scan begun with no sign-in for the server
  * has neither, so no sign-in ever goes with it; one begun with a sign-in that named no one goes with that one only.
  */
-data class SentAs(val server: String, val account: String?, val unnamed: String? = null) {
+data class SentAs(
+    val server: String,
+    val account: String?,
+    val unnamed: String? = null,
+    val guest: GuestKey? = null,
+) {
+    init { require(guest == null || (guest.server == server && account == null && unnamed == null)) }
+    internal val recoverable get() = guest != null || !account.isNullOrBlank() || !unnamed.isNullOrBlank()
+
+    /** Keep approvals for an unidentified sign-in separate from public scans and from each other. */
+    internal val consentAccount: String? get() = guest?.let { "guest:" + it.id } ?: account ?: unnamed?.let { "session:$it" }
+
     /** True when a sign-in that names [account], or that names no one and is [unnamed], is the one the scan was given for. */
     fun allows(account: String?, unnamed: String?): Boolean = when {
         this.account != null -> account == this.account

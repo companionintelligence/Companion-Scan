@@ -131,6 +131,29 @@ class Replay(unittest.TestCase):
         sky[:, 160:] = 0
         self.assertIsNone(depth.next_view(sky, k, z)['suggestion'])
 
+    def test_paired_fallback_crosses_a_gap_only_with_two_sided_support(self):
+        z = np.ones((240, 320), dtype=np.float32)
+        z[:, 160:] = 2.
+        masked = z.copy()
+        masked[:, 146:174] = 0
+        self.assertIsNone(depth.next_view(masked, pose.st.camera(self.rows[0])[0], z)['suggestion'])
+        saved = z.copy()
+        for source, reference, side in ((masked, z, 'right'), (masked[:, ::-1], z[:, ::-1], 'left')):
+            offer = depth.wider_hint(source, reference)
+            self.assertEqual(offer['side'], side)
+            self.assertTrue(offer['requiresNewPhoto'])
+            self.assertFalse(offer['measured'])
+        np.testing.assert_array_equal(z, saved)
+        ramp = np.tile(np.linspace(1, 4, 320), (240, 1))
+        isolated = np.zeros_like(z)
+        isolated[120] = z[120]
+        for candidate, stereo in ((masked, z[:, ::-1]), (masked, isolated), (ramp, ramp),
+                                  (masked, np.zeros_like(z)), (masked, np.ones_like(z)),
+                                  (masked, np.full_like(z, np.nan))):
+            self.assertIsNone(depth.wider_hint(candidate, stereo))
+        with self.assertRaisesRegex(ValueError, 'registered'):
+            depth.wider_hint(masked, z[:-1])
+
     def test_depth_validity_and_lens(self):
         z = np.array([[1., np.inf, -1, np.nan, 5, 40]])
         ok = np.array([[True, True, True, True, False, True]])
@@ -140,6 +163,54 @@ class Replay(unittest.TestCase):
         self.assertGreater(depth.field_of_view(self.lens), 60)
         with self.assertRaises(ValueError):
             depth.field_of_view(dict(self.lens, cx=110))
+
+    def test_shadow_ranking_favours_visible_gaps_without_changing_support(self):
+        rows = [self.rows[i] for i in (4, 5, 6)]
+        z = np.full((240, 320), 2., np.float32)
+        stereo = z.copy()
+        stereo[:, 2:24] = 0
+        before = stereo.copy()
+        candidates = depth.rank_views(rows, {5: z}, {5: stereo}, [[4, 5, 6]])
+        self.assertEqual([c['side'] for c in candidates], ['left'])
+        choice = candidates[0]
+        self.assertAlmostEqual(choice['baselineM'], .1)
+        self.assertGreater(choice['expectedVisibleFraction'], 0)
+        self.assertTrue(choice['requiresNewPhoto'])
+        self.assertFalse(choice['measured'])
+        np.testing.assert_array_equal(stereo, before)
+        self.assertEqual(depth.rank_views(rows, {5: z}, {5: z}, [[4, 5, 6]]), [])
+
+    def test_shadow_ranking_abstains_without_independent_support(self):
+        rows = [self.rows[i] for i in (4, 5, 6)]
+        z = np.full((240, 320), 2., np.float32)
+        stereo = z.copy()
+        stereo[:, 2:24] = 0
+        for prior in ({}, {5: np.zeros_like(z)}, {5: stereo * .1}):
+            self.assertEqual(depth.rank_views(rows, {5: z}, prior, [[4, 5, 6]]), [])
+        # The proposed left pose has already been used in another sweep.
+        seen = dict(self.rows[1], pose=dict(self.rows[1]['pose'], position=dict(x=.3, y=1, z=0)))
+        self.assertEqual(depth.rank_views(rows+[seen], {5: z}, {5: stereo}, [[4, 5, 6]]), [])
+        rows[0]['pose']['position']['x'] = .5
+        self.assertEqual(depth.rank_views(rows, {5: z}, {5: stereo}, [[4, 5, 6]]), [])
+
+    def test_shadow_ranking_z_buffers_foreground_and_rejects_tracking_reset(self):
+        rows = [self.rows[i] for i in (4, 5, 6)]
+        z = np.full((240, 320), 2.04, np.float32)
+        z[:, :160] = 1.02
+        stereo = z.copy()
+        # Left camera moves the foreground 50 px right and the gap only 25.
+        # Only the right camera could see the far gap in this projection.
+        stereo[:, 162:180] = 0
+        def rank():
+            return depth.rank_views(rows, {5: z}, {5: stereo}, [[4, 5, 6]])
+        self.assertEqual([v['side'] for v in rank()], ['right'])
+        stereo[:, 5:15] = 0
+        ranked = rank()
+        self.assertEqual([v['side'] for v in ranked], ['right', 'left'])
+        self.assertGreater(ranked[0]['expectedVisibleFraction'], ranked[1]['expectedVisibleFraction'])
+        rows[0]['epoch'] += 1
+        with self.assertRaisesRegex(ValueError, 'tracking frame'):
+            rank()
 
     def test_pin_and_exclude_conditioning(self):
         for name in depth.CHECKPOINTS:

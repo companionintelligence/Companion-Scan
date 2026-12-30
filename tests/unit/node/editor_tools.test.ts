@@ -10,14 +10,17 @@ import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { makeRows } from '../../../src/project/room-model.ts'
 import { innerBackStack } from '../../../src/ui/fp/back-stack.ts'
+import { h } from '../../../src/ui/fp/dom.ts'
+import { openPage } from '../../../src/ui/fp/page.ts'
 import { colourByHeight } from '../../../src/viewer/dot-colour.ts'
-import { jobLines, jobsHeadline, madeFor } from '../../../src/viewer/jobs-line.ts'
+import { jobLines, jobsHeadline, madeFor, mountJobsLine, type JobLine, type JobScan } from '../../../src/viewer/jobs-line.ts'
 import { createPlanView, PLAN_CUT_M, stripGeometry, type PlanScan } from '../../../src/viewer/plan-view.ts'
 import type { MeasureView } from '../../../src/viewer/room-view.ts'
 import { lookAcross, MORE_SWITCHES, notBuilt, SHOW_SWITCHES, tooBigToShow, whyNotShown, type LayerFacts } from '../../../src/viewer/show-menu.ts'
-import { measureSays, notAnswering, pressed } from '../../../src/viewer/tool-strips.ts'
+import { asksForSignIn, measureSays, mountToolStrips, notAnswering, pressed, type StripsHost } from '../../../src/viewer/tool-strips.ts'
 import { aimRay } from '../../../src/viewer/view-ray.ts'
 import type { LayerType, WorldJob } from '../../../src/world/types.ts'
+import { asDocument, fake, FakeDocument } from '../../support/fake-dom.ts'
 
 const NOW = Date.parse('2026-12-17T12:00:00Z')
 
@@ -77,8 +80,13 @@ test('Show: a look that is being built, didn\'t build or is too big says so', ()
 const job = (over: Partial<WorldJob>): WorldJob => ({
   jobId: 'job-1', worldId: 'w', scanId: 'kitchen', type: 'lingbot-map-reconstruct', status: 'queued', createdAt: '2026-12-17T11:00:00Z', ...over,
 } as WorldJob)
-const ROOMS: Record<string, string> = { kitchen: 'Kitchen', stairs: 'Stairs' }
-const lines = (jobs: WorldJob[]) => jobLines(jobs, (id) => ROOMS[id] ?? null, 'desk', NOW)
+/** Each scan's room. Hall's came from a video. */
+const SCANS: Record<string, JobScan> = {
+  kitchen: { roomId: 'kitchen', room: 'Kitchen', fromPictures: false },
+  stairs: { roomId: 'stairs', room: 'Stairs', fromPictures: false },
+  hall: { roomId: 'hall', room: 'Hall', fromPictures: true },
+}
+const lines = (jobs: WorldJob[], scans: Record<string, JobScan> = SCANS) => jobLines(jobs, (id) => scans[id] ?? null, 'desk', NOW)
 
 test('a made thing is named after its room', () => {
   assert.equal(madeFor('Kitchen', 'model'), 'Kitchen\'s 3D model')
@@ -130,6 +138,79 @@ test('jobs: a job of no scan here, one that makes nothing a person sees and a sk
   ]), [])
 })
 
+/** What preflightWorldJob in server/main.ts fails a 3D model with when the walk sent no photos. */
+const NO_PHOTOS = 'lingbot-map-reconstruct requires RGB keyframe observations, and the server has none for this scan. Scan it again with Camera frames turned on.'
+
+test('jobs: too few or unclear photos get Scan again from a walk or a video and any other failure gets Try again', () => {
+  const rows = lines([
+    job({ jobId: 'kitchen', status: 'failed', error: NO_PHOTOS }),
+    job({ jobId: 'hall', scanId: 'hall', status: 'failed', error: NO_PHOTOS }),
+    job({ jobId: 'hall-splat', scanId: 'hall', type: 'splat-train', status: 'failed', error: 'Aim for 10 clear views. Slow down and steady the phone at each angle.' }),
+    job({ jobId: 'stairs', scanId: 'stairs', status: 'failed', error: 'boom' }),
+  ])
+  const said = Object.fromEntries(rows.map(({ id, sub, scanAgain }) => [id, [sub, scanAgain]]))
+  assert.deepEqual(said, {
+    kitchen: ['desk couldn\'t build the 3D model. The walk sent too few photos for 3D. Scan the room again with Photos for 3D on.', true],
+    hall: ['desk couldn\'t build the 3D model. Too few photos were usable for 3D. Scan the room again.', true],
+    'hall-splat': ['desk couldn\'t build the photo-real 3D. Too few photos were clear. Use even light and pause briefly at each angle.', true],
+    stairs: ['desk couldn\'t build the 3D model.', false],
+  })
+})
+
+test('jobs: a later scan of the same room that builds takes the failure off the list while the old scan still says it', () => {
+  const old = job({ jobId: 'old', status: 'failed', error: NO_PHOTOS, createdAt: '2026-12-17T09:00:00Z' })
+  const again = (over: Partial<WorldJob>, room: JobScan = SCANS['kitchen']!) =>
+    lines([old, job({ jobId: 'new', scanId: 'again', createdAt: '2026-12-17T10:00:00Z', ...over })], { ...SCANS, again: room })
+  const said = (rows: JobLine[]) => rows.map(({ id, state }) => `${id} ${state}`)
+  assert.deepEqual(said(again({ status: 'completed' })), ['new ready'])
+  assert.equal(jobsHeadline(again({ status: 'completed' })), null)
+  assert.deepEqual(said(again({ status: 'processing' })), ['new building'])
+  assert.deepEqual(said(again({ status: 'failed', error: 'boom' })), ['new failed', 'old failed'], 'a later try that failed too')
+  assert.deepEqual(said(again({ status: 'completed', createdAt: '2026-12-17T08:00:00Z' })), ['old failed', 'new ready'], 'made before it failed')
+  assert.deepEqual(said(again({ type: 'floor-plan', status: 'completed' })), ['old failed', 'new ready'], 'something else made in the room')
+  assert.deepEqual(said(again({ status: 'completed' }, { roomId: 'kitchen-2', room: 'Kitchen', fromPictures: false })), ['old failed', 'new ready'], 'another room of the same name')
+  const loose = { kitchen: { roomId: null, room: 'Kitchen scan', fromPictures: false }, again: { roomId: null, room: 'Kitchen scan', fromPictures: false } }
+  assert.deepEqual(said(lines([old, job({ jobId: 'new', scanId: 'again', status: 'completed', createdAt: '2026-12-17T10:00:00Z' })], loose)), ['old failed', 'new ready'], 'two scans in no room')
+  // The old scan's own panel.
+  const jobs = [old, job({ jobId: 'new', scanId: 'again', status: 'completed', createdAt: '2026-12-17T10:00:00Z' })]
+  const stages = { things: true, models: true, floorPlans: true, photoReal: true, deeper: true, deeperJob: null, tripods: false }
+  const scan = { scanId: 'kitchen', filename: 'kitchen.glb', capturedAt: null, things: null, upload: null, built: true }
+  assert.equal(makeRows(stages, jobs, scan, false).find((row) => row.kind === 'model')!.state, 'failed')
+})
+
+test('jobs: the list\'s Scan again opens a new walk and closes the list while Try again builds from the same photos', () => {
+  const doc = new FakeDocument()
+  const menu = doc.createElement('details')
+  menu.id = 'jobs-menu'
+  const summary = doc.createElement('summary')
+  summary.id = 'toolbar-jobs'
+  const list = doc.createElement('div')
+  list.id = 'jobs-list'
+  menu.append(summary, list)
+  doc.body.append(menu)
+  const jobs = [job({ jobId: 'kitchen', status: 'failed', error: NO_PHOTOS }), job({ jobId: 'stairs', scanId: 'stairs', status: 'failed', error: 'boom' })]
+  const asked: string[] = []
+  const draw = mountJobsLine({
+    lines: () => lines(jobs),
+    serverName: () => 'desk',
+    canEdit: () => true,
+    again: (line: JobLine) => { asked.push(`again ${line.id}`) },
+    scanAgain: (line: JobLine) => { asked.push(`scan ${line.id}`) },
+    open: () => {},
+  }, asDocument(doc))
+  draw()
+  menu.setAttribute('open', '')
+  const buttons = list.querySelectorAll('.ed-btn')
+  assert.deepEqual(buttons.map((button) => [button.textContent, button.getAttribute('aria-label')]), [
+    ['Scan again', 'Scan again, Kitchen\'s 3D model'],
+    ['Try again', 'Try again, Stairs\' 3D model'],
+  ])
+  buttons[1]!.click()
+  assert.deepEqual([asked, menu.open], [['again stairs'], true], 'Try again queues it again where the list stays open')
+  buttons[0]!.click()
+  assert.deepEqual([asked, menu.open], [['again stairs', 'scan kitchen'], false])
+})
+
 test('the top bar names what is being made, else what did not build, else nothing', () => {
   assert.deepEqual(jobsHeadline(lines([job({ status: 'processing' })])), { words: 'Building Kitchen\'s 3D model', busy: true })
   assert.deepEqual(jobsHeadline(lines([job({ status: 'failed' })])), { words: 'Kitchen\'s 3D model didn\'t build', busy: false })
@@ -159,6 +240,31 @@ test('measuring: the strip says the next step, what was measured or that the pre
 
 test('a server that does not answer is named, with what still works', () => {
   assert.equal(notAnswering('desk'), 'desk isn\'t answering. What you change is saved when it\'s back, so keep this page open.')
+})
+
+test('a server that asks for a sign-in says so, and its button signs in', () => {
+  assert.equal(asksForSignIn('desk'), 'desk asks you to sign in again. What you change isn\'t saved until you do, so keep this page open.')
+  const doc = new FakeDocument()
+  for (const id of ['measure-strip', 'measure-numbers', 'strip-trouble', 'strip-trouble-say', 'strip-again', 'strip-live-ok', 'strip-add-say', 'strip-add-cancel',
+    'measure-distance', 'measure-area', 'measure-close', 'measure-undo', 'measure-clear', 'measure-done']) {
+    const element = doc.createElement('button')
+    element.id = id
+    doc.body.append(element)
+  }
+  const pressedNow: string[] = []
+  const host = { touch: false, serverName: () => 'desk', again: () => pressedNow.push('again'), signIn: () => pressedNow.push('sign in') }
+  const strips = mountToolStrips(host as unknown as StripsHost, asDocument(doc))
+  const strip = doc.getElementById('strip-trouble') as unknown as HTMLElement
+  const say = doc.getElementById('strip-trouble-say')!
+  const button = doc.getElementById('strip-again')!
+  for (const [why, words, label] of [['sign-in', asksForSignIn('desk'), 'Sign in'], ['away', notAnswering('desk'), 'Try again']] as const) {
+    strips.trouble(why)
+    assert.deepEqual([strip.hidden, say.textContent, button.textContent], [false, words, label])
+    button.click()
+  }
+  assert.deepEqual(pressedNow, ['sign in', 'again'])
+  strips.trouble(null)
+  assert.deepEqual([strip.hidden, say.textContent], [true, ''])
 })
 
 // ─── Plan ────────────────────────────────────────────────────────────────────
@@ -265,6 +371,34 @@ test('dots with no colours of their own lose the ones by height', () => {
 
 // ─── Share's own way back ────────────────────────────────────────────────────
 
+// A Place switch clears Share's sheets (viewer.ts, loadWorldProject). Share for the Place left must not open over the next.
+test('Ask an AI over the editor opens Share again for its Back, and not when the editor clears Share\'s sheets', async (t) => {
+  const { openAskPage } = await import('../../../src/ui/fp/ask-ai.ts')
+  // Agent access is on (a JSON-RPC answer from /api/mcp) and sign-in is off. Everything else is the host's.
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL) => String(input).endsWith('/api/mcp')
+    ? Response.json({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'No session' } }, { status: 400 })
+    : Response.json({ enabled: false }))
+  const fakeDoc = new FakeDocument()
+  const stack = innerBackStack(fakeDoc.body as unknown as HTMLElement)
+  let shares = 0
+  const open = () => openAskPage(asDocument(fakeDoc), {
+    projectId: 'p-home', placeName: 'Home', serverName: 'scan', serverUrl: 'https://scan.example/', scanId: null, canEdit: true,
+    token: '', signIn: () => {},
+    request: async (_method, path) => path.endsWith('/share') ? Response.json({ role: 'owner', links: {} }) : Response.json({ members: [] }),
+  }, { onBack: () => { shares += 1 } }, stack)
+
+  const barBack = open()
+  fakeDoc.getElementById('ask-page')!.querySelector('.fp-bar-btn.is-back')!.click()
+  assert.deepEqual([barBack.open, shares], [false, 1], 'the bar\'s Back')
+  const stackBack = open()
+  stack.back()
+  assert.deepEqual([stackBack.open, shares], [false, 2], 'Back through the stack, as Android\'s')
+  const cleared = open()
+  await stack.clear()
+  assert.deepEqual([cleared.open, shares, stack.depth], [false, 2, 0], 'cleared: nothing opens in its place')
+  for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve))
+})
+
 test('sheets in a part of a page close one at a time and leave the browser\'s Back alone', async () => {
   const root = {} as HTMLElement
   const stack = innerBackStack(root)
@@ -279,4 +413,58 @@ test('sheets in a part of a page close one at a time and leave the browser\'s Ba
   assert.deepEqual([closed, stack.depth], [['code', 'links'], 1])
   await stack.clear()
   assert.deepEqual([closed, stack.depth], [['code', 'links', 'share'], 0])
+})
+
+test('a page Share opens there, as Ask an AI in the apps, goes in that part and has the rest of the editor behind it', () => {
+  // The editor's layout: Share's part (#desk-sheets, .page-scan) beside the bar in #app, and the panel beside #app.
+  const fakeDoc = new FakeDocument()
+  const doc = asDocument(fakeDoc)
+  const app = fakeDoc.createElement('div')
+  const bar = fakeDoc.createElement('header')
+  const part = fakeDoc.createElement('div')
+  const panel = fakeDoc.createElement('aside')
+  app.append(bar)
+  app.append(part)
+  fakeDoc.body.append(app)
+  fakeDoc.body.append(panel)
+
+  const heading = h(doc, 'h1', '', {}, ['Ask an AI about Home'])
+  const page = openPage(doc, { heading, body: [heading], back: { label: 'Share' } }, innerBackStack(part as unknown as HTMLElement))
+  assert.equal(fake(page.element).parentElement, part, 'drawn in the part, under its .page-scan')
+  assert.deepEqual([bar, panel].map((one) => one.hasAttribute('inert')), [true, true], 'the bar and the panel are behind it')
+  assert.deepEqual([app, part].map((one) => one.hasAttribute('inert')), [false, false], 'what holds the page is not')
+  page.close()
+  assert.equal(fake(page.element).isConnected, false)
+  assert.deepEqual([bar, panel].map((one) => one.hasAttribute('inert')), [false, false])
+})
+
+test('Ask an AI opened on a world by its name goes by the world\'s own Place for a private key, as the server does', async (t) => {
+  const { openAskPage } = await import('../../../src/ui/fp/ask-ai.ts')
+  // Agent access is on (a JSON-RPC answer from /api/mcp) and sign-in is off. Everything else is the host's.
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL) => String(input).endsWith('/api/mcp')
+    ? Response.json({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'No session' } }, { status: 400 })
+    : Response.json({ enabled: false }))
+  const named = 'Move the scan to a named Place before making a private key.'
+  const shown = async (projectId: string | null | undefined): Promise<{ steps: boolean, text: string }> => {
+    const fakeDoc = new FakeDocument()
+    const doc = asDocument(fakeDoc)
+    const world = { members: [], ...(projectId === undefined ? {} : { projectId }) }
+    const page = openAskPage(doc, {
+      // The editor on `?world=loose`: no Place in its address.
+      projectId: '', world: 'loose', placeName: 'Loose', serverName: 'scan', serverUrl: 'https://scan.example/', scanId: null,
+      canEdit: true, token: '', signIn: () => {},
+      request: async (_method, path) => path.endsWith('/share') ? Response.json({ role: 'owner', links: {}, agentPrivate: true }) : Response.json(world),
+    }, {}, innerBackStack(fakeDoc.body as unknown as HTMLElement))
+    const access = fake(page.element).querySelector('.fp-ask-access')!
+    const steps = fake(page.element).querySelector('.fp-ask-steps')!
+    for (let turn = 0; turn < 200 && access.querySelector('.fp-spin'); turn++) await new Promise((resolve) => setImmediate(resolve))
+    const result = { steps: !(steps as unknown as HTMLElement).hidden, text: access.textContent }
+    page.close()
+    return result
+  }
+  for (const loose of [null, 'proj-default']) {
+    assert.deepEqual(await shown(loose), { steps: false, text: named }, `a world filed in ${loose}`)
+  }
+  assert.equal((await shown('p-home')).steps, true, 'a world in a named Place')
+  assert.equal((await shown(undefined)).steps, true, 'a record that names no Place leaves it to the host, as before')
 })

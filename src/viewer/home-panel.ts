@@ -231,23 +231,40 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
   }
 
   // ---- the lists
-  const roomRow = (room: PanelRoom): HTMLElement => {
-    // A room on its way keeps its name and waits for its second line. One that didn't open says so. Neither offers a step yet.
-    const opens = host.opens?.(room.id) ?? 'in'
-    if (opens !== 'in') {
-      const sub = opens === 'waiting'
-        ? waitBar(96 + (room.id.length * 7) % 40, ' ed-row-sub')
-        : h(doc, 'span', 'ed-row-sub is-error', {}, [PANEL_COPY.didntOpen])
-      const el = row(room.name, sub, { key: `room ${room.id}`, run: () => host.goTo(room.id) })
-      el.dataset['room'] = room.id
+  const roomRow = (room: PanelRoom, index: number): HTMLElement => {
+    const { id } = room
+    const opens = host.opens?.(id) ?? 'in'
+    const sub = opens === 'waiting'
+      ? waitBar(96 + (id.length * 7) % 40, ' ed-row-sub')
+      : opens === 'out'
+        ? h(doc, 'span', 'ed-row-sub is-error', {}, [PANEL_COPY.didntOpen])
+        : roomRowLine(room, Date.now())
+    const end = opens !== 'in' ? null : room.building
+      ? h(doc, 'span', 'ed-pill is-info', {}, [h(doc, 'span', 'dot'), ROOM_COPY.building])
+      : todo(room)
+    // Scans can finish between pointer-down and click. Keep the actual button for a room
+    // in the same slot. Its only action is by ID. Secondary actions need the latest room.
+    const old = rooms.children.item(index) as HTMLElement | null
+    const el = old?.dataset['room'] === id ? old : null
+    const main = el?.querySelector('button.ed-row-main')
+    if (el && main) {
+      const title = main.querySelector('.ed-row-title')!
+      if (title.textContent !== room.name) title.textContent = room.name
+      const next = typeof sub === 'string' ? h(doc, 'span', 'ed-row-sub', {}, [sub]) : sub
+      const previous = main.querySelector('.ed-row-sub')
+      if (!previous) title.after(next)
+      else if (!previous.isEqualNode(next)) previous.replaceWith(next)
+      main.nextElementSibling?.remove()
+      if (end) el.append(end)
       return el
     }
-    const pill = room.building ? h(doc, 'span', 'ed-pill is-info', {}, [h(doc, 'span', 'dot'), ROOM_COPY.building]) : null
-    const el = row(room.name, roomRowLine(room, Date.now()), { key: `room ${room.id}`, end: pill ?? todo(room), run: () => host.goTo(room.id) })
-    el.dataset['room'] = room.id
-    el.addEventListener('pointerenter', () => light(room.id))
-    el.addEventListener('pointerleave', () => light(null))
-    return el
+    const fresh = row(room.name, sub, { key: `room ${id}`, end, run: () => host.goTo(id) })
+    fresh.dataset['room'] = id
+    fresh.addEventListener('pointerenter', () => {
+      if ((host.opens?.(id) ?? 'in') === 'in') light(id)
+    })
+    fresh.addEventListener('pointerleave', () => light(null))
+    return fresh
   }
   const visibleRooms = (): readonly PanelRoom[] => {
     const floor = host.floor()
@@ -255,11 +272,13 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
   }
   const drawRooms = (): void => {
     const all = visibleRooms()
-    const listed = all.map(roomRow)
+    const listed = host.ready() ? all.map(roomRow) : []
     const waitingRows = Array.from({ length: WAITING_ROWS }, () => h(doc, 'div', 'ed-row', { 'aria-hidden': 'true' }, [
       h(doc, 'span', 'ed-row-main', {}, [h(doc, 'span', 'ed-row-words', {}, [waitBar(null), waitBar(null, ' ed-row-sub')])]),
     ]))
-    fill(rooms, host.ready() ? listed : host.failed() ? [] : waitingRows)
+    const content = host.ready() ? listed : host.failed() ? [] : waitingRows
+    if (content.length !== rooms.children.length || content.some((el, index) => el !== rooms.children.item(index)))
+      fill(rooms, content)
     const busy = !host.failed() && (!host.ready() || all.some((room) => host.opens?.(room.id) === 'waiting'))
     if (busy) rooms.setAttribute('aria-busy', 'true')
     else rooms.removeAttribute('aria-busy')

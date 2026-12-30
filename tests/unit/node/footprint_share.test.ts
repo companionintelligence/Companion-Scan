@@ -11,13 +11,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { AGENT_CLIENTS, AGENT_KEY_PLACEHOLDER, agentSetup, maskKey, setupToCopy, setupToSend } from '../../../src/agents/agent-setup.ts'
 import {
-  downloadFiles, helperLink, jobWatcher, keysInForce, linkMember, linkToken, placeWorld, queueFullWaitMs, roleLink, serverBase, stoppedKeys,
-  WATCH_MISSES, type PlaceShare, type WatchedJob,
+  downloadFiles, helperLink, jobWatcher, keysInForce, linkMember, linkToken, modelLeftOut, placeWorld, queueFullWaitMs, roleLink, serverBase,
+  stoppedKeys, WATCH_MISSES, type PlaceShare, type WatchedJob,
 } from '../../../src/project/share-model.ts'
-import { downloadFile } from '../../../src/shared/download-file.ts'
 import { helperPlace, placeSearch } from '../../../src/shared/place-link.ts'
 import { shareText, type ShareEnv } from '../../../src/shared/share-text.ts'
 import { contextText } from '../../../src/ui/fp/camera-copy.ts'
+import { downloadFile } from '../../../src/ui/fp/download-file.ts'
 import * as words from '../../../src/ui/fp/share-copy.ts'
 import type { WorldJob, WorldMember, WorldProject } from '../../../src/world/types.ts'
 
@@ -66,6 +66,15 @@ test('A30: the page\'s words are the design\'s', () => {
   assert.equal(words.ownerOnly('Home'), 'Only Home\'s owner can turn keys off. Each key stops on its end date.')
   // Where sign-in is off, nothing gives anyone the owner's link, so the line names sign-in instead of an owner.
   assert.equal(words.keysNeedSignIn('beta-red'), 'Turning keys off needs sign-in, which is off on beta-red. Each key stops on its end date.')
+  // A key made there with the editor link is turned off with that link (server/world/world_members.ts, `revokeMember`).
+  assert.equal(words.keysNeedSignIn('beta-red', true), 'Turning keys off needs sign-in, which is off on beta-red. Each key stops on its end date. It also stops if the editor link is turned off.')
+})
+
+test('turning off the editor link says the keys made with it stop too; the other links make no keys', () => {
+  for (const role of ['viewer', 'commenter'] as const) {
+    assert.equal(words.turnOffLinkBody('Home', role), 'Anyone with the link now loses access to Home. You can copy a new one.')
+  }
+  assert.equal(words.turnOffLinkBody('Home', 'editor'), 'Anyone with the link now loses access to Home. Keys made with this link stop working too. You can copy a new one.')
 })
 
 test('Memory not connected says where it gets connected: the Hub, the server\'s two settings, or who set the server up', () => {
@@ -260,6 +269,48 @@ test(`a watched job is taken for lost after ${WATCH_MISSES} reads in a row with 
   assert.equal(left.state.reads, 0, 'nothing is read once the page has left')
 })
 
+/** A memory-push job's row as the server lists it once done (server/main.ts), with what its push said about the model. */
+const pushed = (jobId: string, metadata: Record<string, unknown>): WatchedJob =>
+  ({ ...row(jobId, 'completed'), artifacts: [{ type: 'memory-event', label: 'Bedroom in Companion Memory', metadata }] })
+
+test('a watched job that ended is handed back as its row; one that failed, was skipped or is gone is not', async () => {
+  const sent = pushed('a', { glbFileId: null, glbSkippedReason: 'glb is 2306867200 bytes, over the 536870912 limit' })
+  const list = jobList([[sent, row('b', 'failed'), row('c', 'completed', 'skipped')]])
+  const watcher = jobWatcher(list.read, list.wait)
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((id) => watcher.ended(id))
+  await list.tick()
+  assert.deepEqual(await a, sent)
+  assert.equal(await b, null)
+  assert.equal(await c, null)
+  assert.equal(await d, null)
+})
+
+test('a push that went without the 3D model is told apart by the reason the server gave', () => {
+  assert.equal(modelLeftOut(pushed('p', { glbFileId: 'file-1', glbSkippedReason: null })), null, 'the model went with it')
+  assert.equal(modelLeftOut(row('o', 'completed')), null, 'a job that is not a push')
+  assert.equal(modelLeftOut(pushed('p', { glbFileId: null, glbSkippedReason: 'glb is 2306867200 bytes, over the 536870912 limit' })), 'too-big')
+  assert.equal(modelLeftOut(pushed('p', { glbFileId: null, glbSkippedReason: 'glb not found on disk' })), 'missing')
+  assert.equal(modelLeftOut(pushed('p', { glbFileId: null, glbSkippedReason: 'upload failed (HTTP 413)' })), 'refused')
+  assert.equal(modelLeftOut(pushed('p', { glbFileId: null, glbSkippedReason: 'upload returned no file id' })), 'failed')
+  // A session may finish with or without a model.
+  const session = { filename: 'sess-video-1.glb', sessionId: 'sess-video-1' }
+  assert.equal(modelLeftOut(pushed('p', { glbSkippedReason: 'glb is 2306867200 bytes, over the 536870912 limit' }), session), 'too-big')
+  assert.equal(modelLeftOut(pushed('p', { glbSkippedReason: 'upload failed (HTTP 413)' }), session), 'refused')
+  const noGlb = pushed('p', { glbFileId: null, glbSkippedReason: 'glb not found on disk' })
+  assert.equal(modelLeftOut(noGlb, { filename: 'sess-video-1.glb', sessionId: 'sess-video-1' }), null, 'a session-backed scan')
+  assert.equal(modelLeftOut(noGlb, { filename: '1700000000000_kitchen.glb', sessionId: 'sess-video-1' }), 'missing', 'an upload whose file went')
+  // What a server before the 2 GiB read fix said for a scan that size.
+  const tooLarge = 'upload error: RangeError [ERR_FS_FILE_TOO_LARGE]: File size (2306867200) is greater than 2 GiB'
+  assert.equal(modelLeftOut(pushed('p', { glbFileId: null, glbSkippedReason: tooLarge })), 'failed')
+})
+
+test('Sent to your Memory without a 3D model says how many went without and why', () => {
+  assert.equal(words.memorySentWithoutModels(1, 1, 'too-big', 'beta-red'), 'Sent to your Memory without the scan\'s 3D model. It\'s bigger than beta-red sends to Memory.')
+  assert.equal(words.memorySentWithoutModels(2, 2, 'refused', 'beta-red'), 'Sent to your Memory without the scans\' 3D models. Memory didn\'t take them.')
+  assert.equal(words.memorySentWithoutModels(2, 3, 'missing', 'beta-red'), 'Sent to your Memory without 2 of the 3 scans\' 3D models. beta-red no longer has their files.')
+  assert.equal(words.memorySentWithoutModels(1, 3, 'failed', 'beta-red'), 'Sent to your Memory without 1 of the 3 scans\' 3D models. beta-red couldn\'t send it.')
+})
+
 test('a full queue is asked again after the wait it names; any other refusal is not', () => {
   const full = { error: '200 jobs are already waiting in this world. Try again when some have finished.', code: 'queue-full' }
   assert.equal(queueFullWaitMs(503, full, '60'), 60_000)
@@ -293,6 +344,13 @@ test('Download lists the room\'s files from a room and the place\'s from a place
   ])
   assert.deepEqual(downloadFiles(home, 'home', null, true).map((file) => file.kind), ['place', 'summary'])
   assert.deepEqual(downloadFiles(home, 'home', 's-hall', true).map((file) => file.kind), ['room', 'place', 'summary'])
+})
+
+test('a room made from a video lists its 3D file once the server has made it, not once its LingBot-Map cloud is ready', () => {
+  const video = { ...scan('s-hall'), source: 'video-ingest', status: 'processing' } as WorldScan
+  const cloud = job('lingbot-map-reconstruct', 's-hall')
+  assert.deepEqual(downloadFiles(world([video], [cloud]), 'home', 's-hall', true).map((file) => file.kind), ['place', 'summary'])
+  assert.deepEqual(downloadFiles(world([{ ...video, status: 'ready' }], [cloud]), 'home', 's-hall', true).map((file) => file.kind), ['room', 'place', 'summary'])
 })
 
 test('a summary is of the world the sheet shows, which for scans in no place is not the place\'s own', () => {
@@ -373,4 +431,12 @@ test('leaving the share sheet is no failure; a refusal lets the caller copy inst
   assert.equal(await shareText(SENT, { plugin: { share: throws('Error', 'Share canceled') } }), 'closed')
   assert.equal(await shareText(SENT, { share: throws('AbortError', 'The user aborted a request.') }), 'closed')
   assert.equal(await shareText(SENT, { share: throws('NotAllowedError', 'Must be handling a user gesture.') }), 'unavailable')
+})
+
+test('a walk too short to build lists no 3D file of the room: the server skipped its solve and made none', () => {
+  const walk = { ...scan('s-porch'), sessionId: 's-porch', source: 'quest-passthrough', status: 'needs-rescan' } as WorldScan
+  const skipped = job('colmap-poses', 's-porch', { outcome: 'skipped', artifacts: [{ type: 'colmap-poses-skip', label: 'COLMAP run skipped' }] })
+  assert.deepEqual(downloadFiles(world([walk], [skipped]), 'home', 's-porch', true).map((file) => file.kind), ['place', 'summary'])
+  const solved = job('colmap-poses', 's-porch', { jobId: 'again', artifacts: [{ type: 'scan-glb', label: 'x', url: '/scans/s-porch.glb' }] })
+  assert.deepEqual(downloadFiles(world([walk], [skipped, solved]), 'home', 's-porch', true).map((file) => file.kind), ['room', 'place', 'summary'])
 })

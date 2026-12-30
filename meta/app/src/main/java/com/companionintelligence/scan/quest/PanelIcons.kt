@@ -17,6 +17,8 @@ import kotlin.math.sin
 internal enum class PanelIcon {
     /** The app's own mark before the main page's title: corners around a small cube, as Companion Scan's. */
     APP,
+    ANCHOR,
+    SWAP,
     COMPANION,
     SETTINGS,
     DETAILS,
@@ -69,6 +71,20 @@ internal object PanelIcons {
     }
 
     private fun shape(icon: PanelIcon): Path = when (icon) {
+        PanelIcon.ANCHOR -> union(
+            ring(12f, 18.4f, 2.6f, 2.1f),
+            segment(12f, 15.8f, 12f, 3.5f, 2.4f),
+            segment(7.7f, 12.9f, 16.3f, 12.9f, 2.2f),
+            arc(12f, 11.8f, 8.2f, 194f, 346f, 2.3f),
+            polyline(2f, 2f, 7f, 4f, 10f, 7f, 7.5f),
+            polyline(2f, 17f, 7.5f, 20f, 10f, 22f, 7f),
+        )
+        PanelIcon.SWAP -> union(
+            segment(3f, 16f, 20f, 16f, 2.2f),
+            polyline(2.2f, 16f, 20f, 20f, 16f, 16f, 12f),
+            segment(4f, 8f, 21f, 8f, 2.2f),
+            polyline(2.2f, 8f, 12f, 4f, 8f, 8f, 4f),
+        )
         PanelIcon.APP -> union(
             corners(2f),
             minus(polygon(12f, 17f, 16.33f, 14.5f, 16.33f, 9.5f, 12f, 7f, 7.67f, 9.5f, 7.67f, 14.5f), cubeEdges(12f, 12f, 5f, 1.1f)),

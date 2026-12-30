@@ -13,9 +13,17 @@ import { normalizeSceneLabel } from '../../src/shared/scene-labels.ts'
 import { rescanPatches } from '../../src/capture/rescan-patches.ts'
 
 const [rooms, walks, out, before, after] = process.argv.slice(2)
-const recover = before === '--recover'
+// Candidate only. Reuse an existing registered replay folder and write a
+// sibling -conversation.json without changing the paired scores or photos.
+const requireFollowUps = before === '--require-follow-ups'
+const followUps = requireFollowUps || before === '--follow-ups'
+const conversation = followUps || before === '--conversation'
+// --recover-upper preserves the --recover report and adds one fixed tilt
+// and an explicit Skip only for cases still paused at the map check.
+const upper = before === '--recover-upper'
+const recover = upper || before === '--recover'
 const registered = recover || before === '--registered'
-const confirmMode = registered || before === '--confirm'
+const confirmMode = conversation || registered || before === '--confirm'
 for (const base of confirmMode ? [after] : [before, after]) {
   const url = new URL(base)
   assert(['127.0.0.1', 'localhost'].includes(url.hostname) && ['https:', 'http:'].includes(url.protocol))
@@ -165,6 +173,8 @@ async function show(page, base, input, output) {
       () => ({
         scope: run,
         tracking: true,
+        requested,
+        poseAgeMs: 0,
         tags: [],
         gap: null,
         captureIndex: 0,
@@ -187,6 +197,26 @@ async function show(page, base, input, output) {
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     overlay.frame()
     const card = document.querySelector('.fp-guide')
+    window.turnAway = async (pose, jpeg) => {
+      img.src = jpeg
+      await img.decode()
+      document.querySelector('canvas').getContext('2d').drawImage(img, 0, 0)
+      view = { ...view, pose }
+      guide.update()
+      overlay.frame()
+    }
+    window.rescanTurn = async (question, pose) => {
+      const { askScene } = await mod('agents/scene-client.ts')
+      if (pose) view = { ...view, pose } // tracking event, no saved photo
+      const target = {
+        live: { tracking:true, observations:[] },
+        guiding: guide.guiding(),
+        rescan: intent => guide.talk(intent, {}),
+      }
+      const reply = await askScene(target, question, [], new AbortController().signal)
+      if (!reply.local || (reply.applyGuide && !reply.applyGuide())) throw Error('Remote or stale rescan turn')
+      return { question, answer:reply.answer, guiding:guide.guiding(), patch:overlay.patch }
+    }
     window.reviseMap = (openings, skip) => {
       walls.push(...openings)
       guide.update()
@@ -245,8 +275,71 @@ async function show(page, base, input, output) {
       reticle: !!document.querySelector('.fp-patch-reticle:not([hidden])'),
     }
   }, input)
-  await page.screenshot({ path: output })
+  if (output) await page.screenshot({ path: output })
   return result
+}
+
+// Aim before the registered shot is saved, then look away. A status
+// question must keep the original pin. Only the return earns evidence.
+async function converse(page, input, folder, expected) {
+  const {first, wrong, side} = JSON.parse(await readFile(join(folder,'branch.json'),'utf8'))
+  assert(expected.registered && expected.key === input.key && first.sha256 === input.view.sha256)
+  const chat = []
+  async function ask(question, pose) {
+    const turn = await page.evaluate(([q,p]) => window.rescanTurn(q,p), [question,pose])
+    chat.push({question,answer:turn.answer})
+    return turn
+  }
+  async function present(label, row) {
+    const bytes = await readFile(join(folder,label+'.jpg'))
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),row.sha256)
+    const packed = label === 'side' && await readFile(join(folder,'side.u16le'))
+    return page.evaluate(([row,image,z]) => window.nextView(row,image,z),
+      [row,'data:image/jpeg;base64,'+bytes.toString('base64'),packed && packed.toString('base64')])
+  }
+  const pin = await ask('Rescan this wall',side.pose)
+  assert(pin.guiding && pin.patch?.aimed)
+  const hit = projectToFrame(side,pin.patch.point,{farM:16})
+  assert(hit && Math.hypot(hit.u-side.intrinsics.cx,hit.v-side.intrinsics.cy)<.001)
+  assert.equal((await ask('Did you get it?')).patch?.key,pin.patch.key)
+  assert.equal((await present('wrong',wrong)).state,'pending')
+  assert.equal((await ask('How about now?')).patch?.key,pin.patch.key)
+  const {state} = await present('side',side)
+  assert.equal(state,expected.guidedDone ? 'support' : 'pending')
+  const reply = await ask('Did you get it?')
+  assert.equal(/Depth matches/.test(reply.answer),state === 'support')
+  let follow
+  if (followUps) {
+    // Now turn away again, without saving another frame. "This wall" and
+    // "it" refer to different things. An explicit retry must preserve the
+    // original coordinates but require a new exposure, even after success.
+    const bytes = await readFile(join(folder,'wrong.jpg'))
+    await page.evaluate(([pose,image]) => window.turnAway(pose,image),
+      [wrong.pose,'data:image/jpeg;base64,'+bytes.toString('base64')])
+    const other = await ask('Did you get this wall?')
+    const original = await ask('Did you get it?')
+    const retry = await ask('Rescan it')
+    const help = await ask('Rescan help')
+    const recheck = await ask('Did you get it?')
+    follow = {
+      pointedRefused: /isn’t the marked spot/i.test(other.answer),
+      wrongDepthClaim: /Depth matches/.test(other.answer),
+      originalDepth: /Depth matches/.test(original.answer),
+      sameSpotRestarted: retry.patch?.key === pin.patch.key && retry.patch?.since === side.index+1,
+      recoveryCue: /turn (left|right|around)/i.test(help.answer),
+      staleDepthAfterRetry: /Depth matches/.test(recheck.answer),
+    }
+    assert.equal(follow.originalDepth, state === 'support')
+    if (requireFollowUps) {
+      assert(follow.pointedRefused && !follow.wrongDepthClaim, 'Credited the wrong wall in ' + folder)
+      assert(follow.sameSpotRestarted && !follow.staleDepthAfterRetry, 'Reused old evidence in ' + folder)
+      assert(follow.recoveryCue, 'No return direction in ' + folder)
+    }
+    await page.screenshot({path:join(folder,'retry.png')})
+  }
+  const stop = await ask('Stop guiding me')
+  assert(!stop.guiding && !stop.patch)
+  return {state,chat,follow}
 }
 
 const browser = await chromium.launch()
@@ -260,6 +353,12 @@ try {
   // No HMR during the paired capture. A dev-server restart or page reload
   // would discard the chosen patch between camera updates.
   await page.routeWebSocket('**/*', () => {})
+  const nonGetRequests = []
+  if (conversation) await page.route('**/*', route => {
+    if (route.request().method() === 'GET') return route.continue()
+    nonGetRequests.push(route.request().method())
+    return route.abort()
+  })
   await page.route('**/guided-replay', (route) =>
     route.fulfill({
       contentType: 'text/html',
@@ -269,17 +368,24 @@ try {
     }),
   )
   const summary = {}
+  const expected = conversation && JSON.parse(await readFile(out+'.json','utf8'))
   for (const d of await readdir(walks, { withFileTypes: true })) {
     if (!d.isDirectory() || !/^[a-z0-9-]+$/i.test(d.name)) continue
     const name = d.name,
       folder = join(out, name)
-    await mkdir(folder, { recursive: true })
+    if (!conversation) await mkdir(folder, { recursive: true })
     const { input, frames } = await scenario(name)
+    if (conversation) {
+      await show(page,after,input)
+      summary[name] = await converse(page,input,folder,expected[name])
+      console.log(name,summary[name].state)
+      continue
+    }
     if (confirmMode) {
       const { confirm } = await import('./guided-confirmation.mjs')
       const cue = await show(page, after, input, join(folder, 'cue.png'))
       assert(!cue.done && cue.reticle && cue.evidence === 'image')
-      summary[name] = await confirm(page, folder, join(rooms, name), input, frames, registered, recover)
+      summary[name] = await confirm(page, folder, join(rooms, name), input, frames, registered, recover, upper)
       console.log(name, summary[name])
       continue
     }
@@ -299,7 +405,11 @@ try {
     console.log(name, summary[name].frame, a.done, b.done)
   }
   assert(Object.keys(summary).length)
-  await writeFile(confirmMode ? out + '.json' : join(out, 'result.json'), JSON.stringify(summary, null, 2) + '\n')
+  if (conversation) {
+    assert.deepEqual(nonGetRequests,[])
+    assert.deepEqual(Object.keys(summary).sort(),Object.keys(expected).sort())
+    await writeFile(out+(followUps ? '-follow-ups' : '-conversation')+'.json',JSON.stringify({nonGetRequests,rooms:summary},null,2)+'\n')
+  } else await writeFile(confirmMode ? out + '.json' : join(out, 'result.json'), JSON.stringify(summary, null, 2) + '\n')
 } finally {
   await browser.close()
 }

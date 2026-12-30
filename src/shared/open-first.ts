@@ -4,7 +4,8 @@
  * Try again loads the page again and the walk begins there, in the place Home showed.
  *
  * `kind` and `name` are the walk's own: the way on Home it was started from and the room a Room page's Scan again named.
- * All three are taken off the address as they are read, so a reload shows Home.
+ * Video and Photos opened in place of that walk keep its `name`, so what they send goes into the room. All three are taken
+ * off the address as they are read, so a reload shows Home.
  */
 
 /** What can be opened: a walk, the three ways that need no live scanning, or Home at its Ways to scan. */

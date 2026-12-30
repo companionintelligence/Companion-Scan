@@ -86,7 +86,31 @@ def prepare(source, output, deck):
         print(name, len(views), flush=True)
 
 
-def detect(output, deck, requested):
+def recover(folder, data, detector, processor, model, embeddings):
+    """Revisit only the frames from this one scene with the live worker's focus rules."""
+    import cv2
+    import grounded_sam2_worker as worker
+    import mask_recovery
+
+    threshold = data['threshold']
+    worker._configure_registration(cv2, len(data['frames']))
+
+    def detect(raw, file, query):
+        return detector.compact_boxes(raw, list(query), threshold)
+
+    def detail(raw, file, region):
+        return mask_recovery.inspect_crop(raw, region, detector, threshold)
+
+    def segment(raw, boxes):
+        return worker.segment_boxes(raw, boxes, processor, model, data['device'], embeddings=embeddings)
+
+    mask_recovery.revisit(data['frames'], lambda file: worker.read_frame(folder / file), detect, segment,
+                          data['labels'], data['focus'], threshold, worker.MAX_INSTANCES, cv2=cv2,
+                          detail=detail, encode=worker.encode_instance)
+    data['focusRecovery'] = {'registeredPrompts': True}
+
+
+def detect(output, deck, requested, *, recover_focus=False):
     """Reuse a single worker for the sweep, with a fresh proposal pass for each view."""
     import torch
     import grounded_sam2_worker as worker
@@ -102,9 +126,13 @@ def detect(output, deck, requested):
         folder = output / name
         labels = worker.parse_labels(scene['prompt'])
         views = json.loads((folder/'views.json').read_text())
-        for mode, focus in [('wide', []), ('focus', scene['focus'])]:
+        modes = [('focus', scene['focus'])] if recover_focus else [('wide', []), ('focus', scene['focus'])]
+        for mode, focus in modes:
+            embeddings = worker.PhotoEmbeddings() if recover_focus else None
+
             def run(raw):
-                return worker.grounded(raw, labels, .30, detector, processor, model, device, focus=focus)
+                return worker.grounded(raw, labels, .30, detector, processor, model, device, focus=focus,
+                                       embeddings=embeddings)
             results = []
             for view in views:
                 result = worker.segment(folder / view['file'], run, None)
@@ -113,6 +141,9 @@ def detect(output, deck, requested):
                 results.append(result)
             data = dict(device=device, labels=labels, threshold=.30, focus=focus,
                         models=worker.REVISIONS, frames=results)
+            if recover_focus:
+                write_result(folder/'initial.json', data)
+                recover(folder, data, detector, processor, model, embeddings)
             write_result(folder/f'{mode}.json', data)
             print(name, mode, device, len(results), sum(r['elapsedMs'] for r in results), flush=True)
 
@@ -123,7 +154,10 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('--device', default='auto')
     parser.add_argument('--scene', action='append')
-    parser.add_argument('--prepare-only', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--prepare-only', action='store_true')
+    mode.add_argument('--recover-focus', action='store_true',
+                      help='Run only the focused sweep. Save initial.json before recovery and focus.json after.')
     os.environ.update(HF_HUB_OFFLINE='1', HF_HUB_DISABLE_TELEMETRY='1', OPENCV_IO_ENABLE_OPENEXR='1')
     os.environ.setdefault('PYTORCH_ENABLE_MPS_FALLBACK', '1')
     args = parser.parse_args()
@@ -132,9 +166,12 @@ def main():
         deck = {key: deck[key] for key in args.scene}
     if ROOT in args.output.resolve().parents or ROOT == args.output.resolve():
         parser.error('Select an output outside the repository')
+    if args.recover_focus and any((args.output / key / file).exists() for key in deck
+                                  for file in ('initial.json', 'wide.json', 'focus.json')):
+        parser.error('Use fresh scene folders for focused recovery')
     prepare(args.source, args.output, deck)
     if not args.prepare_only:
-        detect(args.output, deck, args.device)
+        detect(args.output, deck, args.device, recover_focus=args.recover_focus)
 
 
 if __name__ == '__main__':

@@ -10,8 +10,9 @@
  *
  * DOM-free and Node-API-free (ADR 0002), so tests/unit/node/footprint_home.test.ts reads it as Home does.
  */
-import type { PlaceArea, Project, ScanManifest, ScanSource, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
+import type { PlaceArea, Project, ScanManifest, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
 import { isHandPlaced } from '../world/scan-hand-placement.ts'
+import { fromPictures } from '../world/scan-name.ts'
 import { proposedMethods, readPlaceRegisterResult, registerApplyState } from '../world/register-proposal.ts'
 
 /** The id of the row for a place's scans that have no room. */
@@ -104,18 +105,31 @@ export function scanBuilding(scan: ScanManifest, jobs: readonly WorldJob[]): boo
 }
 
 /**
+ * Whether the server is done with the scan and made it no 3D file. A walk or a tripod's photos has no file until its
+ * camera solve (`colmap-poses`) writes one, under the name the scan has had since it was sent (`<session>.glb`), and that
+ * job then lists it (`scan-glb`). A scan marked for a rescan whose solve ended without listing it has none to come: a
+ * walk too short to solve is one, its solve skipped (queueWalkSolve in server/main.ts). So does one the server still
+ * calls `processing`, its word for a session scan with no file on disk (readyStatusFor in server/main.ts): a solve
+ * skipped on a server without COLMAP leaves a walk there, so do a solve that failed or wrote no file and a later job
+ * that ran on a short walk. A scan sent with its own file, or one with no ended solve the world still lists, may have
+ * its file.
+ */
+export function scanFileNeverMade(scan: ScanManifest, jobs: readonly WorldJob[]): boolean {
+  if (scan.filename !== `${scan.sessionId}.glb`) return false
+  if (scan.status !== 'needs-rescan' && scan.status !== 'processing') return false
+  const own = jobs.filter((job) => job.scanId === scan.scanId)
+  return !own.some((job) => job.artifacts?.some((artifact) => artifact.type === 'scan-glb'))
+    && own.some((job) => job.type === 'colmap-poses' && (job.status === 'completed' || job.status === 'failed'))
+}
+
+/**
  * The jobs whose result is a shape to look at. A scan made from pictures keeps the status `processing` until a job writes
  * its 3D file and not every one of these does.
  */
 const SHAPE_JOBS: ReadonlySet<WorldJobType> = new Set<WorldJobType>(['lingbot-map-reconstruct', 'colmap-poses', 'splat-train'])
 
-/** The sources a room's shape comes from without a walk. */
-const PICTURE_SOURCES: ReadonlySet<ScanSource> = new Set<ScanSource>(['video-ingest', 'photo-ingest', 'station-dome'])
-
-/** Whether the scan came from a video, photos or a tripod (0014): the server builds its shape and names nothing in it. */
-export function fromPictures(scan: Pick<ScanManifest, 'source'>): boolean {
-  return scan.source !== undefined && PICTURE_SOURCES.has(scan.source)
-}
+/** Whether the scan came from a video, photos or a tripod (0014), as src/world/scan-name.ts tells it. */
+export { fromPictures }
 
 /** Whether the scan's true size is known: a walk's, or a tripod's sent with a distance. */
 export function sizeKnown(scan: Pick<ScanManifest, 'source' | 'measured'>): boolean {
@@ -126,6 +140,19 @@ export function sizeKnown(scan: Pick<ScanManifest, 'source' | 'measured'>): bool
 export function scanBuilt(scan: ScanManifest, jobs: readonly WorldJob[]): boolean {
   return !fromPictures(scan) || scan.status !== 'processing'
     || jobs.some((job) => job.scanId === scan.scanId && SHAPE_JOBS.has(job.type) && job.status === 'completed' && job.outcome !== 'skipped')
+}
+
+/**
+ * Whether the server has the scan's own 3D file, the `/scans/<filename>` a room's Download reads. The server keeps a scan
+ * `processing` until that file is on disk (readyStatusFor in server/main.ts). A LingBot-Map cloud or a splat is a layer
+ * beside it, so a scan made from pictures can be built (`scanBuilt`) with no file to give yet.
+ */
+export function scanFileReady(scan: ScanManifest, jobs: readonly WorldJob[] = []): boolean {
+  if (scan.status === 'processing' || scanFileNeverMade(scan, jobs)) return false
+  // A person reconstruction may finish with just a sequence of meshes.
+  if (scan.source === 'person-capture') return jobs.some(job => job.scanId === scan.scanId &&
+    job.artifacts?.some(artifact => artifact.type === 'scan-glb'))
+  return true
 }
 
 /**

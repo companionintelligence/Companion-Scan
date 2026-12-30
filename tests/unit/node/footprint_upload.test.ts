@@ -6,9 +6,10 @@
 import test, { afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import type { IngestAnswer, IngestRequest, SaveTarget } from '../../../src/capture/ingest-send.ts'
-import { roomModel, shapeOnly, type RoomModel } from '../../../src/project/room-model.ts'
+import { roomModel, shapeOnly, type InventoryThing, type RoomModel } from '../../../src/project/room-model.ts'
 import { readServerStages } from '../../../src/shared/server-capabilities.ts'
 import { createBackStack } from '../../../src/ui/fp/back-stack.ts'
+import { SERVER_PROBLEM_COPY } from '../../../src/ui/fp/problem-copy.ts'
 import type { FilmCamera, FilmedVideo } from '../../../src/ui/fp/film-stage.ts'
 import { buildingShape, photoOf, ROOM_COPY, roomMeta, uploadLines } from '../../../src/ui/fp/room-copy.ts'
 import { openRoomPage, type RoomPageHandlers, type RoomPageView } from '../../../src/ui/fp/room-page.ts'
@@ -92,6 +93,7 @@ interface RigOptions {
   canWalk?: boolean
   film?: boolean
   place?: Project | null
+  room?: string
   /** Holds the room being made until the test lets it. */
   holdTarget?: boolean
   noTarget?: boolean
@@ -152,7 +154,9 @@ function rig(options: RigOptions = {}): Rig {
     canBuild: () => (options.canBuild === undefined ? true : options.canBuild),
     canWalk: () => options.canWalk ?? true,
     place: () => (options.place === undefined ? HOME : options.place),
+    ...(options.room ? { room: options.room } : {}),
     pickPlace: async () => WORKSHOP,
+    signIn: (done) => done(),
     target: async (place, name): Promise<SaveTarget | null> => {
       r.targets.push({ place, name })
       await held
@@ -313,7 +317,29 @@ test('Saves as names the room and the place and Send asks for the room when none
   const { request } = r.sends[0]!
   assert.equal(request.route, '/ingest-video')
   assert.deepEqual(request.files.map((one) => [one.field, one.name]), [['video', 'living-room.mp4']])
+  // The room's name goes with the scan, as it always did: a server names the scan by it (ownScanName sets it aside while
+  // the scan is in that room), so an older server and a scan moved out of the room still have it.
   assert.deepEqual(request.fields, { name: 'Living room', projectId: 'p-work', areaId: 'room-1' })
+})
+
+test('opened for a room, it saves into that room without asking for its name again', async () => {
+  // A Room page's Scan again where live scanning couldn't start: Video and Photos come in its place, for that room.
+  const r = rig({ room: 'Hall' })
+  const ui = open(r)
+  assert.equal(ui.at('upload-saves')!.querySelector('.fp-row-title')!.textContent, 'Hall in Home')
+  ui.tap('upload-choose')
+  r.pick([VIDEO()])
+  await settle()
+  ui.tap('upload-send')
+  await settle()
+  assert.equal(ui.at('upload-saves-sheet'), null, 'Send asks for nothing')
+  assert.deepEqual(r.targets.map((one) => [one.place?.name, one.name]), [['Home', 'Hall']])
+  assert.deepEqual(r.sends[0]!.request.fields, { name: 'Hall', projectId: 'p-home', areaId: 'room-1' })
+  // The room is a start: Change still names another.
+  const other = rig({ room: 'Hall' })
+  const page = open(other)
+  page.tap('upload-change-saves')
+  assert.equal((page.at('upload-room-name') as unknown as { value: string }).value, 'Hall')
 })
 
 test('sending says the bytes; sent, the page closes and the room opens', async () => {
@@ -361,6 +387,44 @@ test('a send cancelled while its room is being made starts no request', async ()
   await settle()
   assert.equal(r.sends.length, 0)
   assert.deepEqual(ui.pins(), ['Send to beta-red'])
+})
+
+test('closing an import on an account change ignores a queued online callback and pending place lookup', async () => {
+  const r = rig({ kind: 'photos' })
+  const ui = open(r)
+  await ready(r, ui)
+  r.online.now = false
+  ui.tap('upload-send')
+  const queued = r.online.listeners[0]!
+  ui.page.close()
+  assert.equal(r.online.listeners.length, 0)
+  r.online.now = true
+  queued()
+  await settle()
+  assert.equal(r.targets.length, 0)
+  assert.equal(r.sends.length, 0)
+
+  const held = rig({ holdTarget: true })
+  const video = open(held)
+  await ready(held, video)
+  video.tap('upload-send')
+  video.page.close()
+  held.letTarget()
+  await settle()
+  assert.equal(held.sends.length, 0)
+})
+
+test('a successful upload racing an account change cannot reopen the previous room', async () => {
+  const r = rig()
+  const ui = open(r)
+  await ready(r, ui)
+  ui.tap('upload-send')
+  await settle()
+  r.sends[0]!.answer(sentAnswer)
+  ui.page.close()
+  await settle()
+  assert.equal(r.sends[0]!.cancelled, true)
+  assert.equal(r.sent.length, 0)
 })
 
 test('offline it waits and sends by itself once the phone is back online', async () => {
@@ -565,10 +629,10 @@ function scan(scanId: string, extra: Partial<ScanManifest> = {}): ScanManifest {
   return { scanId, filename: `${scanId}.glb`, areaId: 'living', capturedAt: '2026-12-14T21:20:00Z', status: 'processing', ...extra } as unknown as ScanManifest
 }
 
-function model(scans: ScanManifest[], jobs: Array<Partial<WorldJob>> = []): RoomModel {
+function model(scans: ScanManifest[], jobs: Array<Partial<WorldJob>> = [], inventory: InventoryThing[] = []): RoomModel {
   const world = { worldId: 'w', projectId: 'home', scans: [...scans, scan('hall-1', { areaId: 'hall', status: 'ready' })], things: [], jobs, editPatches: [], comments: [] } as unknown as WorldProject
   const stages = readServerStages({ pipelines: [{ id: 'lingbot-map-reconstruct', status: 'ready' }] })
-  return roomModel({ place: ROOMS, world, roomId: 'living', inventory: [], stages })!
+  return roomModel({ place: ROOMS, world, roomId: 'living', inventory, stages })!
 }
 
 test('a room is shape only while every scan in it came from pictures with no distance measured', () => {
@@ -596,19 +660,52 @@ test("a scan made from pictures says what from and has something to open once th
   assert.equal(buildingShape('beta-red'), "Building the room's shape on beta-red.")
 })
 
-async function roomPage(view: Partial<RoomPageView> & { model: RoomModel }, photo: string | null = 'blob:photo') {
+async function roomPage(view: Partial<RoomPageView> & { model: RoomModel }, photo: string | null = 'blob:photo', more: Partial<RoomPageHandlers> = {}) {
   const fakeDoc = new FakeDocument()
   const asked: string[] = []
-  const handlers = new Proxy({ roomPhoto: async (id: string) => { asked.push(id); return photo } } as Partial<RoomPageHandlers>, {
+  const handlers = new Proxy({ roomPhoto: async (id: string) => { asked.push(id); return photo }, ...more } as Partial<RoomPageHandlers>, {
     get: (target, key) => (key in target ? target[key as keyof RoomPageHandlers] : () => {}),
   }) as RoomPageHandlers
-  const full: RoomPageView = { placeName: 'Home', serverName: 'beta-red', offline: false, thingsLoading: false, canEdit: true, photosOn: false, now: Date.parse('2026-12-14T22:00:00Z'), ...view }
+  const full: RoomPageView = { placeName: 'Home', serverName: 'beta-red', offline: false, canTryAgain: false, thingsLoading: false, canEdit: true, photosOn: false, now: Date.parse('2026-12-14T22:00:00Z'), ...view }
   const history = new FakeHistory()
   const page = openRoomPage(asDocument(fakeDoc), full, handlers, createBackStack(history, history))
   opened.push(page)
   await settle()
   return { page, fakeDoc, asked, full, at: (id: string) => fakeDoc.getElementById(id) }
 }
+
+test("a room's Download waits for the server to have the scan's 3D file, which a LingBot-Map cloud alone doesn't make", async () => {
+  const cloud: Array<Partial<WorldJob>> = [{ jobId: 'j', scanId: 'a', type: 'lingbot-map-reconstruct', status: 'completed' }]
+  const video = model([scan('a', { source: 'video-ingest' })], cloud)
+  assert.deepEqual([video.scans[0]!.built, video.scans[0]!.file], [true, false], 'something to look at and no file to give')
+  const made = model([scan('a', { source: 'video-ingest', status: 'ready' })], cloud)
+  assert.deepEqual([made.scans[0]!.built, made.scans[0]!.file], [true, true], 'a job wrote its 3D file')
+  const words = (doc: FakeDocument): string[] => {
+    const menus = doc.body.querySelectorAll('[role="menu"]')
+    return menus[menus.length - 1]!.querySelectorAll('[role="menuitem"]').map((item) => item.textContent.replace(/\s+/g, ' ').trim())
+  }
+  // The menus open on the page's back stack, which is window.history's.
+  const history = new FakeHistory()
+  Object.assign(globalThis, { window: { history, addEventListener: history.addEventListener.bind(history), removeEventListener: () => {} } })
+  try {
+    for (const [shown, offered] of [[video, false], [made, true]] as const) {
+      const { at, fakeDoc } = await roomPage({ model: shown })
+      at('room-page-more')!.click()
+      assert.equal(words(fakeDoc).includes(ROOM_COPY.download), offered, "the room's More")
+      fakeDoc.body.querySelector('#room-page-scans .fp-bar-btn')!.click()
+      assert.equal(words(fakeDoc).includes(ROOM_COPY.download), offered, "the scan's More")
+    }
+  } finally {
+    delete (globalThis as { window?: unknown }).window
+  }
+  // Someone who can only look has nothing in More until there is a file to download.
+  const hidden = async (model: RoomModel): Promise<boolean[]> => {
+    const { at, fakeDoc } = await roomPage({ model, canEdit: false })
+    return [at('room-page-more'), fakeDoc.body.querySelector('#room-page-scans .fp-bar-btn')].map((more) => (more as unknown as { hidden: boolean }).hidden)
+  }
+  assert.deepEqual(await hidden(video), [true, true], "the room's More and the scan's")
+  assert.deepEqual(await hidden(made), [false, false])
+})
 
 test('the page of a shape-only room shows its photo in place of a plan, names nothing and puts Scan again at the foot', async () => {
   const building = model([scan('a', { source: 'photo-ingest', keyframeCount: 32, droppedBlurry: 3 })], [{ jobId: 'j', scanId: 'a', type: 'lingbot-map-reconstruct', status: 'processing' }])
@@ -641,6 +738,81 @@ test('the page of a shape-only room shows its photo in place of a plan, names no
   assert.equal((foot as unknown as { hidden: boolean }).hidden, true)
 })
 
+test('offline, the page that still shows its things from the last visit says so and one with no copy says they show later', async () => {
+  // The page read the room once: it keeps that copy of its things while the server is away.
+  const sofa: InventoryThing = { id: 'a:sofa:lod', label: 'sofa', labelSource: 'person', description: null, confidence: 0.9, position: { x: 0, y: 0, z: 0 }, size: 2, scanId: 'a', scanIds: ['a'], photo: null }
+  const copy = model([scan('a', { status: 'ready' })], [], [sofa])
+  assert.equal(copy.things?.sure.length, 1)
+  const { at } = await roomPage({ model: copy, offline: true })
+  assert.equal(at('room-page-news')!.textContent, "Can't reach beta-red now. What you see is from your last visit and may have changed. Notes and what it can make show when it's back.")
+  assert.ok(at('room-page-things'), 'the copy is still shown')
+  // Add a thing opens the 3D view, which reads the room from the server.
+  assert.equal(at('room-page-add-thing') === null, true, 'no Add a thing offline')
+  // Never read: nothing is shown, so the things are among what shows when the server is back.
+  const none = roomModel({ place: ROOMS, world: null, roomId: 'living' })!
+  assert.equal(none.things, null)
+  const empty = await roomPage({ model: none, offline: true })
+  assert.equal(empty.at('room-page-news')!.textContent, "Can't reach beta-red now. Its things, notes and what it can make show when it's back.")
+  assert.equal(empty.at('room-page-things'), null)
+})
+
+test('offline the page has no way into the 3D view, as Home has none; Scan again stays', async () => {
+  // A thing whose spot wasn't found: its Place it opens the 3D view to place it.
+  const curtain: InventoryThing = { id: 'a:curtain:lod', label: 'curtain', labelSource: 'person', description: null, confidence: 0.9, position: null, size: 1, scanId: 'a', scanIds: ['a'], photo: null }
+  const room = model([scan('a', { status: 'ready' })], [], [curtain])
+  const placeIt = (page: Awaited<ReturnType<typeof roomPage>>) => page.at('room-page-check')!.querySelectorAll('button').filter((button) => button.textContent === ROOM_COPY.placeIt)
+  const online = await roomPage({ model: room })
+  assert.ok(online.at('room-page-look'), 'online it looks around')
+  assert.ok(online.at('room-page-scans')!.querySelector('.fp-room-scan-acts .fp-btn'), 'online a scan opens')
+  assert.ok(online.at('room-page-line-up'), 'online it lines up')
+  assert.equal(placeIt(online).length, 1, 'online the thing can be placed')
+  const away = await roomPage({ model: room, offline: true })
+  // A boolean, so a failure names no element: printing the fake page's tree would take the run down.
+  assert.equal(away.at('room-page-look') === null, true, 'the 3D view reads the room from the server')
+  assert.equal(away.at('room-page-scans')!.querySelector('.fp-room-scan-acts .fp-btn') === null, true, "a scan's Open is the 3D view too")
+  assert.ok(away.at('room-page-check'), 'the thing is still listed')
+  assert.equal(placeIt(away).length, 0, 'Place it is the 3D view too')
+  assert.ok(away.at('room-page-not-lined-up'), 'the line stays')
+  assert.equal(away.at('room-page-line-up') === null, true, "Line up is the 3D view's Edit tab")
+  assert.ok(away.at('room-page-scan-again'), 'a walk can be kept on the phone')
+  // Signed out the page couldn't read the room either, so it is the same until Sign in.
+  const signedOut = await roomPage({ model: room, offline: 'sign-in' })
+  assert.ok(signedOut.at('room-page-sign-in'), 'the way back in')
+  assert.equal(signedOut.at('room-page-look') === null, true, 'no Look around in 3D signed out')
+  assert.equal(signedOut.at('room-page-scans')!.querySelector('.fp-room-scan-acts .fp-btn') === null, true, 'no Open signed out')
+  assert.equal(placeIt(signedOut).length, 0, 'no Place it signed out')
+  assert.ok(signedOut.at('room-page-not-lined-up'), 'the line stays signed out')
+  assert.equal(signedOut.at('room-page-line-up') === null, true, 'no Line up signed out')
+})
+
+test("the can't-reach line has Home's Try again while the phone is online, once at a time; none offline or signed out", async () => {
+  const room = model([scan('a', { status: 'ready' })])
+  let tries = 0
+  let answer = (): void => {}
+  const away = await roomPage({ model: room, offline: true, canTryAgain: true }, null, {
+    tryAgain: () => new Promise<void>((resolve) => { tries += 1; answer = resolve }),
+  })
+  const again = () => away.at('room-page-news')!.querySelector('#room-page-try-again')
+  assert.equal(again()?.textContent, SERVER_PROBLEM_COPY.tryAgain, "on the can't-reach line")
+  again()!.click()
+  await settle()
+  // Booleans, so a failure names no element: printing the fake page's tree would take the run down.
+  assert.equal(again()?.textContent === SERVER_PROBLEM_COPY.trying, true, 'it says so while it asks')
+  again()!.click()
+  await settle()
+  assert.equal(tries, 1, 'a second press waits for the first')
+  answer()
+  await settle()
+  await settle()
+  assert.equal(again()?.textContent === SERVER_PROBLEM_COPY.tryAgain, true, 'still away, it can be asked again')
+  const offline = await roomPage({ model: room, offline: true })
+  assert.equal(offline.at('room-page-try-again') === null, true, 'offline the network coming back reads it again')
+  const signedOut = await roomPage({ model: room, offline: 'sign-in', canTryAgain: true })
+  assert.equal(signedOut.at('room-page-try-again') === null, true, 'signed out the way back is Sign in')
+  const read = await roomPage({ model: room, canTryAgain: true })
+  assert.equal(read.at('room-page-try-again') === null, true, 'a room the page read has nothing to try again')
+})
+
 test('a tripod room with a distance keeps its plan, says what is being built and names nothing', async () => {
   const job = { jobId: 'j', scanId: 'a', type: 'colmap-poses', status: 'processing' } as const
   const building = model([scan('a', { source: 'station-dome', measured: true, keyframeCount: 24 })], [job])
@@ -670,4 +842,42 @@ test("with no picture to show the line stays and a person who can't scan here ge
   assert.ok(at('room-page-shape-only'))
   assert.equal(at('room-page-scan-again'), null)
   assert.equal((fakeDoc.body.querySelector('#room-page .fp-pinned') as unknown as { hidden: boolean }).hidden, true)
+})
+
+test("a walk too short to build offers no Download: the server skipped its solve and made it no 3D file", async () => {
+  // As the server leaves a five-frame headset walk: the name its file would have had, marked for a rescan, and the
+  // camera solve recorded as skipped.
+  const walk = scan('a', { sessionId: 'a', source: 'quest-passthrough', status: 'needs-rescan' })
+  const skipped: Partial<WorldJob> = {
+    jobId: 'j', scanId: 'a', type: 'colmap-poses', status: 'completed', outcome: 'skipped',
+    artifacts: [{ type: 'colmap-poses-skip', label: 'COLMAP run skipped', metadata: { skippedReason: 'only 5 camera frame(s)' } }],
+  }
+  const short = model([walk], [skipped])
+  assert.deepEqual([short.scans[0]!.built, short.scans[0]!.file], [true, false])
+  // A solve that wrote the file lists it, and a scan sent with its own file has it.
+  const solved: Partial<WorldJob> = { ...skipped, jobId: 'k', outcome: undefined, artifacts: [{ type: 'scan-glb', label: 'x', url: '/scans/a.glb' }] }
+  assert.equal(model([walk], [skipped, solved]).scans[0]!.file, true, 'a later solve wrote it')
+  assert.equal(model([{ ...walk, filename: '1800000000000_porch.glb' }], [skipped]).scans[0]!.file, true, 'sent with its file')
+  assert.equal(model([walk]).scans[0]!.file, true, 'another reason to scan again leaves the file that is there')
+  // A server without COLMAP skips the solve of every walk and leaves it processing, with no file either.
+  assert.equal(model([{ ...walk, status: 'processing' }], [{ ...skipped, artifacts: [{ type: 'colmap-poses-skip', label: 'COLMAP run skipped' }] }]).scans[0]!.file, false, 'no COLMAP')
+  const words = (doc: FakeDocument): string[] => {
+    const menus = doc.body.querySelectorAll('[role="menu"]')
+    return menus[menus.length - 1]!.querySelectorAll('[role="menuitem"]').map((item) => item.textContent.replace(/\s+/g, ' ').trim())
+  }
+  // The menus open on the page's back stack, which is window.history's.
+  const history = new FakeHistory()
+  Object.assign(globalThis, { window: { history, addEventListener: history.addEventListener.bind(history), removeEventListener: () => {} } })
+  try {
+    const { at, fakeDoc } = await roomPage({ model: short })
+    at('room-page-more')!.click()
+    assert.deepEqual(words(fakeDoc), [ROOM_COPY.rename, ROOM_COPY.removeRoom], "the room's More")
+    fakeDoc.body.querySelector('#room-page-scans .fp-bar-btn')!.click()
+    assert.deepEqual(words(fakeDoc), [ROOM_COPY.deleteScan], "the scan's More")
+  } finally {
+    delete (globalThis as { window?: unknown }).window
+  }
+  // Someone who can only look has nothing in either More.
+  const { at, fakeDoc } = await roomPage({ model: short, canEdit: false })
+  assert.deepEqual([at('room-page-more'), fakeDoc.body.querySelector('#room-page-scans .fp-bar-btn')].map((more) => (more as unknown as { hidden: boolean }).hidden), [true, true])
 })

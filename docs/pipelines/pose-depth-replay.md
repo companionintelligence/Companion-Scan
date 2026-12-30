@@ -17,6 +17,20 @@ On the December 21 development scenes, out of 36 centre views, the model-only co
 
 ## Comparing a local depth estimator
 
+The [boundary scorer](../../tests/support/score-rescan-boundaries.py) runs a second pass on the first pass's abstentions. It tries several pixel spans across each potential edge. A hint requires independently stable stereo windows on both sides, a matching depth order and ratio, and support at a second row outside the original windows. The [negative controls](../../tests/unit/python/test_rescan_candidates.py) cover ramps, reversed depth, isolated rows, missing values and mismatched grids.
+
+| Offline development replay, nine rooms | Directions offered | Farther side agreed | Abstentions |
+| --- | ---: | ---: | ---: |
+| Posed MapAnything plus the original stereo check | 11 of 36 | 11 | 25 |
+| Additional hints on those abstentions | 10 of 25 | 10 | 15 |
+| Combined | 21 of 36 | 21 | 15 |
+
+These results use the same development scenes used to refine the checks. The score tests the order of two reference depths across a boundary. It does not measure how much geometry a return view would add, or establish that the space is safe to enter. The live scanner still requires new evidence. The command below inspects the additional hints for one room.
+
+~~~sh
+"$PY" scripts/rescan_depth.py guide "$WORK/sweeps/Corridor/session" "$WORK/mapped/Corridor" --advisor
+~~~
+
 The offline adapter accepts two separately pinned checkpoints. The [v2 small](https://huggingface.co/microsoft/moge-2-vits-normal) and [v3 large](https://huggingface.co/microsoft/moge-3-vitl) weight cards list CC BY-NC-SA 4.0. Keep them out of releases and hosted jobs pending clearance for the intended use. No pretrained MoGe inference was included in these measurements.
 
 For an approved local experiment, supply the matching [MoGe package](https://github.com/microsoft/MoGe/tree/7ff472ddecc2f05fa2efc5396337b3e0de5f7247) and a local checkpoint. No download or install step is part of the scanner. Use one camera-Z prediction per original pixel. An off-axis principal point or unequal focal lengths require rectification before this adapter. The scorer validates checkpoint, revision, photo and capture hashes. Output labels retain the actual predictor, even though the second arm keeps its legacy JSON key `mapped`.
@@ -30,6 +44,14 @@ mkdir -p "$WORK/test-depth"
 ~~~
 
 Repeat with a new directory per room before using [paired rays](../../tests/support/paired-feedforward-rays.py). Compare raw and independently scaled arms on the same valid pixels. Check abstentions, the near matches and the large errors together. See [the full mocked estimator round trip](../../tests/unit/python/test_depth_comparison.py).
+
+Once each room has a matching local prediction bundle, use this command to compare both advisors on the same abstained views. The scorer checks the model identity, input hashes, camera calibration and depth files before opening the scoring references. Mixed checkpoints or partial sets fail the run.
+
+~~~sh
+"$PY" tests/support/score-rescan-boundaries.py "$WORK/sweeps" "$WORK/mapped" "$WORK/advisors" --moge "$WORK/test-depth"
+~~~
+
+Read `totals.mapAdvisor` and `totals.mogeAdvisor` for the extra prompts alone and `combined` for first-pass plus extra prompts. Without `--moge`, each room records `moge.status` as `unrun`. The scorer reads recorded predictions and never loads weights.
 
 ## Importing a provisional trajectory
 

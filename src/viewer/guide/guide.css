@@ -1,0 +1,509 @@
+.sg-editor,
+.sg-panel,
+.sg-overlay {
+  --sg-line: #ffffff26;
+  --sg-mint: #a7efda;
+  --sg-muted: #b7ced7;
+  font:
+    500 15px/1.45 Manrope,
+    system-ui,
+    sans-serif;
+  color: #ecf7fd;
+  color-scheme: dark;
+}
+body.sg-editor {
+  margin: 0;
+  background: #061923;
+  overflow: hidden;
+}
+.sg-editor #app {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100dvh;
+  min-height: 0;
+  padding-top: env(safe-area-inset-top);
+}
+.sg-editor #top-toolbar {
+  position: static;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px clamp(12px, 2vw, 32px);
+  background: #0c222e;
+  border-bottom: 1px solid var(--sg-line);
+  height: auto;
+}
+.sg-editor #top-toolbar > svg {
+  color: var(--sg-mint);
+  width: 29px;
+  height: 29px;
+}
+.sg-editor #top-toolbar > button {
+  margin-left: auto;
+}
+.sg-editor .sg-title {
+  display: grid;
+  margin-left: 6px;
+  padding-left: 16px;
+  border-left: 1px solid var(--sg-line);
+  min-width: 0;
+}
+.sg-title strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sg-title span,
+.sg-status,
+.sg-time,
+.sg-helper,
+.sg-help,
+.sg-setup,
+.sg-log article button {
+  font-size: 13px;
+  color: var(--sg-muted);
+}
+.sg-editor .sg-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 2vw;
+  border-bottom: 1px solid var(--sg-line);
+}
+.sg-editor .sg-work {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(330px, 32vw, 470px);
+  flex: 1;
+  min-height: 0;
+}
+.sg-editor #viewport {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  min-height: 0;
+  min-width: 0;
+  background: #0d2531;
+}
+.sg-editor #viewer-canvas {
+  display: block;
+  touch-action: none;
+  width: 100%;
+  height: 100%;
+}
+.sg-editor .sg-prompt {
+  width: min(92%, 490px);
+  margin: auto;
+  padding: clamp(20px, 3vw, 36px);
+  background: #102a38;
+  border: 1px solid var(--sg-line);
+  border-radius: 20px;
+  overflow: auto;
+  box-sizing: border-box;
+}
+.sg-prompt h1 {
+  font-size: clamp(24px, 3vw, 32px);
+  line-height: 1.16;
+  color: #ecf7fd;
+  margin: 16px 0;
+}
+.sg-prompt p {
+  margin: 12px 0;
+}
+.sg-kicker {
+  letter-spacing: 0.12em;
+  font-size: 11px;
+  color: var(--sg-mint);
+}
+.sg-source {
+  display: block;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  background: #071a26;
+  color: var(--sg-mint);
+  border-radius: 8px;
+}
+:is(.sg-editor, .sg-panel, .sg-overlay) :is(button, input[type='text']) {
+  font: inherit;
+  font-size: 14px;
+  padding: 8px 12px;
+  min-height: 40px;
+  background: #143747;
+  color: #ecf7fd;
+  border: 1px solid var(--sg-line);
+  border-radius: 10px;
+  cursor: pointer;
+  white-space: normal;
+}
+:is(.sg-editor, .sg-panel, .sg-overlay) button:hover:not(:disabled) {
+  border-color: var(--sg-mint);
+}
+:is(.sg-editor, .sg-panel, .sg-overlay) button:is([aria-pressed='true'], .sg-fill) {
+  background: var(--sg-mint);
+  color: #082632;
+  font-weight: 700;
+}
+:is(.sg-editor, .sg-panel, .sg-overlay) button:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+:is(.sg-editor, .sg-panel, .sg-overlay) :focus-visible {
+  outline: 3px solid #ffcb82;
+  outline-offset: 2px;
+}
+:is(.sg-editor, .sg-panel, .sg-overlay) [hidden],
+.sg-overlay[hidden] {
+  display: none !important;
+}
+.sg-prompt .sg-fill,
+.sg-setup .sg-fill {
+  width: 100%;
+  margin-top: 10px;
+}
+.sg-panel {
+  padding: 16px 16px max(18px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  box-sizing: border-box;
+  background: #0d222e;
+  border-left: 1px solid var(--sg-line);
+  overscroll-behavior: contain;
+}
+.sg-panel.sg-live {
+  position: fixed;
+  z-index: 104;
+  right: 12px;
+  top: 72px;
+  width: min(396px, calc(100% - 24px));
+  max-height: calc(100dvh - 96px);
+  box-shadow: 0 12px 50px #00101866;
+  border: 1px solid var(--sg-line);
+  border-radius: 16px;
+}
+.sg-head,
+.sg-row,
+.sg-overlay {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.sg-head,
+.sg-panel .sg-row {
+  justify-content: space-between;
+}
+.sg-head h2 {
+  font:
+    700 20px/1.2 Manrope,
+    system-ui;
+  margin: 0;
+  color: inherit;
+}
+.sg-panel p {
+  margin: 6px 0;
+}
+.sg-row[role='group'] button,
+.sg-panel .sg-row > button:only-child {
+  flex: 1;
+}
+.sg-panel .sg-helper,
+.sg-panel .sg-status {
+  flex: 1;
+  min-width: 8rem;
+}
+.sg-panel .sg-status:empty {
+  display: none;
+}
+.sg-panel form.sg-row {
+  margin: 0;
+  flex-wrap: nowrap;
+}
+.sg-panel input[type='text'] {
+  min-width: 0;
+  flex: 1;
+  cursor: text;
+  background: #031822;
+}
+.sg-log {
+  flex: 1 0 122px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  max-height: 48vh;
+  scrollbar-width: thin;
+  padding: 4px 4px 4px 0;
+}
+.sg-log strong {
+  color: var(--sg-mint);
+}
+.sg-log .sg-me {
+  padding: 9px 13px;
+  margin: 10px 0 12px auto;
+  max-width: 88%;
+  width: fit-content;
+  background: #1c4054;
+  border-radius: 15px 15px 2px 15px;
+}
+.sg-setup {
+  padding: 12px;
+  border-radius: 12px;
+  background: #061923;
+  border: 1px solid var(--sg-line);
+}
+.sg-setup label {
+  display: flex;
+  align-items: center;
+  color: white;
+  gap: 10px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.sg-setup input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--sg-mint);
+}
+.sg-setup summary {
+  cursor: pointer;
+  color: var(--sg-mint);
+  padding: 6px 0;
+}
+.sg-editor .sg-help,
+.sg-editor .sg-objects,
+.sg-editor .sg-controls {
+  position: absolute;
+  z-index: 2;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  margin: 0;
+  display: flex;
+  gap: 6px;
+}
+.sg-editor .sg-help {
+  width: fit-content;
+  background: #061923dd;
+  border-radius: 9px;
+  padding: 7px 10px;
+  bottom: 60px;
+  pointer-events: none;
+}
+.sg-editor .sg-objects {
+  top: 12px;
+  bottom: auto;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.sg-editor .sg-objects button {
+  white-space: nowrap;
+}
+.sg-overlay {
+  position: fixed;
+  bottom: 5%;
+  left: 50%;
+  transform: translateX(-50%);
+  justify-content: center;
+  padding: 12px;
+  border-radius: 14px;
+  background: #081f2dea;
+  z-index: 999;
+}
+@media (max-width: 820px) {
+  .sg-editor .sg-work {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  .sg-editor #viewport {
+    flex: 0 0 clamp(220px, 39dvh, 460px);
+  }
+  .sg-editor .sg-panel {
+    flex: 1 0 auto;
+    border: none;
+    overflow: visible;
+  }
+  .sg-panel.sg-live {
+    top: auto;
+    bottom: 8px;
+    max-height: 54dvh;
+  }
+  .sg-editor #top-toolbar {
+    padding: 8px;
+    gap: 6px;
+  }
+  .sg-editor #top-toolbar > strong {
+    display: none;
+  }
+  .sg-editor .sg-title {
+    padding: 0;
+    border: 0;
+    flex: 1;
+  }
+  .sg-editor .sg-toolbar {
+    padding: 6px 10px;
+    gap: 4px;
+  }
+  .sg-editor .sg-toolbar .sg-row,
+  .sg-editor .sg-controls {
+    flex-wrap: nowrap;
+    overflow: auto;
+    max-width: 100%;
+    scrollbar-width: none;
+  }
+  .sg-editor .sg-toolbar button,
+  .sg-editor .sg-controls button {
+    white-space: nowrap;
+    min-height: 38px;
+    padding: 6px 9px;
+    font-size: 13px;
+  }
+  .sg-editor .sg-help {
+    bottom: 54px;
+    font-size: 12px;
+  }
+  .sg-editor .sg-log {
+    max-height: 25dvh;
+  }
+}
+
+/* Leave the guide in sight while scrolling the conversation or installing a voice. */
+@media (max-width: 820px) and (min-height: 560px) {
+  .sg-editor .sg-work {
+    overflow: hidden;
+  }
+  .sg-editor #viewport {
+    flex: 0 0 clamp(186px, 32dvh, 350px);
+  }
+  .sg-editor .sg-panel {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    gap: 7px;
+    padding: 10px 12px max(10px, env(safe-area-inset-bottom));
+  }
+  .sg-editor .sg-panel > * {
+    flex-shrink: 0;
+  }
+  .sg-editor .sg-log {
+    flex: 1 0 76px;
+    min-height: 76px;
+  }
+  .sg-editor .sg-panel p {
+    margin: 2px 0;
+  }
+  .sg-editor .sg-panel .sg-head h2 {
+    font-size: 17px;
+  }
+  .sg-editor .sg-panel input[type='text'] {
+    font-size: 16px;
+  }
+  .page-viewer:has(> .sg-live) #main-area {
+    margin-bottom: calc(54dvh + 12px);
+  }
+  .page-viewer .sg-live {
+    height: 54dvh;
+    gap: 7px;
+    padding: 10px;
+  }
+}
+@media (min-width: 1150px) {
+  .page-viewer:has(> .sg-live) #main-area {
+    margin-right: 416px;
+  }
+}
+
+/* A headset compositor can leave the window visible behind passthrough. */
+body:has(> .sg-overlay:not([hidden])) > :is(#app, .sg-live) {
+  visibility: hidden !important;
+  pointer-events: none;
+}
+.sg-flat {
+  display: flex;
+  gap: 5%;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  inset: 20% 3% 16%;
+}
+.sg-flat canvas {
+  width: 52%;
+  height: 100%;
+  object-fit: contain;
+}
+.sg-flat .sg-face {
+  height: 100%;
+  aspect-ratio: 4/5;
+  max-width: 43%;
+  background-size: 500% 400%;
+  background-repeat: no-repeat;
+}
+.sg-editor #viewport:has(.sg-flat) .sg-help {
+  bottom: 5px;
+}
+
+.page-viewer:has(> .sg-live) #strip-hint {
+  display: none;
+}
+@media (max-width: 820px) and (min-height: 560px) {
+  .page-viewer:has(> .sg-live) :is(#tool-dock, #world-hud) {
+    display: none;
+  }
+}
+
+.sg-room {
+  flex: none;
+  border: 1px solid var(--sg-line);
+  border-radius: 12px;
+  padding: 0 12px;
+  background: #09212c;
+}
+.sg-room summary {
+  color: var(--sg-mint);
+  cursor: pointer;
+  padding: 11px 0;
+  font-weight: 700;
+}
+.sg-room-note {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  margin-bottom: 8px;
+}
+.sg-room > .sg-row {
+  justify-content: start;
+  gap: 7px;
+  margin: 10px 0;
+}
+.sg-room .sg-instructions {
+  font-size: 13px;
+  color: var(--sg-muted);
+  padding-bottom: 5px;
+}
+.sg-room .sg-instructions summary {
+  padding: 5px 0;
+}
+.sg-room .sg-instructions p {
+  margin: 5px 0;
+}
+.sg-destination {
+  overflow-wrap: anywhere;
+}
+.sg-editor .sg-toolbar .sg-help {
+  position: static;
+  padding: 0;
+  color: var(--sg-mint);
+  background: transparent;
+}
+.sg-editor .sg-editing .sg-help {
+  display: none;
+}
+@media (max-width: 820px) and (max-height: 559px) {
+  .sg-editor #viewport {
+    flex-basis: clamp(140px, 100%, 300px);
+  }
+}

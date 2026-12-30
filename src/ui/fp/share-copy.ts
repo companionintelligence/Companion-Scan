@@ -1,4 +1,5 @@
 /** The words of Share Home (A29) and Ask an AI about Home (A30), the design's word for word (wave 29's 0015). */
+import type { ModelLeftOut } from '../../project/share-model.ts'
 import { MONTHS } from './finish-copy.ts'
 
 export type LinkRole = 'viewer' | 'commenter' | 'editor'
@@ -83,6 +84,22 @@ export function memoryFailed(place: string, server: string): string {
 }
 
 /**
+ * Sent, but `left` of the `of` scans went without their 3D model, for `why` (modelLeftOut in share-model.ts). Memory has
+ * their rooms and things, not the model to look at, so "Sent to your Memory." alone would say more than happened.
+ */
+export function memorySentWithoutModels(left: number, of: number, why: ModelLeftOut, server: string): string {
+  const which = of === 1 ? 'the scan\'s 3D model' : left === of ? 'the scans\' 3D models' : `${left} of the ${of} scans' 3D models`
+  const one = left === 1
+  const reason = {
+    'too-big': one ? `It's bigger than ${server} sends to Memory.` : `They're bigger than ${server} sends to Memory.`,
+    missing: one ? `${server} no longer has its file.` : `${server} no longer has their files.`,
+    refused: one ? 'Memory didn\'t take it.' : 'Memory didn\'t take them.',
+    failed: one ? `${server} couldn't send it.` : `${server} couldn't send them.`,
+  }[why]
+  return `Sent to your Memory without ${which}. ${reason}`
+}
+
+/**
  * Where Companion Memory gets connected, for the row with none. Nothing in the app connects it: on a Companion Hub the
  * Hub does, with its Connect Memory button on the app's page. Elsewhere the server reads CI_SERVER_URL and
  * CI_SERVER_TOKEN (server/memory_push.ts). `hub` is null from a server too old to say which.
@@ -102,8 +119,13 @@ export function turnOffLinkTitle(role: LinkRole): string {
   return `Turn off ${SHARE_COPY.roles[role]}?`
 }
 
-export function turnOffLinkBody(place: string): string {
-  return `Anyone with the link now loses access to ${place}. You can copy a new one.`
+/**
+ * The editor link's words also say that the keys made with it stop: the server turns those off with the link
+ * (server/world/world_members.ts, `revokeMember`). The other links can't make a key.
+ */
+export function turnOffLinkBody(place: string, role: LinkRole): string {
+  const keys = role === 'editor' ? ' Keys made with this link stop working too.' : ''
+  return `Anyone with the link now loses access to ${place}.${keys} You can copy a new one.`
 }
 
 /** Can look turned off. Laptop turned off. */
@@ -119,6 +141,14 @@ export function cantReach(server: string): string {
 export function fileFailed(server: string): string {
   return `${server} couldn't make the file. Try again.`
 }
+
+/** What an app says while it saves a file of the server (./download-file.ts). */
+export const DOWNLOAD_COPY = {
+  preparing: 'Preparing file…',
+  started: 'Download started.',
+  inBrowser: 'This file is too large for the app. Your browser downloads it.',
+  notShared: 'Couldn\'t share the file. Try again.',
+} as const
 
 // ── Ask an AI about Home (A30) ──────────────────────────────────────────────────
 
@@ -211,9 +241,14 @@ export function ownerOnly(place: string): string {
   return `Only ${place}'s owner can turn keys off. Each key stops on its end date.`
 }
 
-/** In place of {@link ownerOnly} where sign-in is off: nothing there gives anyone the owner's link (src/shared/sign-in-status.ts). */
-export function keysNeedSignIn(server: string): string {
-  return `Turning keys off needs sign-in, which is off on ${server}. Each key stops on its end date.`
+/**
+ * In place of {@link ownerOnly} where sign-in is off: nothing there gives anyone the owner's link (src/shared/sign-in-status.ts).
+ * `throughEditorLink` where the keys are made with the editor link: the server turns those off with the link
+ * (server/world/world_members.ts, `revokeMember`).
+ */
+export function keysNeedSignIn(server: string, throughEditorLink = false): string {
+  const link = throughEditorLink ? ' It also stops if the editor link is turned off.' : ''
+  return `Turning keys off needs sign-in, which is off on ${server}. Each key stops on its end date.${link}`
 }
 
 export function accessOff(server: string): string {

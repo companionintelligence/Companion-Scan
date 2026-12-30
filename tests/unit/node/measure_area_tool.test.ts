@@ -242,13 +242,13 @@ test('each point records its scan, unit, resize, reconstruction and stand-in mod
   assert.equal(describeHit(proxyMesh, scans).standIn, true)
 })
 
-test('an outline on a scan that records no unit never says metres', () => {
+test('an outline on a scan that records no unit reads approximate metres and says the unit is not confirmed', () => {
   const tool = toolOn(sceneWith(scanRoot('a', floorMesh())), () => ({}))
   for (const [x, z] of [[0, 0], [2, 0], [2, 2]] as const) tool.handleClick(at(x, z))
   tool.close()
   const view = tool.view()
-  assert.equal(view.rows[0], 'Area: 2.00 units²')
-  assert.ok(view.rows.every((r) => !/\d m\b|m²/.test(r)), view.rows.join('|'))
+  assert.equal(view.rows[0], 'Area: ≈ 2.00 m²')
+  assert.ok(view.rows.every((r) => !/units/.test(r)), view.rows.join('|'))
   assert.ok(view.notes.some((n) => /does not record its unit/.test(n)))
 })
 

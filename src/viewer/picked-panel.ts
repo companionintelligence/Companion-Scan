@@ -59,7 +59,7 @@ export function createPickedPanel(doc: Document = document): PickedPanel {
       ])
       case 'facts': return h(doc, 'dl', 'ed-facts', {}, part.rows.map((row) => h(doc, 'div', '', {}, [
         h(doc, 'dt', '', {}, [row.label]),
-        h(doc, 'dd', '', {}, [row.value ?? null, row.note ? h(doc, 'span', 'ed-fact-note', {}, [` ${row.note}`]) : null, row.action ? button(row.action, true) : null]),
+        h(doc, 'dd', '', {}, [row.value ?? null, row.note ? h(doc, 'span', 'ed-fact-note', {}, [` ${row.note}`]) : null, row.action && (row.value || row.note) ? ' ' : null, row.action ? button(row.action, true) : null]),
       ])))
       case 'pills': return h(doc, 'div', 'ed-pills', {}, part.pills.map((pill) => {
         const el = h(doc, pill.run ? 'button' : 'span', `ed-pill is-${pill.look}`, pill.run ? { type: 'button' } : {}, [pill.word])
@@ -67,7 +67,10 @@ export function createPickedPanel(doc: Document = document): PickedPanel {
         return el
       }))
       case 'group': return h(doc, 'h3', 'ed-group', {}, [h(doc, 'span', '', {}, [part.title])])
-      case 'text': return h(doc, 'p', 'ed-say', {}, [part.text])
+      case 'text': return part.action
+        // Laid out as the question is, with its button under it.
+        ? h(doc, 'div', 'ed-ask', {}, [h(doc, 'p', '', {}, [part.text]), h(doc, 'div', 'ed-pair', {}, [button(part.action, true)])])
+        : h(doc, 'p', 'ed-say', {}, [part.text])
       case 'fade': {
         const input = h(doc, 'input', '', { type: 'range', id: 'photo-fade', min: '0', max: '90', step: '5' })
         input.value = String(Math.round(part.value * 100))

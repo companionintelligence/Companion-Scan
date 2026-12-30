@@ -2,6 +2,7 @@ package com.companionintelligence.scan.quest.scene
 
 import com.companionintelligence.scan.quest.Hand
 import com.companionintelligence.scan.quest.HandPanelFollower
+import com.companionintelligence.scan.quest.ImmersiveActivity
 import com.companionintelligence.scan.quest.pose.Quat
 import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.Vec3
@@ -131,18 +132,31 @@ class SyncGuideTest {
         assertEquals(setOf("label", "epoch", "position", "forward"), tool.point!!.document().keys)
     }
 
+    @Test fun wristButtonsAtBothEndsOfTheTallerQuadBlockMarksButSpaceBeyondTheGuardIsFree() {
+        val width = ImmersiveActivity.PANEL_WIDTH_M
+        val height = ImmersiveActivity.PANEL_HEIGHT_M
+        val panel = RigidPose(Vec3(0.0, 0.0, .45), Quat.IDENTITY)
+        fun pointingAt(y: Double) = RigidPose(Vec3(0.0, y, 0.0), Quat.IDENTITY)
+        for (direction in listOf(-1, 1)) {
+            val edge = pointingAt(direction * .120)
+            assertNotNull(edge.hitQuad(panel.position, panel, width, height))
+            assertTrue(edge.nearPanel(panel, width, height))
+            assertFalse(pointingAt(direction * (height / 2 + .041)).nearPanel(panel, width, height))
+        }
+    }
+
     @Test fun eitherPointingHandCanPlaceBothMarksWhileThePanelWristIsOutOfView() {
         val head = RigidPose(Vec3(0.0, 1.6, 0.0), Quat.fromAxisAngle(Vec3.X, .8))
         for (wrist in Hand.entries) {
             tool.clear()
             toggle()
-            val follower = HandPanelFollower(.208)
+            val follower = HandPanelFollower(ImmersiveActivity.PANEL_HEIGHT_M)
             val hand = Vec3(wrist.of(.16, -.16), 1.1, .2)
             val panel = follower.update(0, .01, head, null, hand, recording = true, wrist = wrist, editing = true)!!
             val edge = PressEdge()
             for (angle in listOf(1.4, .7)) {
                 val ray = RigidPose(hand, Quat.fromAxisAngle(Vec3.X, angle))
-                assertFalse(ray.nearPanel(panel, .24, .208))
+                assertFalse(ray.nearPanel(panel, ImmersiveActivity.PANEL_WIDTH_M, ImmersiveActivity.PANEL_HEIGHT_M))
                 assertNotNull(tool.cursor(ray, room))
                 assertFalse(edge.press(true, false))
                 if (edge.press(true, true)) tool.select(ray, epoch, room)

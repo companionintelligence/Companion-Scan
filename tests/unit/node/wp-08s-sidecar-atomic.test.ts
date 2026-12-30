@@ -30,8 +30,11 @@ test('the atomic writer writes a temporary file beside the target and renames it
 
 test('every place that rewrites a scan sidecar goes through it', () => {
   // The six scan writers cover ingest, calibration, reassignment, merging, the consented Quest room and the street address.
-  assert.equal(main.split('writeJsonAtomic(').length - 1, 14,
-    'the definition, six scan writers, four Quest session or frame writers, one mask receipt and two walk records')
+  assert.equal(main.split('writeJsonAtomic(').length - 1, 15,
+    'the definition, six scan writers, four Quest session or frame writers, one mask receipt, two walk records and the access upgrade')
+  const prepare = main.slice(main.indexOf('async function prepareShareLinks('), main.indexOf('await prepareShareLinks()'))
+  assert.match(prepare, /await withWorldLock\(slug,[^]*retireSharedLinks\(world\)[^]*await writeJsonAtomic\(path, world\)/,
+    'the access upgrade saves the entire world under lock with the atomic writer')
   assert.match(main, /await writeJsonAtomic\(dir \+ '\/session\.json', \{ \.\.\.record, maskJobId: value\.jobId \}\)/,
     'pinning the mask job preserves the saved session and atomically adds its receipt')
   // A walk's record names its owner, so a read that lands in a write in place would find none (main.ts madeByAnotherAccount).

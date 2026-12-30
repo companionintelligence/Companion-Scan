@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { outline, type Space, type Anchor } from './model'
 
 export type Shading = 'original' | 'clay' | 'wire'
-export type Style = 'room' | 'points' | 'bounds'
+export type Style = 'fusion' | 'room' | 'points' | 'bounds'
 export type Section = 'open' | 'full' | 'ceiling'
 const vector = (xyz: number[]) => new T.Vector3().fromArray(xyz)
 
@@ -29,8 +29,9 @@ function wire(a: Anchor, selected = true) {
     depthTest: !selected,
     transparent: selected,
   })
-  if (a.role === 'surface' && a.corners && a.corners.length >= 3) {
-    const outline = new T.LineLoop(new T.BufferGeometry().setFromPoints(a.corners.map(vector)), material)
+  if (a.role === 'surface' && a.corners && a.corners.length >= 2) {
+    const geometry = new T.BufferGeometry().setFromPoints(a.corners.map(vector))
+    const outline = a.corners.length === 2 ? new T.Line(geometry, material) : new T.LineLoop(geometry, material)
     outline.renderOrder = selected ? 10 : 0
     return outline
   }
@@ -126,10 +127,15 @@ export class Scene {
   private controls = new OrbitControls(this.camera, this.renderer.domElement)
   private scene = new T.Scene()
   readonly walk: Walk
-  private original = new Map<T.Mesh, T.Material | T.Material[]>()
+  private original = new Map<T.Mesh | T.Points, T.Material | T.Material[]>()
+  private depthSurface = new T.MeshStandardMaterial({ color: 0x227477, side: T.DoubleSide, flatShading: true })
+  private depthPoints = new T.PointsMaterial({ color: 0xffc469, size: 1, sizeAttenuation: false })
   private clay = new T.MeshStandardMaterial({ color: 0xcbd6d7, side: T.DoubleSide, flatShading: true })
   private wireframe = new T.MeshBasicMaterial({ color: 0x87cfc4, wireframe: true })
   private sun = new T.DirectionalLight(0xfff6ea, 1.6)
+  // Timeline isolation hides the model and its optional samples together,
+  // preserving each layer's visibility when the room returns.
+  private room = new T.Group()
   private trail = new T.Group()
   private active?: Track
   private marks = new T.Group()
@@ -149,6 +155,7 @@ export class Scene {
   private clipped = false
   private wallCuts: NonNullable<ReturnType<typeof roomCutaway>>[] = []
   private roof?: T.Plane
+  private samples?: T.Group
   private pickAt = new T.Vector2()
   private floor = 0
   private view: T.Object3D | null = null
@@ -166,7 +173,7 @@ export class Scene {
     })
     this.sun.position.set(3, 5, -2)
     this.sun.visible = false
-    this.scene.add(this.sun, this.trail)
+    this.scene.add(this.sun, this.room, this.trail)
     canvas.setAttribute('aria-label', 'Drag to orbit, scroll to zoom, or select an object')
     this.container.append(canvas)
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
@@ -294,15 +301,39 @@ export class Scene {
         box.getSize(this.extent)
       }
     }
-    this.scene.add(model)
+    const points = this.space.bundle?.scenes.points
+    if (style === 'fusion' && points !== undefined && points !== layer) {
+      // Preserve the same sparse returns at depth discontinuities where no
+      // triangle can be justified. Never change the source cloud itself.
+      this.samples = gltf.scenes[points]
+      this.samples.traverse(o => {
+        if (o instanceof T.Points && o.material instanceof T.PointsMaterial) {
+          o.material.size = 2
+          o.material.sizeAttenuation = false
+        } else if (o instanceof T.Mesh || o instanceof T.Line) o.visible = false
+      })
+      this.room.add(this.samples)
+    }
+    this.room.add(model)
     this.resize()
   }
-  shade(style: Shading) {
-    this.sun.visible = style === 'clay'
+  showSamples(visible: boolean) {
+    if (!this.samples) return
+    this.samples.visible = visible
+    this.draw()
+  }
+  shade(style: Shading, evidence = false) {
+    this.sun.visible = evidence || style === 'clay'
+    this.samples?.traverse((points) => {
+      if (!(points instanceof T.Points)) return
+      if (!this.original.has(points)) this.original.set(points, points.material)
+      points.material = evidence ? this.depthPoints : this.original.get(points)!
+    })
     this.view?.traverse((mesh) => {
       if (!(mesh instanceof T.Mesh)) return
       if (!this.original.has(mesh)) this.original.set(mesh, mesh.material)
       mesh.material =
+        evidence ? this.depthSurface :
         style === 'original' ? this.original.get(mesh)! : style === 'clay' ? this.clay : this.wireframe
     })
     this.draw()
@@ -311,7 +342,7 @@ export class Scene {
   // position between observations or a path between separately tracked IDs.
   track(track?: Track, index = 0, isolate = false) {
     if (!this.view) return
-    this.view.visible = !isolate
+    this.room.visible = !isolate
     this.marks.visible = !track
     if (track !== this.active) {
       free(this.trail)
@@ -509,6 +540,8 @@ export class Scene {
     this.sun.dispose()
     this.clay.dispose()
     this.wireframe.dispose()
+    this.depthPoints.dispose()
+    this.depthSurface.dispose()
     free(this.scene)
     this.renderer.dispose()
     this.renderer.forceContextLoss()

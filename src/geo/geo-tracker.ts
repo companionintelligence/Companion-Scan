@@ -127,6 +127,13 @@ const SESSION_KEY   = GEO_FIX_SESSION_KEY
  * Adopted, not measured (ADR 0005 rule 5).
  */
 export const NATIVE_HEADING_MAX_AGE_MS = 3_000
+/**
+ * How long after a walk ends the fix it left in this tab still places a new place, ms (see `GeoTracker.placeFix`). Every
+ * walk ends with the page reloaded, so a place made on Home after a walk has only that fix. A walk reads its position in
+ * its first minute and may go on far longer, so this counts from the walk's end: past it the phone may have moved since.
+ * The place is then made with no position, as it is with no fix at all.
+ */
+export const PLACE_FIX_MAX_AGE_MS = 10 * 60_000
 
 /** The cell a position falls in: four decimal places, about 11 m of latitude. An address restored from before wave 32 holds only inside its own. */
 function cellKey(lat: number, lng: number): string {
@@ -447,6 +454,46 @@ export class GeoTracker {
     if (!this._orientationBound) return { ...this._fix }
     const heading = this.heading
     return { ...this._fix, bearing: heading?.bearingDeg ?? null, bearingReference: heading?.reference ?? null }
+  }
+
+  /**
+   * Where a new place is made: this page's fix, or else the one this tab's last walk kept in sessionStorage, while that
+   * walk ended at most {@link PLACE_FIX_MAX_AGE_MS} ago. A walk ends with the page reloaded and nothing watches the
+   * position on Home, so without the kept fix a place made right after a walk had none. `walkEndedAt` is when this tab's
+   * last walk ended, epoch ms (WALK_ENDED_SESSION_KEY). An end from before the fix was read or after now is not that
+   * walk's. The limit then counts from the fix itself. The kept fix's bearing is left out, as start() leaves it out: it
+   * is where the phone pointed in an earlier page load.
+   */
+  placeFix(walkEndedAt = 0): GeoFix | null {
+    const own = this.snapshot()
+    if (own) return own
+    try {
+      const cached = sessionStorage.getItem(SESSION_KEY)
+      const kept = cached ? JSON.parse(cached) as GeoFix | null : null
+      if (!kept || !Number.isFinite(kept.lat) || !Number.isFinite(kept.lng)) return null
+      const now = this._now()
+      const fixedAt = Date.parse(kept.fixedAt)
+      if (!(fixedAt <= now)) return null
+      const since = walkEndedAt >= fixedAt && walkEndedAt <= now ? walkEndedAt : fixedAt
+      if (now - since > PLACE_FIX_MAX_AGE_MS) return null
+      return { ...kept, bearing: null, bearingReference: null }
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Called as a walk ends, with when the walk before it in this tab ended (epoch ms, WALK_ENDED_SESSION_KEY). A fix
+   * this tab kept from before then is an earlier walk's, so this walk found no position. It is dropped: placeFix would
+   * otherwise count it from this walk's end and make a new place where the earlier walk was. A fix this walk read is
+   * kept, also one read before a reload in the middle of the walk.
+   */
+  forgetEarlierWalkFix(previousWalkEndedAt: number): void {
+    try {
+      const cached = sessionStorage.getItem(SESSION_KEY)
+      const kept = cached ? JSON.parse(cached) as GeoFix | null : null
+      if (kept && Date.parse(kept.fixedAt) < previousWalkEndedAt) sessionStorage.removeItem(SESSION_KEY)
+    } catch { /* placeFix can't read it either */ }
   }
 
   // ── Private ──────────────────────────────────────────────────────────────────

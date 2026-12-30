@@ -16,10 +16,13 @@ import { apiCredentials, apiUrl, appHasNoServer, isNativeShell } from '../shared
 import { jobSkip } from '../shared/capture-review.ts'
 import { captureVerdict, type VerdictChip } from '../viewer/scan-health.ts'
 import { unassignedWorldWithNewestScan } from '../viewer/world-rules.ts'
-import type { Project, ScanManifest, WorldJob, WorldProject } from '../world/types.ts'
+import type { EditPatch, PlaceArea, Project, ScanManifest, WorldJob, WorldProject } from '../world/types.ts'
+import { aboutScanName, shownScanName } from '../world/scan-name.ts'
+import { scanFileNeverMade } from '../project/home-model.ts'
 import { canEditPlace, UNASSIGNED_PLACE_ID } from '../project/place-list.ts'
 import { readInventory, type InventoryThing } from '../project/room-model.ts'
 import { readRoomTiles, type RoomTiles } from '../project/room-plan.ts'
+import { loginAsks } from './server-setting.ts'
 
 /** The Place the server files scans under when none was chosen (`DEFAULT_PROJECT` in server/main.ts). */
 export const UNASSIGNED_PLACE = UNASSIGNED_PLACE_ID
@@ -189,22 +192,26 @@ export function processingState(status: unknown, jobs: ReadonlyArray<Pick<WorldJ
 }
 
 /**
- * Why a headset walk has no 3D model, or null when it may have one. A walk too short to solve keeps the file name its
- * model would have had, is marked for a rescan, and its camera solve records why it was skipped.
+ * Why a headset walk has no 3D model, or null when it may have one or its solve gave no reason. A walk too short to solve
+ * keeps the file name its model would have had, is marked for a rescan, and its camera solve records why it was skipped.
  */
 function unsolvedWalk(scan: ScanManifest, jobs: readonly WorldJob[]): string | null {
-  if (scan.status !== 'needs-rescan' || scan.filename !== `${scan.sessionId}.glb`) return null
-  if (jobs.some((job) => job.artifacts?.some((artifact) => artifact.type === 'scan-glb'))) return null
+  // A walk still processing has no file either (scanFileNeverMade), but nothing says to walk it again.
+  if (scan.status !== 'needs-rescan' || !scanFileNeverMade(scan, jobs)) return null
   const why = jobs.flatMap((job) => job.type === 'colmap-poses' ? jobSkip(job)?.reason ?? [] : [])[0]
   return why ? why.charAt(0).toUpperCase() + why.slice(1) : null
 }
 
-/** The scans of one world as the list draws them. A world that also holds other Places' scans is narrowed to `projectId`. */
-export function shapeScans(world: unknown, projectId: string): LibraryScan[] {
+/**
+ * The scans of one world as the list draws them. A world that also holds other Places' scans is narrowed to `projectId`.
+ * `areas` are the Place's, so a scan with no name of its own is called by its room (shownScanName, src/world/scan-name.ts).
+ */
+export function shapeScans(world: unknown, projectId: string, areas: readonly PlaceArea[] | null = null): LibraryScan[] {
   if (!isRecord(world) || !Array.isArray(world['scans'])) return []
   const worldSlug = typeof world['shareSlug'] === 'string' ? world['shareSlug'] : LOOSE_WORLD
   const jobs = Array.isArray(world['jobs']) ? (world['jobs'] as unknown[]).filter(isRecord) as unknown as WorldJob[] : []
   const own = world['projectId'] === projectId
+  const patches = Array.isArray(world['editPatches']) ? world['editPatches'] as EditPatch[] : []
   const scans: LibraryScan[] = []
   for (const raw of world['scans'] as unknown[]) {
     if (!isRecord(raw)) continue
@@ -216,17 +223,26 @@ export function shapeScans(world: unknown, projectId: string): LibraryScan[] {
     const unsolved = unsolvedWalk(scan, forScan)
     scans.push({
       scanId: scan.scanId,
-      name: typeof scan.name === 'string' && scan.name.trim() ? scan.name.trim() : 'Unnamed scan',
+      name: libraryName(scan, patches, areas),
       capturedAt: typeof scan.capturedAt === 'string' ? scan.capturedAt : null,
       objects,
       verdict: unsolved ? { state: 'problem', label: 'Scan again', detail: unsolved } : captureVerdict(scan.qualitySummary, scan.status),
       processing: processingState(scan.status, forScan),
-      hasModel: !unsolved && scan.status !== 'processing' && scan.status !== 'error',
+      hasModel: !scanFileNeverMade(scan, forScan) && scan.status !== 'processing' && scan.status !== 'error',
       worldSlug,
       projectId,
     })
   }
   return scans.sort(newestFirst)
+}
+
+/**
+ * A scan's name in the list: its own, else its room's (shownScanName). The line under it has the time, so one with
+ * neither is an unnamed scan, not its session id or its walk's file name.
+ */
+function libraryName(scan: ScanManifest, patches: readonly EditPatch[], areas: readonly PlaceArea[] | null): string {
+  const named = { ...scan, name: typeof scan.name === 'string' ? scan.name.trim() : '' }
+  return shownScanName(named, aboutScanName(named, patches, areas), 'Unnamed scan')
 }
 
 const plural = (n: number, word: string): string => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`
@@ -300,11 +316,13 @@ async function signInProblem(fetchFn: typeof fetch): Promise<'sign-in' | 'closed
 }
 
 async function readJson(fetchFn: typeof fetch, path: string): Promise<Read<unknown>> {
+  const silent = AbortSignal.timeout(TIMEOUT_MS)
   let res: Response
   try {
-    res = await fetchFn(apiUrl(path), { credentials: apiCredentials(), cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT_MS) })
+    res = await fetchFn(apiUrl(path), { credentials: apiCredentials(), cache: 'no-store', signal: silent })
   } catch {
-    return { ok: false, problem: 'offline' }
+    // A login in front of the server answers at once, so there is none to ask about where nothing did in all that time.
+    return { ok: false, problem: !silent.aborted && await loginAsks(0) ? 'sign-in' : 'offline' }
   }
   if (res.status === 401) return { ok: false, problem: await signInProblem(fetchFn) }
   if (res.status === 403) return { ok: false, problem: 'refused' }

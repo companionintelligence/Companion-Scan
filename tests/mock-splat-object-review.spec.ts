@@ -1,7 +1,6 @@
 import { test, expect } from '@playwright/test'
-import { openEditorTab, openScanPanel } from './support/editor-page'
 import { pipelineScreenshot } from './support/pipeline-screenshot'
-import { openSplatTools, splatFixtureServed } from './support/splat-specs'
+import { openSplatFixture, openSplatTools, splatFixtureServed } from './support/splat-specs'
 
 test.use({ serviceWorkers: 'block' })
 test('review detected objects in the loaded splat and restore the original without editing the scan', async ({ page }) => {
@@ -9,10 +8,7 @@ test('review detected objects in the loaded splat and restore the original witho
   test.skip(!await splatFixtureServed('splat-fixture.splat-detect.manifest.json'), 'Run with test:box for the synthetic splat')
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
-  await page.goto('/viewer.html?world=default')
-  await openEditorTab(page, 'scans')
-  await page.locator('.scan-item', { hasText: 'splat-fixture' }).first().click()
-  await openScanPanel(page)
+  await openSplatFixture(page)
   const review = page.locator('#splat-object-review')
   const fold = review.locator('summary')
   await expect(fold).toContainText('3 detected', { timeout: 30_000 })
@@ -68,7 +64,7 @@ test('retraining retires an open isolation preview until new detections arrive',
   })
   let trained = false
   let detected = false
-  await page.route('**/splat-fixture.splat-{train,detect}.manifest.json', async route => {
+  await page.route(url => /^\/scans\/splat-fixture\.splat-(train|detect)\.manifest\.json$/.test(url.pathname), async route => {
     const train = route.request().url().includes('splat-train')
     if (!(train ? trained : detected)) return route.continue()
     const response = await route.fetch()
@@ -79,10 +75,7 @@ test('retraining retires an open isolation preview until new detections arrive',
     }
     await route.fulfill({ response, json: { ...await response.json(), createdAt, ...(train ? { holdout } : {}) } })
   })
-  await page.goto('/viewer.html?world=default')
-  await openEditorTab(page, 'scans')
-  await page.locator('.scan-item', { hasText: 'splat-fixture' }).first().click()
-  await openScanPanel(page)
+  await openSplatFixture(page)
   const review = page.locator('#splat-object-review')
   const fold = review.locator('summary')
   await expect(fold).toContainText('3 detected', { timeout: 30_000 })

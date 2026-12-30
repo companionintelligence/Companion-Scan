@@ -73,6 +73,7 @@ test('a move started from a photo opens the photo again on Cancel, as Escape doe
     'faceThing', 'moveMode', 'closeSheets', 'updateTransformReadout', 'drawPicked', 'goToRoom', 'openScan', 'calls',
     `let doing = null, picked = 'thing', homePicked = null, planOn = false
     const canEdit = () => true
+    const unsavedAt = () => null
     function endMove(how) {
       if (!doing) return
       calls.push('end ' + how)
@@ -154,7 +155,8 @@ test('a place setting saved elsewhere leaves the words being typed under Part of
     let panelNow = { floors: [], rooms: [] }, deskLevels = new Map()
     const panelState = () => panelNow ?? { floors: [{ id: 'first' }], rooms: [] }
     ${viewerFunction('initialFloor')}
-    const setText = () => {}, refusedForGood = () => false, REFUSED_COPY = 'Refused.'
+    const setText = () => {}, refusedForGood = () => false, REFUSED_COPY = 'Refused.', nameLocatedPlaces = () => {}
+    const placeWriteScope = { current: () => true, owner: Promise.resolve(null) }, accessToken = null, placeOwnerHeaders = () => ({})
     ${viewerFunction('renderProjectHierarchyEditor')}
     ${VIEWER.includes('\nfunction redrawHierarchyKeepingTyped(') ? viewerFunction('redrawHierarchyKeepingTyped') : ''}
     ${viewerFunction('showSavedPlace')}

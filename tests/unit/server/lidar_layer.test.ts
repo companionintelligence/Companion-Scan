@@ -316,3 +316,26 @@ test('a room-sized layer checks every point without spreading them onto the call
   new DataView(bin.buffer, bin.byteOffset, bin.byteLength).setFloat32(offset, 4, true)
   assertEquals(checkLayerContract(bytes), ['POSITION min/max do not bound the data on axis 2'])
 })
+
+test('reject changed depth and a raster with different calibration dimensions', async () => {
+  await withDirs(async ({ sessionDir }) => {
+    const { loadDepthFrame } = await import('../../../server/layers/lidar_layer.ts')
+    const { createHash } = await import('node:crypto')
+    const png = gray16Png(2, 2, [1200, 1100, 1200, 1400])
+    const file = 'kf-00000.sensor-depth.png'
+    await fs.mkdir(sessionDir)
+    await fs.writeFile(join(sessionDir, file), png)
+    const depth = { file, kind: 'z', units: 'mm', width: 2, height: 2,
+      pose: { position: { x: 0, y: 0, z: 0 }, rotation: IDENTITY }, intrinsics: { fx: 2, fy: 2, cx: 1, cy: 1 } }
+    const row = { file: 'kf-00000.jpg', depth, depthSha256: createHash('sha256').update(png).digest('hex') }
+    const skipped: string[] = []
+    const read = () => loadDepthFrame(sessionDir, row, reason => skipped.push(reason))
+    assert(await read())
+    row.depth.width++
+    assertEquals(await read(), null)
+    row.depth.width--
+    await fs.writeFile(join(sessionDir, file), gray16Png(2, 2, [200, 1100, 1200, 1400]))
+    assertEquals(await read(), null)
+    assertEquals(skipped, ['depth-size-mismatch', 'depth-hash-mismatch'])
+  })
+})

@@ -12,6 +12,7 @@
  * Run: node --test tests/unit/server/solved_pose_sources.test.ts
  */
 import { test } from 'node:test'
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import { assert, assertAlmostEquals, assertEquals } from './assert.ts'
 import { makeTempDir } from '../../../server/fs_util.ts'
@@ -182,7 +183,7 @@ const COLMAP_LENS = { fx: 800, fy: 800, cx: 355, cy: 470, width: 720, height: 96
 async function writeBothSolvers(dir: string, unusable: boolean): Promise<void> {
   await fs.writeFile(`${dir}/lingbot-map.poses.json`, posesOf(lingbotEntry))
   await fs.writeFile(`${dir}/lingbot-map.point-cloud.ply`, cube(4))
-  await fs.writeFile(`${dir}/colmap.poses.json`, JSON.stringify({ ...JSON.parse(posesOf(colmapEntry)), camera: COLMAP_LENS }))
+  await fs.writeFile(`${dir}/colmap.poses.json`, JSON.stringify({ ...JSON.parse(posesOf(colmapEntry)), camera: COLMAP_LENS, seedSha256: createHash('sha256').update(cube(9)).digest('hex') }))
   await fs.writeFile(`${dir}/colmap.point-cloud.ply`, cube(9))
   await fs.writeFile(`${dir}/colmap-poses.manifest.json`, JSON.stringify({ status: 'ok', quality: { degenerate: unusable } }))
 }
@@ -349,6 +350,7 @@ test('camera indices preserve invalid slots and cannot borrow a different lens',
     const solved = await readSolvedPoseFile(dir)
     assert(solved)
     assertEquals(solved.cameras, [COLMAP_LENS, turned])
+    assertEquals(solved.poses.has(kf(9)), false, 'neither repeated pose is authoritative')
     assertEquals(lensForFrame(solved, kf(0), 360, 480), COLMAP_LENS)
     assertEquals(lensForFrame(solved, kf(2), 960, 720), turned)
     assertEquals(lensForFrame(solved, kf(2), 720, 960), null)

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { mayFromLink, mayFromShare, mayFromToken, mayWith } from '../../../src/viewer/place-role.ts'
+import { mayFromLink, mayFromShare, mayFromToken, mayWith, PUBLISH_NEEDS_OWNER_TEXT, PUBLISH_NEEDS_SIGN_IN_TEXT, publishRefusal } from '../../../src/viewer/place-role.ts'
 import { canEditPlace } from '../../../src/project/place-list.ts'
 import { detailsInWords } from '../../../src/viewer/object-details.ts'
 
@@ -84,6 +84,58 @@ test('an answer that says nothing of a role changes nothing', () => {
     assert.equal(mayFromShare(404, undefined, known), known)
     assert.equal(mayFromShare(403, undefined, known), known)
   }
+})
+
+test('Publish to Memory is the owner\'s: anyone else the share route names is told why, a page it names nobody waits for the server', () => {
+  assert.equal(publishRefusal('owner', false), null)
+  assert.equal(publishRefusal('owner', true), null, 'an owner link with sign-in off still publishes')
+  assert.equal(publishRefusal('editor', false), "Only the Place's owner can publish it to Memory.")
+  for (const role of ['commenter', 'viewer', 'scanner']) assert.equal(publishRefusal(role, false), PUBLISH_NEEDS_OWNER_TEXT, role)
+  // With sign-in off the share route answers every caller with no token as the open install's editor. Nobody can sign in
+  // to be the owner there: the route says publishing needs sign-in, so the page says the same.
+  assert.equal(publishRefusal('editor', true), 'Publishing needs sign-in, which is off on this server.')
+  for (const role of [null, undefined, '', 'Owner', 'admin', 3]) {
+    assert.equal(publishRefusal(role, false), null, String(role))
+    assert.equal(publishRefusal(role, true), null, String(role))
+  }
+})
+
+test('the words beside Publish to Memory are the publish route\'s own for the same caller', () => {
+  const server = read('server/main.ts')
+  const quoted = (name: string) => new RegExp(`\\nconst ${name} = (['"])([^\\n]*)\\1\\n`).exec(server)?.[2]
+  assert.equal(quoted('PUBLISH_NEEDS_OWNER'), PUBLISH_NEEDS_OWNER_TEXT)
+  assert.equal(quoted('PUBLISH_NEEDS_SIGN_IN'), PUBLISH_NEEDS_SIGN_IN_TEXT)
+  const route = server.slice(server.indexOf("app.post('/worlds/:slug/scene-graph/publish'"))
+  assert.match(route, /worldAccess\(c,current,'owner'\)/, 'the route asks for the owner')
+  assert.match(route, /!signInEnabled\(scanAuthCfg\) && heldRole\(caller\) !== 'owner'[^\n]*\n\s*return c\.json\(\{error:PUBLISH_NEEDS_SIGN_IN\},403\)/)
+})
+
+test('the page keeps the share route\'s role for the Place on screen and greys Publish to Memory with why beside it', () => {
+  const viewer = read('src/viewer/viewer.ts')
+  const load = fn(viewer, 'loadShareLinks')
+  assert.match(load, /setMay\(mayFromShare\(response\.status, payload\.role, may\)\)\n\s*shareRole = \{ slug, role: response\.ok \? payload\.role : null \}\n\s*sceneAuthoring\.drawPublish\(\)/)
+  // An answer for another Place says nothing of the one on screen.
+  assert.match(viewer, /publishRefusal: \(\) => publishRefusal\(world && shareRole\?\.slug === world\.shareSlug \? shareRole\.role : null, accountState === 'off'\)/)
+  // Sign-in being off is said by whoami, which can answer after the share route.
+  assert.match(viewer, /\nvoid refreshAccountChip\(\)\.then\(\(\) => sceneAuthoring\.drawPublish\(\)\)\n/)
+
+  const panel = read('src/viewer/scene-authoring.ts')
+  const draw = /const drawPublish = \(\) => \{[\s\S]*?\n {2}\}\n/.exec(panel)?.[0] ?? ''
+  assert.match(draw, /button\('publish'\)\.disabled = why !== null/)
+  assert.match(draw, /at\('publish-note'\)\.textContent = why \?\? ''/)
+  assert.match(draw, /at\('publish-note'\)\.hidden = why === null/)
+  // Nobody it refuses is asked the question: the check is the handler's first line, before window.confirm.
+  const press = panel.slice(panel.indexOf("button('publish').onclick"))
+  assert.match(press, /^button\('publish'\)\.onclick = async \(\) => \{\n\s*if \(drawPublish\(\) !== null\) return\n/)
+  assert.ok(press.indexOf('drawPublish()') < press.indexOf('window.confirm('))
+  assert.match(panel, /loaded\(world: WorldProject\) \{\n\s*slug = world\.shareSlug\n\s*drawPublish\(\)/)
+  // Opening Spatial authoring draws it with what the page knows by then, sign-in being off among it.
+  assert.match(panel, /panel\.ontoggle = \(\) => \{\n\s*\/\/[^\n]*\n\s*drawPublish\(\)\n/)
+
+  const page = read('viewer.html')
+  assert.match(page, /<button type="button" id="sa-publish" data-edit aria-describedby="sa-publish-note">Publish to Memory<\/button>\n\s*<p id="sa-publish-note" data-edit hidden><\/p>/)
+  const edit = editOnly(page)
+  assert.equal(edit.get('sa-publish-note'), true, 'the line goes with the button for a link that can only look')
 })
 
 test('what is filled in of a thing is said in words, without what its page has already', () => {
@@ -204,7 +256,10 @@ test('the words of an empty place, a room with no scan, a photo and the things i
   assert.doesNotMatch(panel, /PANEL_COPY\.(scanIt|noRoomsMore)/)
   // Set each time the photo is drawn, so it follows the role.
   const photos = read('src/viewer/photo-inventory.ts')
-  assert.match(fn(photos, 'renderViewer'), /image\.title = host\.canEdit\(\) \? 'Click something with no name to add it' : image\.alt/)
+  const picture = fn(photos, 'renderViewer')
+  assert.match(picture, /const positioned = framePosed\(frame\) && frameImageCorners\(frame, 1\) !== null/)
+  assert.match(picture, /if \(!positioned \|\| !host\.canEdit\(\) \|\| box\.width <= 0 \|\| box\.height <= 0\) return/)
+  assert.match(picture, /image\.title = positioned && host\.canEdit\(\) \? 'Click something with no name to add it' : image\.alt/)
   const viewer = read('src/viewer/viewer.ts')
   assert.match(fn(viewer, 'scanPage'), /thingsToCheck\(doubts, canEdit\(\)\)/)
   const none = fn(viewer, 'showNoScans')

@@ -106,7 +106,7 @@ test('a thing\'s sheet: where it is, how sure, its facts and its details', () =>
   assert.equal(foundIn(at, at, 214), 'Found in: today\'s scan, photo 214.')
   assert.equal(foundIn(null, at, null), 'Found in: this scan.')
   assert.equal(positionFromStart(1.2, 3.4), 'Position: 1.2 m right and 3.4 m ahead of where the walk started.')
-  assert.equal(positionFromStart(-0.5, -2), 'Position: 0.5 m left and 2 m behind of where the walk started.')
+  assert.equal(positionFromStart(-0.5, -2), 'Position: 0.5 m left and 2 m behind where the walk started.')
   assert.equal(thingId('7640c885-1f2e'), 'Id: 7640c885')
   assert.equal(thingMoved('Cabinet'), 'Cabinet moved.')
   assert.equal(thingRemoved('Cabinet'), 'Cabinet removed.')
@@ -338,6 +338,19 @@ test('didn\'t open: the room\'s name, Try again and today\'s reason under Detail
   assert.equal(detail.textContent, 'Nothing could be drawn.')
   failed.querySelector('.fp-btn.is-primary')!.click()
   assert.deepEqual(p.calls, ['retry'])
+})
+
+test('didn\'t open because the server asks for a sign-in: that is said, and Sign in is the one thing to press', () => {
+  const p = viewPage()
+  const shown = () => p.byId('room-view-failed').querySelectorAll('.fp-btn').filter((button) => !isHidden(button))
+  p.view.failed('beta-red asks you to sign in again.', () => p.calls.push('sign in'))
+  assert.equal(p.byId('room-view-failed').querySelector('.room-view-failed-hint')?.textContent, 'beta-red asks you to sign in again.')
+  assert.deepEqual(shown().map((button) => button.textContent), ['Sign in'])
+  shown()[0]!.click()
+  assert.deepEqual(p.calls, ['sign in'])
+  p.view.failed('The Scan server did not answer.')
+  assert.equal(p.byId('room-view-failed').querySelector('.room-view-failed-hint')?.textContent, VIEW_COPY.failedHint)
+  assert.deepEqual(shown().map((button) => button.textContent), ['Try again', 'Details'])
 })
 
 test('a room with no name yet, as when its place is not on the server: "This room" and a back button that says Back', () => {

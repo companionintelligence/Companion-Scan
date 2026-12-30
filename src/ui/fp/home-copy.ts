@@ -28,6 +28,8 @@ export const HOME_COPY = {
   scanRoom: 'Scan a room',
   useTripod: 'Use a tripod',
   noLiveScanning: 'This phone can\'t scan as you walk',
+  // A computer's, in the words of the page that sent it back to Home (cantStartWords in ./problem-copy.ts).
+  noLiveHere: 'Live scanning isn’t available here',
   // Why, over a plain http link: the page isn't secure, so the camera can't open on any phone. The same words as the
   // start screen's verdict for that page (`probeVerdict`, src/ar/preflight.ts).
   needsHttps: 'Camera and AR need HTTPS. Ask for the https:// link.',
@@ -137,9 +139,9 @@ export const THINGS_COPY = {
   checkThese: 'Check these',
 } as const
 
-/** The search's placeholder: Find a thing in Home. */
+/** The search's placeholder: Find a thing in Home. With no place open (an empty name), Find a thing. */
 export function findThingIn(place: string): string {
-  return `Find a thing in ${place}`
+  return place ? `Find a thing in ${place}` : 'Find a thing'
 }
 
 /** The answers' count: 2 things called lamp. */
@@ -149,6 +151,7 @@ export function thingsCalled(count: number, words: string): string {
 
 /** No answers: Nothing called drill in Home. Try another word, or look in another place. */
 export function nothingCalled(words: string, place: string): string {
+  if (!place) return `Nothing called ${words}. Open a place to look in it.`
   return `Nothing called ${words} in ${place}. Try another word, or look in another place.`
 }
 

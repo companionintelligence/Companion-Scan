@@ -5,9 +5,12 @@ import com.companionintelligence.scan.quest.scene.ApprovedRoom
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Call
 import okhttp3.HttpUrl
 import java.io.Closeable
+import java.io.File
+import java.util.concurrent.FutureTask
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -33,10 +36,13 @@ import java.util.concurrent.TimeUnit
  * a frame that failed every attempt (OFFLINE_RETRY_MS) and a 5 s drain when the capture stops. The headset gives no reason
  * to differ: it uploads over the same Wi-Fi, to the same routes.
  *
- * Nothing here runs on the render thread: [offer], [start], [finish] and [status] only touch the queue and a
- * lock. The listener-free design is deliberate: the panel polls [status].
+ * Signed-in captures on the headset checkpoint accepted frames before returning from offer on the camera
+ * processing thread. An unconfirmed frame holds the rest of that session for an explicit retry, including
+ * after process death. Status polling and rendering never encode images, serialize a room or run HTTP.
  */
 class KeyframeUploader(
+    /** App-private storage only. Injected by ImmersiveActivity, never a user-selected export folder. */
+    private val recoveryDir: (() -> File)? = null,
     /** The web's `maxQueue`. */
     private val maxQueuedFrames: Int = 3,
     /** The web's `UPLOAD_RETRIES`: one try and two retries. */
@@ -74,6 +80,10 @@ class KeyframeUploader(
         /** The server the capture sends to (or sent to), from [start] until [forget]; null with no capture. */
         val server: HttpUrl? = null,
         val room: RoomResult? = null,
+        val canRetrySave: Boolean = false,
+        val holdingPhotos: Boolean = false,
+        val storageBlocked: Boolean = false,
+        val cleanupFailed: Boolean = false,
     )
 
     /** What [withdraw] found to delete. */
@@ -100,8 +110,10 @@ class KeyframeUploader(
     }
 
     private data class Open(override val generation: Int, val client: ScanServerClient) : Job
+    private data class Recover(override val generation: Int, val target: ScanServerClient, val saved: PendingWalk) : Job
     private class Frame(
-        override val generation: Int, val index: Int, val jpeg: ByteArray, val onAcknowledged: (() -> Unit)?,
+        override val generation: Int, val index: Int, val jpeg: ByteArray?, val onAcknowledged: (() -> Unit)?,
+        val saved: PendingWalk? = null,
     ) : Job {
         // Guarded by lock. Null after completion means the reservation was dropped.
         var pending = true
@@ -109,6 +121,7 @@ class KeyframeUploader(
     }
     private data class Finalize(
         override val generation: Int, val room: ApprovedRoom?, val notice: String?, val destination: JoinedRoom?,
+        val seal: FutureTask<JsonObject>? = null, val recoveredPlan: JsonObject? = null,
     ) : Job
     private object Stop : Job {
         override val generation = -1
@@ -119,6 +132,14 @@ class KeyframeUploader(
 
     // Everything below is guarded by `lock`.
     private var generation = 0
+    private var journal: PendingWalk? = null
+    private var held = false
+    private var recovering = false
+    private var stopRequested = false
+    private var storageBlocked = false
+    private var cleanupFailed = false
+    private var writing = 0
+    private var grant: String? = null
     private var state = State.IDLE
     private var client: ScanServerClient? = null
     private var sessionId: String? = null
@@ -140,6 +161,8 @@ class KeyframeUploader(
     private var closed = false
     /** The captures withdrawn while their session was being opened, by generation: their late session is deleted. */
     private val withdrawnOpening = HashSet<Int>()
+    /** True only for an open that will report back, including the open on a manual retry. */
+    private var openingGeneration: Int? = null
     /** The frames and finalizes on their way, with the generation each was sent for: [withdraw] cancels them. */
     private val inFlight = HashMap<Call, Int>()
 
@@ -156,6 +179,7 @@ class KeyframeUploader(
      */
     fun withdraw(): Withdrawn {
         val handOver: Pair<ScanServerClient, String>?
+        val retiring: PendingWalk?
         val opening: Boolean
         val cancel: List<Call>
         synchronized(lock) {
@@ -163,12 +187,14 @@ class KeyframeUploader(
             val id = sessionId
             val target = client
             // Still being opened: OPENING, or FINALIZING when the capture was stopped before the server answered.
-            opening = id == null && (state == State.OPENING || state == State.FINALIZING)
+            opening = id == null && openingGeneration == generation
             if (opening) withdrawnOpening += generation
             // A new generation: this capture's queued frames and its finalize are dropped when the worker reaches them, and
             // a retry of one under way is not sent (withRetries).
             generation++
             state = State.WITHDRAWN
+            retiring = journal
+            journal = null
             lock.notifyAll()
             roomResult = null
             sessionId = null
@@ -183,18 +209,82 @@ class KeyframeUploader(
         }
         // Stops sending at once: a frame or a finalize on its way is cancelled, not left to finish.
         cancel.forEach { it.cancel() }
-        if (handOver == null) return if (opening) Withdrawn.OPENING else Withdrawn.NOTHING_SENT
-        handOver(handOver.first, handOver.second)
-        return Withdrawn.DELETING
+        // Queue the known remote deletion before retiring its only local record. Consent has
+        // already been revoked, so an interrupted cleanup cannot re-enable this upload.
+        if (handOver != null) handOver(handOver.first, handOver.second)
+        if (retiring != null) {
+            try {
+                retiring.retire()
+            } catch (_: Exception) {
+                synchronized(lock) { cleanupFailed = true }
+                retiring.release()
+            }
+        }
+        return when {
+            handOver != null -> Withdrawn.DELETING
+            opening -> Withdrawn.OPENING
+            else -> Withdrawn.NOTHING_SENT
+        }
     }
 
     /** Begins a new capture against [client]. Refused (false) while a capture is still open or finalizing. */
-    fun start(client: ScanServerClient): Boolean = synchronized(lock) {
+    fun start(client: ScanServerClient): Boolean = start(client, null, null)
+
+    internal fun start(client: ScanServerClient, grantId: String?, destination: JoinedRoom?): Boolean = synchronized(lock) {
         if (closed || busyLocked()) return false
+        val owner = client.sentAs
+        check(owner?.guest == null || recoveryDir != null)
+        val saved = if (recoveryDir != null && owner != null && owner.recoverable) {
+            if (grantId == null || owner.server != client.baseUrl.toString()) return false
+            PendingWalk.acquire(recoveryDir.invoke(), owner, grantId, client.plan(null, destination, "Interrupted before Stop. Photos only."))
+        } else null
         resetLocked()
+        journal = saved
+        grant = grantId
         state = State.OPENING
         this.client = client
+        openingGeneration = generation
         jobs.add(Open(generation, client))
+        true
+    }
+
+    /** Called once when the active identity changes. Never send data just because somebody signed in. */
+    internal fun restore(target: ScanServerClient, grantId: String): Boolean = synchronized(lock) {
+        val owner = target.sentAs ?: return false
+        if (closed || busyLocked() || recoveryDir == null || !owner.recoverable || owner.server != target.baseUrl.toString()) return false
+        if (journal != null && client?.sentAs == owner && grant == grantId) {
+            if (state != State.FAILED) return false
+            signInRequired = false
+            return true
+        }
+        val saved = PendingWalk.acquire(recoveryDir.invoke(), owner, grantId) ?: return false
+        resetLocked()
+        client = target
+        journal = saved
+        grant = grantId
+        sessionId = saved.session
+        sent = saved.sent
+        frameEpoch = saved.epoch
+        stopRequested = true
+        failLocked("Interrupted scan. Retry save or withdraw.", false)
+        true
+    }
+
+    internal fun retrySave(owner: SentAs, grantId: String): Boolean = synchronized(lock) {
+        val saved = journal ?: return false
+        val target = client ?: return false
+        if (closed || writing != 0 || state != State.FAILED || target.sentAs != owner || grant != grantId) return false
+        generation++
+        state = State.FINALIZING
+        recovering = true
+        stopRequested = true
+        held = false
+        sessionFull = false
+        signInRequired = false
+        failed = 0
+        queuedFrames = 0
+        lastError = null
+        jobs.add(Recover(generation, target, saved))
         true
     }
 
@@ -219,6 +309,15 @@ class KeyframeUploader(
 
     /** A new generation with nothing sent: the jobs still queued for the last capture are dropped. Guarded by lock. */
     private fun resetLocked() {
+        journal?.release()
+        journal = null
+        grant = null
+        held = false
+        recovering = false
+        stopRequested = false
+        storageBlocked = false
+        cleanupFailed = false
+        writing = 0
         generation++
         sessionId = null
         nextIndex = 0
@@ -238,7 +337,7 @@ class KeyframeUploader(
     }
 
     /** True when a keyframe offered now would be accepted. Cheap; the camera thread asks before copying a frame. */
-    fun hasRoom(): Boolean = synchronized(lock) { acceptingLocked() && queuedFrames < maxQueuedFrames }
+    fun hasRoom(): Boolean = synchronized(lock) { acceptingLocked() && (journal != null || queuedFrames < maxQueuedFrames) }
 
     /**
      * Queues a keyframe. [buildMeta] gets the index the frame will be sent under (0, 1, 2 … in offer order) and
@@ -249,7 +348,7 @@ class KeyframeUploader(
     /** Called once on the uploader thread, outside the lock, after a matching server receipt. */
     fun offer(jpeg: ByteArray, onAcknowledged: (() -> Unit)?, buildMeta: (index: Int) -> String): Boolean {
         val frame = synchronized(lock) {
-            if (!acceptingLocked() || queuedFrames >= maxQueuedFrames) {
+            if (!acceptingLocked() || (journal == null && queuedFrames >= maxQueuedFrames)) {
                 if (state == State.OPENING || state == State.ACTIVE) skipped++
                 return false
             }
@@ -260,26 +359,50 @@ class KeyframeUploader(
             }
             // Queue the reservation before releasing the lock so Stop cannot pass it.
             queuedFrames++
-            Frame(generation, nextIndex++, jpeg, onAcknowledged).also { jobs.add(it) }
+            // Keep the online fast path bounded. Further jobs retain an index, not image bytes.
+            val buffered = jpeg.takeIf { queuedFrames <= maxQueuedFrames && !held }
+            Frame(generation, nextIndex++, buffered, onAcknowledged, journal).also { jobs.add(it) }
         }
         var meta: String? = null
         var accepted = false
+        var storageError = false
+        var committing = false
         try {
-            meta = buildMeta(frame.index)
+            val text = buildMeta(frame.index)
+            try {
+                if (frame.saved != null) {
+                    synchronized(lock) {
+                        // A drain timeout can cancel this reservation while metadata is still being built.
+                        if (!frame.pending || frame.generation != generation) return false
+                        committing = true
+                        writing++
+                    }
+                    frame.saved.put(frame.index, jpeg, text)
+                }
+                meta = text
+            } catch (_: Exception) {
+                storageError = true
+            }
         } catch (_: IllegalArgumentException) {
             // Release the reservation without displaying possibly sensitive metadata.
         } finally {
             synchronized(lock) {
+                if (frame.generation == generation && committing) writing--
                 if (frame.generation == generation && frame.pending) {
                     frame.pending = false
-                    frame.meta = meta
+                    frame.meta = if (frame.jpeg == null && meta != null) "" else meta
                     accepted = meta != null
                     if (!accepted) {
                         // Do not leave an uncounted JPEG behind a slow upload.
                         jobs.remove(frame)
                         queuedFrames--
                         failed++
-                        lastError = "Keyframe ${frame.index} not sent: invalid metadata"
+                        if (storageError) {
+                            sessionFull = true
+                            storageBlocked = true
+                        }
+                        lastError = if (storageError) "Photo not saved. Check headset storage."
+                            else "Keyframe ${frame.index} not sent: invalid metadata"
                     }
                     lock.notifyAll()
                 }
@@ -293,11 +416,24 @@ class KeyframeUploader(
 
     internal fun finish(room: ApprovedRoom?, notice: String? = null, destination: JoinedRoom? = null) {
         synchronized(lock) {
-            if (state != State.OPENING && state != State.ACTIVE) return
+            if (stopRequested || (state != State.OPENING && state != State.ACTIVE && !(state == State.FAILED && journal != null))) return
+            stopRequested = true
+            val save = journal?.let { saved ->
+                val target = client!!
+                // Preserve the exact reviewed geometry even while a network request is blocked.
+                FutureTask {
+                    val plan = target.plan(room, destination, notice)
+                    // A sign-out can clear the live join. It must never redirect a saved walk to the default Place.
+                    val frozen = if (destination != null) plan else JsonObject(plan + ("filing" to saved.initialPlan.getValue("filing")))
+                    check(frozen["filing"] == saved.initialPlan["filing"])
+                    saved.seal(frozen)
+                    frozen
+                }.also { task -> Thread(task, "quest-finish-record").apply { isDaemon = true; start() } }
+            }
             state = State.FINALIZING
             drainDeadlineMs = clockMs() + drainTimeoutMs
             drainDeadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(drainTimeoutMs)
-            jobs.add(Finalize(generation, room, notice, destination))
+            jobs.add(Finalize(generation, room, notice, destination, save))
             lock.notifyAll()
         }
     }
@@ -312,8 +448,9 @@ class KeyframeUploader(
 
     fun status(): Status = synchronized(lock) {
         Status(
-            state, sessionId, sent, queuedFrames, skipped, failed, lastError, signInRequired, finalized, withdrawnOpening.isNotEmpty(),
-            client?.baseUrl, roomResult,
+            state, sessionId, sent, maxOf(queuedFrames, journal?.pending ?: 0), skipped, failed, lastError, signInRequired, finalized, withdrawnOpening.isNotEmpty(),
+            client?.baseUrl, roomResult, state == State.FAILED && journal != null && writing == 0,
+            journal != null && held, storageBlocked, cleanupFailed,
         )
     }
 
@@ -333,7 +470,8 @@ class KeyframeUploader(
     }
 
     private fun acceptingLocked(): Boolean =
-        !closed && (state == State.OPENING || state == State.ACTIVE) && !sessionFull && clockMs() >= pausedUntilMs
+        !closed && (state == State.OPENING || state == State.ACTIVE) && !sessionFull &&
+            (journal != null || clockMs() >= pausedUntilMs)
 
     private fun runLoop() {
         try {
@@ -343,11 +481,12 @@ class KeyframeUploader(
                 try {
                     when (job) {
                         is Open -> handleOpen(job)
+                        is Recover -> recover(job)
                         is Frame -> handleFrame(job)
                         is Finalize -> handleFinalize(job)
                         is Stop -> Unit
                     }
-                } catch (e: RuntimeException) {
+                } catch (e: Exception) {
                     // One job's failure must not end the worker, nor take the process with it, nor leave its capture
                     // waiting for an answer that never comes.
                     settleThrown(job, e)
@@ -355,6 +494,8 @@ class KeyframeUploader(
             }
         } catch (_: InterruptedException) {
             // The thread was interrupted: nothing more is sent.
+        } finally {
+            synchronized(lock) { journal?.release() }
         }
     }
 
@@ -379,18 +520,21 @@ class KeyframeUploader(
      * The exception's message goes nowhere, the panel and the log included: OkHttp's header check quotes the header it
      * refused, token and all.
      */
-    private fun settleThrown(job: Job, e: RuntimeException) {
+    private fun settleThrown(job: Job, e: Exception) {
         warn("a ${job.javaClass.simpleName.lowercase()} job threw; the uploader goes on", Redacted(e))
         val why = "(${e.javaClass.simpleName})"
         val withdrawn = synchronized(lock) {
+            if (job is Open && job.generation == openingGeneration) openingGeneration = null
             when (job) {
+                is Recover -> if (job.generation == generation) failLocked("Check headset storage. Retry save.", false)
                 is Open -> when {
                     withdrawnOpening.remove(job.generation) -> return@synchronized job.client
-                    job.generation == generation && sessionId == null -> failLocked("Could not open a session $why", false)
+                    job.generation == generation -> failLocked("Could not open a session $why", false)
                     else -> Unit
                 }
                 is Finalize -> if (job.generation == generation && state == State.FINALIZING) failLocked("Finalize failed $why", false)
                 is Frame -> if (job.generation == generation) {
+                    if (journal != null) held = true
                     failed++
                     lastError = "Keyframe ${job.index} not sent $why"
                 }
@@ -420,15 +564,24 @@ class KeyframeUploader(
         val result = withRetries(job.generation) { _ -> job.client.openSession() }
         // After it, in one step: withdrawn meanwhile (the session goes to be deleted the moment it exists), or kept.
         synchronized(lock) {
+            if (job.generation == openingGeneration) openingGeneration = null
             if (!withdrawnOpening.remove(job.generation)) {
                 if (job.generation != generation) return
                 when (result) {
                     is CallResult.Ok -> {
                         sessionId = result.value
+                        journal?.opened(result.value)
                         if (state == State.OPENING) state = State.ACTIVE
                     }
                     is CallResult.Fail -> failLocked(result.reason, result.kind == FailKind.SIGN_IN_REQUIRED)
-                    is CallResult.Retry -> failLocked("Could not open a session: ${result.reason}", false)
+                    is CallResult.Retry -> {
+                        if (journal != null && state == State.OPENING) {
+                            // The user can finish walking offline. A Retry save will open the session.
+                            held = true
+                            state = State.ACTIVE
+                            lastError = "Offline. Photos kept on this headset."
+                        } else failLocked("Could not open a session: ${result.reason}", false)
+                    }
                 }
                 return
             }
@@ -439,7 +592,7 @@ class KeyframeUploader(
     private fun handleFrame(job: Frame) {
         // Only the uploader thread waits. Stop wakes it and all reservations
         // share one deadline, including a Stop immediately followed by close().
-        val meta = synchronized(lock) {
+        val bufferedMeta = synchronized(lock) {
             while (job.generation == generation && job.pending) {
                 if (state == State.FINALIZING) {
                     val remaining = drainDeadlineNs - System.nanoTime()
@@ -452,12 +605,20 @@ class KeyframeUploader(
             if (job.generation != generation) return
             if (job.pending) {
                 job.pending = false
+                if (journal != null) held = true
                 queuedFrames--
                 failed++
                 if (state == State.FINALIZING) lastError = "Stopped before every keyframe was ready"
             }
+            if (held) {
+                if (job.meta != null) queuedFrames--
+                return
+            }
             job.meta ?: return
         }
+        val fromDisk = if (job.jpeg == null) job.saved!!.frame(job.index) else null
+        val meta = fromDisk?.meta ?: bufferedMeta
+        val jpeg = job.jpeg ?: fromDisk!!.jpeg
         // Check the actual outgoing metadata on the worker, outside the lock used by capture and rendering.
         val value = runCatching { (Json.parseToJsonElement(meta) as? JsonObject)?.get("epoch") }.getOrNull()
         val epoch = (value as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toIntOrNull()
@@ -465,12 +626,12 @@ class KeyframeUploader(
             val current = job.generation == generation
             // A frame of an earlier capture was already left out of the count when that capture ended (start, withdraw).
             if (current) queuedFrames--
-            val usable = current && (state == State.ACTIVE || state == State.FINALIZING) && !sessionFull
+            val usable = current && (state == State.ACTIVE || state == State.FINALIZING) && !sessionFull && !held
             if (!usable || sessionId == null) {
                 if (current) failed++
                 return
             }
-            if (state == State.FINALIZING && (clockMs() > drainDeadlineMs || System.nanoTime() - drainDeadlineNs >= 0)) {
+            if (!recovering && state == State.FINALIZING && (clockMs() > drainDeadlineMs || System.nanoTime() - drainDeadlineNs >= 0)) {
                 failed++
                 lastError = "Stopped before every keyframe was sent"
                 return
@@ -479,12 +640,16 @@ class KeyframeUploader(
             frameEpoch = if (epoch != null && (frameEpoch == null || frameEpoch == epoch)) epoch else -1
             sessionId!! to client!!
         }
-        val result = withRetries(job.generation) { watcher -> target.postKeyframe(id, job.index, job.jpeg, meta, watcher) }
+        val result = withRetries(job.generation) { watcher -> target.postKeyframe(id, job.index, jpeg, meta, watcher) }
         synchronized(lock) {
             if (job.generation != generation) return
+            if (result !is CallResult.Ok && journal != null) held = true
             if (!(result is CallResult.Fail && result.kind == FailKind.TOO_LARGE)) tooLargeInARow = 0
             when (result) {
-                is CallResult.Ok -> sent++
+                is CallResult.Ok -> {
+                    journal?.confirm(job.index, frameEpoch!!)
+                    sent++
+                }
                 is CallResult.Retry -> {
                     failed++
                     lastError = "Keyframe ${job.index} not sent: ${result.reason}"
@@ -502,7 +667,7 @@ class KeyframeUploader(
                         FailKind.TOO_LARGE -> {
                             tooLargeInARow++
                             // This frame is skipped. Only a full session stops the offers: nothing later would fit it.
-                            if (sessionOverBudget(job, meta, result.maxBytes) || tooLargeInARow >= TOO_LARGE_IN_A_ROW) sessionFull = true
+                            if (sessionOverBudget(jpeg, meta, result.maxBytes) || tooLargeInARow >= TOO_LARGE_IN_A_ROW) sessionFull = true
                         }
                         FailKind.REJECTED, FailKind.BAD_RESPONSE -> Unit
                     }
@@ -519,11 +684,55 @@ class KeyframeUploader(
         }
     }
 
+    /** Reopen only when no session ID was ever checkpointed. The first frame cannot leave before that checkpoint. */
+    private fun recover(job: Recover) {
+        val saved = job.saved
+        val indices = saved.indices()
+        val plan = saved.plan()
+        check(plan["filing"] == saved.initialPlan["filing"])
+        synchronized(lock) {
+            if (job.generation != generation) return
+            sessionId = saved.session
+            sent = saved.sent
+            frameEpoch = saved.epoch
+            queuedFrames = indices.size
+            if (sent == 0 && indices.isEmpty()) {
+                failLocked("No recoverable frames. Withdraw to clear this scan.", false)
+                return
+            }
+        }
+        if (saved.session == null) {
+            synchronized(lock) {
+                if (job.generation != generation) return
+                openingGeneration = generation
+            }
+            handleOpen(Open(job.generation, job.target))
+        }
+        for (index in indices) {
+            if (synchronized(lock) { job.generation != generation || state != State.FINALIZING || held }) break
+            val item = saved.frame(index)
+            handleFrame(Frame(job.generation, index, item.jpeg, null, saved).apply { pending = false; meta = item.meta })
+        }
+        val notice = plan["notice"]?.jsonPrimitive?.content
+        handleFinalize(Finalize(job.generation, null, notice, null, recoveredPlan = plan))
+    }
+
     private fun handleFinalize(job: Finalize) {
+        val plan = job.recoveredPlan ?: job.seal?.get()
         val epoch: Int?
         val (id, target, confirmed) = synchronized(lock) {
-            if (job.generation != generation || state != State.FINALIZING) return
+            if (job.generation != generation) return
+            // An empty, failed open has no recoverable photos. It must not block the next walk.
+            if (journal != null && sent == 0 && journal!!.pending == 0 && (sessionId == null || state == State.FAILED)) {
+                journal!!.retire()
+                journal = null
+            }
+            if (state != State.FINALIZING) return
             val id = sessionId
+            if (journal != null && (held || writing != 0 || journal!!.indices().isNotEmpty())) {
+                failLocked("Photos waiting. Retry save or withdraw.", signInRequired)
+                return
+            }
             if (id == null) {
                 state = State.FAILED
                 return
@@ -532,12 +741,15 @@ class KeyframeUploader(
             Triple(id, client!!, sent)
         }
         val result = withRetries(job.generation) { watcher ->
-            target.finalizeCapture(id, watcher, confirmed, job.room, epoch, job.destination)
+            if (plan != null) target.finishPlan(id, watcher, confirmed, epoch, plan)
+            else target.finalizeCapture(id, watcher, confirmed, job.room, epoch, job.destination)
         }
         synchronized(lock) {
             if (job.generation != generation) return
             when (result) {
                 is CallResult.Ok -> {
+                    journal?.retire()
+                    journal = null
                     val receipt = result.value
                     roomResult = when {
                         job.notice == null -> receipt
@@ -573,8 +785,8 @@ class KeyframeUploader(
      * (UPLOAD_MAX_FRAME_BYTES) counts the whole multipart body, so a body well under the limit named cannot have hit that
      * cap: the session is what refused it. No `maxBytes` says nothing, and the frame is only skipped.
      */
-    private fun sessionOverBudget(job: Frame, meta: String, maxBytes: Long?): Boolean =
-        maxBytes != null && job.jpeg.size.toLong() + meta.length + MULTIPART_ALLOWANCE_BYTES < maxBytes
+    private fun sessionOverBudget(jpeg: ByteArray, meta: String, maxBytes: Long?): Boolean =
+        maxBytes != null && jpeg.size.toLong() + meta.length + MULTIPART_ALLOWANCE_BYTES < maxBytes
 
     /**
      * Runs [attempt] up to [maxAttempts] times while it says Retry, sleeping 0.5 s, 1 s, 2 s … (capped) between, for the

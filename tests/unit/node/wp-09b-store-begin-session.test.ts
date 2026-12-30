@@ -16,6 +16,7 @@
  */
 import { afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { localCaptureOwner } from '../../../src/shared/scan-destination.ts'
 import { DetectionStore } from '../../../src/scene/store.ts'
 import type { StoredDetection } from '../../../src/scene/store.ts'
 import { arRunIdAtEpoch } from '../../../src/shared/ar-run-id.ts'
@@ -210,6 +211,47 @@ test('with no database the session still moves on: the store is then memory only
   assert.equal(store.detections.size, 0)
 })
 
+test('a closed connection is replaced on the next write and the same session keeps the whole walk', async () => {
+  const store = await openStore()
+  store.startArRun('run-a')
+  const [key, sofa] = placed('sofa', 0)
+  await store.upsert(new Map([[key, sofa]]), new Map())
+  assert.equal(await store.saveSnapshot(), true)
+  const session = store.sessionId
+  idb.lose()
+  assert.equal(store.lostDatabase, true)
+  const [lampKey, lamp] = placed('lamp', 1)
+  await store.upsert(new Map([[lampKey, lamp]]), new Map())
+  assert.equal(await store.saveSnapshot(), true)
+  assert.equal(store.lostDatabase, false, 'the database took the write')
+  await store.putCapture({ captureIndex: 2, timestamp: 2, pose: pose(), blob: frame() })
+  assert.equal(store.detections.size, 2, 'the scan is whole in memory')
+  assert.deepEqual(sessionRows().map((row) => row.sessionId), [session])
+  assert.deepEqual(sessionRows()[0]!.detections.map(([k]) => k), [key, lampKey])
+  assert.deepEqual(idb.rows('captures').map((row) => row.sessionId), [session])
+})
+
+test('a store says when the browser closed its database, so the scanner does not say the walk is on the phone', async () => {
+  const store = await openStore()
+  store.startArRun('run-a')
+  assert.equal(store.lostDatabase, false)
+  idb.lose()
+  idb.refuseOpens = true
+  assert.equal(store.lostDatabase, true)
+  const [key, sofa] = placed('sofa', 0)
+  await assert.rejects(store.upsert(new Map([[key, sofa]]), new Map()), { name: 'InvalidStateError' })
+  await assert.rejects(store.saveSnapshot(), { name: 'InvalidStateError' })
+  assert.equal(store.lostDatabase, true, 'keeping a detection in memory does not bring storage back')
+  assert.equal(store.detections.has(key), true)
+  assert.deepEqual(sessionRows(), [])
+
+  idb.refuseOpens = false
+  assert.equal(await store.saveSnapshot(), true)
+  assert.equal(store.lostDatabase, false)
+  assert.deepEqual(sessionRows().map((row) => row.sessionId), [store.sessionId])
+  assert.deepEqual(sessionRows()[0]!.detections.map(([k]) => k), [key])
+})
+
 test('a session started after an erase has no live id to save: beginning one still works', async () => {
   const store = await openStore()
   store.startArRun('run-a')
@@ -236,4 +278,78 @@ test('beginning twice gives three scans, each with its own record as it was save
   }
   assert.equal(new Set(ids).size, 3)
   assert.deepEqual(sessionRows().map((row) => row.detections.length), [1, 1, 1])
+})
+
+test('a delayed identity stays private, binds the first tag and reopens only for its owner', async () => {
+  const owner = { server: 'https://scan.test', subject: 'owner-a' }
+  let active: string | null = null
+  const scoped = async () => {
+    const store = await openStore()
+    store.guardHistory(async () => {}, destination => destination.server === owner.server && destination.subject === active, () => false)
+    return store
+  }
+  const store = await scoped()
+  let resolve = (_: typeof owner) => {}
+  store.bindWalk(null, new Promise<typeof owner>(done => { resolve = done }))
+  store.startArRun()
+  await store.upsert(new Map([placed('bench', 1)]), new Map())
+  assert.equal((await scoped()).sessionId !== store.sessionId, true)
+  assert.equal(await (await scoped()).resumeLatestSession(), 0)
+  assert.deepEqual(await store.allSessions(), [])
+  active = 'owner-a'
+  resolve(owner)
+  await new Promise<void>(done => setImmediate(done))
+  const original = await scoped()
+  assert.equal(await original.resumeLatestSession(), 1)
+  assert.equal(original.sessionId, store.sessionId)
+  active = 'owner-b'
+  original.leaveAccount()
+  assert.equal(original.detections.size, 0)
+  const next = await scoped()
+  assert.equal(await next.resumeLatestSession(), 0)
+  assert.equal(await next.readSession(store.sessionId), null)
+  assert.equal(await next.loadSession(store.sessionId), false)
+  assert.deepEqual(await next.allSessions(), [])
+  active = 'owner-a'
+  assert.equal(await next.resumeLatestSession(), 1)
+  assert.equal(sessionRows().length, 1)
+})
+
+test('a new sign-in never relabels a standalone history row and an unresolved walk never leaks as local', async () => {
+  const store = await openStore()
+  store.startArRun()
+  await store.upsert(new Map([placed('sofa', 1)]), new Map())
+  const old = store.sessionId
+  const reader = await openStore()
+  reader.guardHistory(async () => {}, () => false, () => true)
+  assert.equal(await reader.resumeLatestSession(), 1)
+  reader.bindWalk(null, Promise.resolve(null))
+  assert.notEqual(reader.sessionId, old)
+  await reader.upsert(new Map([placed('bench', 1)]), new Map())
+  assert.deepEqual((await reader.allSessions()).map(s => s.sessionId), [old])
+  assert.equal(await reader.loadSession(reader.sessionId), false)
+  assert.equal((await reader.readSession(old))?.size, 1)
+  assert.equal(sessionRows().length, 2)
+})
+
+test('a signed Hub shell cannot read a guest draft or bind a private interrupted walk to an account-free server', async () => {
+  const guest = { server: 'https://scan.test', subject: null }
+  const store = await openStore()
+  let signed = false
+  store.guardHistory(async () => {}, target => !!localCaptureOwner(target, signed), () => !signed)
+  store.bindWalk(guest, Promise.resolve(guest))
+  await store.upsert(new Map([placed('flower', 1)]), new Map())
+  const guestId = store.sessionId
+  assert.equal((await store.allSessions()).length, 1)
+  signed = true
+  store.leaveAccount()
+  assert.equal(await store.readSession(guestId), null)
+  assert.deepEqual(await store.allSessions(), [])
+  store.bindWalk(localCaptureOwner(guest, signed), Promise.resolve(guest))
+  await store.upsert(new Map([placed('shelf', 1)]), new Map())
+  const privateId = store.sessionId
+  signed = false
+  assert.equal(await store.readSession(privateId), null)
+  assert.equal((await store.readSession(guestId))?.size, 1)
+  assert.equal(sessionRows().length, 2)
 })

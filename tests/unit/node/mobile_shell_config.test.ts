@@ -498,17 +498,26 @@ function pageSources(dir: string): string[] {
   })
 }
 
-// docs/targets/ios.md (Entry points and files, Export compliance) says Info.plist answers App Store Connect's encryption
-// question: ITSAppUsesNonExemptEncryption is false, because all the app's encryption is Apple's (HTTPS through WebKit, and the
-// system sheet the sign-in runs in) and its own code only hashes. If this fails, look at that answer again before changing
-// either: a cipher in the app's own code, even a standard one, can change it.
-test("Info.plist says the iOS app uses no non-exempt encryption, and the app's own code encrypts nothing", () => {
+// Record the declared setting and actual call sites separately. The release owner
+// must review the system CryptoKit use in docs/targets/ios.md before submission.
+test('the iOS encryption inventory only allows system CryptoKit for private capture delivery', () => {
   const info = parsePlist(read('mobile/ios/App/App/Info.plist')) as { [key: string]: PlistValue }
-  assert.equal(info.ITSAppUsesNonExemptEncryption, false, 'a boolean false: no encryption beyond what the system does')
+  assert.equal(info.ITSAppUsesNonExemptEncryption, false, 'review any changed declaration with the release owner')
 
   const own = [...nativeSources('mobile/ios/App/App'), ...nativeSources('mobile/ios/SplatKit')]
   assert.ok(own.includes('mobile/ios/App/App/ScanARPlugin.swift'), "the app's native sources were read")
-  assert.deepEqual(own.filter((path) => NATIVE_CRYPTOGRAPHY.test(read(path))), [], 'no native code of the app has cryptography of its own')
+  const packet = 'mobile/ios/App/App/FieldDeliveryPacket.swift'
+  const plugin = 'mobile/ios/App/App/ScanDeliveryPlugin.swift'
+  assert.deepEqual(own.filter((path) => NATIVE_CRYPTOGRAPHY.test(read(path))).sort(), [packet, plugin])
+  for (const path of [packet, plugin]) {
+    const text = read(path)
+    assert.match(text, /^import CryptoKit$/m)
+    assert.doesNotMatch(text.replace(/^import CryptoKit$/m, ''), NATIVE_CRYPTOGRAPHY)
+    assert.doesNotMatch(text, /\b(?:ChaChaPoly|SwiftCrypto|CryptoSwift|HPKE)\b/)
+  }
+  assert.deepEqual(read(packet).match(/\bAES\.\w+\.\w+/g), ['AES.GCM.seal', 'AES.GCM.SealedBox', 'AES.GCM.open'])
+  assert.doesNotMatch(read(plugin), /\bAES\b/)
+  assert.match(read(plugin), /SymmetricKey\(size: \.bits256\)/)
 
   const page = [...pageSources('src'), ...readdirSync(ROOT).filter((name) => name.endsWith('.html'))]
   const webCrypto = page.flatMap((path) => [...read(path).matchAll(/\bsubtle\s*\.\s*(\w+)/g)].map((m) => `${path}: ${m[1]}`))
@@ -561,7 +570,7 @@ test('the Android app asks for no motion permission, and the page asks for motio
   // Every permission the manifest asks for, in any form (uses-permission-sdk-23, attributes in any order), comments aside.
   const manifest = read('mobile/android/app/src/main/AndroidManifest.xml').replace(/<!--[\s\S]*?-->/g, '')
   assert.deepEqual([...manifest.matchAll(/<uses-permission[\w-]*\b[^>]*\bandroid:name="([^"]+)"/g)].map((m) => m[1]).sort(),
-    ['android.permission.ACCESS_COARSE_LOCATION', 'android.permission.ACCESS_FINE_LOCATION', 'android.permission.CAMERA', 'android.permission.INTERNET', 'android.permission.RECORD_AUDIO'])
+    ['android.permission.ACCESS_COARSE_LOCATION', 'android.permission.ACCESS_FINE_LOCATION', 'android.permission.ACCESS_NETWORK_STATE', 'android.permission.CAMERA', 'android.permission.INTERNET', 'android.permission.RECORD_AUDIO'])
   assert.match(manifest, /android:name="android.hardware.microphone" android:required="false"/)
   const main = read('src/main.ts')
   for (const event of ['DeviceOrientationEvent', 'DeviceMotionEvent']) {
@@ -580,4 +589,31 @@ test('Android dictation requires another tap after granting permission, includin
   assert.doesNotMatch(permission, /\bbegin\(|startListening\(/)
   assert.match(source, /SpeechRecognizer\.createOnDeviceSpeechRecognizer\(/)
   assert.doesNotMatch(source, /SpeechRecognizer\.createSpeechRecognizer\(/)
+})
+
+// Capacitor 8's BridgeWebChromeClient keeps one listener for every permission question the WebView asks. A page that asked
+// for location and the camera at once had the location answer grant the camera a second time, which closed the app. The app's
+// own client puts the questions to Android in turn; its queue's JVM tests are app/src/test's WebPermissionQueueTest.
+test('the Android app answers the WebView\'s permission questions with its own client, never Capacitor\'s shared listener', () => {
+  const dir = 'mobile/android/app/src/main/java/com/companionintelligence/scan/'
+  const activity = read(dir + 'MainActivity.java')
+  const created = activity.indexOf('super.onCreate(savedInstanceState);')
+  const installed = activity.indexOf('setWebChromeClient(new ScanWebChromeClient(bridge))')
+  assert.ok(created > 0 && installed > created, 'the client replaces Capacitor\'s once the bridge exists')
+  const client = read(dir + 'ScanWebChromeClient.java')
+  assert.match(client, /public class ScanWebChromeClient extends BridgeWebChromeClient/)
+  assert.equal(config.server?.hostname ?? 'localhost', 'localhost', 'the bundled host matches WebPermissionPolicy')
+  assert.match(client, /request\.getOrigin\(\)/)
+  assert.match(client, /if \(!WebPermissionPolicy\.appOrigin\(origin\)\)\s*\{\s*callback\.invoke\(origin, false, false\)/)
+  assert.doesNotMatch(client, /request\.grant\(request\.getResources\(/, 'neither grant path passes through unknown resources')
+  for (const method of ['onPermissionRequest', 'onGeolocationPermissionsShowPrompt']) {
+    assert.match(client, new RegExp(`public void ${method}\\(`), method)
+    assert.doesNotMatch(client, new RegExp(`super\\.${method}\\(`), `${method} never reaches Capacitor's shared listener`)
+  }
+  assert.match(client, /queue\.cancel\(request\)/, 'a question the WebView takes back is not answered')
+  assert.match(client, /public void onGeolocationPermissionsHidePrompt\(\)[^}]*queue\.cancel\(locationAsked\)/, 'a location question the WebView takes back is not put to Android')
+  // WebView 124 doesn't take the old page's location question back when a new page starts. It shows only its first open
+  // location question, so a waiting one is answered no there: dropped, it would hold back every later one.
+  assert.match(client, /bridge\.addWebViewListener\(new WebViewListener\(\) \{\s+@Override\s+public void onPageStarted\(WebView webView\) \{\s+pageStarted\(\);/, 'a new page ends the old page\'s waiting location question')
+  assert.match(client, /private void pageStarted\(\) \{[^}]*queue\.withdraw\(callback\)[^}]*callback\.invoke\(origin, false, false\);/, 'answered no without asking Android, not dropped')
 })

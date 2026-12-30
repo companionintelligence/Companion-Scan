@@ -6,10 +6,12 @@ import hashlib
 import io
 import json
 import math
+import os
 import zlib
 
 import numpy as np
 from PIL import Image
+from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 
@@ -120,7 +122,7 @@ def samples(folder, frame, row, *, budget=320000):
     return pixels, points[keep][ids], z[keep][ids], min(1, w*h/(step*step*W*H))
 
 
-def support(item, grid):
+def support(item, grid, *, footprint=None):
     pixels, points, z, density = grid
     mask = np.asarray(Image.open(io.BytesIO(base64.b64decode(item["maskPng"]))), dtype=bool)
     inside = mask.ravel()[pixels]
@@ -140,6 +142,12 @@ def support(item, grid):
     obj = points[inside][good]
     item["depthSamples"] = len(obj)
     item["medianDepthM"] = round(float(median), 4)
+    # Original mask depths may verify an edge crop even when a large
+    # object's side was trimmed by the median. Never vote with those pixels.
+    if footprint is not None and len(depths) <= 65536:
+        footprint.update(shape=mask.shape, area=item["areaPx"],
+                         clipped=bool(mask[0].any() or mask[-1].any() or mask[:, 0].any() or mask[:, -1].any()),
+                         pixels=pixels[inside].astype(np.int32), z=depths.astype(np.float32))
     # Keep only the sample in memory across frames, not the full backing array.
     return obj[::max(1, math.ceil(len(obj)/2048))].copy()
 
@@ -170,60 +178,273 @@ def overlap(a, b):
     return shared/min(len(a), len(b)) if shared >= 3 else 0
 
 
-def common_views(cells, rows):
-    """Require two independent photos, each directly overlapping every member."""
+def surface_agreement(a, b, cells, points, trees):
+    """Check measured samples across a voxel boundary without adding votes.
+
+    Require real contact within 1 cm in several cells on both surfaces.
+    Only then credit cells with a sample within half a cell of the other
+    surface. A pair of isolated sightings needs near-complete contact in
+    both directions, since it has no other witnesses.
+    """
+    if points is None:
+        return overlap(cells[a], cells[b]) >= 0.35
+    shared = cells[a] & cells[b]
+    isolated = len(cells) == 2
+    if not isolated and len(shared) >= max(3, 0.35*min(len(cells[a]), len(cells[b]))):
+        return True
+    covered = False
+    for source, target in ((a, b), (b, a)):
+        if target not in trees:
+            trees[target] = cKDTree(points[target])
+        xyz = points[source]
+        distance, _ = trees[target].query(xyz, distance_upper_bound=0.025)
+        close = set(map(tuple, np.floor(xyz[distance < 0.01]/0.05).astype(int).tolist()))
+        if len(close) < 3:
+            return False
+        if isolated:
+            if len(close) < 0.75*len(cells[source]):
+                return False
+        else:
+            near = set(map(tuple, np.floor(xyz[np.isfinite(distance)]/0.05).astype(int).tolist()))
+            covered |= len(shared | near) >= 0.35*len(cells[source])
+    return isolated or covered
+
+
+def common_views(cells, rows, points=None):
+    """Return two independent photos, each directly overlapping every member."""
     # A retry with another filename must not be treated as a separate view.
     images = {rows[name][0].get("imageSha256") for name in cells}
     if not all(images) or len(images) != len(cells):
-        return False
-    anchors = []
-    for filename, voxels in cells.items():
-        if any(overlap(voxels, other) < 0.35 for other in cells.values() if other is not voxels):
+        return None
+    anchors, trees = [], {}
+    for filename in cells:
+        if any(not surface_agreement(filename, other, cells, points, trees) for other in cells if other != filename):
             continue
         position, _ = pose(rows[filename][0]["pose"])
-        if any(np.linalg.norm(position - p) >= 0.05 for p in anchors):
-            return True
-        anchors.append(position)
-    return False
+        for name, p in anchors:
+            if np.linalg.norm(position - p) >= 0.05:
+                return name, filename
+        anchors.append((filename, position))
+    return None
 
 
-def reconcile(groups, rows):
-    """A narrow initial crop can split one object into two groups.
+def projection_support(xyz, target, camera):
+    """Project one accepted crop onto the measured pixels of a broader mask."""
+    origin, rotation, (fx, fy, cx, cy) = camera
+    x, y, z = rotation.inv().apply(xyz - origin).T
+    z = -z
+    u, v = cx+fx*x/np.maximum(z, .1), cy-fy*y/np.maximum(z, .1)
+    h, w = target["shape"]
+    visible = (z > .1) & (u >= 0) & (u < w) & (v >= 0) & (v < h)
+    pixel = v[visible].astype(int)*w + u[visible].astype(int)
+    measured = target["pixels"]
+    idx = np.minimum(np.searchsorted(measured, pixel), len(measured)-1)
+    error = np.abs(target["z"][idx] - z[visible])
+    match = (measured[idx] == pixel) & (error < .025)
+    # Demand distinct measured pixels even when many samples project into
+    # one. A silhouette alone cannot join two offset, parallel surfaces.
+    unique = len(np.unique(pixel[match]))
+    if unique < 12 or len(np.unique(pixel[match & (error < .01)])) < 6:
+        return 0.
+    fraction = float(match.sum())/len(xyz)
+    return fraction if unique >= 24 else min(fraction, .25)
 
-    Join only mutually unique pairs with no shared photo and two common
-    anchors. Decide all pairs before merging to prevent transitive joins.
-    """
+
+def clipped_tracks(groups, rows, footprints, crowded, trace):
+    """Attach tiny edge crops to one well-observed surface, without chaining."""
+    by_label = {}
+    for i, group in enumerate(groups):
+        if group["label"] not in crowded:
+            by_label.setdefault(group["label"], []).append(i)
+
+    joins = {}
+    for ids in by_label.values():
+        established = [i for i in ids if len(groups[i]["views"]) >= 3]
+        if len(ids) < 2 or len(established) != 1:
+            continue
+        anchor = established[0]
+        evidence = footprints.get(groups[anchor]["label"], {})
+        names = [name for i in ids for name in groups[i]["views"]]
+        hashes = {rows[name][0].get("imageSha256") for name in names}
+        if len(hashes) != len(names) or not all(hashes):
+            continue
+        cameras = {name: pose(rows[name][0]["pose"]) for name in names}
+
+        def separate(a, b):
+            return np.linalg.norm(cameras[a][0]-cameras[b][0]) >= .05
+
+        anchors = dict(zip(groups[anchor]["cells"], groups[anchor]["points"], strict=True))
+        trees = {}
+
+        def contact(xyz, name):
+            # Raw pixels outside the robust depth trim may corroborate a
+            # match. Require contact with the retained surface as well.
+            if name not in trees:
+                trees[name] = cKDTree(anchors[name])
+            dist, indexes = trees[name].query(xyz, distance_upper_bound=.025)
+            return np.any(dist < .01) and len(np.unique(indexes[np.isfinite(dist)])) >= 3
+
+        def witnesses(group):
+            crops = list(group["views"])
+            if any(not evidence.get(name, {}).get("clipped") for name in crops):
+                return None
+            if len(crops) == 2 and not separate(*crops):
+                return None
+            support = {}
+            for name in groups[anchor]["views"]:
+                target = evidence.get(name)
+                if not target or any(target["area"] < 2*evidence[c]["area"] or
+                                     not separate(c, name) for c in crops):
+                    continue
+                camera = (*cameras[name], target["lens"])
+                score = min(projection_support(xyz, target, camera) for xyz in group["points"])
+                if score >= .1:
+                    support[name] = score
+            # Two independent crops must agree with the same overview. One
+            # crop needs two independent overviews and a full view's worth of
+            # combined overlap. Never recruit a newly attached crop as proof.
+            for ref, score in support.items():
+                if score < .45 or not all(contact(xyz, ref) for xyz in group["points"]):
+                    continue
+                if len(crops) == 2:
+                    return [ref]
+                for other, second in support.items():
+                    if separate(ref, other) and score + second >= 1:
+                        return [ref, other]
+            return None
+
+        joined = [anchor]
+        for i in ids:
+            if i == anchor:
+                continue
+            proof = witnesses(groups[i])
+            if proof:
+                joined.append(i)
+                if trace:
+                    trace(dict(stage="edge", crops=list(groups[i]["views"]), anchors=proof))
+        if len(joined) > 1:
+            joined.sort()
+            for i in joined:
+                joins[i] = joined
+    return joins
+
+
+def join_tracks(groups, ids):
+    first = groups[ids[0]]
+    for i in ids[1:]:
+        other = groups[i]
+        first["views"].update(other["views"])
+        first["cells"].update(other["cells"])
+        first["points"].extend(other["points"])
+        first["scores"].extend(other["scores"])
+    return first
+
+
+def reconcile(groups, rows, *, refine=False, trace=None, footprints=None, crowded=()):
+    """Require direct witnesses to the whole join. Never join a chain of pairs."""
+    # Avoid point searches between distant singletons when a frame contains
+    # many objects of the same class.
+    bounds = {}
+    if refine:
+        for i, group in enumerate(groups):
+            if len(group["views"]) == 1:
+                xyz = group["points"][0]
+                bounds[i] = xyz.min(axis=0), xyz.max(axis=0)
+
+    def witnesses(indices):
+        cells = {name: voxels for i in indices for name, voxels in groups[i]["cells"].items()}
+        if len(cells) != sum(len(groups[i]["views"]) for i in indices):
+            return None  # Two detections in one photo must stay separate.
+        points = None
+        if refine:
+            points = {name: xyz for i in indices for name, xyz in
+                      zip(groups[i]["cells"], groups[i]["points"], strict=True)}
+        anchors = common_views(cells, rows, points)
+        if trace:
+            trace(dict(stage="reconcile", groups=indices, anchors=anchors))
+        return anchors
+
+    # Quantization can fragment a single label into more than two tracks.
+    # Try all its repeated tracks together only when the very same pair of
+    # cameras directly supports every observation, including both extremes.
+    joins = {}
+    if refine:
+        repeated = {}
+        for i, group in enumerate(groups):
+            if len(group["views"]) >= 2:
+                repeated.setdefault(group["label"], []).append(i)
+        for ids in repeated.values():
+            if len(ids) > 2 and witnesses(ids):
+                for i in ids:
+                    joins[i] = ids
+
+    # Otherwise require mutually unique partners. Never use a single
+    # sighting to extend an established group.
     matches = [[] for _ in groups]
     for i, a in enumerate(groups):
-        if len(a["views"]) < 2:
+        single = len(a["views"]) == 1
+        if i in joins or (single and not refine):
             continue
         for j in range(i+1, len(groups)):
             b = groups[j]
-            if len(b["views"]) < 2 or a["label"] != b["label"] or a["views"].keys() & b["views"].keys():
+            if j in joins or a["label"] != b["label"] or single != (len(b["views"]) == 1):
                 continue
-            if common_views(a["cells"] | b["cells"], rows):
+            if single:
+                lo, hi = bounds[i]
+                other_lo, other_hi = bounds[j]
+                if np.any(lo > other_hi+0.01) or np.any(other_lo > hi+0.01):
+                    continue
+            if witnesses([i, j]):
                 matches[i].append(j)
                 matches[j].append(i)
+    tracks, sources = [], []
     for i, group in enumerate(groups):
-        partner = matches[i][0] if len(matches[i]) == 1 else None
-        if partner is not None and len(matches[partner]) == 1:
-            if partner < i:
-                continue
-            other = groups[partner]
-            group["views"].update(other["views"])
-            group["cells"].update(other["cells"])
-            group["points"].extend(other["points"])
-            group["scores"].extend(other["scores"])
+        ids = joins.get(i)
+        if not ids:
+            partner = matches[i][0] if len(matches[i]) == 1 else None
+            ids = sorted((i, partner)) if partner is not None and len(matches[partner]) == 1 else [i]
+        if ids[0] != i:
+            continue
+        tracks.append(join_tracks(groups, ids))
+        sources.append(ids)
+    edges = clipped_tracks(tracks, rows, footprints, crowded, trace) if footprints else {}
+    for i in range(len(tracks)):
+        ids = edges.get(i, [i])
+        if ids[0] != i:
+            continue
+        group = join_tracks(tracks, ids)
+        if trace:
+            seeds = [seed for index in ids for seed in sources[index]]
+            trace(dict(stage="result", groups=seeds, label=group["label"], views=dict(group["views"])))
         yield group
 
 
-def lift(folder, frames, *, single_frame=False, review_groups=None):
-    """Group only matching labels with shared 5 cm surface voxels in distinct views.
-    Every member must agree directly with an anchor, avoiding transitive chain merges.
+def lift(folder, frames, *, single_frame=False, review_groups=None, trace=None):
+    """Group matching masks using measured surfaces in independent views.
+
+    SCAN_MASK_SURFACE_ASSOCIATION=1 checks voxel boundaries and clipped surfaces.
+    Raw voxel votes are unchanged. The optional trace callback is for local
+    diagnosis only. No photo or decision records are written by this function.
     """
+    refine = not single_frame and os.getenv("SCAN_MASK_SURFACE_ASSOCIATION") == "1"
     rows = records(folder)
     groups = []
     observations = []
+    # Cache bounded sparse depth only for labels that could need an edge
+    # check. One candidate per label per photo. A peer vetoes this fallback.
+    footprints, crowded, clipped = {}, set(), set()
+    if refine:
+        for frame in frames:
+            seen = set()
+            for item in frame["instances"]:
+                label = item["label"]
+                if label in seen:
+                    crowded.add(label)
+                seen.add(label)
+                box = item.get("bboxPx")
+                if not box or box[0] == 0 or box[1] == 0 or box[2] == frame["width"]-1 or box[3] == frame["height"]-1:
+                    clipped.add(label)
+    track_edges = clipped - crowded if refine and len(frames) <= 16 else set()
     by_label = {}
     spaces = {(str(row.get("arRunId", "")), str(row.get("epoch", 0))) for row, _ in rows.values()}
     for frame in frames:
@@ -250,7 +471,12 @@ def lift(folder, frames, *, single_frame=False, review_groups=None):
             # Keep both as 2D evidence only, never independent votes in 3D.
             if item["review"] or str(item.get("confirmation", "")).startswith(("registered:", "detail:")):
                 continue
-            xyz = support(item, grid)
+            footprint = {} if item["label"] in track_edges else None
+            xyz = support(item, grid, footprint=footprint)
+            if footprint:
+                intrinsics = row["depth"]["intrinsics"] if frame["depthSource"] == "color-frame" else row["intrinsics"]
+                footprint["lens"] = lens(intrinsics, frame["width"], frame["height"])
+                footprints.setdefault(item["label"], {})[frame["file"]] = footprint
             if xyz is None:
                 continue
             if single_frame:
@@ -264,20 +490,37 @@ def lift(folder, frames, *, single_frame=False, review_groups=None):
 
     # Inspect all views before choosing group seeds. Otherwise an early merged
     # mask can absorb one instance and reject the other as a same-frame duplicate.
+    shifted = {}
+    if refine:
+        observations.sort(key=lambda obs: (obs[0], obs[1]))
+        # A merged mask can sit across a voxel boundary from the separate
+        # instances. Recheck on a second grid only as a veto, never a vote.
+        for filename, index, item, xyz, _ in observations:
+            if item["label"] in crowded:
+                cells = set(map(tuple, np.floor((xyz+0.01)/0.05).astype(int).tolist()))
+                shifted.setdefault(item["label"], {}).setdefault(filename, {})[index] = cells
     for filename, index, item, xyz, voxels in observations:
         peers = by_label[item["label"]]
         split = spans_instances(voxels, ((name, sets) for name, sets in sorted(peers.items())
                                         if name != filename and len(sets) >= 2))
+        if not split and item["label"] in shifted:
+            peers = shifted[item["label"]]
+            split = spans_instances(peers[filename][index], ((name, sets.items()) for name, sets in sorted(peers.items())
+                                                           if name != filename and len(sets) >= 2))
         if split:
+            if trace:
+                trace(dict(stage="split", file=filename, index=index, evidence=split))
             # A review link to the two disjoint masks, never an object ID or a vote for the gap.
             item["splitEvidence"] = split
             item["review"].append("spans-multiple-instances")
             continue
         best, score = None, 0
-        for group in groups:
+        for group_id, group in enumerate(groups):
             if item["label"] != group["label"]:
                 continue
             fraction = overlap(voxels, group["voxels"])
+            if trace:
+                trace(dict(stage="compare", file=filename, index=index, group=group_id, overlap=fraction))
             if fraction >= 0.35 and fraction > score:
                 best, score = group, fraction
         if best is not None and filename in best["views"]:
@@ -285,13 +528,17 @@ def lift(folder, frames, *, single_frame=False, review_groups=None):
             continue
         if best is None:
             best = dict(label=item["label"], voxels=voxels, views={}, cells={}, points=[], scores=[])
+            if trace:
+                trace(dict(stage="seed", file=filename, index=index, group=len(groups), label=item["label"]))
             groups.append(best)
         best["views"][filename] = index
         best["cells"][filename] = voxels
         best["points"].append(xyz)
         best["scores"].append(item["detectorScore"])
     result = []
-    for group in groups if single_frame else reconcile(groups, rows):
+    tracks = groups if single_frame else reconcile(groups, rows, refine=refine, trace=trace,
+                                                  footprints=footprints, crowded=crowded)
+    for group in tracks:
         low, high = np.quantile(np.concatenate(group["points"]), [0.02, 0.98], axis=0)
         vec = lambda arr: dict(zip("xyz", arr.round(5).tolist()))
         # One vote per view per cell, independent of image resolution. Include single votes as

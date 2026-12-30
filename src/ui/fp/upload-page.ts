@@ -10,10 +10,12 @@
 import { ingestBytes, type IngestAnswer, type IngestProgress, type IngestRequest, type IngestSend, type SaveTarget } from '../../capture/ingest-send.ts'
 import type { Project } from '../../world/types.ts'
 import type { LucideName } from '../icons.ts'
+import { loginAsks } from '../server-setting.ts'
 import { backStack, type BackStack } from './back-stack.ts'
 import { fpButton, setButtonUnavailable } from './button.ts'
 import { confirmSheet } from './confirm.ts'
 import { h, iconEl } from './dom.ts'
+import { signInCard } from './failure-text.ts'
 import { openFilmStage, type FilmCamera, type FilmedVideo } from './film-stage.ts'
 import { sendingLine } from './finish-copy.ts'
 import { openMenu } from './menu.ts'
@@ -56,15 +58,21 @@ export interface UploadHost {
   canWalk(): boolean
   /** The place it saves into at first: Home's, or none yet. */
   place(): Project | null
+  /** The room it saves into at first, by its name: the one a Room page's Scan again named. None for Home's Video and Photos. */
+  room?: string
   /** The place switcher over the page (0009's Change). Resolves with the place picked, or null. */
   pickPlace(current: Project | null): Promise<Project | null>
   /** The room of that name in that place, made now if it has none (0009's save). Null when it couldn't be written. */
   target(place: Project | null, roomName: string): Promise<SaveTarget | null>
   send(request: IngestRequest, onProgress: IngestProgress): IngestSend
+  /** Signs an app in again where a login in front of the server asks for it (`loginAsks`). `done` runs once it has. */
+  signIn(done: () => void): void
   /** Sent: the room's page opens. */
   sent(result: UploadSent): void
   /** Film now's camera. Left out where this phone can't record a video. */
   film?: () => FilmCamera
+  /** Select existing media on headsets without trying to start a separate camera. */
+  headsetImport?: boolean
   wakeLock?: { start(): void, stop(): void }
   /** A chosen video's length in ms, or null when the phone can't read it. */
   videoLength?(file: File): Promise<number | null>
@@ -107,6 +115,7 @@ interface Chosen {
 
 type Ending =
   | { kind: 'too-big' }
+  | { kind: 'sign-in' }
   | { kind: 'refused', details: string }
   | { kind: 'no-answer' | 'busy', details: string }
 
@@ -117,7 +126,7 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
   let chosen: Chosen | null = null
   let none = false
   let place: Project | null = host.place()
-  let roomName = ''
+  let roomName = host.room ?? ''
   let sending: IngestSend | null = null
   /** From the tap on Send until it is sent or has failed: the room is made before the request starts. */
   let busy = false
@@ -152,6 +161,8 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
     },
     onClose: () => {
       sendRun += 1
+      waiting = false
+      chosen = null
       sending?.cancel()
       unlisten?.()
       dropPictures()
@@ -198,6 +209,7 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
       camera: host.film(),
       ...(host.wakeLock ? { wakeLock: host.wakeLock } : {}),
       use: (video: FilmedVideo) => {
+        if (!page.open) return
         const file = new File([video.blob], filmName(roomName, video.extension), { type: video.blob.type })
         take({ files: [file], durationMs: video.durationMs, filmed: true })
       },
@@ -239,7 +251,7 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
     change.append(iconEl(doc, 'chevron-right', 20))
     change.addEventListener('click', () => {
       void host.pickPlace(into).then((picked) => {
-        if (!picked) return
+        if (!page.open || !savesAs?.open || !picked) return
         into = picked
         shownPlace.textContent = picked.name
       })
@@ -297,7 +309,7 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
     render()
   }
   const send = async (): Promise<void> => {
-    if (busy || !chosen) return
+    if (!page.open || busy || !chosen) return
     if (!roomName.trim()) {
       openSavesAs(true)
       return
@@ -315,6 +327,9 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
     const request = (areaId: string | null, projectId: string | null): IngestRequest => ({
       route: kind === 'video' ? '/ingest-video' : '/ingest-photos',
       files: files.map((file) => ({ field: kind === 'video' ? 'video' as const : 'files' as const, file, name: file.name || (kind === 'video' ? 'video.mp4' : 'photo.jpg') })),
+      // The room's name goes with the scan, also into a room. An older server names the scan by it. A scan moved out of
+      // the room keeps it too. While the scan is in a room of that name it is set aside as the room's (ownScanName,
+      // src/world/scan-name.ts), so the scan's page and its Scans rows go by when it was made.
       fields: { name, ...(projectId ? { projectId } : {}), ...(areaId ? { areaId } : {}) },
     })
     const total = ingestBytes(request(null, null))
@@ -323,13 +338,23 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
     const target = await host.target(place, name)
     if (run !== sendRun) return
     if (!target) {
-      finish({ kind: 'no-answer', details: noAnswer(server) })
+      const signIn = await loginAsks(0)
+      if (run === sendRun) finish(signIn ? { kind: 'sign-in' } : { kind: 'no-answer', details: noAnswer(server) })
       return
     }
     place = target.place
     sending = host.send(request(target.areaId, target.place?.projectId ?? null), sendingBar)
     const answer = await sending.answer
+    if (run !== sendRun) return
     sending = null
+    if (answer.kind === 'refused' || answer.kind === 'not-answering') {
+      const signIn = await loginAsks(answer.status)
+      if (run !== sendRun) return
+      if (signIn) {
+        finish({ kind: 'sign-in' })
+        return
+      }
+    }
     switch (answer.kind) {
       case 'sent':
         busy = false
@@ -410,7 +435,10 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
 
   function render(): void {
     const off = host.canBuild() === false
-    const parts: HTMLElement[] = [h(doc, 'p', 'fp-t-body fp-upload-intro', { id: 'upload-intro' }, [words.intro])]
+    const intro = host.headsetImport && kind === 'video'
+      ? 'Choose a saved video that shows the floor, walls and ceiling. Include furniture from both sides.'
+      : words.intro
+    const parts: HTMLElement[] = [h(doc, 'p', 'fp-t-body fp-upload-intro', { id: 'upload-intro' }, [intro])]
     if (off) parts.push(h(doc, 'p', 'fp-upload-note', { id: 'upload-cant-build' }, [cantBuild(kind, server)]))
     if (!chosen) {
       const ways: HTMLButtonElement[] = []
@@ -436,7 +464,9 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
     parts.push(section(words.before), h(doc, 'ul', 'fp-upload-gives', { id: 'upload-gives' }, [
       lineItem('check', buildsLine(kind, server)),
       lineItem('x', UPLOAD_COPY.limit),
-      lineItem('footprints', host.canWalk() ? UPLOAD_COPY.walk : words.noWalk),
+      lineItem('footprints', host.headsetImport
+        ? 'If your headset has no file picker, import from a phone or computer connected to the same server.'
+        : host.canWalk() ? UPLOAD_COPY.walk : words.noWalk),
     ]))
 
     const held = busy || waiting
@@ -486,7 +516,25 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
     } else if (waiting) {
       pins.push(h(doc, 'div', 'fp-upload-bar', {}, [h(doc, 'p', 'fp-progress-meta', { id: 'upload-waiting', role: 'status' }, [UPLOAD_COPY.waiting]), cancelButton]))
     } else if (chosen && ending?.kind !== 'too-big') {
-      if (ending) {
+      if (ending?.kind === 'sign-in') {
+        const card = signInCard(doc, async () => {
+          // Signing in can replace this account and close the upload. A film
+          // made here has no copy in the user's photo library.
+          if (chosen?.filmed && !await confirmSheet(doc, {
+            title: UPLOAD_COPY.discardTitle,
+            body: UPLOAD_COPY.signInBody,
+            action: UPLOAD_COPY.signInAction,
+            keep: UPLOAD_COPY.keep,
+          }, stack)) return
+          if (page.open) host.signIn(() => {
+            if (!page.open) return
+            ending = null
+            render()
+          })
+        }, chosen.filmed ? UPLOAD_COPY.signInBody : UPLOAD_COPY.chooseAgain)
+        card.id = 'upload-sign-in'
+        pins.push(card)
+      } else if (ending) {
         const again = ending.kind !== 'refused'
         const card = fpDetailsCard(doc, {
           message: ending.kind === 'refused' ? refusedUpload(kind, server) : ending.kind === 'busy' ? busyServer(server) : noAnswer(server),

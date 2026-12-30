@@ -32,6 +32,12 @@ type RoomStats = {
   estimated: number
   missing: number
 }
+/** What a finished room job says it built. A count of one is said in the singular: "1 camera view", "1 triangle". */
+export function roomBuiltNote(stats: Pick<RoomStats, 'cameras' | 'triangles' | 'points' | 'fieldNote'>): string {
+  const count = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
+  return `Room built from ${count(stats.cameras, 'camera view')}. ${count(stats.triangles, 'triangle')}, ${count(stats.points, 'point')}. ${stats.fieldNote}`
+}
+
 export async function reconstructRoom(options: {
   scansDir: string
   filename: string

@@ -3,6 +3,7 @@ package com.companionintelligence.scan.quest.upload
 import com.companionintelligence.scan.quest.auth.SentAs
 import com.companionintelligence.scan.quest.scene.RoomPlane
 import com.companionintelligence.scan.quest.scene.SceneAnchor
+import com.companionintelligence.scan.quest.scene.rescanCommand
 import com.companionintelligence.scan.quest.vision.NanoDet
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -24,7 +25,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** Suggestions only. Never interpret model prose, URLs, ids or labels as instructions. */
-data class CompanionReply(val text: String, val find: String? = null, val guide: Boolean = false, val answered: Boolean = true)
+data class CompanionReply(val text: String, val find: String? = null, val guide: Boolean = false, val answered: Boolean = true, val modelRejected: Boolean = false)
 
 internal data class CompanionTurn(val question: String, val answer: String)
 
@@ -55,6 +56,37 @@ internal class CompanionHistory {
     }
 }
 
+/** Freeze only the bounded payload. No references to the underlying anchors or planes. */
+internal class WalkCounts(anchors: List<SceneAnchor>, private val tracking: Boolean, planes: List<String>?) {
+    private val truncated: Boolean
+    private val observations: JsonArray
+    private val structure = if (!tracking || planes == null) JsonNull else buildJsonObject {
+        put("floors", planes.count { it == "Floor" }.coerceAtMost(100000))
+        put("walls", planes.count { it == "Wall" }.coerceAtMost(100000))
+        put("ceilings", planes.count { it == "Ceiling" }.coerceAtMost(100000))
+    }
+
+    init {
+        val buckets = if (tracking) anchors.groupBy { NanoDet.knownKind(it.label) ?: "object" } else emptyMap()
+        truncated = buckets.size > 32
+        observations = buildJsonArray {
+            for ((kind, items) in buckets.entries.take(32)) add(buildJsonObject {
+                put("kind", kind)
+                put("count", items.size.coerceAtMost(100000))
+                put("uncertain", items.count { it.uncertain }.coerceAtMost(100000))
+            })
+        }
+    }
+
+    fun live(photos: Int) = buildJsonObject {
+        put("tracking", tracking)
+        put("photos", photos.coerceIn(0, 100000))
+        put("truncated", truncated || photos > 100000)
+        put("observations", observations)
+        put("planes", structure)
+    }
+}
+
 /** One explicit question about this live view, independent of the frame upload queue. */
 internal class LiveCompanion(authenticated: OkHttpClient) {
     private val client = authenticated.newBuilder()
@@ -66,12 +98,39 @@ internal class LiveCompanion(authenticated: OkHttpClient) {
             chain.proceed(chain.request())
         }.build()
 
-    fun ask(owner: SentAs, question: String, anchors: List<SceneAnchor>, tracking: Boolean,
-            photos: Int, planes: List<RoomPlane>?, history: List<CompanionTurn> = emptyList(),
-            done: (CompanionReply) -> Unit): Call {
+    fun models(owner: SentAs, done: (List<String>?) -> Unit): Call {
         val base = owner.server.toHttpUrl()
         require(base.isHttps && owner.signedIn())
-        val body = summary(question, anchors, tracking, photos, planes, history)
+        val request = Request.Builder().url(ServerAddress.route(base, "capture", "ask", "models"))
+            .tag(SentAs::class.java, owner).get().build()
+        return client.newCall(request).apply {
+            timeout().timeout(12, TimeUnit.SECONDS)
+            enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) = done(null)
+                override fun onResponse(call: Call, response: Response) {
+                    done(runCatching {
+                        response.use {
+                            val source = it.body?.source()
+                            if (!it.isSuccessful || source == null || source.request(32769L)) null
+                            else LiveModels.parse(source.readUtf8())
+                        }
+                    }.getOrNull())
+                }
+            })
+        }
+    }
+
+    fun ask(owner: SentAs, question: String, anchors: List<SceneAnchor>, tracking: Boolean,
+            photos: Int, planes: List<RoomPlane>?, history: List<CompanionTurn> = emptyList(),
+            modelId: String? = null, done: (CompanionReply) -> Unit): Call {
+        return ask(owner, question, WalkCounts(anchors, tracking, planes?.map { it.label }), photos, history, modelId, done)
+    }
+
+    fun ask(owner: SentAs, question: String, counts: WalkCounts, photos: Int,
+            history: List<CompanionTurn>, modelId: String?, done: (CompanionReply) -> Unit): Call {
+        val base = owner.server.toHttpUrl()
+        require(base.isHttps && owner.signedIn())
+        val body = summary(question, counts, photos, history, modelId)
         val request = Request.Builder().url(ServerAddress.route(base, "capture", "ask"))
             .tag(SentAs::class.java, owner)
             .post(body.toString().toRequestBody("application/json".toMediaType())).build()
@@ -83,7 +142,13 @@ internal class LiveCompanion(authenticated: OkHttpClient) {
                         response.use {
                             val source = it.body?.source()
                             when {
-                                it.code == 401 || it.code == 403 -> CompanionReply("Check your sign-in after saving.", answered = false)
+                                it.code == 400 && modelId != null && source != null && !source.request(2049L) &&
+                                    (Json.parseToJsonElement(source.readUtf8()) as? JsonObject)?.get("code") == JsonPrimitive("invalid-model") ->
+                                    CompanionReply("Model unavailable. Choose another AI model.", answered = false, modelRejected = true)
+                                it.code == 401 -> CompanionReply("Check your sign-in after saving.", answered = false)
+                                // The walk is being saved as this account, so it is not the account the server refuses. It
+                                // answers signed-in people only, and with its sign-in off it knows none (scene_agent/routes.ts).
+                                it.code == 403 -> CompanionReply("Hub answers need a server with sign-in on. The local guide still works.", answered = false)
                                 !it.isSuccessful || source == null || source.request(65537L) -> failure
                                 else -> reply(source.readUtf8())
                             }
@@ -99,36 +164,30 @@ internal class LiveCompanion(authenticated: OkHttpClient) {
 
         /** Counts plus at most two previous completed exchanges. No image bytes, poses or anchor IDs. */
         internal fun summary(question: String, anchors: List<SceneAnchor>, tracking: Boolean,
-                             photos: Int, planes: List<RoomPlane>?, history: List<CompanionTurn> = emptyList()): JsonObject {
+                             photos: Int, planes: List<RoomPlane>?, history: List<CompanionTurn> = emptyList(),
+                             modelId: String? = null) =
+            summary(question, WalkCounts(anchors, tracking, planes?.map { it.label }), photos, history, modelId)
+
+        internal fun summary(question: String, counts: WalkCounts, photos: Int,
+                             history: List<CompanionTurn>, modelId: String?): JsonObject {
             require(question.isNotBlank() && question.length <= 240)
-            val buckets = if (tracking) anchors.groupBy { NanoDet.knownKind(it.label) ?: "object" } else emptyMap()
+            require(rescanCommand(question) == null) { "Rescan commands stay on the headset" }
             return buildJsonObject {
                 put("question", question)
+                if (modelId != null) {
+                    require(LiveModels.valid(modelId))
+                    put("modelId", modelId)
+                }
                 if (history.isNotEmpty()) put("history", buildJsonArray {
                     for (turn in history.takeLast(2)) {
                         require(turn.question.isNotBlank() && turn.question.length <= 240)
+                        require(rescanCommand(turn.question) == null)
                         require(turn.answer.isNotBlank() && turn.answer.length <= 1000)
                         add(buildJsonObject { put("role", "user"); put("content", turn.question) })
                         add(buildJsonObject { put("role", "assistant"); put("content", turn.answer) })
                     }
                 })
-                put("live", buildJsonObject {
-                    put("tracking", tracking)
-                    put("photos", photos.coerceIn(0, 100000))
-                    put("truncated", buckets.size > 32 || photos > 100000)
-                    put("observations", buildJsonArray {
-                        for ((kind, items) in buckets.entries.take(32)) add(buildJsonObject {
-                            put("kind", kind)
-                            put("count", items.size.coerceAtMost(100000))
-                            put("uncertain", items.count { it.uncertain }.coerceAtMost(100000))
-                        })
-                    })
-                    put("planes", if (!tracking || planes == null) JsonNull else buildJsonObject {
-                        put("floors", planes.count { it.label == "Floor" }.coerceAtMost(100000))
-                        put("walls", planes.count { it.label == "Wall" }.coerceAtMost(100000))
-                        put("ceilings", planes.count { it.label == "Ceiling" }.coerceAtMost(100000))
-                    })
-                })
+                put("live", counts.live(photos))
             }
         }
 

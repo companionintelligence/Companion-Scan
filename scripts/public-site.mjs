@@ -15,7 +15,7 @@
  * Until 2026-11-25 the deploy ran `npm run build` alone, so scan.ci.computer served /test-fixtures/ and
  * /real-camera-artifacts/.
  */
-import { existsSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { NATIVE_EXCLUDED } from './native/build-web.mjs'
@@ -41,5 +41,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     console.error(`[public site] ${outDir} has no index.html: run npm run build first`)
     process.exit(1)
   }
+  // A cached scanner can start without a network or a first-run health check.
+  // Only mark the static artifact. A normal build can be served by a real Hub.
+  const scanner = join(outDir, 'index.html')
+  const html = readFileSync(scanner, 'utf8')
+  const marker = '<meta name="scan-static-site" content="1">'
+  if (!html.includes('</head>')) throw new Error('Missing scanner head in the public build')
+  if (!html.includes(marker)) writeFileSync(scanner, html.replace('</head>', `${marker}\n  </head>`))
   for (const name of prunePublicSite(outDir)) console.log(`[public site] left out ${name}/: ${PUBLIC_SITE_EXCLUDED[name]}`)
 }

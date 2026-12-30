@@ -1,11 +1,47 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { checkLiveAnswer, evidenceAnswer } from '../../../server/scene_agent/evidence.ts'
+import { checkLiveAnswer, evidenceAnswer, liveAnswerRisk } from '../../../server/scene_agent/evidence.ts'
 import { liveFacts, taskFor } from '../../../server/scene_agent/scene.ts'
 
 const facts = liveFacts({ observations: [{ kind: 'table', count: 2, uncertain: 0 }],
   truncated: false, photos: 16, tracking: true, planes: null }, 'overview')
 const user = (content: string) => ({ role: 'user' as const, content })
+
+test('a room idea survives a rejected physical count without treating sightings as distinct furniture', () => {
+  const question = 'Suggest a creative use for this space.'
+  const room = liveFacts({ observations: [{ kind: 'chair', count: 2, uncertain: 0 }, { kind: 'table', count: 1, uncertain: 0 }],
+    truncated: false, photos: 3, tracking: true, planes: null }, 'overview', question)
+  assert.equal(evidenceAnswer(room, question), null, 'ask the selected model first')
+  assert.equal(checkLiveAnswer(room, 'Try a storytelling circle with a mystery theme.', question), null)
+  const draft = 'With two chairs and a table, you could host a game night.'
+  assert.equal(liveAnswerRisk(room, draft, question), 'individuals')
+  const reply = checkLiveAnswer(room, draft, question)!
+  assert.equal(reply.mode, 'evidence')
+  assert.deepEqual(reply.toolsUsed, [])
+  assert.match(reply.answer, /^If .*table.*chair.*story/i)
+  assert.doesNotMatch(reply.answer, /\d|\b(?:one|two|game|fit|sightings)\b/i)
+  assert.ok(reply.answer.length <= 110, 'the idea fits a single headset page')
+  assert.equal(liveAnswerRisk(room, reply.answer, question), null)
+  assert.equal(checkLiveAnswer(room, 'There are 93 chair tags.', question)?.answer, reply.answer)
+  assert.match(checkLiveAnswer(room, draft, 'How many chairs are tagged?')!.answer, /2 sightings/)
+  assert.match(checkLiveAnswer(room, 'I inspected the photos.', question)!.answer, /cannot inspect photos/)
+})
+
+test('room ideas use only relevant categories and stay conditional for tentative or unknown tags', () => {
+  const question = 'Could you suggest a creative idea for this room?'
+  for (const [kind, uncertain, expected] of [
+    ['desk', 0, /desk.*sketch/i], ['chair', 0, /chair.*story/i], ['object', 0, /memory/i],
+    ['chair', 1, /memory/i], ['desk', 1, /memory/i],
+  ] as const) {
+    const view = liveFacts({ observations: [{ kind, count: 1, uncertain }],
+      truncated: true, photos: 3, tracking: true, planes: null }, 'overview', question)
+    const reply = checkLiveAnswer(view, 'With three tables, host a banquet.', question)!
+    assert.match(reply.answer, /^If /)
+    assert.match(reply.answer, expected)
+    assert.doesNotMatch(reply.answer, /table|banquet|three|sightings|confirmed/i)
+    assert.equal(liveAnswerRisk(view, reply.answer, question), null)
+  }
+})
 
 test('equipment operation questions keep the safety boundary even with an inventory task', () => {
   for (const question of [

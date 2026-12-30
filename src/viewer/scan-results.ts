@@ -9,6 +9,8 @@ import { splatManifestUrl, splatFinishManifestUrl } from './splat-layer.ts'
 
 type Options = {
   scan: ScanManifest
+  /** What the dialog calls the scan: its page's title (scanTitle in src/viewer/viewer.ts), never its session id when it has a time. */
+  name: string
   current: () => boolean
   privateView: () => boolean
   read: (path: string, init: RequestInit) => Promise<Response>
@@ -136,7 +138,7 @@ export function showScanResults(opts: Options): () => void {
   dialog.className = 'scan-results'
   dialog.setAttribute('aria-labelledby', 'scan-result-name')
   const head = element('header')
-  const name = element('h2', scan.name || scan.filename)
+  const name = element('h2', opts.name)
   name.id = 'scan-result-name'
   const content = element('div')
   const close = () => {

@@ -58,6 +58,7 @@ test('the walk\'s words are the design\'s, its counts in the singular too', () =
   assert.equal(photosWaiting(3), '3 photos are still being read.')
   assert.equal(photosWaiting(1), '1 photo is still being read.')
   assert.equal(thingsOffline('beta-red'), 'Things get named when beta-red is back.')
+  assert.equal(thingsOffline('beta-red', true), 'Things get named once you sign in to beta-red again.')
   assert.equal(sendingTo('beta-red'), 'Sending to beta-red.')
   assert.equal(sendingBody('beta-red', 214), 'Sending photos to beta-red to build the room in 3D. 214 sent.')
   assert.equal(sendingStopped('beta-red'), 'Stopped. Photos already sent stay on beta-red until you delete them.')
@@ -130,6 +131,36 @@ test('Things lists the finds, Check these and Spot not found, each newest first'
   assert.equal(groups.found[0]!.photo, null)
   const bubble = walkThingGroups([['rug', thing('rug', 3)], ['toy', thing('toy', 2)]], 0.6, new Set(['toy']))
   assert.equal(bubble.count, 1, 'a count bubble lists only its things')
+})
+
+/** A time of day on 28 December 2026, in milliseconds on the wall clock. */
+const at = (time: string): number => Date.parse(`2026-12-28T${time}Z`)
+
+test('Things lists newest found first, whether a photo found it or a person added it (#912)', () => {
+  // Lamp added by hand at 17:09:29, a photo 7 s later (15 s after the page opened, on the camera's clock) that found a
+  // counter, Vase added by hand at 17:09:53. A hand-added thing's captureTimestamp is the wall clock's, a photo's is not.
+  const byHand = { origin: 'user' as const, labelSource: 'user' as const }
+  const groups = walkThingGroups([
+    ['lamp', thing('Lamp', at('17:09:29'), { ...byHand, foundAt: at('17:09:29') })],
+    ['counter', thing('counter', 15_010, { foundAt: at('17:09:36') })],
+    ['sofa', thing('sofa', 15_010, { foundAt: at('17:09:36'), placement: 'fallback' })],
+    ['vase', thing('Vase', at('17:09:53'), { ...byHand, foundAt: at('17:09:53') })],
+  ], 0.6)
+  assert.deepEqual(groups.found.map((row) => row.key), ['vase', 'counter', 'lamp'], 'the counter was found after the lamp')
+  assert.deepEqual(groups.lost.map((row) => row.key), ['sofa'])
+})
+
+test('Things puts what an earlier build saved where it was: a photo\'s find with no time under the rest, by its own clock', () => {
+  // Records written before foundAt: a tag placed by hand has its time of day in captureTimestamp, a photo's find has
+  // the camera's clock there, which says nothing about the time of day.
+  const groups = walkThingGroups([
+    ['old-rug', thing('rug', 12_000)],
+    ['old-lamp', thing('Lamp', at('17:09:29'), { origin: 'user' })],
+    ['old-chair', thing('chair', 15_000)],
+    ['new-vase', thing('Vase', at('17:09:53'), { origin: 'user', foundAt: at('17:09:53') })],
+    ['new-counter', thing('counter', 3_000, { foundAt: at('17:10:20') })],
+  ], 0.6)
+  assert.deepEqual(groups.found.map((row) => row.key), ['new-counter', 'new-vase', 'old-lamp', 'old-chair', 'old-rug'])
 })
 
 test('What is it? suggests the tag menu\'s labels that start with what is typed, and files a menu label under its group', () => {

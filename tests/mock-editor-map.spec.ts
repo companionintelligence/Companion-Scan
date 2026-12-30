@@ -610,7 +610,9 @@ test.describe('Plan, details and objects added by hand', () => {
     expect(replayed['notes']).toBeUndefined()
     expect(replayed['description']).toBe('Tall black floor lamp with a fabric shade')
     expect(replayed['facts']).toMatchObject({ brand: 'Ikea', massG: 3000, name: 'Black floor lamp' })
-    expect(replayed['factSources']).toMatchObject({ brand: 'user', massG: 'user' })
+    // The brand was typed; the mass was kept from Fill with AI, so it stays the vision model's.
+    expect(replayed['factSources']).toMatchObject({ brand: 'user', massG: 'vision' })
+    expect(replayed['descriptionSource']).toBe('vision')
     expect(replayed['hidden']).toBe(false)
     expect(errors, errors.join('\n')).toEqual([])
   })

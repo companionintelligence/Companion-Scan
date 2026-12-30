@@ -107,6 +107,19 @@ function rank(field: string): number {
   return 60 + ['visible', 'transform', 'create'].indexOf(field)
 }
 
+/**
+ * The changes a reload of the Place dropped before they were saved: "✕ 1 change was not saved before the Place reloaded."
+ * With `mayLand`, a save was on its way and can still reach the server, so it says they may not have been saved.
+ */
+export function droppedOnReload(count: number, mayLand = false): string {
+  if (mayLand) {
+    return count === 1
+      ? '✕ 1 change may not have been saved before the Place reloaded. If it\'s missing, make it again.'
+      : `✕ ${count} changes may not have been saved before the Place reloaded. If they're missing, make them again.`
+  }
+  return `✕ ${count} ${count === 1 ? 'change was' : 'changes were'} not saved before the Place reloaded.`
+}
+
 /** The tail every conflict line ends with: what the screen shows, and what the person can do. */
 export const CONFLICT_ADVICE = 'Their change is shown; make yours again if it still stands.'
 

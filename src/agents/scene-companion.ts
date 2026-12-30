@@ -1,4 +1,7 @@
+import { PLACE_ACCESS_ENDED } from '../shared/place-access.ts'
+import { sceneModel } from './scene-model.ts'
 import { lucideIcon, type LucideName } from '../ui/icons.ts'
+import { failureText } from '../ui/fp/failure-text.ts'
 import { publishVisibleViewport } from '../ui/keyboard.ts'
 import { overArSession } from '../ui/top-layer.ts'
 import { makeOrb, localReader } from './scene-orb.ts'
@@ -7,11 +10,12 @@ import { companionBack } from './scene-companion-back.ts'
 import type { BackStack } from '../ui/fp/back-stack.ts'
 import { connectConversation } from '../ar/xr-conversation.ts'
 import type { WalkFocus } from '../ar/walk-focus.ts'
-import { askScene, FINISH_QUESTION, GUIDE_QUESTION, PLAN_QUESTION, REVIEW_QUESTION, SceneRequestError,
+import { askScene, FINISH_QUESTION, GUIDE_QUESTION, PLAN_QUESTION, REVIEW_QUESTION, SceneRequestError, SceneModelUnavailable,
   observationSummary, type PreviousLive, type WalkTarget } from './scene-client.ts'
 import { localWalkChange } from './walk-context.ts'
 import { liveTagPicker } from './live-tag-picker.ts'
 import { renderSighting, type EvidenceView, type SightingCard } from './scene-evidence.ts'
+import { shotControls, type SaveShot, type Shot } from './scene-shot.ts'
 import './scene-companion.css'
 
 export interface SceneTurn { role: 'user' | 'assistant'; content: string }
@@ -23,6 +27,8 @@ export interface SceneReply {
   comparedLive?: boolean
   source?: string
   evidence?: string[]
+  /** Generated locally from this walk. Never accept a draft supplied by a model. */
+  shots?: Shot[]
   /** Observed kinds mentioned in the answer. Only locally resolved references are actionable. */
   references?: string[]
   proofs?: Array<{ label:string; id:string }>
@@ -31,24 +37,28 @@ export interface SceneReply {
   actions?: Array<{ id: string; label: string; icon?: LucideName }>
   /** Local camera intent only. Never hydrate this field from a server response. */
   cameraAction?: string
+  applyGuide?: () => boolean
+  guidePrompt?: 'help' | 'retry'
 }
 
 export type SceneCompanionOptions = {
   host: HTMLElement
   immersiveHost?: HTMLElement
   focus?: WalkFocus
+  guiding?: () => boolean
   surface: 'editor' | 'scanner'
   /** Change the key when the conversation would refer to another Place, visit, walk or account. */
-  scope: () => { key: string; label: string; walkKey?: string; limitedMs?: number; canCompare?: boolean; preview?: boolean } | null
+  scope: () => { key: string; label: string; walkKey?: string; limitedMs?: number; canCompare?: boolean; preview?: boolean; allowModels?: boolean } | null
   /** Live tag names for the on-device picker only. Never add them to a turn. */
   walkLabels?: () => string[]
+  saveShot?: SaveShot
   onAction?: (id: string) => void
   onSighting?: (citation: SightingCard, view: EvidenceView, signal: AbortSignal) => Promise<boolean>
   /** The page's back stack, so Back closes the open panel. The walk passes it; the editor has none. */
   stack?: BackStack
 } & (
   | { surface: 'scanner'; walkTarget: () => WalkTarget; ask?: never }
-  | { walkTarget?: never; ask: (question: string, history: readonly SceneTurn[], signal: AbortSignal) => Promise<SceneReply> }
+  | { walkTarget?: never; ask: (question: string, history: readonly SceneTurn[], signal: AbortSignal, modelId?: string | null) => Promise<SceneReply> }
 )
 
 const examples: Array<[LucideName, string, string, string[]]> = [
@@ -87,7 +97,7 @@ function control(name: string, icon: LucideName): HTMLButtonElement {
 let nextId = 0
 
 /** A HUD on the live and saved scenes. All text from scans, models and tools stays plain text. */
-export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onAction, onSighting, walkLabels, immersiveHost, focus, stack }: SceneCompanionOptions) {
+export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onAction, onSighting, walkLabels, saveShot, immersiveHost, focus, stack, guiding }: SceneCompanionOptions) {
   const panel = document.createElement('section')
   panel.id = 'scene-companion-' + ++nextId
   panel.className = 'scene-companion'
@@ -118,6 +128,11 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   const header = panel.querySelector('header')!
   const title = header.querySelector('p')!
   const scroller = panel.querySelector<HTMLElement>('.sc-scroll')!
+  const models = sceneModel(scroller, () => {
+    const current = scope()
+    if (!current || (surface === 'editor' ? !current.allowModels : !walkTarget)) return
+    return current.walkKey ?? current.key
+  })
   const log = panel.querySelector<HTMLElement>('.sc-log')!
   const ideas = panel.querySelector<HTMLElement>('.sc-ideas')!
   const preview = ideas.querySelector<HTMLElement>('.sc-preview')!
@@ -166,13 +181,14 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   let limitedMs: number | undefined
   function forgetComparison() {
     continuity++
+    log.querySelector('.sc-rescan-follow')?.remove()
     if (!previous) return
     previous = undefined
     log.querySelector('.sc-compare')?.remove()
   }
   const lifetime = new AbortController()
   const xr = immersiveHost && focus && walkLabels && surface === 'scanner' ? connectConversation(immersiveHost, {
-    focus, reader, labels: walkLabels, clear: reset, onGap: forgetComparison,
+    focus, reader, models, labels: walkLabels, clear: reset, onGap: forgetComparison, guiding,
     guide: () => onAction?.('guide'),
     available() {
       if (!panel.hidden || lifetime.signal.aborted || document.hidden) return false
@@ -209,6 +225,15 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   const picker = document.createElement('div')
   const find = control('Find a tag', 'search')
   const guide = control('Guide rescan', 'scan-line')
+  const guideCaption = document.createTextNode('Guide rescan')
+  function updateGuideControl() {
+    const label = guiding?.() ? 'Check rescan' : 'Guide rescan'
+    if (guideCaption.data !== label) {
+      guideCaption.data = label
+      guide.title = label
+      guide.setAttribute('aria-label', label)
+    }
+  }
   let tags: ReturnType<typeof liveTagPicker> | undefined
   let chatOffset = 0
   picker.hidden = true
@@ -219,14 +244,22 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     find.append('Find a tag')
     find.setAttribute('aria-controls', picker.id)
     find.setAttribute('aria-expanded', 'false')
-    guide.append('Guide rescan')
+    guide.append(guideCaption)
     tools.append(find, guide)
     const top = document.createElement('div')
     header.replaceWith(top)
     top.append(header, tools)
     scroller.before(picker)
     tags = liveTagPicker(picker, walkLabels, label => useTool('find:' + label))
-    guide.onclick = () => useTool('guide')
+    guide.onclick = () => {
+      if (guideCaption.data !== 'Check rescan') return useTool('guide')
+      hidePicker()
+      if (input.value.trim()) {
+        status.textContent = 'Send or clear your draft before checking the guide.'
+        return
+      }
+      void submitQuestion('Did you get it?')
+    }
     find.onclick = () => {
       if (!key || active || listening) return
       if (!picker.hidden) return hidePicker()
@@ -269,6 +302,8 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   }
 
   function update() {
+    models.update(!!active || !!listening)
+    updateGuideControl()
     showHold()
     tools.hidden = !key
     find.disabled = guide.disabled = !!active || !!listening
@@ -320,6 +355,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     })
   }
   function reset() {
+    models.reset()
     checking?.abort()
     xr?.reset()
     hidePicker()
@@ -402,7 +438,9 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
       addPrompt('scan-line', 'Plan a room scan', PLAN_QUESTION, false)
       slots = 0
     } else if (surface === 'scanner') {
-      addPrompt('scan-line', 'What should I scan next?', GUIDE_QUESTION, false)
+      if (guiding?.()) addPrompt('scan-line', 'Did you get it?', 'Did you get it?', false)
+      else addPrompt('scan-line', 'What should I scan next?', GUIDE_QUESTION, false)
+      if (labels.size && guiding) addPrompt('scan-line', 'Rescan this one', 'Rescan this one', true)
       if (labels.size) addPrompt('search', 'Check my tags', REVIEW_QUESTION, false)
       slots = labels.size ? 1 : 2
     } else if (scope()?.canCompare) addPrompt('layers', 'Compare these scans', 'What changed between these two scans?', false)
@@ -445,6 +483,12 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     const answer = document.createElement('p')
     answer.textContent = reply.answer
     entry.append(answer)
+    if (surface === 'scanner' && saveShot && canCompare && reply.shots?.length) {
+      const at = key
+      entry.append(shotControls(document, reply.shots, () =>
+        !document.hidden && !panel.hidden && !active && !listening && !!at && at === scope()?.key &&
+          at === key && log.contains(entry), saveShot))
+    }
     if (onSighting && reply.citations?.length) {
       const group = document.createElement('details')
       group.className = 'sc-sightings'
@@ -504,7 +548,23 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     reader.attach(source, reply.answer)
     entry.append(source)
     log.append(entry)
-    if (canCompare) {
+    if (reply.local && reply.guidePrompt && guiding?.()) {
+      const retry = reply.guidePrompt === 'retry'
+      const label = retry ? 'Retry same target' : 'Help aiming'
+      const follow = control(label, 'scan-line')
+      follow.append(label)
+      follow.className = 'sc-rescan-follow'
+      follow.onclick = () => {
+        refresh()
+        if (!key || !log.contains(follow) || !guiding?.() || active || listening) return
+        if (input.value.trim()) {
+          status.textContent = 'Send or clear your draft before checking the guide.'
+          return
+        }
+        prefill(retry ? 'Rescan it' : 'Rescan help')
+      }
+      entry.insertBefore(follow, source)
+    } else if (canCompare) {
       const check = control('What changed?', 'scan-line')
       check.append('What changed?')
       check.onclick = () => prefill('What changed since my last question?')
@@ -537,6 +597,26 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     status.textContent = 'Thinking…'
     update()
     scroller.scrollTop = scroller.scrollHeight
+    // A stalled Hub or a bridge that ignores abort must not take the camera
+    // controls hostage. The timer belongs to this turn, never to its successor.
+    const waiting = window.setTimeout(() => {
+      if (request !== active || request.signal.aborted) return
+      status.textContent = 'Waiting for Companion. You can stop and keep scanning.'
+      if (immersive) xr?.waiting()
+    }, 5000)
+    const timeout = window.setTimeout(() => {
+      if (request !== active || request.signal.aborted) return
+      cancel(immersive)
+      reader.stop()
+      const message = 'Answer timed out. Try a shorter question.'
+      if (immersive) xr?.timeout(message)
+      else status.textContent = message
+    }, surface === 'scanner' ? 45_000 : 95_000)
+    const finishTimers = () => {
+      window.clearTimeout(waiting)
+      window.clearTimeout(timeout)
+    }
+    request.signal.addEventListener('abort', finishTimers, { once: true })
     try {
       // Consume on submit. A stop, error, lost frame or local command must
       // never let a later network turn reach past this question.
@@ -549,12 +629,18 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
         answer: difference.answer, local: true, source: 'Current walk · On this device',
         actions: [...difference.matches.map(label => ({ id: 'find:' + label, label: 'Find ' + label })),
           { id: 'things', label: 'Show things' }],
-      } : ask ? await ask(question, history.slice(), request.signal)
-        : await askScene(target!, question, history.slice(), request.signal, prior?.shared ? prior.summary : undefined)
+      } : ask ? await ask(question, history.slice(), request.signal, models.selected())
+        : await askScene(target!, question, history.slice(), request.signal, prior?.shared ? prior.summary : undefined, models.selected())
       if (request.signal.aborted) return
       refresh()
       if (request !== active) return
       if (!reply.answer?.trim()) throw new Error('Missing answer')
+      if (reply.local && reply.applyGuide) {
+        if (document.hidden || lifetime.signal.aborted) return
+        if (reply.applyGuide()) reply.cameraAction = 'show-guide'
+        else reply.answer = 'The view changed. Point at the target and ask again.'
+        delete reply.applyGuide
+      }
       status.textContent = ''
       const observed = target?.live.tracking && walkKey && started === continuity ? observationSummary(target.live) : undefined
       showReply(reply, !!observed)
@@ -576,17 +662,19 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
         useTool(reply.cameraAction)
       }
     } catch (error) {
+      const message = error instanceof SceneRequestError ? error.message
+        : await failureText(0, 'Companion couldn’t answer. Check your connection to the Hub and try again.')
       if (request.signal.aborted) return
       refresh()
       if (request !== active) return
+      if (error instanceof SceneModelUnavailable) models.reject()
       row.remove()
       if (!immersive) input.value = question
-      const message = error instanceof SceneRequestError ? error.message
-        : 'Companion couldn’t answer. Check your connection to the Hub and try again.'
       if (immersive) xr?.error(message)
       status.textContent = immersive ? '' : message
       scroller.scrollTop = scroller.scrollHeight
     } finally {
+      finishTimers()
       if (request === active) {
         active = null
         pendingQuestion = ''
@@ -599,6 +687,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     back.close()
   }
   function hide() {
+    models.close()
     checking?.abort()
     if (panel.hidden) return
     forgetComparison()
@@ -617,6 +706,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     xr?.close()
     refresh()
     if (panel.hidden) {
+      updateGuideControl()
       suggest()
       // WebXR DOM overlays show body content only. The browser's top layer disappears.
       panel.removeAttribute('popover')
@@ -641,6 +731,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
         const current = scope()
         if (current?.key !== key || current?.limitedMs !== limitedMs || (current && current.label !== title.textContent)) refresh()
         tags?.refresh()
+        updateGuideControl()
         showHold()
       }, 750)
     }
@@ -663,7 +754,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     // Only the direct Guide button asks about the current view. Rebuild
     // context first, then let this tap through if tracking reset within
     // this same walk. Never replay an object, a reply or a previous walk.
-    const resumeGuide = walkKey && current?.walkKey === walkKey && !active && !listening
+    const resumeGuide = guideCaption.data === 'Guide rescan' && walkKey && current?.walkKey === walkKey && !active && !listening
       && event.target instanceof Node && guide.contains(event.target)
     refresh()
     if (resumeGuide) return
@@ -684,6 +775,9 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     }
   }
   for (const el of [trigger, panel]) el.addEventListener('beforexrselect', event => event.preventDefault())
+  // Abort pending questions and clear the transcript immediately, including
+  // when a second tab ends a cookie session without reloading this page.
+  window.addEventListener(PLACE_ACCESS_ENDED, refresh, { signal: lifetime.signal })
   // Only hides, and leaves the panel's entry: a step back in the history now could get in the way of the page leaving.
   // A page that loads onto that entry counts its layers from there (src/ui/fp/back-stack.ts).
   window.addEventListener('pagehide', () => { hide(); reset() }, { signal: lifetime.signal })

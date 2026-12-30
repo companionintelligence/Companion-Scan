@@ -19,7 +19,7 @@
 }
 .page-explore #processing button:hover,
 .page-explore #import:hover {
-  background: #163931;
+  background: var(--popover);
 }
 .page-explore #progress {
   max-height: 4.5em;
@@ -74,7 +74,7 @@
 }
 .page-explore #exports {
   color: white;
-  background: #11191c;
+  background: var(--background);
   border: 1px solid var(--line);
   border-radius: 14px;
   width: min(420px, 94vw);
@@ -138,7 +138,7 @@
   overflow-wrap: anywhere;
 }
 .page-explore #timeline button[aria-pressed='true'] {
-  background: #174439;
+  background: var(--card);
 }
 .page-explore #timeline button:disabled,
 .page-explore #exports button:disabled {
@@ -219,3 +219,51 @@
 #tour input[type=checkbox] { width:18px; height:18px; margin:0 }
 #tour #tour-note { font-size:13px; margin-top:6px }
 #tour p[role=status] { color:var(--mint) }
+.page-explore #focus-item {
+  display: none;
+}
+@media (max-width: 760px) {
+  .page-explore #focus-item:not(:empty) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    overflow-wrap: anywhere;
+    color: var(--mint);
+    font-size: 14px;
+  }
+  .page-explore #focus-item small {
+    display: block;
+  }
+  .page-explore #focus-item button {
+    flex: none;
+    min-height: 44px;
+    background: var(--shade);
+    border: 1px solid var(--line);
+    padding: 8px 12px;
+  }
+}
+.page-explore #depth-key:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: center;
+  font-size: 13px;
+}
+.page-explore #depth-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.page-explore #depth-key span::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ffc469;
+}
+.page-explore #depth-key span + span::before {
+  background: #227477;
+  border: 1px solid #54bebb;
+  border-radius: 2px;
+}

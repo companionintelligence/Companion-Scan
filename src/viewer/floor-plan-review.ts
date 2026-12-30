@@ -1,5 +1,11 @@
+import { fieldPins } from './field-pins.ts'
 import './floor-plan-review.css'
+import { planHandoff } from './plan-handoff.ts'
+import { apiCredentials, apiUrl } from '../shared/api-base.ts'
 import { cornerRooms, sharedDoor, checkReviewPlan, MAX_PLAN_EDITS, hostOffset, hostWall, reviewPlan, sectionSupport, type ReviewPlan, type PlanEdit } from '../shared/floor-plan-review.ts'
+import { saveFile } from '../shared/save-file.ts'
+import { failureText } from '../ui/fp/failure-text.ts'
+import { DOWNLOAD_COPY } from '../ui/fp/share-copy.ts'
 
 type Point = [number, number]
 
@@ -53,6 +59,19 @@ export async function reviewFloorPlan(file: Response, filename: string, current:
   const files = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-file]'))
   let plan = source, busy = false, downloaded = ''
   const edits: PlanEdit[] = [], future: PlanEdit[] = []
+  const handoff = planHandoff({
+    dialog, source, filename, revision, edits, commit, dirty, active: () => dialog.open && current(),
+    saved: () => { downloaded = JSON.stringify(edits) },
+    busy: value => { busy = value; refresh() },
+    setPlan: (next, commands) => {
+      plan = next
+      edits.splice(0, edits.length, ...commands)
+      future.length = 0
+      downloaded = JSON.stringify(edits)
+      refresh()
+    },
+  })
+  const pins = fieldPins(dialog, source, filename, revision, current, draw)
   const corners = source.rooms.flatMap(({polygon}, room) => polygon.map((_, vertex) => ({room, vertex})))
   for (const [i, {room, vertex}] of corners.entries()) {
     select.add(new Option('Room ' + (room + 1) + ' · Corner ' + (vertex + 1), String(i)))
@@ -165,6 +184,7 @@ export async function reviewFloorPlan(file: Response, filename: string, current:
         ctx.fillText(String(corner.vertex + 1), ...p)
       }
     }
+    if (!dragging) pins.draw(ctx, project)
   }
 
   function refresh() {
@@ -194,6 +214,9 @@ export async function reviewFloorPlan(file: Response, filename: string, current:
       wall.selectedIndex = host !== undefined && plan.walls[host] ? host : 0
       offset.valueAsNumber = Math.max(0, Number(hostOffset(plan.walls[wall.selectedIndex], o).toFixed(3)))
     }
+    handoff(plan, busy)
+    pins.refresh(edits.length > 0, busy)
+    find<HTMLButtonElement>('.pr-apply').disabled = busy
     undo.disabled = !edits.length || busy
     redo.disabled = !future.length || busy
     for (const button of files) button.disabled = !edits.length || busy || (!revision && button.dataset.file !== 'json')
@@ -244,7 +267,7 @@ export async function reviewFloorPlan(file: Response, filename: string, current:
     refresh()
   }
   canvas.onpointermove = e => {
-    if (dragging?.id !== e.pointerId) return
+    if (busy || dragging?.id !== e.pointerId) return
     const [u,v] = fromScreen([e.offsetX, e.offsetY])
     dragging.preview = [Math.round(u*100)/100, Math.round(v*100)/100]
     dragging.moved = true
@@ -283,27 +306,31 @@ export async function reviewFloorPlan(file: Response, filename: string, current:
     status.textContent = 'Preparing download…'
     let message = 'Download ready.'
     const format = button.dataset.file!
+    let blob: Blob | undefined
+    /** The server's answer, 0 for none. */
+    let answered = 0
     try {
-      let blob: Blob
       if (format === 'json') blob = new Blob([JSON.stringify(plan)], { type: 'application/json' })
       else {
-        const response = await fetch('/scans/' + encodeURIComponent(filename) + '/floor-plan-review', {
+        const response = await fetch(apiUrl('/scans/' + encodeURIComponent(filename) + '/floor-plan-review'), {
           method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ format, revision, edits }),
+          credentials: apiCredentials(), redirect: 'error',
         })
+        answered = response.status
         if (!response.ok) throw Error((await response.json()).error || 'Could not build the download.')
         blob = await response.blob()
       }
       if (!current() || !dialog.open) return
-      const link = document.createElement('a')
-      link.download = filename.replace(/\.glb$/, '') + '.reviewed.' + format
-      link.href = URL.createObjectURL(blob)
-      link.click()
-      setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+      const saved = await saveFile(document, filename.replace(/\.glb$/, '') + '.reviewed.' + format, blob)
+      // A phone app's share sheet says itself what became of the file.
+      if (saved !== 'saving') message = ''
+      if (saved === 'left') return
       if (format === 'ifc' && plan.openings?.some(o => !('topZ' in o))) {
-        message = 'IFC downloaded. Estimated openings without heights were omitted. Export SVG to include them.'
+        message = (saved === 'saving' ? 'IFC downloaded. ' : '') + 'Estimated openings without heights were omitted. Export SVG to include them.'
       } else downloaded = JSON.stringify(edits)
     } catch (error) {
-      message = (error as Error).message
+      message = blob ? DOWNLOAD_COPY.notShared
+        : await failureText(answered, (error as Error).message)
     } finally {
       busy = false
       refresh()

@@ -151,9 +151,9 @@ test('reconstruction waits for the right job, opens its saved file and keeps it 
   expect(opened).toBe(3)
 })
 
-// A small glTF with three layers. Synthetic positions deliberately change
+// A small glTF with four layers. Synthetic positions deliberately change
 // frame and centre so the timeline tests do not need an installed tracker.
-function trackedRoom(status = 'completed') {
+function trackedRoom(status = 'completed', depthOnly = false) {
   const end = 20 + cloud.readUInt32LE(12)
   const gltf = JSON.parse(cloud.subarray(20, end).toString())
   const anchor = {
@@ -186,12 +186,13 @@ function trackedRoom(status = 'completed') {
       },
     },
   )
-  gltf.scenes.push({ nodes: [1] }, { nodes: [2, 3] })
-  gltf.scene = 1
+  gltf.nodes.push({ mesh: 1 })
+  gltf.scenes.push({ nodes: depthOnly ? [] : [1] }, { nodes: [2, 3] }, { nodes: [4], extras: { derived: 'open3d-tsdf-v1' } })
+  gltf.scene = depthOnly ? 0 : 1
   gltf.extras = {
     roomReconstruction: {
       version: 1,
-      source: 'mesh',
+      source: depthOnly ? 'points' : 'mesh',
       tracking: {
         source: 'WildTrack3D',
         version: 1,
@@ -223,6 +224,20 @@ function trackedRoom(status = 'completed') {
   buffer.writeUInt32LE(padded.length, 12)
   return { ...file, buffer }
 }
+test('measured depth-only rooms open fused depth with the ceiling off and respect a manual change', async ({ page }) => {
+  await page.goto('/explore.html?local=1')
+  await page.locator('#file').setInputFiles(trackedRoom('completed', true))
+  const layers = page.locator('#layers')
+  await layers.getByText('Fused depth').click()
+  await expect(page.locator('#hint')).toContainText('Surface estimated')
+  const roof = page.getByRole('button', { name: 'Hide ceiling' })
+  await expect(roof).toHaveAttribute('aria-pressed', 'true')
+  await roof.click()
+  await layers.getByText('Point cloud').click()
+  await layers.getByText('Fused depth').click()
+  await expect(roof).toHaveAttribute('aria-pressed', 'false')
+})
+
 test('ceiling selection reveals the roof, follows layer switches and restores cutaway on clear', async ({
   page,
 }) => {
@@ -291,6 +306,53 @@ test('walk and motion survive synchronized layer switches on a phone viewport', 
   await timeline.locator('summary').click()
   await expect(timeline).toContainText('Movement has not been verified')
   await expect(timeline.locator('button:visible')).toHaveCount(0)
+})
+
+test('isolating a tracked object hides fused samples and preserves the choice on return', async ({ page }) => {
+  await page.goto('/explore.html?local=1')
+  await page.locator('#file').setInputFiles(trackedRoom())
+  await page.getByRole('button', { name: 'Fused depth' }).click()
+  await expect(page.locator('#hint')).toContainText('Surface estimated')
+  // Inspect the actual draw calls on this canvas, even for points only two pixels wide.
+  const canvas = page.locator('#media canvas')
+  await canvas.evaluate((el: HTMLCanvasElement) => {
+    const gl = el.getContext('webgl2')!
+    const clear = gl.clear.bind(gl)
+    const drawArrays = gl.drawArrays.bind(gl)
+    gl.clear = (mask) => {
+      el.dataset.samples = '0'
+      clear(mask)
+    }
+    gl.drawArrays = (mode, first, count) => {
+      if (mode === gl.POINTS) el.dataset.samples = String(count)
+      drawArrays(mode, first, count)
+    }
+  })
+  const timeline = page.locator('#timeline')
+  const isolate = timeline.getByRole('button', { name: 'Isolate' })
+  const samples = page.getByRole('button', { name: 'Show samples' })
+  await timeline.locator('summary').click()
+  await expect(canvas).toHaveAttribute('data-samples', '3')
+  await isolate.click()
+  await expect(canvas).toHaveAttribute('data-samples', '0')
+  await samples.click()
+  await samples.click()
+  await expect(canvas).toHaveAttribute('data-samples', '0')
+  await isolate.click()
+  await expect(canvas).toHaveAttribute('data-samples', '3')
+  await isolate.click()
+  await samples.click()
+  await isolate.click()
+  await expect(canvas).toHaveAttribute('data-samples', '0')
+  const style = page.getByLabel('Surface style')
+  await style.selectOption('evidence')
+  await expect(canvas).toHaveAttribute('data-samples', '3')
+  await isolate.click()
+  await expect(canvas).toHaveAttribute('data-samples', '0')
+  await isolate.click()
+  await expect(canvas).toHaveAttribute('data-samples', '3')
+  await style.selectOption('original')
+  await expect(canvas).toHaveAttribute('data-samples', '0')
 })
 
 test('opt-in photo estimate opens separately from the measured model and fails closed after withdrawal', async ({
@@ -443,4 +505,88 @@ test('a saved walk accepts its own anchored tour, supports undo and rejects a fo
   await dialog.getByRole('button', { name: 'Undo' }).click()
   await expect(stops.first()).toContainText('Wall 1')
   await expect(dialog.locator('output')).toContainText('/ 15 s')
+})
+
+test('derived depth is a separate inspectable layer, original points stay available', async ({ page }) => {
+  const { reviewMeshFixture } = await import('./support/review-mesh-fixture.ts')
+  await page.goto('/explore.html?local=1')
+  await page.locator('#file').setInputFiles({ ...file, buffer: await reviewMeshFixture('fused') })
+  await expect(page.locator('#hint')).toContainText('3 points')
+  await page.getByRole('button', { name: 'Fused depth' }).click()
+  await expect(page.locator('#hint')).toContainText('Surface estimated')
+  const samples = page.getByRole('button', { name: 'Show samples' })
+  await expect(samples).toHaveAttribute('aria-pressed', 'true')
+  await samples.click()
+  await expect(samples).toHaveAttribute('aria-pressed', 'false')
+  await page.getByLabel('Surface style').selectOption('wire')
+  await expect(page.locator('#media canvas')).toBeVisible()
+  await page.getByRole('button', { name: 'Point cloud' }).click()
+  await expect(page.locator('#hint')).toContainText('3 points')
+  await expect(page.locator('#layers')).not.toContainText('3D room')
+})
+
+test('phone inventory reveals the selected surface and expanding the plan preserves the depth layer', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/explore.html?local=1')
+  await page.locator('#file').setInputFiles(trackedRoom('completed', true))
+  await page.locator('#layers').getByText('Fused depth').click()
+  await expect(page.locator('#hint')).toContainText('Surface estimated')
+  await page.locator('#categories').getByText('Surfaces').click()
+  await page.locator('#inventory').getByText('Floor').click()
+  await expect(page.locator('#stage')).toBeInViewport({ ratio: 0.95 })
+  await expect(page.locator('#focus-item')).toContainText('Floor')
+  await page.locator('#focus-item').getByText('Back to list').click()
+  await expect(page.locator('#inventory [aria-pressed=true]')).toBeFocused()
+  await expect(page.locator('#inventory [aria-pressed=true]')).toBeInViewport()
+  const enlarge = page.locator('#enlarge')
+  await enlarge.click()
+  await expect(enlarge).toContainText('Fused depth')
+  await enlarge.click()
+  await expect(page.locator('#layers [aria-pressed=true]')).toHaveText('Fused depth')
+  await expect(page.locator('#stage')).toBeInViewport({ ratio: 0.95 })
+})
+
+test('depth evidence shows source points, preserves the previous sample setting and stays out of other layers', async ({ page }) => {
+  await page.goto('/explore.html?local=1')
+  await page.locator('#file').setInputFiles(trackedRoom())
+  const layers = page.locator('#layers')
+  await layers.getByText('Fused depth').click()
+  await expect(page.locator('#hint')).toContainText('Surface estimated')
+  const samples = page.getByRole('button', { name: 'Show samples' })
+  await samples.click()
+  const style = page.getByLabel('Surface style')
+  await expect(style.locator('option[value=evidence]')).toHaveCount(1)
+  await style.selectOption('evidence')
+  await expect(page.locator('#depth-key')).toContainText('Source points')
+  await expect(page.locator('#depth-key')).toContainText('Estimated surface')
+  await expect(page.locator('#depth-key')).toContainText('Tilt down, then up')
+  await expect(samples).toBeHidden()
+  await layers.getByText('3D room').click()
+  await expect(style).toHaveValue('original')
+  await expect(style.locator('option[value=evidence]')).toHaveCount(0)
+  await expect(page.locator('#depth-key')).toBeHidden()
+  await layers.getByText('Fused depth').click()
+  await expect(style).toHaveValue('evidence')
+  await style.selectOption('original')
+  await expect(samples).toHaveAttribute('aria-pressed', 'false')
+})
+
+test('an unregistered cloud plan stays in 2D when a saved point layer opens', async ({ page }) => {
+  await page.route('**/worlds', route => route.fulfill({ json: [{ shareSlug: 'home', name: 'House', scanCount: 1 }] }))
+  await page.route('**/worlds/home', route => route.fulfill({ json: {
+    scans: [{ filename: 'sample.glb', scanId: 'sample' }],
+  } }))
+  await page.route('**/scans/sample.floor-plan.json', route => route.fulfill({ json: {
+    frame: 'cloud', upAxis: 'z', floorZ: null, ceilingHeightM: 4,
+    walls: [{ x1: 0, y1: 0, x2: 0, y2: 3 }],
+    rooms: [{ polygon: [[0, 0], [0, 3], [3, 3], [3, 0]] }],
+    objects: [{ objectId: 'a', label: 'Lamp', u: 1, v: 1, z: 1 }],
+  } }))
+  await page.route('**/scans/sample.glb', route => route.fulfill({ body: cloud, contentType: file.mimeType }))
+  await page.goto('/explore.html?room=sample&view=points')
+  await expect(page.locator('#hint')).toContainText('2D only')
+  await expect(page.locator('#media canvas')).toBeVisible()
+  await page.locator('#inventory').getByText('Lamp', { exact: false }).first().click()
+  await expect(page.locator('#media svg')).toBeVisible()
+  await expect(page.locator('#layers [aria-pressed=true]')).toHaveText('Floor plan')
 })

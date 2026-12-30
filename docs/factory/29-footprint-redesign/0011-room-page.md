@@ -41,7 +41,12 @@ the tap opens the editor on the room's newest scan (`openEditorOn`, `src/main.ts
     room. Line up is Home's (`lineUp`: the editor's Edit tab on the room's newest scan).
 - **The plan**: the room's footprint at the `plan` size (240 px tall), as 0006 draws it. No footprint is saved yet, so
   the plan is the empty plan Home's rooms show, with no caption and no scale bar until one is.
-- **Look around in 3D** (primary) opens the editor on the room's newest scan, as the tap did. **Scan again**
+- **Look around in 3D** (primary) opens the editor on the room's newest scan, as the tap did. It is not there offline,
+  as on Home. Add a thing, Place it, Line up and a scan's Open open the editor too, so offline they are left out. A
+  signed-out page, which couldn't read the room either, leaves them out until Sign in
+  (`tests/unit/node/footprint_upload.test.ts`). While the phone is online the can't-reach line has Home's Try again,
+  which reads the server again, so they come back once it answers without leaving the page
+  (`tests/unit/node/footprint_hub_login.test.ts`). **Scan again**
   (secondary, footprints icon) starts a walk in the place with Finish's Room name filled with this room's name, so the
   scan saves into it (0009).
 - **Things** come from the place's inventory (`GET /worlds/:slug/inventory`, `server/inventory.ts`), the rows one of
@@ -76,8 +81,8 @@ the tap opens the editor on the room's newest scan (`openEditorOn`, `src/main.ts
   Delete scan names one file and checks the latest room before sending the global delete. A pending deletion
   has its own status (`tests/mock-footprint-room.spec.ts`).
 - **States**: offline (no world: the head, the plan and the empty lists' words; the rest says it can't be read now),
-  just saved (Building), not lined up, a room with no scans yet and the light theme (the page follows the phone, as
-  every page does since 0001).
+  signed out (the same, but it says "beta-red asks you to sign in again." with Sign in), just saved (Building), not
+  lined up, a room with no scans yet and the light theme (the page follows the phone, as every page does since 0001).
 - Every id the page sets starts with `room-page-`. Home's rows keep theirs.
 - ADR 0001: no new type, field, config or route. A room is a `PlaceArea` and its scans the `ScanManifest`s with its
   `areaId`; things are the inventory's rows; notes are `ReviewComment`s; jobs are `WorldJob`s.

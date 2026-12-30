@@ -85,7 +85,7 @@ class DirectTouchKeeperTest {
 
     @Test
     fun theSameReadyPageAcceptsEitherHandWhenDetachedAndProtectsItsWristOnReturn() {
-        val follower = HandPanelFollower(.208)
+        val follower = HandPanelFollower(ImmersiveActivity.PANEL_HEIGHT_M)
         val head = RigidPose(Vec3(0.0, 1.6, 0.0), Quat.IDENTITY)
         val wrist = Vec3(-.22, 1.29, .39)
         fun tick(ms: Long, left: Vec3?) {

@@ -33,7 +33,7 @@
  */
 import { isQueuedOffline } from '../shared/offline-queue.ts'
 import { HELD_RETRY_MS, RETRIABLE_FLUSH_STATUSES, SIGN_IN_STATUSES, type QueueNotice } from '../page-upload-queue.ts'
-import type { ScanDestination } from '../shared/scan-destination.ts'
+import { sameDestination, type ScanDestination } from '../shared/scan-destination.ts'
 import type { NewRoom, RoomAnswer } from '../project/new-room.ts'
 
 /** The header an upload is named with. Must match UPLOAD_KEY_HEADER in server/scan_upload_replay.ts (a test holds them equal). */
@@ -112,6 +112,10 @@ export interface ScanOutboxRecord {
   syncPointRequested?: boolean
   /** The room this scan brings (CapturedScan.newRoom). Absent on a scan with none to add and on a row an older build wrote. */
   newRoom?: NewRoom
+  /** The Place the scan is saved into (CapturedScan.projectId). Absent for none and on a row an older build wrote. */
+  projectId?: string
+  /** The room the scan is saved into (CapturedScan.areaId). Absent for none and on a row an older build wrote. */
+  areaId?: string
   /**
    * The room the scan is filed in, once the place has answered for `newRoom`: that one, the place's own room of the same
    * name, or null for none. Absent until then. Set before the scan is first sent, so every try sends the same bytes.
@@ -297,6 +301,26 @@ export function rowRoom(row: Pick<ScanOutboxRecord, 'newRoom' | 'filedIn'>): str
   return row.filedIn !== undefined ? row.filedIn : row.newRoom?.area.areaId
 }
 
+/**
+ * The Place a kept scan is saved into: its scan entry's when the phone kept one, else the one the row was captured with.
+ * A row an older build wrote names its Place only when it brings a room. Null for none.
+ */
+export function rowPlace(row: Pick<ScanOutboxRecord, 'projectId' | 'newRoom'>, entry: { projectId?: string | null } | null): string | null {
+  if (entry) return entry.projectId ?? null
+  return row.projectId ?? row.newRoom?.projectId ?? null
+}
+
+/**
+ * The room a kept scan is in: the one its place answered with or the one it brings (rowRoom), else its scan entry's when
+ * the phone kept one, else the one the row was captured with. Null for none.
+ */
+export function rowArea(row: Pick<ScanOutboxRecord, 'newRoom' | 'filedIn' | 'areaId'>, entry: { areaId?: string | null } | null): string | null {
+  const room = rowRoom(row)
+  if (room !== undefined) return room
+  if (entry) return entry.areaId ?? null
+  return row.areaId ?? null
+}
+
 /** The rooms that go to the server with a scan this phone still holds. */
 export function waitingRoomsOf(rows: readonly ScanOutboxRecord[]): NewRoom[] {
   return rows.flatMap((row) => (row.newRoom && row.state !== 'synced' && rowRoom(row) === row.newRoom.area.areaId ? [row.newRoom] : []))
@@ -344,6 +368,13 @@ export interface CapturedScan {
   syncPointRequested?: boolean
   /** The room the scan is saved into, when its place may not have it yet. The sidecar names its id. */
   newRoom?: NewRoom
+  /**
+   * The Place the scan is saved into, as its sidecar names it. Kept on the row, so the scan counts for its Place while it
+   * waits even when the phone kept no scan entry for it (a Places store that couldn't be opened keeps none).
+   */
+  projectId?: string
+  /** The room the scan is saved into, as its sidecar names it. Kept on the row for the same reason as `projectId`. */
+  areaId?: string
   body: ScanBody
   /**
    * The bytes of this capture's own upload as they go (Finish's progress bar, src/ui/fp/finish-sheet.ts): only the try
@@ -378,6 +409,8 @@ export interface ScanOutboxStore {
 export interface ScanOutboxEnv {
   store: ScanOutboxStore
   verifyDestination(target: ScanDestination): Promise<boolean>
+  /** Join a concurrent identity read without authorizing from a cached subject. */
+  pendingDestination?(): Promise<ScanDestination | null> | null
   destinationCurrent(target: ScanDestination): boolean
   /**
    * One try: the upload of `body`, named with `uploadKey`. Resolves with the answer, or rejects when none came. With
@@ -638,7 +671,12 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       // A pass on the timer asked before this, so that a scan which waits doesn't change its state every 15 s.
       if (force && !(await serverAnswers())) return settle(localId, { kind: 'waiting' }, background)
       if (discarded(row)) return null
-      // Loading a large model or awaiting /health can outlast a browser sign-in.
+      // Home or autosave can renew the identity while /health is pending.
+      // During parsing the old subject is deliberately unavailable. Wait for
+      // that check, then compare the original target again before dispatch.
+      const checking = env.pendingDestination?.()
+      if (checking && !await checking.catch(() => null)) return notVerified(localId, target, background)
+      if (discarded(row)) return null
       if (!env.destinationCurrent(target)) return hold()
       if (!row.newRoom && (!await env.verifyDestination(target).catch(() => false) || !env.destinationCurrent(target))) {
         return notVerified(localId, target, background)
@@ -648,8 +686,10 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       let areaId = row.filedIn
       if (areaId === undefined) {
         const answer = await askForRoom(row.newRoom, target)
-        if (!env.destinationCurrent(target)) return hold()
+        const renewing = env.pendingDestination?.()
+        if (renewing && !await renewing.catch(() => null)) return notVerified(localId, target, background)
         if (discarded(row)) return null
+        if (!env.destinationCurrent(target)) return hold()
         if (answer.kind === 'not-now') return settle(localId, roomVerdict(answer.status), background)
         if (answer.kind === 'not-written' && (row.roomTries ?? 0) + 1 < MAX_ROOM_TRIES) {
           return settle(localId, roomVerdict(answer.status), background, true)
@@ -676,8 +716,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     if (!record.autoSaved || record.scanKey === null) return
     for (const older of [...rows.values()]) {
       if (older.localId === record.localId || older.scanKey !== record.scanKey || !older.autoSaved) continue
-      if (!older.destination || !record.destination || older.destination.server !== record.destination.server ||
-          older.destination.subject !== record.destination.subject) continue
+      if (!older.destination || !record.destination || !sameDestination(older.destination, record.destination)) continue
       if (older.state === 'uploading' || older.state === 'synced') continue
       if (inFlight.has(older.localId)) continue
       rows.delete(older.localId)
@@ -696,8 +735,10 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     let { body } = scan
     if (scan.newRoom) {
       const answer = await askForRoom(scan.newRoom, target)
-      if (!env.destinationCurrent(target)) return changed
+      const renewing = env.pendingDestination?.()
+      if (renewing && !await renewing.catch(() => null)) return changed
       if (discarded(scan)) return cancelled
+      if (!env.destinationCurrent(target)) return changed
       // No answer, or a sign-in first: the upload would end the same way. The walk is still open, so it can be saved again.
       if (answer.kind === 'not-now') {
         const wait = roomVerdict(answer.status)
@@ -719,7 +760,11 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     const localId = env.newId ? env.newId(at) : newLocalId(at, env.random())
     const uploadKey = uploadKeyOf(scan.sessionId, localId)
     // Copy only the identity fields, before even waiting for IndexedDB.
-    const destination = scan.destination ? { server: scan.destination.server, subject: scan.destination.subject } : null
+    const destination = scan.destination ? {
+      server: scan.destination.server,
+      subject: scan.destination.subject,
+      ...(scan.destination.hubScope ? { hubScope: scan.destination.hubScope } : {}),
+    } : null
     const readable = await withinTime(load(), READ_WAIT_MS).then(() => true, (error: unknown) => {
       console.warn('[scan-outbox] the outbox could not be read:', error)
       return false
@@ -738,6 +783,8 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       ...(scan.walk ? { walk: { ...scan.walk } } : {}),
       ...(scan.syncPointRequested ? { syncPointRequested: true } : {}),
       ...(scan.newRoom ? { newRoom: { projectId: scan.newRoom.projectId, area: { ...scan.newRoom.area } } } : {}),
+      ...(scan.projectId ? { projectId: scan.projectId } : {}),
+      ...(scan.areaId ? { areaId: scan.areaId } : {}),
       uploadKey,
       state: online ? 'queued' : 'local',
       attempts: 0,

@@ -24,6 +24,7 @@ import {
 import { isConfirmedGeoreference } from '../world/georef.ts'
 import type { Project } from '../world/types.ts'
 import {
+  ALREADY_SAVED_MESSAGE,
   applyEstimate,
   buildFromForm,
   claimText,
@@ -117,6 +118,7 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
   const historySection = byId<HTMLDetailsElement>('georef-history')
   const historyList = byId('georef-history-list')
   const historyNote = byId('georef-history-note')
+  const historyMessage = byId('georef-history-message')
 
   let place: Project | null = null
   let state: FormState = { values: startingValues(), seed: null }
@@ -242,7 +244,7 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
       state = { values: valuesFromRecord(outcome.georeference), seed: null }
       render()
       renderEstimateButton()
-      say(confirmed ? CONFIRMED_MESSAGE : SAVED_APPROXIMATE_MESSAGE)
+      say(outcome.unchanged ? ALREADY_SAVED_MESSAGE : confirmed ? CONFIRMED_MESSAGE : SAVED_APPROXIMATE_MESSAGE)
       void historyUi?.reload()
       host.worldChanged()
       return
@@ -264,7 +266,8 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
   }
 
   // Clear location and History (G29): what they name is the Place copy this panel holds, and after either the panel reads the
-  // Place again, as when it is opened, keeping the words that say what happened.
+  // Place again, as when it is opened, keeping the words that say what happened. A clear's are on this panel's line. A Go back's
+  // are on History's own line. This one is emptied, since it spoke of the Place before the Go back.
   const historyUi: PlaceLocationHistory | null = clearButton && historySection && historyList && historyNote
     ? mountPlaceLocationHistory({
       projectId: host.projectId,
@@ -277,7 +280,7 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
       },
       say,
       env: host.env,
-    }, { clear: clearButton, history: historySection, list: historyList, note: historyNote })
+    }, { clear: clearButton, history: historySection, list: historyList, note: historyNote, ...(historyMessage ? { message: historyMessage } : {}) })
     : null
   if (placeOnMapButton) {
     placeOnMapButton.textContent = PLACE_ON_MAP_LABEL

@@ -282,6 +282,7 @@ const TABLE: SceneVolume = {
 test('a volume becomes a measured detection with origin scene, labelled by its tag', () => {
   const det = sceneVolumeDetection(TABLE, 5000, 'sess')
   assert.equal(det.label, 'table')
+  assert.equal(det.foundAt, 5000, 'found when the room setup gave it, on the wall clock')
   assert.equal(det.origin, 'scene')
   assert.equal(det.labelSource, 'scene')
   assert.equal(det.placement, 'scene-volume')
@@ -629,6 +630,7 @@ test('a tag placed by hand is the person\'s detection, at the spot, facing the w
   const det = manualTagDetection({ worldPos: { x: 1, y: 0.8, z: -2 }, label: '  reading   lamp ', now: 42, sessionId: 'sess', heading: turned })
   assert.ok(det)
   assert.equal(det.label, 'reading lamp')
+  assert.equal(det.foundAt, 42, 'found when it was placed, on the wall clock')
   assert.equal(det.origin, 'user')
   assert.equal(det.labelSource, 'user')
   assert.equal(det.placement, 'manual')

@@ -84,7 +84,10 @@ test('a check shows the selected Place\'s stored photo of the mark it asks for, 
   assert.equal(main.split('async function loadReferencePhoto(').length, 2)
   assert.match(functionBody(main, '  async function calibrateScan('), /\n      loadReferencePhoto,\n/)
   const load = functionBody(main, '  async function loadReferencePhoto(photo: CalibrationReferencePhoto): Promise<string | null> {')
-  assert.ok(load.indexOf('projectStore.getReferencePhoto(photo.localKey)') < load.indexOf('fetch(apiUrl(photo.url))'), 'the phone\'s own copy before the server\'s')
+  const local = load.indexOf('projectStore.getReferencePhoto(photo.localKey)')
+  const verify = load.indexOf('await verifyDestination(owner)')
+  const request = load.indexOf('fetch(url.href,')
+  assert.ok(local >= 0 && local < verify && verify < request, 'the phone\'s own copy before the server\'s')
 })
 
 test('a drift check reads its taps through sampleTap, with the host\'s own hit test for WebXR, and the floor as it is when the tap is made', () => {
@@ -105,7 +108,7 @@ test('a drift check reads its taps through sampleTap, with the host\'s own hit t
 
 // ── The scan half of the host ───────────────────────────────────────────────────────────────────────
 
-const ports = (): string => main.slice(at('const makeScanHost = (review?: SaveReview): ReturnType<typeof createScanHost> => createScanHost({'), at('const reanchor = new ReanchorFlow('))
+const ports = (): string => main.slice(at('const makeScanHost = (review?: SaveReview, partialAtReview = false): ReturnType<typeof createScanHost> => createScanHost({'), at('const reanchor = new ReanchorFlow('))
 
 test('a scan is ended through the export the autosave uses, uploaded (kept on the phone with no server) and not downloaded, with its frame epochs and its calibration', () => {
   const body = ports()
@@ -115,9 +118,10 @@ test('a scan is ended through the export the autosave uses, uploaded (kept on th
   assert.match(body, /qualitySummary: currentQualitySummary\(\)/)
   assert.match(body, /frameEpochs: scanFrameEpochs\.snapshot\(pointCloud\)/, 'its sidecar says which stretches of tracking it was recorded in')
   assert.match(body, /const noServer = appHasNoServer\(\)/)
-  assert.match(body, /\{ download: false, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false \}/)
+  assert.match(body, /const partial = noServer && localRoomIsPartial\(partialAtReview\)/, 'server uploads keep their original names')
+  assert.match(body, /\{ download: false, upload: !noServer, filenamePrefix: noServer \? keptModelPrefix\(partial\) : 'room-scan', autoSaved: false \}/)
   // A phone app with no Scan server keeps the model, and the room RoomPlan took, instead of losing them.
-  assert.match(body, /await keepModel\(result\.glb, result\.filename, roomForUpload\)\n\s+return \{ upload: 'kept' \}/)
+  assert.match(body, /await keepModel\(result\.glb, result\.filename, roomForUpload\)\n\s+savedPartialRoom = partial\n\s+return \{ upload: 'kept' \}/)
   assert.match(body, /hasContent: \(\) => pointCloud\.count > 0 \|\| store\.currentRunDetections\(\)\.size > 0 \|\| poseHistory\.length > 0,/, 'the same emptiness the autosave tests')
 })
 
@@ -203,16 +207,23 @@ test('points and poses are not added to the scan while recording is held, and th
   assert.match(tick, /const held = reanchor\.recordingHeld \|\| endingScan\n/)
   assert.match(tick, /const inserted = trackingUsable && !held \? pointCloud\.add\(frame\.points, frame\.epoch\) : \[\]/)
   assert.equal(tick.match(/poseHistory\.push\(/g)?.length, 1, 'no other pose path can bypass the hold')
-  assert.match(tick, /if \(trackingUsable && provider\.isTracking\(\) && poseIsFinite\(frame\.pose\) && !held\) \{\s+lastUsablePose = \{ epoch: frame\.epoch, at: performance\.now\(\) \}\s+poseHistory\.push\(\{ \.\.\.frame\.pose, epoch: frame\.epoch \}\)\s+\} else lastUsablePose = undefined/,
-    'only a usable, finite, unheld pose refreshes the timestamp and enters history with its own epoch, otherwise freshness clears')
+  assert.match(tick, /if \(trackingUsable && provider\.isTracking\(\) && poseIsFinite\(frame\.pose\) && !held\) \{\s+poseHistory\.push\(\{ \.\.\.frame\.pose, epoch: frame\.epoch \}\)\s+\}/,
+    'only a usable, finite, unheld pose enters history with its own epoch')
+  assert.match(main, /poseAgeMs: tracking \? poseAge\(\) : null/)
+  assert.match(main, /const poseAge = \(\) => .*scanFrameEpochs\.currentEpoch\s+\? provider\.getPoseAgeMs\?\.\(\) \?\? null : null/,
+    'rescan freshness uses runtime frames, never a poll of a cached pose')
   assert.match(tick, /if \(recordingPaused !== !trackingUsable\) \{/, 'the "Not recording" state still follows the runtime\'s tracking and nothing else: the hold has its own hint, below')
 })
 
 test('the camera says that recording is paused while it is held, and a held scan is not shown as ready', () => {
-  const body = functionBody(main, '  function updateCamera(snap: QualitySnapshot, coverage?: RoomCoverage, photos = photoGuide()): void {')
+  const body = functionBody(main, '  function updateCamera(snap: QualitySnapshot, coverage?: RoomCoverage, photos = photoGuide(), recordingEpoch?: number): void {')
   const tick = main.slice(at('scanner.start(provider, (frame) => {'), at("console.log('[main] Room scanner started')"))
-  assert.match(tick, /const photos = photoGuide\(planes\)\s+updateCamera\(snap,[\s\S]*?framingHint: recordingPose \? photos\?\.framingHint : undefined,\s+\}\), photos\)/,
+  assert.match(tick, /const photos = photoGuide\(planes\)\s+updateCamera\(snap,[\s\S]*?framingHint: recordingPose \? photos\?\.framingHint : undefined,\s+\}\), photos, recordingPose && !headsetPreview\(provider\) && !readOnlyScanner \? frame\.epoch : undefined\)/,
     'the camera verdict and surface hint share the same photo guide for the current planes')
+  assert.match(tick, /const recordingPose = !photosPaused && trackingUsable && !recordingPaused && provider\.isTracking\(\) && !held && poseIsFinite\(frame\.pose\)/,
+    'a paused or held walk cannot acknowledge new surfaces')
+  assert.match(body, /cameraHud\.update\(\{\s+\.\.\.\(coverage \? \{ coverage \} : \{\}\),\s+recordingEpoch, sweep, photos,/,
+    'the HUD receives the eligible epoch alongside the matching coverage and photo guide')
   assert.match(body, /const heldHint = reanchor\.heldHint\n/)
   // `cameraHeld` is the camera spec's hook (tests/mock-footprint-camera.spec.ts), null on every real page.
   assert.match(body, /const verdict = cameraHeld\?\.verdict \?\? displayedStatus\(base\.status, heldHint !== null\)/, 'the verdict')

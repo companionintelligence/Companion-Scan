@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { askSceneHub, SceneHubError, sceneHubConfigured, type SceneHubTurn } from '../../../server/scene_agent/hub.ts'
+import { askSceneHub, SceneHubError, sceneHubConfigured, sceneHubModels, type SceneHubTurn } from '../../../server/scene_agent/hub.ts'
 
 const pool = 'https://hub.invalid/api/inference/pool'
 const key = 'synthetic-private-pool-key'
@@ -29,6 +29,27 @@ test('Hub selection is operator-owned and excludes generic model servers and clo
     assert(!sceneHubConfigured(env({ SCAN_AGENT_MODEL })))
   assert(!sceneHubConfigured(env({ OLLAMA_API_KEY: '' })))
   assert(!sceneHubConfigured(env({ SCAN_SCENE_AGENT: '0' })))
+})
+
+test('the catalog is bounded, private to a configured pool and rechecked before a Hub request', async t => {
+  const settings = { SCAN_AGENT_MODELS: Array.from({ length: 100 }, (_, i) => 'qwen3.5:' + i).join(',') }
+  const catalog = sceneHubModels(env(settings))
+  assert(catalog)
+  assert.equal(catalog.models.length, 64)
+  assert.equal(catalog.models[0], 'local:4b')
+  assert.equal(catalog.models.at(-1), 'qwen3.5:62')
+  assert.equal(sceneHubModels(env({ ...settings, SCAN_SCENE_AGENT: '0' })), null)
+  assert.equal(sceneHubModels(env({ ...settings, OLLAMA_HOST: 'https://elsewhere.invalid/' })), null)
+  const pending: string[] = []
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    pending.push(JSON.parse(String(init.body)).model)
+    return response('Two stools.')
+  })
+  await assert.rejects(askSceneHub(env(settings), { ...turn, modelId: 'qwen3.5:63' }), error('invalid-model'))
+  await assert.rejects(askSceneHub(env(), { ...turn, modelId: 'qwen3.5:62' }), error('invalid-model'))
+  assert.equal(pending.length, 0)
+  await Promise.all([askSceneHub(env(settings), { ...turn, modelId: 'qwen3.5:62' }), askSceneHub(env(settings), turn)])
+  assert.deepEqual(pending.sort(), ['local:4b', 'qwen3.5:62'])
 })
 
 test('internal Hub handouts never forward a recognition key, engine key or placeholder bearer', async t => {
@@ -360,6 +381,28 @@ test('the extra instruction is opt-in even on requests that already omit scan co
   assert.match(systems[1]!, /Keep quantities attached/)
 })
 
+test('live room ideas withhold counts and tentative categories on all paths without changing a subsequent inventory', async t => {
+  const requests: { messages: { content: string }[], tools?: unknown[] }[] = []
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    requests.push(JSON.parse(String(init.body)))
+    return response('If there is a chair, try a reading corner.')
+  })
+  const scene = { ...turn, question: 'Suggest a creative use for this space.', context: {
+    source: 'live', task: 'overview', inventory: { observations: [
+      { kind: 'chair', count: 2, uncertain: 0 }, { kind: 'lamp', count: 1, uncertain: 1 },
+      { kind: 'object', count: 1, uncertain: 0 },
+    ] }, coverage: { photos: 14 }, spatial: { selected: 'lamp' },
+  } }
+  await askSceneHub(env(), scene)
+  assert.match(requests[0].messages[0].content, /conditional idea/)
+  assert.match(requests[0].messages[1].content, /"possibleLabels":\["chair"\]/)
+  assert.doesNotMatch(requests[0].messages[1].content, /lamp|count|object|photos/)
+  assert.equal(requests[0].tools, undefined)
+  await askSceneHub(env(), { ...scene, question: 'Count the lamp sightings.' })
+  assert.match(requests[1].messages[1].content, /lamp/)
+  assert.ok(requests[1].tools?.length)
+})
+
 test('live teaching asks for a demonstration and keeps user reports distinct from tags', async t => {
   t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
     const { messages } = JSON.parse(String(init.body))
@@ -390,4 +433,42 @@ test('only the current or preceding user request selects live coaching, includin
   assert.doesNotMatch(requests[2]!.messages[0]!.content, /without revealing the answer/)
   assert.equal(requests[3]!.tools, undefined)
   assert.doesNotMatch(JSON.stringify(requests[3]), /lamp/)
+})
+
+test('a selected model survives retries and the text-only fallback', async t => {
+  const sent: string[] = []
+  const errors = [502, 422, 200, 504, 400, 200]
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)).model)
+    const status = errors.shift()
+    return status === 200 ? response('Two sightings.') : Response.json({ error: 'unsupported tools' }, { status })
+  })
+  for (let i = 0; i < 2; ++i)
+    await askSceneHub(env({ SCAN_AGENT_MODELS: 'local:9b' }), { ...turn, modelId: 'local:9b' })
+  assert.deepEqual(sent, Array(6).fill('local:9b'))
+})
+
+test('each Hub dispatch spends the same turn budget and reserves time to return the answer', async t => {
+  let now = 100
+  t.mock.method(performance, 'now', () => now)
+  const budgets: (string | null)[] = []
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    budgets.push(new Headers(init.headers).get('X-Hub-Pool-Timeout-Ms'))
+    now += 4000
+    return budgets.length === 1 ? new Response(null, { status: 502 }) : response('Two sightings.')
+  })
+  assert.equal((await askSceneHub(env(), turn)).answer, 'Two sightings.')
+  assert.deepEqual(budgets, ['89500', '85500'])
+})
+
+test('Hub caller timeout never reroutes and an expired authorization check cannot start work', async t => {
+  let now = 100
+  t.mock.method(performance, 'now', () => now)
+  const network = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 408 }))
+  await assert.rejects(askSceneHub(env(), turn), error('timeout'))
+  await assert.rejects(askSceneHub(env(), { ...turn, current: async () => {
+    now += 89_501
+    return true
+  } }), error('timeout'))
+  assert.equal(network.mock.callCount(), 1)
 })

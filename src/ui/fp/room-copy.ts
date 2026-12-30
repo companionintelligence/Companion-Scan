@@ -4,12 +4,15 @@
  */
 import { UPLOAD_RESULT_NOTE } from '../../capture/upload-expectation.ts'
 import { savedWhen } from './finish-copy.ts'
+import { serverProblemText } from './problem-copy.ts'
 import { isItA } from './walk-copy.ts'
 
 export const ROOM_COPY = {
   more: 'More',
   rename: 'Rename',
   download: 'Download',
+  // Ours: a Download the server answered with 404. Its 3D file isn't made yet, which is not the server being away.
+  fileNotReady: 'This room\'s 3D file isn\'t ready yet.',
   removeRoom: 'Remove room',
   keepIt: 'Keep it',
   linedUp: 'Lined up',
@@ -151,9 +154,20 @@ export function roomRemoved(name: string): string {
   return `${name} removed.`
 }
 
-/** Ours: the page can't read what the room holds. */
-export function cantRead(server: string): string {
-  return `Can't reach ${server} now. Its things, notes and what it can make show when it's back.`
+/**
+ * Ours: the page can't read what the room holds. With a copy from an earlier answer (`fromLastVisit`) the page still shows
+ * that copy's things, so the line says where they come from; notes and what the room can make wait for the server.
+ */
+export function cantRead(server: string, fromLastVisit = false): string {
+  return fromLastVisit
+    ? `Can't reach ${server} now. What you see is from your last visit and may have changed. Notes and what it can make show when it's back.`
+    : `Can't reach ${server} now. Its things, notes and what it can make show when it's back.`
+}
+
+/** Ours: cantRead, where the server asks for a sign-in first. */
+export function signInToRead(server: string, fromLastVisit = false): string {
+  const asks = serverProblemText({ kind: 'sign-in' }, server)
+  return `${asks} ${fromLastVisit ? 'What you see is from your last visit and may have changed.' : "This room's things and notes show once you do."}`
 }
 
 /** Ours: a change a server refused. */

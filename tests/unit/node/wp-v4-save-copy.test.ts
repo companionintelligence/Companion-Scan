@@ -162,33 +162,41 @@ test('SSO-01: a signed-out person still gets the server\'s own refusal for a 400
 })
 
 /** What `accountState` holds after refreshAccountChip has heard `status` from the server's whoami. */
-async function accountStateAfter(status: number): Promise<AccountState> {
+async function accountStateAfter(status: number, signInOn?: boolean): Promise<AccountState> {
   const chip = { href: '', textContent: '', title: '', dataset: { account: '' }, addEventListener() {}, removed: false, remove() { this.removed = true } }
   const code = stripTypeScriptTypes([
     sourceLine('let accountState'),
     // The async function, from its line to the closing brace at column 0.
     source.slice(source.indexOf('\nasync function refreshAccountChip(') + 1, source.indexOf('\n}\n', source.indexOf('\nasync function refreshAccountChip(')) + 3),
   ].join('\n')) + '\nreturn { refresh: refreshAccountChip, state: () => accountState }'
-  // The account chip probes the optional pairing route on a 200 or 401.
+  let requests = 0
+  // Probe the optional server sign-in capability first, then pairing on a 200 or 401.
   // Stub it explicitly. A missing binding would land in the offline catch.
-  const ran = new Function('document', 'apiUrl', 'apiCredentials', 'fetch', 'location', 'pairingEnabled', 'isNativeShell', code)(
+  const ran = new Function('document', 'apiUrl', 'apiCredentials', 'fetch', 'location', 'pairingEnabled', 'isNativeShell', 'serverSignInOn', 'drawBarSignIn', code)(
     { getElementById: () => chip },
     (path: string) => path,
     () => 'same-origin',
-    async () => ({ status, ok: status >= 200 && status < 300, json: async () => ({ name: 'Ada' }) }),
+    async () => {
+      requests++
+      return { status, ok: status >= 200 && status < 300, json: async () => ({ name: 'Ada' }) }
+    },
     { search: '' },
     async () => false,
     () => false,
+    async () => signInOn,
+    () => {},
   ) as { refresh(): Promise<void>, state(): AccountState }
   await ran.refresh()
-  if (status === 200) assert.equal(chip.dataset.account, 'Ada')
+  assert.equal(requests, signInOn === false ? 0 : 1)
+  if (status === 200 && signInOn !== false) assert.equal(chip.dataset.account, 'Ada')
   if (status === 404) assert.equal(chip.removed, true)
   return ran.state()
 }
 
 test('SSO-01: the editor learns from whoami whether it is signed in: 200, 401, and no route at all where sign-in is off', async () => {
   assert.equal(await accountStateAfter(200), 'signed-in')
-  assert.equal(await accountStateAfter(401), 'signed-out')
+  assert.equal(await accountStateAfter(200, false), 'off', 'an explicit opt-out skips whoami')
+  assert.equal(await accountStateAfter(401, true), 'signed-out')
   assert.equal(await accountStateAfter(404), 'off')
   assert.equal(await accountStateAfter(500), 'unknown', 'a server that could not say is not taken for signed out')
 })

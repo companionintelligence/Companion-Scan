@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import * as fs from 'node:fs/promises'
 import { Document, NodeIO } from '@gltf-transform/core'
 import sharp from 'sharp'
-import { roomFile, reconstructRoom } from '../../../server/room/reconstruct.ts'
+import { roomBuiltNote, roomFile, reconstructRoom } from '../../../server/room/reconstruct.ts'
 import { phoneDepth, writeSession } from './layers_fixture.ts'
 import { questCamera, questRoom } from '../../../server/quest_room.ts'
 import { selectTracking, scanGeometry, cameraFor } from '../../../scripts/lib/room-geometry.mjs'
@@ -25,6 +25,14 @@ async function setup(t: TestContext) {
     .toBuffer()
   return { scansDir, sessionDir, filename, jpg, metadata: {} }
 }
+
+test('a finished room says a count of one in the singular', () => {
+  const note = 'For NeRF, walk sideways and save at least eight different views.'
+  assert.equal(roomBuiltNote({ cameras: 1, triangles: 0, points: 144, fieldNote: note }),
+    `Room built from 1 camera view. 0 triangles, 144 points. ${note}`)
+  assert.equal(roomBuiltNote({ cameras: 9, triangles: 1, points: 1, fieldNote: note }),
+    `Room built from 9 camera views. 1 triangle, 1 point. ${note}`)
+})
 
 test('tracking epochs, calibration and camera runs must agree before texturing', async (t) => {
   const { jpg } = await setup(t)

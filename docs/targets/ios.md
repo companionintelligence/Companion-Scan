@@ -9,7 +9,7 @@ is [mobile/README.md](../../mobile/README.md).
 - The shell bundles the web app and talks to the person's own Scan server, whose https address is
   set in the app ([README.md](../../README.md#the-scan-server-in-the-android-ios-and-desktop-apps)).
 - `ScanBridgeViewController` registers three plugins: `ScanAR` (`ScanARPlugin.swift`), `ScanExport` (in
-  `ScanBridgeViewController.swift`, which hands the share sheet a local file for a simulation download) and
+  `ScanBridgeViewController.swift`, which hands the share sheet a local file for a simulation or an editor download) and
   `ScanKeychain` (`ScanKeychainPlugin.swift`), where the web app keeps its Companion session (below). ScanAR runs an ARKit
   world-tracking session and shows the camera in RealityKit's `ARView` beneath the web view,
   which is transparent while the session runs. The camera image is fitted whole inside the web view
@@ -89,8 +89,10 @@ is [mobile/README.md](../../mobile/README.md).
   `tests/unit/node/mobile_shell_config.test.ts`). Capacitor's log of each plugin answer, which in a
   debug build would print the start of these tokens to Xcode's console, is off in every iOS build
   (`ios.loggingBehavior: 'none'`). The token goes in the Authorization header only:
-  a picture, a download link or a socket carries a URL token of five minutes, for that path or
-  that scan's files alone (`src/shared/url-token.ts`, `tests/unit/node/url_token.test.ts`).
+  the app reads the editor's pictures and downloads with it
+  (`tests/unit/node/editor_hub_login.test.ts`), and a socket, or a file too large for that, carries
+  a URL token of five minutes, for that path or that scan's files alone (`src/shared/url-token.ts`,
+  `tests/unit/node/url_token.test.ts`).
 - **Splats on the phone** (`mobile/ios/SplatKit`, [mobile/README.md](../../mobile/README.md#splats-on-the-iphone)):
   "Photo-real on this iPhone", under Home's Ways to scan, captures with ARKit and trains a 3D Gaussian
   splat on the phone's GPU (iPhone 12 or later), with nothing uploaded unless the person sends it.
@@ -179,7 +181,7 @@ is [mobile/README.md](../../mobile/README.md).
 | Privacy manifest | `mobile/ios/App/App/PrivacyInfo.xcprivacy` (drafted: the collected data types of [PRIVACY.md](../operations/PRIVACY.md#9-store-answers-draft-after-section-1) section 9, for a developer who hosts the server, and the required-reason APIs of the splat solve) |
 | Web side | `src/ar/native.ts`, `src/ar/native-bridge.ts`, `src/ar/runtime-select.ts`; splats: `src/ar/splat-solve.ts`, `src/viewer/solved-splat.ts` |
 | Offline queue | `src/page-upload-queue.ts`: the app has no service worker, so the scanner page queues the scan, summary and finalize uploads it cannot send, in the IndexedDB database `companion-scan-offline-queue`, and retries them at start, when the device is back online and every minute. It deletes nothing for its age or its tries: an upload that waited too long is kept and the person is asked (Send now, Keep waiting, Delete), and the small photo of each object is taken out of a scan that has to wait. `src/ui/queue-notice.ts` words its notices. Not run on a device |
-| Export compliance | `mobile/ios/App/App/Info.plist` answers App Store Connect's encryption question: `ITSAppUsesNonExemptEncryption` is false. All the app's encryption is Apple's (HTTPS through WebKit, and the system sheet the sign-in runs in), and its own code only hashes, with SHA-256 (`tests/unit/node/mobile_shell_config.test.ts`) |
+| Export compliance | The current `mobile/ios/App/App/Info.plist` has `ITSAppUsesNonExemptEncryption` set to false. In addition to HTTPS, sign-in and page SHA-256 hashes, [Quick capture delivery](../pipelines/ios-field-delivery.md) now uses Apple CryptoKit AES-GCM with a device-only Keychain key. The release owner must recheck the declaration before submission. `tests/unit/node/mobile_shell_config.test.ts` verifies the inventory only. |
 | Not used | `ArSessionPlugin.swift` is in the tree, unregistered, and not in the Xcode target ([DEVICE_TEST_KIT.md](../testing/DEVICE_TEST_KIT.md#ar-in-the-shells)) |
 
 ## Build

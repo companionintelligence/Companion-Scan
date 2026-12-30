@@ -659,6 +659,19 @@ function deviceClientsOf(cfg: PortalAuthConfig): readonly string[] {
   return cfg.deviceClients && cfg.deviceClients.length > 0 ? cfg.deviceClients : DEFAULT_DEVICE_CLIENTS
 }
 
+/**
+ * Whether a Bearer value says it is a Portal token made for one of the Scan apps. Nothing of it is checked: with sign-in off
+ * there is no Portal here to check it with. So a caller may only read such a token as no credential, never as one.
+ */
+export function saysScanAppToken(token: string | undefined, cfg: PortalAuthConfig): boolean {
+  try {
+    const { azp } = decodeJwt(token ?? '')
+    return typeof azp === 'string' && deviceClientsOf(cfg).includes(azp)
+  } catch {
+    return false
+  }
+}
+
 /** The prefix of a Portal device token's session id: `portal:<jti>`. */
 export const PORTAL_SESSION_ID_PREFIX = 'portal:'
 
@@ -1192,7 +1205,16 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
   // Registered before the early return below, and nothing else on this path is:
   // a stock install must be able to say sign-in is off, and this route says only that.
   app.get('/authenticate/status', (c) => c.json({ enabled: signInEnabled(cfg) }))
-  if (!cfg.enabled) return
+  if (!cfg.enabled) {
+    // An editor checking a queue destination can explicitly ask for an empty answer.
+    // Older clients use a missing route to mean there is no account on this server.
+    app.get('/authenticate/whoami', (c) => {
+      if (c.req.query('optional') !== '1') return c.notFound()
+      c.header('Cache-Control', 'private, no-store')
+      return c.body(null, 204)
+    })
+    return
+  }
   if (!cfg.issuerUrl) {
     // main.ts stops at boot before this (portalConfigProblem). A caller that does not ask gets no route either.
     console.warn(`[portal-auth] ${portalConfigProblem(cfg)}`)

@@ -8,7 +8,7 @@ The pictures show test scenes and example data from the [display checks](../test
 
 ## Before you start
 
-1. **Sign in if required.** On a computer signed in to your Scan server, open **Sign in another device** (`/pair.html`). Keep that tab open. **Enlarge QR code** keeps the invitation. On the phone open Companion Scan and choose **Scan sign-in QR** to read it, or choose **Scan QR** on Quest. On a returning Quest, look under **Settings** when signed out.
+1. **Sign in if required.** On a computer signed in to your Scan server, open **Sign in another device** (`/pair.html`). Keep that tab open. **Enlarge QR code** keeps the invitation. On the phone open Companion Scan and choose **Scan sign-in QR** to read it, or choose **Scan QR** on Quest. On a returning Quest, look under **Settings** when signed out. On a [Companion Hub](../operations/COMPANION_HUB.md#how-the-apps-reach-scan-on-a-hub) you need no computer. Choose **Sign in with Companion Account** on the phone or **Use phone** on Quest, then skip step 2.
 2. **Check the request.** For **Quick approval**, match the six digits before approving on the computer. For **Scan server** or **CI-Portal**, follow the link and compare the letters. If the camera cannot read the QR, use the eight letters below it. Generate a fresh invitation for each device. See [pairing checks](../../tests/mock-qr-sign-in.spec.ts) and [Quest sign-in](../targets/meta-quest.md#sign-in-and-scan).
 3. **Optional shared room.** For a phone and Quest together, use the same server and account. On the phone choose **Start or join a room → Start room**, select the Place and choose **Get room code**. On Quest open **Settings → Join room** and check the destination before continuing. These eight **digits** select a room for one walk. You still need both floor marks for alignment. See [room codes](../paired-room.md) and [join tests](../../tests/unit/node/shared_room.test.ts).
 
@@ -64,6 +64,20 @@ If the headset reports **Preview only**, check for missing camera images before 
 
 [Desktop keyboard checks](../../tests/mock-footprint-desktop.spec.ts) · [WebXR panel checks](../../tests/mock-webxr-session-panel.spec.ts) · [Headset browser sign-in](../../tests/mock-xr-browser-sign-in.spec.ts)
 
+## Choose a model in Ask Companion
+
+Sign in to Scan, then open **Ask Companion → AI model**. Leave **Server default** selected or choose a model your server offers. You can review your question before sending it. In the editor, first open a Place you can edit. A shared edit link by itself uses the server default.
+
+| Where you are | How to choose | What to check |
+| --- | --- | --- |
+| Phone or web scanner | Open Ask during the walk. Expand **AI model**. | The choice belongs to the conversation. [Mobile checks](../../tests/mock-ui-mobile.spec.ts) |
+| Immersive browser | Open the model list in Ask. Pick a model, then review your question. | Choosing a model sends no question. [WebXR checks](../../tests/mock-webxr-conversation.spec.ts) |
+| Native Quest | Open **Settings → AI model** or **Ask → AI model**. | The hand switch and the anchor are in the top bar. [Quest controls](../../meta/README.md) |
+| XREAL Home Space | Open **Settings → AI model → Choose**. | Use the photo review screen for questions. [Native panel guide](../../android-xr/scanner/README.md) |
+| Web or desktop editor | Open the green orb, then **AI model**. | Sign in with editor access. [Saved scene checks](../../tests/mock-scene-companion.spec.ts) |
+
+If the list is unavailable, check your account and connection. The [server checks](../../tests/unit/server/scene_agent_routes.test.ts) cover signed-in requests, shared links and a selection that is no longer available.
+
 ## Check the save
 
 Walk past the same features from several angles. Include the floor, adjoining walls, ceiling edges and doorways. Pause at each angle so the views overlap.
@@ -76,6 +90,14 @@ Walk past the same features from several angles. Include the floor, adjoining wa
 | The phone kept a refused upload locally | Check **Scans on this phone** and retry against the original server. If local storage is full and the walk stays open, keep the app open while you restore connectivity. |
 
 [Phone save states](../../tests/unit/node/footprint_finish.test.ts) · [Retry and local storage](../../tests/mock-native-ar.spec.ts) · [Quest confirmation checks](../targets/meta-quest.md#join-a-room-from-your-phone)
+
+## Find a photo in a saved walk
+
+In the editor select a scan and open **Review scan → Tagged photos → Find photo evidence**. Choose an object such as a chair. Move the slider to check the walk through that photo, or choose **Check the whole walk**. Open a numbered result to inspect the original. The search uses saved tags on this device. Opening a result rechecks the walk and reads the photo from your Scan server.
+
+A result needs two different photos with clear tags in one uninterrupted tracking segment. Tags can be wrong, and the photos may show different chairs. A missing result cannot tell you whether a chair was there. Close **Find photo evidence** to browse single or uncertain tags.
+
+[Photo evidence rules](../../tests/unit/node/walk_evidence.test.ts) · [Source checks, scrubbing and access changes](../../tests/mock-walk-evidence.spec.ts)
 
 ## Compare walks
 

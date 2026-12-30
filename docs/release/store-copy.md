@@ -1,12 +1,12 @@
 # Companion Scan listing drafts
 
-English · 0.2.5 build 35 · [Release checklist](README.md) · [Store fields](store-copy.json) · [Browser listing](../../public/manifest.json)
+English · 0.2.9 build 43 · [Release checklist](README.md) · [Store fields](store-copy.json) · [Browser listing](../../public/manifest.json)
 
 Use the [store fields](store-copy.json) for the five store records and the Scan Web manifest for the browser. Keep existing titles and package IDs. Make sure a reviewer can reach the screen in the first picture on the submitted build.
 
 ## Prepare the review kit
 
-From the repository root, choose a new output directory. The [offline exporter](../../scripts/release/store-copy.mjs) checks the field set, internal UTF-8 byte budgets, both hosting choices and common signs of private review material. It writes one plain text file per field, a JSON copy and a draft receipt. It makes no store requests.
+From the repository root, choose a new output directory. The [offline exporter](../../scripts/release/store-copy.mjs) checks the field set, internal UTF-8 byte budgets and common signs of private review material. It also checks that every listing asks for a self-hosted Scan server and that none offers a hosted one. It writes one plain text file per field, a JSON copy and a draft receipt. It makes no store requests.
 
 ```sh
 node scripts/release/store-copy.mjs --check

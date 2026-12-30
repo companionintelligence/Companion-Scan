@@ -83,7 +83,7 @@ export interface HealthObject {
   confidence: number | null
   /** The box, when one was measured (never a placeholder box). */
   box?: Aabb | null
-  /** The position was guessed (the capture had no depth under it). */
+  /** The position was guessed (the capture had no depth under it) and nobody has moved it since. */
   guessed?: boolean
   /** A person named or confirmed it: it is not raised again. */
   reviewed?: boolean
@@ -258,13 +258,13 @@ export function objectFindings(
 ): CaptureReviewFinding[] {
   const findings: CaptureReviewFinding[] = []
   if (!object.reviewed && context.duplicate) {
-    findings.push({ code: 'object-duplicate', severity: 'warning', evidence: { label: object.label }, suggestion: 'It looks like another entry. Keep one and hide the other, or keep both.' })
+    findings.push({ code: 'object-duplicate', severity: 'warning', evidence: { label: object.label }, suggestion: 'It looks like another entry. If both are the same thing, remove one.' })
   }
   if (object.guessed) {
     findings.push({ code: 'object-position-guessed', severity: 'warning', evidence: { label: object.label }, suggestion: 'Its place was guessed. Move it to where it stands, or scan that spot again.' })
   }
   if (!object.reviewed && object.confidence !== null && object.confidence < LOW_CONFIDENCE) {
-    findings.push({ code: 'object-unsure', severity: 'warning', evidence: { confidence: object.confidence }, suggestion: 'The model was unsure. Keep it, rename it or hide it.' })
+    findings.push({ code: 'object-unsure', severity: 'warning', evidence: { confidence: object.confidence }, suggestion: 'The model was unsure. Keep it, rename it or remove it.' })
   }
   if (context.unlinked) {
     findings.push({ code: 'object-not-linked', severity: 'info', evidence: { label: object.label }, suggestion: 'It is not linked across scans yet. Run Understand to link it.' })
@@ -303,6 +303,8 @@ export interface ListedObject {
   confidence: number | null
   /** Set when a person, or the device's room setup, made it rather than the vision model. */
   origin?: 'user' | 'scene'
+  /** A person moved it, so where it stands is no longer a guess. */
+  moved?: boolean
 }
 
 /**
@@ -325,7 +327,7 @@ export function healthObject(item: ListedObject, scan: ScanManifest | undefined,
     scanId: item.scanId,
     position: item.position,
     confidence: item.confidence,
-    guessed: placement === 'fallback',
+    guessed: placement === 'fallback' && item.moved !== true,
     reviewed: item.userLabel !== null || item.origin !== undefined,
     inPlaceFrame: scan ? isInPlaceFrame(scan) : false,
     ...(box ? { box } : {}),

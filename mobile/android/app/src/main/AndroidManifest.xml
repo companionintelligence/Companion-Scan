@@ -21,6 +21,9 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
+        <service android:name=".ScanDeliveryService" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- ARCore is optional, so the app installs on phones without it. The ScanAR plugin asks at run time. -->
         <meta-data android:name="com.google.ar.core" android:value="optional" />
 
@@ -70,6 +73,7 @@
 
     <!-- Permissions -->
 
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Asked for through the WebView: the camera for the walkthrough, and the location
          for where it was taken. Device motion needs no Android permission. -->

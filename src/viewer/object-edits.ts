@@ -109,7 +109,11 @@ export interface ObjectFieldsPatch {
   category?: string | null
   notes?: string | null
   description?: string | null
+  /** 'vision' when the `description` set is the vision model's, kept by a person (EditPatch.descriptionSource). */
+  descriptionSource?: 'vision'
   facts?: ObjectFactsPatch
+  /** The keys `facts` sets to the vision model's values, kept by a person: 'vision' (EditPatch.factSources). */
+  factSources?: ObjectFactSources
   /** A person's own typed fields (TAM-6): a field sets its key, `null` takes the person's value of it back. */
   fields?: TagFieldsPatch
 }
@@ -194,6 +198,24 @@ export function baseOf(node: THREE.Object3D): ObjectBase {
   return base
 }
 
+/**
+ * The facts (by key) and the description of `node` that are values of the vision model's a person kept (Fill with AI's
+ * Keep them), not its scan's own: a patch set them, so a Revert takes them back as it takes back a person's own value.
+ */
+export function keptVisionValues(node: THREE.Object3D): Set<ObjectFactKey | 'description'> {
+  const kept = new Set<ObjectFactKey | 'description'>()
+  const ud = node.userData as Record<string, unknown>
+  const base = ud[BASE_KEY] as ObjectBase | undefined
+  // A node no patch touched has kept nothing.
+  if (!base || typeof base !== 'object') return kept
+  const { facts, sources } = nodeFacts(node)
+  for (const key of OBJECT_FACT_KEYS) {
+    if (sources[key] === 'vision' && facts[key] !== undefined && !sameValue(facts[key], base.facts[key])) kept.add(key)
+  }
+  if (ud['descriptionSource'] === 'vision' && textOf(ud['description']) && ud['description'] !== base.description) kept.add('description')
+  return kept
+}
+
 /** The facts and their sources an object shows now. */
 export function nodeFacts(node: THREE.Object3D): { facts: ObjectFacts; sources: ObjectFactSources } {
   const ud = node.userData as Record<string, unknown>
@@ -220,8 +242,9 @@ function hasUserField(ud: Record<string, unknown>): boolean {
 }
 
 /**
- * Lays a change over the object's current fields: a value sets the field as the person's, `null` puts the scan's
- * value back. Fields the change does not name are left as they are. Used for a live edit, and by the replay.
+ * Lays a change over the object's current fields: a value sets the field as the person's (or as the vision model's,
+ * where `descriptionSource` and `factSources` say so), `null` puts the scan's value back. Fields the change does not name
+ * are left as they are. Used for a live edit and by the replay.
  */
 export function applyObjectFields(node: THREE.Object3D, fields: ObjectFieldsPatch): void {
   const base = baseOf(node)
@@ -245,7 +268,7 @@ export function applyObjectFields(node: THREE.Object3D, fields: ObjectFieldsPatc
   const description = fieldChange(fields.description)
   if (description && 'set' in description) {
     ud['description'] = description.set
-    ud['descriptionSource'] = 'user'
+    ud['descriptionSource'] = fields.descriptionSource ?? 'user'
   } else if (description) {
     setOrDelete(ud, 'description', base.description)
     setOrDelete(ud, 'descriptionSource', base.descriptionSource)
@@ -261,7 +284,7 @@ export function applyObjectFields(node: THREE.Object3D, fields: ObjectFieldsPatc
       if (value === null) clears.push(key)
       else if (value !== undefined) sets[key] = value
     }
-    const { facts, sources } = applyFactsPatch(nodeFacts(node), sets as ObjectFactsPatch)
+    const { facts, sources } = applyFactsPatch(nodeFacts(node), sets as ObjectFactsPatch, fields.factSources)
     for (const key of clears) {
       setOrDelete(facts as Record<string, unknown>, key, base.facts[key])
       setOrDelete(sources as Record<string, unknown>, key, base.facts[key] === undefined ? undefined : base.factSources[key])
@@ -319,11 +342,12 @@ export function applyResolvedTag(node: THREE.Object3D, tag: ResolvedThingTag | u
   if (tag.category) fields.category = tag.category
   if (tag.notes) fields.notes = tag.notes
   if (tag.description) fields.description = tag.description
+  if (tag.description && tag.descriptionSource) fields.descriptionSource = tag.descriptionSource
   applyObjectFields(node, fields)
   if (tag.facts && Object.keys(tag.facts).length > 0) {
     const base = baseOf(node)
     const ud = node.userData as Record<string, unknown>
-    const { facts, sources } = applyFactsPatch({ facts: base.facts, sources: base.factSources }, tag.facts)
+    const { facts, sources } = applyFactsPatch({ facts: base.facts, sources: base.factSources }, tag.facts, tag.factSources)
     ud['facts'] = facts
     ud['factSources'] = sources
     ud['reviewedByUser'] = base.reviewedByUser || hasUserField(ud)
@@ -344,7 +368,21 @@ export function mergeObjectFields(a: ObjectFieldsPatch | undefined, b: ObjectFie
   for (const key of FIELD_KEYS) {
     if (b[key] !== undefined) out[key] = b[key]
   }
-  if (b.facts) out.facts = { ...(a?.facts ?? {}), ...cloneFactsPatch(b.facts) }
+  // A value's source goes with it: a later value without one is the person's.
+  if (b.description !== undefined) {
+    if (b.descriptionSource) out.descriptionSource = b.descriptionSource
+    else delete out.descriptionSource
+  }
+  if (b.facts) {
+    out.facts = { ...(a?.facts ?? {}), ...cloneFactsPatch(b.facts) }
+    const sources: ObjectFactSources = { ...(a?.factSources ?? {}) }
+    for (const key of Object.keys(b.facts) as ObjectFactKey[]) {
+      if (b.factSources?.[key]) sources[key] = b.factSources[key]
+      else delete sources[key]
+    }
+    if (Object.keys(sources).length > 0) out.factSources = sources
+    else delete out.factSources
+  }
   // Key by key, another spelling of a key and a `null` included (mergeTagFieldsPatches, src/shared/tag-fields.ts).
   if (b.fields) out.fields = mergeTagFieldsPatches(a?.fields, b.fields)
   return out
@@ -373,9 +411,27 @@ export function objectFieldsBody(fields: ObjectFieldsPatch): ObjectFieldsPatch {
   for (const key of FIELD_KEYS) {
     if (fields[key] !== undefined) body[key] = fields[key]
   }
-  if (fields.facts && Object.keys(fields.facts).length > 0) body.facts = cloneFactsPatch(fields.facts)
+  if (typeof fields.description === 'string' && fields.descriptionSource) body.descriptionSource = fields.descriptionSource
+  if (fields.facts && Object.keys(fields.facts).length > 0) {
+    body.facts = cloneFactsPatch(fields.facts)
+    const sources: ObjectFactSources = {}
+    for (const key of Object.keys(body.facts) as ObjectFactKey[]) {
+      const source = fields.factSources?.[key]
+      if (source && body.facts[key] !== null) sources[key] = source
+    }
+    if (Object.keys(sources).length > 0) body.factSources = sources
+  }
   if (fields.fields && Object.keys(fields.fields).length > 0) body.fields = mergeTagFieldsPatches(undefined, fields.fields)
   return body
+}
+
+/** Forgets the source of each fact no longer staged. */
+function keepSourcesOfStaged(fields: ObjectFieldsPatch): void {
+  if (!fields.factSources) return
+  for (const key of Object.keys(fields.factSources) as ObjectFactKey[]) {
+    if (!fields.facts || !Object.hasOwn(fields.facts, key)) delete fields.factSources[key]
+  }
+  if (Object.keys(fields.factSources).length === 0) delete fields.factSources
 }
 
 /**
@@ -405,12 +461,14 @@ export class PendingObjectFields {
     for (const field of FIELD_KEYS) {
       if (sent[field] !== undefined && sameValue(current[field], sent[field])) delete current[field]
     }
+    if (current.description === undefined) delete current.descriptionSource
     if (sent.facts && current.facts) {
       for (const factKey of Object.keys(sent.facts) as Array<keyof ObjectFactsPatch>) {
         if (sameValue(current.facts[factKey], sent.facts[factKey])) delete current.facts[factKey]
       }
       if (Object.keys(current.facts).length === 0) delete current.facts
     }
+    keepSourcesOfStaged(current)
     if (sent.fields && current.fields) {
       // A key spelled again while the post was out stays, as a value changed again does.
       for (const fieldKey of Object.keys(sent.fields)) {
@@ -442,6 +500,8 @@ export class PendingObjectFields {
     }
     if (current.facts && Object.keys(current.facts).length === 0) delete current.facts
     if (current.fields && Object.keys(current.fields).length === 0) delete current.fields
+    if (current.description === undefined) delete current.descriptionSource
+    keepSourcesOfStaged(current)
     if (!isEmptyObjectFields(current)) return current
     this._byKey.delete(key)
     return undefined

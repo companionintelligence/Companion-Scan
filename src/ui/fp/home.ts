@@ -25,9 +25,11 @@
  * Under the server's card, `notice()` puts a card for each warning the phone has for Home (src/ui/seen-notice.ts): the
  * storage nearly full, a walk kept after the app closed, a waiting scan the server refused or the phone gave up on.
  */
+import { watchDrafts } from './observation-store.ts'
+import { showToast } from './toast.ts'
 import { simulationLink } from './simulation-link.ts'
 import { phoneCodeButton } from '../pair-entry.ts'
-import { headsetGuidance } from '../platform-advice.ts'
+import { headsetGuidance, isComputerBrowser } from '../platform-advice.ts'
 import { pendingCode } from '../../shared/portal-device-sign-in.ts'
 import { isDesktopShell } from '../../shared/api-base.ts'
 import { STATION_MIN } from '../../capture/station-capture.ts'
@@ -84,8 +86,11 @@ export interface HomeHandlers {
   picoOptions?: () => void
   /** How to set one up, on a site without a server: the page that says how to get one. */
   setUpServer(): void
-  /** The server's other cards (A33): Sign in, Try again (which resolves once the server was asked) and Send now. */
-  signIn(): void
+  /**
+   * The server's other cards (A33): Sign in, Try again (which resolves once the server was asked) and Send now.
+   * `redirected` is the problem's own (src/project/server-problem.ts).
+   */
+  signIn(redirected?: boolean): void
   tryServer(): Promise<void>
   sendNow(): Promise<void>
   /** The place's name: the place switcher. */
@@ -225,7 +230,7 @@ function serverCard(doc: Document, problem: ServerProblem, state: HomeState, han
     case 'site-without-server':
       return fpErrorCard(doc, { message, actions: [action('home-set-up-server', SERVER_PROBLEM_COPY.setUpServer, () => handlers.setUpServer())], icon: 'info', banner: true, tone: 'neutral' })
     case 'sign-in':
-      return fpErrorCard(doc, { message, actions: [action('home-sign-in', SERVER_PROBLEM_COPY.signIn, () => handlers.signIn())], banner: true })
+      return fpErrorCard(doc, { message, actions: [action('home-sign-in', SERVER_PROBLEM_COPY.signIn, () => handlers.signIn(problem.redirected))], banner: true })
     case 'wrong-server':
       return fpErrorCard(doc, { message, actions: [action('home-open-settings', SERVER_PROBLEM_COPY.openSettings, () => handlers.settings())], banner: true })
     case 'offline':
@@ -468,7 +473,12 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   const waysHeading = h(doc, 'h2', 'fp-t-heading fp-h-section', { id: 'home-ways-heading' }, [HOME_COPY.ways])
   const rows = new Map<WayId, HTMLButtonElement>()
   for (const way of WAYS) {
-    rows.set(way.id, wayRow(doc, way, () => {
+    if (handlers.picoOptions && way.id === 'tripod') continue
+    const display = !handlers.picoOptions ? way
+      : way.id === 'video' ? { ...way, title: 'Import video', line: 'Choose a room recording from your files.' }
+      : way.id === 'photos' ? { ...way, title: 'Import photos', line: 'Choose 20 or more overlapping photos from your files.' }
+      : way
+    rows.set(way.id, wayRow(doc, display, () => {
       const row = rows.get(way.id)
       if (row?.getAttribute('aria-disabled') === 'true') return
       // Photo-real on this iPhone is wired by its own module.
@@ -515,7 +525,24 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     : fpButton(doc, { label: HOME_COPY.useTripod, kind: 'primary', icon: 'rotate-3d', block: true, onClick: () => handlers.way('tripod') })
   alternative.id = handlers.picoOptions ? 'home-pico-options' : 'home-use-tripod'
   alternative.hidden = true
-  const pinned = h(doc, 'div', 'fp-pinned', {}, [startButton, alternative])
+  const quick = fpButton(doc, { label: 'Quick capture', icon: 'camera', onClick: () => {
+    if (!lastState) return
+    const state = lastState
+    void busyWhile(doc, quick, 'Opening', async () => {
+      try {
+        const { openQuickCapture } = await import('./quick-capture.ts')
+        if (container.isConnected && !container.hidden) await openQuickCapture(doc, state)
+      } catch {
+        showToast(doc, { kind: 'err', message: 'Could not open Quick capture. Check sign-in, connection and local storage.' })
+      }
+    })
+  } })
+  quick.id = 'home-quick-capture'
+  const pinned = h(doc, 'div', 'fp-pinned fp-home-actions', {}, [startButton, alternative, quick])
+  if (doc.defaultView) watchDrafts(doc.defaultView)
+  // Fetch the lazy UI on the first connected Home visit so the service worker
+  // can keep its hashed assets before the first field capture.
+  if (doc.defaultView?.navigator?.onLine) void import('./quick-capture.ts').catch(() => {})
 
   container.replaceChildren(topbar, body, pinned)
 
@@ -703,11 +730,14 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     }
     waysOff.hidden = live
     // Over a plain http link nothing can scan as you walk, whatever the device: the link is why, as the boot found
-    // (src/main.ts). The desktop app keeps its own words, as it does there.
+    // (src/main.ts). The desktop app keeps its own words, as it does there. A computer is no phone, in a browser or in
+    // the desktop app.
     const insecure = doc.defaultView?.isSecureContext === false && !isDesktopShell()
     offReason.textContent = live ? ''
       : insecure ? HOME_COPY.needsHttps
-      : headsetGuidance(doc) ? 'Live tracking unavailable' : HOME_COPY.noLiveScanning
+      : headsetGuidance(doc) ? 'Live tracking unavailable'
+      : isDesktopShell() || isComputerBrowser(doc) ? HOME_COPY.noLiveHere
+      : HOME_COPY.noLiveScanning
     // A server that can't build rooms from Tripod, Video and Photos says so under Photos.
     const rebuildNote = rows.get('photos')?.querySelector<HTMLElement>('.fp-way-rebuild')
     const photos = rows.get('photos')
@@ -758,7 +788,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     vr.hidden = look.hidden || !state.vrEditor
     if (state.vrEditor) vr.setAttribute('href', state.vrEditor)
     else vr.removeAttribute('href')
-    drawPaused(state.noServer ? 0 : state.tripodKept ?? 0)
+    drawPaused(state.noServer || handlers.picoOptions ? 0 : state.tripodKept ?? 0)
 
     drawRooms(state)
     drawWays(state)

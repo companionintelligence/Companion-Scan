@@ -65,6 +65,10 @@ never loads the 8th Wall engine, and the window's bundle leaves it out.
   (`external_links` in `src-tauri/src/main.rs`). The editor's "Scan a Place" opens the
   start screen, which offers uploads but no live capture. The WebXR scanner entry is
   removed in the app, which has no WebXR.
+- A file downloaded from the editor is saved by the web view. On macOS that needs a download
+  handler, so `src-tauri/src/main.rs` makes the window from its entry in `tauri.conf.json`
+  (`"create": false`), and the file goes to the Downloads folder
+  (`tests/native-config.test.mjs`). No installed app has saved one yet.
 - The app has no first-run screen of its own: the window opens the editor. The scanner
   page that "Scan a Place" opens wires its onboarding before its AR checks, and says the
   desktop app cannot capture. Open **Account** in the editor to set, test or change the Scan server,
@@ -263,9 +267,11 @@ sign-in already serves it (`tests/unit/node/portal_sign_in_view.test.ts`):
    quits. On macOS the system delivers it to the running app.
 4. The app trades the code and its verifier at `POST /authenticate/shell/exchange` for
    a session token, keeps it in the WebView's storage, and sends it as
-   `Authorization: Bearer`, never in a URL. A picture, a download link or a live socket,
-   which cannot send a header, carries a URL token of five minutes instead, for that path
-   or that scan's files alone (`src/shared/url-token.ts`, `tests/unit/node/url_token.test.ts`).
+   `Authorization: Bearer`, never in a URL. The app reads the editor's pictures and
+   downloads with it too (`tests/unit/node/editor_hub_login.test.ts`). A live socket, which
+   cannot send a header, carries a URL token of five minutes instead, for that path alone
+   (`src/shared/url-token.ts`, `tests/unit/node/url_token.test.ts`). So does a file over
+   512 MiB, which the default browser downloads.
 
 The deep-link plugin hands every page the process's last link again, so the app keeps the
 latest codes it was handed and ignores any it has seen: a return that ended one sign-in
@@ -276,10 +282,13 @@ still finishes (`tests/unit/node/shell_sign_in.test.ts`).
 
 CI-Portal redirects only to the Scan server's own `/authenticate/oidc/callback`, so the
 scheme needs no Portal registration. A server with sign-in off needs none of this: the
-editor drops its account control and everything else works. Not verified: a sign-in
-against a real Portal. A copy run straight from the build folder is not registered for
-the scheme (a debug build registers itself for the current user), and on macOS the app
-must be in Applications, or opened once, before the system knows its scheme.
+editor drops its account control and everything else works. On a Companion Hub the Hub's
+own login may still be in front of it, and **Sign in to find it** takes the app through
+([How the apps reach Scan on a Hub](../docs/operations/COMPANION_HUB.md#how-the-apps-reach-scan-on-a-hub)).
+Not verified: a sign-in against a real Portal. A copy run straight from the build folder
+is not registered for the scheme (a debug build registers itself for the current user),
+and on macOS the app must be in Applications, or opened once, before the system knows its
+scheme.
 
 ## Builds and releases
 
@@ -296,16 +305,15 @@ must be in Applications, or opened once, before the system knows its scheme.
   (`signingIdentity "-"`), so on Apple silicon macOS offers **Open** from the right-click
   menu, or **Open Anyway** in Privacy & Security, instead of calling the download damaged.
   Windows SmartScreen warns on first run.
-- The [candidate version](../tests/unit/node/native_release.test.ts) is 0.2.5, written in `tauri.conf.json`, `src-tauri/Cargo.toml`
+- The [candidate version](../tests/unit/node/native_release.test.ts) is 0.2.9, written in `tauri.conf.json`, `src-tauri/Cargo.toml`
   (and `Cargo.lock`) and `package.json`, in step with the Android and iOS apps.
   `node scripts/native/check-versions.mjs` checks all of them.
 
 ### Signing
 
-**Desktop Build** with `sign` on signs from the GitHub environment `desktop-signing`, in two jobs
-that build nothing themselves. Create that environment first, with a required reviewer and `main`
+**Desktop Build** with `sign` on signs from the GitHub environment `desktop-signing`, in isolated signing jobs. Create that environment first, with a required reviewer and `main`
 as its only deployment branch: GitHub creates a missing one on first use, with no protection.
-A platform whose secrets are missing stays unsigned, and its job says which are missing.
+Missing required credentials fail the requested signing job.
 
 - **macOS**: `APPLE_CERTIFICATE` (base64 of a "Developer ID Application" `.p12`) and
   `APPLE_CERTIFICATE_PASSWORD` sign the app, its splat solver included, with the hardened
@@ -326,9 +334,26 @@ A platform whose secrets are missing stays unsigned, and its job says which are 
   `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_SIGNING_ENDPOINT`,
   `AZURE_SIGNING_ACCOUNT` and `AZURE_CERTIFICATE_PROFILE`. The Entra app needs a federated
   credential for this repository's `desktop-signing` environment, and the signer role on the
-  certificate profile. The setup `.exe` and the `.msi` are signed; the program inside them is
-  not.
+  certificate profile. The [workflow](../.github/workflows/desktop-build.yml) signs the editor and
+  NSIS uninstaller first. A separate runner embeds those files with offline WebView2. It disables
+  Tauri's bundle tag patching to preserve the signed bytes. Revisit this if introducing a per-format
+  updater. The final signing job signs the installers. Fresh Windows runners compare installed
+  files with the signed originals, verify signatures, launch the editor and test removal.
+  Unsigned builds rehearse the same packaging and installed file comparisons without credentials.
+  See the [Windows installer regression test](../tests/unit/node/native_release.test.ts).
 - **Linux**: the deb and rpm are not signed.
+
+### Mac App Store
+
+Use the universal application from the build job on a Mac with the distribution identities installed.
+Set `MAS_APP_IDENTITY`, `MAS_INSTALLER_IDENTITY`, `MAS_TEAM_ID` and a fresh `MAS_BUILD` from App Store Connect.
+Run the following from the repository root.
+
+```sh
+bash scripts/native/package-mac-store.sh "Companion Scan Editor.app" distribution.provisionprofile Editor.pkg
+```
+
+The Editor uses outgoing connections for Scan, incoming connections for phone pairing and file access for imports and exports. The local solver inherits its sandbox. Validate the signed package with Apple and test those operations on both architectures before submission. This command creates a local package only. The Developer ID disk image remains a separate distribution.
 
 ## Gates
 

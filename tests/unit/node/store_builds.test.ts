@@ -292,6 +292,31 @@ function dummyApp(dir: string): string {
 const signWithSystemBash = (args: string[], env: NodeJS.ProcessEnv = process.env) =>
   spawnSync('/bin/bash', [script('sign-macos-app.sh'), ...args], { encoding: 'utf8', env })
 
+test('Mac App Store packaging checks both slices before reading any profile', macOnly, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'store-mac-'))
+  try {
+    const app = dummyApp(dir)
+    const profile = join(dir, 'sample.provisionprofile')
+    writeFileSync(profile, '')
+    // Stop before the real keychain or any signing command. This exit means both slices passed.
+    writeFileSync(join(dir, 'security'), '#!/bin/bash\nexit 73\n', { mode: 0o755 })
+    const env = {
+      PATH: dir + ':/usr/bin:/bin:/usr/sbin:/sbin',
+      MAS_APP_IDENTITY: 'fixture', MAS_INSTALLER_IDENTITY: 'fixture', MAS_TEAM_ID: 'fixture', MAS_BUILD: '1',
+    }
+    const binary = join(app, 'Contents/MacOS/Dummy')
+    for (const slices of [['arm64', 'x86_64'], ['arm64'], ['x86_64']]) {
+      execFileSync('/usr/bin/clang', [...slices.flatMap(arch => ['-arch', arch]), '-x', 'c', '-c', '-', '-o', binary],
+        { input: 'int main(void) { return 0; }' })
+      const result = spawnSync('/bin/bash', [script('package-mac-store.sh'), app, profile, join(dir, 'Dummy.pkg')],
+        { encoding: 'utf8', env })
+      assert.equal(result.status, slices.length === 2 ? 73 : 1, slices.join(' + ') + ': ' + result.stderr)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('the macOS signing script runs under /bin/bash: every program in the app is signed, then the app and its disk image', macOnly, () => {
   const dir = mkdtempSync(join(tmpdir(), 'sign-macos-'))
   try {
@@ -416,7 +441,7 @@ test('each store release workflow starts by hand, signs only when asked on main,
   }
 })
 
-test('the Android release checks what Google Play asks, and uploads only a draft to internal testing', () => {
+test('the Android release checks what Google Play asks and uploads only to internal testing, as a draft unless the Release workflow asks for more', () => {
   const wf = workflow('android-release.yml')
   const jobs = jobsOf(wf)
   const build = jobs.build ?? ''
@@ -431,8 +456,11 @@ test('the Android release checks what Google Play asks, and uploads only a draft
   const upload = jobs.upload ?? ''
   assert.match(upload, /^ {4}if: inputs\.upload && inputs\.sign && github\.ref == 'refs\/heads\/main' && needs\.sign\.outputs\.signed == 'true'\n/m)
   assert.match(upload, /^ {4}environment: android-signing\n/m)
-  assert.match(upload, /--track internal --release_status draft /)
-  assert.doesNotMatch(wf, /--track (production|beta|alpha)\b|release_status (completed|inProgress)/, 'never production, never released')
+  assert.match(upload, /--track internal --release_status "\$RELEASE_STATUS" /)
+  assert.ok(upload.includes("\n          RELEASE_STATUS: ${{ inputs.release_status || 'draft' }}\n"), 'a draft when started on its own')
+  assert.match(upload, /\n {12}draft\|completed\) ;;\n {12}\*\) echo "::error::[^\n]*"; exit 1 ;;\n/, 'completed only when release.yml asks, nothing else')
+  assert.match(wf, /\n {6}release_status:\n {8}description: [^\n]+\n {8}required: false\n {8}default: draft\n {8}type: string\n/)
+  assert.doesNotMatch(wf, /--track (production|beta|alpha)\b|release_status (inProgress|halted)|--rollout/, 'never production, never a staged rollout')
 })
 
 test('the iOS release archives unsigned, signs with a profile that fits, and uploads only on request, without altool', () => {

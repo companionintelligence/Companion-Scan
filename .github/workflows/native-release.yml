@@ -15,6 +15,10 @@ name: Native Release
 #                    in the job with keytool, used once and never stored. skip: an unsigned APK, named so.
 #   publish          Make the GitHub pre-release. Off by default.
 #
+# The release's notes are .github/native-release-notes.md, filled by scripts/native/release-notes.mjs, under the
+# version's "What's new" from docs/release/notes/<version>.md when that file is there. release.yml calls this
+# workflow (workflow_call) after its tests. It checks first that the file is written.
+#
 # Release key secrets: ANDROID_KEYSTORE_BASE64 (the keystore file, base64), ANDROID_KEYSTORE_PASSWORD,
 # ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD, secrets of the environment android-signing, which
 # android-release.yml signs from too. Only the android job names that environment, in every run, a dry
@@ -49,6 +53,23 @@ on:
           - keystore
           - throwaway
           - skip
+      publish:
+        description: Publish the GitHub pre-release (off builds everything and publishes nothing)
+        required: false
+        default: false
+        type: boolean
+  # release.yml makes the GitHub Release through this. android_signing takes the same four values.
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag, v and the apps' version (for example v0.2.0)
+        required: true
+        type: string
+      android_signing:
+        description: How to sign the Android APK (auto, keystore, throwaway or skip)
+        required: false
+        default: auto
+        type: string
       publish:
         description: Publish the GitHub pre-release (off builds everything and publishes nothing)
         required: false
@@ -430,8 +451,10 @@ jobs:
             --out out/THIRD-PARTY-NOTICES.txt
           mode="$(node -p "require('./built/notices/android-signing.json').mode")"
           cert="$(node -p "require('./built/notices/android-signing.json').cert")"
+          whats_new=()
+          if [ -f "docs/release/notes/$VERSION.md" ]; then whats_new=(--whats-new "docs/release/notes/$VERSION.md"); fi
           node scripts/native/release-notes.mjs --notes --version "$VERSION" --signing "$mode" --cert "$cert" \
-            --commit "$GITHUB_SHA" --out notes.md
+            --commit "$GITHUB_SHA" "${whats_new[@]}" --out notes.md
           (cd out && sha256sum -- * > SHA256SUMS.txt)
           ls -l out
           cat out/SHA256SUMS.txt

@@ -8,11 +8,12 @@
  * and jobs to editors. Ticket: docs/factory/29-footprint-redesign/0015-share-and-ask-an-ai.md.
  */
 import {
-  downloadFiles, helperLink, jobWatcher, linkMember, linkToken, placeWorld, queueFullWaitMs, roleLink, type DownloadFile, type JobWatch,
-  type PlaceShare,
+  downloadFiles, helperLink, jobWatcher, linkMember, linkToken, modelLeftOut, placeWorld, queueFullWaitMs, roleLink,
+  type DownloadFile, type JobWatch, type PlaceShare,
 } from '../../project/share-model.ts'
-import { downloadFile } from '../../shared/download-file.ts'
+import { isNativeShell } from '../../shared/api-base.ts'
 import type { WorldJob, WorldJobType, WorldProject } from '../../world/types.ts'
+import { loginAsks } from '../server-setting.ts'
 import { openAskPage } from './ask-ai.ts'
 import { backStack, type BackStack } from './back-stack.ts'
 import { fpButton, setButtonBusy } from './button.ts'
@@ -20,6 +21,8 @@ import { fpCode } from './code-plate.ts'
 import { confirmSheet } from './confirm.ts'
 import { copyAndSay } from './copy.ts'
 import { h } from './dom.ts'
+import { downloadFile } from './download-file.ts'
+import { signInCard } from './failure-text.ts'
 import { fpCaution, fpErrorCard } from './notices.ts'
 import type { PageHandle } from './page.ts'
 import { fpList, fpRow } from './row.ts'
@@ -35,6 +38,7 @@ import {
   memoryFailed,
   memoryLine,
   memoryNotConnected,
+  memorySentWithoutModels,
   openInstallLine,
   roleLine,
   SHARE_COPY,
@@ -64,7 +68,12 @@ export interface ShareHost {
   token: string
   /** One request with the page's own credential, never queued. Null when it couldn't be sent. */
   request(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Response | null>
-  /** On a computer, the page that sets up an assistant. A phone shows that itself (./ask-ai.ts). */
+  /** Signs an app in again where a login in front of the server asks for it (`loginAsks`). */
+  signIn(): void
+  /**
+   * The editor's page that sets up an assistant (agents.html), which a browser opens in a tab of its own. The desktop and
+   * phone apps have one window, so there Share shows the in-page one (./ask-ai.ts) over the editor, as Home does.
+   */
   askHref?: string
 }
 
@@ -76,7 +85,7 @@ interface Reads {
   memory: { enabled: boolean, hub: boolean | null } | null
 }
 
-type LinksState = 'reading' | 'ready' | 'refused' | 'unreachable'
+type LinksState = 'reading' | 'ready' | 'refused' | 'unreachable' | 'sign-in'
 
 /** How often a job is asked after. */
 export const JOB_POLL_MS = 1500
@@ -116,9 +125,8 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     if (answer) {
       reads.share = { role: answer.role ?? null, links: answer.links ?? {}, openInstall: answer.openInstall === true }
       links = 'ready'
-    } else {
-      links = response && (response.status === 401 || response.status === 403) ? 'refused' : 'unreachable'
-    }
+    } else if (await loginAsks(response?.status ?? 0)) links = 'sign-in'
+    else links = response && (response.status === 401 || response.status === 403) ? 'refused' : 'unreachable'
   }
   const readWorld = async (): Promise<void> => {
     reads.world = await readJson<WorldProject>(await host.request('GET', `/worlds/${world}`))
@@ -178,16 +186,24 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     openLine,
   )
 
-  const unreachable = fpErrorCard(doc, {
+  /** What stands in the links' place while there are none. */
+  const inTheirPlace = (card: HTMLElement): HTMLElement => {
+    card.hidden = true
+    linkPart.before(card)
+    return card
+  }
+  const unreachable = inTheirPlace(fpErrorCard(doc, {
     message: cantReach(serverName),
     actions: [fpButton(doc, { label: SHARE_COPY.tryAgain, onClick: () => {
       links = 'reading'
       draw()
       read()
     } })],
-  })
-  unreachable.hidden = true
-  linkPart.before(unreachable)
+  }))
+  const signedOut = inTheirPlace(signInCard(doc, () => {
+    sheet.close()
+    host.signIn()
+  }))
 
   const openRoleCode = (link: string): void => {
     const title = SHARE_COPY.roles[role]
@@ -201,11 +217,14 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
   const turnOff = async (key: LinkRole): Promise<void> => {
     const memberId = linkMember(reads.world?.members ?? [], key)
     if (!memberId) return
-    const yes = await confirmSheet(doc, { title: turnOffLinkTitle(key), body: turnOffLinkBody(placeName), action: SHARE_COPY.turnOff, keep: SHARE_COPY.keepOn }, stack)
+    const yes = await confirmSheet(doc, { title: turnOffLinkTitle(key), body: turnOffLinkBody(placeName, key), action: SHARE_COPY.turnOff, keep: SHARE_COPY.keepOn }, stack)
     if (!yes) return
     const response = await host.request('POST', `/worlds/${world}/members/${encodeURIComponent(memberId)}/revoke`)
     if (!response?.ok) {
-      showToast(doc, { message: cantReach(serverName), kind: 'err' })
+      if (await loginAsks(response?.status ?? 0)) {
+        links = 'sign-in'
+        draw()
+      } else showToast(doc, { message: cantReach(serverName), kind: 'err' })
       return
     }
     showToast(doc, { message: turnedOff(SHARE_COPY.roles[key]), kind: 'ok' })
@@ -222,19 +241,31 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     sending = true
     draw()
     const token = linkToken(reads.share, 'editor')
+    // The place is read again once for all the pushes the server refused that key for.
+    let renewed: Promise<string> | null = null
+    const renew = (): Promise<string> => {
+      renewed ??= readLinks().then(() => linkToken(reads.share, 'editor'))
+      return renewed
+    }
     // Every scan's push is queued at once, so the server holds them all as soon as the tap is answered and sends them
     // even if this page is then closed or the phone locked. One read of the job list at a time follows them all.
     const watcher = watchJobs(host)
-    const sent = await Promise.all(scans.map(async (scan) => {
-      const jobId = await queueJob(host, 'memory-push', scan.scanId, token)
-      return jobId !== null && await watcher.watch(jobId)
+    const ended = await Promise.all(scans.map(async (scan) => {
+      const jobId = await queueJob(host, 'memory-push', scan.scanId, token, { renew })
+      return jobId === null ? null : await watcher.ended(jobId)
     }))
     sending = false
     // No button to open Memory: the server knows only Memory's API address (CI_SERVER_URL), not a page to show the scan on.
-    if (sent.every(Boolean)) {
-      showToast(doc, { message: SHARE_COPY.memorySent, kind: 'ok' })
-    } else {
+    const sent = ended.filter((job) => job !== null)
+    // A push records the scan in Memory even when its 3D model stays behind (server/memory_push.ts). The toast says so.
+    const leftOut = ended.map((job, at) => job === null ? null : modelLeftOut(job, scans[at])).filter((why) => why !== null)
+    if (sent.length < ended.length) {
       showToast(doc, { message: memoryFailed(placeName, serverName), kind: 'err' })
+    } else if (leftOut.length > 0) {
+      const why = leftOut.every((each) => each === leftOut[0]) ? leftOut[0]! : 'failed'
+      showToast(doc, { message: memorySentWithoutModels(leftOut.length, ended.length, why, serverName), kind: 'warn' })
+    } else {
+      showToast(doc, { message: SHARE_COPY.memorySent, kind: 'ok' })
     }
     draw()
   }
@@ -261,7 +292,10 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
       helper.id = 'share-helper'
       const ask = fpRow(doc, { title: askTitle(placeName), icon: 'message-circle-question', trailing: { kind: 'chevron' }, onClick: () => {
         sheet.close()
-        if (host.askHref) {
+        // A browser opens agents.html in a tab of its own. The apps have one window: window.open does nothing in the
+        // desktop app and loads the page in the editor's place on Android. So there the Ask page opens over the editor,
+        // which keeps its unsent edits, a solve running on this Mac and the Place it shows.
+        if (host.askHref && !isNativeShell()) {
           doc.defaultView?.open(host.askHref, '_blank', 'noopener')
           return
         }
@@ -277,7 +311,11 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
         const at = reads.world
         if (!at) return
         sheet.close()
-        openDownloads(doc, host, at, links !== 'refused', linkToken(reads.share, 'editor') || host.token, stack)
+        const downloadKey = (): string => linkToken(reads.share, 'editor') || host.token
+        openDownloads(doc, host, at, links !== 'refused', downloadKey(), stack, async () => {
+          await readLinks()
+          return downloadKey()
+        })
       } })
       download.id = 'share-download'
       list.push(download)
@@ -306,8 +344,9 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
 
   const draw = (): void => {
     if (!sheet.open) return
-    linkPart.hidden = links === 'refused' || links === 'unreachable'
+    linkPart.hidden = links !== 'reading' && links !== 'ready'
     unreachable.hidden = links !== 'unreachable'
+    signedOut.hidden = links !== 'sign-in'
     const words = trustLine.querySelector('span')
     if (words) words.textContent = isOwner() ? SHARE_COPY.trust : cantSwitchOff
     openLine.hidden = reads.share?.openInstall !== true
@@ -354,13 +393,32 @@ function watchJobs(host: ShareHost, stopped: () => boolean = () => false): JobWa
   )
 }
 
+/** What a job request is also given: when to leave it and how to get the editor link's key again. */
+interface JobAsk {
+  stopped?: () => boolean
+  /** Reads the place again and gives the editor link's key in force now. */
+  renew?: () => Promise<string>
+}
+
 /** Queues a job. Its id, or null when it wasn't taken or `stopped` said to leave it. */
-async function queueJob(host: ShareHost, type: WorldJobType, scanId: string | null, token: string, stopped: () => boolean = () => false): Promise<string | null> {
+async function queueJob(host: ShareHost, type: WorldJobType, scanId: string | null, token: string, { stopped = () => false, renew }: JobAsk = {}): Promise<string | null> {
   const path = `/worlds/${encodeURIComponent(worldOf(host))}/jobs`
   // The editor link's key: an install with no sign-in asks for one before it sends a scan anywhere.
-  const query = token ? `?token=${encodeURIComponent(token)}` : ''
-  const post = (): Promise<Response | null> => host.request('POST', `${path}${query}`, { type, ...(scanId ? { scanId } : {}) })
-  let response = await post()
+  let key = token
+  let renewed = false
+  const post = (): Promise<Response | null> => host.request('POST', `${path}${key ? `?token=${encodeURIComponent(key)}` : ''}`, { type, ...(scanId ? { scanId } : {}) })
+  // The owner turned that link off while this page was open, perhaps while the job waited for room: the server refuses
+  // the old key. The place is read again and the job asked for once more with the link in force now.
+  const ask = async (): Promise<Response | null> => {
+    const response = await post()
+    if (renewed || !key || response?.status !== 403 || !renew || stopped()) return response
+    renewed = true
+    const current = await renew()
+    if (current === key || stopped()) return response
+    key = current
+    return await post()
+  }
+  let response = await ask()
   // A world with as many jobs waiting as it takes refuses another for now. The job would have waited in that queue, so
   // this waits for room and asks again, until `stopped` says to leave it.
   let wait = await roomWait(response)
@@ -368,16 +426,16 @@ async function queueJob(host: ShareHost, type: WorldJobType, scanId: string | nu
     const ms = wait
     await new Promise((resolve) => setTimeout(resolve, ms))
     if (stopped()) return null
-    response = await post()
+    response = await ask()
     wait = await roomWait(response)
   }
   return (await readJson<WorldJob>(response))?.jobId ?? null
 }
 
 /** Queues a job and waits for it. False when it wasn't taken, failed, was skipped, or `stopped` said to leave it. */
-async function runJob(host: ShareHost, type: WorldJobType, scanId: string | null, token: string, stopped: () => boolean = () => false): Promise<boolean> {
-  const jobId = await queueJob(host, type, scanId, token, stopped)
-  return jobId !== null && await watchJobs(host, stopped).watch(jobId)
+async function runJob(host: ShareHost, type: WorldJobType, scanId: string | null, token: string, ask: JobAsk = {}): Promise<boolean> {
+  const jobId = await queueJob(host, type, scanId, token, ask)
+  return jobId !== null && await watchJobs(host, ask.stopped).watch(jobId)
 }
 
 interface CodeSheet {
@@ -414,7 +472,7 @@ const FILE_WORDS: Readonly<Record<DownloadFile['kind'], { title: string, ext?: s
 }
 
 /** Download (A29b2). The whole place's file is made when it is asked for, so it holds the place as it is now. */
-function openDownloads(doc: Document, host: ShareHost, world: WorldProject, canEdit: boolean, token: string, stack: BackStack): SheetHandle {
+function openDownloads(doc: Document, host: ShareHost, world: WorldProject, canEdit: boolean, token: string, stack: BackStack, renew: () => Promise<string>): SheetHandle {
   const files = downloadFiles(world, host.projectId, host.scanId, canEdit, worldOf(host))
   if (!files.length) {
     return openSheet(doc, { title: SHARE_COPY.download, body: [h(doc, 'p', 'fp-sheet-text', {}, [SHARE_COPY.scanGone])] }, stack)
@@ -423,16 +481,22 @@ function openDownloads(doc: Document, host: ShareHost, world: WorldProject, canE
   const list = h(doc, 'div', 'fp-downloads')
   const sheet = openSheet(doc, { title: SHARE_COPY.download, body: [list] }, stack)
   sheet.element.id = 'share-download-sheet'
+  // The key the files are fetched with. When the server refuses it for a job it is read again, for the files too.
+  let key = token
+  const renewKey = async (): Promise<string> => {
+    key = await renew()
+    return key
+  }
 
   const makePlace = async (): Promise<void> => {
     if (building) return
     building = true
     draw()
-    const made = await runJob(host, 'export-world', null, token, () => !sheet.open)
+    const made = await runJob(host, 'export-world', null, key, { stopped: () => !sheet.open, renew: renewKey })
     building = false
     if (!sheet.open) return
     draw()
-    if (made) await downloadFile(doc, `/worlds/${encodeURIComponent(worldOf(host))}/export.glb`, { token })
+    if (made) await downloadFile(doc, `/worlds/${encodeURIComponent(worldOf(host))}/export.glb`, { token: key })
     else showToast(doc, { message: fileFailed(host.serverName), kind: 'err' })
   }
 
@@ -444,7 +508,7 @@ function openDownloads(doc: Document, host: ShareHost, world: WorldProject, canE
         title: words.title,
         icon: 'download',
         ...(busy ? { trailing: { kind: 'control' as const, element: busyWord(doc, SHARE_COPY.building) } } : {}),
-        onClick: () => { void (file.path === null ? makePlace() : downloadFile(doc, file.path, { token })) },
+        onClick: () => { void (file.path === null ? makePlace() : downloadFile(doc, file.path, { token: key })) },
       })
       row.id = `share-file-${file.kind}`
       if (words.ext) row.querySelector('.fp-row-title')?.append(' ', h(doc, 'span', 'fp-file-ext', {}, [words.ext]))

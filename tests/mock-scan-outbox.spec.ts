@@ -26,7 +26,7 @@ interface StoredRow {
 // These walks were opened online as this user. The camera can finish one offline.
 test.beforeEach(async ({ page }) => {
   await page.route('**/health', route => route.fulfill({ json: { status: 'ok' } }))
-  await page.route('**/authenticate/whoami', route => route.fulfill({ json: { sub: 'walk-owner' } }))
+  await page.route(/\/authenticate\/whoami(?:\?optional=1)?$/, route => route.fulfill({ json: { sub: 'walk-owner' } }))
 })
 
 const BODY = {
@@ -209,7 +209,7 @@ test('a scan kept while the server is away goes by itself once it answers, with 
 
 test('an offline scan survives an account change and reload, and waits for its original owner', async ({ page, context }) => {
   let sub = 'walk-owner'
-  await page.route('**/authenticate/whoami', route => route.fulfill({ json: { sub } }))
+  await page.route(/\/authenticate\/whoami(?:\?optional=1)?$/, route => route.fulfill({ json: { sub } }))
   await page.route('**/health', route => route.fulfill({ json: { status: 'ok' } }))
   const owners: string[] = []
   await page.route('**/upload-scan', route => {

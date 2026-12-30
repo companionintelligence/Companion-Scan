@@ -1,5 +1,5 @@
 import { identityMatrix, transformPoint } from '../world/geo.ts'
-import type { EditPatch, EditPatchCreate, ObjectFacts, Thing, ThingObservation, TransformPatch, Vec3 } from '../world/types.ts'
+import type { EditPatch, EditPatchCreate, ObjectFacts, ObjectFactSources, Thing, ThingObservation, TransformPatch, Vec3 } from '../world/types.ts'
 import { OBJECT_FACT_KEYS } from './object-facts.ts'
 import { applyTagFieldsPatch, type TagFields } from './tag-fields.ts'
 
@@ -20,12 +20,19 @@ export interface ResolvedThingTag {
   notes?: string
   /** A person's description. */
   description?: string
+  /** 'vision' when `description` is the vision model's, kept by a person (EditPatch.descriptionSource). */
+  descriptionSource?: 'vision'
   /**
    * The facts a person set (EditPatch.facts), one value per key: the latest a patch gave it. A later `null` for a key
    * takes the person's value back out (the Revert of the editor's details form), so the key is absent and the object
    * shows its scan's value again. Values only, never `null`: apply it with applyFactsPatch().
    */
   facts?: ObjectFacts
+  /**
+   * The keys of `facts` whose value is the vision model's, kept by a person (EditPatch.factSources): 'vision'. A key of
+   * `facts` not named here is the person's own. Pass it to applyFactsPatch() with `facts`.
+   */
+  factSources?: ObjectFactSources
   /** The person's own fields (EditPatch.fields), as the patches left them: a later `null` removes a key. */
   fields?: TagFields
 }
@@ -63,18 +70,29 @@ function foldTag(resolved: ResolvedThingTag, patch: EditPatch): ResolvedThingTag
     const value = (patch as { [K in typeof field]?: string | null })[field]
     if (value === null) delete next[field]
     else if (typeof value === 'string' && value) next[field] = value
+    // The description's source goes with it: the vision model's when the patch says so, else the person's.
+    if (field === 'description' && (value === null || (typeof value === 'string' && value))) {
+      if (value && patch.descriptionSource === 'vision') next.descriptionSource = 'vision'
+      else delete next.descriptionSource
+    }
   }
   const patchFacts = patch.facts
   if (patchFacts && typeof patchFacts === 'object' && !Array.isArray(patchFacts)) {
     const facts: Record<string, unknown> = { ...(next.facts ?? {}) }
+    const sources: ObjectFactSources = { ...(next.factSources ?? {}) }
     for (const key of OBJECT_FACT_KEYS) {
       if (!Object.prototype.hasOwnProperty.call(patchFacts, key)) continue
       const value = patchFacts[key]
+      if (value === undefined) continue
       if (value === null) delete facts[key]
-      else if (value !== undefined) facts[key] = Array.isArray(value) ? [...value] : value && typeof value === 'object' ? { ...value } : value
+      else facts[key] = Array.isArray(value) ? [...value] : value && typeof value === 'object' ? { ...value } : value
+      if (value !== null && patch.factSources?.[key] === 'vision') sources[key] = 'vision'
+      else delete sources[key]
     }
     if (Object.keys(facts).length > 0) next.facts = facts as ObjectFacts
     else delete next.facts
+    if (Object.keys(sources).length > 0) next.factSources = sources
+    else delete next.factSources
   }
   const patchFields = patch.fields
   if (patchFields && typeof patchFields === 'object' && !Array.isArray(patchFields)) {

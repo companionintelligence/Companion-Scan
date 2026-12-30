@@ -7,6 +7,7 @@
  * The place Home shows is the scanner's selected place: src/main.ts owns it and hands over `selected` and `select`.
  * Everything that reads the network goes through src/project/place-list.ts and src/ui/server-library.ts.
  */
+import { capturePlaceRequest, noteStaticScanSite } from '../../shared/api-base.ts'
 import type { GeoPose, PlaceArea, Project, WorldProject } from '../../world/types.ts'
 import { homeModel, NO_ROOM_ID, placeMarks, suggestedFixes, type HomeModel, type HomeRoom, type WaitingScan } from '../../project/home-model.ts'
 import { FloorReader, floorScans, homeFloors, type FloorScan, type HomeFloors } from '../../project/home-plan.ts'
@@ -15,12 +16,13 @@ import type { RoomTiles } from '../../project/room-plan.ts'
 import { homeThings, thingToCheck, type HomeThing } from '../../project/home-things.ts'
 import type { ServerStages } from '../../shared/server-capabilities.ts'
 import type { PlaceListFailure } from '../../project/frame-sync.ts'
-import { noteServerAnswered, serverAnswered, serverAnsweredAt, serverProblem } from '../../project/server-problem.ts'
+import { missingScanRoute, noteServerAnswered, serverAnswered, serverAnsweredAt, serverProblem, type ServerProblem } from '../../project/server-problem.ts'
 import type { ServerCheck } from '../server-setting.ts'
+import { panelRoomCount } from '../../viewer/home-panel-model.ts'
 import { canDeletePlace, canEditPlace, createPlace, deletePlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, typeWord, UNASSIGNED_PLACE_ID } from '../../project/place-list.ts'
 import { PLACE_NEEDS_CONNECTION, readCreatedPlace } from '../../project/frame-sync.ts'
 import type { ProjectStore } from '../../project/project-store.ts'
-import { type NewRoom, withRoom } from '../../project/new-room.ts'
+import { type NewRoom, waitingRoomsNamedTwice, withRoom } from '../../project/new-room.ts'
 import { putPlaceChange, type PlaceSend } from '../../project/place-write.ts'
 import { headsetBrowser, placeVrEditor, readPlaceScans, readPlaceWorld } from '../server-library.ts'
 import { confirmSheet } from './confirm.ts'
@@ -62,6 +64,8 @@ export interface HomeScreenOptions {
    */
   server(): { online: boolean, addressCanChange: boolean, address: string }
   checkServer(): Promise<ServerCheck>
+  /** Signs in again at that server, as Home's card does. `redirected` is `ServerProblem`'s. */
+  signIn?(redirected?: boolean): void
   /** Whether this phone can scan as you walk. */
   live(): boolean
   /** Whether the server builds rooms from Tripod, Video and Photos. */
@@ -98,10 +102,18 @@ export interface HomeScreenOptions {
    */
   openScan?(projectId: string, scanId: string | null, edit?: boolean, view?: Readonly<Record<string, string>>): void
   /**
+   * Names the open Room page in the address (`/?project=<id>&room=<areaId>`, as the 3D view's Back does) before it goes
+   * to the editor, so the browser's Back comes back to the page.
+   */
+  roomInAddress?(projectId: string, roomId: string): void
+  /**
    * A room whose page opens once Home has read its place: the 3D view's Back, `/?project=<id>&room=<areaId>` (0012), or
    * the room a walk was just saved into (A17).
    */
+  startingWalk?: () => boolean
   roomFirst?: { projectId: string, roomId: string } | null
+  /** A place whose Place settings opens once Home has read it: Back from the editor Place settings opened (0005). */
+  placeSettingsFirst?: { projectId: string } | null
   /** Photos for 3D: whether they are on and the Room page's Turn on, which asks first, for a walk that sent none (A18). */
   photosFor3d?: { on(): boolean, turnOn(): Promise<void> }
   /** What that save has to say, over the page it opens (A17c). Said once, when the place has been read. */
@@ -145,6 +157,7 @@ export interface PlacedFirst {
 export interface HomeScreen {
   /** The phone's store of places, once it is open. */
   setStore(store: ProjectStore): void
+  forgetAccount(): void
   /** Draws Home from what is known. */
   render(): void
   /** Reads the places, the shown place's world, the unsent scans and the ones with no place again, then draws. */
@@ -201,7 +214,11 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   let check: ServerCheck | null = null
   /** Each place's world, once read; null when it couldn't be read. Absent while unread. */
   const worlds = new Map<string, WorldProject | null>()
+  /** The places whose world was asked for last and met a sign-in. */
+  const signedOutOf = new Set<string>()
   let waiting: WaitingScan[] = []
+  /** The rooms the waiting scans bring, as the place list last read them (`options.waitingRooms`). */
+  let owedRooms: readonly NewRoom[] = []
   let olderIds: string[] = []
   let rebuilds: 'yes' | 'no' | 'unknown' = 'unknown'
   let switcher: PlaceSwitcher | null = null
@@ -275,9 +292,21 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     return homeFloors(walks, (walk) => floors.of(walk), things.get(place.projectId)?.things ?? [], reading && !planned.has(place.projectId))
   }
 
+  const problemNow = (): ServerProblem | null => {
+    const server = options.server()
+    return serverProblem({
+      noServer: options.noServer(),
+      failure,
+      check,
+      online: server.online,
+      addressCanChange: server.addressCanChange,
+      lastAnswerAt: serverAnsweredAt(server.address),
+      waiting: waiting.some((scan) => scan.sending) ? 0 : waiting.filter((scan) => scan.waits).length,
+    })
+  }
+
   const state = (): HomeState => {
     const place = options.selected()
-    const server = options.server()
     // With places to open and none chosen, Home asks for one: No rooms yet would be said of a place nobody has.
     const choose = place === null && places.length > 0
     const model = choose ? null : modelOf(place)
@@ -286,16 +315,8 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       model,
       offline,
       noServer: options.noServer(),
-      problem: serverProblem({
-        noServer: options.noServer(),
-        failure,
-        check,
-        online: server.online,
-        addressCanChange: server.addressCanChange,
-        lastAnswerAt: serverAnsweredAt(server.address),
-        waiting: waiting.some((scan) => scan.sending) ? 0 : waiting.filter((scan) => scan.waits).length,
-      }),
-      serverAddress: server.address,
+      problem: problemNow(),
+      serverAddress: options.server().address,
       live: options.live(),
       rebuilds,
       serverName: options.serverName(),
@@ -321,7 +342,10 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       address: place.address?.trim() || null,
       onMap: Boolean(place.georeference || place.geoPose),
       parent,
-      rooms: model.rooms.filter((room) => room.id !== NO_ROOM_ID).length,
+      // The rooms the editor's panel lists, the ones nobody has scanned yet included, as its Place settings counts them.
+      // A room a walk waits on this phone to bring is counted once when another room listed has its name. The walk is
+      // filed in that room when it is sent.
+      rooms: panelRoomCount(place, model, (listed) => waitingRoomsNamedTwice(place, owedRooms, listed)),
       marks: placeMarks(place, world),
       fixes: world ? suggestedFixes(world) : null,
       canEdit: canEditPlace(place),
@@ -337,11 +361,13 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     const rows = inventory?.projectId === place.projectId ? inventory.rows : null
     const model = roomModel({ place, world: world ?? null, roomId, waiting, inventory: rows, filed: filed(place), stages })
     if (!model) return null
+    const signedOut = problemNow()?.kind === 'sign-in' || signedOutOf.has(place.projectId)
     return {
       model,
       placeName: place.name,
       serverName: options.serverName(),
-      offline: offline || world === null,
+      offline: (offline || world === null) && (signedOut ? 'sign-in' : true),
+      canTryAgain: options.server().online,
       thingsLoading,
       canEdit: canEditPlace(place),
       photosOn: options.photosFor3d?.on() ?? false,
@@ -384,6 +410,8 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   const readWorld = async (projectId: string): Promise<void> => {
     const read = await readPlaceWorld(projectId)
     worlds.set(projectId, read.ok ? read.value : null)
+    if (!read.ok && read.problem === 'sign-in') signedOutOf.add(projectId)
+    else signedOutOf.delete(projectId)
   }
 
   const refresh = async (): Promise<void> => {
@@ -397,9 +425,15 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       render()
       return
     }
-    const listing = await listPlaces(store, undefined, options.waitingRooms)
+    // The rooms the places were drawn with, kept for Place settings' count.
+    const readRooms = options.waitingRooms
+    let owed: readonly NewRoom[] = []
+    const listing = await listPlaces(store, undefined, readRooms && (async () => (owed = await readRooms())))
     if (run !== reading) return
+    const previous = options.selected()
+    if (previous && !listing.places.some(place => place.projectId === previous.projectId)) clearAccountView()
     places = listing.places
+    owedRooms = owed
     offline = listing.offline
     failure = listing.failure
     // The card says when the server last answered.
@@ -428,6 +462,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     ])
     if (run !== reading) return
     check = found
+    if (found === 'not-scan' && missingScanRoute(failure?.status) && !server.addressCanChange && serverAnsweredAt(server.address) === null) noteStaticScanSite()
     waiting = unsent
     tripodSpots = kept
     headset = vr
@@ -436,6 +471,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     render()
     readFloors(true)
     openRoomFirst()
+    openPlaceSettingsFirst()
     saySaved()
     sayPlacedFirst()
     // Things in Home (A23): the phone's copy at once, the server's once it answers.
@@ -450,8 +486,25 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     const rooms = state().model?.rooms
     if (!owed || !current || !rooms) return
     roomFirst = null
+    if (options.startingWalk?.()) return
     const room = current.projectId === owed.projectId ? rooms.find((row) => row.id === owed.roomId) : undefined
     if (room) openRoom(room)
+  }
+
+  // Back from the editor that Place settings opened: the page again, once its place has been read. Only in that place.
+  // A touch or key press before that read lands drops it: Scan a room, the switcher or More is the person's own then.
+  let placeSettingsFirst = options.placeSettingsFirst ?? null
+  if (placeSettingsFirst) {
+    const movedOn = (): void => { placeSettingsFirst = null }
+    doc.addEventListener('pointerdown', movedOn, { capture: true, once: true })
+    doc.addEventListener('keydown', movedOn, { capture: true, once: true })
+  }
+  const openPlaceSettingsFirst = (): void => {
+    const owed = placeSettingsFirst
+    const current = options.selected()
+    if (!owed || !current) return
+    placeSettingsFirst = null
+    if (current.projectId === owed.projectId) openSettings()
   }
 
   // The room a walk was saved into has opened by now, so its toast is over the room's page (A17c).
@@ -580,18 +633,20 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
 
   /** Writes a change to the place Home shows. Resolves with the words for the sheet, or null once it is saved. */
   const writePlace = async (change: (place: Project) => Project, retryOnConflict = true): Promise<string | null> => {
+    const current = capturePlaceRequest()
     const place = options.selected()
-    if (!place) return PLACE_SETTINGS_COPY.notSaved
+    if (!place || !current()) return PLACE_SETTINGS_COPY.notSaved
     // Never replay a room removal over a newer version that wasn't in the confirmation.
     const response = retryOnConflict
       ? await putPlaceChange(options.putPlace, place, (base) => withoutAccess(change(base)))
       : await options.putPlace({ ...withoutAccess(change(place)), expectedUpdatedAt: place.updatedAt })
     const saved = response ? await readCreatedPlace(response) : null
-    if (!saved?.ok) return PLACE_SETTINGS_COPY.notSaved
+    if (!current() || !saved?.ok || saved.place.projectId !== place.projectId) return PLACE_SETTINGS_COPY.notSaved
     // The server's record, with what this account may do with it as the list said.
     const next: Project = { ...saved.place, ...(place.access ? { access: place.access } : {}) }
     places = places.map((candidate) => (candidate.projectId === next.projectId ? next : candidate))
     await store?.updateProject({ ...next }).catch(() => undefined)
+    if (!current()) return PLACE_SETTINGS_COPY.notSaved
     if (options.selected()?.projectId === next.projectId) options.select(next)
     render()
     return null
@@ -612,6 +667,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   }
 
   const removePlace = async (): Promise<void> => {
+    const current = capturePlaceRequest()
     const place = options.selected()
     if (!place || deleting || !canDeletePlace(place)) return
     const openedOn = options.server().address
@@ -620,7 +676,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       body: deletePlaceBody(options.serverName()),
       action: PLACE_SETTINGS_COPY.deletePlace,
     })
-    if (!yes || deleting) return
+    if (!yes || deleting || !current()) return
     deleting = true
     render()
     const result = await deletePlace(place.projectId, (method, path) => {
@@ -634,6 +690,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       return !!frame || unsent.some((scan) => scan.projectId === place.projectId)
     })
     deleting = false
+    if (!current()) return
     if (!result.ok) {
       // The server may have newer membership than the last read.
       worlds.delete(place.projectId)
@@ -642,6 +699,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       return
     }
     await store?.forgetProjectMirror(place.projectId).catch(() => undefined)
+    if (!current()) return
     places = places.filter((candidate) => candidate.projectId !== place.projectId)
     worlds.delete(place.projectId)
     if (options.selected()?.projectId === place.projectId) {
@@ -703,13 +761,14 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   }
 
   const addRoom = async (place: Project, room: PlaceArea): Promise<Project | null> => {
+    const current = capturePlaceRequest()
     const response = await putPlaceChange(options.putPlace, place, (base) => withoutAccess(withRoom(base, room))).catch(() => null)
     const saved = response ? await readCreatedPlace(response) : null
-    if (!saved?.ok || !(saved.place.areas ?? []).some((area) => area.areaId === room.areaId)) return null
+    if (!current() || !saved?.ok || saved.place.projectId !== place.projectId || !(saved.place.areas ?? []).some((area) => area.areaId === room.areaId)) return null
     const next: Project = { ...saved.place, ...(place.access ? { access: place.access } : {}) }
     places = places.map((candidate) => (candidate.projectId === next.projectId ? next : candidate))
     await store?.updateProject({ ...next }).catch(() => undefined)
-    return next
+    return current() ? next : null
   }
 
   /** The phone's copy of a place's things, when Home has nothing better (offline, or before the inventory answers). */
@@ -782,8 +841,25 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       await readWorld(place.projectId)
       render()
     }
+    /** The editor from this page. The address names the room first, so the browser's Back opens the page again. */
+    const toEditor = (scanId: string | null, edit?: boolean, view?: Readonly<Record<string, string>>): void => {
+      if (roomId !== null) options.roomInAddress?.(place.projectId, roomId)
+      options.openScan?.(place.projectId, scanId, edit, view)
+    }
     return {
-      lookAround: () => options.openScan?.(place.projectId, lead()),
+      signIn: () => {
+        const problem = problemNow()
+        options.signIn?.(problem?.kind === 'sign-in' && problem.redirected)
+      },
+      // Home's card's Try again (tryServer in src/main.ts) is this refresh too. A page opened while the server was away
+      // never read the server's report or the room's things, so once the room is read they are read as openRoom does.
+      tryAgain: async () => {
+        await refresh()
+        const current = options.selected()
+        if (!roomPage?.open || current?.projectId !== place.projectId || roomView()?.offline !== false) return
+        await readRoomData(current)
+      },
+      lookAround: () => toEditor(lead()),
       share: () => options.share?.(place, lead(), canEditPlace(place)),
       scanAgain: () => {
         const name = roomView()?.model.room.name ?? null
@@ -791,13 +867,13 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
         options.scanAgain?.(name)
       },
       // Line up by hand (A26) comes back to this page: its Cancel and Done name it.
-      lineUp: () => options.openScan?.(place.projectId, lead(), true, { back: 'room' }),
-      openScan: (scanId) => options.openScan?.(place.projectId, scanId),
+      lineUp: () => toEditor(lead(), true, { back: 'room' }),
+      openScan: (scanId) => toEditor(scanId),
       placeIt: (thing) => {
         if (!thing.objectId || !thing.filename) return
-        options.openScan?.(place.projectId, lead(), false, { place: thing.objectId, name: thing.label, from: thing.filename })
+        toEditor(lead(), false, { place: thing.objectId, name: thing.label, from: thing.filename })
       },
-      addThing: () => options.openScan?.(place.projectId, lead(), false, { add: '1' }),
+      addThing: () => toEditor(lead(), false, { add: '1' }),
       download: (scan) => options.download?.(scan.filename),
       deleteScan: async (scan) => {
         // The person asked to delete this specific scan on the server. Catch a stale selection before
@@ -864,7 +940,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
         render()
         return null
       },
-      openMade: () => options.openScan?.(place.projectId, lead()),
+      openMade: () => toEditor(lead()),
       addNote: async (text) => {
         if (!options.post || roomId === null) return notChanged(server())
         const response = await options.post(worldPath('/comments'), { body: text, ...(roomId === NO_ROOM_ID ? {} : { areaId: roomId }) })
@@ -965,7 +1041,27 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     draw()
   }
 
+  const clearAccountView = (): void => {
+    tripodSpots = 0
+    places = []
+    waiting = []
+    owedRooms = []
+    olderIds = []
+    worlds.clear()
+    things.clear()
+    planned.clear()
+    inventory = null
+    roomId = null
+    roomPage?.close()
+    settings?.close()
+    checkSheet?.sheet.close()
+    switcher?.sheet.close()
+    options.select(null)
+    render()
+  }
+
   return {
+    forgetAccount: () => { reading++; clearAccountView() },
     setStore: (next) => { store = next },
     render,
     refresh,

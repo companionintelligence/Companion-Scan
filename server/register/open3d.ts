@@ -1,0 +1,43 @@
+/** Optional CPU worker. No capture paths, images or user-provided command arguments. */
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { isAbsolute, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { readSurfaceFit, type SurfaceFit } from '../../src/world/register-proposal.ts'
+import { REPO_WORKER } from '../subprocess.ts'
+import { runWithDeadline } from '../run_with_deadline.ts'
+import { transformPositions } from './scan_match.ts'
+
+export async function withGeometry<T>(python: string, task: 'align' | 'fuse', signal: AbortSignal | undefined,
+  prepare: (dir: string) => Promise<void>, read: (dir: string) => Promise<T>, workspace = tmpdir()): Promise<T | undefined> {
+  if (!isAbsolute(python) || signal?.aborted) return
+  const dir = await mkdtemp(join(workspace, 'scan-geometry-'))
+  try {
+    await prepare(dir)
+    const script = fileURLToPath(new URL('../../scripts/open3d_geometry.py', import.meta.url))
+    const result = await runWithDeadline(python, {
+      ...REPO_WORKER, args: [script, task], cwd: dir, stdout: 'null', stderr: 'null', clearEnv: true,
+      env: {
+        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH,
+        HOME: dir, TMPDIR: dir, USERPROFILE: dir, TEMP: dir, TMP: dir,
+        OMP_NUM_THREADS: '2', OPENBLAS_NUM_THREADS: '1', PYTHONNOUSERSITE: '1',
+      },
+    }, task === 'align' ? 45000 : 90000, undefined, signal)
+    if (!result.success || signal?.aborted) return
+    return await read(dir)
+  } finally {
+    await rm(dir, { force: true, recursive: true })
+  }
+}
+
+export type RefineSurface = (moving: ArrayLike<number>, reference: ArrayLike<number>, seed: number[]) => Promise<SurfaceFit | undefined>
+
+export function surfaceRefiner(python: string, signal?: AbortSignal): RefineSurface {
+  return async (moving, reference, seed) => {
+    if ([moving, reference].some(x => x.length % 3 || x.length < 1800 || x.length > 750000)) return
+    return withGeometry(python, 'align', signal, async dir => {
+      await writeFile(join(dir, 'moving.f32'), new Uint8Array(transformPositions(moving, seed).buffer))
+      await writeFile(join(dir, 'reference.f32'), new Uint8Array(Float32Array.from(reference).buffer))
+    }, async dir => readSurfaceFit(JSON.parse(await readFile(join(dir, 'result.json'), 'utf8')), seed))
+  }
+}

@@ -30,6 +30,8 @@ name: Server CI
 # <<< ci-local:gated
 on:
   workflow_dispatch:
+  # release.yml runs it as one of the tests a release waits for.
+  workflow_call:
 
 permissions:
   contents: read

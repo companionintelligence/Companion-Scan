@@ -1,6 +1,6 @@
 # Companion Scan documentation
 
-[0.2.5 release guide](release/README.md) · [Location and consent](release/location-behavior.md) · [Review listing fields](release/store-copy.md) · [Video campaign](release/marketing.md)
+[0.2.9 release guide](release/README.md) · [Location and consent](release/location-behavior.md) · [Review listing fields](release/store-copy.md) · [Video campaign](release/marketing.md)
 
 [Project setup](../README.md) · [Current screenshots](images/screens/current/README.md) · [Architecture](architecture.md) · [Release gates](roadmap.md#release-gates)
 
@@ -17,6 +17,8 @@
 | Rehearse a handoff | [Practice on one saved walk](operations/AGENT_MCP.md#rehearse-an-inventory-handoff) | [Separate practice from the proposed instructor pilot](product/SCENE_COACH.md) |
 | Ask ChatGPT across saved scans | [Connect a Companion account](operations/SCAN_LIBRARY.md) | [Check a photo and a reviewed match across two visits](testing/SCAN_LIBRARY.md) |
 | Limit an external assistant to one Place | [Choose a client and grant](operations/AGENT_MCP.md#choose-a-connection) | [Review what spatial tools reveal](operations/SPATIAL_MCP.md) |
+| Document a detail or compare two visits | [Quick capture and private photo handoff](pipelines/field-observations.md) | [Review and revoke a photo link](pipelines/field-observations.md#review-a-return-visit) |
+| Take a room into Pascal Editor | [Review a wall and export an editable copy](pipelines/pascal-editor.md) | [Check the handoff locally](pipelines/pascal-editor.md#replay-and-check-a-handoff) |
 | Share only selected photos | [Prepare an expiring evidence export](operations/SCAN_EVIDENCE.md) | [Verify the client received the right photo](operations/SCAN_EVIDENCE.md#check-the-answers) |
 | Troubleshoot a walk | [Camera or save issues](product/SCAN_A_ROOM.md#check-the-save) · [Ask issues](operations/SCENE_COMPANION.md#if-ask-cannot-answer) | [Check hardware evidence](operations/AR_DEVICE_SUPPORT.md) and [record a repeatable case](change-evidence.md) |
 | Operate a server | [Deploy Scan](operations/DEPLOY.md) | Check [vision requests](operations/HUB_POOL.md), [private workers](operations/SCAN_COMPUTE.md) and [access boundaries](architecture.md#roles--tokens-world_strict_auth) separately |
@@ -98,7 +100,7 @@
 | [operations/PLATFORM_SUPPORT.md](operations/PLATFORM_SUPPORT.md) | What runs on which OS and accelerator, what is untested, and `server/capabilities.ts` — the probe that answers "what can this machine actually do?" for your own box. |
 | [operations/AR_DEVICE_SUPPORT.md](operations/AR_DEVICE_SUPPORT.md) | Which phones have run the live scanner and how we know, and where runtime anchors exist. |
 | [operations/CI.md](operations/CI.md) | What CI runs, and what it deliberately does not. |
-| [operations/COMPANION_HUB.md](operations/COMPANION_HUB.md) | How Scan finds Companion Memory, the vision model and Companion Account sign-in when the Companion Hub installs it. |
+| [operations/COMPANION_HUB.md](operations/COMPANION_HUB.md) | How Scan finds Companion Memory, the vision model and Companion Account sign-in when the Companion Hub installs it, and how the phone, desktop and Quest apps reach it there. |
 | [operations/HUB_POOL.md](operations/HUB_POOL.md) | A self-hosted Scan server using the inference pool of a Companion Hub of your organization: `npm run hub -- connect`. |
 | [operations/GIMBAL_INTEGRATION.md](operations/GIMBAL_INTEGRATION.md) | DJI Osmo Mobile 6 gimbal control over BLE, the `osmo-gimbal` MCP server, and automated grid capture into the ingest pipeline. |
 | [operations/COLMAP_SETUP.md](operations/COLMAP_SETUP.md) | Installing COLMAP for the `colmap-poses` pose solve — including why the supported install lands somewhere `which` cannot see. |

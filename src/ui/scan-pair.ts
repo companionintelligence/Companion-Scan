@@ -1,5 +1,5 @@
 /** Phone side of the one-use invitation shown on the signed-in Scan web app. */
-import { parseServerAddress } from '../shared/api-base.ts'
+import { apiBase, isCapacitorShell, isNativeShell, parseServerAddress } from '../shared/api-base.ts'
 import { checkScanServer, pollDeviceToken, pollScanDeviceToken, portalAddress, requestDeviceCode, SLOW_DOWN_S } from '../shared/portal-device-sign-in.ts'
 import { fetchTransport, portalTransport, type PortalTransport } from '../shared/portal-http.ts'
 import { DEVICE_AUDIENCE_PREFIX, readTokenClaims, revokeRefreshToken, type PortalSession } from '../shared/portal-session.ts'
@@ -26,6 +26,42 @@ export function scannedPairInvite(text: string, server: string, ownOrigin?: stri
   } catch {
     return null
   }
+}
+
+/** What signs an app in at a server besides the Companion Account. */
+export interface OtherSignIns {
+  /** A QR or a code from a signed-in computer. */
+  pair: boolean
+  /** The server's own sign-in, in the browser. */
+  server: boolean
+}
+
+/**
+ * Asks an app's server what else signs in there. None of it brings a sign-in of the app's, not even one it holds
+ * (installShellSession in ../shared/shell-sign-in.ts), so this asks without one too. A Companion Hub's login answers in
+ * the server's place then and sends the app to another page: only the account gets past it. A server with its sign-in
+ * off, or one from before sign-in codes, has no such route. No answer says neither, so both stay, as they do with no
+ * server yet: a QR names its own.
+ */
+export async function otherSignIns(server = apiBase(), timeoutMs = 8000): Promise<OtherSignIns> {
+  if (!isNativeShell() || !server) return { pair: true, server: true }
+  try {
+    const answer = await askPlainly(`${server}/authenticate/pair/status`, timeoutMs)
+    if (answer === 'redirected') return { pair: false, server: false }
+    return { pair: answer.status === 200 && (answer.body as { enabled?: unknown } | null)?.enabled === true, server: true }
+  } catch {
+    return { pair: true, server: true }
+  }
+}
+
+/** A GET with no sign-in and no redirect followed. A phone app sends it itself: its page can't read what a Hub's login says. */
+async function askPlainly(url: string, timeoutMs: number): Promise<{ status: number, body: unknown } | 'redirected'> {
+  if (isCapacitorShell()) {
+    const answer = await portalTransport({ pinned: true, timeoutMs })({ url, method: 'GET' })
+    return answer.status >= 300 && answer.status < 400 ? 'redirected' : answer
+  }
+  const res = await fetch(url, { credentials: 'omit', redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) })
+  return res.type === 'opaqueredirect' ? 'redirected' : { status: res.status, body: await res.json().catch(() => null) }
 }
 
 export type PairResult = 'done' | 'expired' | 'refused' | 'offline' | 'cancelled' | 'storage' | 'busy' | 'denied' | 'portal'

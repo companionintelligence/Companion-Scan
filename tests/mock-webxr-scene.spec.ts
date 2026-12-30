@@ -12,7 +12,8 @@
  * Run: npx playwright test --project=chromium-mock mock-webxr-scene
  */
 import { test, expect, type Page } from '@playwright/test'
-import { AUTO_CAPTURE_KEY, SCAN_DB_NAME } from '../src/shared/storage-keys'
+import { withoutSavedPlaces } from './support/start-scan'
+import { AUTO_CAPTURE_KEY, SCAN_DB_NAME, SCAN_OUTBOX_DB_NAME } from '../src/shared/storage-keys'
 import { OTHER_LABEL, TAG_MENU } from '../src/shared/thing-categories'
 
 type Vec3 = { x: number; y: number; z: number }
@@ -220,21 +221,43 @@ test.describe('WebXR scene mode: Export from the headset panel', () => {
   // The upload is answered here, and a service worker would send it past the route (see mock-export-outcome.spec.ts).
   test.use({ serviceWorkers: 'block' })
 
-  test('a sparse scan is exported without a confirm() the headset cannot show, and the panel says it is sparse (review C3)', async ({ page }) => {
+  async function openRoom(page: Page, outcome: 'saved' | 'offline' | 'sign-in') {
     const dialogs: string[] = []
     page.on('dialog', (dialog) => {
       dialogs.push(`${dialog.type()}: ${dialog.message()}`)
       void dialog.dismiss()
     })
-    let sidecar: {sceneGraph?:{syncAnchor?:{label:string; epoch:number; forward:Vec3; position:Vec3};epoch:number}}={}
-    // Keep this export hermetic. The upload outbox verifies its destination
-    // and owner before attempting the intercepted upload.
-    await page.route('**/health', route => route.fulfill({ json: { status: 'ok' } }))
-    await page.route('**/authenticate/whoami', route => route.fulfill({ json: { sub: 'xr-test' } }))
+    let manualPosts = 0
+    let owner: string | undefined
+    let sidecar: {
+      autoSaved?: boolean
+      sceneGraph?: { syncAnchor?: { label: string; epoch: number; forward: Vec3; position: Vec3 }; epoch: number }
+    } = {}
+    // Keep the account, its empty library, and the outbox's optional
+    // owner check consistent, even when other specs use the same server.
+    await withoutSavedPlaces({ page })
+    await page.route('**/projects/proj-default/world', route => route.fulfill({ status: 404, json: {} }))
+    await page.route('**/worlds/default', route => route.fulfill({ status: 404, json: {} }))
+    await page.route(/\/capabilities(?:\?.*)?$/, route => route.fulfill({ json: { pipelines: [] } }))
+    await page.route('**/authenticate/status', route => route.fulfill({ json: { enabled: true } }))
+    await page.route('**/health', route => outcome === 'offline'
+      ? route.fulfill({ status: 503, json: { status: 'unavailable' } })
+      : route.fulfill({ json: { status: 'ok' } }))
+    await page.route(/\/authenticate\/whoami(?:\?optional=1)?$/, route => route.fulfill({ json: { sub: 'xr-test' } }))
     await page.route('**/upload-scan', async (route) => {
-      const request=route.request()
-      const data=await new Response(new Uint8Array(request.postDataBuffer()!),{headers:{'content-type':request.headers()['content-type']!}}).formData()
-      sidecar=JSON.parse(String(data.get('metadata')))
+      const request = route.request()
+      const data = await new Response(new Uint8Array(request.postDataBuffer()!), {
+        headers: { 'content-type': request.headers()['content-type']! },
+      }).formData()
+      // A concurrent autosave uses this route too. Only the manual upload
+      // proves the panel exported this scan under the expected account.
+      const metadata: typeof sidecar = JSON.parse(String(data.get('metadata')))
+      if (metadata.autoSaved === false) {
+        manualPosts++
+        sidecar = metadata
+        owner = request.headers()['x-scan-owner']
+      }
+      if (outcome === 'sign-in') return route.fulfill({ status: 401, json: { error: 'Sign in' } })
       await route.fulfill({
         status: 200, contentType: 'application/json', body: JSON.stringify({ filename: 'room-scan-headset.glb' }),
       })
@@ -250,6 +273,11 @@ test.describe('WebXR scene mode: Export from the headset panel', () => {
     // The room's couch and table are the scan's first objects, so the panel's Export comes on. Seconds in, the scan is
     // sparse, and the page's own Export would ask "Export anyway?" first: a question nobody in the headset can see.
     await expect.poll(async () => (await panel(page))?.placed ?? false, { timeout: 30_000 }).toBe(true)
+    return { dialogs, upload: () => ({ manualPosts, owner, sidecar }) }
+  }
+
+  test('a sparse scan is exported without a confirm() the headset cannot show, and the panel says it is sparse (review C3)', async ({ page }) => {
+    const { dialogs, upload } = await openRoom(page, 'saved')
     await pressButton(page, 'things')
     await expect.poll(async () => (await panel(page))?.state.walk?.labels ?? [], { timeout: 30_000 }).toEqual(expect.arrayContaining(['sofa', 'table']))
     await pressButton(page, 'back')
@@ -276,6 +304,9 @@ test.describe('WebXR scene mode: Export from the headset panel', () => {
       timeout: 45_000,
       message: 'the export ran, and the line the panel shows says the scan is sparse',
     }).toContain('Exported, but scan quality is low')
+    const { owner, sidecar } = upload()
+    expect(owner).toBe('xr-test')
+    expect(sidecar.autoSaved).toBe(false)
     const anchor=sidecar.sceneGraph?.syncAnchor
     expect(anchor?.label).toBe('Sync point')
     expect(anchor?.epoch).toBe(sidecar.sceneGraph?.epoch)
@@ -284,4 +315,42 @@ test.describe('WebXR scene mode: Export from the headset panel', () => {
     expect(dialogs, 'no dialog was raised').toEqual([])
     expect((await panel(page))!.pressed).toContain('export')
   })
+
+  for (const outcome of ['offline', 'sign-in'] as const) {
+    test(`the panel explains why a manual export is queued (${outcome})`, async ({ page }) => {
+      const { dialogs, upload } = await openRoom(page, outcome)
+      await pressButton(page, 'more')
+      await expect.poll(async () => (await panel(page))?.buttons.find(b => b.action === 'export')?.enabled, { timeout: 30_000 }).toBe(true)
+      await pressButton(page, 'export')
+      const signIn = outcome === 'sign-in'
+      const message = signIn ? 'Saved here · Sign in to send' : 'Saved here · Waiting for network'
+      await expect.poll(async () => (await panel(page))?.state.status, { timeout: 45_000 }).toBe(message)
+      expect((await panel(page))?.pressed).toContain('export')
+      expect(dialogs).toEqual([])
+      expect(upload().manualPosts).toBe(signIn ? 1 : 0)
+      expect(upload().owner).toBe(signIn ? 'xr-test' : undefined)
+      // A status alone cannot prove the model is still on this headset.
+      const held = await page.evaluate(name => new Promise((resolve, reject) => {
+        const open = indexedDB.open(name)
+        open.onerror = () => reject(open.error)
+        open.onsuccess = () => {
+          const db = open.result
+          const tx = db.transaction(['scans', 'bodies'])
+          const scans = tx.objectStore('scans').getAll()
+          const bodies = tx.objectStore('bodies').getAll()
+          tx.onabort = () => reject(tx.error)
+          tx.oncomplete = () => {
+            db.close()
+            const row = scans.result.find(r => r.autoSaved === false)
+            const body = bodies.result.find(b => b.localId === row?.localId)
+            resolve({ state: row?.state, reason: row?.reason, owner: row?.destination?.subject, kept: body?.glb.byteLength > 0 })
+          }
+        }
+      }), SCAN_OUTBOX_DB_NAME)
+      expect(held).toEqual({
+        state: 'queued', owner: 'xr-test', kept: true,
+        reason: signIn ? 'the server wants a sign-in' : 'waiting for a connection',
+      })
+    })
+  }
 })

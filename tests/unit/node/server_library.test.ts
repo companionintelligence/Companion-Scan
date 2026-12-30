@@ -165,6 +165,14 @@ test('a headset walk too short to solve says to scan again and is not offered as
   // Another reason to scan again leaves the model that is there to be seen.
   const poor = shape(walk, [])
   assert.deepEqual([poor.hasModel, poor.verdict.label], [true, 'Scan again'])
+  // A solve that ran and wrote no file, as one COLMAP judges degenerate with nothing to build from, has none to show either.
+  const empty = { ...skipped, artifacts: [{ type: 'colmap-poses', label: 'x', metadata: { degenerate: true } }], result: 'COLMAP registered 0 image(s), 0 point(s).' }
+  assert.deepEqual([shape(walk, [empty]).hasModel, shape(walk, [empty]).verdict.label], [false, 'Scan again'])
+  // A server without COLMAP skips every solve. The walk has no model but walking it again would not give it one.
+  const noColmap = { ...skipped, artifacts: [{ type: 'colmap-poses-skip', label: 'x', metadata: { skippedReason: 'COLMAP was not found on PATH' } }] }
+  const waiting = shape({ ...walk, status: 'processing' }, [noColmap])
+  assert.equal(waiting.hasModel, false)
+  assert.notEqual(waiting.verdict.detail, 'COLMAP was not found on PATH')
 })
 
 test('scans: newest first, only this Place from a shared world, and no model is offered where there is none', () => {

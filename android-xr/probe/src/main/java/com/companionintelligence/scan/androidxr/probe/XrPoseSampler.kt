@@ -74,7 +74,7 @@ class XrPoseSampler(
         val session = (created as? SessionCreateSuccess)?.session
             ?: return Outcome(describe(created), null, false)
         val configured = try {
-            withContext(Dispatchers.IO) { session.configure(Config(deviceTracking = DeviceTrackingMode.SPATIAL)) }
+            withContext(Dispatchers.IO) { session.configure(Config.Builder().setDeviceTracking(DeviceTrackingMode.SPATIAL).build()) }
         } catch (e: SecurityException) {
             return Outcome(describe(created), "SecurityException: ${e.message}", false)
         } catch (e: UnsupportedOperationException) {

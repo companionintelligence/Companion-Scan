@@ -59,7 +59,7 @@ internal class IdentifyFlow(private val headset: Headset, private val consent: S
         // The box editor picks a box to change it, not to ask about it.
         if (headset.page == ControlPanel.Page.EDIT || objects.named(objectId) != null) return
         val owner = headset.walkOwner() ?: return
-        if (consent.isGranted(owner.server, owner.account)) return begin(owner, objectId, kind)
+        if (consent.isGranted(owner.server, owner.consentAccount)) return begin(owner, objectId, kind)
         if (declined) return
         asking?.let { objects.forget(it.objectId) }
         asking = Ask(owner, objectId, kind, asking?.from ?: headset.page)
@@ -77,7 +77,7 @@ internal class IdentifyFlow(private val headset: Headset, private val consent: S
             objects.forget(ask.objectId)
             return true
         }
-        consent.grant(ask.owner.server, ask.owner.account)
+        consent.grant(ask.owner.server, ask.owner.consentAccount)
         // The wearer is still at the menu, hands up, so this first picture has longer.
         begin(ask.owner, ask.objectId, ask.kind, PinchIdentify.CONSENT_CROP_WAIT_NS)
         return true
@@ -132,7 +132,7 @@ internal class IdentifyFlow(private val headset: Headset, private val consent: S
             is CropResult.Refused -> return objects.refused(ticket, result.reason)
         }
         // The walk's server, its sign-in and the yes are checked again as the picture goes: any may have changed.
-        if (headset.walkOwner() != owner || !consent.isGranted(owner.server, owner.account)) {
+        if (headset.walkOwner() != owner || !consent.isGranted(owner.server, owner.consentAccount)) {
             objects.failed(ticket, "The walk's server changed, so nothing was sent.")
             return
         }

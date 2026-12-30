@@ -15,6 +15,7 @@ import { KEYFRAME_FILE_RE } from '../wp-a-keyframes.ts'
 import { retainedFrameTags } from '../../src/shared/quest-frame-tags.ts'
 import sharp from 'sharp'
 import { frameIdOf } from '../../src/world/frame-generations.ts'
+import { aboutScanName } from '../../src/world/scan-name.ts'
 import type { ScaleKind } from '../../src/world/scale-mode.ts'
 import type { FloorPlanFile, FloorPlanUnits, PlaceArea, Project, ScanManifest, WorldProject } from '../../src/world/types.ts'
 import { redactForAssist } from '../assist/assist_redaction.ts'
@@ -30,7 +31,7 @@ import { photoSessionMatches } from '../photo_session.ts'
 import { receiptReader } from './capture_diagnostics.ts'
 import { readPhotoCandidates } from './spatial_candidates.ts'
 import { oneLine } from './answer_contract.ts'
-import { brightenFrame, type ColorSwatch, dominantColors, type FloorOutlines, type ScanInput } from './place_facts.ts'
+import { brightenFrame, type ColorSwatch, dominantColors, type FloorOutlines, scanLabel, scansNamed, type ScanInput } from './place_facts.ts'
 import type { ModelLink, PlacePhoto, PlaceSource, StoredModel } from './mcp_server.ts'
 
 export interface FilePlaceSourceDeps {
@@ -111,6 +112,12 @@ async function readJson(file: string): Promise<unknown> {
   } catch {
     return null
   }
+}
+
+/** A Place's Areas from the registry as it lies, its names read as text, as loadProjects (server/main.ts) serves them. */
+function areasIn(registered: readonly Project[], projectId: string): PlaceArea[] {
+  const project = registered.find((place) => place?.projectId === projectId)
+  return project ? withDerivedAreas(withTextNames(project)).areas ?? [] : []
 }
 
 function baseOf(filename: string): string {
@@ -235,6 +242,8 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
   async function scanInputs(world: WorldProject): Promise<ScanInput[]> {
     const inputs: ScanInput[] = []
     const current = world.projectId ? registration(world.projectId, await places()) : null
+    // A scan with no name of its own is named after its room in every answer (scanLabel).
+    const areas = world.projectId ? areasIn(await places(), world.projectId) : []
     registrations.set(placeKey(world), JSON.stringify(current))
     for (const scan of world.scans) {
       if (typeof scan?.filename !== 'string' || /[\\/]/.test(scan.filename) || scan.filename.startsWith('.')) continue
@@ -268,6 +277,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
         ...(photoTags.length ? { photoTags } : {}),
         ...(session && photoTags.length >= 3 ? { loadPhotoCandidates: () => readPhotoCandidates(session, scan, fields) } : {}),
         ...(scaleKind ? { scaleKind } : {}),
+        nameAbout: aboutScanName(scan, world.editPatches, areas),
       }
       retainedFiles.set(input, { files, floor: floor.revision, poses: poses.revision })
       inputs.push(input)
@@ -363,7 +373,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
   async function framesFor(world: WorldProject, scanId?: string) {
     const own = await scanInputsCached(world)
     const candidates = scanId
-      ? own.filter(({ scan }) => scan.scanId === scanId || scan.filename === scanId || scan.name === scanId)
+      ? scansNamed(own, scanId)
       : [...own].sort((a, b) => (b.scan.capturedAt ?? '').localeCompare(a.scan.capturedAt ?? ''))
     for (const input of candidates) {
       const {scan, meta} = input
@@ -371,7 +381,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
       const files = retainedFiles.get(input)?.files
       if (!files?.length) continue
       const dir = await evidenceDir(scan, meta)
-      if (dir) return { input, scanId: scan.scanId, name: oneLine(scan.name || scan.filename), dir, files }
+      if (dir) return { input, scanId: scan.scanId, name: scanLabel(input), dir, files }
     }
     return null
   }
@@ -395,9 +405,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
         // The answer is refused anyway: redaction needs the same registry.
         return []
       }
-      const project = registered.find((place) => place?.projectId === world.projectId)
-      // The registry as it lies, so its names are read as text here, as loadProjects (server/main.ts) serves them.
-      return project ? withDerivedAreas(withTextNames(project)).areas ?? [] : []
+      return areasIn(registered, world.projectId)
     },
 
     scans(world) {
@@ -486,7 +494,8 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
       // hold where a scan was taken, values, descriptions and crops.
       const base = `/api/mcp/models/${encodeURIComponent(world.shareSlug)}`
       const models = await scanModels(world)
-      const links: ModelLink[] = models.map(({ scan }) => ({ label: oneLine(scan.name || scan.filename), path: `${base}/scans/${encodeURIComponent(scan.filename)}`, format: 'scan-glb' }))
+      const inputs = new Map((await scanInputsCached(world)).map((input) => [input.scan.scanId, input]))
+      const links: ModelLink[] = models.map(({ scan }) => ({ label: scanLabel(inputs.get(scan.scanId) ?? { scan }), path: `${base}/scans/${encodeURIComponent(scan.filename)}`, format: 'scan-glb' }))
       if (models.some(({ scan }) => scanTakesPartInThingMatching(scan))) links.unshift({ label: `${oneLine(world.name)} (whole Place)`, path: `${base}/place.glb`, format: 'world-glb' })
       return links
     },

@@ -74,7 +74,7 @@ export function viewHint(guide: PhotoGuide, headset: boolean): string | null {
   switch (guide.next) {
     case 'surface': return guide.framingHint ?? 'Check the room edges from another angle.'
     case 'down': return guide.count.down
-      ? 'From another spot, tilt down at the floor edge.'
+      ? 'If clear, move to one side. Stop and look down at the same floor edge.'
       : 'Tilt down. Include the floor beside furniture.'
     case 'up': return guide.count.up
       ? 'From another spot, trace another ceiling edge.'

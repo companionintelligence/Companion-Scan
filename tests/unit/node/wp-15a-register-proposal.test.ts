@@ -270,6 +270,20 @@ test('registerApplyState: applied wins over stale, because applying is what move
   assert.equal(findAppliedRegisterPatch([appliedPatch()], 'job-1')?.patchId, 'patch-1')
 })
 
+test('registerApplyState: a patch Undo last save took back is undone. Apply writes nothing, as the server takes one per job', async () => {
+  const undo: EditPatch = {
+    patchId: 'patch-undo', worldId: 'world-project-1', scanId: 'scan-b', targetId: appliedPatch().targetId, scope: 'scan',
+    transform: { matrix: MOVING_PLACEMENT }, revertsPatchId: 'patch-1', createdAt: '2026-11-16T10:06:00.000Z',
+  }
+  // Back where the check found it: it would read as ready but for the patch the job already spent.
+  assert.equal(registerApplyState(makeResult(), 'job-1', scans(), [appliedPatch(), undo]), 'undone')
+  assert.equal(registerApplyState(makeResult(), 'job-1', scans(), [appliedPatch(), { ...undo, revertsPatchId: 'patch-9' }]), 'applied', 'an undo of another patch')
+  const posts: RegisterPatchBody[] = []
+  const deps = { scans: () => scans(), patches: () => [appliedPatch(), undo], post: async (body: RegisterPatchBody) => { posts.push(body) } }
+  assert.equal(await applyRegistrationProposal(makeResult(), 'job-1', deps), 'already-applied')
+  assert.equal(posts.length, 0)
+})
+
 test('patches written before provenance existed read as they always did, and none of them is an application', () => {
   const legacy: EditPatch[] = [
     // The Edit gizmo's scan patch, the shape every world file on disk has.
@@ -414,4 +428,16 @@ test('describeRegisterResult: no figure is printed that does not exist', () => {
   const sparse = makeResult(proposed({ boundedCorrection: null, details: undefined as never }))
   assert.doesNotMatch(describeRegisterResult(sparse).headline, /NaN|undefined/)
   assert.equal(describeRegisterResult(sparse).headline, 'Proposed move')
+})
+
+test('the editor distinguishes two agreeing height slices from whole-room overlap', () => {
+  const partial = proposed()
+  partial.details.heightBands = {
+    originalReason: 'ambiguous', originalScore: 0, originalObservability: .15,
+    originalReachM: 1.4, scores: [.86, .9], disagreementM: .02,
+  }
+  const { lines } = describeRegisterResult(makeResult(partial))
+  assert.match(lines.join(' '), /full room was unclear.*91% overlaps in the weaker section/)
+  assert.doesNotMatch(lines.join(' '), /smaller scan lines up/)
+  assert.equal(lines.at(-1), 'Nothing moves until you apply it.')
 })
