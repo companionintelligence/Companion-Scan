@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.graphics.*
 import android.net.Uri
 import android.os.Bundle
+import android.text.Html
+import android.text.method.LinkMovementMethod
 import android.view.*
 import android.widget.*
 import androidx.activity.ComponentActivity
@@ -132,6 +134,14 @@ class ScanActivity : ComponentActivity() {
             else -> "Private library on XREAL. Choose live upload or send later."
         }
         hero.put(label(status,18,SOFT),16)
+        hero.put(label("",18,SOFT).apply {
+            text = Html.fromHtml(
+                """This application runs on <a href="https://play.google.com/store/apps/details?id=com.google.ar.core">Google Play Services for AR (ARCore)</a>, which is provided by Google and governed by the <a href="https://policies.google.com/privacy">Google Privacy Policy</a>. The <a href="https://policies.google.com/terms">Google Terms of Service</a> apply.""",
+                Html.FROM_HTML_MODE_LEGACY
+            )
+            setLinkTextColor(MINT)
+            movementMethod = LinkMovementMethod.getInstance()
+        },18)
         val library = box()
         library.put(label(if (token.isBlank()) "On this device" else "My walks on XREAL",22,MINT,true).apply { isAccessibilityHeading = true })
         content.put(columns(hero, library), if (message.isBlank()) 0 else 16)
@@ -502,6 +512,27 @@ class ScanActivity : ComponentActivity() {
                 }
             }), 12)
         content.put(label("Sign out to hide private walks. Reconnect the same account and server to see them again.",18,SOFT),16)
+        content.put(setting("About", label("Home Space"), action("Third-party notices") {
+            if (busy || revision != ticket) return@action
+            val body = label("Opening notices…", 18, MILK).apply { setTextIsSelectable(true) }
+            val scroll = ScrollView(this@ScanActivity).apply {
+                setBackgroundColor(INK)
+                setPadding(dp(20), dp(16), dp(20), dp(16))
+                addView(body)
+            }
+            val dialog = AlertDialog.Builder(this@ScanActivity).setTitle("Third-party notices")
+                .setView(scroll).setPositiveButton("Done", null).show()
+            lifecycleScope.launch {
+                val text = withContext(Dispatchers.IO) {
+                    try {
+                        assets.open("THIRD-PARTY-NOTICES.txt").bufferedReader().use { it.readText() }
+                    } catch (_: java.io.IOException) {
+                        "Could not open the notices in this build."
+                    }
+                }
+                if (ticket == revision && dialog.isShowing) body.text = text
+            }
+        }), 16)
         if (scannedHost != null && inviteCode != null) {
             host.setText(scannedHost)
             connect(scannedHost, inviteCode)

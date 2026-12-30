@@ -96,12 +96,23 @@ jobs:
       # The probe's own tests (the boot-clock stamp, the Jetpack XR pose conversion against the poseToMatrix
       # fixture, the tracking gate, the recording's shape). The quest-shared files they build on are tested in
       # the Quest app's job, where they live.
+      - name: Check the Home Space release dependency lock and notices
+        working-directory: android-xr
+        run: |
+          git ls-files --error-unmatch scanner/gradle.lockfile > /dev/null
+          ./gradlew :scanner:dependencies --configuration releaseRuntimeClasspath --write-locks --no-daemon
+          git diff --exit-code -- scanner/gradle.lockfile
       - name: Probe and scanner unit tests
         working-directory: android-xr
         run: ./gradlew :probe:testDebugUnitTest :scanner:testDebugUnitTest --no-daemon
       - name: Build both Android XR debug APKs
         working-directory: android-xr
         run: ./gradlew :probe:assembleDebug :scanner:assembleDebug --no-daemon
+      - name: Check the notices packaged in Home Space
+        working-directory: android-xr
+        run: |
+          unzip -p scanner/build/outputs/apk/debug/scanner-debug.apk assets/THIRD-PARTY-NOTICES.txt > "$RUNNER_TEMP/aura-notices.txt"
+          AURA_NOTICES_FILE="$RUNNER_TEMP/aura-notices.txt" node --test ../tests/unit/node/aura_notices.test.ts
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:

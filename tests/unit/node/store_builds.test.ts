@@ -292,6 +292,31 @@ function dummyApp(dir: string): string {
 const signWithSystemBash = (args: string[], env: NodeJS.ProcessEnv = process.env) =>
   spawnSync('/bin/bash', [script('sign-macos-app.sh'), ...args], { encoding: 'utf8', env })
 
+test('Mac App Store packaging checks both slices before reading any profile', macOnly, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'store-mac-'))
+  try {
+    const app = dummyApp(dir)
+    const profile = join(dir, 'sample.provisionprofile')
+    writeFileSync(profile, '')
+    // Stop before the real keychain or any signing command. This exit means both slices passed.
+    writeFileSync(join(dir, 'security'), '#!/bin/bash\nexit 73\n', { mode: 0o755 })
+    const env = {
+      PATH: dir + ':/usr/bin:/bin:/usr/sbin:/sbin',
+      MAS_APP_IDENTITY: 'fixture', MAS_INSTALLER_IDENTITY: 'fixture', MAS_TEAM_ID: 'fixture', MAS_BUILD: '1',
+    }
+    const binary = join(app, 'Contents/MacOS/Dummy')
+    for (const slices of [['arm64', 'x86_64'], ['arm64'], ['x86_64']]) {
+      execFileSync('/usr/bin/clang', [...slices.flatMap(arch => ['-arch', arch]), '-x', 'c', '-c', '-', '-o', binary],
+        { input: 'int main(void) { return 0; }' })
+      const result = spawnSync('/bin/bash', [script('package-mac-store.sh'), app, profile, join(dir, 'Dummy.pkg')],
+        { encoding: 'utf8', env })
+      assert.equal(result.status, slices.length === 2 ? 73 : 1, slices.join(' + ') + ': ' + result.stderr)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('the macOS signing script runs under /bin/bash: every program in the app is signed, then the app and its disk image', macOnly, () => {
   const dir = mkdtempSync(join(tmpdir(), 'sign-macos-'))
   try {
