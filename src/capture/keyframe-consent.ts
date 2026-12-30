@@ -14,7 +14,8 @@
  *     export, the calibration, the editor and every other feature work the same with consent `unset` or
  *     `withdrawn`. Nothing in the app reads this to unlock or lock anything else (docs/operations/PRIVACY.md).
  *   - Default-on is conditional. A scan streams on its own only when consent is `granted`.
- *     Otherwise nothing starts. A person can still tap Stream, and that tap asks first.
+ *     Otherwise nothing starts. A walk on a device with no answer for the server in use asks, once for that server
+ *     and those words; after Not now it is the person's tap that asks.
  *   - Stopping never needs consent. The tap that stops a stream, and withdrawal, always work.
  *   - Consent is per device and per browser profile (localStorage, `KEYFRAME_CONSENT_KEY`), and is for the words
  *     it was given for and the Scan server it was given for: the dialog names the server, so a yes to one is not a yes to
@@ -40,7 +41,7 @@
  * Pure of the DOM, so the state machine and the copy are tested without a browser. The words are here, in one
  * place, so the dialog, the panel row and docs/operations/PRIVACY.md cannot drift apart.
  */
-import { KEYFRAME_CONSENT_KEY, KEYFRAME_SESSIONS_KEY } from '../shared/storage-keys.ts'
+import { KEYFRAME_ASKED_KEY, KEYFRAME_CONSENT_KEY, KEYFRAME_SESSIONS_KEY } from '../shared/storage-keys.ts'
 import { SESSION_ID_RE } from '../shared/session-id.ts'
 import { apiBase, apiUrl } from '../shared/api-base.ts'
 import { DROP_QUEUED_KEYFRAMES_MESSAGE, dropQueuedKeyframeUploads } from '../shared/offline-queue.ts'
@@ -214,6 +215,8 @@ export class KeyframeConsent {
   private record: KeyframeConsentRecord | null
   /** The state listeners were last told, so that a change of server, which changes no record, is still announced once. */
   private told: KeyframeConsentState
+  /** The same as KEYFRAME_ASKED_KEY, for a device whose storage is blocked. */
+  private askedHere: string | null = null
   private readonly listeners = new Set<Listener>()
 
   constructor(opts: KeyframeConsentOptions = {}) {
@@ -276,6 +279,35 @@ export class KeyframeConsent {
   /** Records a no. A device that cannot store it still stops: the answer holds for this page. */
   withdraw(): void {
     this.set('withdrawn')
+  }
+
+  /** What a walk that asked is remembered by: the words it asked with and the server it asked for. */
+  private askedMark(): string {
+    return `${this.copyVersion}|${this.server()}`
+  }
+
+  /**
+   * Whether a walk may ask by itself: no answer for the server in use, and no walk was told Not now for it. A withdrawal
+   * is an answer.
+   */
+  get mayAskAtStart(): boolean {
+    if (this.state !== 'unset') return false
+    if (this.askedHere === this.askedMark()) return false
+    try {
+      return this.storage?.getItem(KEYFRAME_ASKED_KEY) !== this.askedMark()
+    } catch {
+      return true
+    }
+  }
+
+  /** A walk asked and was not told yes. Not an answer: nothing else reads it. */
+  noteNotNow(): void {
+    this.askedHere = this.askedMark()
+    try {
+      this.storage?.setItem(KEYFRAME_ASKED_KEY, this.askedHere)
+    } catch {
+      // Held for this page only: the next one asks again.
+    }
   }
 
   /**
