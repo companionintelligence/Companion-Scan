@@ -44,6 +44,9 @@ class AuraServer internal constructor(
             ?: error("Sign in again to verify your account.")
     }
 
+    /** Queued checks use the same immutable origin and credential that registered the scan. */
+    internal fun reconstructionStatus(scanId: String) = AuraSolve(origin, token, connect).summary(scanId)
+
     /** Choices are catalog values, never endpoints or user-entered routing hints. */
     internal fun models(): List<String> {
         check(token.isNotEmpty()) { "Sign in to choose a model." }
@@ -292,10 +295,16 @@ class AuraServer internal constructor(
         }
     }
 
-    private fun open(take: Take, guard: Guard? = null, existingOnly: Boolean = false): Receipt {
+    private fun open(take: Take, guard: Guard? = null, forWithdrawal: Boolean = false): Receipt {
         val file = File(take.directory, RECEIPT)
         val saved = if (file.exists()) readReceipt(file) else null
-        check(saved != null || !existingOnly) { "No pending server copy." }
+        if (forWithdrawal) {
+            check(saved != null) { "No pending server copy." }
+            // A crash may leave a partial line or JPEG after the last offered frame.
+            // Only the pinned prefix could have reached this session. Legacy receipts
+            // have no prefix count and must still verify the entire original walk.
+            take.read(saved["offered"]?.jsonPrimitive?.int)
+        }
         val owner = account(guard)
         WalkStore.checkDestination(take.directory, origin, owner)
         val record = saved ?: request("/sessions", "{}".toByteArray(), guard = guard).also { checkOwner(it, owner) }
@@ -307,8 +316,7 @@ class AuraServer internal constructor(
     /** Explicit withdrawal only. Never request withScans. A concurrent finalize is protected
      * by the server's session lock and its refusal to delete a registered scan source. */
     fun withdraw(directory: File) = synchronized(transferLock) {
-        val take = Take(directory).apply { read() }
-        val session = open(take, existingOnly = true)
+        val session = open(Take(directory), forWithdrawal = true)
         check(hasPendingUpload(directory)) { "Already saved. Manage this scan in the editor." }
         try {
             check(!session.state().settled()) { "Already finalized. Manage this scan in the editor." }

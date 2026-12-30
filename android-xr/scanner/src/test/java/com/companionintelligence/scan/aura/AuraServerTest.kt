@@ -319,4 +319,39 @@ class AuraServerTest {
         assertEquals("aura-123", api.client(token = "fresh").save(dir))
         assertEquals(1, api.created)
     }
+
+    @Test fun withdrawalChecksOnlyTheReceiptPrefixWhenTheNextLocalWriteWasInterrupted() {
+        for (tornLine in listOf(true, false)) {
+            val dir = take(3, owner = "alice")
+            val api = Server().apply { owner = "alice" }
+            val client = api.client(token = "original")
+            client.live(dir).send(2)
+            val journal = File(dir, "keyframes.jsonl")
+            if (tornLine) journal.writeText(journal.readText().dropLast(8))
+            else check(File(dir, "kf-00002.jpg").delete())
+            val contents = journal.readText()
+            assertTrue(AuraServer.hasPendingUpload(dir))
+            assertThrows(IllegalArgumentException::class.java) { client.save(dir) }
+            client.withdraw(dir)
+            assertEquals(1, api.deletes)
+            assertFalse(AuraServer.hasPendingUpload(dir))
+            assertEquals(contents, journal.readText())
+            assertTrue(File(dir, "kf-00001.jpg").exists())
+        }
+    }
+
+    @Test fun withdrawalRefusesChangedPinnedPhotoAndRemoteExtrasEvenWithAnInterruptedTail() {
+        val dir = take(2)
+        val api = Server()
+        val client = api.client()
+        client.live(dir).send(2)
+        File(dir,"keyframes.jsonl").appendText("{")
+        api.frames.add(2)
+        assertThrows(IllegalStateException::class.java) { client.withdraw(dir) }
+        api.frames.removeAt(2)
+        File(dir,"kf-00001.jpg").writeText("other")
+        assertThrows(IllegalStateException::class.java) { client.withdraw(dir) }
+        assertEquals(0, api.deletes)
+        assertTrue(AuraServer.hasPendingUpload(dir))
+    }
 }

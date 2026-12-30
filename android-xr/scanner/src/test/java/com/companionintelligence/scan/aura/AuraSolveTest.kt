@@ -60,4 +60,39 @@ class AuraSolveTest {
         assertTrue(read("not json").contains("unavailable"))
         assertThrows(IllegalArgumentException::class.java) { AuraSolve("http://remote.invalid","fixture") }
     }
+
+    @Test fun delayedRefreshKeepsTheUploadingServersCredential() {
+        val requests = mutableListOf<Pair<String, String?>>()
+        fun server(host: String, credential: String) = AuraServer(host, credential) { url ->
+            object : HttpURLConnection(url) {
+                override fun usingProxy() = false
+                override fun connect() {}
+                override fun disconnect() {}
+                override fun getResponseCode(): Int {
+                    requests.add(url.toString() to getRequestProperty("Authorization"))
+                    return 200
+                }
+                override fun getInputStream() = "[]".byteInputStream()
+            }
+        }
+        var active = server("https://first.test", "first")
+        val delayed = active::reconstructionStatus
+        active = server("https://second.test", "second")
+        delayed("scan-a")
+        active.reconstructionStatus("scan-b")
+        assertEquals(listOf(
+            "https://first.test/worlds/default/jobs" to "Bearer first",
+            "https://second.test/worlds/default/jobs" to "Bearer second",
+        ), requests)
+    }
+
+    @Test fun cancelledStatusCheckDoesNotOpenAConnection() {
+        val client = AuraServer("https://scan.test", "fixture") { error("unexpected network") }
+        Thread.currentThread().interrupt()
+        try {
+            assertThrows(InterruptedException::class.java) { client.reconstructionStatus("scan-a") }
+        } finally {
+            Thread.interrupted()
+        }
+    }
 }

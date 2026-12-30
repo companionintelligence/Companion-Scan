@@ -28,6 +28,7 @@ class ScanActivity : ComponentActivity() {
     private var qr: AuraQr? = null
     private var pendingQr: (() -> Unit)? = null
     private var settingsJob: Job? = null
+    private var statusJob: Job? = null
     private val cameraGrant = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         val action = pendingQr
         pendingQr = null
@@ -64,13 +65,20 @@ class ScanActivity : ComponentActivity() {
     override fun onStop() {
         pendingStart = false
         settingsJob?.cancel()
+        statusJob?.cancel()
         if (qr != null) onBack()
         stopWalk()
         super.onStop()
     }
 
-    private fun page(title: String, back: (() -> Unit)? = null): LinearLayout = with(ui) {
+    private fun advancePage() {
+        statusJob?.cancel()
+        statusJob = null
         revision++
+    }
+
+    private fun page(title: String, back: (() -> Unit)? = null): LinearLayout = with(ui) {
+        advancePage()
         onBack = back ?: { finish() }
         val root = box()
         val heading = label(title, 26, MILK, true).apply {
@@ -163,7 +171,7 @@ class ScanActivity : ComponentActivity() {
     private fun begin(client: AuraServer?) {
         if (isDestroyed || isFinishing || walk != null || busy) return
         val dir = runCatching { store.allocate() }.getOrElse { home("Check storage. A walk needs at least 100 MB free."); return }
-        revision++
+        advancePage()
         onBack = ::stopWalk
         val live = WalkPanel(this, ::stopWalk)
         panel = live
@@ -583,9 +591,10 @@ class ScanActivity : ComponentActivity() {
                 val stamp = revision
                 val info = label("Checking reconstruction…",16,MINT)
                 fun refresh() {
-                    lifecycleScope.launch {
+                    if (revision != stamp || statusJob?.isActive == true) return
+                    statusJob = lifecycleScope.launch {
                         try {
-                            val message = runInterruptible(Dispatchers.IO) { AuraSolve(client.origin,token).summary(id) }
+                            val message = runInterruptible(Dispatchers.IO) { client.reconstructionStatus(id) }
                             if (revision == stamp) info.text = message
                         } catch (e: Exception) {
                             if (e is CancellationException) throw e
