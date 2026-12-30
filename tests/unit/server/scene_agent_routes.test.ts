@@ -185,7 +185,12 @@ test('discovery describes configured question scopes without disclosing Hub conf
       else assert.equal(result.json<{code: string}>().code, 'unconfigured')
     } else assert.equal((await server.get(models)).status, 401)
     assert.equal(!!paths['/worlds/{slug}/ask'], enabled)
-    if (enabled) assert.match(spec.text, /scanIds/)
+    if (enabled) {
+      const savedSchema = JSON.stringify(paths['/worlds/{slug}/ask'])
+      assert.match(savedSchema, /scanIds/)
+      assert.match(savedSchema, /"modelId"/)
+      assert.match(savedSchema, /requires a signed-in account/)
+    }
     assert(!spec.text.includes(poolKey) && !spec.text.includes('chat:4b') && !spec.text.includes('127.0.0.1'))
   }
 })

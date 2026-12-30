@@ -64,6 +64,20 @@ If the headset reports **Preview only**, check for missing camera images before 
 
 [Desktop keyboard checks](../../tests/mock-footprint-desktop.spec.ts) · [WebXR panel checks](../../tests/mock-webxr-session-panel.spec.ts) · [Headset browser sign-in](../../tests/mock-xr-browser-sign-in.spec.ts)
 
+## Choose a model in Ask Companion
+
+Sign in to Scan, then open **Ask Companion → AI model**. Leave **Server default** selected or choose a model your server offers. You can review your question before sending it. In the editor, first open a Place you can edit. A shared edit link by itself uses the server default.
+
+| Where you are | How to choose | What to check |
+| --- | --- | --- |
+| Phone or web scanner | Open Ask during the walk. Expand **AI model**. | The choice belongs to the conversation. [Mobile checks](../../tests/mock-ui-mobile.spec.ts) |
+| Immersive browser | Open the model list in Ask. Pick a model, then review your question. | Choosing a model sends no question. [WebXR checks](../../tests/mock-webxr-conversation.spec.ts) |
+| Native Quest | Open **Settings → AI model** or **Ask → AI model**. | The hand switch and the anchor are in the top bar. [Quest controls](../../meta/README.md) |
+| XREAL Home Space | Open **Settings → AI model → Choose**. | Use the photo review screen for questions. [Native panel guide](../../android-xr/scanner/README.md) |
+| Web or desktop editor | Open the green orb, then **AI model**. | Sign in with editor access. [Saved scene checks](../../tests/mock-scene-companion.spec.ts) |
+
+If the list is unavailable, check your account and connection. The [server checks](../../tests/unit/server/scene_agent_routes.test.ts) cover signed-in requests, shared links and a selection that is no longer available.
+
 ## Check the save
 
 Walk past the same features from several angles. Include the floor, adjoining walls, ceiling edges and doorways. Pause at each angle so the views overlap.
