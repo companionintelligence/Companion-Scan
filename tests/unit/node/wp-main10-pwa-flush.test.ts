@@ -29,6 +29,7 @@ test('source shape: MAIN10-3 the scanner passes flushQueue false only when its t
 async function registerIn(
   world: {
     secure?: boolean,
+    online?: (() => void)[],
     worker?: {
       register: () => Promise<unknown>,
       existing?: object,
@@ -59,7 +60,9 @@ async function registerIn(
         },
       }
     : {}
-  const window = { isSecureContext: world.secure !== false, addEventListener: () => {} }
+  const window = { isSecureContext: world.secure !== false, addEventListener: (event: string, fn: () => void) => {
+    if (event === 'online') world.online?.push(fn)
+  } }
   const run = new Function('window', 'navigator', 'document', 'whenPageLoaded', 'showQueueNotice', 'SW_SYNC_TAG', 'console', 'forgetFramesFromBeforeLaunch',
     'keepFirstVisitFiles', 'keepRoomForFirstVisitFiles', 'keepFilesStillLoading', `${body}\nreturn registerPWA`)(window, navigator, {},
     (_w: object, _d: object, then: () => void) => then(), () => {}, 'sync', { warn: () => {} }, forget, keep, room, still) as
@@ -84,7 +87,11 @@ test('the page runs the upload queue itself only where no service worker will', 
   assert.equal(await registerIn({ worker: { register: registers } }), 0, 'the worker runs it')
   // A browser that blocks workers answers with no registration at all: that is a registration that failed, and no error
   // is left for the page to report.
-  assert.equal(await registerIn({ worker: { register: async () => undefined } }), 1, 'workers blocked')
+  const online: (() => void)[] = []
+  assert.equal(await registerIn({ online, worker: { register: async () => undefined } }), 1, 'workers blocked')
+  assert.equal(online.length, 0, 'a failed registration must not leave a broken flush listener on reconnect')
+  assert.equal(await registerIn({ online, worker: { register: registers } }), 0)
+  assert.equal(online.length, 1, 'successful registration retains online flushing')
 })
 
 test('the camera frames an earlier build queued are deleted by the page before anything is told to send the queue', async () => {

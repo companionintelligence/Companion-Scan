@@ -7575,3 +7575,11 @@ html:has(> body.page-explore) {
 .page-viewer .object-review header { flex-wrap: wrap; }
 .page-viewer .object-review p { margin: 0; padding: 12px 20px 16px; color: var(--muted-foreground); }
 .page-viewer .object-review p.object-review-source { border-top: 1px solid var(--ed-line); color: var(--foreground); }
+
+/* Keep both capture actions reachable above the inset on portrait phones. */
+.page-scan .fp-pinned.fp-home-actions { flex-direction: row; flex-wrap: wrap; }
+.page-scan .fp-pinned.fp-home-actions > .fp-btn { width: auto; flex: 1 1 9rem; padding-inline: 8px; white-space: normal; }
+@media (max-width: 374px) {
+  .page-scan .fp-home-actions .fp-icon { display: none; }
+  .page-scan .fp-pinned.fp-home-actions > .fp-btn { flex-basis: 7rem; font-size: 15px; }
+}

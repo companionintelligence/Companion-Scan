@@ -53,6 +53,8 @@ export interface CameraState {
   sweep?: MissingSweep | null
   photos?: PhotoGuide | null
   coverage?: RoomCoverage
+  /** Present only during a usable, actively recording room frame. */
+  recordingEpoch?: number
   /** Points in the walk's cloud, for tests: `data-points`, set from the first update after the camera is ready. */
   points: number
   /** Auto photos is off in Developer tools, so the shutter shows (decision 6). */
@@ -154,7 +156,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
   const panel = h(doc, 'button', 'fp-cam-panel is-glass', {
     type: 'button', 'aria-label': CAMERA_COPY.mapButton,
   }, [panelView.el, legend])
-  const metric = (name: string, value: number) => h(doc, 'span', 'fp-radar-metric', {}, [
+  const metric = (name: string, value: number) => h(doc, 'span', 'fp-radar-metric', { 'data-observed': String(value > 0) }, [
     h(doc, 'span', 'fp-sr-only', {}, [name === 'Floor' ? 'Planes · ' : ' · ']),
     name + ' ', h(doc, 'strong', '', {}, [String(value)]),
   ])
@@ -348,13 +350,43 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     if (changed && linedTimer !== null) showAlignment()
   }
 
+  // Cue a newly observed type once per tracking segment. Plane IDs and counts
+  // can flicker, so require two active samples and never count an angle alone.
+  let lastEpoch: number | undefined
+  let previous = 0
+  let announced = 0
+  let lastPulse = -Infinity
+  const pulse = (duration: number, now: number): void => {
+    if (doc.hidden || element.hidden || now - lastPulse < 1200) return
+    lastPulse = now
+    try { doc.defaultView?.navigator?.vibrate?.(duration) } catch { /* Haptics are optional. */ }
+  }
+  const surfaceFeedback = (state: CameraState): void => {
+    const epoch = state.recordingEpoch
+    const counts = state.coverage?.counts
+    if (epoch === undefined || !counts || state.loading || state.coach.kind === 'block' ||
+        doc.hidden || element.hidden || !pausedPill.hidden || mapSheet?.open || adding !== null) {
+      previous = 0
+      return
+    }
+    if (epoch !== lastEpoch) {
+      previous = announced = 0
+      lastEpoch = epoch
+    }
+    const seen = Number(counts.floors > 0) | (Number(counts.walls > 0) << 1) | (Number(counts.ceilings > 0) << 2)
+    const fresh = seen & previous & ~announced
+    previous = seen
+    if (!fresh) return
+    announced |= fresh
+    pulse(14, state.walkMs)
+  }
   const setReady = (on: boolean): void => {
     if (on === ready) return
     ready = on
     finish.classList.toggle('is-ready', on)
     finishIcon.replaceChildren(...(on ? [iconEl(doc, 'circle-check', 20)] : []))
     // One soft haptic as Finish fills, where the phone has one.
-    if (on) doc.defaultView?.navigator?.vibrate?.(10)
+    if (on && lastState) pulse(10, lastState.walkMs)
   }
 
   let mapZoom = new PlanZoom()
@@ -447,6 +479,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
         things.setAttribute('aria-label', thingsLabel(state.things))
       }
       setReady(state.verdict === 'ready' && !state.sweep && !state.photos?.next && !state.loading)
+      surfaceFeedback(state)
     },
     drawFootprint(room, options, nowMs) {
       lastRoom = { room, options }

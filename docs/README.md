@@ -17,6 +17,8 @@
 | Rehearse a handoff | [Practice on one saved walk](operations/AGENT_MCP.md#rehearse-an-inventory-handoff) | [Separate practice from the proposed instructor pilot](product/SCENE_COACH.md) |
 | Ask ChatGPT across saved scans | [Connect a Companion account](operations/SCAN_LIBRARY.md) | [Check a photo and a reviewed match across two visits](testing/SCAN_LIBRARY.md) |
 | Limit an external assistant to one Place | [Choose a client and grant](operations/AGENT_MCP.md#choose-a-connection) | [Review what spatial tools reveal](operations/SPATIAL_MCP.md) |
+| Document a detail or compare two visits | [Quick capture and private photo handoff](pipelines/field-observations.md) | [Review and revoke a photo link](pipelines/field-observations.md#review-a-return-visit) |
+| Take a room into Pascal Editor | [Review a wall and export an editable copy](pipelines/pascal-editor.md) | [Check the handoff locally](pipelines/pascal-editor.md#replay-and-check-a-handoff) |
 | Share only selected photos | [Prepare an expiring evidence export](operations/SCAN_EVIDENCE.md) | [Verify the client received the right photo](operations/SCAN_EVIDENCE.md#check-the-answers) |
 | Troubleshoot a walk | [Camera or save issues](product/SCAN_A_ROOM.md#check-the-save) · [Ask issues](operations/SCENE_COMPANION.md#if-ask-cannot-answer) | [Check hardware evidence](operations/AR_DEVICE_SUPPORT.md) and [record a repeatable case](change-evidence.md) |
 | Operate a server | [Deploy Scan](operations/DEPLOY.md) | Check [vision requests](operations/HUB_POOL.md), [private workers](operations/SCAN_COMPUTE.md) and [access boundaries](architecture.md#roles--tokens-world_strict_auth) separately |
