@@ -1,16 +1,17 @@
-import { isCapacitorShell } from './api-base.ts'
-
 interface DeliveryPlugin {
-  stage(options: { origin: string, grant: string, id: string, expires: number, body: string, generation?: string }): Promise<void>
+  stage(options: { origin: string, grant: string, id: string, expires: number, body: string, generation: string }): Promise<void>
   cancelAll(): Promise<void>
   cancelOne(options: { origin: string, id: string }): Promise<void>
-  generation?(): Promise<{ generation: string }>
+  generation(): Promise<{ generation: string }>
   state?(options: { origin: string, id: string }): Promise<{ pending: boolean }>
 }
 
 export function nativeDelivery(): DeliveryPlugin | undefined {
-  const plugin = (globalThis as { Capacitor?: { Plugins?: { ScanDelivery?: DeliveryPlugin } } }).Capacitor?.Plugins?.ScanDelivery
-  return isCapacitorShell() && typeof plugin?.stage === 'function' ? plugin : undefined
+  const cap = (globalThis as {
+    Capacitor?: { isNativePlatform?: () => boolean, Plugins?: { ScanDelivery?: DeliveryPlugin } }
+  }).Capacitor
+  const plugin = cap?.Plugins?.ScanDelivery
+  return cap?.isNativePlatform?.() === true && typeof plugin?.stage === 'function' ? plugin : undefined
 }
 
 let stopping: Promise<boolean> | undefined

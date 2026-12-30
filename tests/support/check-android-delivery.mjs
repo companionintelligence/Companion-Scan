@@ -53,7 +53,7 @@ try {
   // Compile the actual JobService in isolation from the transport replay.
   const lifecycle = 'mobile/tests/field-delivery/lifecycle/'
   const classes = join(dir, 'lifecycle')
-  execFileSync('javac', ['-J-XX:ActiveProcessorCount=2', '-d', classes, java+'ScanDeliveryService.java',
+  execFileSync('javac', ['-J-XX:ActiveProcessorCount=2', '-d', classes, java+'ScanDeliveryService.java', java+'DeliveryBoundary.java',
     lifecycle+'JobParameters.java', lifecycle+'JobService.java', lifecycle+'StopProcess.java'])
   execFileSync('java', ['-XX:ActiveProcessorCount=2', '-cp', classes,
     'com.companionintelligence.scan.StopProcess', dir], { stdio:'inherit' })

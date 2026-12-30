@@ -7,6 +7,7 @@ import android.content.Context;
 import android.os.PersistableBundle;
 import android.os.SystemClock;
 import android.util.AtomicFile;
+import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
@@ -24,6 +25,7 @@ public class ScanDeliveryPlugin extends Plugin {
     static final Object LOCK = new Object();
     static final int JOB = 0x5343414e;
     static long generation;
+    private static final DeliveryBoundary boundary = new DeliveryBoundary();
 
     static AtomicFile file(Context context) {
         return new AtomicFile(new File(context.getNoBackupFilesDir(), "field-delivery"));
@@ -37,15 +39,53 @@ public class ScanDeliveryPlugin extends Plugin {
         return DeliveryPacket.decode(KeystoreSeal.open(key, DeliveryPacket.NAME, file.readFully()));
     }
 
-    static void cancel(Context context) {
+    private static boolean hasSlot(Context context) {
+        File slot = file(context).getBaseFile();
+        return slot.exists() || new File(slot.getPath() + ".bak").exists();
+    }
+
+    static boolean cancel(Context context) {
         synchronized (LOCK) {
+            boundary.reset();
             generation++;
             file(context).delete();
             try {
                 context.getSystemService(JobScheduler.class).cancel(JOB);
             } catch (RuntimeException unavailable) {
-                // Already invalidated and removed the packet. Never block sign-out.
+                // The scheduler cannot reopen a deleted packet. Never block sign-out.
             }
+            return !hasSlot(context);
+        }
+    }
+
+    @PluginMethod
+    public void generation(PluginCall call) {
+        JSObject reply = new JSObject();
+        synchronized (LOCK) {
+            reply.put("generation", boundary.snapshot());
+        }
+        call.resolve(reply);
+    }
+
+    @PluginMethod
+    public void state(PluginCall call) {
+        JSObject reply = new JSObject();
+        try {
+            synchronized (LOCK) {
+                Context context = getContext();
+                boolean pending = false;
+                // Do not let an unreadable packet look like an absent one.
+                if (hasSlot(context)) {
+                    DeliveryPacket packet = read(context);
+                    pending = packet.id.equals(call.getString("id")) &&
+                        packet.origin.equals(call.getString("origin")) &&
+                        packet.expires > System.currentTimeMillis();
+                }
+                reply.put("pending", pending);
+            }
+            call.resolve(reply);
+        } catch (Exception unavailable) {
+            call.reject("Cannot check this background send yet.");
         }
     }
 
@@ -66,8 +106,8 @@ public class ScanDeliveryPlugin extends Plugin {
 
     @PluginMethod
     public void cancelAll(PluginCall call) {
-        cancel(getContext());
-        call.resolve();
+        if (cancel(getContext())) call.resolve();
+        else call.reject("The background send could not be cleared.");
     }
 
     @PluginMethod
@@ -81,6 +121,9 @@ public class ScanDeliveryPlugin extends Plugin {
             DeliveryPacket packet = new DeliveryPacket(call.getString("origin"), call.getString("grant"),
                     call.getString("id"), expires, text.getBytes(StandardCharsets.UTF_8));
             synchronized (LOCK) {
+                // Reject a grant issued across sign-out even if the old WebView
+                // queued this call before its promise could observe the change.
+                if (!boundary.consume(call.getString("generation"))) throw new IOException();
                 Context context = getContext();
                 JobScheduler scheduler = context.getSystemService(JobScheduler.class);
                 AtomicFile file = file(context);

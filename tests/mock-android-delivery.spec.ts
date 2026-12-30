@@ -21,7 +21,7 @@ for (const platform of ['android', 'ios']) test(platform + ' Quick capture requi
     if (path.includes('/delivery/')) {
       expect(req.headers()['x-scan-owner']).toBe('one')
       if (path.endsWith('/reserve')) {
-        if (platform === 'ios') expect(await page.evaluate(() => Reflect.get(window,'preflight'))).toBe(true)
+        expect(await page.evaluate(() => Reflect.get(window,'preflight'))).toBe(true)
         sends++
         return route.fulfill({ json: { grant, expires:Date.now()+600_000 } })
       }
@@ -46,17 +46,15 @@ for (const platform of ['android', 'ios']) test(platform + ' Quick capture requi
     Object.assign(window,{ Capacitor:{
       isNativePlatform:()=>true, getPlatform:()=>platform,
       Plugins:{ ScanDelivery:{
-        ...(platform === 'ios' ? {
-          generation: async () => {
-            Object.assign(window,{preflight:true})
-            return {generation}
-          },
-          state: async (target: {origin:string,id:string}) => {
-            Object.assign(window,{target})
-            if (Reflect.get(window,'unreadable')) throw Error('Protected file locked')
-            return { pending: !Reflect.get(window,'gone') }
-          },
-        } : {}),
+        generation: async () => {
+          Object.assign(window,{preflight:true})
+          return {generation}
+        },
+        state: async (target: {origin:string,id:string}) => {
+          Object.assign(window,{target})
+          if (Reflect.get(window,'unreadable')) throw Error('Protected file locked')
+          return { pending: !Reflect.get(window,'gone') }
+        },
         cancelAll: () => new Promise<void>(resolve => { Object.assign(window,{releaseCancel:resolve}) }),
         stage:async (packet:unknown)=>{ Object.assign(window,{packet}) },
       } },
@@ -78,14 +76,14 @@ for (const platform of ['android', 'ios']) test(platform + ' Quick capture requi
   const packet = await page.evaluate(()=>(window as unknown as {packet:{ origin:string, body:string, grant:string, generation?: string }}).packet)
   expect(packet.origin).toBe(server)
   expect(packet.grant).toBe(grant)
-  expect(packet.generation).toBe(platform === 'ios' ? generation : undefined)
+  expect(packet.generation).toBe(generation)
   expect(JSON.stringify(packet)).not.toContain('fixture-login')
   received = JSON.parse(packet.body)
   expect(received).toMatchObject({title:'South door'})
   await check.click()
   await expect(page.locator('.obs-error')).toContainText('Still waiting')
+  expect(await page.evaluate(() => Reflect.get(window,'target'))).toEqual({origin:server, id:received?.id})
   if (platform === 'ios') {
-    expect(await page.evaluate(() => Reflect.get(window,'target'))).toEqual({origin:server, id:received?.id})
     await page.evaluate(() => { Object.assign(window,{unreadable:true}) })
     await check.click()
     await expect(page.locator('.obs-error')).toContainText('Still waiting')

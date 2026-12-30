@@ -176,3 +176,51 @@ test('a failed native cancellation warns the owner but never retains their sign-
   assert.equal(logout.forgotten, true)
   assert.equal((await import('../../../src/shared/api-base.ts')).shellSessionToken() ?? null, null)
 })
+
+test('Android rotates the dispatch boundary on shell replacement and only on a matching session refusal', async t => {
+  native(t)
+  const { dropShellSession } = await import('../../../src/shared/shell-session-store.ts')
+  let stops = 0
+  Reflect.get(globalThis, 'Capacitor').Plugins.ScanDelivery = {
+    stage: async () => {},
+    cancelAll: async () => { stops++ },
+  }
+  assert.ok(await keepShellSession('https://scan.test', 'fixture-A'))
+  assert.ok(await keepShellSession('https://scan.test', 'fixture-B'))
+  assert.equal(stops, 2)
+  await dropShellSession('fixture-A')
+  assert.equal(stops, 2)
+  await dropShellSession('fixture-B')
+  assert.equal(stops, 3)
+})
+
+test('a sign-out or malformed native marker during preflight prevents a grant request', async t => {
+  native(t)
+  const { beginDelivery } = await import('../../../src/ui/fp/observation-delivery.ts')
+  const gate = Promise.withResolvers<{generation:string}>()
+  let stages = 0
+  let current = true
+  const bridge = {
+    stage: async () => { stages++ },
+    generation: () => gate.promise,
+  }
+  Reflect.get(globalThis,'Capacitor').Plugins.ScanDelivery = bridge
+  const scope = {
+    key: 'private', invalid: new AbortController(),
+    owner: {subject:'one',server:'https://scan.test'},
+    current: () => current,
+  }
+  const draft = {
+    data: {id:crypto.randomUUID(), title:'Test', capturedAt:1, updatedAt:2, checklist:[]},
+    queued:true, delivery:'a'.repeat(64),
+  }
+  const first = beginDelivery(scope,draft,'{}')
+  await assert.rejects(beginDelivery(scope,draft,'{}'),/busy/)
+  current = false
+  gate.resolve({generation:crypto.randomUUID()})
+  await assert.rejects(first,/Changed/)
+  current = true
+  bridge.generation = async () => ({generation:''})
+  await assert.rejects(beginDelivery(scope,draft,'{}'),/Changed/)
+  assert.equal(stages,0)
+})

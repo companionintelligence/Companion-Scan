@@ -12,6 +12,22 @@ public final class StopProcess {
     }
 
     public static void main(String[] args) throws Exception {
+        DeliveryBoundary credentials = new DeliveryBoundary();
+        check(DeliveryBoundary.sessionKey("companion-scan-portal-session"));
+        check(DeliveryBoundary.sessionKey("companion-scan-shell-session"));
+        check(!DeliveryBoundary.sessionKey("companion-scan-preference"));
+        check(!credentials.consume(null));
+        String before = credentials.snapshot();
+        check(before.equals(credentials.snapshot()));
+        credentials.reset(); // logout between preflight and stage
+        String after = credentials.snapshot();
+        check(!before.equals(after));
+        check(!credentials.consume(before));
+        check(!new DeliveryBoundary().consume(after));
+        check(credentials.consume(after));
+        check(!credentials.consume(after));
+        System.out.println("PASS reservation refused after logout, process replacement and replay");
+
         ScanDeliveryPlugin.slot = new File(args[0], "pending");
         ScanDeliveryService service = new ScanDeliveryService();
         final int job = ScanDeliveryPlugin.JOB;

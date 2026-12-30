@@ -115,6 +115,7 @@ public class ScanKeystorePlugin extends Plugin {
             call.reject("No value was given.", "NO_VALUE");
             return;
         }
+        if (DeliveryBoundary.sessionKey(name)) ScanDeliveryPlugin.cancel(getContext());
         // Anything held is older than this value. A later page must not read it in place of this one, even if sealing fails.
         HELD.remove(name);
         AtomicFile file = fileFor(name);
@@ -139,7 +140,7 @@ public class ScanKeystorePlugin extends Plugin {
     public void remove(PluginCall call) {
         String name = nameOf(call);
         if (name == null) return;
-        if ("companion-scan-portal-session".equals(name) || "companion-scan-shell-session".equals(name)) {
+        if (DeliveryBoundary.sessionKey(name)) {
             ScanDeliveryPlugin.cancel(getContext());
         }
         HELD.remove(name);
@@ -157,6 +158,7 @@ public class ScanKeystorePlugin extends Plugin {
             call.reject("No value was given.", "NO_VALUE");
             return;
         }
+        if (DeliveryBoundary.sessionKey(name)) ScanDeliveryPlugin.cancel(getContext());
         HELD.put(name, value);
         call.resolve();
     }
@@ -187,7 +189,8 @@ public class ScanKeystorePlugin extends Plugin {
     }
 
     /** Forgets a sealed value that can no longer be opened, and says so. */
-    private static void lost(PluginCall call, String name, AtomicFile file, boolean dropKey) {
+    private void lost(PluginCall call, String name, AtomicFile file, boolean dropKey) {
+        if (dropKey || DeliveryBoundary.sessionKey(name)) ScanDeliveryPlugin.cancel(getContext());
         file.delete();
         HELD.remove(name);
         if (dropKey) deleteKey();

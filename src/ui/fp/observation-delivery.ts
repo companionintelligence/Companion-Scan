@@ -1,4 +1,3 @@
-import { isAndroidShell } from '../../shared/api-base.ts'
 import { matchesReceipt, privateRequest, readDraft, type Draft, type ObservationScope } from './observation-store.ts'
 
 import { nativeDelivery } from '../../shared/field-dispatch.ts'
@@ -33,11 +32,11 @@ async function stageDelivery(scope:ObservationScope,draft:Draft,body:string) {
   const reference={id,fingerprint:draft.delivery}
   if (!origin?.startsWith('https://') || !plugin || !draft.delivery) throw Error('Unavailable')
   if (!scope.current()) throw Error('Changed')
-  // iOS rotates a native generation on any credential change, including one
-  // occurring while the grant request is in flight. Android checks its own gate.
-  const generation = isAndroidShell() ? undefined : (await plugin.generation?.())?.generation
-  if (!scope.current() || (!isAndroidShell() && (typeof generation !== 'string' ||
-      !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(generation)))) throw Error('Changed')
+  // Native credential changes invalidate this opaque preflight marker even
+  // when the JavaScript reservation is still awaiting a response.
+  const generation = (await plugin.generation())?.generation
+  if (!scope.current() || typeof generation !== 'string' ||
+      !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(generation)) throw Error('Changed')
   const response=await privateRequest(scope,'/delivery/reserve','POST',reference,draft.data)
   if (!response.ok) throw Error('Hold')
   const result=await response.json()
@@ -47,7 +46,7 @@ async function stageDelivery(scope:ObservationScope,draft:Draft,body:string) {
     throw Error('Changed')
   }
   try {
-    await plugin.stage({id,origin,body,...(generation ? {generation} : {}),grant:result.grant,expires:result.expires})
+    await plugin.stage({id,origin,body,generation,grant:result.grant,expires:result.expires})
   } catch {
     if (scope.current()) await privateRequest(scope,'/delivery/cancel','POST',reference).catch(()=>{})
     throw Error('Hold')
