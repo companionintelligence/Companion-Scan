@@ -53,6 +53,8 @@ After the server confirms the save, choose **Review** to see recent tagged frame
 
 ## Ask Companion on your wrist
 
+Once signed in, use **Settings → AI model → Choose** or **Ask → AI model**. The list comes from your Scan server. The selected model applies to this app session and clears on sign-out or a server change. If it disappears, refresh and choose again. Scan will not silently switch an explicit choice to another model. Local guidance stays available.
+
 1. Before starting a walk, open **Ask**. If your headset supports on-device English recognition, choose **Enable mic** to allow dictation. The permission prompt can pause the app, so Scan only offers it between walks. You can always use the presets or keyboard.
 2. Sign in and start a scan. Open **Ask** on the main panel. Tap **Ideas** to draft a question based on current tags. For instance, a laptop suggests an office inventory. Tap again to cycle through [ten prompts](app/src/test/java/com/companionintelligence/scan/quest/WalkIdeasTest.kt). You can also choose **Inventory**, **Rescan** or **Dictate**. Review the draft and tap **Send** when ready.
 3. Tap **Find** on a match to select a current box in **Scene**. If it disappeared, look again and retry. Use **Edit box** and **Undo** there to correct a live label or position. The assistant cannot change a box itself. **Guide rescan** shows the current capture guidance, including tracking loss and any suggested tag. **Stop & save** remains available during a request.

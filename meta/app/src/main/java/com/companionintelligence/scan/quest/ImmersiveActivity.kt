@@ -38,6 +38,8 @@ import com.companionintelligence.scan.quest.upload.CompanionReply
 import com.companionintelligence.scan.quest.upload.Described
 import com.companionintelligence.scan.quest.upload.ObjectDescriber
 import com.companionintelligence.scan.quest.upload.LiveCompanion
+import com.companionintelligence.scan.quest.upload.LiveModels
+import com.companionintelligence.scan.quest.upload.ModelOptions
 import com.companionintelligence.scan.quest.scene.viewQuestion
 import com.companionintelligence.scan.quest.upload.CompanionHistory
 import com.companionintelligence.scan.quest.upload.JoinedRoom
@@ -374,6 +376,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private var trailOverlay: CaptureTrailOverlay? = null
     private var sceneGeneration = 0L
     private val companion by lazy { LiveCompanion(http) }
+    private val models = LiveModels()
+    private var modelsCall: okhttp3.Call? = null
     private val conversation = CompanionHistory()
     /** Pinch-identify: the walk's server names pinched objects (identify/IdentifyFlow). */
     private val identify by lazy { identifyFlow() }
@@ -731,6 +735,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     override fun onDestroy() {
+        modelsCall?.cancel()
         onClearCompanion()
         removeContactObserver?.invoke()
         removeContactObserver = null
@@ -863,6 +868,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             return
         }
         val session = settings.session
+        modelsCall?.cancel()
+        modelsCall = null
+        models.bind(null)
         roomJoin.clear()
         forgetScene()
         portal.signOut()
@@ -1341,7 +1349,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private fun finishCapture() {
         identify.reset()
         onClearCompanion()
-        if (panel.shownPage == ControlPanel.Page.COMPANION) panel.show(ControlPanel.Page.MAIN)
+        if (panel.shownPage == ControlPanel.Page.COMPANION || panel.shownPage == ControlPanel.Page.MODELS) {
+            panel.show(ControlPanel.Page.MAIN)
+        }
         onCancelCompanion()
         capture.stop()
         resetShortcuts()
@@ -2170,6 +2180,39 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             liveEditor()?.merged(tags) ?: tags, if (room.loaded && room.permitted()) room.planes else emptyList())
     }
 
+    private fun canChooseFor(user: SentAs?) = !capture.isCapturing || (user != null && user == uploader.questionOwner())
+
+    override fun onLoadModels() {
+        if (panel.shownPage != ControlPanel.Page.MODELS) return
+        val owner = roomUser()
+        models.bind(owner)
+        if (owner != null && models.view.signedIn && canChooseFor(owner)) {
+            modelsCall?.cancel()
+            val ticket = models.begin()
+            modelsCall = companion.models(owner) { ids ->
+                main.post {
+                    if (isDestroyed || ticket != models.view.revision) return@post
+                    modelsCall = null
+                    models.bind(roomUser())
+                    models.receive(ticket, ids.takeIf { canChooseFor(owner) })
+                    panel.render(snapshot())
+                }
+            }
+        }
+        panel.render(snapshot())
+    }
+
+    override fun onChooseModel(ticket: Long, id: String): Boolean {
+        if (panel.shownPage != ControlPanel.Page.MODELS) return false
+        val owner = roomUser()
+        models.bind(owner)
+        val previous = models.view.selected
+        val changed = canChooseFor(owner) && models.select(ticket, id)
+        if (changed && previous != id) conversation.clear()
+        panel.render(snapshot())
+        return changed
+    }
+
     override fun onAskCompanion(question: String, done: (CompanionReply) -> Unit) {
         if (rescanCommand(question) != null) return done(onLocalRescan(question))
         val owner = uploader.questionOwner()
@@ -2202,9 +2245,15 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 walk.mismatch(epochs.current(), it) == null
             } == true
         }
+        models.bind(owner)
+        val choice = models.view
+        if (choice.blocked || choice.loading) {
+            return done(CompanionReply(if (choice.loading) "Checking AI models. Try again in a moment."
+                else "Model unavailable. Choose another AI model.", answered = false))
+        }
         val revision = questionRevision
         questionCall = companion.ask(owner, question, live, tracking, uploader.status().sent, planes,
-            conversation.previous(scope)) { reply ->
+            conversation.previous(scope), modelId = choice.selected) { reply ->
             main.post {
                 if (revision != questionRevision) return@post
                 questionCall = null
@@ -2212,6 +2261,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                     if (capture.isCapturing && scope.epoch == epochs.current() &&
                         owner == uploader.questionOwner() && owner == roomUser()) {
                         if (!reply.answered) readback.stop()
+                        if (reply.modelRejected && choice.revision == models.view.revision) models.reject()
                         conversation.remember(scope, question, reply)
                         done(reply)
                     } else {
@@ -2566,7 +2616,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             withdrawals.resume()
         }
         val found = view.scanServer
-        val withdrawal = withdrawals.view(captureOwner() ?: choice().baseUrl?.let { SentAs(it.toString(), null) })
+        val currentUser = captureOwner()
+        models.bind(currentUser)
+        val withdrawal = withdrawals.view(currentUser ?: choice().baseUrl?.let { SentAs(it.toString(), null) })
         val upload = uploader.status()
         settings.diagnostics?.observe(
             camera = c.cameraError,
@@ -2613,6 +2665,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         ).copy(
             scene = if (starts.reviewHidden && roomQuestion == null) ControlPanel.Scene(sessionId = sceneGeneration.toString())
                 else sceneForPanel(c.capturing, c.uploading, current),
+            models = if (canChooseFor(currentUser)) models.view else ModelOptions(),
             join = ControlPanel.Join(joinUser?.server, roomJoin.destination?.place,
                 roomJoin.destination?.sessionLabel, roomJoin.busy, roomJoin.error),
         )

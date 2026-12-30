@@ -33,6 +33,7 @@ import com.companionintelligence.scan.quest.scene.rescanCommand
 import com.companionintelligence.scan.quest.scene.SpeechIssue
 import com.companionintelligence.scan.quest.scene.SyncMarks
 import com.companionintelligence.scan.quest.upload.CompanionReply
+import com.companionintelligence.scan.quest.upload.ModelOptions
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
 import com.companionintelligence.scan.quest.upload.RoomResult
 import org.junit.Assert.assertEquals
@@ -2524,7 +2525,8 @@ class ControlPanelScreensTest {
             frames = listOf(frame), viewer = RigidPose.IDENTITY, sessionId = "capture-a",
             voiceAvailable = true, voicePermitted = true, canAsk = true,
         )
-        val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene, scanGuide = "Check the upper corners.")
+        val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene, scanGuide = "Check the upper corners.",
+            models = ModelOptions(signedIn = true))
         fun says(text: String) = shown<android.widget.TextView>(root).any { it.text.contains(text) }
         panel.render(live)
         press(root, "Ask")
@@ -3137,7 +3139,8 @@ class ControlPanelScreensTest {
         val context = context()
         val panel = ControlPanel(Recorder(mutableListOf())) { now }
         val root = panel.build(context, settings(context, typed))
-        panel.render(PanelStatus.snapshot(inputs))
+        val snapshot = PanelStatus.snapshot(inputs)
+        panel.render(snapshot.copy(models = ModelOptions(signedIn = snapshot.account.offerSignOut)))
         panel.show(page)
         val (width, height) = lay(root)
         before(root)
@@ -3218,7 +3221,54 @@ class ControlPanelScreensTest {
         if (view is ViewGroup) for (i in 0 until view.childCount) collect(view.getChildAt(i), type, out)
     }
 
+    @Test fun modelsRespectSignInRefreshAndReturnToTheCurrentDraft() {
+        val context = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(context, settings(context))
+        val idle = PanelStatus.snapshot(PanelFixtures.signedInFound())
+        panel.render(idle)
+        panel.show(ControlPanel.Page.SETTINGS)
+        assertFalse(button(root, "Choose").isEnabled)
+        val models = ModelOptions(7, signedIn = true, ids = listOf("qwen3:8b", "gemma3:12b", "llama3.2:3b"))
+        panel.render(idle.copy(models = models))
+        press(root, "Choose")
+        assertEquals(ControlPanel.Page.MODELS, panel.shownPage)
+        assertEquals("models", calls.last())
+        assertFalse(button(root, "Using qwen3:8b").isClickable)
+        press(root, "Use gemma3:12b")
+        assertEquals("select 7 gemma3:12b", calls.last())
+        assertEquals(ControlPanel.Page.SETTINGS, panel.shownPage)
+        val recording = PanelStatus.snapshot(PanelFixtures.recording())
+        val live = recording.copy(models = models.copy(selected = "gemma3:12b"),
+            scene = recording.scene.copy(canAsk = true))
+        panel.render(live)
+        panel.show(ControlPanel.Page.COMPANION)
+        shown<EditText>(root).single().setText("What changed?")
+        press(root, "AI model")
+        assertTrue(button(root, "Stop & save").isEnabled)
+        assertFalse(button(root, "Using gemma3:12b").isClickable)
+        companionSnapshot(root, "06k-models")
+        press(root, "Refresh")
+        panel.render(live.copy(models = live.models.copy(ids = emptyList(), failed = true)))
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("is unavailable") })
+        assertTrue(shown<View>(root).none { it.contentDescription == "Use qwen3:8b" })
+        press(root, "Back")
+        assertEquals(ControlPanel.Page.COMPANION, panel.shownPage)
+        assertEquals("What changed?", shown<EditText>(root).single().text.toString())
+        press(root, "AI model")
+        panel.render(live.copy(models = ModelOptions(accountEpoch = 1)))
+        press(root, "Back")
+        assertTrue(shown<EditText>(root).single().text.isEmpty())
+    }
+
     private class Recorder(private val calls: MutableList<String>) : ControlPanel.Actions {
+        override fun onLoadModels() { calls += "models" }
+        override fun onChooseModel(ticket: Long, id: String): Boolean {
+            calls += "select $ticket $id"
+            return true
+        }
+
         override fun onOpenGuestRecovery() { calls += "recover" }
         override fun onGuestChoice(server: String, code: String?, recover: Boolean) {
             assertEquals(PanelFixtures.SERVER, server)

@@ -55,6 +55,7 @@ import com.companionintelligence.scan.quest.scene.rescanCommand
 import com.companionintelligence.scan.quest.scene.SpeechIssue
 import com.companionintelligence.scan.quest.scene.SyncMarks
 import com.companionintelligence.scan.quest.upload.CompanionReply
+import com.companionintelligence.scan.quest.upload.ModelOptions
 import com.companionintelligence.scan.quest.upload.ServerAddress
 import com.companionintelligence.scan.quest.vision.NanoDet
 import kotlin.math.max
@@ -114,6 +115,8 @@ class ControlPanel(
         fun onAskVoice(ready: () -> Unit, done: (SceneQuestion?, SpeechIssue?) -> Unit) = done(null, null)
         fun onCancelVoice() {}
         fun onDictate(ready: () -> Unit, done: (String?, SpeechIssue?) -> Unit) = done(null, null)
+        fun onLoadModels() {}
+        fun onChooseModel(ticket: Long, id: String): Boolean = false
         fun onAskCompanion(question: String, done: (CompanionReply) -> Unit) = done(CompanionReply("Unavailable", answered = false))
         fun onLocalRescan(question: String) = CompanionReply("Guide unavailable.", answered = false)
         fun hasPinnedRescan() = false
@@ -295,6 +298,7 @@ class ControlPanel(
         val savedWalk: Boolean = false,
         val canRetrySave: Boolean = false,
         val startIssue: StartIssue? = null,
+        val models: ModelOptions = ModelOptions(),
     )
 
     enum class StartIssue { SERVER, SENDING, CAMERA, OPENING, CALIBRATION }
@@ -341,7 +345,7 @@ class ControlPanel(
     data class Consent(val title: String, val body: String)
 
     /** The panel's pages; internal so that the screenshot test can open each. */
-    internal enum class Page { MAIN, SETTINGS, CONTROLS, DETAILS, SCENE, COMPANION, EDIT, ACCOUNT, PAIR, JOIN, GUEST, CONSENT, ROOM, SAVE_SYNC, LICENCES }
+    internal enum class Page { MAIN, SETTINGS, CONTROLS, DETAILS, SCENE, COMPANION, MODELS, EDIT, ACCOUNT, PAIR, JOIN, GUEST, CONSENT, ROOM, SAVE_SYNC, LICENCES }
 
     /**
      * The account page's views that change with the sign-in. Each button keeps its own column, so no column changes what
@@ -381,6 +385,11 @@ class ControlPanel(
     private var settingsButton: PanelButton? = null
     private var companionButton: PanelButton? = null
     private var companionPage: CompanionPage? = null
+    private var modelPage: ModelPage? = null
+    private var modelReturn = Page.SETTINGS
+    private var modelValue: TextView? = null
+    private var modelButton: PanelButton? = null
+    private var askModels: PanelButton? = null
     private var sceneButton: PanelButton? = null
     private var stopHint: TextView? = null
     private var syncButton: PanelButton? = null
@@ -606,6 +615,7 @@ class ControlPanel(
             Page.CONTROLS to controlsPage(ui),
             Page.LICENCES to licencesPage(ui),
             Page.DETAILS to detailsPage(ui),
+            Page.MODELS to ModelPage(ui).also { modelPage = it }.root,
             Page.COMPANION to CompanionPage(ui).also { companionPage = it }.root,
             Page.SCENE to ScenePage(ui).also { scenePage = it }.root,
             Page.EDIT to EditPage(ui).also { editPage = it }.root,
@@ -626,7 +636,8 @@ class ControlPanel(
 
     fun render(s: Snapshot) {
         val previous = last?.scene
-        if (page == Page.COMPANION && (s.scene.sessionId != previous?.sessionId ||
+        if (onAskPath() && (s.scene.sessionId != previous?.sessionId ||
+                s.models.accountEpoch != last?.models?.accountEpoch ||
                 s.scene.askEpoch != previous.askEpoch ||
                 last?.scanning == true && !s.scanning || previous?.canAsk == true && !s.scene.canAsk)) {
             companionPage?.reset()
@@ -642,6 +653,9 @@ class ControlPanel(
         // and leaves this page up.
         if (last?.scanning == true && !s.scanning) scenePage?.unfreeze()
         last = s
+        set(modelValue, s.models.current)
+        modelButton?.isEnabled = s.models.signedIn
+        if (page == Page.MODELS) modelPage?.render(s)
         if (page == Page.SAVE_SYNC) {
             if (!s.scanning || s.scene.sessionId != previous?.sessionId) show(Page.MAIN)
             else renderSyncReview(s.scene)
@@ -890,7 +904,7 @@ class ControlPanel(
         }
         contact.reset()
         disarm()
-        if (page == Page.COMPANION && p != page) companionPage?.reset()
+        if (onAskPath() && p != Page.COMPANION && p != Page.MODELS) companionPage?.reset()
         if (page == Page.SCENE && p != page) scenePage?.reset()
         if (page == Page.EDIT && p != page) editPage?.reset()
         if (page == Page.GUEST && p != page) guestPage?.erase()
@@ -912,6 +926,7 @@ class ControlPanel(
         if (p == Page.SETTINGS && page == Page.MAIN) settingsScroll?.scrollTo(0, 0)
         page = p
         pages.forEach { (key, view) -> view.visibility = if (key == p) View.VISIBLE else View.GONE }
+        if (p == Page.MODELS) last?.let { modelPage?.render(it) }
         if (p == Page.COMPANION) companionPage?.update()
         if (openingAsk && last?.let { it.scanning && it.scene.canAsk && it.scene.canRead } == true) {
             actions.onPrepareReadback()
@@ -945,6 +960,64 @@ class ControlPanel(
 
     // Button, Y and hand shortcuts share one gate. Opening Ask never records or sends a question.
     internal val askAvailable get() = page == Page.MAIN && last != null && companionButton?.isEnabled == true
+
+    private fun onAskPath() = page == Page.COMPANION || (page == Page.MODELS && modelReturn == Page.COMPANION)
+
+    private fun openModels() {
+        if ((page != Page.COMPANION && page != Page.SETTINGS) || last?.models?.signedIn != true) return
+        modelReturn = page
+        show(Page.MODELS)
+        actions.onLoadModels()
+    }
+
+    private inner class ModelPage(private val ui: Ui) {
+        private val column = LinearLayout(ui.context).apply { orientation = LinearLayout.VERTICAL }
+        private val refresh = ui.button("Refresh", PanelIcon.SWAP) { actions.onLoadModels() }
+        private val stop = ui.button("Stop & save", PanelIcon.STOP, ButtonFill.DANGER, Shortcut.STOP) {
+            stopFromShortcut()
+        }
+        val root = ui.scrollPage(column, ui.grid(
+            ui.button("Back", PanelIcon.BACK) { show(modelReturn) } to GridRow.Cell(0),
+            refresh to GridRow.Cell(1),
+            stop to GridRow.Cell(2),
+        ))
+        private var rendered: ModelOptions? = null
+
+        fun render(s: Snapshot) {
+            stop.visibility = if (s.scanning) View.VISIBLE else View.GONE
+            val state = s.models
+            if (state == rendered) return
+            rendered = state
+            refresh.isEnabled = state.signedIn && !state.loading
+            column.removeAllViews()
+            val status = when {
+                !state.signedIn -> "Sign in to choose a Hub model."
+                state.loading -> "Checking available models…"
+                state.blocked -> "${state.selected} is unavailable. Refresh or choose another model before asking."
+                state.failed -> "Model list unavailable. Refresh to try again."
+                else -> "Choose a model for this session. Switching accounts or servers clears your choice."
+            }
+            column.addView(ui.text(status, Type.BODY, if (state.blocked || state.failed) Theme.CAUTION_TEXT else Theme.BODY))
+            for ((index, id) in state.ids.withIndex()) {
+                val chosen = id == state.selected || state.selected == null && index == 0
+                val use = if (chosen) ui.text("In use", Type.BODY, Theme.ACCENT, bold = true).apply {
+                    gravity = Gravity.CENTER
+                    contentDescription = "Using $id"
+                } else ui.button("Use", PanelIcon.COMPANION) {
+                    if (page == Page.MODELS && actions.onChooseModel(state.revision, id)) show(modelReturn)
+                }.apply { contentDescription = "Use $id" }
+                val row = LinearLayout(ui.context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    val name = if (index == 0) "$id  ·  Default" else id
+                    addView(ui.text(name, Type.BODY, if (chosen) Theme.ACCENT else Theme.TITLE, bold = true),
+                        LinearLayout.LayoutParams(0, WRAP, 1f))
+                    addView(use, LinearLayout.LayoutParams(ui.px(144f), ui.px(Dimen.BUTTON)).apply { marginStart = ui.px(Dimen.GAP) })
+                }
+                column.addView(row, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = ui.px(Dimen.GAP) })
+                column.addView(View(ui.context).apply { setBackgroundColor(Theme.DIVIDER) }, ui.rowParams(1f, Dimen.GAP))
+            }
+        }
+    }
 
     internal fun openAskShortcut() {
         if (askAvailable) show(Page.COMPANION)
@@ -999,6 +1072,7 @@ class ControlPanel(
             Page.LICENCES -> "Licences"
             Page.DETAILS -> "Details"
             Page.COMPANION -> "Ask Companion"
+            Page.MODELS -> "AI model"
             Page.SCENE -> "Scene"
             Page.EDIT -> "Object boxes"
             Page.ACCOUNT -> s?.account?.title ?: PanelStatus.SIGN_IN_TITLE
@@ -1019,9 +1093,10 @@ class ControlPanel(
         val visible = if (quick) View.VISIBLE else View.GONE
         quickHelp?.visibility = visible
         quickHand?.visibility = visible
+        askModels?.visibility = if (page == Page.COMPANION) View.VISIBLE else View.GONE
         titleMark?.visibility = if (quick) View.GONE else View.VISIBLE
         titleIcon?.icon = when (page) {
-            Page.COMPANION -> PanelIcon.COMPANION
+            Page.COMPANION, Page.MODELS -> PanelIcon.COMPANION
             Page.MAIN, Page.SCENE, Page.EDIT -> PanelIcon.APP
             Page.SETTINGS, Page.CONTROLS -> PanelIcon.SETTINGS
             Page.DETAILS, Page.LICENCES -> PanelIcon.DETAILS
@@ -1366,6 +1441,7 @@ class ControlPanel(
             val scene = s.scene
             val idle = !s.scanning && !s.saving && !s.withdrawing
             val free = !waiting && !listening
+            askModels?.isEnabled = free && !reading && s.models.signedIn
             val follow = answered && !guiding
             val prompt = if (follow) "Ask a follow-up" else "Ask about this walk"
             if (draft.hint != prompt) draft.hint = prompt
@@ -1461,7 +1537,14 @@ class ControlPanel(
                 else "Try Ideas for a suggested question. Count tag lets you inspect a match without sending."
             }
             val notice = dictationNotice
-            set(answer, if (notice == null || listening) message else "$notice\n\n$message")
+            val detail = when {
+                local || guiding || localFind || !scene.canAsk || waiting || listening -> message
+                s.models.loading -> "Checking AI models…"
+                s.models.blocked -> "Model unavailable. Tap AI model and choose again."
+                s.models.selected != null && response.isEmpty() -> "${s.models.selected}\n$message"
+                else -> message
+            }
+            set(answer, if (notice == null || listening) detail else "$notice\n\n$detail")
         }
     }
 
@@ -2214,6 +2297,8 @@ class ControlPanel(
             if (last?.stylusHand == null) moveMenu(shownWrist.opposite)
         }
         quickHand = swap
+        val ai = ui.button("AI model", PanelIcon.COMPANION) { openModels() }.also { askModels = it }
+        header.addView(ai, LinearLayout.LayoutParams(ui.px(118f), MATCH))
         header.addView(swap, LinearLayout.LayoutParams(ui.px(122f), MATCH).apply { marginStart = ui.px(Dimen.GAP) })
         val pill = GlassKey(ui.pxF(1f), ui.pxF(Dimen.BADGE_H / 2)).apply {
             setColor(Theme.IDLE)
@@ -2471,6 +2556,8 @@ class ControlPanel(
             if (last?.account?.offerSignOut == true && settingsJoin?.isEnabled == true) show(Page.JOIN)
         }.also { settingsJoin = it }
         column.addView(ui.setting("Account", PanelIcon.ACCOUNT, who, account))
+        column.addView(ui.setting("AI model", PanelIcon.COMPANION, label("").also { modelValue = it },
+            ui.button("Choose", PanelIcon.COMPANION) { openModels() }.also { modelButton = it }))
         settingsPairRow = ui.setting("Portal", PanelIcon.CAMERA, label("Scan a sign-in QR"), pair).also { column.addView(it) }
         val room = label("").also { settingsRoom = it }
         settingsJoinRow = ui.setting("Room", PanelIcon.APP, room, join).also { column.addView(it) }
