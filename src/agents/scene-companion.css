@@ -156,7 +156,8 @@ button.scene-companion-trigger {
   align-items: center;
   gap: 4px;
   padding: 10px 8px;
-  border-bottom: 1px solid var(--scan-sheet-edge);
+  border-bottom: 1px solid var(--wrist-rule, var(--scan-sheet-edge));
+  background-image: var(--wrist-glass, linear-gradient(111deg, #74e6cd12 46%, transparent 46% 76%, #74e6cd0a 76%));
 }
 .scene-companion header .sc-orb { width: 58px; height: 58px; }
 .scene-companion header button { border-radius: 50%; }
@@ -356,4 +357,52 @@ button.scene-companion-trigger {
 }
 @media (max-width: 355px) {
   .scene-companion .sc-walk-tools button { gap: 4px; padding-inline: 4px; font-size: 14px; }
+}
+
+/* Server-approved model IDs can be longer than the phone screen. */
+.scene-companion .sc-models {
+  margin-bottom: 10px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0 10px;
+}
+.scene-companion .sc-models summary { padding: 0; color: var(--foreground); }
+.scene-companion .sc-models summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.scene-companion .sc-models[open] summary::after { transform: rotate(225deg); }
+.scene-companion .sc-models strong {
+  margin-left: auto;
+  max-width: 57%;
+  text-align: right;
+  color: var(--primary);
+  overflow-wrap: anywhere;
+}
+.scene-companion .sc-models select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  border-radius: 8px;
+  border: 1px solid var(--primary);
+  color: var(--foreground);
+  background: var(--background);
+  font: 16px var(--font-sans);
+}
+.scene-companion .sc-models p {
+  margin: 8px 0;
+  font: var(--scan-type-label);
+  color: var(--muted-foreground);
+}
+
+.scene-companion .sc-models :is(select, summary):focus-visible {
+  outline: 2px solid var(--wrist-accent, #74e6cd);
+  outline-offset: -3px;
+  box-shadow: 0 0 0 1px var(--primary);
 }

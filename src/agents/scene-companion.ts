@@ -1,3 +1,4 @@
+import { sceneModel } from './scene-model.ts'
 import { lucideIcon, type LucideName } from '../ui/icons.ts'
 import { failureText } from '../ui/fp/failure-text.ts'
 import { publishVisibleViewport } from '../ui/keyboard.ts'
@@ -43,7 +44,7 @@ export type SceneCompanionOptions = {
   guiding?: () => boolean
   surface: 'editor' | 'scanner'
   /** Change the key when the conversation would refer to another Place, visit, walk or account. */
-  scope: () => { key: string; label: string; walkKey?: string; limitedMs?: number; canCompare?: boolean; preview?: boolean } | null
+  scope: () => { key: string; label: string; walkKey?: string; limitedMs?: number; canCompare?: boolean; preview?: boolean; allowModels?: boolean } | null
   /** Live tag names for the on-device picker only. Never add them to a turn. */
   walkLabels?: () => string[]
   onAction?: (id: string) => void
@@ -52,7 +53,7 @@ export type SceneCompanionOptions = {
   stack?: BackStack
 } & (
   | { surface: 'scanner'; walkTarget: () => WalkTarget; ask?: never }
-  | { walkTarget?: never; ask: (question: string, history: readonly SceneTurn[], signal: AbortSignal) => Promise<SceneReply> }
+  | { walkTarget?: never; ask: (question: string, history: readonly SceneTurn[], signal: AbortSignal, modelId?: string) => Promise<SceneReply> }
 )
 
 const examples: Array<[LucideName, string, string, string[]]> = [
@@ -122,6 +123,11 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   const header = panel.querySelector('header')!
   const title = header.querySelector('p')!
   const scroller = panel.querySelector<HTMLElement>('.sc-scroll')!
+  const models = sceneModel(scroller, () => {
+    const current = scope()
+    if (!current || (surface === 'editor' ? !current.allowModels : !walkTarget)) return
+    return current.walkKey ?? current.key
+  })
   const log = panel.querySelector<HTMLElement>('.sc-log')!
   const ideas = panel.querySelector<HTMLElement>('.sc-ideas')!
   const preview = ideas.querySelector<HTMLElement>('.sc-preview')!
@@ -291,6 +297,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   }
 
   function update() {
+    models.update(!!active || !!listening)
     updateGuideControl()
     showHold()
     tools.hidden = !key
@@ -343,6 +350,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     })
   }
   function reset() {
+    models.reset()
     checking?.abort()
     xr?.reset()
     hidePicker()
@@ -610,8 +618,8 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
         answer: difference.answer, local: true, source: 'Current walk · On this device',
         actions: [...difference.matches.map(label => ({ id: 'find:' + label, label: 'Find ' + label })),
           { id: 'things', label: 'Show things' }],
-      } : ask ? await ask(question, history.slice(), request.signal)
-        : await askScene(target!, question, history.slice(), request.signal, prior?.shared ? prior.summary : undefined)
+      } : ask ? await ask(question, history.slice(), request.signal, models.selected())
+        : await askScene(target!, question, history.slice(), request.signal, prior?.shared ? prior.summary : undefined, models.selected())
       if (request.signal.aborted) return
       refresh()
       if (request !== active) return
@@ -667,6 +675,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     back.close()
   }
   function hide() {
+    models.close()
     checking?.abort()
     if (panel.hidden) return
     forgetComparison()
