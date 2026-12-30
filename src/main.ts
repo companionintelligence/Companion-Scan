@@ -1776,7 +1776,7 @@ async function main() {
     provider = createNativeARProvider({
       fallback: createWebRuntimeProvider,
       worldMap: () => (selectedProject ? `project-${selectedProject.projectId}` : null),
-      // Read at each session's start (src/ar/lidar-layer.ts): off unless the person turned the layer on, and then only on a phone
+      // Read at each session's start (src/ar/lidar-layer.ts): on unless the person turned the layer off, and only on a phone
       // whose plugin says it has a LiDAR scanner.
       lidar: () => lidarLayerWanted(),
     })
@@ -1858,8 +1858,8 @@ async function main() {
   }
 
   // ── The LiDAR layer's switch ────────────────────────────────────────────────
-  // Offered only where the plugin says this device has a LiDAR scanner (src/ar/lidar-layer.ts), and off until the person turns it
-  // on. It is on the start screen because the plugin is told at the session's start whether to run the scanner's depth.
+  // Offered only where the plugin says this device has a LiDAR scanner (src/ar/lidar-layer.ts), and on until the person turns it
+  // off. It is on the start screen because the plugin is told at the session's start whether to run the scanner's depth.
   const lidarRow = document.getElementById('lidar-layer-row')
   const lidarBtn = document.getElementById('lidar-layer-btn')
   if (lidarRow && lidarBtn && lidarLayerOffered(nativeProbe, nativeActive)) {

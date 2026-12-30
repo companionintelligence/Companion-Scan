@@ -25,8 +25,10 @@ export const HOME_COPY = {
   lineUp: 'Line up',
   rooms: 'Rooms',
   ways: 'Ways to scan',
+  /** The tiles that hold more than one way. Space's own press is Scan a room. */
+  space: 'Space',
+  media: 'Media',
   scanRoom: 'Scan a room',
-  useTripod: 'Use a tripod',
   noLiveScanning: 'This phone can\'t scan as you walk',
   // A computer's, in the words of the page that sent it back to Home (cantStartWords in ./problem-copy.ts).
   noLiveHere: 'Live scanning isn’t available here',
@@ -49,6 +51,7 @@ export interface Way {
   id: WayId
   icon: LucideName
   title: string
+  /** Its second line; empty for the ways that share a tile, whose names say it. */
   line: string
   /** Needs a phone that scans as you walk. */
   live: boolean
@@ -56,16 +59,19 @@ export interface Way {
   rebuilds: boolean
 }
 
-/** Ways to scan, in the design's order. Photo-real on this iPhone is iOS's alone. */
+/**
+ * Ways to scan, in the grid's order: Space (Scan a room, with Whole home under it), Object, Tripod control and Media (Photos and
+ * Video). Person and Photo-real on this iPhone, iOS's alone, are rows of their own above the grid.
+ */
 export const WAYS: readonly Way[] = [
-  { id: 'whole-home', icon: 'house', title: 'Whole home', line: 'One walk through every room, saved as one plan.', live: true, rebuilds: false },
-  { id: 'object', icon: 'orbit', title: 'Object', line: 'One thing in 3D, scanned as you circle it.', live: true, rebuilds: false },
+  { id: 'whole-home', icon: 'house', title: 'Whole home', line: '', live: true, rebuilds: false },
+  { id: 'object', icon: 'orbit', title: 'Object', line: 'Circle one thing', live: true, rebuilds: false },
   ...(PERSON_CAPTURE_ENABLED ? [
     { id: 'person', icon: 'person-standing', title: 'Person', line: 'A 3D recording of someone moving.', live: false, rebuilds: false } as const,
   ] : []),
-  { id: 'tripod', icon: 'rotate-3d', title: 'Tripod', line: 'The room\'s shape from 3 to 5 spots. No walking needed.', live: false, rebuilds: true },
-  { id: 'video', icon: 'video', title: 'Video', line: 'The room\'s shape from a video.', live: false, rebuilds: true },
-  { id: 'photos', icon: 'images', title: 'Photos', line: 'The room\'s shape from 20 or more photos.', live: false, rebuilds: true },
+  { id: 'tripod', icon: 'rotate-3d', title: 'Tripod control', line: '3 to 5 spots, no walking', live: false, rebuilds: true },
+  { id: 'photos', icon: 'images', title: 'Photos', line: '', live: false, rebuilds: true },
+  { id: 'video', icon: 'video', title: 'Video', line: '', live: false, rebuilds: true },
   { id: 'iphone', icon: 'aperture', title: 'Photo-real on this iPhone', line: 'Made on this iPhone. Nothing is sent.', live: false, rebuilds: false },
 ]
 

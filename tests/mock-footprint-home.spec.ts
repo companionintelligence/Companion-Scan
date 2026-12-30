@@ -169,7 +169,7 @@ async function openHome(page: Page, options: { projectId?: string, live?: boolea
   await page.goto(`/?${query}`)
   await expect(page.locator('#home-place-meta')).toBeVisible({ timeout: 30_000 })
   if (live) await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
-  else await expect(page.locator('#home-use-tripod')).toBeVisible({ timeout: 30_000 })
+  else await expect(page.locator('#home-ways-off')).toBeVisible({ timeout: 30_000 })
 }
 
 const rowsOf = (page: Page, list: string) => page.locator(`${list} .fp-row`)
@@ -191,27 +191,32 @@ test.describe('Home', () => {
     await expect(plan.locator('.fp-plan-dots svg')).toHaveCount(1)
     await expect(page.locator('#home-look-around')).toBeHidden()
     await expect(page.locator('#home-tray-heading')).toHaveCount(0)
-    await expect(page.getByRole('heading', { level: 2, name: 'Ways to scan' })).toBeVisible()
-    const ways = page.getByRole('list', { name: 'Ways to scan' }).locator('[data-way]:visible')
+    await expect(page.getByRole('heading', { level: 2, name: 'Ways to scan' })).toHaveCount(1)
+    const tiles = page.locator('#home-ways > [data-tile]')
+    const ways = page.locator('#home-ways [data-way]:visible')
     await expect(page.locator('#home-way-person')).toHaveCount(0)
-    await expect(ways.locator('.fp-row-title')).toHaveText(['Whole home', 'Object', 'Tripod', 'Video', 'Photos'])
-    await expect(ways.locator('.fp-row-meta')).toHaveText([
-      'One walk through every room, saved as one plan.',
-      'One thing in 3D, scanned as you circle it.',
-      'The room\'s shape from 3 to 5 spots. No walking needed.',
-      'The room\'s shape from a video.',
-      'The room\'s shape from 20 or more photos.',
-    ])
+    await expect(ways.locator('.fp-way-title')).toHaveText(['Whole home', 'Object', 'Tripod control', 'Photos', 'Video'])
+    await expect(ways.locator('.fp-way-line')).toHaveText(['Circle one thing', '3 to 5 spots, no walking'])
     await expect(page.locator('#home-ways-off')).toBeHidden()
     await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
-    await expect(page.locator('#start-ar-btn')).toHaveAccessibleName('Scan a room')
-    await expect(page.locator('#home-use-tripod')).toBeHidden()
+    await expect(page.locator('#start-ar-btn')).toHaveAccessibleName('Space Scan a room')
 
-    // The last way clears the pinned button: the page scrolls under it.
-    await page.locator('#home-way-photos').scrollIntoViewIfNeeded()
-    const photos = await page.locator('#home-way-photos').boundingBox()
-    const pinned = await page.locator('.fp-home .fp-pinned').boundingBox()
-    expect(photos && pinned && photos.y + photos.height <= pinned.y + 1, 'Photos is above the pinned block').toBe(true)
+    // Two by two, 12 px apart, with the block's own ground down to the screen's bottom edge.
+    const [space, object, tripod, media] = await Promise.all([0, 1, 2, 3].map(async (i) => (await tiles.nth(i).boundingBox())!))
+    expect([object!.y, media!.y], 'two rows').toEqual([space!.y, tripod!.y])
+    expect([tripod!.x, media!.x], 'two columns').toEqual([space!.x, object!.x])
+    expect(object!.x - space!.x - space!.width).toBeCloseTo(12, 0)
+    expect(tripod!.y - space!.y - space!.height).toBeCloseTo(12, 0)
+    const pinned = (await page.locator('.fp-home .fp-pinned').boundingBox())!
+    expect(pinned.y + pinned.height, 'nothing is left under the grid').toBeCloseTo(page.viewportSize()!.height, 0)
+    for (const button of await page.locator('.fp-home .fp-pinned button:visible').all()) {
+      expect((await button.boundingBox())!.height, 'a thumb\'s height').toBeGreaterThanOrEqual(48)
+    }
+
+    // The page's last row clears the grid: the page scrolls above it.
+    await page.locator('#home-quick-capture').scrollIntoViewIfNeeded()
+    const quick = (await page.locator('#home-quick-capture').boundingBox())!
+    expect(quick.y + quick.height, 'Quick capture is above the pinned block').toBeLessThanOrEqual(pinned.y + 1)
   })
 
   test('A06 on a short screen keeps the empty plan its full height and scrolls the page', async ({ page }) => {
@@ -225,25 +230,25 @@ test.describe('Home', () => {
     expect(body.scroll, 'Home\'s body scrolls instead').toBeGreaterThan(body.client)
   })
 
-  test('a server that can\'t build rooms says so under Photos', async ({ page }) => {
+  test('a server that can\'t build rooms says so under the tiles', async ({ page }) => {
     await scanServer(page, { places: [place('empty', 'Home', [])], worlds: {}, builds: false })
     await openHome(page)
-    await expect(page.locator('#home-way-photos .fp-way-rebuild')).toHaveText('localhost can\'t build rooms from these yet.', { timeout: 15_000 })
+    await expect(page.locator('#home-ways-rebuild')).toHaveText('localhost can\'t build rooms from these yet.', { timeout: 15_000 })
   })
 
-  test('A06b1: with no live scanning, Use a tripod is pinned and Whole home and Object wait apart', async ({ page }) => {
+  test('A06b1: with no live scanning, Tripod control leads and Space and Object wait apart', async ({ page }) => {
     await scanServer(page, { places: [place('empty', 'Home', [])], worlds: {} })
     await openHome(page, { live: false })
-    await expect(page.locator('#home-use-tripod')).toBeVisible()
-    await expect(page.locator('#home-use-tripod')).toHaveText('Use a tripod')
+    await expect(page.locator('#home-way-tripod')).toBeVisible()
+    await expect(page.locator('#home-way-tripod')).toHaveClass(/is-lead/)
     await expect(page.locator('#start-ar-btn')).toBeHidden()
-    await expect(page.locator('#home-ways [data-way]:visible .fp-row-title')).toHaveText(['Tripod', 'Video', 'Photos'])
+    await expect(page.locator('#home-ways [data-way]:visible .fp-way-title')).toHaveText(['Tripod control', 'Photos', 'Video'])
     await expect(page.locator('#home-way-person')).toHaveCount(0)
     const off = page.locator('#home-ways-off')
     await expect(off).toBeVisible()
     await expect(off).toHaveAttribute('role', 'group')
-    await expect(off.locator('.fp-row-title')).toHaveText(['Whole home', 'Object'])
-    await expect(off.locator('.fp-row-meta').first()).toBeHidden()
+    await expect(off.locator('.fp-way-title:visible')).toHaveText(['Space', 'Whole home', 'Object'])
+    await expect(off.locator('.fp-way-line').first()).toBeHidden()
     await expect(page.locator('#home-ways-off-why')).toHaveText('This phone can\'t scan as you walk')
     await expect(page.locator('#home-way-object')).toHaveAttribute('aria-disabled', 'true')
     await expect(off).toHaveAttribute('aria-describedby', 'home-ways-off-why')

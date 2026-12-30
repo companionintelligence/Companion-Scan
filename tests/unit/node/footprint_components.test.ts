@@ -59,14 +59,14 @@ test('an icon is a hidden 20 px Lucide outline at the design stroke, named for t
   assert.equal(fake(iconEl(doc, 'check', 16)).getAttribute('height'), '16')
 })
 
-test('the mark is the app icon\'s room, with no name unless it is given one', () => {
+test('the mark is the app icon\'s, with no name unless it is given one', () => {
   const { doc } = page()
   const picture = (mark: HTMLElement) => fake(mark).children[0]!
   assert.equal(picture(fpMark(doc, 24)).getAttribute('src'), '/brand-mark.svg')
   assert.equal(picture(fpMark(doc, 24)).getAttribute('alt'), '')
   assert.equal(picture(fpMark(doc, 40, 'Companion Scan')).getAttribute('alt'), 'Companion Scan')
   const art = (file: string) => readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8').replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim()
-  assert.equal(art('public/brand-mark.svg'), art('scripts/icon-source/scan-room.svg'), 'the file the icons are made from')
+  assert.equal(art('public/brand-mark.svg'), art('scripts/icon-source/scan-mark.svg'), 'the file the icons are made from')
 })
 
 // ── buttons ───────────────────────────────────────────────────────────────────────────────────────────────────────

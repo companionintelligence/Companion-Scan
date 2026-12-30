@@ -8012,7 +8012,8 @@ function applyLayerVisibility(): void {
 
   for (const [scanId, loaded] of loadedScans) {
     loaded.root.visible = scanRendered(loaded)
-    const splatInstead = photoRealAlone && Boolean(scanSplatLayers.get(scanId)?.loaded)
+    // Where the trained splat is drawn, asked for or as the place opened, it stands in for the dots, as Show says.
+    const splatInstead = trainedSplatShown(scanId) && Boolean(scanSplatLayers.get(scanId)?.loaded)
     for (const [type, nodes] of loaded.layerNodes) {
       for (const node of nodes) {
         const visible = scanRendered(loaded) && globalLayerVisible[type]
