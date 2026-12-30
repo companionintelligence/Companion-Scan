@@ -1,6 +1,6 @@
 /**
- * Ask an AI about Home (A30, wave 29's 0015): connects an assistant on a computer to the place from the phone, in three
- * steps. This assistant has its own expiring key. Private installations require a scoped, MCP-only grant for a named
+ * Ask an AI about Home (A30, wave 29's 0015): connects an assistant on a computer to the place from the phone. Choose
+ * the assistant and Connect: that makes its key and tests it. Then the setup goes to the computer. This assistant has its own expiring key. Private installations require a scoped, MCP-only grant for a named
  * Place. Keep the secret in this page only. Show setup draws it as dots.
  */
 import { probeAgentAccess, testAgentKey, type KeyTest } from '../../agents/agent-check.ts'
@@ -31,7 +31,7 @@ import { confirmSheet } from './confirm.ts'
 import { copyAndSay } from './copy.ts'
 import { h, iconEl, uid } from './dom.ts'
 import { failureText } from './failure-text.ts'
-import { fpField, setFieldError } from './field.ts'
+import { fpField } from './field.ts'
 import { fpCaution, fpDetailsCard, fpErrorCard } from './notices.ts'
 import { openPage, type PageHandle } from './page.ts'
 import { fpPill } from './pill.ts'
@@ -62,7 +62,6 @@ import {
   turnOffKeyBody,
   turnOffKeyTitle,
 } from './share-copy.ts'
-import { openSheet } from './sheet.ts'
 import { showToast } from './toast.ts'
 
 /** The assistants, in the design's order. */
@@ -79,6 +78,8 @@ interface MadeKey {
 export interface AskOptions {
   /** The page closed, by Back: the Share sheet opens again. */
   onBack?: () => void
+  /** What Back names: Share, unless the page was opened from somewhere else. */
+  back?: string
   now?: () => number
 }
 
@@ -121,7 +122,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
       steps,
       keysPart,
     ],
-    back: { label: SHARE_COPY.share },
+    back: { label: options.back ?? SHARE_COPY.share },
     className: 'fp-ask-page',
     onClose: (reason) => {
       key = null
@@ -146,36 +147,42 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     place,
   })
 
-  // ── 1 Make a key ───────────────────────────────────────────────────────────
-  const name = fpField(doc, { label: ASK_COPY.name, placeholder: ASK_COPY.namePlaceholder, autocomplete: 'off' })
+  // ── 1 Choose the assistant and connect ───────────────────────────────────────────────────────────
+  // The key is named after the assistant unless someone names it.
+  const clientTitle = (of: AgentClient): string => agentSetup(of, { url: 'https://scan.invalid/api/mcp', key: AGENT_KEY_PLACEHOLDER }).title
+  const name = fpField(doc, { label: ASK_COPY.name, placeholder: clientTitle(client), autocomplete: 'off' })
   name.input.id = 'ask-key-name'
   name.element.querySelector('label')?.setAttribute('for', name.input.id)
   name.input.maxLength = 60
   const lasts = selectField(doc, ASK_COPY.lasts, KEY_LASTS.map((choice) => ({ value: String(choice.days), label: choice.label })), String(KEY_DAYS_FIRST))
   lasts.select.id = 'ask-key-lasts'
   lasts.element.querySelector('label')?.setAttribute('for', lasts.select.id)
-  const scope = selectField(doc, 'What the assistant can read', [
+  const scope = selectField(doc, ASK_COPY.reads, [
     { value: 'facts', label: 'Facts and sightings' },
     { value: 'spatial', label: 'Also share layout and 3D models' },
   ], 'facts')
   scope.select.id = 'ask-key-scope'
   scope.element.querySelector('label')?.setAttribute('for', scope.select.id)
-  const makeButton = fpButton(doc, { label: ASK_COPY.makeKey, kind: 'primary', icon: 'key-round', block: true, onClick: () => { void makeKey() } })
+  const makeButton = fpButton(doc, { label: ASK_COPY.connect, kind: 'primary', icon: 'key-round', block: true, onClick: () => { void makeKey() } })
   makeButton.id = 'ask-make-key'
   const keyProblem = h(doc, 'div', 'fp-ask-result', { 'aria-live': 'polite' })
-  const keyForm = h(doc, 'div', 'fp-ask-form', {}, [h(doc, 'div', 'fp-ask-fields', {}, [name.element, lasts.element]), scope.element, makeButton, keyProblem])
+  const fields = h(doc, 'div', 'fp-ask-fields', { id: 'ask-options-fields', hidden: '' }, [name.element, lasts.element])
+  const optionsButton = h(doc, 'button', 'fp-btn is-text fp-details', { type: 'button', id: 'ask-options', 'aria-expanded': 'false', 'aria-controls': fields.id }, [
+    h(doc, 'span', 'fp-btn-label', {}, [ASK_COPY.options]),
+    iconEl(doc, 'chevron-down', 18),
+  ])
+  optionsButton.addEventListener('click', () => {
+    fields.hidden = !fields.hidden
+    optionsButton.setAttribute('aria-expanded', String(!fields.hidden))
+  })
+  // What it can read is asked outright, where the server gives a choice: that is what the person shares.
+  const keyForm = h(doc, 'div', 'fp-ask-form', {}, [scope.element, makeButton, keyProblem, optionsButton, fields])
   const keyDone = h(doc, 'div', 'fp-ask-made', { id: 'ask-key-made', role: 'status' })
-  name.input.addEventListener('input', () => setFieldError(doc, name, null))
 
   const makeKey = async (): Promise<void> => {
-    const label = name.input.value.trim()
-    if (!label) {
-      setFieldError(doc, name, ASK_COPY.nameMissing)
-      name.input.focus()
-      return
-    }
+    const label = name.input.value.trim() || clientTitle(client)
     keyProblem.replaceChildren()
-    setButtonBusy(doc, makeButton, ASK_COPY.making)
+    setButtonBusy(doc, makeButton, ASK_COPY.connecting)
     const bridge = client === 'chatgpt'
     const requested = bridge ? CHATGPT_GRANT.scope : privateMode() ? scope.select.value : undefined
     chips.forEach(chip => { chip.disabled = true })
@@ -219,13 +226,14 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     members = [...members, made.member]
     draw()
     keyDone.querySelector<HTMLElement>('.fp-pill')?.scrollIntoView?.({ block: 'nearest' })
+    if (!bridge) void test()
   }
 
   // A client is chosen before the grant so the bridge can request its own short-lived facts key.
   let regularDays = String(KEY_DAYS_FIRST)
   let regularScope = 'facts'
   const chips = ASK_CLIENTS.map((option) => {
-    const chip = fpChip(doc, { label: agentSetup(option, { url: 'https://scan.invalid/api/mcp', key: AGENT_KEY_PLACEHOLDER }).title, selected: option === client, onClick: () => {
+    const chip = fpChip(doc, { label: clientTitle(option), selected: option === client, onClick: () => {
       clearCopyFallback()
       keyProblem.replaceChildren()
       if (client !== 'chatgpt' && option === 'chatgpt') {
@@ -238,6 +246,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
         scope.select.value = regularScope
       }
       client = option
+      name.input.placeholder = clientTitle(option)
       chips.forEach((each, at) => setChipSelected(each, ASK_CLIENTS[at] === client))
       draw()
     } })
@@ -253,7 +262,8 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     }
   } })
   bridgeCopy.id = 'ask-bridge-key'
-  const sendButton = fpButton(doc, { label: ASK_COPY.send, icon: 'laptop', block: true, onClick: () => { if (hasKey()) askBeforeSending() } })
+  const holdsKey = fpCaution(doc, ASK_COPY.holdsKey, 'key-round')
+  const sendButton = fpButton(doc, { label: ASK_COPY.send, kind: 'primary', icon: 'laptop', block: true, onClick: () => { if (hasKey()) send() } })
   sendButton.id = 'ask-send'
   const copyButton = fpButton(doc, { label: ASK_COPY.copy, icon: 'copy', onClick: () => { if (hasKey()) void copyAndSay(doc, setupToCopy(setup()), copyRow, ASK_COPY.copied) } })
   copyButton.id = 'ask-copy'
@@ -274,30 +284,15 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     return false
   }
 
-  const askBeforeSending = (): void => {
-    if (client === 'chatgpt') return
-    const only = h(doc, 'p', 'fp-sheet-text', {}, [ASK_COPY.onlyYourself])
-    const sheet = openSheet(doc, {
-      title: ASK_COPY.holdsKey,
-      body: [only],
-      actions: [
-        fpButton(doc, { label: ASK_COPY.sendNow, kind: 'primary', block: true, onClick: () => {
-          // Asked in the tap itself: a browser opens its share sheet only from one.
-          const sent = setup()
-          const asked = shareText({ title: `Companion Scan, ${sent.title}`, text: setupToSend(sent) })
-          sheet.close()
-          void asked.then((outcome) => (outcome === 'unavailable' ? copyAndSay(doc, setupToSend(sent), copyRow, ASK_COPY.copied) : undefined))
-        } }),
-        fpButton(doc, { label: ASK_COPY.cancel, block: true, onClick: () => sheet.close() }),
-      ],
-      describedBy: only,
-      className: 'fp-confirm',
-    }, stack)
-    sheet.element.id = 'ask-send-sheet'
+  /** Asked in the tap itself: a browser opens its share sheet only from one. */
+  const send = (): void => {
+    const sent = setup()
+    void shareText({ title: `Companion Scan, ${sent.title}`, text: setupToSend(sent) })
+      .then((outcome) => (outcome === 'unavailable' ? copyAndSay(doc, setupToSend(sent), copyRow, ASK_COPY.copied) : undefined))
   }
 
-  // ── 3 Check it works ───────────────────────────────────────────────────────
-  const testButton = fpButton(doc, { label: ASK_COPY.test, onClick: () => { if (hasKey()) void test() } })
+  // ── The test, run once the key is made ───────────────────────────────────────────────────────
+  const testButton = fpButton(doc, { label: ASK_COPY.test, kind: 'text', onClick: () => { if (hasKey()) void test() } })
   testButton.id = 'ask-test'
   const testResult = h(doc, 'div', 'fp-ask-result', { id: 'ask-result', 'aria-live': 'polite' })
   const test = async (): Promise<void> => {
@@ -305,6 +300,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     if (!tested || client === 'chatgpt') return
     result = null
     testResult.replaceChildren()
+    testButton.hidden = false
     setButtonBusy(doc, testButton, ASK_COPY.testing)
     const answer = await testAgentKey(testEndpoint, tested.token, place)
     setButtonBusy(doc, testButton, null)
@@ -340,31 +336,36 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     if (page.open) draw()
   }
 
-  const checkStep = step(doc, 3, ASK_COPY.check, [testButton, testResult])
+  const setUpStep = step(doc, 2, ASK_COPY.setUp, [bridgeSteps, bridgeCopy, holdsKey, sendButton, copyRow, code])
   const bridgeCheck = step(doc, 3, 'Check in ChatGPT', [
     h(doc, 'p', 'fp-sheet-text', {}, [`Choose Companion Scan in a new chat and ask “${CHATGPT_QUESTION}”`]),
   ])
   steps.append(
-    step(doc, 1, ASK_COPY.makeAKey, [fpChips(doc, chips, ASK_COPY.setUp), chatGpt, keyDone, keyForm]),
-    step(doc, 2, ASK_COPY.setUp, [bridgeSteps, bridgeCopy, sendButton, copyRow, code]),
-    checkStep, bridgeCheck,
+    step(doc, 1, ASK_COPY.choose, [fpChips(doc, chips, ASK_COPY.choose), chatGpt, keyDone, testResult, testButton, keyForm]),
+    setUpStep, bridgeCheck,
   )
 
   const draw = (): void => {
     const at = now()
-    // A key the test refused stays named, with the form for a new one under it.
+    // A key the test refused gives way to the form for a new one.
     const bridge = client === 'chatgpt'
     const active = bridge ? bridgeKey : key
     const ready = active !== null && active.endsAt > at
-    keyDone.hidden = !ready
+    keyDone.hidden = !ready || (!bridge && result === 'refused')
     keyForm.hidden = ready && (bridge || result !== 'refused')
     keyDone.replaceChildren(...(ready ? [fpPill(doc, { label: keyMade(active.name, active.endsAt, at), kind: 'success', icon: 'circle-check' })] : []))
     scope.element.hidden = !bridge && !privateMode()
     scope.select.disabled = lasts.select.disabled = bridge
-    chatGpt.hidden = bridgeSteps.hidden = bridgeCopy.hidden = bridgeCheck.hidden = !bridge
+    chatGpt.hidden = bridgeSteps.hidden = bridgeCopy.hidden = !bridge
+    // Nothing to set up until there is a key that works.
+    setUpStep.hidden = !ready || (!bridge && result === 'refused')
+    bridgeCheck.hidden = !bridge || !ready
     setButtonUnavailable(doc, bridgeCopy, ready ? null : undefined)
     setButtonUnavailable(doc, copyButton, bridge && !ready ? undefined : null)
-    sendButton.hidden = checkStep.hidden = bridge
+    sendButton.hidden = holdsKey.hidden = bridge
+    testResult.hidden = bridge
+    // Again only after a test that got no answer: a key that works needs none, and one that was refused never will.
+    testButton.hidden = bridge || !ready || result !== 'no-answer'
     code.hidden = !setupShown
     showButton.setAttribute('aria-expanded', String(setupShown))
     const shown = setup()

@@ -220,7 +220,7 @@ test.describe('Home in 3D', () => {
     // Two fingers zoom the plan, not the page.
     const drawing = plan.locator('.fp-footprint')
     const box = (await drawing.boundingBox())!
-    const tile = async () => (await drawing.locator('rect').first().boundingBox())!.width
+    const tile = async () => (await drawing.locator('.fp-floor').first().boundingBox())!.width
     const whole = await tile()
     await pinch(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, 80, 160)
     await expect(drawing).toHaveClass(/is-zoomed/)

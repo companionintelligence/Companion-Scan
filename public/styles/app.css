@@ -2757,7 +2757,10 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-ask-step-body { grid-column: 2; padding-top: 8px; }
 .page-scan .fp-ask-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
 .page-scan .fp-ask-form > .fp-btn { margin-top: 12px; }
-.page-scan .fp-ask-made:not([hidden]) + .fp-ask-form { margin-top: 16px; }
+.page-scan .fp-ask-form > .fp-details { margin-top: 4px; margin-left: -12px; }
+.page-scan .fp-ask-form > .fp-ask-fields { margin-top: 4px; }
+.page-scan .fp-ask-fields[hidden] { display: none; }
+.page-scan .fp-ask-made:not([hidden]), .page-scan .fp-ask-made[hidden] + .fp-ask-result:not(:empty) { margin-top: 12px; }
 /* A date needs no tabular figures, which space "11" as "1 1". A long name wraps. */
 .page-scan .fp-ask-made .fp-pill { height: auto; min-height: 28px; padding-top: 4px; padding-bottom: 4px; white-space: normal; font-variant-numeric: proportional-nums; overflow-wrap: anywhere; }
 .page-scan .fp-ask-step-body > .fp-caution { margin-top: 12px; }
