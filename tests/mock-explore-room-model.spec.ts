@@ -501,3 +501,23 @@ test('depth evidence shows source points, preserves the previous sample setting 
   await style.selectOption('original')
   await expect(samples).toHaveAttribute('aria-pressed', 'false')
 })
+
+test('an unregistered cloud plan stays in 2D when a saved point layer opens', async ({ page }) => {
+  await page.route('**/worlds', route => route.fulfill({ json: [{ shareSlug: 'home', name: 'House', scanCount: 1 }] }))
+  await page.route('**/worlds/home', route => route.fulfill({ json: {
+    scans: [{ filename: 'sample.glb', scanId: 'sample' }],
+  } }))
+  await page.route('**/scans/sample.floor-plan.json', route => route.fulfill({ json: {
+    frame: 'cloud', upAxis: 'z', floorZ: null, ceilingHeightM: 4,
+    walls: [{ x1: 0, y1: 0, x2: 0, y2: 3 }],
+    rooms: [{ polygon: [[0, 0], [0, 3], [3, 3], [3, 0]] }],
+    objects: [{ objectId: 'a', label: 'Lamp', u: 1, v: 1, z: 1 }],
+  } }))
+  await page.route('**/scans/sample.glb', route => route.fulfill({ body: cloud, contentType: file.mimeType }))
+  await page.goto('/explore.html?room=sample&view=points')
+  await expect(page.locator('#hint')).toContainText('2D only')
+  await expect(page.locator('#media canvas')).toBeVisible()
+  await page.locator('#inventory').getByText('Lamp', { exact: false }).first().click()
+  await expect(page.locator('#media svg')).toBeVisible()
+  await expect(page.locator('#layers [aria-pressed=true]')).toHaveText('Floor plan')
+})

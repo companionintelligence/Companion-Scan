@@ -13,6 +13,7 @@ import {
   spaceUnit,
   readAtlas,
   listScans,
+  planFitsScan,
   type Anchor,
   type Space,
 } from './model'
@@ -106,6 +107,8 @@ function setBundle(s: Space, bytes: ArrayBuffer) {
     s.height = bundle.plan.ceilingHeightM ?? s.height
     s.area = bundle.plan.areaM2 ?? s.area
   }
+  // The plan remains browsable in 2D. Do not clip the model to an unrelated ceiling.
+  if (!planFitsScan(s.plan)) s.height = 0
 }
 function canShow(s: Space, k: Mode) {
   if (k === 'plan') return true
@@ -371,6 +374,11 @@ function choose(a?: Anchor) {
     scene?.track()
   }
   if (a) role = a.role
+  if (a && scene && room.bundle && !planFitsScan(room.plan) && !room.bundle.anchors.includes(a)) {
+    openSpace(room, 'plan')
+    if (matchMedia('(max-width: 760px)').matches) stage.scrollIntoView({ block: 'center' })
+    return
+  }
   if ((mode === 'video' || mode === 'live') && a) mode = 'plan'
   if (mode === 'points' && room.height && a?.tag === 'CEILING') section = 'ceiling'
   else if (section === 'ceiling' && a?.tag !== 'CEILING') section = 'open'
@@ -856,7 +864,12 @@ async function view(keepPose = false, planFallback = false) {
     const { Scene } = await import('./scene')
     codeLoaded = true
     if (job !== epoch) return
-    const stageScene = new Scene(media, s, choose, (position) => {
+    const separate = !!s.bundle && !planFitsScan(s.plan)
+    const modelSpace = separate
+      ? { ...s, anchors: s.bundle!.anchors, plan: { floorZ: 0, walls: [], rooms: [] }, height: 0 }
+      : s
+    const stageScene = new Scene(media, modelSpace, choose, (position) => {
+      if (separate) return
       lastCamera = position
       if (position) locateCamera(position)
       else el('minimap').querySelector('path.camera')?.remove()
@@ -872,13 +885,14 @@ async function view(keepPose = false, planFallback = false) {
     scene.size(dots)
     scene.cut((mode === 'room' || mode === 'fusion') && frontCut, roofHidden())
     scene.section(section)
-    scene.select(selected)
+    scene.select(selected && modelSpace.anchors.includes(selected) ? selected : undefined)
     if (section === 'ceiling') scene.reset(true)
     else if (pose) scene.restore(pose)
     if (scene.walk.pose) scene.section('full')
     viewControls()
-    if (s.bundle?.tracking) release = timeline(scene, s.bundle.tracking, motion, s.anchors, choose)
-    const navigation = scene.walk.pose ? walkTip : orbitTip
+    if (s.bundle?.tracking) release = timeline(scene, s.bundle.tracking, motion, modelSpace.anchors, choose)
+    const navigation = (scene.walk.pose ? walkTip : orbitTip) +
+      (separate ? ' Plan positions are shown in 2D only. The plan has no verified alignment to this model.' : '')
     notice.hidden = true
     if (s.bundle) {
       const b = s.bundle

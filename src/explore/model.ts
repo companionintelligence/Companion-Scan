@@ -1,5 +1,5 @@
 import type { MeasureUnit } from '../viewer/measure-area.ts'
-import type { FloorPlanUnits, FloorPlanWall } from '../world/manifests.ts'
+import type { FloorPlanFile, FloorPlanUnits, FloorPlanWall } from '../world/manifests.ts'
 import type { ScaleKind } from '../world/scale-mode.ts'
 import { aboutScanName, shownScanName } from '../world/scan-name.ts'
 import type { EditPatch, PlaceArea, ScanSource } from '../world/types.ts'
@@ -17,7 +17,7 @@ export type Anchor = {
   boundary: string
   corners?: number[][]
 }
-export type Plan = {
+export type Plan = Partial<Pick<FloorPlanFile, 'frame' | 'upAxis'>> & {
   units?: FloorPlanUnits
   floorZ: number
   ceilingZ?: number
@@ -108,6 +108,13 @@ export async function readAtlas() {
       return { ...r, path, plan, anchors }
     }),
   )
+}
+
+// A worker plan can be in an independent cloud frame, or lack a floor.
+// Older scan sidecars omit both coordinate tags. Keep their Y-up convention.
+export function planFitsScan(plan: Plan) {
+  return (plan.frame === undefined || plan.frame === 'scan') &&
+    (plan.upAxis === undefined || plan.upAxis === 'y') && Number.isFinite(plan.floorZ)
 }
 
 // A plan trace does not prove the wall reaches the ceiling. Outline the
