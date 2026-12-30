@@ -133,6 +133,14 @@ let mode: Mode = 'room',
   frontCut = false,
   openRoof = false,
   section: Section = 'open'
+function resetCutaway(s: Space) {
+  const bundle = s.bundle
+  frontCut = !!bundle?.reconstructed
+  // A cloud can have a fused surface but no separate room mesh. Keep its measured
+  // ceiling open when switching from points, without slicing the front of the cloud.
+  const depthOnly = bundle?.scenes.fusion !== undefined && bundle.scenes.room === undefined
+  openRoof = s.height > 0 && (frontCut || depthOnly)
+}
 // Reveal the selected ceiling without changing the user's normal cutaway preference.
 const roofHidden = () => (mode === 'room' || mode === 'fusion') && openRoof && selected?.tag !== 'CEILING'
 const facts = (s: Space) =>
@@ -307,8 +315,7 @@ function openSpace(s: Space, m: Mode) {
     selected = undefined
     direct = false
     stillNumber = 0
-    frontCut = !!s.bundle?.reconstructed
-    openRoof = !!s.bundle?.reconstructed && !!s.height
+    resetCutaway(s)
   }
   mode =
     (s.source || s.file) && current?.space !== s
@@ -646,8 +653,7 @@ async function view(keepPose = false, planFallback = false) {
           )
       if (job !== epoch) return
       setBundle(s, bytes)
-      frontCut = !!s.bundle?.reconstructed
-      openRoof = !!s.bundle?.reconstructed && !!s.height
+      resetCutaway(s)
       const id = selected?.id ?? (params.get('room') === s.key ? params.get('item') : undefined)
       selected = s.anchors.find((a) => a.id === id)
       if (selected) role = selected.role

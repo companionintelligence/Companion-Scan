@@ -25,8 +25,8 @@
  */
 import { test, expect } from '@playwright/test'
 import { pipelineScreenshot } from './support/pipeline-screenshot'
-import { openSplatTools, splatFixtureServed } from './support/splat-specs'
-import { openEditorTab, openScanPanel } from './support/editor-page'
+import { openSplatFixture, openSplatTools, splatFixtureServed } from './support/splat-specs'
+import { openScanPanel } from './support/editor-page'
 
 const SCAN_BASE = 'splat-fixture'
 
@@ -109,10 +109,7 @@ test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
 
   test('Train splat sends the selected scan and the optional photo check', async ({ page }) => {
     await answerJobPosts(page)
-    await page.goto('/viewer.html?world=default')
-    await openEditorTab(page, 'scans')
-    await page.locator('.scan-item', { hasText: SCAN_BASE }).first().click()
-    await openScanPanel(page)
+    await openSplatFixture(page)
     await openSplatTools(page)
     await page.getByRole('checkbox', { name: 'Check against photos' }).check()
     const [request] = await Promise.all([

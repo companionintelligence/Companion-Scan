@@ -8834,6 +8834,11 @@ function saveNote(): void {
 }
 
 document.getElementById('edit-notes')?.addEventListener('change', saveNote)
+// Blurring the textarea saves and redraws the facts above Done, moving the
+// button before mouseup. Keep focus until the native click submits the form.
+document.getElementById('edit-notes-done')?.addEventListener('mousedown', (event) => {
+  if (event.button === 0 && document.activeElement?.id === 'edit-notes') event.preventDefault()
+})
 document.getElementById('thing-note')?.addEventListener('submit', (event) => {
   event.preventDefault()
   saveNote()
