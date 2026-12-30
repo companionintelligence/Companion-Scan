@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono'
+import { registerDelivery } from './delivery.ts'
 import { OBSERVATIONS_PATH } from '../../src/shared/field-observation.ts'
 import type { ScanOwner } from '../scan_owner.ts'
 import { isJsonContentType, readTextCapped } from '../wp-a-body.ts'
@@ -209,6 +210,7 @@ export function registerObservations(app: Hono, options: Options): void {
     const token = store.issue(owner, id, item.observation.updatedAt, evidence, expiresAt)
     return token ? c.json({ path: VIEW + '#' + token, expiresAt }) : conflict(c)
   })
+  registerDelivery(app, api, store, options.allowed, now)
   app.route(OBSERVATIONS_PATH, api)
 
   app.get(VIEW, c => {

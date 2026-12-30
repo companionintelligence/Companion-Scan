@@ -10,6 +10,8 @@ export type Draft = {
   data: FieldObservation
   /** Only a deliberate Send adds this field. Subsequent changes always require a fresh Send. */
   queued?: boolean
+  /** Explicit native dispatch. Never replay the body from a second queue. */
+  delivery?: string
   /** Exact server revision these local edits started from. */
   baseUpdatedAt?: number
   receivedAt?: number
@@ -120,7 +122,7 @@ export async function readDraft(key: string, id: string): Promise<Draft | undefi
 
 /** Conditional replacement inside one transaction. A late receipt cannot overwrite
  * a newer draft or resurrect a discarded one. Undefined previous means insert only. */
-export async function replaceDraft(key: string, id: string, previous: number | undefined, next?: Draft): Promise<boolean> {
+export async function replaceDraft(key: string, id: string, previous: number | undefined, next?: Draft, delivery?: string): Promise<boolean> {
   const database = await db()
   return new Promise((resolve, reject) => {
     let changed = false
@@ -131,7 +133,10 @@ export async function replaceDraft(key: string, id: string, previous: number | u
     tx.oncomplete = () => resolve(changed)
     tx.onabort = () => reject(tx.error)
     request.onsuccess = () => {
-      if (request.result?.updatedAt !== previous) return
+      // Dispatch changes do not advance the content timestamp. Another open
+      // editor must not replace a native job or start a second dispatch.
+      if (request.result?.updatedAt !== previous || request.result?.delivery !== delivery) return
+      if (next?.delivery && !delivery && (request.result?.queued || request.result?.receivedAt)) return
       if (next && next.data.id !== id) {
         // Keep both sides of a conflict. Move just this local draft into a
         // new key atomically, freeing the original key for a server pull.
@@ -187,6 +192,7 @@ export function matchesReceipt(data: FieldObservation, receipt: ObservationRecei
 export async function sendDraft(scope: ObservationScope, id: string): Promise<void> {
   const record = await readDraft(scope.key, id)
   if (!record?.queued || !scope.current()) return
+  if (record.delivery) return
   const { data, baseUpdatedAt } = record
   const query = baseUpdatedAt === undefined ? '' : '?baseUpdatedAt=' + baseUpdatedAt
   const response = await privateRequest(scope, query, 'POST', data, data)
@@ -203,6 +209,12 @@ export function watchDrafts(win: Window): void {
   if (installed || !win.document || typeof win.setInterval !== 'function') return
   try { if (!win.indexedDB) return } catch { return }
   installed = true
+  const cancel = () => {
+    const cap = (globalThis as { Capacitor?: { Plugins?: { ScanDelivery?: { cancelAll(): Promise<void> } } } }).Capacitor
+    void cap?.Plugins?.ScanDelivery?.cancelAll().catch(() => {})
+  }
+  win.addEventListener(PLACE_ACCESS_ENDED, cancel)
+  win.addEventListener(SCAN_SERVER_CHANGE_EVENT, cancel)
   let busy = false
   async function drain() {
     if (busy || !win.navigator.onLine || win.document.hidden) return
@@ -213,7 +225,7 @@ export function watchDrafts(win: Window): void {
       const destination = captureDestination()
       if (!destination?.subject) return
       const key = fileKey(destination, destination.server, null)
-      const pending = (await listDrafts(key)).filter(d => d.queued)
+      const pending = (await listDrafts(key)).filter(d => d.queued && !d.delivery)
       if (!pending.length) return
       const scope = await observationScope()
       if (scope.key !== key || !scope.owner) return

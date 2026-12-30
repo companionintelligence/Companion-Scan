@@ -139,6 +139,7 @@ public class ScanKeystorePlugin extends Plugin {
     public void remove(PluginCall call) {
         String name = nameOf(call);
         if (name == null) return;
+        ScanDeliveryPlugin.cancel(getContext());
         HELD.remove(name);
         fileFor(name).delete();
         call.resolve();
@@ -194,7 +195,7 @@ public class ScanKeystorePlugin extends Plugin {
     }
 
     /** The app's Keystore key, or null when it has none. */
-    private static Key storedKey() throws GeneralSecurityException, IOException {
+    static Key storedKey() throws GeneralSecurityException, IOException {
         KeyStore store = KeyStore.getInstance(KEYSTORE);
         store.load(null);
         return store.getKey(KEY_ALIAS, null);
@@ -210,6 +211,12 @@ public class ScanKeystorePlugin extends Plugin {
             .setRandomizedEncryptionRequired(true)
             .build());
         return generator.generateKey();
+    }
+
+    /** A failed send must never replace an existing login key. */
+    static Key deliveryKey() throws GeneralSecurityException, IOException {
+        Key key = storedKey();
+        return key != null ? key : newKey();
     }
 
     private static void deleteKey() {

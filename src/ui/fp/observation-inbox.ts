@@ -69,7 +69,7 @@ export function openInbox(doc: Document, scope: ObservationScope, select: (draft
     const filtered = local.filter(row => [row.title, row.room, row.project].some(s => s?.toLowerCase().includes(q)))
     const available = remote.filter(row => !local.some(r => r.id === row.id) && row.title.toLowerCase().includes(q))
     const show = filtered.map(row => {
-      const state = row.conflict ? 'Conflict' : row.queued ? 'Waiting to send' : row.receivedAt ? 'Received' : 'Local only'
+      const state = row.conflict ? 'Conflict' : row.delivery ? 'Check Android delivery' : row.queued ? 'Waiting to send' : row.receivedAt ? 'Received' : 'Local only'
       const time = new Date(row.updatedAt).toLocaleDateString()
       const text = [state, row.room, row.project, row.total ? row.remaining + ' to verify' : '', time].filter(Boolean)
       return fpRow(doc, {

@@ -1,0 +1,27 @@
+# Android Quick capture delivery
+
+Under **Quick capture → Storage**, Android offers **Send in background** for a new local capture on a signed-in HTTPS Scan server. **Allow one send** grants Android permission to try for ten minutes. It can send one capture at a time, up to 4 MiB including JSON and encoded attachments. It starts online, while the original account can still be checked.
+
+Reopen **Inbox** on the original server and account. Choose **Check delivery** on the capture. A queued job does not mean the server received it. **Stop send** cancels the local job and requests revocation. If the server already committed that exact capture, the app shows its receipt. Delete a received capture separately. If connectivity fails during cancellation, check again before treating cancellation as confirmed.
+
+## Delivery boundaries
+
+* The editor saves the draft and fingerprint together before dispatch. The ordinary sender skips these entries. Editing and deleting a pending copy wait for reconciliation. IndexedDB keeps the local original after delivery.
+* The authenticated reservation checks the owner and issues an expiring, single-use authorization for one new observation ID and the SHA-256 digest of its serialized content. The server holds a hash of that authorization. It checks current email eligibility and atomically consumes the grant with the insert. The write-only endpoint refuses ambient login credentials. Only the original account can look up the receipt.
+* The native packet binds the HTTPS origin, grant, capture ID, expiry and body in a private, no-backup Android Keystore encrypted file. JobScheduler receives no payload. The sender refuses redirects and never reads a subsequent login. Changing server or ending local access cancels staged work. A request already in transit may have reached its original server. The server authorization expires independently.
+* Android decides when a network job runs. A force-stop, reboot, lack of connectivity, lost key or delay past expiry may require reopening the capture to check and resend. Larger files, edits, room scans, 3D models, Place attachment, iOS and web continue through their existing foreground paths.
+
+## Checks
+
+Run from the repo root with Node 26, OpenSSL and JDK 21 available.
+
+```sh
+node --test tests/unit/server/observation_delivery.test.ts
+node tests/support/check-android-delivery.mjs
+# With the Vite development server running
+npx playwright test --project=chromium-mock tests/mock-android-delivery.spec.ts
+# After syncing the Android project
+(cd mobile/android && ./gradlew :app:compileDebugJavaWithJavac)
+```
+
+The JVM replay uses a temporary key and loopback TLS. It halts the producer, refuses a redirect, delivers through a fresh JVM, drops the reply after SQLite commits and retries from another JVM. The browser replay uses a simulated bridge. These tests do not establish Android scheduler wake-up, hardware Keystore behavior, OEM battery policy or delivery while locked. Verify those on an authorized target before advertising unattended delivery.

@@ -1,3 +1,4 @@
+import { androidDelivery, beginDelivery, checkDelivery, packetFor } from './observation-delivery.ts'
 import type { FieldObservation } from '../../shared/field-observation.ts'
 import type { HomeState } from './home.ts'
 import { fpButton, setButtonBusy } from './button.ts'
@@ -28,6 +29,7 @@ function edit(doc: Document, home: HomeState, scope: ObservationScope, initial?:
   const now = Date.now()
   let row: Draft = initial ?? { data: { id: crypto.randomUUID(), capturedAt: now, updatedAt: now, title: 'Field note', checklist: [] } }
   let revision = initial?.data.updatedAt
+  let delivery = initial?.delivery
   let writes = Promise.resolve()
   let dirty = false
   let converting = false
@@ -56,6 +58,9 @@ function edit(doc: Document, home: HomeState, scope: ObservationScope, initial?:
   const team = fpButton(doc, { label: 'Assign a task', block: true, onClick: () => {
     if (active() && row.receivedAt && !dirty && scope.owner) fieldTeam(doc, scope, row.data)
   } })
+  const startJob = fpButton(doc, { label:'Send in background', icon:'cloud-upload', onClick:()=>{ void transfer('start') } })
+  const checkJob = fpButton(doc, { label:'Check delivery', onClick:()=>{ void transfer('check') } })
+  const cancelJob = fpButton(doc, { label:'Stop send', onClick:()=>{ void transfer('cancel') } })
   function renderStatus() {
     team.hidden = !row.receivedAt || dirty || !scope.owner || !row.data.checklist.length
     team.disabled = converting || recording || uploading
@@ -64,8 +69,16 @@ function edit(doc: Document, home: HomeState, scope: ObservationScope, initial?:
       dirty ? 'Saving on this device…' : uploading ? 'Uploading…' :
       row.conflict ? 'Server copy changed or was deleted. Your edits stay here.' :
       row.receivedAt ? 'Received by server · ' + new Date(row.receivedAt).toLocaleTimeString() :
+      row.delivery ? 'Saved here · Check delivery to confirm or retry' :
       row.queued ? 'Saved here · Waiting to send' : empty ? 'No room required' : 'Saved on this device'
-    send.hidden = !scope.owner || !!row.receivedAt || empty || !!row.conflict
+    startJob.hidden = !scope.owner?.server.startsWith('https://') || !androidDelivery() || !!row.receivedAt ||
+      !!row.queued || !!row.conflict || row.baseUpdatedAt !== undefined || empty
+    checkJob.hidden = cancelJob.hidden = !row.delivery
+    startJob.disabled = cancelJob.disabled = checkJob.disabled = recording || uploading || converting || dirty
+    for (const item of page.element.querySelectorAll<HTMLElement>('.fp-page-body > *:not(.obs-head)')) {
+      item.inert = !!row.delivery || uploading
+    }
+    send.hidden = !!row.delivery || !scope.owner || !!row.receivedAt || empty || !!row.conflict
     separate.hidden = !row.conflict || dirty || uploading || recording || converting
     send.disabled = recording || uploading || converting
     share.disabled = brief.disabled = converting || recording
@@ -85,8 +98,9 @@ function edit(doc: Document, home: HomeState, scope: ObservationScope, initial?:
     error.textContent = ''
     renderStatus()
     writes = writes.then(async () => {
-      if (!await replaceDraft(scope.key, next.data.id, revision, next)) throw Error('Conflict')
+      if (!await replaceDraft(scope.key, next.data.id, revision, next, delivery)) throw Error('Conflict')
       revision = next.data.updatedAt
+      delivery = next.delivery
       if (row === next) dirty = false
       renderStatus()
     }).catch(err => {
@@ -98,7 +112,7 @@ function edit(doc: Document, home: HomeState, scope: ObservationScope, initial?:
     return writes
   }
   function change(fields: Partial<FieldObservation>) {
-    if (!active()) return
+    if (!active() || row.delivery) return
     const baseUpdatedAt = row.receivedAt ? row.data.updatedAt : row.baseUpdatedAt
     void persist({ data: editObservation(row.data, fields), baseUpdatedAt, ...(row.conflict && { conflict: true }) })
   }
@@ -159,8 +173,42 @@ function edit(doc: Document, home: HomeState, scope: ObservationScope, initial?:
       error.textContent = 'Delete not confirmed. Check the connection and latest server copy.'
     } finally { page.element.inert = false }
   }
+  async function transfer(action: 'start' | 'check' | 'cancel') {
+    if (!scope.owner || !active() || dirty || uploading || recording || converting) return
+    if (action === 'start' && !await confirmSheet(doc, {
+      title:'Send after leaving Scan?',
+      body:'Android can try for 10 minutes, even with Scan closed. This sends the new capture and notes to '+
+        scope.owner.server+'. One at a time, up to 4 MB. Reopen this capture to confirm delivery.',
+      action:'Allow one send', keep:'Keep local',
+    })) return
+    if (!active() || uploading || dirty) return
+    uploading=true
+    error.textContent=''
+    renderStatus()
+    try {
+      if (action==='start') {
+        const original=row
+        const packet=await packetFor(row)
+        if (!active() || row!==original) return
+        const pending={data:row.data,queued:true,delivery:packet.fingerprint}
+        await persist(pending)
+        if (!dirty && active() && row===pending) await beginDelivery(scope,pending,packet.body)
+      } else {
+        const next=await checkDelivery(scope,row,action==='cancel')
+        if (active() && next!==row) await persist(next)
+        else if (active()) error.textContent='Still waiting. Check again later or stop the send.'
+      }
+    } catch {
+      if (active()) error.textContent=row.delivery ? 'Delivery unconfirmed. Reconnect and check before retrying.' :
+        'Use Send for larger files or if Android delivery is unavailable.'
+    } finally {
+      uploading=false
+      if(active()) renderStatus()
+    }
+  }
+
   async function upload() {
-    if (!scope.owner || !active() || uploading || recording || converting) return
+    if (!scope.owner || !active() || row.delivery || uploading || recording || converting) return
     const id = row.data.id
     uploading = true
     setButtonBusy(doc, send, 'Sending')
@@ -312,9 +360,9 @@ function edit(doc: Document, home: HomeState, scope: ObservationScope, initial?:
         h(doc, 'p', 'fp-field-help', {}, [scope.owner
           ? 'Send uploads this capture, including recordings and notes, to ' + scope.owner.server + '. Changes stay here until you send again. Existing links still show the last sent copy.'
           : 'Local inbox only. It stays separate from signed-in accounts. Sign in before capturing to sync.']),
-        h(doc, 'p', 'fp-field-help', {}, ['One photo or short video (12 MB) and one voice clip (2 MB).']), chooseSound, remove, erase]),
+        h(doc, 'p', 'fp-field-help', {}, ['One photo or short video (12 MB) and one voice clip (2 MB).']), chooseSound, startJob, remove, erase]),
     ],
-    pinned: [error, status, h(doc, 'div', 'obs-bottom', {}, [send, separate, brief, share, done])],
+    pinned: [error, status, h(doc, 'div', 'obs-bottom', {}, [send, checkJob, cancelJob, separate, brief, share, done])],
     onClose() {
       closed = true
       stopMic?.()
