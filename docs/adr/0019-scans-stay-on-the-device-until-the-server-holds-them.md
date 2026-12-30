@@ -73,10 +73,11 @@ records why a large body does not go through that queue: it is held on the devic
   300 MB is refused where it used to be sent. [VERIFY] whether any walk is that size.
 - The outbox sends to the Scan server the phone is set to when a scan is sent, not to the one it was captured for. [VERIFY]
   how often the server changes with a scan waiting.
-- Keyframes are not made durable here. The keyframe streamer does not open a session offline (`_openSession` in
-  `src/capture/keyframes.ts` throws), so the frames of an offline walk are not captured at all. Changing that touches the
-  session model and the consent gate, and is a separate decision. Keyframes uploaded during a walk still wait in the
-  worker's queue, as before.
+- Keyframes are not made durable here. When this was decided the streamer did not open a session offline, so the frames of an
+  offline walk were not captured at all. Since 2026-12-30 they are, where a yes for that server is on record: the walk names its
+  own session, its frames wait in the held-frame store, and `POST /sessions` opens the session under that name once the server
+  answers (`tests/unit/node/wp-held-frames.test.ts`, `tests/unit/server/keyframe_routes.test.ts`). They are still not durable
+  as a scan is: that store sends only during the run of the app they were taken in, and deletes what is left at the next.
 - The outbox sends while the scanner page is open: on load, on `online`, when the page is shown again, when the person
   comes back from a sign-in and every 15 s (every minute before 2026-12-17). The 15 s pass asks for `/health` only while a
   scan is due. It does not run while the app is closed. [VERIFY] whether a native shell resumes it on foreground.

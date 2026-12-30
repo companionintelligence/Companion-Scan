@@ -28,6 +28,9 @@ test.use({
   hasTouch: true,
 })
 
+/** The scripted scan, asking about photos as a phone's does. */
+const ASKING = '/?mock=xr8&askphotos=1'
+
 /** The POSTs the page makes to open a capture session and to send a frame. */
 function watchSessionRequests(page: Page): { opened: () => number; frames: () => number } {
   let opened = 0
@@ -115,6 +118,32 @@ test.describe('sending camera frames', () => {
     const sentAtStop = requests.frames()
     await page.waitForTimeout(3_000)
     expect(requests.frames(), 'not one more frame left the phone after it was turned off').toBe(sentAtStop)
+  })
+
+  test('a walk asks at its start where this server was never answered, and Not now is remembered and shown', async ({ page }) => {
+    const requests = watchSessionRequests(page)
+    // A mock scan does not ask unless a test wants it to, so that the other specs start with the camera uncovered.
+    await startArScan(page, { url: ASKING })
+    const dialog = page.locator('dialog.fp-ask-photos')
+    await expect(dialog).toBeVisible()
+    await expect(dialog).toContainText(KEYFRAME_CONSENT_COPY.firstRun.body)
+    await page.click('#keyframe-consent-decline')
+    await expect(dialog).toHaveCount(0)
+    await expect(page.locator('.fp-cam-sending')).toContainText('No 3D photos')
+    expect(requests.opened(), 'no session was opened for a no').toBe(0)
+    expect(await storedConsent(page), 'Not now is not an answer').toBeNull()
+
+    // The next walk does not ask again, and still says that no photos are being sent.
+    await startArScan(page, { url: ASKING })
+    await expect(page.locator('.fp-cam-sending')).toContainText('No 3D photos')
+    await expect(dialog).toHaveCount(0)
+
+    // A tap there asks, and a yes sends from then on.
+    await page.locator('.fp-cam-sending').click()
+    await page.click('#keyframe-consent-allow')
+    await expect.poll(() => requests.opened(), { timeout: 15_000 }).toBe(1)
+    await expect(page.locator('.fp-cam-sending')).not.toContainText('No 3D photos')
+    expect((await storedConsent(page))?.state).toBe('granted')
   })
 
   test('with a yes on record, a scan outside a Place streams on its own', async ({ page }) => {
