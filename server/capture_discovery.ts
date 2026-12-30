@@ -32,7 +32,7 @@ export function registerCaptureDiscovery(app: Hono, signed: boolean, mcp: boolea
       : {}),
     ...(mcp ? { mcp: '/api/mcp' } : {}),
     ...(companion ? { askSaved: '/worlds/{slug}/ask' } : {}),
-    ...(companion && signed ? { askWalk: '/capture/ask' } : {}),
+    ...(companion && signed ? { askWalk: '/capture/ask', askModels: '/capture/ask/models' } : {}),
   }
   app.get('/api/scan/v1', (c) => {
     c.header('Cache-Control', 'no-store')
@@ -61,7 +61,7 @@ export function registerCaptureDiscovery(app: Hono, signed: boolean, mcp: boolea
     operationId: live ? 'askWalk' : 'askSaved',
     security: session,
     description: live ? 'Signed-in walk. Send provisional counts by known category. Use object for other labels and null planes without tracking.'
-      : 'Editor or owner only. Supply one scanId, distinct scanIds, or neither for the whole Place.',
+      : 'Editor or owner only. Supply one scanId, distinct scanIds, or neither for the whole Place. Choosing modelId also requires a signed-in account.',
     ...(live ? {} : { parameters: [{ name: 'slug', in: 'path', required: true, schema: text }] }),
     requestBody: { required: true, content: json(z.toJSONSchema(live ? liveQuestion : savedQuestion, { io: 'input' })) },
     responses: {
@@ -129,7 +129,22 @@ export function registerCaptureDiscovery(app: Hono, signed: boolean, mcp: boolea
       },
       paths: {
         ...(companion ? { '/worlds/{slug}/ask': { post: ask(false) } } : {}),
-        ...(companion && signed ? { '/capture/ask': { post: ask(true) } } : {}),
+        ...(companion && signed ? {
+          '/capture/ask': { post: ask(true) },
+          '/capture/ask/models': { get: {
+            operationId: 'askModels',
+            security: session,
+            description: 'Approved chat models for signed-in users. Send a modelId for one live or saved question. A Place edit link alone cannot choose a model.',
+            responses: {
+              ...errors,
+              200: response('Server default first', {
+                type: 'object', required: ['defaultModel', 'models'],
+                properties: { defaultModel: text, models: { type: 'array', minItems: 1, maxItems: 64, uniqueItems: true, items: text } },
+              }),
+              503: { description: 'Ask Companion unavailable' },
+            },
+          } },
+        } : {}),
         '/health': { get: { operationId: 'health', responses: { 200: response('Public server status') } } },
         '/api/scan/v1': {
           get: { operationId: 'discover', responses: { 200: response('Available links and protocol versions') } },

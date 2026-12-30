@@ -15,6 +15,10 @@ const collapsed = (page: Page, panel: string): Promise<boolean> =>
 
 /** Opens the left panel when it is the rail, or a sheet that is down. */
 export async function openLeftPanel(page: Page): Promise<void> {
+  // The boot HTML has a collapsed placeholder even when a desktop will start
+  // open. Wait for createEditorPanels' first draw before deciding to toggle,
+  // or its real Hide panel button can close the drawer between these reads.
+  await page.locator('#sidebar-grip[aria-valuenow]').waitFor({ state: 'attached' })
   if (!await collapsed(page, '#sidebar')) return
   if (await page.locator('#sidebar-reopen-tab').isVisible() && !await collapsed(page, '#details-drawer'))
     await page.locator('#details-collapse-btn').click()
@@ -117,6 +121,9 @@ export async function openShow(page: Page): Promise<void> {
   if (!await menu.evaluate((element) => (element as HTMLDetailsElement).open)) await menu.locator('> summary').click()
   await expect(menu).toHaveJSProperty('open', true)
   await unfold(page, '#show-menu')
+  // The browser opens <details> before its toggle handler draws the switches.
+  // An empty list also writes a key. Wait for that first paint before reading any values.
+  await expect(menu.locator('#show-ticks')).toHaveAttribute('data-of', /.+/)
 }
 
 export async function closeShow(page: Page): Promise<void> {

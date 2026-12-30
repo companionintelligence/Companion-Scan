@@ -853,6 +853,29 @@ test('the immersive panel reads upload status from the grouped controls and igno
   }
 })
 
+test('a waiting alignment stays visible through unrelated capture errors and clears on confirmation', () => {
+  const { hud, q } = mounted()
+  hud.show()
+  const label = q('.fp-coach-ctx')
+  const frameNotice = 'Alignment not synced yet'
+  hud.update(state({ frameNotice }))
+  assert.equal(label.textContent, frameNotice)
+  assert.ok(label.classList.contains('is-unsynced'))
+  // An inference error or a camera tip may replace a toast, never the pending state.
+  q('#status-text').textContent = 'You are offline'
+  hud.update(state({ frameNotice, sending: 'offline' }))
+  assert.equal(label.textContent, frameNotice)
+  hud.update(state({ frameNotice, coach: coachLine(walk({ lostSustained: true })) }))
+  assert.ok(!shown(label))
+  hud.update(state({ frameNotice }))
+  assert.ok(shown(label))
+  assert.equal(label.textContent, frameNotice)
+  hud.update(state())
+  assert.equal(label.textContent, contextText('Home'))
+  assert.ok(!label.classList.contains('is-unsynced'))
+  hud.hide()
+})
+
 test('the alignment message yields to tracking recovery and clears between walks', () => {
   const { hud, q } = mounted()
   hud.show()

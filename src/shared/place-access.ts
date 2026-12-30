@@ -47,6 +47,13 @@ export function forgetPlaceAccess(): void {
     globalThis.localStorage?.setItem(WALK_ACCOUNT_BOUNDARY_KEY, '1')
     boundaryInvalid = false
   } catch { /* Do not reuse the previous session's marker if writing was blocked. */ }
+  // Removing a missing key sends no storage event. An editor or a walk
+  // can be open before the first successful place list. Prime a missing
+  // grant with a non-grant, then remove it through the same logout path.
+  try {
+    const storage = globalThis.localStorage
+    if (storage && storage.getItem(PLACE_ACCESS_KEY) === null) storage.setItem(PLACE_ACCESS_KEY, 'null')
+  } catch { /* Revocation in this tab still works with storage disabled. */ }
   revoke()
   resetHome()
 }

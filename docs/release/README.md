@@ -1,12 +1,15 @@
 # Companion Scan release guide
 
-## 0.2.8 build 38
+## 0.2.9 build 43
 
-**Candidate under test.** The build number identifies the phone and headset packages. The Editor uses 0.2.8. The [server health endpoint](../../tests/unit/server/health_version.test.ts) reports 0.2.8. Build the browser and tools from the same reviewed commit. Keep the last submission intact until its review outcome and the new candidate are checked separately.
+**Candidate under test.** The build number identifies the phone and headset packages. The Editor uses 0.2.9. The [server health endpoint](../../tests/unit/server/health_version.test.ts) reports 0.2.9. Build the browser and tools from the same reviewed commit. Keep the last submission intact until its review outcome and the new candidate are checked separately.
 
 [Store drafts](store-copy.md) · [Target capabilities](../targets/README.md) · [Hardware checklist](device-load.md) · [Location review](location-behavior.md) · [Diagnostics](optional-error-reports.md) · [Campaign](marketing.md)
 
 ### What changes for someone scanning
+
+- **Choose an AI model.** Sign in to a server that offers a choice. Open Ask Companion in a live walk or an editable saved Place. Check that signing out in another tab clears the conversation. A shared edit link alone uses the server default. [Conversation checks](../../tests/mock-scene-companion.spec.ts) · [Immersive browser checks](../../tests/mock-webxr-conversation.spec.ts)
+- **Use the Quest wrist menu.** Switch hands, pin the menu, then release it. Select a model and check that a previous answer does not carry into the new conversation. [Panel checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)
 
 - **Shared devices.** An offline import can resume when the connection returns under the same login. If you need to sign in again, choose your photos or video again. For a recording made in Scan, choose whether to keep it or discard it before signing in. A previous login’s room changes cannot retry under the next account. [Import tests](../../tests/mock-footprint-upload.spec.ts) · [Sign-in flow](../../tests/mock-footprint-first-run.spec.ts) · [Room changes](../../tests/unit/node/place_write.test.ts) · [Editor retries](../../tests/unit/node/setting_saves.test.ts)
 - **Browser startup.** The built scanner caches its launch scripts for offline use. Check both first and repeat launches under the installed app URL. [Offline launch test](../../scripts/release/check-cold-pwa.cjs)
@@ -31,7 +34,7 @@ The full fixture run requires macOS with Xcode, Bash and jq for the Apple packag
 npm ci
 npm ci --prefix mobile --include=dev --ignore-scripts
 npm ci --prefix spec --include=dev --ignore-scripts
-node scripts/native/check-versions.mjs --tag v0.2.8
+node scripts/native/check-versions.mjs --tag v0.2.9
 node scripts/release/rehearse.mjs --check
 node scripts/release/store-copy.mjs --export ../scan-35-listing-drafts
 node scripts/release/rehearse.mjs --run ../scan-35-fixtures.json
@@ -84,7 +87,8 @@ Still by hand afterwards: the CI-Marketplace pin PR and its deploys, Google Play
 | Android phone | [Android release](../../.github/workflows/android-release.yml) → signed phone AAB → Play internal → production | Test ARCore, 16 KB alignment, release certificate, saved-room upgrade, permission disclosures and Play delivery. Check the production regions and 13+ audience. |
 | PICO 4 Ultra | Same workflow, signed **headset APK** → PICO Global | Check the .webxr package and open a practice room. On hardware enter and leave immersive preview and verify floor plan navigation. Keep camera capture claims out of the listing. |
 | Quest | [Native Quest](../../.github/workflows/quest-release.yml) → private QA | **Store hold for 18+**. Resolve the audience setting first. Check sharing, rating, private review access, device screenshots and binary. Test wrist controls, pinch, controller, floor marks and room receipt on a headset. |
-| Android XR and XREAL Aura | [.webxr package and browser](../targets/xreal-aura.md) → compatibility lab | Verify input, camera permission, depth availability and safe fallback. Keep the native probe internal. No dedicated store claim. |
+| XREAL Aura | [Home Space panel](../../android-xr/scanner/README.md) → private QA | Check the `.aura` package and build number before updating the panel. Test connecting, saving offline, reconnecting and reviewing a walk under the same account. Keep the diagnostic probe internal. |
+| Android XR and XREAL browsers | [.webxr and browser](../targets/xreal-aura.md) → compatibility lab | Check input, camera permission, depth availability and fallback. A working preview does not establish camera capture. |
 | 8th Wall | [Separate Android test variant](../targets/android-8thwall.md) and [web runtime](../targets/web-8thwall.md) | Check engine notices and runtime selection. Keep the .eighthwall build away from the Play track. |
 | macOS | [Editor](../../desktop/README.md) → universal DMG | Verify both slices, Developer ID, notarization and clean-machine launch. Local solver requires Apple silicon. |
 | Windows | [Desktop build](../../.github/workflows/desktop-build.yml) → x64 setup and MSI | Check signatures, WebView launch, update and uninstall. Microsoft Store requires its own approved listing and packaging test. |

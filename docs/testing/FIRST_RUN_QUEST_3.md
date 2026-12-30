@@ -128,6 +128,17 @@ adb logcat -d -s CaptureController PassthroughCamera ImmersiveActivity > quest-n
 - Whether a system dialog (the Meta button, a permission prompt) pauses the capture, and whether the session is
   finalized.
 
+### Guest recovery on a shared headset
+
+Use a test server that accepts anonymous uploads and an approved test room. Keep any separate local dataset recording off. Leave sign-in requirements unchanged on production and demo servers.
+
+1. While signed out, select **Start scan → Get code** with casting and recording off. Privately save the 12 digits, select **I saved it**, review the destination and allow the upload. Use **Photos only** for this check.
+2. Disconnect the network. After photos queue, interrupt the app and reopen it. Verify the last guest’s photo counts and tags stay hidden. Check **Settings → Recover guest scan** with an incorrect code. The result should give away no scan details.
+3. On the original server, while signed out, enter the correct code. Verify the counts. Reconnect the network and confirm no photos upload before **Retry save**. After retry, compare confirmed server indices with the expected set.
+4. Repeat using **Details → Withdraw**. Verify local cleanup and the server deletion receipt. Try **Live only** separately. Confirm that restarting never offers that walk for recovery.
+
+See [guest UI tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt), [restart and isolation tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/upload/PendingWalkTest.kt) and [withdrawal tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/upload/WithdrawalsTest.kt). Hardware QA must separately confirm Quest keyboard focus, pause behavior and Android Keystore access.
+
 ## 2. The Quest Browser, at `/webxr.html` (no install)
 
 1. In the Quest Browser, open `https://<host>:<port>/webxr.html`.

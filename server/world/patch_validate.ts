@@ -20,6 +20,7 @@
  * imported by a test without starting the server. Node-API-free (ADR 0002); the rules themselves live in
  * src/world/scan-placement.ts so the editor applies the same ones before it asks.
  */
+import { xrSyncStatus } from './xr_sync.ts'
 import { stalePhoneSync } from './phone_sync.ts'
 import { cleanFactsPatch, OBJECT_FACT_KEYS } from '../../src/shared/object-facts.ts'
 import { cleanTagFieldsPatch, type TagFieldsPatch } from '../../src/shared/tag-fields.ts'
@@ -405,10 +406,14 @@ export function sanitiseUploadMetadata(raw: string): SanitisedUpload {
 
   const meta = parsed as Record<string, unknown>
   const graph = meta.sceneGraph as Record<string, unknown> | null
-  const marked = (graph?.source === 'arkit' || graph?.source === 'arcore') && Object.hasOwn(graph, 'syncAnchor')
-  const stale = stalePhoneSync(meta)
+  const xr = xrSyncStatus(meta)
+  const marked = xr !== undefined || (graph?.source === 'arkit' || graph?.source === 'arcore') && Object.hasOwn(graph, 'syncAnchor')
+  const stale = xr === 'rejected' || stalePhoneSync(meta)
   const receipt: Pick<SanitisedUpload, 'syncPointStatus'> = marked ? { syncPointStatus: stale ? 'rejected' : 'saved' } : {}
-  if (stale) delete (meta.sceneGraph as Record<string, unknown>).syncAnchor
+  if (stale && graph) {
+    delete graph.syncAnchor
+    if (xr === 'rejected') delete graph.syncTarget
+  }
   // Only a server-side replacement can establish a receipt. Ignore client-supplied proofs even on the first upload.
   const claimedFlag = 'projectTransformRejected' in meta || 'syncPointStatus' in meta || 'replacementProofs' in meta
   delete meta['replacementProofs']

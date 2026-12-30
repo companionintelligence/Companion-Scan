@@ -12,6 +12,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
@@ -1259,7 +1260,20 @@ class PortalSignInTest {
     }
 
     @Test
-    fun anUnnamedSignInIsKnownByItsPlaceInTheRunNeverByItsToken() {
+    fun aRepeatedDisplayNameDoesNotReconnectAnotherLoginAfterRestart() {
+        fun guest() = PortalAccount(PortalSignIn.originOf(portalUrl), jwt("{}"), "refresh", wall + 3_600_000, null, "Sam", null)
+        store.portalAccount = guest()
+        assertNull(signIn.account())
+        val first = signIn.unnamed()!!
+        assertEquals(first, portalSignIn(store).unnamed())
+        store.portalAccount = guest()
+        val second = portalSignIn(store)
+        assertNull(second.account())
+        assertTrue(first != second.unnamed()!!)
+    }
+
+    @Test
+    fun anUnnamedSignInIsKnownAcrossRenewalsNeverByItsToken() {
         store.portalAccount = PortalAccount(PortalSignIn.originOf(portalUrl), jwt("{}"), "refresh-1", wall + 30_000, null, null, null)
         assertNull(signIn.account())
         val first = signIn.unnamed()!!
@@ -1317,9 +1331,15 @@ class SessionBearerPortalTest {
             refused += server
         }
 
-        override fun accessToken() = token
+        var onAccess: () -> Unit = {}
+        var onRenew: () -> Unit = {}
+        override fun accessToken(): String {
+            onAccess()
+            return token
+        }
 
         override fun renewAfterUnauthorized(refused: String): Boolean {
+            onRenew()
             token = renewTo ?: return false
             return true
         }
@@ -1430,6 +1450,59 @@ class SessionBearerPortalTest {
         assertTrue(portal.refused.isEmpty())
     }
 
+    private fun blocked(attempt: () -> Unit) {
+        val before = https.server.requestCount
+        assertThrows(ScanSignInRequired::class.java) { attempt() }
+        assertEquals("no request body left the headset", before, https.server.requestCount)
+    }
+
+    @Test
+    fun aCallerCannotReplaceTheAccountPinnedToAScan() {
+        val request = Request.Builder().url(https.server.url("/sessions"))
+            .tag(SentAs::class.java, SentAs(https.server.url("/").toString(), "ana@example.org"))
+            .header("Authorization", "Bearer different-session").build()
+        blocked { client.newCall(request).execute().close() }
+    }
+
+    @Test
+    fun changingAccountDuringTokenLookupBlocksTheFirstFrame() {
+        portal.onAccess = { portal.account = "other@example.org" }
+        blocked { scanRequest("/sessions/s1/keyframes", account = "ana@example.org") }
+    }
+
+    @Test
+    fun changingAccountOrServerDuringRenewalNeverReplaysTheFrame() {
+        val original = portal.found
+        for (changeServer in listOf(false, true)) {
+            portal.account = "ana@example.org"
+            portal.found = original
+            portal.onRenew = {
+                if (changeServer) portal.found = "https://other.example.org/" else portal.account = "other@example.org"
+            }
+            val before = https.server.requestCount
+            https.server.enqueue(MockResponse().setResponseCode(401))
+            assertEquals(401, scanRequest("/sessions/s1/keyframes", account = "ana@example.org"))
+            assertEquals(before + 1, https.server.requestCount)
+        }
+    }
+
+    @Test
+    fun aSignedScanCanRetryOnceWithTheSameAccountsRotatedToken() {
+        https.server.enqueue(MockResponse().setResponseCode(401))
+        https.server.enqueue(ok())
+        assertEquals(200, scanRequest("/sessions/s1/keyframes", account = "ana@example.org"))
+        assertEquals(listOf("Bearer portal-1", "Bearer portal-2"), listOf(sentWith(), sentWith()))
+        assertEquals(2, https.server.requestCount)
+    }
+
+    @Test
+    fun failedRenewalNeverRetriesAnonymously() {
+        portal.renewTo = null
+        https.server.enqueue(MockResponse().setResponseCode(401))
+        assertEquals(401, scanRequest("/sessions/s1/keyframes", account = "ana@example.org"))
+        assertEquals(1, https.server.requestCount)
+    }
+
     @Test
     fun aScanIsSentOnlyAsTheAccountItsConsentWasGivenFor() {
         https.server.enqueue(ok())
@@ -1437,9 +1510,7 @@ class SessionBearerPortalTest {
         assertEquals("Bearer portal-1", sentWith())
         // Another account signed in during the scan: the rest of the scan goes with no sign-in, never as them.
         portal.account = "bob@example.org"
-        https.server.enqueue(ok())
-        scanRequest("/sessions/s1/keyframes", account = "ana@example.org")
-        assertNull(sentWith())
+        blocked { scanRequest("/sessions/s1/keyframes", account = "ana@example.org") }
         // What is not the scan's own (a delete, a splat) goes with the sign-in there is.
         https.server.enqueue(ok())
         get("/sessions/s1")
@@ -1481,34 +1552,24 @@ class SessionBearerPortalTest {
         assertEquals("Bearer unnamed-token", sentWith())
         // Another unnamed browser sign-in during it: not the one it began with.
         store.session = ShellSession("another-unnamed-token", server, null)
-        https.server.enqueue(ok())
-        scanRequest("/sessions/s1/finalize", account = null, unnamed = began)
-        assertNull(sentWith())
+        blocked { scanRequest("/sessions/s1/finalize", account = null, unnamed = began) }
         // An unnamed Portal sign-in goes only with a scan begun as it.
         store.session = null
         portal.unnamed = "portal:1"
         https.server.enqueue(ok())
         scanRequest("/sessions/s2", account = null, unnamed = "portal:1")
         assertEquals("Bearer portal-1", sentWith())
-        https.server.enqueue(ok())
-        scanRequest("/sessions/s1/finalize", account = null, unnamed = began)
-        assertNull("not the browser sign-in's scan", sentWith())
+        blocked { scanRequest("/sessions/s1/finalize", account = null, unnamed = began) }
         portal.unnamed = "portal:2"
-        https.server.enqueue(ok())
-        scanRequest("/sessions/s2/finalize", account = null, unnamed = "portal:1")
-        assertNull("signed in again meanwhile: another sign-in", sentWith())
+        blocked { scanRequest("/sessions/s2/finalize", account = null, unnamed = "portal:1") }
         // And a scan begun as Ana gets neither.
-        https.server.enqueue(ok())
-        scanRequest("/sessions/s3", account = "ana@example.org")
-        assertNull(sentWith())
+        blocked { scanRequest("/sessions/s3", account = "ana@example.org") }
     }
 
     @Test
     fun aScanIsSentToNoOtherServerThanItsOwnWithASignIn() {
         val elsewhere = https.server.url("/").newBuilder().port(https.server.port + 1).build().toString()
-        https.server.enqueue(ok())
-        scanRequest("/sessions", server = elsewhere, account = "ana@example.org")
-        assertNull(sentWith())
+        blocked { scanRequest("/sessions", server = elsewhere, account = "ana@example.org") }
     }
 
     @Test
@@ -1525,9 +1586,7 @@ class SessionBearerPortalTest {
         assertEquals("Bearer unnamed-token", sentWith())
         // Bob's browser sign-in for this server, which Ana's scan was not given for: not his, and the Portal's only as Ana.
         store.session = ShellSession("bobs-token", https.server.url("/").toString(), "bob@example.org")
-        https.server.enqueue(ok())
-        scanRequest("/sessions/s2/finalize", account = "ana@example.org")
-        assertNull(sentWith())
+        blocked { scanRequest("/sessions/s2/finalize", account = "ana@example.org") }
         portal.account = "ana@example.org"
         https.server.enqueue(ok())
         scanRequest("/sessions/s2/finalize", account = "ana@example.org")

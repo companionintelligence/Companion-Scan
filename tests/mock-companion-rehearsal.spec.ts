@@ -79,7 +79,7 @@ const scripts: Record<typeof rehearsals[number]['title'], [string, string]> = {
   ],
   'Home gym': [
     'Measure the bicycle and the clear opening of the doorway.',
-    'There is no doorway width in this summary. Measure across the narrowest point.',
+    'I can’t verify the width from a tag or photo. Show both outside edges, then measure between them. If several tags match, use Things → More → Rescan this one.',
   ],
   'Library returns': [
     'Check the two book sightings against your loan list. One needs review.',
@@ -169,8 +169,13 @@ for (const [index, scene] of rehearsals.entries()) {
       const history = turns.slice(Math.max(0, i - 2), i).flatMap(([q, a]) => [
         { role: 'user', content: q }, { role: 'assistant', content: a },
       ])
-      const capture = expectInitialCapture(requests[i])
-      expect(requests[i]).toEqual({ question, live: { ...live, capture }, history })
+      // The doorway follow-up is answered on the client. Never send it to the Hub.
+      if (scene.title === 'Home gym' && i === 1) {
+        expect(requests).toHaveLength(1)
+      } else {
+        const capture = expectInitialCapture(requests[i])
+        expect(requests[i]).toEqual({ question, live: { ...live, capture }, history })
+      }
       if (i === 0) {
         await log.getByText(question, { exact: true }).scrollIntoViewIfNeeded()
         await page.screenshot({ path: test.info().outputPath(name), animations: 'disabled' })
@@ -201,6 +206,6 @@ for (const [index, scene] of rehearsals.entries()) {
     await page.screenshot({ path: test.info().outputPath('highlight-' + name), animations: 'disabled' })
     await guide.getByRole('button', { name: 'List' }).tap()
     await expect(page.locator('dialog.fp-things-sheet[open]')).toContainText(new RegExp(target, 'i'))
-    expect(requests).toHaveLength(turns.length)
+    expect(requests).toHaveLength(scene.title === 'Home gym' ? 1 : turns.length)
   })
 }

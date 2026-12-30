@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   atlasPath,
+  planWall,
   datedScans,
   outline,
   dimensions,
@@ -113,4 +114,20 @@ test('the capture picker orders real dates in the selected space without mutatin
   const list = [first, { ...last, slug: 'another' }, data, { ...last, captured: 'unknown' }, last]
   assert.deepEqual(datedScans(list, first), [last, first])
   assert.equal(list[0], first)
+})
+
+test('plan walls preserve both endpoints and only outline a measured height range', () => {
+  const line = { x1: 1, y1: 1, x2: 4, y2: 5 }
+  const measured = planWall({ ...line, bottomZ: 0.25, topZ: 3.25 }, 1, 1)
+  assert.deepEqual(measured.center, [2.5, 1.75, -3])
+  assert.deepEqual(measured.size, [5, 3])
+  assert.equal(dimensions(measured), '5.00 × 3.00 m')
+  assert.equal(dimensions(planWall({ ...line, bottomZ: 1, topZ: 7 }, 0, 1)), '5.00 × 6.00 m')
+  assert.deepEqual(measured.corners, [[1, 0.25, -1], [4, 0.25, -5], [4, 3.25, -5], [1, 3.25, -1]])
+  for (const range of [{}, { bottomZ: 3, topZ: 1 }, { bottomZ: 0, topZ: Infinity }]) {
+    const trace = planWall({ ...line, ...range }, 0, 1)
+    assert.deepEqual(trace.center, [2.5, 1, -3])
+    assert.deepEqual(trace.size, [5])
+    assert.deepEqual(trace.corners, [[1, 1, -1], [4, 1, -5]])
+  }
 })

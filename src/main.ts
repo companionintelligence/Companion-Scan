@@ -27,6 +27,7 @@ import { RoomSweep } from './capture/room-sweep'
 import { roomCoverage, type RoomCoverage } from './capture/room-coverage'
 import { mountRescanGuide } from './ui/fp/rescan-guide.ts'
 import './ui/fp/rescan-guide.css'
+import './ui/fp/wrist.css'
 import { mountSceneCompanion } from './agents/scene-companion.ts'
 import { walkReview, type CaptureDiagnostic } from './agents/scene-client.ts'
 import { connectWalkTags, readWalkTags, walkTag, type WalkTag } from './ar/walk-tags.ts'
@@ -104,6 +105,7 @@ import {
 } from './project/project-store'
 import {
   FRAME_CONFLICT_TEXT,
+  FRAME_NOT_SYNCED_TEXT,
   adoptFrameOutcome,
   fetchPlaceList,
   noQueueHeaders,
@@ -180,7 +182,7 @@ import type { WaitingScan } from './project/home-model.ts'
 import { roomForSave, type NewRoom } from './project/new-room.ts'
 import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
 import { HEADSET_STEPS, openHelp } from './ui/help-page.ts'
-import { apiBase, apiUrl, appHasNoServer, staticScanSite, captureSession, editorPath, isAndroidShell, isCapacitorShell, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionReady } from './shared/api-base.ts'
+import { apiBase, apiUrl, appHasNoServer, staticScanSite, capturePlaceRequest, captureSession, editorPath, isAndroidShell, isCapacitorShell, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionReady } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
 import { announceScanUploaded, exportToGLB, onScanUploaded, type UploadOutcome } from './export/gltf'
 import { fetchPicture } from './shared/server-picture.ts'
@@ -840,6 +842,9 @@ async function main() {
   if (firstWalkRequested) chooseFirstDestination()
   let sessionScanEntry: ScanEntry | null = null
   let sessionCalibration: ScanCalibration | undefined
+  // The status line reports individual events. Keep the outstanding alignment in the camera
+  // until its own save settles, even when the next photo reports an unrelated network error.
+  const pendingAlignments = new WeakMap<Project, string>()
   // Home's places, and the switcher that changes the place Home shows and the walk scans into (decision 2).
   if (home) {
     // After a Finish reloaded the page: the room it saved into opens and says so (A17c, A17d).
@@ -1008,8 +1013,10 @@ async function main() {
   if (!readOnlyScanner) {
     void retryPendingFrames(projectStore, undefined, 'load')
     globalThis.addEventListener('online', () => void retryPendingFrames(projectStore, undefined, 'online'))
-    onFrameSettled(({ projectId, outcome }) => {
+    onFrameSettled(({ projectId, frame, outcome }) => {
       if (selectedProject?.projectId !== projectId) return
+      if (pendingAlignments.get(selectedProject) === frame.createdAt &&
+          (outcome.status === 'saved' || outcome.status === 'conflict')) pendingAlignments.delete(selectedProject)
       adoptFrameOutcome(selectedProject, outcome)
       if (outcome.status !== 'conflict' || !sessionCalibration) return
       // Exports take the calibration from the session's scan entry once there is one, so it goes from there too.
@@ -2004,6 +2011,11 @@ async function main() {
       // (../docs/product/UI_MANUAL.md:169-176). It is reconciled before the detections land.
       // Even after a failure, the record identifies the chosen path (wave 05 ticket 0004 provenance).
       const capturePersisted = store.putCapture({ captureIndex, timestamp, pose, blob, engine: photoEngine })
+      void capturePersisted.then(record => {
+        if (record && record.sessionId === store.sessionId && store.hasUnsavedPhotos) {
+          overlay.setStatus('Some photos are only in memory. Keep Scan open and free up storage.', 'sticky')
+        }
+      }).catch(() => {}) // The capture flow below handles a rejected write.
       // putCapture stores the record before its first await, so it is already held here.
       storedCapture = store.getCapture(pendingCaptureId)
 
@@ -2335,7 +2347,7 @@ async function main() {
     // With no Scan server the model goes into the app's own files instead (src/ui/kept-models.ts), where the app can.
     const noServer = appHasNoServer()
     if (noServer && !canKeepModels()) {
-      overlay.setStatus('✕ No Scan server set\n• Add one to export the 3D model', 'sticky')
+      overlay.setStatus(fromHeadset ? 'Add a Scan server before export' : '✕ No Scan server set\n• Add one to export the 3D model', 'sticky')
       return { outcome: 'failed' }
     }
     const summary = currentQualitySummary()
@@ -2367,7 +2379,8 @@ async function main() {
       if (noServer) {
         await keepModel(result.glb, result.filename, null)
         overlay.setStatus(partial ? 'Partial scan saved. More views are needed to map the room.'
-          : weakFromHeadset ? '⚠ Saved on this phone, but scan quality is low: review it before use' : '✓ 3D model saved on this phone', 'sticky')
+          : weakFromHeadset ? 'Saved here · Low quality, review scan'
+            : fromHeadset ? '3D model saved on this headset' : '✓ 3D model saved on this phone', 'sticky')
         setAutosaveStatus(partial ? 'Partial scan saved on this phone' : '3D model saved on this phone')
         await shareKeptModel(result.filename).catch((error: unknown) => console.warn('[export] could not share the model', error))
         // The button reads "Saved on device".
@@ -2409,12 +2422,17 @@ async function main() {
         // A transient refusal (for example HTTP 500) is retried automatically even while the phone is online.
         const row = result.keptOnDevice && !needsSignIn ? await walkOutboxRow() : null
         if (row?.state === 'queued' && rowRefused(row)) {
-          const message = "Saved on this phone. The server didn't take the scan. We'll try again automatically."
+          const message = fromHeadset ? 'Saved here · Retrying upload'
+            : "Saved on this phone. The server didn't take the scan. We'll try again automatically."
           overlay.setStatus(message, 'sticky')
           setAutosaveStatus(message)
           return { outcome: 'queued' }
         }
-        overlay.setStatus(needsSignIn ? '⚠ Saved on this phone\n• Sends after you sign in' : '⚠ Saved on this phone\n• Syncs when you are back online', 'sticky')
+        // The headset renders only the first line. Keep the next action on it.
+        const queued = fromHeadset
+          ? (needsSignIn ? 'Saved here · Sign in to send' : 'Saved here · Waiting for network')
+          : (needsSignIn ? '⚠ Saved on this phone\n• Sends after you sign in' : '⚠ Saved on this phone\n• Syncs when you are back online')
+        overlay.setStatus(queued, 'sticky')
         setAutosaveStatus(needsSignIn ? 'Scan saved — sign in to send it' : 'Scan saved — will sync when back online')
         return { outcome: 'queued' }
       }
@@ -2426,7 +2444,7 @@ async function main() {
       // A scan the outbox kept is on this phone, in "Scans on this phone": that is a copy the device has, not "no local copy".
       reportFailure('upload_failed')
       const msg = result.keptOnDevice
-        ? 'Server did not take the scan — it is kept on this phone'
+        ? (fromHeadset ? 'Saved here · Server refused upload' : 'Server did not take the scan — it is kept on this phone')
         : result.savedLocally
           ? 'Scan saved locally — server sync failed'
           : 'Export failed — server rejected it and no local copy was saved'
@@ -2435,7 +2453,7 @@ async function main() {
       // 'local-only' labels the button "Saved on device", which is true only of a copy the device wrote.
       return { outcome: result.savedLocally || result.keptOnDevice ? 'local-only' : 'failed' }
     } catch (error) {
-      overlay.setStatus('✕ Export failed\n• Try again', 'sticky')
+      overlay.setStatus(fromHeadset ? 'Export failed · Try again' : '✕ Export failed\n• Try again', 'sticky')
       reportFailure('save_failed')
       setAutosaveStatus('Export failed — try again')
       console.error('[export]', error)
@@ -2489,7 +2507,7 @@ async function main() {
       void checkStorageQuota(store, overlay)
       // Once the browser has closed the scan store's database (a full disk), or the snapshot could not be written, the
       // walk isn't on this phone, so no line may say it is. The upload still goes on.
-      const keptOnPhone = !store.lostDatabase && snapshotKept
+      const keptOnPhone = !store.lostDatabase && !store.hasUnsavedPhotos && snapshotKept
       // While auto-capture runs, photos are kept on the phone and the walk goes up once, when it is stopped: an upload
       // after every photo made a new copy of the scan, and a new camera-frame set, each time. A save already running
       // when Stop is tapped holds back too, so the walk is not uploaded twice.
@@ -2518,7 +2536,7 @@ async function main() {
       const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
       // The store is asked again here because the browser can close its database while the export runs. A scan the outbox
       // kept (one the server refused included) is on this phone whatever the scan store holds.
-      const walkOnPhone = result.keptOnDevice === true || (!store.lostDatabase && snapshotKept)
+      const walkOnPhone = result.keptOnDevice === true || (!store.lostDatabase && !store.hasUnsavedPhotos && snapshotKept)
       // A walk the server took, or the outbox kept, still says so.
       setAutosaveStatus(result.uploadedFilename || result.upload === 'queued-offline' ? autosaveOutcomeText(result, time) : onPhoneLine(autosaveOutcomeText(result, time), walkOnPhone))
       // The sticky line says where the walk is too, so it takes the autosave line's words once the store lost its database.
@@ -4126,14 +4144,16 @@ async function main() {
     cameraBar.append(host)
     const server = apiBase()
     // Keep rendering while the native credential store finishes its first read.
-    let session = isNativeShell() ? undefined : captureSession()
+    // Cookie sign-out in a different tab also retires this walk's chat. Keep
+    // capture and recovery independent of permission to send another question.
+    let session = isNativeShell() ? undefined : capturePlaceRequest()
     if (!session) void shellSessionReady().then(() => {
       if (server !== apiBase() || !host.isConnected) return
-      session = captureSession()
+      session = capturePlaceRequest()
       walkCompanion?.refresh()
     })
     function liveScope() {
-      return endingScan || arStopped || finishSheet?.open || server !== apiBase() || !session?.current() ? null
+      return endingScan || arStopped || finishSheet?.open || server !== apiBase() || !session?.() ? null
         : { key: JSON.stringify([server, store.sessionId, store.arRunId, scanFrameEpochs.currentEpoch]),
           walkKey: JSON.stringify([server, store.sessionId, store.arRunId]), label: 'Current walk' }
     }
@@ -4609,12 +4629,16 @@ async function main() {
         // The frame is written down first and then sent, and no step stops the ones after it
         // (src/project/frame-sync.ts). Photos accompany a *changed* frame only: their records are on the
         // frame as it is sent, and the photos themselves are uploaded once the server holds it.
+        const place = selectedProject
         frameSync = await persistProjectSpatialFrame(projectStore, selectedProject, calibration.spatialFrame, {
           destination: await walkDestination,
           photos: calibration.referencePhotos,
           // A frame that replaces one the Place holds says which, and why (WP-08).
           replaces: calibration.replaces,
         })
+        if (frameSync.status === 'queued' || frameSync.status === 'failed') {
+          pendingAlignments.set(place, calibration.spatialFrame.createdAt)
+        } else pendingAlignments.delete(place)
       }
       // The outcome is what the person needs once the modal closes, and the
       // tracking prompt below is written in this same synchronous run. At the
@@ -4849,6 +4873,7 @@ async function main() {
       sending,
       coach: line,
       hint: heldHint,
+      frameNotice: !previewHint && selectedProject && pendingAlignments.has(selectedProject) ? FRAME_NOT_SYNCED_TEXT : null,
       context: previewHint?.text ?? contextText(selectedProject?.name ?? null, helperProjectId !== null, walkKind === 'object'),
       things: walkDetections().size,
       verdict: verdictShown,

@@ -13,22 +13,23 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { androidVersionCode, apkVersionProblems, appVersions, iosBuildNumber, questVersionCode, versionProblems } from '../../../scripts/native/check-versions.mjs'
+import { androidVersionCode, apkVersionProblems, auraVersionCode, appVersions, iosBuildNumber, questVersionCode, versionProblems } from '../../../scripts/native/check-versions.mjs'
 import { runStep, stepScript } from './support/workflow-steps.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 
-const releaseVersion = '0.2.8'
-const releaseBuild = 38
+const releaseVersion = '0.2.9'
+const releaseBuild = 43
 const releaseTag = 'v' + releaseVersion
 const badging = (suffix = '') => `package: name='com.companionintelligence.scan${suffix}' versionCode='${releaseBuild}' versionName='${releaseVersion}' compileSdkVersion='36'`
 
-test('server, desktop, Android, Quest, iOS and diagnostics agree on the release version and build', () => {
+test('server, desktop, Android, Quest, Aura, iOS and diagnostics agree on the release version and build', () => {
   const versions = appVersions()
   for (const [file, version] of Object.entries(versions)) assert.equal(version, releaseVersion, file)
   assert.equal(androidVersionCode(), releaseBuild)
   assert.equal(questVersionCode(), androidVersionCode())
+  assert.equal(auraVersionCode(), androidVersionCode())
   assert.equal(iosBuildNumber(), androidVersionCode())
   assert.deepEqual(versionProblems(), [])
 })
@@ -43,10 +44,13 @@ test('a release tag must be v and the apps\' version, with no suffix the MSI ins
 test('the preflight rejects a stale artifact source even if every other file agrees', () => {
   const ios = 'mobile/ios/App/App.xcodeproj/project.pbxproj'
   const quest = 'meta/app/build.gradle.kts'
+  const aura = 'android-xr/scanner/build.gradle.kts'
   const drift = (file: string, pattern: RegExp, change: string) =>
     versionProblems(undefined, (path: string) => path === file ? read(path).replace(pattern, change) : read(path)).join()
   assert.match(drift(quest, /versionName = "[^"]+"/, 'versionName = "0.1.1"'), /meta\/app\/build.gradle.kts/)
   assert.match(drift(quest, /versionCode = \d+/, 'versionCode = 1'), /Quest versionCode/)
+  assert.match(drift(aura, /versionCode = \d+/, 'versionCode = 4'), /Aura versionCode/)
+  assert.match(drift(aura, /versionName = "[^"]+"/, 'versionName = "0.1.1"'), /android-xr\/scanner\/build.gradle.kts/)
   assert.match(drift(ios, /MARKETING_VERSION = [^;]+;/, ''), /MARKETING_VERSION/)
   assert.match(drift(ios, /CURRENT_PROJECT_VERSION = \d+;/, ''), /CURRENT_PROJECT_VERSION/)
   assert.match(drift(ios, /CURRENT_PROJECT_VERSION = \d+;/, 'CURRENT_PROJECT_VERSION = 1;'), /CURRENT_PROJECT_VERSION/)
@@ -69,9 +73,9 @@ test('the preflight CLI never silently skips a requested tag check', () => {
 })
 
 test('APK verification covers each Android ID, rejects stale and debug packages and only needs that Gradle project', () => {
-  for (const [variant, suffix] of [['phone', ''], ['headset', '.webxr'], ['8thwall', '.eighthwall'], ['quest', '.quest']] as const) {
+  for (const [variant, suffix] of [['phone', ''], ['headset', '.webxr'], ['8thwall', '.eighthwall'], ['quest', '.quest'], ['aura', '.aura']] as const) {
     const source = (path: string) => {
-      assert.equal(path, variant === 'quest' ? 'meta/app/build.gradle.kts' : 'mobile/android/app/build.gradle')
+      assert.equal(path, variant === 'quest' ? 'meta/app/build.gradle.kts' : variant === 'aura' ? 'android-xr/scanner/build.gradle.kts' : 'mobile/android/app/build.gradle')
       return read(path)
     }
     const badge = badging(suffix)
@@ -432,10 +436,15 @@ test('every native and subsystem test suite has a workflow job, and every such w
   const quest = read2('.github/workflows/quest-build.yml')
   assert.match(quest, /working-directory: meta\n {8}run: \.\/gradlew :app:testDebugUnitTest --no-daemon/, "the Quest app's JVM tests")
   assert.match(quest, /working-directory: meta\n {8}run: \.\/gradlew :app:assembleDebug --no-daemon/, 'and its build')
-  // The Android XR probe compiles eight of the Quest app's files from meta/ (android-xr/quest-shared), so a change there
-  // must keep its build passing too: its tests and its APK run in the same workflow, in a job of their own.
-  assert.match(quest, /\n {2}android-xr:\n[\s\S]*?run: node --test tests\/unit\/server\/wp-s-keyframe_queue\.test\.ts\n[\s\S]*?working-directory: android-xr\n {8}run: \.\/gradlew :probe:testDebugUnitTest --no-daemon/, 'the server writer and Android XR probe both check the recording')
-  assert.match(quest, /working-directory: android-xr\n {8}run: \.\/gradlew :probe:assembleDebug --no-daemon[\s\S]*?name: scan-androidxr-probe-debug-apk/, 'and its APK, kept')
+  // Both clients compile the same Quest sensor sources. Keep both on the existing manual runner.
+  const xr = workflowJobs(quest)['android-xr'] ?? ''
+  assert.match(xr, /run: node --test tests\/unit\/server\/wp-s-keyframe_queue\.test\.ts\n[\s\S]*?working-directory: android-xr\n {8}run: \.\/gradlew :probe:testDebugUnitTest :scanner:testDebugUnitTest --no-daemon/, 'check the server writer and both Android XR clients')
+  assert.match(xr, /working-directory: android-xr\n {8}run: \.\/gradlew :probe:assembleDebug :scanner:assembleDebug --no-daemon/, 'build both debug APKs')
+  for (const app of ['probe', 'scanner']) {
+    assert.ok(xr.includes(`android-xr/${app}/build/reports/tests/`), `keep the ${app} test report on failure`)
+    assert.ok(xr.includes(`name: scan-androidxr-${app}-debug-apk\n          path: android-xr/${app}/build/outputs/apk/debug/*.apk\n          if-no-files-found: error`), `keep the ${app} APK separately`)
+  }
+  assert.doesNotMatch(xr, /\bsecrets\.|^ {4}environment:|:assembleRelease/m, 'Android XR previews use no release signing')
   // In the developer build only. The release job gets them once a desktop-build run has passed them: until then a step that
   // has never run would sit between the installers and the release.
   assert.match(read2('.github/workflows/desktop-build.yml'), /run: npm run build --prefix desktop[^\n]*\n(?: +#[^\n]*\n)*(?: +- name: Desktop shell unit tests \(Rust\)\n {8}if: runner\.os == 'Linux'\n {8}run: cargo test --locked --manifest-path desktop\/src-tauri\/Cargo\.toml)/, 'the Rust tests, after the build that makes what they embed')

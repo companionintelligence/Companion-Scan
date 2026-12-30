@@ -1,5 +1,6 @@
 package com.companionintelligence.scan.quest.upload
 
+import com.companionintelligence.scan.quest.auth.SentAs
 import okhttp3.mockwebserver.MockResponse
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -45,6 +46,10 @@ class WithdrawalsTest {
     @After
     fun tearDown() = https.close()
 
+    private val guest = SentAs(server, null)
+    private fun Withdrawals.view() = view(guest)
+    private fun Withdrawals.withdraw(server: String, id: String) = withdraw(server, id, guest.localKey())
+
     private fun withdrawals(
         usable: Boolean = true,
         schedule: (Long, () -> Unit) -> Unit = { delay, task -> scheduled += delay to task },
@@ -54,7 +59,7 @@ class WithdrawalsTest {
         store = store,
         clientFor = {
             onClient()
-            if (usable && it == server) client() else null
+            if (usable && it == server) client().let { c -> if (c.sentAs == null) c.scanAs(null) else c } else null
         },
         schedule = schedule,
         clockMs = { wall },
@@ -79,12 +84,50 @@ class WithdrawalsTest {
     }
 
     @Test
+    fun unownedLegacyDeletesStayPrivateAndDormantAcrossSignIns() {
+        val old = PendingDelete(server, "legacy", wall)
+        store.pendingDeletes = listOf(old)
+        val login = https.scanClient().scanAs("bob@example.org")
+        val w = withdrawals(client = { login })
+        w.resume()
+        assertTrue(w.view().waiting.isEmpty())
+        assertTrue(w.view(null).waiting.isEmpty())
+        assertTrue(w.view(login.sentAs).waiting.isEmpty())
+        assertTrue(scheduled.isEmpty())
+        assertEquals(0, https.server.requestCount)
+        assertEquals(listOf(old), store.pendingDeletes)
+    }
+
+    @Test
+    fun aPendingDeleteNeverUsesTheNextAccountsSignIn() {
+        val original = https.scanClient().scanAs("alice@example.org")
+        val next = https.scanClient().scanAs("bob@example.org")
+        var current = next
+        val w = withdrawals(client = { current })
+        w.withdraw(server, "s1", original.sentAs!!.localKey())
+        runNext()
+        assertEquals(0, https.server.requestCount)
+        assertEquals(401, store.pendingDeletes.single().lastStatus)
+        assertTrue(w.view(next.sentAs).waiting.isEmpty())
+        assertNull(w.view(next.sentAs).message)
+        assertNull(w.view(next.sentAs).server)
+        assertEquals(1, w.view(original.sentAs).waiting.size)
+        assertTrue(scheduled.isEmpty())
+        current = original
+        deleted()
+        withdrawals(client = { current }).resume()
+        runNext()
+        assertEquals(1, https.server.requestCount)
+        assertTrue(store.pendingDeletes.isEmpty())
+    }
+
+    @Test
     fun aWithdrawalDeletesTheSessionAndEveryScanMadeFromIt() {
         deleted()
         val w = withdrawals()
         w.begin()
         w.withdraw(server, "s1")
-        assertEquals(listOf(PendingDelete(server, "s1", wall)), store.pendingDeletes)
+        assertEquals(listOf(PendingDelete(server, "s1", wall, ownerKey = guest.localKey())), store.pendingDeletes)
         assertEquals(
             Withdrawals.View(withdrawing = true, server = server, unconfirmed = true, waiting = store.pendingDeletes, message = Withdrawals.DELETING),
             w.view(),
@@ -158,7 +201,7 @@ class WithdrawalsTest {
         w.begin()
         w.withdraw(server, "s1")
         runNext()
-        assertEquals(PendingDelete(server, "s1", wall, lastStatus = 200, offRoute = true), store.pendingDeletes.single())
+        assertEquals(PendingDelete(server, "s1", wall, ownerKey = guest.localKey(), lastStatus = 200, offRoute = true), store.pendingDeletes.single())
         assertTrue(w.view().message!!, w.view().message!!.contains("does not confirm the delete"))
 
         // The next resume (a sign-in, a discovery, a launch): the session is gone, which says nothing of the scans made from it.
@@ -184,7 +227,7 @@ class WithdrawalsTest {
 
     @Test
     fun aDeleteAnsweredOffTheRouteIsSettledInTheSameWordsAfterARestart() {
-        store.pendingDeletes = listOf(PendingDelete(server, "s1", wall, lastStatus = 200, offRoute = true))
+        store.pendingDeletes = listOf(PendingDelete(server, "s1", wall, ownerKey = guest.localKey(), lastStatus = 200, offRoute = true))
         // The same session withdrawn again keeps what its server answered: that is about the server, not the ask.
         withdrawals(usable = false, schedule = { _, _ -> }).withdraw(server, "s1")
         assertTrue(store.pendingDeletes.single().offRoute)
@@ -248,7 +291,7 @@ class WithdrawalsTest {
         w.withdraw(server, "s1")
         store.failingWrites = 1
         assertEquals(0L, runNext())
-        assertEquals("kept as it was", listOf(PendingDelete(server, "s1", wall)), store.pendingDeletes)
+        assertEquals("kept as it was", listOf(PendingDelete(server, "s1", wall, ownerKey = guest.localKey())), store.pendingDeletes)
         val view = w.view()
         assertFalse("the first ask is over: the badge leaves WITHDRAWING", view.withdrawing)
         assertTrue(view.unconfirmed)
@@ -275,7 +318,7 @@ class WithdrawalsTest {
         val w = withdrawals()
         w.withdraw(server, "s1")
         runNext()
-        assertEquals(listOf(PendingDelete(server, "s1", wall, lastStatus = 202)), store.pendingDeletes)
+        assertEquals(listOf(PendingDelete(server, "s1", wall, ownerKey = guest.localKey(), lastStatus = 202)), store.pendingDeletes)
         assertTrue(w.view().message!!.contains("once the jobs using it have stopped"))
         assertFalse(w.view().withdrawing)
         assertTrue(w.view().unconfirmed)
@@ -299,7 +342,7 @@ class WithdrawalsTest {
         w.begin()
         w.withdraw(server, "s1")
         runNext()
-        assertEquals(PendingDelete(server, "s1", wall, lastStatus = 202, offRoute = true), store.pendingDeletes.single())
+        assertEquals(PendingDelete(server, "s1", wall, ownerKey = guest.localKey(), lastStatus = 202, offRoute = true), store.pendingDeletes.single())
         assertTrue(w.view().message!!, w.view().message!!.contains("once the jobs using it have stopped"))
 
         assertEquals(500L, runNext())
@@ -456,7 +499,7 @@ class WithdrawalsTest {
         val closing = withdrawals(schedule = { _, _ -> throw RejectedExecutionException("shut down") })
         closing.begin()
         closing.withdraw(server, "s1")
-        assertEquals(listOf(PendingDelete(server, "s1", wall)), store.pendingDeletes)
+        assertEquals(listOf(PendingDelete(server, "s1", wall, ownerKey = guest.localKey())), store.pendingDeletes)
         assertFalse("no ask is under way", closing.view().withdrawing)
         closing.resume()
         assertEquals(0, https.server.requestCount)
@@ -506,7 +549,7 @@ class WithdrawalsTest {
     fun theDeletesWaitingAreDescribedByServer() {
         val other = "https://scan.example.org:5173/"
         val waiting = listOf(
-            PendingDelete(server, "s1", wall, lastStatus = 401),
+            PendingDelete(server, "s1", wall, ownerKey = guest.localKey(), lastStatus = 401),
             PendingDelete(other, "s2", wall),
             PendingDelete(server, "s3", wall, lastStatus = 503),
             PendingDelete(other, "s4", wall, lastStatus = 200),

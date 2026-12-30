@@ -29,6 +29,8 @@ import { forgetSessionRevocations, isSessionRevoked, revokeSession } from '../..
 import { ML_DSA_65 } from '../../../server/portal_ml_dsa.ts'
 import { assert, assertEquals } from './assert.ts'
 import { serveFetch } from './http_server.ts'
+import { completion, startQueuedSceneFixture } from './scene_agent_fixture.ts'
+import { SIGN_IN_ON } from './server_core_harness.ts'
 
 const ISSUER = 'https://portal.example'
 const APPLIANCE = 'urn:ci:device:hub-test-1'
@@ -405,6 +407,37 @@ test('logout: signing out with a Portal device token ends it here, and the URL t
 })
 
 // ── Against a Portal's published keys ───────────────────────────────────────
+
+test('Scan Unity needs the selected appliance for session creation, model discovery and live Ask', async t => {
+  const portal = await serveFetch(req => new URL(req.url).pathname === '/jwks'
+    ? Response.json({ keys: [mlDsaJwk] }) : new Response(null, { status: 404 }))
+  t.after(portal.close)
+  const fx = await startQueuedSceneFixture({
+    ...SIGN_IN_ON, OIDC_ISSUER_URL: portal.url, PORTAL_OIDC_JWKS_URI: portal.url + '/jwks',
+    PORTAL_APPLIANCE_AUDIENCE: APPLIANCE, SCAN_AGENT_MODELS: 'chat:9b',
+  })
+  t.after(fx.stop)
+  const tokenFor = async (aud: string) => ({
+    bearer: mlDsaToken(await portalToken({ iss: portal.url, aud: [CLIENT, aud] })),
+  })
+  const other = await tokenFor('urn:ci:device:other')
+  const selected = await tokenFor(APPLIANCE)
+  const question = {
+    modelId: 'chat:9b', question: 'Tell me a short poem about this room.',
+    live: { observations: [], truncated: false, tracking: true, photos: 0, planes: null },
+  }
+  assertEquals((await fx.server.post('/sessions', {}, other)).status, 401)
+  assertEquals((await fx.server.get('/capture/ask/models', other)).status, 401)
+  assertEquals((await fx.server.post('/capture/ask', question, other)).status, 401)
+  assertEquals(fx.requests.length, 0)
+  assertEquals((await fx.server.post('/sessions', {}, selected)).status, 201)
+  assertEquals((await fx.server.get('/capture/ask/models', selected)).json(), {
+    defaultModel: 'chat:4b', models: ['chat:4b', 'chat:9b'],
+  })
+  fx.replies.push(async () => ({ data: completion('Light can tell a quiet story.') }))
+  assertEquals((await fx.server.post('/capture/ask', question, selected)).status, 200)
+  assertEquals(fx.requests.map(r => r.body.model), ['chat:9b'])
+})
 
 test('the keys come from the JWKS the Portal publishes, found through its metadata', async () => {
   let jwksReads = 0

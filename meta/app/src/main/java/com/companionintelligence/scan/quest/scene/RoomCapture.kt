@@ -124,6 +124,7 @@ internal class ApprovedRoom(
 
     val hasMesh get() = mesh != null
     val count get() = planes.size
+    val planeLabels get() = planes.map { it.label }
     fun covers(camera: Vec3) = planes.any {
         it.label == "Floor" && intersection(it.corners, camera, -Vec3.Y) != null
     }

@@ -6,7 +6,7 @@
  *
  * Run: npx playwright test --project=chromium-mock mock-walk-hub-login
  */
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page, type Request } from '@playwright/test'
 import { notReachingText } from '../src/capture/coach'
 import { KEYFRAME_CONSENT_COPY_VERSION } from '../src/capture/keyframe-consent'
 import { KEYFRAME_CONSENT_KEY } from '../src/shared/storage-keys'
@@ -29,6 +29,22 @@ test.beforeEach(async () => {
 })
 test.afterEach(async () => { await hub.close() })
 
+// Saving locally reloads the projects list concurrently with finalize. Let
+// every phone request finish or fail before detaching the route. Otherwise
+// Playwright can resume an intercepted fetch while the Hub is answering.
+function watchPhone(page: Page) {
+  const pending = new Set<Request>()
+  page.on('request', req => {
+    if (req.url().startsWith(PHONE_SCAN + '/')) pending.add(req)
+  })
+  page.on('requestfinished', req => { pending.delete(req) })
+  page.on('requestfailed', req => { pending.delete(req) })
+  return async () => {
+    await expect.poll(() => pending.size).toBe(0)
+    await page.unrouteAll({ behavior: 'wait' })
+  }
+}
+
 /** A walk that sends its photos for 3D, as on a phone that has agreed to it. */
 async function walk(page: Page): Promise<void> {
   await actAsPhone(page, hub)
@@ -42,6 +58,7 @@ async function walk(page: Page): Promise<void> {
 const plain = (toast: string): string => toast.replace(/^✕ /, '').replace('\n• ', '. ')
 
 test('a sign-in that ends during a walk: a photo, the coach, Things and Finish ask for one, and none says the server is away', async ({ page }) => {
+  const finishRoutes = watchPhone(page)
   await walk(page)
   hub.endSignIn()
   await page.locator('#capture-btn').click()
@@ -54,12 +71,20 @@ test('a sign-in that ends during a walk: a photo, the coach, Things and Finish a
   await expect(things).toContainText(thingsOffline('scan', true))
   await page.screenshot({ path: test.info().outputPath('things.png') })
   await things.locator('.fp-sheet-close').click()
+  // Saving locally can finish before the Hub refuses the final request.
+  // Observe the browser's refusal too, while the route is still installed.
+  const refused = page.waitForEvent('requestfailed', req =>
+    req.url() === PHONE_SCAN + '/sessions/' + SESSION + '/finalize')
   const sheet = await saveWalk(page, { name: 'Hall' })
   await expect(sheet).toContainText(goesLater('scan', true), { timeout: 40_000 })
+  await refused
+  expect(hub.asked.some(request => request.path === '/sessions/' + SESSION + '/finalize')).toBe(true)
   await page.screenshot({ path: test.info().outputPath('finish.png') })
+  await finishRoutes()
 })
 
 test('a server that is really away during a walk is still said to be', async ({ page }) => {
+  const finishRoutes = watchPhone(page)
   await walk(page)
   await page.route(`${PHONE_SCAN}/**`, (route) => route.abort('connectionrefused'))
   await hub.close()
@@ -71,4 +96,5 @@ test('a server that is really away during a walk is still said to be', async ({ 
   await expect(things).toContainText(thingsOffline('scan'))
   await things.locator('.fp-sheet-close').click()
   await expect(await saveWalk(page, { name: 'Hall' })).toContainText(goesLater('scan', false), { timeout: 40_000 })
+  await finishRoutes()
 })

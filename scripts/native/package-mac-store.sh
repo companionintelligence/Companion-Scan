@@ -14,7 +14,10 @@ ditto "$1" "$app"
 info="$app/Contents/Info.plist"
 main="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")"
 [[ "$(basename "$main")" == "$main" ]] || exit 1
-lipo -verify_arch x86_64 arm64 "$app/Contents/MacOS/$main"
+# Verify each slice separately. Some versions of lipo parse a second architecture as another input.
+for arch in x86_64 arm64; do
+  lipo "$app/Contents/MacOS/$main" -verify_arch "$arch"
+done
 security cms -D -i "$2" -o "$work/profile.plist"
 python3 "$(dirname "$0")/mac-store-entitlements.py" "$info" "$work/profile.plist" "$work"
 cp "$2" "$app/Contents/embedded.provisionprofile"

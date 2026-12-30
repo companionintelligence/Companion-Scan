@@ -189,3 +189,28 @@ test('a revoked review cannot display a late reply', async () => {
   assert.deepEqual(t.state().turns, [])
   assert.equal(await t.append(turn), false)
 })
+
+test('Memory labels retain natural script without directional isolates or override sequences', () => {
+  const raw = records()
+  const visit = raw.visits[0]!
+  visit.roomName = '\u2067مطبخ\u2069 · upload times'
+  visit.objects[0]!.label = '\u2066Desk lamp\u2069'
+  const pair = parseVisitSelection(raw)
+  assert.equal(pair.before.roomName, 'مطبخ · upload times')
+  assert.equal(pair.before.objects[0]?.label, 'Desk lamp')
+  assert.equal(isUploadTime(pair.before), true)
+  for (const name of ['\u2066\u2069', 'A\u202eB', '\u2066 \u2069']) {
+    visit.roomName = name
+    assert.throws(() => parseVisitSelection(raw))
+  }
+})
+
+test('a redacted return is not evidence of removal', () => {
+  const raw = records()
+  for (const visit of raw.visits) visit.roomName = 'Office'
+  raw.visits[1]!.objects = []
+  const pair = parseVisitSelection(raw)
+  const answer = replyToGuide(pair, 'oscar', 'What changed?', []).answer
+  assert.match(answer, /confirmed only|only confirmed/i)
+  assert.match(answer, /missed|unconfirmed|cannot|does not/i)
+})

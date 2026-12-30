@@ -11,6 +11,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.ArrayBlockingQueue
@@ -171,16 +172,17 @@ class HubLoginTest {
         offerFrame()
         awaitUpload { it.sent == 1 }
 
-        // The next frame goes without a token, so the Hub's login redirects it. Followed, the scan would go on, lose every
-        // later frame and never ask for a sign-in.
+        // Revocation on another device must stop the next frame here, even if this server accepts anonymous uploads.
+        val before = asked.toList()
         ended = true
         wall += 3_590_000
         offerFrame()
         val stopped = awaitUpload { it.failed == 1 }
         assertEquals(KeyframeUploader.State.FAILED, stopped.state)
         assertTrue(stopped.signInRequired)
-        assertEquals(ScanServerClient.REDIRECTED_MESSAGE, stopped.lastError)
+        assertEquals(ScanServerClient.ACCOUNT_CHANGED_MESSAGE, stopped.lastError)
         assertEquals(1, stopped.sent)
-        assertEquals("the redirect was not followed", "POST /sessions/walk/keyframes" to null, asked.last())
+        assertEquals("no anonymous upload", before, asked.toList())
+        assertFalse(signIn.signedIn())
     }
 }

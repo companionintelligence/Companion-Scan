@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Run `node scripts/native/check-versions.mjs [--tag v0.2.8]` before packaging.
- * Use `--badging <phone|headset|quest|8thwall> badging.txt` on the output of aapt2 dump badging.
- * Server, desktop, Android (phone and WebXR), Quest, iOS and diagnostics share a version.
- * Both Android packages and both iOS configurations also share a positive build number.
+ * Run `node scripts/native/check-versions.mjs [--tag v0.2.9]` before packaging.
+ * Use `--badging <phone|headset|quest|aura|8thwall> badging.txt` on the output of aapt2 dump badging.
+ * Server, desktop, Android (phone and WebXR), Quest, Aura, iOS and diagnostics share a version.
+ * Android packages and both iOS configurations also share a positive build number.
  */
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -14,6 +14,7 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const read = (path) => readFileSync(join(ROOT, path), 'utf8')
 const iosProject = 'mobile/ios/App/App.xcodeproj/project.pbxproj'
 const questGradle = 'meta/app/build.gradle.kts'
+const auraGradle = 'android-xr/scanner/build.gradle.kts'
 const mobileGradle = 'mobile/android/app/build.gradle'
 
 function npmVersions(app, source) {
@@ -45,6 +46,7 @@ export function appVersions(source = read) {
     ...npmVersions('mobile', source),
     [`${mobileGradle} (versionName)`]: gradleVersion(mobileGradle, source),
     [`${questGradle} (versionName)`]: gradleVersion(questGradle, source),
+    [`${auraGradle} (versionName)`]: gradleVersion(auraGradle, source),
     [`${iosProject} (MARKETING_VERSION)`]: iosSetting('MARKETING_VERSION', source),
     'src/shared/diagnostics.ts (fallback)': source('src/shared/diagnostics.ts').match(/VITE_SCAN_RELEASE\s*\?\?\s*['"]([^'"]+)['"]/)?.[1],
   }
@@ -70,12 +72,17 @@ export function questVersionCode(source = read) {
   return Number(source(questGradle).match(/^\s*versionCode = (\d+)\s*$/m)?.[1])
 }
 
+export function auraVersionCode(source = read) {
+  return Number(source(auraGradle).match(/^\s*versionCode = (\d+)\s*$/m)?.[1])
+}
+
 // Keep the registered IDs independent of their Gradle declarations. A wrong package
 // must fail even when the mistaken applicationId in source matches the built artifact.
 const packages = {
   phone: 'com.companionintelligence.scan',
   headset: 'com.companionintelligence.scan.webxr',
   quest: 'com.companionintelligence.scan.quest',
+  aura: 'com.companionintelligence.scan.aura',
   '8thwall': 'com.companionintelligence.scan.eighthwall',
 }
 
@@ -84,8 +91,9 @@ export function apkVersionProblems(variant, badging, source = read) {
   if (!Object.hasOwn(packages, variant)) return [`unknown Android variant "${variant}"`]
   const rows = badging.split(/\r?\n/).filter(line => line.startsWith('package: '))
   if (rows.length !== 1) return ['expected one package line from aapt2 dump badging']
-  const version = gradleVersion(variant === 'quest' ? questGradle : mobileGradle, source)
-  const code = variant === 'quest' ? questVersionCode(source) : androidVersionCode(source)
+  const project = variant === 'quest' ? questGradle : variant === 'aura' ? auraGradle : mobileGradle
+  const version = gradleVersion(project, source)
+  const code = variant === 'quest' ? questVersionCode(source) : variant === 'aura' ? auraVersionCode(source) : androidVersionCode(source)
   const problems = []
   if (rows[0].match(/\bname='([^']+)'/)?.[1] !== packages[variant]) problems.push(`expected package ${packages[variant]}`)
   if (!Number.isSafeInteger(code) || code < 1 || rows[0].match(/\bversionCode='(\d+)'/)?.[1] !== String(code)) {
@@ -112,6 +120,8 @@ export function versionProblems(tag, source = read) {
   if (!Number.isSafeInteger(code) || code < 1) problems.push(`the Android versionCode "${code}" is not a positive whole number`)
   const quest = questVersionCode(source)
   if (quest !== code) problems.push(`the Quest versionCode "${quest}" is not the Android versionCode ${code}: raise both together`)
+  const aura = auraVersionCode(source)
+  if (aura !== code) problems.push(`the Aura versionCode "${aura}" is not the Android versionCode ${code}: raise both together`)
   const build = iosBuildNumber(source)
   if (build !== code) problems.push(`the iOS build number (CURRENT_PROJECT_VERSION) "${iosSetting('CURRENT_PROJECT_VERSION', source) ?? '(none)'}" is not the Android versionCode ${code}: raise both configurations together`)
   if (tag !== undefined) {
@@ -125,7 +135,7 @@ if (import.meta.main) {
   const args = process.argv.slice(2)
   const badging = args.length === 3 && args[0] === '--badging'
   if (!badging && args.length && (args.length !== 2 || args[0] !== '--tag')) {
-    console.error('Usage: node scripts/native/check-versions.mjs [--tag vX.Y.Z | --badging <phone|headset|quest|8thwall> badging.txt]')
+    console.error('Usage: node scripts/native/check-versions.mjs [--tag vX.Y.Z | --badging <phone|headset|quest|aura|8thwall> badging.txt]')
     process.exit(1)
   }
   const value = args[1]
@@ -135,5 +145,5 @@ if (import.meta.main) {
     process.exit(1)
   }
   if (badging) console.log(`${value} package, release version and build match the expected target`)
-  else console.log(`Apps at ${Object.values(appVersions())[0]}, Android, Quest and iOS build ${androidVersionCode()}${value ? `, tag ${value}` : ''}: all in step`)
+  else console.log(`Apps at ${Object.values(appVersions())[0]}, Android, Quest, Aura and iOS build ${androidVersionCode()}${value ? `, tag ${value}` : ''}: all in step`)
 }

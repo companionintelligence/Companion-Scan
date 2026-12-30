@@ -41,7 +41,7 @@ def first_hit(scene, session):
     rows = (session / 'keyframes.jsonl').read_text().splitlines()
     # The second camera ring was kept out of TSDF parameter selection.
     # For the tilt experiment use only its original 18 horizontal views.
-    if session.name == 'second' and len(rows) == 42:
+    if session.name == 'second' and len(rows) in (42, 48):
         rows = rows[:18]
     if len(rows) != 18 or session.name not in {'holdout', 'second'}:
         raise ValueError(f'{session}: expected 18 held-out views')

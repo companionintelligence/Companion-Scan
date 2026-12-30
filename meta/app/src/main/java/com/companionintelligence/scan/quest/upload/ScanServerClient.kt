@@ -1,5 +1,6 @@
 package com.companionintelligence.scan.quest.upload
 
+import com.companionintelligence.scan.quest.auth.ScanSignInRequired
 import com.companionintelligence.scan.quest.auth.SentAs
 import com.companionintelligence.scan.quest.auth.SessionBearer
 import com.companionintelligence.scan.quest.scene.ApprovedRoom
@@ -9,6 +10,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Call
 import okhttp3.ConnectionSpec
 import okhttp3.HttpUrl
@@ -37,7 +40,7 @@ sealed interface CallResult<out T> {
 enum class FailKind {
     /**
      * 401 or 403: the server has sign-in on and wants a Companion Account session (auth/QuestSignIn), or refused this one.
-     * Or a redirect: a login in front of the server, such as a Companion Hub's, sends a request without a token elsewhere.
+     * Or the signed-in owner disappeared locally before sending. A redirect also counts: a login in front of the server, such as a Companion Hub's, sends a request without a token elsewhere.
      */
     SIGN_IN_REQUIRED,
 
@@ -81,7 +84,7 @@ data class RoomResult(val count: Int, val message: String, val complete: Boolean
  * A server with sign-in on needs a Companion Account session on these routes. The [http] client the app builds carries
  * auth/SessionBearer, which adds the session's Bearer token to every request to the server it was issued by. A scan's
  * client ([scanAs]) tags its open, frames and finalize with the server and the account its consent was given for
- * ([sentAs]), so SessionBearer sends them with that account's sign-in or none.
+ * ([sentAs]), so SessionBearer stops them if that sign-in disappears.
  *
  * The upload's calls take a [CallWatcher], which hears each call as it goes out and when it has ended, so the uploader can
  * cancel one in flight when the person withdraws (KeyframeUploader.withdraw).
@@ -133,7 +136,7 @@ class ScanServerClient(
             .retryOnConnectionFailure(false)
             .callTimeout(15, TimeUnit.SECONDS)
             .addInterceptor { chain ->
-                if (chain.request().header("Authorization").isNullOrBlank()) throw MissingSignIn()
+                if (chain.request().header("Authorization").isNullOrBlank()) throw ScanSignInRequired()
                 chain.proceed(chain.request())
             }.build()
         val call = client.newCall(request)
@@ -156,7 +159,7 @@ class ScanServerClient(
                     else -> JoinResult.Error(RoomJoin.UNAVAILABLE)
                 }
             }
-        } catch (_: MissingSignIn) {
+        } catch (_: ScanSignInRequired) {
             JoinResult.Error(RoomJoin.SIGN_IN)
         } catch (_: IOException) {
             JoinResult.Error(RoomJoin.UNAVAILABLE)
@@ -164,8 +167,6 @@ class ScanServerClient(
             attempt?.cancel()
         }
     }
-
-    private class MissingSignIn : IOException()
 
     fun openSession(watcher: CallWatcher? = null): CallResult<String> = call(
         Request.Builder()
@@ -228,68 +229,93 @@ class ScanServerClient(
         if (destination != null && (sentAs?.server != baseUrl.toString() || !destination.matches(sentAs))) {
             return CallResult.Fail(RoomJoin.CHANGED, null, FailKind.REJECTED)
         }
-        // A missing map, Photos only or an oversized mesh must never change the selected Place.
-        fun body(map: ApprovedRoom?, mesh: Boolean = false) = buildJsonObject {
+        return finishPlan(sessionId, watcher, minimumKeyframes, frameEpoch, plan(room, destination))
+    }
+
+    /** Freeze only the authorized destination IDs and approved geometry, never a join code or a label. */
+    internal fun plan(room: ApprovedRoom?, destination: JoinedRoom?, notice: String? = null): JsonObject {
+        require(destination == null || (sentAs?.server == baseUrl.toString() && destination.matches(sentAs)))
+        val filing = buildJsonObject {
             put("registerScan", true)
             put("source", "quest-passthrough")
             if (destination != null) {
                 put("projectId", destination.projectId)
                 destination.areaId?.let { put("areaId", it) }
             }
-            if (map != null) put("room", map.document(includeMesh = mesh))
-        }.toString()
-
-        // Keep the walk even when its optional map is invalid, too large or not in its camera frame.
-        var sentMesh = false
-        val withRoom = if (room != null && minimumKeyframes > 0 && room.epoch == frameEpoch) {
-            try {
-                fun bounded(mesh: Boolean) = body(room, mesh).takeIf { it.toByteArray().size < 1_000_000 }
-                // Enforce the byte cap on the full request. Never truncate geometry or lose
-                // valid outlines because a separately approved mesh exceeds the remaining space.
-                val detailed = if (room.hasMesh) bounded(true) else null
-                sentMesh = detailed != null
-                detailed ?: bounded(false)
-            } catch (_: IllegalArgumentException) {
-                null
+        }
+        return buildJsonObject {
+            put("filing", filing)
+            if (notice != null) put("notice", notice)
+            if (room != null) {
+                put("epoch", room.epoch)
+                put("count", room.count)
+                put("boxCount", room.boxCount)
+                put("mesh", room.hasMesh)
+                put("sync", room.sync != null)
+                fun bounded(mesh: Boolean) = room.document(includeMesh = mesh).takeIf {
+                    JsonObject(filing + ("room" to it)).toString().toByteArray().size < 1_000_000
+                }
+                try {
+                    val detailed = if (room.hasMesh) bounded(true) else null
+                    (detailed ?: bounded(false))?.let { put("room", it) }
+                } catch (_: IllegalArgumentException) {
+                    // Invalid optional geometry cannot prevent saving the walk or change its Place.
+                }
             }
-        } else null
-        return sendFinalize(sessionId, watcher, minimumKeyframes, withRoom ?: body(null)) { record ->
+        }
+    }
+
+    internal fun finishPlan(
+        sessionId: String, watcher: CallWatcher?, minimumKeyframes: Int, frameEpoch: Int?, plan: JsonObject,
+    ): CallResult<RoomResult?> {
+        val filing = plan.getValue("filing") as JsonObject
+        val epoch = plan["epoch"]?.jsonPrimitive?.int
+        val count = plan["count"]?.jsonPrimitive?.int
+        val boxCount = plan["boxCount"]?.jsonPrimitive?.int ?: 0
+        val hasMesh = plan["mesh"] == JsonPrimitive(true)
+        val hasSync = plan["sync"] == JsonPrimitive(true)
+        val withRoom = (plan["room"] as? JsonObject)?.takeIf { minimumKeyframes > 0 && epoch != null && epoch == frameEpoch }
+        val sentMesh = withRoom?.containsKey("mesh") == true
+        val body = if (withRoom == null) filing else JsonObject(filing + ("room" to withRoom))
+        return sendFinalize(sessionId, watcher, minimumKeyframes, body.toString()) { record ->
             val receipt = when {
-                room == null -> null
+                count == null -> null
                 minimumKeyframes == 0 -> RoomResult(0, "Room skipped. No confirmed frames.")
-                room.epoch != frameEpoch -> RoomResult(0, "Room skipped. Tracking changed.")
+                epoch != frameEpoch -> RoomResult(0, "Room skipped. Tracking changed.")
                 withRoom == null -> RoomResult(0, "Room skipped. Check Space Setup.")
-                record["roomPlaneCount"] == JsonPrimitive(room.count) &&
+                record["roomPlaneCount"] == JsonPrimitive(count) &&
                     record["roomPlaneStatus"] == JsonPrimitive("saved") -> {
-                    val planes = if (room.count == 1) "1 room plane saved" else "${room.count} room planes saved"
+                    val planes = if (count == 1) "1 room plane saved" else "${count} room planes saved"
                     val detail = when {
-                        !room.hasMesh -> ""
+                        !hasMesh -> ""
                         !sentMesh -> " · Mesh too large"
                         record["roomMeshStatus"] == JsonPrimitive("saved") -> " · Mesh saved"
                         else -> " · Mesh save unconfirmed"
                     }
-                    val sync = if (room.sync == null) "" else when (record["syncPointStatus"]) {
+                    val sync = if (!hasSync) "" else when (record["syncPointStatus"]) {
                         JsonPrimitive("saved") -> " · Sync point saved"
                         JsonPrimitive("rejected") -> " · Sync point rejected"
                         else -> " · Sync point unconfirmed"
                     }
-                    val complete = (room.sync == null || record["syncPointStatus"] == JsonPrimitive("saved")) &&
-                        (!room.hasMesh || (sentMesh && record["roomMeshStatus"] == JsonPrimitive("saved")))
-                    val boxesSaved = record["roomBoxCount"] == JsonPrimitive(room.boxCount)
+                    val complete = (!hasSync || record["syncPointStatus"] == JsonPrimitive("saved")) &&
+                        (!hasMesh || (sentMesh && record["roomMeshStatus"] == JsonPrimitive("saved")))
+                    val boxesSaved = record["roomBoxCount"] == JsonPrimitive(boxCount)
                     val boxes = when {
-                        room.boxCount == 0 -> ""
+                        boxCount == 0 -> ""
                         !boxesSaved -> " · Boxes unconfirmed"
-                        room.boxCount == 1 -> " · 1 box saved"
-                        else -> " · ${room.boxCount} boxes saved"
+                        boxCount == 1 -> " · 1 box saved"
+                        else -> " · ${boxCount} boxes saved"
                     }
-                    RoomResult(room.count, planes + sync + boxes + detail, complete && (room.boxCount == 0 || boxesSaved))
+                    RoomResult(count, planes + sync + boxes + detail, complete && (boxCount == 0 || boxesSaved))
                 }
                 record["roomPlaneStatus"] == JsonPrimitive("epoch-mismatch") ->
                     RoomResult(0, "Room skipped. Tracking changed.")
                 else -> RoomResult(0, "Room save unconfirmed. Check the scan.")
             }
-            if (destination == null) receipt else {
-                val filed = destination.confirmed(record)
+            if (filing["projectId"] == null) receipt else {
+                val filed = filing["projectId"] == record["projectId"] &&
+                    (filing["areaId"] ?: kotlinx.serialization.json.JsonNull) ==
+                    (record["areaId"] ?: kotlinx.serialization.json.JsonNull)
                 val status = if (filed) "Place confirmed" else "Check Place in editor"
                 val line = listOfNotNull(receipt?.message, status).joinToString(" · ")
                 RoomResult(receipt?.count ?: 0, line, filed && receipt?.complete != false)
@@ -335,6 +361,7 @@ class ScanServerClient(
         val request = Request.Builder()
             .url(ServerAddress.route(baseUrl, "sessions", sessionId).newBuilder().addQueryParameter("withScans", "1").build())
             .delete()
+            .tag(SentAs::class.java, sentAs)
             .build()
         return try {
             noRedirects.newCall(request).execute().use { response ->
@@ -342,6 +369,8 @@ class ScanServerClient(
                 val detail = if (response.isSuccessful) "HTTP ${response.code}" else "HTTP ${response.code}${errorText(body)?.let { ": $it" } ?: ""}"
                 Deleted(response.code, detail, isRouteAnswer(response.code, body))
             }
+        } catch (_: ScanSignInRequired) {
+            Deleted(401, "Sign in to finish deleting this scan")
         } catch (e: IOException) {
             Deleted(0, e.message ?: e.javaClass.simpleName)
         }
@@ -375,6 +404,8 @@ class ScanServerClient(
                 val body = response.body?.string().orEmpty()
                 if (response.isSuccessful) onSuccess(body) else classify(response.code, body)
             }
+        } catch (_: ScanSignInRequired) {
+            CallResult.Fail(ACCOUNT_CHANGED_MESSAGE, null, FailKind.SIGN_IN_REQUIRED)
         } catch (e: IOException) {
             CallResult.Retry(if (call.isCanceled()) CANCELLED else e.message ?: e.javaClass.simpleName)
         } finally {
@@ -385,6 +416,7 @@ class ScanServerClient(
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
         private val JPEG = "image/jpeg".toMediaType()
+        const val ACCOUNT_CHANGED_MESSAGE = "Upload stopped. Sign in with the account that started this scan."
         private const val EMPTY_JSON = "{}"
 
         /** A call cancelled in flight (withdrawn), as the result says it. */

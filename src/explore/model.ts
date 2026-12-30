@@ -1,5 +1,5 @@
 import type { MeasureUnit } from '../viewer/measure-area.ts'
-import type { FloorPlanUnits } from '../world/manifests.ts'
+import type { FloorPlanFile, FloorPlanUnits, FloorPlanWall } from '../world/manifests.ts'
 import type { ScaleKind } from '../world/scale-mode.ts'
 import { aboutScanName, shownScanName } from '../world/scan-name.ts'
 import type { EditPatch, PlaceArea, ScanSource } from '../world/types.ts'
@@ -17,12 +17,12 @@ export type Anchor = {
   boundary: string
   corners?: number[][]
 }
-export type Plan = {
+export type Plan = Partial<Pick<FloorPlanFile, 'frame' | 'upAxis'>> & {
   units?: FloorPlanUnits
   floorZ: number
   ceilingZ?: number
   rooms: { polygon: number[][] }[]
-  walls: { x1: number; y1: number; x2: number; y2: number }[]
+  walls: Pick<FloorPlanWall, 'x1' | 'y1' | 'x2' | 'y2' | 'bottomZ' | 'topZ'>[]
   objects?: { objectId: string; label: string; u: number; v: number; z: number; footprint?: number[][] }[]
   areaM2?: number
   ceilingHeightM?: number
@@ -110,6 +110,39 @@ export async function readAtlas() {
   )
 }
 
+// A worker plan can be in an independent cloud frame, or lack a floor.
+// Older scan sidecars omit both coordinate tags. Keep their Y-up convention.
+export function planFitsScan(plan: Plan) {
+  return (plan.frame === undefined || plan.frame === 'scan') &&
+    (plan.upAxis === undefined || plan.upAxis === 'y') && Number.isFinite(plan.floorZ)
+}
+
+// A plan trace does not prove the wall reaches the ceiling. Outline the
+// measured plane when available, otherwise draw only the segment on the floor.
+export function planWall(w: Plan['walls'][number], i: number, floor: number): Anchor {
+  const { x1, y1, x2, y2, bottomZ, topZ } = w
+  const measured = typeof bottomZ === 'number' && typeof topZ === 'number' &&
+    Number.isFinite(bottomZ) && Number.isFinite(topZ) && topZ > bottomZ
+  const base = measured ? bottomZ : floor
+  const size = [Math.hypot(x2 - x1, y2 - y1)]
+  const corners = [[x1, base, -y1], [x2, base, -y2]]
+  if (measured) {
+    size.push(topZ - bottomZ)
+    corners.push([x2, topZ, -y2], [x1, topZ, -y1])
+  }
+  return {
+    id: 'wall-' + i,
+    nodeName: 'Wall ' + (i + 1),
+    tag: 'WALL_FACE',
+    role: 'surface',
+    size,
+    center: [(x1 + x2) / 2, measured ? (bottomZ + topZ) / 2 : base, -(y1 + y2) / 2],
+    rotation: [],
+    boundary: 'plan-wall',
+    corners,
+  }
+}
+
 // Live installations use only the signed-in user's same-origin list. Keep each
 // plan in its own scan frame. A missing plan still gets a link to the editor.
 export async function listScans() {
@@ -144,21 +177,8 @@ export async function listScans() {
         rotation: [0, 0, 0, 1],
         boundary: 'point',
       }))
-      for (const [i, w] of (plan?.walls ?? []).entries()) {
-        anchors.push({
-          id: 'wall-' + i,
-          nodeName: 'Wall ' + (i + 1),
-          tag: 'WALL_FACE',
-          role: 'surface',
-          size: [Math.hypot(w.x2 - w.x1, w.y2 - w.y1)],
-          center: [(w.x1 + w.x2) / 2, 0, -(w.y1 + w.y2) / 2],
-          rotation: [],
-          boundary: 'extent',
-          corners: [
-            [w.x1, 0, -w.y1],
-            [w.x2, 0, -w.y2],
-          ],
-        })
+      if (plan) {
+        for (const [i, w] of (plan.walls ?? []).entries()) anchors.push(planWall(w, i, plan.floorZ))
       }
       result.push({
         scaleKind: scan.scaleKind,
@@ -206,10 +226,10 @@ export function spaceUnit(s: Pick<Space, 'bundle' | 'scaleKind' | 'plan'>): Meas
 }
 export function dimensions(a: Anchor, unit: MeasureUnit = 'm') {
   if (a.boundary === 'point') return 'Position only'
-  const dims = a.size
-    .filter((v) => v > 0)
-    .sort((a, b) => b - a)
-    .map((v) => v.toFixed(2))
+  const lengths = a.size.filter((v) => v > 0)
+  // The plan always reads length × height, even in high-ceiling rooms.
+  if (a.boundary !== 'plan-wall') lengths.sort((a, b) => b - a)
+  const dims = lengths.map((v) => v.toFixed(2))
   if (!dims.length) return 'Size unavailable'
   return (unit === 'm-estimated' ? '≈ ' : '') + dims.join(' × ') + (unit === 'units' ? ' units' : ' m')
 }
