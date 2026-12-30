@@ -512,6 +512,10 @@ Remove the room). Download is there once the server has made the room's 3D file:
 LingBot-Map cloud comes first and is not that file (`tests/unit/node/home_panel_wiring.test.ts`). A
 press on a room in the plan, in the list or in the view goes there.
 
+**Play the walk**, under an open photo, turns through the scan's photos in the order they were taken, about four times as
+fast as they were walked. Move **See through it** first and the 3D view follows behind each photo from its own camera.
+These are the walk's still photos, not a video (`tests/mock-photo-tags.spec.ts`).
+
 | Control | What it does | Source |
 |---|---|---|
 | **Hide panel / Show panel** (Ctrl+B) | Closes the panel to a rail of its lists, or opens it. A list opened from the rail lies over the view until something is picked or Esc; **Keep open** gives it its place back. | `#btn-panel`, `src/viewer/editor-layout.ts` |
