@@ -3,6 +3,8 @@ import unittest
 import cv2
 import numpy as np
 
+from audit_extras import compare, read_review
+from refine import ALTERNATIVES, redundancy, verify_label
 from curate import anchor, nearest, review
 from fuse import Depth, clusters, distinct
 from hybrid import combine
@@ -105,6 +107,71 @@ class Recognition(unittest.TestCase):
         self.assertEqual(method, "open-frame")
         self.assertFalse(surface[365, 430])
         self.assertIsNone(anchor(dict(label="table"), dict(views={2: mask}), mask, mask))
+
+    def test_occluded_building_prefers_largest_visible_patch(self):
+        mask = np.zeros((H, W), dtype="u1")
+        mask[120:190, 20:321] = 1
+        occluder = np.zeros_like(mask)
+        occluder[:, 99:200] = 1
+        group = dict(views={0: mask, 2: mask, 4: mask})
+        method, visible, target = anchor(dict(label="house", pixel=[195, 150]), group, mask, occluder)
+        self.assertEqual(method, "visible-facade")
+        self.assertFalse(visible[:, :200].any())
+        self.assertTrue(visible[155, 260])
+        self.assertEqual(target, (260, 154.5))
+
+    def test_group_and_two_separate_frames(self):
+        a = np.zeros((40, 60), dtype="u1")
+        a[:, :25] = 1
+        b = np.fliplr(a).copy()
+        art = dict(label="painting")
+        items = [(art, a), (art, a | b), (art, b)]
+        self.assertEqual(redundancy(items), {1: "aggregate-mask"})
+        self.assertEqual(redundancy([items[1], items[2]]), {1: "nested-mask"})
+        self.assertFalse(redundancy([items[0], items[2]]))
+        self.assertFalse(redundancy([items[1], (dict(label="chair"), b)]))
+
+    def test_partial_overlap_can_be_two_instances(self):
+        a = np.zeros((10, 30), dtype="u1")
+        a[:, :20] = 1
+        seat = dict(label="chair")
+        self.assertFalse(redundancy([(seat, a), (seat, np.fliplr(a))]))
+
+    def test_only_strong_competitors_veto_label(self):
+        candidate = dict(label="stool", recognition={"peerConfidence": .4})
+        scores = dict.fromkeys(ALTERNATIVES["stool"], -6.)
+        scores["stool"] = -5.
+        context = dict(scores)
+        context["wooden bench"] = -4.5
+        self.assertIsNone(verify_label(candidate, scores, context))
+        context["wooden bench"] = -1.
+        self.assertEqual(verify_label(candidate, scores, context), "competing-label")
+        self.assertEqual(candidate["recognition"]["contextAlternative"]["label"], "wooden bench")
+
+    def test_weak_container_requires_confirmation(self):
+        candidate = dict(label="bottle", recognition={"peerConfidence": .25})
+        scores = dict.fromkeys(ALTERNATIVES["bottle"], -8.)
+        scores["bottle"] = -7.
+        self.assertEqual(verify_label(candidate, scores, scores), "ambiguous-container")
+        candidate["recognition"]["peerConfidence"] = .45
+        self.assertIsNone(verify_label(candidate, scores, scores))
+
+    def test_visual_audit_rejects_identity_drift(self):
+        rows = read_review()
+        self.assertEqual([sum(r["verdict"] == v for r in rows) for v in ("real","duplicate","false")],
+                         [84, 5, 18])
+        known = {str(i) for i in range(55)}
+        row = dict(objectId="extra", label="chair", scene="room", verdict="real", duplicateOf="")
+        before = {k: ("room", dict(obj(k), maskSha256="mask", pixel=[1, 1])) for k in known | {"extra"}}
+        receipts = {"extra": "thing"}
+        self.assertEqual(compare(before, before, known, receipts, [row])["real"], 1)
+        with self.assertRaises(ValueError):
+            compare(before, before, known, receipts, [dict(row, label="table")])
+        with self.assertRaises(ValueError):
+            compare(before, {**before, "unknown": before["extra"]}, known, receipts, [row])
+        changed = dict(before, extra=("room", dict(before["extra"][1], position=[2,3,4])))
+        with self.assertRaises(ValueError):
+            compare(before, changed, known, receipts, [row])
 
     def test_view_alignment(self):
         for view in range(len(VIEWS)):

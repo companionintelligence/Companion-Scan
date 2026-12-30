@@ -1,3 +1,5 @@
+type CompetingLabel = { label: string; logit: number; margin: number }
+
 /** Provenance of a simulation classifier decision. Crop logits are not detector probabilities. */
 export type RecognitionEvidence = {
   initialLabel: string
@@ -16,4 +18,7 @@ export type RecognitionEvidence = {
   inputObjectId: string
   anchor?: 'visible-facade' | 'compact' | 'open-frame' | 'shared-surface'
   originalMaskSha256?: string
+  contextLogit?: number
+  alternative?: CompetingLabel | null
+  contextAlternative?: CompetingLabel | null
 })

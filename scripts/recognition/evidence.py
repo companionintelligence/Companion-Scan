@@ -39,22 +39,24 @@ def region(image, box, padding):
 
 
 @torch.inference_mode()
-def siglip(proc, model, scenes, frames):
-    texts = ["a photo of " + DESCRIPTIONS.get(label, "a " + label) + "." for label in WORDS]
+def siglip(proc, model, scenes, frames, words=WORDS, pads=(.04, .28)):
+    if not pads or 16 % len(pads):
+        raise ValueError("A batch must contain complete crop groups")
+    texts = ["a photo of " + DESCRIPTIONS.get(label, "a " + label) + "." for label in words]
     tokens = proc.tokenizer(texts, padding="max_length", max_length=64, truncation=True, return_tensors="pt")
     language = torch.nn.functional.normalize(model.get_text_features(**tokens.to(DEVICE)), dim=-1)
     for scene in scenes:
         image = Image.open(frames / scene["name"] / "0.jpg").convert("RGB")
-        crops = [region(image, obj["bbox"], pad) for obj in scene["objects"] for pad in (.04, .28)]
+        crops = [region(image, obj["bbox"], pad) for obj in scene["objects"] for pad in pads]
         evidence = {}
         for k in range(0, len(crops), 16):
             inputs = proc.image_processor(images=crops[k:k+16], return_tensors="pt")
             embeddings = torch.nn.functional.normalize(model.get_image_features(**inputs.to(DEVICE)), dim=-1)
-            dots = (embeddings @ language.T).reshape(-1, 2, len(WORDS)).mean(1)
+            dots = (embeddings @ language.T).reshape(-1, len(pads), len(words)).mean(1)
             scores = dots * model.logit_scale.exp() + model.logit_bias
             for j, logits in enumerate(scores.cpu().tolist()):
-                obj = scene["objects"][k//2 + j]
-                evidence[obj["objectId"]] = dict(zip(WORDS, [round(v, 5) for v in logits]))
+                obj = scene["objects"][k//len(pads) + j]
+                evidence[obj["objectId"]] = dict(zip(words, [round(v, 5) for v in logits]))
         print(scene["name"], len(evidence), flush=True)
         yield scene["name"], evidence
 

@@ -77,9 +77,17 @@ def anchor(obj, group, primary, foreground):
     mean = (xx.mean(), yy.mean())
     if label in STRUCTURES and (not primary[round(mean[1]), round(mean[0])] or
                                foreground[obj["pixel"][1], obj["pixel"][0]]):
-        # Do not let a narrow strip between branches win on proximity alone.
+        # A single mean across disconnected patches can lie on an occluder.
+        # Aim inside the largest visible patch, avoiding uncertain edge pixels.
         visible = primary & (votes >= 2) & (foreground == 0)
-        return "visible-facade", cv2.erode(visible, np.ones((3, 3), dtype="u1")), mean
+        core = cv2.erode(visible, np.ones((3, 3), dtype="u1"))
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(core, connectivity=8)
+        if count <= 1:
+            return None
+        index = 1 + np.argmax(stats[1:, cv2.CC_STAT_AREA])
+        left, top, width, height, _ = stats[index]
+        center = (left + (width-1)/2, top + (height-1)/2)
+        return "visible-facade", (labels == index).astype("u1"), center
     if label == "stool":
         return "compact", consensus, (cx, cy)
     if label == "table" and not clipped:

@@ -8,12 +8,22 @@ The local evaluation uses four pinned checkpoints and no Ultralytics, MobileCLIP
 
 | Profile | Candidate tags | Detected out of 55 | Compass within 25 cm |
 | --- | ---: | ---: | ---: |
-| Previous hybrid | 344 | 54 | 49 |
-| Four-model replay | 162 | 55 | 54 |
+| Previous hybrid, original reference | 344 | 54 | 49 |
+| Four-model replay, original reference | 162 | 55 | 54 |
+| Automatic filtering, corrected reference | 140 | 55 | 55 |
+| After a separate visual review, corrected reference | 139 | 55 | 55 |
 
-Grounding DINO and SAM 2 process 150 views. OWLv2 checks each primary frame. SigLIP 2 compares two crops per proposal against one shared vocabulary. Keep repeated detections with independent support. Use the crop margin to resolve ambiguous building categories. For placement, prefer surfaces with overlapping masks, avoid foreground occluders on structures and raycast against the estimated depth mesh. The exported tag records the evidence and initial identity. The 107 surplus tags are ungraded. See **Measurement** below for the limits of this development set.
+The [replay](run-permissive.sh) measures the automatic path. Grounding DINO and SAM 2 process ten views per environment. OWLv2 checks each primary frame. SigLIP 2 checks tight and wider crops against the same [competing descriptions](confusions.json) in every scene. [Mask checks](refine.py) remove nested and aggregate tags. Independent support matters when a plausible crop is a small part of a different object. SigLIP logits are uncalibrated. No scene IDs or approved object IDs select predictions.
 
-All 49 previous matches survive. Three tables, a stool and a glasshouse now pass. The suburban garden house remains 2.118 m from its reference. Eight tree masks cover the reference pixel and zero house masks cover it. The selected roof pixel has four house votes. The closest valid depth hit on any house mask supported by at least two views is 0.273 m away. This diagnostic runs only after scoring. Keep the reviewed reference and the 0.25 m threshold fixed pending independent review.
+### Visual review and precision
+
+The [107 decisions](extra-reviews.csv) were made against full scenes, detail crops and the original EXRs. Count a distinct visible instance once. A repeated tag for a group, section or previously counted item is a duplicate, even if the first label was wrong. An incorrect class or unsupported object is a false positive. Picture frames count as wall art and museum penguin figures count as penguin exhibits. Sixteen judgments are tentative. This is a single visual review, with all thresholds evaluated on the development set.
+
+The [post-replay check](audit_extras.py) is the first use of these decisions. It requires the 55 reference pairings to survive and checks the extras by Scan object ID, scene, label, mask and placement. Of 107 extras, 84 represent distinct additional objects, five repeat objects and 18 were graded false. The automatic path kept 84 real extras, zero duplicates and one disputed window. That is 139 accepted tags out of 140 overall, compared with 139 of 162. The separate reviewed export withheld the disputed tag. Only the 55 original objects have positional ground truth within this simulated mesh. Marker transport checks apply to every tag.
+
+### Garden reference change
+
+The [reviewed correction](../review-simulation-anchors.mjs) uses the original EXR and the packed depth mesh, independent of detector outputs. The previous reference at (315, 323) falls on foliage. The rounded center of four annotated roof corners is (450, 284). The correction preserves the observation ID, Thing ID, label and silhouette, recomputes the ray, position and projected coordinates, and records the old pixel in the manifest. Scan and Compass pin the same revised manifest. The [placement algorithm](curate.py) separately centers on the largest connected visible patch and finds a valid depth ray at (448, 289). The Compass error is 15.6 cm. The original algorithm still missed the corrected point by 2.46 m. Against the original reference the new run remains at 54 of 55. The distance tolerance and box scoring are unchanged.
 
 ### Run the four-model check
 
@@ -33,7 +43,7 @@ python "$B/test_recognition.py"
 bash "$B/run-permissive.sh"
 ```
 
-Open `review.html`. The check requires 55 matched boxes, at least 54 matched Compass placements, at most 165 proposals and 15 GLBs with no validation errors. Inspect `replay/results.json`, `replay/markers.json`, `replay/validation.json` and `replay/misses.json`. The browser review is self-contained. Keep the raw evaluation directory private.
+Open `review.html` for the 55 reference placements and `extras.html` for the 107 verdicts. The check requires 55 matched boxes, 55 matched Compass placements, at most 140 tags, all 84 accepted extras, zero duplicates, at most one false positive and 15 GLBs with no validation errors. A change to the pre-filter proposal identities requires an updated visual review. The audit fails on a stale review. Keep the generated `replay/` data private. The two self-contained HTML pages need no live account.
 
 ### Model terms
 
@@ -48,7 +58,7 @@ The [Poly Haven assets](https://polyhaven.com/license) are CC0. The simulation r
 * Snap the mask centroid inside the foreground and intersect a valid depth triangle. Retry neighboring pixels at mesh cuts. Discard missing hits. Independently check the ray against Scan's mesh geometry and validate node translation, observation, sidecar, ID and label. SHA-256 covers the row-major 960 × 720 binary mask as bytes 0 or 1.
 * Exercise the private Scan server, automated confirmation, Place GLB, disposable PostgreSQL-compatible PGlite Memory store and a simulated Compass spatial grant. Capture the actual Three.js marker ID, sprite, name and position. Check revocation. A grant token is never exported.
 * Score one-to-one by class and box IoU ≥ 0.50, then separately with a Euclidean distance limit of 0.25 m and 0.50 m. Only glasshouse/greenhouse and dining table/table are aliases. The matching maximizes cardinality before overlap. No ID can earn duplicate credit. A detection without a marker receipt is an offline estimate. Missing markers fail the end-to-end check.
-* The pack is a development set of 55 reviewed objects. Additional objects are ungraded. It cannot establish precision, generalization, metric tracking accuracy, real parallax or device latency. Grounding DINO and SAM 2 also contributed to the original reviewed annotations.
+* The pack is a development set of 55 reviewed anchors. The 107 extra judgments apply only to the four-model proposal set. The pack cannot establish held-out precision, metric tracking accuracy, real parallax or device latency. Grounding DINO and SAM 2 also contributed to the original reviewed annotations.
 
 ## Reproduce the earlier YOLOE evaluation
 
