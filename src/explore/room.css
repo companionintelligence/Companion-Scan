@@ -183,3 +183,52 @@
 .page-explore #mask-priorities summary { cursor:pointer; color:var(--mint); padding:8px 0; }
 .page-explore #mask-priorities[open] {flex-basis:100%;}
 .page-explore #mask-priorities p {line-height:1.5; margin:0 0 5px;}
+
+.page-explore #focus-item {
+  display: none;
+}
+@media (max-width: 760px) {
+  .page-explore #focus-item:not(:empty) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    overflow-wrap: anywhere;
+    color: var(--mint);
+    font-size: 14px;
+  }
+  .page-explore #focus-item small {
+    display: block;
+  }
+  .page-explore #focus-item button {
+    flex: none;
+    min-height: 44px;
+    background: var(--shade);
+    border: 1px solid var(--line);
+    padding: 8px 12px;
+  }
+}
+.page-explore #depth-key:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: center;
+  font-size: 13px;
+}
+.page-explore #depth-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.page-explore #depth-key span::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ffc469;
+}
+.page-explore #depth-key span + span::before {
+  background: #227477;
+  border: 1px solid #54bebb;
+  border-radius: 2px;
+}
