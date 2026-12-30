@@ -1081,6 +1081,40 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun headerPinAndHandSwitchReturnToTheWristWithoutChangingCapture() {
+        val calls = mutableListOf<String>()
+        val c = context()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(c, settings(c))
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
+        lay(root)
+        val anchor = button(root, "Lock menu here")
+        val swap = button(root, "Move menu to right hand")
+        assertTrue(anchor.left > swap.right && swap.left > button(root, "Help").right)
+        press(root, "Lock menu here")
+        assertTrue(button(root, "Return menu to wrist").isSelected)
+        press(root, "Help")
+        assertEquals(ControlPanel.Page.CONTROLS, panel.shownPage)
+        press(root, "Back")
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+        press(root, "Move menu to right hand")
+        assertFalse(button(root, "Lock menu here").isSelected)
+        assertEquals(listOf("wrist right"), calls)
+        panel.render(PanelStatus.snapshot(PanelFixtures.recording().copy(panelWrist = Hand.RIGHT)))
+        press(root, "Lock menu here")
+        press(root, "Return menu to wrist")
+        assertTrue(button(root, "Move menu to left hand").isEnabled)
+        assertTrue(button(root, "Stop & save").isEnabled)
+        assertEquals(listOf("wrist right"), calls)
+        panel.render(PanelStatus.snapshot(PanelFixtures.stylus(Stylus.RIGHT_HAND)))
+        assertFalse(button(root, "Move menu to right hand").isEnabled)
+        draw("06j-pinned-right", PanelFixtures.ready().copy(panelWrist = Hand.RIGHT), ControlPanel.Page.SETTINGS) {
+            press(it, "Lock menu here")
+            lay(it)
+        }
+    }
+
+    @Test
     fun wristSelectionRemainsVisibleAcrossStylusOverrides() {
         val calls = mutableListOf<String>()
         val context = context()

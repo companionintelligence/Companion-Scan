@@ -19,7 +19,10 @@ The [Quest 3 field record](../docs/targets/meta-quest.md#status) covers an earli
 
 ## Hands and controllers
 
-Raise your left wrist and operate the panel with your right hand. In **Settings → Menu wrist**, choose **Left wrist** or **Right wrist**. The check mark shows which side is selected. During a walk you can look down or rest your wrist. The [panel](app/src/test/java/com/companionintelligence/scan/quest/HandPanelTest.kt) stays near its last position while it’s in reach. Raise your wrist to bring it back. Room review comes forward for a separate choice. Sign-in sits lower to leave the QR visible. **Settings → Controls** shows the guide and labels beside raised controllers.
+Raise your left wrist and operate the panel with your right hand. On the main screen or in Settings, **Right hand** moves the menu to your right wrist. **Left hand** moves it back. **Help** opens a practice screen and **Back** returns to where you started. In **Settings → Menu wrist**, the check mark shows the saved side. While using MX Ink, the pen hand stays free and the quick switch is disabled.
+
+Tap the **anchor** at the upper right to keep the menu in place. Either hand can touch the locked menu. Tap the highlighted anchor again or select a wrist to bring it back. The lock clears when you move more than 1.25 m from the panel, open the QR reader, pause the app, recenter or change tracking origins.
+ During a walk you can look down or rest your wrist. The [panel](app/src/test/java/com/companionintelligence/scan/quest/HandPanelTest.kt) stays near its last position while it’s in reach. Raise your wrist to bring it back. Room review comes forward for a separate choice. Sign-in sits lower to leave the QR visible. **Settings → Controls** shows the guide and labels beside raised controllers.
 
 [Settings](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) lists the setting, current value and action in columns. Choose **Manage** beside **Account** to sign out. **Server** stays at the bottom and jumps to the wide address field. After **Save** or **Clear**, check **In use** before starting a scan. This line shows which server receives the photos.
 

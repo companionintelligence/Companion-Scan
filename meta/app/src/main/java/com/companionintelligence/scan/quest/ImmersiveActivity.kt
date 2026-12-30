@@ -693,6 +693,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     override fun onPause() {
         scannerResumed = false
+        panel.releaseAnchor()
         guestAttempt++
         if (queuedGuest != null && panel.shownPage == ControlPanel.Page.CONSENT) {
             starts.answer(false)
@@ -768,6 +769,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         super.onRecenter(isUserInitiated)
         Log.i(TAG, "setup: recenter user=$isUserInitiated")
         epochs.bump(SystemClock.elapsedRealtimeNanos())
+        panel.releaseAnchor()
         panelFollower.reset()
         resetShortcuts()
         trailOverlay?.hide()
@@ -1580,6 +1582,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val previous = lastPose
         if (previous != null && EpochTracker.isTrackingJump(previous, pose, stamp.realtimeNs - lastPoseNs)) {
             if (epochs.noteJump(stamp.realtimeNs)) {
+                panel.releaseAnchor()
                 Log.i(TAG, "setup: pose discontinuity")
                 room.invalidate()
             }
@@ -1856,6 +1859,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             panel.cancelContact()
             return
         }
+        // A pin lives only in the current tracking frame. Walking out of reach
+        // must not strand Stop or leave the menu behind the wearer indefinitely.
+        if (panel.anchored && !touching && (panel.readingQr || !panelFollower.canKeepPin(head))) {
+            panel.releaseAnchor()
+        }
         val next = panelFollower.update(
             now, dt, head,
             panelHand = hands.panel.of(left, right),
@@ -1868,6 +1876,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             startScreen = panel.shownPage == ControlPanel.Page.MAIN,
             interacting = touching || (input?.isActive == true && picking && down && pointer == null),
             wrist = hands.panel,
+            pinned = panel.anchored,
             editing = panel.shownPage == ControlPanel.Page.EDIT || syncing,
         )
         val changes = directTouch.update(hands, held, detachedPanel = !panelFollower.onWrist) { hand ->

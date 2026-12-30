@@ -364,6 +364,13 @@ class ControlPanel(
     private var pages: Map<Page, View> = emptyMap()
     private var title: TextView? = null
     private var titleIcon: IconDrawable? = null
+    private var titleMark: View? = null
+    private var quickHelp: PanelButton? = null
+    private var quickHand: PanelButton? = null
+    private var anchorButton: PanelButton? = null
+    private var controlsReturn = Page.SETTINGS
+    internal var anchored = false
+        private set
     private var badge: TextView? = null
     private var badgeFill: GradientDrawable? = null
     private var shownBadge: Status? = null
@@ -486,11 +493,12 @@ class ControlPanel(
         }
         if (touchingPanel || pressingCaptureControl) return contact.reset()
         contact.event(root, source, edge, u, v) {
-            // Restrict recovery to the fixed capture controls. Never replay a sign-in,
+            // Restrict recovery to the fixed capture and header controls. Never replay a sign-in,
             // mesh opt-in, deletion, or a gesture in a scroll container.
             when (page) {
-                Page.MAIN -> listOfNotNull(startStop, walkMap, sceneButton, companionButton, roomButton, settingsButton, syncButton,
+                Page.MAIN -> listOfNotNull(quickHelp, quickHand, anchorButton, startStop, walkMap, sceneButton, companionButton, roomButton, settingsButton, syncButton,
                     toolsButton?.takeIf { last?.scene?.syncStep == 0 })
+                Page.SETTINGS -> listOfNotNull(quickHelp, quickHand, anchorButton)
                 Page.ROOM -> if (mappedReview && clockMs() >= roomReadyAt) listOfNotNull(addRoom) else emptyList()
                 else -> emptyList()
             }
@@ -877,6 +885,7 @@ class ControlPanel(
     internal fun show(p: Page) {
         if (p != page) {
             shortcutPrompt = null
+            if (p == Page.CONTROLS) controlsReturn = if (page == Page.MAIN) Page.MAIN else Page.SETTINGS
             if (p == Page.CONTROLS) set(practiceLine, "Try a shortcut here. No action will run.")
         }
         contact.reset()
@@ -984,7 +993,7 @@ class ControlPanel(
             else -> s.badge
         })
         val text = when (page) {
-            Page.MAIN -> if (s?.scanning == true) s.progress?.value ?: "Recording" else "Scan for Quest"
+            Page.MAIN -> if (s?.scanning == true) s.progress?.value ?: "Recording" else "Scan"
             Page.SETTINGS -> "Settings"
             Page.CONTROLS -> "Hands & controllers"
             Page.LICENCES -> "Licences"
@@ -1005,6 +1014,12 @@ class ControlPanel(
             Page.SAVE_SYNC -> "Finish your scan"
         }
         set(title, text)
+        // Keep sign-in, consent and other modal decisions free of navigation shortcuts.
+        val quick = page == Page.MAIN || page == Page.SETTINGS
+        val visible = if (quick) View.VISIBLE else View.GONE
+        quickHelp?.visibility = visible
+        quickHand?.visibility = visible
+        titleMark?.visibility = if (quick) View.GONE else View.VISIBLE
         titleIcon?.icon = when (page) {
             Page.COMPANION -> PanelIcon.COMPANION
             Page.MAIN, Page.SCENE, Page.EDIT -> PanelIcon.APP
@@ -2047,8 +2062,37 @@ class ControlPanel(
         button.isEnabled = last?.canWithdraw == true
     }
 
+    internal fun releaseAnchor() {
+        if (anchored) setAnchor(false)
+    }
+
+    private fun setAnchor(lock: Boolean) {
+        anchored = lock
+        anchorButton?.apply {
+            set(if (lock) "Return menu to wrist" else "Lock menu here", PanelIcon.ANCHOR,
+                if (lock) ButtonFill.PRIMARY else ButtonFill.NORMAL)
+            isSelected = lock
+        }
+        renderWrist(shownWrist, last?.stylusHand)
+        last?.let(::renderNotice)
+    }
+
+    private fun moveMenu(choice: Hand) {
+        releaseAnchor()
+        if (shownWrist == choice) return
+        renderWrist(choice, last?.stylusHand)
+        actions.onPanelWristChanged(choice)
+    }
+
     private fun renderWrist(choice: Hand, stylusHand: Hand?) {
         shownWrist = choice
+        quickHand?.apply {
+            val to = PanelHands.holding(stylusHand, choice).panel.opposite
+            set(to.of("Left hand", "Right hand"), PanelIcon.SWAP, ButtonFill.NORMAL)
+            val action = "Move menu to ${to.word} hand"
+            if (contentDescription != action) contentDescription = action
+            isEnabled = stylusHand == null
+        }
         for ((option, button) in wristButtons) {
             val chosen = option == choice
             button.set(
@@ -2058,7 +2102,9 @@ class ControlPanel(
             button.isSelected = chosen
         }
         val hands = PanelHands.holding(stylusHand, choice)
-        set(wristHint, if (stylusHand != null) {
+        set(wristHint, if (anchored) {
+            "Menu locked here. Tap the anchor to return it to your ${hands.panel.word} wrist."
+        } else if (stylusHand != null) {
             "While using MX Ink, the panel follows your ${hands.panel.word} wrist."
         } else {
             "Raise your ${choice.word} wrist. Use your ${hands.pressing.word} hand to tap or point and pinch."
@@ -2144,9 +2190,12 @@ class ControlPanel(
             gravity = Gravity.CENTER_VERTICAL
         }
         val icon = IconDrawable(PanelIcon.APP, Theme.ACCENT).also { titleIcon = it }
-        header.addView(View(context).apply { background = icon }, LinearLayout.LayoutParams(ui.px(Dimen.TITLE_ICON), ui.px(Dimen.TITLE_ICON)))
+        header.addView(View(context).apply { background = icon }.also { titleMark = it },
+            LinearLayout.LayoutParams(ui.px(Dimen.TITLE_ICON), ui.px(Dimen.TITLE_ICON)).apply {
+                marginEnd = ui.px(Dimen.TITLE_ICON_GAP)
+            })
         val name = ui.text("", Type.TITLE, Theme.TITLE, bold = true).apply {
-            maxLines = 1
+            maxLines = 2
             includeFontPadding = false
             gravity = Gravity.CENTER_VERTICAL
             // A long title gets smaller, down to 65 % as Unity's, rather than run under the badge.
@@ -2155,10 +2204,17 @@ class ControlPanel(
         header.addView(
             name,
             LinearLayout.LayoutParams(0, MATCH, 1f).apply {
-                marginStart = ui.px(Dimen.TITLE_ICON_GAP)
-                marginEnd = ui.px(Dimen.BODY)
+                marginEnd = ui.px(8f)
             },
         )
+        val help = ui.button("Help", PanelIcon.DETAILS) { show(Page.CONTROLS) }.apply { textOnly = true }
+        quickHelp = help
+        header.addView(help, LinearLayout.LayoutParams(ui.px(58f), MATCH))
+        val swap = ui.button("Right hand", PanelIcon.SWAP) {
+            if (last?.stylusHand == null) moveMenu(shownWrist.opposite)
+        }
+        quickHand = swap
+        header.addView(swap, LinearLayout.LayoutParams(ui.px(122f), MATCH).apply { marginStart = ui.px(Dimen.GAP) })
         val pill = GlassKey(ui.pxF(1f), ui.pxF(Dimen.BADGE_H / 2)).apply {
             setColor(Theme.IDLE)
         }.also { badgeFill = it }
@@ -2170,7 +2226,13 @@ class ControlPanel(
             // Unity's longest, NOT FINALIZED, fits at full size; anything longer gets smaller rather than wraps.
             ui.autoSize(this, Type.STATUS_MIN, Type.BODY)
         }.also { badge = it }
-        header.addView(state, LinearLayout.LayoutParams(ui.px(Dimen.BADGE_W), ui.px(Dimen.BADGE_H)))
+        header.addView(state, LinearLayout.LayoutParams(ui.px(Dimen.BADGE_W), ui.px(Dimen.BADGE_H)).apply {
+            marginStart = ui.px(14f)
+        })
+        val lock = ui.button("Lock menu here", PanelIcon.ANCHOR) { setAnchor(!anchored) }
+        anchorButton = lock
+        header.addView(lock, LinearLayout.LayoutParams(ui.px(54f), MATCH).apply { marginStart = ui.px(14f) })
+        setAnchor(anchored)
         return header
     }
 
@@ -2344,14 +2406,16 @@ class ControlPanel(
         row("Start + room", "Hold right A", "Tap or pinch on review")
         row("Floor mark", "A or trigger", "Pinch at the ready ring")
         column.addView(ui.text(
-            "Raise a controller to see its labels. Pinch thumb to index to select.\n" +
+            "Tap the anchor to lock the menu here. Tap again to follow your wrist. " +
+                "Left hand or Right hand moves it to that side.\n" +
+                "Raise a controller to see its labels. Pinch thumb to index to select.\n" +
                 "Make a loose fist away from the menu. Swipe or tap your thumb twice on your curled index finger within 0.9 seconds.",
             Type.SMALL, Theme.BODY,
         ), LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = ui.px(Dimen.NOTICE_GAP) })
         column.addView(ui.text(
             "Try a shortcut here. No action will run.", Type.SMALL, Theme.ACCENT, bold = true,
         ).also { practiceLine = it }, ui.rowParams(32f, top = Dimen.NOTICE_GAP))
-        return ui.subPage(column) { show(Page.SETTINGS) }
+        return ui.subPage(column) { show(controlsReturn) }
     }
 
     /** On Main the prompt expires with the first gesture. Controls only reports
@@ -2431,10 +2495,7 @@ class ControlPanel(
             .also { column.addView(it) }
         wristButtons = Hand.entries.map { choice ->
             choice to ui.button(wristLabel(choice), PanelIcon.SETTINGS) {
-                if (shownWrist != choice) {
-                    renderWrist(choice, last?.stylusHand)
-                    actions.onPanelWristChanged(choice)
-                }
+                moveMenu(choice)
             }
         }
         fun wrist(hand: Hand) = wristButtons.single { it.first == hand }.second
@@ -3280,6 +3341,7 @@ class ControlPanel(
                 "Use the room button for floor marks, or choose Start scan for photos only."
             !s.scanning && s.canEnableCamera && s.startIssue == null ->
                 "Choose Enable camera and allow access on Quest. Recording only begins after you choose Start scan."
+            !s.scanning && anchored -> "Menu locked here. Tap the anchor again to follow your wrist."
             !s.scanning -> help(s.stylus, s.stylusHand, s.panelWrist)
             s.scene.roomIssue == RoomWalk.OUTSIDE ->
                 "If the outline is wrong, redo Quest Space Setup and reload the room before scanning again."
@@ -3324,7 +3386,7 @@ class ControlPanel(
 
     internal companion object {
         /** The line under the latest message without a stylus: how this panel is used. */
-        const val HELP = "Tap, or point and pinch your thumb and index finger. Use the trigger on a controller.\nSee Settings → Controls for hand shortcuts."
+        const val HELP = "Tap, or point and pinch your thumb and index finger. Use the trigger on a controller.\nTap the anchor to lock the menu. Open Help for shortcuts."
 
         /**
          * The line under the latest message with [stylus] as Settings has it and the stylus in [held] (Stylus.heldHand),
@@ -3419,7 +3481,7 @@ class ControlPanel(
     // ── Measures and colours ────────────────────────────────────────────────────────────────────────────────
 
     /**
-     * Unity's measures in dp: its `PanelStyle.Handheld` (2 mm frame, 10 mm padding, 8 mm corners, a 26 mm title band, 13 mm
+     * Unity's measures in dp: its `PanelStyle.Handheld` (2 mm frame, 10 mm padding, 8 mm corners, a 31 mm title band, 13 mm
      * icons) and the hand layout of its buttons (30 mm high, 12 mm apart, the
      * least gap Meta asks for between hand targets), at 2 dp a millimetre.
      */
@@ -3428,9 +3490,9 @@ class ControlPanel(
         const val FRAME = 2 * MM
         const val CORNER = 8 * MM
         const val PAD = 10 * MM
-        const val TITLE_INSET = 6 * MM
+        const val TITLE_INSET = 2 * MM
         const val TITLE_GAP = 4 * MM
-        const val TITLE_BAND = 26 * MM
+        const val TITLE_BAND = 31 * MM
         const val CONTENT_BOTTOM = 10 * MM
         const val TITLE_ICON = 13 * MM
         const val TITLE_ICON_GAP = TITLE_ICON * 0.45f
@@ -3442,8 +3504,8 @@ class ControlPanel(
         const val LABEL_WIDTH = BODY * 5.6f
         const val VALUE_GAP = BODY * 0.4f
         const val NOTICE_GAP = BODY * 0.5f
-        const val BADGE_W = BODY * 9.5f
-        const val BADGE_H = BODY * 1.6f
+        const val BADGE_W = BODY * 7.5f
+        const val BADGE_H = BODY * 2f
 
         const val BUTTON = 30 * MM
         const val SMALL = 26 * MM
@@ -3789,6 +3851,7 @@ class ControlPanel(
         private val shape = GlassKey(density, Dimen.BUTTON_CORNER * density)
         private var label = ""
         private var fill = fill
+        var textOnly = false
         var shortcut: Shortcut? = null
             set(value) {
                 if (field == value) return
@@ -3858,6 +3921,19 @@ class ControlPanel(
             val h = height.toFloat()
             val pad = Dimen.BUTTON_PAD * density
             val gap = Dimen.ICON_GAP * density
+            if (iconDrawable.icon == PanelIcon.ANCHOR) {
+                val inset = (min(w, h) * .13f).roundToInt()
+                iconDrawable.color = ink()
+                iconDrawable.setBounds(inset, inset, width - inset, height - inset)
+                iconDrawable.draw(canvas)
+                return
+            }
+            if (textOnly) {
+                paint.textSize = textSize * .9f
+                paint.color = ink()
+                canvas.drawText(label, (w - paint.measureText(label)) / 2, (h - paint.descent() - paint.ascent()) / 2, paint)
+                return
+            }
             val stacked = width == height && width > 0
             val icon = if (stacked) h * .4f else min(Dimen.BUTTON_ICON * density, h - pad)
             val keySize = 22f * density

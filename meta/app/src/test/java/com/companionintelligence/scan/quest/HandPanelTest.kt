@@ -32,6 +32,28 @@ class HandPanelTest {
         return before
     }
 
+    @Test fun pinKeepsTheTouchedPoseUntilReleasedThenAcquiresTheOtherWrist() {
+        val follower = HandPanelFollower(panelHeight)
+        val left = Vec3(-.21, 1.27, .44)
+        val right = Vec3(.20, 1.28, .41)
+        val initial = follower.update(0, .01, head, left, null, recording = true)!!
+        val turned = head.copy(position = head.position + Vec3.X * .2, rotation = Quat.fromAxisAngle(Vec3.Y, .7))
+        for (t in 10L..900L step 10) {
+            assertNull(follower.update(t, .01, turned, null, right, recording = true, pinned = true))
+            assertEquals(initial, follower.current)
+            assertFalse(follower.onWrist)
+        }
+        assertTrue(follower.canKeepPin(turned))
+        assertFalse(follower.canKeepPin(head.copy(position = head.position + Vec3.X * 2.0)))
+        val docked = glide(follower, 910L..1710L step 10) {
+            follower.update(it, .01, head, right, left, recording = true, wrist = Hand.RIGHT)
+        }
+        assertTrue(follower.onWrist)
+        assertTrue((docked.position - HandPanelPlacement.aboveHand(right, head.position, panelHeight).position).length() < .005)
+        follower.reset()
+        assertFalse(follower.canKeepPin(head))
+    }
+
     @Test fun raisedLeftWristStaysMountedWhileScanningTheCeilingAndFloor() {
         val follower = HandPanelFollower(panelHeight)
         val wrist = Vec3(-.25, 1.28, .4)
