@@ -1,3 +1,18 @@
+const published = 'https://editor.pascal.app/viewer/'
+
+/** Accept a public project identifier, never forward a pasted URL or its
+ * parameters. The iframe and the message listener share one trusted origin. */
+export function publicPascalViewer(input: string) {
+  const link = input.trim()
+  if (!link.startsWith(published)) return
+  const project = /^([a-zA-Z0-9_-]{1,128})\/?$/.exec(link.slice(published.length))?.[1]
+  if (!project) return
+  const url = new URL(project, published)
+  url.searchParams.set('embed', '1')
+  url.searchParams.set('camera', 'saved')
+  return { project, url }
+}
+
 // Pascal exposes a read-only iframe for *published* projects. This path never
 // takes a file, posts a message, attaches a session or sends a Scan identifier.
 export function mountPublishedViewer(dialog: HTMLDialogElement, section: HTMLElement) {
@@ -8,7 +23,7 @@ export function mountPublishedViewer(dialog: HTMLDialogElement, section: HTMLEle
     <div hidden>
       <p>Preview contacts Pascal. Only use an already public project. Your scan stays here.</p>
       <label>Public viewer link<input type="url" autocomplete="off" spellcheck="false"
-        placeholder="https://editor.pascal.app/viewer/…"></label>
+        placeholder="${published}…"></label>
       <button type="button" class="pr-load-view">Preview</button>
       <output aria-live="polite"></output>
     </div>`
@@ -38,8 +53,8 @@ export function mountPublishedViewer(dialog: HTMLDialogElement, section: HTMLEle
   input.oninput = clear
   wrap.querySelector<HTMLButtonElement>('.pr-load-view')!.onclick = () => {
     clear()
-    const project = /^https:\/\/editor\.pascal\.app\/viewer\/([a-zA-Z0-9_-]{1,128})\/?$/.exec(input.value.trim())?.[1]
-    if (!project) {
+    const viewer = publicPascalViewer(input.value)
+    if (!viewer) {
       message.textContent = 'Paste the public viewer link from editor.pascal.app without extra parameters.'
       return
     }
@@ -51,9 +66,9 @@ export function mountPublishedViewer(dialog: HTMLDialogElement, section: HTMLEle
     const timer = window.setTimeout(() => {
       message.textContent = 'No reply from Pascal yet. Check that the project is public and the link still works.'
     }, 20000)
-    function ready(e:MessageEvent) {
-      if (e.origin !== 'https://editor.pascal.app' || e.source !== frame.contentWindow ||
-          e.data?.type !== 'pascal:viewer-ready' || e.data.projectId !== project) return
+    const ready = (e: MessageEvent) => {
+      if (e.origin !== viewer.url.origin || e.source !== frame.contentWindow ||
+          e.data?.type !== 'pascal:viewer-ready' || e.data.projectId !== viewer.project) return
       window.clearTimeout(timer)
       message.textContent = 'Public project · read only'
     }
@@ -63,7 +78,7 @@ export function mountPublishedViewer(dialog: HTMLDialogElement, section: HTMLEle
       window.removeEventListener('message',ready)
       frame.remove()
     }
-    frame.src = 'https://editor.pascal.app/viewer/'+project+'?embed=1&camera=saved'
+    frame.src = viewer.url.href
     panel.append(frame)
   }
   section.addEventListener('toggle',()=>{ if(!section.hasAttribute('open')) close() })

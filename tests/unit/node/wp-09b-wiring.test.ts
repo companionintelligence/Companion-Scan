@@ -216,10 +216,14 @@ test('points and poses are not added to the scan while recording is held, and th
 })
 
 test('the camera says that recording is paused while it is held, and a held scan is not shown as ready', () => {
-  const body = functionBody(main, '  function updateCamera(snap: QualitySnapshot, coverage?: RoomCoverage, photos = photoGuide()): void {')
+  const body = functionBody(main, '  function updateCamera(snap: QualitySnapshot, coverage?: RoomCoverage, photos = photoGuide(), recordingEpoch?: number): void {')
   const tick = main.slice(at('scanner.start(provider, (frame) => {'), at("console.log('[main] Room scanner started')"))
-  assert.match(tick, /const photos = photoGuide\(planes\)\s+updateCamera\(snap,[\s\S]*?framingHint: recordingPose \? photos\?\.framingHint : undefined,\s+\}\), photos\)/,
+  assert.match(tick, /const photos = photoGuide\(planes\)\s+updateCamera\(snap,[\s\S]*?framingHint: recordingPose \? photos\?\.framingHint : undefined,\s+\}\), photos, recordingPose && !headsetPreview\(provider\) && !readOnlyScanner \? frame\.epoch : undefined\)/,
     'the camera verdict and surface hint share the same photo guide for the current planes')
+  assert.match(tick, /const recordingPose = !photosPaused && trackingUsable && !recordingPaused && provider\.isTracking\(\) && !held && poseIsFinite\(frame\.pose\)/,
+    'a paused or held walk cannot acknowledge new surfaces')
+  assert.match(body, /cameraHud\.update\(\{\s+\.\.\.\(coverage \? \{ coverage \} : \{\}\),\s+recordingEpoch, sweep, photos,/,
+    'the HUD receives the eligible epoch alongside the matching coverage and photo guide')
   assert.match(body, /const heldHint = reanchor\.heldHint\n/)
   // `cameraHeld` is the camera spec's hook (tests/mock-footprint-camera.spec.ts), null on every real page.
   assert.match(body, /const verdict = cameraHeld\?\.verdict \?\? displayedStatus\(base\.status, heldHint !== null\)/, 'the verdict')
