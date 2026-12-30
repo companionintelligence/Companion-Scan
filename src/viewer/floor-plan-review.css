@@ -97,3 +97,6 @@
    intrinsic width within the label while keeping focus outlines visible. */
 .plan-review .pin-editor label:has(select) { overflow: clip; overflow-clip-margin: 3px; }
 .plan-review .pin-editor select:focus-visible { outline-offset: -3px; }
+.plan-review .pr-public-view { margin-top: 12px; border-top: 1px solid #31545e; padding-top: 12px; }
+.plan-review .pr-public-view :is(output, input, iframe) { display:block; width:100%; margin-block:8px; box-sizing:border-box; }
+.plan-review .pr-public-view iframe { border:0; border-radius:8px; height:clamp(280px,48vh,560px); }

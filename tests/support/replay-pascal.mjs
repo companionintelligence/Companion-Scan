@@ -85,6 +85,27 @@ try {
           await section.click()
         }
         await p.locator('.pr-handoff summary').last().click()
+        if (name === plans.keys().next().value) {
+          const requests = []
+          await p.route('https://editor.pascal.app/**', r => {
+            requests.push([r.request().url(),r.request().headers().referer])
+            return r.fulfill({contentType:'text/html',body:
+              '<script>parent.postMessage({type:"pascal:viewer-ready",projectId:"demo-123"},"*")</script>'})
+          })
+          const view = p.locator('.pr-public-view')
+          const link = view.locator('input')
+          await view.locator('button').first().click()
+          await link.fill('https://editor.pascal.app/viewer/x?secret=user')
+          await view.locator('.pr-load-view').click()
+          assert.equal(await view.locator('iframe').count(),0)
+          assert.equal(requests.length,0)
+          await link.fill('https://editor.pascal.app/viewer/demo-123')
+          await view.locator('.pr-load-view').click()
+          await view.getByText('Public project · read only').waitFor()
+          assert.deepEqual(requests,[['https://editor.pascal.app/viewer/demo-123?embed=1&camera=saved',undefined]])
+          await view.locator('button').first().click()
+          assert.equal(await view.locator('iframe').count(),0)
+        }
         const fit = p.locator('.pr-fits input')
         assert.equal(await fit.isChecked(), false)
         if (await fit.isVisible()) await fit.check()
@@ -100,6 +121,12 @@ try {
         const record = g.nodes[g.rootNodeIds[0]].metadata.companionScan
         assert.equal(record.hosted, JSON.parse(text).openings?.length ?? 0)
         assert.equal(record.changedWalls.length, 0)
+        assert.equal(record.editableWalls, JSON.parse(text).walls.length)
+        assert.equal(record.meshFallbacks, 0)
+        if (name === 'Office') {
+          assert.deepEqual(record.nearbyFaces, [['Wall 3','Wall 7']])
+          await p.getByText(/Wall bodies may overlap/).waitFor()
+        }
         assert.equal(await readFile(join(host.scansDir,name+'.floor-plan.json'),'utf8'), text)
         await writeFile(join(output,engine+'-'+name+'.pascal.json'), bytes)
         checks.push({engine,name,hash:createHash('sha256').update(bytes).digest('hex'), ...record})

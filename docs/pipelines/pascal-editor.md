@@ -53,3 +53,9 @@ bun --no-install scripts/pascal/reference.mjs "$FUSED/Bedroom/room.glb" "$OUT/Be
 ```
 
 This descriptor requires a capture source consumer. Load the editable `.pascal.json` file with `--scene`. A visual reference overlay in the hosted Editor and registration to a second walk remain separate checks. See [Pascal IFC converter](https://github.com/pascalorg/editor/blob/main/packages/ifc-converter/README.md) and [Pascal MCP](https://github.com/pascalorg/editor/blob/main/packages/mcp/README.md).
+
+## Comparing a published design
+
+In Check floor plan, open the Pascal export section and choose **Compare with a public Pascal project**. Paste an existing public Pascal viewer link, then choose **Preview** to contact Pascal. The read-only frame sends no Scan room identifier, referral URL or model. It cannot publish a design or save changes. The [two-browser replay](../../tests/support/replay-pascal.mjs) uses an intercepted [Pascal viewer](https://editor.pascal.app/docs/developers/embedding) to check the link, request, ready signal and teardown. No public project is required to run it.
+
+The [export regression](../../tests/unit/server/pascal_handoff.test.ts) keeps a distinct ID for each measured scene plane during private IFC conversion. Check nearby faces on site, particularly Office walls 3 and 7. The 100 mm bodies can overlap even when both source faces are real. The [replay](../../tests/support/replay-pascal.mjs) checks this warning, the source and editable wall counts, fallbacks and opening attachment. Standard IFC files are unchanged.

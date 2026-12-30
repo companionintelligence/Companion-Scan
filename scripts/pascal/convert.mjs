@@ -38,6 +38,22 @@ for (const wall of walls) {
   if (delta > .005 || offset > .055 || Math.abs(wall.height - w.height) > .005) drift.push(number)
 }
 for (let k=1;k<=expected.walls.length;k++) if (!matched.has(k)) missing.push(k)
+// Preserve both source faces, but flag close parallel centre lines whose
+// assumed wall bodies can overlap. Do not infer a pair of separate partitions.
+const nearbyFaces = []
+for (let i=0; i<walls.length; i++) {
+  const w=walls[i], [x,z]=w.start, dx=w.end[0]-x, dz=w.end[1]-z
+  const length=Math.hypot(dx,dz)
+  for (const v of walls.slice(i+1)) {
+    const along=([a,b])=>((a-x)*dx+(b-z)*dz)/length
+    const across=([a,b])=>((a-x)*dz-(b-z)*dx)/length
+    const a=along(v.start), b=along(v.end)
+    if (Math.min(Math.max(a,b),length)-Math.max(Math.min(a,b),0) < .05 ||
+        Math.abs(across(v.start)-across(v.end)) > .04*Math.abs(a-b) ||
+        Math.min(Math.abs(across(v.start)),Math.abs(across(v.end))) >= (w.thickness+v.thickness)/2) continue
+    nearbyFaces.push([w.name,v.name])
+  }
+}
 const hosted = new Set(), restoredCentres = []
 for (const item of [...ofType('door'), ...ofType('window')]) {
   const id = Number(/^(?:Door|Window) (\d+)$/.exec(item.name)?.[1])
@@ -65,6 +81,6 @@ root.metadata = { ...root.metadata, companionScan: {
   sourceWalls: expected.walls.length, editableWalls: walls.length, unmatchedWalls: missing, changedWalls: drift,
   meshFallbacks: ofType('imported-mesh').length, sourceOpenings: expected.openings.length,
   hosted: hosted.size, unverifiedOpenings: expected.openings.flatMap((_,i) => hosted.has(i+1) ? [] : [i+1]),
-  adjustments: expected.adjustments, restoredCentres, separators: ofType('separator').length, converter: report,
+  nearbyFaces, adjustments: expected.adjustments, restoredCentres, separators: ofType('separator').length, converter: report,
 } }
 await writeFile(output, JSON.stringify(scene), {flag:'wx', mode:0o600})

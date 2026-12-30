@@ -47,7 +47,7 @@ export async function floorPlanReview(base: string, body: Record<string, unknown
     const input = dir + '/draft.json', output = dir + '/draft.' + (ifc ? 'ifc' : format)
     await fs.writeFile(input, JSON.stringify(draft))
     const args = ifc
-      ? [fileURLToPath(new URL('scripts/floor_plan_ifc.py', REPO_ROOT)), input, output]
+      ? [fileURLToPath(new URL('scripts/floor_plan_ifc.py', REPO_ROOT)), input, output, ...(pascal ? ['--pascal-revision',revision] : [])]
       : [fileURLToPath(new URL('scripts/floor_plan_worker.py', REPO_ROOT)), '--from-plan', input, '--out-svg', dir + '/draft.svg',
         ...(format === 'dxf' ? ['--out-dxf', output] : [])]
     const result = await runWithDeadline(python.path, { ...REPO_WORKER, args, stdout: 'piped', stderr: 'piped' }, 90_000)
