@@ -29,9 +29,15 @@ export function compareViews(before, after) {
   return summary
 }
 
+export function regressed(result, requireViewCoverage = false) {
+  return Math.min(result.addedHits, result.addedAccurate, result.fewerLargeErrors) < 0 ||
+    (requireViewCoverage && result.losses.some(view => view.missingDelta > 0))
+}
+
 if (import.meta.main) {
-  const [a, b] = process.argv.slice(2)
-  assert(a && b, 'Expected BEFORE_JSON AFTER_JSON')
+  const [a, b, flag] = process.argv.slice(2)
+  assert(a && b && process.argv.length <= 5 && (flag === undefined || flag === '--require-view-coverage'),
+    'Expected BEFORE_JSON AFTER_JSON [--require-view-coverage]')
   const load = async path => JSON.parse(await readFile(path, 'utf8'))
   const before = await load(a), after = await load(b)
   assert(Object.keys(before).length > 0)
@@ -39,6 +45,6 @@ if (import.meta.main) {
   for (const room of Object.keys(before)) {
     const result = compareViews(before[room], after[room])
     console.log(JSON.stringify({ room, ...result }))
-    if (Math.min(result.addedHits, result.addedAccurate, result.fewerLargeErrors) < 0) process.exitCode = 1
+    if (regressed(result, flag === '--require-view-coverage')) process.exitCode = 1
   }
 }

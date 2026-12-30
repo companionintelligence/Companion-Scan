@@ -1,7 +1,8 @@
 // Offline simulator only. Run after select-return-views.mjs:
-// node tests/support/recover-floor-returns.mjs ROOMS SELECTED_INPUTS NEW_OUTPUT
+// node tests/support/recover-floor-returns.mjs ROOMS SELECTED_INPUTS NEW_OUTPUT [--rebalance]
 // Only the selected first walk is visible to the decision. The original
-// horizontal and tilted captures, overhead returns and 48-view budget stay fixed.
+// horizontal captures, overhead returns and 48-view budget stay fixed.
+// --rebalance can exchange two redundant upward tilts for extra floor or ceiling views.
 import assert from 'node:assert/strict'
 import { cp, mkdir, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -10,6 +11,7 @@ import { boundedFile } from '../../scripts/lib/room-geometry.mjs'
 import { hash } from '../../scripts/lib/simulator-gltf.mjs'
 import { registeredDepth } from './guided-confirmation.mjs'
 import { openRoomRenderer } from './render-continuous-walk.mjs'
+import { overheadDetailIndex, rebalanceReturns, recoverEdgeReturn } from './rebalance-returns.mjs'
 import { observedCells, readFrame } from './select-return-views.mjs'
 
 const manifest = 'keyframes.jsonl'
@@ -85,7 +87,7 @@ export function preferReturns(before, alternate) {
     alternate.confirmed > before.confirmed && alternate.cells >= before.cells
 }
 
-export async function recoverFirstPass(room, name, source, dest) {
+export async function recoverFirstPass(room, name, source, dest, rebalance = false) {
   const rows = (await boundedFile(join(source, manifest), 4 << 20)).toString().trim().split('\n').map(JSON.parse)
   assert.equal(rows.length, 48)
   const frames = [], seen = new Set()
@@ -99,9 +101,10 @@ export async function recoverFirstPass(room, name, source, dest) {
   }
   const before = measureReturns(slots.map(i => frames[i]), seen)
   const result = { before, replaced: false }
+  let renderer
   // Widen the search only if at least a quarter of the return pixels are absent.
   if (before.valid * 4 <= before.pixels * 3) {
-    const { render } = await openRoomRenderer(room)
+    renderer = await openRoomRenderer(room)
     // Preserve the current frame on a tie. Keep the wider pose when moving
     // in would cost measurements, then verify the three winners jointly.
     const alternate = slots.map(i => frames[i])
@@ -109,7 +112,7 @@ export async function recoverFirstPass(room, name, source, dest) {
     for (const inward of [false, true]) {
       for (const [j, { camera, pose }] of floorReturns(rows, inward).entries()) {
         const row = rows[slots[j]]
-        const { bytes: photo, depth: z, mask } = await render(camera, 'wide-return')
+        const { bytes: photo, depth: z, mask } = await renderer.render(camera, 'wide-return')
         const depth = registeredDepth(z, mask)
         if (validRays(depth) <= validRays(alternate[j].depth)) continue
         alternate[j] = { photo, depth, row: { ...row, bytes: photo.length, pose,
@@ -123,6 +126,22 @@ export async function recoverFirstPass(room, name, source, dest) {
       for (const [j, i] of slots.entries()) frames[i] = alternate[j]
     }
   }
+  if (rebalance) {
+    const edge = result.replaced ? -1 : overheadDetailIndex(frames)
+    const overhead = edge >= 0
+    if (result.replaced || overhead) {
+      result.target = overhead ? 'ceiling' : 'floor'
+      renderer ??= await openRoomRenderer(room)
+      result.swaps = await rebalanceReturns(frames, renderer.render, overhead)
+      if (overhead) {
+        const recovered = await recoverEdgeReturn(frames[edge], renderer.render)
+        if (recovered) {
+          frames[edge] = recovered.frame
+          result.refill = { slot: edge, added: recovered.added }
+        }
+      }
+    }
+  }
   await mkdir(dest, { mode: 0o700 })
   for (const { row, photo, depth } of frames) {
     await write(join(dest, row.file), photo)
@@ -133,7 +152,8 @@ export async function recoverFirstPass(room, name, source, dest) {
 }
 
 if (import.meta.main) {
-  const [rooms, inputs, out] = process.argv.slice(2)
+  const [rooms, inputs, out, flag] = process.argv.slice(2)
+  assert(process.argv.length <= 6 && (!flag || flag === '--rebalance'))
   assert(rooms && inputs && out, 'Expected ROOMS SELECTED_INPUTS NEW_OUTPUT')
   const list = await readdir(inputs, { withFileTypes: true })
   assert(list.length && list.every(entry => entry.isDirectory()))
@@ -142,7 +162,7 @@ if (import.meta.main) {
   for (const { name } of list) {
     const dest = join(out, name)
     await mkdir(dest, { mode: 0o700 })
-    report[name] = await recoverFirstPass(join(rooms, name), name, join(inputs, name, 'first'), join(dest, 'first'))
+    report[name] = await recoverFirstPass(join(rooms, name), name, join(inputs, name, 'first'), join(dest, 'first'), !!flag)
   }
   // No scoring path is copied until all camera choices are final.
   for (const { name } of list) {

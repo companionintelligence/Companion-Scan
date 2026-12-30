@@ -225,6 +225,14 @@ through its centre vetoes the patch. The [geometry tests](../../tests/unit/pytho
 cover holes, depth jumps, repeated poses, conflicting observations, face
 orientation, support distance and budgets.
 
+For edges near the camera the worker checks registered samples from
+individual steep views. A sample within 2 cm or three within 5 cm and
+within 2 cm of the local plane can confirm an edge. An unobstructed
+contradictory view still vetoes it. The worker can use oblique sweeps
+at least 45° from horizontal for patches under 2.25 m. It limits the
+patch pass to 30 views, with at most 5 × 1,024² additional pixels.
+See the [edge, sweep and range tests](../../tests/unit/python/test_open3d_detail.py).
+
 The worker checks proposed changes against at most 524,288 sampled rays
 from the input. It requires at least as many hits, more hits within 5 cm
 and no increase in errors over 10 cm compared with the original mesh.
@@ -236,9 +244,22 @@ can try up to six additional captures when at least a quarter of the
 three floor returns have no usable depth. It compares ring and inward
 views with wider source photo support. The camera set still has 48 frames.
 It changes only if the new set gains valid rays and independently confirmed
-cells without losing distinct cells. See the [selection tests](../../tests/unit/node/recover_floor_returns.test.ts).
+cells without reducing the number of distinct cells. See the [selection tests](../../tests/unit/node/recover_floor_returns.test.ts).
 This is a simulated acquisition experiment. It cannot supply new
 measurements to a saved physical scan.
+
+Add `--rebalance` to the recovery command to try up to six extra oblique
+floor views after recovering sparse floor returns. Otherwise, repeated
+depth jumps in overhead returns can trigger three new ceiling candidates.
+The [selector](../../tests/support/rebalance-returns.mjs) can exchange up
+to two nonadjacent upper tilts. The other captures must still see at least
+99% of the original overhead cells. All 18 horizontal views and all three
+ceiling return poses stay fixed. In the ceiling case, the selector also
+tries wider photo support for the original return with the most depth
+edges. It accepts this projection only if it gains valid pixels and
+keeps every previous valid depth exactly. The 48-view limit applies to fusion. It
+excludes candidate exposures. See the [selection tests](../../tests/unit/node/rebalance_floor_views.test.ts)
+and [capture pair checks](../../tests/unit/node/rebalance_masking.test.ts).
 
 Starting with the selected views above, compare a baseline and candidate
 in separate directories. Run the original build on the original inputs
@@ -265,5 +286,8 @@ positions halfway between the original ring and its centre. Each position
 looks both up and down, tilted 15 degrees inward. The comparison reports
 individual losses and fails on lower room coverage, fewer accurate rays or
 more large errors in the selected group. Inspect the per-view losses even
-when the whole room improves. Coverage includes wrong hits. Report missing
+when the whole room improves. Append `--require-view-coverage` to the
+comparison command to also fail when any individual view loses coverage.
+Verify that the first 18 poses and check paths match between runs. Equal
+counts alone cannot establish identical camera poses. Coverage includes wrong hits. Report missing
 depth separately from wrong depth.
