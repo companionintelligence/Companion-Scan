@@ -14,6 +14,7 @@ class FieldDeliveryPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendable
 
 struct FieldDeliveryPacket: Codable {
     enum Failure: Error { case unavailable }
+    enum Outcome { case accepted, retry, terminal }
     let origin: String
     let id: String
     let grant: String
@@ -35,26 +36,26 @@ struct FieldDeliveryPacket: Codable {
         return url
     }
 
-    func sealed(key: SymmetricKey) throws -> Data {
+    func sealed(key: SymmetricKey, generation: UUID) throws -> Data {
         _ = try validate()
         let plain = try JSONEncoder().encode(self)
-        guard let bytes = try AES.GCM.seal(plain, using: key, authenticating: Self.context).combined
+        guard let bytes = try AES.GCM.seal(plain, using: key, authenticating: Self.context + Data(generation.uuidString.utf8)).combined
         else { throw Failure.unavailable }
         return bytes
     }
 
-    static func open(_ bytes: Data, key: SymmetricKey) throws -> Self {
+    static func open(_ bytes: Data, key: SymmetricKey, generation: UUID) throws -> Self {
         let box = try AES.GCM.SealedBox(combined: bytes)
-        let plain = try AES.GCM.open(box, using: key, authenticating: context)
+        let plain = try AES.GCM.open(box, using: key, authenticating: context + Data(generation.uuidString.utf8))
         let packet = try JSONDecoder().decode(Self.self, from: plain)
         _ = try packet.validate()
         return packet
     }
 
     /** Return a suspended task. Hold it before resume, so an account change can cancel it.
-     * Completion reports transient failure only. A receipt always requires a signed-in check. */
+     * Only a 204 completes the OS task successfully. A receipt always requires a signed-in check. */
     func upload(policy: FieldDeliveryPolicy = FieldDeliveryPolicy(),
-                retry: @escaping @Sendable (Bool) -> Void) throws -> URLSessionUploadTask {
+                completion: @escaping @Sendable (Outcome) -> Void) throws -> URLSessionUploadTask {
         var request = URLRequest(url: try validate())
         let left = expires - Self.now
         guard left > 0 && left <= 660000 else { throw Failure.unavailable }
@@ -73,7 +74,42 @@ struct FieldDeliveryPacket: Codable {
         return session.uploadTask(with: request, from: body) { _, response, error in
             session.finishTasksAndInvalidate()
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            retry(Self.now < expires && (error != nil || status == 408 || status == 429 || status >= 500))
+            if error == nil && status == 204 { completion(.accepted) }
+            else if Self.now < expires && (error != nil || status == 408 || status == 429 || status >= 500) {
+                completion(.retry)
+            } else { completion(.terminal) }
         }
+    }
+}
+
+/// The encrypted file and device key are independent. Purge unusable packets,
+/// but keep temporarily inaccessible data until protected storage is available.
+struct FieldDeliveryStorage {
+    let file: URL
+    let loadKey: () throws -> SymmetricKey?
+    let deleteKey: () -> Bool
+    let generation: () throws -> UUID?
+
+    @discardableResult func remove(unlink: (URL) throws -> Void = FileManager.default.removeItem(at:)) -> Bool {
+        let gone: Bool
+        do { try unlink(file); gone = true }
+        catch let error as CocoaError where error.code == .fileNoSuchFile { gone = true }
+        catch { gone = false }
+        let keyGone = deleteKey()
+        return gone || keyGone
+    }
+
+    func read() throws -> FieldDeliveryPacket? {
+        let bytes: Data
+        do { bytes = try Data(contentsOf: file) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
+        // Errors (e.g. device still locked) propagate. Only positive evidence
+        // of permanent key loss, corruption or generation change permits purge.
+        if let key = try loadKey(), let current = try generation(),
+           let packet = try? FieldDeliveryPacket.open(bytes, key: key, generation: current) {
+            return packet
+        }
+        guard remove() else { throw FieldDeliveryPacket.Failure.unavailable }
+        return nil
     }
 }

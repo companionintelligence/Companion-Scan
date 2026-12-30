@@ -4,44 +4,75 @@ import CryptoKit
 import Foundation
 import Security
 
-/// A device-only key with a separate service from the web session bridge.
+/// The transfer key and generation are device-only, separate from the web session bridge.
 private enum DeliverySlot {
+    static let sessionNames = ["companion-scan-portal-session", "companion-scan-shell-session"]
     private static let directory = URL.applicationSupportDirectory.appendingPathComponent("FieldDelivery", isDirectory: true)
     private static let file = directory.appendingPathComponent("pending")
-    private static var query: [String: Any] {
+
+    private static func query(_ name: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "com.companionintelligence.scan.delivery",
-         kSecAttrAccount as String: "slot"]
+         kSecAttrAccount as String: name]
     }
 
-    static func remove() {
-        // Either removal makes the remaining sealed packet unusable.
-        try? FileManager.default.removeItem(at: file)
-        SecItemDelete(query as CFDictionary)
+    static func delete(_ name: String) -> Bool {
+        let status = SecItemDelete(query(name) as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 
-    static func read() throws -> FieldDeliveryPacket? {
-        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-        var lookup = query
+    private static func get(_ name: String) throws -> Data? {
+        var lookup = query(name)
         lookup[kSecReturnData as String] = true
         var result: CFTypeRef?
-        guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess,
-              let raw = result as? Data, raw.count == 32 else { throw FieldDeliveryPacket.Failure.unavailable }
-        return try FieldDeliveryPacket.open(Data(contentsOf: file), key: SymmetricKey(data: raw))
+        let status = SecItemCopyMatching(lookup as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let raw = result as? Data else { throw FieldDeliveryPacket.Failure.unavailable }
+        return raw
     }
 
-    static func write(_ packet: FieldDeliveryPacket) throws {
+    private static func put(_ name: String, _ data: Data) throws {
+        var item = query(name)
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        item[kSecValueData as String] = data
+        guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw FieldDeliveryPacket.Failure.unavailable }
+    }
+
+    /// No bearer is read by this process. Any session change must retire the generation.
+    static func generation(create: Bool = false) throws -> UUID? {
+        var loggedIn = false
+        for name in sessionNames {
+            var session = query(name)
+            session[kSecAttrService as String] = "com.companionintelligence.scan.web"
+            let status = SecItemCopyMatching(session as CFDictionary, nil)
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw FieldDeliveryPacket.Failure.unavailable }
+            if status == errSecSuccess { loggedIn = true }
+        }
+        guard loggedIn else { return nil }
+        if let data = try get("generation") {
+            if let current = UUID(uuidString: String(decoding: data, as: UTF8.self)) { return current }
+            guard create && delete("generation") else { return nil }
+        }
+        guard create else { return nil }
+        let value = UUID()
+        try put("generation", Data(value.uuidString.utf8))
+        return value
+    }
+
+    static let storage = FieldDeliveryStorage(file: file, loadKey: {
+        guard let raw = try get("slot"), raw.count == 32 else { return nil }
+        return SymmetricKey(data: raw)
+    }, deleteKey: { delete("slot") }, generation: { try generation() })
+
+    static func write(_ packet: FieldDeliveryPacket, generation: UUID) throws {
         var folder = directory
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try folder.setResourceValues(values)
         let key = SymmetricKey(size: .bits256)
-        let bytes = try packet.sealed(key: key)
-        var item = query
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        item[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
-        guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw FieldDeliveryPacket.Failure.unavailable }
+        let bytes = try packet.sealed(key: key, generation: generation)
+        try put("slot", key.withUnsafeBytes { Data($0) })
         try bytes.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 }
@@ -63,10 +94,9 @@ final class FieldDispatch: @unchecked Sendable {
             task.expirationHandler = {
                 self.queue.async {
                     guard self.background === task else { return }
-                    self.finish(retry: true)
+                    self.finish(.retry)
                 }
             }
-            // Foreground transfer may have continued into background execution.
             if self.transfer == nil { self.start() }
         }
     }
@@ -79,51 +109,87 @@ final class FieldDispatch: @unchecked Sendable {
     }
 
     private func start() {
+        let packet: FieldDeliveryPacket
         do {
-            guard let packet = try DeliverySlot.read() else { throw FieldDeliveryPacket.Failure.unavailable }
+            // Reopen with the current account generation on EVERY wake.
+            guard let ready = try DeliverySlot.storage.read() else { finish(.terminal); return }
+            packet = ready
+        } catch {
+            // Protected storage temporarily unavailable. Never infer a different owner.
+            finish(.retry)
+            return
+        }
+        do {
             let run = UUID()
             attempt = run
-            transfer = try packet.upload { retry in
+            transfer = try packet.upload { outcome in
                 self.queue.async {
                     guard self.attempt == run else { return }
-                    self.finish(retry: retry)
+                    self.finish(outcome)
                 }
             }
             transfer?.resume()
-        } catch { finish(retry: false) }
+        } catch { finish(.terminal) }
     }
 
-    private func finish(retry: Bool) {
+    @discardableResult private func finish(_ outcome: FieldDeliveryPacket.Outcome) -> Bool {
         attempt = nil
         transfer?.cancel()
         transfer = nil
-        if retry, let job = try? DeliverySlot.read(), job.expires > FieldDeliveryPacket.now {
-            // The initial OS request is still pending after a foreground failure.
+        var cleared = true
+        if outcome == .retry {
+            // A scheduled request still exists when a foreground attempt fails.
             if background != nil {
                 do { try schedule() }
-                catch { DeliverySlot.remove() }
+                catch { cleared = DeliverySlot.storage.remove() }
             }
         } else {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier)
-            DeliverySlot.remove()
+            cleared = DeliverySlot.storage.remove()
         }
         background?.expirationHandler = nil
-        background?.setTaskCompleted(success: !retry)
+        background?.setTaskCompleted(success: outcome == .accepted)
         background = nil
+        return cleared
     }
 
-    func stage(_ packet: FieldDeliveryPacket, call: CAPPluginCall) {
+    /// Serialize credential mutations with the transport. No success callback
+    /// before the native task is stopped and its sealed packet made unusable.
+    func mutate(_ key: String, call: CAPPluginCall, perform: @escaping () -> Void) {
+        guard DeliverySlot.sessionNames.contains(key) else { perform(); return }
+        queue.async {
+            let cleared = self.finish(.terminal)
+            guard DeliverySlot.delete("generation"), cleared else {
+                call.reject("Could not stop the pending transfer. Unlock and try again.")
+                return
+            }
+            perform()
+        }
+    }
+
+    func snapshot(_ call: CAPPluginCall) {
+        queue.async {
+            guard let value = try? DeliverySlot.generation(create: true) else {
+                call.reject("Check sign-in first.")
+                return
+            }
+            call.resolve(["generation": value.uuidString])
+        }
+    }
+
+    func stage(_ packet: FieldDeliveryPacket, generation: UUID, call: CAPPluginCall) {
         queue.async {
             do {
                 let now = FieldDeliveryPacket.now
                 guard self.registered, packet.expires > now + 1000, packet.expires <= now + 660000,
-                      (try DeliverySlot.read()?.expires ?? 0) <= now else { throw FieldDeliveryPacket.Failure.unavailable }
-                self.finish(retry: false)
+                      try DeliverySlot.generation() == generation,
+                      (try DeliverySlot.storage.read()?.expires ?? 0) <= now,
+                      self.finish(.terminal) else { throw FieldDeliveryPacket.Failure.unavailable }
                 do {
-                    try DeliverySlot.write(packet)
+                    try DeliverySlot.write(packet, generation: generation)
                     try self.schedule()
                 } catch {
-                    DeliverySlot.remove()
+                    DeliverySlot.storage.remove()
                     throw error
                 }
                 self.start()
@@ -132,13 +198,20 @@ final class FieldDispatch: @unchecked Sendable {
         }
     }
 
-    func cancel(id: String? = nil, origin: String? = nil, done: @escaping () -> Void = {}) {
+    func inspect(_ call: CAPPluginCall, cancel: Bool) {
+        guard let id = call.getString("id"), let origin = call.getString("origin")
+        else { call.reject("Invalid reference."); return }
         queue.async {
-            defer { done() }
-            if let id {
-                guard let packet = try? DeliverySlot.read(), packet.id == id, packet.origin == origin else { return }
-            }
-            self.finish(retry: false)
+            do {
+                let packet = try DeliverySlot.storage.read()
+                let matching = packet?.id == id && packet?.origin == origin
+                if cancel {
+                    if matching && !self.finish(.terminal) { throw FieldDeliveryPacket.Failure.unavailable }
+                    call.resolve()
+                } else {
+                    call.resolve(["pending": matching && (packet?.expires ?? 0) > FieldDeliveryPacket.now])
+                }
+            } catch { call.reject("Unlock to check the pending send.") }
         }
     }
 }
@@ -148,25 +221,28 @@ public class ScanDeliveryPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "ScanDeliveryPlugin"
     public let jsName = "ScanDelivery"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "generation", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stage", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "state", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancelOne", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancelAll", returnType: CAPPluginReturnPromise),
     ]
 
+    @objc func generation(_ call: CAPPluginCall) { FieldDispatch.shared.snapshot(call) }
+
     @objc func stage(_ call: CAPPluginCall) {
         guard let id = call.getString("id"), let origin = call.getString("origin"), let grant = call.getString("grant"),
+              let generation = UUID(uuidString: call.getString("generation") ?? ""),
               let expires = call.getInt("expires"), let body = call.getString("body"), body.utf8.count <= 4194304
         else { call.reject("Invalid delivery."); return }
-        FieldDispatch.shared.stage(.init(origin: origin, id: id, grant: grant, expires: expires, body: Data(body.utf8)), call: call)
+        FieldDispatch.shared.stage(.init(origin: origin, id: id, grant: grant, expires: expires, body: Data(body.utf8)),
+                                   generation: generation, call: call)
     }
 
     @objc func cancelAll(_ call: CAPPluginCall) {
-        FieldDispatch.shared.cancel { call.resolve() }
+        FieldDispatch.shared.mutate("companion-scan-shell-session", call: call) { call.resolve() }
     }
 
-    @objc func cancelOne(_ call: CAPPluginCall) {
-        guard let id = call.getString("id"), let origin = call.getString("origin")
-        else { call.reject("Invalid reference."); return }
-        FieldDispatch.shared.cancel(id: id, origin: origin) { call.resolve() }
-    }
+    @objc func cancelOne(_ call: CAPPluginCall) { FieldDispatch.shared.inspect(call, cancel: true) }
+    @objc func state(_ call: CAPPluginCall) { FieldDispatch.shared.inspect(call, cancel: false) }
 }

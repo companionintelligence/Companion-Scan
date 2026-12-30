@@ -87,16 +87,18 @@ public class ScanKeychainPlugin: CAPPlugin, CAPBridgedPlugin {
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
-        var status = SecItemUpdate(query(key) as CFDictionary, attributes as CFDictionary)
-        if status == errSecItemNotFound {
-            let item = query(key).merging(attributes) { _, new in new }
-            status = SecItemAdd(item as CFDictionary, nil)
+        FieldDispatch.shared.mutate(key, call: call) { [self] in
+            var status = SecItemUpdate(query(key) as CFDictionary, attributes as CFDictionary)
+            if status == errSecItemNotFound {
+                let item = query(key).merging(attributes) { _, new in new }
+                status = SecItemAdd(item as CFDictionary, nil)
+            }
+            guard status == errSecSuccess else {
+                call.reject("The Keychain could not be written (\(status)).")
+                return
+            }
+            call.resolve()
         }
-        guard status == errSecSuccess else {
-            call.reject("The Keychain could not be written (\(status)).")
-            return
-        }
-        call.resolve()
     }
 
     /// Removes the value under `key`. There being none is not an error.
@@ -105,14 +107,13 @@ public class ScanKeychainPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("A Keychain key is 1 to 128 letters, digits, '.', '_' or '-'.")
             return
         }
-        if key == "companion-scan-portal-session" || key == "companion-scan-shell-session" {
-            FieldDispatch.shared.cancel()
+        FieldDispatch.shared.mutate(key, call: call) { [self] in
+            let status = SecItemDelete(query(key) as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else {
+                call.reject("The Keychain could not be cleared (\(status)).")
+                return
+            }
+            call.resolve()
         }
-        let status = SecItemDelete(query(key) as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            call.reject("The Keychain could not be cleared (\(status)).")
-            return
-        }
-        call.resolve()
     }
 }

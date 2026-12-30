@@ -27,20 +27,38 @@ struct PacketProcess {
         let folder = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
         let file = folder.appendingPathComponent("slot")
         let key = SymmetricKey(data: Data(base64Encoded: readLine()!)!)
+        let generation = UUID(uuidString: readLine()!)!
         if CommandLine.arguments[1] == "stage" {
             let packet = FieldDeliveryPacket(origin: readLine()!, id: readLine()!, grant: readLine()!,
                                              expires: Int(readLine()!)!, body: Data(base64Encoded: readLine()!)!)
-            try packet.sealed(key: key).write(to: file, options: .atomic)
+            try packet.sealed(key: key, generation: generation).write(to: file, options: .atomic)
             _exit(23)
         }
-        let packet = try FieldDeliveryPacket.open(Data(contentsOf: file), key: key)
+        let mode = CommandLine.arguments[1]
+        let storage = FieldDeliveryStorage(file: file, loadKey: {
+            if mode == "locked" { throw FieldDeliveryPacket.Failure.unavailable }
+            return mode == "lost" ? nil : key
+        }, deleteKey: { mode != "both-fail" }, generation: { mode == "signed-out" ? nil : generation })
+        if mode == "locked" {
+            do { _ = try storage.read(); _exit(100) }
+            catch { _exit(21) }
+        }
+        if mode == "both-fail" || mode == "key-only" {
+            let cleared = storage.remove { _ in throw CocoaError(.fileWriteNoPermission) }
+            _exit(cleared ? 22 : 24)
+        }
+        guard let packet = try storage.read() else { _exit(25) }
         guard packet.origin.hasPrefix("https://127.0.0.1:") else { _exit(16) }
         let cookie = HTTPCookie(properties: [.domain:"127.0.0.1", .path:"/", .name:"ambient", .value:"unrelated"])!
         HTTPCookieStorage.shared.setCookie(cookie)
         let policy = try LoopbackPolicy(der: Data(contentsOf: folder.appendingPathComponent("cert.der")))
-        let task = try packet.upload(policy: policy) { retry in
+        let task = try packet.upload(policy: policy) { result in
             HTTPCookieStorage.shared.deleteCookie(cookie)
-            _exit(retry ? 12 : 0)
+            switch result {
+            case .retry: _exit(12)
+            case .accepted: _exit(0)
+            case .terminal: _exit(13)
+            }
         }
         task.resume()
         dispatchMain()
