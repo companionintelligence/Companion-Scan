@@ -83,6 +83,31 @@ async function homeThatKeeps(page: Page): Promise<Server> {
 const undo = (page: Page) => page.locator('#edit-undo-btn')
 const notSaved = (page: Page) => page.locator('#btn-save-changes')
 
+test.describe('the phone editor toolbar', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+  test('Undo stays inside its own touch target next to Ask after a note saves', async ({ page }) => {
+    await homeThatKeeps(page)
+    await openSampleHome(page)
+    await openThingPanel(page, 'Sofa', { room: 'Living room' })
+    await page.locator('#thing-add-note').tap()
+    await page.locator('#edit-notes').fill('Keep this seat by the window.')
+    await page.locator('#edit-notes-done').tap()
+    await expect(page.locator('#edit-notes')).toBeHidden()
+    const button = undo(page)
+    await expect(button).toBeEnabled()
+    await expect(button).toHaveAccessibleName(/Undo/)
+    await expect(page.locator('#editor-companion')).toBeVisible()
+    expect(await button.evaluate(el => {
+      const target = el.getBoundingClientRect()
+      const icon = el.querySelector('svg')!.getBoundingClientRect()
+      return icon.left >= target.left && icon.right <= target.right && el.scrollWidth <= el.clientWidth
+    })).toBe(true)
+    await button.tap()
+    await expect(button).toBeHidden()
+  })
+})
+
 test.describe('an edit saves itself', () => {
   for (const viewport of WINDOWS) {
     test(`a thing's note, weight and brand are saved as each is left and Undo takes each back, at ${viewport.width}x${viewport.height}`, async ({ page }) => {
