@@ -15,6 +15,15 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.*
 import java.io.File
 
+// Moving an offline walk into a private library does not submit it for reconstruction.
+internal fun walkTransferLabel(photos: Int, connected: Boolean, pending: Boolean): String? = when {
+    photos <= 0 -> null
+    !connected -> "Connect a server"
+    photos < 8 -> null
+    pending -> "Finish upload and reconstruct"
+    else -> "Send for reconstruction"
+}
+
 class ScanActivity : ComponentActivity() {
     private val ui by lazy { ScanUi(this) }
     private val libraryRoot by lazy { File(filesDir, "walks") }
@@ -253,18 +262,14 @@ class ScanActivity : ComponentActivity() {
         val canSend = item.photos.size >= 8
         val pending = AuraServer.hasPendingUpload(item.dir)
         val detail = when {
+            !canSend && origin.isBlank() -> "Connect to move this walk into your library and ask about a photo. Reconstruction needs at least 8 photos."
             !canSend && pending -> "Partial upload. This walk has fewer than 8 photos and cannot be reconstructed."
             !canSend -> "Use at least 8 overlapping photos to reconstruct."
             pending -> "Check the server copy, send missing photos and start reconstruction. Camera calibration is estimated."
             else -> "Ready to send for 3D reconstruction. Camera calibration is estimated."
         }
         options.put(label(detail,16,SOFT))
-        if (canSend || (pending && origin.isBlank())) {
-            val actionName = when {
-                origin.isBlank() -> "Connect a server"
-                pending -> "Finish upload and reconstruct"
-                else -> "Send for reconstruction"
-            }
+        walkTransferLabel(item.photos.size, origin.isNotBlank(), pending)?.let { actionName ->
             options.put(action(actionName,true) {
                 if (origin.isEmpty()) settings(item) else confirmUpload(item)
             },12)

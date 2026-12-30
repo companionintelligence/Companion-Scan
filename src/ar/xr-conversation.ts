@@ -240,8 +240,10 @@ export function connectConversation(host: HTMLElement, opts: Options) {
       text = modelStatus
       if (models.length) {
         text = (modelIndex + 1) + ' of ' + models.length + ' · ' + (models[modelIndex] || 'Server default')
-        choices.push({ action: 'chat-prev-model', label: 'Previous' }, { action: 'chat-next-model', label: 'Next' },
-          { action: 'chat-use-model', label: 'Use model' })
+        if (models.length > 1) {
+          choices.push({ action: 'chat-prev-model', label: 'Previous' }, { action: 'chat-next-model', label: 'Next' })
+        } else text = 'Model list unavailable. Use the server default or go back and try again.'
+        choices.push({ action: 'chat-use-model', label: models.length > 1 ? 'Use model' : 'Use default' })
       }
       tools.push(more)
     } else if (mode === 'focus') {

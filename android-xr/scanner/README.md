@@ -26,7 +26,7 @@ Sign in before recording a private walk. Choose **Settings → AI model → Choo
 
 **Sign out** hides your account library. Reconnect the same server and account to access those photos, including walks never sent to the server. An app restart also requires signing in again. On upgrade, only recordings with a matching, verifiable transfer receipt return to your library. Unverified older recordings remain on disk, outside every library. See the [account recovery tests](src/test/java/com/companionintelligence/scan/aura/AuraServerTest.kt).
 
-**Offline walks are shared with anyone using the same Android profile.** Connecting a server from Settings leaves offline walks separate. To move a single offline walk, open it while disconnected, select **Connect a server** and confirm **Move to library** after connecting. You can review it before choosing to upload. The [library tests](src/test/java/com/companionintelligence/scan/aura/WalkStoreTest.kt) exercise this transfer.
+**Offline walks are shared with anyone using the same Android profile.** Connecting a server from Settings leaves offline walks separate. To move a single offline walk, open it while disconnected, select **Connect a server** and confirm **Move to library** after connecting. Even one photo can move to your library. You can ask about it after sign-in. Moving a walk does not send photos. Reconstruction still requires at least eight overlapping photos. The [library tests](src/test/java/com/companionintelligence/scan/aura/WalkStoreTest.kt) exercise this transfer.
 
 ## Build and compare
 
