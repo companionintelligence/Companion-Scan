@@ -1,4 +1,4 @@
-import { spansWithinEpoch } from './point-span.ts'
+import { samplePositions, spansWithinEpoch } from './point-span.ts'
 
 /**
  * PointCloud — growing Float32Array of 3D world positions accumulated from
@@ -241,6 +241,11 @@ export class PointCloud {
     // floor estimate.
     if (inserted.length > 0 && e === this._currentEpoch) this._maybeRecomputeGround()
     return inserted
+  }
+
+  /** Bounded detached preview of one tracking frame. */
+  previewPositions(epoch: number): Float32Array {
+    return samplePositions(this._data, this._count, { epochs: this._epochs, epoch, matches: this.pointsInEpoch(epoch) })
   }
 
   /** Packed Float32Array of [x0,y0,z0, x1,y1,z1, …] for the filled region. */

@@ -28,6 +28,9 @@ import { roomCoverage, type RoomCoverage } from './capture/room-coverage'
 import { mountRescanGuide } from './ui/fp/rescan-guide.ts'
 import './ui/fp/rescan-guide.css'
 import './ui/fp/wrist.css'
+import './ui/fp/finish-preview.css'
+import { drawFinishPreview } from './ui/fp/finish-preview.ts'
+import { keepRequestedShot } from './agents/scene-shot.ts'
 import { mountSceneCompanion } from './agents/scene-companion.ts'
 import { walkReview, type CaptureDiagnostic } from './agents/scene-client.ts'
 import { connectWalkTags, readWalkTags, walkTag, type WalkTag } from './ar/walk-tags.ts'
@@ -3171,7 +3174,21 @@ async function main() {
         },
       } : undefined,
       drawHero: (into) => {
-        into.append(fpFootprint(document, walkFootprintRoom(), { preset: 'hero', directionTrusted: probeRuntimeLabel(provider, use8thWall) !== '8thwall' }))
+        const map = fpFootprint(document, walkFootprintRoom(), { preset: 'hero', directionTrusted: probeRuntimeLabel(provider, use8thWall) !== '8thwall' })
+        into.append(map)
+        if (walkKind === 'object' || readOnlyScanner || assessment.pathOnly) return
+        const epoch = scanFrameEpochs.currentEpoch
+        // Snapshot once before export. A preview must never prevent a save on a low-memory handset.
+        try {
+          drawFinishPreview(document, into, map, {
+            epoch, planes: provider.sceneGraph?.snapshot().planes, poses: poseHistory,
+            features: pointCloud.previewPositions(epoch), depth: lidarCloud.previewPositions(epoch),
+          })
+        } catch {
+          map.hidden = false
+          into.replaceChildren(map)
+          into.classList.remove('has-local-preview')
+        }
       },
       from: () => cameraHud?.panel.getBoundingClientRect() ?? null,
       unread: () => (readOnlyScanner ? 0 : unread + Number(captureInFlight)),
@@ -4223,6 +4240,14 @@ async function main() {
       immersiveHost: cameraHud!.element, focus,
       guiding: rescanGuide.guiding,
       walkLabels,
+      async saveShot(shot, current) {
+        const expected = await walkDestination
+        if (!current() || (expected ? !destinationCurrent(expected) : !appHasNoServer() && !staticScanSite())) return false
+        const { observationScope, replaceDraft } = await import('./ui/fp/observation-store.ts')
+        const draftScope = await observationScope()
+        return keepRequestedShot(shot, expected, draftScope,
+          () => current() && (!expected || destinationCurrent(expected)), replaceDraft)
+      },
       scope: () => {
         const current = liveScope()
         if (!current) return null
@@ -4402,7 +4427,7 @@ async function main() {
       photosSent: latestKeyframeCount,
       setupAvailable: scene?.roomSetupAvailable ?? false,
       framingHint: recordingPose ? photos?.framingHint : undefined,
-    }), photos)
+    }), photos, recordingPose && !headsetPreview(provider) && !readOnlyScanner ? frame.epoch : undefined)
 
     // Sample how much light the camera is getting, on a live frame rather than
     // a captured one. This is the whole fix for the 19:40 dark-room session:
@@ -4815,7 +4840,7 @@ async function main() {
    * Sending pill, Things and Finish. Nothing here decides the verdict: it is today's, as the old chip showed it, and a
    * scan whose recording is held (src/ar/reanchor-flow.ts) is not ready whatever it holds so far.
    */
-  function updateCamera(snap: QualitySnapshot, coverage?: RoomCoverage, photos = photoGuide()): void {
+  function updateCamera(snap: QualitySnapshot, coverage?: RoomCoverage, photos = photoGuide(), recordingEpoch?: number): void {
     if (!cameraHud) return
     if (nativeActive) void startingPair.check(performance.now())
     const heldHint = reanchor.heldHint
@@ -4867,7 +4892,7 @@ async function main() {
     if (previewHint && (now >= previewHint.until || !previewHint.current())) previewHint = undefined
     cameraHud.update({
       ...(coverage ? { coverage } : {}),
-      sweep, photos,
+      recordingEpoch, sweep, photos,
       loading: walkStartedAt === null,
       walkMs,
       sending,

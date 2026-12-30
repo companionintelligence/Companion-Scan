@@ -4,6 +4,7 @@ import { BLOCKED_VIEW_HINT, GUIDE_QUESTION, briefKind, lookupKind, requestedKind
 import { MAX_CAPTURE_POSE_AGE_MS } from '../shared/keyframe-epoch.ts'
 import { wantsPreviousLive } from '../shared/previous-live.ts'
 import { squeezeText } from '../shared/tag-limits.ts'
+import { requestedShots } from './scene-shot.ts'
 import type { SceneReply, SceneTurn } from './scene-companion.ts'
 import { sightingCards } from './scene-evidence.ts'
 import { readWhoAmI } from '../ui/account-chip.ts'
@@ -143,6 +144,7 @@ function reviewWalk({ live, unplaced = 0 }: WalkTarget): SceneReply {
     : rows.length > list.length || live.truncated ? 'The list is partial. Open Things to review more.' : ''
   const matches = live.tracking ? rows.filter(row => row.kind !== 'object').slice(0, 2) : []
   return {
+    shots: live.tracking ? requestedShots(rows.slice(0, 4)) : [],
     local: true, source: 'On this device', answer: [summary, location, detail].filter(Boolean).join('\n\n'),
     actions: [
       ...matches.map(({ kind }) => ({ id: 'find:' + kind, label: 'Find ' + kind })),
@@ -388,6 +390,8 @@ async function requestAnswer(target: Target, question: string, history: readonly
   const citations = live ? [] : sightingCards(result.citations)
   return {
     answer: result.answer,
+    ...(live && target.live.tracking && result.mode === 'evidence'
+      ? { shots: requestedShots(target.live.observations, result.answer) } : {}),
     ...(citations.length ? { citations, savedEvidence: result.mode === 'evidence' } : {}),
     ...(compare ? { comparedLive: true } : {}),
     ...(!live && Array.isArray(result.references) ? {

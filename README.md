@@ -26,6 +26,8 @@ Open a **Place**, scan a room and check the things the scanner found. Ask Compan
 | To get started | Open |
 | --- | --- |
 | Try it without a headset | [Local setup](#quick-setup) · [Simulation](docs/SIMULATION.md) · [Current screen tour](docs/images/screens/current/README.md) |
+| Document a single detail | [Quick capture and return visits](docs/pipelines/field-observations.md) · [Browser checks](tests/mock-quick-capture.spec.ts) |
+| Revise a measured plan | [Wall views and Pascal Editor](docs/pipelines/pascal-editor.md) · [Verify the local handoff](tests/support/check-pascal-scene.py) |
 | Choose a client | [Builds](#builds) · [Target capabilities](docs/targets/README.md) · [Sign in another device](#companion-account-sign-in) |
 | Check a count | [Compare live sightings](docs/operations/SCENE_COMPANION.md#compare-live-counts) · [Plan a kit](docs/operations/SCENE_COMPANION.md#plan-a-kit-from-sightings) · [Practice on a saved walk](docs/operations/AGENT_MCP.md#rehearse-an-inventory-handoff) |
 | Ask about saved visits | [Connect ChatGPT to Companion Scan Library](docs/operations/SCAN_LIBRARY.md) · [Compare a kitchen, office, garden or café](docs/operations/SCAN_LIBRARY.md#try-a-real-question) · [Check the answer](docs/testing/SCAN_LIBRARY.md) |

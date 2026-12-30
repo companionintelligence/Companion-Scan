@@ -725,6 +725,25 @@ test('"Not now" keeps the banner closed until something new is held, or it would
   }
 })
 
+test('a blocked service worker does not interrupt the page retry or reject in the background', async () => {
+  const events: string[] = []
+  const page = globalThis as unknown as { dispatchEvent?: (event: Event) => boolean }
+  const workers = navigator as unknown as { serviceWorker?: unknown }
+  page.dispatchEvent = event => { events.push(event.type); return true }
+  try {
+    workers.serviceWorker = { ready: Promise.resolve(undefined) }
+    overdueEnvironment.sendNow()
+    await new Promise(resolve => setImmediate(resolve))
+    workers.serviceWorker = { ready: Promise.reject(Error('Registration disabled')) }
+    overdueEnvironment.sendNow()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(events, [RETRY_HELD_EVENT, RETRY_HELD_EVENT])
+  } finally {
+    delete page.dispatchEvent
+    delete workers.serviceWorker
+  }
+})
+
 test('coming back from the sign-in tries the held uploads, for ten minutes and no longer', async (t) => {
   const document = editorPage()
   globals.document = document

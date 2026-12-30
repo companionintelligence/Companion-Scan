@@ -23,3 +23,27 @@ export function spansWithinEpoch(xyz: Float32Array, count: number, metres: numbe
   }
   return false
 }
+
+/**
+ * A detached sample for Finish. Evenly select among the requested epoch's
+ * points, including its first and last. LiDAR layers already have one epoch,
+ * so they can jump straight to the selected offsets without reading 1M points.
+ */
+export function samplePositions(
+  xyz: Float32Array, count: number, filter?: { epochs: Uint16Array, epoch: number, matches: number },
+): Float32Array {
+  const available = filter?.matches ?? count
+  const size = Math.min(3072, available)
+  const result = new Float32Array(size * 3)
+  let written = 0, next = 0, seen = 0
+  for (let i = 0; i < count && written < size; i++) {
+    if (filter && (filter.epochs[i] !== filter.epoch || seen++ !== next)) continue
+    const offset = (filter ? i : next) * 3
+    result[written * 3] = xyz[offset]
+    result[written * 3 + 1] = xyz[offset + 1]
+    result[written * 3 + 2] = xyz[offset + 2]
+    written++
+    next = Math.round(written * (available - 1) / Math.max(1, size - 1))
+  }
+  return result.subarray(0, written * 3)
+}

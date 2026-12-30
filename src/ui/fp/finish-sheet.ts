@@ -440,7 +440,7 @@ function handle(
       queueLabels = null
       server = serverName ?? ''
       // Try again after an ending saves once more, in the same sheet.
-      dialog.classList.remove('is-ended', 'is-refused')
+      dialog.classList.remove('is-ended', 'is-refused', 'is-processing')
       dialog.classList.add('is-saving')
       title.textContent = savingTitle(name)
       fill = h(doc, 'i', '')
@@ -456,6 +456,7 @@ function handle(
     },
     processing(pending, labels, back) {
       if (!queueStatus) {
+        dialog.classList.add('is-processing')
         queueStatus = note(doc, '', 'fp-finish-queue')
         queueStatus.setAttribute('role', 'status')
         queueLabels = note(doc, '', 'fp-finish-labels')
@@ -469,13 +470,16 @@ function handle(
     },
     progress(sent, total) {
       if (!bar || !fill || !line || total <= 0) return
-      const at = Math.min(sent, total)
+      const at = Math.max(0, Math.min(sent, total))
       fill.style.width = `${(at / total) * 100}%`
       const words = sendingLine(server, at, total)
       bar.setAttribute('aria-valuemax', String(total))
       bar.setAttribute('aria-valuenow', String(at))
-      bar.setAttribute('aria-valuetext', words.slice(words.indexOf('. ') + 2))
-      line.textContent = words
+      // Uploaded bytes are not proof of acceptance. Keep the scan out of the
+      // saved state until the server confirms or the outbox reports an outcome.
+      const receipt = at === total ? 'Waiting for ' + server + ' to confirm the save.' : null
+      bar.setAttribute('aria-valuetext', receipt ?? words.slice(words.indexOf('. ') + 2))
+      line.textContent = receipt ? words + ' Waiting for confirmation.' : words
     },
     slow(goHome) {
       if (body.querySelector('.fp-finish-slow')) return
