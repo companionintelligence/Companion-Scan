@@ -68,7 +68,7 @@ The app icon and both launch screens are drawn from `scripts/icon-source/scan-ro
 | Devices | iPhone and iPad (`TARGETED_DEVICE_FAMILY = "1,2"`) | As an iPhone-only app, an iPad showed it in a phone-shaped window. App Review tests it on an iPad, and the listing needs iPad screenshots. |
 | iOS minimum | 18.0 | The on-device splat solve (`ios/SplatKit`, from Splatelier) needs iOS 18. The web bundle needs only 16.4, for its class static blocks, which was the minimum until the solve was added. |
 | iOS entitlements | `com.apple.developer.kernel.increased-memory-limit` (`ios/App/App/App.entitlements`) | A splat capture and its training hold more memory than iOS allows an app by default. Signing needs a profile that may carry it; no device build with it has been signed yet. |
-| Orientation | Portrait only on iPhone and Android; any way up on iPad | iOS: `ScanBridgeViewController`; on an iPad the camera, its pose and its pictures turn with the screen (`ScanFrameTurn`), and the screen is held still during a walk on iPadOS 26 or later. Android: `screenOrientation="portrait"`. |
+| Orientation | Portrait only on iPhone and Android; any way up on iPad | iOS: `ScanBridgeViewController`; on an iPad the camera, its pose and its pictures turn with the screen (`ScanFrameTurn`). Android: `screenOrientation="portrait"`. |
 | AR runtime | Native (ARKit or ARCore) first, then 8th Wall, then WebXR | See *Native AR capture*. The web runtimes are the fallback when a native session cannot start. |
 | Transport | HTTPS only | `androidScheme: https`, `server.cleartext: false`, `CapacitorHttp` off, `allowMixedContent: false`. There is no remote `url`. |
 | Zoom | On, both platforms | WCAG 1.4.4. Capacitor defaults this to off. |

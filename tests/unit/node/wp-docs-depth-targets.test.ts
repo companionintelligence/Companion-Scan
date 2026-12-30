@@ -80,6 +80,14 @@ test('iOS: the app is universal, and the plugin asks ARKit what the device suppo
 
   const swift = filesUnder('mobile/ios/App/App', ['.swift'])
   assert.ok(swift.length > 0, 'the app has Swift sources')
+  // ARView turns its picture with the device even when the window is locked, so a lock puts the page's marks across it.
+  const controller = withoutComments(read('mobile/ios/App/App/ScanBridgeViewController.swift'))
+  assert.doesNotMatch(controller, /prefersInterfaceOrientationLocked/, 'the screen is not locked during a walk')
+  assert.match(
+    withoutComments(read('mobile/ios/App/App/ScanARPlugin.swift')),
+    /"sensorRotation": ScanARPlugin\.quaternion\(of: frame\.camera\.transform\)/,
+    'and each pose says how the sensor is turned, so a turned screen is not a tracking jump',
+  )
   for (const path of swift) {
     // The view controller may ask, for the way up it allows: an iPhone stays upright and an iPad turns.
     if (path.endsWith('ScanBridgeViewController.swift')) continue

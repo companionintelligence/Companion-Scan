@@ -207,6 +207,11 @@ export interface NativePoseEvent {
   projection: number[]
   /** A native tracking state, read by trackingStatusFromNative(). */
   tracking: string
+  /**
+   * iOS only: the camera's rotation in the sensor's own axes, x, y, z, w. `transform` turns by a quarter or a half when an iPad's
+   * screen does, though the camera did not move; this does not. Used only to tell whether tracking jumped.
+   */
+  sensorRotation?: number[]
 }
 
 /** New feature points since the last event, flat as x, y, z, x, y, z, ... in ARKit world metres. */

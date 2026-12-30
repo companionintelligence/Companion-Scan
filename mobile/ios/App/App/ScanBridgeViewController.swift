@@ -31,16 +31,10 @@ class ScanBridgeViewController: CAPBridgeViewController {
     }
 
     /// An iPhone is held upright. An iPad can be any way up, and the camera turns with it (ScanFrameTurn).
+    /// Do not lock the screen during a walk: ARView turns its picture with the device whatever the window is locked to,
+    /// and the page's marks would then lie across it.
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
         isPad ? .all : .portrait
-    }
-
-    /// The screen stays the way up a walk began. A turn part way would turn the camera's axes with it, which can read as
-    /// a tracking jump. iPadOS 26 or later honours this only while the app fills the screen.
-    override var prefersInterfaceOrientationLocked: Bool { scanner?.isScanning ?? false }
-
-    func scanningChanged() {
-        if #available(iOS 26.0, *) { setNeedsUpdateOfPrefersInterfaceOrientationLocked() }
     }
 }
 

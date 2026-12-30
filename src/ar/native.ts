@@ -890,7 +890,12 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     const reason = trackingReasonFromNative(event.tracking)
     this.logTracking(status, reason)
     try {
-      this.watchFrame(event.timestamp, pose, status, reason)
+      // A turned screen turns the pose's axes in one frame, which is not the tracking jumping. The sensor's axes stay.
+      const sensor = event.sensorRotation
+      const watched = Array.isArray(sensor) && sensor.length === 4 && sensor.every(Number.isFinite)
+        ? { ...pose, rotation: { x: sensor[0]!, y: sensor[1]!, z: sensor[2]!, w: sensor[3]! } }
+        : pose
+      this.watchFrame(event.timestamp, watched, status, reason)
       // Preserve the native clock for tracking. Only the display freshness
       // budget is reduced by time already spent awaiting native delivery.
       const age = event.ageMs === undefined ? 0 : event.ageMs

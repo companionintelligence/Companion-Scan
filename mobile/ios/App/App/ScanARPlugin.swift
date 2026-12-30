@@ -190,8 +190,6 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     /// How the sensor's image turns to stand upright on the screen. Set with cameraRect, so a pose, its projection and a
     /// photo are always of one shape.
     private var frameTurn: ScanFrameTurn = .clockwise
-    /// True while the camera view is up, so the screen should not turn (ScanBridgeViewController).
-    var isScanning: Bool { arView != nil }
     private var hitGridSize = 20
     private var depthRequested = false
     /// True while the running session was started with the LiDAR layer (start's `lidar`): its frames carry ARKit's scene depth, and
@@ -589,7 +587,6 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         view.session.run(configuration, options: [.resetTracking, .removeExistingAnchors])
         self.arView = view
         self.sendsSessionEvents = true
-        (self.bridge?.viewController as? ScanBridgeViewController)?.scanningChanged()
         // A walk goes long stretches without a touch, so the screen must not dim and lock. RoomPlan's screen runs on this
         // session, so it is covered too.
         self.savedIdleTimerDisabled = UIApplication.shared.isIdleTimerDisabled
@@ -822,7 +819,6 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         view.removeFromSuperview()
         arView = nil
         UIApplication.shared.isIdleTimerDisabled = savedIdleTimerDisabled
-        (bridge?.viewController as? ScanBridgeViewController)?.scanningChanged()
         if let webView = bridge?.webView {
             webView.isOpaque = savedWebViewOpaque
             webView.backgroundColor = savedWebViewBackground
@@ -1355,6 +1351,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
                 "projection": matrixArray(projection(for: frame.camera)),
                 "tracking": state,
                 "ageMs": max(0, latest - now) * 1000,
+                // The same however the screen turns, so the page can tell a turned screen from tracking that slipped.
+                "sensorRotation": ScanARPlugin.quaternion(of: frame.camera.transform),
             ])
         }
         // Report degraded poses for guidance, without launching a grid of 400 estimated-plane

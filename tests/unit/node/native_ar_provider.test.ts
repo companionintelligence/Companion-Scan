@@ -133,6 +133,35 @@ test('a pose that steps further than a hand can between two frames is counted as
   assert.ok(Math.abs(diagnostics.lastJumpM - 0.9) < 1e-9, `lastJumpM ${diagnostics.lastJumpM}`)
 })
 
+test('a turned iPad screen is not a jump, and a map that turns under a still camera still is', async () => {
+  // Looking straight down, where a turn of the screen is a turn about the vertical: the pose's axes go round 90 degrees between two
+  // frames and the sensor's stay.
+  const down = (deg: number) => {
+    const [c, s] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)]
+    // Columns: right, up, back (straight up, since the camera looks down).
+    return [c, 0, -s, 0, -s, 0, -c, 0, 0, 1, 0, 0, 0, 0, 0, 1]
+  }
+  const jumps = async (sensors: (number[] | undefined)[]) => {
+    const plugin = fakePlugin()
+    const provider = new NativeARProvider(options(plugin))
+    await provider.start(fakeCanvas())
+    ;[0, 0, 90].forEach((deg, n) => {
+      const sensorRotation = sensors[n]
+      plugin.emit('pose', {
+        timestamp: 1 + n * FRAME_S, transform: down(deg), projection: perspective(60, 0.75), tracking: 'normal',
+        ...(sensorRotation ? { sensorRotation } : {}),
+      })
+    })
+    return provider.getTrackingDiagnostics().poseJumps
+  }
+  const still = [-Math.SQRT1_2, 0, 0, Math.SQRT1_2]
+  const turned = [-0.5, 0.5, 0.5, 0.5]
+  assert.equal(await jumps([still, still, still]), 0, 'only the screen turned')
+  assert.equal(await jumps([still, still, turned]), 1, 'the world turned under the sensor')
+  assert.equal(await jumps([undefined, undefined, undefined]), 1, 'with no sensor rotation the pose itself is watched')
+  assert.equal(await jumps([still, still, [Number.NaN, 0, 0, 1]]), 1, 'and a rotation that does not read is not used')
+})
+
 test('featurePoints returns each point once, kept only inside the distance band', async () => {
   const plugin = fakePlugin()
   const provider = new NativeARProvider(options(plugin))
