@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { FieldObservation, ObservationReceipt, ObservationReference } from '../../src/shared/field-observation.ts'
 import type { ScanOwner } from '../scan_owner.ts'
 import type { ObservationPreview } from './evidence.ts'
+import { FieldWork, workTables } from './work.ts'
 
 const digest = (token: string): string => createHash('sha256').update(token).digest('hex')
 export interface ObservationDetail {
@@ -47,10 +48,13 @@ export class ObservationStore {
       BEGIN
         DELETE FROM photoPairs WHERE subject = OLD.subject AND (firstId = OLD.id OR secondId = OLD.id);
       END;
+      ${workTables}
     `)
     this.db = db
     return db
   }
+
+  work(): FieldWork { return new FieldWork(this.open()) }
 
   close(): void {
     this.db?.close()

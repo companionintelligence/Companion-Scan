@@ -13,6 +13,7 @@ import { openShare } from './observation-share.ts'
 import { bindObservationScope, observationScope, privateRequest, readDraft, replaceDraft, sendDraft, type Draft, type ObservationScope } from './observation-store.ts'
 import { openInbox } from './observation-inbox.ts'
 import './quick-capture.css'
+import { fieldTeam } from './field-team.ts'
 
 /** Opening a new form never creates a blank capture. Each change commits locally
  * before it can be sent, independently of any scan or reconstruction. */
@@ -52,7 +53,12 @@ function edit(doc: Document, home: HomeState, scope: ObservationScope, initial?:
   const separate = fpButton(doc, { label: 'Keep my copy', icon: 'copy', onClick: () => { void keepCopy() } })
   const remove = fpButton(doc, { label: 'Remove local copy', kind: 'text', icon: 'trash-2', onClick: () => { void discard() } })
   const erase = fpButton(doc, { label: 'Delete from server and device', kind: 'text', icon: 'trash-2', onClick: () => { void eraseCopies() } })
+  const team = fpButton(doc, { label: 'Assign a task', block: true, onClick: () => {
+    if (active() && row.receivedAt && !dirty && scope.owner) fieldTeam(doc, scope, row.data)
+  } })
   function renderStatus() {
+    team.hidden = !row.receivedAt || dirty || !scope.owner || !row.data.checklist.length
+    team.disabled = converting || recording || uploading
     const empty = !dirty && revision === undefined
     status.textContent = recording ? 'Recording voice · 45 seconds max' : converting ? 'Preparing media…' :
       dirty ? 'Saving on this device…' : uploading ? 'Uploading…' :
@@ -301,7 +307,7 @@ function edit(doc: Document, home: HomeState, scope: ObservationScope, initial?:
         h(doc, 'summary', '', {}, ['File in a room']), project.element, fileHere, room.element, rooms,
         h(doc, 'p', 'fp-field-help', {}, ['Labels help you find this capture. Place access stays separate.']),
       ]),
-      tasks.element,
+      tasks.element, team,
       h(doc, 'div', 'obs-section', {}, [h(doc, 'h2', 'fp-t-heading', {}, ['Storage']),
         h(doc, 'p', 'fp-field-help', {}, [scope.owner
           ? 'Send uploads this capture, including recordings and notes, to ' + scope.owner.server + '. Changes stay here until you send again. Existing links still show the last sent copy.'
