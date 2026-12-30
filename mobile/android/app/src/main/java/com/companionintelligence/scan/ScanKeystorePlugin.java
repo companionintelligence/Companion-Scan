@@ -139,7 +139,9 @@ public class ScanKeystorePlugin extends Plugin {
     public void remove(PluginCall call) {
         String name = nameOf(call);
         if (name == null) return;
-        ScanDeliveryPlugin.cancel(getContext());
+        if ("companion-scan-portal-session".equals(name) || "companion-scan-shell-session".equals(name)) {
+            ScanDeliveryPlugin.cancel(getContext());
+        }
         HELD.remove(name);
         fileFor(name).delete();
         call.resolve();

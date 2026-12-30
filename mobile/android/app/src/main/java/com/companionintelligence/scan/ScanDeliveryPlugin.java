@@ -4,6 +4,8 @@ import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
 import android.content.ComponentName;
 import android.content.Context;
+import android.os.PersistableBundle;
+import android.os.SystemClock;
 import android.util.AtomicFile;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -88,7 +90,7 @@ public class ScanDeliveryPlugin extends Plugin {
                     cancel(context);
                 }
                 byte[] sealed = KeystoreSeal.seal(ScanKeystorePlugin.deliveryKey(), DeliveryPacket.NAME, packet.encode());
-                generation++;
+                generation = Math.max(generation + 1, SystemClock.elapsedRealtimeNanos());
                 FileOutputStream stream = file.startWrite();
                 try {
                     stream.write(sealed);
@@ -97,7 +99,13 @@ public class ScanDeliveryPlugin extends Plugin {
                     file.failWrite(stream);
                     throw failed;
                 }
+                // Android supplies fresh parameters on stop. Only scheduling
+                // metadata, never the grant, origin, account or capture ID.
+                PersistableBundle schedule = new PersistableBundle();
+                schedule.putLong(ScanDeliveryService.DISPATCH, generation);
+                schedule.putLong(ScanDeliveryService.EXPIRES, expires);
                 JobInfo info = new JobInfo.Builder(JOB, new ComponentName(context, ScanDeliveryService.class))
+                        .setExtras(schedule)
                         .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                         .setBackoffCriteria(30000,JobInfo.BACKOFF_POLICY_LINEAR)
                         .build();
