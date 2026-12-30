@@ -1,6 +1,6 @@
 // Diagnostics only. Cast from the centre of the original walk, where a camera
 // looking out from the ring never sees the floor or ceiling directly.
-// Usage: node tests/support/score-vertical-depth.mjs ROOMS RGBD MODELS NEW_OUTPUT
+// Usage: node tests/support/score-vertical-depth.mjs ROOMS RGBD MODELS NEW_OUTPUT [--offsets]
 // Input GLBs must come from replay-fused-depth.py. Only the scorer sees the
 // simulator mesh. It cannot add surfaces to a capture or alter a saved scan.
 import assert from 'node:assert/strict'
@@ -12,8 +12,10 @@ import sharp from 'sharp'
 import { Matrix4, Vector3 } from 'three'
 import { asFaces, boundedFile } from '../../scripts/lib/room-geometry.mjs'
 import { depthBuffer } from '../../scripts/lib/simulator-surface.mjs'
+import { offsetProbes } from './offset-probes.mjs'
 
-const [rooms, walks, models, output] = process.argv.slice(2)
+const [rooms, walks, models, output, option] = process.argv.slice(2)
+assert(!option || option === '--offsets', 'Expected --offsets or no option')
 assert(rooms && walks && models && output, 'Expected ROOMS RGBD MODELS NEW_OUTPUT')
 await mkdir(output)
 const io = new NodeIO().registerExtensions([KHRMaterialsUnlit])
@@ -55,9 +57,13 @@ for (const dir of await readdir(rooms, { withFileTypes: true })) {
     indices: surface.getIndices().getArray(),
   })
   const scores = { centre: centre.toArray() }
-  for (const [direction, pitch] of [['down', -Math.PI / 2], ['up', Math.PI / 2]]) {
-    const m = new Matrix4().makeRotationX(pitch).setPosition(centre).transpose().elements
-    const camera = { ...intrinsics, w, h, position: centre.toArray(), transform: [0, 4, 8, 12].map(i => m.slice(i, i + 4)) }
+  const probes = option ? offsetProbes(rows, centre) : [
+    ['down', centre, new Matrix4().makeRotationX(-Math.PI / 2)],
+    ['up', centre, new Matrix4().makeRotationX(Math.PI / 2)],
+  ]
+  for (const [direction, origin, rotation] of probes) {
+    const m = rotation.setPosition(origin).transpose().elements
+    const camera = { ...intrinsics, w, h, position: origin.toArray(), transform: [0, 4, 8, 12].map(i => m.slice(i, i + 4)) }
     const truth = depthBuffer(reference, camera)
     const rendered = depthBuffer(actual, camera)
     const pixels = Buffer.alloc(w * h * 3)
@@ -89,7 +95,7 @@ for (const dir of await readdir(rooms, { withFileTypes: true })) {
     await sharp(pixels, { raw: { width: w, height: h, channels: 3 } }).png().toFile(join(output, room + '-' + direction + '.png'))
   }
   result[room] = scores
-  console.log(room, scores.down.missing, scores.up.missing)
+  console.log(room, ...probes.map(([id]) => scores[id].missing))
 }
 assert(Object.keys(result).length, 'No simulator rooms found')
-await writeFile(join(output, 'vertical.json'), JSON.stringify(result, null, 2))
+await writeFile(join(output, option ? 'offsets.json' : 'vertical.json'), JSON.stringify(result, null, 2))

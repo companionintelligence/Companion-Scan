@@ -212,3 +212,58 @@ Compare against the return-support scores using the same rooms and checks.
 Count missing rays and depth errors separately. A new cell can be noisy or
 obscured by furniture. This metric alone cannot confirm floor coverage or
 certify that a physical walk is safe.
+
+## Check depth at silhouettes and across a floor
+
+The optional [depth worker](../../scripts/open3d_detail.py) checks up to 12
+steep floor or ceiling views from the reconstruction input. On meshes with
+at most 400,000 used vertices it tests a half-voxel correction towards
+observations. It can retract vertices in measured free space and restore
+nearby continuous patches lost at the grid resolution. A patch needs
+support from a second viewpoint at least 12 cm away. A clear sightline
+through its centre vetoes the patch. The [geometry tests](../../tests/unit/python/test_open3d_detail.py)
+cover holes, depth jumps, repeated poses, conflicting observations, face
+orientation, support distance and budgets.
+
+The worker checks proposed changes against at most 524,288 sampled rays
+from the input. It requires at least as many hits, more hits within 5 cm
+and no increase in errors over 10 cm compared with the original mesh.
+These checks reuse training observations. Score separate views before
+drawing conclusions about a different camera position.
+
+The [simulator recovery pass](../../tests/support/recover-floor-returns.mjs)
+can try up to six additional captures when at least a quarter of the
+three floor returns have no usable depth. It compares ring and inward
+views with wider source photo support. The camera set still has 48 frames.
+It changes only if the new set gains valid rays and independently confirmed
+cells without losing distinct cells. See the [selection tests](../../tests/unit/node/recover_floor_returns.test.ts).
+This is a simulated acquisition experiment. It cannot supply new
+measurements to a saved physical scan.
+
+Starting with the selected views above, compare a baseline and candidate
+in separate directories. Run the original build on the original inputs
+and the candidate on the recovered inputs. Keep the simulator rooms and
+the two evaluation paths fixed. Use the same scorer for both builds.
+
+~~~sh
+work="$WORK/recovery"
+mkdir "$work"
+node tests/support/recover-floor-returns.mjs "$ROOMS" "$WORK/selected/views" "$work/views" > "$work/selection.json"
+node tests/support/score-geometry-pairs.mjs "$work/views" "$work/alignment" --selected-returns
+python3 tests/support/replay-fused-depth.py "$work/views" "$work/models"
+"$SCAN_TSDF_PYTHON" tests/support/score-fused-depth.py "$work/models" "$work/alignment" "$work/scores.json" "$work/views" --also-second
+node tests/support/score-vertical-depth.mjs "$ROOMS" "$work/views" "$work/models" "$work/vertical"
+node tests/support/score-vertical-depth.mjs "$ROOMS" "$work/views" "$work/models" "$work/offsets" --offsets
+node tests/support/score-vertical-depth.mjs "$ROOMS" "$WORK/selected/views" "$WORK/selected/models" "$WORK/selected/offsets" --offsets
+for group in vertical offsets; do
+  node tests/support/compare-depth-coverage.mjs "$WORK/selected/$group/$group.json" "$work/$group/$group.json"
+done
+~~~
+
+The [offset check](../../tests/unit/node/offset_probes.test.ts) uses four
+positions halfway between the original ring and its centre. Each position
+looks both up and down, tilted 15 degrees inward. The comparison reports
+individual losses and fails on lower room coverage, fewer accurate rays or
+more large errors in the selected group. Inspect the per-view losses even
+when the whole room improves. Coverage includes wrong hits. Report missing
+depth separately from wrong depth.
