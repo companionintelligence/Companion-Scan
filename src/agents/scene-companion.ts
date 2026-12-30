@@ -183,7 +183,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   }
   const lifetime = new AbortController()
   const xr = immersiveHost && focus && walkLabels && surface === 'scanner' ? connectConversation(immersiveHost, {
-    focus, reader, labels: walkLabels, clear: reset, onGap: forgetComparison, guiding,
+    focus, reader, models, labels: walkLabels, clear: reset, onGap: forgetComparison, guiding,
     guide: () => onAction?.('guide'),
     available() {
       if (!panel.hidden || lifetime.signal.aborted || document.hidden) return false

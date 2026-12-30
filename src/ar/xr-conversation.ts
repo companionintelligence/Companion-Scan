@@ -9,6 +9,10 @@ interface Options {
   /** Only the mounted scanner can authorize a turn. Never trigger a hidden form button. */
   available(): boolean
   ask(question: string): Promise<void>
+  models?: {
+    options(): Promise<{ ids?: string[]; selected?: string; error?: string }>
+    choose(id: string): boolean
+  }
   stop(): void
   clear(): void
   onGap?(): void
@@ -52,7 +56,11 @@ export function connectConversation(host: HTMLElement, opts: Options) {
   let draft = ''
   let notice = ''
   let reply: SceneReply | undefined
-  let mode: 'menu' | 'focus' | 'reply' = 'menu'
+  let mode: 'menu' | 'focus' | 'reply' | 'model' = 'menu'
+  let models: string[] = []
+  let modelIndex = 0
+  let modelStatus = ''
+  let modelConfirmation = ''
   let page = 0
   let revision = 0
   let cached = ''
@@ -73,6 +81,9 @@ export function connectConversation(host: HTMLElement, opts: Options) {
   function close() {
     if (!active) return
     active = false
+    if (mode === 'model') mode = 'menu'
+    models = []
+    modelConfirmation = ''
     opts.onGap?.()
     stop()
     camera = undefined
@@ -136,11 +147,43 @@ export function connectConversation(host: HTMLElement, opts: Options) {
     if (!opts.available() || !active) return
     revision++
     notice = ''
+    modelConfirmation = ''
     if (action === 'chat-next') { page++; return }
     page = 0
     if (action === 'chat-stop') { stop(); return }
     opts.reader.stop()
     switch (action) {
+      case 'chat-model': {
+        if (!opts.models || pending || listening || draft || mode !== 'menu') return
+        mode = 'model'
+        models = []
+        modelStatus = 'Checking Hub models…'
+        const turn = revision
+        void opts.models.options().then(result => {
+          if (turn !== revision || mode !== 'model' || !active || !opts.available()) return
+          revision++
+          if (!result.ids) { modelStatus = result.error || 'Reopen to check models.'; return }
+          models = ['', ...result.ids]
+          modelIndex = Math.max(0, models.indexOf(result.selected ?? ''))
+        })
+        return
+      }
+      case 'chat-prev-model':
+      case 'chat-next-model':
+        if (mode === 'model' && models.length)
+          modelIndex = (modelIndex + models.length + (action === 'chat-next-model' ? 1 : -1)) % models.length
+        return
+      case 'chat-use-model':
+        if (mode !== 'model' || !models.length) return
+        if (opts.models?.choose(models[modelIndex]!)) {
+          const name = models[modelIndex] || 'Server default'
+          modelConfirmation = 'AI model set to ' + (name.length > 36 ? name.slice(0, 35) + '…' : name) + '. '
+          mode = 'menu'
+        } else {
+          models = []
+          modelStatus = 'Model selection changed. Reopen to check models.'
+        }
+        return
       case 'chat-mic': return listen()
       case 'chat-send': if (draft) void send(draft); return
       case 'chat-discard': draft = ''; return
@@ -192,6 +235,15 @@ export function connectConversation(host: HTMLElement, opts: Options) {
       text = notice
       choices.push(more)
       if (dictate) choices.push(mic)
+    } else if (mode === 'model') {
+      title = 'AI model for this conversation'
+      text = modelStatus
+      if (models.length) {
+        text = (modelIndex + 1) + ' of ' + models.length + ' · ' + (models[modelIndex] || 'Server default')
+        choices.push({ action: 'chat-prev-model', label: 'Previous' }, { action: 'chat-next-model', label: 'Next' },
+          { action: 'chat-use-model', label: 'Use model' })
+      }
+      tools.push(more)
     } else if (mode === 'focus') {
       const state = opts.focus.snapshot()
       const target = state.selectedKey ?? state.suggestedKey
@@ -228,9 +280,10 @@ export function connectConversation(host: HTMLElement, opts: Options) {
       if (dictate) tools.push(mic)
     } else {
       title = dictate ? 'Dictation on device · Review before sending' : 'Choose a question · No local dictation'
-      text = 'Hub questions include recent chat and a scan summary. No photos or audio go with your question.'
-      choices.push({ action: 'chat-overview', label: 'What’s here?' }, { action: 'chat-focus', label: 'My view' },
+      text = modelConfirmation + 'Hub questions include recent chat and a scan summary. No photos or audio go with your question.'
+      choices.push({ action: 'chat-overview', label: 'Overview' }, { action: 'chat-focus', label: 'My view' },
         opts.guiding?.() ? { action: 'chat-check', label: 'Got it?' } : { action: 'chat-ready', label: 'Check scan' })
+      if (opts.models) choices.push({ action: 'chat-model', label: 'AI model' })
       if (reply) tools.push({ action: 'chat-change', label: 'What changed?' })
       if (dictate) tools.push(mic)
       if (reply) tools.push({ action: 'chat-clear', label: 'Clear chat' })

@@ -54,14 +54,17 @@ export function sceneModel(parent: HTMLElement, scopeKey: () => string | undefin
     busy = disabled
     select.disabled = busy
   }
-  select.onchange = () => {
-    if (!valid() || busy) return
-    choice = approved.includes(select.value) ? select.value : undefined
+  function choose(id: string) {
+    if (!valid() || busy || (id && !approved.includes(id))) return false
+    select.value = id
+    choice = id || undefined
     current.textContent = choice ?? 'Server default'
+    return true
   }
-  details.ontoggle = async () => {
+  select.onchange = () => { choose(select.value) }
+  async function load() {
     cancel()
-    if (!details.open || !owner || scopeKey() !== owner || approved.length) return
+    if (!owner || scopeKey() !== owner || approved.length) return
     currentSession = capturePlaceRequest()
     select.hidden = true
     const request = pending = new AbortController()
@@ -74,7 +77,7 @@ export function sceneModel(parent: HTMLElement, scopeKey: () => string | undefin
         signal: request.signal,
       })
       const catalog: unknown = res.ok ? await res.json() : null
-      if (pending !== request || !details.open || !valid()) return
+      if (pending !== request || !valid()) return
       if (res.status === 401 || res.status === 403) {
         note.textContent = 'Sign in to Scan to choose a Hub model.'
         return
@@ -86,7 +89,7 @@ export function sceneModel(parent: HTMLElement, scopeKey: () => string | undefin
       select.hidden = false
       note.textContent = 'Applies to your next Hub question in this conversation.'
     } catch {
-      if (pending === request && details.open && valid()) {
+      if (pending === request && valid()) {
         note.textContent = 'Model list unavailable. Reopen to try again or use the server default.'
       }
     } finally {
@@ -94,9 +97,16 @@ export function sceneModel(parent: HTMLElement, scopeKey: () => string | undefin
       if (pending === request) pending = undefined
     }
   }
+  details.ontoggle = () => details.open ? void load() : cancel()
   reset()
   return {
-    update, reset,
+    async options() {
+      if (currentSession && !currentSession()) reset()
+      await load()
+      if (!valid() || !approved.length) return { error: note.textContent || 'Reopen to check models.' }
+      return { ids: [...approved], selected: choice }
+    },
+    choose, update, reset,
     close: () => { cancel(); details.open = false },
     selected: () => valid() ? choice : undefined,
   }
