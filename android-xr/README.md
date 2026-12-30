@@ -1,4 +1,11 @@
-# Android XR probe (XREAL Aura)
+# Android XR on XREAL Aura
+
+**For a room walk, open [Companion Scan](scanner/README.md)**. Build it with
+`./gradlew :scanner:testDebugUnitTest :scanner:assembleDebug`. It runs as a native
+Home Space panel. Save locally or send photos during a walk to a connected Scan server. For the immersive OpenXR build see
+[Scan Unity](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md).
+
+## Scan Probe diagnostics
 
 Looking for the scanner? Start with the [XREAL checklist](../docs/testing/FIRST_RUN_XREAL_AURA.md) and [WebXR controls](../docs/product/SCAN_A_ROOM.md#browser). Record [browser panel checks](../tests/mock-webxr-session-panel.spec.ts) separately from this camera probe.
 
