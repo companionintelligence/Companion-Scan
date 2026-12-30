@@ -8,8 +8,9 @@ import com.companionintelligence.scan.quest.pose.angleBetween
  * often than [minIntervalNs] (1200 ms), and only once the camera has moved [minTranslationM] (0.30 m) or turned
  * [minRotationDeg] (20°) since the last keyframe, by the same rotation measure (angleBetween, 2·acos|q1·q2|).
  *
- * Room walks use tighter spacing for the first 300 queued images, matching DENSE_KEYFRAME_CADENCE in
- * src/capture/keyframes.ts. Afterwards use the slower defaults to conserve the 2,000-frame session budget.
+ * Room walks use tighter spacing for the first 1,200 queued images, matching DENSE_KEYFRAME_CADENCE and
+ * DENSE_KEYFRAMES_PER_SESSION in src/capture/keyframes.ts: the whole of an ordinary walk. Afterwards use the slower
+ * defaults to conserve the 2,000-frame session budget.
  * Queue pressure and the minimum interval still gate both passes.
  *
  * Two web gates have no counterpart here. The web skips frames while its AR runtime says tracking is unusable; the
@@ -74,7 +75,7 @@ class KeyframeSelector(
 
     companion object {
         internal const val POSE_WAIT_NS = 120_000_000L
-        fun denseForRoom(queued: Int): Boolean = queued in 0 until 300
+        fun denseForRoom(queued: Int): Boolean = queued in 0 until 1_200
     }
 
     private fun moved(a: RigidPose, b: RigidPose, dense: Boolean): Boolean {
