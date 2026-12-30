@@ -36,6 +36,13 @@ crop, registration, mask and capacity guards.
   smaller region and segment the original photo. A trunk repair combines
   only pixels supported by SAM. Its quality field keeps the lower component
   estimate. A competing stone requires a second registered observation.
+  A stump crossing the boundary between two crops can get one centred
+  close-up. Changing its label requires a rock in another photo, at
+  least 12 matching features, local tracks, strong texture agreement
+  and a new SAM outline matching the old one. A registered result stays
+  photo-only. Two registered photos can also separate touching tree
+  trunks when they agree on both stems. The split preserves the exact
+  set of original mask pixels. Check the filenames in `witnesses`.
   The worker skips a close-up when it sees no competing stump or visibly
   incomplete trunk in the crop. This avoids some second detector calls
   but can miss small gaps in otherwise solid trunks.
@@ -56,6 +63,33 @@ crop, registration, mask and capacity guards.
   a requested label, an unused slot and at most one selected crop per
   photo. CUDA can stage up to two crops before the masks determine which
   side to inspect.
+- A weak forest path spanning both sides can hide a stump or moss.
+  The worker may request one more ground crop and segment it on the
+  original image. CUDA can stage both sides for moss. A full frame can
+  replace a weak path only when a smaller overlapping path remains.
+  Focused and held paths stay untouched. Stump and moss details cannot
+  create independent 3D tags.
+- A checkout counter may first appear as a shelf or door. The worker can
+  revisit an unfocused, weak label even at capacity. It requires display
+  case and stool detections, a specific counter prompt and matching SAM
+  pixels. A weaker replacement needs a second matching desk description.
+  The old label and score remain available under `alternative`.
+- For overlapping stools the worker can inspect the original box on
+  a native-resolution image tile. It requires a better SAM estimate,
+  keeps new pixels inside the original bounds and excludes other seats.
+  The original quality estimate stays on the combined mask. The new
+  estimate is in `detail.componentIoU`.
+- At capacity, the worker can preserve a window and its nested pane
+  together when the main mask already covers at least 99.9% of the
+  pane. It needs two distinct pane detections. The window keeps the
+  exact pixel union and the full nested observation under `pane`. A
+  consolidation happens only after a projected pipe passes registration,
+  local SAM and duplicate checks. The pipe stays photo-only.
+- Overexposure can cause a pond mask to include the surrounding path.
+  The worker can equalize grayscale images for feature matching, then
+  use a registered prompt on the original colour photograph. A replacement
+  must be smaller, have SAM quality of at least 0.85 and agree with the
+  registered silhouette at IoU 0.8 or better. It stays photo-only.
 - A row of overhead cabinets can obscure the adjacent full-height cupboard
   in a detector crop. The worker can start the crop below the top row. It
   still requires a tall, distinct mask next to the refrigerator in the
@@ -89,6 +123,91 @@ crop, registration, mask and capacity guards.
   to the host. The worker avoids scheduling views in parallel when OpenCV
   reports multiple threads. Detector calls, SAM calls, file reads and mask
   decisions stay serial.
+
+## Full-frame and registered detail replay
+
+On the 44-scene field deck, a fresh Apple MPS pass matched 590 of 600
+positive points, up from 580 on `6695ac50`. Both sides ran from the same
+220 JPEGs. The initial masks, scores and review flags agreed exactly.
+No previous positive check was lost. Distinct landmark groups rose from
+173 to 174 of 176.
+
+| Additional matches | Checks |
+| --- | ---: |
+| Snowy Forest stump | 3 |
+| Mossy Forest detail | 2 |
+| Rainforest Trail rock and touching stems | 2 |
+| Gym Entrance counter | 2 |
+| Pond reflection | 1 |
+
+The nine existing outline checks retained mean IoU 0.8549. Both runs
+passed 15 selected negative checks. These small, known samples cannot
+establish precision elsewhere. In particular, the pond mask still includes
+part of the rim. Four marks labelled crate sit on a cardboard box, and one
+window mark sits on a curtain. The scorer still counts all five as misses.
+Additional misses cover a pipe, chair, stool, moss and stump.
+
+A second iteration reused the exact initial masks. It reran affected
+photos and rescored all 44 scenes. Original-box SAM tiles recovered
+the shaded pipe and a stool. Contrast-normalized registration kept the
+pond hit and excluded four sample points on the rim that the previous
+outline included. The revised pass matched 592 of 600 points, kept all
+580 baseline hits, and left eight misses. Separate tile and exposure
+probes consistently excluded the café chair mark near its contour.
+
+Detector calls rose from 578 to 586 and follow-up SAM batches from 83
+to 94. Initial detection used 521 calls in each run. Heavy concurrent
+work on the Mac prevents a useful latency comparison.
+
+## Checking a disputed edge detection
+
+A cropped stump at the edge of a forest photo can be a standing trunk or
+a rock. The [terrain check](../../scripts/mask_recovery.py) considers only
+a single weak stump outside the requested focus. It preserves reviewed
+detections and refuses to replace a confirmed object.
+
+Two different source photos must contradict the same fragment. The
+registration needs a change of view, local image agreement and matching
+dimensions. Fresh detections on those original images then propose a
+replacement. The target photo must independently support that shape under
+SAM. For moss, only green pixels shared by all three views and outside
+other vegetation survive. The replacement records its witnesses and the
+previous label, score and bounds. It consumes the contested slot within the
+12-mask limit. A registered mask cannot supply a new independent vote.
+See the [positive and refusal cases](../../tests/unit/python/test_terrain_review.py).
+
+The combined replay matched **594 of 600** fixed points across 220 views,
+including the downward stump and upward moss checks. It retained all 580
+previous hits and found 174 of 176 landmark groups. Fifteen negative
+checks remained clear. Mean IoU held at 0.8549 on nine outlines. The run
+used 590 detector calls and 100 follow-up SAM batches. Use the
+[paired scorer](../../tests/support/compare_field_recovery.py) to compare
+the same photos and reference points.
+
+Six checks still failed. Four marks called a cardboard box a crate,
+one window mark fell on a curtain and the café chair point sat two pixels
+outside the mask. The score keeps the original references. The small
+set of known scenes does not measure behavior in new rooms.
+
+### Review the disputed references
+
+Run the [annotation audit](../../tests/support/audit_field_annotations.py)
+with the same prepared photos and saved results as the paired scorer.
+It verifies the source and view hashes, then scores both proposals on
+both runs without writing to the reference deck.
+
+```sh
+python tests/support/audit_field_annotations.py "$FIELD" "$BEFORE" "$AFTER" > review.json
+python -m unittest discover -s tests/unit/python -p test_field_annotations.py
+```
+
+The [proposed annotations](../../tests/fixtures/field-annotation-review.json)
+use the box label across all four visible projections and move the window
+point onto the pane for all five video frames. Four frames already matched.
+These edits add five matches to **both** runs, from 585 to 599 out of 600
+on the alternate references. The detector still gained 14. Report the
+original 580 to 594 until an independent review approves a new deck.
+The chair edge remains unresolved under either set of references.
 
 ## Vegetation replay
 
