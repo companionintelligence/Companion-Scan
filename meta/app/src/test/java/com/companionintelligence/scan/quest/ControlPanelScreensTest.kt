@@ -3221,6 +3221,37 @@ class ControlPanelScreensTest {
         if (view is ViewGroup) for (i in 0 until view.childCount) collect(view.getChildAt(i), type, out)
     }
 
+    @Test fun switchingModelRetiresThePreviousAnswerButKeepsAnUnsentDraft() {
+        val c = context()
+        val recorder = Recorder(mutableListOf())
+        val panel = ControlPanel(recorder)
+        val root = panel.build(c, settings(c))
+        val models = ModelOptions(7, signedIn = true, ids = listOf("first", "second"))
+        val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(models = models,
+            scene = ControlPanel.Scene(sessionId = "walk", canAsk = true, canRead = true))
+        panel.render(live)
+        press(root, "Ask")
+        press(root, "Inventory")
+        press(root, "Send")
+        recorder.reply?.invoke(CompanionReply("Check the door.", find = "door", guide = true))
+        press(root, "AI model")
+        press(root, "Back")
+        assertTrue(button(root, "Follow up").isEnabled)
+        press(root, "AI model")
+        press(root, "Use second")
+        panel.render(live.copy(models = models.copy(selected = "second")))
+        assertEquals("Ask about this walk", shown<EditText>(root).single().hint)
+        assertTrue(button(root, "Inventory").isEnabled)
+        assertTrue(shown<android.widget.TextView>(root).none { it.text.contains("Check the door.") })
+        assertTrue(shown<View>(root).none { it.contentDescription in listOf("Read aloud", "Find door", "Guide rescan") })
+        shown<EditText>(root).single().setText("What changed?")
+        press(root, "AI model")
+        press(root, "Use first")
+        panel.render(live)
+        assertEquals("What changed?", shown<EditText>(root).single().text.toString())
+        assertTrue(button(root, "Send").isEnabled)
+    }
+
     @Test fun modelsRespectSignInRefreshAndReturnToTheCurrentDraft() {
         val context = context()
         val calls = mutableListOf<String>()

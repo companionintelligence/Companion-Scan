@@ -641,6 +641,8 @@ class ControlPanel(
                 s.scene.askEpoch != previous.askEpoch ||
                 last?.scanning == true && !s.scanning || previous?.canAsk == true && !s.scene.canAsk)) {
             companionPage?.reset()
+        } else if (onAskPath() && last?.models?.selected != s.models.selected) {
+            companionPage?.modelChanged()
         }
         if (s.scene.sessionId != previous?.sessionId ||
             (s.scene.frames.isEmpty() && s.scene.planes.isEmpty() &&
@@ -1291,6 +1293,14 @@ class ControlPanel(
             guiding = false
             suggestedGuide = suggestGuide
             scroll.scrollTo(0, 0)
+        }
+
+        // The activity dropped the old model's history. Retire its follow-up, readback
+        // and suggestions too, without losing a draft or its local matching action.
+        fun modelChanged() {
+            val kind = WalkIdeas.target(draft.text.toString())
+            result("", kind)
+            localFind = kind != null
         }
 
         fun reset() {

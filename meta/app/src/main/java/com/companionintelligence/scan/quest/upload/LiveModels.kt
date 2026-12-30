@@ -58,7 +58,8 @@ internal class LiveModels {
 
     fun select(ticket: Long, id: String): Boolean {
         if (!view.signedIn || ticket != view.revision || id !in view.ids) return false
-        view = view.copy(selected = id)
+        // Choosing Default follows the server, even when its default changes next time.
+        view = view.copy(selected = id.takeUnless { it == view.ids.first() })
         return true
     }
 

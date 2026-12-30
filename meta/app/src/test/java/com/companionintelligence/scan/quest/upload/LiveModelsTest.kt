@@ -45,6 +45,21 @@ class LiveModelsTest {
         }
     }
 
+    @Test fun choosingDefaultUnpinsTheModelEvenIfTheServerLaterChangesItsDefault() {
+        val models = LiveModels()
+        models.bind(owner)
+        val ticket = models.begin()
+        models.receive(ticket, LiveModels.parse(catalog))
+        assertTrue(models.select(ticket, "second:2"))
+        assertTrue(models.select(ticket, "first"))
+        assertNull(models.view.selected)
+        assertFalse(LiveCompanion.summary("Which?", emptyList(), true, 0, null,
+            modelId = models.view.selected).containsKey("modelId"))
+        models.receive(models.begin(), listOf("new"))
+        assertFalse(models.view.blocked)
+        assertEquals("Default · new", models.view.current)
+    }
+
     @Test fun signedInCatalogAndExplicitSelectionUseOnlyThisScanRoute() {
         val https = HttpsTestServer()
         try {

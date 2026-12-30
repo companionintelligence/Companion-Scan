@@ -2208,7 +2208,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         models.bind(owner)
         val previous = models.view.selected
         val changed = canChooseFor(owner) && models.select(ticket, id)
-        if (changed && previous != id) conversation.clear()
+        if (changed && previous != models.view.selected) conversation.clear()
         panel.render(snapshot())
         return changed
     }
