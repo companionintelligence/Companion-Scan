@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -71,4 +72,56 @@ test('an intervening foreground save then delete cannot be undone by a delayed j
   assert.equal(store.reserveDelivery(owner, data.id, fingerprint, 40), null)
   assert.equal(store.deliveryState(owner, data.id, fingerprint, 50, false).status, 'conflict')
   assert.deepEqual(store.list(owner), [])
+})
+
+test('a fresh reservation and a restarted inbox discard expired grants without a second request', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const tmp = await mkdtemp(join(tmpdir(), 'scan-idle-grants-'))
+  const store = new ObservationStore(tmp)
+  const owner = { sub:'alice', email:'a@example.test' }
+  let now = 100
+  store.enableWorkExpiry(() => now)
+  const grant = store.reserveDelivery(owner, data.id, fingerprint, now)!
+  const db = new DatabaseSync(join(tmp,'.field-observations','observations.sqlite'), { readOnly:true })
+  t.after(async () => { db.close(); store.close(); await rm(tmp,{recursive:true,force:true}) })
+  const count = () => db.prepare('SELECT count(*) AS n FROM delivery').get()!.n
+  now = grant.expires - 1
+  t.mock.timers.tick(60_000)
+  assert.equal(count(),1)
+  now++
+  t.mock.timers.tick(60_000)
+  assert.equal(count(),0)
+  const next = store.reserveDelivery(owner, data.id, fingerprint, now)!
+  store.close()
+  now = next.expires
+  store.enableWorkExpiry(() => now)
+  assert.equal(count(),0)
+})
+
+test('expiry discards shared projections and issuer metadata while keeping both private originals', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const tmp = await mkdtemp(join(tmpdir(), 'scan-idle-shares-'))
+  const store = new ObservationStore(tmp)
+  const owner = {sub:'alice', email:'a@example.test'}
+  let now = 100
+  store.enableWorkExpiry(() => now)
+  const other = {...data, id:'00171aab-b23f-4ed8-b5a5-4131c670fd26'}
+  const refs = [data,other].map(row => store.save(owner,row,now)!)
+  assert.ok(store.issue(owner,data.id,data.updatedAt,{title:'Shared copy'},now + 60000))
+  assert.ok(store.issuePair(owner,refs,['first','second'],now))
+  const db = new DatabaseSync(join(tmp,'.field-observations','observations.sqlite'), { readOnly:true })
+  t.after(async () => { db.close(); store.close(); await rm(tmp,{recursive:true,force:true}) })
+  const counts = () => [
+    db.prepare('SELECT count(*) AS n FROM inbox WHERE issuer IS NOT NULL OR projection IS NOT NULL').get()!.n,
+    db.prepare('SELECT count(*) AS n FROM photoPairs').get()!.n,
+    store.list(owner).length,
+  ]
+  assert.deepEqual(counts(),[1,1,2])
+  now += 60000
+  t.mock.timers.tick(60000)
+  assert.deepEqual(counts(),[0,1,2])
+  now += 3600000
+  t.mock.timers.tick(60000)
+  assert.deepEqual(counts(),[0,0,2])
+  assert.deepEqual(store.read(owner,data.id,now)?.observation,data)
 })

@@ -57,6 +57,22 @@ export class ObservationStore {
       ${workTables}
     `)
     this.db = db
+    // Start on the first inbox operation, including a reservation on a fresh
+    // installation where nobody has ever opened Team tasks.
+    const work = new FieldWork(db)
+    const sweep = () => {
+      try {
+        const now = this.clock()
+        work.purge(now)
+        db.prepare('DELETE FROM delivery WHERE expires <= ?').run(now)
+        db.prepare('DELETE FROM photoPairs WHERE expires <= ?').run(now)
+        db.prepare(`UPDATE inbox SET grantHash=NULL, expires=NULL, issuer=NULL, projection=NULL
+                    WHERE expires <= ?`).run(now)
+      } catch { /* A busy database is retried next minute. Reads still enforce expiry. */ }
+    }
+    sweep()
+    this.expiry = setInterval(sweep, 60_000)
+    this.expiry.unref()
     return db
   }
 
@@ -64,21 +80,11 @@ export class ObservationStore {
    * sweep a pre-existing inbox even if nobody opens Team tasks again. */
   enableWorkExpiry(clock: () => number) {
     this.clock = clock
-    if (existsSync(join(this.dir, 'observations.sqlite'))) this.work()
+    if (existsSync(join(this.dir, 'observations.sqlite'))) this.open()
   }
 
   work(): FieldWork {
-    const work = new FieldWork(this.open())
-    if (!this.expiry) {
-      const sweep = () => {
-        try { work.purge(this.clock()) }
-        catch { /* A busy database is retried next minute. Reads still enforce expiry. */ }
-      }
-      sweep()
-      this.expiry = setInterval(sweep, 60_000)
-      this.expiry.unref()
-    }
-    return work
+    return new FieldWork(this.open())
   }
 
   close(): void {
