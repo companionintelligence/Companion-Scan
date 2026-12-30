@@ -34,6 +34,18 @@ let server
 try {
   execFileSync('xcrun', ['swiftc', '-swift-version', '5', '-o', sender, 'mobile/ios/App/App/FieldDeliveryPacket.swift',
     'mobile/tests/field-delivery/PacketProcess.swift'])
+  for (const [logout,code] of [['failed-logout',30],['killed-logout',31]]) {
+    assert.equal(await run(logout),code)
+    assert.deepEqual(readFileSync(join(dir,'blocked')),Buffer.from([1]))
+    assert.equal(await run('old-session'),32)
+    assert.equal(await run('login-failed'),33)
+    assert.equal(await run('old-session'),32)
+    assert.equal(await run('login'),34)
+    assert.equal(await run('new-session'),35)
+    assert.equal(await run('logout'),36)
+    assert.equal(existsSync(join(dir,'simulated-keychain')),false)
+  }
+  console.log('PASS failed or killed logout blocks stale credentials across processes until a successful new sign-in')
   const cert = join(dir, 'cert.pem')
   const file = join(dir, 'test-only.pem')
   execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-keyout',file,'-out',cert,

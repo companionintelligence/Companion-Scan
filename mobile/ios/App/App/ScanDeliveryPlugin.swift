@@ -16,6 +16,12 @@ private enum DeliverySlot {
          kSecAttrAccount as String: name]
     }
 
+    static func fence(_ name: String) -> FieldSessionFence? {
+        guard let index = sessionNames.firstIndex(of: name) else { return nil }
+        let marker = URL.applicationSupportDirectory.appendingPathComponent("ScanSignedOut-\(index)")
+        return FieldSessionFence(marker: marker)
+    }
+
     static func delete(_ name: String) -> Bool {
         let status = SecItemDelete(query(name) as CFDictionary)
         return status == errSecSuccess || status == errSecItemNotFound
@@ -42,6 +48,7 @@ private enum DeliverySlot {
     static func generation(create: Bool = false) throws -> UUID? {
         var loggedIn = false
         for name in sessionNames {
+            if fence(name)?.blocked == true { continue }
             var session = query(name)
             session[kSecAttrService as String] = "com.companionintelligence.scan.web"
             let status = SecItemCopyMatching(session as CFDictionary, nil)
@@ -153,17 +160,39 @@ final class FieldDispatch: @unchecked Sendable {
         return cleared
     }
 
-    /// Serialize credential mutations with the transport. No success callback
-    /// before the native task is stopped and its sealed packet made unusable.
-    func mutate(_ key: String, call: CAPPluginCall, perform: @escaping () -> Void) {
-        guard DeliverySlot.sessionNames.contains(key) else { perform(); return }
+    private func retire() -> Bool {
+        let cleared = finish(.terminal)
+        return DeliverySlot.delete("generation") && cleared
+    }
+
+    func cancel(_ call: CAPPluginCall) {
         queue.async {
-            let cleared = self.finish(.terminal)
-            guard DeliverySlot.delete("generation"), cleared else {
-                call.reject("Could not stop the pending transfer. Unlock and try again.")
-                return
+            if self.retire() { call.resolve() }
+            else { call.reject("Could not stop the pending transfer. Unlock and try again.") }
+        }
+    }
+
+    /// Read on the same queue as mutation, including first read after launch.
+    func read(_ key: String, call: CAPPluginCall, perform: @escaping () -> Void) {
+        guard let fence = DeliverySlot.fence(key) else { perform(); return }
+        queue.async {
+            if fence.blocked { call.resolve([:]) }
+            else { perform() }
+        }
+    }
+
+    func mutate(_ key: String, removing: Bool, call: CAPPluginCall, perform: @escaping () -> Bool) {
+        queue.async {
+            let success: Bool
+            if let fence = DeliverySlot.fence(key) {
+                success = removing
+                    ? fence.revoke(retire: self.retire, erase: perform)
+                    : fence.replace(retire: self.retire, write: perform)
+            } else {
+                success = perform()
             }
-            perform()
+            if success { call.resolve() }
+            else { call.reject("Credential change incomplete. Unlock and try again.") }
         }
     }
 
@@ -240,7 +269,7 @@ public class ScanDeliveryPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func cancelAll(_ call: CAPPluginCall) {
-        FieldDispatch.shared.mutate("companion-scan-shell-session", call: call) { call.resolve() }
+        FieldDispatch.shared.cancel(call)
     }
 
     @objc func cancelOne(_ call: CAPPluginCall) { FieldDispatch.shared.inspect(call, cancel: true) }

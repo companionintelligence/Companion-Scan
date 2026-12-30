@@ -35,6 +35,40 @@ struct PacketProcess {
             _exit(23)
         }
         let mode = CommandLine.arguments[1]
+        let fence = FieldSessionFence(marker: folder.appendingPathComponent("blocked"))
+        let login = folder.appendingPathComponent("simulated-keychain")
+        switch mode {
+        case "failed-logout", "killed-logout":
+            try Data("prior".utf8).write(to: login)
+            var attempted = false
+            let ok = fence.revoke(retire: { false }, erase: {
+                if mode == "killed-logout" { _exit(31) }
+                attempted = true
+                return false
+            })
+            _exit(!ok && attempted ? 30 : 100)
+        case "old-session":
+            let prior = try Data(contentsOf: login)
+            _exit(fence.blocked && prior == Data("prior".utf8) ? 32 : 100)
+        case "login-failed":
+            _exit(fence.replace(retire: { true }, write: { false }) ? 100 : 33)
+        case "login":
+            let ok = fence.replace(retire: { true }, write: {
+                do { try Data("replacement".utf8).write(to: login, options: .atomic); return true }
+                catch { return false }
+            })
+            _exit(ok ? 34 : 100)
+        case "new-session":
+            let replacement = try Data(contentsOf: login)
+            _exit(!fence.blocked && replacement == Data("replacement".utf8) ? 35 : 100)
+        case "logout":
+            let ok = fence.revoke(retire: { true }, erase: {
+                do { try FileManager.default.removeItem(at: login); return true }
+                catch { return false }
+            })
+            _exit(ok && !fence.blocked ? 36 : 100)
+        default: break
+        }
         let storage = FieldDeliveryStorage(file: file, loadKey: {
             if mode == "locked" { throw FieldDeliveryPacket.Failure.unavailable }
             return mode == "lost" ? nil : key

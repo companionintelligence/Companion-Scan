@@ -113,3 +113,39 @@ struct FieldDeliveryStorage {
         return nil
     }
 }
+
+/// A crash between signing out and erasing the Keychain must not turn the
+/// next cold launch into an automatic sign-in. Only a fixed byte is stored,
+/// never the account, server, token, grant, or scan. Reads fail closed.
+struct FieldSessionFence {
+    let marker: URL
+
+    var blocked: Bool {
+        do { _ = try Data(contentsOf: marker); return true }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return false }
+        catch { return true }
+    }
+
+    private func clear() -> Bool {
+        do { try FileManager.default.removeItem(at: marker); return true }
+        catch let error as CocoaError where error.code == .fileNoSuchFile { return true }
+        catch { return false }
+    }
+
+    func revoke(retire: () -> Bool, erase: () -> Bool) -> Bool {
+        // Persist the intent first. Even if the filesystem is unavailable,
+        // attempt BOTH native cancellation and Keychain removal.
+        do {
+            try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([1]).write(to: marker, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } catch { /* Independent Keychain deletion is still possible. */ }
+        let stopped = retire()
+        let removed = erase()
+        return stopped && removed && clear()
+    }
+
+    func replace(retire: () -> Bool, write: () -> Bool) -> Bool {
+        // Never clear a failed-logout marker on a failed or interrupted login.
+        retire() && write() && clear()
+    }
+}

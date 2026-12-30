@@ -57,20 +57,22 @@ public class ScanKeychainPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("A Keychain key is 1 to 128 letters, digits, '.', '_' or '-'.")
             return
         }
-        var item = query(key)
-        item[kSecReturnData as String] = true
-        item[kSecMatchLimit as String] = kSecMatchLimitOne
-        var found: AnyObject?
-        let status = SecItemCopyMatching(item as CFDictionary, &found)
-        if status == errSecItemNotFound {
-            call.resolve([:])
-            return
+        FieldDispatch.shared.read(key, call: call) { [self] in
+            var item = query(key)
+            item[kSecReturnData as String] = true
+            item[kSecMatchLimit as String] = kSecMatchLimitOne
+            var found: AnyObject?
+            let status = SecItemCopyMatching(item as CFDictionary, &found)
+            if status == errSecItemNotFound {
+                call.resolve([:])
+                return
+            }
+            guard status == errSecSuccess, let data = found as? Data, let value = String(data: data, encoding: .utf8) else {
+                call.reject("The Keychain could not be read (\(status)).")
+                return
+            }
+            call.resolve(["value": value])
         }
-        guard status == errSecSuccess, let data = found as? Data, let value = String(data: data, encoding: .utf8) else {
-            call.reject("The Keychain could not be read (\(status)).")
-            return
-        }
-        call.resolve(["value": value])
     }
 
     /// Keeps `value` under `key`, in place of what was there.
@@ -87,17 +89,13 @@ public class ScanKeychainPlugin: CAPPlugin, CAPBridgedPlugin {
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
-        FieldDispatch.shared.mutate(key, call: call) { [self] in
+        FieldDispatch.shared.mutate(key, removing: false, call: call) { [self] in
             var status = SecItemUpdate(query(key) as CFDictionary, attributes as CFDictionary)
             if status == errSecItemNotFound {
                 let item = query(key).merging(attributes) { _, new in new }
                 status = SecItemAdd(item as CFDictionary, nil)
             }
-            guard status == errSecSuccess else {
-                call.reject("The Keychain could not be written (\(status)).")
-                return
-            }
-            call.resolve()
+            return status == errSecSuccess
         }
     }
 
@@ -107,13 +105,9 @@ public class ScanKeychainPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("A Keychain key is 1 to 128 letters, digits, '.', '_' or '-'.")
             return
         }
-        FieldDispatch.shared.mutate(key, call: call) { [self] in
+        FieldDispatch.shared.mutate(key, removing: true, call: call) { [self] in
             let status = SecItemDelete(query(key) as CFDictionary)
-            guard status == errSecSuccess || status == errSecItemNotFound else {
-                call.reject("The Keychain could not be cleared (\(status)).")
-                return
-            }
-            call.resolve()
+            return status == errSecSuccess || status == errSecItemNotFound
         }
     }
 }
