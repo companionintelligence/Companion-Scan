@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import { ANCHORS_FEATURE, createWebXRAnchors } from '../ar/anchors.ts'
 import { guideRoomSession, type GuideARRoom } from './guide-ar-room.ts'
+import { proposalLayer } from './guide/proposalLayer.ts'
 import { guidePanel } from './guide-ar-panel.ts'
 
 export interface GuideARHost {
@@ -114,6 +115,8 @@ export async function startGuideAR(host: GuideARHost): Promise<void> {
   let ending = false
   let anchors: ReturnType<typeof createWebXRAnchors> = null
   let calibration: ReturnType<typeof guideRoomSession> | undefined
+  let layout: ReturnType<typeof proposalLayer> | undefined
+  let displayLayout = true
   let capturing = false
   const invalidateCapture = () => {
     if (!capturing) return
@@ -132,6 +135,7 @@ export async function startGuideAR(host: GuideARHost): Promise<void> {
     ending = true
     events.abort()
     renderer?.setAnimationLoop(null)
+    layout?.dispose()
     calibration?.dispose()
     anchors?.dispose()
     restore?.()
@@ -151,6 +155,7 @@ export async function startGuideAR(host: GuideARHost): Promise<void> {
   const exit = () => {
     if (ending) return
     ending = true
+    layout?.place(null)
     host.onStop()
     void session.end().then(finish, finish)
   }
@@ -192,6 +197,10 @@ export async function startGuideAR(host: GuideARHost): Promise<void> {
     if (room) {
       anchors = createWebXRAnchors(session)
       calibration = guideRoomSession(room, anchors)
+      if (room.proposal) {
+        layout = proposalLayer(scene, 'passthrough')
+        layout.replace(room.proposal)
+      }
     }
     restore = borrowGuide(host.actor, scene)
     let moving = !capture
@@ -208,6 +217,7 @@ export async function startGuideAR(host: GuideARHost): Promise<void> {
         exit()
         return
       }
+      layout?.place(null)
       calibration?.lost()
       candidate = null
       controls.reset()
@@ -255,6 +265,9 @@ export async function startGuideAR(host: GuideARHost): Promise<void> {
               calibration?.move()
               moving = true
               candidate = null
+              break
+            case 'layout':
+              if (calibration?.proposalTransform()) displayLayout = !displayLayout
               break
             case 'forget':
               void calibration?.forget()
@@ -306,7 +319,10 @@ export async function startGuideAR(host: GuideARHost): Promise<void> {
             : undefined
         let captureText: string | void = undefined
         if (capture && floor) {
-          if (floorY === undefined || (captureFloor !== undefined && Math.abs(floorY - captureFloor) > 0.08)) {
+          if (
+            floorY === undefined ||
+            (captureFloor !== undefined && Math.abs(floorY - captureFloor) > 0.08)
+          ) {
             reset()
             if (ending) return
             captureText = 'Waiting for floor tracking'
@@ -316,9 +332,15 @@ export async function startGuideAR(host: GuideARHost): Promise<void> {
             captureText = capture(frame, floor)
           }
         }
+        let layoutStatus: 'shown' | 'hidden' | undefined
         if (calibration) {
           anchors?.onFrame(frame, reference, time)
           const tracked = calibration.track(floorY)
+          if (layout) {
+            const registered = tracked ? calibration.proposalTransform() : null
+            layout.place(displayLayout ? registered : null)
+            if (registered) layoutStatus = displayLayout ? 'shown' : 'hidden'
+          }
           const feet = tracked && calibration.feet()
           host.actor.visible = !!feet
           if (feet) {
@@ -363,9 +385,12 @@ export async function startGuideAR(host: GuideARHost): Promise<void> {
               : 'Select to place at the ring'
             : 'Look down at open floor 1–5 m away'
           : 'Placed for this session · squeeze to recenter'
-        const hint = captureText || calibration?.hint() || (capture ? 'Looking for mapped surfaces…' : instruction)
+        const hint =
+          captureText || calibration?.hint() || (capture ? 'Looking for mapped surfaces…' : instruction)
         const estimated = projected && candidate ? 'Estimated floor. ' : ''
-        const status = calibration ? estimated + [calibration.detail(), host.status()].join(' ') : host.status()
+        const status = calibration
+          ? estimated + [calibration.detail(), host.status()].join(' ')
+          : host.status()
         controls.draw(
           pose.transform,
           rays,
@@ -375,6 +400,7 @@ export async function startGuideAR(host: GuideARHost): Promise<void> {
           calibration?.prompt(),
           calibration?.moveLabel(),
           calibration?.forgetLabel(),
+          layoutStatus,
         )
         if (host.actor.visible) host.update(time, previous ? Math.min(0.1, (time - previous) / 1000) : 0)
         previous = time

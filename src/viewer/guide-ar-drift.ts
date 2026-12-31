@@ -11,7 +11,9 @@ export function guideAnchorCheck(anchors: AnchorCapability, handle: AnchorHandle
   let baseline: Vec3[] | undefined
   let latest: number[] | undefined
   const relative = (p: Vec3) => ({ x: p.x - marks[0].x, y: 0, z: p.z - marks[0].z })
-  const agrees = (room: Vec3, spot: Vec3) => !!latest && gap(transformPoint(latest, relative(room)), spot) <= 0.12
+  const offsets = marks.map(relative)
+  const agrees = (room: Vec3, spot: Vec3) =>
+    !!latest && gap(transformPoint(latest, relative(room)), spot) <= 0.12
   function check(floor: number) {
     latest = undefined
     const pose = anchors.anchorPose(handle)
@@ -24,9 +26,15 @@ export function guideAnchorCheck(anchors: AnchorCapability, handle: AnchorHandle
     )
       return 'changed'
     const estimate = composeYUpTransform(pose.position, (2 * Math.atan2(y, w) * 180) / Math.PI)
-    const points = marks.map((m) => transformPoint(estimate, relative(m)))
-    const first = (baseline ??= points)
-    if (points.some((p, i) => gap(first[i], p) > 0.1)) return 'changed'
+    // Include the complete proposal envelope in the original baseline. Keep
+    // the offsets stable even during a long session or while the layer is hidden.
+    if (!baseline) {
+      baseline = offsets.map((p) => transformPoint(estimate, p))
+    } else {
+      for (let i = 0; i < offsets.length; i++) {
+        if (gap(baseline[i], transformPoint(estimate, offsets[i])) > 0.1) return 'changed'
+      }
+    }
     latest = estimate
     return 'tracked'
   }

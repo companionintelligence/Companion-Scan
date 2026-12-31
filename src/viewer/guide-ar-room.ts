@@ -13,6 +13,8 @@ import { invertAffine } from '../world/anchor-placement.ts'
 import { fitRigid2D, verifyFit } from '../world/frame-fit.ts'
 import { composeYUpTransform, transformPoint, twoPointHeadingDeg } from '../world/geo.ts'
 import type { Vec3 } from '../world/types.ts'
+import type { Proposal } from './guide/design.ts'
+import { footprint } from './guide/designFootprint.ts'
 import { guideAnchorCheck } from './guide-ar-drift.ts'
 
 type XZ = [number, number]
@@ -22,6 +24,10 @@ export interface GuideARRoom {
   marks: [XZ, XZ, XZ]
   labels: [string, string, string]
   position: XZ | null
+  /** A scoped snapshot in the same plan frame as the saved marks. */
+  proposal?: Proposal
+  ready?(): boolean
+  canStand?(position: XZ): boolean
   contains(position: XZ): boolean
   save(position: XZ): Promise<boolean>
   current(): boolean
@@ -119,11 +125,37 @@ export function guideRoomSession(
     (room.position !== null && (!validPoint(room.position) || !room.contains(room.position)))
   )
     throw new Error('Invalid room controls.')
-  const { scope } = room
+  const { scope, proposal } = room
+  const ready = () => room.ready?.() ?? true
+  // A small yaw error at the marks can become a large displacement at the farthest
+  // cabinet or panel. Check the full horizontal envelope against the device anchor.
+  const checkpoints = room.marks.map(metres)
+  if (proposal) {
+    if (!proposal.items.length || proposal.items.length > 24 || proposal.report.conflicts.length)
+      throw new Error('Invalid layout.')
+    for (const item of proposal.items) {
+      const { left, right, top, bottom } = footprint(item)
+      if (
+        !(left < right && top < bottom) ||
+        ![item.width, item.height, item.depth].every((n) => n >= 0.05 && n <= 6) ||
+        ![0, 90, 180, 270].includes(item.rotation) ||
+        (item.open && !(item.projection > 0 && item.projection <= 3))
+      )
+        throw new Error('Invalid furniture dimensions.')
+      for (const x of [left, right]) {
+        for (const z of [top, bottom]) {
+          const p: XZ = [x, z]
+          if (!validPoint(p) || !room.contains(p)) throw new Error('Invalid furniture footprint.')
+          checkpoints.push(metres(p))
+        }
+      }
+    }
+  }
   const marks = structuredClone(room.marks)
   const labels = [...room.labels] as GuideARRoom['labels']
   const samples: Vec3[] = []
   let position = room.position?.slice() as XZ | undefined
+  if (position && room.canStand && !room.canStand(position)) position = undefined
   let frame: Registration | null = null
   let diagnostic: ReturnType<typeof guideAnchorCheck> | undefined
   let handle: AnchorHandle | undefined
@@ -148,13 +180,19 @@ export function guideRoomSession(
     !disposed &&
     room.current() &&
     room.scope === scope &&
+    room.proposal === proposal &&
     room.marks.length === 3 &&
     marks.every(
       (p, i) => room.labels[i] === labels[i] && room.marks[i]?.[0] === p[0] && room.marks[i]?.[1] === p[1],
     )
-  const active = (id: number) => id === epoch && current()
+  const active = (id: number) => id === epoch && current() && ready()
+  function proposalTransform(): readonly number[] | null {
+    return proposal && current() && ready() && checked && frame ? frame.toXR : null
+  }
   function feet(): Vec3 | null {
-    return current() && checked && position && frame ? transformPoint(frame.toXR, metres(position)) : null
+    return current() && ready() && checked && position && frame
+      ? transformPoint(frame.toXR, metres(position))
+      : null
   }
 
   function reset(reason: string) {
@@ -224,7 +262,7 @@ export function guideRoomSession(
         return
       }
       handle = result.handle
-      diagnostic = guideAnchorCheck(anchors, handle, marks.map(metres))
+      diagnostic = guideAnchorCheck(anchors, handle, checkpoints)
       locating = true
       until = performance.now() + 2000
     } catch {
@@ -244,7 +282,11 @@ export function guideRoomSession(
     if (!uuid) return
     const list = store.list()
     if (list.some((e) => e.uuid === uuid)) return
-    if (active(id) && !matching() && store.save({ uuid, projectId, frameId, role, savedAtMs: Date.now() }).ok) {
+    if (
+      active(id) &&
+      !matching() &&
+      store.save({ uuid, projectId, frameId, role, savedAtMs: Date.now() }).ok
+    ) {
       hasEntries = true
       return
     }
@@ -266,7 +308,7 @@ export function guideRoomSession(
       return
     }
     handle = fresh
-    diagnostic = guideAnchorCheck(anchors, handle, marks.map(metres))
+    diagnostic = guideAnchorCheck(anchors, handle, checkpoints)
     locating = true
     until = performance.now() + 2000
   }
@@ -274,12 +316,22 @@ export function guideRoomSession(
   function agrees(fit: Registration) {
     // Check the actual guide position as well. A small heading disagreement
     // over nearby marks can become a large offset across the room.
-    const matches = (m: XZ) => diagnostic?.agrees(metres(m), transformPoint(fit.toXR, metres(m)))
-    return marks.every(matches) && (!position || matches(position))
+    const matches = (m: Vec3) => diagnostic?.agrees(m, transformPoint(fit.toXR, m))
+    return checkpoints.every(matches) && (!position || matches(metres(position)))
   }
 
+  let started = false
   function track(height: number | undefined) {
     if (!current()) return false
+    if (!ready()) {
+      if (started) reset('')
+      started = false
+      return false
+    }
+    if (!started) {
+      started = true
+      void restore()
+    }
     if (
       height === undefined ||
       !Number.isFinite(height) ||
@@ -311,14 +363,31 @@ export function guideRoomSession(
   }
 
   function prompt(): RoomPrompt | undefined {
-    if (confirming() || forgetting || restoring || floor === undefined || checked || locating || unconfirmed)
+    if (
+      !ready() ||
+      confirming() ||
+      forgetting ||
+      restoring ||
+      floor === undefined ||
+      checked ||
+      locating ||
+      unconfirmed
+    )
       return
     return { marks, index: samples.length }
   }
   function needsPoint() {
-    return !saving && !unconfirmed && !confirming() && !forgetting && (!!prompt() || (checked && moving))
+    return (
+      ready() &&
+      !saving &&
+      !unconfirmed &&
+      !confirming() &&
+      !forgetting &&
+      (!!prompt() || (checked && moving))
+    )
   }
   function hint() {
+    if (!ready()) return 'Checking saved design…'
     if (confirming()) return 'Forget this visit’s anchors?'
     if (forgetting) return 'Forgetting headset anchors…'
     if (unconfirmed) return 'Save not confirmed · exit AR'
@@ -336,6 +405,7 @@ export function guideRoomSession(
     return 'Guide in Memory · room points checked'
   }
   function detail() {
+    if (!ready()) return 'Waiting for Memory.'
     if (confirming() || forgetting)
       return 'Only on this headset. Memory keeps the model, floor points and guide spot.'
     if (message) return message
@@ -349,6 +419,10 @@ export function guideRoomSession(
     const next: XZ = [p.x, p.z]
     if (!validPoint(next) || !room.contains(next)) {
       message = 'Outside this room. Select another point.'
+      return
+    }
+    if (room.canStand && !room.canStand(next)) {
+      message = 'Select a spot clear of the proposed items.'
       return
     }
     if (diagnostic && !locating && !diagnostic.agrees(metres(next), spot)) {
@@ -413,7 +487,7 @@ export function guideRoomSession(
       confirmUntil = 0
       return
     }
-    if (!current() || saving || unconfirmed || forgetting) return
+    if (!current() || !ready() || saving || unconfirmed || forgetting) return
     if (!checked) {
       reset('Select the same three points in order.')
       return
@@ -421,8 +495,8 @@ export function guideRoomSession(
     moving = !moving || !position
     message = ''
   }
-  void restore()
   return {
+    proposalTransform,
     current,
     track,
     feet,
@@ -435,7 +509,13 @@ export function guideRoomSession(
     forget,
     forgetLabel: () => (canForget() ? (confirming() ? 'Confirm' : 'Forget anchors') : undefined),
     moveLabel: () =>
-      confirming() ? 'Cancel' : !checked ? 'Restart points' : moving && position ? 'Cancel move' : 'Move guide',
+      confirming()
+        ? 'Cancel'
+        : !checked
+          ? 'Restart points'
+          : moving && position
+            ? 'Cancel move'
+            : 'Move guide',
     lost() {
       reset('Tracking changed. Mark the room again.')
     },

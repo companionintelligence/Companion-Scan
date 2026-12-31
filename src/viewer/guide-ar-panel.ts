@@ -2,7 +2,13 @@
 import * as THREE from 'three'
 import type { RoomPrompt } from './guide-ar-room.ts'
 import { paintGlass, paintKey } from '../ar/xr-panel-glass.ts'
-import { PANEL_PX, PANEL_SIZE_M, panelPlacement, rayPanelHit, type PanelPlacement } from '../ar/xr-panel-layout.ts'
+import {
+  PANEL_PX,
+  PANEL_SIZE_M,
+  panelPlacement,
+  rayPanelHit,
+  type PanelPlacement,
+} from '../ar/xr-panel-layout.ts'
 
 export const arKeys = [
   { action: 'talk', label: 'Talk / interrupt', x: 40, y: 310, w: 430, h: 108 },
@@ -18,7 +24,18 @@ export const anchorKeys = [
   { action: 'forget', label: 'Forget anchors', x: 310, y: 440, w: 295, h: 108 },
   { ...arKeys[3], x: 620, w: 220 },
 ] as const
-type Action = (typeof anchorKeys)[number]['action']
+const proposalRow = [
+  { ...arKeys[0], w: 340 },
+  { ...arKeys[1], x: 395, w: 172, label: 'Stop' },
+  { action: 'layout', label: 'Hide layout', x: 582, y: 310, w: 258, h: 108 },
+] as const
+const layoutKeys = [...proposalRow, arKeys[2], arKeys[3]]
+const layoutAnchorKeys = [...proposalRow, anchorKeys[2], anchorKeys[3], anchorKeys[4]]
+type Action = (typeof layoutAnchorKeys)[number]['action']
+function keys(canForget: boolean, layout: boolean) {
+  if (layout) return canForget ? layoutAnchorKeys : layoutKeys
+  return canForget ? anchorKeys : arKeys
+}
 
 // Set the panel beside the guide. A fixed card lets a controller or a hand
 // target a button without a head-locked UI following every small movement.
@@ -30,16 +47,19 @@ export function guidePanelPlacement(viewer: XRRigidTransform): PanelPlacement {
   return panel
 }
 
-export function guidePanelHit(ray: XRRigidTransform, card: PanelPlacement, canForget = false) {
+export function guidePanelHit(
+  ray: XRRigidTransform,
+  card: PanelPlacement,
+  canForget = false,
+  layout = false,
+) {
   const matrix = ray.matrix
   const direction = { x: -matrix[8], y: -matrix[9], z: -matrix[10] }
   const hit = rayPanelHit(ray.position, direction, card)
   if (!hit) return null
   const x = hit.u * PANEL_PX.width
   const y = hit.v * PANEL_PX.height
-  const key = (canForget ? anchorKeys : arKeys).find(
-    (k) => x >= k.x && x <= k.x + k.w && y >= k.y && y <= k.y + k.h,
-  )
+  const key = keys(canForget, layout).find((k) => x >= k.x && x <= k.x + k.w && y >= k.y && y <= k.y + k.h)
   return { action: key?.action, direction, distance: hit.distance }
 }
 
@@ -93,9 +113,10 @@ export function guidePanel(scene: THREE.Scene, capture = false) {
   let placement: PanelPlacement | undefined
   let last = ''
   let canForget = false
+  let hasLayout = false
   function hit(ray: XRRigidTransform) {
     if (!placement) return null
-    const target = guidePanelHit(ray, placement, canForget)
+    const target = guidePanelHit(ray, placement, canForget, hasLayout)
     if (capture && target?.action !== 'exit') return null
     return target
   }
@@ -114,8 +135,10 @@ export function guidePanel(scene: THREE.Scene, capture = false) {
       prompt?: RoomPrompt,
       moveLabel?: string,
       forgetLabel?: string,
+      layout?: 'shown' | 'hidden',
     ) {
       canForget = !!forgetLabel
+      hasLayout = !!layout
       if (!placement || card.position.distanceTo(viewer.position) > 1.75) {
         placement = guidePanelPlacement(viewer)
         card.position.copy(placement.position)
@@ -132,7 +155,7 @@ export function guidePanel(scene: THREE.Scene, capture = false) {
         hover = target.action
         if (hover) break
       }
-      const key = JSON.stringify([hint, status, moving, hover, prompt?.index, moveLabel, forgetLabel])
+      const key = JSON.stringify([hint, status, moving, hover, prompt?.index, moveLabel, forgetLabel, layout])
       if (key === last) return
       last = key
       paintGlass(ctx, 295)
@@ -142,7 +165,11 @@ export function guidePanel(scene: THREE.Scene, capture = false) {
       ctx.textBaseline = 'middle'
       ctx.fillStyle = '#79edd6'
       ctx.font = '700 38px sans-serif'
-      ctx.fillText(capture ? 'Scan  /  Map the room' : 'Scan  /  Room guide', 40, 60)
+      ctx.fillText(
+        capture ? 'Scan  /  Map the room' : layout ? 'What if  /  Proposed layout' : 'Scan  /  Room guide',
+        40,
+        60,
+      )
       ctx.fillStyle = 'white'
       ctx.font = '600 34px sans-serif'
       ctx.fillText(hint, 40, 121, textWidth)
@@ -163,7 +190,7 @@ export function guidePanel(scene: THREE.Scene, capture = false) {
         line += (line ? ' ' : '') + word
       }
       if (line) ctx.fillText(line, 40, y, textWidth)
-      for (const button of canForget ? anchorKeys : arKeys) {
+      for (const button of keys(canForget, hasLayout)) {
         if (capture && button.action !== 'exit') continue
         const primary = button.action === (capture ? 'exit' : moving ? 'move' : 'talk')
         paintKey(ctx, button, hover === button.action, { primary })
@@ -175,7 +202,9 @@ export function guidePanel(scene: THREE.Scene, capture = false) {
             ? forgetLabel
             : button.action === 'move' && moveLabel
               ? moveLabel
-              : button.label,
+              : button.action === 'layout' && layout === 'hidden'
+                ? 'Show layout'
+                : button.label,
           button.x + button.w / 2,
           button.y + button.h / 2,
           button.w - 12,

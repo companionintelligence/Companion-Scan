@@ -1,3 +1,4 @@
+import { proposalLayer } from './proposalLayer.ts'
 import type { Proposal } from './design.ts'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -32,63 +33,19 @@ export function stage(canvas: HTMLCanvasElement, root: THREE.Group) {
     camera.updateProjectionMatrix()
   })
   resize.observe(canvas)
-  const clear = (group = geometry) => {
-    group.traverse((node) => {
+  const clear = () => {
+    geometry.traverse((node) => {
       if (node instanceof THREE.Line || node instanceof THREE.Mesh || node instanceof THREE.LineSegments) {
         node.geometry.dispose()
         for (const m of [node.material].flat()) m.dispose()
       }
     })
-    group.clear()
+    geometry.clear()
   }
-  // This group belongs only to the editor camera, never an XR tracking
-  // space, the saved room, evidence geometry or exports.
-  const proposals = new THREE.Group()
-  scene.add(proposals)
+  const proposals = proposalLayer(scene, 'editor')
   function propose(snapshot?: Proposal) {
-    clear(proposals)
-    if (!snapshot) return
-    for (const item of snapshot.items) {
-      const group = new THREE.Group()
-      group.position.set(item.x - centre.x, 0, item.z - centre.z)
-      group.rotation.y = (item.rotation * Math.PI) / 180
-      const color = snapshot.report.conflicts.includes(item.id)
-        ? 0xff7547
-        : item.id === snapshot.focus
-          ? 0x70fbd5
-          : 0x69b4ff
-      function block(w: number, h: number, d: number, y: number, z: number, tint: number) {
-        const shape = new THREE.BoxGeometry(w, h, d)
-        const surface = new THREE.Mesh(
-          shape,
-          new THREE.MeshStandardMaterial({
-            color: tint,
-            transparent: true,
-            opacity: 0.64,
-            depthWrite: false,
-          }),
-        )
-        const outline = new THREE.LineSegments(
-          new THREE.EdgesGeometry(shape),
-          new THREE.LineBasicMaterial({ color: tint }),
-        )
-        surface.position.set(0, y, z)
-        surface.add(outline)
-        group.add(surface)
-      }
-      block(item.width, item.height, item.depth, item.height / 2, 0, color)
-      block(item.width * 0.7, 0.016, 0.024, item.height + 0.01, item.depth * 0.4, 0xffffff)
-      if (item.open)
-        block(
-          item.width,
-          0.05,
-          item.projection,
-          Math.min(0.21, item.height / 2),
-          (item.depth + item.projection) / 2,
-          0xffdb9d,
-        )
-      proposals.add(group)
-    }
+    proposals.replace(snapshot)
+    if (snapshot) proposals.place(new THREE.Matrix4().makeTranslation(-centre.x, 0, -centre.z).elements)
   }
   let span = 4
   const centre = new THREE.Vector3()
@@ -267,7 +224,7 @@ export function stage(canvas: HTMLCanvasElement, root: THREE.Group) {
     },
     dispose() {
       clearPins()
-      clear(proposals)
+      proposals.dispose()
       resize.disconnect()
       orbit.dispose()
       clear()
