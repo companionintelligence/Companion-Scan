@@ -29,7 +29,7 @@ import { mountRescanGuide } from './ui/fp/rescan-guide.ts'
 import './ui/fp/rescan-guide.css'
 import './ui/fp/wrist.css'
 import './ui/fp/finish-preview.css'
-import { drawFinishPreview } from './ui/fp/finish-preview.ts'
+import { drawFinishPreview, finishMap, showFinishMap } from './ui/fp/finish-preview.ts'
 import { keepRequestedShot } from './agents/scene-shot.ts'
 import { mountSceneCompanion } from './agents/scene-companion.ts'
 import { walkReview, type CaptureDiagnostic } from './agents/scene-client.ts'
@@ -142,7 +142,7 @@ import { finishAfterPhotos } from './capture/photo-finish.ts'
 import { finishTitle, openFinishSheet, type FinishAnswer, type FinishSheet } from './ui/fp/finish-sheet.ts'
 import type { WalkKind } from './ui/fp/room-name.ts'
 import { destinationHold, openScansOnPhone, rowGoesLater, rowRefused, rowTooLarge } from './ui/fp/scans-on-phone.ts'
-import { fpFootprint, type FootprintRoom } from './ui/fp/footprint.ts'
+import type { FootprintRoom } from './ui/fp/footprint.ts'
 import { SETTINGS_COPY } from './ui/fp/settings-copy.ts'
 import { downloadFile, installDownloadLinks } from './ui/fp/download-file.ts'
 import { cantReach } from './ui/fp/share-copy.ts'
@@ -3225,8 +3225,8 @@ async function main() {
         },
       } : undefined,
       drawHero: (into) => {
-        const map = fpFootprint(document, walkFootprintRoom(), { preset: 'hero', directionTrusted: probeRuntimeLabel(provider, use8thWall) !== '8thwall' })
-        into.append(map)
+        const map = finishMap(document, walkFootprintRoom(), { preset: 'hero', directionTrusted: probeRuntimeLabel(provider, use8thWall) !== '8thwall' })
+        showFinishMap(document, into, map)
         if (walkKind === 'object' || readOnlyScanner || assessment.pathOnly) return
         const epoch = scanFrameEpochs.currentEpoch
         // Snapshot once before export. A preview must never prevent a save on a low-memory handset.
@@ -3236,9 +3236,7 @@ async function main() {
             features: pointCloud.previewPositions(epoch), depth: lidarCloud.previewPositions(epoch),
           })
         } catch {
-          map.hidden = false
-          into.replaceChildren(map)
-          into.classList.remove('has-local-preview')
+          showFinishMap(document, into, map)
         }
       },
       from: () => cameraHud?.panel.getBoundingClientRect() ?? null,

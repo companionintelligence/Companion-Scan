@@ -114,6 +114,8 @@ export interface FootprintOptions {
   directionTrusted?: boolean
   /** Looked at closer (./plan-zoom.ts). Names, dots and lines keep their size and what is in view is named. */
   view?: PlanView
+  /** The room turned this many degrees clockwise and fitted again. Names stay upright. */
+  turn?: number
   /** The screen-reader name, instead of the drawing's own. */
   alt?: string
   measure?: MeasureText
@@ -202,6 +204,8 @@ function svgText(doc: Document, attrs: Record<string, string | number | null | u
 
 interface Box { x: number, y: number, w: number, h: number }
 interface Obstacle extends Box { id: string }
+
+interface Point { x: number, y: number }
 
 const overlaps = (a: Box, b: Box): boolean => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
 const inside = (box: Box, bounds: Box): boolean =>
@@ -471,7 +475,7 @@ const COMPASS_DOWN = 44
 const COMPASS_IN = 30
 
 /** The drawing's size and tile size (the kit's `sizeOf`). */
-function sizeOf(o: Resolved, cols: number, rows: number, measure: MeasureText): { W: number, H: number, t: number } {
+function sizeOf(o: Pick<Resolved, 'w' | 'h' | 'tile' | 'pad' | 'scale' | 'scaleAt' | 'compass' | 'fit' | 'intTile'>, cols: number, rows: number, measure: MeasureText): { W: number, H: number, t: number } {
   let W = o.w ?? 0
   let H = o.h ?? 0
   if (o.tile) {
@@ -505,10 +509,16 @@ export function drawFootprint(doc: Document, input: FootprintRoom, options: Foot
   const o = resolve(options)
   const measure = options.measure ?? manropeMeasure(doc)
   const room = o.fit ? cropAround(input, o.fit[1]) : input
-  const { W, H, t: whole } = sizeOf(o, room.cols, room.rows, measure)
+  // Turned, the room takes the width and height its corners reach. A tile of whole pixels would make it jump as it turns.
+  const turn = options.turn ?? 0
+  const across = Math.abs(Math.cos(turn * Math.PI / 180))
+  const along = Math.abs(Math.sin(turn * Math.PI / 180))
+  const cols = turn ? room.cols * across + room.rows * along : room.cols
+  const rows = turn ? room.cols * along + room.rows * across : room.rows
+  const { W, H, t: whole } = sizeOf(turn ? { ...o, intTile: false } : o, cols, rows, measure)
   let t = whole
-  const rw = room.cols * t
-  const rh = room.rows * t
+  const rw = cols * t
+  const rh = rows * t
   const reserveB = o.scale && o.scaleAt === 'bottom' ? 20 : 0
   let ox = o.align === 'left' ? o.pad : (W - rw) / 2
   if (o.scale && o.scaleAt === 'right' && o.align !== 'left') {
@@ -545,7 +555,11 @@ export function drawFootprint(doc: Document, input: FootprintRoom, options: Foot
   else if (live) gap = gapDirection(room).dir
   const info: FootprintInfo = { share, gap, things: 0, names: [], label: '', wallMid: null, tile: t }
 
-  if (t > 0) drawRoom(doc, svg, room, o, { W, H, t, ox, oy, zoomed: view.scale > 1 }, info, measure)
+  if (t > 0) {
+    drawRoom(doc, svg, room, o, {
+      W, H, t, ox: ox + (cols - room.cols) * t / 2, oy: oy + (rows - room.rows) * t / 2, zoomed: view.scale > 1, turn, foot: oy + rows * t,
+    }, info, measure)
+  }
   if (o.compass !== undefined) drawCompass(doc, svg, W, o.pad, o.compass, o.compassStart ? FOOTPRINT_START : FOOTPRINT_NORTH, view.scale > 1)
 
   let label = options.alt
@@ -566,11 +580,23 @@ function drawRoom(
   svg: Element,
   room: FootprintRoom,
   o: Resolved,
-  at: { W: number, H: number, t: number, ox: number, oy: number, zoomed: boolean },
+  /** `ox`, `oy`: the room's corner before its turn about its own middle. `foot`: how far down it reaches once turned. */
+  at: { W: number, H: number, t: number, ox: number, oy: number, zoomed: boolean, turn: number, foot: number },
   info: FootprintInfo,
   measure: MeasureText,
 ): void {
-  const { W, H, t, ox, oy, zoomed } = at
+  const { W, H, t, ox, oy, zoomed, turn, foot } = at
+  const midX = ox + room.cols * t / 2
+  const midY = oy + room.rows * t / 2
+  // What lies on the floor turns as one. Dots, names, the arrow and the bar are drawn upright where the turn puts them.
+  const floor = turn ? svgEl(doc, 'g', { class: 'fp-turned', transform: `rotate(${r2(turn)} ${r2(midX)} ${r2(midY)})` }, svg) : svg
+  const cos = Math.cos(turn * Math.PI / 180)
+  const sin = Math.sin(turn * Math.PI / 180)
+  const spot = (x: number, y: number): Point => {
+    const px = ox + x * t
+    const py = oy + y * t
+    return turn ? { x: midX + (px - midX) * cos - (py - midY) * sin, y: midY + (px - midX) * sin + (py - midY) * cos } : { x: px, y: py }
+  }
   const tileAt = (x: number, y: number): TileState | null => {
     const c = Math.floor(x)
     const r = Math.floor(y)
@@ -578,7 +604,7 @@ function drawRoom(
   }
   const live = o.state === 'live' || o.state === 'paused'
 
-  const tiles = svgEl(doc, 'g', { class: 'fp-tiles', opacity: o.tileOpacity < 1 ? o.tileOpacity : null }, svg)
+  const tiles = svgEl(doc, 'g', { class: 'fp-tiles', opacity: o.tileOpacity < 1 ? o.tileOpacity : null }, floor)
   if (room.outline && !o.walls) drawMap(doc, tiles, room, ox, oy, t)
   else drawTiles(doc, tiles, room, ox, oy, t)
   if (room.guidePoint && o.state !== 'paused' && tileAt(...room.guidePoint)) {
@@ -586,7 +612,7 @@ function drawRoom(
     svgEl(doc, 'circle', {
       class: 'fp-guide-tile', cx: r2(ox+x*t), cy: r2(oy+y*t), r: r2(Math.max(4, t*.47)),
       fill: 'none', stroke: '#ffcf74', 'stroke-width': 2.5,
-    }, svg)
+    }, floor)
   }
 
   const you = room.you
@@ -598,7 +624,7 @@ function drawRoom(
   // You see a 60 degree wedge at 30%, under the path and the dots, clipped to the room's floor.
   if (showYou) {
     const clipId = uid('fp-clip')
-    const defs = svgEl(doc, 'defs', {}, svg)
+    const defs = svgEl(doc, 'defs', {}, floor)
     const clip = svgEl(doc, 'clipPath', { id: clipId }, defs)
     svgEl(doc, 'rect', { x: ox, y: oy, width: room.cols * t, height: room.rows * t }, clip)
     const ex = ox + you!.x * t
@@ -611,7 +637,7 @@ function drawRoom(
       d: `M${r2(ex)} ${r2(ey)} L${r2(ex + rad * Math.cos(a1))} ${r2(ey + rad * Math.sin(a1))} A${r2(rad)} ${r2(rad)} 0 0 1 ${r2(ex + rad * Math.cos(a2))} ${r2(ey + rad * Math.sin(a2))} Z`,
       class: 'fp-wedge',
       'clip-path': `url(#${clipId})`,
-    }, svg)
+    }, floor)
   }
 
   // The path you walked: a 2 px trail on a Night casing, so it reads on the tiles.
@@ -619,8 +645,8 @@ function drawRoom(
   if (o.path && path.length > 1) {
     const d = path.map((p, i) => `${i ? 'L' : 'M'}${r2(ox + p[0] * t)} ${r2(oy + p[1] * t)}`).join(' ')
     const dim = o.state === 'paused' ? 0.5 : null
-    svgEl(doc, 'path', { d, class: 'fp-casing', 'stroke-width': lw + 2.5, opacity: dim }, svg)
-    svgEl(doc, 'path', { d, class: 'fp-trail', 'stroke-width': lw, opacity: dim }, svg)
+    svgEl(doc, 'path', { d, class: 'fp-casing', 'stroke-width': lw + 2.5, opacity: dim }, floor)
+    svgEl(doc, 'path', { d, class: 'fp-trail', 'stroke-width': lw, opacity: dim }, floor)
   }
 
   // Things: dots only where the floor has been seen on a live walk, all of them otherwise.
@@ -631,8 +657,7 @@ function drawRoom(
       if (o.only && !o.only.includes(th.id)) continue
       if (o.dotMin && (th.size || 0) < o.dotMin) continue
       if (live && tileAt(th.x, th.y) !== 'seen') continue
-      const cx = ox + th.x * t
-      const cy = oy + th.y * t
+      const { x: cx, y: cy } = spot(th.x, th.y)
       const rr = drawDot(doc, dg, cx, cy, t)
       obstacles.push({ x: cx - rr - 1, y: cy - rr - 1, w: 2 * rr + 2, h: 2 * rr + 2, id: th.id })
       shown.push(th)
@@ -642,16 +667,15 @@ function drawRoom(
 
   // You: a sage arrow with a Night outline.
   if (showYou) {
-    const ax = ox + you!.x * t
-    const ay = oy + you!.y * t
+    const { x: ax, y: ay } = spot(you!.x, you!.y)
     const deg = o.heading !== undefined ? o.heading : (Math.atan2(you!.heading[1], you!.heading[0]) * 180) / Math.PI + 90
     const s = Math.max(13, Math.min(22, t * 0.9)) / 14
-    const yg = svgEl(doc, 'g', { transform: `translate(${r2(ax)} ${r2(ay)}) rotate(${r2(deg)}) scale(${r2(s)})` }, svg)
+    const yg = svgEl(doc, 'g', { transform: `translate(${r2(ax)} ${r2(ay)}) rotate(${r2(deg + turn)}) scale(${r2(s)})` }, svg)
     svgEl(doc, 'path', { d: 'M0 -8 L6 6 L0 3 L-6 6 Z', class: 'fp-you', 'stroke-width': 3 / s, 'paint-order': 'stroke' }, yg)
     obstacles.push({ x: ax - 10 * s, y: ay - 10 * s, w: 20 * s, h: 20 * s, id: '_you' })
   }
 
-  if (o.walls) info.wallMid = drawWalls(doc, svg, room, ox, oy, t, o.wallTap)
+  if (o.walls) info.wallMid = drawWalls(doc, floor, room, ox, oy, t, o.wallTap)
 
   // The 1 m bar.
   const bounds = { x: 3, y: 3, w: W - 6, h: H - 6 }
@@ -668,7 +692,7 @@ function drawRoom(
       if (W < 160) sx = ox + room.cols * t - L - lw2
     } else {
       sx = W - o.pad - L - lw2
-      sy = oy + room.rows * t - 7
+      sy = foot - 7
     }
     const sg = svgEl(doc, 'g', { class: 'fp-scale-bar' }, svg)
     // Zoomed in, the tiles run under the bar, so it keeps to the corner on a plate.
@@ -691,14 +715,13 @@ function drawRoom(
   // Names: up to 8, biggest and surest first, never overlapping.
   if (o.names !== false && shown.length) {
     // Zoomed in, the names go to the things in view.
-    const inView = zoomed ? shown.filter((th) => inside({ x: ox + th.x * t, y: oy + th.y * t, w: 0, h: 0 }, bounds)) : shown
+    const inView = zoomed ? shown.filter((th) => inside({ ...spot(th.x, th.y), w: 0, h: 0 }, bounds)) : shown
     const want = namedThings(inView, o.names)
     const labelBounds = o.labelRoom ? { x: 0, y: 0, w: W, h: H } : bounds
     const placed = placeLabels(doc, svg, want.map((th) => ({
       id: th.id,
       text: o.nameCase === 'title' ? th.name : (th.ar ?? th.name.toLowerCase()),
-      x: ox + th.x * t,
-      y: oy + th.y * t,
+      ...spot(th.x, th.y),
     })), obstacles, labelBounds, 13, dotSize(t) / 2 + 5, measure)
     info.names = placed.map((p) => p.text)
   }
@@ -715,7 +738,7 @@ function drawRoom(
     svgEl(doc, 'rect', {
       x: r2(ox - 2.5), y: r2(oy - 2.5), width: r2(room.cols * t + 5), height: r2(room.rows * t + 5), rx: 3,
       class: 'fp-dash', 'stroke-width': t < 6 ? 1 : 1.5, 'stroke-dasharray': t < 6 ? '3 2' : '5 4',
-    }, svg)
+    }, floor)
   }
 }
 

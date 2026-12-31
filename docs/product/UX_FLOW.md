@@ -6,8 +6,10 @@ Use the [current controls](UI_MANUAL.md#current-controls) and [screen tour](../i
 
 1. **Choose a space.** Open Home, check which Place is selected and look under Settings for the server. A paired phone can open Account without signing out. [Pairing](../../tests/mock-pair-entry.spec.ts)
 2. **Start with a room.** For a repeat visit, choose the same floor marks. Open the map to see what is missing. Ask Companion can point back to a tag when you request it. [Coverage](../../tests/mock-native-ar.spec.ts) · [Live questions](../../tests/mock-companion-rehearsal.spec.ts)
-3. **Check the result.** Finish, confirm the destination, then look for the saved room or a local copy awaiting retry. [Finish](../../tests/mock-footprint-finish.spec.ts)
+3. **Check the result.** Finish, confirm the destination, then look for the saved room or a local copy awaiting retry. [Finish](../../tests/mock-footprint-finish.spec.ts) One finger turns the 3D preview and the map, while the scan saves too. **Turn** does it without a drag. [Turning](../../tests/mock-finish-turn.spec.ts)
 4. **Open the editor.** Select a room and ask about a specific thing. Check the cited evidence and match before making an edit. [Saved scenes](../../tests/mock-scene-companion.spec.ts)
+
+On a tablet a pop-up is a card in the middle of the screen, and a page keeps to one column. On a phone a pop-up stays at the foot of the screen. [Tablets](../../tests/mock-tablet-dialogs.spec.ts)
 
 If a count will guide a decision, [compare live sightings](../operations/SCENE_COMPANION.md#compare-live-counts) and inspect the flagged matches. For saved walks, [check photos](../testing/ASK_SPATIAL_REHEARSAL.md#verify-an-answer-and-edit-the-saved-scene) before acting on a label. An external reader can [practice a handoff](../operations/AGENT_MCP.md#rehearse-an-inventory-handoff) without changing the Place. [Practice tests](../../tests/unit/server/agent_mcp_server.test.ts)
 
