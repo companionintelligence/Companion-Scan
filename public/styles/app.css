@@ -3410,6 +3410,9 @@ html:has(:where(.page-agents)), .page-agents { background: var(--background); co
 .page-agents .place { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel-2); }
 .page-agents .place input { width: 16px; height: 16px; accent-color: var(--aqua); }
 .page-agents .place .meta { color: var(--muted); font-size: 12px; margin-left: auto; }
+.page-agents #grant-panel { display: grid; gap: 12px; justify-items: start; }
+.page-agents summary { cursor: pointer; color: var(--mint); font-size: 13px; }
+.page-agents details[open] > :not(summary) { margin-top: 10px; }
 .page-agents .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 .page-agents .tabs button { border: 1px solid var(--line); background: var(--panel-2); color: var(--paper); border-radius: 999px; padding: 6px 14px; cursor: pointer; font-weight: 600; font-size: 13px; }
 .page-agents .tabs button[aria-selected="true"] { background: rgba(114,221,212,0.16); border-color: rgba(114,221,212,0.55); color: var(--mint); }
@@ -5090,7 +5093,7 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
 .page-agents #grant-panel .row { display:flex; flex-wrap:wrap; align-items:end; gap:12px; }
 .page-agents #grant-list .row { padding:10px 0; border-bottom:1px solid var(--line); font-size:13px; align-items:center; }
 .page-agents #grant-panel summary { cursor:pointer; }
-.page-agents #grant-result { color:#ffd25e; font-weight:600; }
+.page-agents #grant-result { font-weight:600; }
 
 .page-scan .fp-welcome-connect .fp-btn.is-secondary + .fp-btn.is-secondary,
 .page-scan .fp-set-account .fp-btn + .fp-btn.is-secondary { margin-top: 8px; }

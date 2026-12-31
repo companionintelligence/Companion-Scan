@@ -19,7 +19,7 @@ export const MEMORY_KEEP_COPY = {
   row: 'Keep your Memory up to date',
   turnOn: 'Turn on',
   notNow: 'Not now',
-  goes: 'It gets the rooms, things, notes, 3D model, address and place on the map.',
+  goes: 'It gets the rooms, floor plan, things, notes, 3D model, address and place on the map.',
   off: 'Your Memory gets no more scans. It keeps the ones it has.',
 } as const
 

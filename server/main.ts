@@ -132,7 +132,7 @@ import {
   worldJobTarget,
   WorldJobPump,
 } from './world/world_job_pump.ts'
-import { KEEP_VERSION, noteSent, scansDue } from './memory_keep.ts'
+import { KEEP_VERSION, MADE_LATER, noteSent, scansDue } from './memory_keep.ts'
 import { stampJobOutcome } from './world/job_outcome.ts'
 import { publishSpace, spaceSnapshot } from './space_publish.ts'
 import { attachmentDisposition, scanDownloadName } from './download_name.ts'
@@ -10927,8 +10927,14 @@ async function keepMemory(slug: string): Promise<number> {
   if (!before?.memoryKeep) return 0
   const sidecars = new Map<string, Record<string, unknown> | null>()
   const owners = new Map<string, Record<string, unknown> | null | 'unknown'>()
+  const made = new Map<string, string[]>()
   for (const { filename } of before.scans) {
     sidecars.set(filename, await readScanSidecar(filename))
+    const files = await Promise.all(MADE_LATER.map(async (suffix) => {
+      const stat = await fs.stat(`${SCANS_DIR}/${filename.replace(/\.glb$/i, '')}${suffix}`).catch(() => null)
+      return stat ? [`${suffix} ${stat.size} ${Math.floor(stat.mtimeMs)}`] : []
+    }))
+    made.set(filename, files.flat())
     if (SESSION_GUARD_ON) owners.set(filename, await scanOwnershipRecord(filename).catch(() => 'unknown' as const))
   }
   // An upload's own job is filed under `default`, whichever Place the scan is in (enqueueOptimizeScanJob).
@@ -10940,6 +10946,7 @@ async function keepMemory(slug: string): Promise<number> {
       going: (scan) => !sidecars.has(scan.filename) || scanIsBeingDeleted(scan.filename) ||
         (!!scan.sessionId && sessionIsBeingDeleted(scan.sessionId)),
       sidecar: (scan) => sidecars.get(scan.filename) ?? null,
+      made: (scan) => made.get(scan.filename) ?? [],
       owner: (scan) => owners.get(scan.filename) ?? null,
       lost: (job) => isLostWorldJob(job, worldJobPump),
       accounts: SESSION_GUARD_ON,

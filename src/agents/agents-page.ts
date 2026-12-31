@@ -1,5 +1,6 @@
 /**
- * The "Connect an AI agent" page (`/agents.html`): pick Places, pick an agent, copy its setup, test it.
+ * The "Connect an AI agent" page (`/agents.html`): choose the Place, choose the assistant and Connect, which
+ * makes its key and tests it, then copy the setup. The phone's Ask an AI goes the same way (src/ui/fp/ask-ai.ts).
  *
  * A user explicitly creates one expiring MCP-only grant per agent and Place.
  * The test asks `/api/mcp` itself (initialize, then describe_place for each Place), over the same Streamable HTTP
@@ -67,6 +68,10 @@ const revealButton = document.getElementById('reveal-snippet') as HTMLButtonElem
 const testButton = document.getElementById('test-connection') as HTMLButtonElement
 const testResult = document.getElementById('test-result')!
 const statusEl = document.getElementById('server-status')!
+const agentPart = document.getElementById('agent-part')!
+const setupPart = document.getElementById('setup-part')!
+const askPart = document.getElementById('ask-part')!
+let accessOff = false
 
 let places: PlaceRow[] = []
 const chosen = new Set<string>()
@@ -350,13 +355,15 @@ createButton.addEventListener('click', async () => {
     if (version === generation) {
       if (grant.member?.agentScope !== scope || !grant.token.startsWith('viewer-' + scope + '-') || !(Date.parse(grant.member.expiresAt) > Date.now())) throw new Error('Unexpected grant')
       issued = grant
-      grantMessage.textContent = setup.title + ' key ready. Copy it now. Expires ' + new Date(grant.member.expiresAt).toLocaleDateString() + '.'
+      grantMessage.textContent = setup.title + ' has a key. It ends ' + new Date(grant.member.expiresAt).toLocaleDateString() + '.'
     }
   } catch {
-    if (version === generation) grantMessage.textContent = 'Could not create a private key. Check the connection list before retrying.'
+    if (version === generation) grantMessage.textContent = 'Could not connect. Look at the connections under Options before trying again.'
   } finally {
     busy = false
     await refreshGrants()
+    // Connect tests the key at once: a person should not have to ask whether it worked.
+    if (version === generation) void testConnection()
   }
 })
 
@@ -483,6 +490,8 @@ function render(): void {
   snippetEl.style.whiteSpace = bridge ? 'pre-wrap' : ''
   snippetEl.style.overflowWrap = bridge ? 'anywhere' : ''
   notesEl.replaceChildren(...setup.notes.map((text) => Object.assign(document.createElement('li'), { textContent: text })))
+  // The setup holds the key, so there is none to show before Connect.
+  setupPart.hidden = accessOff || !key
   createButton.disabled = busy || !grantState?.enabled || !grantState.assigned || !!issued
   revealButton.disabled = !key
   revealButton.hidden = bridge
@@ -491,7 +500,7 @@ function render(): void {
   copyKeyButton.disabled = !key || !envKey
   copyButton.textContent = envKey ? 'Copy configuration' : 'Copy'
   copyButton.disabled = !key
-  testButton.hidden = bridge
+  testButton.hidden = bridge || !key
   testButton.disabled = bridge || !key
   renderPrivateKeysNote()
 }
@@ -506,7 +515,9 @@ const ACCESS_TEXT: Readonly<Record<AgentAccess, { tone: 'ok' | 'check' | 'proble
 function renderAccess(access: AgentAccess): void {
   const view = ACCESS_TEXT[access]
   // With nothing to connect to, the steps for a key would only be controls that do nothing.
-  for (const id of ['agent-heading', 'test-heading', 'ask-heading']) document.getElementById(id)!.closest('section')!.hidden = access === 'off'
+  accessOff = access === 'off'
+  agentPart.hidden = askPart.hidden = accessOff
+  setupPart.hidden = accessOff || !currentKey()
   statusEl.dataset['tone'] = view.tone
   const title = document.createElement('strong')
   title.textContent = view.title

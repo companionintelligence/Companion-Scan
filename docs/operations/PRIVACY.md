@@ -647,7 +647,7 @@ Optional, and only if the owner turns them on:
 - Companion Account sign-in with the Companion Portal. The phone and desktop apps also offer the Portal's own code sign-in,
   which the person starts, whatever the server is set to; the app then calls the Portal itself (the Companion Portal row of
   section 10).
-- Pushing a finished scan to Companion Memory (`server/memory_push.ts`). It sends the GLB (its LiDAR depth points too, when the scan kept them), a splat, the detected objects and
+- Pushing a finished scan to Companion Memory (`server/memory_push.ts`). It sends the GLB (its LiDAR depth points too, when the scan kept them), a splat, the floor plan with its room outlines and sizes, the detected objects and
   their positions, the scan name and ids, the capture time, the GPS position with its accuracy and compass heading, the street
   address and display address, and the Place's georeference, with each object's description and facts. It also sends the
   scan's notes, each object's notes and typed fields, and where the scan stands on the map now (its position, its height when

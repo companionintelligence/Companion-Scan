@@ -15,7 +15,7 @@ const world = (fields: Partial<WorldProject> = {}) => ({
   scans: [scan('a'), scan('b')], jobs: [], editPatches: [], memoryKeep: { by: null, at: '', sent: {} }, ...fields,
 }) as unknown as WorldProject
 const facts = (fields: Partial<KeepFacts> = {}): KeepFacts => ({
-  elsewhere: [], sidecar: () => null, owner: () => null, going: () => false, lost: () => false, accounts: false, allowed: () => true, ...fields,
+  elsewhere: [], sidecar: () => null, made: () => [], owner: () => null, going: () => false, lost: () => false, accounts: false, allowed: () => true, ...fields,
 })
 const ids = (w: WorldProject, f = facts()) => scansDue(w, f).map((due) => due.scan.scanId)
 
@@ -51,6 +51,8 @@ test('a version is sent once: an edit, a resave or another room makes a new one'
   assert.equal(noteSent(w, { ...pushed, artifacts: [{ type: 'memory-event', label: '' }] }), true)
   assert.deepEqual(ids(w), ['b'])
   assert.deepEqual(ids(w, facts({ sidecar: () => ({ replacements: 1 }) })), ['a', 'b'])
+  // A floor plan or a splat made after the push goes too.
+  assert.deepEqual(ids(w, facts({ made: (s) => (s.scanId === 'a' ? ['.floor-plan.json 10 1'] : []) })), ['a', 'b'])
   assert.notEqual(keepVersion(w, { ...scan('a'), areaId: 'kitchen' } as ScanManifest, null), due!.version)
 })
 

@@ -19,12 +19,18 @@ export const KEEP_VERSION = 'keepVersion'
 
 export type MemoryKeep = NonNullable<WorldProject['memoryKeep']>
 
-/** What names the version of a scan Memory would get now: its capture, what people changed, and the room it is in. */
-export function keepVersion(world: WorldProject, scan: ScanManifest, sidecar: Record<string, unknown> | null): string {
+/** The files a later job makes of a scan that a push sends too: its floor plan and its trained splat. */
+export const MADE_LATER = ['.floor-plan.json', '.splat.ply', '.compressed.ply', '.sog'] as const
+
+/**
+ * What names the version of a scan Memory would get now: its capture, what people changed, the room it is in, and what was
+ * made of it since (`made`, its MADE_LATER files), so a plan or a splat finished after the first push goes too.
+ */
+export function keepVersion(world: WorldProject, scan: ScanManifest, sidecar: Record<string, unknown> | null, made: readonly string[] = []): string {
   const count = sidecar?.['replacements']
   const replacements = typeof count === 'number' && Number.isInteger(count) && count > 0 ? count : 0
   const source = memorySourceId(scan.scanId, replacements, scanObjectEdits(world, scan).scanRevision)
-  return createHash('sha256').update(JSON.stringify([source, scan.areaId ?? null])).digest('hex').slice(0, 16)
+  return createHash('sha256').update(JSON.stringify([source, scan.areaId ?? null, made])).digest('hex').slice(0, 16)
 }
 
 /** The scan `job` works on. An `optimize-scan` names its file in the payload. */
@@ -36,6 +42,8 @@ export interface KeepFacts {
   /** Jobs filed under another world that may work on this Place's scans. */
   elsewhere: readonly WorldJob[]
   sidecar(scan: ScanManifest): Record<string, unknown> | null
+  /** The MADE_LATER files the scan has, each with what tells one making of it from the next. */
+  made(scan: ScanManifest): readonly string[]
   /** The record that names who made the scan, or 'unknown' when it can't be read. */
   owner(scan: ScanManifest): Record<string, unknown> | null | 'unknown'
   /** The scan or its walk is being deleted. */
@@ -59,7 +67,7 @@ export function scansDue(world: WorldProject, facts: KeepFacts): { scan: ScanMan
       const record = facts.owner(scan)
       if (record === 'unknown' || isAnotherAccounts(record, keep.by)) return []
     }
-    const version = keepVersion(world, scan, facts.sidecar(scan))
+    const version = keepVersion(world, scan, facts.sidecar(scan), facts.made(scan))
     return keep.sent[scan.scanId] === version ? [] : [{ scan, version }]
   })
 }

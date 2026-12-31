@@ -26,26 +26,36 @@
       <div class="server-status" id="server-status" role="status" data-tone="unknown"><strong>Checking this server…</strong></div>
 
       <section aria-labelledby="places-heading">
-        <h2 id="places-heading"><span class="step">1</span> Places the agent may read</h2>
+        <h2 id="places-heading"><span class="step">1</span> Choose the place</h2>
         <div class="places" id="places"><p class="hint">Loading Places…</p></div>
         <p class="hint" id="places-hint">Access includes current and future scans in the selected Place. Answers may go to the model provider your agent uses. Select a private Place that you are comfortable sharing.</p>
         <p id="place-preview" class="hint"></p>
         <div id="scan-preview"></div>
       </section>
 
-      <section aria-labelledby="agent-heading">
-        <h2 id="agent-heading"><span class="step">2</span> Your agent</h2>
-        <div class="tabs" role="tablist" id="client-tabs" aria-label="Agent"></div>
+      <section id="agent-part" aria-labelledby="agent-heading">
+        <h2 id="agent-heading"><span class="step">2</span> Choose your assistant</h2>
+        <div class="tabs" role="tablist" id="client-tabs" aria-label="Assistant"></div>
         <div id="grant-panel">
           <div class="row">
-            <label>Access <select id="grant-scope"><option value="facts">Facts and sightings</option><option value="spatial">Also share layout and 3D models</option></select></label>
-            <label>Expires in <select id="grant-days"><option value="1">1 day</option><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label>
-            <button type="button" class="btn" id="grant-create" disabled>Create private key</button>
+            <label>It can read <select id="grant-scope"><option value="facts">Facts and sightings</option><option value="spatial">Also share layout and 3D models</option></select></label>
+            <button type="button" class="btn" id="grant-create" disabled>Connect</button>
           </div>
-          <p class="hint" id="grant-hint">Each key is read-only. Photos and prices stay private. Spatial access also includes positions, room boundaries and 3D downloads.</p>
+          <p class="hint" id="grant-hint">It can only read. Photos and prices stay private. Layout also includes positions, room boundaries and 3D downloads.</p>
           <p id="grant-result" role="status"></p>
-          <details><summary>Manage existing connections</summary><div id="grant-list"></div></details>
+          <div id="test-result" role="status" aria-live="polite"></div>
+          <p class="hint" id="test-hint"></p>
+          <button type="button" class="btn secondary" id="test-connection" hidden disabled>Test again</button>
+          <details>
+            <summary>Options and connections</summary>
+            <label>Ends after <select id="grant-days"><option value="1">1 day</option><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label>
+            <div id="grant-list"></div>
+          </details>
         </div>
+      </section>
+
+      <section id="setup-part" aria-labelledby="setup-heading" hidden>
+        <h2 id="setup-heading"><span class="step">3</span> Set it up</h2>
         <p class="where" id="client-where"></p>
         <ol class="steps" id="client-steps"></ol>
         <div class="snippet">
@@ -60,22 +70,18 @@
         <ul class="notes" id="client-notes"></ul>
       </section>
 
-      <section aria-labelledby="test-heading">
-        <h2 id="test-heading"><span class="step">3</span> Check it works</h2>
-        <p class="hint" id="test-hint">Asks this server the way the agent will, with the key above.</p>
-        <div class="row"><button type="button" class="btn" id="test-connection" disabled>Test the connection</button></div>
-        <div id="test-result" role="status" aria-live="polite"></div>
-      </section>
-
-      <section aria-labelledby="ask-heading">
-        <h2 id="ask-heading">Then ask your agent</h2>
+      <section id="ask-part" aria-labelledby="ask-heading">
+        <h2 id="ask-heading">Then ask</h2>
         <ul class="questions" id="questions"></ul>
-        <ul class="notes">
-          <li>Scan distinguishes sightings from positioned objects. A repeat sighting can show the same object. Room dimensions and clearance are estimates.</li>
-          <li>Your agent may send answers to its model provider. Private keys exclude camera images and prices. A photo reference opens separately in Scan with your own access.</li>
-          <li id="private-keys-note">To accept only private keys, set <code>AGENT_MCP_PRIVATE=1</code> on the server and restart Scan.</li>
-          <li>Server endpoint <code id="endpoint"></code></li>
-        </ul>
+        <details>
+          <summary>About the answers and this server</summary>
+          <ul class="notes">
+            <li>Scan distinguishes sightings from positioned objects. A repeat sighting can show the same object. Room dimensions and clearance are estimates.</li>
+            <li>Your assistant may send answers to its model provider. Private keys exclude camera images and prices. A photo reference opens separately in Scan with your own access.</li>
+            <li id="private-keys-note">To accept only private keys, set <code>AGENT_MCP_PRIVATE=1</code> on the server and restart Scan.</li>
+            <li>Server endpoint <code id="endpoint"></code></li>
+          </ul>
+        </details>
       </section>
     </main>
     <script type="module" src="/src/agents/agents-page.ts"></script>
