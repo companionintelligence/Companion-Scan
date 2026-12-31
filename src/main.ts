@@ -4918,6 +4918,7 @@ async function main() {
     const guidedVerdict = verdict === 'ready' && (photos?.next || sweep) ? 'needs-review' : verdict
     const line = coach.update({
       headset,
+      object: walkKind === 'object',
       trackingOnly,
       cameraTimedOut: timeoutAtLastFrame,
       // While the server gives no answer a photo can't count toward the guide, so the coach asks for none.

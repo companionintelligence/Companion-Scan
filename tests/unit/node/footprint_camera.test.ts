@@ -28,6 +28,7 @@ import {
   type CoachSignals,
 } from '../../../src/capture/coach.ts'
 import type { StreamerStatus } from '../../../src/capture/keyframes.ts'
+import { OBJECT_ARC_HINT } from '../../../src/capture/room-photo-views.ts'
 import {
   AR_MAX_NAMES,
   AR_NAME_MS,
@@ -150,6 +151,35 @@ test('the first pose starts the walls line, which gives way to the verdict 5 s l
   assert.equal(coach.update(signals({ walkMs: 5_000 }), 5_000).text, COACH_COPY.walls)
   assert.equal(coach.update(signals({ walkMs: 7_000 }), 7_000).text, COACH_COPY.walls, 'its 5 s are up, its 4 s are not')
   assert.equal(coach.update(signals({ walkMs: 9_000 }), 9_000).text, COACH_COPY.keepGoing)
+})
+
+test('an Object walk with no photo guide asks to move around the object, never for walls or a floor (#968)', () => {
+  const object = { object: true }
+  assert.equal(OBJECT_ARC_HINT, 'If clear, move slowly around one object. Keep it centered.')
+  assert.equal(said({ ...object, walkMs: 1_000, sinceFirstPoseMs: null }), COACH_COPY.sideToSide, 'before the first pose, as a room')
+  assert.equal(said({ ...object, walkMs: 3_000, sinceFirstPoseMs: 1_000 }), OBJECT_ARC_HINT, 'the start lines')
+  assert.equal(said({ ...object, sinceFirstPoseMs: 2_000 }), OBJECT_ARC_HINT, 'the walls line\'s 5 s')
+  assert.equal(said({ ...object, sinceFirstPoseMs: 2_000, headset: true }), OBJECT_ARC_HINT, 'on a headset too')
+  assert.equal(said(object), OBJECT_ARC_HINT, 'Sparse')
+  assert.equal(verdictLine('needs-rescan', true).text, OBJECT_ARC_HINT)
+  assert.equal(said({ ...object, verdict: 'needs-review' }), COACH_COPY.nearly)
+  assert.equal(said({ ...object, verdict: 'ready' }), COACH_COPY.complete)
+  // The arc's own lines still lead while photos for 3D go, and a blocking line still wins.
+  const retry = { count: { down: 0, level: 1, up: 0 }, next: 'arc' as const, object: true, arc: { views: 3, complete: false, retry: true } }
+  assert.match(said({ ...object, photos: retry }), /View lost/)
+  assert.equal(said({ ...object, lostSustained: true }), COACH_COPY.lostPlace)
+  assert.equal(said({ ...object, lighting: 'too-dark' }), COACH_COPY.tooDark)
+  // A room walk is unchanged.
+  assert.equal(said({ sinceFirstPoseMs: 2_000 }), COACH_COPY.walls)
+  assert.equal(said(), COACH_COPY.keepGoing)
+  // Over time: side to side, then the object's line, which the verdict's Sparse keeps.
+  const coach = new Coach()
+  assert.equal(coach.update(signals({ ...object, posed: false, walkMs: 1_000 }), 1_000).text, COACH_COPY.sideToSide)
+  assert.equal(coach.update(signals({ ...object, walkMs: 5_000 }), 5_000).text, OBJECT_ARC_HINT)
+  assert.equal(coach.update(signals({ ...object, walkMs: 9_000 }), 9_000).text, OBJECT_ARC_HINT)
+  assert.equal(coach.update(signals({ ...object, walkMs: 20_000 }), 20_000).text, OBJECT_ARC_HINT)
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  assert.match(main, /const line = coach\.update\(\{\n\s+headset,\n\s+object: walkKind === 'object',/, 'the camera tells the coach what kind of walk it is')
 })
 
 test('a line stays 4 s before another that doesn\'t block may take its place', () => {

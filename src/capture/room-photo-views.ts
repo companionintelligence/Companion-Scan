@@ -70,6 +70,9 @@ function sideways(a: Sample, b: Sample): boolean {
   return lateral >= STEP_M * Math.hypot(x, z) && lateral >= Math.abs(dx*x + dz*z)
 }
 
+/** The object walk's own line: the arc's first ask, and the coach's while no photo guide runs (src/capture/coach.ts). */
+export const OBJECT_ARC_HINT = 'If clear, move slowly around one object. Keep it centered.'
+
 export function viewHint(guide: PhotoGuide, headset: boolean): string | null {
   switch (guide.next) {
     case 'surface': return guide.framingHint ?? 'Check the room edges from another angle.'
@@ -86,7 +89,7 @@ export function viewHint(guide: PhotoGuide, headset: boolean): string | null {
       if (guide.arc?.correction === 'center') return 'Keep the same spot centered as you move around it.'
       if (guide.arc?.resample) return 'If clear, take smaller steps around it. Keep it centered.'
       if (guide.arc?.views === 7) return 'Keep it centered. Move a little farther around it if clear.'
-      return 'If clear, move slowly around one object. Keep it centered.'
+      return OBJECT_ARC_HINT
     case 'level': return guide.turn
       ? 'Turn ' + guide.turn + ' slowly. Overlap each view.'
       : guide.count.level
