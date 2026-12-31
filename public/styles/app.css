@@ -6132,15 +6132,24 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   .page-viewer :is(#sidebar, #details-drawer) { top: auto; left: 0; right: 0; z-index: 40; width: auto; height: min(58vh, 500px); border: 0; border-radius: 14px 14px 0 0; padding-bottom: env(safe-area-inset-bottom); box-shadow: 0 -12px 30px rgb(0 0 0 / 0.35), inset 0 1px 0 var(--ed-line); animation: ed-sheet-up 0.22s ease-out; }
   .page-viewer .ed-plan { height: 104px; margin-right: 88px; }
   .page-viewer #sidebar-reopen-tab { display: inline-flex; }
-  .page-viewer #details-reopen-tab:not([hidden]), .page-viewer #details-drawer.collapsed + #details-reopen-tab:not([hidden]) { display: inline-flex; top: auto; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); left: 12px; height: 48px; }
+  .page-viewer #details-reopen-tab:not([hidden]), .page-viewer #details-drawer.collapsed + #details-reopen-tab:not([hidden]) { display: inline-flex; top: auto; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); left: 12px; width: calc(100% - 24px); height: 48px; }
   .page-viewer #photo-viewer { padding-bottom: env(safe-area-inset-bottom); }
   /* Leave the button for what is picked accessible below the photo actions. */
   .page-viewer #main-area:has(> #details-reopen-tab:not([hidden])) #photo-viewer { padding-bottom: calc(68px + env(safe-area-inset-bottom)); }
+  /* Another photo can be chosen from the list while one is open: the list's button and the picked one share the row under it. */
+  .page-viewer #main-area:has(#photo-viewer:not([hidden])) #viewport #view-dock { display: grid; z-index: 1000003; }
+  .page-viewer #main-area:has(#photo-viewer:not([hidden])):not(:has(> :is(#sidebar, #details-drawer):not(.collapsed))) #viewport #view-dock { right: calc(50% + 4px); bottom: calc(6px + env(safe-area-inset-bottom)); left: 8px; }
+  .page-viewer #main-area:has(#photo-viewer:not([hidden])) #viewport :is(#dock-strips, #world-hud, #tool-dock > :not(#sidebar-reopen-tab)) { display: none; }
+  .page-viewer #main-area:has(#photo-viewer:not([hidden])) #view-dock #tool-dock { width: 100%; max-width: none; }
+  .page-viewer #main-area:has(#photo-viewer:not([hidden])) > #details-drawer + #details-reopen-tab:not([hidden]) { left: calc(50% + 4px); width: auto; min-width: calc(50% - 16px); max-width: calc(50% - 16px); }
   .page-viewer .pv-strip .pv-note:empty { display: none; }
   /* The map dialog: the map over its form. */
   .page-viewer .geo-placement-body { flex-direction: column; }
   .page-viewer .geo-placement-map { flex: 0 0 42%; min-height: 160px; }
   .page-viewer .geo-placement-form { flex: 1; width: auto; min-height: 0; border: 0; border-top: 1px solid var(--ed-line); }
+}
+@media (max-width: 720px) and (min-height: 501px) {
+  .page-viewer #main-area:where(:has(> #details-reopen-tab:not([hidden]))) #map-plane-panel { bottom: calc(140px + env(safe-area-inset-bottom)); max-height: calc(100% - 152px - env(safe-area-inset-bottom)); box-sizing: border-box; overflow: auto; }
 }
 @media (max-height: 500px) {
   .page-viewer #main-area:has(> :is(#sidebar, #details-drawer):not(.collapsed)) #viewport:has(#banner-slot > :not([hidden])) #tool-dock { display: none; }
@@ -6149,7 +6158,7 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
 @media (max-width: 720px) and (max-height: 500px) {
   .page-viewer #main-area #view-dock { bottom: calc(10px + env(safe-area-inset-bottom)); }
   .page-viewer #world-hud { display: none; }
-  .page-viewer #main-area:has(> #details-reopen-tab:not([hidden])) #tool-dock { max-width: calc(100vw - 220px); }
+  .page-viewer #main-area:where(:has(> #details-reopen-tab:not([hidden]))) #tool-dock { max-width: calc(100vw - 220px); }
   .page-viewer #details-reopen-tab:not([hidden]), .page-viewer #details-drawer.collapsed + #details-reopen-tab:not([hidden]) { left: auto; width: auto; max-width: 92px; padding: 0 10px; }
 }
 .page-viewer #sidebar-close { display: none; }

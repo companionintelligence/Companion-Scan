@@ -204,7 +204,7 @@ test('the tab is remembered and named on the button that brings a sheet back; a 
   const { doc, el } = editor({ kept })
   el['sidebar-reopen-tab']!.append(doc.createElement('span'))
   nameSidebarTab('things', 'Things', asDocument(doc), { localStorage: kept })
-  assert.deepEqual([el['sidebar-reopen-tab']!.textContent, el['sidebar-reopen-tab']!.getAttribute('aria-label')], ['Things', 'Show things'])
+  assert.deepEqual([el['sidebar-reopen-tab']!.textContent, el['sidebar-reopen-tab']!.getAttribute('aria-label')], ['Things', 'Things'])
   assert.equal(keptSidebarTab({ localStorage: kept }), 'things')
   kept.held.set(EDITOR_PANELS_KEY, 'not json')
   assert.deepEqual([editor({ kept }).panels.left, keptSidebarTab({ localStorage: kept }), keptSidebarTab({})], ['open', null, null])

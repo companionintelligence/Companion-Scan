@@ -128,6 +128,48 @@ test.describe('compact editor', () => {
     })
   }
 
+  test('the tools keep their size and the picked button its row when a thing is picked', async ({ page }) => {
+    await sampleHome(page)
+    await openSampleHome(page)
+    await page.locator('#sidebar-reopen-tab').tap()
+    await page.locator('#tab-btn-things').tap()
+    await page.locator('#things-list .ed-row-main').first().tap()
+    const picked = page.locator('#details-reopen-tab')
+    await expect(picked).toBeVisible()
+    for (const [width, height] of [[320, 568], [320, 460], [375, 460], [500, 320], [568, 320]] as const) {
+      await page.setViewportSize({ width, height })
+      const tools = await page.locator('#tool-dock .ed-tool').evaluateAll(all => all.map(el => {
+        const box = el.getBoundingClientRect()
+        return { name: el.textContent!.trim(), width: box.width, wordFits: el.scrollWidth <= el.clientWidth,
+          onScreen: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight }
+      }))
+      expect(tools).toHaveLength(6)
+      for (const { name, width: wide, wordFits, onScreen } of tools) {
+        expect.soft({ wordFits, onScreen }, `${name} at ${width}x${height}`).toEqual({ wordFits: true, onScreen: true })
+        expect.soft(wide, `${name} at ${width}x${height}`).toBeGreaterThanOrEqual(43)
+      }
+      await page.screenshot({ path: test.info().outputPath(`picked-${width}x${height}.png`) })
+      if (height > 500) expect((await picked.boundingBox())!.width).toBe(width - 24)
+    }
+  })
+
+  test('on its side, the list button brings back the list that Show lay over', async ({ page }) => {
+    await page.setViewportSize({ width: 568, height: 320 })
+    await sampleHome(page)
+    await openSampleHome(page)
+    const list = page.locator('#sidebar-reopen-tab')
+    const rows = page.locator('#rooms-list .ed-row-main').first()
+    await list.tap()
+    await expect(rows).toBeVisible()
+    await page.locator('#show-menu > summary').tap()
+    await expect(rows).toBeHidden()
+    await list.tap()
+    await expect(page.locator('#show-panel')).toBeHidden()
+    await expect(rows).toBeVisible()
+    await list.tap()
+    await expect(page.locator('#sidebar')).toHaveClass(/collapsed/)
+  })
+
   test('the list button and all five tools fit without scrolling and layer labels remain usable tap targets', async ({ page }) => {
     await sampleHome(page)
     await openSampleHome(page)

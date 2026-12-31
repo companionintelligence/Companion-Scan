@@ -99,8 +99,9 @@ export function nameSidebarTab(name: string, label: string, doc: Document = docu
   if (!reopen || !word) return
   word.textContent = label
   if (Object.hasOwn(TAB_ICONS, name)) reopen.querySelector('svg')?.replaceWith(iconEl(doc, TAB_ICONS[name as PanelTab], 18))
-  reopen.title = `Show ${label.toLowerCase()}`
-  reopen.setAttribute('aria-label', reopen.title)
+  // It opens and shuts the list, which aria-expanded says.
+  reopen.title = label
+  reopen.setAttribute('aria-label', label)
 }
 
 /** The left panel's button in the top bar: what a press does next. */
@@ -243,8 +244,14 @@ export function createEditorPanels(
   edge(rightGrip, RIGHT)
 
   button.addEventListener('click', () => setLeft(PANEL_BUTTON[state].next))
-  // In the row of tools over its own sheet, so a second press puts the sheet down again.
-  leftReopen.addEventListener('click', () => setLeft(state === 'rail' ? 'open' : 'rail'))
+  // In the row of tools over its own sheet, so a second press puts the sheet down again. On a phone on its side Show lies
+  // over an open sheet and hides it (editor-chrome.css): a press then brings the sheet back.
+  leftReopen.addEventListener('click', () => {
+    const show = doc.getElementById('show-menu') as HTMLDetailsElement | null
+    const covered = show?.open === true && sheets() && is(SHORT_LAYOUT_QUERY)
+    if (show) show.open = false
+    setLeft(state === 'rail' || covered ? 'open' : 'rail')
+  })
   doc.getElementById('sidebar-close')!.addEventListener('click', () => setLeft('rail'))
   rightReopen.addEventListener('click', () => setRight(true))
   // Beside the view the panel is there for as long as something is picked: closing it lets go of that (viewer.ts).
@@ -317,6 +324,8 @@ export function wireMenuDismiss(doc: Document = document): void {
     // The ? button shuts what it opened itself, or its click would open it again.
     const own = button?.contains(event.target as Node) ? onlyBehindHelp(doc) : null
     for (const menu of open()) {
+      // The list's button shuts Show itself, once it has seen whether Show was over the list.
+      if (menu.id === 'show-menu' && doc.getElementById('sidebar-reopen-tab')?.contains(event.target as Node)) continue
       if (menu !== own && !menu.contains(event.target as Node)) { menu.open = false; closed = true }
     }
     spent = closed && (event.target as Element | null)?.tagName === 'CANVAS' ? event.target : null
@@ -428,6 +437,13 @@ export function arrangeEditorLayout(moved: () => void = () => {}, doc: Document 
     event.preventDefault()
     if (only.open) only.open = false
     else doc.querySelector<HTMLElement>(`[data-opens="${only.id}"]`)?.click()
+  })
+  // Help open from the ? button is that button's own state, though the menu in it never opened.
+  const help = doc.getElementById('help-menu') as HTMLDetailsElement | null
+  help?.addEventListener('toggle', () => {
+    const button = doc.querySelector('#rest-menu > summary')
+    if (onlyBehindHelp(doc) === help) button?.setAttribute('aria-expanded', String(help.open))
+    else button?.removeAttribute('aria-expanded')
   })
   return createEditorPanels(moved, doc)
 }

@@ -172,6 +172,7 @@ test('the two buttons are found by their labels, and the lowest edge is the bar\
 
 test('a bar missing a button is not complete, and one still loading its project says so', () => {
   assert.equal(findMenuButtons([hit('Home', 70), hit('Help and account', 290)]).complete, false)
+  assert.equal(findMenuButtons([hit('Help', 290), hit('Share', 328)]).complete, true, 'no account behind it')
   assert.equal(findMenuButtons([hit('Loading project', 70), hit('Help and account', 290)]).loading, true)
   assert.equal(findMenuButtons([null as never, { label: null, frame: { x: 0, y: 0, width: 1, height: 1 } }]).complete, false)
 })

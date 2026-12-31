@@ -22,6 +22,28 @@ for (const width of [1440, 390]) {
       await next
       await expect(panel.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true')
     }
+    if (width === 390) {
+      // Nothing else on a phone opens the list, so its button stays over the assistant and the list has a way out.
+      const list = page.locator('#sidebar-reopen-tab')
+      await list.click()
+      await expect(page.locator('#sidebar-close')).toBeInViewport({ ratio: 1 })
+      for (const height of [844, 568]) {
+        await page.setViewportSize({ width: height === 844 ? 390 : 320, height })
+        await page.locator('#rooms-list .ed-row-main').first().click({ trial: true })
+        await expect(page.locator('#rooms-list .ed-row-main').first()).toBeInViewport({ ratio: 1 })
+        await page.screenshot({ path: test.info().outputPath('list-over-assistant-' + height + '.png') })
+      }
+      await page.setViewportSize({ width, height: 844 })
+      await list.click()
+      await expect(page.locator('#sidebar')).toHaveClass(/collapsed/)
+      await expect(panel).toBeVisible()
+      // The assistant's own button puts the list down too, and doesn't close the assistant nobody could see.
+      await list.click()
+      await expect(panel).toBeHidden()
+      await page.locator('#editor-companion').getByRole('button', { name: 'Ask Companion' }).click()
+      await expect(panel).toBeVisible()
+      await expect(page.locator('#sidebar')).toHaveClass(/collapsed/)
+    }
     await panel.getByRole('button', { name: 'Move here' }).click()
     await panel.getByRole('button', { name: 'Face guide' }).click()
     await expect(panel.getByRole('button', { name: 'Back to scan' })).toBeVisible()

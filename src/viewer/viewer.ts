@@ -559,9 +559,14 @@ function drawBarSignIn(): void {
   const account = document.getElementById('account-menu')
   // Its other entries, a code for another browser, are in the menu alone.
   if (account) account.hidden = on && !document.getElementById('editor-pair')
-  // In a narrow window More opens Account (./editor-layout.ts): with no menu to open it goes too.
+  // In a narrow window the ? button opens Account (./editor-layout.ts): with no menu to open it goes too.
   const more = document.querySelector<HTMLElement>('#rest-menu [data-opens="account-menu"]')
   if (more) more.hidden = !account || account.hidden
+  const help = document.querySelector<HTMLElement>('#rest-menu > summary')
+  if (help && more) {
+    help.title = more.hidden ? 'Help' : 'Help and account'
+    help.setAttribute('aria-label', help.title)
+  }
 }
 
 /**
@@ -13764,6 +13769,13 @@ if (solvedSplatId) {
   void showSolvedSplat(solvedSplatId)
 } else {
   const host = document.getElementById('editor-companion')
+  // On a phone an open list hides the assistant while its figure is in the scene (scene-companion.css): its button brings it back.
+  host?.addEventListener('click', (event) => {
+    const panel = document.querySelector('.scene-companion.has-figure:not([hidden])')
+    if (!panel || getComputedStyle(panel).visibility !== 'hidden') return
+    event.stopPropagation()
+    closeSheets()
+  }, true)
   const server = apiBase()
   // The editor picks a scan for export even at Home. Only a visible room or
   // explicit filter narrows a Place. A room may have several overlapping walks.

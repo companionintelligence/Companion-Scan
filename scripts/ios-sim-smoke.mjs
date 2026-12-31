@@ -43,7 +43,7 @@ import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
-  MENUS, STILL_MAX_FRACTION, changedFraction, decodePng, findMenuButtons, menuVerdict, panelContentSeen,
+  MENUS, STILL_MAX_FRACTION, changedFraction, decodePng, findMenuButtons, isMenuLabel, menuVerdict, panelContentSeen,
   panelProbePoints, panelRegion, parseProbe, pickSimulator,
 } from './lib/ios-sim-check.mjs'
 
@@ -344,7 +344,7 @@ async function main() {
     rows.push(row)
     let target = bar.buttons[menu.name]
     const check = await probe(target.x, target.y)
-    if (check?.label !== menu.name) {
+    if (!isMenuLabel(menu, check?.label)) {
       const again = findMenuButtons(await locateRow(probe, screen.width, Math.round(target.y)))
       if (!again.buttons[menu.name]) { row.note = 'button not found'; continue }
       target = again.buttons[menu.name]
