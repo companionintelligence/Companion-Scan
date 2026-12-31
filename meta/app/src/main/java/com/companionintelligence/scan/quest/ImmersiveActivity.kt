@@ -697,7 +697,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             Log.i(TAG, "setup: room $step")
         }
         val action = when (step) {
-            RoomSetup.ACCESS -> "Allow room"
+            RoomSetup.ACCESS, RoomSetup.REFUSED -> "Allow room"
             RoomSetup.WAIT -> null
             else -> ui.scene.roomAction
         }

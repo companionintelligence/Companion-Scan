@@ -717,7 +717,7 @@ class ControlPanel(
             s.startIssue == StartIssue.OPENING -> Status("Waiting for the camera", Tone.BUSY)
             s.startIssue == StartIssue.CALIBRATION -> Status("Check camera calibration in Details", Tone.BAD)
             s.canEnableCamera -> Status("Enable the camera to begin", Tone.IDLE)
-            s.scene.setup == RoomSetup.ACCESS -> Status("Allow room for floor marks", Tone.IDLE)
+            s.scene.setup == RoomSetup.ACCESS || s.scene.setup == RoomSetup.REFUSED -> Status("Allow room for floor marks", Tone.IDLE)
             s.scene.setup == RoomSetup.WAIT -> Status("Loading your Quest room", Tone.BUSY)
             s.scene.setup == RoomSetup.TRACK -> Status("Look around to find the room", Tone.IDLE)
             s.scene.setup == RoomSetup.SETUP -> Status("Map the room in Space Setup", Tone.IDLE)
@@ -1353,7 +1353,7 @@ class ControlPanel(
         }
 
         fun permission(granted: Boolean) {
-            result(if (granted) "Microphone enabled. Tap Dictate to start a draft." else "Use a preset or type a question.")
+            result(if (granted) "Microphone enabled. Tap Dictate to start a draft." else "The microphone is not allowed. Use a preset or type a question. To dictate, allow it in Settings → Apps.")
             update()
         }
 
@@ -3525,6 +3525,8 @@ class ControlPanel(
             s.savedWalk -> "Open the saved scan in the web editor to review it."
             s.scene.setup == RoomSetup.ACCESS ->
                 "Choose Allow room to read your saved Quest map. You decide what to share before recording. Or start with photos only."
+            s.scene.setup == RoomSetup.REFUSED ->
+                "Quest did not allow room access. If Allow room asks nothing, allow spatial data in Settings → Apps. Or start with photos only."
             s.scene.setup == RoomSetup.WAIT || s.scene.setup == RoomSetup.TRACK ->
                 "Look around the room. The map stays on your headset until you choose Start + room."
             s.scene.setup == RoomSetup.SETUP || s.scene.setup == RoomSetup.RETRY ->
