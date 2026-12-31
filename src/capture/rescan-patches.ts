@@ -143,6 +143,68 @@ export function openingAt(planes: readonly ScenePlane[], epoch: number, wall: Sc
   }
 }
 
+/**
+ * Offer a second angle on a surface that is still near the live camera axis.
+ * Limit the search to the nearest mapped hit and one point per tick. The newest
+ * acknowledged photo provides the point. A shutter press alone cannot move it.
+ */
+export function secondAngleHint(
+  planes: readonly ScenePlane[], lenses: readonly PhotoLens[], epoch: number, pose: Pose,
+): string | undefined {
+  const recent = lenses.at(-1)
+  if (!recent || !isUsablePose(pose) || !isUsablePose(recent.pose) || !planes.length ||
+      planes.length > 128 || length(sub(pose.position, recent.pose.position)) > 1) return
+  const solids = planes.filter(p => (p.epoch ?? 0) === epoch && isUsablePose(p.pose) && p.polygon?.length >= 3)
+  // Avoid partial occlusion checks on very large provider maps.
+  if (solids.reduce((n,p) => n + p.polygon.length, 0) > 2048) return
+  const forward = rotate(recent.pose.rotation, { x:0, y:0, z:-1 })
+  let nearest: ScenePlane | undefined, point: Vec3 | undefined, distance = 5
+  for (const plane of solids) {
+    const normal = planeNormal(plane.pose)
+    const cosine = dot(forward, normal)
+    if (Math.abs(cosine) < 1e-6) continue
+    const t = dot(normal, sub(plane.pose.position, recent.pose.position)) / cosine
+    if (!(t > 0 && t < distance)) continue
+    const hit = add(recent.pose.position, scale(forward,t))
+    if (contains(plane, hit)) {
+      nearest = plane
+      point = hit
+      distance = t
+    }
+  }
+  if (!nearest || !point || distance < .6 || !usable(nearest,epoch) ||
+      !['wall','counter','table','shelf','desk'].includes(nearest.semanticLabel!) ||
+      openingAt(planes,epoch,nearest,point) || hidden(pose.position,point,solids)) return
+  const local = poseInverseApply(pose, point)
+  if (local.z >= 0 || Math.max(Math.abs(local.x),Math.abs(local.y)) > -.55*local.z) return
+  const seen = sighting(recent,point,solids)
+  if (seen !== 'image' && seen !== 'supported') return
+  // Check all local pairs. The newest view can sit midway between two
+  // others that already have enough parallax between them.
+  const clear = [recent.pose.position]
+  const requests = new Set([recent.requested])
+  for (const frame of lenses) {
+    if (requests.has(frame.requested) || !Number.isSafeInteger(frame.requested) || !isUsablePose(frame.pose) ||
+        length(sub(frame.pose.position,recent.pose.position)) > 1) continue
+    const prior = sighting(frame,point,solids)
+    if (prior !== 'image' && prior !== 'supported') continue
+    if (prior === 'supported' && hidden(frame.pose.position,point,solids)) continue
+    if (clear.some(position => sideView(point!, position, frame.pose.position))) return
+    clear.push(frame.pose.position)
+    requests.add(frame.requested)
+  }
+  const name = nearest.semanticLabel!
+  if (Math.max(Math.abs(local.x),Math.abs(local.y)) > -.23*local.z) {
+    const aim = Math.abs(local.x) > Math.abs(local.y)
+      ? local.x < 0 ? 'Turn left' : 'Turn right'
+      : local.y < 0 ? 'Tilt down' : 'Tilt up'
+    return aim + ' slowly. Keep the same ' + name + ' in view.'
+  }
+  return clear.some(position => sideView(point!, position, pose.position))
+    ? 'Pause here for another angle on the ' + name + '.'
+    : 'If clear, step sideways. Keep the ' + name + ' in view.'
+}
+
 // A closer return could be furniture, a misaligned map or both. Describe
 // only the measurement. Never infer drift or refit the wall from the pin.
 function nearerDepth(wall: ScenePlane, patch: RescanPatch, recent: readonly PhotoLens[]) {

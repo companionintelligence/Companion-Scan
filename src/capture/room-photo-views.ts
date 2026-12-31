@@ -1,5 +1,5 @@
 import { projectToFrame } from '../shared/frame-projection.ts'
-import { openingAt, rescanPatches, type PhotoLens } from './rescan-patches.ts'
+import { openingAt, rescanPatches, secondAngleHint, type PhotoLens } from './rescan-patches.ts'
 import type { ScenePlane } from '../world/types.ts'
 import { blockedByDepth, type CoverageDepth } from './coverage-depth.ts'
 import { motionBlurLimitPx } from './frame-image.ts'
@@ -160,6 +160,7 @@ function evictionIndex(lenses: PhotoLens[], incoming: PhotoLens) {
  */
 export class RoomPhotoViews {
   private lenses: PhotoLens[] = []
+  private freshLens = false
   // Once a sampled target was actually in a usable view, thinning the camera
   // history must not make it disappear. A changed target must earn its own hit.
   private readonly seenTargets = new Set<string>()
@@ -183,6 +184,7 @@ export class RoomPhotoViews {
     this.acceptedPhotos = 0
     this.lastAcceptedAt = 0
     this.lenses = []
+    this.freshLens = false
     this.seenTargets.clear()
     this.missedTargets.clear()
     this.epoch = -1
@@ -210,6 +212,7 @@ export class RoomPhotoViews {
       this.epoch = currentEpoch
       this.run = run
     }
+    this.freshLens = false
     this.acceptedPhotos++
     this.lastAcceptedAt = now
     const ray = direction(frame.pose)
@@ -237,6 +240,7 @@ export class RoomPhotoViews {
       if (this.lenses.length >= 128) this.lenses.splice(evictionIndex(this.lenses, lens), 1)
       this.missedTargets.clear()
       this.lenses.push(lens)
+      this.freshLens = true
     }
     this.arc.accept(frame.pose, ray, metric, frame.capturedAt, frame.intrinsics)
     if (Math.abs(ray.y) >= STEEP) {
@@ -268,6 +272,16 @@ export class RoomPhotoViews {
         }
       }
     }
+  }
+
+  /** Live only. Stale receipts, retries out of order and unknown scale cannot direct a step. */
+  secondAngle(planes: readonly ScenePlane[] | undefined, epoch: number, run: string | null, pose: Pose, now = performance.now()) {
+    if (!planes || !run || this.epoch !== epoch || this.run !== run || !this.freshLens || this.blurred ||
+        !(now >= this.lastAcceptedAt && now-this.lastAcceptedAt <= 5000)) return
+    const latest = this.lenses.at(-1)?.requested
+    if (latest === undefined || !Number.isSafeInteger(latest) || latest < 0 ||
+        this.lenses.some(l => (l.requested ?? -1) > latest)) return
+    return secondAngleHint(planes, this.lenses, epoch, pose)
   }
 
   /** Only this walk's metric, accepted images may support a specific patch. */
