@@ -651,7 +651,7 @@ export default defineConfig({
         if (process.env.VITE_DISABLE_PWA) return
 
         // A first visit loads the entry modules before the new worker is in control.
-        // Precache the generated scanner entry and its static imports, including
+        // Precache the scanner and local room editors with their static imports, including
         // the main chunk chosen by index.html after its simulation check.
         const files = new Set<string>()
         function visit(file: string) {
@@ -663,6 +663,7 @@ export default defineConfig({
         }
         for (const [file, item] of Object.entries(bundle)) {
           if (item.type === 'chunk' && (item.name === 'main' || item.name === 'scanner' ||
+              item.name === 'roomProposal' || item.name === 'roomCompare' ||
               item.facadeModuleId?.endsWith('/src/main.ts'))) visit(file)
           if (item.type === 'asset' && file.endsWith('.css')) files.add(file)
         }
@@ -692,6 +693,7 @@ export default defineConfig({
         viewer: path.resolve(process.cwd(), 'viewer.html'),
         explore: path.resolve(process.cwd(), 'explore.html'),
         roomProposal: path.resolve(process.cwd(), 'room-proposal.html'),
+        roomCompare: path.resolve(process.cwd(), 'room-compare.html'),
         // "Connect an AI agent": setup for the agent MCP server (src/agents/), linked from the editor's Share.
         agents: path.resolve(process.cwd(), 'agents.html'),
         webxr: path.resolve(process.cwd(), 'webxr.html'),

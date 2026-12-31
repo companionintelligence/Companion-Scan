@@ -523,7 +523,7 @@ test('headsets explain image limits even with a 3D server and preserve both cons
   assert.deepEqual(room.starts, phone.starts)
   assert.equal(room.ask?.host, HOST)
   assert.match(room.ask!.body, /If your headset provides camera images/)
-  assert.match(room.ask!.where, /Stop scan/)
+  assert.match(room.ask!.where, /open More and choose Stop photos/)
   assert.match(room.get, /preview only/)
   assert.match(room.tips.join(' '), /floor.*ceiling/)
   assert.doesNotMatch(JSON.stringify(room), /phone/i)

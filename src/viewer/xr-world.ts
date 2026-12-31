@@ -86,6 +86,7 @@ import {
   type StickLatch,
   type UndoFields,
 } from './xr-world-model'
+import { thingTitle } from '../ui/fp/walk-copy.ts'
 import { agentsPageHref } from './agents-link'
 import { createCameraGlide, fitPose, FROM_ABOVE_DEG } from './camera-glide'
 import { hideDepthLayer } from './layer-rows'
@@ -210,19 +211,6 @@ function centreOf(node: THREE.Object3D): THREE.Vector3 {
 
 // ─── The card ───────────────────────────────────────────────────────────────
 
-const BUTTON_FILL: Readonly<Record<string, string>> = {
-  marks: '#31545d',
-  things: '#0a6358',
-  prev: '#1e4f8f',
-  next: '#1e4f8f',
-  rename: '#0a6358',
-  move: '#1e4f8f',
-  undo: '#6b4a00',
-  done: '#2c6b35',
-  back: '#34495a',
-  exit: '#6d2f3f',
-  label: '#15323f',
-}
 const CARD_FONT = 'Manrope, "Avenir Next", system-ui, sans-serif'
 
 /** `text` in at most `width` pixels, cut short with an ellipsis. */
@@ -344,7 +332,8 @@ class EditorCard {
     this.icon(ctx, text.icon, selected ? '#ffd166' : '#72ddd4', 40, 26, 52)
     ctx.fillStyle = selected ? '#ffd166' : '#eff0f0'
     ctx.font = `700 48px ${CARD_FONT}`
-    ctx.fillText(fitText(ctx, text.title, width - 148), 108, 54)
+    // A thing's name as every list shows it. The place's own name is left as it was written.
+    ctx.fillText(fitText(ctx, state.view === 'item' ? thingTitle(text.title) : text.title, width - 148), 108, 54)
 
     // The status, then as many hint lines as the buttons leave room for. An error may take a third line: it is not cut.
     ctx.textBaseline = 'top'
@@ -375,11 +364,14 @@ class EditorCard {
   private button(ctx: CanvasRenderingContext2D, button: EditorButton, hot: boolean): void {
     const { x, y, w, h } = button
     const named = button.action.startsWith('label:') || button.action.startsWith('thing:')
+    const label = named ? thingTitle(button.text) : button.text
+    // One filled key a card, as on the scanner's: what finishes, or on the first card what to do next.
+    const primary = button.enabled && (button.action === 'done' || button.action === 'things')
     paintKey(ctx, button, hot, {
-      fill: BUTTON_FILL[named ? 'label' : button.action],
+      primary,
       outline: button.current ? '#ffd166' : undefined,
     })
-    const ink = button.enabled ? '#ffffff' : 'rgba(239, 240, 240, 0.42)'
+    const ink = primary ? '#041620' : button.enabled ? '#f3faf7' : 'rgba(239, 240, 240, 0.42)'
     ctx.textBaseline = 'middle'
     ctx.textAlign = 'start'
     // A mark before the words: a name's own colour (the colour its pins and boxes are drawn in), or the action's icon.
@@ -388,11 +380,11 @@ class EditorCard {
     // A long word is drawn smaller before it is cut short.
     let size = named ? 36 : 40
     ctx.font = `600 ${size}px ${CARD_FONT}`
-    while (size > 28 && ctx.measureText(button.text).width > w - 20 - mark - gap) {
+    while (size > 28 && ctx.measureText(label).width > w - 20 - mark - gap) {
       size -= 2
       ctx.font = `600 ${size}px ${CARD_FONT}`
     }
-    const words = fitText(ctx, button.text, w - 20 - mark - gap)
+    const words = fitText(ctx, label, w - 20 - mark - gap)
     let left = x + (w - mark - gap - ctx.measureText(words).width) / 2
     if (named) {
       ctx.beginPath()
@@ -403,7 +395,7 @@ class EditorCard {
       ctx.strokeStyle = '#eff0f0'
       ctx.stroke()
     } else if (button.icon) {
-      this.icon(ctx, button.icon, button.enabled ? '#ffffff' : '#6d7c83', left, y + (h - mark) / 2, mark)
+      this.icon(ctx, button.icon, primary ? '#041620' : button.enabled ? '#f3faf7' : '#6d7c83', left, y + (h - mark) / 2, mark)
     }
     left += mark + gap
     ctx.fillStyle = ink
@@ -663,7 +655,7 @@ class HeadsetWorldEditor {
     const noGeometry = failed ? `; ${failed} scan${failed === 1 ? '' : 's'} ${onlyMissing ? 'without geometry' : 'not loaded'}` : ''
     if (failed) {
       this.loadNote = onlyMissing
-        ? `${failed} scan${failed === 1 ? ' has' : 's have'} no geometry to show.`
+        ? `${failed} scan${failed === 1 ? ' has' : 's have'} no 3D model yet.`
         : `${failed} scan${failed === 1 ? '' : 's'} could not be loaded.`
     }
     if (blocked) {
@@ -883,7 +875,7 @@ class HeadsetWorldEditor {
       this.setStatus(`Selected ${marker.label}.`)
     } else if (action === 'move') {
       this.view = 'move'
-      this.setStatus(`Ready to move ${marker.label}.`)
+      this.setStatus('Hold a pinch or the trigger, move your hand, then let go.')
     } else if (action === 'rename') {
       this.openNames(marker)
     } else {
@@ -902,7 +894,7 @@ class HeadsetWorldEditor {
     if (!marker) return
     this.showMarks(true)
     this.select(thingId)
-    if (this.viewer) this.setStatus(`${marker.label}: ${whereFrom(this.viewer, marker.position)}.`)
+    if (this.viewer) this.setStatus(`${thingTitle(whereFrom(this.viewer, marker.position))}.`)
   }
 
   /** The list of names for the selected marker. */
@@ -962,8 +954,8 @@ class HeadsetWorldEditor {
 
   private relabel(marker: Marker, label: string): void {
     this.paintLabel(marker, label)
-    this.commit(marker, 'label', { label }, `Saved label ${label}.`)
-    this.setStatus(`Label ${label}. Saving…`)
+    this.commit(marker, 'label', { label }, `Renamed to ${label}.`)
+    this.setStatus('Saving…')
   }
 
   /** A trigger or pinch held on the selected marker, or anywhere after Move: it moves once the hand does. */
@@ -1138,7 +1130,7 @@ class HeadsetWorldEditor {
       body,
     })
     if (response.status === 401 || response.status === 403) {
-      throw new Error(`the Scan server answered ${response.status} (this link may not edit)`)
+      throw new Error(response.status === 403 ? 'this link can only view' : 'sign in again to edit')
     }
     if (sent && before && response.ok) this.saved(sent, before)
     return response

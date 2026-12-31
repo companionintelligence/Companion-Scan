@@ -43,8 +43,8 @@ For a headset, start with [browser sign-in](../../tests/mock-xr-browser-sign-in.
   room mesh as meshes, and each labelled furniture mesh also as a scene object (a volume) with its
   measured box. Detections are placed against them first (`src/spatial/scene-raycast.ts`), and a
   session with no `hit-test` fills the point cloud from them. The [headset panel](../../tests/mock-webxr-session-panel.spec.ts)
-  shows the camera state and room coverage. **Things → Add tag** places a label where the ray meets
-  the room. Open **More** for available photo controls, Export or Set up room. **Finish & exit**
+  shows the camera state and room coverage. **Things → Add a thing** places a label where the ray meets
+  the room. Open **More** for available photo controls, Export, Sync point or Set up room. **Finish & exit**
   opens review before saving. If Home, Back or the device ends the session, the same review opens. The session logs the features it was granted.
 - Under `?ar=webxr`, `index.html` does not load the 8th Wall engine at all, and `src/main.ts`
   starts the WebXR provider, `src/ar/webxr.ts`.

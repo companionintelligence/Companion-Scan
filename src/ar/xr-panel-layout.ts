@@ -7,8 +7,8 @@
  * metres; a button is a rectangle in canvas pixels, and a ray finds one through the card's (u, v).
  *
  * With a scene (the room the headset knows, ./xr-scene.ts) or an Export button on the page, a second, lower row of
- * buttons goes above the scan controls: Set up room, Export and Add tag, as far as each applies, and the card counts the
- * room's planes, meshes and objects and says whether the camera is recording. Add tag puts the card in `tag` mode,
+ * buttons goes above the scan controls: Set up room, Export and Add a thing, as far as each applies, and the card counts the
+ * room's planes, meshes and objects and says whether the camera is recording. Add a thing puts the card in `tag` mode,
  * on the one tag menu (TAG_MENU, src/shared/thing-categories.ts; wave 27 ticket 0004): first it names a group, which
  * Previous and Next (or the thumbstick) step through and Open (or a trigger aimed off the card) opens; then it names the
  * label a press will place, which Previous and Next step through that group's labels, and a trigger or a pinch aimed at
@@ -18,6 +18,7 @@ import type { Pose } from './provider.ts'
 import type { ChatAction, ConversationPage } from './xr-conversation-types.ts'
 import { rotateVector } from './xr-camera-model.ts'
 import { MIN_SYNC_DISTANCE_M } from '../shared/room-sync.ts'
+import { thingTitle, WALK_COPY } from '../ui/fp/walk-copy.ts'
 
 /** The card's size in metres: readable at arm's length without filling the view. */
 export const PANEL_SIZE_M = { width: 0.44, height: 0.3 } as const
@@ -85,7 +86,8 @@ export interface PanelScene {
  * chosen), and what the pointer ray is on now (its tag, or null when it is on nothing).
  */
 export interface PanelTag {
-  sync?: 'offer' | 'origin' | 'heading'
+  /** Set while a sync point is being placed: its first spot, then its direction. */
+  sync?: 'origin' | 'heading'
   floorAim?: { ready: boolean; distanceCm: number }
   group: string
   /** 1-based, of `groups`. */
@@ -132,6 +134,8 @@ export interface PanelState {
   sweepHint?: string
   /** Current tracking frame only. Distinct from a sweep of the camera. */
   roomPlanes?: string
+  /** The page was opened with `?debug=`: More adds what a tester reads, the room's counts and `pose`. */
+  debug?: boolean
   /** What a keyframe's pose is (./xr-camera-model.ts describeCameraModel). */
   pose: string
   /** The consent question's paragraphs, in `consent` mode. */
@@ -139,7 +143,7 @@ export interface PanelState {
   /** The consent question's two answers, as the scanner words them. */
   consentAllow: string
   consentDecline: string
-  /** The room, when the session has a scene. Absent: no room line, no Set up room and no Add tag. */
+  /** The room, when the session has a scene. Absent: no room line, no Set up room and no Add a thing. */
   scene?: PanelScene
   /** The current tracking frame has a measured floor. */
   syncStatus?: 'ready' | 'set'
@@ -183,11 +187,9 @@ function extraButtons(state: PanelState): Array<Pick<PanelButton, 'action' | 'la
       enabled: state.exportButton.ready && !state.exportButton.busy,
     })
   }
-  if (state.scene) extras.push({ action: 'add-tag', label: 'Add tag' })
-  if (!state.walk) extras.push(...syncButton(state))
-  const guide = state.walk?.guide
-  if (guide === 'available') extras.push({ action: 'guide', label: 'Guide' })
-  else if (guide) extras.push({ action: 'dismiss-guide', label: 'End guide' })
+  if (state.scene) extras.push({ action: 'add-tag', label: WALK_COPY.addThing })
+  // In More, as on the phone: lining up two walks is not part of an ordinary one.
+  extras.push(...syncButton(state))
   return extras
 }
 
@@ -215,8 +217,7 @@ export function panelButtons(state: PanelState): PanelButton[] {
         choosing ? { action: 'tag-open', label: 'Open' } : { action: 'tag-back', label: 'Groups' },
       ]),
       ...row(bottom, ROW_BUTTON_H, [
-        ...(state.tag?.sync === 'offer' ? [{ action: 'tag-sync' as const, label: 'Set sync' }] : []),
-        { action: 'tag-done', label: 'Done tagging' }, finish]),
+        { action: 'tag-done', label: 'Done' }, finish]),
     ]
   }
   // When the scanner has mounted the camera HUD, give the wearer the same control
@@ -245,12 +246,12 @@ export function panelButtons(state: PanelState): PanelButton[] {
   }
   if (walk?.page === 'ask') {
     const choices: Array<Pick<PanelButton, 'action' | 'label'>> = []
-    if (walk.labels.length) choices.push({ action: 'things', label: 'All tags' })
-    else if (state.scene) choices.push({ action: 'add-tag', label: 'Add a tag' })
+    if (walk.labels.length) choices.push({ action: 'things', label: 'All things' })
+    else if (state.scene) choices.push({ action: 'add-tag', label: WALK_COPY.addThing })
     if (walk.guide === 'available') choices.push({ action: 'guide', label: 'Guide rescan' })
     else if (walk.guide) choices.push({ action: 'dismiss-guide', label: 'End guide' })
     return [...nav, ...row(top, ROW_BUTTON_H, choices), ...row(bottom, ROW_BUTTON_H, walk.canChat
-      ? [{ action: 'chat', label: 'Conversation' }, finish] : [finish])]
+      ? [{ action: 'chat', label: 'Ask a question' }, finish] : [finish])]
   }
   if (walk && walk.page !== 'more') {
     const things = walk.page === 'things'
@@ -269,13 +270,12 @@ export function panelButtons(state: PanelState): PanelButton[] {
       pageButtons.push({ action: 'things-prev', label: 'Previous', enabled: walk.pageIndex > 0 },
         { action: 'things-next', label: 'Next', enabled: walk.pageIndex + 1 < walk.pageCount })
     }
-    if (things && state.scene) pageButtons.push({ action: 'add-tag', label: 'Add tag' })
+    if (things && state.scene) pageButtons.push({ action: 'add-tag', label: WALK_COPY.addThing })
     return [
       ...nav,
       ...row(top, ROW_BUTTON_H, pageButtons),
       ...row(bottom, ROW_BUTTON_H, [
         things ? { action: 'more', label: 'More' } : { action: 'things', label: `Things   ${walk.things}` },
-        ...(!things ? syncButton(state) : []),
         ...(!things && (walk.guide === 'done' || walk.guide === 'skippable' || walk.guide === 'tip')
           ? [{ action: 'guide' as const, label: walk.guide === 'skippable' ? 'Skip' : 'Next' }] : []),
         finish,
@@ -320,7 +320,13 @@ export function sceneLine(scene: PanelScene): string {
   return `Room: ${counts}${scene.roomSetup === 'started' ? ' (room setup started)' : ''}`
 }
 
-/** The lines of text above the buttons. */
+/** The room as the walk's pages say it, in the phone's words ("Floor 1 · Walls 4 · Ceiling 1"). '' before any of it is known. */
+export function roomLine(state: Pick<PanelState, 'roomPlanes' | 'scene'>): string {
+  if (state.roomPlanes) return state.roomPlanes.replace(/^Planes · /, '')
+  return state.scene?.roomSetup === 'started' ? 'Room setup started' : ''
+}
+
+/** The lines of text above the buttons. In tag mode the first is the title and the second the name being chosen. */
 export function panelLines(state: PanelState): string[] {
   if (state.mode === 'consent') return state.consent
   const note = state.note ? [state.note] : []
@@ -343,17 +349,17 @@ export function panelLines(state: PanelState): string[] {
     }
     if (tag.label === null) {
       return [
-        `Add tag: ${tag.group}`,
-        `Group ${tag.groupNumber} of ${tag.groups}. Thumbstick or Previous and Next for another`,
-        'Pull the trigger or press Open to see what is in it',
+        WALK_COPY.addThing,
+        tag.group,
+        `${tag.groupNumber} of ${tag.groups}`,
         ...note,
       ]
     }
     return [
-      `Add tag: ${tag.label}`,
-      `In ${tag.group}`,
+      WALK_COPY.addThing,
+      thingTitle(tag.label),
       tag.aim ? `Aiming at: ${tag.aim}` : 'Aim at the floor, a wall or a piece of furniture',
-      'Pull the trigger or pinch to place it there',
+      'Pinch or pull the trigger to place it there',
       ...note,
     ]
   }

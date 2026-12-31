@@ -164,10 +164,10 @@ test('room guidance fits alongside the recording status and never interrupts con
   assert.ok(!panelLines({ ...state, mode: 'tag' }).includes(sweepHint))
 })
 
-test('with a room and an Export button, a second row offers Set up room, Export and Add tag above the scan row', () => {
+test('with a room and an Export button, a second row offers Set up room, Export and Add a thing above the scan row', () => {
   const buttons = panelButtons(ROOM)
   assert.deepEqual(buttons.map((b) => [b.action, b.label]), [
-    ['room-setup', 'Set up room'], ['export', 'Export'], ['add-tag', 'Add tag'],
+    ['room-setup', 'Set up room'], ['export', 'Export'], ['add-tag', 'Add a thing'],
     ['toggle-scan', 'Start photos'], ['capture', 'Capture'], ['finish-scan', 'Finish & exit'],
   ])
   assert.ok(laidOut(buttons))
@@ -207,17 +207,17 @@ test('the card says whether the camera records and what the room holds, and the 
 
 test('tag mode: the group being chosen, then the label a press places, what the ray is on, and the five buttons', () => {
   const choosing: PanelState = { ...ROOM, mode: 'tag', tag: { group: 'Furniture', groupNumber: 1, groups: 31, label: null, aim: 'floor' } }
-  assert.deepEqual(panelButtons(choosing).map((b) => [b.action, b.label]), [['tag-prev', 'Previous'], ['tag-next', 'Next'], ['tag-open', 'Open'], ['tag-done', 'Done tagging'], ['finish-scan', 'Finish & exit']])
+  assert.deepEqual(panelButtons(choosing).map((b) => [b.action, b.label]), [['tag-prev', 'Previous'], ['tag-next', 'Next'], ['tag-open', 'Open'], ['tag-done', 'Done'], ['finish-scan', 'Finish & exit']])
   assert.ok(laidOut(panelButtons(choosing)))
   assert.deepEqual(panelLines(choosing), [
-    'Add tag: Furniture',
-    'Group 1 of 31. Thumbstick or Previous and Next for another',
-    'Pull the trigger or press Open to see what is in it',
+    'Add a thing',
+    'Furniture',
+    '1 of 31',
   ])
   const tagging: PanelState = { ...choosing, tag: { ...choosing.tag!, label: 'sofa' } }
-  assert.deepEqual(panelButtons(tagging).map((b) => [b.action, b.label]), [['tag-prev', 'Previous'], ['tag-next', 'Next'], ['tag-back', 'Groups'], ['tag-done', 'Done tagging'], ['finish-scan', 'Finish & exit']])
+  assert.deepEqual(panelButtons(tagging).map((b) => [b.action, b.label]), [['tag-prev', 'Previous'], ['tag-next', 'Next'], ['tag-back', 'Groups'], ['tag-done', 'Done'], ['finish-scan', 'Finish & exit']])
   assert.ok(laidOut(panelButtons(tagging)))
-  assert.deepEqual(panelLines(tagging), ['Add tag: sofa', 'In Furniture', 'Aiming at: floor', 'Pull the trigger or pinch to place it there'])
+  assert.deepEqual(panelLines(tagging), ['Add a thing', 'Sofa', 'Aiming at: floor', 'Pinch or pull the trigger to place it there'])
   assert.equal(panelLines({ ...tagging, tag: { ...tagging.tag!, aim: null } })[2], 'Aim at the floor, a wall or a piece of furniture')
   // The consent question wins over everything.
   assert.deepEqual(panelButtons({ ...ROOM, mode: 'consent' }).map((b) => b.action), ['consent-allow', 'consent-decline'])
@@ -246,6 +246,10 @@ test('The phone walk keeps Finish within reach on every page, with only availabl
     assert.equal(buttons.filter(b => b.action === 'finish-scan').length, 1)
     for (const b of buttons) assert.equal(buttonAt(b.x + b.w / 2, b.y + b.h / 2, buttons)?.action, b.action)
   }
+  // Lining up two walks is in More, as on the phone.
+  const synced = { ...state, syncStatus: 'ready' as const }
+  assert.equal(panelButtons(synced).some(b => b.action === 'tag-sync'), false)
+  assert.equal(panelButtons({ ...synced, walk: { ...walk, page: 'more' } }).find(b => b.action === 'tag-sync')?.label, 'Sync point')
   const first = panelButtons({ ...state, walk: { ...walk, page: 'things' } })
   assert.equal(first.find(b => b.action === 'things-prev')?.enabled, false)
   assert.equal(first.find(b => b.action === 'things-next')?.enabled, true)

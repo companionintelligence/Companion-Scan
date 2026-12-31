@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; img-src blob:; style-src 'unsafe-inline'; script-src 'sha256-LmUo5wWKsnPnBvCwXfoo9awrxSLrLhEGZM5fmL6n5CY='; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Furniture outlines · Companion Scan</title>
+  <style>
+    :root { color-scheme:dark; font:16px/1.45 system-ui,sans-serif; color:#eaf3f4; background:#061c25; --ink:#8cd5c4; --edge:#2a4953 }
+    * { box-sizing:border-box }
+    body,h1,p { margin:0 }
+    header, .row { display:flex; gap:.6rem; align-items:center; flex-wrap:wrap }
+    header { padding:12px 20px; border-bottom:1px solid var(--edge) }
+    header span { color:var(--ink); font-size:13px; margin-right:auto }
+    button,select { color:inherit; font:inherit; font-weight:550; background:#123942; border:1px solid var(--edge); border-radius:10px; padding:8px 12px; cursor:pointer; min-height:44px; max-width:100% }
+    select { width:100% }
+    button:disabled,select:disabled { opacity:.48; cursor:default }
+    button:not(:disabled):hover, button[aria-pressed=true] { border-color:var(--ink); background:#194951 }
+    :focus-visible { outline:3px solid #ffd693; outline-offset:2px }
+    .primary { background:#c5e8dc; color:#062029 }
+    button.primary:not(:disabled):hover { background:#8cd5c4 }
+    main { display:grid; grid-template-columns:minmax(0,1fr) 340px; min-height:calc(100dvh - 72px) }
+    article { display:flex; flex-direction:column; min-width:0 }
+    nav { padding:12px; justify-content:center }
+    #frame { width:auto; max-width:45%; min-width:110px }
+    #area { flex:1; display:grid; place-items:center; background:radial-gradient(ellipse at center,#1a3b46,#041820) }
+    #stage { position:relative; line-height:0; max-width:100% }
+    img { display:block; max-width:100%; max-height:calc(100dvh - 210px); user-select:none }
+    svg { position:absolute; inset:0; width:100%; height:100%; cursor:crosshair; touch-action:manipulation }
+    polygon,polyline { stroke-width:2.5; vector-effect:non-scaling-stroke; stroke-linejoin:round; stroke:#83d4c5; fill:#36ae942e }
+    polygon { cursor:pointer }
+    .picked { stroke:#ffd693; fill:#f8b8574d }
+    polyline { fill:none; stroke:#fff }
+    aside { background:#0a2933; border-left:1px solid var(--edge); padding:20px; display:flex; flex-direction:column; gap:12px; min-width:0 }
+    h1 { font-size:22px; letter-spacing:-.03em }
+    #welcome { max-width:34rem; text-align:center; padding:30px }
+    #welcome h1 { font-size:clamp(24px,4vw,38px); line-height:1.1; margin-bottom:14px }
+    label, p { font-size:14px; color:#b5ced4 }
+    label select { display:block; color:#fff; margin-top:4px; font-size:16px }
+    input[type=checkbox] { width:20px; height:20px; accent-color:var(--ink) }
+    #status { margin:0; padding:10px 16px; color:#ffd693; min-height:44px }
+    .bar { padding:12px; justify-content:center }
+    .bar button { flex:1 0 auto }
+    #list { display:flex; flex-direction:column; gap:6px; max-height:28dvh; overflow:auto }
+    #list button { text-align:left; font-size:14px }
+    [hidden] { display:none !important }
+    @media (pointer: coarse) { input, select, textarea { font-size:16px } }
+    @media (max-width:760px) {
+      main { display:flex;flex-direction:column }
+      header { padding:10px }
+      header strong { width:100% }
+      header span { display:none }
+      img { max-height:49dvh }
+      .bar,nav { padding:8px; gap:6px }
+      button { font-size:14px; padding:6px 10px }
+      aside { padding:16px; border-left:0; border-top:1px solid var(--edge) }
+    }
+  </style>
+</head>
+<body>
+<header>
+  <strong>Companion Scan</strong><span>Local only</span>
+  <button id="choose" disabled>Open frames</button>
+  <input type="file" id="files" multiple hidden>
+  <button class="primary" id="save" disabled>Export outlines</button>
+</header>
+<main>
+  <article>
+    <nav class="row" aria-label="Source views">
+      <button id="prev" disabled>Previous</button>
+      <select id="frame" aria-label="Photo" disabled><option>No photos</option></select>
+      <button id="next" disabled>Next</button>
+    </nav>
+    <div id="area">
+      <div id="welcome"><h1>Outline the same item twice</h1><p>Select all JPEG or PNG files from one visit at once. Use the same complete folder when running the command. Only numbered views are shown here.</p></div>
+      <div id="stage" hidden><img id="photo" alt="Current local frame" draggable="false"><svg id="draw" aria-label="Trace a visible object" viewBox="0 0 1000 1000" preserveAspectRatio="none"></svg></div>
+    </div>
+    <div class="row bar">
+      <button id="close" class="primary" disabled>Finish outline</button>
+      <button id="undo" disabled>Undo</button>
+      <button id="remove" disabled>Delete outline</button>
+    </div>
+    <p id="status" role="status" aria-live="polite">Open this file locally in a browser with JavaScript enabled.</p>
+  </article>
+  <aside>
+    <h1>Furniture outlines</h1>
+    <p>Choose a label. Tap around a visible boundary, finish the outline and repeat on a different angle. Select an existing outline to correct it.</p>
+    <label>Label<select id="label" disabled></select></label>
+    <label class="row"><input type="checkbox" id="free" disabled> Propose as movable</label>
+    <p id="lock">Built-ins stay fixed. Movement also depends on the model’s geometry.</p>
+    <div class="row"><button id="add" disabled>New item</button><button id="discard" disabled>Delete item</button></div>
+    <div id="list" aria-label="Items"></div>
+    <p>Use up to 16 distinct views across all items. The exported JSON contains image fingerprints and private outlines. Save it before closing.</p>
+  </aside>
+</main>
+<script>
+'use strict'
+const el = id => document.getElementById(id)
+const fixed = ['Upper cabinets','Lower cabinets','Countertop','Island','Sink','Dishwasher','Range','Oven','Microwave','Refrigerator']
+const portable = ['Toaster oven','Pan','Chair','Stool','Table','Sofa','Lamp','Other furniture','Blender','Coffee maker','Plate','Bowl','Basket','Bin','Kettle']
+const statusLine = text => { el('status').textContent = text }
+const enable = (id, yes) => { el(id).disabled = !yes }
+const draft = [], historyStack = []
+let items = [], files = [], item = 0, frame = 0, active = -1, serial = 0, loaded = false
+let url, digest, lastSaved = '[]'
+const blank = () => ({label:fixed[0], editable:false, masks:[]})
+const state = () => JSON.stringify(items)
+const dirty = () => draft.length || (items.some(p=>p.masks.length) && state() !== lastSaved)
+const masks = p => p.masks.find(m => m.frame === frame)?.outlines || []
+function remember() {
+  historyStack.push({items:structuredClone(items),item,frame})
+  if (historyStack.length > 32) historyStack.shift()
+}
+function shape(tag, attrs) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg',tag)
+  for (const [key,value] of Object.entries(attrs)) node.setAttribute(key,value)
+  el('draw').append(node)
+  return node
+}
+const points = poly => poly.map(([x,y])=>[x*1000,y*1000].join(',')).join(' ')
+function refresh() {
+  const part = items[item]
+  const editing = draft.length > 0
+  enable('prev',frame > 0 && !editing)
+  enable('next',frame+1 < files.length && !editing)
+  enable('frame',files.length && !editing)
+  enable('undo',editing || historyStack.length)
+  enable('close',draft.length >= 3 && loaded)
+  enable('remove',active >= 0 && !editing && loaded)
+  enable('add',loaded && items.length < 32 && !editing)
+  enable('discard',part && !editing)
+  enable('label',part && !editing)
+  enable('free',part && portable.includes(part.label) && !editing)
+  enable('save',part && !editing && items.every(p => p.masks.length >= 2))
+  el('draw').replaceChildren()
+  el('list').replaceChildren()
+  if (!part) return
+  el('label').value = part.label
+  el('free').checked = part.editable
+  for (const [i,p] of items.entries()) {
+    const b = document.createElement('button')
+    b.textContent = (i+1)+' · '+p.label+' · '+p.masks.length+' views'
+    b.disabled = editing
+    b.setAttribute('aria-pressed',String(i===item))
+    b.onclick = () => { item=i; active=-1; refresh() }
+    el('list').append(b)
+    for (const [j,path] of masks(p).entries()) {
+      const polygon = shape('polygon',{points:points(path),class:i===item&&j===active?'picked':''})
+      if (!editing) polygon.onclick = event => {
+        event.stopPropagation()
+        item=i; active=j; refresh()
+        statusLine('Selected outline. Delete it to redraw, or choose another view.')
+      }
+    }
+  }
+  if (editing) {
+    shape('polyline',{points:points(draft)})
+    for (const [x,y] of draft) shape('circle',{cx:x*1000,cy:y*1000,r:6,fill:'white'})
+  }
+}
+async function openView(index) {
+  const ticket=++serial, file=files[index]
+  frame=index; loaded=false; active=-1
+  el('frame').value=String(index)
+  el('stage').hidden=true
+  statusLine('Opening photo…')
+  refresh()
+  if (url) URL.revokeObjectURL(url)
+  try {
+    if (file.size > 32*1024*1024) throw Error()
+    const data=await file.arrayBuffer()
+    const signature=Array.from(new Uint8Array(data,0,8)).join(',')
+    if (!signature.startsWith('255,216,255,') && signature !== '137,80,78,71,13,10,26,10') throw Error()
+    const hash=await crypto.subtle.digest('SHA-256',data)
+    if (ticket!==serial) return
+    digest=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('')
+    url=URL.createObjectURL(file)
+    el('photo').src=url
+    await el('photo').decode()
+    if (ticket!==serial) return
+    const {naturalWidth:w,naturalHeight:h}=el('photo')
+    if (w*h>16777216 || Math.min(w,h)<128) throw Error()
+    loaded=true
+    el('welcome').hidden=true; el('stage').hidden=false
+    statusLine('Select the label, then trace the visible part of the item.')
+  } catch {
+    if (ticket!==serial) return
+    statusLine('Choose another frame. Use JPEG or PNG up to 16 megapixels and 32 MiB.')
+  }
+  refresh()
+}
+function order(a,b) {
+  const left=a.name.toLowerCase().split(/(\d+)/)
+  const right=b.name.toLowerCase().split(/(\d+)/)
+  for(let i=0;i<Math.min(left.length,right.length);i++){
+    const x=i%2?BigInt(left[i]):left[i], y=i%2?BigInt(right[i]):right[i]
+    if (x<y) return -1
+    if (x>y) return 1
+  }
+  return left.length-right.length || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+}
+if (location.protocol==='file:' && globalThis.crypto?.subtle) {
+  enable('choose',true)
+  statusLine('Choose all frames from one folder. Photos stay on this device.')
+} else statusLine('Download this page and open it as a local file in a browser that supports Web Crypto.')
+for (const name of [...fixed,...portable]) el('label').add(new Option(name,name))
+el('choose').onclick=()=>el('files').click()
+el('files').onchange=()=>{
+  const selected=Array.from(el('files').files)
+  el('files').value=''
+  if(location.protocol!=='file:' || !selected.length) return
+  if(selected.length<2 || selected.length>480 || selected.some(f=>!/[.](png|jpe?g)$/i.test(f.name))
+     || new Set(selected.map(f=>f.name)).size!==selected.length) {
+    statusLine('Choose 2–480 distinct JPEG or PNG files from the same folder.')
+    return
+  }
+  if(dirty() && !confirm('Discard your unsaved outlines?')) return
+  items=[blank()]; item=0; draft.length=historyStack.length=0; lastSaved=state()
+  files=selected.sort(order)
+  el('frame').replaceChildren(...files.map((_,i)=>new Option('View '+(i+1)+' / '+files.length,String(i))))
+  void openView(0)
+}
+el('prev').onclick=()=>openView(frame-1)
+el('next').onclick=()=>openView(frame+1)
+el('frame').onchange=()=>openView(Number(el('frame').value))
+el('label').onchange=()=>{
+  remember(); items[item].label=el('label').value
+  if (fixed.includes(items[item].label)) items[item].editable=false
+  refresh()
+}
+el('free').onchange=()=>{ remember(); items[item].editable=el('free').checked; refresh() }
+el('add').onclick=()=>{ remember(); item=items.length; items.push(blank()); active=-1; refresh() }
+el('discard').onclick=()=>{
+  remember();items.splice(item,1)
+  if(!items.length) items.push(blank())
+  item=Math.min(item,items.length-1);active=-1;refresh()
+}
+el('draw').onclick=event=>{
+  if(!loaded) return
+  if(draft.length>=256) {statusLine('Finish the outline before adding another.');return}
+  const rect=el('draw').getBoundingClientRect()
+  const norm=n=>Math.min(1,Math.max(0,Math.round(n*100000)/100000))
+  active=-1
+  draft.push([norm((event.clientX-rect.left)/rect.width),norm((event.clientY-rect.top)/rect.height)])
+  refresh()
+  statusLine('Tap at least three corners around the item, then finish.')
+}
+el('close').onclick=()=>{
+  const area=draft.reduce((sum,[x,y],i)=>{
+    const [u,v]=draft[(i+1)%draft.length]
+    return sum+x*v-y*u
+  },0)
+  if(Math.abs(area)<.00001) {statusLine('Trace an area with distinct corners.'); return}
+  const part=items[item], all=items.flatMap(p=>p.masks)
+  let mask=part.masks.find(m=>m.frame===frame)
+  if(all.some(m=>m.frame!==frame && m.sha256===digest)){
+    statusLine('This photo is a duplicate. Undo the points and choose another view.');return
+  }
+  if(!all.some(m=>m.frame===frame) && new Set(all.map(m=>m.frame)).size>=16){
+    statusLine('Keep the selection to 16 views. Undo the points or remove an outline.');return
+  }
+  if(mask?.outlines.length>=16){statusLine('Limit each item to 16 outlines per view.');return}
+  remember()
+  if(!mask){mask={frame,sha256:digest,outlines:[]};part.masks.push(mask)}
+  active=mask.outlines.length; mask.outlines.push(draft.splice(0))
+  refresh()
+  statusLine('Outline saved in this window. Add a different view for the same item.')
+}
+el('remove').onclick=()=>{
+  remember()
+  const part=items[item]
+  masks(part).splice(active,1)
+  part.masks=part.masks.filter(m=>m.outlines.length)
+  active=-1;refresh()
+}
+el('undo').onclick=()=>{
+  if(draft.length){draft.pop();refresh();return}
+  const snapshot=historyStack.pop()
+  items=snapshot.items; item=snapshot.item
+  void openView(snapshot.frame)
+}
+el('save').onclick=()=>{
+  const data=JSON.stringify({schema:'companion.room-seeds.v1',parts:items})
+  if(new Blob([data]).size > 2097152){statusLine('The outline file is too large. Reduce the number of items.');return}
+  const download=document.createElement('a')
+  download.href=URL.createObjectURL(new Blob([data],{type:'application/json'}))
+  download.download='outlines.json'
+  download.click()
+  setTimeout(()=>URL.revokeObjectURL(download.href),60000)
+  lastSaved=state()
+  statusLine('Download started. Check outlines.json before closing and keep it private.')
+}
+window.onbeforeunload=e=>{if(dirty()){e.preventDefault();e.returnValue=true}}
+</script>
+</body>
+</html>

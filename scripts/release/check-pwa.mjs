@@ -45,7 +45,18 @@ try {
   })
   for (const file of ['/scanner.html', '/styles/app.css', '/viewer.html']) assert(paths.includes(file), file)
   assert(!paths.includes('/health'), 'Health responses must stay out of the offline shell')
-  console.log(JSON.stringify({ title, cachedEntries: paths.length, serverStopped: true, offlineReload: true }))
+  // Neither room page has been visited. Cached markup alone cannot open a file.
+  for (const [route, multiple] of [['/room-proposal.html', false], ['/room-compare', true]]) {
+    const firstVisit = await page.goto(origin + route, { waitUntil: 'load' })
+    assert(firstVisit?.fromServiceWorker() && firstVisit.ok(), route)
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser', { timeout: 8000 }),
+      page.locator('#open').click({ timeout: 8000 }),
+    ])
+    assert.equal(chooser.isMultiple(), multiple, route)
+    await chooser.setFiles([])
+  }
+  console.log(JSON.stringify({ title, offlineRoomPickers: 2, cachedEntries: paths.length, serverStopped: true, offlineReload: true }))
 } finally {
   try { await browser?.close() } finally { if (running) await api.stop() }
 }

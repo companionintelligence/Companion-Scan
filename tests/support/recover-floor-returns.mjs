@@ -14,6 +14,7 @@ import { registeredDepth } from './guided-confirmation.mjs'
 import { openRoomRenderer } from './render-continuous-walk.mjs'
 import { overheadDetailIndex, rebalanceReturns, recoverEdgeReturn } from './rebalance-returns.mjs'
 import { rescanNearOverhead } from './near-overhead.mjs'
+import { widenCeiling } from './wide-ceiling.mjs'
 import { observedCells, readFrame } from './select-return-views.mjs'
 
 const manifest = 'keyframes.jsonl'
@@ -145,6 +146,9 @@ export async function recoverFirstPass(room, name, source, dest, rebalance = fal
         }
         if (nearOverhead) {
           result.nearOverhead = await rescanNearOverhead(frames, initial, renderer.render)
+          if (result.nearOverhead) {
+            result.wideCeiling = await widenCeiling(frames, initial, result.nearOverhead.anchor, renderer.render)
+          }
         }
       }
     }

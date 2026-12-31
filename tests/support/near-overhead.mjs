@@ -6,6 +6,7 @@ import { hash } from '../../scripts/lib/simulator-gltf.mjs'
 import { registeredDepth } from './guided-confirmation.mjs'
 import { observedCells } from './select-return-views.mjs'
 import { recoverEdgeReturn } from './rebalance-returns.mjs'
+import { aimReturn } from './aim-floor-return.mjs'
 
 function counts(depth, limit) {
   let valid = 0, near = 0
@@ -114,6 +115,150 @@ export function selectNearOverhead(captured, original, slots, candidates) {
   return best
 }
 
+// Recreate the original tilt matrix from geometry-views.mjs. A round trip
+// through a quaternion can move a boundary sample by one millimetre.
+// Other poses retain the normal same-pose projection and strict depth check.
+export function recoverTilt(frame, render) {
+  const { index, pose } = frame.row
+  assert(Number.isInteger(index) && index >= 18 && index < 42)
+  const sample = ((index - 18) % 12) * 15
+  const matrix = new Matrix4().makeRotationY(-2 * Math.PI * sample / 180)
+    .multiply(new Matrix4().makeRotationX(index < 30 ? -.95 : .95))
+    .setPosition(new Vector3().copy(pose.position))
+  const q = new Quaternion().setFromRotationMatrix(matrix)
+  if (!q.equals(new Quaternion().copy(pose.rotation))) return recoverEdgeReturn(frame, render)
+  const m = matrix.transpose().elements
+  const transform = [0, 4, 8, 12].map(i => m.slice(i, i + 4))
+  return recoverEdgeReturn(frame, (camera, mode) => render({ ...camera, transform }, mode))
+}
+
+// Try a joint correction only for a small residual. Two more sparse
+// tilts may gain measurements at their original poses. Re-aim at most
+// one floor return, protecting every cell in both earlier selections.
+async function completeFloor(frames, proposed, missing, render) {
+  if (missing.size > 8 || !proposed.slice(42, 45).some(f => counts(f.depth, 250).valid)) return null
+  const trial = proposed.slice(), updates = [], sparse = []
+  for (let i = 18; i < 30; i++) {
+    if (frames[i] === proposed[i]) sparse.push({ i, valid: counts(frames[i].depth, 250).valid })
+  }
+  for (const { i } of sparse.sort((a, b) => a.valid - b.valid).slice(0, 2)) {
+    const recovered = await recoverTilt(frames[i], render)
+    if (!recovered) continue
+    trial[i] = recovered.frame
+    updates.push({ slot: i, added: recovered.added })
+  }
+  const cells = trial.map(f => observedCells(f.row, f.depth))
+  const outstanding = new Set(missing)
+  for (const view of cells) for (const key of view) outstanding.delete(key)
+  if (!outstanding.size) return { trial, updates }
+  let slot = -1, gaps
+  for (let i = 42; i < 45; i++) {
+    if (!cells[i].size) continue
+    const required = new Set(outstanding)
+    for (const key of cells[i]) {
+      if (!cells.some((view, j) => j !== i && view.has(key))) required.add(key)
+    }
+    if (!gaps || required.size < gaps.size) { slot = i; gaps = required }
+  }
+  if (slot < 0) return null
+  const replacement = await aimReturn(frames[slot].row, gaps, render)
+  if (!replacement) return null
+  const before = measure(cells, gaps)
+  cells[slot] = observedCells(replacement.row, replacement.depth)
+  const after = measure(cells, gaps)
+  if (after.lost || after.confirmed * 100 < before.confirmed * 99) return null
+  trial[slot] = replacement
+  return { trial, updates, aimed: { slot, targets: gaps.size } }
+}
+
+// A borrowed view can contain valid measurements between sampled rays.
+// Check those too, against all retained frames at native resolution.
+function rawFloorGaps(frames, proposed) {
+  const lost = new Set()
+  for (const frame of [...frames.slice(18, 30), ...frames.slice(42, 45)]) {
+    for (const key of observedCells(frame.row, frame.depth, 1)) lost.add(key)
+  }
+  const measuredOriginal = lost.size
+  for (const frame of proposed) {
+    if (!lost.size) break
+    for (const key of observedCells(frame.row, frame.depth, 1)) lost.delete(key)
+  }
+  return { measuredOriginal, lost }
+}
+
+const adjacentTilts = slot => [slot === 18 ? 29 : slot - 1, slot === 29 ? 18 : slot + 1]
+
+// geometry-views takes each floor return at the position of every fourth
+// downward tilt. Give the sparser adjoining tilt one final same-pose retry.
+async function restoreRawGap(frames, trial, aimed, gaps, render) {
+  const centre = 18 + (aimed.slot - 42) * 4
+  const [i] = adjacentTilts(centre).filter(j => trial[j] === frames[j])
+    .sort((a, b) => counts(frames[a].depth, 250).valid - counts(frames[b].depth, 250).valid)
+  if (i === undefined) return null
+  const recovered = await recoverEdgeReturn(frames[i], render)
+  if (!recovered) return null
+  const cells = observedCells(recovered.frame.row, recovered.frame.depth, 1)
+  for (const key of cells) gaps.delete(key)
+  if (gaps.size) return null
+  trial[i] = recovered.frame
+  return { slot: i, added: recovered.added }
+}
+
+// Work on a copy until the floor check succeeds. The outward tilts form
+// a closed ring, so the neighbours of the first tilt include the last.
+export async function retainFloor(frames, captured, slot, replacement, render) {
+  assert.equal(frames.length, 48)
+  assert.equal(captured.length, 48)
+  assert(Number.isInteger(slot) && slot >= 18 && slot < 30)
+  const proposed = frames.slice()
+  proposed[slot] = replacement
+  const missing = new Set()
+  let weakest = -1, fewest = Infinity
+  for (let i = 18; i < 30; i++) {
+    for (const key of captured[i]) missing.add(key)
+    if (i === slot) continue
+    const { valid } = counts(frames[i].depth, 250)
+    if (valid < fewest) { weakest = i; fewest = valid }
+  }
+  for (let i = 42; i < 45; i++) for (const key of captured[i]) missing.add(key)
+  const original = new Set(missing)
+  const cover = cells => {
+    for (const key of cells) missing.delete(key)
+  }
+  for (const [i, cells] of captured.entries()) if (i !== slot) cover(cells)
+  cover(observedCells(replacement.row, replacement.depth))
+  const refill = async i => {
+    const recovered = await recoverEdgeReturn(frames[i], render)
+    if (!recovered) return null
+    proposed[i] = recovered.frame
+    cover(observedCells(proposed[i].row, proposed[i].depth))
+    return { slot: i, added: recovered.added }
+  }
+  const primary = await refill(weakest)
+  const neighbours = adjacentTilts(slot)
+  const refills = []
+  for (const i of neighbours) {
+    if (!missing.size || i === weakest) continue
+    const update = await refill(i)
+    if (update) refills.push(update)
+  }
+  const correction = missing.size ? await completeFloor(frames, proposed, missing, render) : { trial: proposed, updates: [] }
+  if (!correction) return null
+  const { trial, updates, aimed } = correction
+  const { measuredOriginal, lost } = rawFloorGaps(frames, trial)
+  if (lost.size && aimed) {
+    const retry = await restoreRawGap(frames, trial, aimed, lost, render)
+    if (retry) updates.push(retry)
+  }
+  // Require complete coverage on the original grid as well as native
+  // measurements between sampled pixels.
+  if (lost.size) return null
+  const after = measure(trial.map(f => observedCells(f.row, f.depth)), original)
+  if (after.lost || after.confirmed * 100 < measure(captured, original).confirmed * 99) return null
+  return { proposed: trial, refill: primary, refills: [...refills, ...updates], aimed,
+    floor: { original: original.size, sampledLost: after.lost, measuredOriginal, measuredLost: lost.size } }
+}
+
 export async function rescanNearOverhead(frames, initial, render) {
   const plan = nearOverheadPlan(frames)
   if (!plan) return null
@@ -139,21 +284,15 @@ export async function rescanNearOverhead(frames, initial, render) {
   if (!choice) return null
   const { slot, candidate } = choice
   const { pose, photo, depth } = candidates[candidate]
-  frames[slot] = { row: { ...frames[slot].row, pose, bytes: photo.length,
+  const replacement = { row: { ...frames[slot].row, pose, bytes: photo.length,
     sha256: hash(photo), depthSha256: hash(depth) }, depth, photo }
-
-  // Give the sparsest remaining downward tilt a wider source search at
-  // the same pose. recoverEdgeReturn rejects any changed measurement.
-  let weakest = -1, fewest = Infinity
-  for (let i = 18; i < 30; i++) {
-    if (i === slot) continue
-    const { valid } = counts(frames[i].depth, 250)
-    if (valid < fewest) { weakest = i; fewest = valid }
-  }
-  const recovered = await recoverEdgeReturn(frames[weakest], render)
-  if (recovered) {
-    frames[weakest] = recovered.frame
-    choice.refill = { slot: weakest, added: recovered.added }
-  }
-  return { anchor, ...choice }
+  const retained = await retainFloor(frames, cells, slot, replacement, render)
+  if (!retained) return null
+  const { proposed, ...report } = retained
+  // Keep the preliminary exchange score in choice.after. Recount all
+  // changed views against the same original overhead set after repair.
+  const postRepair = measure(proposed.map((frame, i) => frame === frames[i]
+    ? cells[i] : observedCells(frame.row, frame.depth)), original)
+  for (const [i, frame] of proposed.entries()) frames[i] = frame
+  return { anchor, ...choice, ...report, postRepair }
 }

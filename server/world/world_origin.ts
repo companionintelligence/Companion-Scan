@@ -294,7 +294,10 @@ export interface ScanPlacement {
   gridReason: GridReason | null
 }
 
-/** The slot of the default grid: 3 m apart, six to a row. A scan with nothing to place it by stands here, unturned. */
+/**
+ * The slot of the default grid: 3 m apart, six to a row. A scan with nothing to place it by stands here, unturned, until
+ * `standGridScansClear` (./grid_clear.ts) knows its size and stands it clear of the others.
+ */
 export function gridMatrix(index: number): number[] {
   return normaliseZeros(composeYUpTransform({ x: (index % 6) * 3, y: 0, z: Math.floor(index / 6) * 3 }, 0, 1))
 }
@@ -493,7 +496,7 @@ function supersedeMoves(world: WorldProject, scan: ScanManifest, live: readonly 
  * frame (`transform.scanPosition`, the desktop editor's): resolveEdits (src/shared/thing_tags.ts) reads that one through the
  * scan's placement, so it goes where the scan goes.
  */
-function carryThings(world: WorldProject, moves: ReadonlyMap<string, { from: number[]; to: number[] }>): void {
+export function carryThings(world: WorldProject, moves: ReadonlyMap<string, { from: number[]; to: number[] }>): void {
   if (!moves.size) return
   // A point or a box already in the previous world frame needs the change of placement, not the new placement alone.
   const changes = new Map<string, number[] | null>()
@@ -612,7 +615,10 @@ export function applyPlaceGeoreference(world: WorldProject, place: PlaceFacts, h
     world.scans.forEach((scan, index) => {
       const facts = placementFactsFor(host, scan.filename)
       if (!facts) return
-      const placement = placeSceneScan(facts, ctx, index)
+      const placed = placeSceneScan(facts, ctx, index)
+      // On the grid the scan's spot is no measurement: one that was stood clear of the others stays there.
+      const stands = placed.source === 'grid' && scan.placementSource === 'grid' && world.gridLayout?.settled.includes(scan.filename)
+      const placement = stands ? { ...placed, matrix: scan.calibratedLocalToWorld ?? scan.localToWorld } : placed
       // What the version this world was made under put the scan at: the placement a move is measured against.
       const before = scan.calibratedLocalToWorld
       const handPlaced = isHandPlaced(world.editPatches, scan)

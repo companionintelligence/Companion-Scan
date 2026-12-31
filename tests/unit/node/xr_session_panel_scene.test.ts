@@ -435,7 +435,7 @@ test('A sustained turn retrieves controls for pinch-only users, while a short gl
   assert.ok(before.z < 0 && position().z > 0)
 })
 
-test('sync is available on the walk with a measured floor, with a live baseline and one mark', (t) => {
+test('sync is available with a measured floor, with a live baseline and one mark', (t) => {
   t.mock.method(console, 'log', () => {})
   const { scene } = stubScene()
   const room = floorScene()
@@ -567,7 +567,7 @@ for (const page of ['ask', 'things'] as const) test(`Find stays in ${page} when 
   rig.panel.dispose()
 })
 
-test('More guides the wearer in XR without starting image capture, including tracking-only preview', (t) => {
+test('Ask guides the wearer in XR without starting image capture, including tracking-only preview', (t) => {
   t.mock.method(console, 'log', () => {})
   const { scene } = stubScene()
   const rig = new Rig(scene, 'no-images')
@@ -586,9 +586,10 @@ test('More guides the wearer in XR without starting image capture, including tra
     ...rig.page.elements['status-text']!,
     querySelector: (selector: string) => fields[selector] ?? null,
   } as typeof rig.page.elements[string]
+  rig.page.doc.dispatchEvent = () => true
   for (let i = 0; i < 3; i++) rig.tick()
   assert.equal(rig.state.walk?.guide, 'available')
-  rig.press('more')
+  rig.press('ask')
   rig.press('guide')
   assert.equal(rig.state.walk?.page, 'walk')
   assert.match(rig.state.walk?.coach ?? '', /ceiling edge/)
@@ -596,7 +597,6 @@ test('More guides the wearer in XR without starting image capture, including tra
   assert.equal(rig.state.walk?.guide, 'skippable')
   rig.press('guide')
   assert.equal(skips, 1)
-  rig.press('more')
   rig.press('dismiss-guide')
   assert.equal(card.hidden, true)
   assert.deepEqual(rig.page.clicks, [])

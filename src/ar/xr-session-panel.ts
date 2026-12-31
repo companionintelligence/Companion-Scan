@@ -18,12 +18,12 @@
  *  - counts its planes, meshes and objects, and says whether the camera is recording;
  *  - offers Set up room while the runtime can run its room setup, and calls `startRoomSetup()` on the press (the only
  *    way it is ever started: never on its own);
- *  - offers Add tag, on the one tag menu (TAG_MENU, src/shared/thing-categories.ts; wave 27 ticket 0004): the card names
+ *  - offers Add a thing, on the one tag menu (TAG_MENU, src/shared/thing-categories.ts; wave 27 ticket 0004): the card names
  *    a group, which Previous, Next and a thumbstick flick step through, and Open or a trigger aimed off the card opens
  *    it; then it names a label of that group, which the same controls step through. A dot shows where the pointer ray
  *    meets the room, and a trigger or a pinch aimed at the room places that label there, filed under the group's
  *    category. The panel only says so (`dispatchAddManualTag`, src/shared/scan-events.ts); src/main.ts adds the tag to
- *    the scan, as it adds one the page's own Add tag places. (Stepping groups with the stick and opening one with the
+ *    the scan, as it adds one the page's own Add a thing places. (Stepping groups with the stick and opening one with the
  *    trigger is the ticket's proposal, open until a headset run confirms it.)
  *
  * It shows when the session was granted no `dom-overlay`; `?xrpanel=on` or `?xrpanel=off` overrides that. Under `?mock=`
@@ -57,6 +57,9 @@ import { pinches } from './walk-focus.ts'
 import { castSceneRay, type SceneRayHit } from '../spatial/scene-raycast.ts'
 import { dispatchAddManualTag, type AddManualTagDetail } from '../shared/scan-events.ts'
 import { TAG_MENU } from '../shared/thing-categories.ts'
+import { parseDebugFlags } from '../shared/debug-flags.ts'
+import { XR_CARD_KEY } from '../shared/xr-card.ts'
+import { thingTitle } from '../ui/fp/walk-copy.ts'
 import { cycleLabel, stepTagGroup, thumbstickStep, type StickLatch } from '../viewer/xr-world-model.ts'
 
 /** Whether a session gets the panel: no `dom-overlay`, unless the address says otherwise. */
@@ -94,14 +97,14 @@ const READ_EVERY_MS = 200
 /** How long a pointer ray is drawn when it misses the card, in metres. */
 const RAY_LENGTH_M = 1.5
 /**
- * How often the aim of Add tag is cast into the room, in ms (a cast tests every triangle of the room mesh, so not every
+ * How often the aim of Add a thing is cast into the room, in ms (a cast tests every triangle of the room mesh, so not every
  * frame), and how often the room it is cast against is read again.
  */
 const AIM_EVERY_MS = 100
 const SCENE_SNAPSHOT_EVERY_MS = 1_000
 /** How long a note of the panel's own stays on the card, in ms. */
 const NOTE_MS = 4_000
-/** The dot that shows where Add tag would place, metres. */
+/** The dot that shows where Add a thing would place, metres. */
 const AIM_DOT_RADIUS_M = 0.025
 
 export interface SessionPanelOptions {
@@ -125,10 +128,10 @@ export interface SessionPanelTestState {
   state: PanelState
   buttons: Array<PanelButton & { world: { x: number; y: number; z: number } | null }>
   pressed: PanelAction[]
-  /** The tags Add tag has placed, as it dispatched them. */
+  /** The tags Add a thing has placed, as it dispatched them. */
   tabs: ReturnType<XrWalkTags['state']>
   tags: AddManualTagDetail[]
-  /** Where the Add tag ray meets the room now, or null. */
+  /** Where the Add a thing ray meets the room now, or null. */
   aim: { x: number; y: number; z: number } | null
 }
 
@@ -175,8 +178,8 @@ export class XrSessionPanel {
   private readonly removeListeners: Array<() => void> = []
   private readonly testHook: boolean
   /**
-   * Add tag: on, the TAG_MENU group it is on, the label it places (null while a group is being chosen), the input that
-   * last aimed, and where its ray meets the room. The group and label are kept between one Add tag and the next.
+   * Add a thing: on, the TAG_MENU group it is on, the label it places (null while a group is being chosen), the input that
+   * last aimed, and where its ray meets the room. The group and label are kept between one Add a thing and the next.
    */
   private walkPage: PanelWalk['page'] = 'walk'
   private chat: ReturnType<typeof conversation>
@@ -189,7 +192,7 @@ export class XrSessionPanel {
   private awaySince: number | null = null
   private tagging = false
   private syncing = false
-  private returnToTagMenu = false
+  private readonly debug: boolean
   private syncedEpoch: number | null = null
   private floorAim: ReturnType<typeof floorHit> = null
   private origin: ReturnType<typeof floorHit> = null
@@ -255,6 +258,8 @@ export class XrSessionPanel {
       guide.renderOrder = 999
       this.scene.add(guide)
     }
+    this.debug = parseDebugFlags(globalThis.location?.search ?? '').length > 0
+    if (this.doc.documentElement?.dataset) this.doc.documentElement.dataset[XR_CARD_KEY] = 'true'
     this.state = this.readState()
     this.testHook = new URLSearchParams(globalThis.location?.search ?? '').has('mock')
 
@@ -379,6 +384,7 @@ export class XrSessionPanel {
 
   dispose(): void {
     this.closeChat()
+    if (this.doc.documentElement?.dataset) delete this.doc.documentElement.dataset[XR_CARD_KEY]
     this.windowSwitch?.remove()
     this.windowSwitch = null
     for (const remove of this.removeListeners.splice(0)) remove()
@@ -458,6 +464,7 @@ export class XrSessionPanel {
       status,
       ...(sweepHint ? { sweepHint } : {}),
       ...(roomPlanes ? { roomPlanes } : {}),
+      ...(this.debug ? { debug: true } : {}),
       pose: this.opts.describePose(),
       consent: question,
       consentAllow: allow?.textContent?.trim() || 'Allow',
@@ -471,8 +478,7 @@ export class XrSessionPanel {
       ...(this.tagging
         ? {
           tag: {
-            ...(this.syncing ? { sync: this.origin ? 'heading' as const : 'origin' as const } :
-              canSync ? { sync: 'offer' as const } : {}),
+            ...(this.syncing ? { sync: this.origin ? 'heading' as const : 'origin' as const } : {}),
             group: TAG_MENU[this.tagGroup]!.name,
             groupNumber: this.tagGroup + 1,
             groups: TAG_MENU.length,
@@ -491,7 +497,7 @@ export class XrSessionPanel {
     return { planes: counts.planes, meshes: counts.meshes, volumes: counts.volumes, roomSetup }
   }
 
-  /** What the Add tag ray is on, in the card's words. */
+  /** What the Add a thing ray is on, in the card's words. */
   private aimWords(hit: SceneRayHit): string {
     return hit.tag ?? (hit.kind === 'plane' ? 'a surface' : 'an object')
   }
@@ -631,7 +637,7 @@ export class XrSessionPanel {
     }
   }
 
-  /** The input Add tag aims with: the one that pressed last, else the right hand's, else the first. */
+  /** The input Add a thing aims with: the one that pressed last, else the right hand's, else the first. */
   private aimingSource(): XRInputSource | null {
     const pointers = [...this.session.inputSources].filter((s) => s.targetRayMode === 'tracked-pointer')
     if (this.aimSource && pointers.includes(this.aimSource)) return this.aimSource
@@ -838,7 +844,7 @@ export class XrSessionPanel {
       this.aimSource = source
     } else if (action === 'tag-sync') {
       this.note = null
-      this.returnToTagMenu = this.tagging
+      this.walkPage = 'walk'
       this.syncing = this.tagging = true
       this.aimSource = source
       this.lastAimMs = -Infinity
@@ -846,7 +852,7 @@ export class XrSessionPanel {
     else if (action === 'tag-next') this.stepTag(1)
     else if (action === 'tag-open') this.openTagGroup()
     else if (action === 'tag-back') {
-      if (this.syncing) this.tagging = this.returnToTagMenu
+      if (this.syncing) this.tagging = false
       this.syncing = false
       this.note = null
       this.origin = this.floorAim = null
@@ -944,8 +950,16 @@ export class XrSessionPanel {
       ctx.font = '700 34px Manrope, system-ui, sans-serif'
       ctx.fillStyle = accent
       ctx.fillText(lines[3]!, 64, 322, W - 128)
+    } else if (this.state.mode === 'tag') {
+      ctx.fillText(lines[0]!, 40, 40)
+      ctx.font = '700 52px Manrope, system-ui, sans-serif'
+      ctx.fillStyle = '#ffffff'
+      ctx.fillText(lines[1]!, 40, 112, W - 80)
+      ctx.font = '500 30px Manrope, system-ui, sans-serif'
+      ctx.fillStyle = '#c5d7dc'
+      lines.slice(2).forEach((line, i) => ctx.fillText(line, 40, 196 + i * 42, W - 80))
     } else {
-      const titled = this.state.mode === 'consent' || this.state.mode === 'tag'
+      const titled = this.state.mode === 'consent'
       ctx.fillText(titled ? lines[0] ?? '' : 'Companion Scan', 40, 32)
       ctx.font = `400 ${area.fontPx}px Manrope, system-ui, sans-serif`
       let y = area.top
@@ -964,7 +978,7 @@ export class XrSessionPanel {
       const enabled = button.enabled !== false
       const hot = enabled && this.hover === button.action
       const finish = button.action === 'finish-scan'
-      const ready = !this.syncing && (!walk || walk.ready)
+      const ready = !this.tagging && (!walk || walk.ready)
       const fill = finish && (hot || ready)
       const primary = fill || button.action === 'chat' || button.action === 'chat-send'
       paintKey(ctx, button, hot, { primary, outline: finish && !fill ? '#c5e8dc' : undefined })
@@ -973,7 +987,7 @@ export class XrSessionPanel {
       ctx.font = `600 ${button.w >= 300 ? 38 : 32}px Manrope, system-ui, sans-serif`
       ctx.textBaseline = 'middle'
       ctx.textAlign = 'center'
-      let label = button.label
+      let label = button.find ? thingTitle(button.label) : button.label
       if (button.find && ctx.measureText(label).width > button.w - 20) {
         // Truncate only the rendering. Ray selection uses the full, exact name.
         const suffix = '…' + label.slice(button.find.length)

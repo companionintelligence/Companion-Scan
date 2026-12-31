@@ -182,6 +182,10 @@ test('the question says what is sent, where it goes and that it stops at once an
   decline.click()
   assert.equal(await asking, false)
   assert.deepEqual(consentDialogParagraphs('h'), [KEYFRAME_CONSENT_COPY.firstRun.body, firstRunWhere('h')])
+  // Read on the card in a headset, it names the headset and the card's own way to stop.
+  const worn = consentDialogParagraphs('h', true).join(' ')
+  assert.match(worn, /your headset.*They go only to h\. To stop at any time, open More and choose Stop photos\./)
+  assert.doesNotMatch(worn, /phone|Sending/)
 })
 
 test('only Send photos for 3D is a yes: Not now and Back are each a no', async () => {

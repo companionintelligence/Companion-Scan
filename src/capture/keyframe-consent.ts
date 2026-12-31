@@ -121,7 +121,7 @@ export const HEADSET_PHOTO_CONSENT = 'If your headset provides camera images, it
 
 /** Where the first run's photos go and how to stop them, naming the server's host. */
 export function firstRunWhere(host: string, headset = false): string {
-  const stop = headset ? 'To stop at any time, choose Stop scan in the headset.' : 'To stop at any time, tap Sending on the camera.'
+  const stop = headset ? 'To stop at any time, open More and choose Stop photos.' : 'To stop at any time, tap Sending on the camera.'
   return `They go only to ${host}. ${stop} Photos already sent stay on your server until you delete them.`
 }
 

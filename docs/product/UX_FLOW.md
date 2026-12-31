@@ -364,6 +364,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
   - The heading is not the bearing of the session's own axis.
   - `src/world/enu.ts` sets this out. Fixing it is a pending owner decision (the right-handed, z-south scene).
 - **No-GPS scans** ("manual align") land on a fallback 3 m grid, six to a row. Video-ingest scans get the same grid placement.
+  - Once the server knows a room's size it stands the room close to the others and a metre clear of them. It then stays put (`tests/unit/server/grid_clear.test.ts`).
 - **Manual alignment** is **Line up**, saved by **Done** (a `scope: 'scan'` `EditPatch`). A reload re-applies it and **Undo last save** takes the last one back.
 - **Match to neighbour** (Edit → Compare, G22) asks the server to match the selected scan to the loaded scan whose footprint it overlaps most (`POST /worlds/:slug/neighbour-match`).
   - The selected scan starts from where it is shown, a move not saved yet included. The scan it lines up with is read where it is saved, so it must have no unsaved move: while it has one, nothing is sent and the editor names it and says to save or discard that move first (`tests/unit/node/stitch_tools_dom.test.ts`).

@@ -541,7 +541,7 @@ test.describe('headset world editor on the emulated Quest', () => {
     await pressCard(page, 'hand', 'label:sofa')
     await expect.poll(() => captured.length).toBe(1)
     expect(captured[0].body).toEqual({ scope: 'thing', scanId: 'scan-a', targetId: 'thing-chair', originTargetId: 'scan-a/thing-chair-node', label: 'sofa', baseRevision: 0 })
-    await expect.poll(async () => (await card(page)).status).toBe('Saved label sofa.')
+    await expect.poll(async () => (await card(page)).status).toBe('Renamed to sofa.')
     expect(await card(page)).toMatchObject({ view: 'item', title: 'sofa', tone: 'info' })
 
     // Hold the pinch on it, move the hand 25 cm to the right, let go.
@@ -595,7 +595,7 @@ test.describe('headset world editor on the emulated Quest', () => {
     await pressCard(page, 'controller', 'thing:thing-lamp')
     await expect(page.locator('body')).toHaveAttribute('data-selected', 'thing-lamp')
     expect(await card(page)).toMatchObject({ view: 'item', title: 'lamp' })
-    expect((await card(page)).status).toMatch(/^lamp: \d+\.\d m (in front of you|to your right)\.$/)
+    expect((await card(page)).status).toMatch(/^\d+\.\d m (in front of you|to your right)\.$/)
   })
 
   test('a Place whose scans are not matched yet has its things too: they can be found and renamed, not moved', async ({ page }) => {
@@ -623,7 +623,7 @@ test.describe('headset world editor on the emulated Quest', () => {
 
     await pressCard(page, 'controller', 'rename')
     await pressCard(page, 'controller', 'label:sofa')
-    await expect.poll(async () => (await card(page)).status).toBe('Saved label sofa.')
+    await expect.poll(async () => (await card(page)).status).toBe('Renamed to sofa.')
     expect(captured[0]!.body).toMatchObject({ scope: 'object', scanId: 'scan-a', targetId: 'scan-a:chair_001:lod', label: 'sofa' })
     await pressCard(page, 'controller', 'undo')
     await expect.poll(async () => (await card(page)).status).toBe('Undone: the name is chair again.')
@@ -701,7 +701,7 @@ test.describe('headset world editor on the emulated Quest', () => {
     await pressCard(page, 'controller', 'label:table')
     await expect.poll(() => captured.length).toBe(1)
     await expect.poll(async () => (await card(page)).tone).toBe('error')
-    expect((await card(page)).status).toBe('Not saved, so the change was reverted: the Scan server answered 403 (this link may not edit).')
+    expect((await card(page)).status).toBe('Not saved, so the change was reverted: this link can only view.')
     expect((await markers(page))[0].label, 'the old name is back').toBe('chair')
     expect((await card(page)).buttons.find((button) => button.action === 'undo')!.enabled, 'there is nothing to take back').toBe(false)
   })
@@ -725,7 +725,7 @@ test.describe('headset world editor on the emulated Quest', () => {
     await expect.poll(() => captured.length).toBe(1)
     refuse()
     await expect.poll(() => captured.length).toBe(2)
-    await expect.poll(async () => (await card(page)).status).toBe('Saved label sofa.')
+    await expect.poll(async () => (await card(page)).status).toBe('Renamed to sofa.')
     expect((await markers(page))[0].label, 'the refused change does not take the saved one with it').toBe('sofa')
   })
 
@@ -801,7 +801,7 @@ test.describe('headset world editor on the emulated Quest', () => {
       label: 'other',
       baseRevision: 1,
     })
-    await expect(page.locator('#xr-status')).toHaveText('Saved label other.')
+    await expect(page.locator('#xr-status')).toHaveText('Renamed to other.')
   })
 
   test('without an immersive-vr session the page says so and stays read-only', async ({ page }) => {

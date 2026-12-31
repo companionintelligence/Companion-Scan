@@ -21,6 +21,7 @@ import {
   confirmDeleteText,
   deleteResultText,
   firstRunWhere,
+  HEADSET_PHOTO_CONSENT,
   deleteSentFrames,
   waitingDeletedText,
   waitingScansDeletedText,
@@ -46,13 +47,14 @@ import type { BackStack } from './fp/back-stack.ts'
 import { fpButton } from './fp/button.ts'
 import { h } from './fp/dom.ts'
 import { openSheet } from './fp/sheet.ts'
+import { xrCardShown } from '../shared/xr-card.ts'
 
 /** The host the frames go to, as the person would recognise it: the Scan server's, or the page's own. */
 export { serverHost }
 
 /** The dialog's paragraphs, in order: A04's block, naming the host. Pure, so the words are tested without a document. */
-export function consentDialogParagraphs(host: string): string[] {
-  return [KEYFRAME_CONSENT_COPY.firstRun.body, firstRunWhere(host)]
+export function consentDialogParagraphs(host: string, headset = false): string[] {
+  return [headset ? HEADSET_PHOTO_CONSENT : KEYFRAME_CONSENT_COPY.firstRun.body, firstRunWhere(host, headset)]
 }
 
 /**
@@ -70,7 +72,7 @@ export function askKeyframeConsent(host: string = serverHost(), doc: Document = 
     const sheet = openSheet(doc, {
       title: KEYFRAME_CONSENT_COPY.firstRun.title,
       // Where they go is in Muted under what is sent, as Your first room draws it.
-      body: consentDialogParagraphs(host).map((text, i) => h(doc, 'p', i === 0 ? 'fp-confirm-body' : 'fp-sheet-note', {}, [text])),
+      body: consentDialogParagraphs(host, xrCardShown(doc)).map((text, i) => h(doc, 'p', i === 0 ? 'fp-confirm-body' : 'fp-sheet-note', {}, [text])),
       actions: [allow, decline],
       className: 'fp-ask-photos',
       onClose: () => resolve(yes),
