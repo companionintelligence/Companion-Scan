@@ -4,7 +4,8 @@
  * Plan and the rows of a thing's sheet. `room-view.ts` draws it; `viewer.ts` feeds it.
  */
 import { FOOTPRINT_TILE_M, type TileState } from '../capture/footprint-tiles.ts'
-import type { FootprintThing, PlacedRoom } from '../ui/fp/footprint.ts'
+import type { FootprintRoom, FootprintThing, PlacedRoom } from '../ui/fp/footprint.ts'
+import { openingInWall, outlineOfTiles, tidyWalls, turned, wallsByFloor, type PlanWall } from './room-outline.ts'
 import { LOW_CONFIDENCE } from './scan-health.ts'
 import type { ObjectFacts, ObjectFactSources, ScanPlacementSource } from '../world/types.ts'
 import {
@@ -113,7 +114,7 @@ export function placePlanRooms(rooms: readonly PlanRoomInput[], origin?: { x: nu
   const minX = origin?.x ?? Math.min(...rooms.map((room) => room.tiles.originX))
   const minZ = origin?.z ?? Math.min(...rooms.map((room) => room.tiles.originZ))
   return rooms.map((room) => ({
-    room: { id: room.id, name: room.name, cols: room.tiles.cols, rows: room.tiles.rows, tiles: room.tiles.tiles, things: room.things ?? [] },
+    room: { id: room.id, name: room.name, cols: room.tiles.cols, rows: room.tiles.rows, tiles: room.tiles.tiles, things: room.things ?? [], ...mapOf(room.tiles) },
     x: (room.tiles.originX - minX) / FOOTPRINT_TILE_M,
     y: (room.tiles.originZ - minZ) / FOOTPRINT_TILE_M,
   }))
@@ -157,7 +158,36 @@ export function roomsApart(rooms: readonly PlacedRoom[]): PlacedRoom[] {
   const onGrid = (at: number, from: number): number => from + Math.round(at - from)
   const placed = rooms.map((room, index) => (first && shared.has(index) ? { ...room, x: onGrid(room.x, first.x), y: onGrid(room.y, first.y) } : room))
   const { tiles } = claimFloor(placed)
-  return placed.map((room, index) => ({ ...room, room: { ...room.room, tiles: tiles[index]! } }))
+  return placed.map((placedRoom, index) => {
+    const room = { ...placedRoom.room, tiles: tiles[index]! }
+    // An outline worked out from the tiles goes with the ones the room has kept. A measured one is the room's own.
+    if (room.outline && !room.measured) room.outline = outlineOfTiles(room, { ...(room.walls ? { walls: room.walls } : {}), ...(room.trim ? { trim: room.trim } : {}) })
+    return { ...placedRoom, room }
+  })
+}
+
+/** What a map draws of a room in place of its tiles: its outline, with the walls, doors and windows the phone measured. */
+export function mapOf(tiles: RoomTiles): Pick<FootprintRoom, 'outline' | 'measured' | 'trim' | 'walls' | 'openings' | 'furniture'> {
+  const spot = ([x, z]: PlanSpot): PlanSpot => { const at = onTiles(tiles, x, z); return [at.x, at.y] }
+  const line = ([x1, z1, x2, z2]: PlanWall): PlanWall => [...spot([x1, z1]), ...spot([x2, z2])]
+  const found = tiles.shape
+  const standing = tidyWalls((found?.walls ?? []).map(line))
+  const trim: PlanSpot | undefined = tiles.across !== undefined && tiles.deep !== undefined ? [tiles.across, tiles.deep] : undefined
+  const floor = found?.floor?.map((loop) => loop.map(spot))
+  const outline = floor?.length ? floor : outlineOfTiles(tiles, { walls: standing, ...(trim ? { trim } : {}) })
+  const walls = wallsByFloor(standing, outline)
+  const openings = (found?.openings ?? []).flatMap((opening) => {
+    const at = openingInWall(line(opening.line), walls)
+    return at ? [{ kind: opening.kind, line: at }] : []
+  })
+  return {
+    outline,
+    ...(floor?.length ? { measured: true } : {}),
+    ...(trim ? { trim } : {}),
+    ...(walls.length ? { walls } : {}),
+    ...(openings.length ? { openings } : {}),
+    ...(found?.furniture.length ? { furniture: found.furniture.map((loop) => loop.map(spot)) } : {}),
+  }
 }
 
 /** `thing` is a thing to open the sheet of, from Home's Things and search (A23, 0013): its tag id in the scan. */
@@ -228,6 +258,28 @@ export interface RoomTiles {
   floorY: number
   originX: number
   originZ: number
+  /** How far the plan is turned from the scene's x and z, in radians, to stand the room square. Absent when it isn't. */
+  turn?: number
+  /** Where the points end, in tiles: inside the last column and row. */
+  across?: number
+  deep?: number
+  /** What the phone measured of the room, where the server has drawn its floor plan. */
+  shape?: RoomShape
+}
+
+/** A spot on the floor, in the scene's x and z (or in tiles, once it is on a plan). */
+export type PlanSpot = readonly [number, number]
+
+/** A room's floor plan (`<scan>.floor-plan.json`), in the scene's x and z. */
+export interface RoomShape {
+  walls: PlanWall[]
+  openings: Array<{ kind: 'door' | 'window', line: PlanWall }>
+  /** The floor's own outline, only where the walls were found to close round it. */
+  floor: PlanSpot[][] | null
+  /** The footprints of the furniture that was measured. */
+  furniture: PlanSpot[][]
+  /** The floor's area, only with `floor` and in metres. */
+  areaM2: number | null
 }
 
 /**
@@ -237,6 +289,7 @@ export interface RoomTiles {
  */
 export function tilesFromPoints(points: ArrayLike<number>, box: Box | null = percentileBox(points)): RoomTiles | null {
   if (!box) return null
+  const ends = { across: (box.max[0] - box.min[0]) / FOOTPRINT_TILE_M, deep: (box.max[2] - box.min[2]) / FOOTPRINT_TILE_M }
   const floorY = box.min[1]
   const originX = box.min[0]
   const originZ = box.min[2]
@@ -259,12 +312,30 @@ export function tilesFromPoints(points: ArrayLike<number>, box: Box | null = per
   const median = filled[Math.floor(filled.length / 2)]
   const seenAt = Math.max(3, Math.round(median * 0.15))
   const tiles = counts.map((n): TileState | null => n === 0 ? null : n >= seenAt ? 'seen' : 'little')
-  return { cols, rows, tiles, floorY, originX, originZ }
+  return { cols, rows, tiles, floorY, originX, originZ, ...ends }
+}
+
+/** The same on a plan turned to stand the room square (./room-outline.ts `squareTurn`). */
+export function squareTiles(points: ArrayLike<number>, turn: number, shape: RoomShape | null = null): RoomTiles | null {
+  let own = points
+  if (turn !== 0) {
+    const out = new Float32Array(points.length)
+    for (let i = 0; i + 2 < points.length; i += 3) {
+      const at = turned(points[i]!, points[i + 2]!, turn)
+      out[i] = at.x
+      out[i + 1] = points[i + 1]!
+      out[i + 2] = at.z
+    }
+    own = out
+  }
+  const tiles = tilesFromPoints(own)
+  return tiles && { ...tiles, ...(turn !== 0 ? { turn } : {}), ...(shape ? { shape } : {}) }
 }
 
 /** A point in the scene, as a place on the room's tiles (fractional). */
-export function onTiles(tiles: Pick<RoomTiles, 'originX' | 'originZ'>, x: number, z: number): { x: number, y: number } {
-  return { x: (x - tiles.originX) / FOOTPRINT_TILE_M, y: (z - tiles.originZ) / FOOTPRINT_TILE_M }
+export function onTiles(tiles: Pick<RoomTiles, 'originX' | 'originZ' | 'turn'>, x: number, z: number): { x: number, y: number } {
+  const at = tiles.turn ? turned(x, z, tiles.turn) : { x, z }
+  return { x: (at.x - tiles.originX) / FOOTPRINT_TILE_M, y: (at.z - tiles.originZ) / FOOTPRINT_TILE_M }
 }
 
 /** A room's bounding rectangle may contain another room, for example inside the bend of an L. */

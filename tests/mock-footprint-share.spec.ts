@@ -600,65 +600,81 @@ test.describe('Ask an AI about Home', () => {
     await page.waitForTimeout(200)
     await shot(page, 'ask')
 
-    // Nothing to send, copy or test yet.
-    await page.locator('#ask-copy').click()
-    await expect(toastText(page)).toHaveText(ASK_COPY.keyFirst)
-    await page.locator('#ask-make-key').click()
-    await expect(ask.locator('.fp-field-error-text')).toHaveText(ASK_COPY.nameMissing)
+    // Two things to do: choose the assistant, and Connect. Nothing to send, copy or test yet.
+    await expect(ask.locator('.fp-ask-step:visible')).toHaveCount(1)
+    await expect(page.locator('#ask-key-name')).toBeHidden()
+    await expect(page.locator('#ask-send')).toBeHidden()
+    await expect(page.locator('#ask-test')).toBeHidden()
 
-    await page.locator('#ask-key-name').fill('Laptop')
+    // The key is named after the assistant, and tested as soon as it is made.
     await page.locator('#ask-make-key').click()
-    await expect(page.locator('#ask-key-made')).toHaveText(keyMade('Laptop', Date.now() + 30 * DAY, Date.now()))
-    expect(state.made).toEqual([{ label: 'Laptop', days: 30 }])
+    await expect(page.locator('#ask-key-made')).toHaveText(keyMade('Claude Code', Date.now() + 30 * DAY, Date.now()))
+    await expect(page.locator('#ask-result')).toHaveText(keyWorks('Home', hostLabel(page)))
+    await expect(ask.locator('.fp-ask-step:visible')).toHaveCount(2)
+    await page.waitForTimeout(200)
+    await shot(page, 'ask-works')
+    expect(state.made).toEqual([{ label: 'Claude Code', days: 30 }])
     // With the editor link's key, as Memory's jobs are sent: a phone with sign-in off has no credential of its own.
     expect(state.keyTokens).toEqual(['tok-editor'])
-    await expect(page.locator('#ask-keys .fp-row-title')).toHaveText(['Laptop'])
+    await expect(page.locator('#ask-keys .fp-row-title')).toHaveText(['Claude Code'])
     await expect(page.locator('#ask-keys .fp-row-value')).toHaveText(endsWhen(Date.now() + 30 * DAY, Date.now()))
     // The server turns that key off with the editor link too, so the line says so.
     await expect(page.locator('#ask-keys .fp-ask-owner')).toHaveText(keysNeedSignIn(hostLabel(page), true))
 
     await ask.getByRole('button', { name: 'ChatGPT' }).click()
-    await expect(ask.locator('.fp-ask-step-body .fp-caution')).toHaveText(chatGptReach(hostLabel(page)))
-    await expect(page.locator('#ask-test')).toBeHidden()
-    await expect(page.locator('#ask-copy')).toBeDisabled()
-    await expect(page.locator('#ask-send')).toBeHidden()
-    await expect(page.locator('#ask-bridge-key')).toBeDisabled()
+    await expect(ask.locator('.fp-ask-step-body .fp-caution:visible')).toHaveText(chatGptReach(hostLabel(page)))
+    // A bridge has a key of its own, so there is nothing to set up with this one.
+    await expect(ask.locator('.fp-ask-step:visible')).toHaveCount(1)
+    await expect(page.locator('#ask-result')).toBeHidden()
+    await expect(page.locator('#ask-make-key')).toBeVisible()
+
+    await ask.getByRole('button', { name: 'Claude Code' }).click()
+    await expect(page.locator('#ask-page .fp-ask-step-body .fp-caution').filter({ hasText: ASK_COPY.holdsKey })).toBeVisible()
     await page.locator('#ask-show').click()
-    await expect(page.locator('#ask-setup')).toContainText('SCAN_VIEWER_FILE')
-    await expect(page.locator('#ask-setup')).not.toContainText('?token=')
+    await expect(page.locator('#ask-setup')).toContainText('claude mcp add')
+    await expect(page.locator('#ask-setup')).not.toContainText('viewer-secret')
     expect(await page.content()).not.toContain('viewer-secret')
     await page.waitForTimeout(300)
     await shot(page, 'ask-made')
-
-    await ask.getByRole('button', { name: 'Claude Code' }).click()
-    await expect(page.locator('#ask-setup')).toContainText('claude mcp add')
     await page.locator('#ask-copy').click()
     await expect(toastText(page)).toHaveText(ASK_COPY.copied)
     expect(await clipboard(page)).toContain('--header "Authorization: Bearer viewer-secret-1"')
     // This page came from localhost, which no other computer reaches: the setup names the server as its links do.
     expect(await clipboard(page)).toContain(`"${BASE}/api/mcp"`)
 
-    await page.locator('#ask-test').click()
-    await expect(page.locator('#ask-result')).toHaveText(keyWorks('Home', hostLabel(page)))
-    await page.locator('#ask-result').scrollIntoViewIfNeeded()
-    await shot(page, 'ask-works')
-    await ask.getByRole('button', { name: 'ChatGPT' }).click()
-    await expect(page.locator('#ask-result')).toBeHidden()
-    await ask.getByRole('button', { name: 'Claude Code' }).click()
-    state.mcp = 'gone'
-    await page.locator('#ask-test').click()
-    await expect(page.locator('#ask-result')).toHaveText(noAnswer(hostLabel(page)))
-    state.mcp = 'refused'
-    await page.locator('#ask-test').click()
-    await expect(page.locator('#ask-result')).toHaveText(ASK_COPY.refused)
-    // The way to a new one comes back under the one that didn't work.
-    await expect(page.locator('#ask-key-name')).toBeVisible()
-    await shot(page, 'ask-refused')
-
     // Back is Share, where this was opened.
     await page.goBack()
     await expect(page.locator('#share-sheet')).toBeVisible()
     await expect(ask).toHaveCount(0)
+  })
+
+  test('A30: a test with no answer can be run again, and a key the server refuses makes way for another', async ({ page }) => {
+    const state = await scanServer(page)
+    await openAsk(page)
+    state.mcp = 'gone'
+    await page.locator('#ask-make-key').click()
+    await expect(page.locator('#ask-result')).toHaveText(noAnswer(hostLabel(page)))
+    state.mcp = 'refused'
+    await page.locator('#ask-test').click()
+    await expect(page.locator('#ask-result')).toHaveText(ASK_COPY.refused)
+    // The way to a new one comes back under the one that didn't work, and nothing sends the old one.
+    await expect(page.locator('#ask-make-key')).toBeVisible()
+    await expect(page.locator('#ask-send')).toBeHidden()
+    await shot(page, 'ask-refused')
+  })
+
+  test('A30: Home opens it too, and Back is Home', async ({ page }) => {
+    await scanServer(page)
+    await openHome(page)
+    await expect(page.locator('#home-ask-ai')).toHaveText(askTitle('Home'))
+    await page.waitForTimeout(300)
+    await shot(page, 'home-ask')
+    await page.locator('#home-ask-ai').click()
+    await expect(page.locator('#ask-page h1')).toBeFocused()
+    await page.goBack()
+    await expect(page.locator('#ask-page')).toHaveCount(0)
+    await expect(page.locator('#share-sheet')).toHaveCount(0)
+    await expect(page.locator('#home-ask-ai')).toBeVisible()
   })
 
   test('A30: ChatGPT uses a fresh facts grant, a private key file and a separate OAuth endpoint', async ({ page }) => {
@@ -669,6 +685,7 @@ test.describe('Ask an AI about Home', () => {
     await expect(page.locator('#ask-key-scope')).toBeDisabled()
     await expect(page.locator('#ask-key-lasts')).toBeDisabled()
     await expect(page.locator('#ask-key-lasts')).toHaveValue('1')
+    await page.locator('#ask-options').click()
     await page.locator('#ask-key-name').fill('Bridge')
     await page.locator('#ask-make-key').click()
     await expect(page.locator('#ask-key-made')).toBeVisible()
@@ -690,7 +707,7 @@ test.describe('Ask an AI about Home', () => {
       await shot(page, 'chatgpt-bridge')
     }
     await page.locator('#ask-page [data-client=hermes]').click()
-    await expect(page.locator('#ask-key-name')).toBeVisible()
+    await expect(page.locator('#ask-make-key')).toBeVisible()
     await expect(page.locator('#ask-key-lasts')).toHaveValue('30')
     await expect(page.locator('#ask-bridge-key')).toBeHidden()
     await page.locator('#ask-page [data-client=chatgpt]').click()
@@ -708,6 +725,7 @@ test.describe('Ask an AI about Home', () => {
     await expect(scope).toHaveValue('facts')
     await expect(page.locator('#ask-page [data-client=chatgpt]')).toBeVisible()
     await scope.selectOption('spatial')
+    await page.locator('#ask-options').click()
     await page.locator('#ask-key-name').fill('Office')
     await page.locator('#ask-make-key').click()
     await expect(page.locator('#ask-key-made')).toBeVisible()
@@ -721,11 +739,10 @@ test.describe('Ask an AI about Home', () => {
     expect(await clipboard(page)).toContain('Bearer {env:COMPANION_SCAN_KEY}')
     expect(await clipboard(page)).not.toContain('?token=')
     await page.locator('#ask-page [data-client=chatgpt]').click()
-    await expect(page.locator('#ask-bridge-key')).toBeDisabled()
+    await expect(page.locator('#ask-bridge-key')).toBeHidden()
     await expect(page.locator('#ask-key-scope')).toHaveValue('facts')
-    await expect(page.locator('#ask-key-name')).toBeVisible()
+    await expect(page.locator('#ask-make-key')).toBeVisible()
     await page.locator('#ask-page [data-client=opencode]').click()
-    await page.locator('#ask-test').click()
     await expect(page.locator('#ask-result')).toHaveText(keyWorks('Home', hostLabel(page)))
   })
 
@@ -736,12 +753,12 @@ test.describe('Ask an AI about Home', () => {
       token: 'viewer-secret-downgraded', member: { expiresAt: '2099-01-01', memberId: 'wrong-scope' },
     } }))
     await openAsk(page)
+    await page.locator('#ask-options').click()
     await page.locator('#ask-key-name').fill('Laptop')
     await page.locator('#ask-make-key').click()
     await expect(page.locator('.fp-ask-form .fp-field-error')).toContainText('did not confirm this access level')
     await expect(page.locator('#ask-key-made')).toBeHidden()
-    await page.locator('#ask-copy').click()
-    await expect(toastText(page)).toHaveText(ASK_COPY.keyFirst)
+    await expect(page.locator('#ask-copy')).toBeHidden()
   })
 
   test('A30: the keys line says a key stops with the editor link only where it is made with that link', async ({ page }) => {
@@ -766,6 +783,7 @@ test.describe('Ask an AI about Home', () => {
     await openAsk(page)
     // The owner turned the editor link off somewhere else: the page still holds the old one.
     state.links['editor'] = `${BASE}/editor?world=project-home&token=tok-editor-2`
+    await page.locator('#ask-options').click()
     await page.locator('#ask-key-name').fill('Laptop')
     await page.locator('#ask-make-key').click()
     await expect(page.locator('#ask-key-made')).toHaveText(keyMade('Laptop', Date.now() + 30 * DAY, Date.now()))
@@ -779,18 +797,15 @@ test.describe('Ask an AI about Home', () => {
     })
     await scanServer(page)
     await openAsk(page)
+    await page.locator('#ask-options').click()
     await page.locator('#ask-key-name').fill('Laptop')
     await page.locator('#ask-make-key').click()
     await expect(page.locator('#ask-key-made')).toBeVisible()
     await page.locator('#ask-page').getByRole('button', { name: 'OpenClaw' }).click()
-    await page.locator('#ask-send').click()
-    const sheet = page.locator('#ask-send-sheet')
-    await expect(sheet.locator('.fp-sheet-title')).toHaveText(ASK_COPY.holdsKey)
-    await expect(sheet.locator('.fp-sheet-text')).toHaveText(ASK_COPY.onlyYourself)
-    await page.waitForTimeout(400)
+    await expect(page.locator('#ask-page .fp-caution').filter({ hasText: ASK_COPY.holdsKey })).toBeVisible()
     await shot(page, 'ask-send')
-    await sheet.getByRole('button', { name: ASK_COPY.sendNow }).click()
-    await expect(sheet).toHaveCount(0)
+    await page.locator('#ask-send').click()
+    await expect.poll(() => page.evaluate(() => 'shared' in window)).toBe(true)
     const shared = await page.evaluate(() => (window as unknown as { shared: { title: string, text: string } }).shared)
     expect(shared.title).toBe('Companion Scan, OpenClaw')
     expect(shared.text).toContain('COMPANION_SCAN_KEY=viewer-secret-1')
@@ -825,6 +840,7 @@ test.describe('Ask an AI about Home', () => {
       member('viewer', { memberId: 'k-old', label: 'Old', expiresAt: new Date(Date.now() - DAY).toISOString() }),
     )
     await openAsk(page)
+    await page.locator('#ask-options').click()
     await page.locator('#ask-key-name').fill('Tablet')
     await page.locator('#ask-make-key').click()
     await expect(page.locator('.fp-ask-form .fp-field-error')).toHaveText(keysFull('Home'))

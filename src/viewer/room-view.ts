@@ -63,6 +63,8 @@ export interface PlanView {
   /** The arrow's degrees clockwise from up and whether it points north or the way the walk started. */
   compass: { deg: number, north: boolean }
   floorPlan: 'ready' | 'none' | 'needs-model'
+  /** The room as a map, stood square on the page: what Rough draws, with what it is drawn from under it. */
+  map: { room: FootprintRoom, compassDeg: number, caption: string }
 }
 
 export interface ThingDetails {
@@ -507,13 +509,13 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
     if (which === 'rough') {
       planStage.append(
         h(doc, 'div', 'room-view-plan-drawing', { id: 'room-view-plan-rough' }, [zoomedPlan('plan', () => {
-          const { svg, info } = drawFootprint(doc, { ...view.room, walls: undefined }, {
+          const { svg, info } = drawFootprint(doc, view.map.room, {
             preset: 'plan', state: 'ready', width, height: Math.round(width * 0.9), names: 8, scale: true, scaleAt: 'bottom',
-            compass: view.compass.deg, compassStart: !view.compass.north, view: planZoom.view,
+            compass: view.map.compassDeg, compassStart: !view.compass.north, view: planZoom.view,
           })
           return { svg, tile: info.tile }
         })]),
-        h(doc, 'p', 'room-view-plan-caption', {}, [VIEW_COPY.roughCaption]),
+        h(doc, 'p', 'room-view-plan-caption', {}, [view.map.caption]),
       )
       return
     }

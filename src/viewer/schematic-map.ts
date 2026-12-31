@@ -194,8 +194,16 @@ export interface PlanFileData {
   /** Floor height in the plan's frame (the worker's `floorZ`: y for a Y-up plan). */
   floorY: number | null
   walls: Array<[PlanPoint, PlanPoint]>
+  /** The bottom and top of each of `walls`, in the same order and on the same axis as `floorY`, where the plan has them. */
+  wallHeights?: Array<readonly [number, number] | null>
+  ceilingY?: number | null
   rooms: PlanPoint[][]
   openings: Array<{ a: PlanPoint; b: PlanPoint; kind: 'door' | 'window' }>
+  /** The rooms whose outline is a loop of walls that closes. A floor plane alone is the patch the phone tracked. */
+  closed: PlanPoint[][]
+  /** The footprints of the objects that were measured. */
+  footprints: PlanPoint[][]
+  areaM2: number | null
 }
 
 function readSegment(value: unknown): [PlanPoint, PlanPoint] | null {
@@ -215,14 +223,26 @@ export function readFloorPlanFile(json: unknown): PlanFileData | null {
   const plan = json as Record<string, unknown>
   if (!Array.isArray(plan['walls']) && !Array.isArray(plan['rooms'])) return null
   const walls: Array<[PlanPoint, PlanPoint]> = []
+  const wallHeights: Array<readonly [number, number] | null> = []
   for (const wall of Array.isArray(plan['walls']) ? plan['walls'] : []) {
     const segment = readSegment(wall)
-    if (segment) walls.push(segment)
+    if (!segment) continue
+    walls.push(segment)
+    const { bottomZ, topZ } = wall as Record<string, unknown>
+    wallHeights.push(finite(bottomZ) && finite(topZ) && topZ > bottomZ ? [bottomZ, topZ] : null)
   }
   const rooms: PlanPoint[][] = []
+  const closed: PlanPoint[][] = []
   for (const room of Array.isArray(plan['rooms']) ? plan['rooms'] : []) {
-    const polygon = readPolygon2((room as { polygon?: unknown } | null)?.polygon)
-    if (polygon && polygon.length >= 3) rooms.push(polygon.map(([u, v]) => ({ u, v })))
+    const polygon = readPolygon2((room as { polygon?: unknown } | null)?.polygon)?.map(([u, v]) => ({ u, v }))
+    if (!polygon || polygon.length < 3) continue
+    rooms.push(polygon)
+    if ((room as { method?: unknown }).method === 'wall-loop') closed.push(polygon)
+  }
+  const footprints: PlanPoint[][] = []
+  for (const object of Array.isArray(plan['objects']) ? plan['objects'] : []) {
+    const polygon = readPolygon2((object as { footprint?: unknown } | null)?.footprint)
+    if (polygon && polygon.length >= 3) footprints.push(polygon.map(([u, v]) => ({ u, v })))
   }
   const openings: PlanFileData['openings'] = []
   for (const opening of Array.isArray(plan['openings']) ? plan['openings'] : []) {
@@ -240,8 +260,13 @@ export function readFloorPlanFile(json: unknown): PlanFileData | null {
     units: text('units'),
     floorY: finite(plan['floorZ']) ? plan['floorZ'] : null,
     walls,
+    wallHeights,
+    ceilingY: finite(plan['ceilingZ']) ? plan['ceilingZ'] : null,
     rooms,
     openings,
+    closed,
+    footprints,
+    areaM2: finite(plan['areaM2']) ? plan['areaM2'] : null,
   }
 }
 

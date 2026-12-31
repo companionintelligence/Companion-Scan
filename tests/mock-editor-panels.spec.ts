@@ -128,9 +128,10 @@ test.describe('in a laptop window', () => {
   test('a room\'s floor is drawn from the full file once it has taken the preview\'s place', async ({ page }) => {
     await sampleHome(page)
     await openSampleHome(page)
-    const floor = page.locator('#home-plan .fp-place-room .fp-seen')
-    const full = await floor.count()
-    expect(full).toBeGreaterThan(0)
+    // The outlines of the rooms' floors, as the plan draws them.
+    const floors = () => page.locator('#home-plan .fp-place-room .fp-floor').evaluateAll((drawn) => drawn.map((floor) => floor.getAttribute('d')).join(' | '))
+    await expect.poll(floors).not.toBe('')
+    const full = await floors()
 
     // The server made a quick preview of the Living room, which holds a corner of it. The full file takes a while longer.
     const living = ROOMS.find((room) => room.scanId === 's-living')!
@@ -146,9 +147,9 @@ test.describe('in a laptop window', () => {
     })
     await page.reload()
     await expect(page.locator('#home-plan .fp-place-room')).toHaveCount(ROOMS.length, { timeout: 30_000 })
-    expect(await floor.count()).toBeLessThan(full)
+    expect(await floors()).not.toBe(full)
     send()
-    await expect(floor).toHaveCount(full)
+    await expect.poll(floors).toBe(full)
   })
 
   test('a room is renamed and removed on the place as the server has it', async ({ page }) => {

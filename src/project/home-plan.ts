@@ -17,7 +17,7 @@ import { replayedScanPlacement } from '../world/scan-hand-placement.ts'
 import type { ScanManifest, WorldProject } from '../world/types.ts'
 import { fromPictures, scanLinedUp, type HomeModel } from './home-model.ts'
 import { thingsOnPlan, type InventoryThing } from './room-model.ts'
-import { planRoom, type RoomTiles } from './room-plan.ts'
+import { planRoom, stoodSquare, type RoomFloor } from './room-plan.ts'
 
 /** The walk a room stands on, for Home to read its floor from. */
 export interface FloorScan {
@@ -59,11 +59,18 @@ export function floorScans(model: HomeModel, world: Pick<WorldProject, 'scans' |
 
 /** Home's floors from the ones read so far. `things` are the place's, dots on the plan with no names at this size. */
 export function homeFloors(
-  scans: readonly FloorScan[], tilesOf: (scan: FloorScan) => RoomTiles | null | undefined, things: readonly InventoryThing[], reading: boolean,
+  scans: readonly FloorScan[], tilesOf: (scan: FloorScan) => RoomFloor | null | undefined, things: readonly InventoryThing[], reading: boolean,
 ): HomeFloors {
-  const read = scans.flatMap((scan) => {
+  const found = scans.flatMap((scan) => {
     const tiles = tilesOf(scan)
-    return tiles ? [{ scan, tiles, room: planRoom(scan.name, tiles, thingsOnPlan(scan.scan, things, scan.placement)) }] : []
+    return tiles ? [{ scan, tiles }] : []
+  })
+  // The rooms on the plan are turned as one, so they keep their places. A room apart from it stands square by itself.
+  const together = found.filter(({ scan }) => scan.onPlan)
+  const square = stoodSquare(together.map(({ tiles }) => tiles))
+  const read = found.map(({ scan, tiles }) => {
+    const stood = scan.onPlan ? square[together.findIndex((one) => one.scan === scan)]! : stoodSquare([tiles])[0]!
+    return { scan, tiles: stood, room: planRoom(scan.name, stood, thingsOnPlan(scan.scan, things, scan.placement)) }
   })
   return {
     plan: reading ? [] : roomsApart(placePlanRooms(read.filter(({ scan }) => scan.onPlan).map(({ scan, tiles, room }) => ({
@@ -82,19 +89,19 @@ const keyOf = (scan: FloorScan): string => `${scan.scan.filename} ${scan.placeme
 
 /** The floors Home has read. They are kept while the page is open: a walk's model doesn't change where its floor is. */
 export class FloorReader {
-  private readonly floors = new Map<string, RoomTiles | null>()
+  private readonly floors = new Map<string, RoomFloor | null>()
   private readonly running = new Set<string>()
   private queue: FloorScan[] = []
-  private readonly read: (filename: string, placement: number[] | null) => Promise<RoomTiles | null>
+  private readonly read: (filename: string, placement: number[] | null) => Promise<RoomFloor | null>
   private readonly changed: () => void
 
-  constructor(read: (filename: string, placement: number[] | null) => Promise<RoomTiles | null>, changed: () => void) {
+  constructor(read: (filename: string, placement: number[] | null) => Promise<RoomFloor | null>, changed: () => void) {
     this.read = read
     this.changed = changed
   }
 
   /** The walk's floor, null when its model gave none and undefined while it hasn't been read. */
-  of(scan: FloorScan): RoomTiles | null | undefined {
+  of(scan: FloorScan): RoomFloor | null | undefined {
     return this.floors.get(keyOf(scan))
   }
 
