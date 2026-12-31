@@ -9,6 +9,14 @@ Scan server, where the existing reconstruction and splat jobs run.
 Decision record: [ADR 0013](../adr/0013-the-quest-app-is-a-native-spatial-sdk-app-that-feeds-the-same-server.md).
 Plan: [wave 13](../factory/13-device-targets/README.md), tickets 0005 and 0006.
 
+## Check the native panel
+
+| No room access | Share an outline | Add geometry |
+| --- | --- | --- |
+| ![Allow room after a refusal](../images/screens/xr/quest/01-setup-refused.png) | ![Before you scan offers a room outline](../images/screens/xr/quest/08a-add-room.png) | ![Start with an optional 3D mesh](../images/screens/xr/quest/08b-add-room-mesh.png) |
+
+The [host-rendered wrist panels](../images/screens/xr/quest/README.md) distinguish room access from sending camera frames. Rehearse both refusals. A user who declines spatial data can still choose photos only. Check the [camera permission tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/CameraAccessTest.kt) separately. For browser capture or editing, compare the [immersive controls](../images/screens/xr/README.md#scan-in-the-browser).
+
 ## What it is
 
 - **An immersive Spatial SDK app** (`meta/`, application id `com.companionintelligence.scan.quest`):

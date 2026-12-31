@@ -9,6 +9,16 @@ the build and the PICO OS version.
 
 Sister checklists: [FIRST_RUN_XREAL_AURA.md](FIRST_RUN_XREAL_AURA.md), [FIRST_RUN_QUEST_3.md](FIRST_RUN_QUEST_3.md).
 
+## Compare the browser states
+
+| Browser cannot start AR | Offline review completed |
+| --- | --- |
+| ![Tracking unavailable with other choices](../images/screens/xr/pico.jpg) | ![Saved on this headset and Open Home](../images/screens/xr/pico-saved.jpg) |
+
+- [ ] Compare the [emulated browser sequence](../images/screens/xr/README.md#pico) with the actual OS and browser version. Record whether **Try anyway** preserves the place.
+- [ ] If the device offers tracking alone, verify **No images**, no photo controls and a separate browser review after exit. Save a test room offline and reopen it. Record what remains after restarting the browser.
+- [ ] If you have a test server, interrupt an upload by ending AR. The [save test](../../tests/mock-pico-webxr.spec.ts) expects an in-progress save to keep running and show its final local destination on failure.
+
 ## Ground rules
 
 - **Each install needs the owner's yes.**

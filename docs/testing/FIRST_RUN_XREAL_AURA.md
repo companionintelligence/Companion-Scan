@@ -8,6 +8,16 @@ section says what to record. Write the results back into `xreal-aura.md` (Status
 
 Sister checklists: [FIRST_RUN_QUEST_3.md](FIRST_RUN_QUEST_3.md), [FIRST_RUN_PICO_4_PRO.md](FIRST_RUN_PICO_4_PRO.md).
 
+## Compare the browser states
+
+| Practice without camera images | Recentered |
+| --- | --- |
+| ![Android XR practice asks for the ceiling](../images/screens/xr/android-xr-guide.png) | ![Aura tracking-only panel after the target cleared](../images/screens/xr/aura-recenter.png) |
+
+- [ ] Compare the [browser fixtures](../images/screens/xr/README.md#android-xr-and-xreal-aura) with the glasses. Record camera availability, tracked geometry and input separately.
+- [ ] With a test tag, start **Find**, recenter and verify the old target clears. Check that a photo with unknown depth offers another view.
+- [ ] Record the native Home Space app and Probe separately. The browser renders above cannot verify either build.
+
 ## Ground rules
 
 - **Each install needs the owner's yes,** and nobody may be wearing the glasses while adb installs or starts anything.

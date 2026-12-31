@@ -11,6 +11,16 @@ date, the build and the headset's software version.
 
 Sister checklists: [FIRST_RUN_XREAL_AURA.md](FIRST_RUN_XREAL_AURA.md), [FIRST_RUN_PICO_4_PRO.md](FIRST_RUN_PICO_4_PRO.md).
 
+## Compare the two interfaces
+
+| Native wrist panel | Browser session |
+| --- | --- |
+| ![Native paused photos and the option to finish a second floor mark](../images/screens/xr/quest/02h3-confirm-save.png) | ![Browser recording panel with Finish and exit](../images/screens/scan-controls/webxr.png) |
+
+- [ ] On the [native app](../images/screens/xr/quest/README.md#align-and-save), stop after one floor mark. Confirm that photos pause and that saving without sync never reports a complete pair.
+- [ ] In the [browser](../images/screens/xr/README.md#scan-in-the-browser), finish and verify the review sheet appears. Reopen the place and check selection and undo in a test copy.
+- [ ] Compare actual controller reach, text clarity and visibility after recentering. The sample panels above were rendered off device.
+
 ## Ground rules
 
 - **Each install needs the owner's yes.**
