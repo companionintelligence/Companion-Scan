@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ROOT } from '../../../scripts/native/check-versions.mjs'
 import { PHONES } from '../../../scripts/release/release-plan.mjs'
+import { STORE_HOLDS } from '../../../scripts/release/store-copy.mjs'
 import {
   failingRows, livePlayReleases, missingAssets, pinInstructions, pinnedImage, playVersion, versionStatus,
 } from '../../../scripts/release/release-check.mjs'
@@ -97,6 +98,17 @@ test('every lane waits for every test and in a dry run signs, uploads and publis
   assert.match(jobs['store-tags'] ?? '', /\$app-v\$VERSION/, 'the tags auto reads')
   for (const [prefix] of Object.values(PHONES).map((p) => [p.tagPrefix])) assert.match(prefix, /^(android|ios)-v$/)
   assert.match(jobs.check ?? '', /node scripts\/release\/release-check\.mjs --version "\$VERSION" --format markdown/)
+})
+
+test('a release leaves the Quest app out unless it is asked for, while its store is on hold', () => {
+  assert.match(STORE_HOLDS.meta_horizon, /18\+/, 'once the hold is lifted, the default and this test go with it')
+  const input = workflow('release').match(/\n {6}quest:\n((?: {8}[^\n]*\n)+)/)?.[1] ?? ''
+  assert.match(input, /^ {8}default: false$/m, 'anyone can download what a GitHub Release holds')
+  const jobs = jobsOf(workflow('release'))
+  for (const id of ['quest', 'quest-apk']) assert.match(jobs[id] ?? '', /^ {4}if: inputs\.quest\b/m, `${id} runs only when asked for`)
+  const guide = read('docs/release/README.md')
+  for (const command of guide.match(/^gh workflow run release\.yml .*$/gm) ?? []) assert.doesNotMatch(command, /quest/, 'and the commands to copy do not ask')
+  assert.ok(guide.includes('`-f quest=true`'), 'the guide says how to ask')
 })
 
 test('a called workflow\'s concurrency group names the caller, so a dispatch of it never cancels a release', () => {

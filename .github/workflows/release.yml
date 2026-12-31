@@ -15,7 +15,8 @@ name: Release
 #   android         android-release.yml: the signed app bundle to Google Play's internal testing track, as a release
 #                   the testers get, with docs/release/notes/<version>.play.txt as its "What's new".
 #   ios             ios-release.yml: the signed build to App Store Connect, where TestFlight shows it.
-#   quest           quest-release.yml: the Quest APK, signed with the release key and attached to the GitHub Release.
+#   quest           quest-release.yml: the Quest APK, signed with the release key and attached to the GitHub Release. Off
+#                   unless asked for, while the Quest app is on hold for the 18+ requirement (docs/release/README.md).
 #   store-tags      android-v<version> and ios-v<version> on this commit, for each phone app that reached its store.
 #                   android and ios set to auto ship an app only when something it contains changed since its tag.
 #   check           scripts/release/release-check.mjs: a table of where the release is and what to pin in CI-Marketplace.
@@ -66,9 +67,9 @@ on:
           - always
           - skip
       quest:
-        description: Sign the Quest APK and attach it to the GitHub Release
+        description: Sign the Quest APK and attach it to the GitHub Release (keep off while Quest is on hold for 18+)
         required: false
-        default: true
+        default: false
         type: boolean
 
 permissions:
