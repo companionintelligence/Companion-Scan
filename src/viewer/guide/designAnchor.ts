@@ -45,6 +45,7 @@ type AnchorHost = {
   current(): boolean
   store: Store
   focus?: string
+  furnished?: boolean
   invalidate(): void
 }
 
@@ -106,7 +107,7 @@ export function designAnchor(host: AnchorHost) {
     marks: registration.marks,
     labels: ['Point 1', 'Point 2', 'Point 3'],
     position: registration.position,
-    proposal: { items, report: auditLayout(design, plan), focus: host.focus },
+    proposal: { items, report: auditLayout(design, plan), focus: host.focus, furnished: host.furnished },
     contains: (p) => insideFloor(null, plan, p),
     canStand: (p) => clearSpot(items, p),
     current() {

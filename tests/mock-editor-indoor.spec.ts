@@ -68,10 +68,10 @@ test('the picker fits the phone panel and opens the selected floor', async ({ pa
   await level.selectOption('up')
   await expect(titles(page)).toHaveText(['Bedroom', 'Kids room'])
   await expect(plates(page)).toHaveText(['Bedroom'])
-  expect(await level.evaluate((el) => {
-    const box = el.getBoundingClientRect()
-    return box.x >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight
-  })).toBe(true)
+  // Choosing a floor rebuilds the picker while the phone drawer slides into view.
+  // Re-resolve the visible control and check its whole hit area, including clipping by ancestors.
+  await expect(level).toHaveValue('up')
+  await expect(level).toBeInViewport({ ratio: 1 })
 })
 
 test('a bookmarked scan opens its own level instead of the newest floor', async ({ page }) => {

@@ -50,7 +50,7 @@ export function mountGuide(host: Host) {
   let session: XRSession | undefined,
     placing = false
   const title = el('h2')
-  const choices = el('div', 'sg-row')
+  const choices = el('div', 'sg-row sg-guides')
   choices.setAttribute('role', 'group')
   choices.setAttribute('aria-label', 'Choose a guide')
   const status = el('div', 'sg-status')
@@ -105,6 +105,17 @@ export function mountGuide(host: Host) {
     if (!convo.blocked() && mode === 'idle') void ask(input.value)
   }
   form.append(input, send)
+  // Jump between the question and the layout without remounting either form.
+  const askDesign = button('Ask guide', () => {
+    input.focus({ preventScroll: true })
+    form.scrollIntoView({ block: 'center' })
+  })
+  const backToDesign = button('Back to design', () => {
+    askDesign.focus({ preventScroll: true })
+    head.scrollIntoView({ block: 'start' })
+  })
+  askDesign.hidden = backToDesign.hidden = true
+  head.append(askDesign)
   const tools = el('div', 'sg-row')
   const talk = button('Voice chat', () => {
     setup.hidden = !setup.hidden
@@ -119,7 +130,7 @@ export function mountGuide(host: Host) {
   const arHint = el('p', 'sg-helper', 'Checking headset support…')
   const arRow = el('div', 'sg-row')
   arRow.append(ar, arHint)
-  tools.append(talk, dictate, interrupt, end)
+  tools.append(talk, dictate, interrupt, end, backToDesign)
   const setup = el('div', 'sg-setup')
   setup.hidden = true
   const start = button('Start voice chat', toggleChat)
@@ -176,6 +187,7 @@ export function mountGuide(host: Host) {
       stop()
       choose(g)
     })
+    b.style.setProperty('--portrait', 'url("/guides/' + g + '.webp")')
     choices.append(b)
     return { g, b }
   })
@@ -218,7 +230,7 @@ export function mountGuide(host: Host) {
   function choose(next: Guide) {
     if (!current()) return
     title.textContent = 'Talk with ' + names[next]
-    input.placeholder = 'Ask ' + names[next] + ' about this room'
+    input.placeholder = proposal.hidden ? 'Ask ' + names[next] + ' about this room' : 'Ask about your layout'
     if (guide === next && actor) {
       update()
       return
@@ -295,7 +307,8 @@ export function mountGuide(host: Host) {
     )
       return
     const name = /^(?:(?:hey|hi|hello)[, ]+)?(oscar|june|iris)\b/i.exec(question)?.[1].toLowerCase() as
-      Guide | undefined
+      | Guide
+      | undefined
     if (name && name !== guide) choose(name)
     const design = host.designAnswer?.(guide, question)
     if (design !== undefined) {
@@ -317,6 +330,7 @@ export function mountGuide(host: Host) {
         }),
       )
       update()
+      proposal.scrollIntoView({ block: 'nearest' })
       return turn
     }
     input.value = question
@@ -533,7 +547,7 @@ export function mountGuide(host: Host) {
       // Permission for a local design question must never arm the saved conversation.
       permit.checked = false
       consentLabel.replaceChildren(permit, on ? 'Keep design questions and replies in this tab' : notice)
-      proposal.hidden = !on
+      proposal.hidden = askDesign.hidden = backToDesign.hidden = !on
       placementHint()
       clearDesignAnswer()
       input.placeholder = on ? 'Ask about your layout' : 'Ask about this room'

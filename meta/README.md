@@ -6,6 +6,12 @@ Use this directory for the native Quest app. For the browser path, follow the [W
 
 ## Start from the wrist panel
 
+| Map loaded | Recording | Saved |
+| --- | --- | --- |
+| ![A local floor plan with two openings](../docs/images/screens/xr/quest/01i-mapped-room-ready.png) | ![Three frames queued with Stop and save at left](../docs/images/screens/scan-controls/quest.png) | ![Receipt with room planes and sync point saved](../docs/images/screens/scan-controls/quest-review.png) |
+
+Read the wrist status before moving on. **Ready** means you can start. **REC** can include frames waiting to send. After stopping, look for **Saved** and check which parts were kept. The [native panel gallery](../docs/images/screens/xr/quest/README.md) includes the refusal, camera consent, incomplete sync, retry and tracking recovery states. These are Robolectric renders. The [browser headset editor](../docs/images/screens/xr/README.md#edit-a-room) uses separate controls.
+
 **Settings → Scan mode → Change** cycles between Server, Local and Hybrid. [Choose where a walk is saved and test a private build](../docs/testing/ANDROID_SCAN_MODES.md). The pairing and upload steps below describe the server path.
 
 - **Pair.** Keep **Sign in another device** open on your computer. **Scan QR** asks for camera access if needed. To sign in without the camera, choose **Enter code** for the eight letters or **Use phone** for Companion Account approval. Check the server and match the approval prompt. [Pairing walkthrough](../docs/targets/meta-quest.md#sign-in-and-scan) · [Panel checks](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)

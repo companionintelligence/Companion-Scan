@@ -56,6 +56,7 @@ import { isObjectId } from '../shared/object-id.ts'
 import { agentsPageHref } from './agents-link'
 import { aimRay } from './view-ray'
 import { colourByHeight } from './dot-colour'
+import { openScenePreview } from './scene-preview.ts'
 import { mountPlaceExport } from './place-export'
 import { createFindBox, type FindBox, type FoundThing } from './find-box'
 import { jobLines, mountJobsLine } from './jobs-line'
@@ -1297,6 +1298,7 @@ function initRenderer(): void {
     showNoWebGl()
     throw error
   }
+  if (DESK_ON) document.getElementById('preview-open')!.hidden = false
   renderer.localClippingEnabled = true
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
   renderer.shadowMap.enabled = true
@@ -1483,6 +1485,7 @@ async function initializeLiveFeed(): Promise<void> {
 }
 
 function onResize(): void {
+  if (scenePreview) return
   const viewport = document.getElementById('viewport')!
   const width = Math.max(1, viewport.clientWidth)
   const height = Math.max(1, viewport.clientHeight)
@@ -1724,6 +1727,10 @@ function startRenderLoop(): void {
     // The modal owns its own canvas. Keep the last editor frame under its
     // backdrop instead of drawing the entire Place and its labels twice.
     if (closeWalk) return
+    if (scenePreview) {
+      scenePreview.draw()
+      return
+    }
     glide.frame(now)
     if (viewSlide.frame(now)) aimLens(renderer.domElement.clientWidth, renderer.domElement.clientHeight)
     controls.update()
@@ -2065,6 +2072,7 @@ function isLabelVisible(label: Label3D): boolean {
 // ─── World loading ───────────────────────────────────────────────────────────
 
 async function loadWorldProject(): Promise<void> {
+  scenePreview?.close()
   hideAssistantFigure()
   const gen = ++worldGen
   // Share's sheets and its Ask an AI page are about the Place they were opened on. A switch to another one closes them
@@ -7838,6 +7846,9 @@ async function loadShareLinks(): Promise<void> {
   if (!world) return
   const gen = worldGen
   const slug = world.shareSlug
+  // A fresh role check supersedes any earlier reply, even on a reload of the same Place.
+  const pending = { slug, role: null }
+  shareRole = pending
   // The place on screen: one opened by itself (the newest scan's) is not in the address.
   const onScreen = new URLSearchParams({ world: slug })
   if (activeProjectId) onScreen.set('project', activeProjectId)
@@ -7850,7 +7861,7 @@ async function loadShareLinks(): Promise<void> {
     const response = await withTransientRetry(() => fetch(sharePath))
     const payload = await response.json().catch(() => ({})) as Partial<ShareLinksResponse>
     // Links for a Place that has since been switched away from do not fill this menu.
-    if (gen !== worldGen) return
+    if (gen !== worldGen || shareRole !== pending) return
     setMay(mayFromShare(response.status, payload.role, may))
     shareRole = { slug, role: response.ok ? payload.role : null }
     sceneAuthoring.drawPublish()
@@ -9508,6 +9519,48 @@ function scanUnder(ray: THREE.Ray): string[] {
   }
   return hits
 }
+
+let scenePreview: ReturnType<typeof openScenePreview> | null = null
+document.getElementById('preview-open')!.addEventListener('click', () => {
+  const scope = placeWriteScope
+  const generation = worldGen
+  const revision = scanDeletionRevision
+  const project = world
+  const source = scene
+  const permission = shareRole
+  const map = document.getElementById('view-toggle-map-plane') as HTMLInputElement
+  const mapPanel = document.getElementById('map-plane-panel')!
+  const current = () => world === project && scene === source && placeIsRead() && !worldLoadFailed &&
+    worldGen === generation && companionLoaded === generation && scanDeletionRevision === revision &&
+    scope === placeWriteScope && !!scope?.current() && !scansRefused && !map.checked && mapPanel.hidden === true
+  if (!DESK_ON || scenePreview || !source || !project) return
+  if (map.checked || !mapPanel.hidden) {
+    say({ message: 'Turn off Map under the scans before opening the preview.', kind: 'err' })
+    return
+  }
+  if (!current() || !scansOnScreen().length) {
+    say({ message: 'Open a visible scan before previewing.', kind: 'err' })
+    return
+  }
+  if (doing || comparing || moveMode?.active || measure.active || areaMeasure.active || addTool.active ||
+    unsavedChangeCount() || undoWaits() || closeWalk || assistantFigure) {
+    say({ message: 'Close active tools or guides and save pending changes before previewing.', kind: 'err' })
+    return
+  }
+  ;(document.getElementById('show-menu') as HTMLDetailsElement).open = false
+  scenePreview = openScenePreview({
+    scene: source, renderer, camera, controls, framed, plan: planOn, current,
+    bounds: () => scansBox(scansOnScreen().map(scan => scan.manifest.scanId)),
+    // canEdit() is optimistic on pages without a token. Only a confirmed role can authorize local export.
+    canSave: () => permission === shareRole && permission?.slug === project.shareSlug &&
+      (permission.role === 'owner' || permission.role === 'editor') && exportWhole && canEdit() &&
+      !accessToken && !assistantFigure && !globalLayerVisible.rgbFrames && !unsavedChangeCount() && !undoWaits(),
+    closed() {
+      scenePreview = null
+      onResize()
+    },
+  })
+})
 
 // ─── Show (./show-menu.ts) ───────────────────────────────────────────────────
 

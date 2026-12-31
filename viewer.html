@@ -107,6 +107,21 @@
       <!-- Share's sheets, over the page under their button (shareFromDesk, src/viewer/viewer.ts). -->
       <div id="desk-sheets" class="page-scan"></div>
 
+      <dialog id="scene-preview" aria-label="Scene preview">
+        <div class="preview-pad" aria-hidden="true"></div>
+        <header>
+          <button id="preview-close" class="ed-btn is-line" type="button" autofocus>Back to editor</button>
+          <button id="preview-save" class="ed-btn" type="button" hidden>Save PNG</button>
+        </header>
+        <footer>
+          <span role="status"></span>
+          <div role="group" aria-label="Camera">
+            <button id="preview-fit" class="ed-btn" type="button">Fit scene</button>
+            <button id="preview-above" class="ed-btn" type="button">Top view</button>
+          </div>
+        </footer>
+      </dialog>
+
       <dialog id="space-video" aria-labelledby="space-video-title">
         <header><h2 id="space-video-title">Rendered views</h2><button type="button" id="space-video-close" class="ed-btn is-line is-small" autofocus>Close</button></header>
         <video controls playsinline preload="none" muted aria-label="Rendered views of the selected scan"></video>
@@ -301,6 +316,7 @@
                   <button type="button" data-look="model" aria-pressed="false">3D model</button>
                   <button type="button" data-look="photoReal" aria-pressed="false">Photo-real</button>
                 </div>
+                <button id="preview-open" class="ed-btn is-line is-wide" type="button" aria-haspopup="dialog" hidden>Scene preview</button>
                 <p id="show-look-say" class="ed-say" hidden></p>
                 <div id="show-switches"></div>
                 <details class="ed-fold" id="show-more">

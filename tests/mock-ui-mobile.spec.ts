@@ -150,9 +150,9 @@ async function homeServer(page: Page, options: HomeOptions = {}): Promise<void> 
   await page.route('**/upload-scan', (route: Route) => {
     if (options.upload === 'refused') return route.fulfill({ status: 500, json: { error: 'disk full' } })
     // The server lists a scan as soon as it answers, in the room the walk added to the place.
-    const office = places[0]!.areas.find((area) => area.name === 'Office')
-    if (office) {
-      scans.push({ ...scanOf('office', 0, 2, 'uncalibrated'), areaId: office.areaId })
+    const added = places[0]!.areas.find((area) => area.kind === 'room' && !scans.some((s) => s.areaId === area.areaId))
+    if (added) {
+      scans.push({ ...scanOf('office', 0, 2, 'uncalibrated'), areaId: added.areaId })
       inventory.push(...thingsOf('office', [['Desk', 'Wood, with a drawer'], ['Monitor', 'Black, on a stand']]))
     }
     return route.fulfill({ json: { filename: 's-office.glb' } })
@@ -364,6 +364,52 @@ test.describe('New place on a small phone', () => {
     await page.setViewportSize({ width: 375, height: 340 })
     await shot(page, '21-new-place-keyboard')
     measurements['newPlace@375x340 (keyboard simulated)'] = await measureNewPlace(page)
+  })
+})
+
+test.describe('tablet capture and rotation', () => {
+  test.use({ viewport: { width: 1024, height: 1366 }, deviceScaleFactor: 1 })
+  test.setTimeout(120_000)
+
+  async function tabletShot(page: Page, name: string) {
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
+    await page.screenshot({ path: uiFlowPath('tablet', name + '.png'), animations: 'disabled' })
+  }
+
+  test('the new Place form stays open and keeps its name when resized', async ({ page }) => {
+    await homeServer(page)
+    await openHome(page)
+    await openYourPlaces(page)
+    await page.locator('#places-new').tap()
+    const form = page.locator('.fp-new-place')
+    const input = form.locator('.fp-input-el')
+    await input.fill('Studio')
+    const save = page.locator('#new-place-save')
+    await expect(save).toBeInViewport({ ratio: 1 })
+    await tabletShot(page, '01-new-place')
+    for (const width of [390, 1024]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 1366 })
+      await expect(input).toHaveValue('Studio')
+      await expect(save).toBeInViewport({ ratio: 1 })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    }
+  })
+
+  test('Finish keeps the room name and save action through rotation', async ({ page }) => {
+    await walk(page)
+    await placeThings(page)
+    const finish = await openFinish(page)
+    const room = finish.getByLabel('Room name')
+    await room.fill('Study')
+    const save = finish.getByRole('button', { name: 'Save room', exact: true })
+    await expect(save).toBeInViewport({ ratio: 1 })
+    await tabletShot(page, '02-finish')
+    await page.setViewportSize({ width: 1366, height: 1024 })
+    await expect(room).toHaveValue('Study')
+    await expect(save).toBeInViewport({ ratio: 1 })
+    await tabletShot(page, '03-finish-landscape')
+    await saveFrom(finish)
+    await expect(page.locator('#room-page-title')).toHaveText('Study', { timeout: 60_000 })
   })
 })
 

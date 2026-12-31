@@ -1,8 +1,12 @@
 # Android app, ARCore
 
-The Android app: the Scan web app inside a Capacitor 8 shell (`mobile/`), with the phone's own
-ARCore session as the AR runtime. It is the scanner and the editor. The full shell reference is
-[mobile/README.md](../../mobile/README.md).
+The default Android app runs the scanner and editor in the [Capacitor 8 shell](../../mobile/README.md). It can use ARCore on supported devices. [Runtime checks](../../tests/unit/node/native_ar_runtime_select.test.ts)
+
+| Start locally | Choose where scans go | Try a simulated room |
+| --- | --- | --- |
+| [![Scan without a server](../images/screens/devices/android-local.png)](../images/screens/devices/android-local.png) | [![Local, Hybrid and Server settings](../images/screens/devices/android-modes.png)](../images/screens/devices/android-modes.png) | [![Bundled suite example in the Android app](../images/screens/devices/android-simulate.png)](../images/screens/devices/android-simulate.png) |
+
+The Android 16 emulator ran the debug APK with the camera off. Compare [phone and tablet controls](../images/screens/devices/README.md#android) and [scan modes](../testing/ANDROID_SCAN_MODES.md), then run the [physical device checks](#test) for tracking and pose accuracy. [Simulation test](../../tests/mock-footprint-simulation.spec.ts)
 
 ## What it is
 

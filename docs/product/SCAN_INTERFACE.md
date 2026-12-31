@@ -2,6 +2,8 @@
 
 Use the [Quest review panel](../images/screens/scan-controls/quest-review.png) for the layout and the Portal Phthalo theme for contrast and colour. The room is the most important part of the screen. Keep the camera, measured geometry and photographs clear of decorative reflections.
 
+[Compare current controls and device coverage](DEVICE_PARITY.md) · [Browser layouts](../ui-flow/README.md) · [Native screens](../images/screens/devices/README.md) · [XR controls](../images/screens/xr/README.md)
+
 ## What stays in place
 
 | Surface | Layout | Interaction |
@@ -9,6 +11,7 @@ Use the [Quest review panel](../images/screens/scan-controls/quest-review.png) f
 | Wrist | Title and status across the top. Live map on the left. Next step and counts on the right. A square key aligns with two rows of smaller actions below. | Start and Stop & save share a location. On XREAL, Sign in occupies that square when a Portal connection is needed. Keep Help and the hand or world anchor in the header. |
 | Phone | Keep the image above the controls in portrait. Use the spare side in landscape. Keep the scale and surface counts with the map. | Leave Finish in reach while scanning. Keep the next instruction visible when the camera is busy. |
 | Editor | Room list and map on the left. Preserve the 3D view in the middle. Ask and evidence open from the right. | Show the Ask label when there is space. On a phone use a single drawer handle and keep a way back to the room. |
+| Memory review | Group visits separately from views. Reserve space below the canvas for advice and camera buttons. | [Keep the date visible and move focus between the design and its question](../../tests/mock-guide-layout.spec.ts). |
 | Portal | Show a large QR before pairing. After pairing show the destination, the matching letters and the action in reading order. | Say what is missing before Connect becomes available. Changing the destination requires confirming the letters again. |
 
 ## Colour and depth

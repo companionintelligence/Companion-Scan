@@ -125,6 +125,8 @@
     "test:xr8:sim": "node tests/support/rehearse-xr8.mjs",
     "test:webxr:sim": "node --no-warnings tests/support/run-companion-sim.ts --webxr",
     "docs:screens": "node --no-warnings tests/support/refresh-gallery.ts",
+    "docs:editor": "node --no-warnings tests/support/refresh-editor.ts",
+    "docs:gallery": "node scripts/ui-gallery.mjs",
     "test:tablet-user": "node scripts/tablet-user-suite.mjs",
     "test:ios-sim": "node scripts/ios-sim-smoke.mjs",
     "test:sim-smoke-helpers": "node --experimental-strip-types --no-warnings --test tests/unit/node/ios_sim_smoke.test.ts",

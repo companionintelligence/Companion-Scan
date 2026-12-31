@@ -79,6 +79,12 @@ is, how to make it, and what was checked. These are the reasons for it on this d
 
 ## Repeatable Ask checks without glasses
 
+| Tracking only | Same target with synthetic video |
+| --- | --- |
+| ![Find table with No images in the Aura profile](../images/screens/xr/aura-find-no-media-api.png) | ![Find table with the fake camera recording](../images/screens/xr/aura-find-fake-video.png) |
+
+Read the camera state before interpreting the target. **Find** can point to an existing tag with no incoming photos. After a reference-space reset, the guide should clear the stale target. Compare [the reset, uncertain-depth and fallback screens](../images/screens/xr/README.md#android-xr-and-xreal-aura) from the [browser suite](../../tests/mock-android-xr-ask.spec.ts). Run the Home Space app separately.
+
 Use the [Android XR emulator](https://developer.android.com/develop/xr/web) for the Android
 runtime and a separate browser test for Ask. They answer different questions.
 

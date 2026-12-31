@@ -1,14 +1,13 @@
 /** A synthetic Memory design, the real editor and a persistent IWER headset.
  * Inspect rendered world coordinates independently of the fitting functions. */
 import { expect, test, type Page } from '@playwright/test'
-import type { Scene } from 'three'
-import { newDesign, newItem, type DesignState } from '../src/viewer/guide/design.ts'
+import type { Mesh, MeshStandardMaterial, Scene } from 'three'
+import { memoryFixture } from './support/guide-design.ts'
 
 test.use({ serviceWorkers: 'block', permissions: [] })
 
 declare global {
   interface Window {
-    anchorReview: { calls: string[]; revoke(): void }
     furnitureXR: {
       frame: XRSession
       floor?: XRReferenceSpace
@@ -21,121 +20,7 @@ declare global {
   }
 }
 
-async function memoryFixture(page: Page, scan: string) {
-  const memory = 'http://127.0.0.1:52681'
-  await page.route(memory + '/**', (r) =>
-    r.fulfill({ contentType: 'text/html', body: '<button>Open kitchen</button>' }),
-  )
-  await page.goto(memory)
-  const design = newDesign()
-  design.layouts[0].items.push({ ...newItem('dishwasher', [1.15, 1.08]), rotation: 90, open: true })
-  const saved: DesignState = {
-    scope: crypto.randomUUID(),
-    version: 1,
-    design: {
-      ...design,
-      registration: {
-        marks: [
-          [0, 0],
-          [2, 0],
-          [0.5, 1.5],
-        ],
-        position: [0.25, 0.6],
-      },
-    },
-    history: [{ name: design.layouts[0].name, decision: 'draft', note: '', version: 1 }],
-  }
-  await page.evaluate(
-    ({ scan, saved }) => {
-      const id = (n: number) => String(n).repeat(32)
-      const pair = {
-        schema: 'companion.visits.v1',
-        visits: [1, 2].map((n) => ({
-          visitId: id(n),
-          placeId: id(3),
-          roomId: id(4),
-          frameId: id(5),
-          revision: 1,
-          aligned: true,
-          placeName: 'Test',
-          roomName: 'Kitchen',
-          observedAt: '2026-02-0' + n + 'T12:00:00.000Z',
-          objects: [
-            {
-              objectId: id(6),
-              label: 'Shelf',
-              confirmed: true,
-              positionM: [n, 1, 0],
-              accuracyM: 0.05,
-              earth: null,
-              evidenceId: null,
-            },
-          ],
-        })),
-      }
-      const plan = {
-        outlines: [
-          [
-            [0, 0],
-            [4, 0],
-            [4, 4],
-            [0, 4],
-          ],
-        ],
-        walls: [[0, 0, 4, 0]],
-        openings: [],
-      }
-      const room = { version: 0, room: null, scope: crypto.randomUUID() }
-      let editor: Window | null
-      let port: MessagePort
-      let count = 0
-      window.anchorReview = { calls: [], revoke: () => port.postMessage('companion.review.close.v1') }
-      document.querySelector('button')!.onclick = () => {
-        editor = window.open(
-          scan +
-            '/editor?voiceReview=1&roomReview=1&designReview=1&mockscene=room#spatial-review?from=' +
-            encodeURIComponent(location.origin),
-        )
-      }
-      window.onmessage = (e) => {
-        if (e.origin !== scan || e.source !== editor || e.data !== 'companion.review.ready.v1') return
-        port = e.ports[0]
-        port.onmessage = ({ data }) => {
-          if (data.type !== 'companion.dialogue.request.v1') return
-          window.anchorReview.calls.push(data.action)
-          if (
-            data.action === 'design-save' &&
-            data.record === 'a' &&
-            data.scope === saved.scope &&
-            data.version === saved.version
-          ) {
-            saved.design = data.design
-            saved.version++
-            saved.history.push({ ...saved.history[0], version: saved.version })
-          }
-          const state =
-            data.action === 'read'
-              ? { version: 0, plans: [plan, plan], turns: [] }
-              : data.action === 'room-read'
-                ? room
-                : ['design-read', 'design-save'].includes(data.action) && data.record === 'a'
-                  ? saved
-                  : null
-          port.postMessage({ type: 'companion.dialogue.response.v1', id: data.id, state })
-        }
-        port.postMessage({
-          type: 'companion.review.open.v1',
-          pair,
-          dialogue: { guide: count++ ? 'iris' : 'oscar', room: true, design: true },
-        })
-      }
-      setInterval(() => port?.postMessage('companion.review.renew.v1'), 5000)
-    },
-    { scan, saved },
-  )
-}
-
-async function enter(memory: Page) {
+async function enter(memory: Page, furnished = false) {
   const popup = memory.waitForEvent('popup')
   await memory.getByRole('button', { name: 'Open kitchen' }).click()
   const page = await popup
@@ -203,6 +88,12 @@ async function enter(memory: Page) {
   await button('Open in Scan').click()
   await button('What if').click()
   await expect(page.locator('.sg-design')).toContainText('Saved in Memory · v1')
+  if (furnished) {
+    const toggle = button('Furnished view')
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  }
   await expect(button('Place in my room')).toBeEnabled()
   await button('Place in my room').click()
   await page.waitForFunction(() => window.furnitureXR?.scene?.getObjectByName('Bip01_Head'))
@@ -232,41 +123,98 @@ async function verifyLayout(page: Page) {
   expect(result.panel[2]).toBeCloseTo(-1.92, 2)
 }
 
-test('What if checks real floor points before showing a saved layout to Oscar and returning Iris', async ({
-  page,
-  baseURL,
-  browserName,
-}) => {
-  test.skip(browserName !== 'chromium', 'WebXR emulation uses Chromium')
-  test.setTimeout(90000)
-  await memoryFixture(page, new URL(baseURL!).origin)
-  const first = await enter(page)
-  await select(first, -1, -3)
-  await select(first, 1, -3)
-  expect(await first.evaluate(() => window.furnitureXR.visible())).toBe(false)
-  await select(first, -0.5, -1.5)
-  await verifyLayout(first)
-  await first.waitForFunction(async () => {
-    const load = (path: string) => import(/* @vite-ignore */ path)
-    return (await load('/src/ar/anchors.ts')).createPersistentAnchorStore().list().length === 1
+async function verifyFurniture(editor: Page) {
+  await editor.waitForFunction(() => window.furnitureXR.visible())
+  const result = await editor.evaluate(async () => {
+    const xr = window.furnitureXR
+    const root = xr.scene!.getObjectByName('What if · proposed layout')!
+    const meshes: Mesh[] = []
+    root.traverseVisible((node) => {
+      if ((node as Mesh).isMesh) meshes.push(node as Mesh)
+    })
+    // Check the actual rendered geometry independently of the plan and placement helpers.
+    root.updateWorldMatrix(true, true)
+    const boxes = meshes.map(({ geometry, matrixWorld }) => {
+      geometry.computeBoundingBox()
+      return geometry.boundingBox!.clone().applyMatrix4(matrixWorld)
+    })
+    const materials = meshes.map((mesh) => mesh.material as MeshStandardMaterial)
+    const panel = boxes[materials.findIndex((material) => material.name === 'Clearance')]
+    const body = boxes[0].clone().makeEmpty()
+    for (const box of boxes) if (box !== panel) body.union(box)
+    const tick = () => new Promise<void>((resolve) => xr.frame.requestAnimationFrame(() => resolve()))
+    const geometry = meshes.map((mesh) => mesh.geometry)
+    for (let i = 0; i < 4; i++) await tick()
+    return {
+      count: root.children.length,
+      finishes: materials.map((material) => material.name),
+      translucent: materials.every((m) => m.transparent && m.opacity > 0 && m.opacity <= 0.35 && !m.depthWrite),
+      noStagingShadows: meshes.every((mesh) => !mesh.castShadow && !mesh.receiveShadow),
+      stable: meshes.every((mesh, i) => root.getObjectById(mesh.id) === mesh && mesh.geometry === geometry[i]),
+      min: body.min.toArray(),
+      max: body.max.toArray(),
+      panelMin: panel?.min.toArray(),
+      panelMax: panel?.max.toArray(),
+    }
   })
-  await first.evaluate(() => window.furnitureXR.floor!.dispatchEvent(new Event('reset')))
-  await first.waitForFunction(() => !window.furnitureXR.visible())
-  await first.evaluate(() => window.furnitureXR.frame.end())
-  await first.close()
-  const second = await enter(page)
-  await second.waitForFunction(() => window.furnitureXR.restored === 1)
-  await select(second, -1, -3)
-  expect(await second.evaluate(() => window.furnitureXR.visible())).toBe(false)
-  await select(second, 1, -3)
-  await verifyLayout(second)
-  await page.evaluate(() => window.anchorReview.revoke())
-  await expect(second.getByText('This review has ended.')).toBeVisible()
-  await second.waitForFunction(() => window.furnitureXR.ended && !window.furnitureXR.visible())
-  const calls = await page.evaluate(() => window.anchorReview.calls)
-  expect(calls.filter((x) => x === 'design-read').length).toBeGreaterThanOrEqual(4)
-  expect(calls.every((x) => ['read', 'design-read', 'room-read'].includes(x))).toBe(true)
-})
+  expect(result.count).toBe(1)
+  expect(result.finishes).toEqual(expect.arrayContaining(['Steel', 'Porcelain', 'Graphite', 'Clearance']))
+  expect(new Set(result.finishes).size).toBe(result.finishes.length)
+  expect(result.translucent).toBe(true)
+  expect(result.noStagingShadows).toBe(true)
+  expect(result.stable).toBe(true)
+  // 60 cm appliance facing +X, sitting on the tracked floor. Its open reach extends a further 60 cm.
+  const xyz = (...values: number[]) => values.map((v) => expect.closeTo(v, 2))
+  expect(result.min).toEqual(xyz(-0.15, -1.6, -2.22))
+  expect(result.max).toEqual(xyz(0.45, -0.75, -1.62))
+  expect(result.panelMin).toEqual(xyz(0.45, -1.415, -2.22))
+  expect(result.panelMax).toEqual(xyz(1.05, -1.365, -1.62))
+}
+
+for (const { name, furnished, check } of [
+  {
+    name: 'What if checks real floor points before showing a saved layout to Oscar and returning Iris',
+    furnished: false,
+    check: verifyLayout,
+  },
+  {
+    name: 'Furnished view preserves the open panel, floor and passthrough after restoring a rotated design',
+    furnished: true,
+    check: verifyFurniture,
+  },
+]) {
+  test(name, async ({ page, baseURL, browserName }) => {
+    test.skip(browserName !== 'chromium', 'WebXR emulation uses Chromium')
+    test.setTimeout(90000)
+    await memoryFixture(page, new URL(baseURL!).origin)
+    const first = await enter(page, furnished)
+    await select(first, -1, -3)
+    await select(first, 1, -3)
+    expect(await first.evaluate(() => window.furnitureXR.visible())).toBe(false)
+    await select(first, -0.5, -1.5)
+    await check(first)
+    await first.waitForFunction(async () => {
+      const load = (path: string) => import(/* @vite-ignore */ path)
+      return (await load('/src/ar/anchors.ts')).createPersistentAnchorStore().list().length === 1
+    })
+    await first.evaluate(() => window.furnitureXR.floor!.dispatchEvent(new Event('reset')))
+    await first.waitForFunction(() => !window.furnitureXR.visible())
+    await first.evaluate(() => window.furnitureXR.frame.end())
+    await first.close()
+    const second = await enter(page, furnished)
+    await second.waitForFunction(() => window.furnitureXR.restored === 1)
+    await select(second, -1, -3)
+    expect(await second.evaluate(() => window.furnitureXR.visible())).toBe(false)
+    await select(second, 1, -3)
+    await check(second)
+    await page.evaluate(() => window.anchorReview.revoke())
+    await expect(second.getByText('This review has ended.')).toBeVisible()
+    await second.waitForFunction(() => window.furnitureXR.ended && !window.furnitureXR.visible())
+    const calls = await page.evaluate(() => window.anchorReview.calls)
+    expect(calls.filter((x) => x === 'design-read').length).toBeGreaterThanOrEqual(4)
+    expect(calls.every((x) => ['read', 'design-read', 'room-read'].includes(x))).toBe(true)
+  })
+}
 
 test('floor points and guide spot survive a Memory reload after editing in the plan', async ({
   page,

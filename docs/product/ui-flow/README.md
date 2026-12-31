@@ -2,12 +2,16 @@
 
 For the present menus, pairing, room coverage and Ask Companion, use the [current screen tour](../../images/screens/current/README.md). The [ordered workflow gallery](../../ui-flow/README.md) includes save failures and small screens.
 
+| Current phone | Current tablet | Current desktop |
+| --- | --- | --- |
+| [![Phone Home showing a selected sofa](../../ui-flow/mobile/glance-picked.png)](../../ui-flow/mobile/glance-picked.png) | [![Tablet Home showing the same sofa](../../ui-flow/tablet/glance-picked.png)](../../ui-flow/tablet/glance-picked.png) | [![Plan view in the editor](../../ui-flow/desktop/07-plan.png)](../../ui-flow/desktop/07-plan.png) |
+
+## Earlier screens
+
 These mobile scanner and uploader screenshots were captured from the earlier app in the deterministic mock
 runtime (`?mock=xr8`, `INFERENCE_MODE=mock`).
 
-These illustrate the narrative in [../UX_FLOW.md](../UX_FLOW.md); the exact
-control catalog lives in [../UI_MANUAL.md](../UI_MANUAL.md); the system design is
-in [../../architecture.md](../../architecture.md).
+See the [design history](../UX_FLOW.md#design-history), [control catalog](../UI_MANUAL.md) and [system design](../../architecture.md).
 
 > **Refreshing the gallery.** The [current gallery](../../ui-flow/README.md) lists the current filenames and setup instructions. Some of the mobile images on this page use earlier filenames. Review the generated files before replacing them.
 

@@ -12,6 +12,7 @@
  *     npx playwright test --project=chromium-mock mock-xr-world
  */
 import { test, expect, type Page } from '@playwright/test'
+import { roomGlb } from './support/room-glb'
 
 const SLUG = 'headset-fixture'
 const TOKEN = 'headset-test-token'
@@ -275,9 +276,16 @@ async function trigger(page: Page, hand: Hand, value: 0 | 1): Promise<void> {
 
 /** Points an input at a card button from 30 cm in front of it, and presses and lets go. */
 async function pressCard(page: Page, input: 'hand' | 'controller', action: string): Promise<void> {
-  await expect.poll(async () => (await card(page)).buttons.find((button) => button.action === action)?.enabled, { message: `${action} on the card` }).toBe(true)
-  const { at } = (await card(page)).buttons.find((button) => button.action === action)!
-  const from: Vector = [at!.x, at!.y, at!.z + 0.3]
+  // The card can report enabled actions before the first XR frame places it in the room.
+  // Aim at the coordinates from the same frame that passed the readiness check.
+  let from!: Vector
+  await expect.poll(async () => {
+    const button = (await card(page)).buttons.find((candidate) => candidate.action === action)
+    if (!button?.enabled || !button.at) return false
+    const { x, y, z } = button.at
+    from = [x, y, z + 0.3]
+    return true
+  }, { message: `${action} enabled and positioned on the card` }).toBe(true)
   if (input === 'hand') {
     await aimHand(page, 'right', from)
     await pinch(page, 'right', 1)
@@ -304,6 +312,85 @@ async function enterVr(page: Page): Promise<void> {
 
 test.describe('headset world editor on the emulated Quest', () => {
   test.setTimeout(90_000)
+
+  test('a wide scan fits the available preview, and top view and marker visibility survive VR', async ({ page }) => {
+    const captured = await mockWorldApi(page, { world: () => ({ ...worldFixture(), name: 'Studio · Example room' }) })
+    const room = roomGlb([
+      { id: 'chair', label: 'Chair', size: [0.55, 0.9, 0.55], at: [0, 0.45, -1.5], confidence: 1 },
+      { id: 'lamp', label: 'Lamp', size: [0.25, 1.4, 0.25], at: [1.5, 0.7, -1.5], confidence: 1 },
+      { id: 'table', label: 'Dining table', size: [1.65, 0.78, 0.9], at: [-2.3, 0.39, 0.1], confidence: 1 },
+      { id: 'shelf', label: 'Shelf', size: [0.5, 1.6, 1.6], at: [3.6, 0.8, -1], confidence: 1 },
+      { id: 'sofa', label: 'Sofa', size: [2, 0.75, 0.9], at: [1.2, 0.375, 1.35], confidence: 1 },
+    ], 8, 4)
+    await page.route(/\/scans\/scan-a\.glb(\?.*)?$/, route => route.fulfill({ contentType: 'model/gltf-binary', body: room }))
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(`/xr-world.html?world=${SLUG}&mock=webxr`)
+    const enter = page.locator('#enter-vr')
+    await expect(enter).toBeEnabled({ timeout: 30_000 })
+    const preview = () => page.evaluate(() => {
+      const corners = [-4, 4].flatMap(x => [0, 2.4].flatMap(y => [-2, 2].map(z => [x, y, z])))
+      const state = (window as unknown as { __xrWorldTest: {
+        preview(points: number[][]): {
+          camera: number[]; target: number[]; projected: number[][]; marks: boolean; grid: boolean
+          names: { visible: boolean; physical: boolean; width: number }[]
+        }
+      } }).__xrWorldTest.preview(corners)
+      return { ...state, extent: Math.max(...state.projected.flatMap(([x, y]) => [Math.abs(x), Math.abs(y)])) }
+    })
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    const canvas = page.locator('#stage canvas')
+    for (const [width, height] of [[390, 844], [320, 568], [480, 320], [568, 320], [768, 1024], [1366, 768]] as const) {
+      await page.setViewportSize({ width, height })
+      await frames(page)
+      await expect(canvas).toBeInViewport({ ratio: 0.995 })
+      expect(await page.evaluate(() => {
+        const scene = document.querySelector('#stage canvas')!.getBoundingClientRect()
+        return ['.panel', '.hud', '#xr-views'].every(selector => {
+          const rect = document.querySelector(selector)!.getBoundingClientRect()
+          return scene.right <= rect.left + 1 || scene.bottom <= rect.top + 1 || scene.top >= rect.bottom - 1
+        }) && [...document.querySelectorAll('.panel, #xr-views')].every(e => e.scrollWidth <= e.clientWidth + 1)
+      }), `clear canvas at ${width}`).toBe(true)
+      for (const name of ['Fit room', 'Top view', 'Hide marks']) await expect(button(name)).toBeInViewport({ ratio: 0.99 })
+      await expect.poll(async () => (await preview()).extent).toBeLessThan(0.99)
+      const { names } = await preview()
+      expect(names).toHaveLength(2)
+      expect(names.every(n => n.visible && !n.physical), 'labels at ' + width).toBe(true)
+      if (width === 390) await page.screenshot({ path: test.info().outputPath('preview-phone.png') })
+      if (width === 568) await page.screenshot({ path: test.info().outputPath('preview-landscape.png') })
+    }
+    await button('Top view').click()
+    await expect.poll(async () => {
+      const { camera, target } = await preview()
+      return Math.abs(camera[0] - target[0]) + Math.abs(camera[2] - target[2])
+    }).toBeLessThan(0.3)
+    await button('Hide marks').click()
+    const top = await preview()
+    expect(top.marks).toBe(false)
+    expect(top.grid).toBe(false)
+    await page.screenshot({ path: test.info().outputPath('preview-top.png') })
+    await enter.click()
+    await expect(page.locator('body')).toHaveAttribute('data-mode', 'vr')
+    expect((await preview()).names.every(n => n.visible && n.physical && n.width === 0.5)).toBe(true)
+    await aim(page, 'right', AT_CHAIR)
+    await trigger(page, 'right', 1)
+    await trigger(page, 'right', 0)
+    await expect(page.locator('body')).toHaveAttribute('data-selected', '')
+    await pressCard(page, 'controller', 'marks')
+    await expect.poll(async () => (await preview()).marks).toBe(true)
+    await pressCard(page, 'controller', 'marks')
+    await expect.poll(async () => (await preview()).marks).toBe(false)
+    await pressCard(page, 'controller', 'exit')
+    await expect(page.locator('body')).toHaveAttribute('data-mode', 'preview')
+    await expect(button('Show marks')).toBeVisible()
+    await expect.poll(async () => (await preview()).extent).toBeLessThan(0.99)
+    const restored = await preview()
+    restored.camera.forEach((v, i) => expect(v).toBeCloseTo(top.camera[i], 3))
+    await button('Show marks').click()
+    await button('Fit room').press('Enter')
+    await expect.poll(async () => (await preview()).camera[0]).toBeGreaterThan(1)
+    expect((await preview()).marks).toBe(true)
+    expect(captured).toEqual([])
+  })
 
   test('headset shows only current spatial overlays in the same scene', async ({ page }) => {
     const world = () => ({ ...worldFixture(), sceneGraphSummary: { revision: 1, annotations: 2 } })
@@ -724,6 +811,8 @@ test.describe('headset world editor on the emulated Quest', () => {
     await expect(page.locator('#xr-status')).toContainText('open this page in a headset’s browser', { timeout: 30_000 })
     await expect(page.locator('#xr-status')).toHaveAttribute('data-tone', 'error')
     await expect(page.locator('#enter-vr')).toBeDisabled()
+    await expect(page.locator('#xr-fit')).toBeVisible()
+    await expect(page.locator('#xr-marks')).toBeHidden()
     expect(captured).toEqual([])
   })
 })

@@ -422,6 +422,7 @@ test('Ask an AI goes back to the plain setup page when a place is left or its li
 
   const loadShareLinks = new Function('world', 'worldGen', 'activeProjectId', 'fetchDeviceAccess', 'fetchJson', 'console', 'errorMessage', 'renderScannerShare',
     `let agentsHref = '/agents.html?world=old&token=old-key'
+    let shareRole = null
     ${viewerFunction('loadShareLinks')}return async () => { await loadShareLinks(); return agentsHref }`,
   )(
     { shareSlug: 'project-home' },

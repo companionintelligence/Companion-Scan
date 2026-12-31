@@ -1,5 +1,11 @@
 # Review two visits in Companion Scan
 
+[Follow the editor tour](images/screens/editor/README.md) · [Compare devices](product/DEVICE_PARITY.md) · [Check placement in XR](images/screens/xr/README.md)
+
+[![Six proposed items and three floor points in a synthetic kitchen, seen from above](images/screens/editor/top.png)](images/screens/editor/top.png)
+
+In **What if**, **Top view** looks down on a draft. **Fit room** returns to perspective. Use **Face guide** to see the selected guide, **Ask guide** to jump to the text field and **Back to design** to return. Questions about the draft stay in the tab. Saving a proposal is a separate step. [Keyboard and privacy checks](../tests/mock-guide-layout.spec.ts) · [Draft and save checks](../tests/mock-guide-design.spec.ts)
+
 ## From Memory
 
 Open **Compare visits** and **Open visit workspace** in Memory. For the saved plans and conversation, choose **Save conversations with my guides in Memory** and a guide. Open the Scan editor, check the displayed Memory origin and choose **Open in Scan**. Keep Memory open. The URL by itself cannot reopen a private review. See [the end-to-end review test](../tests/mock-guide-handoff.spec.ts).
@@ -38,6 +44,8 @@ npx playwright test --project=chromium-mock tests/mock-guide-*.spec.ts
 Simulated headset and speech tests exercise lifecycle and motion. Use a physical device for a final check of floor tracking, microphone permissions, acoustic echo and lip timing.
 
 ## What if — comparing private kitchen layouts
+
+[Preview the finishes and export editable furniture](product/EDITABLE_DESIGN.md) to try the design in Blender.
 
 1. In Memory, open two visits with attached scan plans. Enable **Save conversations with my guides in Memory** and **Save What if kitchen designs in Memory**. Choose a guide, open the Scan editor and verify your Memory origin. Saving room models is independent.
 2. Pick Record A or B and **What if**. Add an item, then use **Move item** and tap the plan. You can also enter exact center coordinates. Dimensions and the shared aisle are in centimetres. Replace example sizes with measured ones, enter the combined uncertainty and apply changes. The white line shows the front. Open the appliance panel or rotate it to test the projected footprint.

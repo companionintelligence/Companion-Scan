@@ -335,9 +335,18 @@ test('the card hangs to the right of where the viewer looks, below the eyes, fac
   }
 })
 
+test('only a Place with geometry offers to hide or restore its marks', () => {
+  const button = (state: EditorCardState) => editorButtons(state).find(b => b.action === 'marks')
+  assert.equal(button(card()), undefined)
+  assert.equal(button(card({ marksVisible: true }))?.text, 'Hide marks')
+  const hidden = card({ marksVisible: false })
+  assert.equal(button(hidden)?.text, 'Show marks')
+  assert.match(editorText(hidden).hints[0], /Show marks/)
+})
+
 test('every button of every view is large, on the card, and apart from the others', () => {
   for (const view of ['home', 'things', 'item', 'rename', 'move'] as EditorView[]) {
-    const buttons = editorButtons(card({ view, label: view === 'home' || view === 'things' ? null : 'chair', list: LIST }))
+    const buttons = editorButtons(card({ view, marksVisible: true, label: view === 'home' || view === 'things' ? null : 'chair', list: LIST }))
     for (const [k, a] of buttons.entries()) {
       // 1 px is half a millimetre: 92 px is 46 mm, seen from 0.7 m as more than 48 CSS px at arm's length.
       assert.ok(a.w >= 92 && a.h >= 92, `${view} ${a.action} is ${a.w} x ${a.h}`)

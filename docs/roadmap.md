@@ -1,5 +1,7 @@
 # Roadmap
 
+[Current interface coverage](product/DEVICE_PARITY.md) distinguishes browser and emulator checks from the [physical device test kit](testing/DEVICE_TEST_KIT.md).
+
 [Guided tours, media export and the Captures Studio comparison](product/CAPTURES_STUDIO.md) cover the editor prototype, operator handoff and remaining release checks.
 
 The first release goal is a walk someone can **save, reopen and question**. A second walk should make the room easier to understand without risking either original. The next decisions depend on evidence from the scanner, server and editor.

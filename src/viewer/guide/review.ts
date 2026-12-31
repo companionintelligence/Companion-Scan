@@ -19,7 +19,8 @@ export function openReview() {
   const canvas = document.getElementById('viewer-canvas') as HTMLCanvasElement
   const viewport = document.getElementById('viewport')!
   const toolbar = document.getElementById('top-toolbar')!
-  const logo = toolbar.querySelector('svg')!
+  const logo = toolbar.querySelector<HTMLImageElement>('.editor-symbol')!
+  logo.alt = ''
   document.body.className = 'sg-editor'
   document.documentElement.removeAttribute('data-left')
   document.title = 'Memory · Companion Scan Editor'
@@ -120,10 +121,18 @@ export function openReview() {
         selection.dialogue?.room || selection.dialogue?.design ? 'Memory · Private' : 'Memory · Review only',
       ),
     )
-    toolbar.replaceChildren(logo, el('strong', '', 'Scan Editor'), header, done)
+    const shortTime = el('span', 'sg-short-time')
+    toolbar.replaceChildren(logo, el('strong', '', 'Scan Editor'), header, shortTime, done)
     const actions = el('div', 'sg-toolbar')
     const info = el('span', 'sg-time')
-    const buttons = el('div', 'sg-row')
+    function group(label: string, className: string) {
+      const bar = el('div', 'sg-row ' + className)
+      bar.setAttribute('role', 'group')
+      bar.setAttribute('aria-label', label)
+      return bar
+    }
+    const records = group('Visit', 'sg-records')
+    const views = group('Room view', 'sg-views')
     const a = button('Record A', () => pick('a')),
       b = button('Record B', () => pick('b'))
     const whatIf = button('What if', () => {
@@ -169,10 +178,16 @@ export function openReview() {
     panel.setAttribute('aria-label', 'Room guide')
     const remount = el('div', 'sg-work')
     canvas.setAttribute('aria-label', 'Scan editor. Drag to orbit, scroll or pinch to zoom.')
-    viewport.replaceChildren(canvas, help, objects)
-    buttons.append(a, b, whatIf, model, plan, marks)
-    actions.append(buttons, info)
-    remount.append(viewport, panel)
+    const scene = el('section', 'sg-scene')
+    scene.setAttribute('aria-label', 'Visit preview')
+    const footer = el('div', 'sg-camera-bar')
+    viewport.replaceChildren(canvas, objects)
+    records.append(a, b)
+    views.append(plan, marks, model, whatIf)
+    actions.append(records, views, info)
+    help.setAttribute('role', 'status')
+    scene.append(viewport, footer)
+    remount.append(scene, panel)
     app.replaceChildren(toolbar, actions, remount)
     let stage3d: ReturnType<typeof stage> | undefined
     try {
@@ -197,9 +212,11 @@ export function openReview() {
       move.setAttribute('aria-pressed', String(moving))
       advice()
     })
-    const controls = el('div', 'sg-row sg-controls')
-    controls.append(reset, follow, move)
-    if (stage3d) viewport.append(controls)
+    const overhead = button('Top view', () => showCamera('overhead'))
+    const controls = group('Camera and guide', 'sg-controls')
+    controls.append(reset, overhead, follow, move)
+    footer.append(help)
+    if (stage3d) footer.append(controls)
     let press: { x: number; y: number; id: number } | undefined
     canvas.onpointerdown = (e) => {
       press = e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY, id: e.pointerId } : undefined
@@ -245,7 +262,9 @@ export function openReview() {
           design.anchor?.prompt() ||
           (design.placing()
             ? 'Tap the plan to move the selected item.'
-            : 'What if · Proposed only. Orange highlights possible conflicts.')
+            : design.furnished()
+              ? 'What if · Illustrative finishes. Orange marks conflicts. Gold panels show clearance.'
+              : 'What if · Proposed only. Orange highlights possible conflicts.')
         return
       }
       help.textContent =
@@ -281,13 +300,12 @@ export function openReview() {
       a.disabled = b.disabled = locked
       model.disabled = marks.disabled = locked
       plan.disabled = locked || !plans
+      move.hidden = editing
+      overhead.hidden = !editing
       move.disabled = locked || editing
       move.textContent = setup?.savedSpot() ? 'Move saved guide' : 'Move guide'
       controls.hidden = !!setup?.editing() || !!design?.anchor?.picking()
-      viewport.classList.toggle('sg-editing', controls.hidden)
-      info.hidden = !!setup?.picking() || !!design?.anchor?.picking()
-      if (info.hidden && help.parentElement !== actions) actions.append(help)
-      else if (!info.hidden && help.parentElement !== viewport) viewport.append(help)
+      shortTime.hidden = info.hidden = !!setup?.picking() || !!design?.anchor?.picking()
     }
     function paint() {
       moving = false
@@ -297,7 +315,7 @@ export function openReview() {
       model.hidden = !setup?.mesh()
       const visit = record === 'a' ? pair.before : pair.after
       const planHere = view === 'plan' ? selectedPlan() : undefined
-      info.textContent =
+      shortTime.textContent = info.textContent =
         (isUploadTime(visit) ? 'Uploaded ' : 'Captured ') + new Date(visit.observedAt).toLocaleString()
       for (const [btn, on] of [
         [a, record === 'a'],
@@ -430,6 +448,7 @@ export function openReview() {
     }
     if (selection.dialogue?.design) {
       design = designPanel({
+        webgl: !!stage3d,
         api: selection.dialogue.design,
         ...(selection.dialogue.room && {
           placement: {

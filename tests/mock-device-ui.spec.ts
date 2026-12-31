@@ -286,3 +286,42 @@ test('a scan\'s Advanced shows full quality tier names on phones and desktops', 
     ).map(el => el.textContent)), { message: 'One line per tier at ' + width }).toEqual([])
   }
 })
+
+test('the desktop shell shows the entire empty Place title beside Scan and Hide panel', async ({ page }) => {
+  await page.addInitScript(() => { (window as unknown as Record<string, unknown>)['__TAURI_INTERNALS__'] = {} })
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await page.goto('/viewer.html')
+  const title = page.locator('#toolbar-project-name')
+  await expect(title).toHaveText('No Place open', { timeout: 30_000 })
+  await expect(page.locator('#shell-scan-link')).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  for (const width of [1440, 1100]) {
+    await page.setViewportSize({ width, height: 960 })
+    expect(await title.evaluate(el => el.scrollWidth - el.clientWidth), 'full title at ' + width).toBe(0)
+    expect(await page.locator('#top-toolbar').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+    await expect(page.locator('#btn-share')).toBeInViewport({ ratio: 1 })
+  }
+})
+
+test('the scan menu meets the pinned bar so content cannot peek through the gap', async ({ page }) => {
+  await page.setViewportSize({ width: 412, height: 842 })
+  await page.route('**/projects', route => route.fulfill({ json: [] }))
+  await page.goto('/?mock=xr8')
+  const more = page.locator('#home-ways-more')
+  await more.tap()
+  const menu = page.locator('#home-ways-panel')
+  const actions = page.locator('.fp-pinned.fp-home-actions')
+  await expect(menu).toBeVisible()
+  for (const [width, height] of [[412, 842], [1024, 768], [412, 480]] as const) {
+    await page.setViewportSize({ width, height })
+    const panel = (await menu.boundingBox())!
+    const bar = (await actions.boundingBox())!
+    expect(Math.abs(panel.y + panel.height - bar.y), 'menu meets bar at ' + width).toBeLessThanOrEqual(1)
+    await expect(more).toBeInViewport({ ratio: 1 })
+  }
+  const last = menu.locator('#home-shared-room')
+  await last.scrollIntoViewIfNeeded()
+  await expect(last).toBeInViewport({ ratio: 1 })
+  await more.tap()
+  await expect(menu).toBeHidden()
+})
