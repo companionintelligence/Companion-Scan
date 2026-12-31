@@ -220,6 +220,10 @@ sent. On the Mac:
 
 A splat is a 3D picture of what the camera saw, so a saved one can show people, screens and papers, as a photograph can.
 
+### WebXR depth points
+
+The [WebXR switch](../pipelines/webxr-depth.md) starts off. Choosing it requests depth for one session. Points retained in the room model follow that model when saved, uploaded or shared. The WebXR sampler produces geometry only and does not attach a depth image to keyframe uploads. The [consent test](../../tests/mock-xr-depth.spec.ts) covers a fresh start. The [sampling tests](../../tests/unit/node/xr_depth_points.test.ts) cover survey-only mode, tracking loss and registration checks.
+
 ### Quick capture
 
 **Quick capture** on Home records one detail of a room without a walk ([guide](../pipelines/field-observations.md)). It can hold:

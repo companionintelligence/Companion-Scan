@@ -9,10 +9,9 @@
  * Scene mode (`?xrscene=on`, which /quest.html sets) is the headset's: the room structure the runtime already knows
  * (Quest Space Setup through `plane-detection` and `mesh-detection`) is the geometry detections land on, so nothing is
  * required and everything is optional: a Quest Browser that refuses `hit-test` still starts, and a session without
- * planes still scans. `depth-sensing` is asked for only under `?xrdepth=on`, with the `depthSensing` dictionary the
- * Depth Sensing Module needs beside it, and `camera-access` only under `?xrcam=on` (the survey DEVICE_TESTING.md asks
- * for: whether the browser grants it). Depth changes nothing the scanner does yet; it is there so a device run can read
- * what is granted.
+ * planes still scans. The survey flags `?xrdepth=on` and `?xrcam=on` request depth and camera access respectively.
+ * Three.js can use GPU depth while rendering the survey. Only the separate depth switch on Home requests CPU
+ * samples for the saved model, for a single walk on either phone or headset.
  *
  * The address can override the headset hint from the pre-tap capability probe. No user-agent sniffing and no
  * second request after a refusal, which would come after the tap's user activation is spent (src/ar/webxr.ts start()).
@@ -45,6 +44,7 @@ export interface XrSessionInit {
   optionalFeatures: string[]
   domOverlay?: { root: Element }
   depthSensing?: {
+    matchDepthView?: boolean
     usagePreference: Array<'cpu-optimized' | 'gpu-optimized'>
     dataFormatPreference: Array<'luminance-alpha' | 'float32' | 'unsigned-short'>
   }
@@ -67,13 +67,20 @@ export function xrSessionModeFrom(search: string, headset = false): XrSessionMod
  * The session init for a mode. `overlayRoot` is the dom-overlay root (document.body in the page): without one the
  * dom-overlay feature never activates, and on a phone the whole HUD is invisible inside the session.
  */
-export function xrSessionInit(mode: XrSessionMode, overlayRoot?: Element): XrSessionInit {
+export function xrSessionInit(mode: XrSessionMode, overlayRoot?: Element, depthPoints = false): XrSessionInit {
+  // A GPU texture alone cannot supply the bounded CPU reads this walk uses.
+  const depthSensing: XrSessionInit['depthSensing'] = depthPoints
+    ? { matchDepthView: true, usagePreference: ['cpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32', 'unsigned-short'] }
+    : mode.depth && mode.scene
+      ? { usagePreference: ['cpu-optimized', 'gpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32', 'unsigned-short'] }
+      : undefined
   const domOverlay = overlayRoot ? { domOverlay: { root: overlayRoot } } : {}
   if (!mode.scene) {
     // tests/unit/node/wp-17a-runtime-anchors.test.ts and wp-17b-chrome-anchors.test.ts hold this.
     return {
       requiredFeatures: ['hit-test'],
-      optionalFeatures: ['dom-overlay', 'local-floor', ANCHORS_FEATURE, CAMERA_ACCESS_FEATURE],
+      optionalFeatures: ['dom-overlay', 'local-floor', ANCHORS_FEATURE, CAMERA_ACCESS_FEATURE, ...(depthSensing ? [DEPTH_SENSING_FEATURE] : [])],
+      ...(depthSensing ? { depthSensing } : {}),
       ...domOverlay,
     }
   }
@@ -88,13 +95,11 @@ export function xrSessionInit(mode: XrSessionMode, overlayRoot?: Element): XrSes
       'dom-overlay',
       // Some runtimes dispatch pinch events but hide the aiming ray unless this is enabled.
       'hand-tracking',
-      ...(mode.depth ? [DEPTH_SENSING_FEATURE] : []),
+      ...(depthSensing ? [DEPTH_SENSING_FEATURE] : []),
       ...(mode.cameraAccess ? [CAMERA_ACCESS_FEATURE] : []),
     ],
     ...domOverlay,
-    ...(mode.depth
-      ? { depthSensing: { usagePreference: ['cpu-optimized', 'gpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32', 'unsigned-short'] } }
-      : {}),
+    ...(depthSensing ? { depthSensing } : {}),
   }
 }
 
@@ -147,7 +152,7 @@ export function describeGrantedFeatures(mode: XrSessionMode, init: XrSessionInit
     `granted ${granted}`,
   ]
   if (session.environmentBlendMode) parts.push(`blend ${session.environmentBlendMode}`)
-  if (mode.depth) {
+  if (init.depthSensing) {
     const usage = readQuietly(() => session.depthUsage)
     const format = readQuietly(() => session.depthDataFormat)
     parts.push(`depth ${usage ?? 'none'}/${format ?? 'none'}`)

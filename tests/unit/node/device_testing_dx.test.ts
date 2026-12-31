@@ -527,9 +527,9 @@ test('Procedure 6 says that steps 7 to 13 need a DX6 kit, and the build has none
     'the outcome of every persistence request (`store-full` or `runtime-refused` when it failed)',
     'the error name of every anchor or persistence request the browser refuses (the build treats a refusal as "no" and keeps no name)',
     'Until WP-17b adds it, steps 7 to 13 cannot be run',
-    '(`plane-detection`, `depth-sensing`, `light-estimation`) are not asked for by the build in phone mode',
+    '(`plane-detection`, `depth-sensing`, `light-estimation`) are not asked for by the build in phone mode with the WebXR depth switch off',
     'Phone mode does ask for `camera-access`',
-    'Scene mode (`/quest.html`, Checklist F) is the switch that asks for the rest: `plane-detection` and `mesh-detection` always, `depth-sensing` under `?xrdepth=on` and `camera-access` under `?xrcam=on`, never `light-estimation`',
+    'Scene mode (`/quest.html`, Checklist F) is the switch that asks for the rest: `plane-detection` and `mesh-detection` always, `depth-sensing` under `?xrdepth=on` or the separate per-walk depth choice and `camera-access` under `?xrcam=on`, never `light-estimation`',
   ]) assert.ok(kit.includes(need), `the paragraph no longer says: ${need}`)
   // Step 10 is the one that cannot be run without the kit's switch, and says so in its own row.
   assert.ok(stepCells(PROC6)[9]![1]!.includes('Many anchors, made with the kit\'s switch: one short scan each with 1, 5, 20 and 50 anchors'))
@@ -631,7 +631,7 @@ test('Procedure 6 steps that name a constant give the value the build has, and t
   // Step 2 says the build asks for five features: they are the ones webxr.ts asks for in phone mode (the mode /webxr.html opens),
   // hit-test required and the rest optional, through the one init src/ar/xr-session-features.ts makes.
   const webxr = read('src/ar/webxr.ts')
-  assert.match(webxr, /const mode = xrSessionModeFrom\(globalThis\.location\?\.search \?\? '', this\.options\.preferScene\)\n\s+const init = xrSessionInit\(mode, document\.body\)\n\s+const session = await navigator\.xr\.requestSession\('immersive-ar', init as XRSessionInit\)/)
+  assert.match(webxr, /const mode = xrSessionModeFrom\(globalThis\.location\?\.search \?\? '', this\.options\.preferScene\)\n\s+const useDepth = this\.takeDepthChoice\?\.\(\) === true\n\s+const init = xrSessionInit\(mode, document\.body, useDepth\)\n\s+const session = await navigator\.xr\.requestSession\('immersive-ar', init as XRSessionInit\)/)
   const phone = xrSessionInit(xrSessionModeFrom('?ar=webxr&debug=remote,pose,probe'), {} as Element)
   assert.deepEqual(phone.requiredFeatures, ['hit-test'])
   assert.deepEqual(phone.optionalFeatures, ['dom-overlay', 'local-floor', ANCHORS_FEATURE, CAMERA_ACCESS_FEATURE])

@@ -572,7 +572,7 @@ the walls, the floor, one table and one couch. Put the Quest on the tailnet. Loa
 | 7 | Stand 2 m from the Space Setup table and press **Capture**, then the couch | Each detection is placed by the scene tier: a table or desk label on the table takes the table's measured box, a sofa or couch label the couch's. In the editor later, those objects sit on the furniture with their size and are not placeholders. Write down where the others landed |
 | 8 | Press **More**, then **Add a thing**: the card reads `Furniture`, the first group of the one tag menu. Press **Next** and **Previous** to step the groups, back to Furniture, then **Open** (or pull the trigger with the ray off the card). Press **Next** once, so the card reads `Table`, aim the ray at the floor and pull the trigger | A dot follows the ray on the room and the card reads `Aiming at: floor`. The trigger places the tag: the card says `Placed: table`, and the scan gains a user object there, filed under Furniture. A trigger on the card presses its buttons and never places a tag. With a controller, a thumbstick flick up or down steps the groups, and in an open group its labels. **Groups** goes back to the groups, **Done** out of tag mode. Write down whether stepping groups with the stick and opening one with the trigger was easy: wave 27's ticket 0004 leaves that open until this run |
 | 9 | Press **More**, then **Export** | The page's own export runs, as **Export GLB** would. **Start photos** and **Stop photos** control the 3D photo stream when supported. Check that **Finish & exit** is available on the scan and both tag menus even in a preview without a camera. Press it and verify the browser offers a separate choice to save or discard the walk. Upload the scan and open it in the editor: the floor and walls are there as planes, the furniture as scene objects |
-| 10 | Survey, in a new tab: `/quest.html?debug=remote&xrdepth=on&xrcam=on`, then steps 2 and 3 | The `[webxr] session:` line lists `depth-sensing` and `camera-access` among what was asked for, and the depth usage and format when depth was granted. Write down the granted list. Depth changes nothing else the scanner does. A granted `camera-access` does: captures then come from the session's own camera picture, and the companion camera is not opened |
+| 10 | Survey, in a new tab: `/quest.html?debug=remote&xrdepth=on&xrcam=on`, then steps 2 and 3 | The `[webxr] session:` line lists `depth-sensing` and `camera-access` among what was asked for, and the depth usage and format when depth was granted. Write down the granted list. Leave the WebXR depth points switch off. The survey alone adds no depth samples. Test the separate choice with the [depth checklist](../pipelines/webxr-depth.md). A granted `camera-access` does: captures then come from the session's own camera picture, and the companion camera is not opened |
 
 Record in the results: the headset (Quest 3 or 3S), Horizon OS and Quest Browser versions, the granted feature list of
 step 3, every raw label of step 4, and steps 6 to 9 as pass or fail with what was seen. Nothing in this checklist has run
@@ -1706,10 +1706,10 @@ browser refuses (the build treats a refusal as "no" and keeps no name). Until WP
 to 13 cannot be run. Where the build's names differ from the ones below, the build's own
 names win and this page is changed to match. The other features a Quest may grant
 (`plane-detection`, `depth-sensing`, `light-estimation`) are not asked for by the
-build in phone mode, the mode this procedure runs (`/webxr.html`), so no run of it can say whether
+build in phone mode with the WebXR depth switch off, the mode this procedure runs (`/webxr.html`), so no run of it can say whether
 they are granted. Phone mode does ask for `camera-access`. Scene mode (`/quest.html`, Checklist F) is
 the switch that asks for the rest: `plane-detection` and `mesh-detection` always, `depth-sensing`
-under `?xrdepth=on` and `camera-access` under `?xrcam=on`, never `light-estimation`, and its
+under `?xrdepth=on` or the separate per-walk depth choice and `camera-access` under `?xrcam=on`, never `light-estimation`, and its
 `[webxr] session:` line says what was granted. That survey is Checklist F's, not this procedure's.
 
 | Step | Action | Write down | Pass when |

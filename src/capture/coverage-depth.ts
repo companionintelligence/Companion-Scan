@@ -15,14 +15,30 @@ export interface CoverageDepth {
   lens: CameraIntrinsics
 }
 
+/** A registered native map must cover this exposure's field of view.
+ * Compare normalized focal lengths and principal points so a resized JPEG
+ * still agrees, while a crop or a different lens cannot certify coverage.
+ * ARCore CPU photos are not registered to the GPU depth image. */
+export function depthFitsPhoto(depth: RawDepth, lens: CameraIntrinsics): boolean {
+  if (depth.registration !== 'color-frame' || depth.source === 'arcore') return false
+  const raw = depth.intrinsics
+  for (const l of [raw, lens]) {
+    if (!l || !Number.isInteger(l.width) || !Number.isInteger(l.height) || l.width < 2 || l.height < 2 ||
+        ![l.fx,l.fy,l.cx,l.cy].every(Number.isFinite) || l.fx <= 0 || l.fy <= 0 ||
+        l.cx < 0 || l.cy < 0 || l.cx >= l.width || l.cy >= l.height) return false
+  }
+  return Math.abs(raw.width * lens.height / (raw.height * lens.width) - 1) <= .02 &&
+    Math.abs(depth.width * lens.height / (depth.height * lens.width) - 1) <= .02 &&
+    Math.abs(raw.fx * lens.width / raw.width - lens.fx) <= .5 &&
+    Math.abs(raw.fy * lens.height / raw.height - lens.fy) <= .5 &&
+    Math.abs(raw.cx * lens.width / raw.width - lens.cx) <= .5 &&
+    Math.abs(raw.cy * lens.height / raw.height - lens.cy) <= .5
+}
+
 /** The depth lens is already resized to the uploaded photo. Ignore unregistered grids. */
 export function coverageDepth(depth: RawDepth, lens: CameraIntrinsics, hit?: FramePixel & { key: string }): CoverageDepth | undefined {
   const { meters, width: w, height: h } = depth
-  if (depth.registration !== 'color-frame' || !depthDimensionsOk(w, h) || meters.length !== w*h ||
-      ![lens.width,lens.height,lens.fx,lens.fy,lens.cx,lens.cy].every(Number.isFinite) ||
-      lens.fx <= 0 || lens.fy <= 0 || lens.width <= 1 || lens.height <= 1 ||
-      lens.cx < 0 || lens.cx >= lens.width || lens.cy < 0 || lens.cy >= lens.height ||
-      Math.abs(w*lens.height/(h*lens.width)-1) > .02) return
+  if (!depthDimensionsOk(w, h) || meters.length !== w*h || !depthFitsPhoto(depth, lens)) return
   // At most 2176 bytes plus 50 when guided. Check five pixels per cell. A hole
   // or a background sample means we cannot confidently call this cell blocked.
   const width = Math.min(32, Math.floor(w/3)), height = Math.min(32, Math.floor(h/3))

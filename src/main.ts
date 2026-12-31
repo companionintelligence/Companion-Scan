@@ -1343,6 +1343,8 @@ async function main() {
   // The LiDAR layer's depth points, when the person turned the layer on (src/ar/lidar-layer.ts): its own cloud, since a depth point
   // is not a feature point and is thinned on its own grid (src/scene/lidar-cloud.ts). Empty, and written nowhere, with the layer off.
   const lidarCloud = new LidarCloud()
+  let keptWebDepth = false
+  let depthNotice: 'active' | 'missing' | null = null
   const poseHistory: Array<Pose & { epoch?: number }> = []
   const scanner = new RoomScanner()
   // Room-loop drift readout (wave 09/0006). Inert unless ?debug=pose; the
@@ -1656,6 +1658,8 @@ async function main() {
     }
     pointCloud.clear()
     lidarCloud.clear()
+    keptWebDepth = false
+    depthNotice = null
     poseHistory.length = 0
     sessionScanEntry = null
     latestKeyframeCount = 0
@@ -1936,6 +1940,31 @@ async function main() {
       rememberLidarLayer(!lidarLayerWanted())
       showLidarSwitch(lidarBtn, lidarLayerWanted())
     })
+  }
+
+  // Explicitly requested for one walk only. Never infer permission from a URL,
+  // the capability grant, a saved preference or a previous session.
+  const depthRow = document.getElementById('xr-depth-row')
+  const depthBtn = document.getElementById('xr-depth-btn')
+  const depthRuntime = activeWebXR(provider)
+  let depthScope: (() => boolean) | null = null
+  if (!readOnlyScanner && depthRuntime && depthRow && depthBtn) {
+    depthRow.hidden = false
+    let pending: (() => boolean) | null = null
+    const set = (value: boolean) => {
+      pending = value ? capturePlaceRequest() : null
+      depthBtn.setAttribute('aria-checked', String(value))
+      const state = depthBtn.querySelector('.start-lidar-state')
+      if (state) state.textContent = value ? 'On' : 'Off'
+    }
+    depthBtn.addEventListener('click', () => set(!pending))
+    window.addEventListener('pagehide', () => set(false))
+    depthRuntime.depthHeld = () => reanchor.recordingHeld || endingScan || arStopped || finishSheet !== null || discardAsks !== null
+    depthRuntime.takeDepthChoice = () => {
+      depthScope = pending?.() && !readOnlyScanner ? pending : null
+      set(false)
+      return depthScope !== null
+    }
   }
 
   // ── 3b. Preflight — what can this device honestly do, said before the tap ───
@@ -3298,7 +3327,8 @@ async function main() {
       canBuild: builds === 'yes',
       readOnly: readOnlyScanner,
       // What the LiDAR layer kept, said where the person decides to save it: it goes into the 3D model, and so wherever that goes.
-      lidarLine: readOnlyScanner ? null : lidarStopLine(lidarCloud.count, server === null ? 'phone' : 'server'),
+      lidarLine: readOnlyScanner ? null : lidarStopLine(lidarCloud.count, server === null ? 'phone' : 'server')
+        ?? (keptWebDepth ? 'WebXR depth points are part of this model. Sharing it shares them.' : null),
     }, {
       sync: canMark ? {
         status: () => {
@@ -4539,10 +4569,19 @@ async function main() {
     const held = reanchor.recordingHeld || endingScan
     if (!trackingUsable || held || !provider.isTracking()) walkCompanion?.trackingLost()
     const inserted = trackingUsable && !held ? pointCloud.add(frame.points, frame.epoch) : []
-    const added = inserted.length
+    // Separate from the live sharing stream. Drain during pauses as well, so
+    // points from the wrong tracking epoch cannot resurface on resume.
+    const xr = activeWebXR(provider)
+    if (xr?.depthState && !depthScope?.()) xr.stopDepth()
+    const measured = xr?.depthState ? xr.takeDepthPoints(frame.epoch) : []
+    const depthAdded = measured.length && trackingUsable && !held && !finishSheet?.open
+      ? pointCloud.add(measured, frame.epoch) : []
+    if (depthAdded.length) keptWebDepth = true
+    const added = inserted.length + depthAdded.length
     // The footprint's surface points are the ones the cloud took, over the floor the cloud has found (0006).
     footprintFloor = footprintFloorY(pointCloud.groundEstimate())
-    if (added > 0) footprintTiles.addPoints(inserted, footprintFloor)
+    if (inserted.length) footprintTiles.addPoints(inserted, footprintFloor)
+    if (depthAdded.length) footprintTiles.addPoints(depthAdded, footprintFloor)
     // The LiDAR layer's batches since the last tick (src/ar/native.ts), under the same two rules as the points above: nothing is
     // kept while tracking is not usable or the scan's frame is in question. They are taken out of the provider whether or not
     // they are kept, so none waits long enough to be from a pose that is gone. With the layer off there are none.
@@ -4583,6 +4622,14 @@ async function main() {
         // 78px across, directly below this panel.
         // With the LiDAR layer on and the scanner's depth running, it says so here, beside the first status the person reads.
         overlay.setStatus(provider instanceof NativeARProvider && provider.lidarActive() ? LIDAR_TRACKING_STATUS : 'Tracking')
+      }
+    }
+    if (xr?.depthState && !held && !finishSheet?.open) {
+      const firstDepth = depthNotice !== 'active' && keptWebDepth
+      const missing = !depthNotice && (xr.depthState === 'unavailable' || xr.depthState === 'uncertain')
+      if (firstDepth || missing) {
+        depthNotice = firstDepth ? 'active' : 'missing'
+        overlay.setStatus(firstDepth ? 'WebXR depth active' : 'No WebXR depth yet', 'sticky')
       }
     }
     // One-time notice when the voxel grid starts dropping points to cap memory
