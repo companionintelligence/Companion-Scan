@@ -18,6 +18,7 @@ import { type Reply, type RunningServer, startServer } from './server_core_harne
 import { makeTempDir } from '../../../server/fs_util.ts'
 import * as fs from 'node:fs/promises'
 import { test, type TestContext } from 'node:test'
+import { glbOfLength } from './glb_header_bytes.ts'
 
 /** Root reads and writes anywhere, so a test that makes its failure with permissions is skipped there, not passed. */
 const SKIP_AS_ROOT = { skip: !(await cannotRemoveFromReadOnlyFolder()) }
@@ -403,7 +404,7 @@ test('an id that is no session id is answered as before, in a folder the server 
  */
 async function uploaded(server: RunningServer): Promise<string> {
   const form = new FormData()
-  form.append('file', new Blob(['a model'], { type: 'model/gltf-binary' }), 'walk.glb')
+  form.append('file', new Blob([glbOfLength(64)], { type: 'model/gltf-binary' }), 'walk.glb')
   const reply = await server.request('POST', '/upload-scan', { body: form })
   assertEquals(reply.status, 200, reply.text)
   const { filename, job } = reply.json<{ filename: string; job: string }>()

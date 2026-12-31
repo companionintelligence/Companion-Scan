@@ -14,6 +14,7 @@ import * as fs from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { type IncomingHttpHeaders, request } from 'node:http'
 import { test } from 'node:test'
+import { withGlbHeader } from './glb_header_bytes.ts'
 
 const BOUNDARY = 'ScanUploadBoundary'
 const MULTIPART = `multipart/form-data; boundary=${BOUNDARY}`
@@ -70,7 +71,7 @@ function rawUpload(
 test('an upload is written to tmp while it arrives, stored byte for byte, and tmp is left empty', async () => {
   const server = await startServer()
   try {
-    const glb = new Uint8Array(randomBytes(3_000_000))
+    const glb = withGlbHeader(new Uint8Array(randomBytes(3_000_000)))
     let seen = 0
     const reply = await rawUpload(server, { 'Content-Type': MULTIPART, 'Transfer-Encoding': 'chunked' }, [
       filePartHead('file', 'streamed.glb'),
@@ -125,7 +126,7 @@ test('a scan with a very long name is stored under the start of it, with its det
 test('delete-all leaves an upload being taken, which is then stored', async () => {
   const server = await startServer()
   try {
-    const glb = new Uint8Array(randomBytes(2_000_000))
+    const glb = withGlbHeader(new Uint8Array(randomBytes(2_000_000)))
     let cleared = { status: 0, text: '' }
     let taking: string[] = []
     let leftThen: string[] = []
@@ -242,7 +243,7 @@ test('an upload named with an Idempotency-Key is hashed a megabyte at most at a 
   const megabyte = 1024 * 1024
   const server = await startServer({ NODE_OPTIONS: `--import=${RECORD_HASH_UPDATES}`, HASH_UPDATE_OVER: String(megabyte) })
   try {
-    const glb = new Uint8Array(randomBytes(3_000_000))
+    const glb = withGlbHeader(new Uint8Array(randomBytes(3_000_000)))
     const metadata = JSON.stringify({ scanName: 'Keyed', note: 'x'.repeat(2_000_000) })
     const send = () => rawUpload(server, { 'Content-Type': MULTIPART, 'Idempotency-Key': 'sess-1:keyed' }, [
       filePartHead('file', 'keyed.glb'),

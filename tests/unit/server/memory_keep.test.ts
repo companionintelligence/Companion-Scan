@@ -9,6 +9,7 @@ import { MEMORY_KEEP_TERMS } from '../../../src/shared/memory-keep.ts'
 import type { ScanManifest, WorldJob, WorldProject } from '../../../src/world/types.ts'
 import { serveFetch } from './http_server.ts'
 import { builtWorldTokens, companionSession, SIGN_IN_ON, startServer, TEST_EMAIL, type RunningServer } from './server_core_harness.ts'
+import { glbOfLength } from './glb_header_bytes.ts'
 
 const scan = (id: string) => ({ scanId: id, filename: `${id}.glb` }) as ScanManifest
 const job = (fields: Partial<WorldJob>) => ({ jobId: 'j', type: 'optimize-scan', status: 'queued', ...fields }) as WorldJob
@@ -171,7 +172,7 @@ test('one yes sends what the Place has, then each later scan by itself, until it
 
   const upload = async (name: string) => {
     const form = new FormData()
-    form.append('file', new Blob([new Uint8Array(2048)]), `${name}.glb`)
+    form.append('file', new Blob([glbOfLength(2048)]), `${name}.glb`)
     form.append('metadata', JSON.stringify({ projectId: 'place' }))
     const reply = await server.request('POST', '/upload-scan', { body: form, bearer })
     assert.equal(reply.status, 200, reply.text)

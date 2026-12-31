@@ -17,6 +17,7 @@ import { type Reply, type RunningServer, startServer } from './server_core_harne
 import { makeTempDir } from '../../../server/fs_util.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
+import { glbOfLength } from './glb_header_bytes.ts'
 
 /** The names the default Place lists. */
 const inWorld = async (server: RunningServer): Promise<string[]> =>
@@ -35,7 +36,7 @@ function assertKept(reply: Reply, context: string): void {
  */
 async function uploaded(server: RunningServer, name: string): Promise<string> {
   const form = new FormData()
-  form.append('file', new Blob([new Uint8Array(600)], { type: 'model/gltf-binary' }), name)
+  form.append('file', new Blob([glbOfLength(600)], { type: 'model/gltf-binary' }), name)
   const reply = await server.request('POST', '/upload-scan', { body: form })
   assertEquals(reply.status, 200, reply.text)
   const { filename, job } = reply.json<{ filename: string; job: string }>()

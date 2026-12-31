@@ -14,6 +14,7 @@ import { MAX_CHECKED_METADATA_CHARS } from '../../../server/world/patch_validate
 import type { EditPatch, ReviewComment, WorldProject } from '../../../src/world/types.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
+import { glbOfLength } from './glb_header_bytes.ts'
 
 /**
  * The withdrawal contract both clients follow (tests/fixtures/scan-contract, shared byte for byte with companion-unity):
@@ -48,8 +49,8 @@ async function upload(server: RunningServer, name: string, bytes: Uint8Array<Arr
   }
 }
 
-/** Bytes the route stores as they are (it does not read the geometry), told apart by their length and fill. */
-const glbBytes = (length: number, fill: number): Uint8Array<ArrayBuffer> => new Uint8Array(new ArrayBuffer(length)).fill(fill)
+/** Bytes the route stores as they are (it reads only the glTF header, not the geometry), told apart by their length and fill. */
+const glbBytes = (length: number, fill: number): Uint8Array<ArrayBuffer> => glbOfLength(length, fill)
 
 /** The tag's objectId as a Quest with stable ids mints it (TagBook, a Guid in its "D" form). */
 const SOFA_ID = '3f2b8c1e-9d4a-4e6b-8c2f-1a5d7e9b0c34'
