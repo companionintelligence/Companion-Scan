@@ -5472,7 +5472,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer #coord-readout { padding: 6px 10px; border-radius: 10px; background: var(--scan-hud-glass); font: var(--ed-second); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .page-viewer #placement-flag { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--popover); font: var(--ed-second); box-shadow: var(--ed-lift); }
 /* With nothing drawn there is nothing to measure or turn. Show stays: a splat can be opened from it. */
-.page-viewer #viewport:has(#viewer-placeholder:not(.is-hidden)) :is(#world-hud, #tool-dock > button) { display: none; }
+.page-viewer #viewport:has(#viewer-placeholder:not(.is-hidden)) :is(#world-hud, #tool-dock > button:not(#sidebar-reopen-tab)) { display: none; }
 /* Where both don't fit on one line the compass and the scale go over the tools. */
 @container view-dock (max-width: 1159px) {
   .page-viewer #dock-row { grid-template-columns: 1fr; justify-items: center; }
@@ -5711,7 +5711,8 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .ed-tags .ed-say { padding: 0; }
 .page-viewer .pv-category-source { color: var(--muted-foreground); }
 
-.page-viewer :is(#sidebar-reopen-tab, #details-reopen-tab) { display: none; position: absolute; z-index: 9; background: var(--background); }
+.page-viewer #sidebar-reopen-tab { display: none; }
+.page-viewer #details-reopen-tab { display: none; position: absolute; z-index: 9; background: var(--background); }
 .page-viewer #details-drawer.collapsed + #details-reopen-tab:not([hidden]) { display: inline-flex; top: 12px; right: 12px; }
 
 /* ---- one line asked for in a dialog (src/ui/ask-text.ts) */
@@ -5816,7 +5817,7 @@ html[data-left="open"] .page-viewer #btn-panel .ed-start-rail { display: none; }
 /* Until every room is in or has failed, the view says what is opening and nothing else speaks over it. Search and the tools
    wait in their places: what search finds comes with each room and an answer moves the view to it. */
 .page-viewer.is-opening :is(#account-menu, #world-hud, #strip-hint, #room-plates, .label3d, .room-view-bubble) { display: none !important; }
-.page-viewer.is-opening :is(#tool-dock, #find-box) { opacity: 0.4; pointer-events: none; }
+.page-viewer.is-opening :is(#tool-dock > [inert], #find-box) { opacity: 0.4; pointer-events: none; }
 .page-viewer.is-opening #loading-overlay {
   z-index: 4;
   /* The rooms that are in show through, dimmed. The words keep a calm patch of night of their own */
@@ -6078,7 +6079,7 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   .page-viewer #details-grip { left: -12px; }
 }
 
-/* ---- a narrow window: the rail, Help and Account behind More and the tools with their words under them */
+/* ---- a narrow window: the rail, Help and Account behind one ? button and the tools with their words under them */
 @media (max-width: 1099px) {
   .page-viewer #bar-place { width: auto; max-width: 320px; }
   .page-viewer #rest-menu { display: block; }
@@ -6118,8 +6119,10 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   .page-viewer #top-toolbar :is(#place-menu, #find-box) .ed-menu { left: 12px; right: 12px; }
   /* What a menu leaves free of the view is where a finger closes it. */
   .page-viewer #top-toolbar .ed-menu { max-height: min(50dvh, calc(100dvh - 84px - env(safe-area-inset-top) - env(safe-area-inset-bottom))); }
-  .page-viewer #view-dock { inset: auto 8px calc(72px + env(safe-area-inset-bottom)); }
-  .page-viewer .ed-tool { flex-direction: column; gap: 2px; width: 66px; padding: 0; font: var(--ed-label); }
+  .page-viewer #view-dock { inset: auto 8px calc(12px + env(safe-area-inset-bottom)); }
+  /* What is picked has a button of its own at the foot of the view, and the tools stand over it. */
+  .page-viewer #main-area:where(:has(> #details-reopen-tab:not([hidden]))) #view-dock { bottom: calc(72px + env(safe-area-inset-bottom)); }
+  .page-viewer .ed-tool { flex-direction: column; gap: 2px; width: 66px; padding: 0; font: 600 12px/16px var(--font-sans); }
   .page-viewer .ed-tool .is-wide { display: none; }
   .page-viewer #show-menu { position: static; }
   .page-viewer #show-menu .ed-menu { left: 0; right: 0; bottom: 68px; width: auto; max-height: min(60dvh, 520px); }
@@ -6128,11 +6131,11 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   .page-viewer :is(#btn-panel, .ed-grip, #home-rail) { display: none; }
   .page-viewer :is(#sidebar, #details-drawer) { top: auto; left: 0; right: 0; z-index: 40; width: auto; height: min(58vh, 500px); border: 0; border-radius: 14px 14px 0 0; padding-bottom: env(safe-area-inset-bottom); box-shadow: 0 -12px 30px rgb(0 0 0 / 0.35), inset 0 1px 0 var(--ed-line); animation: ed-sheet-up 0.22s ease-out; }
   .page-viewer .ed-plan { height: 104px; margin-right: 88px; }
-  .page-viewer :is(#sidebar-reopen-tab, #details-reopen-tab), .page-viewer #details-drawer.collapsed + #details-reopen-tab:not([hidden]) { display: inline-flex; top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); width: calc(50% - 16px); height: 48px; }
-  .page-viewer #sidebar-reopen-tab { left: 12px; }
-  .page-viewer #details-reopen-tab { right: 12px; }
-  /* Leave the two sheet handles accessible below the photo actions. */
-  .page-viewer #photo-viewer { padding-bottom: calc(68px + env(safe-area-inset-bottom)); }
+  .page-viewer #sidebar-reopen-tab { display: inline-flex; }
+  .page-viewer #details-reopen-tab:not([hidden]), .page-viewer #details-drawer.collapsed + #details-reopen-tab:not([hidden]) { display: inline-flex; top: auto; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); left: 12px; height: 48px; }
+  .page-viewer #photo-viewer { padding-bottom: env(safe-area-inset-bottom); }
+  /* Leave the button for what is picked accessible below the photo actions. */
+  .page-viewer #main-area:has(> #details-reopen-tab:not([hidden])) #photo-viewer { padding-bottom: calc(68px + env(safe-area-inset-bottom)); }
   .page-viewer .pv-strip .pv-note:empty { display: none; }
   /* The map dialog: the map over its form. */
   .page-viewer .geo-placement-body { flex-direction: column; }
@@ -6144,10 +6147,10 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   .page-viewer #coord-readout { display: none; }
 }
 @media (max-width: 720px) and (max-height: 500px) {
-  .page-viewer #view-dock { bottom: calc(10px + env(safe-area-inset-bottom)); }
+  .page-viewer #main-area #view-dock { bottom: calc(10px + env(safe-area-inset-bottom)); }
   .page-viewer #world-hud { display: none; }
-  .page-viewer #tool-dock { max-width: calc(100vw - 220px); overflow: auto hidden; }
-  .page-viewer :is(#sidebar-reopen-tab, #details-reopen-tab), .page-viewer #details-drawer.collapsed + #details-reopen-tab:not([hidden]) { width: auto; max-width: 92px; padding: 0 10px; }
+  .page-viewer #main-area:has(> #details-reopen-tab:not([hidden])) #tool-dock { max-width: calc(100vw - 220px); }
+  .page-viewer #details-reopen-tab:not([hidden]), .page-viewer #details-drawer.collapsed + #details-reopen-tab:not([hidden]) { left: auto; width: auto; max-width: 92px; padding: 0 10px; }
 }
 .page-viewer #sidebar-close { display: none; }
 @media (max-width: 720px) { .page-viewer #sidebar-close { display: inline-flex; position: absolute; z-index: 2; top: 8px; right: 8px; } }

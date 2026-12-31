@@ -738,7 +738,7 @@ npm run test:ios-sim -- --device "iPhone 17 Pro" --out /tmp/ios-sim-shots --keep
 
 `scripts/ios-sim-smoke.mjs` starts a mock API server and the editor over plain HTTP (`vite.http.config.ts`) on free ports,
 seeds eight test homes, boots the simulator if it is not already booted, and opens the editor in Safari. It waits until
-the page is drawn, then taps More and Share in turn. For each it takes a screenshot and prints one row:
+the page is drawn, then taps the ? button and Share in turn. For each it takes a screenshot and prints one row:
 the menu, whether it **opened**, whether it **drew**, the share of the area under the top bar that changed, and the
 screenshot's path. It exits 1 if any menu does not draw, and 2, with the install command, when `xcrun`, AXe or the
 simulator is missing. `--device` takes a simulator's name or UDID (default: the booted iPhone, else iPhone 17 Pro; with

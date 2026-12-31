@@ -7,7 +7,7 @@ import { inflateSync } from 'node:zlib'
 
 /** What the editor's top bar opens on a phone, in the order the script opens them. `name` is the button's label. */
 export const MENUS = Object.freeze([
-  Object.freeze({ id: 'rest-menu', name: 'More' }),
+  Object.freeze({ id: 'rest-menu', name: 'Help and account' }),
   Object.freeze({ id: 'btn-share', name: 'Share' }),
 ])
 

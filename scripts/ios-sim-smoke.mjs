@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ios-sim-smoke.mjs — optional: do the editor's More menu and its Share sheet draw in Safari on an iPhone Simulator?
+ * ios-sim-smoke.mjs — optional: do the editor's ? menu and its Share sheet draw in Safari on an iPhone Simulator?
  *
  *   npm run test:ios-sim
  *   npm run test:ios-sim -- --device "iPhone 17 Pro" --out /tmp/ios-sim-shots
@@ -349,10 +349,10 @@ async function main() {
       if (!again.buttons[menu.name]) { row.note = 'button not found'; continue }
       target = again.buttons[menu.name]
     }
-    const before = await shoot(`${String(step).padStart(2, '0')}-${menu.name.toLowerCase()}-closed`)
+    const before = await shoot(`${String(step).padStart(2, '0')}-${menu.id}-closed`)
     await tap(udid, target)
     await sleep(1500)
-    const after = await shoot(`${String(step).padStart(2, '0')}-${menu.name.toLowerCase()}-open`)
+    const after = await shoot(`${String(step).padStart(2, '0')}-${menu.id}-open`)
     row.path = after.path
     row.changed = changedFraction(before.png, after.png, region)
     const seen = await mapLimit(points, 5, (point) => probe(point.x, point.y).then((hit) => hit?.label ?? null))
@@ -365,7 +365,7 @@ async function main() {
     for (let attempt = 0; attempt < 2; attempt++) {
       await tap(udid, target)
       await sleep(1000)
-      const closed = await shoot(`${String(step).padStart(2, '0')}-${menu.name.toLowerCase()}-after`)
+      const closed = await shoot(`${String(step).padStart(2, '0')}-${menu.id}-after`)
       if (changedFraction(ready.baseline.png, closed.png, region) <= STILL_MAX_FRACTION) break
       if (attempt === 1) row.note = [row.note, 'did not close'].filter(Boolean).join('; ')
     }

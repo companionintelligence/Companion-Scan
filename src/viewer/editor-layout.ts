@@ -16,6 +16,7 @@
 import { EDITOR_PANELS_KEY } from '../shared/storage-keys.ts'
 import type { LucideName } from '../ui/icons.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
+import { TAB_ICONS, type PanelTab } from './home-panel.ts'
 
 /** How long a sheet takes to come up, before the view is told of it, in ms (app.css). */
 export const DRAWER_TRANSITION_MS = 250
@@ -97,6 +98,7 @@ export function nameSidebarTab(name: string, label: string, doc: Document = docu
   const word = reopen?.querySelector('span')
   if (!reopen || !word) return
   word.textContent = label
+  if (Object.hasOwn(TAB_ICONS, name)) reopen.querySelector('svg')?.replaceWith(iconEl(doc, TAB_ICONS[name as PanelTab], 18))
   reopen.title = `Show ${label.toLowerCase()}`
   reopen.setAttribute('aria-label', reopen.title)
 }
@@ -241,7 +243,8 @@ export function createEditorPanels(
   edge(rightGrip, RIGHT)
 
   button.addEventListener('click', () => setLeft(PANEL_BUTTON[state].next))
-  leftReopen.addEventListener('click', () => setLeft('open'))
+  // In the row of tools over its own sheet, so a second press puts the sheet down again.
+  leftReopen.addEventListener('click', () => setLeft(state === 'rail' ? 'open' : 'rail'))
   doc.getElementById('sidebar-close')!.addEventListener('click', () => setLeft('rail'))
   rightReopen.addEventListener('click', () => setRight(true))
   // Beside the view the panel is there for as long as something is picked: closing it lets go of that (viewer.ts).
@@ -292,6 +295,12 @@ export function createEditorPanels(
 /** The top bar's menus and Show. Each is a <details>, which stays open until its own summary is pressed again. */
 const MENUS = ['place-menu', 'jobs-menu', 'help-menu', 'account-menu', 'rest-menu', 'show-menu']
 
+/** The ? button's one entry, when Help is all it holds: a press goes straight there. Null when Account is behind it too. */
+function onlyBehindHelp(doc: Document): HTMLDetailsElement | null {
+  const shown = Array.from(doc.querySelectorAll<HTMLElement>('[data-opens]')).filter((entry) => !entry.hidden)
+  return shown.length === 1 ? doc.getElementById(shown[0]!.dataset['opens']!) as HTMLDetailsElement | null : null
+}
+
 /**
  * A press outside an open menu closes it, and so does Escape, which then does nothing else. A tap on the 3D view that
  * closes a menu selects nothing there.
@@ -304,8 +313,11 @@ export function wireMenuDismiss(doc: Document = document): void {
   let spent: EventTarget | null = null
   doc.addEventListener('pointerdown', (event) => {
     let closed = false
+    const button = doc.getElementById('rest-menu')
+    // The ? button shuts what it opened itself, or its click would open it again.
+    const own = button?.contains(event.target as Node) ? onlyBehindHelp(doc) : null
     for (const menu of open()) {
-      if (!menu.contains(event.target as Node)) { menu.open = false; closed = true }
+      if (menu !== own && !menu.contains(event.target as Node)) { menu.open = false; closed = true }
     }
     spent = closed && (event.target as Element | null)?.tagName === 'CANVAS' ? event.target : null
   }, { capture: true })
@@ -392,7 +404,7 @@ export function arrangeEditorLayout(moved: () => void = () => {}, doc: Document 
   for (const slot of doc.querySelectorAll<HTMLElement>('[data-icon]')) slot.replaceWith(iconEl(doc, slot.dataset['icon'] as LucideName, 18))
   wireMenuDismiss(doc)
   wireMenuPanels(doc)
-  // In a narrow window Help and Account are behind More, which opens them in its own place.
+  // In a narrow window Help and Account are behind one ? button, which opens them in its own place.
   for (const entry of doc.querySelectorAll<HTMLElement>('[data-opens]')) {
     entry.addEventListener('click', () => {
       ;(doc.getElementById('rest-menu') as HTMLDetailsElement).open = false
@@ -410,5 +422,12 @@ export function arrangeEditorLayout(moved: () => void = () => {}, doc: Document 
       menu.open = true
     })
   }
+  doc.querySelector('#rest-menu > summary')?.addEventListener('click', (event) => {
+    const only = onlyBehindHelp(doc)
+    if (!only) return
+    event.preventDefault()
+    if (only.open) only.open = false
+    else doc.querySelector<HTMLElement>(`[data-opens="${only.id}"]`)?.click()
+  })
   return createEditorPanels(moved, doc)
 }

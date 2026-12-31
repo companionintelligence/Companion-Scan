@@ -4,7 +4,23 @@ import { openSampleHome, sampleHome } from './support/sample-home'
 
 test.use({ serviceWorkers: 'block' })
 
-test('More gives the open menu focus and Escape returns it to the visible trigger', async ({ page }) => {
+test('? opens Help at once when there is no account behind it, and shuts it again', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await sampleHome(page)
+  await openSampleHome(page)
+  const help = page.locator('#rest-menu > summary')
+  await help.click()
+  await expect(page.locator('#help-menu .ed-pop-title').first()).toBeFocused()
+  await expect(page.locator('#rest-menu')).toHaveJSProperty('open', false)
+  await help.click()
+  await expect(page.locator('#help-menu')).toHaveJSProperty('open', false)
+  await help.press('Enter')
+  await expect(page.locator('#help-menu')).toHaveJSProperty('open', true)
+  await page.keyboard.press('Escape')
+  await expect(help).toBeFocused()
+})
+
+test('? gives the open menu focus and Escape returns it to the visible trigger', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await sampleHome(page, { account: true })
   await openSampleHome(page)
@@ -112,11 +128,11 @@ test.describe('compact editor', () => {
     })
   }
 
-  test('all five tools fit without scrolling and layer labels remain usable tap targets', async ({ page }) => {
+  test('the list button and all five tools fit without scrolling and layer labels remain usable tap targets', async ({ page }) => {
     await sampleHome(page)
     await openSampleHome(page)
     const tools = page.locator('#tool-dock .ed-tool')
-    await expect(tools).toHaveCount(5)
+    await expect(tools).toHaveCount(6)
     for (const button of await tools.all()) {
       await expect(button).toBeInViewport({ ratio: 1 })
       expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44)

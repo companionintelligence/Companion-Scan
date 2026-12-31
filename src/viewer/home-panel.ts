@@ -20,7 +20,7 @@ import {
 export type PanelTab = 'rooms' | 'things' | 'scans' | 'photos' | 'notes'
 
 export const TAB_WORDS: Readonly<Record<PanelTab, string>> = { rooms: 'Rooms', things: 'Things', scans: 'Scans', photos: 'Photos', notes: 'Notes' }
-const TAB_ICONS: Readonly<Record<PanelTab, LucideName>> = { rooms: 'map', things: 'box', scans: 'footprints', photos: 'images', notes: 'notebook-pen' }
+export const TAB_ICONS: Readonly<Record<PanelTab, LucideName>> = { rooms: 'house', things: 'box', scans: 'footprints', photos: 'images', notes: 'notebook-pen' }
 
 /** The lists the panel has: a place's, or a room's. */
 export function panelTabs(room: string | null): PanelTab[] {

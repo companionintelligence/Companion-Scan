@@ -387,9 +387,12 @@ test.describe('editor side panels', () => {
   })
 })
 
+/** A colour with no alpha, as browsers write one: rgb() for a plain colour and color(srgb ...) for a mixed one. */
+const OPAQUE = /^(rgb\(\d+, \d+, \d+\)|color\(srgb [\d.]+ [\d.]+ [\d.]+\))$/
+
 /** The top bar's menus. Show is beside the tools, where nothing clips it. */
 const MENUS = ['place-menu', 'help-menu', 'account-menu']
-/** These two are behind More where the bar has no room for them. */
+/** These two are behind the ? button where the bar has no room for them. */
 const BEHIND_MORE = ['help-menu', 'account-menu']
 
 /** Opens a menu on a phone, as a person would. */
@@ -427,8 +430,8 @@ test.describe('the top bar\'s menus', () => {
         expect(open.y, `${id} is under the bar, not over it`).toBeGreaterThanOrEqual(56)
         expect(open.bottom, `${id} fits the screen`).toBeLessThanOrEqual(844)
         await expect(page.locator(`#${id} > :not(summary)`)).toBeVisible()
-        // Nothing of the 3D view shows through the panel: an opaque colour reads as rgb(), never as rgba().
-        await expect(page.locator(`#${id} > :not(summary)`)).toHaveCSS('background-color', /^rgb\(\d+, \d+, \d+\)$/)
+        // Nothing of the 3D view shows through the panel: its colour has no alpha.
+        await expect(page.locator(`#${id} > :not(summary)`)).toHaveCSS('background-color', OPAQUE)
         await tapClosed(page, id)
         await expect(page.locator(`#${id}`)).toHaveJSProperty('open', false)
         if (BEHIND_MORE.includes(id)) await tapClosed(page, 'rest-menu')
@@ -441,7 +444,7 @@ test.describe('the top bar\'s menus', () => {
       test.setTimeout(180_000)
       await openEditor(page)
       await tapOpen(page, 'help-menu')
-      await expect(page.locator('#rest-menu'), 'More closes as it opens Help').toHaveJSProperty('open', false)
+      await expect(page.locator('#rest-menu'), 'the ? menu closes as it opens Help').toHaveJSProperty('open', false)
       await expect.poll(async () => (await panelState(page, 'help-menu')).popover).toBe(true)
       await tapOpen(page, 'place-menu')
       await expect(page.locator('#help-menu')).toHaveJSProperty('open', false)
@@ -534,7 +537,7 @@ test.describe('the top bar\'s menus', () => {
     for (const id of MENUS) {
       await page.locator(`#${id} > summary`).click()
       await expect(page.locator(`#${id} > :not(summary)`)).toBeVisible()
-      await expect(page.locator(`#${id} > :not(summary)`)).toHaveCSS('background-color', /^rgb\(\d+, \d+, \d+\)$/)
+      await expect(page.locator(`#${id} > :not(summary)`)).toHaveCSS('background-color', OPAQUE)
       expect(await panelState(page, id), id).toMatchObject({ popover: false, attribute: null })
       await page.locator(`#${id} > summary`).click()
     }

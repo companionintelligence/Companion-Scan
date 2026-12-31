@@ -109,7 +109,7 @@ test.describe('a place opening', () => {
       await expect(page.locator('#rooms-list .ed-row[data-room="kitchen"] .ed-row-sub')).not.toHaveClass(/ed-wait/)
       await expect(page.locator('#rooms-list')).toHaveAttribute('aria-busy', 'true')
       await expect(page.locator('#find-thing')).toBeDisabled()
-      await expect(page.locator('#tool-dock')).toHaveAttribute('inert', '')
+      await expect(page.locator('#tool-dock > [inert]')).toHaveCount(5)
       await expect(page.locator('#account-menu')).toBeHidden()
       // Names, the room plates and the compass come with the open view.
       await expect(page.locator('.label3d:visible')).toHaveCount(0)
@@ -119,7 +119,7 @@ test.describe('a place opening', () => {
       await sampleHomeDrawn(page)
       await expect(page.locator('body')).not.toHaveClass(/\bis-opening\b/)
       await expect(page.locator('#find-thing')).toBeEnabled()
-      await expect(page.locator('#tool-dock')).not.toHaveAttribute('inert', '')
+      await expect(page.locator('#tool-dock > [inert]')).toHaveCount(0)
       await expect(page.locator('#rooms-list')).not.toHaveAttribute('aria-busy', 'true')
       await expect(page.locator('#rooms-list .ed-wait')).toHaveCount(0)
       expect(await roomButton?.evaluate(el => el.isConnected), 'loading room updates keep the press target attached').toBe(true)
