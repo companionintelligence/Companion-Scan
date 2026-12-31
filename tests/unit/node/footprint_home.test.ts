@@ -924,11 +924,12 @@ test('Quick capture and Start or join a room are under More ways to scan', () =>
 })
 
 test('one room has no tray, and Look around in 3D stays hidden offline or with no server', () => {
-  const { home, byId, shown } = drawHome()
+  const { home, byId, shown, text } = drawHome()
   const one = { projectId: 'home', rooms: [room({ id: 'bedroom', linedUp: false })], things: 0, tray: [] }
   home.update(state({ model: one }))
   assert.equal(shown(fake(byId('home-rooms'))), true)
   assert.equal(byId('home-tray-heading'), null)
+  assert.doesNotMatch(text(byId('home-rooms')), /Not lined up/, 'there is no other room to line it up with')
   assert.ok(shown(byId('home-look-around')))
   home.update(state({ model: one, offline: true }))
   assert.equal(shown(byId('home-look-around')), false)

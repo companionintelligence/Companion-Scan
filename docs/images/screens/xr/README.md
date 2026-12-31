@@ -39,7 +39,7 @@ Use **Fit room** for an overview or **Top view** to look down on the scan. Drag 
 
 Use **Hide marks** in the preview or on the main VR card to inspect a loaded model without the grid and markers. **Show marks** restores them. When only markers are available they stay on. These controls change the local view and leave saved positions alone. Entering VR uses the tracked headset pose. Exiting returns to the preview.
 
-Open the same place in a headset browser. **Enter VR** appears when the browser supports it. Pick an object with a pinch or a trigger. The gold label identifies the selection. Use **Rename** for a label correction. If two walks have yet to be matched, the editor can offer renaming while keeping **Move** disabled. The [editor checks](../../../../tests/mock-xr-world.spec.ts) also cover stale revisions and refused saves.
+Open the same place in a headset browser. **Enter VR** appears when the browser supports it. Pick an object with a pinch or a trigger. The gold label identifies the selection. Use **Rename** for a label correction. If two walks have yet to be matched, the editor can offer renaming while keeping **Move** disabled. **Ask** answers questions about the place on the same card, and **Find** in an answer selects the thing it names. The [editor checks](../../../../tests/mock-xr-world.spec.ts) also cover stale revisions and refused saves.
 
 | Browser preview | Inside VR |
 | --- | --- |

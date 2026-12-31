@@ -180,10 +180,10 @@ export function notScannedLine(canEdit: boolean): string {
   return canEdit ? PANEL_COPY.scanIt : PANEL_COPY.notScanned
 }
 
-/** A room's second line in the list: "18 things. Scanned today." */
-export function roomRowLine(room: PanelRoom, now: number): string {
+/** A room's second line in the list: "18 things. Scanned today." A place's only room has none to line up with. */
+export function roomRowLine(room: PanelRoom, now: number, only = false): string {
   if (room.scans === 0) return PANEL_COPY.noScan
-  return roomMeta(room.things, room.scannedAt === null ? null : scannedWhen(room.scannedAt, now), room.linedUp)
+  return roomMeta(room.things, room.scannedAt === null ? null : scannedWhen(room.scannedAt, now), room.linedUp || only)
 }
 
 /** The line under the open room's name: "Scanned today at 21:20. 18 things." */

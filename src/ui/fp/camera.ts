@@ -12,7 +12,7 @@
  * thing, a crosshair marks the middle of the view and the well holds one Cancel. The tap itself goes to the camera.
  */
 import type { CoachLine, CoachVerdict, SendingState } from '../../capture/coach.ts'
-import { arcLabel, viewSummary, type PhotoGuide } from '../../capture/room-photo-views.ts'
+import { arcLabel, viewProgress, viewSummary, type PhotoGuide } from '../../capture/room-photo-views.ts'
 import type { RoomCoverage } from '../../capture/room-coverage.ts'
 import type { MissingSweep } from '../../capture/room-sweep.ts'
 import type { WorldDetection } from '../../spatial/resolver.ts'
@@ -317,6 +317,10 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
       const views = state.photos ? viewSummary(state.photos) : ''
       if (mapViews.textContent !== views) mapViews.textContent = views
     }
+    // The headset's card draws this as a bar (src/ar/xr-walk-hud.ts). The map's own lines are on the page only while it is open.
+    const progress = state.photos ? viewProgress(state.photos) : null
+    const done = progress ? `${progress.done}/${progress.total}` : ''
+    if ((panel.dataset.views ?? '') !== done) panel.dataset.views = done
     const note = !blocking && !state.hint && adding === null ? state.frameNotice : null
     const label = note ?? (adding === null ? state.context : addingTitle)
     const key = `${line.id}|${line.text}|${blocking ? '' : label}|${!!note}`

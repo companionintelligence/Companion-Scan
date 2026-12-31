@@ -58,7 +58,7 @@ test('a loaded 8th Wall engine is only ever "warming-up", never "ready"', () => 
   assert.equal(v.routeToUpload, false)
 })
 
-test('an advertised immersive-ar session is warming-up, and the detail says it is unproven', () => {
+test('an advertised immersive-ar session is warming-up, and the detail promises no start', () => {
   const v = probeVerdict({
     secureContext: true, xr8Loaded: false, webxrApi: true, immersiveArAdvertised: true,
   })
@@ -66,7 +66,7 @@ test('an advertised immersive-ar session is warming-up, and the detail says it i
   assert.equal(v.canScan, true)
   // isSessionSupported() reports whether the API exists, not whether anything
   // backs it. A verdict that presented this as a green light would be the bug.
-  assert.equal(v.detail, 'AR is unproven. If it fails, other capture options need no AR.')
+  assert.equal(v.detail, 'If scanning doesn\'t start, you can use a video or photos instead.')
 })
 
 test('the negative answer IS trustworthy — no immersive-ar means unavailable', () => {

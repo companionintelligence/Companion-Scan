@@ -1040,6 +1040,19 @@ test('the radar keeps measured counts through coaching hints and discards stale 
   hud.hide()
 })
 
+test('the headset card is told how far the room is while photos count, and nothing on an object walk', () => {
+  const { hud } = mounted()
+  hud.show()
+  const views = () => readWalk(hud.element, 'walk', [], 0).views
+  hud.update(state({ photos: { next: 'level', count: { down: 2, level: 3, up: 1 } } }))
+  assert.deepEqual(views(), { done: 6, total: 12 })
+  hud.update(state({ photos: { next: 'arc', object: true, count: { down: 0, level: 0, up: 0 } } }))
+  assert.equal(views(), undefined)
+  hud.update(state({ photos: null }))
+  assert.equal(views(), undefined)
+  hud.hide()
+})
+
 test('the first real photo cancels a stale completion prompt, and finishing angles suggests a second vantage point', () => {
   const coach = new Coach()
   const ready = { verdict: 'ready' as const }

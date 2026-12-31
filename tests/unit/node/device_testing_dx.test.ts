@@ -751,7 +751,7 @@ test('Checklist F names what scene mode asks for and the lines the build writes,
 test('Checklist F quotes the entry page and the panel as they are', () => {
   const body = flat(section(CHECK_F))
   const quest = read('quest.html')
-  for (const words of ['Allow camera and start', 'Start without the camera']) {
+  for (const words of ['Allow the camera', 'Start without the camera']) {
     assert.ok(quest.includes(words) && body.includes(`**${words}**`), words)
   }
   assert.ok(quest.includes("say('Ready to scan.'") && body.includes('"Ready to scan."'))

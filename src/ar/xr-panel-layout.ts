@@ -110,6 +110,8 @@ export interface PanelWalk {
   context: string
   blocked: boolean
   ready: boolean
+  /** The room walk's photo angles so far, while photos are sent. */
+  views?: { done: number; total: number }
   things: number
   labels: string[]
   labelCounts?: number[]
@@ -308,7 +310,7 @@ const plural = (n: number, one: string, many: string): string => `${n} ${n === 1
 /** The camera line: the REC light the person is owed while frames can be taken. */
 export function cameraLine(camera: PanelCameraState): string {
   if (camera === 'xr-access') return 'XR camera access granted'
-  if (camera === 'live') return 'Camera: on (REC)'
+  if (camera === 'live') return 'Camera on'
   if (camera === 'timeout') return 'Camera timed out. Restart to retry.'
   if (camera === 'stalled') return 'Camera: stalled, restart the scan'
   return 'Camera: off, so nothing can be captured'

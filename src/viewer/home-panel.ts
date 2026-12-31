@@ -238,7 +238,7 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
       ? waitBar(96 + (id.length * 7) % 40, ' ed-row-sub')
       : opens === 'out'
         ? h(doc, 'span', 'ed-row-sub is-error', {}, [PANEL_COPY.didntOpen])
-        : roomRowLine(room, Date.now())
+        : roomRowLine(room, Date.now(), host.rooms().filter((each) => each.scans > 0).length < 2)
     const end = opens !== 'in' ? null : room.building
       ? h(doc, 'span', 'ed-pill is-info', {}, [h(doc, 'span', 'dot'), ROOM_COPY.building])
       : todo(room)

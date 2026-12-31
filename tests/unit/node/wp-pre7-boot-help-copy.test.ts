@@ -88,7 +88,7 @@ test('the insecure line says HTTPS and offers no capture path', () => {
   }
 })
 
-test('the advertised line says the claim is unproven, and names the fallback', () => {
+test('the advertised line promises no start, and names the fallback', () => {
   // The one probe state main.ts writes this line for: a secure page, no engine,
   // and an immersive-ar session the browser advertises but has not proven.
   const advertised = caveated.filter(({ env }) => (
@@ -98,8 +98,8 @@ test('the advertised line says the claim is unproven, and names the fallback', (
   const verdict = advertised[0]!.verdict
   assert.equal(verdict.outcome, 'warming-up')
   assert.equal(verdict.canScan, true)
-  assert.match(verdict.detail, /unproven/i, 'an advertised session is not a green light')
-  assert.match(verdict.detail, /If it fails, other capture options need no AR/, 'the fallback is named')
+  assert.match(verdict.detail, /If scanning doesn't start/, 'an advertised session is not a green light')
+  assert.match(verdict.detail, /you can use a video or photos instead/, 'the fallback is named')
 })
 
 test('a loaded engine writes nothing at boot', () => {

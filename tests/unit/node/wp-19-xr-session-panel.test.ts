@@ -156,7 +156,7 @@ test('room guidance fits alongside the recording status and never interrupts con
   const state = { ...ROOM, sweepHint, note: 'Placed: chair' }
   const lines = panelLines(state)
   assert.equal(lines[2], sweepHint)
-  assert.ok(lines.includes('Camera: on (REC)'))
+  assert.ok(lines.includes('Camera on'))
   assert.equal(lines.at(-1), state.note)
   const area = panelTextArea(state)
   assert.ok(area.top + (lines.length - 1) * area.lineHeight + area.fontPx <= area.bottom)
@@ -192,7 +192,7 @@ test('with a room and an Export button, a second row offers Set up room, Export 
 
 test('the card says whether the camera records and what the room holds, and the lines fit above the buttons', () => {
   const lines = panelLines(ROOM)
-  assert.deepEqual(lines, ['Photos for 3D off', 'Tracking', 'pose: the eyes, no camera model set', 'Camera: on (REC)', 'Room: 6 planes, 1 mesh, 3 objects'])
+  assert.deepEqual(lines, ['Photos for 3D off', 'Tracking', 'pose: the eyes, no camera model set', 'Camera on', 'Room: 6 planes, 1 mesh, 3 objects'])
   assert.equal(panelLines({ ...ROOM, camera: 'off' })[3], 'Camera: off, so nothing can be captured')
   assert.equal(panelLines({ ...ROOM, camera: 'stalled' })[3], 'Camera: stalled, restart the scan')
   assert.equal(panelLines({ ...ROOM, scene: { planes: 1, meshes: 0, volumes: 1, roomSetup: 'started' } })[4], 'Room: 1 plane, 0 meshes, 1 object (room setup started)')

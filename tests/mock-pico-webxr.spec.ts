@@ -411,6 +411,19 @@ test('AR that ends while the scan is being saved leaves the save alone, and one 
 for (const [headset, open] of [['PICO', false], ['PICO', true], ['Quest', false]] as const) test.describe(headset, () => {
   if (headset === 'Quest') test.use({ userAgent: 'Mozilla/5.0 (Linux; Android 14; Quest 3) OculusBrowser/34.0 Mobile VR' })
 
+  if (headset === 'Quest') test('motion sensors blocked in the browser do not stop a walk the headset tracks itself', async ({ page }) => {
+    await page.addInitScript(() => {
+      for (const type of ['DeviceMotionEvent', 'DeviceOrientationEvent'] as const) {
+        Object.defineProperty(window[type], 'requestPermission', { configurable: true, value: async () => 'denied' })
+      }
+    })
+    await page.goto('/?xrscene=on&mock=webxr&mockscene=room&onboarding=0')
+    await expect.poll(() => page.evaluate(() => '__iwerDevice' in window), { timeout: 15_000 }).toBe(true)
+    await page.locator('#start-ar-btn').click()
+    await expect.poll(() => page.evaluate(() => window.__xrSessionPanel?.state.roomPlanes), { timeout: 15_000 })
+      .toBe('Planes · Floor 1 · Walls 4 · Ceiling 1')
+  })
+
   test(`Home or Back brings the scan to its review, Finish already open = ${open}`, async ({ page }) => {
     await page.route('**/projects', route => route.abort())
     await page.addInitScript(key => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)

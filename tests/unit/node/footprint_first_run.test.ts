@@ -525,6 +525,11 @@ test('headsets explain image limits even with a 3D server and preserve both cons
   assert.match(room.ask!.body, /If your headset provides camera images/)
   assert.match(room.ask!.where, /open More and choose Stop photos/)
   assert.match(room.get, /preview only/)
+  // Once the headset has let the page use the camera, it gets what the phone does.
+  const allowed = firstRoomView(state({ headset: true, cameraAllowed: true }))
+  assert.deepEqual([allowed.getHeading, allowed.get, allowed.primer], [phone.getHeading, phone.get, null])
+  // On a PICO the permission says nothing of the images.
+  assert.match(firstRoomView(state({ headset: true, cameraAllowed: true, importsOnly: true })).get, /preview only/)
   assert.match(room.tips.join(' '), /floor.*ceiling/)
   assert.doesNotMatch(JSON.stringify(room), /phone/i)
   const offline = firstRoomView(state({ headset: true, noServer: true }))

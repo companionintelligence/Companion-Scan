@@ -39,7 +39,7 @@ const count = (n: number, word: string): string => `${n.toLocaleString('en-US')}
 export function tallyLine(tally: ScanTally): string {
   return tally.unread
     ? `${count(tally.photos, 'photo')} · ${tally.unread} being read`
-    : `${count(tally.photos, 'photo')} · ${count(tally.objects, 'object')}`
+    : `${count(tally.photos, 'photo')} · ${count(tally.objects, 'thing')}`
 }
 
 /** A previously queued room was uploaded while another screen was open. */

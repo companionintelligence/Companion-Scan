@@ -68,7 +68,7 @@ test('the native-advertised page is charged each boot writer by name, with its o
   // Writer 1, the boot caveat: applyPreflightToStartScreen() writes probeVerdict()'s
   // detail for the one probe state that is advertised but unproven.
   const caveat = probeVerdict({ secureContext: true, xr8Loaded: false, webxrApi: true, immersiveArAdvertised: true })
-  assert.equal(caveat.detail, 'AR is unproven. If it fails, other capture options need no AR.')
+  assert.equal(caveat.detail, 'If scanning doesn\'t start, you can use a video or photos instead.')
   assert.equal(countWords(caveat.detail), 12, 'the boot caveat is ' + countWords(caveat.detail) + ' words, not 12')
 
   // Writer 2, the no-runtime line: showArHelp() writes this line on the same class,

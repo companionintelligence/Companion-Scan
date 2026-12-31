@@ -35,6 +35,9 @@ test('every room is listed, one with no scan too, and the scans in no room come 
   assert.deepEqual(listed.map((room) => [room.name, room.scans, room.things]), [['Kids room', 0, null], ['Kitchen', 1, 4], ['No room set', 1, 0]])
   assert.equal(roomRowLine(listed[0]!, NOW), 'No scan yet.')
   assert.equal(roomHereLine(listed[0]!, NOW), 'No scan yet.')
+  const apart = { ...listed[1]!, linedUp: false }
+  assert.match(roomRowLine(apart, NOW), /Not lined up/)
+  assert.doesNotMatch(roomRowLine(apart, NOW, true), /Not lined up/, 'a place with one scanned room has none to line it up with')
 })
 
 test('a place that has only just been made lists nothing', () => {

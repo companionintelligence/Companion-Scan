@@ -115,7 +115,7 @@ test('a headset with immersive-ar: the tap asks for the camera, stops it at once
   const page = await load('?debug=remote&world=w-1&ar=8thwall', true)
   assert.equal(page.elements['btn-start']!.disabled, false)
   assert.match(page.elements['xr-status']!.textContent, /Ready to scan\./)
-  assert.match(page.elements['xr-status']!.textContent, /floor and ceiling edges.*both sides/)
+  assert.match(page.elements['xr-status']!.textContent, /Allow the camera so the scan can take photos/)
   assert.equal(page.cameraAsks.length, 0, 'nothing is asked for before the tap')
   await tap(page)
   assert.equal(page.cameraAsks.length, 1)

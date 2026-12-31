@@ -893,8 +893,8 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     const rowOf = (room: HomeRoom, apart: boolean): HTMLElement => {
       // A room still building says so with its pill in place of when it was scanned (A07: Kitchen / 13 things.).
       const when = room.scannedAt === null || room.building ? null : scannedWhen(room.scannedAt, now)
-      // The heading over the rooms that sit apart says it for each of them.
-      const line = roomMeta(room.things, when, room.linedUp || apart)
+      // The heading over the rooms that sit apart says it for each of them. A place's only room has none to line up with.
+      const line = roomMeta(room.things, when, room.linedUp || apart || rooms.length < 2)
       const row = fpRow(doc, {
         title: name(room),
         secondary: line || undefined,
