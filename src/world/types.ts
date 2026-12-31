@@ -2004,6 +2004,16 @@ export interface RoomPlanRoom {
   objects?: RoomPlanObject[]
 }
 
+/**
+ * What came of asking RoomPlan for the room as a scan was saved: kept, skipped by the person, refused or stopped, not
+ * readable, or no longer possible. `reason` is why, in RoomPlan's or the reader's words. With `kept` it says that RoomPlan
+ * did not finish, and the room is as far as it had got.
+ */
+export interface RoomOutline {
+  outcome: 'kept' | 'cancelled' | 'failed' | 'unreadable' | 'unavailable'
+  reason?: string
+}
+
 export interface DetectionObservation {
   observationId: string
   sessionId: string

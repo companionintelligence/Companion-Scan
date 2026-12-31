@@ -123,7 +123,7 @@ import {
 } from './project/frame-sync.ts'
 import { canEditPlace, placeOfThisPhone } from './project/place-list.ts'
 import { serverAnsweredAt } from './project/server-problem.ts'
-import type { CalibrationReferencePhoto, PlaceArea, RoomPlanRoom, ScanReviewStatus, ScenePlane, Vec3 } from './world/types'
+import type { CalibrationReferencePhoto, PlaceArea, RoomOutline, RoomPlanRoom, ScanReviewStatus, ScenePlane, Vec3 } from './world/types'
 import { AROverlay } from './ui/overlay'
 import { startFrameLoop } from './ui/frame-loop.ts'
 import { writeStatus, type StatusPriority } from './ui/status-line'
@@ -1413,6 +1413,8 @@ async function main() {
   // The room RoomPlan took as Stop ended this scan (captureRoomForScan), which the save sends with it. Null before that, and
   // whenever Room is off or not offered (src/ar/room-model.ts), so every other save is what it was.
   let roomForUpload: RoomPlanRoom | null = null
+  // What came of asking RoomPlan, which the saved scan says, so a scan with no room says why.
+  let roomOutline: RoomOutline | null = null
   // Whether the last save waits for a sign-in rather than the network, for what Stop says about it.
   let savedScanNeedsSignIn = false
   let savedPartialRoom = false
@@ -1488,7 +1490,7 @@ async function main() {
       }
       const partial = noServer && localRoomIsPartial(partialAtReview)
       const result = await exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry, reviewedSync: review?.sync, omitPhoneSync: endingScan && nativeActive && !review, ...geoSession.exportFields(geoTracker.snapshot()), ...addressAnswer(geoTracker), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, onUploadProgress: finishUploadProgress, roomPlan: roomForUpload, walkUpload: { destination: walkDestination, send: scanFetch }, ...(store.arRunId ? { walk: { sessionId: store.sessionId, arRunId: store.arRunId } } : {}) },
+        { store, pointCloud, poseHistory, scanEntry, reviewedSync: review?.sync, omitPhoneSync: endingScan && nativeActive && !review, ...geoSession.exportFields(geoTracker.snapshot()), ...addressAnswer(geoTracker), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, onUploadProgress: finishUploadProgress, roomPlan: roomForUpload, roomOutline, walkUpload: { destination: walkDestination, send: scanFetch }, ...(store.arRunId ? { walk: { sessionId: store.sessionId, arRunId: store.arRunId } } : {}) },
         { download: false, upload: !noServer, filenamePrefix: noServer ? keptModelPrefix(partial) : 'room-scan', autoSaved: false },
       ).catch((error: unknown) => {
         if (review && error instanceof SyncReviewChanged) review.invalid = true
@@ -3106,6 +3108,8 @@ async function main() {
     await keepSnapshot(store)
     overlay.setStatus('Measuring the room…', 'sticky')
     const room = await provider.captureRoom()
+    const reason = 'stopped' in room ? room.stopped : 'reason' in room ? room.reason : undefined
+    roomOutline = { outcome: room.outcome, ...(reason ? { reason: reason.slice(0, 200) } : {}) }
     if (room.outcome !== 'unavailable') {
       arStopped = true
       locationWatch.end()
@@ -3120,7 +3124,7 @@ async function main() {
       followRoomScene()
       await sceneObjects?.syncNow()
       await sceneObjects?.syncNow()
-      console.info(`[room] RoomPlan took the room: ${roomPlanSurfaceCount(room.room)} surfaces, frame ${room.room.frame}, ${room.dropped} left out`)
+      console.info(`[room] RoomPlan took the room: ${roomPlanSurfaceCount(room.room)} surfaces, frame ${room.room.frame}, ${room.dropped} left out${room.stopped ? `, unfinished (${room.stopped})` : ''}`)
     } else {
       console.warn(`[room] no room goes with this scan: ${room.outcome}${'reason' in room ? ` (${room.reason})` : ''}`)
     }
