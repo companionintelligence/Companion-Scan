@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/companionintelligence/.github/main/profile/assets/icons/companion-scan.png" width="96" height="96" alt="Companion Scan icon">
+  <img src="https://raw.githubusercontent.com/companionintelligence/Companion-Scan/main/docs/images/builds/scan.png" width="96" height="96" alt="Companion Scan icon">
 </p>
 
 <h1 align="center">Companion Scan</h1>
