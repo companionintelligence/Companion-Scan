@@ -282,6 +282,10 @@ export async function compareStage(
         await session.end()
         return
       }
+      if (pin && session.environmentBlendMode === 'opaque') {
+        await session.end()
+        throw new Error('AR placement needs passthrough.')
+      }
       vr = session
       const oldMode = mode
       const original = stage.position.clone()

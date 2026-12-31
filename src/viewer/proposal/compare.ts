@@ -1,4 +1,5 @@
 import { createPin, forgetPin, pinScope, savedPin, type PinScope } from './compare-pin.ts'
+import { WALK_ACCOUNT_BOUNDARY_KEY } from '../../shared/storage-keys.ts'
 import { registerPWA } from '../../pwa.ts'
 import { readBundle, type Pair } from './compare-model.ts'
 import { compareStage, type Mode } from './compare-stage.ts'
@@ -16,6 +17,23 @@ const remember = el('remember') as HTMLInputElement
 let scope: PinScope | null = null
 let busy = false
 let confirmUntil = 0
+let confirmed: ReturnType<typeof savedPin>
+function accountMarker() {
+  try {
+    return localStorage.getItem(WALK_ACCOUNT_BOUNDARY_KEY)
+  } catch {
+    return undefined // Unavailable storage allows session-only review.
+  }
+}
+let owner: string | null | undefined
+function valid(run: number) {
+  if (generation !== run) return false
+  if (!standalone && owner !== accountMarker()) {
+    clear()
+    return false
+  }
+  return true
+}
 function pinActions() {
   const found = !!savedPin(scope)
   el('pin').textContent = found ? 'Restore in AR' : 'Place in AR'
@@ -25,24 +43,26 @@ function pinActions() {
   el('pin-note').hidden = !found && !scope?.current()
   remember.checked = false
   confirmUntil = 0
+  confirmed = undefined
   busy = false
 }
 async function setupAR(current: NonNullable<typeof view>, data: Pair[]) {
-  if (!(await navigator.xr?.isSessionSupported('immersive-ar'))) return
+  const run = generation
+  if (!(await navigator.xr?.isSessionSupported('immersive-ar')) || !valid(run)) return
   let local: PinScope | null = null
   try {
     local = await pinScope(data, localStorage)
   } catch {
     /* session only */
   }
-  if (view !== current) return
+  if (!valid(run) || view !== current) return
   scope = local
   pinActions()
   el('ar-tools').hidden = false
 }
 function startAR() {
   const current = view
-  if (!current || busy) return
+  if (!current || busy || !valid(generation)) return
   if (scope && !scope.current()) {
     clear()
     return
@@ -70,8 +90,10 @@ function startAR() {
   })
 }
 async function forget() {
-  if (!scope || busy || !savedPin(scope)) return
-  if (performance.now() >= confirmUntil) {
+  if (!scope || busy || !valid(generation)) return
+  if (!confirmed || performance.now() >= confirmUntil) {
+    confirmed = savedPin(scope)
+    if (!confirmed) return pinActions()
     confirmUntil = performance.now() + 10000
     el('forget').textContent = 'Confirm removal'
     el('pin-info').textContent = 'Confirm to remove this device pin. The headset may open AR briefly.'
@@ -79,7 +101,7 @@ async function forget() {
   }
   const current = view
   busy = true
-  const ok = await forgetPin(scope).catch(() => false)
+  const ok = await forgetPin(scope, confirmed).catch(() => false)
   if (current === view) {
     pinActions()
     el('pin-info').textContent = ok
@@ -89,6 +111,9 @@ async function forget() {
 }
 function clear() {
   generation++
+  confirmed = undefined
+  owner = undefined
+  el('error').textContent = ''
   scope = null
   busy = false
   el('ar-tools').hidden = true
@@ -164,16 +189,17 @@ function section() {
 }
 async function open(input: Blob[]) {
   clear()
+  if (!standalone) owner = accountMarker()
   const run = generation
   el('open').setAttribute('disabled', '')
   el('error').textContent = 'Checking file pair…'
   try {
     const data = await readBundle(input)
-    if (run !== generation) return
+    if (!valid(run)) return
     el('start').hidden = true
     el('review').hidden = false
     const current = await compareStage(el('viewport'), data, select, show)
-    if (run !== generation) {
+    if (!valid(run)) {
       current.dispose()
       return
     }
@@ -228,8 +254,12 @@ el('clear').onclick = () => {
 if (!standalone) {
   el('pin').onclick = startAR
   el('forget').onclick = () => void forget()
-  window.addEventListener('storage', () => {
-    if (scope && !scope.current()) clear()
+  window.addEventListener('storage', (event) => {
+    // Also invalidate an in-flight decode or XR capability probe before a pin exists.
+    if (event.key === null || event.key === WALK_ACCOUNT_BOUNDARY_KEY) clear()
+  })
+  window.addEventListener('pageshow', () => {
+    if (view) valid(generation)
   })
   el('open').onclick = () => files.click()
   files.onchange = () => {
