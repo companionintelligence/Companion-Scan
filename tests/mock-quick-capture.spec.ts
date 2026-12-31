@@ -218,11 +218,34 @@ test.describe('Voice', () => {
     const asked = await openCapture(page, false)
     await button(page, 'Voice').click()
     await expect(button(page, 'Stop voice')).toBeVisible()
+    // Done waits for the recording, and can still be read.
+    await expect(button(page, 'Done')).toBeDisabled()
+    await expect(button(page, 'Done')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     await page.waitForTimeout(1_000)
     await button(page, 'Stop voice').click()
     await expect(note(page)).toHaveAttribute('src', /^data:audio\/webm;base64,/)
     await expect(page.locator('.obs-state')).toHaveText('Saved on this device')
     expect(await asked()).toBe(1)
+  })
+
+  test('a refused microphone names the way back: Open Settings in the phone app, an audio file in a browser', async ({ page }) => {
+    const refuse = () => page.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Permission denied', 'NotAllowedError') }
+    })
+    await openCapture(page, false)
+    await refuse()
+    await button(page, 'Voice').click()
+    const alert = page.locator('.obs-error')
+    await expect(alert).toHaveText('Microphone unavailable. Choose an audio file instead.')
+    await page.evaluate(() => {
+      const w = window as unknown as { opened: number, Capacitor: object }
+      w.opened = 0
+      w.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'android', Plugins: { ScanAR: { openSettings: async () => { w.opened++ } } } }
+    })
+    await button(page, 'Voice').click()
+    await expect(alert).toContainText('Companion Scan can\'t use the microphone. Allow it in Settings, or choose an audio file instead.')
+    await button(page, 'Open Settings').click()
+    expect(await page.evaluate(() => (window as unknown as { opened: number }).opened)).toBe(1)
   })
 
   test('opens the file chooser in the Mac app, takes a voice memo and never asks for the microphone', async ({ page }, info) => {

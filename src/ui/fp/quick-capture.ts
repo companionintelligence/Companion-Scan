@@ -13,6 +13,8 @@ import { openBrief } from './observation-brief.ts'
 import { openShare } from './observation-share.ts'
 import { bindObservationScope, observationScope, privateRequest, readDraft, replaceDraft, sendDraft, type Draft, type ObservationScope } from './observation-store.ts'
 import { openInbox } from './observation-inbox.ts'
+import { scanARPlugin } from '../../ar/native-bridge.ts'
+import { SERVER_PROBLEM_COPY } from './problem-copy.ts'
 import './quick-capture.css'
 import { fieldTeam } from './field-team.ts'
 
@@ -295,6 +297,7 @@ function edit(doc: Document, home: HomeState, scope: ObservationScope, initial?:
     if (recording) { stopMic?.(); return }
     if (!canRecordVoice()) { audioFile.click(); return }
     recording = true
+    error.textContent = ''
     voice.disabled = true
     renderStatus()
     const stopped = () => {
@@ -304,7 +307,19 @@ function edit(doc: Document, home: HomeState, scope: ObservationScope, initial?:
       drawMedia()
       renderStatus()
     }
-    const failed = () => { stopped(); error.textContent = 'Microphone unavailable. Choose an audio file instead.' }
+    const failed = (reason?: unknown) => {
+      stopped()
+      // Refused in a phone app: only the phone's own settings turn it back on.
+      const app = scanARPlugin()
+      if (!app?.openSettings || (reason as Error | undefined)?.name !== 'NotAllowedError') {
+        error.textContent = 'Microphone unavailable. Choose an audio file instead.'
+        return
+      }
+      error.replaceChildren('Companion Scan can\'t use the microphone. Allow it in Settings, or choose an audio file instead.',
+        fpButton(doc, { label: SERVER_PROBLEM_COPY.openSettings, kind: 'text', onClick: () => {
+          app.openSettings!().catch(() => { error.textContent = 'Microphone unavailable. Choose an audio file instead.' })
+        } }))
+    }
     try {
       stopMic = await recordVoice(() => active() && !doc.hidden, blob => {
         stopped()
@@ -313,7 +328,7 @@ function edit(doc: Document, home: HomeState, scope: ObservationScope, initial?:
       if (!active() || doc.hidden) { stopMic(); return }
       voice.disabled = false
       drawMedia()
-    } catch { failed() }
+    } catch (reason) { failed(reason) }
   }
   const chooseSound = fpButton(doc, { label: 'Add audio file', kind: 'text', onClick: () => audioFile.click() })
   const photoBtn = fpButton(doc, { label: 'Photo', icon: 'camera', onClick: () => photo.click() })
