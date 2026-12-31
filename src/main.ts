@@ -4404,6 +4404,10 @@ async function main() {
     }, keys => { arOverlay.focused = new Set(keys) }, keys => walkActions.bubble(keys), (patch, tile) => {
       arOverlay.patch = patch
       guideTile = tile
+    }, text => {
+      // The same reset can bring a toast of its own (the re-anchor warning, the sync point's line, an Undo still open).
+      // One toast shows at a time and a new one replaces it, so this line is left out while another one is up.
+      if (!document.querySelector('.fp-toast')) cameraHud?.say(text, 'info')
     })
     // The headset renders a separate panel while the browser HUD is hidden.
     // Validate again at the moment of selection. A stale list must not focus a new tag.

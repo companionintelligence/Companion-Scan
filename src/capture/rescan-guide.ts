@@ -130,6 +130,18 @@ export class RescanGuide {
     return guide
   }
 
+  /**
+   * What to tell the person when this guide has just closed itself because tracking started over in the same walk: a
+   * rescan of one target, or a search for one kind, belongs to the view it began in, and `update` ends it there (#969).
+   * Undefined for any other end: a general guide carries on as "Tracking changed", and another walk says nothing.
+   */
+  endedBy(sample: GuideSample): string | undefined {
+    if (!this.pinned && !this.find) return
+    if (!this.walkKey || this.walkKey !== sample.walkKey || sample.scope === this.scope) return
+    const what = this.find ? 'search for the ' + this.find : 'rescan of the ' + (this.subject() ?? 'spot')
+    return 'Tracking started over, so the ' + what + ' stopped. Start it again when you’re ready.'
+  }
+
   subject() {
     const goal = this.goal
     if (goal?.type === 'check') return goal.tag.kind

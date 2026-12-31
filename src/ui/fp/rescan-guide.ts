@@ -15,6 +15,8 @@ export function mountRescanGuide(
   focus: (keys: string[]) => void,
   list: (keys: string[]) => void,
   mark?: (patch?: RescanPatch, tile?: GuideTile) => void,
+  /** A line for the camera's toast when the guide closes itself, so the card never just vanishes (#969). */
+  ended?: (text: string) => void,
 ) {
   const doc = hud.ownerDocument
   const title = h(doc, 'strong', 'fp-guide-title')
@@ -58,7 +60,9 @@ export function mountRescanGuide(
     }
     // An unfinished rescan says why it ended, until it is dismissed or another guide starts (#969).
     const why = sample && !next && guide.startedOver(sample)
+    const said = sample && !next && !why && guide.endedBy(sample)
     close()
+    if (said) ended?.(said)
     if (why) show({ title: 'Rescan stopped', detail: why, keys: [], done: false, canSkip: false, nextTip: false })
   }
   function show(view: GuideView) {
