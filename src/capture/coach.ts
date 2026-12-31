@@ -9,7 +9,7 @@
  *
  * The Sending pill's state is here too (`SendingWatch`), because the coach's line 7 and the pill say the same thing.
  */
-import { viewHint, type PhotoGuide } from './room-photo-views.ts'
+import { OBJECT_ARC_HINT, viewHint, type PhotoGuide } from './room-photo-views.ts'
 import { SWEEP_HINT, type MissingSweep } from './room-sweep.ts'
 import type { DriftRisk, LightingLevel } from './quality-monitor.ts'
 import type { GapDirection } from './footprint-tiles.ts'
@@ -95,8 +95,6 @@ export interface CoachLine {
 }
 
 export interface CoachInput {
-  /** The walk is of one object: no line speaks of walls or the floor (#968). */
-  object?: boolean
   /** Guidance can be chosen before a session starts. Only the provider can confirm a tracking-only preview. */
   headset?: boolean
   trackingOnly?: boolean
@@ -133,12 +131,17 @@ export interface CoachInput {
   sweep?: MissingSweep | null
   /** Accepted camera angles are separate from pose-only sweeps and measured planes. */
   photos?: PhotoGuide | null
+  /**
+   * An Object walk. Its own line takes the place of the room's walls and floor lines, which ask for walls and a floor it
+   * doesn't scan, whenever the photo guide says nothing: photos for 3D off, paused or not reaching the server (#968).
+   */
+  object?: boolean
 }
 
 const line = (id: string, text: string, kind: CoachKind, icon: CoachIcon | null = null): CoachLine => ({ id, text, kind, icon })
 
 /** What an object walk says for the walls and floor lines. It is the photo guide's first line, which says more once photos are sent. */
-const OBJECT_LINE = line('sweep-photo-arc', viewHint({ next: 'arc', object: true, count: { down: 0, level: 0, up: 0 } }, false)!, 'guide')
+const OBJECT_LINE = line('sweep-photo-arc', OBJECT_ARC_HINT, 'guide')
 
 /** The start lines: before the camera is ready, before the first pose and the first seconds after it. */
 function startLine(input: CoachInput): CoachLine {
@@ -148,10 +151,14 @@ function startLine(input: CoachInput): CoachLine {
   return input.object ? OBJECT_LINE : line('walls', words.walls, 'start')
 }
 
-/** Today's verdict in words, one for one: Sparse is Keep going, Review is Nearly there and Ready is Looks complete. */
-export function verdictLine(verdict: CoachVerdict): CoachLine {
+/**
+ * Today's verdict in words, one for one: Sparse is Keep going, Review is Nearly there and Ready is Looks complete. An
+ * Object walk has no floor to fill in, so its Sparse asks it to keep moving around the object instead.
+ */
+export function verdictLine(verdict: CoachVerdict, object = false): CoachLine {
   if (verdict === 'ready') return line('complete', COACH_COPY.complete, 'ready', 'circle-check')
   if (verdict === 'needs-review') return line('nearly', COACH_COPY.nearly, 'guide')
+  if (object) return OBJECT_LINE
   return line('keep-going', COACH_COPY.keepGoing, 'guide')
 }
 
@@ -198,8 +205,8 @@ export function coachLine(input: CoachInput): CoachLine {
   if (input.reflective) return line('mirrors', COACH_COPY.mirrors, 'guide')
   if (input.lighting === 'dim') return line('bit-dark', COACH_COPY.bitDark, 'guide')
   if (input.slipped) return line('slipped', COACH_COPY.slipped, 'guide')
-  if (input.sinceFirstPoseMs < COACH_WALLS_MS || (input.object && input.verdict === 'needs-rescan')) return startLine(input)
-  return verdictLine((input.sweep || input.photos?.next) && input.verdict === 'ready' ? 'needs-review' : input.verdict)
+  if (input.sinceFirstPoseMs < COACH_WALLS_MS) return startLine(input)
+  return verdictLine((input.sweep || input.photos?.next) && input.verdict === 'ready' ? 'needs-review' : input.verdict, input.object)
 }
 
 /** What the walk says each tick, before the coach adds time to it. */
