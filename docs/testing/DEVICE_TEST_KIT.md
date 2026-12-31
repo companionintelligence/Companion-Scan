@@ -66,6 +66,7 @@ The whole-Place file holds every scan's geometry, so `GET /worlds/<slug>/export.
 3. Check the server as for iOS. Pick the test Place on Home and choose **Scan a room**. [Home tests](../../tests/mock-footprint-home.spec.ts)
 4. Inspect `Capacitor.Plugins.ScanAR.capabilities()` in the debug WebView. Record `supported` and `reason`. Check for `[native-ar] trackingStatus:` and any fallback warning. Verify an actual frame, save and reopen using [the Android guide](../targets/android-arcore.md#test).
 5. Then run [Checklist E](DEVICE_TESTING.md#checklist-e--native-arcore-scan-android-app) in DEVICE_TESTING.md, the Android app's own checklist.
+6. On Home open **Quick capture**, tap **Voice** and allow the microphone. Speak, tap **Stop voice** and play the note back. Not run on a device yet: the [permission test](../../tests/unit/node/mobile_shell_config.test.ts) only checks that the app holds what the WebView needs for it.
 
 ### Quest headset, edit a place
 1. Open `https://<host>:5173/xr-world.html?world=<slug>` in the Quest browser and press Enter VR.

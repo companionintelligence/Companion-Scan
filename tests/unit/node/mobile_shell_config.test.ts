@@ -570,7 +570,7 @@ test('the Android app asks for no motion permission, and the page asks for motio
   // Every permission the manifest asks for, in any form (uses-permission-sdk-23, attributes in any order), comments aside.
   const manifest = read('mobile/android/app/src/main/AndroidManifest.xml').replace(/<!--[\s\S]*?-->/g, '')
   assert.deepEqual([...manifest.matchAll(/<uses-permission[\w-]*\b[^>]*\bandroid:name="([^"]+)"/g)].map((m) => m[1]).sort(),
-    ['android.permission.ACCESS_COARSE_LOCATION', 'android.permission.ACCESS_FINE_LOCATION', 'android.permission.ACCESS_NETWORK_STATE', 'android.permission.CAMERA', 'android.permission.INTERNET', 'android.permission.RECORD_AUDIO'])
+    ['android.permission.ACCESS_COARSE_LOCATION', 'android.permission.ACCESS_FINE_LOCATION', 'android.permission.ACCESS_NETWORK_STATE', 'android.permission.CAMERA', 'android.permission.INTERNET', 'android.permission.MODIFY_AUDIO_SETTINGS', 'android.permission.RECORD_AUDIO'])
   assert.match(manifest, /android:name="android.hardware.microphone" android:required="false"/)
   const main = read('src/main.ts')
   for (const event of ['DeviceOrientationEvent', 'DeviceMotionEvent']) {
@@ -579,6 +579,17 @@ test('the Android app asks for no motion permission, and the page asks for motio
   // And no other request, guarded or not, outside comments.
   const code = main.split('\n').filter((line) => !/^\s*(\/\/|\*)/.test(line)).join('\n')
   assert.deepEqual([...code.matchAll(/\brequestPermission(\?\.)?\(/g)].map((m) => m[1] ?? 'unguarded'), ['?.', '?.'])
+})
+
+// Quick capture's Voice records in the page. On a phone, Android's WebView opens the microphone only for an app that holds
+// both permissions (Chromium's AudioManagerAndroid.java). Without MODIFY_AUDIO_SETTINGS the person allows the microphone and
+// the recording still can't start. Android grants that one at install and asks nothing, so no Java here requests it.
+test('the Android app holds both permissions its WebView needs to record a voice note', () => {
+  assert.match(read('src/ui/fp/observation-media.ts'), /getUserMedia\(\{ audio: true, video: false \}\)/)
+  const manifest = read('mobile/android/app/src/main/AndroidManifest.xml').replace(/<!--[\s\S]*?-->/g, '')
+  for (const name of ['RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS']) {
+    assert.ok(manifest.includes(`<uses-permission android:name="android.permission.${name}" />`), name)
+  }
 })
 
 test('Android dictation requires another tap after granting permission, including a late grant', () => {

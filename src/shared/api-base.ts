@@ -63,6 +63,11 @@ export function isDesktopShell(): boolean {
   return typeof internals === 'object' && internals !== null
 }
 
+/** True in the desktop app on a Mac. WKWebView says Macintosh on Apple silicon and Intel alike. */
+export function isMacDesktopShell(userAgent: string = globalThis.navigator?.userAgent ?? ''): boolean {
+  return isDesktopShell() && /Macintosh|Mac OS X/.test(userAgent)
+}
+
 /**
  * True inside a native shell. The shell's page is on another origin than the
  * server, so the server's session cookie never reaches it. A shell signs in through

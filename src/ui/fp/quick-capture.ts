@@ -8,7 +8,7 @@ import { openPage } from './page.ts'
 import { confirmSheet } from './confirm.ts'
 import { showToast } from './toast.ts'
 import { editObservation, visitChecklist } from './observation-checklist.ts'
-import { asData, AUDIO_TYPES, cameraPhoto, markup, recordVoice, VIDEO_TYPES } from './observation-media.ts'
+import { asData, AUDIO_TYPES, cameraPhoto, canRecordVoice, markup, recordVoice, VIDEO_TYPES } from './observation-media.ts'
 import { openBrief } from './observation-brief.ts'
 import { openShare } from './observation-share.ts'
 import { bindObservationScope, observationScope, privateRequest, readDraft, replaceDraft, sendDraft, type Draft, type ObservationScope } from './observation-store.ts'
@@ -25,7 +25,6 @@ export async function openQuickCapture(doc: Document, home: HomeState): Promise<
 }
 
 function edit(doc: Document, home: HomeState, scope: ObservationScope, initial?: Draft) {
-  const win = doc.defaultView!
   const now = Date.now()
   let row: Draft = initial ?? { data: { id: crypto.randomUUID(), capturedAt: now, updatedAt: now, title: 'Field note', checklist: [] } }
   let revision = initial?.data.updatedAt
@@ -294,7 +293,7 @@ function edit(doc: Document, home: HomeState, scope: ObservationScope, initial?:
   const files = h(doc, 'div', '', { hidden: '' }, [photo, video, library, audioFile])
   async function toggleVoice() {
     if (recording) { stopMic?.(); return }
-    if (!win.navigator.mediaDevices?.getUserMedia || !('MediaRecorder' in win)) { audioFile.click(); return }
+    if (!canRecordVoice()) { audioFile.click(); return }
     recording = true
     voice.disabled = true
     renderStatus()

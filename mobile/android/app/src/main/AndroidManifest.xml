@@ -77,6 +77,7 @@
 
     <!-- Permissions -->
 
+    <!-- Quick capture's Send in background: Android 14 and later refuse a job that waits for a connection without this. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Asked for through the WebView: the camera for the walkthrough, and the location
@@ -85,6 +86,8 @@
     <!-- Ask Companion dictation is optional and only uses an on-device recognizer. -->
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Quick capture's voice notes: the WebView opens the microphone only for an app that holds this one too. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
     </queries>

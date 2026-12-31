@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import type { FieldObservation } from '../../../src/shared/field-observation.ts'
 import { editObservation, reviewTask } from '../../../src/ui/fp/observation-checklist.ts'
 import { asData, pointInImage } from '../../../src/ui/fp/observation-media.ts'
@@ -74,6 +75,47 @@ test('unsupported and oversized attachments are rejected before copying their by
   assert.throws(() => asData(new Blob([], { type: 'video/webm' }), 'video'))
   assert.throws(() => asData({ type: 'audio/mp4', size: 2 * 1024 ** 2 + 1 } as Blob, 'audio'))
   assert.throws(() => asData({ type: 'video/mp4', size: 12 * 1024 ** 2 + 1 } as Blob, 'video'))
+})
+
+test('an .m4a recording is kept under the type the server takes', async t => {
+  const globals = globalThis as { FileReader?: unknown }
+  t.after(() => { delete globals.FileReader })
+  globals.FileReader = class {
+    result = ''
+    onload = () => {}
+    readAsDataURL(blob: Blob) { this.result = blob.type; queueMicrotask(() => this.onload()) }
+  }
+  assert.equal(await asData(new Blob(['sound'], { type: 'audio/x-m4a' }), 'audio'), 'audio/mp4')
+  assert.equal(await asData(new Blob(['sound'], { type: 'audio/webm;codecs=opus' }), 'audio'), 'audio/webm')
+})
+
+// macOS can end an app that asks for the microphone without this text, and a signed app needs the audio-input entitlement
+// as well. Once the Mac app has both, Voice can record there: take isMacDesktopShell out of canRecordVoice.
+test('Voice may ask for the microphone in a browser and the Windows app, never in the Mac app', async t => {
+  assert.doesNotMatch(readFileSync('desktop/src-tauri/Info.plist', 'utf8'), /NSMicrophoneUsageDescription/)
+  const { canRecordVoice } = await import('../../../src/ui/fp/observation-media.ts')
+  const app = globalThis as { __TAURI_INTERNALS__?: object, MediaRecorder?: unknown }
+  const browser = (name: string, value: unknown) => Object.defineProperty(navigator, name, { configurable: true, value })
+  t.after(() => {
+    for (const name of ['userAgent', 'mediaDevices']) Reflect.deleteProperty(navigator, name)
+    delete app.__TAURI_INTERNALS__
+    delete app.MediaRecorder
+  })
+  app.MediaRecorder = class {}
+  browser('mediaDevices', { getUserMedia() {} })
+  const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)'
+  const windows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36'
+  for (const [where, userAgent, shell, records] of [
+    ['a browser on a Mac', mac, undefined, true], ['the Mac app', mac, {}, false], ['the Windows app', windows, {}, true],
+  ] as const) {
+    browser('userAgent', userAgent)
+    app.__TAURI_INTERNALS__ = shell
+    assert.equal(canRecordVoice(), records, where)
+  }
+  browser('mediaDevices', undefined)
+  assert.equal(canRecordVoice(), false, 'a page that is offered no microphone')
+  // Quick capture asks this before it records, and opens the file chooser instead.
+  assert.match(readFileSync('src/ui/fp/quick-capture.ts', 'utf8'), /if \(!canRecordVoice\(\)\) \{ audioFile\.click\(\); return \}[\s\S]+await recordVoice\(/)
 })
 
 test('a late microphone permission releases every track without starting a recording', async () => {

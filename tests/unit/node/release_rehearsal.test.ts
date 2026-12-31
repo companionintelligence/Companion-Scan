@@ -67,6 +67,7 @@ test('the actual Play module must match the release, permission boundary and pac
     '<uses-sdk android:targetSdkVersion="36"/><uses-permission android:name="android.permission.CAMERA"/>' +
     '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/><uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.RECORD_AUDIO"/>' +
     '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/><uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>' +
+    '<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>' +
     '<uses-permission android:name="com.companionintelligence.scan.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"/><application/></manifest>'
   const run = (input: string) => spawnSync('python3', ['scripts/release/play-manifest.py', '-', '0.2.5', '35'], { input, encoding: 'utf8' })
   const valid = run(base)
@@ -81,6 +82,25 @@ test('the actual Play module must match the release, permission boundary and pac
     base.replace('<application', '<application android:debuggable="true"'),
     base.replace('<application', '<application android:testOnly="true"'),
   ]) assert.equal(run(invalid).status, 1)
+})
+
+// An Android release checks its finished bundle with play-manifest.py, at the end of the build. This compares the app's own
+// manifest with the same set earlier, in npm run verify: the pre-push hook runs that, and a release runs it before it builds
+// for Google Play. When it fails, compare the permission with the Play Data safety answers (docs/operations/PRIVACY.md,
+// section 9) and the store pages first, and change the set after that.
+// A permission that a library's manifest adds is not in this file: only the bundle shows a new one of those.
+test('the Android manifest asks for the permissions play-manifest.py accepts, no more and no fewer', () => {
+  const names = (text: string, name: RegExp) => [...text.matchAll(name)].map((m) => m[1])
+  // As XML and Python read them: a name in a comment does not count, and either quote will do.
+  const read = (file: string, comments: RegExp) => readFileSync(file, 'utf8').replace(comments, '').replace(/\s*=\s*/g, '=').replaceAll("'", '"')
+  // Without a library's permission that the app takes out again, as the Quest app does.
+  const manifest = read('mobile/android/app/src/main/AndroidManifest.xml', /<!--[\s\S]*?-->/g)
+    .replace(/<uses-permission[^>]*tools:node="remove"[^>]*>/g, '')
+  const accepted = /expected_permissions=\{([^}]*)\}/.exec(read('scripts/release/play-manifest.py', /#.*/g))?.[1] ?? ''
+  // The one permission a library adds today: androidx.core's, under the app's own name.
+  const merged = 'com.companionintelligence.scan.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
+  assert.deepEqual([...names(manifest, /<uses-permission[\w-]*\b[^>]*\bandroid:name="([^"]+)"/g), merged].sort(),
+    names(accepted, /"([^"]+)"/g).sort())
 })
 
 test('draft campaign copy maps each edit to its captions and rejects unsafe or duplicate rows', async () => {

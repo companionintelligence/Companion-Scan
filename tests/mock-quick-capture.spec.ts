@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 import type { FieldObservation } from '../src/shared/field-observation.ts'
 
@@ -182,4 +183,54 @@ test('Quick capture is available on a static site and the local inbox sends noth
   await button(page, 'Inbox').click()
   await expect(page.getByText('Local sink', { exact: true })).toBeVisible()
   expect(requests.some(path => path.includes('/observations'))).toBe(false)
+})
+
+test.describe('Voice', () => {
+  // The project grants the camera alone. Chromium's fake microphone beeps.
+  test.use({ viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false, permissions: ['camera', 'microphone'] })
+
+  /** Quick capture on a server without sign-in. The answer says how often the page has asked for the microphone. */
+  async function openCapture(page: Page, macApp: boolean) {
+    await page.routeWebSocket('**/*', () => {})
+    await page.route('**/projects', route => route.fulfill({ json: [] }))
+    await page.route('**/authenticate/status', route => route.fulfill({ json: { enabled: false } }))
+    await page.route(/\/authenticate\/whoami(?:\?optional=1)?$/, route => route.fulfill({ status: 204 }))
+    await page.addInitScript(macApp => {
+      const w = window as unknown as { micAsks: number, __TAURI_INTERNALS__?: object }
+      const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+      w.micAsks = 0
+      navigator.mediaDevices.getUserMedia = constraints => { w.micAsks++; return ask(constraints) }
+      if (!macApp) return
+      w.__TAURI_INTERNALS__ = {}
+      Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)' })
+    }, macApp)
+    await page.goto('/?mock=xr8')
+    await page.locator('#home-quick-capture').click({ timeout: 30_000 })
+    await expect(button(page, 'Voice')).toBeVisible({ timeout: 15_000 })
+    return () => page.evaluate(() => (window as unknown as { micAsks: number }).micAsks)
+  }
+  const note = (page: Page) => page.locator('.fp-observation audio')
+
+  test('records a note in a browser and keeps it on this device', async ({ page }) => {
+    const asked = await openCapture(page, false)
+    await button(page, 'Voice').click()
+    await expect(button(page, 'Stop voice')).toBeVisible()
+    await page.waitForTimeout(1_000)
+    await button(page, 'Stop voice').click()
+    await expect(note(page)).toHaveAttribute('src', /^data:audio\/webm;base64,/)
+    await expect(page.locator('.obs-state')).toHaveText('Saved on this device')
+    expect(await asked()).toBe(1)
+  })
+
+  test('opens the file chooser in the Mac app, takes a voice memo and never asks for the microphone', async ({ page }, info) => {
+    const asked = await openCapture(page, true)
+    const memo = info.outputPath('memo.m4a') // The browser names its type, as it does for a real file.
+    writeFileSync(memo, 'sound')
+    const chooser = page.waitForEvent('filechooser')
+    await button(page, 'Voice').click()
+    expect(await asked()).toBe(0)
+    await (await chooser).setFiles(memo)
+    await expect(note(page)).toHaveAttribute('src', /^data:audio\/mp4;base64,/)
+    await expect(page.locator('.obs-state')).toHaveText('Saved on this device')
+  })
 })
