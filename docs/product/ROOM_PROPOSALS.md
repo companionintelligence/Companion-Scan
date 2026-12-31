@@ -16,4 +16,16 @@ python3 scripts/video-room.py --frames DIRECTORY OUTPUTDIR
 
 Scale and object boundaries are estimates. A chair may span several components, and unseen surfaces may be missing or stretched. Use the proposal to explore ideas and verify dimensions in the room before relying on them.
 
+## Open one room offline
+
+With Node.js 26.13 or newer and the Scan dependencies installed, run this in the checkout. Choose a new output filename.
+
+```sh
+node scripts/room-editor.mjs OUTPUTDIR/room.glb room.html
+```
+
+Open `room.html` directly in a desktop browser with WebGL enabled. The editor loads that room without a server or internet connection. **Keep the HTML private.** It contains the room imagery and is unencrypted. Never publish it. **Export copy** saves edits to a new GLB. Package that copy under a new HTML filename to reopen the edited design offline.
+
+[Offline editor tests](../../tests/mock-room-offline.spec.ts)
+
 [Example screens](../images/screens/editor/README.md#room-proposals) · [Editor tests](../../tests/mock-room-proposal.spec.ts) · [Model checks](../../tests/unit/node/room_proposal.test.ts) · [Offline routing](../../tests/unit/node/sw_offline_queue.test.ts)
