@@ -14,7 +14,11 @@ test('a second Library tab cannot replace the first approval or lose its own', a
   await consent(page, true)
 })
 
-async function consent(page: Page, retry: boolean) {
+test('library consent offers photos and camera views separately, both off by default', async ({ page }) => {
+  await consent(page, false, true)
+})
+
+async function consent(page: Page, retry: boolean, enablePhotos = false) {
   const steps: string[] = []
   let dispatch: (req: Request) => Promise<Response>
   const server = createServer(
@@ -52,7 +56,7 @@ async function consent(page: Page, retry: boolean) {
       scanOrigin,
       scansDir: '/unused',
       loopback: 'http://127.0.0.1:18080',
-      enablePhotos: false,
+      enablePhotos,
       enableSplats: true,
       fetchFn: async (_input, init) => {
         if (new Headers(init?.headers).get('cookie') !== 'cs_session=test') return new Response(null, { status: 401 })
@@ -94,7 +98,7 @@ async function consent(page: Page, retry: boolean) {
       code_challenge: 'A'.repeat(43),
     })
     await page.goto(origin + '/authorize?' + params)
-    await expect(page.getByText('Photos are excluded.')).toBeVisible()
+    if (!enablePhotos) await expect(page.getByText('Photos are excluded.')).toBeVisible()
     if (retry) {
       const second = await page.context().newPage()
       params.set('state', 'retry')
@@ -110,8 +114,14 @@ async function consent(page: Page, retry: boolean) {
     }
     const camera = page.getByRole('checkbox', { name: /Allow 3D camera views on request/ })
     await expect(camera).not.toBeChecked()
+    const photos = page.getByRole('checkbox', { name: /allow individual scan photos/i })
+    if (enablePhotos) {
+      await expect(photos).not.toBeChecked()
+      await page.screenshot({ path: test.info().outputPath('library-consent.png'), fullPage: true })
+    }
     await camera.check()
     await expect(camera).toBeChecked()
+    if (enablePhotos) await expect(photos).not.toBeChecked()
     await page.getByRole('button', { name: 'Connect library' }).click()
     await expect(page.locator('body')).toHaveText('Approved browser')
     expect(steps).toEqual([

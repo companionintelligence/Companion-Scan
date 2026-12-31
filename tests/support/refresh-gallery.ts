@@ -16,14 +16,15 @@ const gallery: Record<string, string> = {
   'editor-overview': 'editor', 'editor-evidence': 'evidence', 'editor-found': 'result',
   'editor-ask-320': 'narrow',
   'local-filter': 'tag-filter', 'defer-ceiling': 'defer-ceiling', 'editor-landscape': 'editor-landscape',
-  'switch-account': 'switch-account',
+  'switch-account': 'switch-account', 'library-consent': 'library-consent',
 }
+const home = ['glance', 'glance-picked', 'glance-ways', 'glance-things', 'glance-places', 'glance-ask']
 const cases = [
   'paired phone can reopen', 'saved Place • review', 'toolbar and assistant', 'a tap sends counts',
   'live phone coverage', 'preview stays unobstructed', 'arkit sync ring blocks',
   'A06, A07 and A08 are drawn', 'Settings and Your server are drawn', 'A place\'s menu and its Details are drawn',
   'rehearse a live walk • Office inventory', 'settings keep icon', 'every row with its value',
-  'filter new tags', 'Skip moves past', 'landscape keeps the room list',
+  'A09 to A10', 'desktop walk keeps actions together', 'library consent offers photos', 'filter new tags', 'Skip moves past', 'landscape keeps the room list',
 ]
 
 async function run(...args: string[]) {
@@ -38,11 +39,14 @@ await mkdir('.test-run', { recursive: true })
 const stage = await mkdtemp(resolve('.test-run/gallery-'))
 const flow = join(stage, 'flow')
 const screens = join(stage, 'screens')
+const layouts = join(stage, 'layouts')
 console.log('Staging screenshots in', stage)
 if (!existsSync('test-data/homes/index.json')) await run('scripts/generate-test-homes.mjs')
-const api = await startServer({ VITE_PORT: String(port), INFERENCE_MODE: 'mock', ALLOW_DEV_ORIGINS: '1' })
+const api = await startServer({ VITE_PORT: String(port), INFERENCE_MODE: 'mock', MAP_TILE_SOURCE: 'none', ALLOW_DEV_ORIGINS: '1' })
 try {
   const target = 'http://127.0.0.1:' + api.port
+  delete process.env.SHOTS
+  delete process.env.UI_FLOW_SHOTS
   Object.assign(process.env, {
     API_TARGET: target, API_URL: target, SERVER_URL: target, HOMES: '', COUNT: '8',
     VITE_PORT: String(port), VITE_URL: 'https://localhost:' + port, TAILSCALE_HOSTNAME: 'localhost',
@@ -56,29 +60,48 @@ try {
     const playwright = ['node_modules/@playwright/test/cli.js', 'test', '--project=chromium-mock',
       '--workers=1', '--retries=0', '--reporter=list']
     await run(...playwright, '--output=' + join(stage, 'ui'), 'mock-ui-mobile', 'mock-ui-desktop')
-    await run(...playwright, '--output=' + screens, 'mock-pair-entry', 'mock-scene-companion',
+    await run(...playwright, '--output=' + screens, 'mock-footprint-camera', 'mock-footprint-desktop', 'mock-scan-library-consent', 'mock-pair-entry', 'mock-scene-companion',
       'mock-footprint-home', 'mock-native-ar', 'mock-companion-rehearsal', 'mock-footprint-settings',
       'mock-rescan-guide', 'mock-editor-navigation',
       '-g', cases.join('|'))
+    await mkdir(layouts, { recursive: true })
+    process.env.SHOTS = layouts
+    await run(...playwright, '--output=' + join(stage, 'touch'), 'mock-footprint-home', '-g', 'Home at a glance')
   } finally { await app.close() }
 } finally { await api.stop() }
 
 // Validate the complete set before changing any tracked files.
 const copies = new Map<string, string>()
-for (const [folder, count] of [['mobile', 21], ['desktop', 9]] as const) {
+for (const [folder, count] of [['mobile', 22], ['desktop', 9], ['tablet', 3]] as const) {
   const images = (await readdir(join(flow, folder))).filter(name => /^\d\d-[a-z0-9-]+\.png$/.test(name))
-  if (images.length !== count) throw new Error('Incomplete screenshot series for ' + folder)
+  if (images.length !== count || images.sort().some((image, index) => parseInt(image, 10) !== index + 1)) {
+    throw new Error('Incomplete screenshot series for ' + folder)
+  }
   if (folder === 'mobile') images.push('measurements.json')
   for (const image of images) copies.set(join('docs/ui-flow', folder, image), join(flow, folder, image))
 }
+for (const name of home) {
+  for (const device of ['phone', 'tablet']) {
+    const folder = device === 'phone' ? 'mobile' : 'tablet'
+    copies.set(join('docs/ui-flow', folder, name + '.png'), join(layouts, name + '-' + device + '.png'))
+  }
+}
 const assets = await readdir(screens, { recursive: true })
 const current = 'docs/images/screens/current'
-for (const [source, name] of Object.entries(gallery)) {
+const controls = 'docs/images/screens/scan-controls'
+const destinations = [
+  ...Object.entries(gallery).map(([source, name]) => [source, join(current, name + '.png')] as const),
+  ['desktop-walk', join(controls, 'browser.png')] as const,
+  ['a10-walk', join(controls, 'phone.png')] as const,
+]
+for (const [source, path] of destinations) {
   const matches = assets.filter(file => basename(file) === source + '.png')
   if (matches.length !== 1) throw new Error('Expected one capture of ' + source + ', got ' + matches.length)
-  copies.set(join(current, name + '.png'), join(screens, matches[0]!))
+  copies.set(path, join(screens, matches[0]!))
 }
 for (const source of copies.values()) if (!existsSync(source)) throw new Error('Missing ' + source)
+await mkdir('docs/ui-flow/tablet', { recursive: true })
+await mkdir(controls, { recursive: true })
 await mkdir(current, { recursive: true })
 for (const [path, source] of copies) await copyFile(source, path)
 console.log('Updated ' + (copies.size - 1) + ' screens and the mobile layout measurements.')

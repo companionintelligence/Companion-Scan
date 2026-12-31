@@ -1,86 +1,101 @@
 # UI flow screenshots
 
-For pairing, Ask Companion and editor evidence, start with the [current screen tour](../images/screens/current/README.md). The gallery below uses browser fixtures. Verify [camera input, voice and save receipts](../testing/SCAN_CONTROLS.md) separately on each target.
+[First scan](#first-scan) · [Phone and tablet](#phone-and-tablet) · [Save and recover](#save-and-recover) · [Small screens](#does-new-place-fit-a-small-phone) · [Desktop editor](#desktop-editor) · [Reproduce](#what-produced-these)
 
-[Current screen tour](../images/screens/current/README.md) · [Scan a room](../product/SCAN_A_ROOM.md) · [Rehearse Ask Companion](../product/SCANNER_REHEARSALS.md)
+Use these 46 screens to find a control, compare layouts or check the outcome of a save. Open any image at full size. The app ran in Chromium with synthetic rooms and scripted camera input. The coloured blocks in the walk stand in for furniture.
 
-| Start a walk | Review things | Save the room | Recover offline |
+[Pairing and Ask Companion](../images/screens/current/README.md) · [Device gallery](../images/screens/devices/README.md) · [Browser tools](../images/screens/browser/README.md) · [Scan a room](../product/SCAN_A_ROOM.md) · [Camera, voice and save checks](../testing/SCAN_CONTROLS.md)
+
+## First scan
+
+Start in **Places** if you have several spaces. Open the Place you want or choose **New place**. A Place holds rooms and their visits. For a second walk through the same kitchen, keep the same Place.
+
+| 01 · Welcome | 02 · Walk and photo choices | 03 · Empty Home |
+| --- | --- | --- |
+| [![Start a first room scan](mobile/01-welcome.png)](mobile/01-welcome.png) | [![First walk instructions with the server photo choice](mobile/02-your-first-room.png)](mobile/02-your-first-room.png) | [![Home before the first walk](mobile/03-home-empty.png)](mobile/03-home-empty.png) |
+| **04 · Rooms awaiting alignment** | **05 · Switch Places** | **06 · Name a Place** |
+| [![Two rooms still to line up](mobile/04-home.png)](mobile/04-home.png) | [![Places with List and Map controls](mobile/05-your-places.png)](mobile/05-your-places.png) | [![New place sheet and Save place](mobile/06-new-place.png)](mobile/06-new-place.png) |
+
+Choose **Scan a room**. Follow the floor prompt, move slowly, then open **Things** to check a sighting. **More** includes the photo controls. The back action asks before leaving a walk.
+
+| 07 · Begin moving | 08 · Check labels | 09 · Review Things |
+| --- | --- | --- |
+| [![Camera guidance at the start](mobile/07-camera-first-seconds.png)](mobile/07-camera-first-seconds.png) | [![Desk and monitor tags over scripted camera input](mobile/08-camera-walking.png)](mobile/08-camera-walking.png) | [![Things found on the walk](mobile/09-things.png)](mobile/09-things.png) |
+| **10 · Walk options** | **11 · Leave or keep scanning** | **22 · Choose a model in Ask** |
+| [![More options during a walk](mobile/10-more.png)](mobile/10-more.png) | [![Confirmation before leaving the walk](mobile/11-leave-this-scan.png)](mobile/11-leave-this-scan.png) | [![Ask Companion with AI model choices expanded](mobile/22-live-model.png)](mobile/22-live-model.png) |
+
+## Phone and tablet
+
+The same example Home has 25 marked things and one without a position. Tap a marker for its name. Open **Things** to find items by room, including the item without a marker. Use the arrow beside **Scan a room** for more ways to scan.
+
+| Compare | Plan | Pick the sofa | More ways to scan |
 | --- | --- | --- | --- |
-| [![Walk](mobile/08-camera-walking.png)](mobile/08-camera-walking.png) | [![Things](mobile/09-things.png)](mobile/09-things.png) | [![Finish](mobile/12-finish.png)](mobile/12-finish.png) | [![Local save](mobile/14-saved-on-this-phone.png)](mobile/14-saved-on-this-phone.png) |
+| Phone | [![Phone Home plan](mobile/glance.png)](mobile/glance.png) | [![Sofa selected on phone](mobile/glance-picked.png)](mobile/glance-picked.png) | [![Phone scan choices](mobile/glance-ways.png)](mobile/glance-ways.png) |
+| Tablet | [![Tablet Home plan](tablet/glance.png)](tablet/glance.png) | [![Sofa selected on tablet](tablet/glance-picked.png)](tablet/glance-picked.png) | [![Tablet scan choices](tablet/glance-ways.png)](tablet/glance-ways.png) |
 
-Use Node 26 and Playwright Chromium. From the repository root, start the [isolated capture runner](../../tests/support/refresh-gallery.ts).
+| Compare | Things by room | Places before selection | Ask AI about Home |
+| --- | --- | --- | --- |
+| Phone | [![Things on phone](mobile/glance-things.png)](mobile/glance-things.png) | [![Choose a Place on phone](mobile/glance-places.png)](mobile/glance-places.png) | [![Ask AI on phone](mobile/glance-ask.png)](mobile/glance-ask.png) |
+| Tablet | [![Things on tablet](tablet/glance-things.png)](tablet/glance-things.png) | [![Choose a Place on tablet](tablet/glance-places.png)](tablet/glance-places.png) | [![Ask AI on tablet](tablet/glance-ask.png)](tablet/glance-ask.png) |
 
-```bash
-npm run docs:screens
-```
+The [Home checks](../../tests/mock-footprint-home.spec.ts) exercise both widths. They check that the action bar stays on one row, that each button is at least 44 × 44 CSS pixels and that **Ask AI** opens on the selected Place. These views use 390 × 844 and 1024 × 1366 CSS pixels.
 
-The [mobile spec](../../tests/mock-ui-mobile.spec.ts) writes `mobile/`, including `measurements.json`. The [desktop spec](../../tests/mock-ui-desktop.spec.ts) writes `desktop/`. Ordinary Playwright runs write to test output. Set `SCAN_SCREENSHOT_DIR` to collect these two specs in a scratch directory.
+## Save and recover
 
-## What produced these
+On **Finish**, check both the room name and the destination. The tablet check enters **Study**, rotates the viewport and saves. The room page must reopen under the same name.
 
-The phone screens use the scripted 8th Wall mock (`?mock=xr8`). Its coloured blocks stand in for camera input. The [older phone app captures](../../README.md#phone-apps) came from simulators and emulators.
+| Tablet · New place | Tablet · Finish in portrait | Tablet · Finish in landscape |
+| --- | --- | --- |
+| [![Tablet form with Studio entered](tablet/01-new-place.png)](tablet/01-new-place.png) | [![Study and Save room on a portrait tablet](tablet/02-finish.png)](tablet/02-finish.png) | [![Study and Save room survive rotation](tablet/03-finish-landscape.png)](tablet/03-finish-landscape.png) |
 
-`mock-ui-mobile` makes up what the app would read from a Scan server: a home with two rooms and their things, the
-AI's answers, what `/upload-scan` says and which video stages the server has. So a picture never shows a scan that
-another spec left on the server. Everything drawn is the app's own.
+| 12 · Name and destination | 13 · Server accepted | 14 · Local copy | 15 · Server refused |
+| --- | --- | --- | --- |
+| [![Office ready to save](mobile/12-finish.png)](mobile/12-finish.png) | [![Office saved on its room page](mobile/13-saved.png)](mobile/13-saved.png) | [![Saved on this phone during an outage](mobile/14-saved-on-this-phone.png)](mobile/14-saved-on-this-phone.png) | [![Server refusal with Try again and Scans on this phone](mobile/15-server-refused.png)](mobile/15-server-refused.png) |
 
-## mobile/: 393×852 at 2× (iPhone 15 metrics), unless noted
+A save confirms where the walk went. Check the room page for missing floor coverage before relying on a plan. If the phone kept the only copy, use **Scans on this phone** to retry on the original server. [How to check a save](../product/SCAN_A_ROOM.md#check-the-save)
 
-They are in the order a person meets them. The screens' words and states are tested in the `mock-footprint-*` specs.
-
-| Open | Screen |
-| --- | --- |
-| [01](mobile/01-welcome.png) | The first run, in the app |
-| [02](mobile/02-your-first-room.png) | The first run's second page: how to walk a room and whether to send photos for 3D |
-| [03](mobile/03-home-empty.png) | Home before anything has been scanned |
-| [04](mobile/04-home.png) | Home with two rooms, their things and the ways to scan |
-| [05](mobile/05-your-places.png) | Your places |
-| [06](mobile/06-new-place.png) | New place |
-| [07](mobile/07-camera-first-seconds.png) | The camera as a walk starts |
-| [08](mobile/08-camera-walking.png) | The camera with things found and labelled |
-| [09](mobile/09-things.png) | Things, opened during the walk |
-| [10](mobile/10-more.png) | More, opened during the walk |
-| [11](mobile/11-leave-this-scan.png) | Back during a walk asks first |
-| [12](mobile/12-finish.png) | Finish: what the walk found, the room's name and where it saves |
-| [13](mobile/13-saved.png) | The Room page a save opens, with its toast |
-| [14](mobile/14-saved-on-this-phone.png) | Finish with no connection |
-| [15](mobile/15-server-refused.png) | Finish when the server refuses the scan |
-| [16](mobile/16-room-page.png) | A room opened from Home |
-| [17](mobile/17-video.png) | Scan from a video, with a video chosen |
-| [18](mobile/18-settings.png) | Settings |
-| [19](mobile/19-motion-off.png) | Safari was refused motion, so the walk can't start |
-| [20](mobile/20-new-place-small.png) | New place at **375×667** (iPhone SE metrics) |
-| [21](mobile/21-new-place-keyboard.png) | The same sheet at **375×340**, a simulated keyboard. See below |
-| [Measurements](mobile/measurements.json) | Where New place and its button end at each of the three sizes |
-
-## desktop/: the editor at 1440×900
-
-The [desktop spec](../../tests/mock-ui-desktop.spec.ts) opens generated test scans in the default world. **Unassigned** means the scans have no room assignment. The street map shows the empty state without a basemap. For a named room and its contents, see [the sample Home](../images/screens/current/editor.png).
-
-[![Editor with a generated room and the layer menu open](desktop/06-show.png)](desktop/06-show.png)
-
-| Open | Screen |
-| --- | --- |
-| [01](desktop/01-editor-overview.png) | Editor overview with unassigned scans and the Rooms panel |
-| [02](desktop/02-room-scans.png) | Unassigned scans and their review prompts |
-| [03](desktop/03-place-settings.png) | Place settings |
-| [04](desktop/04-scan.png) | A scan and what can be made from it |
-| [05](desktop/05-splat-toolbox.png) | The photo-real 3D tools, under Advanced on a scan |
-| [06](desktop/06-show.png) | Show: what the view draws |
-| [07](desktop/07-plan.png) | Plan: from straight above |
-| [08](desktop/08-measure.png) | Measure, with the strip that says what to do next |
-| [09](desktop/09-street-map.png) | Street map with no basemap configured |
+| 16 · Reopen a room | 17 · Review a video | 18 · Check the server | 19 · Motion denied |
+| --- | --- | --- | --- |
+| [![Saved Living room and its tags](mobile/16-room-page.png)](mobile/16-room-page.png) | [![Video selected before sending](mobile/17-video.png)](mobile/17-video.png) | [![Settings with server and photo options](mobile/18-settings.png)](mobile/18-settings.png) | [![Simulated motion permission refusal](mobile/19-motion-off.png)](mobile/19-motion-off.png) |
 
 ## Does New place fit a small phone?
 
-Someone reported that the old form, Create New Place Project, didn't and it ended 23 px past the bottom once a
-keyboard was up. New place (wave 29, ticket 0004) fits all three, from `measurements.json`:
+**Save place** stays 12 CSS pixels above the bottom of each test viewport. The shorter sheet lets the form scroll above the button. Chromium simulated the keyboard by reducing the viewport height. The on-screen keyboard and system insets still need [device checks](../testing/SCAN_CONTROLS.md).
 
-| Viewport | Sheet height | Save place ends at | Below the fold? |
-| --- | --- | --- | --- |
-| 393×852 (iPhone 15) | 375 px | 840 px | no |
-| 375×667 (iPhone SE) | 375 px | 655 px | no |
-| 375×340 (keyboard simulated) | 204 px | 328 px | no, the form scrolls above the button |
+| 06 · Standard | 20 · Small | 21 · Keyboard simulated |
+| --- | --- | --- |
+| [![New place at 393 by 852](mobile/06-new-place.png)](mobile/06-new-place.png) | [![New place at 375 by 667](mobile/20-new-place-small.png)](mobile/20-new-place-small.png) | [![Save place visible at 375 by 340](mobile/21-new-place-keyboard.png)](mobile/21-new-place-keyboard.png) |
 
-iOS Safari leaves roughly 340 px on an SE with its keyboard up. Headless Chromium has no keyboard, so the height is
-set directly. No one has checked this on an iPhone.
+| Viewport | Sheet height | Save place bottom |
+| --- | --- | --- |
+| 393 × 852 | 375 px | 840 px |
+| 375 × 667 | 375 px | 655 px |
+| 375 × 340 | 204 px | 328 px |
+
+[Measurements](mobile/measurements.json) · [Tablet dialog checks](../../tests/mock-tablet-dialogs.spec.ts)
+
+## Desktop editor
+
+Open a Place in the editor to check the scans, review a model or measure. The generated scans here appear under **Unassigned** because they have no room assignment. [Open a named room and inspect evidence](../images/screens/current/README.md#ask-find-and-verify).
+
+| 01 · Overview | 02 · Room scans | 03 · Place settings |
+| --- | --- | --- |
+| [![Rooms beside the generated 3D scene](desktop/01-editor-overview.png)](desktop/01-editor-overview.png) | [![Unassigned scans and review prompts](desktop/02-room-scans.png)](desktop/02-room-scans.png) | [![Selected Place settings](desktop/03-place-settings.png)](desktop/03-place-settings.png) |
+| **04 · Scan details** | **05 · Advanced 3D tools** | **06 · Show layers** |
+| [![Review and processing options for a scan](desktop/04-scan.png)](desktop/04-scan.png) | [![Advanced splat tools](desktop/05-splat-toolbox.png)](desktop/05-splat-toolbox.png) | [![Layer switches under Show](desktop/06-show.png)](desktop/06-show.png) |
+| **07 · Plan** | **08 · Measure** | **09 · Offline pin, no basemap** |
+| [![Top-down plan](desktop/07-plan.png)](desktop/07-plan.png) | [![Measure strip prompts for the next point](desktop/08-measure.png)](desktop/08-measure.png) | [![Street map drawer with a pin on a blank field because tiles are disabled](desktop/09-street-map.png)](desktop/09-street-map.png) |
+
+## What produced these
+
+Use Node 26 at the repository root. The [capture runner](../../tests/support/refresh-gallery.ts) starts a temporary server and local web app, seeds generated rooms and stages the full set before copying into the gallery, [screen tour](../images/screens/current/README.md) and [scan controls](../product/SCAN_A_ROOM.md).
+
+```bash
+npm ci
+npx playwright install chromium
+npm run docs:screens
+```
+
+- The [phone and tablet tests](../../tests/mock-ui-mobile.spec.ts) script camera input, motion access, model choices and upload responses. Numbered phone views use 393 × 852 CSS pixels at 2× unless marked. Tablet Finish uses 1024 × 1366 and 1366 × 1024.
+- The [desktop test](../../tests/mock-ui-desktop.spec.ts) opens the web editor at 1440 × 900. The runner sets `MAP_TILE_SOURCE=none` so no tile provider receives location requests.
+- Ordinary Playwright runs keep images under test output. Set `SCAN_SCREENSHOT_DIR` to a scratch directory for the numbered tests or `SHOTS` for Home comparisons. The full runner keeps its own staging directory. Review the captures before committing.

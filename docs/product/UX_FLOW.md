@@ -9,7 +9,13 @@ Use the [current controls](UI_MANUAL.md#current-controls) and [screen tour](../i
 3. **Check the result.** Finish, confirm the destination, then look for the saved room or a local copy awaiting retry. [Finish](../../tests/mock-footprint-finish.spec.ts) One finger turns the 3D preview and the map, while the scan saves too. **Turn** does it without a drag. [Turning](../../tests/mock-finish-turn.spec.ts)
 4. **Open the editor.** Select a room and ask about a specific thing. Check the cited evidence and match before making an edit. [Saved scenes](../../tests/mock-scene-companion.spec.ts)
 
-On a tablet a pop-up is a card in the middle of the screen, and a page keeps to one column. On a phone a pop-up stays at the foot of the screen. [Tablets](../../tests/mock-tablet-dialogs.spec.ts)
+| Phone · Choose a room | Tablet · Check a thing | Landscape tablet · Finish | Desktop · Review |
+| --- | --- | --- | --- |
+| [![Home with a plan and room list](../ui-flow/mobile/glance.png)](../ui-flow/mobile/glance.png) | [![Sofa selected on Home](../ui-flow/tablet/glance-picked.png)](../ui-flow/tablet/glance-picked.png) | [![Named room ready to save after rotation](../ui-flow/tablet/03-finish-landscape.png)](../ui-flow/tablet/03-finish-landscape.png) | [![Editor layers and generated scene](../ui-flow/desktop/06-show.png)](../ui-flow/desktop/06-show.png) |
+
+On Home, compare **Rooms**, **Things**, **More ways to scan** and **Ask AI** in the [paired phone and tablet views](../ui-flow/README.md#phone-and-tablet). A phone form opens at the bottom. The tablet form centres on the available area. Check that the draft survives rotation and that the save action stays visible. [Tablet dialogs](../../tests/mock-tablet-dialogs.spec.ts) · [Save and recovery](../ui-flow/README.md#save-and-recover)
+
+The [device gallery](../images/screens/devices/README.md) identifies browser emulation and installed apps. For Quest and immersive browsers, follow [the headset controls](SCAN_A_ROOM.md#quest). For pairing and camera permission screens, see [browser tools](../images/screens/browser/README.md).
 
 If a count will guide a decision, [compare live sightings](../operations/SCENE_COMPANION.md#compare-live-counts) and inspect the flagged matches. For saved walks, [check photos](../testing/ASK_SPATIAL_REHEARSAL.md#verify-an-answer-and-edit-the-saved-scene) before acting on a label. An external reader can [practice a handoff](../operations/AGENT_MCP.md#rehearse-an-inventory-handoff) without changing the Place. [Practice tests](../../tests/unit/server/agent_mcp_server.test.ts)
 

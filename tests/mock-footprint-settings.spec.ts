@@ -463,6 +463,8 @@ interface PlaceServer {
   hasScans: boolean
 }
 
+const placeVersion = Date.parse('2026-12-05T10:00:00Z')
+
 /**
  * The Scan server of the Settings tests with two places: Home, a home with four rooms, 44 things, two marks left in the
  * Kitchen and one alignment check to look at, then Workshop. It takes a whole-place PUT and deletes scans and places.
@@ -489,10 +491,13 @@ async function placeServer(page: Page): Promise<PlaceServer> {
           anchorBearingDeg: 0,
           frameId: 'frame-1',
         },
-        createdAt: 1,
-        updatedAt: 5,
+        createdAt: Date.parse('2026-12-01T10:00:00Z'),
+        updatedAt: placeVersion,
       },
-      { projectId: 'workshop', name: 'Workshop', placeKind: 'workshop', floors: [], areas: [], createdAt: 2, updatedAt: 2 },
+      {
+        projectId: 'workshop', name: 'Workshop', placeKind: 'workshop', floors: [], areas: [],
+        createdAt: Date.parse('2026-12-02T10:00:00Z'), updatedAt: Date.parse('2026-12-02T10:00:00Z'),
+      },
     ],
     puts: [],
     deletes: [],
@@ -535,7 +540,7 @@ async function placeServer(page: Page): Promise<PlaceServer> {
       const body = request.postDataJSON() as Record<string, unknown>
       state.puts.push(body)
       const { expectedUpdatedAt: _version, ...stored } = body
-      const saved = { ...stored, updatedAt: 6 }
+      const saved = { ...stored, updatedAt: placeVersion + state.puts.length }
       state.places = state.places.map((place) => (place.projectId === id ? saved : place))
       return route.fulfill({ json: saved })
     }
@@ -815,7 +820,7 @@ test.describe('A place\'s Details', () => {
     await sheet.getByRole('button', { name: 'Save' }).click()
     await expect(sheet).toHaveCount(0)
     expect(state.puts).toHaveLength(1)
-    expect(state.puts[0]).toMatchObject({ projectId: 'home', name: 'Cottage', placeKind: 'home', expectedUpdatedAt: 5 })
+    expect(state.puts[0]).toMatchObject({ projectId: 'home', name: 'Cottage', placeKind: 'home', expectedUpdatedAt: placeVersion })
     expect(state.puts[0]).not.toHaveProperty('access')
     await expect(placeRow(page, 'Name').locator('.fp-row-value')).toHaveText('Cottage')
     await showRooms(page)
@@ -853,7 +858,7 @@ test.describe('A place\'s Details', () => {
     await sheet.getByRole('button', { name: 'Rental' }).click()
     await sheet.getByRole('button', { name: 'Save' }).click()
     await expect(sheet).toHaveCount(0)
-    expect(state.puts[0]).toMatchObject({ projectId: 'home', name: 'Home', placeKind: 'rental', expectedUpdatedAt: 5 })
+    expect(state.puts[0]).toMatchObject({ projectId: 'home', name: 'Home', placeKind: 'rental', expectedUpdatedAt: placeVersion })
     await expect(placeRow(page, 'Type').locator('.fp-row-value')).toHaveText('Rental')
   })
 

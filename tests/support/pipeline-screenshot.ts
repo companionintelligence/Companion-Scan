@@ -4,7 +4,7 @@ import { join } from 'node:path'
 /**
  * Keep ordinary captures in Playwright's per-test output, including when --output is set.
  * Set SCAN_SCREENSHOT_DIR=docs/pipelines to refresh the referenced images deliberately,
- * or SCAN_SCREENSHOT_DIR=docs/ui-flow for the desktop and mobile galleries.
+ * or SCAN_SCREENSHOT_DIR=docs/ui-flow for the desktop, phone and tablet galleries.
  * Use a scratch directory to review the same tree before updating the docs.
  */
 function outputPath(filename: string, ...folders: string[]): string {
@@ -12,7 +12,7 @@ function outputPath(filename: string, ...folders: string[]): string {
   return root ? join(root, ...folders, filename) : test.info().outputPath(filename)
 }
 
-export function uiFlowPath(platform: 'desktop' | 'mobile', filename: string): string {
+export function uiFlowPath(platform: 'desktop' | 'mobile' | 'tablet', filename: string): string {
   return outputPath(filename, platform)
 }
 

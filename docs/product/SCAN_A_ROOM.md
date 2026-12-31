@@ -2,7 +2,7 @@
 
 Try one room first. Pick a floor corner and a second, easy-to-find spot about two metres away. If you use a second device, use those spots in the same order. The first gives the scans a common starting point and the second sets the direction.
 
-[Phone](#phone) · [Quest](#quest) · [Browser](#browser) · [Check the save](#check-the-save) · [Compare walks](#compare-walks)
+[Phone](#phone) · [Tablet](#tablet) · [Quest](#quest) · [Browser](#browser) · [Check the save](#check-the-save) · [Compare walks](#compare-walks)
 
 The pictures show test scenes and example data from the [display checks](../testing/SCAN_CONTROLS.md). A fixture can show where to tap. It cannot tell you how well the camera tracks or recognises objects.
 
@@ -20,11 +20,11 @@ The pictures show test scenes and example data from the [display checks](../test
 
 <table>
   <tr>
-    <td width="35%" valign="top"><img src="../images/screens/scan-controls/phone.png" width="270" alt="Phone camera above the guidance, with a floor arrow, a coverage map at left and scan controls at right"></td>
+    <td width="35%" valign="top"><img src="../images/screens/scan-controls/phone.png" width="270" alt="Simulated room on a phone with floor guidance, Your path so far, shutter, Things and Finish"></td>
     <td valign="top">
       <p><strong>Start with the floor.</strong> Start a room walk and move the phone slowly from side to side. For reconstruction, check <strong>More → Photos for 3D</strong> and review where the images will go before enabling it.</p>
       <p><strong>Set the direction.</strong> Where <strong>Sync point</strong> is available, aim the ring at your first spot. Tap when the ring is ready. Aim at the second spot at least 60 cm away, then tap again. Look for <strong>Sync point set</strong>. If you see <strong>Floor changed</strong>, redo the first point on the new floor.</p>
-      <p><strong>Read the map.</strong> In portrait the suggestion sits below the picture. Screen readers can announce elapsed time. The map at left shows the path, scale and available surface counts. Tap to enlarge. Here, <strong>Ceiling 0</strong> is a cue to tilt up and pause. <strong>Your path so far</strong> means the map shows your path but the scanner has no surface counts.</p>
+      <p><strong>Read the map.</strong> Here the guidance sits over the test scene. On a <a href="../images/screens/current/camera.png">shorter native preview</a> it fits below the picture. Tap the map at left to enlarge it. <strong>Your path so far</strong> shows the route when no surface counts are available. In the <a href="../images/screens/current/coverage.png">floor map example</a>, <strong>Ceiling 0</strong> is a cue to tilt up and pause. Screen readers can announce elapsed time.</p>
       <p><strong>Check a label.</strong> Open <strong>Things</strong> to review suggestions. The shutter appears for manual photos. In <a href="../images/screens/current/landscape.png">landscape</a>, look for the controls to the right of the camera.</p>
     </td>
   </tr>
@@ -35,6 +35,16 @@ The pictures show test scenes and example data from the [display checks](../test
 **Check a count.** Keep Ask open after a connected inventory answer. Take a second angle and [compare the views](../operations/SCENE_COMPANION.md#compare-live-counts). Check flagged tags and possible duplicates yourself. If tracking drops, first ask a new question. [Comparison and tracking tests](../../tests/mock-rescan-guide.spec.ts)
 
 [Camera and floor guide tests](../../tests/mock-native-ar.spec.ts) · [Shutter and guidance](../../tests/mock-footprint-camera.spec.ts) · [Walk options](../../tests/mock-footprint-walk.spec.ts)
+
+## Tablet
+
+Choose a Place and open **Rooms**. Tap a marker to identify an object or open **Things** for the list by room. To scan from a video or join a shared room, use the arrow beside **Scan a room**. On **Finish**, check the room name before rotating. Confirm the name stayed in place, then choose **Save room**. [Phone and tablet checks](../ui-flow/README.md#phone-and-tablet) · [Tablet resize and save test](../../tests/mock-ui-mobile.spec.ts)
+
+| Choose a capture method | Check the name | Rotate and save |
+| --- | --- | --- |
+| [![Tablet Home with More ways to scan expanded](../ui-flow/tablet/glance-ways.png)](../ui-flow/tablet/glance-ways.png) | [![Study on the portrait Finish card](../ui-flow/tablet/02-finish.png)](../ui-flow/tablet/02-finish.png) | [![Study remains in the name field after rotation](../ui-flow/tablet/03-finish-landscape.png)](../ui-flow/tablet/03-finish-landscape.png) |
+
+For other layouts, see the [Android emulator and WebKit examples](../images/screens/devices/README.md).
 
 ## Quest
 
@@ -70,7 +80,7 @@ Sign in to Scan, then open **Ask Companion → AI model**. Leave **Server defaul
 
 | Where you are | How to choose | What to check |
 | --- | --- | --- |
-| Phone or web scanner | Open Ask during the walk. Expand **AI model**. | The choice belongs to the conversation. [Mobile checks](../../tests/mock-ui-mobile.spec.ts) |
+| Phone or web scanner | Open Ask during the walk. Expand **AI model**. | The choice belongs to the conversation. [Model list](../ui-flow/mobile/22-live-model.png) · [Mobile checks](../../tests/mock-ui-mobile.spec.ts) |
 | Immersive browser | Open the model list in Ask. Pick a model, then review your question. | Choosing a model sends no question. [WebXR checks](../../tests/mock-webxr-conversation.spec.ts) |
 | Native Quest | Open **Settings → AI model** or **Ask → AI model**. | The hand switch and the anchor are in the top bar. [Quest controls](../../meta/README.md) |
 | XREAL Home Space | Open **Settings → AI model → Choose**. | Use the photo review screen for questions. [Native panel guide](../../android-xr/scanner/README.md) |
@@ -89,6 +99,12 @@ Walk past the same features from several angles. Include the floor, adjoining wa
 | **Stop & save** on Quest | Press the same left square or **B**. Wait for the save. For a joined, marked walk, check **Place confirmed**, **room planes saved** and **Sync point saved** separately. |
 | The phone kept a refused upload locally | Check **Scans on this phone** and retry against the original server. If local storage is full and the walk stays open, keep the app open while you restore connectivity. |
 
+| Server accepted | Offline | Upload refused |
+| --- | --- | --- |
+| [![Office saved with a floor warning](../ui-flow/mobile/13-saved.png)](../ui-flow/mobile/13-saved.png) | [![Saved on this phone](../ui-flow/mobile/14-saved-on-this-phone.png)](../ui-flow/mobile/14-saved-on-this-phone.png) | [![Retry or open Scans on this phone](../ui-flow/mobile/15-server-refused.png)](../ui-flow/mobile/15-server-refused.png) |
+
+The **Office saved** example still has a floor warning. Before relying on a plan, check coverage even when the server accepted the walk. [Save and recovery examples](../ui-flow/README.md#save-and-recover)
+
 [Phone save states](../../tests/unit/node/footprint_finish.test.ts) · [Retry and local storage](../../tests/mock-native-ar.spec.ts) · [Quest confirmation checks](../targets/meta-quest.md#join-a-room-from-your-phone)
 
 ## Find a photo in a saved walk
@@ -100,6 +116,8 @@ A result needs two different photos with clear tags in one uninterrupted trackin
 [Photo evidence rules](../../tests/unit/node/walk_evidence.test.ts) · [Source checks, scrubbing and access changes](../../tests/mock-walk-evidence.spec.ts)
 
 ## Compare walks
+
+For a [What if design in your physical room](../memory-guides.md#what-if-in-the-physical-room), open the visits from Memory and use **Set floor points** in Scan to mark three permanent features. The two spots used for scan direction serve a different purpose. [Placement checks](../../tests/mock-guide-design-anchors.spec.ts)
 
 Open **Capture status** at `/capture/console` on the signed-in server. Check the mark, direction and floor plan for each walk. A photo count alone cannot establish alignment.
 

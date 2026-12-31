@@ -52,7 +52,7 @@ function place(projectId: string, name: string, rooms: [string, string][]): Plac
 /** `x` and `z` are where the middle of the scan's room stands in the place, in metres. */
 function scan(scanId: string, areaId: string | null, capturedAt: string, calibrationStatus = 'verified', x = 0, z = 0) {
   const matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, z, 1]
-  return { scanId, filename: `${scanId}.glb`, areaId, capturedAt, calibrationStatus, localToWorld: matrix, calibratedLocalToWorld: matrix }
+  return { scanId, filename: `${scanId}.glb`, areaId, capturedAt, status: 'ready', layerIndex: [], calibrationStatus, localToWorld: matrix, calibratedLocalToWorld: matrix }
 }
 
 const things = (areaId: string, n: number) => Array.from({ length: n }, (_, i) => ({ thingId: `${areaId}-${i}`, areaId }))
@@ -60,6 +60,9 @@ const things = (areaId: string, n: number) => Array.from({ length: n }, (_, i) =
 /** Home, as A07 draws it: four rooms, 44 things, the kitchen building, the bedroom not lined up. */
 const HOME = place('home', 'Home', [['living', 'Living room'], ['kitchen', 'Kitchen'], ['hall', 'Hall'], ['bedroom', 'Bedroom']])
 const HOME_WORLD = {
+  projectId: 'home',
+  shareSlug: 'project-home',
+  thingObservations: [],
   scans: [
     scan('s-living', 'living', at(0), 'verified', 2.5, 2),
     scan('s-kitchen', 'kitchen', at(1), 'verified', 6.9, 1.5),
@@ -679,6 +682,8 @@ for (const [size, viewport] of [['phone', { width: 390, height: 844 }], ['tablet
     await page.locator('#home-edit').click()
     await page.waitForURL(/project=home$/)
     await expect(page.locator('body.room-view-body')).toHaveCount(0)
+    // The route changes before the editor has read the Place. A broken world can still have the right URL.
+    await expect(page.locator('.scan-item[data-scan-id="s-kitchen"]')).toBeAttached({ timeout: 30_000 })
   })
 
   test('Things is a list on Home, and with no place chosen the places are, as a list or a map', async ({ page }) => {

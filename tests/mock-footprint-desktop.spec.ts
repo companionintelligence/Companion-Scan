@@ -29,6 +29,7 @@ test('desktop walk keeps actions together and restores focus after reviewing the
     expect(Math.abs(left.y + left.height / 2 - right.y - right.height / 2)).toBeLessThan(1)
   }
 
+  await page.screenshot({ path: test.info().outputPath('desktop-walk.png'), animations: 'disabled' })
   for (const [trigger, selector] of [[map, '.fp-cam-map'], [things, '.fp-things-sheet'], [more, '.fp-more-sheet']] as const) {
     await trigger.focus()
     await page.keyboard.press('Enter')
