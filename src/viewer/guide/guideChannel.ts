@@ -1,3 +1,4 @@
+import { readDesign, type DesignAPI, type DesignRequest } from './design.ts'
 // Adapted from Companion Avatar 3b4575e2. See docs/memory-guides.md.
 import type { Comparison } from './spatialVisits.ts'
 import type { Guide, Turn } from './guideDialogue.ts'
@@ -18,6 +19,7 @@ export interface DialogueState {
 export type Action = { action: 'read' } | { action: 'append'; version: number; turn: Turn }
 export interface Dialogue {
   guide: Guide
+  design?: DesignAPI
   room?: RoomAPI
   request: (action: Action) => Promise<DialogueState>
 }
@@ -26,7 +28,9 @@ function check(condition: unknown): asserts condition {
   if (!condition) throw new Error('Invalid private conversation')
 }
 function shape(item: unknown, keys: string): asserts item is Record<string, unknown> {
-  check(item && typeof item === 'object' && !Array.isArray(item) && Object.keys(item).sort().join(' ') === keys)
+  check(
+    item && typeof item === 'object' && !Array.isArray(item) && Object.keys(item).sort().join(' ') === keys,
+  )
 }
 function list(value: unknown, min: number, max: number): asserts value is unknown[] {
   check(
@@ -105,13 +109,15 @@ export function createDialogue(
   port: MessagePort,
   current: () => boolean,
   withRoom = false,
+  withDesign = false,
 ) {
-  shape(option, withRoom ? 'guide room' : 'guide')
+  shape(option, (withDesign ? 'design ' : '') + (withRoom ? 'guide room' : 'guide'))
+  check(!withDesign || option.design === true)
   check(!withRoom || option.room === true)
   const guide = option.guide
   check(isGuide(guide))
   const pending = new Map<string, { ok: (s: unknown) => void; fail: () => void }>()
-  function request<T>(action: Action | RoomRequest, parse: (s: unknown) => T): Promise<T> {
+  function request<T>(action: Action | RoomRequest | DesignRequest, parse: (s: unknown) => T): Promise<T> {
     return new Promise((resolve, reject) => {
       check(current() && pending.size < 4)
       const id = crypto.randomUUID()
@@ -147,6 +153,7 @@ export function createDialogue(
     api: {
       guide,
       request: (action: Action) => request(action, (s) => readDialogue(s, pair)),
+      ...(withDesign && { design: (action: DesignRequest) => request(action, readDesign) }),
       ...(withRoom && { room: (action: RoomRequest) => request(action, readRoom) }),
     },
     receive(data: Record<string, unknown>) {

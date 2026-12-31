@@ -22,6 +22,7 @@ type Host = {
   current(): boolean
   exit(): void
   selection?: VisitSelection
+  designAnswer?(guide: Guide, question: string): string | undefined
   localAnswer?(question: string): string
   focus?(): { record: Turn['record']; objectId: string | null }
   saved?(plans: Plans | undefined, last: Turn | undefined, ready: boolean): void
@@ -55,6 +56,9 @@ export function mountGuide(host: Host) {
   status.setAttribute('role', 'status')
   const note = el('div', 'sg-status')
   note.setAttribute('role', 'status')
+  const proposal = el('div', 'sg-design-reply')
+  proposal.hidden = true
+  proposal.setAttribute('aria-live', 'polite')
   const log = el('div', 'sg-log')
   log.setAttribute('role', 'log')
   log.setAttribute('aria-label', 'Conversation')
@@ -150,13 +154,14 @@ export function mountGuide(host: Host) {
   const notice = selection?.dialogue
     ? 'Save each final transcript and reply in Memory'
     : 'Add each final transcript and reply to this tab'
+  const consentLabel = labelled(notice, permit)
   setup.append(
     el(
       'p',
       '',
       'The mic reopens after each reply. Audio stays here. Use Dictate to check words before sending. Say “stop listening” or use Stop.',
     ),
-    labelled(notice, permit),
+    consentLabel,
     hint,
     models,
     start,
@@ -164,7 +169,7 @@ export function mountGuide(host: Host) {
   const sync = el('div', 'sg-row')
   sync.append(status, refresh)
   panel.classList.add('sg-panel')
-  panel.replaceChildren(head, choices, arRow, sync, log, form, tools, note, setup)
+  panel.replaceChildren(head, choices, arRow, sync, log, proposal, form, tools, note, setup)
   const radios = (Object.keys(names) as Guide[]).map((g) => {
     const b = button(names[g], () => {
       stop()
@@ -289,9 +294,30 @@ export function mountGuide(host: Host) {
     )
       return
     const name = /^(?:(?:hey|hi|hello)[, ]+)?(oscar|june|iris)\b/i.exec(question)?.[1].toLowerCase() as
-      | Guide
-      | undefined
+      Guide | undefined
     if (name && name !== guide) choose(name)
+    const design = host.designAnswer?.(guide, question)
+    if (design !== undefined) {
+      const turn: Turn = {
+        guide,
+        record: host.focus?.().record ?? 'a',
+        objectId: null,
+        id: crypto.randomUUID(),
+        question,
+        answer: design,
+      }
+      input.value = ''
+      proposal.replaceChildren(
+        el('strong', '', names[guide] + ' · What if'),
+        el('p', '', turn.answer),
+        button('Read design reply', () => {
+          choose(turn.guide)
+          void run('reading', turn)
+        }),
+      )
+      update()
+      return turn
+    }
     input.value = question
     const result = selection
       ? replyToGuide(selection.pair, guide, question, convo.state().turns, host.focus?.())
@@ -313,7 +339,7 @@ export function mountGuide(host: Host) {
     }
     if (mode !== 'chat' && start.disabled) {
       setup.hidden = false
-      say('Set up voice chat and confirm transcript sharing in the editor first.')
+      say('Set up voice chat and confirm your choice in the editor first.')
       return
     }
     void run('chat', undefined, mode === 'chat')
@@ -482,7 +508,26 @@ export function mountGuide(host: Host) {
           : 'Aim at the floor to place your guide. This does not align the scan.'
         : 'Real-world placement needs an AR-capable browser.'
     })
+  function clearDesignAnswer() {
+    if (proposal.querySelector('button')) stop()
+    proposal.replaceChildren(
+      el('p', 'sg-helper', 'Ask about a gap or compare options. Design replies stay in this tab.'),
+    )
+  }
   return {
+    clearDesignAnswer,
+    designing(on: boolean) {
+      stop()
+      input.value = ''
+      log.hidden = sync.hidden = on
+      // Permission for a local design question must never arm the saved conversation.
+      permit.checked = false
+      consentLabel.replaceChildren(permit, on ? 'Keep design questions and replies in this tab' : notice)
+      proposal.hidden = !on
+      clearDesignAnswer()
+      input.placeholder = on ? 'Ask about your layout' : 'Ask about this room'
+      update()
+    },
     frame,
     immersive: () => !!session,
     capture: enterAR,
