@@ -2,6 +2,7 @@ package com.companionintelligence.local;
 
 import android.app.ActivityManager;
 import android.content.Context;
+import android.net.ConnectivityManager;
 import android.os.Build;
 import android.os.PowerManager;
 
@@ -19,11 +20,13 @@ public final class LocalNames {
     private static final String HASH = "3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415";
     private static final String URL_BASE = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/c6a1202a829ddd234650c1adaebfa7215c935c8b/gemma-4-E2B-it.litertlm";
     private final Context context;
-    private final File model, cache;
+    private final File model, part, cache;
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
     private final AtomicBoolean busy = new AtomicBoolean();
     private volatile boolean cancel;
     private volatile String progress;
+    /** Download was pressed on a connection that may cost money. The next press downloads. */
+    private volatile boolean asked;
     private ScheduledFuture<?> unload;
     private Gemma engine;
     private static LocalNames instance;
@@ -34,23 +37,36 @@ public final class LocalNames {
     private LocalNames(Context app) {
         context = app;
         model = new File(app.getNoBackupFilesDir(), "gemma-" + HASH + ".litertlm");
+        part = new File(model.getPath()+".part");
         cache = new File(app.getCacheDir(), "scan-local-names");
+        // The app can end during a download and leave up to 2.48 GB. No download of this process runs yet.
+        worker.execute(part::delete);
     }
     public boolean installed() { return model.length() == SIZE; }
+    /** False when Android does not say. The Quest app gives up the permission that this question needs. */
+    private boolean metered() {
+        try {
+            ConnectivityManager network = context.getSystemService(ConnectivityManager.class);
+            return network != null && network.isActiveNetworkMetered();
+        } catch (SecurityException refused) { return false; }
+    }
+    private boolean asking() { return asked && !busy.get() && !installed() && metered(); }
     public String status() {
+        if (asking()) return "You may pay for data on this connection. The download is 2.48 GB.";
         String value = progress;
         return value != null ? value : installed() ? "Ready" : "Optional · 2.48 GB";
     }
     public String action() {
-        return busy.get() ? "Cancel" : installed() ? "Remove" : "Download";
+        return busy.get() ? "Cancel" : installed() ? "Remove" : asking() ? "Download anyway" : "Download";
     }
     public synchronized void manage() {
+        if (!asked && !busy.get() && !installed() && metered()) { asked = true; return; }
+        asked = false;
         if (!busy.compareAndSet(false, true)) { cancel = true; progress = "Cancelling…"; return; }
         cancel = false;
         boolean remove = installed();
         progress = remove ? "Removing…" : "Downloading…";
         worker.execute(() -> {
-            File part = new File(model.getPath()+".part");
             try {
                 closeModel();
                 if (remove) {

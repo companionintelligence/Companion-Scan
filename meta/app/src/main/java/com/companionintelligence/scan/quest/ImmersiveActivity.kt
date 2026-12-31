@@ -56,6 +56,10 @@ import com.companionintelligence.scan.quest.upload.ServerAddress
 import com.companionintelligence.scan.quest.upload.Withdrawals
 import com.companionintelligence.scan.quest.vision.NanoDet
 import com.companionintelligence.scan.quest.vision.OnnxVisionModel
+import com.companionintelligence.scan.quest.scene.LocalMap
+import com.companionintelligence.scan.quest.scene.SplitMaps
+import com.companionintelligence.scan.quest.scene.WalkEnd
+import com.companionintelligence.scan.quest.scene.WalkMap
 import com.companionintelligence.scan.quest.scene.RoomMapper
 import com.companionintelligence.scan.quest.scene.RoomPlane
 import com.companionintelligence.scan.quest.scene.SceneOverlay
@@ -392,6 +396,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private var questionRevision = 0L
     private val speech by lazy { SceneSpeech(this) }
     private val roomIo = Executors.newSingleThreadExecutor { r -> Thread(r, "room-export") }
+    private val localMapFolder get() = File(getExternalFilesDir(null) ?: filesDir, LocalMap.FOLDER)
+    /** How many maps [localMapFolder] holds, counted on [roomIo]. */
+    private var localMaps = 0
+    private val splitMaps = SplitMaps()
     private var pendingRoom: List<RoomPlane>? = null
     private val roomJoin = RoomJoin()
     private var joinDisplayedFor: SentAs? = null
@@ -438,6 +446,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         panelWrist = settings.panelWrist
         super.onCreate(savedInstanceState)
         signInIo.execute { PendingWalk.reap(File(noBackupFilesDir, "pending-walks")) }
+        roomIo.execute {
+            val count = LocalMap.count(localMapFolder)
+            main.post { localMaps = count }
+        }
         vision = OnnxVisionModel(File(filesDir, "models")) { assets.open("nanodet.onnx").use { it.readBytes() } }
         capture = CaptureController(poses, epochs, uploader, vision, qrReader::frame)
         camera = PassthroughCamera(this, capture)
@@ -730,7 +742,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             panel.show(ControlPanel.Page.MAIN)
         }
         if (::capture.isInitialized) {
-            if (capture.isCapturing || captureRoom != null) finishCapture()
+            if (capture.isCapturing || captureRoom != null) finishCapture(WalkEnd.PAUSED)
             camera.close()
         }
         overlay?.controllerLabels(null)
@@ -749,18 +761,18 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         pendingRoom = null
         roomQuestion = null
         roomJoin.clear()
-        roomIo.shutdown()
         com.companionintelligence.local.LocalNames.get(this).release()
         qrReader.stop()
         if (panel.shownPage == ControlPanel.Page.PAIR) pairing.cancel()
         pairingIo.shutdown()
         if (::capture.isInitialized) {
-            if (capture.isCapturing || captureRoom != null) finishCapture()
+            if (capture.isCapturing || captureRoom != null) finishCapture(WalkEnd.PAUSED)
             capture.shutdown()
             camera.shutdown()
             splats.shutdown()
             vision.close()
         }
+        roomIo.shutdown()
         settings.diagnostics?.close()
         uploader.close()
         signInIo.shutdownNow()
@@ -1318,6 +1330,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         if (approved != null) Log.i(TAG, "room: approved before capture")
         resetBoxes(epochs.current())
         sceneGeneration++
+        splitMaps.clear()
         resetShortcuts()
         Log.i(TAG, "capture: recording started")
         scanStartedMs = SystemClock.elapsedRealtime()
@@ -1347,7 +1360,12 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     // before publishing a pose from that origin. Never attach the old room to
     // a later segment or start another upload without reviewing the map again.
     private fun endMappedSegment() {
-        if (captureRoom == null || !::capture.isInitialized || !capture.isCapturing) return
+        if (!::capture.isInitialized || !capture.isCapturing) return
+        if (captureRoom == null) {
+            // This walk goes on. The new origin would drop everything found so far, so that part is saved first.
+            readMap()?.let { saveMap(it, WalkEnd.NEW_ORIGIN) }
+            return
+        }
         Log.i(TAG, "capture: tracking changed, ending mapped walk")
         settings.diagnostics?.report(QuestDiagnostics.Failure.TRACKING)
         interruptedByTracking = true
@@ -1365,15 +1383,58 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     override fun onStopCapture() {
         if (!capture.isCapturing) return
         Log.i(TAG, "capture: stop requested")
-        finishCapture(keepCounts = !interruptedByTracking)
+        finishCapture(if (interruptedByTracking) WalkEnd.TRACKING else WalkEnd.STOP)
         panel.show(ControlPanel.Page.MAIN)
         panel.render(snapshot())
     }
 
-    /** Send exactly the pre-approved payload once, on either Stop or loss of focus. */
-    private fun finishCapture(keepCounts: Boolean = false) {
-        val keepMap = keepCounts && activeMode.keepsMap && !interruptedByTracking
-        val suggestions = if (keepMap) identify.names.toMap() else emptyMap()
+    /** The map of this stretch of tracking. A pause can find the head and the room gone already, so neither is asked for again. */
+    private fun readMap(): WalkMap? = if (!capture.isCapturing || !activeMode.keepsMap) null else
+        capture.sceneGraph.found(epochs.current()).map(liveEditor(), identify.names, room.permitted())
+
+    /** Writes [map] if it holds anything, and says so on the panel either way, after [notice]. */
+    private fun saveMap(map: WalkMap, end: WalkEnd, notice: String? = null) {
+        val outcome = end.outcome(activeMode, map, splitMaps.any) ?: return
+        message = listOfNotNull(notice, outcome.text).joinToString(" ")
+        if (!outcome.save) return
+        splitMaps.writing(end)
+        val generation = sceneGeneration
+        val directory = localMapFolder
+        roomIo.execute {
+            var saved = false
+            val result = try {
+                val file = LocalMap.save(directory, map.boxes, map.names, map.planes, map.epoch)
+                saved = true
+                "Saved ${map.boxes.size} tags in ${LocalMap.FOLDER}/${file.name}"
+            } catch (_: Exception) { "Local map could not be saved. Check storage." }
+            val count = LocalMap.count(directory)
+            main.post {
+                localMaps = count
+                if (!isDestroyed && generation == sceneGeneration) {
+                    if (!splitMaps.written(end, saved, capture.isCapturing)) return@post
+                    message = listOfNotNull(notice, end.says(result)).joinToString(" ")
+                    panel.render(snapshot())
+                }
+            }
+        }
+    }
+
+    override fun onDeleteLocalMaps() {
+        splitMaps.clear()
+        val directory = localMapFolder
+        roomIo.execute {
+            val left = LocalMap.deleteAll(directory)
+            main.post {
+                localMaps = left
+                message = if (left == 0) "Local maps deleted." else "Not every local map could be deleted. Try again."
+            }
+        }
+    }
+
+    /** Send exactly the pre-approved payload once, however the walk ends. */
+    private fun finishCapture(end: WalkEnd) {
+        val deliberate = end == WalkEnd.STOP
+        val map = readMap()
         identify.reset()
         onClearCompanion()
         if (panel.shownPage == ControlPanel.Page.COMPANION || panel.shownPage == ControlPanel.Page.MODELS) {
@@ -1382,12 +1443,12 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         onCancelCompanion()
         // Capture the last tracked counts only for a deliberate Stop. Never let an
         // unavailable assistant or invalid sign-in interrupt saving the walk.
-        val owner = if (keepCounts) uploader.questionOwner() else null
+        val owner = if (deliberate) uploader.questionOwner() else null
         val session = if (owner != null) uploader.status().sessionId else null
         val grant = walkGrant
         walkGrant = null
         val origin = epochs.current()
-        val tracked = (owner != null || keepMap) && freshHead() != null
+        val tracked = owner != null && freshHead() != null
         val anchors = if (tracked) {
             val tags = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
                 ?.takeUnless { it.doorwayPreview }?.anchors.orEmpty()
@@ -1417,29 +1478,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         })
         // The upload receipt, never the act of queuing, confirms the save.
         message = save?.notice
-        if (keepMap) {
-            val mapped = anchors.filterNot { it.uncertain }
-            val planes = if (tracked && origin == epochs.current()) trackedPlanes().toList() else emptyList()
-            if (!tracked || origin != epochs.current() || (mapped.isEmpty() && planes.isEmpty())) {
-                message = listOfNotNull(message, "No local map saved. Move around objects or load a room first.").joinToString(" ")
-                return
-            }
-            val generation = sceneGeneration
-            val directory = File(getExternalFilesDir(null) ?: filesDir, "local-maps")
-            val notice = message
-            message = listOfNotNull(notice, "Saving local map…").joinToString(" ")
-            roomIo.execute {
-                val result = try {
-                    val file = com.companionintelligence.scan.quest.scene.LocalMap.save(directory, mapped, suggestions, planes, origin)
-                    "Saved ${mapped.size} tags in local-maps/${file.name}"
-                } catch (_: Exception) { "Local map could not be saved. Check storage." }
-                main.post {
-                    if (!isDestroyed && generation == sceneGeneration && !capture.isCapturing) {
-                        message = listOfNotNull(notice, result).joinToString(" ")
-                        panel.render(snapshot())
-                    }
-                }
-            }
+        if (map != null) {
+            saveMap(map, end, save?.notice)
+            // Where the outcome is shown, also for a wearer who comes back after a pause.
+            panel.show(ControlPanel.Page.MAIN)
         }
     }
 
@@ -2777,6 +2819,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         ).copy(
             scene = if (starts.reviewHidden && roomQuestion == null) ControlPanel.Scene(sessionId = sceneGeneration.toString())
                 else sceneForPanel(c.capturing, c.uploading, current),
+            localMaps = localMaps,
             models = if (canChooseFor(currentUser)) models.view else ModelOptions(),
             join = ControlPanel.Join(joinUser?.server, roomJoin.destination?.place,
                 roomJoin.destination?.sessionLabel, roomJoin.busy, roomJoin.error),

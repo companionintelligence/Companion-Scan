@@ -126,6 +126,9 @@ class SceneGraph {
     }
     private var parked: Parked? = null
 
+    // For a map of the walk only. The live scene never reads it back.
+    private val earlier = EarlierThings()
+
     // Aggregate diagnostics only. No rays, locations, images or object names leave this tracker.
     internal data class FitCounts(val surfaces: Int, val rejected: Int, val duplicates: Int,
         val mapChanges: Int = 0, val restored: Int = 0)
@@ -142,6 +145,7 @@ class SceneGraph {
     @Synchronized
     internal fun room(epoch: Int, planes: List<RoomPlane>, mesh: RoomMesh?, outsideEye: Vec3? = null) {
         if (generation == null) return
+        earlier.room(epoch, planes)
         if (parked?.epoch != epoch) parked = null
         val old = evidence
         if (old == null && planes.isEmpty()) {
@@ -171,6 +175,7 @@ class SceneGraph {
                     parked = Parked(epoch, old.footprint, last.timestampNs, old.mesh?.let { WeakReference(it) }, fixed, door)
                 }
             }
+            if (last != null) tracks.values.forEach { keepForMap(it, last.epoch) }
             tracks.clear()
             live = null
         }
@@ -196,6 +201,7 @@ class SceneGraph {
         duplicates = 0
         mapChanges = 0
         restored = 0
+        earlier.clear()
         tracks.clear()
         live = null
     }
@@ -210,6 +216,15 @@ class SceneGraph {
     /** Newest first. Only tagged frames are retained and only in this process. */
     @Synchronized
     fun history(): List<SceneSnapshot> = saved
+
+    /** Everything located since stage origin [epoch] began, also what the live scene no longer shows. */
+    @Synchronized
+    internal fun found(epoch: Int): FoundThings = earlier.found(epoch,
+        if (live?.epoch == epoch) tracks.values.mapNotNull { it.anchor?.takeIf { a -> a.estimated } } else emptyList(), nextId)
+
+    private fun keepForMap(track: Track, epoch: Int) {
+        track.anchor?.takeIf { it.estimated }?.let { earlier.leave(epoch, it, nextId) }
+    }
 
     @Synchronized
     fun snapshot(nowNs: Long): SceneSnapshot? {
@@ -287,6 +302,7 @@ class SceneGraph {
                     parked = null
                     // No proposal is carried across a mesh replacement or loss of consent.
                     if (held.sameMesh(geometry.mesh)) for (track in held.fixed) {
+                        earlier.back(track.node.id)
                         val checked = geometry.fit(track.anchor!!, track.origin, track.measured)
                             ?.takeIf { it.plausible() } ?: continue
                         tracks[track.node.id] = track.copy(anchor = checked)
@@ -294,7 +310,7 @@ class SceneGraph {
                     }
                 }
             }
-            val nodes = associate(observed, timestampNs, camera, geometry, samples)
+            val nodes = associate(observed, timestampNs, epoch, camera, geometry, samples)
             val frame = SceneSnapshot(timestampNs, epoch, head, camera, intrinsics, frozen(nodes))
             live = frame.copy(anchors = frozen(displayedAnchors()))
             val last = saved.firstOrNull()
@@ -321,7 +337,7 @@ class SceneGraph {
      * can be re-identified from another viewpoint, even after turning away and coming back.
      */
     private fun associate(
-        observed: List<SceneNode>, now: Long, camera: RigidPose, room: RoomEvidence?, samples: List<SurfaceSample>,
+        observed: List<SceneNode>, now: Long, epoch: Int, camera: RigidPose, room: RoomEvidence?, samples: List<SurfaceSample>,
     ): List<SceneNode> {
         val origin = camera.position
         tracks.values.removeAll {
@@ -413,7 +429,7 @@ class SceneGraph {
         if (tracks.size > MAX_ANCHORS) {
             val fixed = tracks.values.filter { it.anchor?.estimated == true }
             if (fixed.size > MAX_ANCHORS) fixed.sortedBy { it.time }
-                .take(fixed.size - MAX_ANCHORS).forEach { tracks.remove(it.node.id) }
+                .take(fixed.size - MAX_ANCHORS).forEach { tracks.remove(it.node.id); keepForMap(it, epoch) }
             val guides = tracks.values.filter { it.anchor?.estimated == false }
             if (guides.size > MAX_ANCHORS) guides.sortedBy { it.time }
                 .take(guides.size - MAX_ANCHORS).forEach { tracks.remove(it.node.id) }

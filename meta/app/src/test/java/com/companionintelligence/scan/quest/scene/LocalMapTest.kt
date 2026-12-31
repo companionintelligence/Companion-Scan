@@ -58,6 +58,21 @@ class LocalMapTest {
         assertEquals(55, seen)
     }
 
+    @Test fun deletingClearsEveryMapAndNothingElse() {
+        val directory = java.nio.file.Files.createTempDirectory("maps").toFile()
+        val folder = File(directory, LocalMap.FOLDER)
+        assertEquals(0, LocalMap.count(folder))
+        assertEquals(0, LocalMap.deleteAll(folder))
+        val tag = SceneAnchor(1L, "cup", .9f, true, Vec3(1.0, 2.0, 3.0), Quat.IDENTITY, Vec3(.1, .2, .1))
+        repeat(3) { LocalMap.save(folder, listOf(tag), emptyMap(), emptyList(), 0) }
+        File(folder, "unfinished.part").writeText("x")
+        val other = File(folder, "note.txt").apply { writeText("x") }
+        assertEquals(3, LocalMap.count(folder))
+        assertEquals(0, LocalMap.deleteAll(folder))
+        assertEquals(listOf(other), folder.listFiles()!!.toList())
+        directory.deleteRecursively()
+    }
+
     @Test fun routing() {
         assertFalse(WalkMode.LOCAL.uploads)
         assertTrue(WalkMode.LOCAL.keepsMap)

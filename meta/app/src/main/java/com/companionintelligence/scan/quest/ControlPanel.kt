@@ -144,6 +144,8 @@ class ControlPanel(
         fun onPauseForReview(paused: Boolean)
         fun onStopCapture()
         fun onWalkMode(mode: WalkMode) {}
+        /** Settings' Delete maps, pressed again to confirm. */
+        fun onDeleteLocalMaps() {}
         fun onRecordDatasetChanged(on: Boolean)
         fun onLoadSplat(input: String)
         fun onShowLocalSplat()
@@ -292,6 +294,8 @@ class ControlPanel(
         val stylusHand: Hand? = stylus.hand,
         /** The hand the MX Ink layer found the stylus in, out of its dock (MxInkFinding.found), or null: Settings says so. */
         val mxInkFound: Hand? = null,
+        /** How many local maps this headset keeps, for Settings. */
+        val localMaps: Int = 0,
         /** Current object names during capture, or a neutral status. Absent when the tagger is disabled. */
         val tags: Status? = null,
         val scene: Scene = Scene(),
@@ -417,6 +421,10 @@ class ControlPanel(
     private var withdrawButton: PanelButton? = null
     /** When Withdraw was first pressed ([clockMs]), or [NOT_ARMED]. */
     private var armedAtMs = NOT_ARMED
+    private var mapsLine: TextView? = null
+    private var mapsButton: PanelButton? = null
+    /** As [armedAtMs], for Settings' Delete maps. */
+    private var mapsArmedAtMs = NOT_ARMED
     /** Page to restore when leaving the account screen. */
     private var accountReturn = Page.SETTINGS
     private var accountViews: AccountViews? = null
@@ -522,8 +530,8 @@ class ControlPanel(
     private var last: Snapshot? = null
 
     fun build(context: Context, settings: AppSettings): View {
-        // Any button but Withdraw puts an armed Withdraw back.
-        val ui = Ui(context) { pressed -> if (pressed !== withdrawButton) disarm() }
+        // Any other button puts an armed Withdraw or Delete maps back.
+        val ui = Ui(context) { pressed -> if (pressed !== withdrawButton && pressed !== mapsButton) disarm() }
         companionPage?.reset()
         browserButtons.clear()
         shownBadge = null
@@ -858,6 +866,7 @@ class ControlPanel(
         }
         if (armedAtMs != NOT_ARMED && (!s.canWithdraw || clockMs() - armedAtMs > ARM_MS)) armedAtMs = NOT_ARMED
         renderWithdraw()
+        renderMaps()
         // Sign out from the account page before starting a new QR sign-in.
         val offerPhone = s.canOpenPairing && s.account.canChange && !s.account.underWay
         pairViews?.phone?.isEnabled = offerPhone
@@ -2168,6 +2177,10 @@ class ControlPanel(
     }
 
     private fun disarm() {
+        if (mapsArmedAtMs != NOT_ARMED) {
+            mapsArmedAtMs = NOT_ARMED
+            renderMaps()
+        }
         if (armedAtMs == NOT_ARMED) return
         armedAtMs = NOT_ARMED
         renderWithdraw()
@@ -2182,6 +2195,24 @@ class ControlPanel(
             button.set(WITHDRAW, PanelIcon.WITHDRAW, ButtonFill.CAUTION)
         }
         button.isEnabled = last?.canWithdraw == true
+    }
+
+    /** A local map exists nowhere else, so its delete is pressed twice within [ARM_MS] as well. */
+    private fun onDeleteMapsPressed() {
+        val confirmed = mapsArmedAtMs != NOT_ARMED && clockMs() - mapsArmedAtMs <= ARM_MS
+        mapsArmedAtMs = if (confirmed) NOT_ARMED else clockMs()
+        renderMaps()
+        if (confirmed) actions.onDeleteLocalMaps()
+    }
+
+    private fun renderMaps() {
+        val maps = last?.localMaps ?: 0
+        if (mapsArmedAtMs != NOT_ARMED && (maps == 0 || clockMs() - mapsArmedAtMs > ARM_MS)) mapsArmedAtMs = NOT_ARMED
+        set(mapsLine, if (maps == 0) "None on this headset" else "$maps on this headset")
+        val button = mapsButton ?: return
+        if (mapsArmedAtMs != NOT_ARMED) button.set(CONFIRM_DELETE_MAPS, PanelIcon.CLOSE, ButtonFill.DANGER)
+        else button.set(DELETE_MAPS, PanelIcon.CLOSE, ButtonFill.NORMAL)
+        button.isEnabled = maps > 0
     }
 
     internal fun releaseAnchor() {
@@ -2637,11 +2668,14 @@ class ControlPanel(
             refreshWalkMode?.invoke()
         }
         column.addView(ui.setting("Scan mode", PanelIcon.RECORD, modeLabel, change, modeHint))
+        column.addView(ui.setting("Local maps", PanelIcon.KEYFRAMES, label("").also { mapsLine = it },
+            ui.button(DELETE_MAPS, PanelIcon.CLOSE) { onDeleteMapsPressed() }.also { mapsButton = it }, note(MAPS_HINT)))
+        renderMaps()
         val downloadLabel = label(names.status())
         fun modelAction() = if (names.action() == "Download") "Get Gemma" else "${names.action()} Gemma"
         val download = ui.button(modelAction(), PanelIcon.CAMERA) { names.manage() }
         column.addView(ui.setting("Gemma 4", PanelIcon.CAMERA, downloadLabel, download,
-            note("Optional local names. Download on Wi-Fi. Detection works without it.")))
+            note("Optional local names. Downloads from Hugging Face, best on Wi-Fi. Detection works without it.")))
         refreshWalkMode = {
             modeLabel.text = settings.walkMode.title
             modeHint.text = settings.walkMode.hint
@@ -3608,6 +3642,10 @@ class ControlPanel(
 
         const val WITHDRAW = "Withdraw"
         const val CONFIRM_WITHDRAW = "Confirm withdraw"
+        const val DELETE_MAPS = "Delete maps"
+        const val CONFIRM_DELETE_MAPS = "Confirm delete"
+        const val MAPS_HINT = "Local and Hybrid walks save their maps on this headset. They stay until you delete them here. " +
+            "Withdraw leaves them."
         const val USE_BROWSER = "Use browser"
 
         /** Start's words while it waits for a sign-in being finished, or for the account's Scan server (StartWait). */

@@ -96,6 +96,34 @@ Delete them from the start screen or by removing the app (`mobile/ios/Tests/Kept
 `mobile/ios/App/App/ScanARPlugin+Models.swift`). The Scan app has no dedicated advertising SDK in the reviewed dependencies.
 Google Play Services for AR collects analytics on Android (section 7). Verify SDK behavior in release builds.
 
+**Local and Hybrid walks.** On the Android app and the native Scan for Quest app, **Settings → Scan mode** says where a walk
+goes ([what each mode does](../testing/ANDROID_SCAN_MODES.md)). **Local** uploads nothing of a walk, even with a server saved.
+**Hybrid** sends the scan and its frames as **Server** does, after the same questions, and keeps a copy on the device. In both,
+the device finds the things itself, and no picture is sent to be named (`tests/unit/node/android_modes.test.ts`,
+[flow tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/identify/IdentifyFlowTest.kt)). An Android app
+with no server starts in Local, one with a server in Server, and the Quest app in Server. Changing the mode sends nothing that a
+Local walk kept.
+
+- **On a phone** the Android app keeps each model of a walk in `scans` in its private files. A model holds what an exported
+  scan holds without the photos, and where it was taken when location was on. Backups and a move to another phone leave it out.
+  **3D models on this phone**, on the start screen, shares or deletes one at a time, and removing the app deletes them all
+  (`mobile/android/app/src/test/java/com/companionintelligence/scan/KeptModelsTest.java`,
+  `tests/unit/node/mobile_shell_config.test.ts`).
+- **On the Quest** a walk that found something, or only read the room's outline, leaves a **local map** in `local-maps` in
+  the app's folder on the headset. A computer connected by USB can read that folder once the person allows it. A map holds
+  each thing found: its label, its place and rough size, how sure the detector was, and a name the model below
+  suggested. It also holds the room's outline, if the person loaded the room. It holds no photo, account or location. It is
+  saved when the walk stops, when Scan is paused, as when the headset comes off, and when tracking starts
+  over. The app sends it nowhere. **Settings → Local maps → Delete maps** deletes them all, and so does removing the app.
+  **Withdraw** and signing out leave them
+  ([map tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/LocalMapTest.kt),
+  [when one is saved](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/WalkMapTest.kt)).
+- **Names suggested on the device.** When the person asks for it in these settings, the app downloads a model, Gemma 4, from
+  Hugging Face (section 7). It then suggests a name in Local and Hybrid walks: on the phone for the main thing in a photo the
+  person takes by hand, on the headset for a thing they pinch. The picture is read on the device and sent nowhere. The app
+  skips it when it sees a person there, though that check can miss one. The model is kept out of backups. **Remove**, in the
+  same settings, deletes it, and so does removing the app.
+
 **Sign in another device.** The in-app QR reader decodes the picture locally. The receiving device sends the invitation
 from the QR fragment or the manually entered code, its client type and a device label to the selected Scan server.
 Compare the codes before approving on the computer. The direct routes request a device grant from the Scan server or
@@ -307,7 +335,7 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
   being streamed that is refused with any other 4xx (such as 400, 409, 413 or 422) is dropped at once, and one met by another
   server error (such as 500) is tried three times and then dropped. A frame already kept is dropped only for 400,
   413, 415, 422, or a session the server no longer has (the route's own 404); any other answer leaves it kept, to be tried on
-  the next pass until it is 30 days old. A stream does not start while the server cannot be reached.
+  the next pass until it is 30 days old.
   The finalize of a session that is sent while that session's frames still wait for a yes (this device has not agreed to the
   server in use) is kept as well, and sent once more after them, because the server counts a session's frames when it is
   finalized. So is a finalize that the server did not take itself, for one of the reasons above or another server error (such
@@ -416,7 +444,7 @@ in photo coordinates. The detector excludes the person category, but faces, scre
 in the photos. People with access to the saved session can review [photo tags](../targets/meta-quest.md#review-photo-tags)
 in the editor and choose to display the matching photos. Optional local recording keeps a separate copy on the headset.
 
-Pinching a detected object during a walk can also send a picture of that object and what is around it to the same
+In **Server** mode, pinching a detected object during a walk can also send a picture of that object and what is around it to the same
 server, which asks its vision model to name it. The app asks first, separately from the scan's consent, and the question says
 that the model may be on another computer
 ([consent tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ScanConsentTest.kt)). Turning
@@ -474,6 +502,7 @@ and scans made from it (`DELETE /sessions/:id?withScans=1`). Unconfirmed request
 A server with strict world auth keeps each scan the headset may not delete (with its frames when the capture was
 registered as that scan) and deletes the rest (section 5). The headset reports that withdrawal as refused by the server
 and does not ask again.
+Local maps stay on the headset until the person deletes them (section 2).
 Check **Details** for pending requests and ask the operator about earlier sessions, exports and older server versions.
 See `meta/app/src/main/java/com/companionintelligence/scan/quest/`, particularly `auth/WebPairing.kt`,
 `upload/ScanServerClient.kt` and `upload/Withdrawals.kt`. The WebXR scanner in the browser has separate controls.
@@ -599,6 +628,8 @@ once what is in it has been handed over.
   server holds no copy of one the person has not sent. The splat screen deletes them one at a time, and discards an unfinished
   capture; removing the app removes them all. A copy the person shared is theirs. One sent to the Scan server is a scan's
   splat layer there, and goes with that scan (`DELETE /scans/:filename`, above).
+- **Models and local maps of Local and Hybrid walks** (section 2) are not reached by a deletion on the server or by **Withdraw** on
+  the headset. The person deletes them in the app, or by removing it.
 - **A solve on a Mac** (section 2) is not reached by a deletion on the server: frames downloaded before it stay on the Mac until
   the solve ends, and a splat made from them stays until the app removes it. A saved copy is the person's; a sent one is the
   scan's splat layer, as above.
@@ -697,6 +728,8 @@ The iOS splat capture keeps at most 600 frames at 1080 px on the long edge on an
 
 ## 7. Third parties
 
+In Local mode no camera frame leaves the device (section 2).
+
 The camera frames themselves go to your Scan server (the iOS splat capture's go nowhere, section 2), and by default to no other
 host: the server runs LingBot-Map, COLMAP, Brush and the other jobs as local tools, and no server module sends a keyframe elsewhere unless the owner sets up PhysAg3D (below). The app does
 contact other services, and the brief for this note said there are none. That is not so:
@@ -707,6 +740,7 @@ contact other services, and the brief for this note said there are none. That is
 | **A map tile host**, only one the Scan server names (`MAP_TILE_SOURCE`; none by default, and no provider is built in since #270 took CARTO out on 2026-11-17) | Which map tiles are requested, so roughly where the map is looking, the IP address, the User-Agent and the page's origin as Referer | When the history drawer's map or the editor's map is shown, and, for a host other than the Scan server, only after this device has said yes to the one-time question about it | `src/geo/tile-source.ts`, `src/geo/basemap-layer.ts` (`tests/unit/node/tile_source.test.ts`) |
 | **A map tile host the Scan server fetches from**, when `MAP_TILE_SOURCE` has `"proxy": true` | From the Scan server, not the device: which map tiles are requested, so roughly where a map is looking, the server's own IP address and its User-Agent (`Companion-Scan-tile-proxy/1.0`). No cookie, token, Referer or visitor address is forwarded. The server keeps the tiles it fetched in `TILE_CACHE_DIR` (64 MiB at most, for as long as the provider's Cache-Control allows, seven days when it says nothing), which records which tiles were looked at | When a map is shown and its tile is not in the server's cache. The device is not asked about the host, because none of its requests leaves the Scan server's origin. OpenStreetMap's own tile servers are refused for this | `server/gis/tile_proxy.ts`, `server/gis/tile_cache_store.ts` (`tests/unit/server/tile_proxy.test.ts`, `tests/unit/node/wp-geo-map-tiles.test.ts`) |
 | **Google Play Services for AR (ARCore)**, Android app only | Google account ID when signed in to Google, otherwise a device ID. Google also retains app, SDK and device diagnostics, performance metrics and API activity for analytics and AR operation | Required when ARCore runs. Recheck against the shipped SDK. No Cloud Anchor or Geospatial calls identified in the default Android app | [Google’s SDK disclosure](https://developers.google.com/ar/develop/play-safety-label), `mobile/android/app/build.gradle`, `src/ui/legal-notices.ts` |
+| **Hugging Face** (`huggingface.co` and the delivery host it leads to), the Android app and the native Quest app | The device's network address, Android's own User-Agent (the Android version and the device's model) and which file is asked for: the model Gemma 4, 2.48 GB. No account, scan or picture | Only when the person asks for the model: **Download** under Gemma 4 in the phone's **Settings → Scan mode**, **Get Gemma** in the headset's Settings. On a connection that may cost money the phone asks first | `android-local/src/com/companionintelligence/local/LocalNames.java`, `meta/app/src/test/java/com/companionintelligence/local/LocalNamesTest.kt` |
 | **Apple's ARKit geo tracking**, iOS app only | Whatever ARKit sends Apple, under Apple's privacy policy, to check its coverage at the phone's position and download its localization imagery there: both need a network connection (`ARConfiguration.h` in the iOS SDK). **Not verified** what the request carries | When the person opens the geo view (Places around you) on a phone that supports geo tracking, once location is allowed | `mobile/ios/App/App/GeoViewController.swift` (ADR 0017) |
 | **A STUN or TURN host**, only one the build names (`VITE_WEBRTC_ICE_SERVERS`; none by default, and none is built in) | A STUN host: the public address and port a device connects from, and when. A TURN host also relays the stream's packets, so it sees both devices' addresses and when and how much each sends; the packets are encrypted between the two devices, so it can read no picture, scan data or room name | Only in a build with `VITE_ENABLE_WEBRTC_LIVE=true` (off by default) that also names the host, while the live view connects and runs | `src/rtc/ice-servers.ts`, used by `src/rtc/broadcaster.ts` and `src/viewer/livefeed.ts` (`tests/unit/node/wp-ice-servers.test.ts`) |
 
@@ -921,7 +955,8 @@ and recheck all SDKs in the final bundle.
   particular upload is separate from ordinary on-device camera tracking and QR decoding.
 - For ARCore include Google user IDs or device IDs, app activity, diagnostics and other performance data
   (section 7). Count retained analytics even if no Companion Account is connected. Include remote diagnostics too.
-- Evaluate third-party sharing for Google, the Scan server's optional address lookup (OpenCage, section 7), map tiles, external processing,
+- Evaluate third-party sharing for Google, Hugging Face (the optional model download, section 7), the Scan server's optional address
+  lookup (OpenCage, section 7), map tiles, external processing,
   sharing and exports. Document any exception under Play's definition. A recipient's own no-onward-sharing
   statement alone does not establish an exception for the app's transfer to that recipient.
 - The server picker requires HTTPS (`src/ui/server-setting.ts`). Verify every destination including SDKs and
@@ -943,6 +978,7 @@ and recheck all SDKs in the final bundle.
 | Counsel's read of the engine licence and of section 7 (D16) | Counsel | Gates every listing |
 | Whether the engine contacts a Niantic service; the OS camera indicator; a `?debug=remote`-free run of the whole scan flow with a network log | Device | A phone and a proxy log |
 | When server registration starts to use camera frames to line scans up, the consent words change and `KEYFRAME_CONSENT_COPY_VERSION` goes up | Engineering | Before WP-15b slice 2 ships |
+| Local and Hybrid walks, what they keep on the device, and the model download from Hugging Face (sections 2 and 7) in the [public privacy notice](https://ci.computer/privacy/companion-scan), which named none of them on 2026-12-30, and in the store answers | Owner and Counsel | Before a build that has them goes to a store |
 | Whether an app that other people use is built with depth in keyframes (`VITE_ENABLE_KEYFRAME_DEPTH`, section 3), and whether the words written for such a build ("how far away things are", version 2) are the ones wanted | Owner | Decision, before such a build is given to anyone else |
 | Whether the consent words ("they go only to your Scan server") must name PhysAg3D, which sends a picked frame to the owner's agent service and GPU host when it is set up (sections 3 and 7), and so raise `KEYFRAME_CONSENT_COPY_VERSION` | Owner | Decision, before an owner whose phones stream frames turns PhysAg3D on |
 | Whether assistant tools may send scan text to a hosted model or only a local one, and what words say so (every holder of a Place's viewer link can use the assist reads and the agent MCP server; an agent can instead be given an agent key, which expires and which the owner can revoke, as can the viewer link's token) | Owner | Decision, before an owner is advised to turn `SCAN_ASSIST` or `AGENT_MCP` on |

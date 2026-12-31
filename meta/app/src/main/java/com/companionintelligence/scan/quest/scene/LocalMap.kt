@@ -10,6 +10,17 @@ import kotlinx.serialization.json.*
 
 /** A local-stage drawing, in metres. No camera images, account or persistent headset anchor IDs. */
 internal object LocalMap {
+    /** In the app's external files directory. */
+    const val FOLDER = "local-maps"
+
+    fun count(dir: File) = dir.listFiles { file -> file.extension == "glb" }.orEmpty().size
+
+    /** Also what an app that ended while it wrote a map left. Returns how many maps the storage refused to delete. */
+    fun deleteAll(dir: File): Int {
+        dir.listFiles { file -> file.extension == "glb" || file.extension == "part" }.orEmpty().forEach { it.delete() }
+        return count(dir)
+    }
+
     fun save(dir: File, anchors: List<SceneAnchor>, names: Map<Long,String>, planes: List<RoomPlane>, epoch: Int): File {
         val id = UUID.randomUUID().toString()
         val bytes = encode(id, anchors, names, planes, epoch)

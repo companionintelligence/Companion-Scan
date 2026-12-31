@@ -562,7 +562,7 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
       }, 1200)
       stopPolling = () => clearInterval(timer)
       return [hint, fpList(doc, choices), fpList(doc, [fpRow(doc, {
-        title: 'Gemma 4', secondary: 'Suggest names on manual shots in Local and Hybrid. Download on Wi-Fi.',
+        title: 'Gemma 4', secondary: 'Suggest names on manual shots in Local and Hybrid. Downloads from Hugging Face, best on Wi-Fi.',
       })]), status, button]
     })
   }

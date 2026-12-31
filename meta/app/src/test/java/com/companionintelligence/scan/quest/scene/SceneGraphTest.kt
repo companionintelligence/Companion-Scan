@@ -349,4 +349,100 @@ class SceneGraphTest {
             if (i % 2 == 1) assertTrue(snap.anchors.map { it.id }.containsAll(snap.nodes.map { it.id }))
         }
     }
+
+    private val floor = RoomPlane(-1, "Floor", listOf(
+        Vec3(-3.0, -1.0, -1.0), Vec3(-3.0, -1.0, 4.0), Vec3(3.0, -1.0, 4.0), Vec3(3.0, -1.0, -1.0),
+    ))
+
+    /** Two looks from places 15 cm apart locate each label, [offset] metres to the right of a point 2 m ahead. */
+    private fun locate(time: Long, vararg things: Pair<String, Double>, epoch: Int = 0) {
+        fun look(at: Long, head: RigidPose, shift: Double) = frame(at,
+            things.map { (label, offset) -> box((.5 + (offset - shift) / 4).toFloat(), label) }, epoch, head = head)!!
+        look(time, RigidPose.IDENTITY, .0)
+        val anchors = look(time + 1, RigidPose(Vec3.X * .15, Quat.IDENTITY), .15).anchors
+        assertTrue(anchors.filter { a -> things.any { it.first == a.label } }.all { it.estimated })
+    }
+
+    private fun map(epoch: Int = 0, names: Map<Long, String> = emptyMap()) = scene.found(epoch).map(null, names, true)
+
+    @Test
+    fun aMapOfTheWalkHoldsEveryLocatedThingWhileTheOverlayShowsTheLastTwelve() {
+        val labels = (1..20).map { "thing $it" }
+        labels.chunked(5).forEachIndexed { i, five -> locate(1L + 10 * i, *five.map { it to .0 }.toTypedArray()) }
+        assertEquals(SceneGraph.MAX_ANCHORS, scene.snapshot(40)!!.anchors.size)
+        val map = map()
+        assertEquals(labels, map.boxes.map { it.label }.sortedBy { it.substringAfter(' ').toInt() })
+        val bytes = LocalMap.encode("walk", map.boxes, map.names, map.planes, map.epoch)
+        assertEquals(20, Regex("\"objectType\":\"detection\"").findAll(String(bytes)).count())
+    }
+
+    @Test
+    fun theThingsOfARoomStayOnTheMapAfterWalkingIntoAnotherOne() {
+        scene.room(0, listOf(floor), null)
+        locate(1, "book" to .0, "vase" to .8)
+        scene.room(0, emptyList(), null)
+        assertNull(scene.snapshot(3))
+        assertEquals(setOf("book", "vase"), map().boxes.map { it.label }.toSet())
+        // Losing the room is often the first sign of a pause. The outline read last still belongs to this map.
+        assertEquals(listOf(floor), map().planes)
+        val next = listOf(floor.copy(id = -2))
+        scene.room(0, next, null)
+        locate(6_000_000_000L, "plant" to .0)
+        assertEquals(listOf("plant"), scene.snapshot(6_000_000_001L)!!.anchors.map { it.label })
+        assertEquals(setOf("book", "vase", "plant"), map().boxes.map { it.label }.toSet())
+        assertEquals(next, map().planes)
+        assertTrue(scene.found(0).map(null, emptyMap(), roomAllowed = false).planes.isEmpty())
+    }
+
+    @Test
+    fun aThingSeenAgainAfterItLostItsSlotIsOneThingAndTwoThatWereSeenTogetherStayTwo() {
+        locate(1, "book" to .0, "book" to .32)
+        val (left, right) = scene.snapshot(2)!!.anchors
+        for (i in 0..1) locate(10L + 10 * i, *(1..6).map { "other ${6 * i + it}" to .0 }.toTypedArray())
+        assertTrue(scene.snapshot(21)!!.anchors.none { it.label == "book" })
+        assertEquals(2, map().boxes.count { it.label == "book" })
+        // Another look finds the left one 10 cm further on, under a new id. The name it was given still applies.
+        locate(30, "book" to -.1)
+        val again = scene.snapshot(31)!!.anchors.single { it.label == "book" }
+        assertTrue(again.id > right.id)
+        val map = map(names = mapOf(left.id to "Atlas"))
+        val books = map.boxes.filter { it.label == "book" }.sortedBy { it.center.x }
+        assertEquals(listOf(again.id, right.id), books.map { it.id })
+        near(again.center, books.first().center)
+        assertEquals("Atlas", map.names[again.id])
+        assertNull(map.names[right.id])
+        assertEquals(14, map.boxes.size)
+    }
+
+    @Test
+    fun aNewOriginStartsAnotherMapAndNoLateFrameBringsTheOldOneBack() {
+        scene.room(0, listOf(floor), null)
+        locate(1, "book" to .0)
+        assertEquals(1, map().boxes.size)
+        scene.room(1, emptyList(), null)
+        frame(3, listOf(box(.5f, "book")))
+        assertTrue(map(0).boxes.isEmpty() && map(1).boxes.isEmpty() && map(1).planes.isEmpty())
+        locate(4, "vase" to .0, epoch = 1)
+        assertEquals(listOf("vase"), map(1).boxes.map { it.label })
+        scene.stop()
+        assertTrue(map(1).boxes.isEmpty())
+    }
+
+    @Test
+    fun aThingTheUpdatedRoomRefusesLeavesTheMapAndARestoredOneIsNotDoubled() {
+        val wall = RoomPlane(-1, "Wall", listOf(
+            Vec3(-3.0, -1.0, 3.0), Vec3(3.0, -1.0, 3.0), Vec3(3.0, 1.0, 3.0), Vec3(-3.0, 1.0, 3.0),
+        ))
+        for (moved in listOf(false, true)) {
+            scene.begin(1)
+            scene.room(0, listOf(wall), null)
+            locate(1, "book" to .0)
+            scene.room(0, emptyList(), null)
+            assertEquals(1, map().boxes.size)
+            scene.room(0, listOf(if (moved) wall.copy(corners = wall.corners.map { it - Vec3.Z * 2.0 }) else wall), null)
+            frame(3, emptyList())
+            assertEquals(if (moved) 0 else 1, scene.fitCounts().restored)
+            assertEquals(if (moved) 0 else 1, map().boxes.size)
+        }
+    }
 }
