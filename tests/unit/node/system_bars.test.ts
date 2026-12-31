@@ -4,13 +4,20 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-import { barStyleFor, followSystemBars, SYSTEM_BARS_SETTLE_MS, type BarStyle } from '../../../src/ui/system-bars.ts'
+import { barStyleFor, CLEAR_LAYERS, followSystemBars, SYSTEM_BARS_SETTLE_MS, type BarStyle } from '../../../src/ui/system-bars.ts'
 
-/** An element whose nearest `.fp-page` or `.fp-stage` ancestor is `surface`, or none. */
+/** An element whose nearest `.fp-page` or `.fp-stage` ancestor is `surface`, or none. It is in no clear layer. */
 function el(surface: 'fp-page' | 'fp-stage' | null): Element {
   const found = surface ? { classList: { contains: (name: string) => name === surface } } : null
-  return { closest: () => found } as unknown as Element
+  return { closest: (selector: string) => (selector === CLEAR_LAYERS ? null : found) } as unknown as Element
 }
+
+/** A page's More menu or the line-up's match sheet: a modal layer over the whole screen with a clear backdrop. */
+function clearLayer(): Element {
+  return { closest: (selector: string) => (selector === CLEAR_LAYERS ? {} : null) } as unknown as Element
+}
+
+type Top = 'fp-page' | 'fp-stage' | 'clear' | null
 
 test('dark icons only over a light-theme page drawn under the bar', () => {
   assert.equal(barStyleFor('light', el('fp-page'), 24), 'LIGHT')
@@ -23,7 +30,7 @@ test('dark icons only over a light-theme page drawn under the bar', () => {
   assert.equal(barStyleFor(null, el('fp-page'), 24), 'DARK', 'no theme yet')
 })
 
-function harness(start: { theme: string; inset: string; top: 'fp-page' | 'fp-stage' | null }) {
+function harness(start: { theme: string; inset: string; top: Top }) {
   const attrs = new Map<string, string>([['data-theme', start.theme]])
   const vars = new Map<string, string>([['--safe-area-inset-top', start.inset]])
   let top = start.top
@@ -31,7 +38,7 @@ function harness(start: { theme: string; inset: string; top: 'fp-page' | 'fp-sta
     getAttribute: (name: string) => attrs.get(name) ?? null,
     style: { getPropertyValue: (name: string) => vars.get(name) ?? '' },
   }
-  const doc = { documentElement: root, body: {}, elementFromPoint: () => el(top) } as unknown as Document
+  const doc = { documentElement: root, body: {}, elementFromPoint: () => (top === 'clear' ? clearLayer() : el(top)) } as unknown as Document
   const sent: BarStyle[] = []
   const plugin = { setStyle: async ({ style }: { style: BarStyle }) => { sent.push(style) } }
   const timers = new Map<number, () => void>()
@@ -69,7 +76,7 @@ function harness(start: { theme: string; inset: string; top: 'fp-page' | 'fp-sta
     doc, plugin, win, sent, observed, root, timers, listeners,
     Observer: Observer as unknown as typeof MutationObserver,
     disconnected: () => disconnected,
-    set(theme: string, inset: string, at: 'fp-page' | 'fp-stage' | null) {
+    set(theme: string, inset: string, at: Top) {
       attrs.set('data-theme', theme)
       vars.set('--safe-area-inset-top', inset)
       top = at
@@ -135,6 +142,39 @@ test('followSystemBars sets the style now, again after a burst of changes, and o
   assert.equal(h.disconnected(), true)
   assert.equal(h.timers.size, 0, 'a pending check is dropped')
   assert.equal([...h.listeners.values()].every((set) => set.size === 0), true)
+})
+
+test('a clear menu or match sheet over a light page keeps the dark icons the page asked for', () => {
+  const h = harness({ theme: 'light', inset: '24px', top: 'fp-page' })
+  followSystemBars(h.doc, h.plugin, h.win as unknown as Window, h.Observer)
+  assert.deepEqual(h.sent, ['LIGHT'])
+  // More opens: its layer covers the screen and the page shows through it.
+  h.set('light', '24px', 'clear')
+  h.mutate()
+  h.flush()
+  assert.deepEqual(h.sent, ['LIGHT'], 'the pale page is still what is under the bar')
+  // It closes over the page it opened on.
+  h.set('light', '24px', 'fp-page')
+  h.mutate()
+  h.flush()
+  assert.deepEqual(h.sent, ['LIGHT'])
+
+  // Over the camera the clear layer keeps the light icons.
+  const camera = harness({ theme: 'light', inset: '24px', top: 'fp-stage' })
+  followSystemBars(camera.doc, camera.plugin, camera.win as unknown as Window, camera.Observer)
+  camera.set('light', '24px', 'clear')
+  camera.mutate()
+  camera.flush()
+  assert.deepEqual(camera.sent, ['DARK'])
+})
+
+test('the clear layers are the ones app.css draws with a transparent backdrop', () => {
+  const css = readFileSync('public/styles/app.css', 'utf8')
+  const layers = CLEAR_LAYERS.split(', ')
+  assert.deepEqual(layers, ['.fp-menu-layer', '.line-up-match-sheet'])
+  for (const layer of layers) {
+    assert.match(css, new RegExp(`\\.page-scan ${layer.replace('.', '\\.')}::backdrop \\{ background: transparent; \\}`), layer)
+  }
 })
 
 test('an older WebView keeps light icons: the page starts below the bar', () => {

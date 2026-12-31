@@ -22,6 +22,13 @@ export interface SystemBarsPlugin {
 export const SYSTEM_BARS_SETTLE_MS = 120
 
 /**
+ * The modal layers whose backdrop is clear (public/styles/app.css): a page's More menu and the line-up's match sheet.
+ * The page they opened over still shows under the bar. While one is open that page can't be hit, so the bar keeps the
+ * style it had.
+ */
+export const CLEAR_LAYERS = '.fp-menu-layer, .line-up-match-sheet'
+
+/**
  * The style for what is under the status bar: dark icons only over a light-theme page the WebView draws beneath it.
  * `topInset` is the page's inset under the bar in CSS pixels, 0 when the page starts below it.
  */
@@ -65,6 +72,7 @@ export function followSystemBars(
     timer = null
     // A point just inside the top edge: pages behind an open one are inert, so the hit is the screen on top.
     const underBar = doc.elementFromPoint(win.innerWidth / 2, 1)
+    if (underBar?.closest(CLEAR_LAYERS)) return
     const inset = Number.parseFloat(root.style.getPropertyValue('--safe-area-inset-top')) || 0
     set(barStyleFor(root.getAttribute('data-theme'), underBar, inset))
   }
