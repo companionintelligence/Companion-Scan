@@ -331,7 +331,7 @@ public class ScanARPlugin extends Plugin {
     public void capabilities(PluginCall call) {
         JSObject result = new JSObject();
         result.put("platform", "android");
-        ArCoreApk.Availability availability = ArCoreApk.getInstance().checkAvailability(getContext());
+        ArCoreApk.Availability availability = ScanARRules.availability(() -> ArCoreApk.getInstance().checkAvailability(getContext()));
         ScanARRules.InstallStep step = ScanARRules.installStep(availability);
         boolean installed = step == ScanARRules.InstallStep.READY;
         result.put("engine", availability.isSupported() ? "arcore" : "none");
@@ -418,7 +418,7 @@ public class ScanARPlugin extends Plugin {
             call.reject("AR is waiting for ARCore to finish installing. Start again once it has.", "INSTALL_PENDING");
             return;
         }
-        ArCoreApk.Availability availability = ArCoreApk.getInstance().checkAvailability(getContext());
+        ArCoreApk.Availability availability = ScanARRules.availability(() -> ArCoreApk.getInstance().checkAvailability(getContext()));
         switch (ScanARRules.installStep(availability)) {
             case READY:
                 openWithCamera(call);
