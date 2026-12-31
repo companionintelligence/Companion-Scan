@@ -55,6 +55,7 @@
     <!-- The launcher icon is the Android app's, copied by npm run gen-icons (scripts/generate-icons.mjs). -->
     <application
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="Scan for Quest"
         android:roundIcon="@mipmap/ic_launcher_round"

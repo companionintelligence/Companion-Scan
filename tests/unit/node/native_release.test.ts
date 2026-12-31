@@ -432,6 +432,7 @@ test('every native and subsystem test suite has a workflow job, and every such w
   const read2 = (file: string) => read(file).replace(/\r\n/g, '\n')
   const mobile = read2('.github/workflows/mobile-build.yml')
   assert.match(mobile, /working-directory: mobile\/android\n {8}run: \.\/gradlew testDebugUnitTest :app:assembleDebugAndroidTest --no-daemon/, 'the Android JVM tests, and the instrumented tests compiled')
+  assert.match(mobile, /working-directory: mobile\/android\n {8}run: \.\/gradlew :app:lintRelease --no-daemon/, 'and Android lint')
   assert.match(mobile, /npm run build:web:8thwall --prefix mobile[\s\S]*?name: scan-android-8thwall-debug-apk/, 'the 8th Wall variant is built and kept')
   const quest = read2('.github/workflows/quest-build.yml')
   assert.match(quest, /working-directory: meta\n {8}run: \.\/gradlew :app:testDebugUnitTest --no-daemon/, "the Quest app's JVM tests")

@@ -701,9 +701,9 @@ export const QUEST_LICENCES = [
       + `https://github.com/microsoft/onnxruntime/blob/v${version}/ThirdPartyNotices.txt.`,
     text: 'onnxruntime-LICENSE.txt',
   },
-  { match: /^com\.squareup\.okhttp3:okhttp$/, licence: 'Apache-2.0', source: 'https://square.github.io/okhttp/' },
-  { match: /^com\.squareup\.okio:okio$/, licence: 'Apache-2.0', source: 'https://github.com/square/okio/' },
-  { match: /^org\.jetbrains\.kotlin:kotlin-stdlib$/, licence: 'Apache-2.0', source: 'https://github.com/JetBrains/kotlin' },
+  { match: /^com\.squareup\.okhttp3:okhttp$/, licence: 'Apache-2.0', source: 'https://square.github.io/okhttp/', notice: 'okhttp-publicsuffix-NOTICE.txt' },
+  { match: /^com\.squareup\.okio:okio(?:-jvm)?$/, licence: 'Apache-2.0', source: 'https://github.com/square/okio/' },
+  { match: /^org\.jetbrains\.kotlin:kotlin-stdlib(?:-jdk7|-jdk8)?$/, licence: 'Apache-2.0', source: 'https://github.com/JetBrains/kotlin' },
   { match: /^org\.jetbrains\.kotlin:kotlin-stdlib-common$/, licence: 'Apache-2.0', source: 'https://kotlinlang.org/' },
   {
     match: /^org\.jetbrains\.kotlinx:kotlinx-coroutines-(?:android|core|core-jvm)$/,

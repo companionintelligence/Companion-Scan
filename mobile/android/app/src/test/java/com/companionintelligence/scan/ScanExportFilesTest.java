@@ -56,20 +56,23 @@ public class ScanExportFilesTest {
         assertEquals(limit, prepare("a.glb", "A".repeat(encodedLength - 1) + "=").length());
     }
 
-    @Test public void reapsOnlyExpiredExportsAndDoesNotFollowLinkedDirectories() throws IOException {
+    @Test public void reapsOnlyExpiredExports() throws IOException {
         File expired = prepare("old.json", "e30=").getParentFile();
-        File root = expired.getParentFile();
         File fresh = prepare("new.json", "e30=");
-        File other = cache.newFolder("other");
-        File protectedFile = new File(other, "keep.glb");
-        assertTrue(protectedFile.createNewFile());
-        Files.createSymbolicLink(new File(root, UUID.randomUUID().toString()).toPath(), other.toPath());
-        long ago = System.currentTimeMillis() - TimeUnit.HOURS.toMillis(25);
-        assertTrue(expired.setLastModified(ago));
-        assertTrue(other.setLastModified(ago));
+        assertTrue(expired.setLastModified(System.currentTimeMillis() - TimeUnit.HOURS.toMillis(25)));
         prepare("again.glb", "AAAA");
         assertFalse(expired.exists());
         assertTrue(fresh.isFile());
+    }
+
+    @Test public void reapingDoesNotFollowLinkedDirectories() throws IOException {
+        File root = prepare("new.json", "e30=").getParentFile().getParentFile();
+        File other = cache.newFolder("other");
+        File protectedFile = new File(other, "keep.glb");
+        assertTrue(protectedFile.createNewFile());
+        TestLinks.symbolicLink(new File(root, UUID.randomUUID().toString()), other);
+        assertTrue(other.setLastModified(System.currentTimeMillis() - TimeUnit.HOURS.toMillis(25)));
+        prepare("again.glb", "AAAA");
         assertTrue(protectedFile.isFile());
     }
 }

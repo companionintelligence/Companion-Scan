@@ -139,14 +139,15 @@ export function questNoticeProblems(apk, noticesDir = QUEST_NOTICES_DIR) {
   return problems
 }
 
-/** aapt2: $AAPT2, or the one in the newest build-tools of $ANDROID_HOME. */
-export function findAapt2(env = process.env) {
+/** aapt2: $AAPT2, or the one in the newest build-tools of $ANDROID_HOME, which is aapt2.exe on Windows. */
+export function findAapt2(env = process.env, platform = process.platform) {
   if (env.AAPT2) return env.AAPT2
   const tools = env.ANDROID_HOME ? join(env.ANDROID_HOME, 'build-tools') : null
   const versions = tools && existsSync(tools)
     ? readdirSync(tools).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).reverse()
     : []
-  const found = versions.map((version) => join(tools, version, 'aapt2')).find((path) => existsSync(path))
+  const file = platform === 'win32' ? 'aapt2.exe' : 'aapt2'
+  const found = versions.map((version) => join(tools, version, file)).find((path) => existsSync(path))
   if (!found) throw new Error('aapt2 not found: set ANDROID_HOME, or AAPT2')
   return found
 }

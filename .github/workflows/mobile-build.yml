@@ -92,6 +92,11 @@ jobs:
       - name: Unit tests, and the instrumented tests compiled
         working-directory: mobile/android
         run: ./gradlew testDebugUnitTest :app:assembleDebugAndroidTest --no-daemon
+      # Its errors end the job, its warnings do not: a call newer than minSdk, or a manifest entry that keeps the app off
+      # some devices without saying so.
+      - name: Android lint, on the release variant
+        working-directory: mobile/android
+        run: ./gradlew :app:lintRelease --no-daemon
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         id: android_debug_artifact
         with:

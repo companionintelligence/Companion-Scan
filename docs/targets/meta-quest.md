@@ -113,7 +113,8 @@ the JVM tests and builds the debug APK.
 JDK 21, the Android SDK (platform 36), NDK 27.3.13750724 and CMake 3.22.1 are needed: the build compiles the MX Ink
 stylus's OpenXR API layer from `meta/app/src/main/cpp/` (`externalNativeBuild` in `meta/app/build.gradle.kts`). The
 SDK Manager installs both (`sdkmanager "ndk;27.3.13750724" "cmake;3.22.1"`). The layer's decisions also have host
-tests, which need only clang++: `sh meta/app/src/test/cpp/run_host_tests.sh`.
+tests, which need only clang++: `sh meta/app/src/test/cpp/run_host_tests.sh`. On Windows, run it in Git Bash with
+`CXX` naming a compiler that builds Windows programs.
 
 ```bash
 cd meta

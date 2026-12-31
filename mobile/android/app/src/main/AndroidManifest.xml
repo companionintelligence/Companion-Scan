@@ -6,8 +6,11 @@
     <uses-feature android:name="android.hardware.camera.ar" android:required="false" />
     <!-- Asking for the camera would otherwise require autofocus, and hide the app from fixed-focus phones. -->
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <!-- The rear camera itself stays required, as asking for the camera already made it: Google Play offers the app only to
+         devices that have one. Lint wants that said, or the feature made optional. -->
+    <uses-feature android:name="android.hardware.camera" android:required="true" tools:ignore="UnsupportedChromeOsHardware" />
 
-    <!-- No backup and no device-to-device transfer: the WebView's storage holds the session
+    <!-- No backup and no device-to-device transfer: the app's storage holds the session
          token and the scans, which stay on this phone. allowBackup="false" covers Android 11 and
          earlier; on Android 12 and later it still allows a device transfer, which the
          dataExtractionRules (res/xml/data_extraction_rules.xml) turn off with cloud backup. -->

@@ -129,9 +129,11 @@ dependencies {
     implementation("com.meta.spatial:meta-spatial-sdk-splat:0.15.0")
     implementation("com.meta.spatial:meta-spatial-sdk-mruk:0.15.0")
 
-    // Both are already compile dependencies of meta-spatial-sdk 0.15.0 (its POM), declared here at the same
-    // versions because this code calls them directly. Declaring them does not change the resolved versions.
-    implementation("com.squareup.okhttp3:okhttp:4.9.1")
+    // Both are already compile dependencies of meta-spatial-sdk 0.15.0 (its POM), declared here because this code
+    // calls them directly. OkHttp is at the phone app's version (mobile/android/app/build.gradle): the SDK asks for
+    // 4.9.1 with Okio 2.8.0, which have known advisories (CVE-2021-0341 and CVE-2023-3635). The other one is at the
+    // SDK's own version.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
 
     // The headset reads sign-in QR codes locally from luma only. No Google Play services required.
@@ -143,8 +145,8 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.18.1")
-    testImplementation("com.squareup.okhttp3:mockwebserver:4.9.1")
-    testImplementation("com.squareup.okhttp3:okhttp-tls:4.9.1")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
 
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")

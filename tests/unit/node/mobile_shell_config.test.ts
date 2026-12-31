@@ -86,12 +86,16 @@ test('an old Android WebView gets a page that says to update it, not a blank scr
   assert.match(read('mobile/android/app/src/main/AndroidManifest.xml'), /<uses-feature android:name="android\.hardware\.camera\.autofocus" android:required="false" \/>/)
 })
 
-test('the Android app stays out of backup and device-to-device transfer, which would copy its session token', () => {
-  const manifest = read('mobile/android/app/src/main/AndroidManifest.xml')
+for (const [app, dir] of [
+  ['the Android app stays out of backup and device-to-device transfer, which would copy its session token', 'mobile/android/app'],
+  ['the Quest app stays out of backup and device-to-device transfer, with its sign-in and unsent walks', 'meta/app'],
+  ['the Android XR scanner stays out of backup and device-to-device transfer, with its walks', 'android-xr/scanner'],
+] as const) test(app, () => {
+  const manifest = read(`${dir}/src/main/AndroidManifest.xml`)
   const application = manifest.match(/<application\b([^>]*)>/)?.[1] ?? ''
   assert.match(application, /android:allowBackup="false"/, 'Android 11 and earlier')
   assert.match(application, /android:dataExtractionRules="@xml\/data_extraction_rules"/, 'Android 12 and later')
-  const rules = read('mobile/android/app/src/main/res/xml/data_extraction_rules.xml').replace(/<!--[\s\S]*?-->/g, '')
+  const rules = read(`${dir}/src/main/res/xml/data_extraction_rules.xml`).replace(/<!--[\s\S]*?-->/g, '')
   assert.doesNotMatch(rules, /<include\b/, 'nothing is opted back in')
   const domains = ['root', 'file', 'database', 'sharedpref', 'external', 'device_root', 'device_file', 'device_database', 'device_sharedpref']
   for (const section of ['cloud-backup', 'device-transfer']) {
