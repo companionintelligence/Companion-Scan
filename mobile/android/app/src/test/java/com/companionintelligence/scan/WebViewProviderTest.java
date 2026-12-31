@@ -10,16 +10,11 @@ public class WebViewProviderTest {
         assertEquals("chrome", WebViewProvider.updatePageFragment("com.android.chrome"));
     }
 
-    @Test public void android7TakesItsChoiceWhileItIsOnAndElseChrome() {
-        assertEquals("com.android.chrome", WebViewProvider.android7Provider("com.android.chrome", true, true));
-        assertEquals("com.google.android.webview", WebViewProvider.android7Provider("com.google.android.webview", true, true));
-        // Chrome chosen and then turned off: the setting still names it, and Android runs Android System WebView.
-        assertNull(WebViewProvider.android7Provider("com.android.chrome", false, false));
-        // Nothing chosen, or a choice that is off: Chrome while it is on.
-        assertEquals("com.android.chrome", WebViewProvider.android7Provider(null, false, true));
-        assertEquals("com.android.chrome", WebViewProvider.android7Provider("", false, true));
-        assertEquals("com.android.chrome", WebViewProvider.android7Provider("com.google.android.webview", false, true));
-        assertNull(WebViewProvider.android7Provider(null, false, false));
+    @Test public void android7NamesChromeWheneverItIsInstalled() {
+        // Capacitor's check reads Chrome's version on Android 7 whenever Chrome is installed, turned on or off.
+        assertEquals("com.android.chrome", WebViewProvider.android7Provider(true));
+        // Without Chrome the check reads another WebView, and the page keeps naming Android System WebView.
+        assertNull(WebViewProvider.android7Provider(false));
     }
 
     @Test public void everyOtherWebViewKeepsThePageAsItIs() {

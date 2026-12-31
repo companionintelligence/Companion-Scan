@@ -14,7 +14,8 @@
       enough and the app's own page did not load, on either phone: then there is nothing to update, so it says to open the
       app again. The engine itself picks, by color-mix(), which came with Chrome 111. Every iPhone gets the second.
 
-      On Android 7 to 9 the WebView comes from Chrome while Chrome is on. The app then opens this page at #chrome
+      On Android 8 and 9 the WebView comes from Chrome while Chrome is on. On Android 7 the app's version check reads
+      Chrome whenever it is installed. Either way the app opens this page at #chrome
       (MainActivity, WebViewProvider), and :target swaps the words and the link to Chrome's.
     -->
     <style>

@@ -29,7 +29,8 @@ tracks with the camera and motion sensors inside the app's own WebView.
 - **Android System WebView 111 or later**, the oldest the web bundle is built for. With an older
   one the app shows a page that says to update it (`mobile/webview-update.html`, through
   `android.minWebViewVersion` and `server.errorPath` in `capacitor.config.ts`) instead of a blank
-  screen. On Android 7 to 9 the WebView comes from Chrome while Chrome is on, so there the page
+  screen. On Android 8 and 9 the WebView comes from Chrome while Chrome is on. On Android 7
+  Capacitor's version check reads Chrome whenever Chrome is installed. In both cases the page
   names Chrome and links to it (`WebViewProvider.java`, `mobile_shell_config.test.ts`). A phone
   with the Play Store can update that far: even Android 7 receives Chrome up to 119.
 - **A fixed-focus camera is enough**: the manifest does not require autofocus.
