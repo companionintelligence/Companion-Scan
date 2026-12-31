@@ -151,7 +151,8 @@ import { PHONE_CODE_LABEL, SCAN_QR_LABEL } from '../../src/ui/pair-entry.ts'
  * in the apps. Nothing is left over on the first run: a new line of copy there has to replace one.
  *
  * The shared-room row adds ten words. Keeping experimental person capture off removes seven.
- * Including boot help, the default Home now reaches 123 words in browsers and 150 in the apps.
+ * Quick capture, the button beside Scan a room, came in on 2026-12-29 and adds two.
+ * Including boot help, the default Home now reaches 125 words in browsers and 152 in the apps.
  * The first-run copy and its ceiling do not change.
  * The phone apps' first run has its own ceiling, APP_FIRST_RUN_WORDS_MAX.
  */
@@ -421,6 +422,8 @@ export const HOME_MIRRORS = {
   kept: { words: '3D models on this phone (1)', file: 'src/ui/kept-models.ts', anchor: '`3D models on this phone (${models.length})`' },
   /** The scans this phone keeps until the server has them, shown while one waits. */
   outbox: { words: 'Scans on this phone (1)', file: 'src/ui/scan-outbox-ui.ts', anchor: '`Scans on this phone (${waiting})`' },
+  /** The button beside Scan a room, on every Home. */
+  quick: { words: 'Quick capture', file: 'src/ui/fp/home.ts', anchor: "label: 'Quick capture'" },
   /** The LiDAR switch's state word, Off in the markup and On once turned on (src/main.ts). */
   lidarOn: { words: 'On', file: 'src/main.ts', anchor: "state.textContent = on ? 'On' : 'Off'" },
 } as const
@@ -506,7 +509,7 @@ const HOME_SERVER_NAME = 'beta-red'
 /**
  * Everything Home says in one state, in reading order: the top bar, the banner, the place and its line, the empty plan,
  * Ways to scan (the ones that can't run here as titles under one reason), the simulated room's link, the kept extras
- * and the pinned button.
+ * and the two pinned buttons.
  * The rows' second lines in the set-apart group are not shown (app.css `.fp-ways-off`), so only their titles count.
  */
 export function homeText(state: HomeState, extras: HomeExtrasCopy = homeExtrasCopy()): string[] {
@@ -539,6 +542,7 @@ export function homeText(state: HomeState, extras: HomeExtrasCopy = homeExtrasCo
     ...(state.outbox ? [HOME_MIRRORS.outbox.words] : []),
     ...(state.privacy ? [extras.privacy] : []),
     state.live ? HOME_COPY.scanRoom : HOME_COPY.useTripod,
+    HOME_MIRRORS.quick.words,
   ]
 }
 

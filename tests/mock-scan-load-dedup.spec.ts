@@ -163,7 +163,8 @@ test.describe('loadScanIntoWorld race between initial load and job-completion re
     await page.goto('/viewer.html?world=default')
 
     const statusChip = page.locator(`.scan-item[data-filename="${TARGET.filename}"] .scan-status`)
-    await expect(statusChip).toBeVisible({ timeout: 30_000 })
+    // Read, not looked at: a row shows its chip only until its scan is there (writeScanStatus).
+    await expect(statusChip).toBeAttached({ timeout: 30_000 })
     // Wait for the initial load's full-quality pass to actually be in
     // flight (preview already landed, loaded=true) before firing the
     // job-completion event, so the reload really does race an in-flight —

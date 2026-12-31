@@ -63,6 +63,18 @@ export function isQueuedOffline(resp: Response): boolean {
   return resp.headers.get(QUEUED_OFFLINE_HEADER) === '1'
 }
 
+/**
+ * Whether a proxy in front of the Scan server gave this refusal and not the server. A Companion Hub's proxy answers 404
+ * itself while the Scan app restarts (docs/operations/DEPLOY.md), and that says nothing about the write. The server says why
+ * in JSON with every 404 it gives to a write these pages keep and send again, so a 404 or 405 without an `error` is a
+ * proxy's, and the write is sent again as after a 502. `public/sw.js` keeps its own copy of the rule.
+ */
+export async function isProxyRefusal(resp: Response): Promise<boolean> {
+  if (resp.status !== 404 && resp.status !== 405) return false
+  const body = await resp.clone().json().catch(() => null) as { error?: unknown } | null
+  return typeof body?.error !== 'string'
+}
+
 // ── Camera frames in the queue ──────────────────────────────────────────────
 
 /** The message public/sw.js answers by removing every queued keyframe upload. Mirrors the literal there. */

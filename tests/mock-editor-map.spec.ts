@@ -413,9 +413,13 @@ const storedPatch = (n: number, body: Record<string, unknown>): Record<string, u
   patchId: `stored-${n}`, worldId: WORLD_ID, scope: 'object', scanId: SCAN_ID, createdAt: `2026-11-2${n}T09:00:00.000Z`, ...body,
 })
 
+/** The page is there first: the editor and its hook come in a file of their own (editor-entry.ts). */
+const editorRuns = (page: Page) => page.waitForFunction(() => '__editorTest' in window, null, { timeout: 60_000 })
+
 async function openEditor(page: Page): Promise<void> {
   await page.goto('/viewer.html?world=default&mock=editor')
   await page.locator('#viewer-canvas').waitFor({ state: 'visible', timeout: 30_000 })
+  await editorRuns(page)
   await expect.poll(() => objectState(page, SOFA), { timeout: 30_000 }).not.toBeNull()
 }
 
@@ -602,6 +606,7 @@ test.describe('Plan, details and objects added by hand', () => {
 
     // A reload replays the log: the facts, the description, the tag and the cleared note land where the edits left them.
     await page.reload()
+    await editorRuns(page)
     await expect.poll(() => objectState(page, LAMP), { timeout: 30_000 }).not.toBeNull()
     const replayed = (await objectState(page, LAMP))!
     expect(replayed['label']).toBe('reading lamp')
@@ -680,6 +685,7 @@ test.describe('Plan, details and objects added by hand', () => {
 
     // A reload draws both again from their create patches, the rename laid over the second.
     await page.reload()
+    await editorRuns(page)
     await expect.poll(() => objectState(page, basketId), { timeout: 30_000 }).not.toBeNull()
     expect(await objectState(page, basketId)).toMatchObject({ label: 'laundry basket', origin: 'user', hidden: false })
     expect(await objectState(page, String(placed['targetId']))).toMatchObject({ label: 'fern', origin: 'user', chip: 'fern' })
@@ -747,6 +753,7 @@ test.describe('Plan, details and objects added by hand', () => {
     const nudged = (await worldTransform(page))!
     expect(nudged.position[0]).toBeCloseTo(2.1, 3)
     await page.reload()
+    await editorRuns(page)
     await expect.poll(() => objectState(page, STOOL), { timeout: 30_000 }).not.toBeNull()
     expect(await selectObject(page, STOOL)).toBe(true)
     const reloaded = (await worldTransform(page))!

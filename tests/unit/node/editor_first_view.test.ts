@@ -417,7 +417,8 @@ function loads(homeLabels: unknown[] = [{ id: 'kitchen' }]) {
   let framed = false
   const ready = new Function('homeLabels', 'activeProject', 'goToRoom', `
     const DESK_ON = true, query = new URLSearchParams('?scan=s1')
-    let requestedRoomId = null, firstViewOf, deskLevels = new Map()
+    let requestedRoomId = null, homePicked = null, firstViewOf, deskLevels = new Map()
+    const pickedPage = () => null
     const refreshPanel = () => {}, panelState = () => ({ floors: [], rooms: [] }), showFloor = () => {}, newestFloor = () => null
     const drawHomeLabels = () => {}, onResize = () => {}, glide = { finish() {} }, viewSlide = { finish() {} }
     const world = null, loadedScans = new Map(), scansBox = () => null, lookAt = () => {}
@@ -454,6 +455,77 @@ test('a place whose scans are in no room opens whole too', () => {
   const load = loads([])
   assert.equal(load('p1'), true)
   assert.equal(load('p1'), false)
+})
+
+/**
+ * The editor while a place with a Living room and a Bedroom opens, on the room the address names if it does. `go` is a
+ * press on a room's row, and `ready` the end of the load: the scans are in and the newest, the Living room's, is picked.
+ */
+function opens(address: string | null) {
+  return new Function('requestedRoomId', `
+    const DESK_ON = true, scanChoice = 'all', world = null, loadedScans = new Map(), activeProjectId = 'p1'
+    const rooms = ['living', 'bedroom'].map((id) => ({ id, floor: null }))
+    let homePicked = null, picked = null, openedRow = null, firstViewOf, drawn = [], scan = null, view = null
+    const panelState = () => ({ rooms, floors: [] }), deskRooms = () => drawn, pickHomeRoom = (id) => { homePicked = id }
+    const selectScan = (id) => { scan = id }, lookAt = (box) => { view = box }
+    const placeBox = () => 'the whole place', roomStandsOn = (ids) => ids, scansBox = (ids) => ids.join()
+    const doing = null, selectedScanId = null, pickedThing = () => null
+    const photoInventory = { openPhoto: null, close() { this.openPhoto = null } }
+    const endMove = () => {}, placeHistory = { visitRoom() {} }, panels = { letGo() {} }
+    const switchSidebarTab = () => {}, refreshPanel = () => {}, initialFloor = () => null, showFloor = () => {}, onResize = () => {}
+    const glide = { finish() {} }, viewSlide = { finish() {} }
+    ${viewerFunction('goToRoom')}
+    ${viewerFunction('pickedPage')}
+    ${viewerFunction('deskReady')}
+    return {
+      go: (id) => goToRoom(id),
+      settings() { picked = 'place' },
+      photo() { photoInventory.openPhoto = {} },
+      page: () => pickedPage(),
+      ready() {
+        drawn = rooms.map((room) => ({ room, scanIds: ['s-' + room.id] }))
+        selectScan('s-living')
+        deskReady(null, false)
+        return { room: homePicked, scan, view }
+      },
+    }`,
+  )(address) as { go(id: string | null): void, settings(): void, photo(): void, page(): string | null, ready(): { room: string | null, scan: string | null, view: string | null } }
+}
+
+test('a room opened while the scans are on their way stays open, and the view goes to it once they are in', () => {
+  const editor = opens(null)
+  editor.go('bedroom')
+  assert.deepEqual(editor.ready(), { room: 'bedroom', scan: 's-bedroom', view: 's-bedroom' })
+  assert.deepEqual(opens(null).ready(), { room: null, scan: 's-living', view: 'the whole place' }, 'none was opened')
+})
+
+test('the room the address names is gone to, unless somebody went somewhere while the scans were on their way', () => {
+  assert.deepEqual(opens('living').ready(), { room: 'living', scan: 's-living', view: 's-living' })
+  const other = opens('living')
+  other.go('bedroom')
+  assert.deepEqual(other.ready(), { room: 'bedroom', scan: 's-bedroom', view: 's-bedroom' })
+  // Into a room and out of it again.
+  const whole = opens('living')
+  whole.go('bedroom')
+  whole.go(null)
+  assert.equal(whole.ready().room, null)
+})
+
+test('Place settings or a photo opened while the scans are on their way stays open, over the view they get', () => {
+  for (const [address, view] of [[null, 'the whole place'], ['bedroom', 's-bedroom']] as const) {
+    const settings = opens(address)
+    settings.settings()
+    assert.equal(settings.ready().view, view)
+    assert.equal(settings.page(), 'place')
+    const photo = opens(address)
+    photo.photo()
+    assert.equal(photo.ready().view, view)
+    assert.equal(photo.page(), 'photo')
+    // Going to a room afterwards closes them, as it did.
+    settings.go('living')
+    photo.go('living')
+    assert.deepEqual([settings.page(), photo.page()], [null, null])
+  }
 })
 
 /** One line of viewer.ts, types stripped. */

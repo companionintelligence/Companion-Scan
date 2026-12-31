@@ -639,7 +639,8 @@ function reliesOnSignIn(item) {
  *
  * Over the cap, writes that are not durable go first, oldest first, and a durable write (a Place
  * change) goes only when nothing else is left. A scan upload that is held, overdue or stalled does not go at all:
- * with nothing else to drop, the new write is refused (a QueueFullError). The notice names what was dropped by kind.
+ * with nothing else to drop, the new write is refused (a QueueFullError). The notice names what was dropped by kind for
+ * the person, and by id for the page that wrote it: the editor gives a note's words back (src/viewer/notes-not-sent.ts).
  */
 async function pruneQueue(db) {
   const keys = await idbGetAllKeys(db)
@@ -661,6 +662,7 @@ async function pruneQueue(db) {
       count: evicted.length,
       expired: 0,
       evicted: evicted.length,
+      ids: evicted,
       message: `Dropped ${describeQueueKinds(evicted)} — the offline queue is full.`,
     })
   }

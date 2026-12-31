@@ -5450,6 +5450,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 @keyframes ed-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .page-viewer .ed-spin { animation: none; } }
 .page-viewer #rest-menu { display: none; }
+@media (min-width: 721px) { .page-viewer #rest-menu [data-presses="scan-room-guide"] { display: none; } }
 
 /* ---- the menus, under their buttons */
 .page-viewer #top-toolbar > details, .page-viewer #show-menu { position: relative; flex: none; }
@@ -6127,6 +6128,8 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   /* min-width: 0, or a long name is as wide as it runs and pushes Find, More and Share off the screen instead of ending in "..." */
   .page-viewer #bar-place { flex: 1 1 auto; min-width: 0; max-width: none; padding: 0 0 0 8px; }
   .page-viewer #bar-place > .editor-symbol { display: none; }
+  /* Guide is behind More here, so the place's name has its room. */
+  .page-viewer #scan-room-guide { display: none; }
   /* The apps' way back to scanning is its arrow alone here, so the place's name has the room, and it takes the edge. */
   .page-viewer #bar-place:has(> #shell-scan-link) { gap: 0; max-width: none; padding-left: 0; }
   /* Find is an icon beside More and Share, so the place's name has the row. Used, it takes the whole bar with Cancel beside

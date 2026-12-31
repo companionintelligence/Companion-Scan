@@ -18,6 +18,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   adoptGeoreferenceOutcome,
+  clearGeoreference,
   fetchGeoreferenceSeed,
   fetchPlaceRecord,
   GEOREFERENCE_CONFLICT_TEXT,
@@ -114,6 +115,15 @@ test('a 400 gives the validator\'s reasons, all of them when there are several',
   const bare = scripted(() => new Response('', { status: 400 }))
   const outcome = await saveGeoreference('proj-1', RECORD, 0, bare.env)
   assert.equal(outcome.status, 'invalid')
+})
+
+test("a Hub's proxy answers while the Scan app behind it restarts: the save and the clear need a connection, and no Place is called deleted", async () => {
+  for (const status of [404, 405]) {
+    const proxy = scripted(() => new Response('404 page not found', { status, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }))
+    const needsConnection = { status: 'failed', reason: GEOREFERENCE_NEEDS_CONNECTION, offline: true }
+    assert.deepEqual(await saveGeoreference('proj-1', RECORD, 0, proxy.env), needsConnection)
+    assert.deepEqual(await clearGeoreference('proj-1', 1, proxy.env), needsConnection)
+  }
 })
 
 test('a Place the server does not have, and any other refusal, fail with a reason that is not a number', async () => {

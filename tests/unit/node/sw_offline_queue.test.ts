@@ -728,6 +728,7 @@ test('a /projects write survives thirty queued scan writes, and it is the scans 
   const queue = loadQueue()
   await offlineWrite(queue, PLACE(), T0)
   for (let n = 0; n < 30; n++) await offlineWrite(queue, SCAN(n), T0 + (n + 1) * 1000)
+  const queuedIds = queue.notices.filter((notice) => notice.type === 'offline-queued').map((notice) => notice['queueId'])
 
   const rows = queue.rows()
   assert.equal(rows.length, 24, 'the cap holds')
@@ -740,6 +741,8 @@ test('a /projects write survives thirty queued scan writes, and it is the scans 
   const drops = queue.notices.filter((notice) => notice.type === 'offline-dropped')
   assert.equal(drops.length, 7, 'every eviction is announced')
   for (const drop of drops) assert.equal(drop.message, 'Dropped 1 scan upload — the offline queue is full.')
+  // Each names what it let go of, by the id its 202 gave: the page that wrote it can say so, and keep a note's words.
+  assert.deepEqual(drops.flatMap((drop) => drop['ids']), queuedIds.slice(1, 8))
 })
 
 test('a Place change is dropped only when nothing else is left to drop, oldest first, and the notice says what it was', async () => {

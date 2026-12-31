@@ -319,6 +319,8 @@ test('over the item cap, the oldest are dropped first, and the notice names them
   const dropped = r.notices.filter((n) => n.type === 'offline-dropped')
   assert.equal(dropped.length, 1)
   assert.equal((dropped[0] as { message: string }).message, 'Dropped 1 scan upload — the offline queue is full.')
+  const first = r.notices.find((n) => n.type === 'offline-queued') as { queueId: string }
+  assert.deepEqual((dropped[0] as { ids: string[] }).ids, [first.queueId], 'and by the id its 202 gave')
   const bodies = [...r.store.rows.values()].map((row) => new TextDecoder().decode(row.body))
   assert.ok(!bodies.includes('scan-0'), 'the oldest went')
 })

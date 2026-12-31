@@ -616,6 +616,17 @@ test('the HUD\'s words: the timer, Sending, More, Things and Finish', () => {
   assert.equal(q('.fp-cam-panel').getAttribute('aria-label'), CAMERA_COPY.mapButton)
 })
 
+test('a tick that changes nothing writes nothing to the photo line', () => {
+  const { hud, q } = mounted()
+  hud.update(state())
+  const arc = q('#room-arc-progress') as unknown as { hidden: boolean }
+  let hidden = arc.hidden
+  let writes = 0
+  Object.defineProperty(arc, 'hidden', { get: () => hidden, set: (next: boolean) => { hidden = next; writes += 1 } })
+  for (let tick = 0; tick < 6; tick++) hud.update(state())
+  assert.equal(writes, 0)
+})
+
 test('while the camera loads: no timer, no Sending pill and the loading line', () => {
   const { hud, el, q } = mounted()
   hud.update(state({ loading: true, walkMs: 0, coach: coachLine(walk({ loading: true })) }))

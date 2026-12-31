@@ -13,6 +13,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readCreatedPlace } from '../../../src/project/frame-sync.ts'
 import { putPlaceChange } from '../../../src/project/place-write.ts'
+import { isProxyRefusal, NO_QUEUE_HEADER } from '../../../src/shared/offline-queue.ts'
 import { ROOM_COPY } from '../../../src/ui/fp/room-copy.ts'
 import { isPermanentEditError, PendingSaves, unsavedChanges } from '../../../src/viewer/editor.ts'
 import { ObjectUndoStack, UNDO_COPY } from '../../../src/viewer/object-undo.ts'
@@ -554,8 +555,8 @@ test('a setting\'s save is refused for good by a 4xx other than 408, 409 and 429
   for (const status of [undefined, 200, 408, 409, 429, 500, 502, 503]) assert.equal(refusedForGood(status), false, String(status))
 })
 
-/** sendPlace with a stand-in server answering each write with the next of `statuses` (null: no answer). */
-async function placeSent(statuses: Array<number | null>, hooks: {
+/** sendPlace with a stand-in server answering each write with the next of `statuses` (null: no answer, a Response: a proxy's). */
+async function placeSent(statuses: Array<number | null | Response>, hooks: {
   retry?: boolean
   owner?: string | null
   link?: boolean
@@ -579,10 +580,13 @@ async function placeSent(statuses: Array<number | null>, hooks: {
       hooks.sent?.(init)
       const status = statuses.shift()
       if (status === null || status === undefined) throw new TypeError('Failed to fetch')
-      const body = status === 200 ? place({ name: 'Flat', floors: [] } as Partial<Project>) : status === 409 ? { current: place({ updatedAt: 2 }) } : {}
+      if (status instanceof Response) return status
+      const body = status === 200 ? place({ name: 'Flat', floors: [] } as Partial<Project>) : { error: 'No.', ...(status === 409 ? { current: place({ updatedAt: 2 }) } : {}) }
       return new Response(JSON.stringify(body), { status })
     },
     withAccessToken: (path: string) => path,
+    noQueueHeaders: () => ({ [NO_QUEUE_HEADER]: '1' }),
+    isProxyRefusal,
     putPlaceChange,
     readCreatedPlace: async (response: Response) => {
       const result = await readCreatedPlace(response)
@@ -644,6 +648,7 @@ test('a place setting the server refuses for good says so, and one that may go t
   assert.equal(await placeSent([200]), null)
   for (const status of [400, 403, 404]) assert.equal(await placeSent([status]), REFUSED_COPY, String(status))
   assert.equal(await placeSent([500]), ROOM_COPY.notSaved)
+  assert.equal(await placeSent([new Response('404 page not found\n', { status: 404 })]), ROOM_COPY.notSaved, 'a Hub\'s proxy, while the Scan app restarts')
   assert.equal(await placeSent([null]), ROOM_COPY.notSaved, 'no answer')
   assert.equal(await placeSent([409, 409]), ROOM_COPY.notSaved, 'changed again while it was made again')
 })

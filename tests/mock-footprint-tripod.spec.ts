@@ -322,7 +322,7 @@ test('a kept Tripod draft survives sign-out but only its original account can re
   const state = await scanServer(page)
   const places = state.places
   places[0]!.name = 'Room A Private'
-  await page.route('**/authenticate/whoami', route => route.fulfill(user ? { json: { sub: user } } : { status: 401, json: {} }))
+  await page.route(/\/authenticate\/whoami(\?.*)?$/, route => route.fulfill(user ? { json: { sub: user } } : { status: 401, json: {} }))
   await page.route('**/authenticate/logout', route => {
     user = ''
     state.places = []

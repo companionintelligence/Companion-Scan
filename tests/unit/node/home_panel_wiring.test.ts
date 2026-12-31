@@ -113,10 +113,10 @@ test('in a place of two floors a scan the address names, or one whose page a rel
   const initial = functionBody(viewer, '\nfunction initialFloor(')
   assert.match(initial, /const target = scan \? deskLevels\.get\(scan\.areaId \?\? NO_ROOM_ID\)/)
   assert.match(initial, /return target \?\? here \?\? kept \?\? newestFloor\(\) \?\? floors\[0\]!\.id/)
-  // Framed after the floor's switch framed the whole place, and before the whole place is gone to.
+  // Framed after the floor's switch framed the whole place, and before the whole place, or the room opened meanwhile, is gone to.
   const frame = ready.indexOf('else if (box) lookAt(box)')
   assert.ok(frame > ready.indexOf('showFloor('), 'after the floor')
-  assert.ok(frame < ready.indexOf('goToRoom(null, false)'), 'instead of the whole place')
+  assert.ok(frame < ready.indexOf('goToRoom(homePicked, false, keepPage)'), 'instead of the whole place, or the room opened meanwhile')
   assert.match(ready, /const box = scan && loadedScans\.get\(scan\.scanId\)\?\.loaded \? scansBox\(\[scan\.scanId\]\) : null/)
 })
 

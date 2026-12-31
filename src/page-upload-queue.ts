@@ -376,7 +376,7 @@ export type QueueNotice =
   | { type: 'offline-queued', queueId: string, url: string, method: string, kind: QueueKind }
   | { type: 'offline-flushed', queueId: string, ok: true, status: number }
   | { type: 'offline-queue-failed', url: string, message: string, reason?: 'queue-full' }
-  | { type: 'offline-dropped', count: number, expired: number, evicted: number, message: string }
+  | { type: 'offline-dropped', count: number, expired: number, evicted: number, ids: string[], message: string }
   | { type: 'offline-gave-up', queueId: string, url: string, attempts: number, lastError: string, message: string }
   /**
    * What waits for the person's answer: the ids of records past their age bound or past their tries (overdueQueueIds), for
@@ -540,6 +540,7 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
         count: evicted.length,
         expired: 0,
         evicted: evicted.length,
+        ids: evicted,
         message: `Dropped ${describeQueueKinds(evicted)} — the offline queue is full.`,
       })
     }

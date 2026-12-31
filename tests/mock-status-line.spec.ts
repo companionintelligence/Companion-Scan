@@ -127,7 +127,8 @@ test.describe('HUD status line during a scan', () => {
       const target = document.querySelector('#camera-hud .fp-coach')
       if (!target) return Number.MAX_SAFE_INTEGER   // missing element must fail, not pass
       let count = 0
-      const observer = new MutationObserver((records) => { count += records.length })
+      // A sweep's line also takes an id, which the headset's panel finds it by.
+      const observer = new MutationObserver((records) => { count += records.filter((record) => record.attributeName !== 'id').length })
       observer.observe(target, { childList: true, characterData: true, subtree: true, attributes: true })
       await new Promise((resolve) => setTimeout(resolve, 3_000))
       observer.disconnect()

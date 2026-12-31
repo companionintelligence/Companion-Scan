@@ -232,7 +232,7 @@ import { buildOriginDecal, COMMITTED_ORIGIN_NAME } from '../world/origin-decal'
 import { registerPWA } from '../pwa'
 import { mountKeptFrames } from '../ui/keyframe-consent-ui'
 import { forgetFramesFromBeforeLaunch } from '../capture/held-frames.ts'
-import { sayFramesFromBeforeLaunch, type QueueMessage } from '../ui/queue-notice.ts'
+import { lostWriteText, sayFramesFromBeforeLaunch, unstalled, type QueueMessage } from '../ui/queue-notice.ts'
 import { leavingToSignIn } from '../shared/app-launch.ts'
 import { icon, type IconName } from '../ui/icons'
 import { enterCodeLink, pairingEnabled, pairLink } from '../ui/pair-entry.ts'
@@ -265,6 +265,7 @@ import './companion-edits.css'
 import './editor-chrome.css'
 import { beginShellSignIn } from '../shared/shell-sign-in.ts'
 import { noQueueHeaders, readCreatedPlace } from '../project/frame-sync.ts'
+import { isProxyRefusal } from '../shared/offline-queue.ts'
 import { heldNoteId, NOT_SENT_YET, NotesNotSent, type NoteNotSent } from './notes-not-sent.ts'
 import { askSheet } from '../ui/ask-sheet.ts'
 import { askText } from '../ui/ask-text.ts'
@@ -928,6 +929,14 @@ let companionLoaded = -1
 let scanDeletionRevision = 0
 let roomGuide: ReturnType<typeof import('./guide/editor.ts').openEditorGuide> | undefined
 const guideButton = document.getElementById('scan-room-guide') as HTMLButtonElement
+// Guide behind More, as Help and Account are, on a phone: its bar keeps the room for the Place's name.
+const guideInMore = document.querySelector<HTMLButtonElement>('#rest-menu [data-presses="scan-room-guide"]')
+guideInMore?.addEventListener('click', () => {
+  const more = document.getElementById('rest-menu') as HTMLDetailsElement
+  more.open = false
+  more.querySelector('summary')?.focus()
+  guideButton.click()
+})
 function closeRoomGuide() {
   roomGuide?.dispose()
   roomGuide = undefined
@@ -958,6 +967,7 @@ function refreshCompanion() {
   const host = document.getElementById('editor-companion')
   if (host) host.hidden = !canEdit() || companionLoaded !== worldGen
   if(guideButton) guideButton.hidden=!guideAvailable()
+  if(guideInMore) guideInMore.hidden=!guideAvailable()
   if(roomGuide && !guideAvailable())closeRoomGuide()
   editorCompanion?.refresh()
   visitMemory?.refresh()
@@ -7397,7 +7407,7 @@ function panelNotes(): PanelNote[] {
   const here = (note: { areaId?: string | null; scanId?: string | null }): boolean =>
     room === null || note.areaId === room || (note.scanId ? inRoomHere(note.scanId) : false)
   // A note the worker still holds was written after the server's were read, so it is the newest.
-  const held = world ? notesNotSent.of(world.shareSlug).filter(here).map((note) => ({ body: note.body, who: NOT_SENT_YET })) : []
+  const held = world ? notesNotSent.of(world.shareSlug).filter(here).map((note) => ({ body: note.body, who: note.says ?? NOT_SENT_YET })) : []
   return [...held, ...(world?.comments ?? [])
     .filter(here)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -8640,9 +8650,9 @@ async function withTransientRetry<T>(op: () => Promise<T>, retries = 3): Promise
  */
 async function httpError(response: Response): Promise<Error> {
   const isHtml = response.headers.get('content-type')?.includes('text/html')
-  // No `status` on an HTML page: that is a host answering for an outage, not the Scan server
+  // No `status` on an HTML page or a proxy's own 404: that is a host answering for an outage, not the Scan server
   // refusing the request, and PendingSaves must keep retrying it (isPermanentEditError reads it).
-  if (isHtml) return new Error(`${response.status}: no Scan server answered`)
+  if (isHtml || await isProxyRefusal(response)) return new Error(`${response.status}: no Scan server answered`)
   // `status` lets a caller tell a refused request from a transient failure (PendingSaves reads it).
   return Object.assign(new Error(`${response.status} ${await response.text()}`), { status: response.status })
 }
@@ -8972,25 +8982,37 @@ document.getElementById('review-comment-form')?.addEventListener('submit', (even
   void addReviewComment()
 })
 
-// A note the service worker held has reached the server, or the server refused it for good (public/sw.js).
+// A write the service worker held has reached the server, was refused for good, or was let go of by the full queue
+// (public/sw.js). This page has no status line, so one that is lost is said here. A note among them is looked for by its id.
 navigator.serviceWorker?.addEventListener('message', (event) => {
   const message = event.data as QueueMessage | undefined
-  if ((message?.type !== 'offline-flushed' && message?.type !== 'offline-rejected') || !message.queueId) return
-  const note = notesNotSent.take(message.queueId)
-  if (note) void takeHeldNote(note, message.type === 'offline-flushed')
+  if (!message) return
+  const lost = lostWriteText(message)
+  if (lost) say({ message: lost, kind: 'err' })
+  else if (message.type !== 'offline-flushed') return
+  const why = !lost ? null : message.type === 'offline-dropped' ? 'too many changes are waiting to be sent' : 'the server refused it'
+  for (const id of message.ids ?? [message.queueId]) {
+    const note = id ? notesNotSent.take(unstalled(id)) : null
+    if (note) void takeHeldNote(note, why)
+  }
 })
 
 /**
- * A held note the worker is done with. Sent, the place's notes are read again, so the note shows with its time. Refused,
- * the line under the box says so. The words go back in the box if it is empty.
+ * A held note the worker is done with. Sent (`lost` is null), the place's notes are read again, so the note shows with its
+ * time. Lost, the line under the box says why. The words go back in the box if it is empty. With other words in it, or
+ * another place, room or scan open than the one it is about, which Add would store it under, they stay in the list of the
+ * place they were written in, marked as not added.
  */
-async function takeHeldNote(note: NoteNotSent, sent: boolean): Promise<void> {
-  if (!sent && world?.shareSlug === note.place) {
+async function takeHeldNote(note: NoteNotSent, lost: string | null): Promise<void> {
+  if (lost !== null) {
     const input = document.getElementById('review-comment-input') as HTMLTextAreaElement | null
-    if (input && !input.value.trim()) input.value = note.body
-    setText('review-comment-status', 'The note wasn\'t added: the server refused it.')
-  }
-  if (sent) {
+    const here = world?.shareSlug === note.place
+    const sameRoom = (note.areaId ?? null) === (homePicked === NO_ROOM_ID ? null : homePicked)
+    const sameScan = (note.scanId ?? null) === (pickedPage() === 'scan' ? selectedScanId : null)
+    if (here && sameRoom && sameScan && input && !input.value.trim()) input.value = note.body
+    else notesNotSent.addLost(note)
+    if (here) setText('review-comment-status', `The note wasn't added: ${lost}.`)
+  } else {
     const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(note.place)}/comments`)).catch(() => null)
     const notes = response?.ok ? await response.json().catch(() => null) as ReviewComment[] | null : null
     if (notes && world?.shareSlug === note.place) world.comments = notes
@@ -11878,18 +11900,20 @@ function placeBox(): Box | null {
 /**
  * Goes to a room in the editor, or back to the whole place with null: the view turns to it, the other rooms' dots drop
  * back and the address names it. The room's scan is selected too, for the panels that work on a scan. `remember` adds a
- * step to the browser's history, which Back and a reload leave out.
+ * step to the browser's history, which Back and a reload leave out. `keepPage` leaves Place settings or a photo open.
  */
-function goToRoom(id: string | null, remember = true): void {
+function goToRoom(id: string | null, remember = true, keepPage = false): void {
   endMove('leave')
-  photoInventory.close()
+  if (!keepPage) photoInventory.close()
   const listed = id === null ? null : panelState().rooms.find((room) => room.id === id)
   if (listed === undefined) return
+  // Gone to while the scans are on their way, it wins over the room the address named (deskReady).
+  requestedRoomId = null
   if (listed && listed.floor !== null) showFloor(listed.floor)
   const moved = id !== homePicked
   if (remember && moved) placeHistory.visitRoom(id)
   openedRow = null
-  picked = null
+  if (!keepPage) picked = null
   // Only this room follows navigation in both directions. Redraw before
   // looking up the destination so a hidden room can become the focus.
   if (DESK_ON && moved && scanChoice === 'room') {
@@ -12035,7 +12059,7 @@ async function sendPlace(change: (base: Project) => Project, again: boolean): Pr
   if (!saved?.ok) {
     // Taken up, so that the next try is made on it and not refused again for the same stale revision.
     if (changed?.projectId === place.projectId && currentProject?.projectId === place.projectId) showSavedPlace(changed, access, place)
-    return response && refusedForGood(response.status) ? REFUSED_COPY : ROOM_COPY.notSaved
+    return response && refusedForGood(response.status) && !await isProxyRefusal(response) ? REFUSED_COPY : ROOM_COPY.notSaved
   }
   if (currentProject?.projectId !== place.projectId) return null
   showSavedPlace(saved.place, access, place)
@@ -13426,10 +13450,14 @@ function deskReady(kept: string | null, framed: boolean): void {
   showFloor(initialFloor(scan ?? null), true)
   // Framed after the floor, whose switch frames the whole place.
   const box = scan && loadedScans.get(scan.scanId)?.loaded ? scansBox([scan.scanId]) : null
-  // The first view of a place is all of it, at once, rooms or none, unless a scan is picked or the load framed one.
-  if (asked && panelState().rooms.some((room) => room.id === asked)) goToRoom(asked, false)
+  // The first view of a place is all of it, at once, rooms or none, unless a scan is picked or the load framed one. A room
+  // opened while the scans were on their way stays open, and the view goes to it now that they are in.
+  // Place settings or a photo opened meanwhile stays open too.
+  const page = pickedPage()
+  const keepPage = page === 'place' || page === 'photo'
+  if (asked && panelState().rooms.some((room) => room.id === asked)) goToRoom(asked, false, keepPage)
   else if (box) lookAt(box)
-  else if (first && !framed) goToRoom(null, false)
+  else if (first && !framed) goToRoom(homePicked, false, keepPage)
   glide.finish()
   viewSlide.finish()
   onResize()
