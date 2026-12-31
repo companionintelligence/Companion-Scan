@@ -389,7 +389,8 @@ const PYTHON = findPython()
 function python(args: string[]): { code: number; stdout: string; stderr: string } | undefined {
   if (!PYTHON) return undefined
   const out = runCommandSync(PYTHON[0]!, { args: [...PYTHON.slice(1), ...args], stdout: 'piped', stderr: 'piped' })
-  const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes)
+  // Python ends its lines with CRLF on Windows.
+  const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes).replaceAll('\r\n', '\n')
   return { code: out.code, stdout: text(out.stdout), stderr: text(out.stderr) }
 }
 const referenceScript = fileURLToPath(new URL('./wmm_reference.py', import.meta.url))
