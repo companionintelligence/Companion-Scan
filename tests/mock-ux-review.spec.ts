@@ -12,9 +12,12 @@
  * starting a scan, and a blank New place save says why.
  */
 import { test, expect } from '@playwright/test'
-import { startArScan } from './support/start-scan'
+import { startArScan, withoutSavedPlaces } from './support/start-scan'
 import { openScanSheet } from './support/scan-sheet'
 import { openYourPlaces } from './support/home'
+
+// A Place that another test left on the shared server must not open its alignment over the walk.
+test.beforeEach(withoutSavedPlaces)
 
 test('the scanner page has no gimbal link: Gimbal Control is a Developer tool', async ({ page }) => {
   await page.goto('/?mock=xr8')

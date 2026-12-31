@@ -29,7 +29,7 @@
  * Run: npx playwright test --project=chromium-mock mock-status-line
  */
 import { test, expect } from '@playwright/test'
-import { startArScan } from './support/start-scan'
+import { startArScan, withoutSavedPlaces } from './support/start-scan'
 import { COACH_COPY } from '../src/capture/coach'
 
 // Two scanner ticks plus headroom — long enough that a per-tick writer would
@@ -49,6 +49,8 @@ test.use({
   isMobile: true,
   hasTouch: true,
 })
+// A Place that another test left on the shared server must not open its alignment over the walk.
+test.beforeEach(withoutSavedPlaces)
 
 test.describe('HUD status line during a scan', () => {
   test.setTimeout(90_000)
