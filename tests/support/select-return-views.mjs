@@ -27,8 +27,10 @@ export async function readFrame(dir, index, row) {
 }
 
 // Sample registered camera Z at stride four and retain each 4 cm cell once.
+// Stride one is reserved for checking measurements between scored samples.
 // Position and intrinsics bounds keep each signed cell coordinate within 16 bits.
-export function observedCells(row, depth) {
+export function observedCells(row, depth, stride = 4, visit = null) {
+  assert(stride === 4 || stride === 1)
   const d = row.depth
   const { width, height, fx, fy, cx, cy } = d.intrinsics
   assert(d.registration === 'color-frame' && d.encoding === 'raw' && d.unit === 'millimetre')
@@ -44,8 +46,8 @@ export function observedCells(row, depth) {
   assert(Math.abs(rotation.lengthSq() - 1) < 1e-5)
   const cells = new Set()
   const v = new Vector3()
-  for (let y = 0; y < height; y += 4) {
-    for (let x = 0; x < width; x += 4) {
+  for (let y = 0; y < height; y += stride) {
+    for (let x = 0; x < width; x += stride) {
       const mm = depth.readUInt16LE(2 * (y * width + x))
       if (mm <= 100 || mm > 6000) continue
       const z = mm * .001
@@ -53,6 +55,7 @@ export function observedCells(row, depth) {
       const key = Math.floor((v.x + p.x) / .04) + 65536 * Math.floor((v.y + p.y) / .04)
         + 65536 ** 2 * Math.floor((v.z + p.z) / .04)
       cells.add(key)
+      if (visit) visit(key, x, y)
     }
   }
   return cells
