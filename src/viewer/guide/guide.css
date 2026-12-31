@@ -317,7 +317,7 @@ body.sg-editor {
     border: none;
     overflow: visible;
   }
-    .sg-editor #top-toolbar {
+  .sg-editor #top-toolbar {
     padding: 8px;
     gap: 6px;
   }
@@ -417,7 +417,6 @@ body:has(> .sg-overlay:not([hidden])) > #app {
 .sg-editor #viewport:has(.sg-flat) .sg-help {
   bottom: 5px;
 }
-
 
 .sg-room {
   flex: none;
@@ -542,4 +541,24 @@ body:has(> .sg-overlay:not([hidden])) > #app {
 }
 .sg-panel [hidden] {
   display: none !important;
+}
+
+.sg-placement {
+  display: grid;
+  gap: 7px;
+  border: 1px solid var(--sg-line);
+  border-radius: 12px;
+  padding: 10px;
+  margin: 8px 0;
+  background: #102f3b;
+}
+.sg-placement strong {
+  color: var(--sg-mint);
+}
+.sg-placement p {
+  margin: 0;
+}
+.sg-placement summary {
+  font-size: 14px;
+  color: var(--sg-muted);
 }

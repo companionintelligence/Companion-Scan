@@ -1,4 +1,5 @@
 import { button, el } from './dom.ts'
+import { placementTools, type PlacementHost } from './designPlacement.ts'
 import {
   tally,
   auditLayout,
@@ -17,6 +18,7 @@ import { urgentReply } from './urgentReply.ts'
 import { honestReply } from './honestReply.ts'
 
 interface Host {
+  placement?: PlacementHost
   api: DesignAPI
   current(): boolean
   plan(): Plan | undefined
@@ -38,10 +40,30 @@ export function designPanel(host: Host) {
     active = false
   let pending = false
   let adding: DesignItem['kind'] = 'dishwasher'
+  const anchor =
+    host.placement &&
+    placementTools(host.placement, store, {
+      plan: host.plan,
+      record: host.record,
+      active: () => active && host.current(),
+      pending: () => pending || placing,
+      refresh: () => {
+        placing = false
+        render()
+      },
+      update: (registration) => {
+        placing = false
+        apply((next) => {
+          next.registration = registration
+        }, true)
+      },
+    })
   const abandon = () =>
     !store.busy() && ((!store.dirty() && !pending) || window.confirm('Discard this unsaved design?'))
   const selected = (d: Design) => d.layouts[d.selected]
   const start = () => {
+    anchor?.clear()
+    box.inert = false
     pending = false
     active = true
     box.hidden = false
@@ -50,6 +72,8 @@ export function designPanel(host: Host) {
     void store.load(host.record())
   }
   function close() {
+    anchor?.clear()
+    box.inert = false
     pending = false
     active = false
     box.hidden = true
@@ -82,6 +106,8 @@ export function designPanel(host: Host) {
     apply((d) => Object.assign(selected(d).items[index], fields))
   }
   function pick(p: Point | null) {
+    if (box.inert) return
+    if (anchor?.picking()) return anchor.pick(p)
     if (pending || !active || !placing || store.busy() || !p) return
     placing = false
     patch({ x: p[0], z: p[1] })
@@ -173,7 +199,7 @@ export function designPanel(host: Host) {
     state.textContent = store.message()
     const actions = row()
     const save = button('Save design', () => void store.save())
-    save.disabled = !d || !store.dirty() || store.busy() || store.conflict()
+    save.disabled = !!anchor?.picking() || !d || !store.dirty() || store.busy() || store.conflict()
     save.className = 'sg-fill'
     actions.append(save, reload)
     box.replaceChildren(actions, state)
@@ -185,7 +211,20 @@ export function designPanel(host: Host) {
     const item = layout.items[index]
     const report = auditLayout(d, plan)
     const body = el('fieldset')
-    body.disabled = store.busy()
+    body.disabled = store.busy() || !!anchor?.picking()
+    if (anchor) {
+      const placement = anchor.view(d, plan)
+      placement.inert = store.busy()
+      box.append(placement)
+    } else {
+      box.append(
+        el(
+          'p',
+          'sg-helper',
+          'To place furniture, reopen with both 3D room and What if permissions in Memory.',
+        ),
+      )
+    }
     const options = row()
     d.layouts.forEach((l, i) => {
       const choice = button(l.name, () => {
@@ -354,7 +393,7 @@ export function designPanel(host: Host) {
         button('Delete designs in Memory', () => {
           if (
             window.confirm(
-              'Delete all What if options and their history for this record? The scan stays unchanged.',
+              'Delete all What if options, placement and history for this record? The scan stays unchanged.',
             )
           ) {
             index = 0
@@ -380,5 +419,24 @@ export function designPanel(host: Host) {
           : 'Open a saved plan before discussing this design.')
     )
   }
-  return { box, start, close, snapshot, answer, pick, abandon, active: () => active, placing: () => placing }
+  return {
+    box,
+    start,
+    close,
+    snapshot,
+    answer,
+    pick,
+    abandon,
+    active: () => active,
+    placing: () => placing || !!anchor?.picking(),
+    anchor,
+    refreshPlacement() {
+      if (active && !pending && !box.inert && !store.busy() && !anchor?.picking()) render()
+    },
+    enter: () => anchor?.binding(snapshot()?.focus),
+    setActive(on: boolean) {
+      box.inert = on
+      if (!on) anchor?.end()
+    },
+  }
 }

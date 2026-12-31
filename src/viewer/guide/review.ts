@@ -108,6 +108,7 @@ export function openReview() {
     let tip = ''
     let design: ReturnType<typeof designPanel> | undefined
     let setup: ReturnType<typeof roomTools> | undefined
+    let available = false
     const selectedPlan = () => plans?.[record === 'a' ? 0 : 1]
     let previous = ''
     const header = el('div', 'sg-title')
@@ -142,6 +143,7 @@ export function openReview() {
       if (!design?.active()) return true
       if (!force && !design.abandon()) return false
       design.close()
+      root.visible = true
       guide.designing(false)
       return true
     }
@@ -239,9 +241,11 @@ export function openReview() {
     }
     function advice() {
       if (design?.active()) {
-        help.textContent = design.placing()
-          ? 'Tap the plan to move the selected item.'
-          : 'What if · Proposed only. Orange highlights possible conflicts.'
+        help.textContent =
+          design.anchor?.prompt() ||
+          (design.placing()
+            ? 'Tap the plan to move the selected item.'
+            : 'What if · Proposed only. Orange highlights possible conflicts.')
         return
       }
       help.textContent =
@@ -259,6 +263,10 @@ export function openReview() {
                 : 'Reviewed points · separate from the floor sketch.')
     }
     function drawPins() {
+      if (design?.active()) {
+        stage3d?.mark(design.anchor?.pins() ?? [], design.anchor?.spot() ?? null, true)
+        return
+      }
       const r = setup?.frame()
       if (!stage3d || !setup || view === 'points' || (view === 'plan' && setup.mesh())) return
       stage3d.mark(setup.marks(), r?.position ?? null)
@@ -275,9 +283,9 @@ export function openReview() {
       plan.disabled = locked || !plans
       move.disabled = locked || editing
       move.textContent = setup?.savedSpot() ? 'Move saved guide' : 'Move guide'
-      controls.hidden = !!setup?.editing()
+      controls.hidden = !!setup?.editing() || !!design?.anchor?.picking()
       viewport.classList.toggle('sg-editing', controls.hidden)
-      info.hidden = !!setup?.picking()
+      info.hidden = !!setup?.picking() || !!design?.anchor?.picking()
       if (info.hidden && help.parentElement !== actions) actions.append(help)
       else if (!info.hidden && help.parentElement !== viewport) viewport.append(help)
     }
@@ -313,20 +321,31 @@ export function openReview() {
       advice()
       flat?.show(visit, planHere, point)
       stage3d?.show(visit, planHere, point, mesh ?? undefined)
-      drawPins()
+      if (!design?.active()) drawPins()
       drawProposal()
     }
     function drawProposal() {
       const snapshot = view === 'plan' ? design?.snapshot() : undefined
+      if (design?.active()) {
+        drawPins()
+        if (!inAR()) root.visible = !design.anchor?.picking()
+      }
       stage3d?.propose(snapshot)
       if (flat && view === 'plan' && plans)
-        flat.show(record === 'a' ? pair.before : pair.after, selectedPlan(), point, snapshot)
+        flat.show(
+          record === 'a' ? pair.before : pair.after,
+          selectedPlan(),
+          point,
+          snapshot,
+          design?.anchor?.pins(),
+          design?.anchor?.spot(),
+        )
       block()
       advice()
     }
+    let inAR: () => boolean = () => false
     paint()
     let planStamp = ''
-    let inAR: () => boolean = () => false
     if (selection.dialogue?.room && stage3d) {
       setup = roomTools({
         source: source!,
@@ -345,6 +364,7 @@ export function openReview() {
         },
         draw: (mode) => {
           if (mode && !design?.active()) view = mode
+          if (mode) design?.refreshPlacement()
           paint()
         },
         capture: (c, end) => guide.capture(c, end),
@@ -352,10 +372,20 @@ export function openReview() {
     }
     const guide = mountGuide({
       ...(setup && {
-        room: () => setup?.binding(),
-        roomAccess: () => !!setup?.canEnterAR(),
-        roomActive: (on: boolean) => setup?.setActive(on),
-        roomSupport: (ok: boolean) => setup?.setXR(ok),
+        room: () => (design?.active() ? design.enter() : setup?.binding()),
+        roomAccess: () =>
+          design?.active() ? !!design.anchor && !design.anchor.issue() : !!setup?.canEnterAR(),
+        roomWarning: () => (design?.active() ? design.anchor?.issue() : undefined),
+        roomActive: (on: boolean) => {
+          if (design?.active()) design.setActive(on)
+          setup?.setActive(on)
+          if (!on && design?.active()) drawProposal()
+        },
+        roomSupport: (ok: boolean) => {
+          available = ok
+          setup?.setXR(ok)
+          design?.refreshPlacement()
+        },
       }),
       panel,
       root,
@@ -371,7 +401,7 @@ export function openReview() {
         const changed = stamp !== planStamp
         if (changed && design?.active()) leaveDesign(true)
         planStamp = stamp
-        plans = next
+        if (changed) plans = next
         const followTurn = last && last.id !== previous
         if (followTurn) previous = last.id
         if (design?.active()) return
@@ -401,6 +431,19 @@ export function openReview() {
     if (selection.dialogue?.design) {
       design = designPanel({
         api: selection.dialogue.design,
+        ...(selection.dialogue.room && {
+          placement: {
+            source: source!,
+            available: () => available,
+            open: () => guide.capture(),
+            overhead: () => showCamera('overhead'),
+            fromRoom: () => {
+              const room = setup?.frame()
+              if (!room?.marks || room.mesh || !setup?.canEnterAR()) return
+              return { marks: room.marks, position: room.position }
+            },
+          },
+        }),
         current: selection.current,
         plan: selectedPlan,
         record: () => record,

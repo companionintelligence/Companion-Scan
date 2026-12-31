@@ -14,6 +14,7 @@ import type { createCapture } from './reconstruction.ts'
 type Host = {
   room?: () => GuideARRoom | undefined
   roomAccess?: () => boolean
+  roomWarning?: () => string | undefined
   roomActive?: (on: boolean) => void
   roomSupport?: (ok: boolean) => void
   portrait?: ReturnType<typeof flatView>['frame']
@@ -431,7 +432,7 @@ export function mountGuide(host: Host) {
   function enterAR(capture?: ReturnType<typeof createCapture>, finish?: () => void) {
     if (placing || !current() || ar.disabled) return false
     if (!capture && host.roomAccess && !host.roomAccess()) {
-      say('Finish room setup or reload the room before entering AR.')
+      say(host.roomWarning?.() || 'Finish room setup or reload the room before entering AR.')
       return false
     }
     if (!actor) {
@@ -496,17 +497,26 @@ export function mountGuide(host: Host) {
       if (current()) update()
     })
     .catch(() => {})
+  let supported = false
+  function placementHint() {
+    if (!supported) return
+    arHint.textContent = !proposal.hidden
+      ? host.roomAccess
+        ? 'Check floor points to see this saved option in your room.'
+        : 'Guide only. Enable room access in Memory to place furniture.'
+      : host.roomAccess
+        ? 'Match the numbered floor points for a saved spot. With no marks, placement is temporary.'
+        : 'Aim at the floor to place your guide. This does not align the scan.'
+  }
   void canPlaceGuide()
     .catch(() => false)
     .then((ok) => {
       if (!current()) return
       ar.disabled = !ok || !!host.portrait
       host.roomSupport?.(!ar.disabled)
-      arHint.textContent = !ar.disabled
-        ? host.roomAccess
-          ? 'Match the numbered floor points for a saved spot. With no marks, placement is temporary.'
-          : 'Aim at the floor to place your guide. This does not align the scan.'
-        : 'Real-world placement needs an AR-capable browser.'
+      supported = !ar.disabled
+      if (supported) placementHint()
+      else arHint.textContent = 'Real-world placement needs an AR-capable browser.'
     })
   function clearDesignAnswer() {
     if (proposal.querySelector('button')) stop()
@@ -524,6 +534,7 @@ export function mountGuide(host: Host) {
       permit.checked = false
       consentLabel.replaceChildren(permit, on ? 'Keep design questions and replies in this tab' : notice)
       proposal.hidden = !on
+      placementHint()
       clearDesignAnswer()
       input.placeholder = on ? 'Ask about your layout' : 'Ask about this room'
       update()

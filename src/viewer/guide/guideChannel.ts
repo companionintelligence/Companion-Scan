@@ -153,7 +153,16 @@ export function createDialogue(
     api: {
       guide,
       request: (action: Action) => request(action, (s) => readDialogue(s, pair)),
-      ...(withDesign && { design: (action: DesignRequest) => request(action, readDesign) }),
+      ...(withDesign && {
+        design: (action: DesignRequest) => {
+          check(withRoom || action.action !== 'design-save' || action.design?.registration === undefined)
+          return request(action, (response) => {
+            const parsed = readDesign(response)
+            check(withRoom || parsed.design?.registration === undefined)
+            return parsed
+          })
+        },
+      }),
       ...(withRoom && { room: (action: RoomRequest) => request(action, readRoom) }),
     },
     receive(data: Record<string, unknown>) {
