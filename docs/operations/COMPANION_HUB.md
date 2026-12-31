@@ -260,8 +260,10 @@ The phone asks once for each Place, after the first scan the server has of it: *
 - Share counts the scans that went as they are now, with their 3D files. A file over the limit or refused by Memory is not tried again by itself. **Send to Companion Memory** stays there to send a change at once, or a scan again: a repeat that brings a missing file is a new event.
 - A push that fails is tried again after 10 minutes, then after twice as long each time up to a day, and when the server restarts.
 - Turning it off stops the pushes still waiting. Memory keeps what it has.
+- When several pushes of a Place fail, they are tried again together, not each after a wait of its own.
+- What the app saves in the middle of a walk does not go by itself, and Share does not count it. With Auto photos off the app saves the walk so far after each photo or tag; the finished walk goes as one scan. A person can still send such a save by hand from the editor.
 
-`server/memory_keep.ts` decides what is due (`tests/unit/server/memory_keep.test.ts`).
+`server/memory_keep.ts` decides what is due (`tests/unit/server/memory_keep.test.ts`), and `server/memory_keep_retries.ts` when a failed push is tried again (`tests/unit/server/memory_keep_retries.test.ts`).
 
 ### Delivery
 

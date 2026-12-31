@@ -35,6 +35,11 @@ test('a scan is due once nobody else is waiting to work on it, and only where a 
   assert.deepEqual(ids(world(), facts({ going: (s) => s.scanId === 'a' })), ['b'])
 })
 
+test('what the app saved in the middle of a walk is not sent: the walk goes once, as the person finished it', () => {
+  const sidecar = (s: ScanManifest) => ({ autoSaved: s.scanId === 'a' })
+  assert.deepEqual(ids(world(), facts({ sidecar })), ['b'])
+})
+
 test('a scan another account made is never sent, nor any scan once the account that said yes has left', () => {
   const me = { sub: 'me', email: 'me@example.com' }
   const mine = world({ memoryKeep: said({ by: me }) })
@@ -128,6 +133,7 @@ async function until(what: () => boolean | Promise<boolean>, server: RunningServ
   }
   assert.fail(`waited too long\n${server.log()}`)
 }
+const RECORD_LONG_WAITS = new URL('./record_long_waits.mjs', import.meta.url).href
 const keep = '/worlds/project-place/memory-keep'
 const YES = { on: true, terms: MEMORY_KEEP_TERMS }
 const jobs = '/worlds/project-place/jobs'
@@ -195,6 +201,47 @@ test('a Memory that is down is tried again with the Place\'s next job, not in a 
   memory.state.down = false
   await server.post(jobs, { type: 'thing-correspondence' }, { bearer })
   await until(() => memory.got.length === 1, server)
+})
+
+test('scans that Memory did not take together are tried again together, not each with a wait of its own', async (t) => {
+  const memory = await memoryServer()
+  t.after(() => memory.close())
+  memory.state.down = true
+  const server = await startServer({
+    CI_SERVER_URL: memory.url, CI_SERVER_TOKEN: 'fixture', NODE_OPTIONS: `--import=${RECORD_LONG_WAITS}`,
+    // Under ten minutes, so the only waits noted are the ones before the next try.
+    WORLD_JOB_DEADLINE_MS: '599000',
+  }, (dirs) => files(dirs, { '1800000000000_a': null, '1800000000001_b': null, '1800000000002_c': null }))
+  t.after(() => server.stop())
+  const waits = async () => (await fs.readFile(`${server.root}/long-waits.txt`, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(Number)
+  const bearer = (await builtWorldTokens(server, 'project-place')).editor!
+  await server.post(keep, YES, { bearer })
+  await until(async () => memory.state.tries === 3 && (await waits()).length > 0 && await idle(server, bearer), server)
+  await new Promise((resolve) => setTimeout(resolve, 700))
+  assert.deepEqual(await waits(), [10])
+})
+
+test('a save from the middle of a walk stays here and out of the count, and a person can still send it', async (t) => {
+  const memory = await memoryServer()
+  t.after(() => memory.close())
+  const server = await startServer({ CI_SERVER_URL: memory.url, CI_SERVER_TOKEN: 'fixture' }, async (dirs) => {
+    await files(dirs, { '1800000000000_part': null, '1800000000001_walk': null })
+    await fs.writeFile(`${dirs.scansDir}/1800000000000_part.json`, JSON.stringify({ projectId: 'place', autoSaved: true }))
+  })
+  t.after(() => server.stop())
+  const bearer = (await builtWorldTokens(server, 'project-place')).editor!
+  const count = async () => {
+    const { sent, scans } = (await server.get(keep, { bearer })).json<{ sent: number; scans: number }>()
+    return `${sent} of ${scans}`
+  }
+  assert.equal(await count(), '0 of 1')
+  assert.deepEqual((await server.post(keep, YES, { bearer })).json(), { on: true, queued: 1 })
+  await until(async () => memory.got.length === 1 && await idle(server, bearer), server)
+  assert.match(memory.got[0]!, /walk/)
+  await until(async () => await count() === '1 of 1', server)
+  assert.equal((await server.post(jobs, { type: 'memory-push', scanId: 'scan-1800000000000_part' }, { bearer })).status, 202)
+  await until(() => memory.got.length === 2, server)
+  assert.match(memory.got[1]!, /part/)
 })
 
 test('a server that starts again sends what a Memory that was away has not got', async (t) => {

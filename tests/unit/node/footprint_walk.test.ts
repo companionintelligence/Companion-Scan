@@ -22,6 +22,7 @@ import {
   WALK_COPY,
   addedToast,
   discardBody,
+  discardSavedLine,
   isItA,
   notSureLine,
   photosWaiting,
@@ -89,6 +90,20 @@ test('Discard scan says photos for 3D stay on the server once this walk has sent
   assert.match(status, /\n\s+if \(s\.sent > 0\) walkSentPhotos = true\n/)
   // The stream's own count starts again with each session, and an autosave opens a new one in the middle of a walk.
   assert.equal(main.match(/walkSentPhotos = /g)?.length, 2, 'false as the page loads, true from the first photo, and never taken back')
+})
+
+test('Discard scan says what the app saved of the walk stays on the server, once it has saved some or is sending it', () => {
+  assert.equal(discardSavedLine('beta-red'), 'Copies of the walk already saved on beta-red stay there until you delete them.')
+  const main = readFileSync(join(resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), 'src/main.ts'), 'utf8')
+  const ask = main.slice(main.indexOf('async function askDiscard(): Promise<void> {'), main.indexOf('async function discardScan('))
+  // The entry has its file name only once the server has answered. Until then the save on its way is pendingAutosaveEntry.
+  assert.match(ask, /const saved = Boolean\(sessionScanEntry\?\.scanFilename \|\| pendingAutosaveEntry\)\n/)
+  assert.match(ask, /also: saved \? discardSavedLine\(walkServerName\(\)\) : undefined,/)
+  // No save starts under the open sheet, which would make it untrue. One that came due goes once the person keeps scanning.
+  const save = main.slice(main.indexOf('async function runAutoSave('), main.indexOf('pendingAutosaveEntry = ensureSessionScanEntry()'))
+  assert.match(save, /if \(discardAsks\) \{\n +discardAsks = 'due'\n[^}]*return\n +\}/)
+  assert.match(ask, /if \(discardAsks === 'due'\) autoSaveQueued = true\n +discardAsks = null\n/)
+  assert.match(ask, /else if \(autoSaveQueued && !autoSaveInFlight\) queueAutoSave\(\)/)
 })
 
 test('the question on an unsure find takes a or an, and a name in capitals keeps them', () => {

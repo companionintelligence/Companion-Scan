@@ -475,12 +475,18 @@ const COMPLETED_HISTORY_KEEP = 100
  * terms. `jobs` is assumed newest-first (world.jobs is built with
  * `unshift()`), so "most recent" is the front of the array — returns the
  * same array reference unchanged when no trim is needed.
+ *
+ * A failed push to Companion Memory that the server makes again by itself (`keepVersion`, server/memory_keep.ts) goes
+ * before any other. A Memory that is away adds one for each scan at every try, and a finished build's entry is all that
+ * says the scan has its 3D model.
  */
 export function trimWorldJobHistory(jobs: WorldJob[]): WorldJob[] {
   if (jobs.length <= MAX_WORLD_JOB_HISTORY) return jobs
   const active = jobs.filter((j) => j.status === 'queued' || j.status === 'processing')
   const settled = jobs.filter((j) => j.status === 'completed' || j.status === 'failed')
-  return active.concat(settled.slice(0, COMPLETED_HISTORY_KEEP))
+  const madeAgain = (j: WorldJob): boolean => j.type === 'memory-push' && j.status === 'failed' && j.payload?.['keepVersion'] !== undefined
+  const kept = new Set([...settled.filter((j) => !madeAgain(j)), ...settled.filter(madeAgain)].slice(0, COMPLETED_HISTORY_KEEP))
+  return active.concat(settled.filter((j) => kept.has(j)))
 }
 
 // ── Boot-time recovery (ADR 0003 "Crash recovery") ─────────────────────────────

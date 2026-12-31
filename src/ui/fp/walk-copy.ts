@@ -121,6 +121,11 @@ export function discardBody(count: number, sentTo: string, device: 'phone' | 'he
   return sentTo ? `${here} Photos already sent for 3D stay on ${sentTo} until you delete them in Settings.` : here
 }
 
+/** Said after it when the app has saved the walk so far on the server, which Discard leaves there. */
+export function discardSavedLine(server: string): string {
+  return `Copies of the walk already saved on ${server} stay there until you delete them.`
+}
+
 /** A name as a row or a card shows it: its first letter a capital. */
 export function thingTitle(label: string): string {
   const name = label.trim()

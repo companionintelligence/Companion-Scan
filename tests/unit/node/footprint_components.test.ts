@@ -620,6 +620,15 @@ test('the confirm sheet is an alert dialog that names the action, with focus on 
   assert.equal(dialog.querySelector('.fp-sheet-close'), null)
 })
 
+test('the confirm sheet says what else stays after its body, in the text that describes it', () => {
+  const p = page()
+  void confirmSheet(p.doc, { title: 'Discard this scan?', body: 'The walk goes.', action: 'Discard scan', also: 'A copy stays.' }, p.stack)
+  const dialog = fake(p.fakeDoc.querySelector('dialog.fp-confirm'))
+  const body = dialog.querySelector('.fp-confirm-body')!
+  assert.equal(body.textContent, 'The walk goes. A copy stays.')
+  assert.equal(dialog.getAttribute('aria-describedby'), body.id)
+})
+
 test('the confirm sheet answers yes only for its action', async () => {
   for (const [how, expected] of [['action', true], ['keep', false], ['back', false]] as const) {
     const p = page()

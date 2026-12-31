@@ -100,7 +100,8 @@
  * Run:
  *   node server/main.ts      (npm run server: the same, with .env and --watch)
  */
-import { AutoBuild, autoBuildAfterMs } from './auto_build.ts'
+import { AutoBuild, autoBuildAfterMs, savedMidWalk } from './auto_build.ts'
+import { KeepRetries } from './memory_keep_retries.ts'
 import { serve } from '@hono/node-server'
 import { createNodeWebSocket } from '@hono/node-ws'
 import { createServer as createHttpsServer } from 'node:https'
@@ -3736,7 +3737,8 @@ app.post('/sessions/:id/finalize', async (c) => {
         }
         // The session's depth maps become the scan's lidar layer. Not awaited: a layer must never slow a finalize.
         void queueLidarLayerOnFinalize(glbFilename, dir)
-        if (keyframeCount >= MIN_WALK_KEYFRAMES) autoBuild?.saved(glbFilename)
+        // A save from the middle of a walk holds a piece of it. The finished walk is the one to build.
+        if (keyframeCount >= MIN_WALK_KEYFRAMES && !savedMidWalk(await readScanSidecar(glbFilename))) autoBuild?.saved(glbFilename)
       } catch { /* glb not uploaded yet — upload-scan enqueues on arrival */ }
     }
     // `record` is `Record<string, unknown>` (read back from session.json), but
@@ -10408,13 +10410,18 @@ function listedWorld(world: WorldProject): WorldProject {
   return { ...world, scans: world.scans.filter((scan) => !scanIsBeingDeleted(scan.filename)) }
 }
 
+/** `world` with the walks the server will still build by itself marked, for a read of the whole world. Never stored. */
+function withBuildsSoon(world: WorldProject): WorldProject {
+  return { ...world, scans: world.scans.map((scan) => autoBuild?.waits(scan.filename) ? { ...scan, buildsSoon: true } : scan) }
+}
+
 app.get('/worlds/:slug', async (c) => {
   c.header('Cache-Control', 'private, no-store')
   const world = await findWorld(c.req.param('slug'))
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { caller, denied } = await worldAccess(c, world, 'viewer', { allowAnonymous: true })
   if (denied) return denied
-  return c.json(redactWorldForCaller(listedWorld(await worldWithLinks(world, caller)), caller))
+  return c.json(redactWorldForCaller(withBuildsSoon(listedWorld(await worldWithLinks(world, caller))), caller))
 })
 
 // The links carry tokens, so a caller gets those at or below its own role (F-02): an editor never gets the owner's.
@@ -11140,15 +11147,10 @@ async function keepMemory(slug: string): Promise<number> {
   return queued.length
 }
 
-/** The wait before the next try, by world: 10 minutes after a push that failed, then twice as long each time, up to a day. */
-const keepRetries = new Map<string, number>()
-function retryKeepLater(slug: string): void {
-  const minutes = Math.min((keepRetries.get(slug) ?? 5) * 2, 24 * 60)
-  keepRetries.set(slug, minutes)
-  setTimeout(() => {
-    keepMemory(slug).catch((error) => console.error(`[memory-keep] could not send the scans of ${slug}: ${errorMessage(error)}`))
-  }, minutes * 60_000).unref()
-}
+/** The next try of each Place whose scans Memory did not take. */
+const keepRetries = new KeepRetries((slug) => {
+  keepMemory(slug).catch((error) => console.error(`[memory-keep] could not send the scans of ${slug}: ${errorMessage(error)}`))
+})
 
 /** At boot: what a stopped server or a Memory that was away left unsent. */
 async function keepMemoryOnBoot(): Promise<void> {
@@ -11176,9 +11178,9 @@ async function keepMemoryAfter(slug: string, jobId: string): Promise<void> {
     }
     if (!world?.memoryKeep) return
     if (job?.type !== 'memory-push') await keepMemory(slug)
-    else if (job.status === 'failed' && job.payload?.[KEEP_VERSION] !== undefined) retryKeepLater(slug)
+    else if (job.status === 'failed' && job.payload?.[KEEP_VERSION] !== undefined) keepRetries.failed(slug)
     else if (noteSent(world, job)) {
-      keepRetries.delete(slug)
+      keepRetries.arrived(slug)
       await updateWorld(slug, (current) => {
         const ended = current.jobs.find((row) => row.jobId === jobId)
         if (ended) noteSent(current, ended)
@@ -12040,7 +12042,7 @@ app.get('/projects/:id/world', async (c) => {
   const world = await loadProjectWorld(projectId)
   const { caller, denied } = await worldAccess(c, world, 'viewer', { allowAnonymous: true })
   if (denied) return denied
-  return c.json(redactWorldForCaller(listedWorld(await worldWithLinks(world, caller)), caller))
+  return c.json(redactWorldForCaller(withBuildsSoon(listedWorld(await worldWithLinks(world, caller))), caller))
 })
 
 app.get('/projects/:id', async (c) => {

@@ -4,6 +4,7 @@
  * A person says yes once for a Place (`POST /worlds/:slug/memory-keep`). From then on each scan of it is sent by the same
  * `memory-push` job a person can ask for, once nothing else is waiting to work on that scan. This file only decides which
  * scans are due. main.ts queues them after each job and when the yes is given.
+ * What the app saves in the middle of a walk is never due: the person may still discard it, and the finished walk goes.
  *
  * What it never sends: a scan another account made, which that account alone may send (the jobs API's own rule), anything the
  * yes doesn't cover ({@link keepHolds}), and a version of a scan that was sent already.
@@ -14,6 +15,7 @@ import { scanObjectEdits } from '../src/shared/scan-object-edits.ts'
 import type { ScanManifest, WorldJob, WorldProject } from '../src/world/types.ts'
 import { memorySourceId } from './memory_push.ts'
 import { isAnotherAccounts, type ScanOwner } from './scan_owner.ts'
+import { savedMidWalk } from './auto_build.ts'
 
 /**
  * The payload field of a push nobody asked for by hand. It holds the version of the scan it was queued for. In what any push
@@ -102,7 +104,7 @@ export function scansDue(world: WorldProject, facts: KeepFacts): { scan: ScanMan
   if (!keep || !keepHolds(keep, facts)) return []
   const waiting = [...world.jobs, ...facts.elsewhere].filter((job) => (job.status === 'queued' || job.status === 'processing') && !facts.lost(job))
   return world.scans.flatMap((scan) => {
-    if (facts.going(scan) || waiting.some((job) => worksOn(job, scan))) return []
+    if (facts.going(scan) || savedMidWalk(facts.sidecar(scan)) || waiting.some((job) => worksOn(job, scan))) return []
     if (facts.accounts) {
       const record = facts.owner(scan)
       if (record === 'unknown' || isAnotherAccounts(record, keep.by)) return []
@@ -114,11 +116,13 @@ export function scansDue(world: WorldProject, facts: KeepFacts): { scan: ScanMan
 
 /**
  * How many of the Place's scans went as they are now, how many of those went without one of their 3D files, and how many of
- * the others are another account's than `by`, whose yes never sends them.
+ * the others are another account's than `by`, whose yes never sends them. What the app saved in the middle of a walk goes only
+ * when a person sends it, so it isn't counted.
  */
 export function keepCounts(world: WorldProject, kept: KeptScans, by: ScanOwner | null): { sent: number; incomplete: number; others: number; scans: number } {
-  const counts = { sent: 0, incomplete: 0, others: 0, scans: world.scans.length }
-  for (const scan of world.scans) {
+  const scans = world.scans.filter((scan) => !savedMidWalk(kept.sidecar(scan)))
+  const counts = { sent: 0, incomplete: 0, others: 0, scans: scans.length }
+  for (const scan of scans) {
     const version = versionNow(world, scan, kept)
     const owner = kept.owner(scan)
     if (world.memoryKeep?.sent[scan.scanId] === version) counts.sent += 1

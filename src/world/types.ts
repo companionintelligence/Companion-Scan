@@ -1689,6 +1689,8 @@ export interface ScanManifest {
   keyframeCount?: number
   /** How many of the photos sent the server left out as blurry. Absent when none were. */
   droppedBlurry?: number
+  /** Set by a world read, never stored: the server will still build this walk by itself (server/auto_build.ts). */
+  buildsSoon?: true
   qualitySummary?: ScanQualitySummary | null
   status: ScanManifestStatus
 }

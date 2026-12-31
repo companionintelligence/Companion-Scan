@@ -162,7 +162,7 @@ import { createHomeScreen, type HomeScreen, type PlacedFirst } from './ui/fp/hom
 import type { WayId } from './ui/fp/home-copy.ts'
 import { serverName } from './ui/fp/sign-in-page.ts'
 import { mountCamera, eventToast, resultTapCloses, walkThings, type CameraHandlers, type CameraHud } from './ui/fp/camera.ts'
-import { WALK_COPY, addedToast, discardBody, removedToast, sendingStopped, serverNotAnswering, signInAfterWalk, thingTitle } from './ui/fp/walk-copy.ts'
+import { WALK_COPY, addedToast, discardBody, discardSavedLine, removedToast, sendingStopped, serverNotAnswering, signInAfterWalk, thingTitle } from './ui/fp/walk-copy.ts'
 import { nameCategory, walkThingGroups } from './ui/fp/walk-things.ts'
 import { askLeaveScan, askThingName, mountWalkMore, openSendingSheet, openThingCard, openThingsSheet, type ThingsSheetDeps, type WalkMore } from './ui/fp/walk-sheets.ts'
 import { showToast } from './ui/fp/toast.ts'
@@ -226,7 +226,7 @@ import { thingIsUnsure, detectionPositionText, detectionDistanceText } from './u
 import { followTheme } from './ui/theme.ts'
 import { followSystemBars } from './ui/system-bars.ts'
 import { askSheet } from './ui/ask-sheet.ts'
-import { rememberSavedScan, savedNews, syncNews, takeSavedScan, tallyLine, type SavedScan, type ScanTally } from './ui/scan-summary.ts'
+import { readAgainAfter, rememberSavedScan, savedNews, syncNews, takeSavedScan, tallyLine, type SavedScan, type ScanTally } from './ui/scan-summary.ts'
 import { addUploadedScan, problemCopy, readFirstFrame, readPlaceInventory, readPlaces, readScanTiles } from './ui/server-library.ts'
 import { helperPlace } from './shared/place-link.ts'
 import { signInHref } from './shared/sign-in-link.ts'
@@ -977,6 +977,12 @@ async function main() {
       },
     })
     homeScreen.setStore(projectStore)
+    // The server plans the walk's 3D once it has the last photos. Home and the room's page read the Place again for that.
+    for (const ms of saved ? readAgainAfter(saved) : []) {
+      setTimeout(() => {
+        if (homeMayRead && !startPressed && !startSpent && document.getElementById('start-screen')) void homeScreen?.refresh()
+      }, ms)
+    }
     globalThis.addEventListener(PLACE_ACCESS_ENDED, () => {
       // A walk in progress keeps the place and destination it captured at Start.
       if (store.arRunId) return
@@ -1349,6 +1355,8 @@ async function main() {
   let autoSaveInFlight = false
   let pendingAutosaveEntry: Promise<ScanEntry> | null = null
   let autoSaveQueued = false
+  /** While Discard asks: a save that comes due waits for the answer, so the sheet stays true. 'due' once one waits. */
+  let discardAsks: 'open' | 'due' | null = null
   let captureInFlight = false
   // The camera can have captured the pixels while its JPEG still has no index.
   let awaitingPhotoIndex = false
@@ -2579,6 +2587,11 @@ async function main() {
         setAutosaveStatus(onPhoneLine('Autosaved locally', keptOnPhone))
         return
       }
+      if (discardAsks) {
+        discardAsks = 'due'
+        setAutosaveStatus('Autosave queued')
+        return
+      }
       // Only the writer's outbox can cancel an unsent autosave on Discard. Leave the snapshot on the phone if the
       // outbox could not open. An explicit Save still has the direct upload path.
       if (!scanOutbox) {
@@ -3428,6 +3441,8 @@ async function main() {
     setPlace: (place: Project) => void
     /** The walk's teardown, once started: the stream finalized, AR stopped. */
     closing: Promise<void> | null
+    /** The server had not closed the walk's photo session when the page stopped waiting for it. */
+    stillClosing?: boolean
     /** The phone had no room to keep a copy before sending it: the toast after the reload says so. */
     notKept?: boolean
   }
@@ -3572,6 +3587,7 @@ async function main() {
       areaId: opens ? end.areaId : null,
       name: end.name,
       held: keyframes?.waiting ?? 0,
+      ...(end.stillClosing ? { stillClosing: true } : {}),
       unlabelled: [...store.captures.values()].filter((photo) =>
         photo.sessionId === store.sessionId && photo.arRunId === store.arRunId && photo.status === 'failed',
       ).length,
@@ -3595,11 +3611,14 @@ async function main() {
       scanner.stop()
       try { provider.stop() } catch (e) { console.warn('[end scan] AR', e) }
       if (draining) {
+        let closed = false
+        draining.then(() => { closed = true }, () => {})
         let timer: ReturnType<typeof setTimeout> | undefined
         try {
           await Promise.race([draining, new Promise(resolve => { timer = setTimeout(resolve, 10_000) })])
         } catch (e) { console.warn('[end scan] keyframes', e) }
         finally { clearTimeout(timer) }
+        if (end && !closed) end.stillClosing = true
       }
       if (!readOnlyScanner) markWalkEnded()
     })()
@@ -3998,14 +4017,22 @@ async function main() {
 
   /** A14c2: Discard scan always asks, and the safe answer has the focus. */
   async function askDiscard(): Promise<void> {
-    if (endingScan) return
+    if (endingScan || discardAsks) return
+    discardAsks = 'open'
+    // A save still on its way counts as saved: Discard can't call back an upload the server is taking.
+    const saved = Boolean(sessionScanEntry?.scanFilename || pendingAutosaveEntry)
     const discard = await confirmSheet(document, {
       title: WALK_COPY.discardTitle,
       body: discardBody(walkDetections().size, walkSentPhotos ? walkServerName() : '', headsetGuidance() ? 'headset' : 'phone'),
       action: WALK_COPY.discard,
       keep: xrEnded ? 'Back to review' : WALK_COPY.keepScanning,
+      also: saved ? discardSavedLine(walkServerName()) : undefined,
+    }).finally(() => {
+      if (discardAsks === 'due') autoSaveQueued = true
+      discardAsks = null
     })
     if (discard) await discardScan()
+    else if (autoSaveQueued && !autoSaveInFlight) queueAutoSave()
   }
 
   /**

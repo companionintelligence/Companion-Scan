@@ -256,7 +256,8 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
   to your Scan server; turning it off stops sending at once; frames already sent stay on your server until deleted.
   **That is not the whole story on a server where the owner has set up PhysAg3D** (section 7): a frame someone picks for a
   `thing-interactive-asset` job also goes to the owner's agent service and GPU host, and a copy stays in a case folder on the
-  server until the frame is deleted. The words do not say so. Whether they must, and so whether `KEYFRAME_CONSENT_COPY_VERSION`
+  server until the frame is deleted. **Nor is it where the owner has set up compute workers** (section 7): a walk's photos
+  also go to those machines. The words do not say so. Whether they must, and so whether `KEYFRAME_CONSENT_COPY_VERSION`
   goes up and everyone is asked again, is a Decision (section 10).
 - **Depth is in the words of a build that sends it.** A build made with `VITE_ENABLE_KEYFRAME_DEPTH=true` also sends each
   frame's depth map: the shape of the room in metres. The words of such a build say that it sends "how far away things are",
@@ -736,7 +737,8 @@ The iOS splat capture keeps at most 600 frames at 1080 px on the long edge on an
 In Local mode no camera frame leaves the device (section 2).
 
 The camera frames themselves go to your Scan server (the iOS splat capture's go nowhere, section 2), and by default to no other
-host: the server runs LingBot-Map, COLMAP, Brush and the other jobs as local tools, and no server module sends a keyframe elsewhere unless the owner sets up PhysAg3D (below). The app does
+host: the server runs LingBot-Map, COLMAP, Brush and the other jobs as local tools, and no server module sends a keyframe elsewhere unless the owner
+turns on something listed below (compute workers, Quest recognition, PhysAg3D or an AI agent's photos). The app does
 contact other services, and the brief for this note said there are none. That is not so:
 
 | Service | What it receives | When | Code |
@@ -757,6 +759,15 @@ read for this (the licence bars it and counsel has not answered), so it needs a 
 
 Optional, and only if the owner turns them on:
 
+- Compute workers, the machines enrolled under `SCAN_COMPUTE_DIR` ([SCAN_COMPUTE.md](SCAN_COMPUTE.md), `server/compute/`).
+  For a camera solve or a splat training, and for object masks with `SCAN_MASK_POOL=1`, a worker receives the walk's photos
+  as they are stored, with any metadata inside them. For a solve it also gets the lens numbers, for a training the camera poses
+  and a sparse point cloud. It deletes them when the job ends. Nobody is asked: this holds for jobs a person starts and for
+  the splat training the server starts by itself for a finished phone walk (`SCAN_BUILD_AFTER_MIN`, five minutes after the
+  last scanning; `0` stops it).
+- Recognition of a Quest walk after it is saved (`SCAN_QUEST_ENRICH=1`): copies of its photos, without their metadata, go to
+  the model host in `OLLAMA_HOST` or the linked Hub, and to the extra Hub when one is set
+  ([HUB_POOL.md](HUB_POOL.md#quest-keyframe-recognition-after-save)).
 - Companion Account sign-in with the Companion Portal. The phone and desktop apps also offer the Portal's own code sign-in,
   which the person starts, whatever the server is set to; the app then calls the Portal itself (the Companion Portal row of
   section 10).
@@ -769,7 +780,7 @@ Optional, and only if the owner turns them on:
   picture of each thing cut out of a frame.
   A person sends a scan by hand, or turns on **Keep Companion Memory up to date** for a Place. The app asks about that once, after
   the first scan of the Place is saved, and says what goes and to whom (`tests/unit/node/memory_question.test.ts`). Then each scan
-  of the Place goes by itself until it is turned off (`server/memory_keep.ts`, `tests/unit/server/memory_keep.test.ts`). When
+  of the Place goes by itself until it is turned off, except what the app saves in the middle of a walk (`server/memory_keep.ts`, `tests/unit/server/memory_keep.test.ts`). When
   those words change, the server gets another Memory or its sign-in is turned on or off, nothing goes until a person has said
   yes again. With sign-in on, only the server's owner can turn it on, and only the owner's scans go. The server keeps who turned
   it on, when, for which words and for which Memory.
@@ -988,6 +999,7 @@ and recheck all SDKs in the final bundle.
 | Local and Hybrid walks, what they keep on the device, and the model download from Hugging Face (sections 2 and 7) in the [public privacy notice](https://ci.computer/privacy/companion-scan), which named none of them on 2026-12-30, and in the store answers | Owner and Counsel | Before a build that has them goes to a store |
 | Whether an app that other people use is built with depth in keyframes (`VITE_ENABLE_KEYFRAME_DEPTH`, section 3), and whether the words written for such a build ("how far away things are", version 2) are the ones wanted | Owner | Decision, before such a build is given to anyone else |
 | Whether the consent words ("they go only to your Scan server") must name PhysAg3D, which sends a picked frame to the owner's agent service and GPU host when it is set up (sections 3 and 7), and so raise `KEYFRAME_CONSENT_COPY_VERSION` | Owner | Decision, before an owner whose phones stream frames turns PhysAg3D on |
+| The same for compute workers (`SCAN_COMPUTE_DIR`), which get a walk's photos (sections 3 and 7), and whether the server may use them for the training it starts by itself without a setting that says so | Owner | Decision, before an owner whose phones stream frames enrolls a worker |
 | Whether assistant tools may send scan text to a hosted model or only a local one, and what words say so (every holder of a Place's viewer link can use the assist reads and the agent MCP server; an agent can instead be given an agent key, which expires and which the owner can revoke, as can the viewer link's token) | Owner | Decision, before an owner is advised to turn `SCAN_ASSIST` or `AGENT_MCP` on |
 | The LiDAR depth layer (sections 2 and 3): its consent words (the switch's label and note, and the Finish sheet's LiDAR line), that it is off by default and asked on the start screen, whether the yes should be tied to a Scan server as the frame consent is, whether a build other people use offers it at all, and App Store Connect's answer for it (Environment scanning, as the room model; section 9's row names the points now). `NSCameraUsageDescription` (`mobile/ios/App/App/Info.plist`) says that the optional Room scan uses LiDAR and does not name the layer; whether it should also say that, with the switch on, the scanner's depth points can be kept in the 3D model that goes to the Scan server is the owner's (section 8) | Owner | Decision, before a build with the switch is given to anyone else |
 | Should the iOS app delete a Place's ARKit world map, and when: with the Place, from a control in the app, or not at all? Today the maps stay on the phone and the app never deletes one; only removing the app does (section 2, `docs/adr/0010-ios-world-maps-stay-on-the-phone.md`, `tests/unit/node/mobile_shell_config.test.ts`) | Owner | Decision |

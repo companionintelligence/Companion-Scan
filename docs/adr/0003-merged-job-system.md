@@ -298,6 +298,10 @@ and trim `completed`/`failed` jobs to the most recent 100 once the total exceeds
 (mirroring `jobs.ts:103-106`'s filter-and-slice exactly, in `WorldJobStatus` terms).
 Applied wherever a job is pushed onto `world.jobs` (same call sites as dedupe, above).
 
+Failed pushes to Companion Memory that the server makes again by itself are trimmed before any other job. The app reads
+from this list whether a scan has its 3D model, and a Memory that is away for days would otherwise push that entry out
+(`tests/unit/server/world_job_pump.test.ts`).
+
 ### Placeholder `WorldJobType`s — seven, not five, out of scope
 
 Verified 2026-08-15: **seven** `WorldJobType`s have no dedicated `_run*Job` and no

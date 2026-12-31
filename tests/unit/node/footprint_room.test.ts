@@ -223,14 +223,14 @@ test('Make more: what the server reports, Building while its job runs, Ready onc
   assert.equal(report.deeperJob, 'panoptic-scan')
 })
 
-test('Make more: what a server makes by itself says so for a walk just saved, and not for an old one or a server that waits to be asked', () => {
-  const soon = (capturedAt: string, stages: ServerStages) => roomModel({
-    place: HOME, world: world([scan('s-new', 'living', capturedAt)]), roomId: 'living', stages,
+test('Make more: what a server makes by itself says so for a walk it still means to build, and not for another or a server that waits to be asked', () => {
+  const soon = (extra: Partial<ScanManifest>, stages: ServerStages) => roomModel({
+    place: HOME, world: world([scan('s-new', 'living', new Date().toISOString(), extra)]), roomId: 'living', stages,
   })!.make!.filter((row) => row.soon).map((row) => row.kind)
-  const now = new Date().toISOString()
-  assert.deepEqual(soon(now, { ...ALL, buildsAfterMin: 5 }), ['model', 'photoReal'])
-  assert.deepEqual(soon(now, ALL), [])
-  assert.deepEqual(soon(new Date(Date.now() - 3 * 3_600_000).toISOString(), { ...ALL, buildsAfterMin: 5 }), [])
+  assert.deepEqual(soon({ buildsSoon: true }, { ...ALL, buildsAfterMin: 5 }), ['model', 'photoReal'])
+  assert.deepEqual(soon({ buildsSoon: true }, ALL), [])
+  // Just saved, with fewer photos than a build needs.
+  assert.deepEqual(soon({}, { ...ALL, buildsAfterMin: 5 }), [])
   assert.equal(readServerStages({ pipelines: [], buildsAfterMin: 5 })!.buildsAfterMin, 5)
   assert.equal(readServerStages({ pipelines: [], buildsAfterMin: null })!.buildsAfterMin, undefined)
 })
