@@ -3,7 +3,7 @@ export function planMap(r: Space, selected?: Anchor, select?: (a: Anchor) => voi
   const edge = outline(r)
   if (!edge.length) {
     const message = document.createElement('p')
-    message.textContent = 'No plan yet. Open the editor to generate one.'
+    message.textContent = 'No floor plan yet'
     return message
   }
   const NS = 'http://www.w3.org/2000/svg'

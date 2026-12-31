@@ -121,7 +121,7 @@ import {
   whenFramesSettled,
   type FrameSyncOutcome,
 } from './project/frame-sync.ts'
-import { placeOfThisPhone } from './project/place-list.ts'
+import { canEditPlace, placeOfThisPhone } from './project/place-list.ts'
 import { serverAnsweredAt } from './project/server-problem.ts'
 import type { CalibrationReferencePhoto, PlaceArea, RoomPlanRoom, ScanReviewStatus, ScenePlane, Vec3 } from './world/types'
 import { AROverlay } from './ui/overlay'
@@ -936,6 +936,15 @@ async function main() {
       startingWalk: () => startPressed || startSpent,
       roomFirst: takeRoomFirst() ?? (saved?.projectId && saved.areaId ? { projectId: saved.projectId, roomId: saved.areaId } : null),
       savedNews: saved ? savedNews(saved) : null,
+      // The room and its toast are seen first. A walk begun by then, or anything opened, puts the question off to the next save.
+      savedSaid: (place) => {
+        if (saved?.where !== 'uploaded' || saved.projectId !== place.projectId || helperProjectId !== null || isGuestLink(document) || !canEditPlace(place)) return
+        setTimeout(() => {
+          void import('./ui/fp/memory-keep.ts').then(({ askMemoryOnce }) => askMemoryOnce(document, shareHost(place, null, true),
+            () => !startPressed && !startSpent && selectedProject?.projectId === place.projectId && !document.querySelector('dialog[open]')))
+            .catch((error: unknown) => console.warn('[memory] could not ask', error))
+        }, 2500)
+      },
       photosFor3d: roomPhotos,
       placedFirst: takePlacedFirst(),
       // After the takes that read `project=`: this one takes it off.
@@ -5847,7 +5856,7 @@ function takePlacedFirst(): PlacedFirst | null {
   return projectId ? { projectId, scanId, patchId, matchedScanId } : null
 }
 
-/** What Share and Ask an AI work on: the place, its server and how to ask it. */
+/** What Share, Ask an AI and the question about Memory work on: the place, its server and how to ask it. */
 function shareHost(place: Project, scanId: string | null, canEdit: boolean): ShareHost {
   const serverUrl = new URL(apiUrl('/'), location.href).href
   return {

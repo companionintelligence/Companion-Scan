@@ -118,6 +118,8 @@ export interface HomeScreenOptions {
   photosFor3d?: { on(): boolean, turnOn(): Promise<void> }
   /** What that save has to say, over the page it opens (A17c). Said once, when the place has been read. */
   savedNews?: Pick<ToastOptions, 'message' | 'kind'> | null
+  /** Called once after that, with the place Home then shows. */
+  savedSaid?(place: Project): void
   /**
    * A move Line up by hand saved (A26, 0013), from `&placed=<scanId>&patch=<patchId>&match=<scanId>` on the address: Home
    * says it once it has read the place, with Undo while the patch is known.
@@ -513,7 +515,13 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
 
   // The room a walk was saved into has opened by now, so its toast is over the room's page (A17c).
   let savedNews = options.savedNews ?? null
+  let savedSaid = options.savedSaid ?? null
   const saySaved = (): void => {
+    const place = options.selected()
+    if (savedSaid && place) {
+      savedSaid(place)
+      savedSaid = null
+    }
     if (!savedNews) return
     showToast(doc, savedNews)
     savedNews = null

@@ -86,6 +86,7 @@ import type {
 } from '../src/world/types.ts'
 import { type DetectObjectRecord, parseDetectRecords } from '../src/world/detect-objects.ts'
 import { asScaleKind, type ScaleKind, scaleKindOfScan } from '../src/world/scale-mode.ts'
+import { floorPlanLine, memoryFloorPlan } from './memory_floor_plan.ts'
 import { splatPoseFrame } from '../src/world/splat-frame.ts'
 import { georeferenceBlock } from '../src/world/georef.ts'
 import { shownScanName, type ScanNameAbout } from '../src/world/scan-name.ts'
@@ -1332,10 +1333,13 @@ export async function pushScanToMemory(
     (replay ? '#visit-' + replay.visit.revision.slice(0, 16) : '')
   // The room goes in only when there is one, so the revision of a scan in no room is what it was: a room renamed, or the
   // scan filed under another, is a new event instead of a duplicate of the one Memory has.
+  // A reviewed visit goes as it was reviewed, without the plan.
+  const floorPlan = replay ? null : memoryFloorPlan(await readTextFile(`${deps.scansDir}/${base}.floor-plan.json`).catch(() => null))
   const contextRevision = meshRevision([
     deps.place, geoPose, scan.geoPose, objects, alignManifest, trainManifest, finishManifest,
     splatArtifacts.map(({ filename, bytes }) => [filename, bytes]),
     ...(room ? [room] : []),
+    ...(floorPlan ? [floorPlan] : []),
     ...(replay ? [replay] : []),
   ])
   const sourceId = nextSourceId(scan.scanId, version, previous, meshObjects, contextRevision)
@@ -1350,6 +1354,7 @@ export async function pushScanToMemory(
     geo?.address ? `Location: ${geo.address}.` : null,
     typeof scan.pointCount === 'number' ? `${scan.pointCount.toLocaleString()} points.` : null,
     labels.length ? `Detected: ${labels.join(', ')}.` : null,
+    floorPlanLine(floorPlan),
     // Only claim a splat, or metres, when there is one — the description is the
     // line a human reads back, so it must not describe a scan that never trained.
     typeof trainManifest?.gaussianCount === 'number'
@@ -1379,6 +1384,8 @@ export async function pushScanToMemory(
       ...(scanNotes ? { notes: scanNotes } : {}),
       // The room of its Place the scan is filed under. Absent for a scan in no room, whose payload stays what it was.
       ...(room ? { room } : {}),
+      // The scan's floor plan in metres, when it has one (./memory_floor_plan.ts).
+      ...(floorPlan ? { floor_plan: floorPlan } : {}),
       session_id: scan.sessionId ?? null,
       glb_filename: scan.filename,
       glb_file_id: glbFileId,

@@ -165,7 +165,7 @@ test('A02 and A02b say what the design says', () => {
   assert.equal(SIGN_IN_COPY.typeAddress, 'Type the address')
   assert.equal(SIGN_IN_COPY.approved, 'Approved. Finding your server and Companion Memory.')
   assert.equal(SIGN_IN_COPY.foundTitle('beta-red'), 'Connect to beta-red?')
-  assert.equal(foundLine('Companion Memory'), 'Found on your account, with Companion Memory. This phone sends its scans here.')
+  assert.equal(foundLine('Companion Memory'), 'Found on your account, with Companion Memory. This phone sends its scans to your server. You choose if Memory gets them.')
   assert.equal(foundLine(null), 'Found on your account.')
   assert.equal(SIGN_IN_COPY.connect, 'Connect')
   assert.equal(SIGN_IN_COPY.cancel, 'Cancel')

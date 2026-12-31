@@ -1,5 +1,6 @@
 /**
- * The "Connect an AI agent" page (`/agents.html`): pick Places, pick an agent, copy its setup, test it.
+ * The "Connect an AI agent" page (`/agents.html`): choose the Place, choose the assistant and Connect, which
+ * makes its key and tests it, then copy the setup. The phone's Ask an AI goes the same way (src/ui/fp/ask-ai.ts).
  *
  * A user explicitly creates one expiring MCP-only grant per agent and Place.
  * The test asks `/api/mcp` itself (initialize, then describe_place for each Place), over the same Streamable HTTP
@@ -16,6 +17,8 @@ import { forgetFramesFromBeforeLaunch } from '../capture/held-frames.ts'
 import { sayFramesFromBeforeLaunch } from '../ui/queue-notice.ts'
 import { serverSignInOn } from '../shared/sign-in-status.ts'
 import '../shared/shell-sign-in.ts'
+import { MEMORY_KEEP_COPY, memoryAskTitle, memoryAskWhy, memoryKeepLine, readMemoryKeep, setMemoryKeep } from '../ui/fp/memory-keep.ts'
+import { memoryNotConnected } from '../ui/fp/share-copy.ts'
 import { clearCopyFallback, copyText } from '../ui/copy-text.ts'
 import { mcpCall, probeAgentAccess, readsPlace } from './agent-check.ts'
 import { addressReach, type AgentAccess, AGENT_CLIENTS, type AgentClient, agentEndpoint, agentSetup, CHATGPT_GRANT, CHATGPT_QUESTION, EXAMPLE_QUESTIONS, maskKey, REACH_TEXT } from './agent-setup.ts'
@@ -65,6 +68,10 @@ const revealButton = document.getElementById('reveal-snippet') as HTMLButtonElem
 const testButton = document.getElementById('test-connection') as HTMLButtonElement
 const testResult = document.getElementById('test-result')!
 const statusEl = document.getElementById('server-status')!
+const agentPart = document.getElementById('agent-part')!
+const setupPart = document.getElementById('setup-part')!
+const askPart = document.getElementById('ask-part')!
+let accessOff = false
 
 let places: PlaceRow[] = []
 const chosen = new Set<string>()
@@ -229,7 +236,54 @@ function renderInventory(state: GrantList) {
   }
 }
 
+const memoryWay = document.getElementById('memory-way')!
+const memoryTurnOn = document.getElementById('memory-turn-on') as HTMLButtonElement
+const memoryText = (id: string, text: string): void => { document.getElementById(id)!.textContent = text }
+const memoryHost = (place: PlaceRow) => ({
+  projectId: '', world: place.slug, placeName: place.name, serverName: 'this server',
+  request: (method: 'GET' | 'POST', path: string, body?: unknown) => fetch(apiUrl(path), {
+    method,
+    credentials: apiCredentials(),
+    headers: { ...noQueueHeaders(), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  }).catch(() => null),
+})
+
+/** The easy way, first on the page: the chosen Place's scans go to the person's own Memory (../ui/fp/memory-keep.ts). */
+async function renderMemory(): Promise<void> {
+  const place = selectedPlace()
+  const memory = await getJson<{ enabled: boolean; hub?: boolean }>('/memory/status').catch(() => null)
+  const keep = memory?.enabled && place ? await readMemoryKeep(memoryHost(place), pageToken ?? '') : null
+  if (place !== selectedPlace()) return
+  // Hidden from someone who can't change the Place, and with a server too old to do it.
+  memoryWay.hidden = !memory || (memory.enabled && !keep)
+  if (memoryWay.hidden) return
+  memoryTurnOn.hidden = !keep || keep.on
+  memoryText('memory-goes', keep && !keep.on ? MEMORY_KEEP_COPY.goes : '')
+  if (!keep || !place) {
+    memoryText('memory-heading', 'Companion Memory is not connected')
+    memoryText('memory-line', memoryNotConnected('this server', memory!.hub ?? null))
+  } else if (keep.on) {
+    memoryText('memory-heading', `Your AI knows ${place.name}`)
+    memoryText('memory-line', `${memoryKeepLine(place.name, keep)} Open Companion Memory and ask where something is.`)
+  } else {
+    memoryText('memory-heading', memoryAskTitle(place.name))
+    memoryText('memory-line', memoryAskWhy(place.name))
+  }
+}
+
+memoryTurnOn.addEventListener('click', async () => {
+  const place = selectedPlace()
+  if (!place) return
+  memoryTurnOn.disabled = true
+  const on = await setMemoryKeep(memoryHost(place), pageToken ?? '', true)
+  memoryTurnOn.disabled = false
+  memoryText('memory-result', on ? '' : 'Could not turn this on. Open this page from Share in the editor, with a link that can edit.')
+  await renderMemory()
+})
+
 async function refreshGrants() {
+  void renderMemory()
   const place = selectedPlace()
   grantState = undefined
   grantList.replaceChildren()
@@ -301,13 +355,15 @@ createButton.addEventListener('click', async () => {
     if (version === generation) {
       if (grant.member?.agentScope !== scope || !grant.token.startsWith('viewer-' + scope + '-') || !(Date.parse(grant.member.expiresAt) > Date.now())) throw new Error('Unexpected grant')
       issued = grant
-      grantMessage.textContent = setup.title + ' key ready. Copy it now. Expires ' + new Date(grant.member.expiresAt).toLocaleDateString() + '.'
+      grantMessage.textContent = setup.title + ' has a key. It ends ' + new Date(grant.member.expiresAt).toLocaleDateString() + '.'
     }
   } catch {
-    if (version === generation) grantMessage.textContent = 'Could not create a private key. Check the connection list before retrying.'
+    if (version === generation) grantMessage.textContent = 'Could not connect. Look at the connections under Options before trying again.'
   } finally {
     busy = false
     await refreshGrants()
+    // Connect tests the key at once: a person should not have to ask whether it worked.
+    if (version === generation) void testConnection()
   }
 })
 
@@ -434,6 +490,8 @@ function render(): void {
   snippetEl.style.whiteSpace = bridge ? 'pre-wrap' : ''
   snippetEl.style.overflowWrap = bridge ? 'anywhere' : ''
   notesEl.replaceChildren(...setup.notes.map((text) => Object.assign(document.createElement('li'), { textContent: text })))
+  // The setup holds the key, so there is none to show before Connect.
+  setupPart.hidden = accessOff || !key
   createButton.disabled = busy || !grantState?.enabled || !grantState.assigned || !!issued
   revealButton.disabled = !key
   revealButton.hidden = bridge
@@ -442,20 +500,24 @@ function render(): void {
   copyKeyButton.disabled = !key || !envKey
   copyButton.textContent = envKey ? 'Copy configuration' : 'Copy'
   copyButton.disabled = !key
-  testButton.hidden = bridge
+  testButton.hidden = bridge || !key
   testButton.disabled = bridge || !key
   renderPrivateKeysNote()
 }
 
 const ACCESS_TEXT: Readonly<Record<AgentAccess, { tone: 'ok' | 'check' | 'problem'; title: string; detail: string }>> = {
   on: { tone: 'ok', title: 'Agent access is on', detail: 'This server answers agents that send a Place\'s key.' },
-  off: { tone: 'problem', title: 'Agent access is off', detail: 'Enable private agent access in the Scan server settings and restart Scan. For a manual install, set AGENT_MCP_PRIVATE=1.' },
+  off: { tone: 'check', title: 'Other assistants are off on this server', detail: 'Whoever runs it can turn on private agent access in the Scan server settings and restart Scan. For a manual install, set AGENT_MCP_PRIVATE=1.' },
   'sign-in': { tone: 'check', title: 'A sign-in stands in front of this address', detail: 'An agent has no browser sign-in, so it is turned away before its key is read. Use the Scan server’s private VPN address from a device that can reach it. A working endpoint returns an MCP authentication challenge before you send a key.' },
   unreachable: { tone: 'problem', title: 'This address does not answer', detail: 'Check that the Scan server is running and that this device can reach it.' },
 }
 
 function renderAccess(access: AgentAccess): void {
   const view = ACCESS_TEXT[access]
+  // With nothing to connect to, the steps for a key would only be controls that do nothing.
+  accessOff = access === 'off'
+  agentPart.hidden = askPart.hidden = accessOff
+  setupPart.hidden = accessOff || !currentKey()
   statusEl.dataset['tone'] = view.tone
   const title = document.createElement('strong')
   title.textContent = view.title
