@@ -539,6 +539,14 @@ Row 18 checks on the device what `tests/unit/node/frame_epoch_eighthwall.test.ts
 row 19 what `tests/unit/node/wp-walk-location.test.ts` and `tests/unit/node/mobile_shell_config.test.ts` read in the code. Not
 run on a device.
 
+**Android's Back.**
+
+| # | Step | Expected result |
+|---|------|-----------------|
+| 20 | On Home, tap **Scan a room** and press Back at once, before the first camera picture. Open the app again. Then open Help in Settings and press Back while it shows | Nothing is open that Back could close while the camera starts, so the app goes to the background. Opened again, it shows the walk or Home and both answer to taps. Record what Back does under Help: Help has no Back step of its own, so what lies under it may close |
+
+Row 20 comes from reading `src/ui/fp/back-stack.ts`. Not run on a device or an emulator.
+
 ## Checklist F — Meta Quest 3 scene scanner (WebXR, `/quest.html`)
 
 The web scanner in scene mode: the WebXR session asks for the room the headset already knows from Space Setup
