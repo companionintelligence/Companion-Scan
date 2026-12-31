@@ -457,7 +457,7 @@ def window_extrema(depth, y, x, step):
     return patch.min(axis=(1, 2)), patch.max(axis=(1, 2))
 
 
-def foreground_patches(folder, frames, support, v, faces, max_faces, *, windows=None, seam_test=None):
+def foreground_patches(folder, frames, support, v, faces, max_faces, *, windows=None, seam_test=None, floor_rescan=False):
     """Restore near-field detail from overhead and floor sweeps on the review mesh.
 
     Only append measured, locally continuous quads. Never synthesize a patch
@@ -498,7 +498,7 @@ def foreground_patches(folder, frames, support, v, faces, max_faces, *, windows=
             y, x = windows[i]
         y, x = y.ravel(), x.ravel()
         cells = []
-        for step in (8, 4, 2, 1):
+        for step in ((4, 2, 1) if floor_rescan else (8, 4, 2, 1)):
             if not len(x) or (seam_test and step == 1):
                 break
             if windows is None:
@@ -545,7 +545,7 @@ def foreground_patches(folder, frames, support, v, faces, max_faces, *, windows=
             hit = np.minimum(hit, patches.cast_rays(tensor, nthreads=2)["t_hit"].numpy())
         # An overhang may still hide part of a measured background cell.
         # Only revisit such cells in the bounded edge neighbourhood.
-        gap = hit - z > 0.010 if windows is None else np.abs(hit - z) > 0.055
+        gap = hit - z > 0.010 if windows is None else np.abs(hit - z) > (0.010 if floor_rescan else 0.055)
         if seam_test:
             gap = hit - z > .055
         q = q[gap[q].any(axis=1)]
