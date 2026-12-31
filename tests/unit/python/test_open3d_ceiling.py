@@ -190,3 +190,25 @@ class CeilingSeamTests(unittest.TestCase):
             depth.fill(1250)
             depth.tofile(folder / '1.u16')
             self.assertEqual(patch_count(), 1)
+
+    def test_detail_vetoes_long_isolated_chords_over_already_measured_surfaces(self):
+        # The longest edge is ~57 mm. Both cameras already see a nearby
+        # layer behind this floating triangle in all four directions.
+        def check(height):
+            wall = np.array([[-.25, height, -.25], [.5, height, -.25], [-.25, height, .5]])
+            mesh = ceiling.detail.scene(wall, self.faces)
+            return ceiling.visible_seams(mesh, self.points, self.faces, self.views, self.origins)
+
+        self.assertEqual(len(check(1.015)), 0)
+        np.testing.assert_equal(check(1.2), self.faces)
+        np.testing.assert_equal(check(.99), self.faces)
+
+    def test_missing_return_or_connected_edge_cannot_veto_seam(self):
+        wall = np.array([[-.25, 1.015, -.25], [.5, 1.015, -.25], [-.25, 1.015, .5]])
+        mesh = ceiling.detail.scene(wall, self.faces)
+        faces = np.array([[0, 1, 2], [2, 1, 3]])
+        keep = ceiling.visible_seams(mesh, self.points, faces, self.views, self.origins)
+        np.testing.assert_equal(keep, faces)
+        gap = ceiling.detail.scene(wall + [1., 0., 0.], self.faces)
+        keep = ceiling.visible_seams(gap, self.points, self.faces, self.views, self.origins)
+        np.testing.assert_equal(keep, self.faces)
