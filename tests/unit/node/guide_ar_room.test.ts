@@ -567,3 +567,183 @@ test('the headset waits for Memory before looking up even a previously saved roo
   assert.equal(session.feet(), null)
   session.dispose()
 })
+
+test('tracking resumes only after two fresh taps, even across floor resets and interrupted checks', async () => {
+  const env = await paired()
+  const room = controls()
+  room.proposal = furnishing()
+  room.contains = () => true
+  const session = guideRoomSession(room, env.anchors, env.store)
+  const original = structuredClone(env.get()!)
+  await until(() => session.track(-1.6) && session.needsPoint())
+  const [a, b] = samples()
+  session.select(a)
+  session.select(b)
+  assert.ok(session.feet() && session.proposalTransform())
+  for (const kind of ['anchor', 'floor', 'viewer']) {
+    if (kind === 'anchor') {
+      env.put(null)
+      assert.equal(session.track(-1.6), false)
+      env.put(original)
+    } else if (kind === 'floor') {
+      assert.equal(session.track(undefined), false)
+    } else session.lost()
+    assert.equal(session.feet(), null)
+    assert.equal(session.proposalTransform(), null)
+    session.track(-1.6)
+    assert.match(session.hint(), /Check 1\/2/)
+    session.select(a)
+    assert.equal(session.feet(), null)
+    session.lost()
+    session.track(-1.6)
+    assert.match(session.hint(), /Check 1\/2/)
+    session.select(a)
+    session.select(b)
+    assert.ok(session.feet() && session.proposalTransform())
+    assert.equal(env.restores(), 1)
+  }
+  session.lost()
+  env.get()!.position.x += 0.4
+  session.track(-1.6)
+  session.select(a)
+  session.track(-1.6)
+  assert.match(session.hint(), /Mark 1\/3/)
+  assert.equal(session.feet(), null)
+  assert.equal(session.proposalTransform(), null)
+  session.dispose()
+})
+
+test('device save failure offers a single-flight retry without moving or saving the guide', async () => {
+  const env = capability()
+  const room = controls()
+  room.save = async () => assert.fail('Anchor repair may not change a Memory record')
+  let calls = 0
+  let done!: (value: string) => void
+  env.anchors.requestPersistentHandle = async () => {
+    if (++calls === 1) return null
+    return new Promise((resolve) => {
+      done = resolve
+    })
+  }
+  const session = guideRoomSession(room, env.anchors, env.store)
+  await until(() => session.track(-1.6) && session.needsPoint())
+  samples().forEach(session.select)
+  await until(() => session.track(-1.6) && session.canRemember())
+  const first = session.feet()
+  assert.ok(first)
+  assert.match(session.detail(), /Session only/)
+  session.remember()
+  session.remember()
+  assert.equal(calls, 2)
+  assert.equal(session.canRemember(), false)
+  assert.equal(session.forgetLabel(), undefined)
+  assert.match(session.detail(), /Checking/)
+  done('runtime-handle')
+  await until(() => env.store.list().length === 1)
+  assert.match(session.detail(), /saved on this headset/)
+  assert.equal(session.forgetLabel(), 'Forget anchors')
+  assert.deepEqual(session.feet(), first)
+  session.dispose()
+})
+
+test('a local write without a readable receipt never claims that the anchor survived', async () => {
+  const env = capability()
+  const deleted: string[] = []
+  env.store.save = () => ({ ok: true })
+  env.anchors.deletePersistentAnchor = async (id) => {
+    deleted.push(id)
+    return true
+  }
+  const session = guideRoomSession(controls(), env.anchors, env.store)
+  await until(() => session.track(-1.6) && session.needsPoint())
+  samples().forEach(session.select)
+  await until(() => session.track(-1.6) && session.canRemember())
+  assert.deepEqual(deleted, ['runtime-handle'])
+  assert.match(session.detail(), /Session only/)
+  assert.equal(session.forgetLabel(), undefined)
+  assert.ok(session.feet())
+  session.dispose()
+})
+
+test('an unavailable persistent anchor falls back to three marks and respects the refusal grace period', async () => {
+  const env = await paired()
+  const kept = env.store.list()[0]
+  const old = { ...kept, savedAtMs: Date.now() - 10 * 86400000 }
+  env.store.save(old)
+  env.store.save({ ...old, uuid: 'elsewhere', role: 'other' })
+  for (const [index, status] of (['refused', 'no-answer', 'refused', 'refused'] as const).entries()) {
+    const session = guideRoomSession(
+      controls(),
+      { ...env.anchors, restorePersistentAnchor: async () => ({ status }) },
+      env.store,
+    )
+    await until(() => session.track(-1.6) && session.needsPoint())
+    assert.match(session.hint(), /Mark 1\/3/)
+    const ours = env.store.list().find((e) => e.uuid === kept.uuid)
+    assert.equal(ours?.refusals, [1, 1, 2, undefined][index])
+    assert.equal(env.store.list().find((e) => e.uuid === 'elsewhere')?.refusals, undefined)
+    if (index === 3) {
+      assert.equal(ours, undefined)
+      samples().forEach(session.select)
+      await until(() => session.track(-1.6) && !!session.forgetLabel())
+      assert.match(session.detail(), /saved on this headset/)
+    }
+    session.dispose()
+  }
+})
+
+test('a handle reassigned while restore or deletion is pending belongs only to the new record', async () => {
+  for (const action of ['restore', 'delete']) {
+    const env = await paired()
+    const record = env.store.list()[0]
+    const replacement = { ...record, projectId: 'other-owner' }
+    const restore = env.anchors.restorePersistentAnchor
+    if (action === 'restore')
+      env.anchors.restorePersistentAnchor = async (uuid) => {
+        env.store.save(replacement)
+        return restore(uuid)
+      }
+    else
+      env.anchors.deletePersistentAnchor = async () => {
+        env.store.save(replacement)
+        return true
+      }
+    const session = guideRoomSession(controls(), env.anchors, env.store)
+    await until(() => session.track(-1.6) && session.needsPoint())
+    if (action === 'delete') {
+      await session.forget()
+      await session.forget()
+      session.track(-1.6)
+    }
+    assert.match(session.hint(), /Mark 1\/3/)
+    assert.deepEqual(env.store.list(), [replacement])
+    assert.equal(session.forgetLabel(), undefined)
+    session.dispose()
+  }
+})
+
+test('forgetting the active anchor in another tab hides the layout and suppresses automatic recreation', async () => {
+  const env = await paired()
+  const room = controls()
+  room.contains = () => true
+  room.proposal = furnishing()
+  const session = guideRoomSession(room, env.anchors, env.store)
+  await until(() => session.track(-1.6) && session.needsPoint())
+  const [a, b] = samples()
+  session.select(a)
+  session.select(b)
+  assert.ok(session.feet() && session.proposalTransform())
+  session.storageChanged()
+  assert.ok(session.feet())
+  env.store.remove('runtime-handle')
+  session.storageChanged()
+  assert.equal(session.feet(), null)
+  assert.equal(session.proposalTransform(), null)
+  session.track(-1.6)
+  samples().forEach(session.select)
+  await until(() => session.track(-1.6) && session.canRemember())
+  assert.equal(env.store.list().length, 0)
+  session.remember()
+  await until(() => env.store.list().length === 1)
+  session.dispose()
+})
