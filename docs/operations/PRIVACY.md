@@ -47,7 +47,7 @@ Only to your Scan server unless section 7 says otherwise. "When" is what the per
 | Data | When | Goes to | Code |
 |---|---|---|---|
 | **Camera frames** (keyframes): JPEG photos, at most 1280 px on the long edge (1920 px, the camera's full frame, from the iOS app), each with the phone's pose, the camera's field of view, the time and the tracking epoch; from the iOS app also the camera's focal length and principal point, the picture's exposure time, ISO, exposure offset and whether exposure and white balance were locked, and an estimate of its motion blur | Taken only while the stream is on, and only on a device that has agreed. One that cannot be sent then is kept and sent later, by an open scanner or editor page, until the app is next opened (section 3) | `POST /sessions/:id/keyframes` | `src/capture/keyframes.ts` |
-| **Depth maps** with those frames: the distance to each point of a coarse grid over the same view, and the camera's intrinsics. **Off by default**: only from a native app built with `VITE_ENABLE_KEYFRAME_DEPTH=true`, on a device with depth | With a keyframe, so under the same stream and the same yes | The same request, stored as `kf-NNNNN.depth` beside the frame. A grid registered to its picture (ARKit's) is also fused into the scan's LiDAR layer, `<base>.lidar.glb`, by the server's `depth-reconstruct` job, queued when a capture is finalized unless `LIDAR_LAYER_AUTO=0` | `src/capture/keyframe-depth.ts`, `server/keyframe_depth.ts`, `server/layers/lidar_layer.ts`; off unless built on: `tests/unit/node/wp-keyframe-depth.test.ts` |
+| **Depth maps** with those frames: the distance to each point of a coarse grid over the same view, and the camera's intrinsics. **Off by default**: only from an iPhone or iPad app built with `VITE_ENABLE_KEYFRAME_DEPTH=true`, on a device with a LiDAR scanner | With a keyframe, so under the same stream and the same yes | The same request, stored as `kf-NNNNN.depth` beside the frame. A grid registered to its picture (ARKit's) is also fused into the scan's LiDAR layer, `<base>.lidar.glb`, by the server's `depth-reconstruct` job, queued when a capture is finalized unless `LIDAR_LAYER_AUTO=0`, and into the points a splat of the scan starts from | `src/capture/keyframe-depth.ts`, `server/keyframe_depth.ts`, `server/layers/lidar_layer.ts`, `server/layers/depth_seed.ts`; off unless built on: `tests/unit/node/wp-keyframe-depth.test.ts` |
 | **Measured depth maps**: a depth image from a device's own depth camera (a Quest's environment depth, for one), with that camera's pose and intrinsics. **No app in this repository sends one yet**; the server accepts it | With a keyframe | The same request, stored as `kf-NNNNN.sensor-depth.png` beside the frame, and served like it; fused into the scan's LiDAR layer as the grid above is | `server/keyframe_sensor_depth.ts`, `tests/unit/server/keyframe_routes.test.ts` |
 | A scan: point cloud, camera path, floor height, detected objects (label, position, confidence, a small photo crop of each, sent beside the GLB and stored as `<scan>.crops/<objectId>.jpg`), the calibration, a quality summary, and where it was taken (latitude, longitude, accuracy, compass bearing, street address) | When the person exports. A scan that has to wait (no network, or the server wants a sign-in) is kept without the small photo of each object (below); the scan, its labels and positions are kept | `POST /upload-scan` | `src/export/gltf.ts`, `src/shared/queued-pictures.ts` |
 | **The room model** the AR runtime keeps of the room: the floor, walls, ceiling, doors, windows and furniture surfaces it found (WebXR plane and mesh detection with Space Setup on Quest, ARCore planes on Android, ARKit planes in the iOS app, the Unity Quest app's planes, bounding boxes and room mesh), each with its outline, size and position in the room and the runtime's label for it; the room mesh's triangles; the furniture boxes (a table, a couch, a bed) with their sizes; and which of these features the session was granted. From it the server draws the room's floor plan, with the objects on it (section 5 lists those files) | With the scan, when the person exports a scan made with scene capture on (Quest Browser's WebXR scene mode, the Android app, the iOS app, the Unity Quest app). The native Scan for Quest app excludes mapped planes from uploads and offers a separate manual file export. A session that was not granted plane or mesh detection sends none | `POST /upload-scan` (the GLB's `scene-planes` and `scene-meshes` groups, and the sidecar's `sceneGraph`) | `src/ar/xr-scene.ts`, `src/ar/native-scene.ts` (the Android and iOS apps' planes, `tests/unit/node/native_scene.test.ts`), `src/export/scene-gltf.ts`, `server/floor_plan.ts` |
@@ -198,11 +198,19 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
   `thing-interactive-asset` job also goes to the owner's agent service and GPU host, and a copy stays in a case folder on the
   server until the frame is deleted. The words do not say so. Whether they must, and so whether `KEYFRAME_CONSENT_COPY_VERSION`
   goes up and everyone is asked again, is a Decision (section 10).
-- **Depth is not in the words.** A build made with `VITE_ENABLE_KEYFRAME_DEPTH=true` also sends each frame's depth map: the
-  shape of the room in metres. `KEYFRAME_CONSENT_COPY` does not say so, and its version is not raised: the switch is off
-  by default, and turning it on in a build other people use is a Decision (section 10). Depth is deleted with its frames:
-  every deletion below removes the session folder it is in (`tests/unit/server/keyframe_depth.test.ts`). A measured
-  depth map, which no app here sends yet, is not in the words either.
+- **Depth is in the words of a build that sends it.** A build made with `VITE_ENABLE_KEYFRAME_DEPTH=true` also sends each
+  frame's depth map: the shape of the room in metres. The words of such a build say that it sends "how far away things are",
+  and their version is 2, so everyone who agreed to the words without it is asked again. The builds without it send what they
+  did, say what they did (version 1) and ask nobody again (`consentCopy` in `src/capture/keyframe-consent.ts`,
+  `tests/unit/node/wp-15b-keyframe-consent.test.ts`). It is sent from an iPhone or iPad and not from Android, whose depth the
+  server could not place on the picture (`tests/unit/node/wp-keyframe-depth.test.ts`). Turning it on in a build other people
+  use is still a Decision (section 10). Depth is deleted with its frames: every deletion below removes the session folder it
+  is in (`tests/unit/server/keyframe_depth.test.ts`). A measured depth map, which no app here sends yet, is not in the words.
+- **A walk asks as it starts, once.** On a phone, in a scan on a Scan server this device was never answered for, the question
+  above comes up when the camera is running. Not now sends nothing and is not an answer: the device keeps only that it asked
+  (`localStorage`, `companion-scan-keyframe-asked`: the version of the words and the server), so later walks do not ask again
+  by themselves, and the camera says "No 3D photos" while none are being sent; a tap there asks again. A no given earlier
+  is never asked about (`tests/unit/node/wp-15b-keyframe-controller.test.ts`, `tests/mock-keyframe-consent.spec.ts`).
 - **The LiDAR depth layer has a switch and words of its own.** It is not a camera frame and not part of the stream above:
   `KEYFRAME_CONSENT_COPY` does not mention it and its version is not raised. On an iPhone or iPad with a LiDAR scanner the start
   screen shows a "LiDAR depth points" switch, **off** until the person turns it on, with the line "Saved in the 3D model, in
@@ -239,11 +247,14 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
   COLMAP, splat training) on a scan whose frames were never sent has nothing to work from, and says so in the message it
   already gives ("requires RGB keyframe observations"). The same jobs run on the frames of a video or photo set the person
   uploads, which needs no consent because the person chose those files. No feature is paid for, so nothing paid waits on the answer.
+- **A walk that starts with no server in reach takes its frames all the same.** With a yes for that server on record they are
+  kept on the device under the rule below, and sent, with the request that opens their session, once the server answers. With
+  no yes on record none are taken (`tests/unit/node/wp-held-frames.test.ts`, `tests/unit/server/keyframe_routes.test.ts`).
 - **Frames that cannot be sent yet are kept until the app is next opened, and no longer.** A frame the server refuses
   until the person signs in (401, 403), gives no answer to (no network, no reply in 20 seconds), or that a gateway in front of
   it answers for while it is down or busy (502, 503, 504, 408, 429, or a 404 that is not the route's own "Session not found"),
   is kept in a database
-  of its own (`companion-scan-held-frames`, `src/capture/held-frames.ts`), at most 300 with their depth maps, with the
+  of its own (`companion-scan-held-frames`, `src/capture/held-frames.ts`), at most 600 with their depth maps, with the
   finalize of their session. It is sent only by an open page of the app (the scanner or the editor), only to the server it
   was taken for and only while the yes for that server holds: when the page starts, when the network or the person is back,
   when the server takes a frame again, and every minute. When Stop or End scan ends a walk, every frame that has not arrived is kept, the one
@@ -353,7 +364,7 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
   waiting the row says how many, and that they are deleted, unsent, the next time the app is opened; the card a save leaves
   on Home says the same of closing the app. When the server asks
   for a sign-in the row, the status line and a banner on the start screen and in the editor say so. When the device holds
-  300 the status line says that no more are kept until some are sent.
+  600 the status line says that no more are kept until some are sent.
 
 **Native Scan for Quest.** The headset asks for camera access to read a sign-in QR locally or capture a room.
 Agreeing to sign in does not start a scan. Connected capture requires consent for the selected server and account.
@@ -609,12 +620,12 @@ once what is in it has been handed over.
 
 ## 6. Minimisation (5.1.1(iii))
 
-The frame stream is capped and thinned by the code: a frame is taken only after the camera has moved 0.30 m or turned 20 degrees,
-at most one per 1.2 s, at most 1280 px on the long edge, JPEG quality 0.8, with at most three waiting (a frame is skipped, not
-queued, when uploads lag), and the server refuses a session past 2 GiB (`KEYFRAME_SESSION_MAX_BYTES`) or 2000 frames. **The iOS
-app takes more**: for a session's first 300 frames, one after 0.15 m or 10 degrees, at most about two a second, for a better 3D
-reconstruction (`tests/unit/node/wp-ios-capture.test.ts`), and then the same spacing as the others. Its photos are also
-larger: up to 1920 px on the long edge at quality 0.9, about three times the bytes (the same test). It holds back a frame its camera
+The frame stream is capped and thinned by the code: for a session's first 1200 frames, a frame is taken only after the camera has
+moved 0.15 m or turned 10 degrees, at most about two a second, for a better 3D reconstruction. After those, on a device too slow
+to encode a photo in 0.2 s, and while 300 wait on the device unsent, it is one after 0.30 m or 20 degrees, at most one per 1.2 s
+(`tests/unit/node/wp-c-keyframes.test.ts`). A photo is at most 1280 px on the long edge, JPEG quality 0.8, with at most three
+waiting (a frame is skipped, not queued, when uploads lag), and the server refuses a session past 2 GiB
+(`KEYFRAME_SESSION_MAX_BYTES`) or 2000 frames. **The iOS app's photos are larger**: up to 1920 px on the long edge at quality 0.9, about three times the bytes (the same test). It holds back a frame its camera
 motion would blur. The stream pauses while the page is hidden. These are limits, not measurements of need: how few frames
 registration actually requires is an open question (DX9).
 
@@ -761,7 +772,7 @@ tracking: there is no code that does either.
 - While the scanner runs, the live camera picture is the screen's background (letterboxed on some phones). That is the indication inside the app.
 - Frames are taken only while the page is in the foreground (the stream pauses when it is hidden), and only while the Stream
   button is green and the row says "Sending frames" or "Sign in to send frames". In the second state, where the sign-in has
-  run out in the middle of a walk, pictures go on being taken and are kept on the device (at most 300) until the person signs
+  run out in the middle of a walk, pictures go on being taken and are kept on the device (at most 600) until the person signs
   in. One taken then that could not be sent is sent later by an open scanner or editor page, stream or no stream
   (section 3); no picture is taken for that.
 - The operating system's own camera indicator (the iOS dot, Android's privacy indicator) is the platform's. **Not verified:**
@@ -772,7 +783,7 @@ tracking: there is no code that does either.
   The location prompt describes optional address lookup. The microphone prompt describes sound in uploaded videos.
   These prompts do not replace consent in the app. The optional colored depth layer in the GLB is separate from
   sending depth with each keyframe. The latter stays off unless `VITE_ENABLE_KEYFRAME_DEPTH=true`
-  (`src/capture/keyframe-depth-feature.ts`). Update consent copy and `KEYFRAME_CONSENT_COPY_VERSION` before enabling it.
+  (`src/capture/keyframe-depth-feature.ts`), and the consent words of a build with it on say so (section 3).
 
 ## 9. Store answers (DRAFT, after section 1)
 
@@ -863,8 +874,8 @@ and recheck all SDKs in the final bundle.
 | One keyframe session per scan, so that a walk's frames are one thing to delete (audit W4-4, section 5) | Engineering | Before default-on ships widely |
 | Counsel's read of the engine licence and of section 7 (D16) | Counsel | Gates every listing |
 | Whether the engine contacts a Niantic service; the OS camera indicator; a `?debug=remote`-free run of the whole scan flow with a network log | Device | A phone and a proxy log |
-| When server registration starts to use camera frames to line scans up, the consent words change and `KEYFRAME_CONSENT_COPY_VERSION` becomes 2 | Engineering | Before WP-15b slice 2 ships |
-| Whether an app that other people use is built with depth in keyframes (`VITE_ENABLE_KEYFRAME_DEPTH`, section 3), and what the consent words then say, with `KEYFRAME_CONSENT_COPY_VERSION` raised | Owner | Decision, before such a build is given to anyone else |
+| When server registration starts to use camera frames to line scans up, the consent words change and `KEYFRAME_CONSENT_COPY_VERSION` goes up | Engineering | Before WP-15b slice 2 ships |
+| Whether an app that other people use is built with depth in keyframes (`VITE_ENABLE_KEYFRAME_DEPTH`, section 3), and whether the words written for such a build ("how far away things are", version 2) are the ones wanted | Owner | Decision, before such a build is given to anyone else |
 | Whether the consent words ("they go only to your Scan server") must name PhysAg3D, which sends a picked frame to the owner's agent service and GPU host when it is set up (sections 3 and 7), and so raise `KEYFRAME_CONSENT_COPY_VERSION` | Owner | Decision, before an owner whose phones stream frames turns PhysAg3D on |
 | Whether assistant tools may send scan text to a hosted model or only a local one, and what words say so (every holder of a Place's viewer link can use the assist reads and the agent MCP server; an agent can instead be given an agent key, which expires and which the owner can revoke, as can the viewer link's token) | Owner | Decision, before an owner is advised to turn `SCAN_ASSIST` or `AGENT_MCP` on |
 | The LiDAR depth layer (sections 2 and 3): its consent words (the switch's label and note, and the Finish sheet's LiDAR line), that it is off by default and asked on the start screen, whether the yes should be tied to a Scan server as the frame consent is, whether a build other people use offers it at all, and App Store Connect's answer for it (Environment scanning, as the room model; section 9's row names the points now). `NSCameraUsageDescription` (`mobile/ios/App/App/Info.plist`) says that the optional Room scan uses LiDAR and does not name the layer; whether it should also say that, with the switch on, the scanner's depth points can be kept in the 3D model that goes to the Scan server is the owner's (section 8) | Owner | Decision, before a build with the switch is given to anyone else |

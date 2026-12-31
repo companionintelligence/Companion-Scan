@@ -3,7 +3,7 @@
  *
  * The row is always there: a switch, the one line that says what is sent and where, what is happening now, and, once
  * this phone has sent frames to this server, a button to delete them, with what that list does not hold. The dialog is
- * what turning on Photos for 3D (More during a walk) shows to a device that has not agreed: Your first room's question
+ * the start of a walk, and turning on Photos for 3D (More during it), show to a device that has not agreed: Your first room's question
  * (A04), word for word. The words live in keyframe-consent.ts so the privacy note can quote them.
  *
  * Text goes in as text, so nothing a server answers is ever read as markup. The dialog is the kit's bottom sheet
@@ -317,6 +317,8 @@ export interface KeyframeFrames {
   noteSession(sessionId: string): void
   /** A scan has begun: streams by default, but only on a device that has agreed (D15). */
   autoStart(): boolean
+  /** A scan has begun where this server was never answered for: asks once, and starts on a yes. */
+  askAtStart(): Promise<boolean>
   /** The walks this phone remembers sending, for Settings' Delete photos this phone sent. */
   ledger: KeyframeSessionLedger
   /**
@@ -397,6 +399,7 @@ export function mountKeyframeFrames(opts: KeyframeFramesOptions): KeyframeFrames
       row?.refresh()
     },
     autoStart: () => controller.autoStart(),
+    askAtStart: () => controller.askAtStart(),
     ledger,
     setPhotos: async (on) => {
       if (on) consent.grant()

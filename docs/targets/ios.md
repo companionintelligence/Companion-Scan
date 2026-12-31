@@ -46,7 +46,7 @@ is [mobile/README.md](../../mobile/README.md).
   1/250 s. Keyframes are encoded once at the upload size and carry the lens, exposure and blur; a
   frame blurred past 4.5 px of its 1920 px JPEG (3 px at the 1280 px web keyframe size, scaled; web
   frames carry no blur estimate and are never held back) waits for a sharper one, for at most 4
-  tries or 1.5 s (`tests/unit/node/wp-ios-capture.test.ts`); and a session's first 300 keyframes
+  tries or 1.5 s (`tests/unit/node/wp-ios-capture.test.ts`); and a session's first 1200 keyframes
   are 0.15 m or 10° apart. The lock and the blur estimate follow Splatelier's approach
   (Apache-2.0), reimplemented. Compiled; not run on a device.
 - **World maps** (ADR 0010). `saveWorldMap({ name })` keeps an ARKit world map on the phone, under
@@ -68,18 +68,23 @@ is [mobile/README.md](../../mobile/README.md).
   session as `stop()` does; the scanner stops the scan and offers to save it, and a camera the
   person refused reads as refused in any language (`tests/unit/node/wp-leave-scanner.test.ts`,
   `tests/unit/node/native_ar_provider.test.ts`; Checklist D row 16).
-- **iPad.** The app is for iPhone only (`TARGETED_DEVICE_FAMILY = 1`), so an iPad runs it in iPhone
-  compatibility mode, and the iPad has no client of its own yet
-  ([the open question](../factory/24-capture-and-solve-lessons/0001-primary-capture-clients-adr.md)).
-  The iPad Pros that have a LiDAR Scanner ([Apple's list](https://support.apple.com/guide/ipad/aside/ipad8a95fdc0/ipados))
-  are the iPad this matters for. The plugin offers the LiDAR layer by what ARKit says
-  (`supportsFrameSemantics(.sceneDepth)`, `ScanARPlugin.swift`), not by the kind of device, so the
-  switch is expected there as on an iPhone: expected from the code, not seen. No run on an iPad is
-  recorded, and nothing here says an iPhone-only app gets scene depth in compatibility mode. Making
-  the app universal is the owner's call: it adds iPad screenshots and review to the store listing.
-- The app is for iPhone only (`TARGETED_DEVICE_FAMILY = 1`), iOS 18 or later (16.4 until the splat
-  solve was added), portrait only, and its `Info.plist` requires `arkit`, so a phone without ARKit
-  cannot install it. Sign-in runs at the Companion Portal with a code
+- **iPad.** The app is universal, by the owner's decision of 2026-12-30: as an iPhone-only app, an iPad
+  showed it in a phone-shaped window. It fills the screen either way up, and the camera, its pose and
+  its pictures turn with the screen (`ScanFrameTurn`, `ScanARPlugin.swift`), during a walk too. Do not
+  lock the screen while scanning: `ARView` turns its picture with the device even then, and the page's
+  marks would lie across it (seen on an iPad Pro, 2026-12-30). Each pose also carries the sensor's own
+  rotation, so a turned screen is not read as a tracking jump. iPadOS keeps the size
+  of an app's last window, so an iPad that had the iPhone-only version opens this one at that size
+  once: tap the green window button, and it opens full screen from then on. The app cannot do this
+  itself (`sizeRestrictions` and `UIRequiresFullScreen` were both tried on iPadOS 27). In a smaller
+  window iPadOS puts its buttons over the app's top left corner, so `ScanBridgeViewController.swift`
+  lowers the safe area by the corner's height. The LiDAR layer is offered by what ARKit says
+  (`supportsFrameSemantics(.sceneDepth)`), not by the kind of device. Seen on an iPad Pro 12.9-inch
+  (5th generation, iPadOS 27.3) and in the iPad Pro simulators; the live camera, three turns during a
+  walk and the LiDAR points were on that iPad.
+- The app is for iPhone and iPad (`TARGETED_DEVICE_FAMILY = "1,2"`), iOS 18 or later (16.4 until the
+  splat solve was added). An iPhone holds it upright; an iPad turns it any way up. Its
+  `Info.plist` requires `arkit`, so a device without ARKit cannot install it. Sign-in runs at the Companion Portal with a code
   (`tests/unit/node/portal_device_sign_in.test.ts`), or at the Scan server in the system browser
   sheet, which comes back on `com.companionintelligence.scan://auth` with a state of the app's own
   that a return must carry (`tests/unit/node/shell_sign_in.test.ts`). The tokens of either are kept

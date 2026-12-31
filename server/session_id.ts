@@ -26,7 +26,7 @@ import { isServerSessionId, SESSION_ID_RE } from '../src/shared/session-id.ts'
 import * as fs from 'node:fs/promises'
 import { errorKind, isNotFound } from './fs_util.ts'
 
-export { isServerSessionId, newServerSessionId, SESSION_ID_RE } from '../src/shared/session-id.ts'
+export { CLIENT_SESSION_ID_RE, isServerSessionId, newServerSessionId, SESSION_ID_RE } from '../src/shared/session-id.ts'
 
 /**
  * The directory `id` would name under `sessionsDir`, or `null` when `id` is not

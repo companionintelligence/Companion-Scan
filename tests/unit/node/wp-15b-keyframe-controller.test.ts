@@ -347,8 +347,52 @@ test('a scan streams by itself on a device that has agreed, and on no other', as
     const h = harness({ seed })
     assert.equal(h.controller.autoStart(), false, `a device that is ${seed ?? 'unset'} starts nothing`)
     assert.equal(h.streamer.starts, 0)
-    assert.equal(h.asked(), 0, 'and is not asked: asking is the person\'s tap')
+    assert.equal(h.asked(), 0, 'and is not asked here: askAtStart is what asks')
   }
+})
+
+test('a walk asks once where this server was never answered for, and starts on a yes', async () => {
+  const yes = harness()
+  assert.equal(await yes.controller.askAtStart(), true)
+  assert.deepEqual([yes.asked(), yes.streamer.starts, yes.consent.state], [1, 1, 'granted'])
+
+  const no = harness()
+  no.setAnswer(false)
+  assert.equal(await no.controller.askAtStart(), false)
+  assert.equal(await no.controller.askAtStart(), false)
+  assert.deepEqual([no.asked(), no.streamer.starts], [1, 0], 'the next walk does not ask again')
+  assert.equal(no.consent.state, 'unset', 'Not now is no answer')
+  assert.equal(new KeyframeConsent({ storage: no.storage }).mayAskAtStart, false, 'nor does the next launch')
+  no.setAnswer(true)
+  await no.controller.requestStart(() => no.streamer.start())
+  assert.deepEqual([no.asked(), no.streamer.starts], [2, 1], 'a tap still asks')
+})
+
+test('a walk asks again for another server or other words, and never after a withdrawal', () => {
+  const storage = memoryStorage()
+  const at = (server: string, copyVersion = 1) => new KeyframeConsent({ storage, server: () => server, copyVersion })
+  at('https://one.example').noteNotNow()
+  assert.equal(at('https://one.example').mayAskAtStart, false)
+  assert.equal(at('https://two.example').mayAskAtStart, true)
+  assert.equal(at('https://one.example', 2).mayAskAtStart, true)
+  at('https://two.example').grant()
+  assert.equal(at('https://two.example').mayAskAtStart, false)
+  assert.equal(at('https://three.example').mayAskAtStart, true, 'a yes to one server is not a yes to the next')
+  at('https://two.example').withdraw()
+  for (const server of ['https://two.example', 'https://three.example']) assert.equal(at(server).mayAskAtStart, false)
+})
+
+test('a walk does not ask where nothing could start, and a walk that ended while it asked starts nothing', async () => {
+  for (const h of [harness({ readOnly: true }), harness({ canStreamNow: false }), harness({ seed: 'withdrawn' }), harness({ seed: 'granted' })]) {
+    assert.equal(await h.controller.askAtStart(), false)
+    assert.deepEqual([h.asked(), h.streamer.starts], [0, 0])
+  }
+  const opts = { canStreamNow: true }
+  const h = harness(opts)
+  const asking = h.controller.askAtStart()
+  opts.canStreamNow = false
+  assert.equal(await asking, false)
+  assert.deepEqual([h.asked(), h.streamer.starts, h.consent.state], [1, 0, 'granted'], 'the yes is kept for the next walk')
 })
 
 test('default-on is for the writer tab, and never over a stream that is already open', () => {
@@ -532,9 +576,9 @@ test('source shape: no part of the app but the consent modules and the panel row
   const consentUi = readFileSync(join(ROOT, 'src/ui/keyframe-consent-ui.ts'), 'utf8')
   assert.match(consentUi, /turnOn: async \(\): Promise<void> => \{\n\s+if \(await askKeyframeConsent\(\)\) await settingsPhotos\(\)\.set\(true\)\n/, 'no yes without the question')
   assert.doesNotMatch(main, /keyframe-consent['"]|KeyframeConsent\b|KEYFRAME_CONSENT/, 'main.ts reads no consent state itself')
-  // ...and what it calls on the mount is the four calls, none of which reads the answer back into the scan.
+  // ...and what it calls on the mount is the five calls, none of which reads the answer back into the scan.
   const used = new Set([...main.matchAll(/\bcameraFrames\.([A-Za-z]+)/g)].map((m) => m[1]))
-  assert.deepEqual([...used].sort(), ['autoStart', 'noteSession', 'onStatus', 'requestStart'])
+  assert.deepEqual([...used].sort(), ['askAtStart', 'autoStart', 'noteSession', 'onStatus', 'requestStart'])
   assert.doesNotMatch(main, /cameraFrames\.consent/, 'no scanner feature reads whether this device agreed')
   // The storage key is read in one place.
   const readers = tsFiles('src').filter((file) => readFileSync(join(ROOT, file), 'utf8').includes('KEYFRAME_CONSENT_KEY'))

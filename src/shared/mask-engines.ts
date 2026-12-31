@@ -14,6 +14,8 @@ export const MASK_ENGINES = [
     description: 'Highest resolution RF-DETR option here. Try it for fine edges and crowded scenes.' },
   { id: 'eomt-small-coco', label: 'EoMT Small', kind: 'coco',
     description: 'Segment objects and room surfaces together. Surface masks stay in the frame for review.' },
+  { id: 'libreyolo26-seg', label: 'LibreYOLO26 Seg', kind: 'onnx',
+    description: 'Common objects on the CPU or an NVIDIA GPU. Its score also rates how well each mask fits.' },
   { id: 'yolo26-seg', label: 'YOLO26 Seg', kind: 'onnx',
     description: 'Local ONNX instance masks. Use the class names from the installed export.' },
   { id: 'yolo11-seg', label: 'YOLO11 Seg', kind: 'onnx',

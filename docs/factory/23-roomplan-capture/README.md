@@ -118,7 +118,7 @@ This wave's atlas pass, as planned:
 - **Merging rooms.** `StructureBuilder` merges rooms that share one coordinate space. A Place already saves its ARKit
   world map, so walks of one Place could be merged. This needs its own wave.
 - **USDZ export.** RoomPlan can export USD or USDZ. Sharing it from the app, or storing it with the scan, is separate.
-- **iPad.** The app targets iPhone only (`TARGETED_DEVICE_FAMILY = 1`).
+- **iPad.** The app runs on iPad since 2026-12-30. RoomPlan has not been tried there.
 - **Android and headsets.** ARCore has no room model. Quest already reports Space Setup volumes.
 
 ## Risks

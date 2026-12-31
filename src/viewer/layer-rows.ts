@@ -63,6 +63,19 @@ export function hideDepthLayer(root: Object3D): void {
   })
 }
 
+/**
+ * Whether the LiDAR points are all there is to look at in the scans loaded: a short walk can keep them and no feature point,
+ * mesh or thing. The Depth layer starts hidden, so without this the editor would open such a scan on an empty room.
+ */
+export function onlyDepthToDraw(scans: Iterable<ReadonlyMap<LayerType, { readonly size: number }>>): boolean {
+  let depth = false
+  for (const layers of scans) {
+    for (const type of ['points', 'mesh', 'detections'] as const) if ((layers.get(type)?.size ?? 0) > 0) return false
+    depth ||= (layers.get('depth')?.size ?? 0) > 0
+  }
+  return depth
+}
+
 /** What the editor knows about one layer across the Place's scans. */
 export interface LayerContent {
   /** The sum of the counts the scans' manifests report for this layer, or null when none reports one. */

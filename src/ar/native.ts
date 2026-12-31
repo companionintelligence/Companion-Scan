@@ -71,7 +71,7 @@
  */
 import * as THREE from 'three'
 import type { ARProvider, CaptureRequest, EncodedKeyframe, HitResult, KeyframeRequest, Pose, RawDepth, RawFrame, SceneCapability } from './provider'
-import { KEYFRAME_DEPTH_ENABLED } from '../capture/keyframe-depth-feature.ts'
+import { keyframeDepthWanted } from '../capture/keyframe-depth-feature.ts'
 import { intrinsicsFromProjection, intrinsicsProblem } from './fiducial/tag-pose.ts'
 import { depthDimensionsOk, type DepthSource } from '../shared/keyframe-depth.ts'
 import type { AnchorCapability } from './anchors'
@@ -111,7 +111,7 @@ import {
   type NativePointsEvent,
   type NativePoseEvent,
   type NativeRect,
-  type NativeResetEvent,
+  type NativeResetEvent, type NativeViewportEvent,
   type NativeWorldMapSaved,
   type NativeWorldMapStart,
   type ScanARPlugin,
@@ -193,7 +193,7 @@ export interface NativeARProviderOptions {
   /**
    * Start the session with depth (LiDAR, or ARCore's depth API) where the device reports it, so that
    * captureFrame() can return a frame's depth map when asked. A device without depth starts as usual. Defaults to
-   * KEYFRAME_DEPTH_ENABLED (../capture/keyframe-depth-feature.ts), which is false unless a build turns it on.
+   * what the build says (keyframeDepthWanted, ../capture/keyframe-depth-feature.ts): no, unless it was made to send it.
    */
   depth?: boolean
   /**
@@ -399,7 +399,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   private readonly scheduleFrame: (callback: () => void) => unknown
   private readonly cancelFrame: (handle: unknown) => void
   private readonly now: () => number
-  private readonly depth: boolean
+  private readonly depth: boolean | undefined
   /** Read at each start(): the Place the scan is being made in may be chosen after this provider is. */
   private readonly worldMapSource: () => string | null
   /** The map name this session was started with, or null. Set by start(). */
@@ -518,7 +518,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     this.scheduleFrame = options.schedule ?? ((callback) => requestAnimationFrame(() => callback()))
     this.cancelFrame = options.cancel ?? ((handle) => cancelAnimationFrame(handle as number))
     this.now = options.now ?? (() => performance.now())
-    this.depth = options.depth ?? KEYFRAME_DEPTH_ENABLED
+    this.depth = options.depth
     const lidar = options.lidar
     this.lidarWanted = typeof lidar === 'function' ? lidar : () => lidar === true
     const wanted = options.worldMap
@@ -699,6 +699,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
       // iOS only: ARKit failed the session, or started it again in a new coordinate frame. Android sends neither.
       plugin.addListener('failed', (e) => this.onFailed(e)),
       plugin.addListener('reset', (e) => this.onReset(e)),
+      plugin.addListener('viewport', (e) => this.onViewport(canvas, e)),
     ])
     // Only a platform that keeps world maps is asked for one. Android would ignore the name, and a null result would
     // then read as "none was asked for", so 'unsupported' says what happened instead.
@@ -707,7 +708,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     // `depth` reads false on a phone that has depth. Where depth is wanted, the camera is asked for first and the probe
     // run again. Only with ARCore installed (`supported`): start() installs it before it asks for the camera. A probe
     // without it says no whatever the camera.
-    if (this.depth && capabilities?.engine === 'arcore' && capabilities.supported && capabilities.depth !== true) {
+    const depthWanted = keyframeDepthWanted(this.depth, capabilities?.engine)
+    if (depthWanted && capabilities?.engine === 'arcore' && capabilities.supported && capabilities.depth !== true) {
       capabilities = await capabilitiesOnceCameraAnswered(plugin, capabilities)
     }
     this.worldMapSupported = capabilities?.worldMap === true
@@ -734,7 +736,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     const sendMap = this.worldMapName !== null && this.worldMapSupported
     // Both plugins refuse a session with depth the device cannot give, which would cost the person the native runtime
     // altogether, so depth is asked for only where the device says it has it.
-    const depth = this.depth && capabilities?.depth === true
+    const depth = depthWanted && capabilities?.depth === true
     this.depthSource = capabilities?.engine === 'arkit' || capabilities?.engine === 'arcore' ? capabilities.engine : null
     if (this.stops !== stops) return this.abandonStart()
     const hitGrid = capabilities?.engine === 'arcore' ? ARCORE_HIT_GRID : HIT_GRID
@@ -893,7 +895,12 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     const reason = trackingReasonFromNative(event.tracking)
     this.logTracking(status, reason)
     try {
-      this.watchFrame(event.timestamp, pose, status, reason)
+      // A turned screen turns the pose's axes in one frame, which is not the tracking jumping. The sensor's axes stay.
+      const sensor = event.sensorRotation
+      const watched = Array.isArray(sensor) && sensor.length === 4 && sensor.every(Number.isFinite)
+        ? { ...pose, rotation: { x: sensor[0]!, y: sensor[1]!, z: sensor[2]!, w: sensor[3]! } }
+        : pose
+      this.watchFrame(event.timestamp, watched, status, reason)
       // Preserve the native clock for tracking. Only the display freshness
       // budget is reduced by time already spent awaiting native delivery.
       const age = event.ageMs === undefined ? 0 : event.ageMs
@@ -1137,6 +1144,19 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   private refuseAfterFailure(): void {
     if (this.sessionFailure !== null) throw new Error(`AR stopped: ${this.sessionFailure}`)
     if (this.roomCaptureOpen) throw new Error('AR stopped: the scan ended for the room capture')
+  }
+
+  /** Moves the overlay with the camera. The poses after it carry the projection for the new shape. */
+  private onViewport(canvas: HTMLCanvasElement, event: NativeViewportEvent): void {
+    if (!this.sessionEvents || !this.nativeRunning || !this.renderer) return
+    const { rect, cameraAspect } = event
+    if (![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) || rect.width <= 0 || rect.height <= 0) return
+    this.aspect = cameraAspect > 0 ? cameraAspect : rect.width / rect.height
+    placeCanvas(canvas, rect)
+    this.renderer.setSize(rect.width, rect.height, false)
+    // The last pose was for the old shape.
+    this.drawnTransform = null
+    this.floorPoseAt = null
   }
 
   /**

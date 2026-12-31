@@ -20,6 +20,8 @@ import {
   DROP_QUEUED_KEYFRAMES_MESSAGE,
   KEYFRAME_CONSENT_COPY,
   KEYFRAME_CONSENT_COPY_VERSION,
+  consentCopy,
+  consentCopyVersion,
   KEYFRAME_LEDGER_LIMIT,
   KeyframeConsent,
   KeyframeSessionLedger,
@@ -689,4 +691,13 @@ test('no worker, or one that does not answer, is no count, and does not hang', a
   assert.ok(Date.now() - started < 1000, 'bounded by the timeout')
   const nonsense = { controller: { postMessage(_m: unknown, transfer: MessagePort[]) { transfer[0]!.postMessage({ count: 'many' }) } } } as unknown as Pick<ServiceWorkerContainer, 'controller'>
   assert.equal(await dropQueuedKeyframeUploads(nonsense, 100), null, 'an answer that is not a number is not a count')
+})
+
+test('a build that sends depth says so wherever it asks, and its words are another version, so everyone is asked again', () => {
+  assert.notEqual(consentCopyVersion(true), consentCopyVersion(false))
+  assert.equal(KEYFRAME_CONSENT_COPY_VERSION, consentCopyVersion(false), 'this build sends none')
+  const [plain, depth] = [consentCopy(false), consentCopy(true)]
+  for (const words of [depth.line, depth.firstRun.body]) assert.match(words, /how far away things are/)
+  for (const words of [plain.line, plain.firstRun.body]) assert.doesNotMatch(words, /how far|depth/i)
+  assert.deepEqual({ ...depth, line: '', firstRun: { ...depth.firstRun, body: '' } }, { ...plain, line: '', firstRun: { ...plain.firstRun, body: '' } }, 'and nothing else differs')
 })

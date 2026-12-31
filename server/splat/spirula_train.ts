@@ -330,6 +330,7 @@ export async function runSpirulaTrain(opts: SpirulaTrainRunOptions): Promise<Spi
   if (dataset.blurFilter) baseManifest.blurFilter = dataset.blurFilter
   if (dataset.poseCoverage) baseManifest.poseCoverage = dataset.poseCoverage
   if (dataset.otherEpochFrames > 0) baseManifest.otherEpochFrames = dataset.otherEpochFrames
+  if (dataset.depthSeed) baseManifest.depthSeed = dataset.depthSeed
   if (refined) baseManifest.refinedPoses = refinedPoseUse(refined, dataset.refinedFrames)
 
   // 3. Spawn Spirula headless, into an empty run folder: whatever is in it afterwards is this run's. The folder is
@@ -460,7 +461,7 @@ export async function runSpirulaTrain(opts: SpirulaTrainRunOptions): Promise<Spi
 
   const quality = await measureSplatQuality({
     plyPath: opts.outputPlyPath,
-    seedPlyPath: dataset.seedPlyPath,
+    seedPlyPath: dataset.depthSeed ? undefined : dataset.seedPlyPath,
     sessionDir,
     scaleFrame: scaleFrameOf(dataset.posedFrames),
     poseSource: dataset.poseCoverage?.source,

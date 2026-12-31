@@ -3007,6 +3007,11 @@ async function main() {
   const settleStreamToggle = () => {
     streamToggleBusy = false
   }
+  /** Whether this walk has somewhere to send photos for 3D and a camera to take them with. */
+  function photosCouldGo(): boolean {
+    return !appHasNoServer() && !readOnlyScanner && androidMode() !== 'local' && !captureOffReason && !kfStreamer.isTransitioning &&
+      !cameraTimedOut() && !headsetPreview(provider) && activeXR8(provider)?.hasCameraStream !== false
+  }
   /** Photos for 3D (More's switch, `#stream-btn`, which the headset panel presses too): starts or stops sending. */
   function toggleStream(): void {
     if (streamToggleBusy || kfStreamer.isTransitioning || (appHasNoServer() && !kfStreamer.active)) return
@@ -3934,6 +3939,10 @@ async function main() {
   })
   walkActions.more = () => { walkMore?.open() }
   walkActions.sending = () => {
+    if (!kfStreamer.active) {
+      toggleStream()
+      return
+    }
     openSendingSheet(document, {
       server: walkServerName,
       sent: () => latestKeyframeCount,
@@ -4762,9 +4771,12 @@ async function main() {
   overlay.setStatus('Move the camera to start tracking…')
 
   // A scan streams camera frames by default (D15), in a Place or not, but only on a device that has agreed to it.
+  // Where this server was never answered for, the walk asks, once. Not on a headset, whose view shows no sheet, and not under
+  // a mock runtime unless a test asks for it (?askphotos=1), as the first run does not (above).
+  const asksForPhotos = !headset && (!searchParams.has('mock') || searchParams.has('askphotos'))
   const startPhotos = () => {
     if (endingScan || arStopped || finishSheet?.open) return
-    if (!appHasNoServer()) cameraFrames.autoStart()
+    if (!appHasNoServer() && !cameraFrames.autoStart() && asksForPhotos) void cameraFrames.askAtStart()
     // Photos are taken as the person walks unless they have turned that off.
     if (!readOnlyScanner && photosByThemselves) autoCapture.enable()
   }
@@ -4889,7 +4901,9 @@ async function main() {
     const verdict = cameraHeld?.verdict ?? displayedStatus(base.status, heldHint !== null)
     const now = performance.now()
     const walkMs = walkStartedAt === null ? 0 : now - walkStartedAt
-    const sending = sendingWatch.state(now, navigator.onLine)
+    const stream = sendingWatch.state(now, navigator.onLine)
+    // A walk that could send photos for 3D and is not: the camera says so, and a tap turns them on.
+    const sending = stream === 'none' && photosCouldGo() ? 'off' : stream
     const trackingOnly = headsetPreview(provider)
     if (!xrEnded) {
       previewAtLastFrame = trackingOnly
