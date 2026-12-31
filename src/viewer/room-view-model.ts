@@ -65,11 +65,11 @@ export function planNeedleDeg(heading: ViewHeading): number {
 }
 
 /**
- * Whether the editor page draws the phone's room view: opened on a place's scan, not to line it up, on a phone's
- * layout (`SHEET_LAYOUT_QUERY`). Everything else keeps today's editor.
+ * Whether the editor page draws the phone's room view: opened on a place's scan, not to line it up, on a phone
+ * or a tablet (`SIMPLE_VIEW_QUERY`, ./editor-layout.ts). Everything else keeps today's editor.
  */
-export function roomViewWanted(search: string, sheetLayout: boolean): boolean {
-  if (!sheetLayout) return false
+export function roomViewWanted(search: string, simple: boolean): boolean {
+  if (!simple) return false
   const query = new URLSearchParams(search)
   return Boolean(query.get('project')) && Boolean(query.get('scan')) && query.get('edit') !== '1'
 }
@@ -77,21 +77,21 @@ export function roomViewWanted(search: string, sheetLayout: boolean): boolean {
 /** What the view is opened to do besides looking: place a thing whose spot wasn't found, or add one (A22b). */
 /** `from` is the file of the scan whose photo named the thing, so its row can be hidden once the thing is placed. */
 /**
- * Whether the editor page draws Home in 3D (A24, 0013): opened on a place with `view=home` and no scan, on a phone's
- * layout. Look around in 3D on Home opens it with two rooms or more.
+ * Whether the editor page draws Home in 3D (A24, 0013): opened on a place with `view=home` and no scan, on a phone
+ * or a tablet. Look around in 3D on Home opens it with two rooms or more.
  */
-export function homeViewWanted(search: string, sheetLayout: boolean): boolean {
-  if (!sheetLayout) return false
+export function homeViewWanted(search: string, simple: boolean): boolean {
+  if (!simple) return false
   const query = new URLSearchParams(search)
   return Boolean(query.get('project')) && !query.get('scan') && query.get('view') === 'home'
 }
 
 /**
  * Whether the editor page draws the line-up page (A26, 0013): opened on a place's scan to line it up (`edit=1`), on a
- * phone's layout. On a computer `edit=1` opens what the right panel says of the scan.
+ * phone or a tablet. On a computer `edit=1` opens what the right panel says of the scan.
  */
-export function lineUpWanted(search: string, sheetLayout: boolean): boolean {
-  if (!sheetLayout) return false
+export function lineUpWanted(search: string, simple: boolean): boolean {
+  if (!simple) return false
   const query = new URLSearchParams(search)
   return Boolean(query.get('project')) && Boolean(query.get('scan')) && query.get('edit') === '1'
 }

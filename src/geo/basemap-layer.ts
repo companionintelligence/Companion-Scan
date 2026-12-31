@@ -6,7 +6,8 @@
  * Until then nothing is asked of any tile host. It reads the setting from the Scan server, and
  * then either draws tiles or says why not, in one small status box on the map:
  *
- *   no setting, or one that cannot be used   pins on a blank canvas, and a line saying so
+ *   turned off on the server                 pins on a blank canvas, and no box
+ *   a setting that cannot be used            the same, and a line saying so
  *   a host that is not this app's own        one question per device, before any request
  *   an answer of yes                         one tile under the centre and one beside it are
  *                                            read and judged (judgeTiles); a notice is
@@ -27,6 +28,8 @@
  * off" in the status box withdraws a yes, whether the tiles are drawing or the host has refused
  * or stopped answering. A server that later names another host asks again.
  *
+ * Vector tiles are drawn by ./vector-tiles.ts, loaded then; everything around them is the same.
+ *
  * The server's own tile route is behind its sign-in, and a tile image carries no header, so the
  * check and the layer take their tile addresses and CORS mode from one `TileAccess`
  * (./tile-access.ts): a URL token in a native shell, the session cookie elsewhere.
@@ -37,6 +40,7 @@ import { apiBase, apiCredentials, apiUrl } from '../shared/api-base.ts'
 import { BASEMAP_CONSENT_KEY } from '../shared/storage-keys.ts'
 import { browserConsentStorage, readConsent, writeConsent, type ConsentAnswer, type ConsentStorage } from './consent.ts'
 import { createTileAccess, TILE_TOKEN_KEY, type TileAccess } from './tile-access.ts'
+import type { VectorTiles } from './vector-tiles.ts'
 import {
   attributionHtml,
   basemapStatusText,
@@ -49,6 +53,7 @@ import {
   tileOrigin,
   tileSampleFromBytes,
   tileUrl,
+  isVectorTile,
   tileXY,
   type BasemapConfig,
   type BasemapStatus,
@@ -57,7 +62,7 @@ import {
 
 type LeafletModule = typeof import('leaflet')
 type LeafletMap = import('leaflet').Map
-type LeafletTileLayer = import('leaflet').TileLayer
+type LeafletGridLayer = import('leaflet').GridLayer
 type LeafletTileLayerOptions = import('leaflet').TileLayerOptions
 
 /**
@@ -70,8 +75,8 @@ export const BASEMAP_SETTINGS_PATH = '/capabilities?versions=0'
 const SETTINGS_TIMEOUT_MS = 5_000
 /** How long a tile host has to answer the check. Adopted, not measured (ADR 0005 rule 5). */
 const CHECK_TIMEOUT_MS = 8_000
-/** The largest body the check reads: a tile is tens of kilobytes, so a body this big is not one. Adopted, not measured (ADR 0005 rule 5). */
-const CHECK_MAX_BYTES = 1 << 20
+/** The largest body the check reads, as the server's proxy has it (TILE_MAX_BYTES): a body this big is not a tile. Adopted, not measured (ADR 0005 rule 5). */
+const CHECK_MAX_BYTES = 4 << 20
 /**
  * How long after a tile of the Scan server's own failed it is asked for once more, ms. The server refuses a tile it has no
  * fetch budget left for after waiting a few seconds (server/gis/tile_proxy.ts), and a shell's token can lapse while its tab
@@ -115,7 +120,9 @@ export interface BasemapDeps {
   serverUrl: (path: string) => string
   /** How the tiles of `config` are asked for (./tile-access.ts): made once a basemap is checked, dropped with its layer. */
   tileAccess: (config: BasemapConfig) => TileAccess
-  /** Runs `run` after `ms`: the one retry of a failed tile. */
+  /** The tiles of a vector basemap (`openVectorTiles`), loaded when one is drawn. */
+  vectorTiles: typeof openVectorTiles
+  /** Runs `run` after `ms`: the one retry of a failed picture. */
   later: (run: () => void, ms: number) => void
   retina: () => boolean
   document: Document
@@ -156,6 +163,48 @@ export async function fetchTileSample(url: string, credentials: RequestCredentia
   }
 }
 
+/** One vector tile's bytes, asked for as the check asks. Rejects for a refusal, or for bytes that are no tile. */
+async function fetchVectorTile(url: string, credentials: RequestCredentials): Promise<Uint8Array> {
+  const response = await fetch(url, { credentials, referrerPolicy: TILE_REFERRER_POLICY })
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  if (!response.ok || !isVectorTile(bytes)) throw new Error(`No map tile (HTTP ${response.status})`)
+  return bytes
+}
+
+/**
+ * The vector tiles of a basemap that passed its check. `after` hears of each tile that came or did not, the Scan server's
+ * own after one more try (TILE_RETRY_MS).
+ */
+export async function openVectorTiles(
+  config: BasemapConfig,
+  access: TileAccess,
+  theme: 'light' | 'dark',
+  after: (loaded: boolean) => void = () => undefined,
+): Promise<VectorTiles> {
+  const { createVectorTiles } = await import('./vector-tiles.ts')
+  return createVectorTiles({
+    maxZoom: config.maxZoom,
+    theme,
+    language: (globalThis.navigator?.language ?? 'en').split('-')[0]!,
+    load: async (tile) => {
+      // Signed each time: the second try may need a newer token than the first.
+      const ask = () => fetchVectorTile(access.sign(tileUrl(config.urlTemplate, tile, false)), access.credentials)
+      try {
+        const bytes = await ask().catch(async (error: unknown) => {
+          if (config.proxiedFrom === undefined) throw error
+          await new Promise((resolve) => setTimeout(resolve, TILE_RETRY_MS))
+          return await ask()
+        })
+        after(true)
+        return bytes
+      } catch (error) {
+        after(false)
+        throw error
+      }
+    },
+  })
+}
+
 const browserStorage = browserConsentStorage
 
 function defaultDeps(): BasemapDeps {
@@ -173,6 +222,7 @@ function defaultDeps(): BasemapDeps {
     },
     fetchTile: fetchTileSample,
     tileAccess: (config) => createTileAccess(config),
+    vectorTiles: openVectorTiles,
     later: (run, ms) => { setTimeout(run, ms) },
     storage: browserStorage(),
     ownOrigins: () => {
@@ -242,8 +292,12 @@ function createStatusBox(map: LeafletMap, L: LeafletModule, doc: Document) {
   map.getContainer().appendChild(box)
 
   return {
-    render(status: BasemapStatus, actions: Actions, revocable: boolean): void {
-      const { headline, detail } = basemapStatusText(status)
+    render(status: BasemapStatus, actions: Actions, revocable: boolean, proxied: boolean): void {
+      const said = basemapStatusText(status)
+      // The street map comes with the app: a person is told it is missing, and the reason goes to the console.
+      const plain = proxied && status.state === 'provider-problem'
+      if (plain) console.warn(`[basemap] ${said.headline}. ${said.detail}`)
+      const { headline, detail } = plain ? { headline: 'Streets aren\u2019t loading', detail: '' } : said
       const lines: HTMLElement[] = []
       const title = doc.createElement('div')
       title.textContent = headline
@@ -268,6 +322,8 @@ function createStatusBox(map: LeafletMap, L: LeafletModule, doc: Document) {
         }
         lines.push(row)
       }
+      // A map that is as it should be needs no box over its pins.
+      box.hidden = status.state === 'none' || (proxied && (status.state === 'checking' || (status.state === 'ready' && status.checked)))
       box.className = `cs-basemap-status geo-basemap-status ${status.state === 'needs-consent' ? 'geo-basemap-status--card' : 'geo-basemap-status--pill'}`
       box.replaceChildren(...lines)
     },
@@ -298,7 +354,7 @@ export function attachBasemap(host: { L: LeafletModule; map: LeafletMap }, overr
   const box = createStatusBox(map, L, deps.document)
 
   let config: BasemapConfig = noBasemap()
-  let layer: LeafletTileLayer | null = null
+  let layer: LeafletGridLayer | null = null
   /** How the latest check and its layer ask for tiles; its token renewals stop when the layer goes. */
   let access: TileAccess | null = null
   let status: BasemapStatus = { state: 'checking' }
@@ -310,7 +366,7 @@ export function attachBasemap(host: { L: LeafletModule; map: LeafletMap }, overr
   const show = (next: BasemapStatus): BasemapStatus => {
     if (!disposed) {
       status = next
-      box.render(next, actions, revocable)
+      box.render(next, actions, revocable, config.proxiedFrom !== undefined)
     }
     return status
   }
@@ -328,10 +384,47 @@ export function attachBasemap(host: { L: LeafletModule; map: LeafletMap }, overr
     writeAnswer(deps.storage, remembered)
   }
 
-  const addLayer = (tileHostName: string, checked: boolean, tiles: TileAccess): void => {
-    // The credit is shown in Leaflet's attribution control. A map made without one gets one,
-    // so no tile is ever drawn without its credit link on screen.
+  /**
+   * The check looked at two tiles once. This hears of every tile the map asks for afterwards, so a
+   * provider that starts refusing, or a network that drops, is reported and not left as gaps.
+   */
+  const watch = (tileHostName: string, checked: boolean): ((loaded: boolean) => void) => {
+    let failedInARow = 0
+    return (loaded) => {
+      if (loaded) {
+        failedInARow = 0
+        if (status.state === 'provider-problem' && status.problem === 'stalled') show({ state: 'ready', host: tileHostName, checked })
+        return
+      }
+      if (status.state !== 'ready') return
+      failedInARow += 1
+      if (failedInARow >= TILE_ERROR_RUN) {
+        show({ state: 'provider-problem', host: tileHostName, problem: 'stalled', requiresKey: config.requiresKey })
+      }
+    }
+  }
+
+  // The credit is shown in Leaflet's attribution control. A map made without one gets one,
+  // so no tile is ever drawn without its credit link on screen.
+  const needsCredit = (): void => {
     if (!map.attributionControl) L.control.attribution({ prefix: false }).addTo(map)
+  }
+
+  const addVectorLayer = async (tileHostName: string, checked: boolean, tiles: TileAccess, mine: number): Promise<void> => {
+    const report = watch(tileHostName, checked)
+    // The page a map is in may be light or dark: its own colours say which (public/styles/app.css).
+    const theme = globalThis.getComputedStyle?.(map.getContainer()).colorScheme.includes('light') ? 'light' : 'dark'
+    const vector = await deps.vectorTiles(config, tiles, theme, (loaded) => { if (mine === generation && !disposed) report(loaded) })
+    if (mine !== generation || disposed) return
+    needsCredit()
+    layer = vector.layer(L, {
+      attribution: attributionHtml(config.attribution),
+      maxZoom: Math.max(config.maxZoom, map.options.maxZoom ?? 0),
+    }).addTo(map)
+  }
+
+  const addLayer = (tileHostName: string, checked: boolean, tiles: TileAccess): void => {
+    needsCredit()
     const options: LeafletTileLayerOptions & { [TILE_TOKEN_KEY]?: () => string } = {
       attribution: attributionHtml(config.attribution),
       // The map may zoom deeper than the provider serves; the layer then enlarges its deepest tiles.
@@ -366,21 +459,10 @@ export function attachBasemap(host: { L: LeafletModule; map: LeafletMap }, overr
       return true
     }
 
-    // The check looked at two tiles once. This looks at every tile the map asks for afterwards, so a
-    // provider that starts refusing, or a network that drops, is reported and not left as gaps.
-    let failedInARow = 0
-    added.on('tileload', () => {
-      failedInARow = 0
-      if (layer === added && status.state === 'provider-problem' && status.problem === 'stalled') {
-        show({ state: 'ready', host: tileHostName, checked })
-      }
-    })
+    const report = watch(tileHostName, checked)
+    added.on('tileload', () => { if (layer === added) report(true) })
     added.on('tileerror', (event?: { tile?: HTMLImageElement }) => {
-      if (layer !== added || retryLater(event) || status.state !== 'ready') return
-      failedInARow += 1
-      if (failedInARow >= TILE_ERROR_RUN) {
-        show({ state: 'provider-problem', host: tileHostName, problem: 'stalled', requiresKey: config.requiresKey })
-      }
+      if (layer === added && !retryLater(event)) report(false)
     })
   }
 
@@ -420,13 +502,16 @@ export function attachBasemap(host: { L: LeafletModule; map: LeafletMap }, overr
     const read = (tileX: number) => deps.fetchTile(tiles.sign(tileUrl(config.urlTemplate, { z: zoom, x: tileX, y }, retina)), tiles.credentials)
     const [first, second] = await Promise.all([read(x), beside === x ? Promise.resolve(null) : read(beside)])
     if (mine !== generation || disposed) return status
-    const verdict = judgeTiles(first, second)
+    const vector = config.kind === 'vector'
+    const verdict = judgeTiles(first, second, vector ? 'vector' : 'raster')
     if (!verdict.ok) {
       // No layer: nothing more to renew a token for until the person checks again.
       if (access === tiles) removeLayer()
       return show({ state: 'provider-problem', host: tileHostName, problem: verdict.problem, httpStatus: verdict.httpStatus, requiresKey: config.requiresKey })
     }
-    addLayer(tileHostName, verdict.checked, tiles)
+    if (vector) await addVectorLayer(tileHostName, verdict.checked, tiles, mine)
+    else addLayer(tileHostName, verdict.checked, tiles)
+    if (mine !== generation || disposed) return status
     return show({ state: 'ready', host: tileHostName, checked: verdict.checked })
   }
 
@@ -446,7 +531,6 @@ export function attachBasemap(host: { L: LeafletModule; map: LeafletMap }, overr
     config = normalizeBasemap((settings as { basemap?: unknown }).basemap)
     if (config.problem) return show({ state: 'misconfigured', problem: config.problem })
     if (config.kind === 'none') return show({ state: 'none' })
-    if (config.kind === 'vector') return show({ state: 'unsupported' })
 
     // Tiles the Scan server fetches are asked of the server, on its own origin, so the provider is not asked about here:
     // it never sees this device. The words still name the provider, which is where the map comes from.

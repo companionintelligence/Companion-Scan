@@ -154,6 +154,8 @@ launch('server', process.execPath, ['server/main.ts'], {
   // (mock-optimize-scan-job-update) times out. This box is localhost-only and isolated, which is
   // exactly what the flag is for.
   ALLOW_DEV_ORIGINS: '1',
+  // No street map: a test run asks nobody for tiles. A spec about the map answers /capabilities and /map-tiles itself.
+  MAP_TILE_SOURCE: 'none',
 })
 // Vite's default recursive file watcher watches every GLB the seed dumps into
 // .test-run/scans (plus node_modules) — on this shared box that exhausts the

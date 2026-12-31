@@ -29,7 +29,7 @@ export const ROOM_COPY = {
   shapeOnly: 'Shape only, size not measured.',
   noThings: 'No things.',
   onlyNamedLive: UPLOAD_RESULT_NOTE,
-  lookAround: 'Look around in 3D',
+  lookAround: 'See in 3D',
   scanAgain: 'Scan again',
   things: 'Things',
   checkThese: 'Check these',

@@ -68,16 +68,17 @@ test('every Home screen stays under the word budget, with the boot line counted'
   // copy changed on purpose, re-measure and update these literals, and say in
   // WORDS_BEFORE_CAMERA_MAX why the ceiling is still right.
   const browser = cases.find((c) => !c.shell)!
-  assert.equal(browser.words.total, 113, `the worst browser Home is now ${where(browser)} at ${browser.words.total} words, not 113`)
-  assert.equal(browser.words.withBootHelp, 125, 'with the twelve-word no-runtime line')
+  assert.equal(browser.words.total, 52, `the worst browser Home is now ${where(browser)} at ${browser.words.total} words, not 52`)
+  assert.equal(browser.words.withBootHelp, 66, 'with the fourteen-word boot line')
   const app = cases.find((c) => c.shell)!
-  assert.equal(app.words.total, 140, `the worst app Home is now ${where(app)} at ${app.words.total} words, not 140`)
-  assert.equal(app.words.withBootHelp, 152, 'with the twelve-word no-runtime line')
+  assert.equal(app.words.total, 79, `the worst app Home is now ${where(app)} at ${app.words.total} words, not 79`)
+  assert.equal(app.words.withBootHelp, 93, 'with the fourteen-word boot line')
   // The worst app screen is the iOS app whose address leads to something else: the Wrong server card, a scan waiting to
-  // be sent, Photo-real on this iPhone, the LiDAR switch on and the privacy link.
+  // be sent, Photo-real on this iPhone, the LiDAR switch on and the privacy link,
+  // on a phone that can't scan as you walk.
   assert.deepEqual(
     [app.state.problem, app.state.outbox, app.state.iphone, app.state.lidar, app.state.privacy, app.state.live],
-    ['wrong-server', true, true, 'on', true, true],
+    ['wrong-server', true, true, 'on', true, false],
   )
 })
 
@@ -109,30 +110,24 @@ test('A33: a server that has something wrong puts one card at the top of Home an
   }
 })
 
-test('A06b1: a phone that can\'t scan as you walk sets Whole home and Object apart under one reason, with Use a tripod', () => {
+test('A06b1: a phone that can\'t scan as you walk has Tripod control for Scan a room, and the reason', () => {
   const live = homeText(HOME_MOCK.state)
   const off = homeText({ ...HOME_MOCK.state, live: false })
-  const apart = WAYS.filter((way) => way.live)
-  assert.deepEqual(apart.map((way) => way.id), ['whole-home', 'object'])
-  for (const way of apart) {
-    assert.ok(off.includes(way.title), `${way.title} is still on the screen, set apart`)
-    assert.ok(!off.includes(way.line), `${way.title}'s second line is not shown in the set-apart group`)
-    assert.ok(live.includes(way.line))
-  }
-  assert.ok(off.includes(HOME_COPY.noLiveScanning))
-  assert.deepEqual(off.slice(-2), [HOME_COPY.useTripod, HOME_MIRRORS.quick.words])
-  assert.deepEqual(live.slice(-2), [HOME_COPY.scanRoom, HOME_MIRRORS.quick.words])
-  // The second lines go and the reason comes: 18 words out, 7 in.
+  assert.ok(off.includes(HOME_COPY.noLiveScanning) && off.includes('Tripod control') && !off.includes(HOME_COPY.scanRoom))
+  assert.ok(live.includes(HOME_COPY.scanRoom) && !live.includes('Tripod control'))
+  for (const way of WAYS.filter((way) => way.live)) assert.ok(!off.includes(way.title), `${way.title} is under More ways to scan`)
+  // Scan a room goes; Tripod control and the reason come: 3 words out, 9 in.
   const words = (texts: string[]) => texts.reduce((a, t) => a + countWords(t), 0)
-  assert.equal(words(live) - words(off), 11)
-  // The model leaves the set-apart rows' second lines out because the stylesheet does.
-  assert.match(read('public/styles/app.css'), /\.page-scan \.fp-ways-off \.fp-row :is\(\.fp-row-meta, \.fp-row-reason\) \{ display: none; \}/)
+  assert.equal(words(off) - words(live), 6)
+  // The model leaves out the closed list, which Home starts with, and Tripod control's second line in the bar.
+  assert.match(read('src/ui/fp/home.ts'), /id: 'home-ways-panel', hidden: ''/)
+  assert.match(read('public/styles/app.css'), /\.page-scan \.fp-home-scan > \.fp-way \.fp-way-line \{ display: none; \}/)
 })
 
-test('a server that can\'t build rooms from Tripod, Video and Photos says so under Photos, in seven words', () => {
-  const yes = homeWords(HOME_MOCK.state, HOME_MOCK.device).total
-  const no = homeWords({ ...HOME_MOCK.state, rebuilds: 'no' }, HOME_MOCK.device).total
-  assert.equal(no - yes, 7)
+test('a server that can\'t build rooms from Tripod, Video and Photos says so where Tripod control leads, in seven words', () => {
+  const added = (live: boolean) => homeWords({ ...HOME_MOCK.state, live, rebuilds: 'no' }, HOME_MOCK.device).total - homeWords({ ...HOME_MOCK.state, live }, HOME_MOCK.device).total
+  assert.equal(added(false), 7)
+  assert.equal(added(true), 0, 'with live scanning it is said under More ways to scan')
 })
 
 test('Scan a room is there where a live plan is, as main.ts decides it', () => {
@@ -275,9 +270,9 @@ test('the scanner hides what a browser hides, and nothing else', () => {
 test('the mock screen is the one the Playwright spec measures', () => {
   // The anchor for the parity assertion in tests/mock-scanner-startup-budget.spec.ts: `?mock=xr8` loads the
   // in-browser engine and nothing else, the spec answers the place list with none and the capability report with a
-  // server that builds 3D, so Home reads No rooms yet with the empty plan, every way to scan and Scan a room.
+  // server that builds 3D, so Home reads No rooms yet with the empty plan and Scan a room.
   const mock = homeWords(HOME_MOCK.state, HOME_MOCK.device)
   assert.equal(mock.bootHelp, 0, 'a loaded engine gets no boot line')
   // Pinned so it cannot go stale in silence. If the copy changed on purpose, update it.
-  assert.equal(mock.total, 85, `the model now says ${mock.total} for the mock's Home, not 85`)
+  assert.equal(mock.total, 18, `the model now says ${mock.total} for the mock's Home, not 18`)
 })

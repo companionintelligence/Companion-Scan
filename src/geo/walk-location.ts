@@ -81,7 +81,29 @@ export function walkLocation(options: {
   }
 }
 
-/** An older WebView lacks the Permissions API and a newer one never remembers a yes. This bridge only reads an existing
+/**
+ * Whether location is allowed now, so starting it shows no prompt. Unknown counts as no.
+ *
+ * In the Android app the app's own grant decides. The app answers the WebView's location question itself
+ * (ScanWebChromeClient) and doesn't let the WebView keep that answer, so a WebView that has the Permissions API
+ * (WebView 145 on Android 17) answers `prompt` however Android is set, and one that lacks it (WebView 124) can't say.
+ * Everywhere else the browser's permission state decides.
+ */
+export async function locationPermitted(options: {
+  android: boolean
+  bridge: { locationGrant?(): Promise<{ granted: boolean }> } | null
+  permissions?: Pick<Permissions, 'query'>
+}): Promise<boolean> {
+  if (options.android) return androidLocationGranted(options.bridge)
+  try {
+    const state = await options.permissions?.query({ name: 'geolocation' })
+    return state?.state === 'granted'
+  } catch {
+    return false
+  }
+}
+
+/** The Android app's own location grant. The bridge only reads an existing
  * foreground grant. A missing method or a failed native call cannot opt in. */
 export async function androidLocationGranted(
   bridge: { locationGrant?(): Promise<{ granted: boolean }> } | null,

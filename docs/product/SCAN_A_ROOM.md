@@ -10,13 +10,13 @@ The pictures show test scenes and example data from the [display checks](../test
 
 1. **Sign in if required.** On a computer signed in to your Scan server, open **Sign in another device** (`/pair.html`). Keep that tab open. **Enlarge QR code** keeps the invitation. On the phone open Companion Scan and choose **Scan sign-in QR** to read it, or choose **Scan QR** on Quest. On a returning Quest, look under **Settings** when signed out. On a [Companion Hub](../operations/COMPANION_HUB.md#how-the-apps-reach-scan-on-a-hub) you need no computer. Choose **Sign in with Companion Account** on the phone or **Use phone** on Quest, then skip step 2.
 2. **Check the request.** For **Quick approval**, match the six digits before approving on the computer. For **Scan server** or **CI-Portal**, follow the link and compare the letters. If the camera cannot read the QR, use the eight letters below it. Generate a fresh invitation for each device. See [pairing checks](../../tests/mock-qr-sign-in.spec.ts) and [Quest sign-in](../targets/meta-quest.md#sign-in-and-scan).
-3. **Optional shared room.** For a phone and Quest together, use the same server and account. On the phone choose **Start or join a room → Start room**, select the Place and choose **Get room code**. On Quest open **Settings → Join room** and check the destination before continuing. These eight **digits** select a room for one walk. You still need both floor marks for alignment. See [room codes](../paired-room.md) and [join tests](../../tests/unit/node/shared_room.test.ts).
+3. **Optional shared room.** For a phone and Quest together, use the same server and account. On the phone open **More ways to scan** beside **Scan a room**, choose **Start or join a room → Start room**, select the Place and choose **Get room code**. On Quest open **Settings → Join room** and check the destination before continuing. These eight **digits** select a room for one walk. You still need both floor marks for alignment. See [room codes](../paired-room.md) and [join tests](../../tests/unit/node/shared_room.test.ts).
 
 **Scanning alone?** Check the server and select the Place on Home. Choose **Scan a room**. A room code is for joining a shared walk. If sign-in is disabled, skip pairing. [Home tests](../../tests/mock-footprint-home.spec.ts) · [Server settings](../../tests/mock-footprint-settings.spec.ts)
 
 ## Phone
 
-**Already paired?** Open **Settings → Account** to scan a new sign-in QR, enter a code, or switch accounts. You can cancel a switch before approving it. For the current Place itself, use **More → Place settings** on Home. [Account screen](../images/screens/current/account.png) · [Account checks](../../tests/mock-pair-entry.spec.ts) · [Place menu](../../tests/mock-footprint-settings.spec.ts)
+**Already paired?** Open **Settings → Account** to scan a new sign-in QR, enter a code, or switch accounts. You can cancel a switch before approving it. For the current Place itself, use the **Details** tab on Home. [Account screen](../images/screens/current/account.png) · [Account checks](../../tests/mock-pair-entry.spec.ts) · [Place menu](../../tests/mock-footprint-settings.spec.ts)
 
 <table>
   <tr>
@@ -24,7 +24,7 @@ The pictures show test scenes and example data from the [display checks](../test
     <td valign="top">
       <p><strong>Start with the floor.</strong> Start a room walk and move the phone slowly from side to side. For reconstruction, check <strong>More → Photos for 3D</strong> and review where the images will go before enabling it.</p>
       <p><strong>Set the direction.</strong> Where <strong>Sync point</strong> is available, aim the ring at your first spot. Tap when the ring is ready. Aim at the second spot at least 60 cm away, then tap again. Look for <strong>Sync point set</strong>. If you see <strong>Floor changed</strong>, redo the first point on the new floor.</p>
-      <p><strong>Read the map.</strong> In portrait the suggestion sits below the picture. Screen readers can announce elapsed time. The map at left shows the path, scale and available surface counts. Tap to enlarge. Here, <strong>Ceiling 0</strong> is a cue to tilt up and pause. <strong>Room planes unavailable</strong> means the scanner has no surface counts to show.</p>
+      <p><strong>Read the map.</strong> In portrait the suggestion sits below the picture. Screen readers can announce elapsed time. The map at left shows the path, scale and available surface counts. Tap to enlarge. Here, <strong>Ceiling 0</strong> is a cue to tilt up and pause. <strong>Your path so far</strong> means the map shows your path but the scanner has no surface counts.</p>
       <p><strong>Check a label.</strong> Open <strong>Things</strong> to review suggestions. The shutter appears for manual photos. In <a href="../images/screens/current/landscape.png">landscape</a>, look for the controls to the right of the camera.</p>
     </td>
   </tr>

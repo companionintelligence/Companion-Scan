@@ -2,7 +2,7 @@
  * The Room page (A18, docs/factory/29-footprint-redesign/0011-room-page.md): a room after saving, led by its plan, then
  * its things with the unsure ones to check, what else the server can make from it, its scans by date and its notes.
  *
- * A view and its handlers, as Place settings (./place-settings.ts): the page draws what `RoomPageView` says and calls a
+ * A view and its handlers, as Details (./place-details.ts): the page draws what `RoomPageView` says and calls a
  * handler for every change; Home (./home-screen.ts) reads and writes the place. Every id the page sets starts with
  * `room-page-`.
  */
@@ -332,11 +332,12 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     const parts: HTMLElement[] = []
     // A room made from pictures has no things to count and nothing to line it up by until its size is known.
     const meta = roomMeta(model.room.scannedAt, model.fromPictures && !model.room.things ? null : model.room.things, view.now)
+    // A room that isn't lined up says so in its notice, beside the button that settles it.
     const pill = view.offline || model.shapeOnly ? null : model.lineUp === 'lined-up'
       ? fpPill(doc, { label: ROOM_COPY.linedUp, kind: 'success' })
       : model.lineUp === 'by-hand'
         ? fpPill(doc, { label: ROOM_COPY.placedByHand, kind: 'info' })
-        : fpPill(doc, { label: ROOM_COPY.notLinedUp, kind: 'warning' })
+        : null
     if (pill) pill.id = 'room-page-pill'
     parts.push(h(doc, 'div', 'fp-room-meta', {}, [
       meta ? h(doc, 'p', 'fp-t-secondary fp-room-meta-line', { id: 'room-page-meta' }, [meta]) : null,

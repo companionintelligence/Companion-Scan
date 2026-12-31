@@ -29,11 +29,11 @@ test('the open place is first, then the ones at its address and the ones near it
     'home',
   )
   assert.deepEqual(view.own.map((row) => [row.name, row.meta, row.current]), [
-    ['Home', '5 rooms.', true],
+    ['Home', '5 rooms', true],
     ['Workshop', 'No rooms yet. Same address.', false],
     ['Shed', '1 room. 11 m away.', false],
-    ['Attic', '2 rooms.', false],
-    ['Zoo', '1 room.', false],
+    ['Attic', '2 rooms', false],
+    ['Zoo', '1 room', false],
   ])
   assert.deepEqual([view.shared, view.older], [[], null])
 })
@@ -47,7 +47,7 @@ test('an address that is not text, from a pin saved before the server took only 
     'home',
   )
   assert.deepEqual(view.own.map((row) => [row.name, row.meta]), [
-    ['Home', '1 room.'],
+    ['Home', '1 room'],
     ['Shed', 'No rooms yet. Same address.'],
     ['Attic', 'No rooms yet'],
     ['Barn', 'No rooms yet'],
@@ -62,7 +62,7 @@ test('a place with no rooms says so in a sentence of its own, before how near it
     [project('home', 1), project('near', 0), project('far', 0)],
     'home',
   )
-  assert.deepEqual(view.own.map((row) => row.meta), ['1 room.', 'No rooms yet. 11 m away.', 'No rooms yet'])
+  assert.deepEqual(view.own.map((row) => row.meta), ['1 room', 'No rooms yet. 11 m away.', 'No rooms yet'])
 })
 
 test('places shared with the account are apart, with what it may do there', () => {
@@ -72,7 +72,7 @@ test('places shared with the account are apart, with what it may do there', () =
     'mine',
   )
   assert.deepEqual(view.own.map((row) => row.name), ['Home'])
-  assert.deepEqual(view.shared.map((row) => [row.name, row.meta, row.role]), [['Corner shop', '2 rooms.', 'Can look']])
+  assert.deepEqual(view.shared.map((row) => [row.name, row.meta, row.role]), [['Corner shop', '2 rooms', 'Can look']])
 })
 
 test('a place renamed in the editor is listed under its new name, at its new place in the order', () => {
@@ -101,7 +101,7 @@ test('the open place is listed, ticked, when the list of places couldn\'t be rea
   assert.deepEqual([loose.own, loose.older?.name, loose.older?.current], [[], '3 older scans not in a place', true])
   // A list that was read and has no row for the open place gets it first, as the phone's switcher does.
   const read = placeMenuView([at('a', 'Attic')], [project('home', 2)], 'home', open)
-  assert.deepEqual([read.own.map((row) => [row.name, row.meta, row.current]), read.unread], [[['Home', '2 rooms.', true], ['Attic', '', false]], false])
+  assert.deepEqual([read.own.map((row) => [row.name, row.meta, row.current]), read.unread], [[['Home', '2 rooms', true], ['Attic', '', false]], false])
   // The world of a place left behind isn't the open one.
   assert.deepEqual(placeMenuView(null, [], 'other', open).own, [])
   assert.equal(placeMenuView([open], [], 'home', open).own.length, 1)

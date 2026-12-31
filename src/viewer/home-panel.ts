@@ -286,7 +286,7 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
   const thingRow = (thing: PanelThing): HTMLElement => {
     const on = host.picked() === thing.id
     const el = row(thing.unsure ? `${thing.name}?` : thing.name, thingLine(thing), {
-      lead: h(doc, 'span', 'ed-thumb', {}, [thumbs.thumb(thing)]), on, key: `thing ${thing.id}`, run: () => host.openThing(thing),
+      lead: h(doc, 'span', 'ed-thumb', {}, [thumbs.thumb({ photo: thing.photo, label: thing.name })]), on, key: `thing ${thing.id}`, run: () => host.openThing(thing),
     })
     el.dataset['thing'] = thing.id
     return el

@@ -35,6 +35,7 @@ import { otherSignIns, type OtherSignIns } from '../scan-pair.ts'
 import { PHONE_PAIRED_EVENT } from '../scan-pair-dialog.ts'
 import { connectedText, openAddressSheet } from './first-run.ts'
 import { openSettings, type DeveloperTool, type SettingsAccount, type SettingsMemory, type SettingsPage, type SettingsServer, type SettingsView } from './settings.ts'
+import { namingDevice } from './device-word.ts'
 import { DELETE_PHOTOS_COPY, deletePhotosBody, makesText } from './settings-copy.ts'
 import { openServerSignInSheet, openSignInPage, serverName, type FoundServer } from './sign-in-page.ts'
 import { showToast } from './toast.ts'
@@ -377,8 +378,8 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
         const walks = settingsPhotos().walks
         if (walks > 0) {
           const yes = await confirmSheet(doc, {
-            title: DELETE_PHOTOS_COPY.title,
-            body: `${deletePhotosBody(walks, view.server?.name ?? '')} ${MEMORY_KEEPS_COPY}`,
+            title: namingDevice(DELETE_PHOTOS_COPY.title),
+            body: `${namingDevice(deletePhotosBody(walks, view.server?.name ?? ''))} ${MEMORY_KEEPS_COPY}`,
             action: DELETE_PHOTOS_COPY.action,
             keep: DELETE_PHOTOS_COPY.keep,
           })

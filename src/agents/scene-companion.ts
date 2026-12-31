@@ -41,7 +41,25 @@ export interface SceneReply {
   guidePrompt?: 'help' | 'retry'
 }
 
+/** What the panel gives the figure: a place for its buttons, the panel's own Send, and quiet for the microphone. */
+export interface SceneFigureHost {
+  slot: HTMLElement
+  /** Asks in this conversation, as if typed. The answer shown, or nothing when there was none. */
+  ask(question: string): Promise<string | undefined>
+  /** Ends dictation and reading aloud here, so one voice and one microphone are in use. */
+  quiet(): void
+}
+/** The assistant's figure in the scene. It speaks and listens for this panel and keeps no conversation. */
+export interface SceneFigure {
+  thinking(on: boolean): void
+  /** Stops listening and speaking. The figure stays. */
+  stop(): void
+  dispose(): void
+}
+
 export type SceneCompanionOptions = {
+  /** The page can stand the assistant in its scene. `open` gives nothing when the scene changed before it was ready. */
+  figure?: { available(): boolean; open(host: SceneFigureHost): Promise<SceneFigure | undefined> }
   host: HTMLElement
   immersiveHost?: HTMLElement
   focus?: WalkFocus
@@ -97,7 +115,7 @@ function control(name: string, icon: LucideName): HTMLButtonElement {
 let nextId = 0
 
 /** A HUD on the live and saved scenes. All text from scans, models and tools stays plain text. */
-export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onAction, onSighting, walkLabels, saveShot, immersiveHost, focus, stack, guiding }: SceneCompanionOptions) {
+export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onAction, onSighting, walkLabels, saveShot, immersiveHost, focus, stack, guiding, figure }: SceneCompanionOptions) {
   const panel = document.createElement('section')
   panel.id = 'scene-companion-' + ++nextId
   panel.className = 'scene-companion'
@@ -195,7 +213,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
       if (scope()?.key !== key) refresh()
       return !!key
     },
-    ask: question => submitQuestion(question, true),
+    ask: async question => { await submitQuestion(question, true) },
     stop: () => cancel(true),
   }) : undefined
   // A single placed Find match or XR selection is a candidate, never a
@@ -232,6 +250,70 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
       guideCaption.data = label
       guide.title = label
       guide.setAttribute('aria-label', label)
+    }
+  }
+
+  // The assistant can stand in the scene. The figure is another way to talk to this panel, never a second conversation.
+  const figureBox = document.createElement('div')
+  figureBox.className = 'sc-figure'
+  figureBox.hidden = true
+  const figureSlot = document.createElement('div')
+  figureSlot.className = 'sc-figure-slot'
+  figureSlot.hidden = true
+  const figureToggle = control('Show in the scene', 'person-standing')
+  const figureCaption = document.createTextNode('Show in the scene')
+  figureToggle.append(figureCaption)
+  figureToggle.className = 'sc-figure-toggle'
+  figureToggle.setAttribute('aria-pressed', 'false')
+  let shown: SceneFigure | undefined
+  let opening = 0
+  if (figure) {
+    figureBox.append(figureToggle, figureSlot)
+    const top = document.createElement('div')
+    header.replaceWith(top)
+    top.append(header, figureBox)
+  }
+  function drawFigure() {
+    const label = shown ? 'Hide from the scene' : 'Show in the scene'
+    if (figureCaption.data !== label) {
+      figureCaption.data = label
+      figureToggle.title = label
+      figureToggle.setAttribute('aria-label', label)
+      figureToggle.setAttribute('aria-pressed', String(!!shown))
+    }
+    figureSlot.hidden = !shown
+    panel.classList.toggle('has-figure', !!shown)
+  }
+  function hideFigure() {
+    opening++
+    const was = shown
+    shown = undefined
+    was?.dispose()
+    figureToggle.disabled = false
+    drawFigure()
+  }
+  figureToggle.onclick = async () => {
+    if (shown) return hideFigure()
+    if (!figure?.available()) return
+    const mine = ++opening
+    figureToggle.disabled = true
+    try {
+      const next = await figure.open({
+        slot: figureSlot,
+        ask: question => submitQuestion(question),
+        quiet() { cancelDictation(); reader.stop() },
+      })
+      if (mine !== opening || lifetime.signal.aborted) return next?.dispose()
+      shown = next
+      shown?.thinking(!!active)
+    } catch {
+      if (mine === opening) status.textContent = 'Could not load the guide. Try again when connected.'
+    } finally {
+      if (mine === opening) {
+        figureToggle.disabled = false
+        drawFigure()
+        update()
+      }
     }
   }
   let tags: ReturnType<typeof liveTagPicker> | undefined
@@ -306,6 +388,8 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     updateGuideControl()
     showHold()
     tools.hidden = !key
+    figureBox.hidden = !key || !figure?.available()
+    shown?.thinking(!!active)
     find.disabled = guide.disabled = !!active || !!listening
     if (active || listening || !key) hidePicker()
     clear.hidden = !picker.hidden || (!log.childElementCount && !input.value)
@@ -332,6 +416,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   mic.onclick = event => {
     if (listening) return cancelDictation()
     if (!event.isTrusted || document.hidden || panel.hidden || !key || active || !dictation) return
+    shown?.stop()
     reader.stop()
     const session = new AbortController()
     listening = session
@@ -362,6 +447,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     forgetComparison()
     cancelDictation()
     reader.stop()
+    shown?.stop()
     active?.abort()
     active = null
     pendingQuestion = ''
@@ -577,9 +663,11 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
 
   form.onsubmit = event => {
     event.preventDefault()
+    shown?.stop()
     void submitQuestion(input.value.trim())
   }
-  async function submitQuestion(question: string, immersive = false) {
+  /** The answer shown, or nothing when the question was stopped, refused or lost its scene. */
+  async function submitQuestion(question: string, immersive = false): Promise<string | undefined> {
     checking?.abort()
     const previousScope = key
     refresh()
@@ -661,6 +749,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
         update()
         useTool(reply.cameraAction)
       }
+      return reply.answer
     } catch (error) {
       const message = error instanceof SceneRequestError ? error.message
         : await failureText(0, 'Companion couldn’t answer. Check your connection to the Hub and try again.')
@@ -695,6 +784,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     window.clearInterval(watch)
     cancelDictation()
     reader.stop()
+    shown?.stop()
     cancel()
     if (panel.hasAttribute('popover')) panel.hidePopover()
     panel.hidden = true
@@ -741,7 +831,9 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   trigger.onclick = () => panel.hidden ? open() : close()
   clear.onclick = reset
   dismiss.onclick = close
-  stop.onclick = () => cancel()
+  stop.onclick = () => { shown?.stop(); cancel() }
+  // Read aloud and the figure never speak over each other.
+  log.addEventListener('click', () => shown?.stop(), { capture: true })
   input.oninput = () => {
     hidePicker()
     status.textContent = ''
@@ -782,11 +874,12 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   // A page that loads onto that entry counts its layers from there (src/ui/fp/back-stack.ts).
   window.addEventListener('pagehide', () => { hide(); reset() }, { signal: lifetime.signal })
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { checking?.abort(); xr?.close(); forgetComparison(); cancel(); cancelDictation(); reader.stop() }
+    if (document.hidden) { checking?.abort(); xr?.close(); forgetComparison(); cancel(); cancelDictation(); reader.stop(); shown?.stop() }
   }, { signal: lifetime.signal })
   return {
-    open, close, reset, refresh, trackingLost: forgetComparison,
+    open, close, reset, refresh, hideFigure, trackingLost: forgetComparison,
     destroy() {
+      hideFigure()
       window.clearInterval(watch)
       lifetime.abort()
       xr?.destroy()

@@ -89,6 +89,8 @@ export interface HomeViewHost {
   things(): number | null
   /** The first room not lined up, in Home's order, or null. */
   notLinedUp(): HomeViewRoom | null
+  /** No room is lined up, so they are drawn side by side. */
+  apart(): boolean
   /** The room's own 3D view. */
   openRoom(id: string): void
   /** Line up by hand (A26). */
@@ -186,6 +188,8 @@ export interface RoomView {
   failed(detail: string, signIn?: () => void): void
   /** The room is drawn. */
   ready(): void
+  /** How far down from the top the bar reaches, and up from the bottom the cards and tools do, in CSS pixels. */
+  cover(): { top: number, bottom: number }
   openThing(thing: ViewThing): void
   /** A count bubble was tapped: its things in a list, each opening as its own dot would. */
   openThings(things: ReadonlyArray<{ thing: ViewThing, open: () => void }>): void
@@ -390,6 +394,11 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
     setTool(tool === key ? null : key)
   }
 
+  /** The gestures, until the first drag. A card with something to do has the foot to itself. */
+  function offerHint(): void {
+    if (!options.hintSeen() && !placingIntent && notShownRoom === null) hint.hidden = false
+  }
+
   function setTool(next: Tool): void {
     if (tool === 'measure' && next !== 'measure') host.measure.stop()
     if (placingIntent && next !== null) cancelPlacing()
@@ -402,7 +411,7 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
     }
     // A tool takes the foot: the first-time hint gives way to it. It comes back with nothing open until the first drag.
     if (tool !== null) hint.hidden = true
-    else if (isReady && !options.hintSeen() && !placingIntent) hint.hidden = false
+    else if (isReady) offerHint()
     top.hidden = tool !== 'measure' && tool !== 'plan'
     planStage.hidden = tool !== 'plan'
     root.classList.toggle('is-planning', tool === 'plan')
@@ -913,12 +922,16 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
       failed.hidden = true
       isReady = true
       root.classList.add('is-ready')
-      if (!options.hintSeen() && !placingIntent) hint.hidden = false
       if (home) {
         notShownRoom = home.notLinedUp()
         notShownCard.hidden = notShownRoom === null
-        if (notShownRoom) notShownWords.textContent = notShown(notShownRoom.name)
+        if (notShownRoom) notShownWords.textContent = home.apart() ? HOME_VIEW_COPY.apart : notShown(notShownRoom.name)
       }
+      offerHint()
+    },
+    cover() {
+      const whole = root.getBoundingClientRect()
+      return { top: bar.getBoundingClientRect().bottom - whole.top, bottom: whole.bottom - foot.getBoundingClientRect().top }
     },
     openThing,
     openThings,

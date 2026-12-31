@@ -40,10 +40,6 @@ export function visitPair(world: WorldProject, scans: ScanInput[], areas: PlaceA
     const frameId = id('frame', placeId, scan.calibrationFrameId)
     const visitId = id('visit', placeId, scan.scanId)
     const geo = includeEarth ? objectEarthFrame(world, scan) : null
-    // Registration tolerance is an error budget, never infer precision from a zero fit residual.
-    const tolerance = scan.calibrationToleranceM
-    const accuracyM = typeof tolerance === 'number' && Number.isFinite(tolerance) && tolerance > 0
-      ? Math.max(tolerance, scan.calibrationFitMaxM ?? 0, scan.calibrationResidualM ?? 0) : null
     const objects = points.filter(p => p.scan === end.scan).map(p => {
       const [x, y, z] = p.xyz
       const position = geo?.atScene({ x, y, z })
@@ -53,7 +49,7 @@ export function visitPair(world: WorldProject, scans: ScanInput[], areas: PlaceA
       } : null
       return {
         objectId: id('thing', placeId, p.objectId), label: name(labels.get(p.objectId) ?? ''),
-        confirmed: true, positionM: p.xyz, accuracyM, earth, evidenceId: id('evidence', visitId, p.id),
+        confirmed: true, positionM: p.xyz, accuracyM:p.accuracyM, earth, evidenceId: id('evidence', visitId, p.id),
       }
     }).sort((a, b) => a.objectId.localeCompare(b.objectId))
     if (!objects.length || objects.length > 200 || new Set(objects.map(o => o.objectId)).size !== objects.length) return null

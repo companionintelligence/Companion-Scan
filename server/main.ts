@@ -436,6 +436,7 @@ import { ROOM_PLAN_SUFFIX, uploadedRoomPlan } from './room_plan.ts'
 import { ROOM_PLAN_PART } from '../src/world/room-plan.ts'
 import { CROPS_DIR_SUFFIX, glbWithCropsAt, isCropFileName } from './scan_crops.ts'
 import { readScanUploadForm } from './scan_upload_form.ts'
+import { isBinaryGltf2 } from './glb_header.ts'
 import { patchesAfterScanRemoval } from './world/scan_removal_patches.ts'
 import { calibrationEvidenceFromMeta } from './calibration_fields.ts'
 import { scanSourceChanged, scanSourceFromMeta } from './scan_source_fields.ts'
@@ -1400,9 +1401,9 @@ app.get('/health', (c) => c.json({
  * The same answer carries `basemap`: where the two maps get their tiles
  * (src/geo/tile-source.ts), read once from MAP_TILE_SOURCE. It is a setting and not a probe,
  * so it sits outside the cache above, and the JSON form alone has it, not `?format=text`. The
- * pages read it with `?versions=0`, the cheap mode. Unset, which is the default, it says
- * `kind: 'none'` and the maps request no tile from anyone. The address may carry a key, which
- * every browser that loads the map then sees: that is how a browser map works, so use a key
+ * pages read it with `?versions=0`, the cheap mode. Unset, no tiles are requested. With `MAP_TILE_SOURCE=portal` it is
+ * the street map this server fetches through Companion Portal. The address of another may carry a key,
+ * which every browser that loads the map then sees: that is how a browser map works, so use a key
  * the provider lets you restrict to this site.
  */
 const BASEMAP = basemapFromEnv((name) => process.env[name])
@@ -1414,7 +1415,7 @@ if (BASEMAP.problem) {
  * and CI_APP_URN, which a Hub sets), to OpenCage with OPENCAGE_API_KEY, or nowhere. /capabilities says which.
  */
 const ADDRESS_LOOKUP = addressLookupFrom((name) => process.env[name])
-// With `"proxy": true` in the setting, the pages ask this server for their tiles (GET /map-tiles/:z/:x/:y, behind the session
+// With `"proxy": true` in the setting, or with `MAP_TILE_SOURCE=portal`, the pages ask this server for their tiles (GET /map-tiles/:z/:x/:y, behind the session
 // guard once sign-in is on) and it asks the provider, keeping a small cache in TILE_CACHE_DIR: server/gis/tile_proxy.ts.
 // BASEMAP above is then this server's own tile path, and the provider's address, which may hold a key, stays here.
 const TILE_PROXY = tileProxyFromEnv((name) => process.env[name])
@@ -1749,6 +1750,13 @@ app.post('/upload-scan', (c) => withdrawnSessions.whileArriving(c.req.header(UPL
   if (!file || typeof file === 'string') {
     console.warn('[server] /upload-scan: Missing file field')
     return c.json({ error: 'Missing file field (expected .glb)' }, 400)
+  }
+  // A scan is a binary glTF 2.0 file (src/export/gltf.ts writes one). Anything else is refused here, before it is kept
+  // and its optimize job queued, so the sender hears why. A phone keeps a scan the server refuses
+  // (src/capture/scan-outbox.ts).
+  if (!isBinaryGltf2(new Uint8Array(await file.arrayBuffer()))) {
+    console.warn('[server] /upload-scan: the file is not a glTF 2.0 binary')
+    return c.json({ error: 'The file is not a glTF 2.0 binary (.glb).' }, 400)
   }
   // The walk a scan names (`sessionId`) becomes the scan's. Deleting the scan takes its frames. A Place the scan is filed
   // in opens its photos to the Place's links. So only the walk's owner names it, as only they add frames to it.
@@ -3018,7 +3026,8 @@ app.post('/sessions', async (c) => {
   await SESSIONS.made(sessionId)
   console.log(`[session] opened ${sessionId}${takeId ? ` (take ${takeId})` : ''}`)
   broadcast({ type: EVENT.SESSION_STARTED, sessionId })
-  return c.json(record, 201)
+  // A runtime capability for this signed-in sender. Keep it out of the durable session record.
+  return c.json(owner && captureProtocol.frameReceipt === 1 ? { ...record, frameReceipt: 1 } : record, 201)
 })
 
 app.post('/sessions/:id/keyframes', async (c) => {

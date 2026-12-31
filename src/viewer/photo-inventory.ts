@@ -216,9 +216,17 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
 const metres = (value: number) => `${value.toFixed(2)} m`
 
 /** The Photos tab and photo viewer, bound to the editor through `host`. */
+/**
+ * How long a photo stays while the walk plays, from the time between it and the one before: four times as fast as it was
+ * walked, and never so fast that a photo can't be seen or so slow that a pause in the walk looks like the end.
+ */
+export function playGap(betweenMs: number): number {
+  return Number.isFinite(betweenMs) ? Math.min(700, Math.max(250, betweenMs / 4)) : 250
+}
+
 export function createPhotoInventory(host: PhotoInventoryHost, elements: Elements) {
   let open: OpenPhoto | null = null
-  /** How far the open photo is faded into the view behind it. The next one starts solid. */
+  /** How far the open photo is faded into the view behind it. The next one starts solid, unless the walk is playing. */
   let fade = 0
   /** Narrow the list to photos showing this object (a 3D selection), or to labels matching the filter text. */
   let focus: { scanId: string; objectId: string; label: string; evidence: boolean } | null = null
@@ -232,6 +240,54 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     status: HTMLSpanElement
     hint: string
   } | null = null
+
+  /** The walk is playing: its photos one after another, each from where it was taken. */
+  let playing: AbortController | null = null
+  /** The next photo's picture, read before it is turned to, so the walk doesn't blink. */
+  let ahead: { frame: FrameObservation; url: string | null } | null = null
+
+  function stopPlaying(): void {
+    playing?.abort()
+    playing = null
+    freePicture(ahead?.url)
+    ahead = null
+  }
+
+  /**
+   * Plays the scan's photos in the order they were taken, from the open one, or from the first once the last is open.
+   * One faded into the 3D view stays so, and the view behind follows each photo's camera.
+   */
+  async function play(): Promise<void> {
+    stopPlaying()
+    const from = opened()
+    if (!from) return
+    const run = new AbortController()
+    const { signal } = run
+    playing = run
+    const { scanId, frames } = from.scan
+    renderViewer()
+    for (let i = from.index + 1 < frames.length ? from.index + 1 : 0; i < frames.length; i++) {
+      const before = frames[i - 1]
+      const frame = frames[i]!
+      const [url] = await Promise.all([
+        host.photoUrl(frame.rgbUrl, signal).then(async (read) => {
+          // Decoded before it is shown. One that can't be read is passed over by the next.
+          if (read && !signal.aborted) await Object.assign(new Image(), { src: read }).decode().catch(() => {})
+          return read
+        }),
+        new Promise((resolve) => setTimeout(resolve, playGap(before ? frame.timestamp - before.timestamp : 0))),
+      ])
+      if (signal.aborted) { freePicture(url); return }
+      ahead = { frame, url }
+      turnTo(scanId, frame.frameId, fade)
+      const here = opened()
+      if (!here) return
+      const stage = elements.viewer.querySelector<HTMLElement>('.pv-stage')
+      if (fade > 0 && stage && framePosed(frame) && frameImageCorners(frame, 1) !== null) host.compare(scanId, frame, stage)
+    }
+    stopPlaying()
+    if (open) renderViewer()
+  }
 
   function dropOpenPicture(): void {
     if (!picture) return
@@ -336,8 +392,13 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
   }
 
   function show(scanId: string, frameId: string): void {
+    stopPlaying()
+    turnTo(scanId, frameId, 0)
+  }
+
+  function turnTo(scanId: string, frameId: string, faded: number): void {
     open = { scanId, frameId }
-    fade = 0
+    fade = faded
     host.frameShown(scanId, frameId)
     renderViewer()
     for (const card of elements.list.querySelectorAll<HTMLElement>('.photo-card')) {
@@ -346,6 +407,7 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
   }
 
   function close(): void {
+    stopPlaying()
     if (!open && elements.viewer.hidden) return
     open = null
     fade = 0
@@ -381,7 +443,10 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
       const reading = new AbortController()
       const { signal } = reading
       picture = { image, reading, status, hint: '', action: frameHandoff(image, status, signal) }
-      void host.photoUrl(frame.rgbUrl, signal).then((url) => {
+      if (ahead?.frame === frame) {
+        showPicture(image, ahead.url)
+        ahead = null
+      } else void host.photoUrl(frame.rgbUrl, signal).then((url) => {
         if (signal.aborted) freePicture(url)
         else showPicture(image, url)
       })
@@ -451,7 +516,20 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
       says.textContent = hint
     }
     const strip = el('div', 'ed-strip pv-strip')
-    strip.append(step('Previous', -1), el('span', 'pv-count', `Photo ${index + 1} of ${scan.frames.length}`), step('Next', 1), says)
+    strip.append(step('Previous', -1), el('span', 'pv-count', `Photo ${index + 1} of ${scan.frames.length}`), step('Next', 1))
+    if (scan.frames.length > 1) {
+      const button = el('button', 'ed-btn is-text is-small', playing ? 'Pause' : 'Play the walk')
+      button.type = 'button'
+      button.dataset['step'] = 'play'
+      button.title = playing ? 'Stay on this photo' : 'The photos in the order they were taken'
+      button.addEventListener('click', () => {
+        if (!playing) return void play()
+        stopPlaying()
+        renderViewer()
+      })
+      strip.append(button)
+    }
+    strip.append(says)
     const dismiss = el('button', 'ed-btn is-text is-small', 'Close')
     dismiss.type = 'button'
     dismiss.setAttribute('aria-label', 'Close photo')
@@ -553,6 +631,7 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
    */
   async function tagAt(scan: PhotoScan, frame: FrameObservation, u: number, v: number): Promise<void> {
     if (!open || open.pending) return
+    stopPlaying()
     const asked = open
     const found = host.pointAt(scan.scanId, frame, u, v)
     if ('problem' in found) {

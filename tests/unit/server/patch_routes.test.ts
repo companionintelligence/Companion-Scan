@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url'
 import { makeTempDir } from '../../../server/fs_util.ts'
 import { type SpawnedCommand, spawnCommand } from '../../../server/subprocess.ts'
 import { test } from 'node:test'
+import { glbOfLength } from './glb_header_bytes.ts'
 
 const SERVER_ENTRY = fileURLToPath(new URL('server/main.ts', REPO_ROOT))
 const BOOT_TIMEOUT_MS = 60_000
@@ -154,8 +155,8 @@ async function startServer(): Promise<RunningServer> {
         }),
       upload: (name, metadata, size = 600) => {
         const form = new FormData()
-        // The route stores the bytes and queues an optimize job; it does not read the geometry.
-        form.append('file', new Blob([new Uint8Array(size).fill(7)], { type: 'model/gltf-binary' }), name)
+        // The route reads only the glTF header, stores the bytes and queues an optimize job; it does not read the geometry.
+        form.append('file', new Blob([glbOfLength(size, 7)], { type: 'model/gltf-binary' }), name)
         form.append('metadata', metadata)
         return send(base, '/upload-scan', { method: 'POST', body: form })
       },

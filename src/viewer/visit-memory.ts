@@ -1,5 +1,6 @@
 /** A visit is a dated walk in one room. Ask the Place server to match it, never pair labels in the browser. */
 import type { ScanManifest } from '../world/types.ts'
+import type { DisplacementClaim } from '../shared/displacement.ts'
 import { apiCredentials, apiUrl } from '../shared/api-base.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
@@ -20,6 +21,7 @@ interface Entry {
   earlier: Sighting | null
   later: Sighting | null
   distance: { value: number, confidence: 'low' | 'medium' | 'high' } | null
+  displacement?: DisplacementClaim | null
 }
 interface Comparison {
   status: 'available'
@@ -45,6 +47,10 @@ const sideName = { earlier: 'Earlier', later: 'Later' }
 const description: Record<Entry['comparison'], string> = {
   'position-differs': 'Positions differ', 'observed-in-both': 'Seen in both',
   'unobserved-earlier': 'Later only', 'unobserved-later': 'Earlier only', 'needs-review': 'Check match',
+}
+const movement: Record<DisplacementClaim['status'],string> = {
+  moved:'Moved beyond measurement error', within_error:'Within measurement threshold',
+  estimated:'Estimated change', unverified:'Movement unverified',
 }
 const limit = 6
 const when = (s: Visit) => Date.parse(s.capturedAt ?? '')
@@ -200,7 +206,8 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
         ? metres.format(entry.distance.value) + ' apart' : ''
       const confidence = entry.distance ? entry.distance.confidence + ' confidence' : ''
       const pair = h(doc, 'div', 'visits-pair')
-      const info = [distance || description[entry.comparison], confidence].filter(Boolean).join(' · ')
+      const status = entry.distance && movement[entry.displacement?.status ?? 'unverified']
+      const info = [distance || description[entry.comparison], status, confidence].filter(Boolean).join(' · ')
       const row = h(doc, 'article', '', { 'data-state': entry.comparison }, [
         h(doc, 'strong', '', {}, [entry.label]), h(doc, 'p', 'ed-say', {}, [info]), pair,
       ])

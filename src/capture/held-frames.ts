@@ -27,8 +27,9 @@
  * session's scan, so that deleting the scan takes its frames.
  */
 import { MAX_HELD_AGE_MS, SIGN_IN_STATUSES, dropQueuedFrames, forgetQueuedPictures } from '../page-upload-queue.ts'
-import { isNativeShell } from '../shared/api-base.ts'
 import { appLaunch } from '../shared/app-launch.ts'
+import { apiCredentials, capturePlaceRequest, isNativeShell, sendNativeQueueRequest } from '../shared/api-base.ts'
+import { checkReplay } from './frame-receipt.ts'
 import { isQueuedOffline } from '../shared/offline-queue.ts'
 import { placeOwnerHeaders, sameDestination, type ScanDestination } from '../shared/scan-destination.ts'
 import { HELD_FRAMES_DB_NAME } from '../shared/storage-keys.ts'
@@ -48,6 +49,10 @@ export type WaitReason = 'sign-in' | 'offline' | 'server' | 'account'
 
 /** A frame as the streamer hands it over. */
 export interface FrameToHold {
+  /** Bind an enrolled walk to its original account, even if a photo was never sent. */
+  receiptOwner?: string
+  /** Depth or never attempted. A JPEG receipt cannot release it. */
+  uploadOnly?: boolean
   sessionId: string
   index: number
   image: Blob
@@ -69,8 +74,8 @@ export interface FrameToHold {
  * A picture is bytes. Written as the Blob it was taken as only where it must be written at once and nothing has read it (a
  * Blob is read when it is stored, which a page that is closing may not outlive): the next page sends either.
  */
-export type HeldRecord = { id: string, sessionId: string } & (
-  | { index: number, image: ArrayBuffer | Blob, meta: string, depth?: { bytes: ArrayBuffer | Blob, meta: string }, unopened?: true }
+export type HeldRecord = { id: string, sessionId: string, receiptOwner?: string } & (
+  | { index: number, image: ArrayBuffer | Blob, meta: string, unopened?: true, uploadOnly?: boolean, depth?: { bytes: ArrayBuffer | Blob, meta: string } }
   | { finalize: string }
 )
 
@@ -265,6 +270,7 @@ export class HeldFrames {
         image: await frame.image.arrayBuffer(),
         meta: JSON.stringify(frame.meta),
         ...(frame.unopened ? { unopened: true } : {}),
+        ...(frame.receiptOwner ? { receiptOwner: frame.receiptOwner, uploadOnly: frame.uploadOnly } : {}),
         ...(frame.depth ? { depth: { bytes: await frame.depth.blob.arrayBuffer(), meta: JSON.stringify(frame.depth.meta) } } : {}),
       }
       if (!await this.keep(record, generation)) return 'failed'
@@ -299,30 +305,31 @@ export class HeldFrames {
       image: frame.imageBytes ?? frame.image,
       meta: JSON.stringify(frame.meta),
       ...(frame.unopened ? { unopened: true } : {}),
+      ...(frame.receiptOwner ? { receiptOwner: frame.receiptOwner, uploadOnly: frame.uploadOnly } : {}),
       ...(frame.depth ? { depth: { bytes: frame.depth.bytes ?? frame.depth.blob, meta: JSON.stringify(frame.depth.meta) } } : {}),
     }
     return put.call(this.options.store, record)
   }
 
   /** The finalize of a session, started in this turn as `holdFrameNow` starts a frame. */
-  holdFinalizeNow(sessionId: string, body: object, server: string = this.options.server(), when?: number): boolean {
+  holdFinalizeNow(sessionId: string, body: object, server: string = this.options.server(), when?: number, receiptOwner?: string): boolean {
     const run = this.options.runNow?.()
     const put = this.options.store.putNow
     if (!run || !put) return false
     const at = when ?? (this.options.now ?? (() => Date.now()))()
-    return put.call(this.options.store, { id: `${at}|end|${sessionId}|${run}|${server}`, sessionId, finalize: JSON.stringify(body) })
+    return put.call(this.options.store, { id: `${at}|end|${sessionId}|${run}|${server}`, sessionId, finalize: JSON.stringify(body), ...(receiptOwner ? { receiptOwner } : {}) })
   }
 
   /** Keeps the finalize of a session, to send after its frames. One a session: a later one takes its place. */
-  async holdFinalize(sessionId: string, body: object, server: string = this.options.server()): Promise<boolean> {
+  async holdFinalize(sessionId: string, body: object, server: string = this.options.server(), receiptOwner?: string): Promise<boolean> {
     const generation = this.generation
     try {
       const id = await this.id('end', sessionId, server)
-      if (!await this.keep({ id, sessionId, finalize: JSON.stringify(body) }, generation)) return false
+      if (!await this.keep({ id, sessionId, finalize: JSON.stringify(body), ...(receiptOwner ? { receiptOwner } : {}) }, generation)) return false
       // Removed after, and by their own ids: a pass that is sending an earlier one deletes that one, not this.
       for (const other of await this.options.store.keys()) {
         const key = partsOf(other)
-        if (other !== id && key.kind === 'end' && key.tag === sessionId) await this.options.store.delete(other)
+        if (other !== id && key.kind === 'end' && key.server === server && key.tag === sessionId) await this.options.store.delete(other)
       }
       return true
     } catch (error) {
@@ -332,12 +339,12 @@ export class HeldFrames {
   }
 
   /** Deletes a kept frame the server has after all: the upload that was in flight when it was kept went through. */
-  async release(sessionId: string, index: number): Promise<void> {
+  async release(sessionId: string, index: number, server = this.options.server()): Promise<void> {
     try {
       const tag = frameTag(sessionId, index)
       for (const id of await this.options.store.keys()) {
         const key = partsOf(id)
-        if (key.kind === 'frame' && key.tag === tag) await this.options.store.delete(id)
+        if (key.kind === 'frame' && (key.owner ? `${key.server}|${key.owner}` : key.server) === server && key.tag === tag) await this.options.store.delete(id)
       }
       await this.report(false)
     } catch (error) {
@@ -648,7 +655,7 @@ export class HeldFrames {
     }
     const path = `/sessions/${this.openedAs(record.sessionId) ?? record.sessionId}`
     if ('finalize' in record) {
-      return this.post(server, `${path}/finalize`, record.finalize, { 'Content-Type': 'application/json' }, generation)
+      return this.post(server, `${path}/finalize`, record.finalize, { 'Content-Type': 'application/json' }, generation, record)
     }
     const form = (withDepth: boolean): FormData => {
       const data = new FormData()
@@ -660,9 +667,9 @@ export class HeldFrames {
       }
       return data
     }
-    const first = await this.post(server, `${path}/keyframes`, form(true), {}, generation)
+    const first = await this.post(server, `${path}/keyframes`, form(true), {}, generation, record)
     // Too large with its depth map: the colour frame goes alone, as the streamer sends it.
-    return first.answer === 'rejected' && record.depth ? this.post(server, `${path}/keyframes`, form(false), {}, generation) : first
+    return first.answer === 'rejected' && record.depth ? this.post(server, `${path}/keyframes`, form(false), {}, generation, record) : first
   }
 
   /**
@@ -672,7 +679,7 @@ export class HeldFrames {
    */
   private async open(sessionId: string, server: string, generation: number): Promise<Answered> {
     const owner = this.sender?.subject && !isNativeShell() ? placeOwnerHeaders(this.sender) : {}
-    return this.post(server, '/sessions', JSON.stringify({ sessionId }), { 'Content-Type': 'application/json', ...owner }, generation, async (response) => {
+    return this.post(server, '/sessions', JSON.stringify({ sessionId }), { 'Content-Type': 'application/json', ...owner }, generation, undefined, async (response) => {
       const body = await response.json().catch(() => null) as { sessionId?: unknown } | null
       if (typeof body?.sessionId !== 'string') return false
       if (body.sessionId !== sessionId) this.options.ledger?.add(body.sessionId, sessionId)
@@ -681,7 +688,7 @@ export class HeldFrames {
     })
   }
 
-  private async post(server: string, path: string, body: BodyInit, headers: Record<string, string>, generation: number, read?: (response: Response) => Promise<boolean>): Promise<Answered> {
+  private async post(server: string, path: string, body: BodyInit, headers: Record<string, string>, generation: number, record?: HeldRecord, read?: (response: Response) => Promise<boolean>): Promise<Answered> {
     // Asked again before every request: while a pass runs, the answer can change, another server can be set, somebody else can
     // sign in, and the rows can be cleared. A finalize needs no yes to send camera frames.
     const picture = !path.endsWith('/finalize')
@@ -692,17 +699,47 @@ export class HeldFrames {
     const timeout = setTimeout(() => control.abort(), SEND_TIMEOUT_MS)
     this.inflight = control
     try {
-      const response = await this.request(path, {
+      const request = this.options.fetch ?? ((input: string, init: RequestInit) => fetch(input, init))
+      let send = request
+      let current = () => generation === this.generation
+      if (record?.receiptOwner) {
+        const access = capturePlaceRequest()
+        current = () => !control.signal.aborted && generation === this.generation && access() &&
+          (!picture || this.options.consent() === 'granted') && server === this.options.server()
+        // Pin each native request to this token before the shell fetch wrapper
+        // can await renewal and pick up a different account.
+        if (isNativeShell()) {
+          send = async (url, init) => {
+            if (!current()) throw new Error('Sign-in changed')
+            const replay = sendNativeQueueRequest((input, options = {}) => request(String(input), options), url, init, true)
+            if (!replay) throw new Error('Sign-in required')
+            return replay
+          }
+        }
+        const result = await checkReplay(record, { server, current, send, url: this.options.url, signal: control.signal })
+        if (!current()) return { answer: 'wait' }
+        if (result === 'sent') return { answer: 'sent' }
+        if (result !== 'retry') return { answer: 'wait', why: result === 'sign-in' ? 'sign-in' : 'server' }
+      }
+      const target = this.options.url(path)
+      if (record?.receiptOwner && new URL(target, globalThis.location?.origin ?? server).origin !== server) {
+        return { answer: 'wait' }
+      }
+      const response = await send(target, {
         method: 'POST',
+        ...(record?.receiptOwner ? { redirect: 'error' as const, credentials: apiCredentials() } : {}),
         headers: { ...this.options.headers?.(), ...headers },
         body,
         signal: control.signal,
       })
-      if (generation !== this.generation) return { answer: 'wait' }
+      // A fallback POST may have completed after logout. Keep both the
+      // picture and its finalize until the owner can check delivery again.
+      if (!current() || (record?.receiptOwner && response.redirected)) return { answer: 'wait' }
       // The offline queue took it and sends it itself. So a finalize is handed over: kept here as well, a copy of it
       // would be queued at every pass until the queue had no room for anything else. A frame stays: the queue sends none.
       if (isQueuedOffline(response)) return path.endsWith('/finalize') ? { answer: 'sent' } : { answer: 'wait', why: 'offline' }
       const answer = await answerOf(response)
+      if (!current()) return { answer: 'wait' }
       if (answer === 'sent' && read && !await read(response)) return { answer: 'wait', why: 'server' }
       if (answer !== 'wait') return { answer }
       return { answer, why: SIGN_IN_STATUSES.includes(response.status) ? 'sign-in' : 'server', walkOnly: WALK_ONLY_STATUSES.includes(response.status) }

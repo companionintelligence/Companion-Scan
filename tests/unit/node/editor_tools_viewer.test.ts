@@ -118,6 +118,30 @@ test('Photo-real that none of the rooms can draw leaves Show on the look that is
   assert.deepEqual(said, ['too big'])
 })
 
+test('a place that opens on its trained splat hides the dots under it, and shows them until the splat is there', () => {
+  const layer = { loaded: null as object | null }
+  const dots = { visible: true, userData: {} }
+  const wall = { visible: true, userData: {} }
+  const draw = new Function('spaceViews', 'editor', 'loadedScans', 'scanRendered', 'trainedSplatShown', 'scanSplatLayers', 'globalLayerVisible', 'liveState',
+    'scanSplat4DLayers', 'applySplat4DVisibility', 'scanLayers', 'syncTrainedSplats', 'syncSplatReview', 'worldGroup', 'EXPECTED_PINS_NAME', 'labels',
+    'stitch', 'frameReference', 'drawShow',
+    `let marksStale = false
+    ${viewerFunction('applyLayerVisibility')}return applyLayerVisibility`,
+  )(
+    { unwind() {}, sync() {} }, { mode: 'shaded' },
+    new Map([['kitchen', { root: {}, layerNodes: new Map([['points', [dots]], ['mesh', [wall]]]) }]]),
+    () => true, () => true, new Map([['kitchen', layer]]), { points: true, mesh: true }, {},
+    new Map(), () => {}, { applyVisibility() {} }, () => {}, () => {}, null, '', [],
+    null, { apply() {} }, () => {},
+  ) as () => void
+
+  draw()
+  assert.deepEqual([dots.visible, wall.visible], [true, true], 'the splat is still loading')
+  layer.loaded = {}
+  draw()
+  assert.deepEqual([dots.visible, wall.visible], [false, true])
+})
+
 test('Show\'s Meshes switch turns the scans\' mesh layer on and off', () => {
   assert.match(VIEWER, /^const SHOWN_LAYERS: [^\n]*\n[^\n]* mesh: \['mesh'\],/m)
 })

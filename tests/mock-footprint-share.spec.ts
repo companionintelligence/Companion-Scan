@@ -647,7 +647,7 @@ test.describe('A helper\'s phone', () => {
     await page.evaluate((key) => localStorage.setItem(key, '1'), ONBOARDING_KEY)
     await page.reload()
     // The server lists that place alone. This phone's Home still doesn't open it by itself.
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Choose a place', { timeout: 30_000 })
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Places', { timeout: 30_000 })
     await expect(page.locator('#home-rooms .fp-row')).toHaveCount(0)
     expect(await page.evaluate(() => [localStorage, sessionStorage].map((storage) => storage.getItem('ci-xr-place-selection')))).toEqual([0, 1].map(() => JSON.stringify({ projectId: null })))
   })
@@ -734,10 +734,10 @@ test.describe('Ask an AI about Home', () => {
   test('A30: Home opens it too, and Back is Home', async ({ page }) => {
     await scanServer(page)
     await openHome(page)
-    await expect(page.locator('#home-ask-ai')).toHaveText(askTitle('Home'))
     await page.waitForTimeout(300)
     await shot(page, 'home-ask')
-    await page.locator('#home-ask-ai').click()
+    await page.locator('#home-switch').getByRole('radio', { name: 'Details' }).click()
+    await page.locator('.fp-home').getByRole('button', { name: 'Use your own AI' }).click()
     await expect(page.locator('#ask-page h1')).toBeFocused()
     await page.goBack()
     await expect(page.locator('#ask-page')).toHaveCount(0)

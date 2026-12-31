@@ -1,8 +1,7 @@
 /**
- * The app's mark, for Home's top bar and the welcome page (A01): the room the app's icon draws (public/brand-mark.svg, from
- * scripts/icon-source/scan-room.svg), so the screens and the icon change together. The design drew the reticle the icon
- * was before #468. The owner chose the room on 2026-12-15 (decision 13). It carries the app's name for screen readers only
- * where no word sits beside it.
+ * The app's mark, for the welcome page (A01): the small isometric room the app's icon draws (public/brand-mark.svg, from
+ * scripts/icon-source/scan-room.svg), so the screens and the icon change together. It carries the app's name for screen
+ * readers only where no word sits beside it.
  */
 import { h } from './dom.ts'
 
@@ -12,4 +11,9 @@ export function fpMark(doc: Document, size: number, label = ''): HTMLElement {
   mark.style.width = `${size}px`
   mark.style.height = `${size}px`
   return mark
+}
+
+/** The app's icon at `size` px, as the phone's home screen shows it (public/icon-192.png, from the same source). */
+export function fpAppIcon(doc: Document, size: number, label = ''): HTMLElement {
+  return h(doc, 'img', 'fp-app-icon', { src: '/icon-192.png', alt: label, width: String(size), height: String(size), draggable: 'false' })
 }

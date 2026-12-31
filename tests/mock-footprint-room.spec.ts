@@ -227,6 +227,9 @@ test.describe('The Room page', () => {
     const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
     const scrolled = () => page.evaluate(() => [...document.querySelectorAll('*')].reduce((sum, el) => sum + el.scrollTop, 0))
 
+    // Home, under the room page, was scrolled to reach the room.
+    const atStart = await scrolled()
+
     await pinch(page, middle, 80, 150)
     await expect(frame).toHaveClass(/is-zoomed/)
     await expect.poll(async () => (await tileBounds()).width).toBeGreaterThan(whole.width * 1.5)
@@ -238,7 +241,7 @@ test.describe('The Room page', () => {
     const before = await tileBounds()
     await moveFingers(page, [middle], [{ x: middle.x + 40, y: middle.y + 50 }])
     await expect.poll(async () => (await tileBounds()).y).toBeGreaterThan(before.y + 20)
-    expect(await scrolled()).toBe(0)
+    expect(await scrolled()).toBe(atStart)
 
     // A double tap goes back to the whole plan and another zooms to the spot.
     await doubleTap(page, middle)
@@ -253,7 +256,7 @@ test.describe('The Room page', () => {
 
     // The whole plan leaves one finger to the page, which scrolls.
     await moveFingers(page, [middle], [{ x: middle.x, y: middle.y - 150 }])
-    await expect.poll(scrolled).toBeGreaterThan(50)
+    await expect.poll(scrolled).toBeGreaterThan(atStart + 50)
     await expect(frame).not.toHaveClass(/is-zoomed/)
 
     // Off the plan a pinch is the page's own, for anyone who needs it bigger (WCAG 1.4.4).
@@ -452,7 +455,7 @@ test.describe('The Room page', () => {
   test('a room not lined up says so with Line up, beside the place\'s other room', async ({ page }) => {
     await scanServer(page)
     await openRoom(page, 'Kitchen')
-    await expect(page.locator('#room-page-pill')).toHaveText(ROOM_COPY.notLinedUp)
+    await expect(page.locator('#room-page-pill'), 'said once').toHaveCount(0)
     await expect(page.locator('#room-page-not-lined-up')).toContainText('Not lined up with Home\'s other rooms.')
     await expect(page.locator('#room-page-line-up')).toHaveText(ROOM_COPY.lineUp)
   })

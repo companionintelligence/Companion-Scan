@@ -175,17 +175,6 @@ body.sg-editor {
   border-left: 1px solid var(--sg-line);
   overscroll-behavior: contain;
 }
-.sg-panel.sg-live {
-  position: fixed;
-  z-index: 104;
-  right: 12px;
-  top: 72px;
-  width: min(396px, calc(100% - 24px));
-  max-height: calc(100dvh - 96px);
-  box-shadow: 0 12px 50px #00101866;
-  border: 1px solid var(--sg-line);
-  border-radius: 16px;
-}
 .sg-head,
 .sg-row,
 .sg-overlay {
@@ -328,12 +317,7 @@ body.sg-editor {
     border: none;
     overflow: visible;
   }
-  .sg-panel.sg-live {
-    top: auto;
-    bottom: 8px;
-    max-height: 54dvh;
-  }
-  .sg-editor #top-toolbar {
+    .sg-editor #top-toolbar {
     padding: 8px;
     gap: 6px;
   }
@@ -403,23 +387,10 @@ body.sg-editor {
   .sg-editor .sg-panel input[type='text'] {
     font-size: 16px;
   }
-  .page-viewer:has(> .sg-live) #main-area {
-    margin-bottom: calc(54dvh + 12px);
-  }
-  .page-viewer .sg-live {
-    height: 54dvh;
-    gap: 7px;
-    padding: 10px;
-  }
-}
-@media (min-width: 1150px) {
-  .page-viewer:has(> .sg-live) #main-area {
-    margin-right: 416px;
-  }
 }
 
 /* A headset compositor can leave the window visible behind passthrough. */
-body:has(> .sg-overlay:not([hidden])) > :is(#app, .sg-live) {
+body:has(> .sg-overlay:not([hidden])) > #app {
   visibility: hidden !important;
   pointer-events: none;
 }
@@ -447,14 +418,6 @@ body:has(> .sg-overlay:not([hidden])) > :is(#app, .sg-live) {
   bottom: 5px;
 }
 
-.page-viewer:has(> .sg-live) #strip-hint {
-  display: none;
-}
-@media (max-width: 820px) and (min-height: 560px) {
-  .page-viewer:has(> .sg-live) :is(#tool-dock, #world-hud) {
-    display: none;
-  }
-}
 
 .sg-room {
   flex: none;

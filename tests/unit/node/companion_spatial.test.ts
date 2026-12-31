@@ -139,3 +139,28 @@ test('a Thing the app is sure of in its newest scan but not in an older one is s
   assert.equal(reply.answer, 'Sofa · Living room. Review the change to “sofa” before saving.')
   assert.deepEqual(reply.actions?.map(a => a.label), ['Review rename'])
 })
+
+test('with no Hub, how many, is there, where is and what is here are answered from the labels in view', () => {
+  const thing = (id: string, name: string, room: string, unsure = false) => ({ scanId:'one', id, targetId:id, editScan:'one', editTarget:id,
+    roomId:room, name, room, linked:false, multi:false, selected:false, metric:true, unsure })
+  const blocked = () => assert.fail('no action allowed')
+  const all = [thing('1', 'Chair', 'Kitchen'), thing('2', 'Office chair', 'Office'), thing('3', 'Chair cushion', 'Office'), thing('4', 'Knife', 'Kitchen', true)]
+  const editor = companionEdits({ things:() => all, busy:() => false, version:() => 'unchanged',
+    highlight:blocked, photos:blocked, apply:blocked, rename:blocked, describe:blocked, notify:blocked })
+  for (const input of ['How many chairs in my house?', 'how many chairs are there', 'Do I have any chairs?', 'Where are the chairs?', 'count the chairs', 'Are there chairs in here?']) {
+    const reply = editor.fromLabels(input)
+    assert.match(reply?.answer ?? '', /^2 labelled: Chair · Kitchen, Office chair · Office\. This counts the labels/, input)
+    assert.equal(reply!.local, true)
+    assert.deepEqual(reply!.actions?.map(a => a.label), ['Highlight Chair', 'Highlight Office chair'], input)
+  }
+  assert.match(editor.fromLabels('Is there a knife?')!.answer, /^1 labelled: Knife \(not sure\) · Kitchen\./)
+  all.push(thing('5', 'Lamp', 'Kitchen'), thing('6', 'Lamp', 'Kitchen'), thing('7', 'Lamp', 'Office'))
+  assert.match(editor.fromLabels('How many lamps?')!.answer, /^3 labelled: Lamp · Kitchen \(2\), Lamp · Office\./)
+  all.length = 4
+  // Never a flat no: a label the scan lacks says nothing about the room.
+  const none = editor.fromLabels('how many sofas do I have')!
+  assert.match(none.answer, /^No sofa is labelled here\. .*A scan can miss a thing/)
+  assert.deepEqual(none.actions?.map(a => a.id), ['photos', 'things'])
+  assert.match(editor.fromLabels('What is in this room?')!.answer, /^4 things are labelled: Chair, Chair cushion, Knife, Office chair\./)
+  for (const input of ['Plan a party', 'Is it safe to move the wardrobe?', 'What should I measure before a remodel?']) assert.equal(editor.fromLabels(input), null, input)
+})

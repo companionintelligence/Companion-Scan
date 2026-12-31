@@ -31,12 +31,12 @@ is [mobile/README.md](../../mobile/README.md).
   lens, exposure and a motion-blur estimate), exact hit tests (`hitTest`), pose, feature-point and
   hit-grid events, and, on a phone with a LiDAR scanner, its scene depth: with each keyframe in a
   build made with `VITE_ENABLE_KEYFRAME_DEPTH=true`, and as the LiDAR layer below.
-- **The LiDAR layer** (off by default). Where `capabilities()` says `lidar` (ARKit has scene depth),
+- **The LiDAR layer** (on by default). Where `capabilities()` says `lidar` (ARKit has scene depth),
   the start screen offers a **LiDAR depth points** switch. With it on, the plugin sends the
   scanner's depth about twice a second as coloured points with ARKit's confidence, the page keeps
   them (one to a 2 cm cell in each tracking epoch, a million at most), and the scan's GLB carries
   them as the `lidar-points` group, which the editor lists as Depth. The reader, the page, the file
-  and the editor are in [mobile/README.md](../../mobile/README.md#the-lidar-layer-ios-off-by-default);
+  and the editor are in [mobile/README.md](../../mobile/README.md#the-lidar-layer-ios-on-by-default);
   what it keeps and where it goes is in [PRIVACY.md](../operations/PRIVACY.md). Tests:
   `tests/unit/node/lidar_layer_ios.test.ts` (the plugin's source), `tests/unit/node/lidar_layer_glb.test.ts`
   (the file) and `tests/mock-lidar-layer.spec.ts` (a page with the plugin stood in, at an iPhone's
@@ -99,7 +99,7 @@ is [mobile/README.md](../../mobile/README.md).
   a URL token of five minutes, for that path or that scan's files alone (`src/shared/url-token.ts`,
   `tests/unit/node/url_token.test.ts`).
 - **Splats on the phone** (`mobile/ios/SplatKit`, [mobile/README.md](../../mobile/README.md#splats-on-the-iphone)):
-  "Photo-real on this iPhone", under Home's Ways to scan, captures with ARKit and trains a 3D Gaussian
+  "Photo-real on this iPhone", a row on Home, captures with ARKit and trains a 3D Gaussian
   splat on the phone's GPU (iPhone 12 or later), with nothing uploaded unless the person sends it.
   The editor shows it, the share sheet takes the PLY and SPZ out, and, signed in to a server that
   has sign-in on, **Send to server** sends the PLY to one of the server's scans as that scan's splat

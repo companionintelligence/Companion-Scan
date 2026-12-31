@@ -10,7 +10,7 @@ See the [interface standard](SCAN_INTERFACE.md) for headset sign-in, model selec
 | --- | --- | --- |
 | Connect a phone or switch accounts | **Home → Settings → Account** when sign-in is enabled. Choose **Scan sign-in QR** or **Enter code**. Cancel to keep the old account. Behind a [Companion Hub's login](../operations/COMPANION_HUB.md#how-the-apps-reach-scan-on-a-hub), sign out and sign in with the account instead. | [Paired and first-run cases](../../tests/mock-pair-entry.spec.ts) |
 | Change the photo destination | Under **Settings → Your server**, check the server address and **Photos for 3D** before sending media. | [Settings](../../tests/mock-footprint-settings.spec.ts) |
-| Manage a space | Use the Place name to switch spaces. **More → Place settings** shows its name, type, rooms and marks. | [Home](../../tests/mock-footprint-home.spec.ts) |
+| Manage a space | The app icon opens **Places**, a list or a map of every Place. In a Place, **Details** holds its name, type, address, notes, rooms, scans, map position and marks. | [Home](../../tests/mock-footprint-home.spec.ts) |
 | Line up two walks | On a supported phone, open **Set sync point**. Mark the start and a second point in the same direction on both walks. | [Floor guide](../../tests/mock-native-ar.spec.ts) |
 | Check what was seen | Open the map for coverage, **Things** for sightings or the green orb to find a tag. | [Rehearsals](SCANNER_REHEARSALS.md) |
 | Compare two angles | Keep Ask open after a connected reply. Ask “What changed since the previous view?” and inspect the review flags. After a tracking gap, ask a new question first. | [One-turn comparison](../operations/SCENE_COMPANION.md#compare-live-counts) · [Client checks](../../tests/mock-rescan-guide.spec.ts) |
@@ -512,6 +512,10 @@ with the room's name, when it was scanned and **More** (Rename, Scan again, Down
 Remove the room). Download is there once the server has made the room's 3D file: a video's
 LingBot-Map cloud comes first and is not that file (`tests/unit/node/home_panel_wiring.test.ts`). A
 press on a room in the plan, in the list or in the view goes there.
+
+**Play the walk**, under an open photo, turns through the scan's photos in the order they were taken, about four times as
+fast as they were walked. Move **See through it** first and the 3D view follows behind each photo from its own camera.
+These are the walk's still photos, not a video (`tests/mock-photo-tags.spec.ts`).
 
 | Control | What it does | Source |
 |---|---|---|

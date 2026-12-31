@@ -194,6 +194,50 @@ export function companionEdits(editor: Editor) {
         () => void choose(t, to || undefined), to ? 'pencil' : 'locate-fixed')))
   }
 
+  /**
+   * How many, whether there is one, where it is and what is here, read from the labels on the scans in view. For when no
+   * Hub answers: it counts names and nothing else, and says so.
+   */
+  function fromLabels(question: string): SceneReply | null {
+    const text = question.trim().toLowerCase().replace(/[’]/g, "'").replace(/[.?!]+$/, '').trim()
+    const things = editor.things()
+    const note = 'This counts the labels in the scans shown. A scan can miss a thing, or label one twice. Companion Hub did not answer.'
+    const reply = (answer: string, actions: NonNullable<SceneReply['actions']>): SceneReply =>
+      ({ local: true, source: 'From this scan’s labels', answer: answer + ' ' + note, actions })
+    const show = [{ id: 'things', label: 'Show things' }]
+    if (/^(?:what(?:'s| is| things are| objects are)|which things are|list (?:the )?(?:things|objects)|what do you see)(?: (?:in|inside|here|there|this|the|my|room|house|home|place|scan|view))*$/.test(text)) {
+      if (!things.length) return reply('Nothing is labelled here yet.', show)
+      const counts = new Map<string, number>()
+      for (const { name } of things) counts.set(name, (counts.get(name) ?? 0) + 1)
+      const top = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 12)
+        .map(([name, n]) => n > 1 ? name + ' (' + n + ')' : name)
+      return reply(things.length + (things.length === 1 ? ' thing is' : ' things are') + ' labelled: ' + top.join(', ') +
+        (counts.size > top.length ? ' and ' + (counts.size - top.length) + ' more kinds.' : '.'), show)
+    }
+    const end = "(?: (?:(?:are|is|do|does|did|have|has|can|could)\\b.*|there\\b.*|(?:in|inside|at|on|around|near|here|upstairs|downstairs)\\b.*))?$"
+    const asked = new RegExp('^(?:how many|count(?: up)?|(?:what is |what\'s )?the number of) (.+?)' + end).exec(text)
+      ?? new RegExp('^(?:(?:do|did) (?:i|we|you) (?:have|see)|have (?:i|we) got|is there|are there) (.+?)' + end).exec(text)
+      ?? new RegExp('^where(?:\'s| is| are) (.+?)' + end).exec(text)
+    const words = asked?.[1]?.replace(/^(?:(?:the|my|our|all|any|a|an|some|of)\s+)+/, '').trim()
+    if (!words || words.length > 60) return null
+    const single = (s: string) => s.replace(/ies$/, 'y').replace(/(ch|sh|ss|x)es$/, '$1').replace(/([^su])s$/, '$1')
+    const kind = single(words)
+    // “Office chair” is a chair, and “chair cushion” isn't.
+    const found = things.filter(({ name }) => {
+      const own = single(name.toLowerCase())
+      return own === kind || own.endsWith(' ' + kind)
+    })
+    if (!found.length) return reply('No ' + kind + ' is labelled here.', [{ id: 'photos', label: 'Check photos' }, ...show])
+    const places = new Map<string, number>()
+    for (const t of found) {
+      const place = t.name + (t.unsure ? ' (not sure)' : '') + ' · ' + t.room
+      places.set(place, (places.get(place) ?? 0) + 1)
+    }
+    const each = [...places].slice(0, 8).map(([place, n]) => n > 1 ? place + ' (' + n + ')' : place)
+    return reply(found.length + ' labelled: ' + each.join(', ') + (places.size > each.length ? ' and more.' : '.'),
+      found.length > 3 ? show : found.map((t) => offer('Highlight ' + t.name, () => void choose(t))))
+  }
+
   function addHighlights(reply: SceneReply) {
     const actions = reply.actions ?? []
     const referenced = new Set([...actions.flatMap(a => a.id.startsWith('find:') ? [a.id.slice(5)] : []),
@@ -215,7 +259,7 @@ export function companionEdits(editor: Editor) {
   }
 
   return {
-    command, addHighlights,
+    command, fromLabels, addHighlights,
     act(id: string) {
       const run = offered.get(id)
       if (run) run()

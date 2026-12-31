@@ -257,8 +257,10 @@ import type {
 } from '../world/types'
 import { apiBase, apiCredentials, apiUrl, capturePlaceRequest, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
 import { mountSceneCompanion } from '../agents/scene-companion.ts'
+import { honestReply } from './guide/honestReply.ts'
+import { urgentReply } from './guide/urgentReply.ts'
 import { resolveSighting } from '../agents/scene-evidence.ts'
-import { askScene } from '../agents/scene-client.ts'
+import { askScene, SceneRequestError } from '../agents/scene-client.ts'
 import { companionEdits } from './companion-edits.ts'
 import { mountVisitMemory } from './visit-memory.ts'
 import './companion-edits.css'
@@ -278,7 +280,7 @@ import { dropPicture, fetchPicture, freePicture, pictureUrl, showPicture } from 
 import { signedHref, signedWsUrl } from '../shared/url-token.ts'
 import { leavePage } from '../shared/portal-session.ts'
 import { changeServer, mountShellMenu, NO_SERVER_COPY, signInToServer } from './shell-menu'
-import { arrangeEditorLayout, keptSidebarTab, nameSidebarTab, SHEET_LAYOUT_QUERY } from './editor-layout'
+import { arrangeEditorLayout, keptSidebarTab, nameSidebarTab, SHEET_LAYOUT_QUERY, SIMPLE_VIEW_QUERY } from './editor-layout'
 import { createHomePanel, panelTabs, TAB_WORDS, type HomePanel, type HomePanelHost, type PanelNote, type PanelTab } from './home-panel.ts'
 import { createPlaceOpening, type OpeningRoom } from './place-opening.ts'
 import { NO_FLOOR, PANEL_COPY, panelRooms, placeFloors, roomNamesByFloor, type PanelFloor, type PanelRoom, type PanelThing } from './home-panel-model.ts'
@@ -454,11 +456,11 @@ let requestedScanId = query.get('scan')
 let requestedRoomId = query.get('room')
 // Which page this is: the phone's 3D view of a room or of the home, its line-up page, or the editor.
 /** Home in 3D (A24, 0013): the same view over every lined-up room of the place. */
-const HOME_VIEW_ON = homeViewWanted(location.search, window.matchMedia(SHEET_LAYOUT_QUERY).matches)
-const ROOM_VIEW_ON = roomViewWanted(location.search, window.matchMedia(SHEET_LAYOUT_QUERY).matches) || HOME_VIEW_ON
+const HOME_VIEW_ON = homeViewWanted(location.search, window.matchMedia(SIMPLE_VIEW_QUERY).matches)
+const ROOM_VIEW_ON = roomViewWanted(location.search, window.matchMedia(SIMPLE_VIEW_QUERY).matches) || HOME_VIEW_ON
 const roomIntent = roomViewIntent(location.search)
 /** Line up by hand (A26, 0013): on a phone, `edit=1` on a scan of a place opens the line-up page over the editor. */
-const LINE_UP_ON = lineUpWanted(location.search, window.matchMedia(SHEET_LAYOUT_QUERY).matches)
+const LINE_UP_ON = lineUpWanted(location.search, window.matchMedia(SIMPLE_VIEW_QUERY).matches)
 /**
  * The editor itself, with no phone page over it: the rooms are named in the view and one can be gone to (wave 30's 0002).
  */
@@ -931,52 +933,28 @@ let world: WorldProject | null = null
 let worldGen = 0
 let companionLoaded = -1
 let scanDeletionRevision = 0
-let roomGuide: ReturnType<typeof import('./guide/editor.ts').openEditorGuide> | undefined
-const guideButton = document.getElementById('scan-room-guide') as HTMLButtonElement
-// Guide behind More, as Help and Account are, on a phone: its bar keeps the room for the Place's name.
-const guideInMore = document.querySelector<HTMLButtonElement>('#rest-menu [data-presses="scan-room-guide"]')
-guideInMore?.addEventListener('click', () => {
-  const more = document.getElementById('rest-menu') as HTMLDetailsElement
-  more.open = false
-  more.querySelector('summary')?.focus()
-  guideButton.click()
-})
-function closeRoomGuide() {
-  roomGuide?.dispose()
-  roomGuide = undefined
-  guideButton?.setAttribute('aria-pressed','false')
+/** The assistant standing in the scene, asked for in its panel (./guide/assistant.ts). */
+let assistantFigure: ReturnType<typeof import('./guide/assistant.ts').openAssistantFigure> | undefined
+function hideAssistantFigure() {
+  assistantFigure = undefined
+  editorCompanion?.hideFigure()
 }
-function guideAvailable(){
+function figureAvailable() {
   return !!world && !!scene && canEdit() && companionLoaded === worldGen && !!placeWriteScope?.current() && !worldLoadFailed
 }
-guideButton?.addEventListener('click',async()=>{
-  if(roomGuide) return closeRoomGuide()
-  if(!guideAvailable()) return
-  const gen=worldGen
-  const current=()=>gen===worldGen && guideAvailable()
-  guideButton.disabled=true
-  try {
-    const {openEditorGuide}=await import('./guide/editor.ts')
-    if(!current())return
-    roomGuide=openEditorGuide({camera, current, exit:closeRoomGuide, target:()=>controls.target, updateCamera:()=>controls.update(),
-      scans:()=>shownScans().filter(s=>loadedScans.get(s.scanId)?.root.visible).map(s=>s.name)})
-    guideButton.setAttribute('aria-pressed','true')
-  } catch {say({message:'Could not load the guide. Try again when connected.',kind:'info'})}
-  finally{guideButton.disabled=false}
-})
-window.addEventListener('pagehide',closeRoomGuide)
+window.addEventListener('pagehide', hideAssistantFigure)
 let editorCompanion: ReturnType<typeof mountSceneCompanion> | undefined
 let visitMemory: ReturnType<typeof mountVisitMemory> | undefined
 function refreshCompanion() {
   const host = document.getElementById('editor-companion')
   if (host) host.hidden = !canEdit() || companionLoaded !== worldGen
-  if(guideButton) guideButton.hidden=!guideAvailable()
-  if(guideInMore) guideInMore.hidden=!guideAvailable()
-  if(roomGuide && !guideAvailable())closeRoomGuide()
+  if (assistantFigure && !figureAvailable()) hideAssistantFigure()
   editorCompanion?.refresh()
   visitMemory?.refresh()
 }
 let selectedTransformTarget: THREE.Object3D | null = null
+// The comparison source is never an edit selection.
+let sightingSource: { node: THREE.Object3D; valid: () => boolean } | undefined
 /** What somebody picked, for the right panel. A thing picked on a photo closes back to the photo. */
 let picked: Picked | null = null
 /** The move that has the right panel until Done or Cancel. */
@@ -1516,6 +1494,9 @@ function aboveSheet(height: number): number | null {
 
 let sheetLensHeight: number | null = null
 
+/** What the phone's 3D view had over the picture when the room was last framed. A card that opens later doesn't move the view. */
+let roomCover: { top: number, bottom: number } | null = null
+
 /** Puts the middle of the picture in the middle of what the panels and the tools leave free. */
 function aimLens(width: number, height: number): void {
   sheetLensHeight = null
@@ -1535,6 +1516,8 @@ function aimLens(width: number, height: number): void {
     viewSlide.to((right - left) / 2, (bottom - top) / 2)
     const { x, y } = viewSlide.at()
     camera.setViewOffset(width, height, x, y, width, height)
+  } else if (roomCover) {
+    camera.setViewOffset(width, height, 0, (roomCover.bottom - roomCover.top) / 2, width, height)
   } else {
     camera.clearViewOffset()
   }
@@ -1739,8 +1722,8 @@ function startRenderLoop(): void {
       mapPlane.frame()
       // Plan's walls stay on a scan that is being moved or lined up.
       if (planOn) planView.frame()
-      roomGuide?.draw(scene,now)
-      try { renderer.render(scene, camera) } finally { roomGuide?.after() }
+      assistantFigure?.draw(scene, now)
+      try { renderer.render(scene, camera) } finally { assistantFigure?.after() }
       // Sample layout together, before writing any label positions. The scale
       // bar otherwise forces layout again while choosing a measurement.
       const width = viewport.clientWidth, height = viewport.clientHeight
@@ -1856,6 +1839,7 @@ function estimateChipWidth(text: string): number {
 }
 
 function updateLabels(width: number, height: number): void {
+  if (sightingSource && !sightingSource.valid()) sightingSource = undefined
   const projected = new THREE.Vector3()
   const worldPosition = new THREE.Vector3()
   if (DESK_ON) {
@@ -1996,13 +1980,15 @@ function drawRoomMarks(spots: RoomSpot[], plates: ScreenBox[], width: number, he
       }
     }
   }
-  const order = (label: Label3D): number => (picked !== null && markedThing(label) === picked ? -2 : label === pointed ? -1 : label.room!.rank)
+  const order = (label: Label3D): number => (picked !== null && markedThing(label) === picked ? -3
+    : sightingSource && markedThing(label) === sightingSource.node ? -2 : label === pointed ? -1 : label.room!.rank)
   const things: RoomMarkThing[] = spots
     .sort((a, b) => order(a.label) - order(b.label))
     .map(({ label, x, y }) => {
       const { key, named } = label.room!
       byKey.set(key, label)
       if (DESK_ON) label.el.classList.toggle('is-picked', markedThing(label) === picked)
+      if (DESK_ON) label.el.classList.toggle('is-evidence-source', !!sightingSource && markedThing(label) === sightingSource.node)
       return { key, x, y, nameWidth: order(label) < 0 || (named && !namesOff) ? estimateChipWidth(label.el.textContent ?? '') : null }
     })
   const { dots, bubbles } = placeRoomMarks(things, { width, height, top: LABEL_MIN_TOP, nameHeight: DESK_ON ? DESK_CHIP_HEIGHT : ROOM_CHIP_HEIGHT, avoid: plates })
@@ -2066,7 +2052,7 @@ function isLabelVisible(label: Label3D): boolean {
 // ─── World loading ───────────────────────────────────────────────────────────
 
 async function loadWorldProject(): Promise<void> {
-  closeRoomGuide()
+  hideAssistantFigure()
   const gen = ++worldGen
   // Share's sheets and its Ask an AI page are about the Place they were opened on. A switch to another one closes them
   // now. A read that brings another world closes them below. The Place read again (a scan deleted on another device,
@@ -6420,6 +6406,7 @@ function renderSplatList(): void {
  * is put back is the root of the scan the editor picked itself as the place opened, which stays nobody's pick.
  */
 function selectEditableObject(obj: THREE.Object3D, open = true, byOpening = false): void {
+  sightingSource = undefined
   const scan = scanForObject(obj)
   selectedScanId = scan?.manifest.scanId ?? null
   openingScanId = byOpening ? selectedScanId : null
@@ -8114,7 +8101,8 @@ function applyLayerVisibility(): void {
 
   for (const [scanId, loaded] of loadedScans) {
     loaded.root.visible = scanRendered(loaded)
-    const splatInstead = photoRealAlone && Boolean(scanSplatLayers.get(scanId)?.loaded)
+    // Where the trained splat is drawn, asked for or as the place opened, it stands in for the dots, as Show says.
+    const splatInstead = trainedSplatShown(scanId) && Boolean(scanSplatLayers.get(scanId)?.loaded)
     for (const [type, nodes] of loaded.layerNodes) {
       for (const node of nodes) {
         const visible = scanRendered(loaded) && globalLayerVisible[type]
@@ -11008,11 +10996,11 @@ function findRoomArea(): { areaId: string | null, name: string } | null {
 function scopeToRoom(): void {
   roomScanIds.clear()
   const scanId = query.get('scan')
-  const homeIds = HOME_VIEW_ON ? new Set(homeRooms().map((room) => room.id)) : null
+  // Home in 3D draws the scans of the rooms Show leaves on (A24).
+  const homeScans = HOME_VIEW_ON ? new Set(viewRooms().flatMap((entry) => entry.scanIds)) : null
   for (const scan of world?.scans ?? []) {
-    // Home in 3D draws the lined-up scans of the rooms Show leaves on (A24).
-    const inRoom = homeIds
-      ? Boolean(world) && scanLinedUp(scan, world) && !homeHidden.has(homeRoomOf(scan, homeIds))
+    const inRoom = homeScans
+      ? homeScans.has(scan.scanId)
       : roomArea?.areaId ? scan.areaId === roomArea.areaId : scan.scanId === scanId
     if (inRoom) roomScanIds.add(scan.scanId)
   }
@@ -11063,8 +11051,13 @@ function frameRoom(): void {
   const center = new THREE.Vector3((box.min[0] + box.max[0]) / 2, box.min[1] + (box.max[1] - box.min[1]) * 0.25, (box.min[2] + box.max[2]) / 2)
   const radius = Math.max(Math.hypot(box.max[0] - box.min[0], box.max[2] - box.min[2]) / 2, 0.5)
   // A phone is narrow: the room is fitted to the narrower of the two angles the camera sees.
-  const vFov = camera.fov * Math.PI / 180
-  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect)
+  const { clientWidth: width, clientHeight: height } = renderer.domElement
+  roomCover = roomView?.cover() ?? null
+  aimLens(width, height)
+  const free = roomCover ? Math.max(0.3, 1 - (roomCover.top + roomCover.bottom) / Math.max(1, height)) : 1
+  const half = Math.tan(camera.fov * Math.PI / 360)
+  const vFov = 2 * Math.atan(half * free)
+  const hFov = 2 * Math.atan(half * camera.aspect)
   const distance = radius / Math.sin(Math.min(vFov, hFov) / 2)
   // From a corner of the room, looking down at about 55 degrees, as A19 draws it.
   const down = THREE.MathUtils.degToRad(55)
@@ -11199,7 +11192,7 @@ let shapeAsked: THREE.Object3D | null = null
  * in. The whole place shows its rooms' names alone, unless it has no rooms to name.
  */
 function thingMarked(target: THREE.Object3D): boolean {
-  if (target === selectedTransformTarget || !objectFilter.isEmpty || globalLayerVisible.detections) return true
+  if (target === selectedTransformTarget || target === sightingSource?.node || !objectFilter.isEmpty || globalLayerVisible.detections) return true
   if (homePicked === null) return homeLabels.length === 0
   const scanId = scanForObject(target)?.manifest.scanId
   return scanId !== undefined && deskRoomScans.has(scanId) && !otherWalksCopy(scanId, target)
@@ -11665,16 +11658,54 @@ function homeViewRoom(room: HomeRoom): HomeViewRoom {
   return { id: room.id, name: room.name ?? HOME_COPY.noRoom, things: room.things }
 }
 
-/** The rooms Home in 3D can draw, in Home's order: each with a lined-up scan, with those scans. */
+/** Whether no room of the place is lined up yet: Home in 3D then shows them side by side, as the editor does, and not an empty view. */
+function homeRoomsApart(): boolean {
+  const current = world
+  return current !== null && current.scans.length > 0 && !current.scans.some((scan) => scanLinedUp(scan, current))
+}
+
+const ROOMS_APART_GAP_M = 1
+
+/**
+ * Draws rooms that aren't lined up clear of each other, in rows. The server stands them 3 m apart whatever their size
+ * (gridMatrix), so a wide room runs into the next. Only the picture moves: a thing's saved place is worked out from the
+ * scan's own placement in the world record.
+ */
+function standRoomsApart(): void {
+  const rooms = homeViewRooms().flatMap(({ scanIds }) => {
+    const box = percentileBox(pointsOf(scanIds))
+    const roots = scanIds.flatMap((id) => loadedScans.get(id)?.root ?? [])
+    return box && roots.length > 0 ? [{ roots, size: [box.max[0] - box.min[0], box.max[2] - box.min[2]] as const, box }] : []
+  })
+  const columns = Math.ceil(Math.sqrt(rooms.length))
+  for (let first = 0, z = 0; first < rooms.length; first += columns) {
+    const row = rooms.slice(first, first + columns)
+    let x = 0
+    for (const { roots, size, box } of row) {
+      for (const root of roots) {
+        root.position.x += x - box.min[0]
+        root.position.z += z - box.min[2]
+        root.updateMatrixWorld(true)
+      }
+      x += size[0] + ROOMS_APART_GAP_M
+    }
+    z += Math.max(...row.map(({ size }) => size[1])) + ROOMS_APART_GAP_M
+  }
+}
+
+/** The rooms Home in 3D can draw, in Home's order: each with its lined-up scans or, with no room lined up, its newest. */
 function homeViewRooms(): Array<{ room: HomeViewRoom, scanIds: string[] }> {
   const current = world
   if (!current) return []
   const rooms = homeRooms()
   const ids = new Set(rooms.map((room) => room.id))
+  const apart = homeRoomsApart()
   return rooms
     .map((room) => ({
       room: homeViewRoom(room),
-      scanIds: current.scans.filter((scan) => homeRoomOf(scan, ids) === room.id && scanLinedUp(scan, current)).map((scan) => scan.scanId),
+      scanIds: current.scans
+        .filter((scan) => homeRoomOf(scan, ids) === room.id && (apart ? scan.scanId === room.latestScanId : scanLinedUp(scan, current)))
+        .map((scan) => scan.scanId),
     }))
     .filter((entry) => entry.scanIds.length > 0)
 }
@@ -13228,7 +13259,7 @@ function placePage(): PickedView {
   for (const id of ['place-name', 'place-address', 'place-bigger', 'place-marks']) document.getElementById(id)!.hidden = !place
   kind.closest<HTMLElement>('.ed-line')!.hidden = !place
   // The rows that change the place are `data-edit`. A link that can't change it reads what they say, as the phone's page has
-  // them (src/ui/fp/place-settings.ts), and the location's numbers can't be typed over.
+  // them (src/ui/fp/place-details.ts), and the location's numbers can't be typed over.
   for (const field of document.querySelectorAll<HTMLInputElement>('#georeference-section input')) field.readOnly = !canEdit()
   const known = !canEdit() && place ? [{ kind: 'facts' as const, rows: [
     { label: PLACE_SETTINGS_COPY.name, value: place.name },
@@ -13563,6 +13594,7 @@ function homeViewHost(): HomeViewHost {
       const first = placeModel().tray[0]
       return first ? homeViewRoom(first) : null
     },
+    apart: homeRoomsApart,
     openRoom: (id) => openHomeRoom(id, false),
     lineUp: (id) => openHomeRoom(id, true),
     roomShown: (id) => !homeHidden.has(id),
@@ -13583,18 +13615,20 @@ function roomReady(): void {
   if (!roomView) return
   roomArea = findRoomArea()
   scopeToRoom()
+  if (HOME_VIEW_ON && homeRoomsApart()) standRoomsApart()
   if (groundGrid) groundGrid.visible = roomLayers.floorGrid
   setScanSplatVisible(false)
   for (const type of ['cameraPath', 'cameraFrustums', 'rgbFrames', 'floor', 'depth'] as const) {
     if (globalLayerVisible[type]) setLayerVisible(type, false)
   }
-  frameRoom()
   drawRoomTiles()
   decorateRoomChips()
   const newest = newestRoomScan()
   if (newest) void ensureFloorPlanFiles([newest.manifest.scanId, ...(HOME_VIEW_ON ? homeViewRooms().flatMap(({ scanIds }) => scanIds) : [])])
   drawHomeLabels()
   roomView.ready()
+  // After its cards are up, so the room is framed in what they leave free.
+  frameRoom()
   if (roomIntent.kind === 'thing') openIntentThing(roomIntent.objectId)
   else if (roomIntent.kind !== 'look') startRoomPlacing()
 }
@@ -13940,13 +13974,27 @@ if (solvedSplatId) {
     }
   }
   const busy = () => !!doing || undoWaits() || editSaves.refusedCount > 0
-  function highlightSighting(scanId: string, targetId: string) {
+  function sightingNode(scanId: string, targetId: string) {
     const scan = loadedScans.get(scanId)
-    if (busy() || !scan?.loaded || !scanRendered(scan)) return false
+    if (busy() || !scan?.loaded || !scanRendered(scan)) return
     const node = findObjectByTargetId(scan.root, targetId)
-    if (!node || node === scan.root || stableObjectId(node) !== targetId || hiddenByPatch(node)) return false
+    if (node && node !== scan.root && stableObjectId(node) === targetId && !hiddenByPatch(node)) return node
+  }
+  function highlightSighting(scanId: string, targetId: string, from?: { scanId: string; targetId: string }) {
+    const node = sightingNode(scanId, targetId)
+    const origin = from && sightingNode(from.scanId, from.targetId)
+    if (!node || (from && (!origin || node === origin))) return false
+    if (origin && ![node, origin].every(endpoint =>
+        labels.some(label => markedThing(label) === endpoint && isLabelVisible(label)))) return false
     selectEditableObject(node, false)
     const box = new THREE.Box3().setFromObject(node)
+    if (origin && from) {
+      const revision = editBases.revision, generation = worldGen
+      sightingSource = { node: origin, valid: () => selectedTransformTarget === node && revision === editBases.revision &&
+        generation === worldGen && !!placeWriteScope?.current() && canEdit() &&
+        scanRendered(loadedScans.get(from.scanId)) && scanRendered(loadedScans.get(scanId)) }
+      box.expandByObject(origin)
+    }
     if (!box.isEmpty()) {
       box.expandByScalar(0.25)
       lookAt({ min: box.min.toArray(), max: box.max.toArray() })
@@ -14176,13 +14224,36 @@ if (solvedSplatId) {
   if (host) editorCompanion = mountSceneCompanion({
     host, surface: 'editor',
     scope: target,
+    figure: {
+      available: figureAvailable,
+      async open(panel) {
+        const gen = worldGen
+        const current = () => gen === worldGen && figureAvailable()
+        const { openAssistantFigure } = await import('./guide/assistant.ts')
+        if (!current()) return undefined
+        assistantFigure?.dispose()
+        const figure = openAssistantFigure({
+          camera, current, exit: hideAssistantFigure, target: () => controls.target, updateCamera: () => controls.update(),
+        }, panel)
+        assistantFigure = figure
+        return { ...figure, dispose() { if (assistantFigure === figure) assistantFigure = undefined; figure.dispose() } }
+      },
+    },
     ask: async (question, history, signal, modelId) => {
       const scene = target()
       if (!scene) throw new Error('No saved scene')
+      // The app's own words for somebody in danger, and for whether this is a person, come before any model's.
+      const plain = urgentReply(question)?.response ?? honestReply(question)
+      if (plain) return { answer: plain, local: true, source: 'On this device' }
       const command = edits.command(question)
       if (command) return command
       const reply = await askScene({ ...scene, token: accessToken }, question, history, signal, undefined,
-        scene.allowModels ? modelId : undefined)
+        scene.allowModels ? modelId : undefined).catch((error: unknown) => {
+        // No Hub to ask, or it won't answer: what the scan's own labels say is still an answer.
+        const labels = signal.aborted || !(error instanceof SceneRequestError || error instanceof TypeError) ? null : edits.fromLabels(question)
+        if (labels) return labels
+        throw error
+      })
       // An exact historical sighting must never fall back to a current label match.
       return signal.aborted || scene.key !== target()?.key || reply.citations?.length ? reply : edits.addHighlights(reply)
     },
@@ -14190,10 +14261,12 @@ if (solvedSplatId) {
       const scene = target()
       if (!scene || busy()) return false
       const revision = editBases.revision
-      const hit = await resolveSighting({ ...scene, token: accessToken }, citation.reference, signal)
+      if (view === 'pair' && !citation.fromReference) return false
+      const hit = await resolveSighting({ ...scene, token: accessToken }, citation.reference, signal,
+        view === 'pair' ? citation.fromReference : undefined)
       if (!hit || signal.aborted || revision !== editBases.revision || scene.key !== target()?.key || busy()) return false
       visitMemory?.release()
-      if (!highlightSighting(hit.scanId, hit.targetId)) return false
+      if (!highlightSighting(hit.scanId, hit.targetId, hit.from)) return false
       if (view === 'photos') {
         switchSidebarTab('photos')
         photoInventory.inspectSighting(hit.scanId, { id: hit.targetId, label: citation.kind })

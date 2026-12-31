@@ -1,6 +1,6 @@
 # Field observations and photo handoff
 
-Use Quick capture to record a room detail without starting a 3D walk. Add an arrow or circle to a photo, attach a short voice note and record checklist progress. In the Mac app, **Voice** opens the file chooser for a sound file, because the app does not use the microphone. Sign in before capturing for account sync. Changes save on this device. Choose **Send** to upload to the original Scan account. A server receipt confirms storage. It says nothing about the completeness of a job or the accuracy of a measurement.
+Use Quick capture, under **More ways to scan** on Home, to record a room detail without starting a 3D walk. Add an arrow or circle to a photo, attach a short voice note and record checklist progress. In the Mac app, **Voice** opens the file chooser for a sound file, because the app does not use the microphone. Sign in before capturing for account sync. Changes save on this device. Choose **Send** to upload to the original Scan account. A server receipt confirms storage. It says nothing about the completeness of a job or the accuracy of a measurement.
 
 ## Request another angle
 

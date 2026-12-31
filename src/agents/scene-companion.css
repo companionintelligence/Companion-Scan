@@ -327,6 +327,15 @@ button.scene-companion-trigger {
     width: min(396px, calc(100vw - 20px - env(safe-area-inset-right, 0px) - env(safe-area-inset-left, 0px)));
     height: min(462px, calc(var(--vv-h, 100dvh) - var(--sc-gap) - 20px));
   }
+  /* Off the camera it is a sheet: to the screen's edges, over the bar at the foot. */
+  .scene-companion:not([data-surface=scanner]) {
+    inset: auto 0 max(0px, calc(100% - var(--vv-top, 0px) - var(--vv-h, 100%))) 0;
+    width: 100%;
+    height: min(496px, calc(var(--vv-h, 100dvh) - 20px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-width: 1px 0 0;
+    border-radius: 20px 20px 0 0;
+  }
   /* Leave a live strip of camera in view. Keep long answers and the evidence
      together in the scroll area while the keyboard resizes the visual viewport. */
   .scene-companion[data-surface=scanner] {
@@ -405,4 +414,27 @@ button.scene-companion-trigger {
   outline: 2px solid var(--wrist-accent, #74e6cd);
   outline-offset: -3px;
   box-shadow: 0 0 0 1px var(--primary);
+}
+
+/* The assistant standing in the scene (src/viewer/guide/assistant.ts): its buttons, under the panel's own title. */
+.scene-companion .sc-figure { padding: 10px 12px 12px; border-bottom: 1px solid var(--scan-sheet-edge); }
+.scene-companion .sc-figure-toggle { width: 100%; border: 1px solid var(--scan-sheet-edge); border-radius: 12px; }
+.scene-companion .sc-figure-slot { display: grid; gap: 8px; padding-top: 8px; }
+.scene-companion .sc-figure-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.scene-companion .sc-figure-row button { flex: 1 1 auto; border: 1px solid var(--scan-sheet-edge); border-radius: 12px; padding: 0 12px; }
+.scene-companion .sc-figure-row button[aria-pressed=true] { background: var(--primary); color: var(--primary-foreground); }
+.scene-companion .sc-figure-note { color: var(--muted-foreground); }
+.scene-companion .sc-figure-setup { display: grid; gap: 8px; max-height: 30dvh; overflow: auto; color: var(--muted-foreground); }
+.scene-companion .sc-figure-setup > button { background: var(--primary); color: var(--primary-foreground); border-radius: 12px; }
+.scene-companion .sc-figure-setup button:disabled { opacity: .5; cursor: default; }
+.scene-companion .sc-figure-setup label { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--foreground); }
+.scene-companion.has-figure { height: min(640px, calc(var(--vv-h, 100dvh) - 76px - var(--sc-gap))); }
+/* The figure and the panel are both in view: beside it where there is room, over it on a phone. */
+@media (min-width: 1150px) {
+  .page-viewer:has(> .scene-companion.has-figure:not([hidden])) #main-area { margin-right: 416px; }
+}
+@media (max-width: 600px) and (min-height: 560px) {
+  .page-viewer > .scene-companion.has-figure { top: auto; bottom: 8px; height: 54dvh; }
+  .page-viewer:has(> .scene-companion.has-figure:not([hidden])) #main-area { margin-bottom: calc(54dvh + 12px); }
+  .page-viewer:has(> .scene-companion.has-figure:not([hidden])) :is(#tool-dock, #world-hud, #strip-hint) { display: none; }
 }

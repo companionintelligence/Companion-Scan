@@ -94,7 +94,7 @@ interface ControlLine extends HelpLine {
 
 /** Home's Scan a room, the camera's buttons (src/ui/fp/camera.ts) and More during a walk (src/ui/fp/walk-sheets.ts). */
 const SCANNER_CONTROLS: ControlLine[] = [
-  { name: 'Scan a room', text: 'starts a scan of a room in the place Home shows. The other ways to scan are listed under it.' },
+  { name: 'Scan a room', text: 'starts a scan in the place Home shows. The arrow beside it opens the other ways to scan.' },
   { name: 'Things', text: 'shows the things found so far. Tap a dot on the camera for one of them.' },
   { name: 'Capture', text: '(the round button, when Auto photos is off) takes a photo for the scan.' },
   { name: 'Finish', text: 'ends the scan and saves it.' },

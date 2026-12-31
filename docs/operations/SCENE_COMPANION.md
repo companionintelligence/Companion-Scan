@@ -16,6 +16,10 @@ The scanner refreshes its suggested tasks from the current tags when you reopen 
 
 Use the [22 scanner rehearsals](../product/SCANNER_REHEARSALS.md) to try follow-ups and off-camera matches. The same suite includes [separate editor checks](../../tests/mock-scene-companion.spec.ts).
 
+## Bring it into the scene
+
+In the editor, **Show in the scene** stands a guide beside what you are looking at. It listens and speaks for this panel, in the same conversation. **Talk** explains the microphone before opening it. **Hide from the scene** keeps the conversation. [Scene figure tests](../../tests/mock-guide-editor.spec.ts)
+
 ## Ask from an external assistant
 
 In the editor, opening a room changes what Ask Companion can use. A separate [MCP connection](AGENT_MCP.md#choose-a-connection) keeps its own scope even if you change rooms. For a question about two saved visits, [check which scans the assistant can read](SCAN_LIBRARY.md#try-a-real-question) before asking for a photo. [Scope tests](../../tests/unit/server/account_tools.test.ts)
@@ -84,6 +88,7 @@ On a browser with an installed on-device recognizer, tap the microphone to dicta
 | Symptom | Check |
 | --- | --- |
 | No connected answer | Confirm the signed-in account and the server's [Hub connection](HUB_POOL.md). Check `SCAN_SCENE_AGENT`. For saved questions confirm editor access. A [working facts key](AGENT_MCP.md#keys) is separate. |
+| A count says “From this scan’s labels” | No Hub answered. The editor counted the names on the scans shown. A scan can miss a thing or label one twice, so check the photos. [Label answers](../../tests/unit/node/companion_spatial.test.ts) |
 | Earlier counts are missing | Keep Ask open, wait for tracking and a completed connected answer, then ask for the previous view. [Comparison cases](../../tests/mock-rescan-guide.spec.ts) |
 | The wrong room is named | Check the active room and scan filters, then reload after a conflict. [Selection tests](../../tests/mock-scene-companion.spec.ts) |
 | No voice options | Check on-device recognition and playback separately. Continue by typing. [Speech checks](../../tests/unit/node/scene_orb.test.ts) |

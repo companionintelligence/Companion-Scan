@@ -100,19 +100,21 @@ export async function dispatch(stage: Stage, options: Record<string, unknown>, s
   const roster = readRoster(await fs.readFile(join(root, 'pool.json'), 'utf8')).filter((p) => p.stages.includes(stage))
   const start = cursor++ % Math.max(1, roster.length)
   const timeout = AbortSignal.timeout(5000)
+  const preflight = cancel ? AbortSignal.any([timeout, cancel]) : timeout
   const started = Date.now()
-  for (let i = 0; i < roster.length && !timeout.aborted; i++) {
+  for (let i = 0; i < roster.length && !preflight.aborted; i++) {
     const peer = roster[(start + i) % roster.length]
     if (busy.has(peer.name) || (retry.get(peer.name) ?? 0) > Date.now()) continue
     busy.add(peer.name)
     let sent = false
     try {
       const conn = await connect(root, peer)
-      const probe = AbortSignal.any([timeout, AbortSignal.timeout(1500), ...(cancel ? [cancel] : [])])
+      const probe = AbortSignal.any([preflight, AbortSignal.timeout(1500)])
       if (!await ready(conn, stage, probe)) continue
-      // Rejected local files must not put healthy workers into cooldown.
-      const body = await preparePacket(stage, 'inputs', options, sources).catch(() => null)
-      if (!body) {
+      // Keep the peer reservation bounded while inspecting local files. Never
+      // start a POST after cancellation or charge this time to a healthy peer.
+      const body = await preparePacket(stage, 'inputs', options, sources, preflight).catch(() => null)
+      if (!body || preflight.aborted) {
         cancel?.throwIfAborted()
         return null
       }
@@ -122,6 +124,7 @@ export async function dispatch(stage: Stage, options: Record<string, unknown>, s
       const signal = cancel ? AbortSignal.any([limit, cancel]) : limit
       sent = true
       const result = await stages[stage].measure(() => submit(conn, stage, dest, body, signal))
+      signal.throwIfAborted()
       // Transfer alone cannot prove which engine produced the accepted geometry.
       return {
         packet: result,

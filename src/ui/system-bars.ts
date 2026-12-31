@@ -5,6 +5,8 @@
  * sheet are dark in either theme. The shells start with light icons (`SystemBars` in mobile/capacitor.config.ts) and keep
  * the last style they were given from one page to the next, so each page says its own as it loads.
  */
+import { followSystemBar } from './system-bar.ts'
+import { appShell } from './platform-advice.ts'
 import { isAndroidShell } from '../shared/api-base.ts'
 
 /** Capacitor names a style after the page: DARK is light icons. */
@@ -27,7 +29,8 @@ export function barStyle(doc: Document): BarStyle | null {
   const root = doc.documentElement
   if (root.getAttribute('data-theme') !== 'light' || !reachesBar(root)) return 'DARK'
   const top = doc.elementFromPoint(root.clientWidth / 2, 1)
-  if (top?.closest('.fp-menu-layer')) return null
+  if (top?.closest('.fp-menu-layer') || top?.closest('.line-up-match-sheet')) return null
+  if (top?.closest('.fp-stage')) return 'DARK'
   return top?.closest('.fp-page') ? 'LIGHT' : 'DARK'
 }
 
@@ -38,6 +41,7 @@ const BY_CLASS = ['onboarding-overlay', 'history-drawer']
 export function followSystemBars(doc: Document = document): void {
   const bars = (globalThis as { Capacitor?: { Plugins?: { SystemBars?: SystemBars } } }).Capacitor?.Plugins?.SystemBars
   if (!bars) return
+  if (appShell() === 'ios' && doc.defaultView?.getComputedStyle) return followSystemBar(doc)
   let shown: BarStyle | null = null
   const show = (): void => {
     const style = barStyle(doc)
@@ -53,5 +57,10 @@ export function followSystemBars(doc: Document = document): void {
     const layer = doc.getElementById(id)
     if (layer) changes.observe(layer, { attributeFilter: ['class'] })
   }
+  doc.defaultView?.addEventListener('resize', show)
+  doc.defaultView?.addEventListener('pageshow', () => {
+    shown = null
+    show()
+  })
   show()
 }

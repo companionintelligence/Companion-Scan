@@ -56,7 +56,7 @@ async function entryWithoutAr(userAgent: string): Promise<{ buttons: string[]; s
   const elements = new Map(['xr-status', 'btn-helloxr', ...buttons].map((id) => [id, element(id)]))
   await new Function('navigator', 'document', 'location', 'isAndroidXrBrowser', 'isPicoHeadset', 'offersSignIn', script.replace(/detect\(\)\s*$/, 'return detect()'))(
     { userAgent, platform: '', maxTouchPoints: 5, xr: { isSessionSupported: async () => false } },
-    { getElementById: (id: string) => elements.get(id) }, { search: '' }, isAndroidXrBrowser, isPicoHeadset, Promise.resolve(false))
+    { getElementById: (id: string) => elements.get(id), querySelectorAll: () => [] }, { search: '' }, isAndroidXrBrowser, isPicoHeadset, Promise.resolve(false))
   const status = elements.get('xr-status')!
   return { buttons, status: status.textContent + status.innerHTML }
 }
@@ -69,7 +69,7 @@ test('webxr.html offers a PICO without WebXR AR no 8th Wall scanner, and still o
   for (const other of ['Mozilla/5.0 (Linux; Android 15; Pixel 9) Chrome/140.0 Mobile Safari/537.36', 'Mozilla/5.0 (Linux; Android 14; Quest 3) OculusBrowser/34.0 Mobile VR']) {
     const page = await entryWithoutAr(other)
     assert.deepEqual(page.buttons, ['btn-browser-scan', 'btn-start'], other)
-    assert.match(page.status, /try the 8th Wall scanner here/)
+    assert.match(page.status, /This browser scans with the camera only/)
   }
 })
 

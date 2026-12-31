@@ -20,6 +20,7 @@ import { openScanHistory, openScanMore } from './support/scan-more'
 import { openScanSheet } from './support/scan-sheet'
 import { startArScan } from './support/start-scan'
 import { keepScanning, openFinish, saveWalk } from './support/finish.ts'
+import { pressWay } from './support/home'
 
 /** Where the native layer shows the camera picture, in CSS pixels of the page: what start() answers with. */
 interface Rect { x: number; y: number; width: number; height: number }
@@ -630,7 +631,7 @@ test.describe('native AR runtime', () => {
       } else {
         await page.addInitScript((key) => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)
         await page.goto(url)
-        await page.locator(`[data-way="${kind}"]:visible`).click()
+        await pressWay(page, kind)
         await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
       }
       // A new Place has no marks. Only room walks offer to establish them.

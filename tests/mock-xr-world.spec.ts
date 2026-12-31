@@ -142,7 +142,7 @@ const scanRequests = new WeakMap<Page, string[]>()
  */
 async function mockWorldApi(
   page: Page,
-  options: { refuseSaves?: boolean; refuseFirstAfter?: Promise<void>; renamedElsewhere?: boolean; world?: () => Record<string, unknown> } = {},
+  options: { refuseSaves?: boolean; refuseFirstAfter?: Promise<void>; renamedElsewhere?: boolean; world?: () => Record<string, unknown>; inventory?: unknown[] } = {},
 ): Promise<CapturedPatch[]> {
   const fixture = options.world ?? worldFixture
   const saved: Array<Record<string, unknown>> = []
@@ -191,7 +191,8 @@ async function mockWorldApi(
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, patch, world }) })
       return
     }
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(worldOf()) })
+    const body = new URL(request.url()).pathname.endsWith('/inventory') ? { rows: options.inventory ?? [] } : worldOf()
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
   })
   return captured
 }
@@ -435,7 +436,7 @@ test.describe('headset world editor on the emulated Quest', () => {
     // Before anything is picked, the card says what to do.
     await expect.poll(async () => (await card(page)).view).toBe('home')
     expect((await card(page)).title).toBe('Headset fixture')
-    expect((await card(page)).buttons.map((button) => [button.action, button.enabled])).toEqual([['undo', false], ['exit', true]])
+    expect((await card(page)).buttons.map((button) => [button.action, button.enabled])).toEqual([['things', true], ['undo', false], ['exit', true]])
 
     await aimHand(page, 'right', AT_CHAIR)
     await pinch(page, 'right', 1)
@@ -491,6 +492,56 @@ test.describe('headset world editor on the emulated Quest', () => {
     await expect(page.locator('body')).toHaveAttribute('data-selected', '')
     expect((await card(page)).view).toBe('home')
     expect(captured).toHaveLength(4)
+  })
+
+  test('the card lists the things by name, and a press selects one and says where it is', async ({ page }) => {
+    await mockWorldApi(page)
+    await enterVr(page)
+    await expect.poll(async () => (await card(page)).view).toBe('home')
+    await pressCard(page, 'controller', 'things')
+    expect(await card(page)).toMatchObject({ view: 'things', title: 'Things', status: '1 to 2 of 2' })
+    expect((await card(page)).buttons.map((button) => [button.action, button.enabled])).toEqual(
+      [['thing:thing-chair', true], ['thing:thing-lamp', true], ['back', true], ['prev', false], ['next', false]])
+    await pressCard(page, 'controller', 'back')
+    expect((await card(page)).view).toBe('home')
+    await pressCard(page, 'controller', 'things')
+    await pressCard(page, 'controller', 'thing:thing-lamp')
+    await expect(page.locator('body')).toHaveAttribute('data-selected', 'thing-lamp')
+    expect(await card(page)).toMatchObject({ view: 'item', title: 'lamp' })
+    expect((await card(page)).status).toMatch(/^lamp: \d+\.\d m (in front of you|to your right)\.$/)
+  })
+
+  test('a Place whose scans are not matched yet has its things too: they can be found and renamed, not moved', async ({ page }) => {
+    const row = (id: string, label: string, x: number) => ({ id: `scan-a:${id}:lod`, label, labelSource: 'scan', scanId: 'scan-a', scanIds: ['scan-a'], position: { x, y: 1.2, z: -1.5 } })
+    const captured = await mockWorldApi(page, {
+      world: () => ({ ...worldFixture(), things: [], thingObservations: [] }),
+      inventory: [row('chair_001', 'chair', 0), row('lamp_002', 'lamp', 1.5), { ...row('ghost_003', 'ghost', 0), position: null }],
+    })
+    await enterVr(page)
+    await pressCard(page, 'controller', 'things')
+    expect((await card(page)).status).toBe('1 to 2 of 2')
+    await pressCard(page, 'controller', 'thing:scan-a:chair_001:lod')
+    expect((await card(page)).buttons.map((button) => [button.action, button.enabled])).toEqual([['rename', true], ['move', false], ['undo', false], ['done', true]])
+
+    // Neither a grip nor a held trigger carries it.
+    const before = (await markers(page)).find((marker) => marker.label === 'chair')!.position
+    await aim(page, 'right', AT_CHAIR)
+    await pressButton(page, 'right', 'squeeze', 1)
+    await frames(page)
+    await aim(page, 'right', [0.4, 1.2, -0.5])
+    await pressButton(page, 'right', 'squeeze', 0)
+    await frames(page)
+    expect((await markers(page)).find((marker) => marker.label === 'chair')!.position).toEqual(before)
+    expect(captured).toEqual([])
+
+    await pressCard(page, 'controller', 'rename')
+    await pressCard(page, 'controller', 'label:sofa')
+    await expect.poll(async () => (await card(page)).status).toBe('Saved label sofa.')
+    expect(captured[0]!.body).toMatchObject({ scope: 'object', scanId: 'scan-a', targetId: 'scan-a:chair_001:lod', label: 'sofa' })
+    await pressCard(page, 'controller', 'undo')
+    await expect.poll(async () => (await card(page)).status).toBe('Undone: the name is chair again.')
+    expect(captured[1]!.body).toMatchObject({ scope: 'object', targetId: 'scan-a:chair_001:lod', label: null })
+    expect((await markers(page)).map((marker) => marker.label).sort()).toEqual(['chair', 'lamp'])
   })
 
   test('the trigger alone presses the card: Move carries the marker from anywhere, and Exit VR leaves', async ({ page }) => {
@@ -630,6 +681,7 @@ test.describe('headset world editor on the emulated Quest', () => {
     await page.goto(`/xr-world.html?world=${SLUG}&token=${TOKEN}&mock=webxr`)
     await expect(page.locator('#flat-editor')).toHaveAttribute('href', `/viewer.html?world=${SLUG}&token=${TOKEN}`)
     await expect(page.locator('[data-icon] svg').first()).toBeAttached()
+    await expect(page.locator('#ask-ai')).toHaveAttribute('href', `/agents.html?world=${SLUG}`)
   })
 
   test('a save someone else changed first is not written over: their change is reloaded and drawn', async ({ page }) => {
@@ -669,7 +721,7 @@ test.describe('headset world editor on the emulated Quest', () => {
     const captured = await mockWorldApi(page)
     await page.goto(`/xr-world.html?world=${SLUG}`)
     await expect(page.locator('#world-name')).toHaveText('Headset fixture', { timeout: 30_000 })
-    await expect(page.locator('#xr-status')).toContainText(/WebXR is not available|cannot start an immersive VR session/, { timeout: 30_000 })
+    await expect(page.locator('#xr-status')).toContainText('open this page in a headset’s browser', { timeout: 30_000 })
     await expect(page.locator('#xr-status')).toHaveAttribute('data-tone', 'error')
     await expect(page.locator('#enter-vr')).toBeDisabled()
     expect(captured).toEqual([])
@@ -766,7 +818,7 @@ test.describe('headset world editor after two walks', () => {
       await page.route(new RegExp(`/scans/${scanId}\\.glb(\\?.*)?$`), (route) => route.fulfill({ status: 200, contentType: 'model/gltf-binary', body: glb }))
     }
     await page.goto(`/xr-world.html?world=${SLUG}&token=${TOKEN}&mock=webxr`)
-    await expect(page.locator('#xr-status')).toContainText('2 things in "Headset fixture"', { timeout: 30_000 })
+    await expect(page.locator('#xr-status')).toContainText('2 things here', { timeout: 30_000 })
 
     const hook = <K extends keyof XrWorldHook>(name: K) => page.evaluate((key) =>
       (window as unknown as { __xrWorldTest: XrWorldHook }).__xrWorldTest[key](), name) as Promise<ReturnType<XrWorldHook[K]>>

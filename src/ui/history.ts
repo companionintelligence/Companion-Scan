@@ -7,13 +7,13 @@
  * edited, and be deleted.
  */
 import type { DetectionStore, StoredDetection } from '../scene/store'
+import type { BackStack, LayerHandle } from './fp/back-stack.ts'
 import { icon, iconLabel } from './icons'
 import { PREVIOUS_RUN_LABEL } from './previous-run'
 import { categoryColor } from './category-color.ts'
 import { buildDetectionEditForm } from './detection-edit-form.ts'
 import { DELETE_TAG_CONFIRM, detectionFactsLine, detectionSourceNote } from './detection-facts.ts'
 import { dragSheetToClose } from './sheet-drag.ts'
-import { backStack, type LayerHandle } from './fp/back-stack.ts'
 
 /** Delete's title on a read-only page (MAIN10-5). The delete is refused there, so the control says where to do it. */
 const READ_ONLY_DELETE_TITLE = 'The scan is open in another tab, so sessions can be deleted only from there.'
@@ -23,12 +23,15 @@ export class SessionHistory {
   /** A page's own button for the drawer, if it has one. The phone's camera has none: Home's saved-scan card opens it. */
   private trigger: HTMLButtonElement | null
   private body: HTMLElement
-  /** The open drawer on the page's back stack, so Back closes it as it closes the sheets. Null while it is shut. */
-  private layer: LayerHandle | null = null
+  private isOpen = false
   /** Tracks which session cards are expanded to show their detections */
   private expandedSessions = new Set<string>()
   /** Set on a read-only page by setReadOnly(). Delete is then disabled and does nothing (MAIN10-5). */
   private readOnly = false
+  /** The drawer's layer on the page's back stack while it is open, so Back (Android's included) closes it first. */
+  private layer: LayerHandle | null = null
+  /** The stack's depth when that layer was pushed: while it is still the depth, nothing has opened over the drawer. */
+  private layerDepth = 0
 
   /**
    * `onScanReset` empties the live scan (main.ts). It runs after deleting the
@@ -36,10 +39,14 @@ export class SessionHistory {
    * cannot carry geometry from a session that is no longer the one shown. It
    * gets the number of detections the scan being left had, read before the
    * store changed.
+   *
+   * Given the page's back stack (src/ui/fp/back-stack.ts), the open drawer is a
+   * layer on it, as a sheet is: Back closes the drawer before anything under it.
    */
   constructor(
     private readonly store: DetectionStore,
     private readonly onScanReset: (detectionCount: number) => void = () => {},
+    private readonly stack: BackStack | null = null,
   ) {
     this.drawer = document.getElementById('history-drawer')!
     this.trigger = document.getElementById('history-btn') as HTMLButtonElement | null
@@ -65,7 +72,7 @@ export class SessionHistory {
 
     // Close on Escape key
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') this.close()
+      if (e.key === 'Escape' && this.isOpen) this.close()
     })
   }
 
@@ -79,22 +86,36 @@ export class SessionHistory {
   }
 
   async open(): Promise<void> {
-    this.layer ??= backStack().push({
-      close: () => {
-        this.layer = null
-        this.drawer.classList.remove('open')
-      },
-    })
+    this.isOpen = true
     this.drawer.classList.add('open')
+    // One layer however often it opens: a second open only draws the list again.
+    if (this.stack && !this.layer?.open) {
+      this.layer = this.stack.push({ close: () => this._hide() })
+      this.layerDepth = this.stack.depth
+    }
     await this._render()
   }
 
+  /**
+   * Closes the drawer from its own controls or code. Its Back entry comes off the history too. While a layer opened
+   * over the drawer holds the top (the walk's Back guard, a sheet), the drawer only hides: taking its entry off would
+   * close that layer with it. companionBack (src/agents/scene-companion-back.ts) follows the same rule.
+   */
   close(): void {
-    this.layer?.dismiss()
+    this._hide()
+    const layer = this.layer
+    if (!layer?.open || this.stack?.depth !== this.layerDepth) return
+    this.layer = null
+    layer.dismiss()
+  }
+
+  private _hide(): void {
+    this.isOpen = false
+    this.drawer.classList.remove('open')
   }
 
   toggle(): void {
-    this.layer ? this.close() : this.open()
+    this.isOpen ? this.close() : this.open()
   }
 
   private async _render(): Promise<void> {

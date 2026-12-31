@@ -10,6 +10,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 /**
  * The ScanAR plugin's rules on Android that need no device: the tracking word a frame is sent with, what start()
@@ -179,6 +180,16 @@ public final class ScanARRules {
         CHECK_FAILED,
         /** This device cannot run ARCore. */
         UNSUPPORTED,
+    }
+
+    /**
+     * ARCore's availability, asked once more when the first answer is UNKNOWN. ARCore forgets an unknown answer once it
+     * has given it, so a second call tells a check that fails every time (the same answer at once, #961) from one that
+     * failed this time and now answers, or is CHECKING again.
+     */
+    public static ArCoreApk.Availability availability(Supplier<ArCoreApk.Availability> check) {
+        ArCoreApk.Availability first = check.get();
+        return installStep(first) == InstallStep.CHECK_FAILED ? check.get() : first;
     }
 
     /** The step for an ARCore availability. Every state that is not named is one ARCore is still working out. */

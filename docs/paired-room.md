@@ -7,7 +7,8 @@ Sign in to the **same account and server** on both devices. On the phone, open
 processing. Make sure both devices can see the same two floor spots. Use a
 distinctive corner for A and another spot about two metres away for B.
 
-1. On the phone choose **Start or join a room → Start room**. Select the
+1. On the phone open **More ways to scan** beside **Scan a room**, then choose
+   **Start or join a room → Start room**. Select the
    Place and room, or give the walk a short name. Choose **Get room code**.
 2. In Quest Settings choose **Join room**. Enter the eight digits before the
    ten-minute timer ends. Check the destination. One code selects one walk.

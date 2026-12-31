@@ -87,6 +87,44 @@ in `tests/unit/server/keyframe_routes.test.ts`.
 - **Deletes** it with its session: deleting the scan, `DELETE /sessions/:id`, and the keyframe retention purge all
   remove the whole session folder. A room's depth is as private as its photos.
 
+## Recovering a lost frame reply
+
+Set `SCAN_CAPTURE_FRAME_RECEIPTS=1` on the Scan server and restart it.
+The [recording path](../../server/wp-a-keyframes.ts) then stores a server-computed
+SHA-256 digest for every new JPEG, including uploads without depth. Unset
+the flag and restart to disable lookup and restore the default log format
+for future uploads. The [restart and retry test](../../tests/unit/server/capture_rooms.test.ts)
+exercises this contract with a signed-in owner.
+
+1. Keep the original server, account, session ID, upload index and JPEG
+   bytes. Check `captureProtocol.frameReceipt === 1` in `GET /api/scan/v1`.
+2. As that owner, request `GET /capture/receipts/:id?frameIndex=3`, replacing
+   3 with the original index. A successful [receipt](../../server/capture_receipts.ts)
+   includes `acceptedFrame` with `index`, `imageSha256`, `epoch` and
+   `arRunSha256`. Compare the digest to the exact uploaded JPEG. Compare
+   the epoch and the SHA-256 of the UTF-8 AR run ID to the original frame.
+   Unknown tracking values are null. Keep any unknown or mismatched segment
+   unresolved. The receipt confirms stored bytes only. Depth, pose quality
+   and measurements require their own checks.
+3. A retry at the same index can replace the image and epoch. Lookup reports
+   the current accepted frame. A different account, absent frame, duplicate
+   log entry, missing digest or changed file yields 404. An unavailable
+   receipt leaves delivery uncertain. Never infer acceptance from the count.
+   A verified room finalization closes the track to late replacements.
+
+The [web and hybrid retry queue](../../src/capture/held-frames.ts) checks
+[receipts](../../src/capture/frame-receipt.ts) for a signed-in JPEG upload
+whose reply was lost. Only an enabled server signals `frameReceipt: 1` in
+the signed-in `POST /sessions` response. Without this signal the queue
+stores no owner digest and retries directly without extra requests.
+For an enabled walk it stores a session-specific digest of the owner
+identifier and verifies the current account before sending a session ID.
+A match updates the delivered count only. It never adds live guidance or
+confirms depth. A changed account, consent, server or conflicting receipt
+stops recovery. With the feature disabled, or a missing frame in an
+owner-verified walk, the queue retries the upload. Frames with depth use
+the existing upload path. The queue retains its original app-run lifetime.
+
 ## What comes next
 
 1. **The Quest app** sends `depth` and `meta.depth` with each keyframe (companion-unity).

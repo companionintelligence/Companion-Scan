@@ -35,6 +35,7 @@ import * as fs from 'node:fs/promises'
 import { assert, assertEquals, assertFalse } from './assert.ts'
 import { companionSession, defaultWorldTokens, type Reply, type RequestOptions, type RunningServer, SIGN_IN_ON, startServer, TEST_EMAIL, waitForJob, worldTokens } from './server_core_harness.ts'
 import { MAX_CHECKED_METADATA_CHARS } from '../../../server/world/patch_validate.ts'
+import { glbOfLength } from './glb_header_bytes.ts'
 
 /** The second allowlisted account: an editor, not the server's owner. */
 const OTHER = 'other@example.com'
@@ -76,7 +77,7 @@ const MEASURED = { knownDistances: [{ from: 'station-0', to: 'station-1', metres
 /** POST /upload-scan of a small model with `metadata` as its sidecar, as `bearer` (or with no session). */
 function uploadScan(server: RunningServer, metadata: Record<string, unknown> | string, bearer?: string): Promise<Reply> {
   const form = new FormData()
-  form.append('file', new Blob([new Uint8Array(600)], { type: 'model/gltf-binary' }), 'room.glb')
+  form.append('file', new Blob([glbOfLength(600)], { type: 'model/gltf-binary' }), 'room.glb')
   form.append('metadata', typeof metadata === 'string' ? metadata : JSON.stringify(metadata))
   return server.request('POST', '/upload-scan', { body: form, ...(bearer ? { bearer } : {}) })
 }

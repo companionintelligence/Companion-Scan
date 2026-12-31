@@ -119,6 +119,10 @@ export function registerCaptureDiscovery(app: Hono, signed: boolean, mcp: boolea
     },
   })
   const id = { name: 'id', in: 'path', required: true, schema: text }
+  const receiptParams = captureProtocol.frameReceipt ? [id, {
+    name: 'frameIndex', in: 'query', required: false, schema: { type: 'integer', minimum: 0 },
+    description: 'Return acceptedFrame with the stored image digest, index, epoch and AR run digest. Unknown tracking values are null. Unverified frames return 404.',
+  }] : [id]
   const read = (operationId: string, list = false) => ({
     operationId,
     security: session,
@@ -186,7 +190,7 @@ export function registerCaptureDiscovery(app: Hono, signed: boolean, mcp: boolea
               '/capture/rooms': { post: room(true) },
               '/capture/rooms/join': { post: room(false) },
               '/capture/receipts': { get: read('recentWalks', true) },
-              '/capture/receipts/{id}': { get: { ...read('walkReceipt'), parameters: [id] } },
+              '/capture/receipts/{id}': { get: { ...read('walkReceipt'), parameters: receiptParams } },
               '/capture/receipts/{id}/retry': {
                 post: {
                   operationId: 'retryStage',

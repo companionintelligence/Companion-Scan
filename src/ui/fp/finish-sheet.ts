@@ -11,6 +11,7 @@ import type { MissingSweep } from '../../capture/room-sweep.ts'
 import type { CaptureGuidanceCode } from '../../shared/capture-guidance.ts'
 import { backStack, type BackStack } from './back-stack.ts'
 import { fpButton, setButtonUnavailable } from './button.ts'
+import { namingDevice } from './device-word.ts'
 import { h, iconEl } from './dom.ts'
 import { openSheet, type SheetHandle } from './sheet.ts'
 import {
@@ -503,7 +504,7 @@ function handle(
         case 'offline':
         case 'kept-model': {
           const partial = ending.kind === 'kept-model' && ending.partialRoom
-          title.textContent = partial ? 'Partial scan saved on this phone' : headset ? 'Saved on this headset' : FINISH_COPY.savedOnPhone
+          title.textContent = namingDevice(partial ? 'Partial scan saved on this phone' : headset ? 'Saved on this headset' : FINISH_COPY.savedOnPhone)
           show(note(doc, ending.kind === 'offline'
             ? ending.hold ?? goesLater(ending.server, ending.signIn)
             : partial ? 'The room shape is incomplete. Find this partial scan on Home.'
@@ -520,11 +521,11 @@ function handle(
           dialog.classList.add('is-refused')
           const kept = headset ? (ending.tooBig ? 'This scan is too large to send. ' : '') + 'A copy is kept on this headset.'
             : ending.tooBig ? tooBigLine(ending.server) : FINISH_COPY.keptLine
-          const parts: HTMLElement[] = [note(doc, kept, 'fp-finish-state-line')]
+          const parts: HTMLElement[] = [note(doc, namingDevice(kept), 'fp-finish-state-line')]
           const details = ending.details
           const buttons: HTMLElement[] = []
           if (ending.tryAgain && !ending.tooBig) buttons.push(fpButton(doc, { label: FINISH_COPY.tryAgain, kind: 'primary', block: true, onClick: ending.tryAgain }))
-          buttons.push(fpButton(doc, { label: headset ? 'Scans on this headset' : FINISH_COPY.scansOnPhone, kind: ending.tooBig ? 'primary' : 'secondary', block: true, onClick: ending.scans }))
+          buttons.push(fpButton(doc, { label: headset ? 'Scans on this headset' : namingDevice(FINISH_COPY.scansOnPhone), kind: ending.tooBig ? 'primary' : 'secondary', block: true, onClick: ending.scans }))
           if (details) {
             const more = h(doc, 'p', 'fp-sheet-note fp-finish-details', {}, [details])
             more.hidden = true
