@@ -640,6 +640,7 @@ internal object PanelStatus {
             State.ACTIVE -> when {
                 u.storageBlocked -> Status("Photo not saved. Check storage.", Tone.BAD)
                 u.holdingPhotos -> Status("On headset · retry after Stop", Tone.BUSY)
+                u.scanFull -> Status("Scan full · Stop to save it", Tone.BUSY)
                 else -> Status("Sending frames", Tone.OK)
             }
             State.FINALIZING -> Status("Waiting for server confirmation", Tone.BUSY)

@@ -24,6 +24,9 @@ import java.util.concurrent.TimeUnit
  *   408 and 429 are retried like a 5xx (ScanServerClient.classify says why);
  * - a 413 skips that frame and the capture goes on. Only a session over its byte budget, which a 413 whose `maxBytes`
  *   the frame is well under says, or [TOO_LARGE_IN_A_ROW] 413s in a row, stop the offers; the session is still finalized;
+ * - a walk that is also kept on the headset (below) is saved without the frames the server refused for good (TOO_LARGE,
+ *   REJECTED), if it has at least one other. If it has none, they stay here. [TOO_LARGE_IN_A_ROW] such refusals in a row
+ *   while walking hold the rest for Retry save, which tries every frame once more and leaves out what is refused again;
  * - a frame belongs to the capture it was taken in and is never sent to a later one;
  * - [withdraw] ends a capture at once, sent or not: its queued frames are dropped, it is not finalized, a frame or a
  *   finalize on its way is cancelled and not tried again, and the session it opened is handed to [onWithdrawn] to be
@@ -84,6 +87,8 @@ class KeyframeUploader(
         val holdingPhotos: Boolean = false,
         val storageBlocked: Boolean = false,
         val cleanupFailed: Boolean = false,
+        /** The scan is at the server's size limit: no more photos are taken or sent. Stop saves what the server has. */
+        val scanFull: Boolean = false,
     )
 
     /** What [withdraw] found to delete. */
@@ -154,7 +159,11 @@ class KeyframeUploader(
     private var roomResult: RoomResult? = null
     private var frameEpoch: Int? = null
     private var sessionFull = false
+    /** The server said the session is over its budget. [sessionFull] alone can also be a full disk on the headset. */
+    private var serverFull = false
     private var tooLargeInARow = 0
+    /** The journal's frames after the last confirmed one that the server refused for good. */
+    private val refused = ArrayList<Int>()
     private var pausedUntilMs = 0L
     private var drainDeadlineMs = Long.MAX_VALUE
     private var drainDeadlineNs = 0L
@@ -331,7 +340,9 @@ class KeyframeUploader(
         signInRequired = false
         finalized = false
         sessionFull = false
+        serverFull = false
         tooLargeInARow = 0
+        refused.clear()
         pausedUntilMs = 0
         drainDeadlineMs = Long.MAX_VALUE
     }
@@ -450,7 +461,7 @@ class KeyframeUploader(
         Status(
             state, sessionId, sent, maxOf(queuedFrames, journal?.pending ?: 0), skipped, failed, lastError, signInRequired, finalized, withdrawnOpening.isNotEmpty(),
             client?.baseUrl, roomResult, state == State.FAILED && journal != null && writing == 0,
-            journal != null && held, storageBlocked, cleanupFailed,
+            journal != null && held, storageBlocked, cleanupFailed, serverFull,
         )
     }
 
@@ -643,11 +654,17 @@ class KeyframeUploader(
         val result = withRetries(job.generation) { watcher -> target.postKeyframe(id, job.index, jpeg, meta, watcher) }
         synchronized(lock) {
             if (job.generation != generation) return
-            if (result !is CallResult.Ok && journal != null) held = true
+            if (journal != null && result !is CallResult.Ok) {
+                if (result is CallResult.Fail && (result.kind == FailKind.TOO_LARGE || result.kind == FailKind.REJECTED)) {
+                    refused += job.index
+                    if (!recovering && refused.size >= TOO_LARGE_IN_A_ROW) held = true
+                } else held = true
+            }
             if (!(result is CallResult.Fail && result.kind == FailKind.TOO_LARGE)) tooLargeInARow = 0
             when (result) {
                 is CallResult.Ok -> {
-                    journal?.confirm(job.index, frameEpoch!!)
+                    journal?.confirm(job.index, frameEpoch!!, refused)
+                    refused.clear()
                     sent++
                 }
                 is CallResult.Retry -> {
@@ -667,7 +684,8 @@ class KeyframeUploader(
                         FailKind.TOO_LARGE -> {
                             tooLargeInARow++
                             // This frame is skipped. Only a full session stops the offers: nothing later would fit it.
-                            if (sessionOverBudget(jpeg, meta, result.maxBytes) || tooLargeInARow >= TOO_LARGE_IN_A_ROW) sessionFull = true
+                            if (sessionOverBudget(jpeg, meta, result.maxBytes)) serverFull = true
+                            if (serverFull || (journal == null && tooLargeInARow >= TOO_LARGE_IN_A_ROW)) sessionFull = true
                         }
                         FailKind.REJECTED, FailKind.BAD_RESPONSE -> Unit
                     }
@@ -696,6 +714,9 @@ class KeyframeUploader(
             sent = saved.sent
             frameEpoch = saved.epoch
             queuedFrames = indices.size
+            failed = saved.refused
+            refused.clear()
+            serverFull = false
             if (sent == 0 && indices.isEmpty()) {
                 failLocked("No recoverable frames. Withdraw to clear this scan.", false)
                 return
@@ -722,6 +743,11 @@ class KeyframeUploader(
         val epoch: Int?
         val (id, target, confirmed) = synchronized(lock) {
             if (job.generation != generation) return
+            // Photos the server will not take do not block the save of those it has.
+            if (state == State.FINALIZING && restRefused()) {
+                epoch = frameEpoch
+                return@synchronized Triple(sessionId!!, client!!, sent)
+            }
             // An empty, failed open has no recoverable photos. It must not block the next walk.
             if (journal != null && sent == 0 && journal!!.pending == 0 && (sessionId == null || state == State.FAILED)) {
                 journal!!.retire()
@@ -770,6 +796,14 @@ class KeyframeUploader(
                 }
             }
         }
+    }
+
+    /** True when the server has part of a walk and will not take what is left of it here. Guarded by lock. */
+    private fun restRefused(): Boolean {
+        val saved = journal ?: return false
+        if (sent == 0 || held || writing != 0) return false
+        val left = saved.indices().size
+        return left > 0 && (serverFull || left == refused.size)
     }
 
     /** Guarded by lock. */

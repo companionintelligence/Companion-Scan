@@ -17,7 +17,9 @@ import com.companionintelligence.scan.quest.scene.RoomPlane
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -485,6 +487,226 @@ class PendingWalkTest {
             waitFor(u) { it.finalized }
             assertEquals("/sessions/sess-2/finalize", request().path)
             assertEquals(3, https.server.requestCount)
+        }
+    }
+
+    private fun metaOf(index: Int) = """{"index":$index,"epoch":7}"""
+    private fun taken(index: Int) = respond(200, """{"ok":true,"index":$index}""")
+    private fun tooLarge() = respond(413, """{"error":"keyframe exceeds 1000 bytes","maxBytes":1000}""")
+    private fun settled(u: KeyframeUploader) = waitFor(u) { it.finalized || it.state == KeyframeUploader.State.FAILED }
+
+    @Test fun aPhotoTheServerRefusesForGoodIsLeftOutAndTheWalkIsSaved() {
+        respond(201, """{"sessionId":"sess-1"}""")
+        tooLarge()
+        taken(1)
+        respond(400, """{"error":"Empty image field"}""")
+        https.server.enqueue(https.finalized("sess-1", 1))
+        uploader().use { u ->
+            assertTrue(ScanStarts(consent, u).start(server, owner.account) is ScanStarts.Start.Started)
+            repeat(3) { assertTrue(u.offer(jpeg) { index -> metaOf(index) }) }
+            u.finish()
+            val saved = settled(u)
+            assertTrue("${saved.lastError}", saved.finalized)
+            assertEquals(1, saved.sent)
+            assertEquals(2, saved.failed)
+            assertEquals(0, saved.queued)
+            val panel = PanelStatus.snapshot(PanelFixtures.ready().copy(upload = saved))
+            assertTrue(panel.upload.value, panel.upload.value.contains("2 frames missing"))
+            assertTrue(temp.root.listFiles()!!.isEmpty())
+        }
+    }
+
+    @Test fun retrySaveTriesEveryPhotoOnceMoreAndLeavesOutThoseRefusedAgain() {
+        journal().apply {
+            opened("sess-1")
+            repeat(6) { put(it, jpeg, metaOf(it)) }
+            release()
+        }
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            restore(starts)
+            tooLarge()
+            taken(1)
+            repeat(4) { respond(413, "<html>413 Request Entity Too Large</html>") }
+            https.server.enqueue(https.finalized("sess-1", 1))
+            assertTrue(starts.retrySave(owner))
+            val saved = settled(u)
+            assertTrue("${saved.lastError}", saved.finalized)
+            assertEquals(1, saved.sent)
+            assertEquals(5, saved.failed)
+            assertEquals(7, https.server.requestCount)
+            assertTrue(temp.root.listFiles()!!.isEmpty())
+        }
+    }
+
+    @Test fun aServerWithNoRoomForMoreSavesWhatItHas() {
+        journal().apply {
+            opened("sess-1")
+            repeat(4) { put(it, jpeg, metaOf(it)) }
+            release()
+        }
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            restore(starts)
+            taken(0)
+            respond(413, """{"error":"session keyframes would exceed 2147483648 bytes","maxBytes":2147483648}""")
+            https.server.enqueue(https.finalized("sess-1", 1))
+            assertTrue(starts.retrySave(owner))
+            val saved = settled(u)
+            assertTrue("${saved.lastError}", saved.finalized)
+            assertEquals(1, saved.sent)
+            assertEquals(3, saved.failed)
+            assertEquals("the photos after it are not sent", 3, https.server.requestCount)
+            assertTrue(temp.root.listFiles()!!.isEmpty())
+        }
+    }
+
+    @Test fun aPhotoLeftOutBeforeARestartStillCountsAsMissing() {
+        respond(201, """{"sessionId":"sess-1"}""")
+        taken(0)
+        tooLarge()
+        taken(2)
+        respond(503, "{}")
+        uploader().use { u ->
+            assertTrue(ScanStarts(consent, u).start(server, owner.account) is ScanStarts.Start.Started)
+            repeat(4) { assertTrue(u.offer(jpeg) { index -> metaOf(index) }) }
+            u.finish()
+            assertEquals("only the photo of the outage waits", 1, settled(u).queued)
+        }
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            restore(starts)
+            taken(3)
+            https.server.enqueue(https.finalized("sess-1", 3))
+            assertTrue(starts.retrySave(owner))
+            val saved = settled(u)
+            assertTrue("${saved.lastError}", saved.finalized)
+            assertEquals(3, saved.sent)
+            assertEquals(1, saved.failed)
+        }
+    }
+
+    @Test fun aWalkOfWhichTheServerTookNothingStaysOnTheHeadsetUntilItCanBeSaved() {
+        val refuse = java.util.concurrent.atomic.AtomicBoolean(true)
+        https.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val index = Regex("\"index\":(\\d+)").find(request.body.readUtf8())?.groupValues?.get(1)
+                return when {
+                    request.path == "/sessions" -> MockResponse().setResponseCode(201).setBody("""{"sessionId":"sess-1"}""")
+                    index == null -> https.finalized("sess-1", 5)
+                    refuse.get() -> MockResponse().setResponseCode(413).setBody("<html>413 Request Entity Too Large</html>")
+                    else -> MockResponse().setBody("""{"ok":true,"index":$index}""")
+                }
+            }
+        }
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            assertTrue(starts.start(server, owner.account) is ScanStarts.Start.Started)
+            repeat(4) { assertTrue(u.offer(jpeg) { index -> metaOf(index) }) }
+            waitFor(u) { it.holdingPhotos }
+            assertTrue("the walk goes on", u.offer(jpeg) { index -> metaOf(index) })
+            u.finish()
+            repeat(2) {
+                val held = settled(u)
+                assertTrue(held.canRetrySave && !held.finalized)
+                assertEquals(5, held.queued)
+                if (it == 1) refuse.set(false)
+                assertTrue(starts.retrySave(owner))
+            }
+            val saved = settled(u)
+            assertTrue("${saved.lastError}", saved.finalized)
+            assertEquals(5, saved.sent)
+            assertEquals(0, saved.failed)
+            assertTrue(temp.root.listFiles()!!.isEmpty())
+        }
+    }
+
+    @Test fun aFullScanIsSaidWhileWalkingAndStopSavesWhatTheServerHas() {
+        respond(201, """{"sessionId":"sess-1"}""")
+        taken(0)
+        respond(413, """{"error":"session keyframes would exceed 2147483648 bytes","maxBytes":2147483648}""")
+        https.server.enqueue(https.finalized("sess-1", 1))
+        uploader().use { u ->
+            assertTrue(ScanStarts(consent, u).start(server, owner.account) is ScanStarts.Start.Started)
+            repeat(2) { assertTrue(u.offer(jpeg) { index -> metaOf(index) }) }
+            val full = waitFor(u) { it.failed == 1 }
+            assertFalse("no more photos are taken", u.hasRoom())
+            assertEquals("Scan full · Stop to save it", PanelStatus.snapshot(PanelFixtures.ready().copy(upload = full)).upload.value)
+            u.finish()
+            val saved = settled(u)
+            assertTrue("${saved.lastError}", saved.finalized)
+            assertEquals(1, saved.sent)
+        }
+    }
+
+    @Test fun aSaveWhoseAnswerWasLostIsFinishedByRetrySaveAndStillCountsWhatIsMissing() {
+        respond(201, """{"sessionId":"sess-1"}""")
+        taken(0)
+        tooLarge()
+        taken(2)
+        tooLarge()
+        // The server saved the room, but a proxy in front of it gave up waiting.
+        respond(504, "{}")
+        uploader().use { u ->
+            assertTrue(ScanStarts(consent, u).start(server, owner.account) is ScanStarts.Start.Started)
+            repeat(4) { assertTrue(u.offer(jpeg) { index -> metaOf(index) }) }
+            u.finish()
+            val lost = settled(u)
+            assertTrue("${lost.state}", lost.canRetrySave && !lost.finalized)
+            assertEquals(1, lost.queued)
+        }
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            restore(starts)
+            // The server had saved the room, so it takes no photo of this scan any more.
+            respond(409, """{"error":"room-finalized"}""")
+            https.server.enqueue(https.finalized("sess-1", 2))
+            assertTrue(starts.retrySave(owner))
+            val saved = settled(u)
+            assertTrue("${saved.lastError}", saved.finalized)
+            assertEquals(2, saved.sent)
+            assertEquals(2, saved.failed)
+            assertTrue(temp.root.listFiles()!!.isEmpty())
+        }
+    }
+
+    @Test fun anOutageAfterARefusedPhotoKeepsEveryPhotoTheServerLacks() {
+        respond(201, """{"sessionId":"sess-1"}""")
+        taken(0)
+        tooLarge()
+        respond(503, "{}")
+        uploader().use { u ->
+            assertTrue(ScanStarts(consent, u).start(server, owner.account) is ScanStarts.Start.Started)
+            repeat(4) { assertTrue(u.offer(jpeg) { index -> metaOf(index) }) }
+            u.finish()
+            val held = settled(u)
+            assertTrue(held.canRetrySave && !held.finalized)
+            assertEquals("the refused one, the one of the outage and the one after it", 3, held.queued)
+            assertEquals("no save was asked for", 4, https.server.requestCount)
+        }
+    }
+
+    @Test fun anAppKilledBetweenTheCheckpointAndTheDeleteCountsEachPhotoOnce() {
+        journal().apply {
+            opened("sess-1")
+            repeat(3) { put(it, jpeg, metaOf(it)) }
+            val left = temp.root.walk().filter { it.name == "0.frame" || it.name == "1.frame" }.associateWith { it.readBytes() }
+            assertEquals(2, left.size)
+            confirm(2, 7, listOf(0, 1))
+            left.forEach { (file, bytes) -> file.writeBytes(bytes) }
+            release()
+        }
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            restore(starts)
+            https.server.enqueue(https.finalized("sess-1", 1))
+            assertTrue(starts.retrySave(owner))
+            val saved = settled(u)
+            assertTrue("${saved.lastError}", saved.finalized)
+            assertEquals(1, saved.sent)
+            assertEquals(2, saved.failed)
+            assertEquals("no photo is sent again", 1, https.server.requestCount)
+            assertTrue(temp.root.listFiles()!!.isEmpty())
         }
     }
 

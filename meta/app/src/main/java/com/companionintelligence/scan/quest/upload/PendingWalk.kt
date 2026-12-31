@@ -32,6 +32,7 @@ internal fun SentAs.localKey(): String {
  * Sync each JPEG + metadata as one record before accepting it. A confirmed index and count
  * move together before removing the JPEG. An interrupted acknowledgement therefore replays
  * the same (session, index) or skips an already confirmed file. Never keep an HTTP request.
+ * A photo the server refuses for good stays until a later one is confirmed. Only its count is kept then.
  *
  * The camera processing thread writes frames. Only the upload worker advances the checkpoint.
  * No later index may be acknowledged past a held one. The camera can keep working offline up to
@@ -49,6 +50,7 @@ internal class PendingWalk private constructor(private val dir: File, private va
     val session get() = data["session"]?.jsonPrimitive?.content
     val sent get() = data["sent"]?.jsonPrimitive?.int ?: 0
     val epoch get() = data["epoch"]?.jsonPrimitive?.int
+    val refused get() = data["refused"]?.jsonPrimitive?.int ?: 0
     private val through get() = data["through"]?.jsonPrimitive?.int ?: -1
     val initialPlan get() = data.getValue("plan") as JsonObject
 
@@ -107,18 +109,22 @@ internal class PendingWalk private constructor(private val dir: File, private va
         pending++
     }
 
-    @Synchronized fun confirm(index: Int, frameEpoch: Int) {
+    /** [passed] are the photos before [index], still here, that the server refused for good. */
+    @Synchronized fun confirm(index: Int, frameEpoch: Int, passed: List<Int> = emptyList()) {
         require(index > through)
         checkpoint(buildJsonObject {
             data.forEach { (k, v) -> put(k, v) }
             put("sent", sent + 1)
             put("through", index)
             put("epoch", frameEpoch)
+            put("refused", refused + passed.size)
         })
-        val file = File(dir, "$index.frame")
-        val bytes = file.length()
-        if (file.delete()) pendingBytes -= bytes
-        pending--
+        for (done in passed + index) {
+            val file = File(dir, "$done.frame")
+            val bytes = file.length()
+            if (file.delete()) pendingBytes -= bytes
+            pending--
+        }
     }
 
     @Synchronized fun indices(): List<Int> {
