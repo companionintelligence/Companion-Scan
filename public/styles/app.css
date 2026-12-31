@@ -5424,6 +5424,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
   border-color: var(--wrist-rule);
 }
 .page-viewer #bar-place > .editor-symbol { flex: none; color: var(--wrist-accent); }
+.page-viewer #shell-scan-link { flex: none; min-height: 44px; padding: 0 10px 0 4px; }
 .page-viewer #place-menu { position: relative; min-width: 0; margin-right: auto; }
 .page-viewer #top-toolbar summary, .page-viewer #show-menu > summary { list-style: none; cursor: pointer; }
 .page-viewer #top-toolbar summary::-webkit-details-marker, .page-viewer #show-menu > summary::-webkit-details-marker { display: none; }
@@ -6112,6 +6113,8 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
 /* ---- a narrow window: the rail, Help and Account behind More and the tools with their words under them */
 @media (max-width: 1099px) {
   .page-viewer #bar-place { width: auto; max-width: 320px; }
+  /* Scan, in the apps, is wider than the logo it stands in for. */
+  .page-viewer #bar-place:has(> #shell-scan-link) { max-width: 340px; }
   .page-viewer #rest-menu { display: block; }
   .page-viewer :is(#help-menu, #account-menu) > summary { position: absolute; visibility: hidden; }
   .page-viewer :is(#help-menu, #account-menu) .ed-menu { right: -100px; }
@@ -6124,6 +6127,8 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   /* min-width: 0, or a long name is as wide as it runs and pushes Find, More and Share off the screen instead of ending in "..." */
   .page-viewer #bar-place { flex: 1 1 auto; min-width: 0; max-width: none; padding: 0 0 0 8px; }
   .page-viewer #bar-place > .editor-symbol { display: none; }
+  /* The apps' way back to scanning is its arrow alone here, so the place's name has the room, and it takes the edge. */
+  .page-viewer #bar-place:has(> #shell-scan-link) { gap: 0; max-width: none; padding-left: 0; }
   /* Find is an icon beside More and Share, so the place's name has the row. Used, it takes the whole bar with Cancel beside
      it, and keeps it while words are in it, because the view stays marked until they're emptied (find-box.ts). */
   .page-viewer #find-box { flex: none; min-width: 0; margin-left: 0; }
@@ -6170,6 +6175,11 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   .page-viewer .geo-placement-map { flex: 0 0 42%; min-height: 160px; }
   .page-viewer .geo-placement-form { flex: 1; width: auto; min-height: 0; border: 0; border-top: 1px solid var(--ed-line); }
 }
+/* The narrowest phones: the place's name instead of the arrow beside it, which says no more than the name does. */
+@media (max-width: 374px) {
+  .page-viewer #shell-scan-link ~ #place-menu .toolbar-project svg { display: none; }
+}
+
 @media (max-height: 500px) {
   .page-viewer #main-area:has(> :is(#sidebar, #details-drawer):not(.collapsed)) #viewport:has(#banner-slot > :not([hidden])) #tool-dock { display: none; }
   .page-viewer #coord-readout { display: none; }
