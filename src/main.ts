@@ -1673,7 +1673,7 @@ async function main() {
   // The history drawer needs only the store, so it is wired before the WebGPU probe
   // below. After it, the history button did nothing for up to 2 s where
   // requestAdapter() never answers (WebKit, so Safari): a tap there was lost.
-  const history = new SessionHistory(store, resetScanner)
+  const history = new SessionHistory(store, resetScanner, backStack())
   if (readOnlyScanner) history.setReadOnly()
   history.mount()
   globalThis.addEventListener(PLACE_ACCESS_ENDED, () => {

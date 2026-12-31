@@ -152,5 +152,5 @@ test('source shape: MAIN10-5: main sets the erase controls read-only only on a r
   const history = read('src/ui/history.ts')
   assert.match(history, /setReadOnly\(\): void \{\n\s+this\.readOnly = true\n\s+\}/)
   assert.ok(main.indexOf('panel.mount()') < main.indexOf('if (readOnlyScanner) panel.setReadOnly()'), 'after the panel is mounted, which builds Clear')
-  assert.match(main, /const history = new SessionHistory\(store, resetScanner\)\n  if \(readOnlyScanner\) history\.setReadOnly\(\)\n  history\.mount\(\)/)
+  assert.match(main, /const history = new SessionHistory\(store, resetScanner, backStack\(\)\)\n  if \(readOnlyScanner\) history\.setReadOnly\(\)\n  history\.mount\(\)/)
 })
