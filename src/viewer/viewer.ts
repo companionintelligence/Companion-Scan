@@ -347,9 +347,12 @@ registerPWA()
 // from here too, so that a sign-in made in the editor sends them (src/capture/held-frames.ts).
 void forgetFramesFromBeforeLaunch().then(sayFramesFromBeforeLaunch)
 mountKeptFrames()
-// Inside a native shell: the Scan server entry in the Account menu and a prompt when none is set. A splat made on
+// Inside a native shell: the way back to scanning, the Scan server entry in the Account menu and a prompt when none is set. A splat made on
 // the phone is shown without a server (./solved-splat.ts).
-mountShellMenu(document, { askForServer: solvedSplatIdFrom(location.search) === null })
+mountShellMenu(document, {
+  askForServer: solvedSplatIdFrom(location.search) === null,
+  scanAgain: { href: scannerHref, mayLeave: () => leavesUnsaved('Go back to scanning anyway?') },
+})
 installDownloadLinks(document, say)
 // Whether sign-in is off is known only once whoami answers, which can be after the share route has answered. Publish to
 // Memory says it again then.
@@ -2387,8 +2390,13 @@ async function listPlacesAfter(gen: number): Promise<void> {
   renderPlaceMenu()
 }
 
+/** The scanner, on the Place that is open here. */
+function scannerHref(): string {
+  return activeProjectId ? `/?project=${encodeURIComponent(activeProjectId)}` : '/'
+}
+
 function openScanner(): void {
-  location.assign(activeProjectId ? `/?project=${encodeURIComponent(activeProjectId)}` : '/')
+  location.assign(scannerHref())
 }
 
 /** True while no Place is open because the one asked for could not be read: the left panel then lists nothing. */
@@ -2516,12 +2524,12 @@ function sayDroppedOnReload(unsaved: number): void {
   if (dropped > 0) say({ message: droppedOnReload(dropped, editSaves.inFlight), kind: 'err' })
 }
 
-/** The question a switch of places asks first: it drops the edits that have not reached the server, a move not saved too. */
-function leavesUnsaved(): boolean {
+/** The question a switch of places asks first, and the way back to scanning: it drops the edits that have not reached the server, a move not saved too. */
+function leavesUnsaved(question = 'Switch Places anyway?'): boolean {
   // A field saves itself when it is left, so what is being typed is counted too (Back leaves no field first).
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   const unsaved = unsavedChangeCount()
-  return unsaved === 0 || window.confirm(`${unsaved} ${unsaved === 1 ? 'change is' : 'changes are'} not saved. Switch Places anyway?`)
+  return unsaved === 0 || window.confirm(`${unsaved} ${unsaved === 1 ? 'change is' : 'changes are'} not saved. ${question}`)
 }
 
 function selectActiveProject(projectId: string): void {
