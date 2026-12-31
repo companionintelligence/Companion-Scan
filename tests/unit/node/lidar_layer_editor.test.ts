@@ -249,7 +249,7 @@ test('viewer.ts asks the rule in both places it sorts Points, and nowhere decide
 })
 
 test('viewer.ts draws Depth where it draws the point cloud and Show has its switch only where a scan has it', () => {
-  assert.match(viewer, /\(\(type !== 'points' && type !== 'depth'\) \|\| \(dots && !splatInstead\)\)/)
+  assert.match(viewer, /\(\(type !== 'points' && type !== 'depth'\) \|\| !splatInstead\)\s*&& \(type !== 'points' \|\| dots\)/, 'LiDAR switched on is drawn over the outlines too')
   assert.match(viewer, /lidar: \['depth'\], person: \['splat4d'\],/)
   const switches = MORE_SWITCHES.filter(({ rare }) => rare)
   assert.deepEqual(switches.map(({ key, layers }) => [key, layers]), [['lidar', ['depth']], ['person', ['splat4d']]])
@@ -267,7 +267,7 @@ test('the LiDAR points are drawn while they are all there is, and a person\'s ow
   assert.match(viewer, /showDepthAlone\(\)\s*applyLayerVisibility\(\)/, 'asked as each scan loads')
   assert.match(viewer, /if \(!DESK_ON \|\| depthChosen\) return/)
   assert.match(viewer, /if \(key === 'lidar'\) depthChosen = true/)
-  assert.match(viewer, /shapesBefore = false\s*depthChosen = false/, 'and another place starts afresh')
+  assert.match(viewer, /shapesChosen = null\s*depthChosen = false/, 'and another place starts afresh')
 })
 
 test('viewer.ts takes each Depth node out of the rays as it files it, and the XR world viewer hides the layer before it adds a scan', () => {

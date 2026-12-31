@@ -1,12 +1,12 @@
 /**
- * The map plane in the two editors (G26): the View toggle and the panel of the desktop editor's 3D view (viewer.html, from
- * src/viewer/viewer.ts), and the switch of the headset editor (xr-world.html, from src/viewer/xr-world.ts).
+ * The map plane in the two editors (G26): the panel of the desktop editor's 3D view (viewer.html, from src/viewer/viewer.ts),
+ * whose switch is Street map in Show (./show-menu.ts), and the switch of the headset editor (xr-world.html, from src/viewer/xr-world.ts).
  *
  * The hub files only hand over what they own and call `frame()` before each draw; everything else is here, and every
  * decision is src/viewer/map-plane-model.ts's (tests/unit/node/wp-geo-map-plane.test.ts):
  *
- *  - The toggle is on by default in a Place whose georeference places the map, off by default where only a phone's fix does,
- *    and disabled where nothing does; its tooltip says which (`mapPlaneToggle`). Nothing is asked of the Scan server or of a
+ *  - It is on by default in a Place whose georeference places the map and disabled where nothing does. Where only a phone's
+ *    fix places it, the desktop editor has it on and says it is rough, and the headset off (`mapPlaneToggle`). Nothing is asked of the Scan server or of a
  *    tile host until the plane is shown.
  *  - The basemap is the 2D maps' (`PlaneBasemap`): the Scan server's setting, the device's own answer about a third-party host,
  *    and a check of two tiles. Its words and buttons are in the panel, and while tiles are drawn their credit is too, as links;
@@ -42,11 +42,15 @@ import {
   planeOpacity,
   pressStarted,
   XR_MAP_BUTTON,
+  ROUGH_MAP,
   type MapPlaneSetupResult,
   type MapPlaneToggle,
   type PlaneBasemapDeps,
   type PlaneTiles,
 } from './map-plane-model.ts'
+
+/** What the panel opens by itself for: a question to the person, and a map that should be there and isn't. */
+const ASKS: ReadonlySet<string> = new Set(['needs-consent', 'misconfigured', 'unsupported', 'provider-problem'])
 
 /** How the plane asks for tiles: the checked basemap's addresses, signed when it is asked, and its status counters. */
 function sourceOf(tiles: PlaneTiles, basemap: PlaneBasemap): MapPlaneTileSource {
@@ -77,8 +81,12 @@ class PlaneDriver {
   private source: MapPlaneTileSource | null = null
   private ownNear: number | null = null
 
-  constructor(deps: PlaneBasemapDeps, anisotropy: number) {
-    this.plane = new MapPlane({ anisotropy })
+  private readonly roughToo: boolean
+
+  /** `roughToo`: on by default over a rough location too (mapPlaneToggle). `tint`: what the tiles are multiplied by. */
+  constructor(deps: PlaneBasemapDeps, anisotropy: number, { roughToo = false, tint }: { roughToo?: boolean; tint?: number } = {}) {
+    this.roughToo = roughToo
+    this.plane = new MapPlane({ anisotropy, tint })
     this.basemap = new PlaneBasemap(deps)
     this.basemap.onChange = () => {
       this.syncSource()
@@ -108,7 +116,7 @@ class PlaneDriver {
   }
 
   refresh(): void {
-    this.toggle = mapPlaneToggle(this.setup, this.slug === null ? null : this.choices.get(this.slug) ?? null)
+    this.toggle = mapPlaneToggle(this.setup, this.slug === null ? null : this.choices.get(this.slug) ?? null, this.roughToo)
     this.plane.setVisible(this.toggle.on)
     // The basemap is read once the plane is first shown in a Place, and checked at that Place's origin.
     if (this.toggle.on && !this.started && this.setup?.ok) {
@@ -201,20 +209,35 @@ export interface EditorMapPlaneHost {
   worldSlug(): string | null
   env(): ScanGeoClientEnv
   footprintOf(scanId: string): FootprintShape[]
+  /** The map can be shown, or not, for another reason than before: Show reads it again. */
+  changed?(): void
+  /** The desktop editor: the map is on over a rough location too, and its tiles are darkened for the dark view. */
+  desk: boolean
 }
 
 export interface EditorMapPlane {
+  /** Whether the map can be shown in the open Place and whether it is: Show's Street map. */
+  toggle(): MapPlaneToggle
+  /** Whether its tiles are drawn now. */
+  drawing(): boolean
+  /** The person turned it on or off. */
+  choose(on: boolean): void
   /** Before each draw of the 3D view. */
   frame(): void
   /** The server holds `placement` for a scan, from a save here or on the map dialog: a nudge made before it ends. */
   scanPlaced(scanId: string, placement: number[]): void
 }
 
-/** The map plane of the desktop editor's 3D view, its View toggle (`#view-toggle-map-plane`) and its panel (`#map-plane-panel`). */
+/** Bright street tiles at this grey sit behind the scans' colours. */
+const DARK_TILES = 0x6a7280
+
+/** The map plane of the desktop editor's 3D view and its panel (`#map-plane-panel`). Its switch is Show's (./show-menu.ts). */
 export function createEditorMapPlane(host: EditorMapPlaneHost, doc: Document = document): EditorMapPlane {
   let driver: PlaneDriver | null = null
   let panel: HTMLElement | null = null
-  let toggleInput: HTMLInputElement | null = null
+  let toggled = ''
+  /** The basemap's state the panel last opened for: it opens by itself once for a question or a failure. */
+  let askedFor = ''
   let signature = ''
   let stepM = NUDGE_DEFAULT_STEP_M
   /** Each scan's nudge, while one is open or has something to say: a scan nudged and left unsaved keeps its draft. */
@@ -222,22 +245,18 @@ export function createEditorMapPlane(host: EditorMapPlaneHost, doc: Document = d
   const part = <T extends HTMLElement>(role: string): T | null => panel?.querySelector<T>(`[data-role="${role}"]`) ?? null
 
   function build(renderer: THREE.WebGLRenderer): PlaneDriver {
-    const made = new PlaneDriver(browserBasemapDeps(), renderer.capabilities.getMaxAnisotropy())
+    const made = new PlaneDriver(browserBasemapDeps(), renderer.capabilities.getMaxAnisotropy(), host.desk ? { roughToo: true, tint: DARK_TILES } : {})
     made.onChange = () => { signature = '' }
-    toggleInput = doc.getElementById('view-toggle-map-plane') as HTMLInputElement | null
-    toggleInput?.addEventListener('change', () => {
-      made.choose(toggleInput!.checked)
-      signature = ''
-    })
     panel = doc.getElementById('map-plane-panel')
     if (panel) {
-      panel.setAttribute('aria-label', 'Map under the scans')
+      panel.setAttribute('aria-label', 'Street map')
       panel.innerHTML = `
-        <div class="map-plane-head"><span>Map under the scans</span>
+        <details class="map-plane-more" data-role="more"><summary><span>Street map<span data-role="short"></span></span></summary>
+        <div class="map-plane-head" data-role="head">
           <label>Opacity <input type="range" min="${MAP_PLANE_MIN_OPACITY}" max="1" step="0.05" value="${MAP_PLANE_DEFAULT_OPACITY}" data-role="opacity" aria-label="Map opacity"></label></div>
+        <p class="map-plane-rough" data-role="rough" hidden></p>
         <p class="map-plane-status" data-role="status" role="status" aria-live="polite"></p>
         <div class="map-plane-row" data-role="actions"></div>
-        <p class="map-plane-credit" data-role="credit" hidden></p>
         <div class="map-plane-nudge" data-role="nudge" hidden>
           <div class="map-plane-row" data-edit><button type="button" data-action="nudge-start">Nudge the selected scan on the map</button></div>
           <div data-role="nudge-controls" hidden>
@@ -256,7 +275,8 @@ export function createEditorMapPlane(host: EditorMapPlaneHost, doc: Document = d
             </div>
           </div>
           <p class="map-plane-nudge-status" data-role="nudge-status" role="status" aria-live="polite"></p>
-        </div>`
+        </div></details>
+        <p class="map-plane-credit" data-role="credit" hidden></p>`
       part<HTMLInputElement>('opacity')?.addEventListener('input', (event) => {
         made.plane.setOpacity(planeOpacity((event.target as HTMLInputElement).value))
       })
@@ -328,20 +348,33 @@ export function createEditorMapPlane(host: EditorMapPlaneHost, doc: Document = d
     ])
     if (next === signature) return
     signature = next
-    if (toggleInput) {
-      toggleInput.checked = toggle.on
-      toggleInput.disabled = !toggle.enabled
-      const row = toggleInput.closest('label')
-      if (row) {
-        row.title = toggle.title
-        row.classList.toggle('is-disabled', !toggle.enabled)
-      }
+    const toggledNow = JSON.stringify(toggle)
+    if (toggledNow !== toggled) {
+      toggled = toggledNow
+      host.changed?.()
     }
     if (!panel) return
     panel.hidden = !toggle.on
     renderBasemap(made, doc, { status: part('status'), actions: part('actions'), credit: part('credit') })
+    const state = made.basemap.status.state
+    const short = part('short')
+    if (short) short.textContent = made.plane.drawingTiles ? '' : `: ${planeBasemapWords(made.basemap.status).headline}`
+    const rough = part('rough')
+    if (rough) {
+      rough.hidden = toggle.title !== ROUGH_MAP || !made.plane.drawingTiles
+      rough.textContent = rough.hidden ? '' : ROUGH_MAP
+    }
+    const head = part('head')
+    if (head) head.hidden = !made.plane.drawingTiles
+    // A question about the tiles' host and a map that failed are not left behind a closed line.
+    const asks = toggle.on && ASKS.has(state) ? `${host.worldSlug()} ${state}` : ''
+    const more = part<HTMLDetailsElement>('more')
+    if (more && asks !== askedFor) {
+      if (asks || askedFor) more.open = asks !== ''
+      askedFor = asks
+    }
     const section = part('nudge')
-    if (section) section.hidden = selected === null
+    if (section) section.hidden = selected === null || ASKS.has(state)
     const controls = part('nudge-controls')
     if (controls) controls.hidden = !nudge?.open
     const start = panel.querySelector<HTMLButtonElement>('[data-action="nudge-start"]')
@@ -365,6 +398,12 @@ export function createEditorMapPlane(host: EditorMapPlaneHost, doc: Document = d
   }
 
   return {
+    toggle: () => driver?.toggle ?? mapPlaneToggle(null, null),
+    drawing: () => Boolean(driver?.toggle.on && driver.plane.drawingTiles),
+    choose(on) {
+      driver?.choose(on)
+      signature = ''
+    },
     frame() {
       const scene = host.scene()
       const camera = host.camera()

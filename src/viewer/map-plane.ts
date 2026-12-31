@@ -106,7 +106,7 @@ function unpickable<T extends THREE.Object3D>(object: T): T {
   return object
 }
 
-const GRID_COLOR = 0xc5e8dc
+const GRID_COLOR = 0x8b9bb0
 const ARROW_COLOR = 0xffd166
 
 export class MapPlane {
@@ -129,6 +129,8 @@ export class MapPlane {
   private generation = 0
   private readonly loadImage: TileImageLoader
   private readonly anisotropy: number
+  /** What each tile's picture is multiplied by: a grey darkens a bright street map to suit a dark view. */
+  private readonly tint: number
   private readonly position = new THREE.Vector3()
   private readonly quaternion = new THREE.Quaternion()
   /** The basemap's credit on the floor ahead of the viewer, in a headset session (`setCredit`). */
@@ -136,10 +138,13 @@ export class MapPlane {
   private credit: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null
   private creditText: string | null = null
 
-  constructor(options: { anisotropy?: number; loadImage?: TileImageLoader } = {}) {
+  constructor(options: { anisotropy?: number; loadImage?: TileImageLoader; tint?: number } = {}) {
+    this.tint = options.tint ?? 0xffffff
     this.loadImage = options.loadImage ?? loadTileImage
     this.anisotropy = Math.max(1, options.anisotropy ?? 1)
     this.group.name = 'Map plane'
+    // A view mode draws the scans' surfaces its own way, never the map (SceneEditor.setMode).
+    this.group.userData['overView'] = true
     this.group.position.y = -MAP_PLANE_DROP_M
     this.group.visible = false
     this.tilesGroup.name = 'Map tiles'
@@ -348,7 +353,7 @@ export class MapPlane {
     texture.colorSpace = THREE.SRGBColorSpace
     texture.anisotropy = this.anisotropy
     texture.needsUpdate = true
-    const material = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false })
+    const material = new THREE.MeshBasicMaterial({ map: texture, color: this.tint, toneMapped: false })
     const mesh = unpickable(new THREE.Mesh(geometry, material))
     mesh.name = `Map tile ${quad.key}`
     // First of all, opaque or see-through: a splat drawn after it blends over the ground, as it should.

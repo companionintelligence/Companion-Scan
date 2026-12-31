@@ -67,7 +67,8 @@ function paletteRgb(label: string): readonly [number, number, number] {
  * - A CV_PALETTE label takes its palette colour, which is also the colour the synthetic rooms paint it and the mock
  *   detector matches, so a blue chair in a test image is a blue chair in the export.
  * - An alias takes its palette label's colour: couch is sofa, monitor is tv, bookcase is shelf.
- * - A label the palette has no entry for keeps the colour the GLB gave it before this table existed.
+ * - A label the palette has no entry for keeps the colour the GLB gave it before this table existed, but a desk: its light
+ *   green was a plant's on a dark view, so it is coral.
  *
  * Separate from CV_PALETTE on purpose. That list is the mock detector's match table (`classifyPixel`), mirrored in
  * public/test-fixtures/xr8-mock.js, and a display-only label added to it would become something the mock detects.
@@ -78,7 +79,7 @@ const LABEL_DISPLAY_ORDER: ReadonlyArray<readonly [string, readonly [number, num
   ['sofa', paletteRgb('sofa')],
   ['couch', paletteRgb('sofa')],
   ['bed', paletteRgb('bed')],
-  ['desk', [165, 214, 167]],
+  ['desk', [255, 138, 101]],
   ['monitor', paletteRgb('tv')],
   ['tv', paletteRgb('tv')],
   ['door', [255, 204, 128]],

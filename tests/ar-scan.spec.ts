@@ -628,9 +628,9 @@ test.describe('Viewer new controls', () => {
     await expect(page.locator('#livefeed-panel')).toBeVisible()
   })
 
-  test('turning on the street map opens a usable map drawer', async ({ page }) => {
-    await openShow(page)
-    await page.locator('[data-show="streetMap"]').check()
+  test('Places on a map opens a usable map drawer', async ({ page }) => {
+    await page.locator('#place-menu > summary').click()
+    await page.locator('#place-menu-map').click()
     await expect(page.locator('#geomap-drawer')).toBeVisible()
     await expect(page.locator('.leaflet-container')).toBeVisible({ timeout: 5000 })
     const hasPinsOrEmptyState = await page.evaluate(() => {

@@ -195,7 +195,8 @@ test('the map under the scans (G26): each editor lays it out before it draws, th
   // A nudge moves the scan itself, so the gizmo has to stand on where it is now, as after a save on the map.
   const nudged = fn(viewer, 'scanNudgedOnMap')
   inOrder(nudged, 'applyMatrix(loaded.root, placement)', 'if (selectedTransformTarget === loaded.root) attachTransformTarget(loaded.root)', 'the gizmo follows a nudge')
-  assert.match(page, /<label class="ed-line"[^>]*><span>Map under the scans<\/span><input id="view-toggle-map-plane" class="ed-switch" type="checkbox" role="switch" \/><\/label>/)
+  assert.match(host, /desk: DESK_ON/, 'the editor has it on over a rough location too')
+  assert.match(read('src/viewer/show-menu.ts'), /\{ key: 'streetMap', words: 'Street map' \}/, 'its switch is in Show')
   assert.match(page, /<section id="map-plane-panel" hidden><\/section>/)
 
   const xr = read('src/viewer/xr-world.ts')

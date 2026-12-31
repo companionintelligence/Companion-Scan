@@ -3,6 +3,9 @@
 .page-viewer {
   --ed-mint: color-mix(in srgb, var(--scan-trail) 70%, var(--primary));
   --ed-glass: color-mix(in srgb, var(--card) 42%, var(--background));
+  /* Over the 3D view: neutral, so the colours there are the things'. */
+  --ed-view-line: rgb(160 174 196 / 0.35);
+  --ed-view-glass: rgb(17 21 28 / 0.88);
 }
 .page-viewer #top-toolbar {
   background-color: var(--ed-glass);
@@ -50,6 +53,8 @@
   font-weight: 700;
 }
 
+.page-viewer :is(#room-plates .room-view-room-label:not(:hover), .label3d.is-mark:not(.label3d-dot, .is-picked), #compass-widget, #scale-widget, #room-here) { background-color: var(--ed-view-glass); }
+
 /* Raised keys stay on stationary surfaces. The dock and the map overlays
    use inset edges so they don't change hit testing or label placement. */
 .page-viewer :is(#tool-dock, #room-here, #compass-widget, #scale-widget) {
@@ -84,14 +89,14 @@
 }
 .page-viewer #btn-add-room { width: 100%; }
 .page-viewer #room-plates .room-view-room-label {
-  color: var(--primary);
-  box-shadow: inset 0 0 0 1px var(--scan-control-line);
+  color: var(--foreground);
+  box-shadow: inset 0 0 0 1px var(--ed-view-line);
 }
 .page-viewer #room-plates .room-view-room-label:hover {
   background-color: var(--primary);
   color: var(--primary-foreground);
 }
-.page-viewer .label3d.is-mark:not(.label3d-dot, .label3d-room-unsure) { border-color: var(--scan-fx-edge); }
+.page-viewer .label3d.is-mark:not(.label3d-dot, .label3d-room-unsure) { border-color: color-mix(in srgb, var(--kind, var(--ed-view-line)) 55%, transparent); }
 .page-viewer .label3d.is-mark.is-picked:not(.label3d-dot) {
   background-color: var(--primary);
   color: var(--primary-foreground);
@@ -132,6 +137,13 @@
 .page-viewer #sidebar-body .ed-group { color: var(--ed-mint); }
 .page-viewer #sidebar-context { display: contents; }
 
+/* Keep the measured length of the scale bar even if its caption wraps. */
+.page-viewer #scale-widget { min-height: 32px; height: auto; max-width: 100%; white-space: normal; box-sizing: border-box; }
+.page-viewer #scale-bar { flex: none; }
+.page-viewer #show-panel .ed-seg button { flex: 1 1 auto; padding-inline: 4px; }
+@media (max-width: 359px) { .page-viewer #show-panel .ed-seg { display: grid; grid-template-columns: 1fr 1fr; } }
+.page-viewer #show-locate { margin: 0 10px 8px 37px; }
+
 /* Keep the text columns aligned, even when a layer has an explanation. */
 .page-viewer #show-panel .ed-layer-label {
   display: inline-flex;
@@ -155,7 +167,10 @@
   padding-block: 4px;
 }
 .page-viewer #show-panel .ed-line, .page-viewer #show-panel .ed-fold > summary { min-height: 38px; }
+/* A hair see-through: Chromium leaves out what is behind an opaque box that scrolls, and left a dark patch over this one. */
+.page-viewer #show-panel { background-color: color-mix(in srgb, var(--ed-glass) 97%, transparent); }
 .page-viewer #show-panel .ed-switch { transform: none; }
+.page-viewer #show-more > .ed-fold-body > .ed-fold { margin: 0; }
 .page-viewer #top-toolbar .ed-pop-title {
   display: flex;
   align-items: center;
@@ -210,7 +225,6 @@
 /* A side panel can leave as little room for tools as a phone screen. Size
    the dock against the space left by the drawers, including after rotation. */
 @container view-dock (max-width: 540px) {
-  .page-viewer #view-dock #dock-row { grid-template-columns: minmax(0, 1fr); min-width: 0; }
   .page-viewer #view-dock #tool-dock {
     box-sizing: border-box;
     width: min(100%, 400px);
@@ -226,10 +240,6 @@
   .page-viewer #tool-dock .ed-tool .is-wide { display: none; }
   .page-viewer #tool-dock #show-menu { position: static; }
   .page-viewer #tool-dock #show-panel { max-width: 100%; bottom: 68px; }
-  .page-viewer #show-panel .ed-seg button { padding-inline: 2px; }
-  /* Keep the measured length of the scale bar even if its caption wraps. */
-  .page-viewer #scale-widget { min-height: 32px; height: auto; max-width: 100%; white-space: normal; box-sizing: border-box; }
-  .page-viewer #scale-bar { flex: none; }
 }
 
 /* On a short screen the map, floor picker, room name and alerts can consume

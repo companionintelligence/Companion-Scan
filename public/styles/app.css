@@ -4358,7 +4358,7 @@ html:has(:where(.page-smoke)), .page-smoke {
    On a phone opened on a place's scan the editor's chrome gives way to the design's A19 to A22: the canvas fills the
    screen under a glass bar and four tools. The body carries page-scan too, for the redesign's tokens and components. */
 body.room-view-body { --rv-top: env(safe-area-inset-top, 0px); --rv-bottom: env(safe-area-inset-bottom, 0px); background: var(--background); overflow: hidden; }
-body.room-view-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #view-dock, #map-plane-panel, #add-object-prompt, #loading-overlay, #solved-splat-bar, #banner-slot, #photo-viewer) { display: none !important; }
+body.room-view-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #view-top, #view-dock, #map-plane-panel, #add-object-prompt, #loading-overlay, #solved-splat-bar, #banner-slot, #photo-viewer) { display: none !important; }
 body.room-view-body #app, body.room-view-body #main-area { position: fixed; inset: 0; display: block; }
 body.room-view-body #viewport { position: absolute; inset: 0; }
 body.room-view-body #viewport canvas { width: 100% !important; height: 100% !important; }
@@ -4500,7 +4500,7 @@ body.room-view-body #measure-label { border-radius: var(--radius-full); padding:
 /* Line up by hand (A26, A26b; docs/factory/29-footprint-redesign/0013). A page over the editor: the plan of the place is
    the canvas and the room being moved is the one drawn as picked up. The editor's chrome gives way underneath. */
 body.line-up-body { overflow: hidden; }
-body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #view-dock, #map-plane-panel, #add-object-prompt, #loading-overlay, #solved-splat-bar, #banner-slot, #photo-viewer, #room-view) { display: none !important; }
+body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #view-top, #view-dock, #map-plane-panel, #add-object-prompt, #loading-overlay, #solved-splat-bar, #banner-slot, #photo-viewer, #room-view) { display: none !important; }
 /* Cancel and Done take the same width so the title sits on the centre line. */
 .page-scan .line-up-bar { padding-right: 4px; }
 .page-scan .line-up-bar :is(.line-up-cancel, .line-up-done) { flex: none; min-width: 84px; }
@@ -5124,6 +5124,7 @@ html:has(> body.page-viewer) {
   --ed-second: 400 13px/18px var(--font-sans);
   --ed-label: 600 13px/18px var(--font-sans);
   --ed-line: var(--scan-sheet-edge);
+  --ed-north: #ff8a80;
   --ed-field-line: var(--scan-control-line);
   /* The canon's red is 4:1 on a raised panel; words a person must read take it lighter, 5.5:1. */
   --ed-error: color-mix(in srgb, var(--destructive) 70%, #fff);
@@ -5484,17 +5485,21 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 /* Spatial authoring draws a Remove on each saved overlay and relationship (src/viewer/scene-authoring.ts, entry). */
 .page-viewer[data-may] #scene-authoring .sa-entry > button { display: none !important; }
 
-/* ---- over the foot of the view: the compass and the scale, one row of tools and over that what the tool in use asks */
+/* ---- along the top of the view: the room it is in on the left, the compass and the scale on the right. What doesn't fit beside the room goes under it. */
+.page-viewer #view-top { position: absolute; inset: 12px 12px auto; z-index: 1000001; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; pointer-events: none; }
+.page-viewer :where(#view-top) > *, .page-viewer #world-hud > * { pointer-events: auto; }
+.page-viewer #world-hud { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; margin-left: auto; pointer-events: none; }
+
+/* ---- over the foot of the view: one row of tools and over that what the tool in use asks */
 .page-viewer #view-dock { position: absolute; inset: auto 12px 12px; z-index: 1000001; display: grid; gap: 8px; pointer-events: none; container: view-dock / inline-size; }
 .page-viewer #dock-strips { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; }
 .page-viewer #dock-strips > :empty, .page-viewer #banner-slot:not(:has(> :not([hidden]))) { display: none; }
 .page-viewer #banner-slot { display: flex; justify-content: center; max-width: 100%; }
-.page-viewer #dock-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: 8px; }
-.page-viewer :is(#banner-slot > *, #world-hud > *, #tool-dock) { pointer-events: auto; }
-.page-viewer #world-hud { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.page-viewer #dock-row { display: flex; justify-content: center; min-width: 0; }
+.page-viewer :is(#banner-slot > *, #tool-dock) { pointer-events: auto; }
 .page-viewer #compass-widget { position: relative; flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--scan-hud-glass); }
 .page-viewer #compass-widget::before { content: "N"; position: absolute; top: 2px; left: 50%; transform: translateX(-50%); font: 700 10px/12px var(--font-sans); color: var(--foreground); }
-.page-viewer #compass-arrow { position: absolute; left: 50%; top: 12px; width: 2px; height: 20px; border-radius: 1px; background: linear-gradient(var(--primary) 0 50%, var(--scan-control-line) 50% 100%); transform: translateX(-50%) rotate(var(--compass-rad, 0rad)); }
+.page-viewer #compass-arrow { position: absolute; left: 50%; top: 12px; width: 2px; height: 20px; border-radius: 1px; background: linear-gradient(var(--ed-north) 0 50%, var(--scan-control-line) 50% 100%); transform: translateX(-50%) rotate(var(--compass-rad, 0rad)); }
 .page-viewer #scale-widget { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 16px; background: var(--scan-hud-glass); font: var(--ed-label); white-space: nowrap; }
 .page-viewer #scale-bar { box-sizing: border-box; height: 8px; border: 2px solid var(--foreground); border-top: 0; }
 .page-viewer #scale-bar:not(.is-measured) { display: none; }
@@ -5503,13 +5508,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer #placement-flag { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--popover); font: var(--ed-second); box-shadow: var(--ed-lift); }
 /* With nothing drawn there is nothing to measure or turn. Show stays: a splat can be opened from it. */
 .page-viewer #viewport:has(#viewer-placeholder:not(.is-hidden)) :is(#world-hud, #tool-dock > button:not(#sidebar-reopen-tab)) { display: none; }
-/* Where both don't fit on one line the compass and the scale go over the tools. */
-@container view-dock (max-width: 1159px) {
-  .page-viewer #dock-row { grid-template-columns: 1fr; justify-items: center; }
-  .page-viewer #world-hud { justify-self: start; }
-  .page-viewer #dock-row > #tool-dock { grid-column: 1; }
-}
-.page-viewer #tool-dock { grid-column: 2; display: flex; gap: 2px; padding: 4px; border-radius: 12px; background: var(--scan-hud-glass); box-shadow: inset 0 0 0 1px var(--ed-line); }
+.page-viewer #tool-dock { display: flex; gap: 2px; padding: 4px; border-radius: 12px; background: var(--scan-hud-glass); box-shadow: inset 0 0 0 1px var(--ed-line); }
 .page-viewer .ed-tool { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 11px; border: 0; border-radius: 8px; background: none; color: var(--foreground); font: var(--ed-control); letter-spacing: 0; white-space: nowrap; cursor: pointer; }
 .page-viewer .ed-tool svg { flex: none; color: var(--muted-foreground); }
 .page-viewer .ed-tool:is(:hover, [aria-pressed="true"]), .page-viewer [open] > .ed-tool { background: var(--popover); }
@@ -5733,7 +5732,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
   .page-viewer .pv-strip .ed-btn:last-child { width: 100%; }
 }
 .page-viewer .pv-count { font: var(--ed-control); white-space: nowrap; }
-.page-viewer #viewport:has(#photo-viewer:not([hidden])) :is(#view-dock, #room-here) { display: none; }
+.page-viewer #viewport:has(#photo-viewer:not([hidden])) :is(#view-dock, #view-top) { display: none; }
 
 /* ---- a thing's category and its quick tags */
 .page-viewer .ed-tags { display: grid; gap: 6px; }
@@ -5744,6 +5743,8 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer #sidebar-reopen-tab { display: none; }
 .page-viewer #details-reopen-tab { display: none; position: absolute; z-index: 9; background: var(--background); }
 .page-viewer #details-drawer.collapsed + #details-reopen-tab:not([hidden]) { display: inline-flex; top: 12px; right: 12px; }
+/* On a computer that button has the corner: the compass and the scale go under it. */
+@media (min-width: 721px) { .page-viewer #main-area:has(> #details-drawer.collapsed + #details-reopen-tab:not([hidden])) #world-hud { margin-top: 44px; } }
 
 /* ---- one line asked for in a dialog (src/ui/ask-text.ts) */
 .cs-ask-text { display: grid; gap: 8px; justify-items: start; }
@@ -6005,10 +6006,20 @@ html[data-left="open"] .page-viewer #btn-panel .ed-start-rail { display: none; }
 .page-viewer .place-georef-swatch[data-role="by-hand"] { border-top: 2px dashed var(--foreground); }
 .page-viewer .place-georef-swatch[data-role="stays"] { border-top: 2px dotted var(--muted-foreground); }
 .page-viewer .place-georef .georef-history-list { margin-top: 8px; }
-.page-viewer #map-plane-panel { position: absolute; right: 12px; bottom: 72px; z-index: 1000001; display: grid; gap: 8px; width: 288px; max-width: calc(100% - 24px); padding: 12px; border-radius: 12px; background: var(--popover); color: var(--foreground); font: var(--ed-second); box-shadow: var(--ed-lift); }
+.page-viewer #map-plane-panel { order: 2; display: grid; gap: 4px; max-width: min(288px, 100%); max-height: calc(100dvh - 300px); margin: -8px 0 0 auto; overflow: auto; box-sizing: border-box; padding: 6px 12px; border-radius: 12px; background: var(--ed-view-glass); color: var(--foreground); font: var(--ed-second); box-shadow: var(--ed-lift); }
+/* It has a line of its own under the compass and the scale. */
+.page-viewer #view-top:has(#map-plane-panel:not([hidden]))::after { content: ""; order: 1; flex-basis: 100%; height: 0; }
 .page-viewer #map-plane-panel[hidden], .page-viewer .map-plane-row:empty { display: none; }
 .page-viewer #map-plane-panel button:hover:enabled:not(.map-plane-save) { background: var(--card); }
-.page-viewer .map-plane-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: var(--ed-control); }
+.page-viewer .map-plane-more > summary { display: flex; align-items: center; gap: 12px; min-height: 28px; list-style: none; font: var(--ed-control); cursor: pointer; }
+.page-viewer .map-plane-more > summary::-webkit-details-marker { display: none; }
+.page-viewer .map-plane-more > summary::after { content: ""; flex: none; width: 7px; height: 7px; margin: 0 3px 0 auto; border: solid var(--muted-foreground); border-width: 1.6px 1.6px 0 0; transform: translateX(-3px) rotate(45deg); }
+.page-viewer .map-plane-more[open] > summary::after { transform: translateX(-3px) rotate(135deg); }
+.page-viewer .map-plane-more > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+.page-viewer .map-plane-more > :not(summary) + :not(summary, [hidden], :empty) { margin-top: 8px; }
+.page-viewer .map-plane-rough { color: var(--foreground); }
+.page-viewer .map-plane-more[open] [data-role="short"] { display: none; }
+.page-viewer .map-plane-head:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: var(--ed-control); }
 .page-viewer .map-plane-head label { display: flex; align-items: center; gap: 8px; font: var(--ed-second); color: var(--muted-foreground); }
 .page-viewer .map-plane-head input { width: 84px; }
 .page-viewer :is(.map-plane-status, .map-plane-credit) { color: var(--muted-foreground); }
@@ -6067,7 +6078,7 @@ html[data-left="open"] .page-viewer #btn-panel .ed-start-rail { display: none; }
 #sa-layer .sa-display.sa-preview::before { content: "Preview"; color: var(--warning); font: var(--ed-label); }
 
 /* ---- a splat made on this phone, alone on the page (src/viewer/solved-splat.ts) */
-body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #view-dock, #world-hud) { display: none !important; }
+body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #view-top, #view-dock) { display: none !important; }
 .page-viewer #solved-splat-bar { position: absolute; inset: auto max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); z-index: 1000000; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; border-radius: 12px; background: var(--popover); }
 .page-viewer #solved-splat-scan { flex: none; width: auto; max-width: 40%; }
 .page-viewer #solved-splat-status { flex: 1; min-width: 0; font: var(--ed-second); }
@@ -6157,7 +6168,6 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   .page-viewer #show-menu { position: static; }
   .page-viewer #show-menu .ed-menu { left: 0; right: 0; bottom: 68px; width: auto; max-height: min(60dvh, 520px); }
   .page-viewer #main-area:has(> :is(#sidebar, #details-drawer):not(.collapsed)) #view-dock { bottom: calc(min(58vh, 500px) + 8px); }
-  .page-viewer #main-area:has(> :is(#sidebar, #details-drawer):not(.collapsed)) #world-hud { display: none; }
   .page-viewer :is(#btn-panel, .ed-grip, #home-rail) { display: none; }
   .page-viewer :is(#sidebar, #details-drawer) { top: auto; left: 0; right: 0; z-index: 40; width: auto; height: min(58vh, 500px); border: 0; border-radius: 14px 14px 0 0; padding-bottom: env(safe-area-inset-bottom); box-shadow: 0 -12px 30px rgb(0 0 0 / 0.35), inset 0 1px 0 var(--ed-line); animation: ed-sheet-up 0.22s ease-out; }
   .page-viewer .ed-plan { height: 104px; margin-right: 88px; }
@@ -6169,7 +6179,7 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   /* Another photo can be chosen from the list while one is open: the list's button and the picked one share the row under it. */
   .page-viewer #main-area:has(#photo-viewer:not([hidden])) #viewport #view-dock { display: grid; z-index: 1000003; }
   .page-viewer #main-area:has(#photo-viewer:not([hidden])):not(:has(> :is(#sidebar, #details-drawer):not(.collapsed))) #viewport #view-dock { right: calc(50% + 4px); bottom: calc(6px + env(safe-area-inset-bottom)); left: 8px; }
-  .page-viewer #main-area:has(#photo-viewer:not([hidden])) #viewport :is(#dock-strips, #world-hud, #tool-dock > :not(#sidebar-reopen-tab)) { display: none; }
+  .page-viewer #main-area:has(#photo-viewer:not([hidden])) #viewport :is(#dock-strips, #tool-dock > :not(#sidebar-reopen-tab)) { display: none; }
   .page-viewer #main-area:has(#photo-viewer:not([hidden])) #view-dock #tool-dock { width: 100%; max-width: none; }
   .page-viewer #main-area:has(#photo-viewer:not([hidden])) > #details-drawer + #details-reopen-tab:not([hidden]) { left: calc(50% + 4px); width: auto; min-width: calc(50% - 16px); max-width: calc(50% - 16px); }
   .page-viewer .pv-strip .pv-note:empty { display: none; }
@@ -6178,16 +6188,13 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   .page-viewer .geo-placement-map { flex: 0 0 42%; min-height: 160px; }
   .page-viewer .geo-placement-form { flex: 1; width: auto; min-height: 0; border: 0; border-top: 1px solid var(--ed-line); }
 }
-@media (max-width: 720px) and (min-height: 501px) {
-  .page-viewer #main-area:where(:has(> #details-reopen-tab:not([hidden]))) #map-plane-panel { bottom: calc(140px + env(safe-area-inset-bottom)); max-height: calc(100% - 152px - env(safe-area-inset-bottom)); box-sizing: border-box; overflow: auto; }
-}
 @media (max-height: 500px) {
   .page-viewer #main-area:has(> :is(#sidebar, #details-drawer):not(.collapsed)) #viewport:has(#banner-slot > :not([hidden])) #tool-dock { display: none; }
   .page-viewer #coord-readout { display: none; }
 }
 @media (max-width: 720px) and (max-height: 500px) {
   .page-viewer #main-area #view-dock { bottom: calc(10px + env(safe-area-inset-bottom)); }
-  .page-viewer #world-hud { display: none; }
+  .page-viewer #main-area:has(> :is(#sidebar, #details-drawer):not(.collapsed)) #world-hud { display: none; }
   .page-viewer #main-area:where(:has(> #details-reopen-tab:not([hidden]))) #tool-dock { max-width: calc(100vw - 220px); }
   .page-viewer #details-reopen-tab:not([hidden]), .page-viewer #details-drawer.collapsed + #details-reopen-tab:not([hidden]) { left: auto; width: auto; max-width: 92px; padding: 0 10px; }
 }
@@ -6210,19 +6217,19 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
 .page-viewer .label3d.is-mark[data-side='left'] { transform: translate(calc(-100% - var(--dot-gap)), -50%); }
 .page-viewer .label3d.is-mark[data-side='above'] { transform: translate(calc(-50% + var(--slide, 0px)), calc(-100% - var(--dot-gap))); }
 .page-viewer .label3d.is-mark[data-side='below'] { transform: translate(calc(-50% + var(--slide, 0px)), var(--dot-gap)); }
-.page-viewer .label3d.is-mark::before { content: ''; position: absolute; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--background); background: var(--muted-foreground); }
+.page-viewer .label3d.is-mark::before { content: ''; position: absolute; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--background); background: var(--kind, var(--muted-foreground)); }
 .page-viewer .label3d.is-mark[data-side='right']::before { left: calc(-8px - var(--dot-gap)); top: calc(50% - 7px); }
 .page-viewer .label3d.is-mark[data-side='left']::before { right: calc(-8px - var(--dot-gap)); top: calc(50% - 7px); }
 .page-viewer .label3d.is-mark[data-side='above']::before { left: calc(50% - 7px - var(--slide, 0px)); bottom: calc(-8px - var(--dot-gap)); }
 .page-viewer .label3d.is-mark[data-side='below']::before { left: calc(50% - 7px - var(--slide, 0px)); top: calc(-8px - var(--dot-gap)); }
-.page-viewer .label3d.is-mark.label3d-dot { width: 14px; height: 14px; padding: 0; font-size: 0; border: 2px solid var(--background); background: var(--muted-foreground); transform: translate(-50%, -50%); }
+.page-viewer .label3d.is-mark.label3d-dot { width: 14px; height: 14px; padding: 0; font-size: 0; border: 2px solid var(--background); background: var(--kind, var(--muted-foreground)); transform: translate(-50%, -50%); }
 .page-viewer .label3d.is-mark.label3d-dot::before { content: none; }
 .page-viewer .label3d.is-mark.is-picked { background: var(--scan-sheet); }
 .page-viewer .label3d.is-mark.is-picked::before, .page-viewer .label3d.is-mark.is-picked.label3d-dot { background: var(--primary); }
 /* Where dots crowd, how many (drawRoomMarks in src/viewer/viewer.ts): the phone's count bubble, in the editor's type. */
 .page-viewer .room-view-bubble { position: absolute; left: var(--label-x); top: var(--label-y); z-index: 1; transform: translate(-50%, -50%); pointer-events: none; box-sizing: border-box; min-width: 24px; height: 24px; padding: 0 5px; border-radius: 12px; display: grid; place-items: center; background: var(--scan-hud-glass); box-shadow: 0 0 0 1.5px var(--primary); font: var(--ed-label); font-variant-numeric: tabular-nums; color: var(--foreground); }
 #room-here strong { font: var(--ed-heading); }
-.page-viewer #room-here { position: absolute; top: 12px; left: 12px; z-index: 5; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 14px 0 4px; border-radius: 12px; background: var(--scan-hud-glass); box-shadow: inset 0 0 0 1px var(--ed-line); color: var(--foreground); }
+.page-viewer #room-here { display: flex; max-width: 100%; box-sizing: border-box; align-items: center; gap: 10px; min-height: 40px; padding: 0 14px 0 4px; border-radius: 12px; background: var(--scan-hud-glass); box-shadow: inset 0 0 0 1px var(--ed-line); color: var(--foreground); }
 /* The panel over the view says all of this itself. */
 .page-viewer #sidebar.is-over ~ #viewport #room-here { display: none; }
 .page-viewer #room-here-apart { font: var(--ed-second); color: var(--muted-foreground); }

@@ -49,8 +49,8 @@ test('a new scan root takes over the scan\'s layers before the scan is registere
   inOrder(integrate, 'collectPoints(root)', 'scanLayers.adoptRoot(scan.scanId, root)', 'the layers are read after the point cloud is')
   inOrder(integrate, 'scanLayers.adoptRoot(scan.scanId, root)', 'loadedScans.set(scan.scanId', 'and before the root is the scan\'s')
   inOrder(integrate, 'scanLayers.adoptRoot(scan.scanId, root)', 'applyLayerVisibility()', 'and before the switches are applied')
-  // The wires hide every point; the layers' own switches are applied after it.
-  assertMatch(fn('applyLayerVisibility'), /scanLayers\.applyVisibility\(dots\)/)
+  // The outlines hide the point cloud. A scan layer follows its own switch over them.
+  assertMatch(fn('applyLayerVisibility'), /scanLayers\.applyVisibility\(true\)/)
 })
 
 test('a layer for a scan with no root in the scene gets one, and the scan\'s row keeps what it said', () => {

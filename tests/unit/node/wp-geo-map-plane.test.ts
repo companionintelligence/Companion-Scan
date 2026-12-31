@@ -24,6 +24,7 @@ import {
   MapNudge,
   mapPlaneSetup,
   mapPlaneToggle,
+  ROUGH_MAP,
   metricGridLines,
   northArrow,
   northDirection,
@@ -224,6 +225,11 @@ test('a Place with no georeference gets the plane off until it is turned on, and
   assert.equal(off.title, NO_GEOREFERENCE_TITLE)
   assert.equal(mapPlaneToggle(approximate, true).on, true)
 
+  // The desktop editor has it on there too, and its panel says what it is worth. A person's own choice still wins.
+  const rough = mapPlaneToggle(approximate, null, true)
+  assert.deepEqual([rough.enabled, rough.on, rough.title], [true, true, ROUGH_MAP])
+  assert.equal(mapPlaneToggle(approximate, false, true).on, false)
+
   // After Clear location the origin is the cleared georeference's, where a person put it, and no phone's fix: the world keeps it
   // and its placements (applyPlaceGeoreference), and does not say where it came from. The toggle claims no GPS fix either way.
   const cleared = worldOf()
@@ -244,6 +250,7 @@ test('a Place with no georeference gets the plane off until it is turned on, and
   const nowhere = mapPlaneToggle(mapPlaneSetup(worldOf({ bearingDeg: null, originLat: null })), null)
   assert.deepEqual([nowhere.enabled, nowhere.on], [false, false])
   assert.match(nowhere.title, /no location yet/)
+  assert.match(nowhere.why ?? '', /^This Place has no location yet/, 'Show says why in a line of its own')
   assert.deepEqual(mapPlaneToggle(null, true), { enabled: false, on: false, title: 'Open a Place to show the map under its scans.' })
 })
 

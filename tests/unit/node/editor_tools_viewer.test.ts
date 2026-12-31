@@ -101,20 +101,25 @@ test('Photo-real that none of the rooms can draw leaves Show on the look that is
   const kitchen = { scanId: 'kitchen' }
   const refused = new Set<string>()
   const said: string[] = []
-  const { setLook, alone } = new Function('setLingBotPointsVisible', 'document', 'setScanSplatVisible', 'applyLayerVisibility', 'worldGen', 'shownScans',
-    'madeAt', 'world', 'refusedSplatScans', 'loadTrainedSplat', 'standSplat', 'say', 'tooBigToShow', 'roomOrScan', 'scanSplatLayers', 'refreshPanel',
-    `let lookAsked = 'dots', photoRealAlone = false
-    ${viewerFunction('setLook')}return { setLook, alone: () => photoRealAlone }`,
+  const { setLook, alone, look } = new Function('setLingBotPointsVisible', 'document', 'setScanSplatVisible', 'applyLayerVisibility', 'worldGen', 'shownScans',
+    'madeAt', 'world', 'refusedSplatScans', 'loadTrainedSplat', 'standSplat', 'say', 'tooBigToShow', 'roomOrScan', 'scanSplatLayers', 'refreshPanel', 'editor',
+    `let lookAsked = 'outlines', photoRealAlone = false, scanSplatVisible = false, dotColour = 'own', lingbotShowPoints = false
+    const drawShapes = () => {}
+    ${viewerFunction('lookNow')}
+    ${viewerFunction('drawLook')}
+    ${viewerFunction('setLook')}return { setLook, alone: () => photoRealAlone, look: lookNow }`,
   )(
     () => {}, { getElementById: () => ({}) }, () => {}, () => {}, 1, () => [kitchen],
     () => Date.now(), { jobs: [] }, refused,
     // The load budget refuses it: no layer is kept.
     async () => { refused.add('kitchen'); return { loaded: null } },
     () => {}, ({ message }: { message: string }) => said.push(message), () => 'too big', () => 'Kitchen', new Map(), () => {},
-  ) as { setLook(look: string): Promise<void>; alone(): boolean }
+    { mode: 'wireframe', setMode(mode: string) { this.mode = mode } },
+  ) as { setLook(look: string): Promise<void>; alone(): boolean; look(): string }
 
   await setLook('photoReal')
   assert.equal(alone(), false)
+  assert.equal(look(), 'outlines', 'the look before it')
   assert.deepEqual(said, ['too big'])
 })
 

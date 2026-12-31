@@ -1,7 +1,7 @@
 /**
- * Show, beside the tools: what the view draws (wave 30, docs/factory/30-editor-redesign/0006). The rooms as 3D dots, the 3D
- * model or photo-real, a switch for each thing drawn over them, the dots' colour, which scans and, under More layers, what is
- * rarely needed.
+ * Show, beside the tools: what the view draws (wave 30, docs/factory/30-editor-redesign/0006). The rooms as outlines, 3D dots,
+ * the 3D model or photo-real, a switch for each thing drawn over them and, under More layers, what is rarely needed: the raw
+ * LiDAR, the dots' colour and which scans.
  *
  * Why a switch can't be used here is worked out by `whyNotShown`, with no page. The rest is the menu's DOM (viewer.html,
  * `#show-menu`). What a switch does is the viewer's (`showHost`, viewer.ts).
@@ -13,16 +13,17 @@ import { JOB_PROBLEM_COPY } from '../ui/fp/problem-copy.ts'
 import { LAYER_LABELS } from '../world/layers.ts'
 import type { LayerType } from '../world/types.ts'
 
-export type Look = 'dots' | 'model' | 'photoReal'
+export type Look = 'outlines' | 'dots' | 'model' | 'photoReal'
+/** The looks a scan has only once a job made them. */
+export type MadeLook = 'model' | 'photoReal'
 export type DotColour = 'own' | 'height' | 'kind'
 export type ScanChoice = 'all' | 'newest' | 'room' | 'ticked'
-export type ShowKey = 'things' | 'names' | 'floorTiles' | 'path' | 'photos' | 'surfaces'
-  | 'shapes' | 'mesh' | 'floorGrid' | 'streetMap' | 'marks' | 'lidar' | 'person' | 'wires'
+export type ShowKey = 'things' | 'names' | 'floor' | 'streetMap' | 'path' | 'photos'
+  | 'shapes' | 'mesh' | 'lidar' | 'marks' | 'person'
 
 const LAYER_ICONS: Record<ShowKey, LucideName> = {
-  things: 'box', names: 'pencil', floorTiles: 'grid-2x2-check', path: 'footprints', photos: 'camera', surfaces: 'layers',
-  shapes: 'square-dashed', mesh: 'orbit', floorGrid: 'grid-2x2-check', streetMap: 'map', marks: 'map-pin',
-  lidar: 'scan-line', person: 'person-standing', wires: 'rotate-3d',
+  things: 'box', names: 'pencil', floor: 'grid-2x2-check', streetMap: 'map', path: 'footprints', photos: 'camera',
+  shapes: 'square-dashed', mesh: 'orbit', lidar: 'scan-line', marks: 'map-pin', person: 'person-standing',
 }
 /**
  * Where a look stands in the rooms shown: there to draw, or why not. Not built yet, being built and didn't build are what
@@ -44,21 +45,19 @@ export interface ShowSwitch {
 export const SHOW_SWITCHES: readonly ShowSwitch[] = [
   { key: 'things', words: VIEW_COPY.things },
   { key: 'names', words: VIEW_COPY.names },
-  { key: 'floorTiles', words: VIEW_COPY.floorTiles },
+  // The tiles of where was walked, the flat surfaces found and the metre grid: one floor.
+  { key: 'floor', words: 'Floor' },
+  // The map at true scale under the scans (./map-plane-panel.ts). Why it can't be shown is the host's to say.
+  { key: 'streetMap', words: 'Street map' },
   { key: 'path', words: VIEW_COPY.path, layers: ['cameraPath'], none: 'No scan here kept the path.' },
   { key: 'photos', words: VIEW_COPY.photos, layers: ['cameraFrustums', 'rgbFrames'], none: 'No scan here kept its photos.' },
-  { key: 'surfaces', words: VIEW_COPY.surfaces, layers: ['floor'], none: 'No flat surface was found here.' },
 ]
-/** More layers. The map under the scans is one too, with a switch of its own (./map-plane-panel.ts). */
 export const MORE_SWITCHES: readonly ShowSwitch[] = [
   { key: 'shapes', words: 'Shapes of things', layers: ['detections'], none: 'Nothing has been found here yet.' },
   { key: 'mesh', words: LAYER_LABELS.mesh, layers: ['mesh'], none: 'No scan here has a mesh.' },
-  { key: 'floorGrid', words: VIEW_COPY.floorGrid },
-  { key: 'streetMap', words: 'Street map' },
+  { key: 'lidar', words: 'Raw LiDAR', layers: ['depth'], none: 'No scan here kept its LiDAR points.', rare: true },
   { key: 'marks', words: VIEW_COPY.lineUpMarks, layers: ['anchor'], none: 'No scan here was lined up with a mark.' },
-  { key: 'lidar', words: VIEW_COPY.lidar, layers: ['depth'], none: 'No scan here kept its LiDAR points.', rare: true },
   { key: 'person', words: '4D person', layers: ['splat4d'], none: 'No scan here has a person recorded in it.', rare: true },
-  { key: 'wires', words: 'Wires' },
 ]
 
 /**
@@ -88,7 +87,7 @@ export function lookAcross(rooms: readonly LookState[]): LookState {
 }
 
 /** Why each look that can't be picked can't: "Not built yet: 3D model and Photo-real." Null when both can. */
-export function notBuilt(built: Readonly<Record<Exclude<Look, 'dots'>, LookState>>): string | null {
+export function notBuilt(built: Readonly<Record<MadeLook, LookState>>): string | null {
   const named = (state: LookState): string => (['model', 'photoReal'] as const).filter((look) => built[look] === state).map((look) => VIEW_COPY[look]).join(' and ')
   const reasons: Array<[Exclude<LookState, 'ready'>, (looks: string) => string]> = [
     ['make', (looks) => `${VIEW_COPY.notBuilt}: ${looks}. A scan's own panel makes them.`],
@@ -102,18 +101,24 @@ export function notBuilt(built: Readonly<Record<Exclude<Look, 'dots'>, LookState
 /** The rooms whose photo-real 3D this device can't hold (./splat-policy.ts). They stay as dots. */
 export function tooBigToShow(rooms: readonly string[]): string {
   return rooms.length === 1
-    ? `The photo-real 3D of ${rooms[0]} is too big to show here, so you see its dots.`
-    : `The photo-real 3D of ${rooms.slice(0, -1).join(', ')} and ${rooms.at(-1)} is too big to show here, so you see their dots.`
+    ? `The photo-real 3D of ${rooms[0]} is too big to show here.`
+    : `The photo-real 3D of ${rooms.slice(0, -1).join(', ')} and ${rooms.at(-1)} is too big to show here.`
 }
 
 export interface ShowHost {
   look(): Look
   setLook(look: Look): void
   /** Where each look stands in the rooms shown. */
-  built(): Record<Exclude<Look, 'dots'>, LookState>
+  built(): Record<MadeLook, LookState>
+  /** True when nothing in the rooms shown has an outline, so their dots stand in. */
+  nothingOutlined(): boolean
   facts(): LayerFacts
   on(key: ShowKey): boolean
   set(key: ShowKey, on: boolean): void
+  /** Why there is no street map to show, and whether giving the Place a location would bring one. Null when there is one. */
+  noMap(): { why: string; locate: boolean } | null
+  /** Opens where the Place's location is set. */
+  locate(): void
   colour(): DotColour
   setColour(colour: DotColour): void
   scans(): { choice: ScanChoice; inRoom: boolean; list: ReadonlyArray<{ id: string; words: string; on: boolean }> }
@@ -128,8 +133,14 @@ export function mountShowMenu(host: ShowHost, doc: Document = document): () => v
   const looks = [...menu.querySelectorAll<HTMLButtonElement>('[data-look]')]
   const colour = at<HTMLSelectElement>('show-colour')
   const scans = at<HTMLSelectElement>('show-scans')
-  const mapUnder = at<HTMLInputElement>('view-toggle-map-plane')
   const all = [...SHOW_SWITCHES, ...MORE_SWITCHES]
+
+  const locate = h(doc, 'button', 'ed-btn is-line is-small', { type: 'button', id: 'show-locate', 'data-edit': '' }, ['Set this Place\'s location'])
+  locate.hidden = true
+  locate.addEventListener('click', () => {
+    menu.open = false
+    host.locate()
+  })
 
   const boxes = new Map(all.map((item) => {
     const box = h(doc, 'input', 'ed-switch', { type: 'checkbox', role: 'switch', 'data-show': item.key }) as HTMLInputElement
@@ -142,6 +153,7 @@ export function mountShowMenu(host: ShowHost, doc: Document = document): () => v
     const label = h(doc, 'span', 'ed-layer-label', {}, [iconEl(doc, LAYER_ICONS[item.key], 17), item.words])
     const line = h(doc, 'label', 'ed-line', {}, [label, box])
     at(SHOW_SWITCHES.includes(item) ? 'show-switches' : 'show-layers').append(line, why)
+    if (item.key === 'streetMap') why.after(locate)
     return [item.key, { line, box, why }] as const
   }))
 
@@ -152,24 +164,28 @@ export function mountShowMenu(host: ShowHost, doc: Document = document): () => v
     for (const button of looks) {
       const of = button.dataset['look'] as Look
       button.setAttribute('aria-pressed', String(of === look))
-      button.disabled = of !== 'dots' && built[of] !== 'ready'
+      button.disabled = (of === 'model' || of === 'photoReal') && built[of] !== 'ready'
     }
     const say = at('show-look-say')
-    say.textContent = notBuilt(built)
+    say.textContent = [look === 'outlines' && host.nothingOutlined() ? 'Nothing here has an outline yet, so you see the dots.' : null, notBuilt(built)].filter(Boolean).join(' ')
     say.hidden = !say.textContent
     const facts = host.facts()
     for (const item of all) {
       const { line, box, why } = boxes.get(item.key)!
-      const reason = whyNotShown(item, facts)
+      const noMap = item.key === 'streetMap' ? host.noMap() : null
+      if (item.key === 'streetMap') locate.hidden = !noMap?.locate
+      const reason = noMap?.why ?? whyNotShown(item, facts)
       box.disabled = reason !== null
       box.checked = reason === null && host.on(item.key)
       why.textContent = reason
       line.hidden = Boolean(item.rare) && reason !== null
       why.hidden = reason === null || line.hidden
     }
-    const more = MORE_SWITCHES.filter(({ key }) => boxes.get(key)!.box.checked).length + Number(mapUnder.checked)
+    const more = MORE_SWITCHES.filter(({ key }) => boxes.get(key)!.box.checked).length
     at('show-more-on').textContent = more === 0 ? 'None on' : `${more} on`
     colour.value = host.colour()
+    // Outlines are in the colour of each kind already, and a splat has its photos' colours.
+    ;(colour.closest('label') as HTMLElement).hidden = look === 'outlines' || look === 'photoReal'
     const { choice, inRoom, list } = host.scans()
     scans.value = choice
     scans.querySelector<HTMLOptionElement>('[value="room"]')!.disabled = !inRoom && choice !== 'room'
@@ -202,7 +218,6 @@ export function mountShowMenu(host: ShowHost, doc: Document = document): () => v
     host.setScans(scans.value as ScanChoice)
     draw()
   })
-  mapUnder.addEventListener('change', draw)
   // What can be shown changes as the scans load, so it is read again each time the menu opens.
   menu.addEventListener('toggle', draw)
   return draw

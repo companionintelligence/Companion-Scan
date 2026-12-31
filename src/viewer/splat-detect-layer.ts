@@ -86,7 +86,7 @@ export function detectInteractionsUrl(scan: ScanManifest): string {
 }
 
 const BOX_MATERIAL = new THREE.LineBasicMaterial({
-  color: 0xc5e8dc,
+  color: 0x7cc4ff,
   transparent: true,
   opacity: 0.9,
 })

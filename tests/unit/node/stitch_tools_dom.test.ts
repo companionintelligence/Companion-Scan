@@ -26,6 +26,7 @@ import type { NeighbourMatchAnswer, NeighbourMatchRequest } from '../../../src/w
 import { matrixOf, type GizmoLike } from '../../../src/viewer/stitch-session.ts'
 import { movedBy, turnStep } from '../../../src/viewer/line-up-model.ts'
 import { PendingSaves, SceneEditor, unsavedChanges, type ViewMode } from '../../../src/viewer/editor.ts'
+import { kindColour } from '../../../src/viewer/kind-colours.ts'
 import { GHOST_OPACITY_FACTOR, TINT_PALETTE, baseMaterial } from '../../../src/viewer/compare-style.ts'
 import { degreesToRadians, matricesClose, NUDGE_COARSE_DEG, NUDGE_COARSE_M, NUDGE_FINE_DEG, NUDGE_FINE_M, pivotWorld, rotateAbout, scaleOf, yawMatrix, type Matrix16 } from '../../../src/viewer/transform-tools.ts'
 import type { EditPatch, ScanManifest, Vec3, WorldProject } from '../../../src/world/types.ts'
@@ -1378,12 +1379,12 @@ test('a tint cleared while a view mode is on does not come back when the mode en
   swatches(r)[2]!.click()
   assert.equal(view.material().color.getHex(), TINT_PALETTE[1], 'tinted in solid')
   view.mode('wireframe')
-  assert.equal(view.material().wireframe, true)
-  assert.notEqual(view.material().color.getHex(), 0x4fc3f7, 'the wireframe carries the tint too')
+  assert.ok(view.material().opacity < 0.5, 'a see-through surface between its outlines')
+  assert.notEqual(view.material().color.getHex(), kindColour(null), 'the outlines\' surface carries the tint too')
   el(r, 'stitch-tint-clear').click()
   view.mode('solid')
   assert.equal(view.material().color.getHex(), 0xffffff, 'the scan\'s own colour, not the tinted copy the editor had kept')
-  assert.equal(view.material().wireframe, false)
+  assert.equal(view.material().opacity, 1)
   // A second round of modes does not bring it back either.
   view.mode('wireframe')
   view.mode('solid')

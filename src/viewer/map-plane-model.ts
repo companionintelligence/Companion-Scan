@@ -163,21 +163,28 @@ export function mapPlaneSetup(
   }
 }
 
+/** What the map of a Place with no georeference is worth. */
+export const ROUGH_MAP = 'Placed roughly: set the Place location to line the map up with the scans.'
+
 /** The View toggle: whether it can be used, whether it is on, and its tooltip, which says why when it is off or disabled. */
 export interface MapPlaneToggle {
   enabled: boolean
   on: boolean
   title: string
+  /** Why it is disabled, in a line of its own; absent while it can be used. */
+  why?: string
 }
 
 /**
  * The toggle for a Place, given the person's own choice in this Place (null when they made none): on by default where the
  * Place's georeference places the map, off by default where the Place has none, and disabled where nothing places it.
+ * `roughToo` (the desktop editor) has it on by default there as well: it says beside the map that it is rough.
  */
-export function mapPlaneToggle(setup: MapPlaneSetupResult | null, choice: boolean | null): MapPlaneToggle {
+export function mapPlaneToggle(setup: MapPlaneSetupResult | null, choice: boolean | null, roughToo = false): MapPlaneToggle {
   if (!setup) return { enabled: false, on: false, title: 'Open a Place to show the map under its scans.' }
-  if (!setup.ok) return { enabled: false, on: false, title: `No map under the scans: ${setup.reason}` }
+  if (!setup.ok) return { enabled: false, on: false, title: `No map under the scans: ${setup.reason}`, why: setup.reason }
   if (setup.setup.kind === 'approximate') {
+    if (roughToo) return { enabled: true, on: choice ?? true, title: ROUGH_MAP }
     return {
       enabled: true,
       on: choice === true,

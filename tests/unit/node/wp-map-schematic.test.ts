@@ -22,6 +22,7 @@ import {
   segmentOfOutline,
 } from '../../../src/viewer/schematic-map.ts'
 import { SceneEditor } from '../../../src/viewer/editor.ts'
+import { STRUCTURE_COLOUR } from '../../../src/viewer/kind-colours.ts'
 import { floorPlanPanelView, floorPlanReadyText, floorPlanTool } from '../../../src/viewer/floor-plan-layer.ts'
 import { createUserObjectMarker, setObjectHidden } from '../../../src/viewer/object-edits.ts'
 import { AddObjectTool } from '../../../src/viewer/add-object-tool.ts'
@@ -210,7 +211,7 @@ test('Semantic mode colours a room plane by its tag, through a hoisted mesh too'
   const editor = new SceneEditor()
   editor.setScene(scene)
   editor.setMode('semantic')
-  assert.equal((hoisted.material as THREE.MeshStandardMaterial).color.getHex(), 0x78909c)
+  assert.equal((hoisted.material as THREE.MeshStandardMaterial).color.getHex(), STRUCTURE_COLOUR)
 })
 
 // ─── The Add object tool and the room planes ────────────────────────────────

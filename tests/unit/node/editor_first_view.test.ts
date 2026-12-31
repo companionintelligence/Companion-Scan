@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import * as THREE from 'three'
 import { collectDetections, drawThing, hasCaptureTexture, hasLabelledAncestor } from '../../../src/viewer/detections.ts'
+import { kindCss } from '../../../src/viewer/kind-colours.ts'
 import { isUserObject } from '../../../src/viewer/object-edits.ts'
 import { cameraOverlayLayer, scanGeometryBounds } from '../../../src/viewer/scan-geometry-bounds.ts'
 import { sceneNodeOf } from '../../../src/viewer/scene-nodes.ts'
@@ -125,7 +126,7 @@ test('a thing with a captured texture is kept for picking only from the start, l
   root.add(painting, chair)
   const standIns: THREE.Object3D[] = []
   new Function(
-    'THREE', 'collectDetections', 'isObjectId', 'hasCaptureTexture', 'drawThing', 'createMediumPolyAsset', 'loadSemanticAsset', 'globalLayerVisible',
+    'THREE', 'collectDetections', 'isObjectId', 'hasCaptureTexture', 'drawThing', 'createMediumPolyAsset', 'loadSemanticAsset', 'globalLayerVisible', 'editor',
     `const ROOM_VIEW_ON = false, DESK_ON = true
     let shapeOf = null
     ${viewerFunction('shapeDrawn')}
@@ -136,7 +137,7 @@ test('a thing with a captured texture is kept for picking only from the start, l
     standIn.add(box())
     standIns.push(standIn)
     return standIn
-  }, () => new Promise(() => {}), { detections: false })(root, 'scan-1')
+  }, () => new Promise(() => {}), { detections: false }, { drawLate() {} })(root, 'scan-1')
   const [paintingLod, chairLod] = root.children
   assert.ok(paintingLod instanceof THREE.LOD && chairLod instanceof THREE.LOD)
   assert.equal(hasCaptureTexture(painting), true)
@@ -180,6 +181,7 @@ function chipEl() {
   const classes = new Set<string>()
   return {
     dataset: {} as Record<string, string>,
+    style: { setProperty: () => {} },
     textContent: '',
     classList: { toggle: (name: string, on: boolean) => void (on ? classes.add(name) : classes.delete(name)), contains: (name: string) => classes.has(name) },
     addEventListener: () => {},
@@ -222,10 +224,10 @@ function nameThings(chips: Chip[], filter = '', findScans: Set<string> | null = 
   const deskRoomScans = new Set<string>()
   const { decorate, marked } = new Function(
     'THREE', 'labels', 'deskRoomScans', 'world', 'scanLinedUp', 'editor', 'namedThingIds', 'chipWords', 'thingTitle', 'viewThingUnsure',
-    'matchesObjectFilter', 'objectFilter', 'findScans', 'NO_ROOM_ID', 'loadedScans', 'scanGeometryBounds',
+    'matchesObjectFilter', 'objectFilter', 'findScans', 'NO_ROOM_ID', 'loadedScans', 'scanGeometryBounds', 'kindCss',
     `const DESK_ON = true, homePicked = 'kitchen', roomScanIds = new Set()
     let marksStale = true, markCount = 0, deskOtherCopies = new Set()
-    const selectedTransformTarget = null, globalLayerVisible = { detections: false }, homeLabels = [{ id: 'kitchen' }]
+    const selectedTransformTarget = null, shapesChosen = null, homeLabels = [{ id: 'kitchen' }]
     const viewRooms = () => [{ room: { id: 'kitchen' }, scanIds: ['s-new', 's-old'] }, { room: { id: 'hall' }, scanIds: ['s-hall'] }]
     const homeRooms = () => [{ id: 'kitchen' }, { id: 'hall' }]
     const openRoomThing = () => {}
@@ -248,7 +250,7 @@ function nameThings(chips: Chip[], filter = '', findScans: Set<string> | null = 
     THREE, chips, deskRoomScans, { scans, thingObservations }, linedUp,
     { getInspectorData: (target: THREE.Object3D) => ({ label: target.userData['label'], confidence: target.userData['confidence'] }) },
     namedThingIds, chipWords, thingTitle, viewThingUnsure, matchesObjectFilter, parseObjectFilter(filter), findScans, NO_ROOM_ID,
-    new Map(scans.map((manifest) => [manifest.scanId, { manifest }])), scanGeometryBounds,
+    new Map(scans.map((manifest) => [manifest.scanId, { manifest }])), scanGeometryBounds, kindCss,
   ) as { decorate: () => void, marked: (target: THREE.Object3D) => boolean }
   decorate()
   return { named: chips.filter((chip) => chip.room?.named).map((chip) => chip.text).sort(), deskRoomScans: [...deskRoomScans], marked }
@@ -364,7 +366,7 @@ test('the editor marks a placed object as it marks a thing, and leaves other chi
   // A splat detection's box (./splat-detect-layer.ts) is no object of the scan: its chip follows the boxes' switch.
   const detected = new THREE.LineSegments()
   const view = (desk: boolean) => new Function('scanForObject', `
-    const DESK_ON = ${desk}, selectedTransformTarget = null, objectFilter = { isEmpty: true }, globalLayerVisible = { detections: false }
+    const DESK_ON = ${desk}, selectedTransformTarget = null, objectFilter = { isEmpty: true }, shapesChosen = null
     const homeLabels = [{ id: 'kitchen' }], deskRoomScans = new Set(['s-new']), deskOtherCopies = new Set()
     let homePicked = null
     ${viewerFunction('markedThing')}
@@ -464,15 +466,16 @@ function viewerLine(head: string): string {
 }
 
 /** The editor's openPlace, with the layers as the page starts them and the last place's switches and look. */
-function placeSwitch(dotColour: string) {
+function placeSwitch() {
   const body = new Set(['room-view-no-names'])
-  const opened = new Function('LAYER_ORDER', 'LAYERS_HIDDEN_BY_DEFAULT', 'document', 'dotColour', `
+  const opened = new Function('LAYER_ORDER', 'LAYERS_HIDDEN_BY_DEFAULT', 'document', `
     const DESK_ON = true
     ${viewerLine('const DESK_HIDDEN')}
     ${viewerFunction('layerStartsOn')}
     const globalLayerVisible = Object.fromEntries(LAYER_ORDER.map((type) => [type, layerStartsOn(type)]))
     let scanChoice = 'all', deskFloor = null, activeProjectId = 'p1', requestedRoomId, homePicked, followsNewestScan, selectedScanId
-    let scanToPickAgain, selectedTransformTarget, picked, shapesBefore = true
+    let scanToPickAgain, selectedTransformTarget, picked, shapesChosen = false, depthChosen = true, lookAsked = 'photoReal', look = 'photoReal', floor = false
+    const drawLook = (to) => { look = to }, drawFloor = (on) => { floor = on }
     const tickedScans = new Set(), moveMode = null, geoMap = { close() {} }, letGoOfMove = () => {}, loadWorldProject = () => {}
     const setLayerVisible = (type, on) => { globalLayerVisible[type] = on }
     // The place switched to is named at once and lists nothing of the one left (docs/factory/31-editor-opening/0001).
@@ -481,30 +484,39 @@ function placeSwitch(dotColour: string) {
     const homePanelHost = { placeName: () => currentProject?.name ?? 'Home' }
     const setText = (id, text) => { said[id] = text }
     ${viewerFunction('openPlace')}
-    return { openPlace, layers: globalLayerVisible, shapesBefore: () => shapesBefore, said, read: () => placeRead }`,
-  )(LAYER_ORDER, LAYERS_HIDDEN_BY_DEFAULT, { body: { classList: { remove: (name: string) => body.delete(name) } } }, dotColour) as
-    { openPlace(projectId: string): void, layers: Record<string, boolean>, shapesBefore(): boolean, said: Record<string, string>, read(): string | null }
-  // What the last place had on: its path, its photos' positions, its floors, the things' shapes and its anchors. Names off.
-  for (const type of ['cameraPath', 'cameraFrustums', 'rgbFrames', 'floor', 'detections', 'anchor']) opened.layers[type] = true
-  opened.layers['labels'] = false
+    return { openPlace, layers: globalLayerVisible, view: () => ({ shapesChosen, look, lookAsked, floor }), said, read: () => placeRead }`,
+  )(LAYER_ORDER, LAYERS_HIDDEN_BY_DEFAULT, { body: { classList: { remove: (name: string) => body.delete(name) } } }) as
+    { openPlace(projectId: string): void, layers: Record<string, boolean>, view(): { shapesChosen: boolean | null, look: string, lookAsked: string, floor: boolean }, said: Record<string, string>, read(): string | null }
+  // What the last place had: its photos' positions and LiDAR on, its path, shapes, marks and names off.
+  for (const type of ['cameraFrustums', 'rgbFrames', 'depth']) opened.layers[type] = true
+  for (const type of ['cameraPath', 'detections', 'anchor', 'labels']) opened.layers[type] = false
   opened.openPlace('p2')
-  return { layers: opened.layers, namesOff: body.has('room-view-no-names'), shapesBefore: opened.shapesBefore(), named: opened.said['toolbar-project-name'], read: opened.read() }
+  return { layers: opened.layers, namesOff: body.has('room-view-no-names'), view: opened.view(), named: opened.said['toolbar-project-name'], read: opened.read() }
 }
 
-test('each place opens calm, whatever the last one had switched on', () => {
-  const { layers, namesOff, shapesBefore } = placeSwitch('own')
-  assert.deepEqual(
-    ['cameraPath', 'cameraFrustums', 'rgbFrames', 'floor', 'detections', 'anchor', 'labels', 'points', 'mesh'].map((type) => layers[type]),
-    [false, false, false, false, false, false, true, true, true])
+test('each place opens on its outlines and names, whatever the last one had switched on or off', () => {
+  const { layers, namesOff, view, named, read } = placeSwitch()
+  const on = LAYER_ORDER.filter((type) => layers[type])
+  assert.deepEqual(LAYER_ORDER.filter((type) => !on.includes(type)).sort(), ['cameraFrustums', 'depth', 'rgbFrames', 'semanticMasks', 'splat4d'],
+    'the photos, the raw LiDAR, masks and a person in 4D are what starts off')
   assert.equal(namesOff, false, 'the things have their names')
-  assert.equal(shapesBefore, false)
+  assert.deepEqual(view, { shapesChosen: null, look: 'outlines', lookAsked: 'outlines', floor: true })
   // The bar names the place picked while it opens. The panel waits for its record rather than list the last one's rooms.
-  assert.deepEqual([placeSwitch('own').named, placeSwitch('own').read], ['Lake cabin', null])
-  // Dots coloured by kind keep the things' shapes they colour (Show's setColour).
-  assert.equal(placeSwitch('kind').layers['detections'], true)
-  // The grid is left as it was from place to place: initWorldScene keeps it for the next scene.
-  assert.doesNotMatch(viewerFunction('openPlace'), /groundGrid/)
-  assert.match(viewerFunction('initWorldScene'), /grid\.visible = groundGrid\?\.visible \?\? !DESK_ON/)
+  assert.deepEqual([named, read], ['Lake cabin', null])
+  // The grid is part of the floor.
+  assert.match(viewerFunction('initWorldScene'), /grid\.visible = DESK_ON \? floorOn : groundGrid\?\.visible \?\? true/)
+})
+
+test('the things\' shapes follow the look until somebody switches them', () => {
+  const at = (mode: string, shapesChosen: boolean | null, labels = true) => {
+    const drawn = { labels, detections: false }
+    new Function('globalLayerVisible', 'editor', 'shapesChosen', 'setLayerVisible', `${viewerFunction('drawShapes')}drawShapes()`)(
+      drawn, { mode }, shapesChosen, (type: 'detections', on: boolean) => { drawn[type] = on })
+    return drawn.detections
+  }
+  assert.deepEqual(['wireframe', 'semantic', 'solid'].map((mode) => at(mode, null)), [true, true, false], 'a box over dots or a splat would hide what it is of')
+  assert.deepEqual([at('solid', true), at('wireframe', false)], [true, false])
+  assert.equal(at('wireframe', true, false), false, 'Things off takes their shapes too')
 })
 
 // ─── Picking ─────────────────────────────────────────────────────────────────

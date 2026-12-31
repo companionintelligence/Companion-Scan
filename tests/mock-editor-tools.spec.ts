@@ -184,11 +184,15 @@ test.describe('the tools and the top bar', () => {
     await showSwitch(page, 'things').check()
     await showSwitch(page, 'names').check()
     await expect(sofa).not.toHaveClass(/label3d-dot/)
-    // The scans' meshes are drawn until switched off, so More layers counts them from the start.
+    // The things' shapes, the scans' meshes and the line-up marks are drawn until switched off, so More layers counts them.
     await expect(showSwitch(page, 'mesh')).toBeChecked()
-    await expect(page.locator('#show-more-on')).toHaveText('1 on')
-    await showSwitch(page, 'floorGrid').check()
+    await expect(page.locator('#show-more-on')).toHaveText('3 on')
+    await showSwitch(page, 'mesh').uncheck()
     await expect(page.locator('#show-more-on')).toHaveText('2 on')
+    // The colour is the dots' own: outlines are in the colour of each kind.
+    await expect(page.locator('#show-colour')).toBeHidden()
+    await page.locator('[data-look="dots"]').click()
+    await expect(page.locator('#show-colour')).toBeVisible()
 
     await page.selectOption('#show-scans', 'ticked')
     await expect(page.locator('#show-ticks input')).toHaveCount(ROOMS.length)

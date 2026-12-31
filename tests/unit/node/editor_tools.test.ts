@@ -30,9 +30,9 @@ const facts = (over: Partial<Record<keyof LayerFacts, LayerType[]>> = {}): Layer
   ({ drawn: new Set(over.drawn), loading: new Set(over.loading), unread: new Set(over.unread) })
 const switchOf = (key: string) => [...SHOW_SWITCHES, ...MORE_SWITCHES].find((one) => one.key === key)!
 
-test('Show: rooms whose photo-real 3D is too big are named and stay as dots', () => {
-  assert.equal(tooBigToShow(['Kitchen']), 'The photo-real 3D of Kitchen is too big to show here, so you see its dots.')
-  assert.equal(tooBigToShow(['Kitchen', 'Hall', 'Bedroom']), 'The photo-real 3D of Kitchen, Hall and Bedroom is too big to show here, so you see their dots.')
+test('Show: rooms whose photo-real 3D is too big are named', () => {
+  assert.equal(tooBigToShow(['Kitchen']), 'The photo-real 3D of Kitchen is too big to show here.')
+  assert.equal(tooBigToShow(['Kitchen', 'Hall', 'Bedroom']), 'The photo-real 3D of Kitchen, Hall and Bedroom is too big to show here.')
 })
 
 test('Show: a switch says why it has nothing to draw and nothing once a scan has some', () => {
@@ -40,9 +40,9 @@ test('Show: a switch says why it has nothing to draw and nothing once a scan has
   assert.equal(whyNotShown(switchOf('path'), facts({ drawn: ['cameraPath'] })), null)
   // One of its two layers is enough.
   assert.equal(whyNotShown(switchOf('photos'), facts({ drawn: ['rgbFrames'] })), null)
-  // Names, floor tiles and wires belong to no scan's layer, so they are never out of reach.
+  // Names and the floor belong to no scan's layer, so they are never out of reach. The street map says why itself (noMap).
   assert.equal(whyNotShown(switchOf('names'), facts()), null)
-  assert.equal(whyNotShown(switchOf('floorTiles'), facts()), null)
+  assert.equal(whyNotShown(switchOf('floor'), facts()), null)
 })
 
 test('Show: a scan\'s own meshes have a switch under More layers', () => {
