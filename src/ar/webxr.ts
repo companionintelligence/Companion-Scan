@@ -41,6 +41,7 @@
  * the room; when the session has no `hit-test`, the point cloud is filled from them instead of from the probe grid.
  */
 import * as THREE from 'three'
+import { WebXRDepth } from './xr-depth-points.ts'
 import type { ARProvider, BurstFrameListener, HitBurst, HitResult, Pose, RawFrame, SceneCapability } from './provider'
 import { collectBurst } from './hit-burst.ts'
 import type { TrackingStatus } from './tracking-quality'
@@ -163,6 +164,20 @@ export const NO_CAMERA_IMAGE_MESSAGE = 'This browser gives the page no camera pi
 
 export class WebXRProvider implements ARProvider, ImageHitTestContract {
   private readonly options: WebXRProviderOptions
+  private depth: WebXRDepth | null = null
+  /** The start screen supplies and consumes a fresh choice for this start only. */
+  takeDepthChoice?: () => boolean
+
+  get depthState() { return this.depth?.state }
+  stopDepth() { this.depth = null }
+  /** Kept separate from hit tests, so this geometry never enters the live RTC feed. */
+  takeDepthPoints(epoch: number) {
+    const points = this.depth?.drain() ?? []
+    if (!points.length || this._xrStatus !== 'NORMAL' || this._epochs.epoch !== epoch ||
+        (this.getPoseAgeMs() ?? Infinity) > 500) return []
+    return points
+  }
+
   /** Set while a session granted `camera-access` runs: it reads that session's own camera picture. */
   private cameraReader: CameraImageReader | null = null
   private _trackingOnly = false
@@ -282,7 +297,8 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     // createWebXRAnchors(). Without an explicit dom-overlay root the feature never activates and the entire HTML UI
     // is invisible inside the immersive session (HelloXR on iOS, Quest browser). Scene mode requires nothing.
     const mode = xrSessionModeFrom(globalThis.location?.search ?? '', this.options.preferScene)
-    const init = xrSessionInit(mode, document.body)
+    const useDepth = this.takeDepthChoice?.() === true
+    const init = xrSessionInit(mode, document.body, useDepth)
     const session = await navigator.xr.requestSession('immersive-ar', init as XRSessionInit)
     console.log(`[webxr] session: ${describeGrantedFeatures(mode, init, session)}`)
     // An opaque display hides the room. End it before opening a companion camera or accepting tracked poses.
@@ -296,6 +312,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
       throw new Error(NO_CAMERA_IMAGE_MESSAGE)
     }
     this.session = session
+    this.depth = useDepth ? new WebXRDepth(session) : null
     this.anchorTracker = createWebXRAnchors(session)
     // A new session is a new room frame: the last session's scene, kept for its export, gives way to this one's.
     this.sceneTracker?.dispose()
@@ -459,6 +476,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
       self.anchorTracker?.onFrame(frame, refSpace, time)
       // The planes and meshes can only be read inside the frame too, and are stamped with the epoch as it now stands.
       self.sceneTracker?.onFrame(frame, refSpace, time, self._epochs.epoch)
+      if (self.depth && self.session === session) self.depth.onFrame(frame, viewerPose, time)
       if (viewerPose) {
         const { position: p, orientation: q } = viewerPose.transform
         self.latestPose = {
@@ -771,6 +789,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     if (endPromise) void endPromise.then(() => renderer?.dispose())
     else renderer?.dispose()
     this._trackingOnly = false
+    this.depth = null
     this.hitTestSources = []
     this.hitTestGridState = 'idle'
     this._haveRealProjection = false
@@ -1158,6 +1177,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
   private _noteFrameShift(shift: FrameDiscontinuity): void {
     this._hitCount = 0
     this._hitWrite = 0
+    this.depth?.reset()
     this.anchorTracker?.rebaseLocated()
     // Invalidate old poses before an export or a throttled frame can reuse them.
     this.sceneTracker?.resample(shift.epoch)

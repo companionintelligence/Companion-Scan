@@ -223,6 +223,14 @@
         <div id="lidar-layer-note" class="start-lidar-note">Saved in the 3D model, in colour.</div>
       </div>
 
+      <div id="xr-depth-row" class="start-lidar" hidden>
+        <button type="button" id="xr-depth-btn" class="start-lidar-switch" role="switch" aria-checked="false" aria-describedby="xr-depth-note">
+          <span class="start-lidar-label">WebXR depth points</span>
+          <span class="start-lidar-state" aria-hidden="true">Off</span>
+        </button>
+        <div id="xr-depth-note" class="start-lidar-note">For this scan, if available. Saving or sharing the model includes these room measurements.</div>
+      </div>
+
       <!-- The 3D models walks kept on this phone, with no Scan server (src/ui/kept-models.ts): shown once
            there is one. -->
       <button type="button" id="kept-models-btn" class="fp-btn is-secondary is-block" hidden></button>

@@ -9,7 +9,7 @@
  *    Together they are why the iPad row has the LiDAR switch on a LiDAR iPad Pro. Make the app iPhone-only, or have the plugin
  *    look at the model, and that row is out of date.
  *  - The Android plugin runs ARCore's automatic depth mode and no other, and does not announce `lidar`.
- *  - WebXR's `depth-sensing` is asked for only with `?xrscene=on&xrdepth=on`, and nothing in src reads a depth frame.
+ *  - WebXR's `depth-sensing` is asked for by explicit per-walk choice or a scene survey. Only the opted-in sampler reads depth.
  *  - The Quest app (`meta/`) sends no depth, and its consent screen says so.
  *
  * What a LiDAR iPad does with the depth is for an iPad to say (docs/testing/DEVICE_TESTING.md, Checklist D row 24).
@@ -110,7 +110,7 @@ test('Android: ARCore depth runs in its automatic mode and no other, and the plu
   assert.doesNotMatch(plugin, /put\("lidar"/, `the Android plugin announces lidar: ARCore does not say what measured its depth (${ROW_HINT})`)
 })
 
-test('WebXR: depth-sensing is asked for only with xrscene=on and xrdepth=on, and nothing in src reads a depth frame', () => {
+test('WebXR: by default only the explicit scene survey asks, and the walk opts in separately', () => {
   for (const search of ['', '?xrdepth=on', '?xrscene=on', '?xrscene=on&xrcam=on']) {
     const init = xrSessionInit(xrSessionModeFrom(search))
     assert.ok(!init.requiredFeatures.includes('depth-sensing'), `${search || 'an address with no query'} does not require depth-sensing`)
@@ -121,7 +121,14 @@ test('WebXR: depth-sensing is asked for only with xrscene=on and xrdepth=on, and
   assert.ok(asked.optionalFeatures.includes('depth-sensing'), 'xrscene=on&xrdepth=on asks for depth-sensing')
 
   const readers = filesUnder('src', ['.ts']).filter((path) => /getDepthInformation|XRCPUDepthInformation|XRWebGLDepthInformation/.test(read(path)))
-  assert.deepEqual(readers, [], `something in src reads a WebXR depth frame: the WebXR row is out of date (${ROW_HINT})`)
+  assert.deepEqual(readers, ['src/ar/xr-depth-points.ts'], `unexpected WebXR depth reader (${ROW_HINT})`)
+  for (const search of ['', '?xrscene=on']) {
+    const chosen = xrSessionInit(xrSessionModeFrom(search), undefined, true)
+    assert.ok(chosen.optionalFeatures.includes('depth-sensing'))
+    assert.ok(!chosen.requiredFeatures.includes('depth-sensing'))
+    assert.deepEqual(chosen.depthSensing?.usagePreference, ['cpu-optimized'])
+    assert.equal(chosen.depthSensing?.matchDepthView, true)
+  }
 })
 
 test('Quest: the app sends no depth, and its consent screen says so', () => {

@@ -48,7 +48,7 @@ import { apiUrl } from '../shared/api-base.ts'
 import { rotationAngleDeg } from '../shared/pose-math.ts'
 import { asScaleMode, type ScaleMode } from '../world/scale-mode.ts'
 import { FRAME_JPEG_MAX_LONG_EDGE_PX, FRAME_JPEG_QUALITY, encodeFrameJpeg, fitLongEdge, motionBlurLimitPx } from './frame-image.ts'
-import { coverageDepth, type CoverageDepth } from './coverage-depth.ts'
+import { coverageDepth, depthFitsPhoto, type CoverageDepth } from './coverage-depth.ts'
 import { projectToFrame } from '../shared/frame-projection.ts'
 import type { RescanPatch } from './rescan-patches.ts'
 import { encodeKeyframeDepth, type EncodedKeyframeDepth } from './keyframe-depth.ts'
@@ -1062,6 +1062,12 @@ export class KeyframeStreamer {
     let depth: EncodedKeyframeDepth | undefined
     if (this._opts.depth && frame.depth) {
       try {
+        // Do not persist a registered claim for a different colour lens.
+        // A rejected map still leaves the independently captured JPEG intact.
+        if (frame.depth.registration === 'color-frame' &&
+            !depthFitsPhoto(frame.depth, lens ?? lensAt(frame.depth.intrinsics, {width:w, height:h}))) {
+          throw new Error('depth registration and camera calibration disagree')
+        }
         depth = await encodeKeyframeDepth(frame.depth, { width: w, height: h })
         if (this.onAcceptedView) {
           const patch = this.coverageTarget?.()

@@ -512,3 +512,9 @@ test('only a fresh guided photo keeps a local 5 × 5 crop through its depth ackn
   }
   assert.deepEqual(observed, [25,undefined,undefined,undefined,undefined])
 })
+
+test('a depth grid calibrated for another lens is omitted from the uploaded photo', async () => {
+  const depth = ramp(48,64)
+  await streamOne({...frameWith(depth), intrinsics:{...depth.intrinsics, cx:500}}, { depth:true })
+  assert.deepEqual(fields(uploads[0]!), ['image', 'meta'])
+})
