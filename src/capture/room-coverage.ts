@@ -8,6 +8,8 @@ export interface RoomCoverage {
   summary: string
   next: string
   photos: string
+  /** Optional live prompt, separate from the map and from the saved verdict. */
+  revisit?: string
 }
 
 interface CoverageInput {
@@ -18,6 +20,7 @@ interface CoverageInput {
   photosSent: number
   setupAvailable: boolean
   framingHint?: string
+  revisit?: string
 }
 
 export function roomCoverage(input: CoverageInput): RoomCoverage {
@@ -27,7 +30,9 @@ export function roomCoverage(input: CoverageInput): RoomCoverage {
   if (!input.tracking) return {
     photos, summary: 'Waiting for tracking', next: 'Hold still until the room is back in view.',
   }
+  const live = input.revisit && !input.trackingOnly ? { revisit:input.revisit } : {}
   if (!input.planes) return {
+    ...live,
     photos, summary: 'Your path so far',
     next: input.trackingOnly ? 'Leave AR to import photos or video.' : 'Use the map to check your path. Walls can\'t be counted here.',
   }
@@ -50,5 +55,5 @@ export function roomCoverage(input: CoverageInput): RoomCoverage {
     : !walls ? 'Missing walls. Follow the corners around the room.'
     : !input.trackingOnly && input.framingHint ? input.framingHint
     : `${openings} ${openings === 1 ? 'opening' : 'openings'} detected. Check every corner. A plane may cover only part of a surface.`
-  return { counts: { floors, walls, ceilings }, summary, next, photos }
+  return { ...live, counts: { floors, walls, ceilings }, summary, next, photos }
 }

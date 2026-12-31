@@ -18,6 +18,8 @@ import type { ScanQualitySummary } from '../world/types.ts'
 
 /** A line stays this long before another that doesn't block may take its place. */
 export const COACH_HOLD_MS = 4_000
+const REVISIT_WINDOW_MS = 8_000
+const REVISIT_INTERVAL_MS = 20_000
 /** The walk's first seconds, by the Recording timer, show only start lines: nothing is judged yet. */
 export const COACH_START_MS = 5_000
 /** How long "Now walk slowly along the walls." stays after the first pose. */
@@ -131,6 +133,8 @@ export interface CoachInput {
   sweep?: MissingSweep | null
   /** Accepted camera angles are separate from pose-only sweeps and measured planes. */
   photos?: PhotoGuide | null
+  /** Live framing only. Never a quality verdict or a completion requirement. */
+  revisit?: string
   /**
    * An Object walk. Its own line takes the place of the room's walls and floor lines, which ask for walls and a floor it
    * doesn't scan, whenever the photo guide says nothing: photos for 3D off, paused or not reaching the server (#968).
@@ -188,6 +192,11 @@ export function coachLine(input: CoachInput): CoachLine {
   if (input.catchingUp) return line('catching-up', COACH_COPY.catchingUp, 'guide')
   if (input.notReaching) return line('not-reaching', notReachingText(input.serverName, input.notReaching === 'sign-in'), 'guide')
   if (input.walkMs >= COACH_LONG_WALK_MS) return line('long-walk', COACH_COPY.longWalk, 'guide')
+  if (input.revisit && !input.slipped && !input.object && !input.photos?.object && input.trackingUsable &&
+      input.directionTrusted && !input.sweep && input.sinceFirstPoseMs >= COACH_WALLS_MS &&
+      !['down','up','steady'].includes(input.photos?.next ?? '')) {
+    return line('revisit', input.revisit, 'guide')
+  }
   // A pending slip may have waited through the startup lines and their hold.
   // Defer repeatable sweep prompts so they cannot hide it indefinitely.
   if (!input.slipped && input.photos?.next && input.trackingUsable && (input.photos.object || input.sinceFirstPoseMs >= COACH_WALLS_MS)) {
@@ -236,6 +245,7 @@ export class Coach {
   private slippedAt: number | null = null
   private mirrorsAt: number | null = null
   private catchingUpAt: number | null = null
+  private revisitAt: number | null = null
   private shifts = 0
 
   update(signals: CoachSignals, now: number): CoachLine {
@@ -262,6 +272,9 @@ export class Coach {
       saidAt === null || now - saidAt < COACH_HOLD_MS || now - saidAt >= everyMs
     const input: CoachInput = {
       ...signals,
+      // Leave room for the ordinary sweep and progress between live cues.
+      revisit: this.revisitAt === null || now - this.revisitAt < REVISIT_WINDOW_MS || now - this.revisitAt >= REVISIT_INTERVAL_MS
+        ? signals.revisit : undefined,
       reflective: signals.reflective && itsTurn(this.mirrorsAt, COACH_MIRRORS_EVERY_MS),
       sinceFirstPoseMs,
       catchingUp: this.unreadSince !== null && now - this.unreadSince >= COACH_CATCHING_UP_MS
@@ -287,11 +300,13 @@ export class Coach {
     const held = current !== null && current.kind !== 'block' && current.id !== 'loading' && now - this.shownAt < COACH_HOLD_MS
     // Do not carry "Looks complete" into a new tracking epoch or past the first real photo.
     const newSweep = current?.kind === 'ready' && (signals.photos?.next || signals.sweep)
-    if (held && !blocks && !newSweep && !input.trackingOnly && !input.cameraTimedOut) return current
+    // Directional cues expire as soon as the camera or tracking changes.
+    if (held && current?.id !== 'revisit' && !blocks && !newSweep && !input.trackingOnly && !input.cameraTimedOut) return current
     if (next.id === 'slipped') {
       this.slippedOwed = false
       this.slippedAt = now
     }
+    if (next.id === 'revisit' && (this.revisitAt === null || now - this.revisitAt >= REVISIT_INTERVAL_MS)) this.revisitAt = now
     if (next.id === 'mirrors') this.mirrorsAt = now
     if (next.id === 'catching-up') this.catchingUpAt = now
     this.shown = next

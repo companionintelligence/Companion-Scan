@@ -24,6 +24,7 @@ import { createWebXRProvider, WebXRProvider, isImmersiveARSupported } from './ar
 import { pressedByXrPanel } from './ar/xr-session-panel'
 import { RoomPhotoViews } from './capture/room-photo-views'
 import { RoomSweep } from './capture/room-sweep'
+import { ReturnPass } from './capture/return-pass'
 import { roomCoverage, type RoomCoverage } from './capture/room-coverage'
 import { mountRescanGuide } from './ui/fp/rescan-guide.ts'
 import './ui/fp/rescan-guide.css'
@@ -39,7 +40,7 @@ import { finishMarkReady, placeSync } from './ui/place-sync.ts'
 import { reviewPhoneSync, stillReviewed, SyncReviewChanged, type ReviewedSync } from './ar/floor-mark.ts'
 import { mountPhoneSync } from './ui/phone-sync.ts'
 import { mountSyncControls } from './ui/fp/sync-controls.ts'
-import { ScanFrameEpochLog } from './ar/frame-epoch'
+import { ScanFrameEpochLog, MAX_CAPTURE_POSE_AGE_MS } from './ar/frame-epoch'
 import { ReanchorFlow, autosplitRequested } from './ar/reanchor-flow'
 import type { FinishOutcome } from './ar/reanchor-flow'
 import { createReanchorView } from './ar/reanchor-banner'
@@ -1067,6 +1068,7 @@ async function main() {
   }
   const qualityMonitor = new ScanQualityMonitor()
   const roomSweep = new RoomSweep()
+  const returnPass = new ReturnPass()
   const roomPhotoViews = new RoomPhotoViews()
   /** What a walk with no Scan server has said of its photos: on auto, why one is dropped is said once a walk. */
   const noServerPhotoLines = new NoServerPhotoLines()
@@ -4605,6 +4607,20 @@ async function main() {
       && !finishSheet?.open && snap.lighting !== 'too-dark' && snap.driftRisk !== 'high'
     roomSweep.observe(walkKind === 'object' ? 'object' : 'room',
       recordingPose ? frame.pose.rotation : null, frame.epoch, frame.timestampMs)
+    // This is advice on the live pose only. Aiming at a surface must never
+    // make a return count as a saved photo, a metric fit or an anchor.
+    const mode = provider.scaleMode?.()
+    const age = provider.getPoseAgeMs?.()
+    const fresh = age != null && age >= 0 && age <= MAX_CAPTURE_POSE_AGE_MS &&
+      (provider.getFrameEpoch?.() ?? frame.epoch) === frame.epoch
+    const active = fresh && recordingPose && walkKind === 'room' && !headsetPreview(provider) &&
+      !readOnlyScanner && !cameraTimedOut() && !rescanGuide?.guiding() && frame.epoch === scanFrameEpochs.currentEpoch
+    const back = returnPass.observe(store.arRunId, frame.epoch, mode,
+      active ? frame.pose : null, frame.timestampMs, !kfStreamer.active)
+    const angle = active && (mode === 'native-metric' || mode === 'webxr-metric') &&
+      kfStreamer.active && sendingWatch.state(performance.now(), navigator.onLine) === 'sending' &&
+      !sendingWatch.away(navigator.onLine)
+      ? roomPhotoViews.secondAngle(planes, frame.epoch, store.arRunId, frame.pose) : undefined
     const photos = photoGuide(planes)
     updateCamera(snap, walkKind === 'object' ? undefined : roomCoverage({
       planes,
@@ -4613,6 +4629,7 @@ async function main() {
       trackingOnly: headsetPreview(provider),
       photosSent: latestKeyframeCount,
       setupAvailable: scene?.roomSetupAvailable ?? false,
+      revisit: back ?? angle,
       framingHint: recordingPose ? photos?.framingHint : undefined,
     }), photos, recordingPose && !headsetPreview(provider) && !readOnlyScanner ? frame.epoch : undefined)
 
@@ -5058,6 +5075,7 @@ async function main() {
       // While the server gives no answer a photo can't count toward the guide, so the coach asks for none.
       photos: !photosPaused && sending === 'sending' && !sendingWatch.away(navigator.onLine) ? photos : null,
       sweep: photosPaused ? null : sweep,
+      revisit: recordingEpoch === undefined ? undefined : coverage?.revisit,
       loading: walkStartedAt === null,
       walkMs,
       lighting: cameraHeld?.lighting ?? snap.lighting,
