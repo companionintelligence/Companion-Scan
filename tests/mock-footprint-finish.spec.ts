@@ -495,3 +495,35 @@ test('a first walk from a linked room keeps its verified Place and area', async 
   expect(metadataOf(upload!)).toMatchObject({ projectId: 'flat-1', areaId: 'k-1' })
   expect(server.created).toHaveLength(0)
 })
+
+test('a first walk keeps the Place picked in Your places before it, when Your first room comes back', async ({ page }) => {
+  test.setTimeout(90_000)
+  const server = await places(page, [placeOf('flat-1', 'Test flat'), placeOf('shop-1', 'Corner shop')])
+  await page.goto('/?mock=xr8&firstrun=1')
+  await page.getByRole('button', { name: 'Other ways to scan' }).click()
+  // Other ways to scan opens Home's ways to scan; Home is under it.
+  if (await page.locator('dialog[open]').count() > 0) await page.keyboard.press('Escape')
+  await page.locator('.fp-home').getByRole('button', { name: 'Choose a place' }).click()
+  await page.locator('dialog[open] .fp-place', { hasText: 'Test flat' }).click()
+  // The app is closed and opened before the first walk, so Your first room is back, over Home on Test flat (K-766).
+  await page.reload()
+  await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
+  await page.getByRole('button', { name: 'Start without them' }).click()
+  await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 20_000 })
+  const sheet = await openFinish(page)
+  await expect(sheet.locator('.fp-finish-place .fp-row-title')).toHaveText('Test flat')
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('ci-xr-place-selection') ?? 'null'))).toMatchObject({ projectId: 'flat-1' })
+  expect(server.created).toHaveLength(0)
+})
+
+test('a first walk from Your first room over a Place Home opened by itself goes on without it, to Home (new)', async ({ page }) => {
+  test.setTimeout(90_000)
+  // The only Place on the server: Home opens it with nobody choosing it.
+  await places(page, [placeOf('flat-1', 'Test flat')])
+  await page.goto('/?mock=xr8&firstrun=1')
+  await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
+  await page.getByRole('button', { name: 'Start without them' }).click()
+  await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 20_000 })
+  const sheet = await openFinish(page)
+  await expect(sheet.locator('.fp-finish-place .fp-row-title')).toHaveText('Home (new)')
+})

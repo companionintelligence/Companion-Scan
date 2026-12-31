@@ -76,6 +76,21 @@ export function canEditPlace(place: Pick<Project, 'access'>): boolean {
 }
 
 /**
+ * Whether the kept Place choice (the value under `PLACE_SELECTION_SESSION_KEY`) names `projectId` as one the person
+ * picked in Your places or made there, and not one Home opened by itself or a link named. The first run's Start keeps
+ * only such a Place for its walk (K-766).
+ */
+export function placeChosenByHand(stored: string | null, projectId: string): boolean {
+  if (!stored) return false
+  try {
+    const kept = JSON.parse(stored) as { projectId?: unknown, chosen?: unknown }
+    return kept.projectId === projectId && kept.chosen === true
+  } catch {
+    return false
+  }
+}
+
+/**
  * The place this phone opens on with none chosen: the one its latest scan is in, else the account's only place. Null
  * when it has several and scanned in none of them, because the list's order says nothing of which one is meant.
  */

@@ -121,7 +121,7 @@ import {
   whenFramesSettled,
   type FrameSyncOutcome,
 } from './project/frame-sync.ts'
-import { canEditPlace, placeOfThisPhone } from './project/place-list.ts'
+import { canEditPlace, placeChosenByHand, placeOfThisPhone } from './project/place-list.ts'
 import { serverAnsweredAt } from './project/server-problem.ts'
 import type { CalibrationReferencePhoto, PlaceArea, RoomOutline, RoomPlanRoom, ScanReviewStatus, ScenePlane, Vec3 } from './world/types'
 import { AROverlay } from './ui/overlay'
@@ -593,6 +593,9 @@ async function main() {
       walkRoomName = area?.name ?? null
       return
     }
+    // A place the person picked in Your places, or made there, before this walk is where they meant it to go (K-766). One
+    // Home opened by itself is not: the first run's Start goes on without a place and the first save makes Home.
+    if (selectedProject && placeChosenByHand(storedPlaceSelection(), selectedProject.projectId)) return
     sessionStorage.setItem(PLACE_SELECTION_SESSION_KEY, JSON.stringify({ projectId: null }))
     selectedProject = null
     selectedAreaId = null
@@ -862,17 +865,21 @@ async function main() {
       home,
       // A helper's phone is not shown the place it scans into (A29b1): Home stands empty behind the question.
       selected: () => (helperProjectId === null ? selectedProject : null),
-      select: (project) => {
+      select: (project, chosen) => {
         // A background list refresh must never detach a running walk from its room.
         if (!project && store.arRunId) return
         const samePlace = (project?.projectId ?? null) === (selectedProject?.projectId ?? null)
         selectedProject = project
         // Home reads the place again whenever the outbox or the list changes, and hands back the newer record of the same
-        // place (its frame saved, a rename). The walk going on in it keeps its entry and its area.
-        if (samePlace) return
+        // place (its frame saved, a rename). The walk going on in it keeps its entry and its area. The person picking the
+        // place Home already showed makes it theirs, for the first walk.
+        if (samePlace) {
+          if (chosen && project) rememberPlaceSelection(project.projectId, true)
+          return
+        }
         selectedAreaId = null
         sessionScanEntry = null
-        rememberPlaceSelection(project?.projectId ?? null)
+        rememberPlaceSelection(project?.projectId ?? null, chosen === true)
       },
       // Not under a walk, which keeps the place it started in.
       placeToOpen: async (places) => (startPressed || startSpent || !mayOpenPlace() ? null : placeOfThisPhone(projectStore, places)),
@@ -5745,8 +5752,9 @@ async function askHelper(place: Project | null, walk: () => void): Promise<void>
   else openHelperProblem(document, problemCopy(problem, navigator.onLine === false), leaveHelper)
 }
 
-function rememberPlaceSelection(projectId: string | null): void {
-  const value = JSON.stringify({ projectId })
+/** Keeps the place Home shows for this tab and the app's next open. `chosen`: the person picked it (placeChosenByHand). */
+function rememberPlaceSelection(projectId: string | null, chosen = false): void {
+  const value = JSON.stringify(chosen && projectId ? { projectId, chosen: true } : { projectId })
   try {
     sessionStorage.setItem(PLACE_SELECTION_SESSION_KEY, value)
     localStorage.setItem(PLACE_SELECTION_SESSION_KEY, value)

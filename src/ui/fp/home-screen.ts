@@ -52,8 +52,8 @@ export interface HomeScreenOptions {
   home: Home
   /** The place Home shows: the scanner's selected place. */
   selected(): Project | null
-  /** Makes `project` the place Home shows and the walk scans into. */
-  select(project: Project | null): void
+  /** Makes `project` the place Home shows and the walk scans into. `chosen` when the person picked it in Your places or made it there. */
+  select(project: Project | null, chosen?: boolean): void
   /** The place to open with none chosen, of the ones the server just listed. Null leaves it to the person. */
   placeToOpen?: (places: readonly Project[]) => Promise<Project | null>
   /** Whether a server is set at all. */
@@ -569,8 +569,9 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     })
   }
 
+  /** The place the person picked in Your places, or made there. */
   const open = (place: Project): void => {
-    options.select(place)
+    options.select(place, true)
     render()
     const things = (): void => {
       if ((state().model?.rooms.length ?? 0) > 0) void readThings(place)
