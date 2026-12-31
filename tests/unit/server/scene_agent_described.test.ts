@@ -265,7 +265,7 @@ test('"it" and "they" are the ones that were asked for, not every one of that ki
     [attic, 'Which chairs are in the attic?', 'Where are they?'],
     // A word in the follow-up is added.
     [attic, 'How many chairs are there?', 'Where are they in the attic?', 'What do they look like?'],
-    [[true, false, false, false], 'How many chairs are on the patio?', 'Where are they with a scarf?'],
+    [[true, false, false, false], 'How many chairs are on the patio?', 'Where are they in green?'],
     // Nothing told them apart.
     [all, 'Where are the chairs?', 'What do they look like?'],
     [all, 'How many chairs did I scan?', 'Where are they?'],
