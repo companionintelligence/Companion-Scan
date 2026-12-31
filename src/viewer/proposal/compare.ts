@@ -1,3 +1,5 @@
+import { createPin, forgetPin, pinScope, savedPin, type PinScope } from './compare-pin.ts'
+import { WALK_ACCOUNT_BOUNDARY_KEY } from '../../shared/storage-keys.ts'
 import { registerPWA } from '../../pwa.ts'
 import { readBundle, type Pair } from './compare-model.ts'
 import { compareStage, type Mode } from './compare-stage.ts'
@@ -11,8 +13,112 @@ const divider = el('divider') as HTMLInputElement
 let view: Awaited<ReturnType<typeof compareStage>> | undefined
 let pairs: Pair[] = []
 let generation = 0
+const remember = el('remember') as HTMLInputElement
+let scope: PinScope | null = null
+let busy = false
+let confirmUntil = 0
+let confirmed: ReturnType<typeof savedPin>
+function accountMarker() {
+  try {
+    return localStorage.getItem(WALK_ACCOUNT_BOUNDARY_KEY)
+  } catch {
+    return undefined // Unavailable storage allows session-only review.
+  }
+}
+let owner: string | null | undefined
+function valid(run: number) {
+  if (generation !== run) return false
+  if (!standalone && owner !== accountMarker()) {
+    clear()
+    return false
+  }
+  return true
+}
+function pinActions() {
+  const found = !!savedPin(scope)
+  el('pin').textContent = found ? 'Restore in AR' : 'Place in AR'
+  el('forget').textContent = 'Forget pin'
+  el('forget').hidden = !found
+  el('remember-option').hidden = found || !scope?.current()
+  el('pin-note').hidden = !found && !scope?.current()
+  remember.checked = false
+  confirmUntil = 0
+  confirmed = undefined
+  busy = false
+}
+async function setupAR(current: NonNullable<typeof view>, data: Pair[]) {
+  const run = generation
+  if (!(await navigator.xr?.isSessionSupported('immersive-ar')) || !valid(run)) return
+  let local: PinScope | null = null
+  try {
+    local = await pinScope(data, localStorage)
+  } catch {
+    /* session only */
+  }
+  if (!valid(run) || view !== current) return
+  scope = local
+  pinActions()
+  el('ar-tools').hidden = false
+}
+function startAR() {
+  const current = view
+  if (!current || busy || !valid(generation)) return
+  if (scope && !scope.current()) {
+    clear()
+    return
+  }
+  const existing = !!savedPin(scope)
+  if (existing !== (el('forget').hidden === false)) {
+    pinActions()
+    return
+  }
+  const report = (text: string) => {
+    if (view === current) el('pin-info').textContent = text
+  }
+  const pin = createPin(existing ? 'restore' : remember.checked && scope ? 'save' : 'place', scope, report)
+  busy = true
+  const done = () => {
+    if (current !== view) return
+    pinActions()
+    if (savedPin(scope)) report('Pin kept on this headset. Use Restore in AR to locate it again.')
+    else report('Session ended without a saved pin.')
+  }
+  void current.enter(pin, done).catch(() => {
+    pin.dispose()
+    done()
+    report('AR anchors are unavailable. Keep reviewing here or try VR.')
+  })
+}
+async function forget() {
+  if (!scope || busy || !valid(generation)) return
+  if (!confirmed || performance.now() >= confirmUntil) {
+    confirmed = savedPin(scope)
+    if (!confirmed) return pinActions()
+    confirmUntil = performance.now() + 10000
+    el('forget').textContent = 'Confirm removal'
+    el('pin-info').textContent = 'Confirm to remove this device pin. The headset may open AR briefly.'
+    return
+  }
+  const current = view
+  busy = true
+  const ok = await forgetPin(scope, confirmed).catch(() => false)
+  if (current === view) {
+    pinActions()
+    el('pin-info').textContent = ok
+      ? 'Pin removed from this headset.'
+      : 'Removal incomplete. Retry with headset tracking active.'
+  }
+}
 function clear() {
   generation++
+  confirmed = undefined
+  owner = undefined
+  el('error').textContent = ''
+  scope = null
+  busy = false
+  el('ar-tools').hidden = true
+  el('pin-info').textContent = ''
+  remember.checked = false
   view?.dispose()
   view = undefined
   pairs = []
@@ -83,16 +189,17 @@ function section() {
 }
 async function open(input: Blob[]) {
   clear()
+  if (!standalone) owner = accountMarker()
   const run = generation
   el('open').setAttribute('disabled', '')
   el('error').textContent = 'Checking file pair…'
   try {
     const data = await readBundle(input)
-    if (run !== generation) return
+    if (!valid(run)) return
     el('start').hidden = true
     el('review').hidden = false
     const current = await compareStage(el('viewport'), data, select, show)
-    if (run !== generation) {
+    if (!valid(run)) {
       current.dispose()
       return
     }
@@ -104,6 +211,7 @@ async function open(input: Blob[]) {
     show('split')
     el('clear').hidden = standalone
     if (!standalone && navigator.xr) {
+      void setupAR(current, data).catch(() => {})
       void navigator.xr
         .isSessionSupported('immersive-vr')
         .then((ok) => {
@@ -144,6 +252,15 @@ el('clear').onclick = () => {
   el('error').textContent = ''
 }
 if (!standalone) {
+  el('pin').onclick = startAR
+  el('forget').onclick = () => void forget()
+  window.addEventListener('storage', (event) => {
+    // Also invalidate an in-flight decode or XR capability probe before a pin exists.
+    if (event.key === null || event.key === WALK_ACCOUNT_BOUNDARY_KEY) clear()
+  })
+  window.addEventListener('pageshow', () => {
+    if (view) valid(generation)
+  })
   el('open').onclick = () => files.click()
   files.onchange = () => {
     if (files.files?.length) void open([...files.files])

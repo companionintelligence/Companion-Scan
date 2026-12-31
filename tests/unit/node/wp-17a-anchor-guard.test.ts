@@ -25,6 +25,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
 /** The modules allowed to read where an anchor is, each with the reason. */
 const POSE_READERS: Record<string, string> = {
+  'src/viewer/proposal/compare-pin.ts':
+    'Display a local tabletop in AR only. No Place, scan calibration or sessionToProject changes.',
   'src/ar/anchors.ts': 'the capability itself: it reads the runtime and reports through events',
   'src/viewer/guide-ar-drift.ts': 'a display-only drift check. Returns a verdict only. A shift hides the guide (guide_ar_room.test.ts).',
 }

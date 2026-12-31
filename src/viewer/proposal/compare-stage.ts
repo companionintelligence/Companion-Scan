@@ -1,3 +1,4 @@
+import type { PinController } from './compare-pin.ts'
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { splitScore } from './compare-framing.ts'
@@ -32,7 +33,9 @@ export async function compareStage(
   let controls = new OrbitControls(camera, canvas)
   const stage = new T.Group()
   const scene = new T.Scene()
-  scene.add(stage)
+  const holder = new T.Group()
+  scene.add(holder)
+  holder.add(stage)
   const layers = visits.map((visit, index) => {
     const group = new T.Group()
     if (index) {
@@ -217,15 +220,71 @@ export async function compareStage(
     const hit = ray.intersectObjects(targets, false)[0]
     select(hit?.object.userData.label ?? '')
   }
+  // A short in-scene caption works without an XR DOM overlay.
+  function caption() {
+    const surface = document.createElement('canvas')
+    surface.width = 1024
+    surface.height = 96
+    const ctx = surface.getContext('2d')!
+    const texture = new T.CanvasTexture(surface)
+    texture.colorSpace = T.SRGBColorSpace
+    const geometry = new T.PlaneGeometry(0.88, 0.0825)
+    const material = new T.MeshBasicMaterial({
+      map: texture,
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+    })
+    const mesh = new T.Mesh(geometry, material)
+    mesh.renderOrder = 100
+    scene.add(mesh)
+    let prior = ''
+    return {
+      update(text: string, viewer: XRViewerPose | null) {
+        mesh.visible = !!viewer
+        if (!viewer) return
+        if (prior !== text) {
+          ctx.fillStyle = '#092427'
+          ctx.fillRect(0, 0, 1024, 96)
+          ctx.font = '600 36px system-ui'
+          ctx.textAlign = 'center'
+          ctx.textBaseline = 'middle'
+          ctx.fillStyle = '#b8ecdc'
+          ctx.fillText(text, 512, 48, 986)
+          prior = text
+          texture.needsUpdate = true
+        }
+        const { position: a, orientation: q } = viewer.transform
+        mesh.quaternion.set(q.x, q.y, q.z, q.w)
+        mesh.position
+          .set(0, 0.264, -1.1)
+          .applyQuaternion(mesh.quaternion)
+          .add(new T.Vector3(a.x, a.y, a.z))
+      },
+      dispose() {
+        scene.remove(mesh)
+        geometry.dispose()
+        texture.dispose()
+        material.dispose()
+      },
+    }
+  }
+  let endPin: (() => void) | undefined
   let starting = false
-  async function enter() {
+  async function enter(pin?: PinController, ended?: () => void) {
     if (vr || starting || closed || !navigator.xr) return
     starting = true
     try {
-      const session = await navigator.xr.requestSession('immersive-vr')
+      const session = pin
+        ? await navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['anchors'] })
+        : await navigator.xr.requestSession('immersive-vr')
       if (closed) {
         await session.end()
         return
+      }
+      if (pin && session.environmentBlendMode === 'opaque') {
+        await session.end()
+        throw new Error('AR placement needs passthrough.')
       }
       vr = session
       const oldMode = mode
@@ -233,7 +292,23 @@ export async function compareStage(
       const orientation = stage.quaternion.clone()
       const up = new T.Vector3().fromArray(reference.proposal.view?.up ?? [0, 1, 0])
       stage.quaternion.setFromUnitVectors(up, new T.Vector3(0, 1, 0))
-      stage.position.applyQuaternion(stage.quaternion).add(new T.Vector3(0, -0.2, -1.4))
+      stage.position.applyQuaternion(stage.quaternion)
+      if (!pin) stage.position.add(new T.Vector3(0, -0.2, -1.4))
+      let hud: ReturnType<typeof caption> | undefined
+      if (pin) {
+        holder.scale.setScalar(0.6)
+        holder.visible = false
+        endPin = () => {
+          pin.dispose()
+          hud?.dispose()
+          holder.visible = true
+          holder.position.set(0, 0, 0)
+          holder.quaternion.identity()
+          holder.scale.setScalar(1)
+          endPin = undefined
+          if (!closed) ended?.()
+        }
+      }
       const display = (m: Mode) => {
         show(m === 'two' ? 0 : active)
         mode = m
@@ -241,7 +316,7 @@ export async function compareStage(
       }
       display(oldMode === 'two' ? 'two' : 'one')
       session.addEventListener('select', () => {
-        if (vr === session) display(mode === 'one' ? 'two' : 'one')
+        if (vr === session && (!pin || pin.select())) display(mode === 'one' ? 'two' : 'one')
       })
       controls.enabled = false
       const restore = () => {
@@ -249,6 +324,7 @@ export async function compareStage(
         vr = null
         renderer.setAnimationLoop(null)
         renderer.xr.enabled = false
+        endPin?.()
         stage.position.copy(original)
         stage.quaternion.copy(orientation)
         controls.enabled = true
@@ -262,7 +338,31 @@ export async function compareStage(
         renderer.xr.setReferenceSpaceType('local')
         const eyes = new T.PerspectiveCamera(60, 1, 0.01, 30)
         await renderer.xr.setSession(session)
-        if (!closed && session === vr) renderer.setAnimationLoop(() => renderer.render(scene, eyes))
+        if (closed || session !== vr) return
+        if (pin) {
+          hud = caption()
+          pin.start(session)
+        }
+        renderer.setAnimationLoop((t, frame) => {
+          if (pin) {
+            holder.visible = false
+            const space = renderer.xr.getReferenceSpace()
+            if (space && frame) {
+              const pose = pin.frame(frame, space, t)
+              if (pose) {
+                const { position: a, rotation: q } = pose
+                holder.position.set(a.x, a.y, a.z)
+                holder.quaternion.set(q.x, q.y, q.z, q.w)
+                holder.visible = true
+              }
+              hud?.update(
+                (mode === 'two' ? 'B' : 'A') + ' · ' + pin.caption(),
+                frame.getViewerPose(space) ?? null,
+              )
+            }
+          }
+          renderer.render(scene, eyes)
+        })
       } catch (err) {
         await session.end().catch(() => {})
         restore()
@@ -306,6 +406,7 @@ export async function compareStage(
       observer.disconnect()
       controls.dispose()
       renderer.setAnimationLoop(null)
+      endPin?.()
       void vr?.end().catch(() => {})
       vr = null
       layers.forEach((layer) => layer.dispose())

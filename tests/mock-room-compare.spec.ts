@@ -133,3 +133,122 @@ test('standalone comparison validates, strips extra report fields and opens with
   await expect(page.locator('#mix')).toBeVisible()
   expect(requests).toEqual([])
 })
+
+test('tabletop pin is opt-in, survives reopening this comparison and can be forgotten', async ({
+  page,
+}, info) => {
+  test.setTimeout(65000)
+  const files = await bundle(info)
+  const open = async () => {
+    await page.goto('/room-compare.html')
+    await page.evaluate(async () => {
+      const path = '/src/test/webxr-emulation.ts'
+      const { installWebXREmulation } = await import(path)
+      await installWebXREmulation()
+      const xr = navigator.xr!
+      const request = xr.requestSession.bind(xr)
+      xr.requestSession = async (...args) => {
+        const session = await request(...args)
+        Object.assign(window, { testPinSession: session })
+        return session
+      }
+    })
+    await page.locator('#files').setInputFiles(files)
+    await expect(page.locator('#pin')).toBeVisible()
+  }
+  const select = () =>
+    page.evaluate(() =>
+      (window as unknown as Window & { testPinSession: XRSession }).testPinSession.dispatchEvent(
+        new Event('select'),
+      ),
+    )
+  const exit = async () => {
+    await page.evaluate(() =>
+      (window as unknown as Window & { testPinSession: XRSession }).testPinSession.end(),
+    )
+    await expect(page.locator('#split')).toHaveAttribute('aria-pressed', 'true')
+  }
+  await open()
+  await expect(page.locator('#remember')).not.toBeChecked()
+  await page.locator('#remember').check()
+  await page.locator('#pin').click()
+  await expect(page.locator('#pin-info')).toContainText('select to pin')
+  await select()
+  await expect(page.locator('#pin-info')).toContainText('Saved pin')
+  await exit()
+  await open()
+  await expect(page.locator('#pin')).toHaveText('Restore in AR')
+  await page.locator('#pin').click()
+  await expect(page.locator('#pin-info')).toContainText('Saved pin')
+  await select()
+  await expect(page.locator('#two')).toHaveAttribute('aria-pressed', 'true')
+  await exit()
+  await page.locator('#forget').click()
+  await expect(page.locator('#forget')).toHaveText('Confirm removal')
+  // Another tab replaces the record between confirmation taps.
+  const before = await page.evaluate(() => {
+    const key = 'companion-scan-runtime-anchors'
+    const original = localStorage.getItem(key)!
+    const copy = JSON.parse(original)
+    copy.anchors[0].uuid = crypto.randomUUID()
+    localStorage.setItem(key, JSON.stringify(copy))
+    return { original, replacement: localStorage.getItem(key) }
+  })
+  await page.locator('#forget').click()
+  await expect(page.locator('#pin-info')).toContainText('incomplete')
+  expect(await page.evaluate(() => localStorage.getItem('companion-scan-runtime-anchors'))).toBe(before.replacement)
+  await page.evaluate((value) => localStorage.setItem('companion-scan-runtime-anchors', value), before.original)
+  await page.locator('#forget').click()
+  await page.locator('#forget').click()
+  await expect(page.locator('#pin-info')).toContainText('removed')
+  await open()
+  await expect(page.locator('#pin')).toHaveText('Place in AR')
+})
+
+test('a review waiting for XR permission cannot cross a change of account', async ({ page }, info) => {
+  const files = await bundle(info)
+  await page.goto('/room-compare.html')
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'xr', {
+      configurable: true,
+      value: {
+        isSessionSupported: (kind: string) => kind === 'immersive-ar'
+          ? new Promise<boolean>((resolve) => Object.assign(window, { resumeCheck: () => resolve(true) }))
+          : Promise.resolve(false),
+      },
+    })
+  })
+  await page.locator('#files').setInputFiles(files)
+  await page.waitForFunction(() => 'resumeCheck' in window)
+  await page.evaluate(() => {
+    // Same-document update has no storage event. The resumed operation still has to check.
+    localStorage.setItem('companion-scan-walk-account-boundary', 'hub:' + crypto.randomUUID())
+    ;(window as Window & { resumeCheck?: () => void }).resumeCheck!()
+  })
+  await expect(page.locator('#review')).toBeHidden()
+  await expect(page.locator('#open')).toBeEnabled()
+  await expect(page.locator('#ar-tools')).toBeHidden()
+  await expect(page.locator('#viewport canvas')).toHaveCount(0)
+})
+
+test('an opaque AR session ends before a placement can begin', async ({ page }, info) => {
+  const files = await bundle(info)
+  await page.goto('/room-compare.html')
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'xr', {
+      configurable: true,
+      value: {
+        isSessionSupported: async (kind: string) => kind === 'immersive-ar',
+        requestSession: async () => ({
+          environmentBlendMode: 'opaque',
+          end: async () => { document.body.dataset.opaqueEnded = 'yes' },
+        }),
+      },
+    })
+  })
+  await page.locator('#files').setInputFiles(files)
+  await page.locator('#pin').click()
+  await expect(page.locator('body')).toHaveAttribute('data-opaque-ended', 'yes')
+  await expect(page.locator('#pin-info')).toContainText('unavailable')
+  await expect(page.locator('#split')).toHaveAttribute('aria-pressed', 'true')
+})

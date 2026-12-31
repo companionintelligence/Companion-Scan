@@ -19,6 +19,16 @@ In **Room proposal**, choose **Compare aligned visits**. Select the two original
 
 The [viewer checks](../../tests/mock-room-compare.spec.ts) exercise imports, section switching, the slider, viewport sizes, closing and offline use. The [rendering code](../../src/viewer/proposal/compare-stage.ts) applies the transform for display. It leaves source files alone.
 
+## Pin a miniature in your space
+
+Use the hosted comparison with a secure connection on an AR headset. The [browser test](../../tests/mock-room-compare.spec.ts) covers selecting a point, reopening the same comparison, switching visits and removing a device pin in emulated WebXR.
+
+1. Choose a section. If **AR miniature** is available, optionally check **Remember on this headset**. Leave it unchecked for one session. Choose **Place in AR** and grant the requested headset permissions.
+2. Aim by looking at an open spot. Select once to pin the floating model and again to switch visits. Wait for **Saved pin** before exiting if you want to come back. **Session only** means the headset could not retain it or you chose temporary placement. If tracking drops the miniature disappears until the anchor is located again.
+3. On the same browser profile, reopen the same models and transforms. Choose **Restore in AR**. To remove the pin, choose **Forget pin** and confirm. This may briefly open AR. Retry if the runtime refuses removal.
+
+The placement is for a miniature. It gives no room scale or physical furniture position. A saved pin uses a runtime handle and a local identifier derived from the active profile boundary, the exact model bytes and their transforms. It is separate from Memory room marks. Anyone with access to the same browser profile, active scope and files may restore it. The [state tests](../../tests/unit/node/compare_pin.test.ts) cover mismatches, tracking loss, refusal and late account changes. On a browser without the necessary capabilities keep using the flat comparison or VR.
+
 ## Package an offline review
 
 Run this from the repository root with dependencies installed. Choose a fresh output path. Append optional segment reports or another original GLB and its alignment to the command.
