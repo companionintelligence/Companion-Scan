@@ -40,6 +40,14 @@
     <h1 id="title">Room visits</h1><p id="mix" class="warning" hidden>The selected section overlaps visit B here. Doubled edges may be alignment errors. Use Split to check the source.</p>
     <label id="area-label" for="area">Section of visit A</label>
     <select id="area"></select>
+    <div id="ar-tools" hidden>
+      <strong>AR miniature</strong>
+      <p>Look at a spot and select to pin. Select again to switch visits. The model floats in front of you at display scale.</p>
+      <label id="remember-option"><input id="remember" type="checkbox" /> Remember on this headset</label>
+      <p id="pin-note">A device pin is local to this browser profile and file set. Anyone using both can restore it.</p>
+      <div><button id="pin">Place in AR</button><button id="forget" hidden>Forget pin</button></div>
+      <p id="pin-info" role="status"></p>
+    </div>
     <p class="hint">Drag to orbit. Slide the divider to compare the same angle. Gaps show missing observations.</p>
     <label for="furniture">Highlight furniture</label>
     <select id="furniture"></select>

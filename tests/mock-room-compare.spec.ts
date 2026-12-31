@@ -133,3 +133,60 @@ test('standalone comparison validates, strips extra report fields and opens with
   await expect(page.locator('#mix')).toBeVisible()
   expect(requests).toEqual([])
 })
+
+test('tabletop pin is opt-in, survives reopening this comparison and can be forgotten', async ({
+  page,
+}, info) => {
+  test.setTimeout(65000)
+  const files = await bundle(info)
+  const open = async () => {
+    await page.goto('/room-compare.html')
+    await page.evaluate(async () => {
+      const path = '/src/test/webxr-emulation.ts'
+      const { installWebXREmulation } = await import(path)
+      await installWebXREmulation()
+      const xr = navigator.xr!
+      const request = xr.requestSession.bind(xr)
+      xr.requestSession = async (...args) => {
+        const session = await request(...args)
+        Object.assign(window, { testPinSession: session })
+        return session
+      }
+    })
+    await page.locator('#files').setInputFiles(files)
+    await expect(page.locator('#pin')).toBeVisible()
+  }
+  const select = () =>
+    page.evaluate(() =>
+      (window as unknown as Window & { testPinSession: XRSession }).testPinSession.dispatchEvent(
+        new Event('select'),
+      ),
+    )
+  const exit = async () => {
+    await page.evaluate(() =>
+      (window as unknown as Window & { testPinSession: XRSession }).testPinSession.end(),
+    )
+    await expect(page.locator('#split')).toHaveAttribute('aria-pressed', 'true')
+  }
+  await open()
+  await expect(page.locator('#remember')).not.toBeChecked()
+  await page.locator('#remember').check()
+  await page.locator('#pin').click()
+  await expect(page.locator('#pin-info')).toContainText('select to pin')
+  await select()
+  await expect(page.locator('#pin-info')).toContainText('Saved pin')
+  await exit()
+  await open()
+  await expect(page.locator('#pin')).toHaveText('Restore in AR')
+  await page.locator('#pin').click()
+  await expect(page.locator('#pin-info')).toContainText('Saved pin')
+  await select()
+  await expect(page.locator('#two')).toHaveAttribute('aria-pressed', 'true')
+  await exit()
+  await page.locator('#forget').click()
+  await expect(page.locator('#forget')).toHaveText('Confirm removal')
+  await page.locator('#forget').click()
+  await expect(page.locator('#pin-info')).toContainText('removed')
+  await open()
+  await expect(page.locator('#pin')).toHaveText('Place in AR')
+})

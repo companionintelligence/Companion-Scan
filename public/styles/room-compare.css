@@ -349,3 +349,47 @@ label {
     padding-inline: 6px;
   }
 }
+
+#ar-tools {
+  background: #102f33;
+  border: 1px solid var(--edge);
+  padding: 14px 16px;
+  margin-top: 16px;
+  border-radius: 14px;
+}
+#ar-tools p {
+  font-size: 14px;
+  line-height: 1.5;
+  color: #c4dcd7;
+  margin: 6px 0 12px;
+}
+#ar-tools #pin-info {
+  color: var(--warm);
+  margin-bottom: 0;
+}
+#ar-tools #pin-info:empty {
+  display: none;
+}
+#ar-tools > div {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#ar-tools #remember-option:not([hidden]) {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 8px;
+  margin: 0;
+  cursor: pointer;
+}
+#remember {
+  accent-color: var(--mint);
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+#pin {
+  background: var(--mint);
+  color: #092427;
+}
