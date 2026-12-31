@@ -288,6 +288,19 @@ test('the object photos an earlier run kept go, its scans stay whole otherwise, 
   assert.equal(await forgetOutboxPictures('run-2', store), 0, 'and a second pass finds nothing')
 })
 
+test('an app that never kept a scan is not given an outbox to look through', async (t) => {
+  const databases: Array<{ name: string }> = []
+  Object.defineProperty(globalThis, 'indexedDB', { value: { databases: async () => databases }, configurable: true })
+  t.after(() => { Reflect.deleteProperty(globalThis, 'indexedDB') })
+  let listed = 0
+  const store = { list: async () => { listed += 1; return [] }, dropCrops: async () => false }
+  assert.equal(await forgetOutboxPictures('run-2', store), 0)
+  assert.equal(listed, 0)
+  databases.push({ name: 'companion-scan-outbox' })
+  await forgetOutboxPictures('run-2', store)
+  assert.equal(listed, 1, 'one that did is looked through')
+})
+
 test('the app opened again deletes the object photos of a scan that waited, and sends the scan without them', async (t) => {
   const idb = new FakeIndexedDB()
   const server = 'https://home.example'

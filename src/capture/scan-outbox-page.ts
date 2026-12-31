@@ -141,9 +141,11 @@ export function indexedDbOutboxStore(factory: IDBFactory): ScanOutboxStore {
 /**
  * Takes the object photos out of the scans a run of the app other than `run` kept, and says how many scans had some. The
  * scans stay and are sent without them. One at a time: a body is read whole, and may be hundreds of megabytes. Called as
- * the app is opened (./held-frames.ts).
+ * the app is opened (./held-frames.ts), also by an app that has no server and so no outbox: none is made for this.
  */
 export async function forgetOutboxPictures(run: string, store: Pick<ScanOutboxStore, 'list' | 'dropCrops'> = indexedDbOutboxStore(indexedDB)): Promise<number> {
+  const known = await globalThis.indexedDB?.databases?.().catch(() => null)
+  if (known && !known.some(({ name }) => name === SCAN_OUTBOX_DB_NAME)) return 0
   let cleaned = 0
   for (const row of await store.list()) {
     if (row.run !== run && await store.dropCrops(row.localId)) cleaned += 1
