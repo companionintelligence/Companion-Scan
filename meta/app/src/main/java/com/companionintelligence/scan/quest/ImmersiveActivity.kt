@@ -697,7 +697,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             Log.i(TAG, "setup: room $step")
         }
         val action = when (step) {
-            RoomSetup.ACCESS -> "Allow room"
+            RoomSetup.ACCESS, RoomSetup.REFUSED -> "Allow room"
             RoomSetup.WAIT -> null
             else -> ui.scene.roomAction
         }
@@ -1048,7 +1048,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     override fun onScanPairQr() {
         if (!canPair() || qrPermissionPending || pairing.step != WebPairing.Step.ENTRY) return
-        qrPermissionPending = CAMERA_PERMISSIONS.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        qrPermissionPending = missingCameraPermission() != null
         if (!cameraEnabled || qrPermissionPending) enableCamera()
         if (!qrPermissionPending) readPairQr()
     }
@@ -2140,16 +2140,20 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     /**
-     * HEADSET_CAMERA is the one that decides; CAMERA is asked for alongside it the first time. If the camera
-     * still refuses to open, PassthroughCamera reports the SecurityException on the panel.
+     * HEADSET_CAMERA is the one that decides, and it is asked for alone (CameraAccess). If the camera still
+     * refuses to open, PassthroughCamera reports the SecurityException on the panel, and Retry camera asks for CAMERA.
      */
     private fun openCameraIfPermitted(askIfMissing: Boolean) {
-        val missing = CAMERA_PERMISSIONS.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (askIfMissing && missing.isNotEmpty()) {
-            requestPermissions(missing.toTypedArray(), REQUEST_CAMERA)
+        val missing = missingCameraPermission()
+        if (askIfMissing && missing != null) {
+            requestPermissions(arrayOf(missing), REQUEST_CAMERA)
         } else if (checkSelfPermission(HEADSET_CAMERA) == PackageManager.PERMISSION_GRANTED) {
             camera.open()
         }
+    }
+
+    private fun missingCameraPermission() = CameraAccess.missing(camera.openRefused) {
+        checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun newDatasetDir(): File? {
@@ -2851,12 +2855,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         // One aspect ratio for the texture, the wrist pose and hit testing.
         const val PANEL_HEIGHT_M = PANEL_WIDTH_M * PANEL_HEIGHT_DP / PANEL_WIDTH_DP
 
-        /** Passthrough Camera API permission (Horizon OS v74+). */
         private const val CAMERA_UNAVAILABLE =
             "The camera is unavailable. Allow headset camera access in Settings or use the eight-letter code."
-        private const val HEADSET_CAMERA = "horizonos.permission.HEADSET_CAMERA"
-
-        /** Meta's pages disagree on whether android.permission.CAMERA is needed as well, so both are asked for. */
-        private val CAMERA_PERMISSIONS = listOf(HEADSET_CAMERA, android.Manifest.permission.CAMERA)
+        private const val HEADSET_CAMERA = CameraAccess.HEADSET_CAMERA
     }
 }

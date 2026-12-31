@@ -40,7 +40,7 @@ A native Quest app captures passthrough camera frames with head poses, and uploa
 
 ## Open questions & answers
 
-- Q: Is `android.permission.CAMERA` needed besides `HEADSET_CAMERA`? — OPEN. Meta's pages disagree, so both are declared.
+- Q: Is `android.permission.CAMERA` needed besides `HEADSET_CAMERA`? — Not on Horizon OS 210, where the camera opened with `HEADSET_CAMERA` alone (2026-12-30). OPEN for older versions: Meta's pages disagree, so both are declared. The app asks for `HEADSET_CAMERA` alone, and for `CAMERA` only if the camera refuses to open.
 - Q: Minimum Horizon OS? — OPEN: v74 on most pages, v76 on two.
 - Q: Do camera timestamps share a clock with `getViewerPose()` samples? — OPEN. Record `SENSOR_INFO_TIMESTAMP_SOURCE` and convert when it is not REALTIME.
 - Q: What is the reference frame of `LENS_POSE_*` on Quest? — OPEN. Meta says the camera configuration gives the lens pose relative to the headset centre.

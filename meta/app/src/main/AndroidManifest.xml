@@ -14,7 +14,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
     <!-- Passthrough camera access through Camera2 (Horizon OS v74+, Quest 3 and 3S). Meta's pages disagree on
-         whether android.permission.CAMERA is also needed, so both are declared and requested. -->
+         whether android.permission.CAMERA is also needed. Both are declared, but the app asks for HEADSET_CAMERA
+         alone, and for CAMERA only when the camera refuses to open without it (CameraAccess.kt). -->
     <uses-permission android:name="horizonos.permission.HEADSET_CAMERA" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera2.any" android:required="true" />
