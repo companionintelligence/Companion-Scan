@@ -1,6 +1,6 @@
 # Review a local room proposal
 
-From the Scan editor, open **Place → Review a room proposal** or go to `/room-proposal.html` directly. This tool works with a local Companion video-room v1 file. It is separate from shared scan links, account libraries and measured evidence.
+From the Scan editor, open **Place → Review a room proposal** or go to `/room-proposal.html` directly. This tool works with a local Companion video-room v1 file. It is separate from shared scan links, account libraries and measured evidence. The [reconstruction guide](../pipelines/video-room.md) covers installation and the `--editor` option for building an offline editor directly from a video.
 
 With the local reconstruction tools installed, run one of these commands on your own computer in the Scan checkout. Replace the placeholders with your own paths. The page can copy a sample command, but never runs it.
 
@@ -15,5 +15,17 @@ python3 scripts/video-room.py --frames DIRECTORY OUTPUTDIR
 4. Select **Export copy** to download `room-design.glb`. Check the download before leaving. The editor keeps changes in this page only. Reopening a copy uses the saved positions as its starting point.
 
 Scale and object boundaries are estimates. A chair may span several components, and unseen surfaces may be missing or stretched. Use the proposal to explore ideas and verify dimensions in the room before relying on them.
+
+## Open one room offline
+
+With Node.js 26.13 or newer and the Scan dependencies installed, run this in the checkout. Choose a new output filename.
+
+```sh
+node scripts/room-editor.mjs OUTPUTDIR/room.glb room.html
+```
+
+Open `room.html` directly in a desktop browser with WebGL enabled. The editor loads that room without a server or internet connection. **Keep the HTML private.** It contains the room imagery and is unencrypted. Never publish it. **Export copy** saves edits to a new GLB. Package that copy under a new HTML filename to reopen the edited design offline.
+
+[Offline editor tests](../../tests/mock-room-offline.spec.ts)
 
 [Example screens](../images/screens/editor/README.md#room-proposals) · [Editor tests](../../tests/mock-room-proposal.spec.ts) · [Model checks](../../tests/unit/node/room_proposal.test.ts) · [Offline routing](../../tests/unit/node/sw_offline_queue.test.ts)

@@ -5,19 +5,11 @@ import { MAX_ROOM_BYTES, readProposal, type Offset, type Proposal } from './mode
 import { makeStage } from './stage.ts'
 
 // Cache only the public app shell. This standalone viewer must never resume Scan uploads.
-registerPWA({ flushQueue: false })
+const standalone = import.meta.env.MODE === 'room-offline'
+if (!standalone) registerPWA({ flushQueue: false })
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const button = (id: string) => el<HTMLButtonElement>(id)
-const source = el<HTMLSelectElement>('source')
-const command = el('command')
-source.disabled = button('open').disabled = button('copy').disabled = false
-source.onchange = () => {
-  command.textContent =
-    source.value === 'photos'
-      ? 'python3 scripts/video-room.py --frames DIRECTORY OUTPUTDIR'
-      : 'python3 scripts/video-room.py VIDEO OUTPUTDIR'
-}
 let timer = 0
 function message(text: string) {
   el('status').textContent = text
@@ -26,15 +18,6 @@ function message(text: string) {
     el('status').textContent = ''
   }, 6000)
 }
-button('copy').onclick = async () => {
-  try {
-    await navigator.clipboard.writeText(command.textContent ?? '')
-    message('Command copied. Run it in a terminal on your computer.')
-  } catch {
-    message('Select the example command and copy it manually.')
-  }
-}
-
 const file = el<HTMLInputElement>('file')
 const piece = el<HTMLSelectElement>('piece')
 const outline = el<HTMLInputElement>('outline')
@@ -115,7 +98,8 @@ vr.onclick = async () => {
 
 function busy(job?: AbortController) {
   pending = job
-  save.disabled = another.disabled = button('open').disabled = Boolean(job)
+  save.disabled = Boolean(job)
+  if (!standalone) another.disabled = button('open').disabled = Boolean(job)
   el<HTMLFieldSetElement>('movement').disabled = Boolean(job)
 }
 
@@ -165,7 +149,8 @@ async function openRoom(input: File) {
     el('movement').hidden = selected === -1
     el('fixed').hidden = selected !== -1
     el('intro').hidden = true
-    el('workspace').hidden = another.hidden = save.hidden = false
+    el('workspace').hidden = save.hidden = false
+    another.hidden = standalone
     stage.attach()
     refresh()
     message('')
@@ -214,20 +199,66 @@ function confirmDiscard(next: () => void) {
   }
   discard.showModal()
 }
-button('open').onclick = () => file.click()
-another.onclick = () => file.click()
-file.onchange = () => {
-  const input = file.files?.[0]
-  file.value = ''
-  if (input) confirmDiscard(() => void openRoom(input))
-}
-el('back').onclick = (event) => {
-  if (!dirty()) return
-  event.preventDefault()
-  confirmDiscard(() => {
-    if (review) review.exported = JSON.stringify(review.offsets)
-    location.assign('/viewer.html')
+// The regular web build has no route into the packaged model, even if a
+// document supplies a matching element. A hosted copy never auto-opens.
+if (standalone) {
+  file.disabled = true
+  const load = async () => {
+    const intro = el('intro')
+    if (location.protocol !== 'file:') {
+      intro.textContent = 'Save this private HTML file and open it locally.'
+      return
+    }
+    try {
+      const encoded = el('embedded-room').textContent ?? ''
+      if (encoded.length > 4 * Math.ceil(MAX_ROOM_BYTES / 3)) throw new Error()
+      const decoded = atob(encoded)
+      if (decoded.length > MAX_ROOM_BYTES) throw new Error()
+      const bytes = new Uint8Array(decoded.length)
+      for (let i = 0; i < decoded.length; i++) bytes[i] = decoded.charCodeAt(i)
+      await openRoom(new File([bytes], 'room.glb', { type: 'model/gltf-binary' }))
+    } catch {
+      message('Could not read the embedded room.')
+    }
+    if (!review) intro.textContent = 'Cannot open this room. Check the file and WebGL support.'
+  }
+  void load()
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) void load()
   })
+} else {
+  const source = el<HTMLSelectElement>('source')
+  const command = el('command')
+  source.disabled = button('open').disabled = button('copy').disabled = false
+  source.onchange = () => {
+    command.textContent =
+      source.value === 'photos'
+        ? 'python3 scripts/video-room.py --frames DIRECTORY OUTPUTDIR'
+        : 'python3 scripts/video-room.py VIDEO OUTPUTDIR'
+  }
+  button('copy').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(command.textContent ?? '')
+      message('Command copied. Run it in a terminal on your computer.')
+    } catch {
+      message('Select the example command and copy it manually.')
+    }
+  }
+  button('open').onclick = () => file.click()
+  another.onclick = () => file.click()
+  file.onchange = () => {
+    const input = file.files?.[0]
+    file.value = ''
+    if (input) confirmDiscard(() => void openRoom(input))
+  }
+  el('back').onclick = (event) => {
+    if (!dirty()) return
+    event.preventDefault()
+    confirmDiscard(() => {
+      if (review) review.exported = JSON.stringify(review.offsets)
+      location.assign('/viewer.html')
+    })
+  }
 }
 window.addEventListener('beforeunload', (event) => {
   if (dirty()) {

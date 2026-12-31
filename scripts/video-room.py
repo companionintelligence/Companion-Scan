@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
@@ -10,6 +11,19 @@ from tempfile import TemporaryDirectory
 os.environ['OPENCV_IO_MAX_IMAGE_PIXELS'] = str(16_777_216)
 os.environ['OPENCV_IO_MAX_IMAGE_WIDTH'] = '16384'
 os.environ['OPENCV_IO_MAX_IMAGE_HEIGHT'] = '16384'
+
+
+def package_editor(glb):
+    """Bundle from the installed Scan checkout, never from the input directory."""
+    script = Path(__file__).resolve().with_name('room-editor.mjs')
+    try:
+        subprocess.run(['node', str(script), str(glb), str(glb.with_suffix('.html'))],
+                       cwd=script.parent.parent, check=True, timeout=120,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError('Could not build the private editor. Check the repository Node version '
+                         'and npm ci, or retry without --editor.') from exc
 
 
 def run(args):
@@ -56,20 +70,25 @@ def run(args):
         if any(v['coverage'] < .5 or v['mean_rgb_error'] > 30 for v in checks['views']):
             report['warnings'].append('Gaps or appearance mismatches in held-out views. Inspect before editing.')
         (work/'review.json').write_text(json.dumps(report, indent=2, allow_nan=False)+'\n', encoding='utf-8')
+        if args.editor:
+            package_editor(glb)
         # No partial GLB on failure. Reserve the destination exclusively and
         # move the validated binary last. Never reuse a prior job directory.
         target.mkdir(mode=0o700)
+        staged = []
         try:
-            (work/'review.json').rename(target/'review.json')
-            glb.rename(target/'room.glb')
+            for name in ['review.json', *(['room.html'] if args.editor else []), 'room.glb']:
+                (work/name).rename(target/name)
+                staged.append(target/name)
         except OSError:
-            if not (work/'review.json').exists():
-                (target/'review.json').unlink(missing_ok=True)
+            for file in staged:
+                file.unlink(missing_ok=True)
             if not any(target.iterdir()):
                 target.rmdir()
             raise
+    action = 'Open the private room.html offline.' if args.editor else 'Open room.glb in Scan’s room editor.'
     print(f"Private room.glb and review.json ready. {stats['components']} movable candidates, "
-          f"{stats['surfaces']} fixed surfaces. Open room.glb in Scan’s Video room review.")
+          f"{stats['surfaces']} fixed surfaces. {action}")
     for warning in report['warnings']:
         print(warning, file=sys.stderr)
 
@@ -79,6 +98,7 @@ def main():
     parser.add_argument('source', type=Path, help='MP4, MOV or WebM. Use --frames for a folder instead.')
     parser.add_argument('output', type=Path, help='New private result folder')
     parser.add_argument('--frames', action='store_true', help='Read ordered JPEG or PNG images')
+    parser.add_argument('--editor', action='store_true', help='Build a self-contained private room.html with Node')
     density = parser.add_mutually_exclusive_group()
     density.add_argument('--fast', action='store_true', help='Skip the second, calibrated optical flow pass')
     density.add_argument('--stereo', action='store_true', help='Also test stereo matches across three adjacent views')
