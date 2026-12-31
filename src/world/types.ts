@@ -2118,6 +2118,8 @@ export interface WorldProject {
     to?: string
     sent: Record<string, string>
     incomplete?: Record<string, string>
+    /** Versions with an accepted event but a temporary failure uploading a model. */
+    retryFiles?: Record<string, string>
   }
   /** Operator decisions. Geometry is rebuilt from current, visible observations. */
   sceneGraph?: import('./scene-graph.ts').SceneGraphState

@@ -9063,7 +9063,8 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
     }
 
     const world = await loadWorld(slug)
-    if (claimed.payload?.[KEEP_VERSION] !== undefined && !keepHolds(world.memoryKeep, MEMORY_KEEP_RULE)) {
+    const automatic = claimed.payload?.[KEEP_VERSION] !== undefined
+    if (automatic && !keepHolds(world.memoryKeep, MEMORY_KEEP_RULE)) {
       await failWorldJob(slug, jobId, 'Not sent. Turn on Keep Companion Memory up to date again in Share, which says what goes.')
       return
     }
@@ -9075,14 +9076,28 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
       jobId,
       summary, roomReplay,
       scansDir: SCANS_DIR,
-      readWorld: () => loadWorld(slug),
+      // A queued retry has no authority of its own. Recheck the original grant and scan owner before every request.
+      readWorld: async () => {
+        const current = await loadWorld(slug)
+        if (automatic) {
+          const keep = current.memoryKeep
+          if (!keep || !keepHolds(keep, MEMORY_KEEP_RULE) || keep.at !== world.memoryKeep?.at ||
+              keep.by?.sub !== world.memoryKeep?.by?.sub ||
+              (SESSION_GUARD_ON && isAnotherAccounts(await scanOwnershipRecord(claimed.scan.filename), keep.by))) {
+            throw new Error('Sending to Memory stopped because permission changed.')
+          }
+        }
+        return current
+      },
       readPlace: async (projectId) => (await loadProjects()).find(project => project.projectId === projectId) ?? null,
       sessionDir: resolveSessionDirFor,
       scanIsBeingDeleted,
       sessionIsBeingDeleted,
     })
     const { scan } = snapshot
-    const deps = { ...snapshot, scansDir: SCANS_DIR, signal }
+    const owner = kept?.owner(scan)
+    const ownerSub = ownerFromRecord(owner && owner !== 'unknown' ? owner : snapshot.capture)?.sub
+    const deps = { ...snapshot, scansDir: SCANS_DIR, signal, automatic, ownerSub }
     const warning = ' Memory acknowledged the event, but Scan could not save the revision locally.'
     if (summary) {
       const result = await pushMemorySummary(memoryPushCfg, scan, deps)
@@ -9109,11 +9124,14 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
       currentJob.progress = 1
       currentJob.status = 'completed'
       // Whether the GLB went with the event: a push records the event even when the file was missing or refused (F-29).
-      currentJob.result = pushed.eventDuplicate > 0
+      currentJob.result = pushed.leftOut.includes('splat')
+        ? `Companion Memory has the scan without the ${pushed.leftOut.includes('glb') ? 'GLB and ' : ''}splat.`
+        : !pushed.leftOut.length && pushed.eventDuplicate > 0
         ? 'Scan was already in Companion Memory — nothing to add.'
         : pushed.glbFileId
         ? jobResultFor(currentJob)
         : `Scan pushed to Companion Memory as a capture.scan event, without the GLB: ${withoutServerPaths(pushed.glbSkippedReason ?? 'it was not uploaded')}.`
+      if (pushed.retryFiles && version) currentJob.result += ' Scan will retry temporary upload failures while automatic sharing is on.'
       if (!pushed.revisionSaved) currentJob.result += warning
       currentJob.artifacts = [{
         type: 'memory-event',
@@ -9129,6 +9147,7 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
           // Read by anyone who may list the world's jobs (the Share sheet's modelLeftOut): a read error can name a server path.
           glbSkippedReason: pushed.glbSkippedReason ? withoutServerPaths(pushed.glbSkippedReason) : null,
           ...(pushed.leftOut.length > 0 ? { leftOut: pushed.leftOut } : {}),
+          ...(pushed.retryFiles ? { retryFiles: true } : {}),
           ...(version ? { [KEEP_VERSION]: version } : {}),
           detectionCount: pushed.detectionCount,
           extentCount: pushed.extentCount,
@@ -11250,11 +11269,12 @@ async function keepMemoryAfter(slug: string, jobId: string): Promise<void> {
     if (job?.type !== 'memory-push') await keepMemory(slug)
     else if (job.status === 'failed' && job.payload?.[KEEP_VERSION] !== undefined) keepRetries.failed(slug)
     else if (noteSent(world, job)) {
-      keepRetries.arrived(slug)
       await updateWorld(slug, (current) => {
         const ended = current.jobs.find((row) => row.jobId === jobId)
-        if (ended) noteSent(current, ended)
+        if (ended && current.memoryKeep?.at === world.memoryKeep?.at) noteSent(current, ended)
       }, { create: false })
+      if (job.scanId && world.memoryKeep.retryFiles?.[job.scanId]) keepRetries.failed(slug)
+      else keepRetries.arrived(slug)
     }
   } catch (error) {
     // The scan is kept here either way, and the next job of the Place asks again.
@@ -11306,7 +11326,7 @@ app.post('/worlds/:slug/memory-keep', async (c) => {
   await updateWorld(slug, (current) => {
     if (!on) {
       delete current.memoryKeep
-      // What is still waiting stays here. A push that has begun ends by itself.
+      // Cancel queued work. A running job checks the grant again before each request.
       for (const job of current.jobs) {
         if (job.status === 'queued' && job.payload?.[KEEP_VERSION] !== undefined) markJobFailed(job, 'Sending to Memory was turned off.')
       }
