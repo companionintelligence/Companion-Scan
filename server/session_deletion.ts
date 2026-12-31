@@ -869,8 +869,9 @@ export async function deleteSessionWithScans(id: string, deps: SessionWithScansD
   // Not beside the deletions above: its own cleans up after the same gone session, and two at once can fail on each other.
   // A 404 says nothing of that name was there, so it is not a scan made from the session.
   // With no file of that name, defer the cleanup probe until the other scans can be identified.
-  // Otherwise an unreadable sidecar can make that probe fail and mask the retryable 503 below.
-  const deferProbe = byName !== null && !asked.includes(byName) && !!found.unreadSidecars?.length
+  // A missing scans folder or unreadable sidecar can make that probe fail and mask the retryable 503 below.
+  const deferProbe = byName !== null && !asked.includes(byName) &&
+    (found.noScansFolder || !!found.unreadSidecars?.length)
   if (byName && !isKept(byName) && !deferProbe) {
     const { status } = await deps.deleteScan(byName)
     if (status !== 404) scans.push({ filename: byName, status })
