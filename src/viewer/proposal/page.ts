@@ -1,3 +1,4 @@
+import type { Appearance } from './surface-splats.ts'
 import { registerPWA } from '../../pwa.ts'
 import { isCapacitorShell } from '../../shared/api-base.ts'
 import { saveFile } from '../../shared/save-file.ts'
@@ -20,6 +21,8 @@ function message(text: string) {
 }
 const file = el<HTMLInputElement>('file')
 const piece = el<HTMLSelectElement>('piece')
+const appearance = el<HTMLSelectElement>('appearance')
+appearance.onchange = () => review?.stage.style(appearance.value as Appearance)
 const outline = el<HTMLInputElement>('outline')
 outline.onchange = () => review?.stage.outline(outline.checked)
 const axes = ['x', 'y', 'z'].map((key) => el<HTMLInputElement>(key))
@@ -151,6 +154,8 @@ async function openRoom(input: File) {
     el('intro').hidden = true
     el('workspace').hidden = save.hidden = false
     another.hidden = standalone
+    appearance.value = 'mesh'
+    el('detail-count').textContent = ''
     stage.attach()
     refresh()
     message('')

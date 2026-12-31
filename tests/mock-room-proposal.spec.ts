@@ -81,6 +81,8 @@ for (const [width, height] of [
         await expect(button).toBeInViewport({ ratio: 0.99 })
         expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44)
       }
+      await page.locator('#appearance').selectOption('light')
+      await expect(page.locator('#detail-count')).toContainText('surface splats')
       await page.locator('#top').click()
       await page.locator('#fit').click()
       await page.locator('#x').press('ArrowRight')
