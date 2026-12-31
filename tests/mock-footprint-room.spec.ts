@@ -455,7 +455,7 @@ test.describe('The Room page', () => {
   test('a room not lined up says so with Line up, beside the place\'s other room', async ({ page }) => {
     await scanServer(page)
     await openRoom(page, 'Kitchen')
-    await expect(page.locator('#room-page-pill')).toHaveText(ROOM_COPY.notLinedUp)
+    await expect(page.locator('#room-page-pill'), 'said once').toHaveCount(0)
     await expect(page.locator('#room-page-not-lined-up')).toContainText('Not lined up with Home\'s other rooms.')
     await expect(page.locator('#room-page-line-up')).toHaveText(ROOM_COPY.lineUp)
   })

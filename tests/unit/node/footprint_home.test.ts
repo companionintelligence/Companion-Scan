@@ -61,6 +61,9 @@ test('Home says what A06 and A07 say', () => {
     connect: 'Connect',
     noRooms: 'No rooms yet',
     choosePlace: 'Choose a place',
+    also: 'More',
+    quick: 'Quick capture',
+    quickLine: 'Photo, voice or text',
     sharedRoom: 'Start or join a room',
     sharedRoomLine: 'Scan with a second device',
     emptyPlan: 'Each room you scan joins this plan.',
@@ -72,7 +75,7 @@ test('Home says what A06 and A07 say', () => {
     ownAi: 'Use your own AI',
     moreWays: 'More ways to scan',
     trayHeading: 'Not lined up yet',
-    trayLine: 'Sits apart from the plan until you line it up.',
+    trayLine: 'Line them up to add them to your plan.',
     lineUp: 'Line up',
     rooms: 'Rooms',
     ways: 'Ways to scan',
@@ -770,11 +773,13 @@ test('A07: a place with rooms lists them with their lines and pills, and the tra
   assert.equal(text(byId('home-tray-heading')), 'Not lined up yet')
   const trayRow = tray.querySelector('.fp-row')!
   assert.equal(text(trayRow.querySelector('.fp-row-title')), 'Bedroom')
-  assert.equal(text(trayRow.querySelector('.fp-row-meta')), 'Sits apart from the plan until you line it up.')
-  const lineUp = trayRow.querySelector('button.fp-btn')!
+  assert.equal(text(byId('home-tray-line')), 'Line them up to add them to your plan.')
+  assert.equal(tray.querySelectorAll('.fp-row').length, 1)
+  const lineUp = tray.querySelector('button.fp-btn')!
   assert.equal(text(lineUp), 'Line up')
   lineUp.click()
   assert.deepEqual(lined, ['bedroom'])
+  assert.deepEqual(opened, [], 'Line up is beside the row, not in it')
 
   const rows = byId('home-rooms').querySelectorAll('.fp-row')
   assert.deepEqual(rows.map((row) => [
@@ -785,13 +790,14 @@ test('A07: a place with rooms lists them with their lines and pills, and the tra
     ['Living room', '18 things. Scanned today.', []],
     ['Kitchen', '13 things.', ['Building 3D model']],
     ['Hall', '4 things. Scanned 9 Dec.', []],
-    ['Bedroom', '9 things. Not lined up.', ['Waiting to send']],
     ['No room set', '0 things. Scanned today.', []],
+    ['Bedroom', '9 things.', ['Waiting to send']],
   ])
   assert.ok(rows[1]!.querySelector('.fp-pill.is-info'))
-  assert.ok(rows[3]!.querySelector('.fp-pill.is-warning'))
+  assert.ok(rows[4]!.querySelector('.fp-pill.is-warning'))
   rows[2]!.click()
-  assert.deepEqual(opened, ['hall'])
+  rows[4]!.click()
+  assert.deepEqual(opened, ['hall', 'bedroom'], 'each room is listed once and opens from there')
 })
 
 /** Floors as src/project/home-plan.ts gives them, with these rooms side by side on the plan. */
@@ -867,6 +873,42 @@ test('a room whose scan is being sent shows Sending (info), and Waiting to send 
     [['Sending', 'info'], ['Waiting to send', 'warning']],
     [['Waiting to send', 'warning']],
   ])
+})
+
+test('with no place chosen the page lists the places, and the simulated room is offered to an empty home alone', () => {
+  const opened: string[] = []
+  const shownPlaces: boolean[] = []
+  const { home, byId, shown, text, container } = drawHome({ openPlace: (id) => opened.push(id), placesShown: (on) => shownPlaces.push(on) })
+  const card = (projectId: string, name: string) => ({ projectId, name, meta: '1 room. 2 things.', waiting: 0, empty: false })
+  const places = { cards: [card('home', 'Home'), card('workshop', 'Workshop')], current: null, older: 0 }
+  home.update(state({ placeName: HOME_COPY.choosePlace, model: null, places }))
+  assert.equal(text(byId('home-place-name')), 'Choose a place')
+  assert.ok(shown(byId('home-places')))
+  assert.deepEqual(byId('home-places').querySelectorAll('[data-place]').map((row) => row.dataset['place']), ['home', 'workshop'])
+  assert.equal(shown(byId('start-simulation')), false)
+  byId('home-places').querySelectorAll('[data-place]')[1]!.click()
+  assert.deepEqual(opened, ['workshop'])
+
+  // One chosen and still being read is not a place to choose again.
+  home.update(state({ model: null, places: { ...places, current: 'home' } }))
+  assert.equal(shown(byId('home-places')), false)
+  assert.deepEqual(shownPlaces, [true, false])
+  home.update(state())
+  assert.ok(shown(byId('start-simulation')))
+  assert.equal(container.classList.contains('has-rooms'), false)
+  home.update(state({ model: A07 }))
+  assert.equal(shown(byId('start-simulation')), false)
+  assert.ok(container.classList.contains('has-rooms'))
+})
+
+test('Quick capture and Start or join a room are under More ways to scan', () => {
+  let joined = 0
+  const { home, byId, shown, text } = drawHome({ sharedRoom: () => { joined += 1 } })
+  home.update(state({ model: A07 }))
+  assert.equal(shown(byId('home-ways-panel')), false, 'the menu is closed')
+  assert.deepEqual(byId('home-ways-also').querySelectorAll('.fp-way-title').map((title) => text(title)), ['Quick capture', 'Start or join a room'])
+  byId('home-shared-room').click()
+  assert.equal(joined, 1)
 })
 
 test('one room has no tray, and Look around in 3D stays hidden offline or with no server', () => {

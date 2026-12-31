@@ -16,6 +16,10 @@ export const HOME_COPY = {
   noRooms: 'No rooms yet',
   /** In place of the place's name, with places to open and none chosen. Not the design's, which draws no such Home. */
   choosePlace: 'Choose a place',
+  /** Under More ways to scan. */
+  also: 'More',
+  quick: 'Quick capture',
+  quickLine: 'Photo, voice or text',
   sharedRoom: 'Start or join a room',
   sharedRoomLine: 'Scan with a second device',
   emptyPlan: 'Each room you scan joins this plan.',
@@ -28,7 +32,7 @@ export const HOME_COPY = {
   ownAi: 'Use your own AI',
   moreWays: 'More ways to scan',
   trayHeading: 'Not lined up yet',
-  trayLine: 'Sits apart from the plan until you line it up.',
+  trayLine: 'Line them up to add them to your plan.',
   lineUp: 'Line up',
   rooms: 'Rooms',
   ways: 'Ways to scan',

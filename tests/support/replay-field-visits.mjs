@@ -64,6 +64,7 @@ try {
       for(const room of fs.readdirSync(inputs).filter(r=>!r.startsWith('.'))){
         const first=path.join(inputs,room,'first','kf-00003.jpg')
         if(!fs.existsSync(first))continue
+        await p.locator('#home-ways-more').click()
         await p.locator('#home-quick-capture').click()
         await button('Inbox').waitFor()
         if(!rows.length) await snap('quick')

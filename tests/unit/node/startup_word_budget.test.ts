@@ -67,11 +67,11 @@ test('every Home screen stays under the word budget, with the boot line counted'
   // copy changed on purpose, re-measure and update these literals, and say in
   // WORDS_BEFORE_CAMERA_MAX why the ceiling is still right.
   const browser = cases.find((c) => !c.shell)!
-  assert.equal(browser.words.total, 67, `the worst browser Home is now ${where(browser)} at ${browser.words.total} words, not 67`)
-  assert.equal(browser.words.withBootHelp, 81, 'with the fourteen-word boot line')
+  assert.equal(browser.words.total, 55, `the worst browser Home is now ${where(browser)} at ${browser.words.total} words, not 55`)
+  assert.equal(browser.words.withBootHelp, 69, 'with the fourteen-word boot line')
   const app = cases.find((c) => c.shell)!
-  assert.equal(app.words.total, 94, `the worst app Home is now ${where(app)} at ${app.words.total} words, not 94`)
-  assert.equal(app.words.withBootHelp, 108, 'with the fourteen-word boot line')
+  assert.equal(app.words.total, 82, `the worst app Home is now ${where(app)} at ${app.words.total} words, not 82`)
+  assert.equal(app.words.withBootHelp, 96, 'with the fourteen-word boot line')
   // The worst app screen is the iOS app whose address leads to something else: the Wrong server card, a scan waiting to
   // be sent, Photo-real on this iPhone, the LiDAR switch on and the privacy link,
   // on a phone that can't scan as you walk.
@@ -273,5 +273,5 @@ test('the mock screen is the one the Playwright spec measures', () => {
   const mock = homeWords(HOME_MOCK.state, HOME_MOCK.device)
   assert.equal(mock.bootHelp, 0, 'a loaded engine gets no boot line')
   // Pinned so it cannot go stale in silence. If the copy changed on purpose, update it.
-  assert.equal(mock.total, 33, `the model now says ${mock.total} for the mock's Home, not 33`)
+  assert.equal(mock.total, 21, `the model now says ${mock.total} for the mock's Home, not 21`)
 })

@@ -154,6 +154,7 @@ import { PHONE_CODE_LABEL, SCAN_QR_LABEL } from '../../src/ui/pair-entry.ts'
  * Including boot help, the default Home then reached 123 words in browsers and 150 in the apps.
  * On 2026-12-30 the list of ways became four tiles and lost its sentences: 97 words in browsers and 124 in the apps.
  * The same day they went under More ways to scan, a press from the bar at the foot: 81 in browsers and 108 in the apps.
+ * Quick capture and the shared-room row went there too: 69 in browsers and 96 in the apps.
  * The first-run copy and its ceiling do not change.
  * The phone apps' first run has its own ceiling, APP_FIRST_RUN_WORDS_MAX.
  */
@@ -423,8 +424,6 @@ export const HOME_MIRRORS = {
   kept: { words: '3D models on this phone (1)', file: 'src/ui/kept-models.ts', anchor: '`3D models on this phone (${models.length})`' },
   /** The scans this phone keeps until the server has them, shown while one waits. */
   outbox: { words: 'Scans on this phone (1)', file: 'src/ui/scan-outbox-ui.ts', anchor: '`Scans on this phone (${waiting})`' },
-  /** Home's block button above the grid. */
-  quick: { words: 'Quick capture', file: 'src/ui/fp/home.ts', anchor: "label: 'Quick capture'" },
   /** The LiDAR switch's state word, On in the markup and Off once turned off (src/main.ts). */
   lidarOn: { words: 'On', file: 'src/main.ts', anchor: "state.textContent = on ? 'On' : 'Off'" },
 } as const
@@ -522,10 +521,8 @@ export function homeText(state: HomeState, extras: HomeExtrasCopy = homeExtrasCo
     ...(state.problem ? [serverProblemText(SERVER_CARDS[state.problem].problem, HOME_SERVER_NAME), ...SERVER_CARDS[state.problem].buttons] : []),
     FIRST_PLACE_NAME,
     ...(state.read ? [placeMeta(0, 0)] : []),
-    HOME_COPY.sharedRoom, HOME_COPY.sharedRoomLine,
     ...(state.read ? [HOME_COPY.emptyPlan] : []),
-    HOME_MIRRORS.quick.words,
-    SIMULATION_LINK_LABEL,
+    ...(state.read ? [SIMULATION_LINK_LABEL] : []),
     ...(state.lidar === 'hidden' ? [] : [
       extras.lidarLabel,
       state.lidar === 'on' ? HOME_MIRRORS.lidarOn.words : 'Off',

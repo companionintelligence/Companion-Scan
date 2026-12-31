@@ -332,11 +332,12 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     const parts: HTMLElement[] = []
     // A room made from pictures has no things to count and nothing to line it up by until its size is known.
     const meta = roomMeta(model.room.scannedAt, model.fromPictures && !model.room.things ? null : model.room.things, view.now)
+    // A room that isn't lined up says so in its notice, beside the button that settles it.
     const pill = view.offline || model.shapeOnly ? null : model.lineUp === 'lined-up'
       ? fpPill(doc, { label: ROOM_COPY.linedUp, kind: 'success' })
       : model.lineUp === 'by-hand'
         ? fpPill(doc, { label: ROOM_COPY.placedByHand, kind: 'info' })
-        : fpPill(doc, { label: ROOM_COPY.notLinedUp, kind: 'warning' })
+        : null
     if (pill) pill.id = 'room-page-pill'
     parts.push(h(doc, 'div', 'fp-room-meta', {}, [
       meta ? h(doc, 'p', 'fp-t-secondary fp-room-meta-line', { id: 'room-page-meta' }, [meta]) : null,

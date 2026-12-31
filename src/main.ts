@@ -224,6 +224,7 @@ import { installRemoteLog } from './debug/remote-log'
 import { iconLabel, type LucideName } from './ui/icons'
 import { thingIsUnsure, detectionPositionText, detectionDistanceText } from './ui/detection-facts.ts'
 import { followTheme } from './ui/theme.ts'
+import { followSystemBar } from './ui/system-bar.ts'
 import { askSheet } from './ui/ask-sheet.ts'
 import { rememberSavedScan, savedNews, syncNews, takeSavedScan, tallyLine, type SavedScan, type ScanTally } from './ui/scan-summary.ts'
 import { addUploadedScan, problemCopy, readFirstFrame, readPlaceInventory, readPlaces, readScanTiles } from './ui/server-library.ts'
@@ -398,6 +399,7 @@ async function main() {
   // The redesigned screens follow the phone's light or dark setting, or the choice saved in Settings, while the page
   // is open. The inline script in index.html set the first value before the first paint (src/ui/theme.ts).
   followTheme()
+  followSystemBar()
 
   // Which page may write the scan store is settled first, before anything is wired (MAIN10-1; see
   // src/shared/scanner-lock.ts). The lock decision needs no store, so it runs here. Each write path

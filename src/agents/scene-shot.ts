@@ -56,7 +56,7 @@ export function shotControls(doc: Document, shots: Shot[], current: () => boolea
       const saved = await save(shot, current).catch(() => false)
       if (saved) button.textContent = 'Saved · ' + shot.kind
       else button.disabled = false
-      notice.textContent = saved ? 'Find it in Home → Quick capture → Inbox.' : 'Request not saved. Check your account and free space.'
+      notice.textContent = saved ? 'Find it in Home → More ways to scan → Quick capture → Inbox.' : 'Request not saved. Check your account and free space.'
     })
     group.append(button)
   }

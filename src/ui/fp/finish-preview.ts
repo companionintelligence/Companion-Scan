@@ -191,9 +191,9 @@ export function drawFinishPreview(doc: Document, into: HTMLElement, { element: m
   const canvas = h(doc, 'canvas', 'fp-preview-model', { width: String(W), height: String(H), role: 'img' })
   const ctx = canvas.getContext?.('2d')
   if (!ctx) return false
-  const caption = [data.epoch > 0 ? 'Latest segment' : 'Local preview']
-  if (data.planes.length) caption.push(data.planes.length === 1 ? '1 plane' : data.planes.length + ' planes')
-  if (data.points.length) caption.push(data.depth ? 'LiDAR' : 'Tracking points')
+  const caption = [data.epoch > 0 ? 'Latest part' : 'Preview']
+  if (data.planes.length) caption.push(data.planes.length === 1 ? '1 surface' : data.planes.length + ' surfaces')
+  if (data.points.length) caption.push(data.depth ? 'LiDAR' : '3D dots')
   canvas.setAttribute('aria-label', caption.join('. ') + (data.trail.length ? '. Gold line shows camera path.' : ''))
   const frame = frameOf(data)
   const look: Look = { yaw: Math.PI / 5, tilt: Math.PI / 6 }

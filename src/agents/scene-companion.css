@@ -327,6 +327,15 @@ button.scene-companion-trigger {
     width: min(396px, calc(100vw - 20px - env(safe-area-inset-right, 0px) - env(safe-area-inset-left, 0px)));
     height: min(462px, calc(var(--vv-h, 100dvh) - var(--sc-gap) - 20px));
   }
+  /* Off the camera it is a sheet: to the screen's edges, over the bar at the foot. */
+  .scene-companion:not([data-surface=scanner]) {
+    inset: auto 0 max(0px, calc(100% - var(--vv-top, 0px) - var(--vv-h, 100%))) 0;
+    width: 100%;
+    height: min(496px, calc(var(--vv-h, 100dvh) - 20px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-width: 1px 0 0;
+    border-radius: 20px 20px 0 0;
+  }
   /* Leave a live strip of camera in view. Keep long answers and the evidence
      together in the scroll area while the keyboard resizes the visual viewport. */
   .scene-companion[data-surface=scanner] {

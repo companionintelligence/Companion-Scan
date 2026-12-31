@@ -221,6 +221,7 @@ test.describe('Home', () => {
     await expect(page.locator('#home-way-person')).toHaveCount(0)
     await expect(ways.locator('.fp-way-title')).toHaveText(['Whole home', 'Object', 'Tripod control', 'Photos', 'Video'])
     await expect(ways.locator('.fp-way-line')).toHaveText(['Circle one thing', '3 to 5 spots, no walking'])
+    await expect(page.locator('#home-ways-also .fp-way-title')).toHaveText(['Quick capture', 'Start or join a room'])
     await expect(page.locator('#home-ways-off')).toBeHidden()
     await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
     await expect(page.locator('#start-ar-btn')).toHaveAccessibleName('Scan a room')
@@ -235,9 +236,9 @@ test.describe('Home', () => {
     await more.click()
 
     // The page's last row clears the bar: the page scrolls above it.
-    await page.locator('#home-quick-capture').scrollIntoViewIfNeeded()
-    const quick = (await page.locator('#home-quick-capture').boundingBox())!
-    expect(quick.y + quick.height, 'Quick capture is above the pinned block').toBeLessThanOrEqual(pinned.y + 1)
+    await page.locator('#start-simulation').scrollIntoViewIfNeeded()
+    const last = (await page.locator('#start-simulation').boundingBox())!
+    expect(last.y + last.height, 'the last row is above the pinned block').toBeLessThanOrEqual(pinned.y + 1)
   })
 
   test('A06 on a short screen keeps the empty plan its full height and scrolls the page', async ({ page }) => {
@@ -286,16 +287,17 @@ test.describe('Home', () => {
     await expect(page.locator('#home-tray-heading')).toHaveText('Not lined up yet')
     const tray = rowsOf(page, '.fp-home-tray')
     await expect(tray.locator('.fp-row-title')).toHaveText(['Bedroom'])
-    await expect(tray.locator('.fp-row-meta')).toHaveText(['Sits apart from the plan until you line it up.'])
-    await expect(tray.getByRole('button', { name: 'Line up' })).toBeVisible()
+    await expect(tray.locator('.fp-row-meta')).toHaveText(['9 things.'])
+    await expect(page.locator('#home-tray-line')).toHaveText('Line them up to add them to your plan.')
+    await expect(page.locator('.fp-home-tray').getByRole('button', { name: 'Line up, Bedroom' })).toBeVisible()
+    await expect(page.locator('#start-simulation')).toBeHidden()
 
     const rooms = page.getByRole('list', { name: 'Rooms' }).locator('.fp-row')
-    await expect(rooms.locator('.fp-row-title')).toHaveText(['Living room', 'Kitchen', 'Hall', 'Bedroom'])
+    await expect(rooms.locator('.fp-row-title')).toHaveText(['Living room', 'Kitchen', 'Hall'])
     await expect(rooms.locator('.fp-row-meta')).toHaveText([
       '18 things. Scanned today.',
       '13 things.',
       `4 things. ${scannedWhen(Date.parse(at(5)))}`,
-      '9 things. Not lined up.',
     ])
     await expect(rooms.nth(1).locator('.fp-pill.is-info')).toHaveText('Building 3D model')
     await expect(page.locator('#home-rooms .fp-pill')).toHaveCount(1)
@@ -316,10 +318,9 @@ test.describe('Home', () => {
     expect(Math.round(box.width)).toBe(379)
     expect(Math.abs(box.height - 218)).toBeLessThan(4)
 
-    // Each row has its room's footprint. The bedroom's has the dashed edge, on its row and in the tray.
-    const rows = page.getByRole('list', { name: 'Rooms' }).locator('.fp-row')
+    // Each row has its room's footprint. The bedroom's, which isn't lined up, has the dashed edge.
+    const rows = page.locator('#home-rooms .fp-row')
     await expect(rows.locator('.fp-thumb-room svg')).toHaveCount(4)
-    await expect(rows.nth(3).locator('.fp-dash')).toHaveCount(1)
     await expect(page.locator('#home-rooms .fp-dash')).toHaveCount(1)
     await expect(page.locator('.fp-home-tray .fp-dash')).toHaveCount(1)
 

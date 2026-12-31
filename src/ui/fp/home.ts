@@ -47,6 +47,7 @@ import type { RoomPhoto } from '../../project/room-model.ts'
 import type { ServerProblem } from '../../project/server-problem.ts'
 import { fpButton, setButtonBusy } from './button.ts'
 import { drawFootprint, drawPlacePlan, fpEmptyPlan } from './footprint.ts'
+import { namingDevice } from './device-word.ts'
 import { h, iconEl } from './dom.ts'
 import { lucideBody, type LucideName } from '../icons.ts'
 import { backStack, type LayerHandle } from './back-stack.ts'
@@ -242,17 +243,23 @@ function wayRow(doc: Document, way: Way, onClick: () => void): HTMLButtonElement
   return row
 }
 
-/** A way's button in More ways to scan. */
-function wayButton(doc: Document, way: Way, onClick: () => void): HTMLButtonElement {
-  const button = h(doc, 'button', 'fp-way', { type: 'button', id: `home-way-${way.id}` }, [
-    iconEl(doc, way.icon),
+/** A button in More ways to scan. */
+function menuButton(doc: Document, id: string, what: Pick<Way, 'icon' | 'title' | 'line'>, onClick: () => void): HTMLButtonElement {
+  const button = h(doc, 'button', 'fp-way', { type: 'button', id }, [
+    iconEl(doc, what.icon),
     h(doc, 'span', 'fp-way-main', {}, [
-      h(doc, 'span', 'fp-way-title', {}, [way.title]),
-      way.line ? h(doc, 'span', 'fp-way-line', {}, [way.line]) : null,
+      h(doc, 'span', 'fp-way-title', {}, [what.title]),
+      what.line ? h(doc, 'span', 'fp-way-line', {}, [what.line]) : null,
     ]),
   ])
-  button.dataset.way = way.id
   button.addEventListener('click', onClick)
+  return button
+}
+
+/** A way's button there. */
+function wayButton(doc: Document, way: Way, onClick: () => void): HTMLButtonElement {
+  const button = menuButton(doc, `home-way-${way.id}`, way, onClick)
+  button.dataset.way = way.id
   return button
 }
 
@@ -280,7 +287,7 @@ function serverCard(doc: Document, problem: ServerProblem, state: HomeState, han
   if (problem.kind === 'no-server') {
     if (androidMode() === 'local') {
       return fpErrorCard(doc, {
-        message: 'Local mode · Maps and photos stay on this phone.',
+        message: namingDevice('Local mode · Maps and photos stay on this phone.'),
         actions: [action('home-open-settings', 'Scan mode', () => handlers.settings())],
         icon: 'info', banner: true, tone: 'neutral',
       })
@@ -301,7 +308,7 @@ function serverCard(doc: Document, problem: ServerProblem, state: HomeState, han
     const code = headset && !pendingCode() && phoneCodeButton(doc, () => handlers.connect())
     if (code) actions.push(code)
     const message = code ? 'No server yet. Code sign-in needs no camera.'
-      : headset ? 'No server yet. Connect to use object labels and 3D reconstruction.' : HOME_COPY.noServer
+      : headset ? 'No server yet. Connect to use object labels and 3D reconstruction.' : namingDevice(HOME_COPY.noServer)
     return fpErrorCard(doc, { message, actions, icon: 'info', banner: true, tone: 'neutral' })
   }
   const message = serverProblemText(problem, state.serverName, headsetGuidance(doc) ? 'headset' : 'phone')
@@ -559,7 +566,6 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     paused.replaceChildren(fpRow(doc, { title: tripodRow(spots, STATION_MIN), thumb: tile, trailing: { kind: 'control', element: carryOn } }))
   }
 
-  const tray = h(doc, 'section', 'fp-home-tray', { 'aria-labelledby': 'home-tray-heading' })
   const roomsList = h(doc, 'div', 'fp-home-rooms', { id: 'home-rooms' })
 
   // ── Things in Home (A23) ──
@@ -621,7 +627,29 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   const waysOffList = h(doc, 'ul', 'fp-ways')
   const waysOff = h(doc, 'div', 'fp-ways-off', { role: 'group', 'aria-describedby': 'home-ways-off-why', id: 'home-ways-off', hidden: '' }, [waysOffList])
   const rebuildNote = h(doc, 'p', 'fp-ways-note', { id: 'home-ways-rebuild', hidden: '' })
-  const waysPanel = h(doc, 'div', 'fp-ways-panel', { id: 'home-ways-panel', hidden: '' }, [waysHeading, waysOn, waysOff, rebuildNote])
+  // What is not a way to scan this room: a note with a photo, and one map made by two devices.
+  let quickOpening = false
+  const quick = menuButton(doc, 'home-quick-capture', { icon: 'camera', title: HOME_COPY.quick, line: HOME_COPY.quickLine }, () => {
+    const state = lastState
+    if (!state || quickOpening) return
+    closeWays()
+    quickOpening = true
+    void import('./quick-capture.ts')
+      .then(async ({ openQuickCapture }) => {
+        if (container.isConnected && !container.hidden) await openQuickCapture(doc, state)
+      })
+      .catch(() => showToast(doc, { kind: 'err', message: 'Could not open Quick capture. Check sign-in, connection and local storage.' }))
+      .finally(() => { quickOpening = false })
+  })
+  const { sharedRoom } = handlers
+  const waysAlso = h(doc, 'ul', 'fp-ways fp-ways-also', { id: 'home-ways-also', 'aria-label': HOME_COPY.also }, [
+    h(doc, 'li', '', {}, [quick]),
+    sharedRoom ? h(doc, 'li', '', {}, [menuButton(doc, 'home-shared-room', { icon: 'smartphone', title: HOME_COPY.sharedRoom, line: HOME_COPY.sharedRoomLine }, () => {
+      closeWays()
+      sharedRoom()
+    })]) : null,
+  ])
+  const waysPanel = h(doc, 'div', 'fp-ways-panel', { id: 'home-ways-panel', hidden: '' }, [waysHeading, waysOn, rebuildNote, waysOff, waysAlso])
   const waysMore = h(doc, 'button', 'fp-ways-more', {
     type: 'button', id: 'home-ways-more', 'aria-label': HOME_COPY.moreWays, title: HOME_COPY.moreWays, 'aria-expanded': 'false', 'aria-controls': 'home-ways-panel',
   }, [iconEl(doc, 'chevron-down')])
@@ -660,20 +688,8 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
 
   const extras = h(doc, 'div', 'fp-home-extras', { id: 'home-extras' })
 
-  const quick = fpButton(doc, { label: 'Quick capture', icon: 'camera', block: true, onClick: () => {
-    if (!lastState) return
-    const state = lastState
-    void busyWhile(doc, quick, 'Opening', async () => {
-      try {
-        const { openQuickCapture } = await import('./quick-capture.ts')
-        if (container.isConnected && !container.hidden) await openQuickCapture(doc, state)
-      } catch {
-        showToast(doc, { kind: 'err', message: 'Could not open Quick capture. Check sign-in, connection and local storage.' })
-      }
-    })
-  } })
-  quick.id = 'home-quick-capture'
-  quick.classList.add('fp-home-quick')
+  // For someone with nothing scanned yet: a home with rooms has its own to look around in.
+  const simulate = simulationLink(doc, 'start-simulation')
 
   const body = h(doc, 'div', 'fp-page-body', { id: 'home-body' }, [
     banner,
@@ -684,21 +700,14 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     pickedCard,
     vr,
     paused,
-    tray,
     search,
     answers,
     switcher,
     roomsList,
     thingsList,
     placesList,
-    // Under the home itself: someone who scans alone never needs it.
-    handlers.sharedRoom ? fpRow(doc, {
-      title: HOME_COPY.sharedRoom, secondary: HOME_COPY.sharedRoomLine,
-      icon: 'map-pin', trailing: { kind: 'chevron' }, onClick: handlers.sharedRoom,
-    }) : null,
     moreWays,
-    quick,
-    simulationLink(doc, 'start-simulation'),
+    simulate,
     extras,
   ])
   body.addEventListener('scroll', () => setTopBarScrolled(topbar, body.scrollTop > 0), { passive: true })
@@ -786,20 +795,24 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   const byName = (things: readonly HomeThing[]): HomeThing[] =>
     [...things].sort((a, b) => thingTitle(a.label).localeCompare(thingTitle(b.label)))
 
+  let placesWere = false
   /** Rooms, Things or Places under the switch (A07, A23). */
   const drawLists = (state: HomeState): void => {
     const rooms = state.model?.rooms ?? []
     const hasRooms = rooms.length > 0
-    const was = showing
     showing = chosen ?? (rooms.length === 1 && (state.things?.things.length ?? 0) > 0 ? 'things' : 'rooms')
-    // A place with nothing in it yet has the other places to go to, when there are any.
-    const placesAlone = state.model !== null && !hasRooms && (state.places?.cards.length ?? 0) > 1
+    // With no place chosen the page is the places to choose from. One with nothing in it yet has the others to go to.
+    const cards = state.places?.cards.length ?? 0
+    const placesAlone = state.model === null ? state.places?.current === null && cards > 0 : !hasRooms && cards > 1
     segments.select(LISTS.indexOf(showing))
     search.hidden = !hasRooms
     switcher.hidden = !hasRooms
     placesList.hidden = !placesAlone && (!hasRooms || showing !== 'places')
     drawPlacesList(state.places)
-    if (was !== showing || placesAlone) handlers.placesShown?.(!placesList.hidden)
+    if (placesWere === placesList.hidden) {
+      placesWere = !placesList.hidden
+      handlers.placesShown?.(placesWere)
+    }
     if (!hasRooms && searchInput.value) searchInput.value = ''
     roomsList.hidden = rooms.length === 0 || showing !== 'rooms'
     thingsList.hidden = !hasRooms || showing !== 'things'
@@ -843,7 +856,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     searchInput.focus()
   })
 
-  /** The rows' footprints, one or two a room (its row and the tray's), filled in as the floors are read. */
+  /** The rows' footprints, filled in as the floors are read. */
   let roomThumbs: Array<{ room: HomeRoom, tile: HTMLElement }> = []
   const roomThumb = (room: HomeRoom): HTMLElement => {
     const tile = h(doc, 'span', 'fp-thumb-room', { 'aria-hidden': 'true' })
@@ -874,45 +887,40 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
       return pills
     }
 
-    // Not lined up yet: only with two rooms or more (the model leaves it empty otherwise).
-    const trayRooms = model?.tray ?? []
-    tray.replaceChildren()
-    tray.hidden = trayRooms.length === 0
-    if (trayRooms.length) {
-      tray.append(
-        h(doc, 'h2', 'fp-t-heading fp-h-section', { id: 'home-tray-heading' }, [HOME_COPY.trayHeading]),
-        fpList(doc, trayRooms.map((room) => {
-          const lineUp = fpButton(doc, { label: HOME_COPY.lineUp, kind: 'secondary', onClick: () => handlers.lineUp(room) })
-          lineUp.classList.add('is-small')
-          return fpRow(doc, {
-            title: name(room),
-            secondary: HOME_COPY.trayLine,
-            thumb: roomThumb(room),
-            trailing: { kind: 'control', element: lineUp },
-          })
-        })),
-      )
+    const rowOf = (room: HomeRoom, apart: boolean): HTMLElement => {
+      // A room still building says so with its pill in place of when it was scanned (A07: Kitchen / 13 things.).
+      const when = room.scannedAt === null || room.building ? null : scannedWhen(room.scannedAt, now)
+      // The heading over the rooms that sit apart says it for each of them.
+      const line = roomMeta(room.things, when, room.linedUp || apart)
+      const row = fpRow(doc, {
+        title: name(room),
+        secondary: line || undefined,
+        thumb: roomThumb(room),
+        pills: pillsOf(room),
+        ...(apart ? {} : { trailing: { kind: 'chevron' as const } }),
+        onClick: () => handlers.openRoom(room),
+      })
+      row.dataset.room = room.id === NO_ROOM_ID ? NO_ROOM_ID : room.id
+      return row
     }
 
-    roomsList.replaceChildren()
-    roomsList.hidden = rooms.length === 0
-    if (rooms.length) {
-      roomsList.append(fpList(doc, rooms.map((room) => {
-        // A room still building says so with its pill in place of when it was scanned (A07: Kitchen / 13 things.).
-        const when = room.scannedAt === null || room.building ? null : scannedWhen(room.scannedAt, now)
-        const line = roomMeta(room.things, when, room.linedUp)
-        const row = fpRow(doc, {
-          title: name(room),
-          secondary: line || undefined,
-          thumb: roomThumb(room),
-          pills: pillsOf(room),
-          trailing: { kind: 'chevron' },
-          onClick: () => handlers.openRoom(room),
-        })
-        row.dataset.room = room.id === NO_ROOM_ID ? NO_ROOM_ID : room.id
-        return row
-      }), HOME_COPY.rooms))
-    }
+    // Each room is listed once. Those not lined up yet come last, with what that means said once over them and Line up
+    // beside each: only with two rooms or more (the model leaves the tray empty otherwise).
+    const apart = model?.tray ?? []
+    const placed = rooms.filter((room) => !apart.includes(room))
+    roomsList.replaceChildren(
+      ...(placed.length ? [fpList(doc, placed.map((room) => rowOf(room, false)), HOME_COPY.rooms)] : []),
+      ...(apart.length ? [h(doc, 'section', 'fp-home-tray', { 'aria-labelledby': 'home-tray-heading' }, [
+        h(doc, 'h2', 'fp-t-heading fp-h-section', { id: 'home-tray-heading' }, [HOME_COPY.trayHeading]),
+        h(doc, 'p', 'fp-page-meta', { id: 'home-tray-line' }, [HOME_COPY.trayLine]),
+        h(doc, 'ul', 'fp-list', {}, apart.map((room) => {
+          const lineUp = fpButton(doc, { label: HOME_COPY.lineUp, kind: 'secondary', onClick: () => handlers.lineUp(room) })
+          lineUp.classList.add('is-small')
+          lineUp.setAttribute('aria-label', `${HOME_COPY.lineUp}, ${name(room)}`)
+          return h(doc, 'li', 'fp-list-item fp-home-apart', {}, [rowOf(room, true), lineUp])
+        })),
+      ])] : []),
+    )
     drawThumbs(state.floors)
   }
 
@@ -934,7 +942,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
       lastLive = live
     }
     // What tripod photos can't do here is said where Tripod control leads.
-    if (live) waysPanel.append(rebuildNote)
+    if (live) waysOn.after(rebuildNote)
     else offReason.after(rebuildNote)
     waysOff.hidden = live
     offReason.hidden = live
@@ -946,7 +954,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
       : insecure ? HOME_COPY.needsHttps
       : headsetGuidance(doc) ? 'Live tracking unavailable'
       : isDesktopShell() || isComputerBrowser(doc) ? HOME_COPY.noLiveHere
-      : HOME_COPY.noLiveScanning
+      : namingDevice(HOME_COPY.noLiveScanning)
     // A server that can't build rooms from Tripod control, Photos and Video says so under them.
     rebuildNote.hidden = state.rebuilds !== 'no'
     rebuildNote.textContent = rebuildNote.hidden ? '' : cantRebuildLine(state.serverName)
@@ -977,6 +985,10 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     const rooms = model?.rooms.length ?? 0
     meta.textContent = model ? placeMeta(rooms, model.things) : ''
     meta.hidden = !model
+
+    // The privacy policy and the simulated room are for a home that is still empty. Settings has the policy too.
+    container.classList.toggle('has-rooms', rooms > 0)
+    simulate.hidden = !model || rooms > 0
 
     lastState = state
     drawPlan(state)
