@@ -1447,7 +1447,7 @@ app.get('/capabilities', async (c) => {
   // and a shell on the box read identically.
   if (c.req.query('format') === 'text') return c.text(formatCapabilityReport(report))
   // addressLookup: where a scan's address lookup goes, or null. The phone words its question from it (server/gis/scan_address.ts).
-  return c.json({ ...report, basemap: BASEMAP, ...recognition.capabilities(), mapAnything: mapEnabled(), buildsAfterMin: AUTO_BUILD_AFTER_MS === null ? null : AUTO_BUILD_AFTER_MS / 60_000, addressLookup: addressLookupCapability(ADDRESS_LOOKUP) })
+  return c.json({ ...report, basemap: BASEMAP, ...recognition.capabilities(), mapAnything: mapEnabled(), addressLookup: addressLookupCapability(ADDRESS_LOOKUP), buildsAfterMin: AUTO_BUILD_AFTER_MS === null ? null : AUTO_BUILD_AFTER_MS / 60_000 })
 })
 
 app.post('/infer', (c) => answerInfer(c, false))
