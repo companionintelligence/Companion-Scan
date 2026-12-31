@@ -691,6 +691,7 @@ export default defineConfig({
         scanner: path.resolve(process.cwd(), 'scanner.html'),
         viewer: path.resolve(process.cwd(), 'viewer.html'),
         explore: path.resolve(process.cwd(), 'explore.html'),
+        roomProposal: path.resolve(process.cwd(), 'room-proposal.html'),
         // "Connect an AI agent": setup for the agent MCP server (src/agents/), linked from the editor's Share.
         agents: path.resolve(process.cwd(), 'agents.html'),
         webxr: path.resolve(process.cwd(), 'webxr.html'),

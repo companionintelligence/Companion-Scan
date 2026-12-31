@@ -484,7 +484,15 @@ export function zoomProblemsIn(target, base = target) {
   if (/\.html?$/i.test(target)) {
     const stylesheet = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'styles', 'app.css')
     const shared = existsSync(stylesheet) ? readFileSync(stylesheet, 'utf8') : ''
-    problems.push(...htmlZoomProblems(withSharedStyles(readFileSync(target, 'utf8'), shared), label))
+    let html = withSharedStyles(readFileSync(target, 'utf8'), shared)
+    // Standalone pages can use their own public stylesheet instead of app.css.
+    // Read only the unconditional link named for this page.
+    const name = basename(target).replace(/\.html?$/i, '')
+    if (/^[a-z0-9-]+$/.test(name) && html.includes(`<link rel="stylesheet" href="/styles/${name}.css" />`)) {
+      const local = join(dirname(stylesheet), name + '.css')
+      if (existsSync(local)) html += '\n<style>' + readFileSync(local, 'utf8') + '</style>'
+    }
+    problems.push(...htmlZoomProblems(html, label))
   }
   else if (/\.css$/i.test(target)) problems.push(...rootTouchActionProblems(readFileSync(target, 'utf8'), label))
   else if (/\.(?:[cm]?[jt]sx?)$/i.test(target) && /^(?:src|subsystems)\//.test(label)) {

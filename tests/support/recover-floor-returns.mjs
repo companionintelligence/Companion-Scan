@@ -1,8 +1,9 @@
 // Offline simulator only. Run after select-return-views.mjs:
-// node tests/support/recover-floor-returns.mjs ROOMS SELECTED_INPUTS NEW_OUTPUT [--rebalance]
+// node tests/support/recover-floor-returns.mjs ROOMS SELECTED_INPUTS NEW_OUTPUT [--rebalance [--near-overhead]]
 // Only the selected first walk is visible to the decision. The original
 // horizontal captures, overhead returns and 48-view budget stay fixed.
 // --rebalance can exchange two redundant upward tilts for extra floor or ceiling views.
+// --near-overhead can trade one redundant lower tilt for a close overhead rescan.
 import assert from 'node:assert/strict'
 import { cp, mkdir, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -12,6 +13,7 @@ import { hash } from '../../scripts/lib/simulator-gltf.mjs'
 import { registeredDepth } from './guided-confirmation.mjs'
 import { openRoomRenderer } from './render-continuous-walk.mjs'
 import { overheadDetailIndex, rebalanceReturns, recoverEdgeReturn } from './rebalance-returns.mjs'
+import { rescanNearOverhead } from './near-overhead.mjs'
 import { observedCells, readFrame } from './select-return-views.mjs'
 
 const manifest = 'keyframes.jsonl'
@@ -87,7 +89,8 @@ export function preferReturns(before, alternate) {
     alternate.confirmed > before.confirmed && alternate.cells >= before.cells
 }
 
-export async function recoverFirstPass(room, name, source, dest, rebalance = false) {
+export async function recoverFirstPass(room, name, source, dest, rebalance = false, nearOverhead = false) {
+  assert(!nearOverhead || rebalance, 'Near overhead requires --rebalance')
   const rows = (await boundedFile(join(source, manifest), 4 << 20)).toString().trim().split('\n').map(JSON.parse)
   assert.equal(rows.length, 48)
   const frames = [], seen = new Set()
@@ -132,12 +135,16 @@ export async function recoverFirstPass(room, name, source, dest, rebalance = fal
     if (result.replaced || overhead) {
       result.target = overhead ? 'ceiling' : 'floor'
       renderer ??= await openRoomRenderer(room)
+      const initial = frames.slice()
       result.swaps = await rebalanceReturns(frames, renderer.render, overhead)
       if (overhead) {
         const recovered = await recoverEdgeReturn(frames[edge], renderer.render)
         if (recovered) {
           frames[edge] = recovered.frame
           result.refill = { slot: edge, added: recovered.added }
+        }
+        if (nearOverhead) {
+          result.nearOverhead = await rescanNearOverhead(frames, initial, renderer.render)
         }
       }
     }
@@ -152,9 +159,10 @@ export async function recoverFirstPass(room, name, source, dest, rebalance = fal
 }
 
 if (import.meta.main) {
-  const [rooms, inputs, out, flag] = process.argv.slice(2)
-  assert(process.argv.length <= 6 && (!flag || flag === '--rebalance'))
-  assert(rooms && inputs && out, 'Expected ROOMS SELECTED_INPUTS NEW_OUTPUT')
+  const [rooms, inputs, out, flag, near] = process.argv.slice(2)
+  assert(rooms && inputs && out && process.argv.length <= 7 &&
+    (flag === undefined || flag === '--rebalance') && (near === undefined || near === '--near-overhead'),
+    'Expected ROOMS SELECTED_INPUTS NEW_OUTPUT [--rebalance [--near-overhead]]')
   const list = await readdir(inputs, { withFileTypes: true })
   assert(list.length && list.every(entry => entry.isDirectory()))
   const report = Object.create(null)
@@ -162,7 +170,7 @@ if (import.meta.main) {
   for (const { name } of list) {
     const dest = join(out, name)
     await mkdir(dest, { mode: 0o700 })
-    report[name] = await recoverFirstPass(join(rooms, name), name, join(inputs, name, 'first'), join(dest, 'first'), !!flag)
+    report[name] = await recoverFirstPass(join(rooms, name), name, join(inputs, name, 'first'), join(dest, 'first'), !!flag, !!near)
   }
   // No scoring path is copied until all camera choices are final.
   for (const { name } of list) {

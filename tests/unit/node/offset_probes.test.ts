@@ -1,16 +1,21 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Vector3 } from 'three'
-import { offsetProbes } from '../../support/offset-probes.mjs'
+import { extraProbes, offsetProbes } from '../../support/offset-probes.mjs'
 import { compareViews, regressed } from '../../support/compare-depth-coverage.mjs'
 
-test('eight fixed off-centre views look inward across the same first-pass ring', () => {
+function cameraRing() {
   const centre = new Vector3(3, 1.6, -8)
   const ring = Array.from({ length: 18 }, (_, i) => {
     const angle = Math.PI * i / 9
     const position = centre.clone().add(new Vector3(Math.cos(angle), 0, Math.sin(angle)))
     return { pose: { position } }
   })
+  return { ring, centre }
+}
+
+test('eight fixed off-centre views look inward across the same first-pass ring', () => {
+  const { ring, centre } = cameraRing()
   const probes = offsetProbes(ring, centre)
   assert.equal(probes.length, 8)
   assert.equal(new Set(probes.map(([id]) => id)).size, 8)
@@ -21,6 +26,40 @@ test('eight fixed off-centre views look inward across the same first-pass ring',
     assert(direction.dot(inward) > 0)
     assert.equal(Math.sign(direction.y), label.startsWith('down') ? -1 : 1)
   }
+})
+
+test('eight additional views use the original ring midpoints with 65 degree tilt and 7 degree yaw offset', () => {
+  const { ring, centre } = cameraRing()
+  const probes = extraProbes(ring, centre)
+  const pairs = [2, 6, 11, 15]
+  assert.deepEqual(probes.map(([id]) => id), pairs.flatMap(i => ['down-' + i + '-' + (i + 1), 'up-' + i + '-' + (i + 1)]))
+  const standard = offsetProbes(ring, centre)
+  for (const [index, [, origin, rotation]] of probes.entries()) {
+    const i = pairs[Math.floor(index / 2)]!
+    const angle = Math.PI * (i + .5) / 9
+    const radius = .65 * Math.cos(Math.PI / 18)
+    const expected = centre.clone().add(new Vector3(Math.cos(angle), 0, Math.sin(angle)).multiplyScalar(radius))
+    assert(origin.distanceTo(expected) < 1e-7)
+    assert(standard.every(([, p]) => origin.distanceTo(p) > .001))
+    const direction = new Vector3(0, 0, -1).applyMatrix4(rotation)
+    const inward = centre.clone().sub(expected).normalize()
+    const pitch = (index % 2 ? 65 : -65) * Math.PI / 180
+    const aim = inward.applyAxisAngle(new Vector3(0, 1, 0), 7 * Math.PI / 180).multiplyScalar(Math.cos(pitch))
+    assert(direction.distanceTo(aim.setY(Math.sin(pitch))) < 1e-7)
+  }
+})
+
+test('extra poses are fixed and reject collisions with any captured position or another probe', () => {
+  const { ring, centre } = cameraRing()
+  const probes = extraProbes(ring, centre)
+  const other = { pose: { position: new Vector3(1, 2, 3) } }
+  assert.deepEqual(extraProbes([...ring, other], centre), probes)
+  assert.throws(() => extraProbes(ring.slice(0, 17), centre), /original camera ring/)
+  assert.throws(() => extraProbes([...ring, { pose: { position: probes[0]![1] } }], centre), /coincides/)
+  assert.throws(() => extraProbes([...ring, { pose: { position: new Vector3(NaN, 0, 0) } }], centre), /Invalid capture/)
+  ring[6] = ring[2]!
+  ring[7] = ring[3]!
+  assert.throws(() => extraProbes(ring, centre), /coincides/)
 })
 
 test('compare the same rays and expose a loss on one side despite overall gains', () => {

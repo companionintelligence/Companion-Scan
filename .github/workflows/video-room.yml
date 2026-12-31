@@ -1,0 +1,40 @@
+name: Local room reconstruction
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/video-room.yml'
+      - 'scripts/video-room.py'
+      - 'scripts/video_room/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/video-room.yml'
+      - 'scripts/video-room.py'
+      - 'scripts/video_room/**'
+
+permissions:
+  contents: read
+
+jobs:
+  reconstruction:
+    name: Video to editable GLB and withheld views
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install CPU dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          python -m pip install --only-binary=:all: -r scripts/video_room/requirements.txt
+      - name: Reconstruct synthetic clips and exercise rejection cases
+        run: python -m unittest discover -s scripts/video_room -t scripts -v
