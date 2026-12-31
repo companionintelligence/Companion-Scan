@@ -93,7 +93,7 @@ test('Your places drops a place deleted on the server and lists one made there, 
   const home = homeOver(listed)
   await home.screen.refresh()
 
-  home.screen.openSwitcher()
+  home.screen.openSwitcher({ onChosen: () => {} })
   await settle()
   assert.deepEqual(home.cards(), ['Home', 'Corner shop'])
   closeSwitcher(home.doc)
@@ -102,7 +102,7 @@ test('Your places drops a place deleted on the server and lists one made there, 
   // The editor deletes Corner shop and another phone makes Studio.
   listed.places = [STUDIO, HOME]
   const before = home.asked.filter((route) => route === '/projects').length
-  home.screen.openSwitcher()
+  home.screen.openSwitcher({ onChosen: () => {} })
   await settle()
   assert.equal(home.asked.filter((route) => route === '/projects').length, before + 1, 'opening the list asks for the places')
   assert.deepEqual(home.cards(), ['Studio', 'Home'], 'Corner shop is gone and Studio is listed')
@@ -118,7 +118,7 @@ test('Your places opened over a walk\'s camera shows the list Home holds and ask
   walking = true
   listed.places = [HOME]
   const before = home.asked.filter((route) => route === '/projects').length
-  home.screen.openSwitcher()
+  home.screen.openSwitcher({ onChosen: () => {} })
   await settle()
   assert.equal(home.asked.filter((route) => route === '/projects').length, before, 'no read of the places during a walk')
   assert.deepEqual(home.cards(), ['Home', 'Corner shop'])
@@ -127,10 +127,10 @@ test('Your places opened over a walk\'s camera shows the list Home holds and ask
 test('opening Your places while it is open asks for nothing more', async () => {
   const home = homeOver({ places: [HOME, SHOP] })
   await home.screen.refresh()
-  home.screen.openSwitcher()
+  home.screen.openSwitcher({ onChosen: () => {} })
   await settle()
   const before = home.asked.filter((route) => route === '/projects').length
-  home.screen.openSwitcher()
+  home.screen.openSwitcher({ onChosen: () => {} })
   await settle()
   assert.equal(home.asked.filter((route) => route === '/projects').length, before)
 })
@@ -142,7 +142,7 @@ test('when the place Home shows is the one deleted, opening Your places leaves i
   assert.equal(home.selected?.projectId, HOME.projectId)
 
   listed.places = [SHOP]
-  home.screen.openSwitcher()
+  home.screen.openSwitcher({ onChosen: () => {} })
   await settle()
   // Home lets go of the place, as it does on any read that no longer lists it, then opens the one a restart would.
   assert.equal(home.selected?.projectId, SHOP.projectId, 'Home moves to a place the server lists')
@@ -162,7 +162,7 @@ test('a place made in Your places while its list read is still out stays the one
 
   let answer!: () => void
   listed.held = new Promise<void>((resolve) => { answer = resolve })
-  home.screen.openSwitcher()
+  home.screen.openSwitcher({ onChosen: () => {} })
   await settle()
   const switcher = home.doc.querySelectorAll('dialog').find((dialog) => dialog.hasAttribute('open') && dialog.querySelector('.fp-place-list'))
   assert.ok(switcher, 'Your places is open')
@@ -196,13 +196,11 @@ test('a rename saved while the list read Your places sent is still out keeps its
 
   let answer!: () => void
   listed.held = new Promise<void>((resolve) => { answer = resolve })
-  home.screen.openSwitcher()
+  home.screen.openSwitcher({ onChosen: () => {} })
   await settle()
   closeSwitcher(home.doc)
   await settle()
-  home.screen.openPlaceSettings()
-  await settle()
-  home.doc.querySelectorAll('button').find((button) => button.textContent.includes('Name'))!.click()
+  home.screen.places.rename(before.projectId)
   await settle()
   const sheet = home.doc.querySelectorAll('dialog').find((dialog) => dialog.hasAttribute('open') && dialog.querySelector('#place-name-save'))
   assert.ok(sheet, 'the name sheet is open')

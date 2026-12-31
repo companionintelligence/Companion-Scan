@@ -721,7 +721,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       },
     })
     readPlaces()
-    void refresh().then(() => { if (placesPage?.open) readPlaces() })
+    if (!options.startingWalk?.()) void refresh().then(() => { if (placesPage?.open) readPlaces() })
   }
 
   const openSwitcher = (opened: { onChosen?: () => void, onDismiss?: () => void } = {}): void => {
@@ -758,7 +758,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       },
     })
     readPlaces()
-    void refresh().then(() => { if (switcher?.sheet.open) readPlaces() })
+    if (!options.startingWalk?.()) void refresh().then(() => { if (switcher?.sheet.open) readPlaces() })
   }
 
   /** Writes a change to a place, the one Home shows by default. Resolves with the words for the sheet, or null once it is saved. */
@@ -1191,7 +1191,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     inventory = null
     roomId = null
     roomPage?.close()
-    placesPage?.close()
+    if (!left) placesPage?.close()
     checkSheet?.sheet.close()
     if (!left) switcher?.sheet.close()
     options.select(null)

@@ -202,6 +202,7 @@ const PANEL_IDS = ['side-panel', 'panel-content', 'panel-footer', 'panel-toggle'
 const THREE = await import('three')
 const { DetectionStore } = await import('../../../src/scene/store.ts')
 const { AROverlay } = await import('../../../src/ui/overlay.ts')
+const { backStack } = await import('../../../src/ui/fp/back-stack.ts')
 const { SessionHistory } = await import('../../../src/ui/history.ts')
 const { SidePanel } = await import('../../../src/ui/panel.ts')
 type Store = InstanceType<typeof DetectionStore>
@@ -400,7 +401,7 @@ interface Drawer {
 
 function drawerFor(store: Store, onScanReset: (count: number) => void = () => {}): { history: InstanceType<typeof SessionHistory>, rows: Drawer } {
   install(HISTORY_IDS)
-  const history = new SessionHistory(store, onScanReset)
+  const history = new SessionHistory(store, onScanReset, backStack())
   history.mount()
   return { history, rows: history as unknown as Drawer }
 }

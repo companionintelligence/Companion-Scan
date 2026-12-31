@@ -645,7 +645,7 @@ test('the Android app answers the WebView\'s permission questions with its own c
     assert.doesNotMatch(client, new RegExp(`super\\.${method}\\(`), `${method} never reaches Capacitor's shared listener`)
   }
   // Asked for both with approximate location allowed, Android asks to change it to precise, over the walk's camera.
-  assert.match(client, /if \(PermissionHelper\.hasPermissions\(bridge\.getContext\(\), LOCATION\) \|\| approximateAllowed\(\)\) \{\s+callback\.invoke\(origin, true, false\);\s+return;/, 'approximate location alone is answered at once, without another question')
+  assert.match(client, /if \(locationEnough\(\)\) \{\s+callback\.invoke\(origin, true, false\);\s+return;/, 'approximate location alone is answered at once, without another question')
   assert.match(client, /queue\.cancel\(request\)/, 'a question the WebView takes back is not answered')
   assert.match(client, /public void onGeolocationPermissionsHidePrompt\(\)[^}]*queue\.cancel\(locationAsked\)/, 'a location question the WebView takes back is not put to Android')
   // WebView 124 doesn't take the old page's location question back when a new page starts. It shows only its first open

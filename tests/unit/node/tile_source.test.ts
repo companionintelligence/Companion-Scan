@@ -1055,7 +1055,7 @@ test('a server that sends no basemap block, a bad one, or nothing at all, also m
 test('the street map: no question, no box, its credit on the map, and plain words when it stops', async (t) => {
   t.mock.method(console, 'warn', () => undefined)
   let after: (loaded: boolean) => void = () => undefined
-  const { status, requested, leaflet, map } = await attach(basemapFromEnv(env(undefined)), {
+  const { status, requested, leaflet, map } = await attach(basemapFromEnv(env('portal')), {
     tile: async () => ({ ...(await sample(mapTile(1, 1, 1))), format: 'vector' }),
     vectorTiles: async (_config, _access, _theme, heard) => {
       after = heard

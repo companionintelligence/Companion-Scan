@@ -5,6 +5,7 @@
  * sheet are dark in either theme. The shells start with light icons (`SystemBars` in mobile/capacitor.config.ts) and keep
  * the last style they were given from one page to the next, so each page says its own as it loads.
  */
+import { followSystemBar } from './system-bar.ts'
 import { appShell } from './platform-advice.ts'
 import { isAndroidShell } from '../shared/api-base.ts'
 
@@ -39,7 +40,8 @@ const BY_CLASS = ['onboarding-overlay', 'history-drawer']
 /** Keeps the bar's icons readable while the page is open. Does nothing in a browser or on the desktop, which have no such bar. */
 export function followSystemBars(doc: Document = document): void {
   const bars = (globalThis as { Capacitor?: { Plugins?: { SystemBars?: SystemBars } } }).Capacitor?.Plugins?.SystemBars
-  if (!bars || appShell() === 'ios') return
+  if (!bars) return
+  if (appShell() === 'ios' && doc.defaultView?.getComputedStyle) return followSystemBar(doc)
   let shown: BarStyle | null = null
   const show = (): void => {
     const style = barStyle(doc)

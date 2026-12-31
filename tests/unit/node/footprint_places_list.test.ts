@@ -91,7 +91,7 @@ test('a place deleted on the server goes from Your places as it opens, and one m
   await phone.screen.refresh()
   await settle()
   phone.server.places = [HOME, CABIN]
-  phone.screen.openSwitcher()
+  phone.screen.openSwitcher({ onChosen: () => {} })
   await settle()
   assert.deepEqual(phone.names(), ['Home', 'Cabin'])
   assert.deepEqual(phone.metas(), ['1 room. 2 things.', '1 room. 2 things.'])
@@ -102,7 +102,7 @@ test('the place Home shows was deleted: it goes, and Your places stays open on t
   const phone = homeOn(HOME, [HOME, WORKSHOP, CABIN])
   await phone.screen.refresh()
   phone.server.places = [WORKSHOP, CABIN]
-  phone.screen.openSwitcher()
+  phone.screen.openSwitcher({ onChosen: () => {} })
   await settle()
   assert.deepEqual(phone.names(), ['Workshop', 'Cabin'])
   assert.equal(phone.selected(), null)
@@ -114,7 +114,7 @@ test('the place Home shows was deleted: it goes, and Your places stays open on t
   const last = homeOn(HOME, [HOME])
   await last.screen.refresh()
   last.server.places = []
-  last.screen.openSwitcher()
+  last.screen.openSwitcher({ onChosen: () => {} })
   await settle()
   assert.equal(last.sheet() === null, false, 'with none left the sheet stays, on the Home a first save makes')
   assert.deepEqual(last.metas(), ['No rooms yet'])
@@ -125,7 +125,7 @@ test('a place made while the list is on its way is kept', async () => {
   await phone.screen.refresh()
   let answer = (): void => {}
   phone.server.answers = new Promise((resolve) => { answer = resolve })
-  phone.screen.openSwitcher()
+  phone.screen.openSwitcher({ onChosen: () => {} })
   await settle()
   phone.server.answers = Promise.resolve()
   phone.doc.getElementById('places-new')!.click()
@@ -148,7 +148,7 @@ test('a server that doesn\'t answer leaves the list this phone has, and one that
     getThingsCopy: async () => null,
   } as unknown as Parameters<HomeScreen['setStore']>[0])
   await phone.screen.refresh()
-  phone.screen.openSwitcher()
+  phone.screen.openSwitcher({ onChosen: () => {} })
   await settle()
   const cards = phone.cards()
   const asked = phone.server.lists
@@ -180,7 +180,7 @@ test('a sign-in that ended closes Your places, so Home can say so', async () => 
   const phone = homeOn(HOME, [HOME, WORKSHOP])
   await phone.screen.refresh()
   phone.server.signedOut = true
-  phone.screen.openSwitcher()
+  phone.screen.openSwitcher({ onChosen: () => {} })
   await settle()
   phone.sheet()?.dispatchEvent(new FakeEvent('animationend'))
   assert.equal(phone.sheet() === null, true)
@@ -190,10 +190,25 @@ test('a sign-in that ended closes Your places, so Home can say so', async () => 
 test('signing out still closes Your places', async () => {
   const phone = homeOn(HOME, [HOME, WORKSHOP])
   await phone.screen.refresh()
-  phone.screen.openSwitcher()
+  phone.screen.openSwitcher({ onChosen: () => {} })
   await settle()
   phone.screen.forgetAccount()
   phone.sheet()?.dispatchEvent(new FakeEvent('animationend'))
   assert.equal(phone.sheet() === null, true)
   assert.equal(phone.selected(), null)
+})
+
+test('the Places page stays open with the latest list if another device removed the current place', async () => {
+  const phone = homeOn(HOME, [HOME, WORKSHOP])
+  await phone.screen.refresh()
+  phone.server.places = [CABIN, WORKSHOP]
+  phone.screen.openSwitcher()
+  await settle()
+  const page = phone.doc.body.querySelector('.fp-places-page')
+  assert.ok(page)
+  assert.deepEqual(page.querySelectorAll('.fp-place-name').map((row) => row.textContent.trim()), ['Cabin', 'Workshop'])
+  assert.equal(phone.selected(), null)
+  phone.screen.forgetAccount()
+  await settle()
+  assert.equal(phone.doc.body.querySelector('.fp-places-page'), null)
 })

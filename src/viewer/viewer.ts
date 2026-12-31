@@ -315,7 +315,6 @@ import { aboutScanName, ownScanName, shownScanName, type ScanNameAbout } from '.
 import type { NeighbourMatchAnswer } from '../world/neighbour-match.ts'
 import { followTheme } from '../ui/theme.ts'
 import { followSystemBars } from '../ui/system-bars.ts'
-import { followSystemBar } from '../ui/system-bar.ts'
 import { matrixOf } from './stitch-session'
 import { matricesClose, plainServerError } from './transform-tools'
 import { scanARPlugin, type NativeSplat } from '../ar/native-bridge.ts'
@@ -13928,7 +13927,6 @@ initMoveMode()
 initScanHealth()
 mountRoomViewHost()
 mountLineUpHost()
-followSystemBar()
 if (DESK_ON) {
   homePanel = createHomePanel(homePanelHost)
   mountPickedPanel()

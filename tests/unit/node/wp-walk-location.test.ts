@@ -8,7 +8,7 @@ import type { GeocodeConsent } from '../../../src/geo/geocode-consent.ts'
 import { nativePositions } from '../../../src/geo/native-position.ts'
 import { startNativeHeadingPoll } from '../../../src/geo/native-heading.ts'
 import { GeoSessionSampler } from '../../../src/geo/session-seed.ts'
-import { androidLocationGranted, walkLocation } from '../../../src/geo/walk-location.ts'
+import { androidLocationGranted, locationPermitted, walkLocation } from '../../../src/geo/walk-location.ts'
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
 function stub(t: TestContext, name: string, value: unknown) {
@@ -111,11 +111,11 @@ function locationAllowed(phone: { page: PermissionState | null, android: boolean
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
   const from = main.indexOf('\nasync function locationAllowed(')
   const source = stripTypeScriptTypes(main.slice(from + 1, main.indexOf('\n}\n', from) + 3))
-  return new Function('navigator', 'isAndroidShell', 'scanARPlugin', 'androidLocationGranted', `${source}\nreturn locationAllowed()`)(
+  return new Function('navigator', 'isAndroidShell', 'scanARPlugin', 'locationPermitted', `${source}\nreturn locationAllowed()`)(
     phone.page === null ? {} : { permissions: { query: async () => ({ state: phone.page }) } },
     () => phone.android !== null,
     () => ({ locationGrant: async () => ({ granted: phone.android }) }),
-    androidLocationGranted,
+    locationPermitted,
   ) as Promise<boolean>
 }
 
@@ -281,7 +281,6 @@ test('the Android grant check is read-only and fails closed on unknown or revoke
 })
 
 test('the Android app trusts its own grant, whatever the WebView\'s Permissions API says (#967)', async () => {
-  const { locationPermitted } = await import('../../../src/geo/walk-location.ts')
   const answering = (state: PermissionState) => ({ query: async () => ({ state }) as PermissionStatus })
   const granted = { locationGrant: async () => ({ granted: true }) }
   const refused = { locationGrant: async () => ({ granted: false }) }
@@ -294,7 +293,6 @@ test('the Android app trusts its own grant, whatever the WebView\'s Permissions 
 })
 
 test('outside the Android app the browser\'s permission state decides and unknown counts as no', async () => {
-  const { locationPermitted } = await import('../../../src/geo/walk-location.ts')
   const granted = { locationGrant: async () => ({ granted: true }) }
   const answering = (state: PermissionState) => ({ query: async () => ({ state }) as PermissionStatus })
   assert.equal(await locationPermitted({ android: false, bridge: null, permissions: answering('granted') }), true)
