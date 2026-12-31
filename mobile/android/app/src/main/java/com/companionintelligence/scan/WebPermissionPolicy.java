@@ -16,6 +16,15 @@ final class WebPermissionPolicy {
             "https://localhost:443".equals(origin) || "https://localhost:443/".equals(origin);
     }
 
+    /**
+     * Whether the app's location grant answers the WebView's location question yes without asking Android. Fine and
+     * coarse together always do. Since Android 12 (API 31) the person may allow approximate location alone, and that is
+     * enough for the page: asking Android for both again shows its question to switch to precise, over a walk (#965).
+     */
+    static boolean locationEnough(boolean fine, boolean coarse, int sdkInt) {
+        return coarse && (fine || sdkInt >= 31);
+    }
+
     record Capture(String[] permissions, String[] resources) {}
 
     /** Snapshot just the requested resources we can authorize. Never pass WebView's raw list to grant(). */
