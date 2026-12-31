@@ -383,7 +383,7 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
   - *A Place's two reference photos* (and a check point's): **kept on the phone, held for a later try only within the run of the
     app that took them.** A photo the server cannot take (no network, or it wants a sign-in) stays in its waiting row and in
     the phone's own store, and is sent when the network or the person is back, by a page of that run. Once the app has been
-    opened again it is **not sent**: the picture stays on the phone, which may be its only copy, and nothing deletes it. The
+    opened again it is **not sent**: the picture stays on the phone, maybe its only copy, until the Place is deleted there. The
     worker and the page's queue queue none, and delete any an earlier build queued, unsent (`src/project/frame-sync.ts`,
     `public/sw.js`; `tests/unit/node/wp-08c-frame-sync.test.ts`). A photo stored by a build that did not stamp its run counts
     as from an earlier one.
@@ -624,6 +624,11 @@ once what is in it has been handed over.
 
 - **iOS world maps** (section 2) are not reached by any deletion here, deleting a Place included: they are files on the
   phone, the server holds no copy, and the app never deletes one (section 10).
+- **A Place's reference photos on another device.** Deleting a Place in the app or the editor deletes them from the server and
+  from the phone or browser it is deleted on, those an earlier build kept there included (`forgetProjectMirror` in
+  `src/project/project-store.ts`; `tests/unit/node/wp-place-frame-sync.test.ts`). Copies on another device, or of another
+  account on the same one, stay until the app or the site's data is removed there. So do the photos of a Place that an earlier
+  version deleted, and of a calibration made while the server was deleting the Place.
 - **Splats made on an iPhone** (section 2) are not reached by any deletion here either: they are files on the phone, and the
   server holds no copy of one the person has not sent. The splat screen deletes them one at a time, and discards an unfinished
   capture; removing the app removes them all. A copy the person shared is theirs. One sent to the Scan server is a scan's

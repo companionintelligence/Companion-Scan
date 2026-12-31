@@ -276,7 +276,8 @@ import { conflictCopy, droppedOnReload, readRefusalReply, type RefusalReply } fr
 import { EditBases } from './edit-bases.ts'
 import { dropPicture, fetchPicture, freePicture, pictureUrl, showPicture } from '../shared/server-picture.ts'
 import { signedHref, signedWsUrl } from '../shared/url-token.ts'
-import { mountShellMenu, signInToServer } from './shell-menu'
+import { leavePage } from '../shared/portal-session.ts'
+import { changeServer, mountShellMenu, NO_SERVER_COPY, signInToServer } from './shell-menu'
 import { arrangeEditorLayout, keptSidebarTab, nameSidebarTab, SHEET_LAYOUT_QUERY } from './editor-layout'
 import { createHomePanel, panelTabs, TAB_WORDS, type HomePanel, type HomePanelHost, type PanelNote, type PanelTab } from './home-panel.ts'
 import { createPlaceOpening, type OpeningRoom } from './place-opening.ts'
@@ -2424,7 +2425,7 @@ function scannerHref(): string {
 }
 
 function openScanner(): void {
-  location.assign(scannerHref())
+  leavePage(() => location.assign(scannerHref()))
 }
 
 /** True while no Place is open because the one asked for could not be read: the left panel then lists nothing. */
@@ -2455,6 +2456,12 @@ function showWorldLoadFailure(status: number | undefined, gen: number, signInAsk
     roomView?.failed(why, signIn)
     return showPlaceholder(SIGN_IN_TO_OPEN, why, { label: SERVER_PROBLEM_COPY.signIn, run: signIn })
   }
+  // An app with no Scan server asked its own files, so there is nothing to try again.
+  if (isNativeShell() && !apiBase()) {
+    roomView?.failed(`${NO_SERVER_COPY.title}. ${NO_SERVER_COPY.body}`)
+    showPlaceholder(NO_SERVER_COPY.title, NO_SERVER_COPY.body, { label: NO_SERVER_COPY.set, run: changeServer })
+    return offerRoomFile()
+  }
   if (roomView) {
     roomView.failed(status === 401 ? 'This server only shows it to people who are signed in.' : status === 403 ? 'This link cannot open this Place.' : status === 404 ? 'This Place is not on this server.' : status ? `The server answered ${status}.` : 'The Scan server did not answer.')
   }
@@ -2468,6 +2475,18 @@ function showWorldLoadFailure(status: number | undefined, gen: number, signInAsk
   } else if (status === 404) showPlaceholder('This Place is not on this server', 'Check the link, or choose another Place.')
   else if (status) showPlaceholder('This Place could not be loaded', `The server answered ${status}.`, retry)
   else showPlaceholder('The Scan server did not answer', 'Check that it is running and that this device can reach it.', retry)
+}
+
+/** The Places menu's Open a room file under the message too: it needs no server. */
+function offerRoomFile(): void {
+  const placeholder = document.getElementById('viewer-placeholder')
+  if (!placeholder || !openRoomFile) return
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'placeholder-action ed-btn is-line'
+  button.textContent = openRoomFile.textContent
+  button.addEventListener('click', () => openRoomFile.click())
+  placeholderActions(placeholder).append(button)
 }
 
 /** A Sign in button under the message, where the server has sign-in on. */
@@ -11511,7 +11530,7 @@ function lineUpLeave(said: Record<string, string> = {}): void {
   const back = query.get('back') === 'room' ? roomPageHref(projectId, scan?.areaId ?? NO_ROOM_ID) : `/?${new URLSearchParams({ project: projectId }).toString()}`
   const url = new URL(back, location.origin)
   for (const [key, value] of Object.entries(said)) url.searchParams.set(key, value)
-  location.assign(`${url.pathname}${url.search}`)
+  leavePage(() => location.assign(`${url.pathname}${url.search}`))
 }
 
 function lineUpHost(): LineUpHost {
@@ -13247,6 +13266,7 @@ async function removePlace(place: Project): Promise<void> {
     say({ message: placeNotDeletedText(place.name, result.reason), kind: 'err' })
     return
   }
+  await store.forgetProjectMirror(place.projectId).catch(() => undefined)
   picked = null
   say({ message: placeDeletedText(place.name), kind: 'ok' })
   const next = projectLocations.find((one) => one.projectId !== place.projectId)
@@ -13254,7 +13274,7 @@ async function removePlace(place: Project): Promise<void> {
     // In the deleted place's entry, so Back doesn't return to it.
     placeHistory.replace(next.projectId)
     openPlace(next.projectId)
-  } else location.assign(location.pathname)
+  } else leavePage(() => location.assign(location.pathname))
 }
 
 /** The panel's own controls: what its forms don't bind themselves. */
@@ -13481,7 +13501,7 @@ function openHomeRoom(id: string, lineUp: boolean): void {
   if (!room?.latestScanId || !activeProjectId) return
   const next = new URLSearchParams({ project: activeProjectId, scan: room.latestScanId })
   if (lineUp) next.set('edit', '1')
-  location.assign(`${location.pathname}?${next.toString()}`)
+  leavePage(() => location.assign(`${location.pathname}?${next.toString()}`))
 }
 
 /** The place plan: the drawn rooms' tiles at one scale, each with its things. */
@@ -13638,7 +13658,7 @@ function mountRoomViewHost(): void {
     serverName: roomServerName,
     canEdit,
     // A scan in no room is on the page of the place's scans with no room, as Home lists it. Home in 3D's Back is Home.
-    back: () => location.assign(HOME_VIEW_ON ? '/' : roomPageHref(activeProjectId ?? '', roomArea?.areaId ?? NO_ROOM_ID)),
+    back: () => leavePage(() => location.assign(HOME_VIEW_ON ? '/' : roomPageHref(activeProjectId ?? '', roomArea?.areaId ?? NO_ROOM_ID))),
     share: shareFromView,
     retry: () => void loadWorldProject(),
     recenter: frameRoom,

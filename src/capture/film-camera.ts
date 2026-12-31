@@ -24,12 +24,21 @@ export function canFilm(): boolean {
 export function filmCamera(): FilmCamera {
   const recorder = new ClipRecorder(null, { videoBitsPerSecond: FILM_BITS_PER_SECOND })
   let said = ''
+  let shown: HTMLVideoElement | null = null
   recorder.onStatus = (status) => {
     if (status.state === 'error') said = status.message
   }
   return {
-    open: async (preview) => (await recorder.preview(preview) ? null : said),
-    record: async () => (await recorder.start() ? null : said),
+    open: async (preview) => {
+      shown = preview
+      return await recorder.preview(preview) ? null : said
+    },
+    record: async (ended) => {
+      recorder.onEnded = ended
+      // Taken away while the page only showed the picture: opened again, on the same picture.
+      if (shown && recorder.cameraGone && !await recorder.preview(shown)) return said
+      return await recorder.start() ? null : said
+    },
     stop: async () => {
       const clip = await recorder.stop()
       return clip ? { blob: clip.blob, extension: extensionForMime(clip.mimeType), durationMs: clip.durationMs } : null

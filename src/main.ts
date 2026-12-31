@@ -188,6 +188,7 @@ import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
 import { HEADSET_STEPS, openHelp } from './ui/help-page.ts'
 import { detectHere, nativeDetection, modeCopy } from './inference/android.ts'
 import { androidMode, apiBase, apiUrl, appHasNoServer, staticScanSite, capturePlaceRequest, captureSession, editorPath, isAndroidShell, isCapacitorShell, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionReady } from './shared/api-base.ts'
+import { leavePage } from './shared/portal-session.ts'
 import { signedHref } from './shared/url-token.ts'
 import { announceScanUploaded, exportToGLB, onScanUploaded, type UploadOutcome } from './export/gltf'
 import { fetchPicture } from './shared/server-picture.ts'
@@ -1231,13 +1232,21 @@ async function main() {
       if (epoch !== tripodEpoch) return false
       if (await verifyDestination(owner) && current()) return true
       if (epoch === tripodEpoch && !destinationCurrent(owner)) {
-        tripodPage?.close()
+        // What this device could not store is only on the page, so the page stays and says so.
+        const kept = await tripodPage?.kept() ?? true
+        if (epoch !== tripodEpoch) return false
+        if (kept) tripodPage?.close()
         homeScreen?.forgetAccount()
         void homeScreen?.refresh()
-        showToast(document, { message: 'Sign in with the original account to resume. Photos stayed on this device.', kind: 'warn' })
+        showToast(document, {
+          message: kept ? 'Sign in with the original account to resume. Photos stayed on this device.' : 'Sign in with the original account, then send again.',
+          kind: 'warn',
+        })
       }
       return false
     }
+    /** Why nothing can be sent now: another account, which has been said, or no answer. */
+    const refused = (): 'other-account' | null => (destinationCurrent(owner) ? null : 'other-account')
     tripodPage = openTripodPage(document, {
       ...sendingHost(),
       canBuild: () => tripodStages,
@@ -1247,9 +1256,10 @@ async function main() {
       },
       target: async (place, name) => {
         // Check before filing a room and again before sending photos.
-        if (!await verified()) return null
+        if (!await verified()) return refused()
         const target = await saveTarget(place, name)
-        return target && await verified() ? target : null
+        if (!target) return null
+        return await verified() ? target : refused()
       },
       camera: (events) => new SweepCamera({
         onFrame: (file) => events.onFrame(file),
@@ -1270,6 +1280,7 @@ async function main() {
         showToast(document, { message: TRIPOD_COPY.saved, kind: 'ok' })
         void homeScreen?.refresh()
       },
+      lost: () => { if (current()) void homeScreen?.refresh() },
       sent: ({ place, areaId, answer }) => { void showSent(place, areaId, answer.warning) },
       seen: { get: () => localStorage.getItem(TRIPOD_SEEN_KEY) === '1', set: () => localStorage.setItem(TRIPOD_SEEN_KEY, '1') },
     })
@@ -5758,14 +5769,16 @@ function fixToGeoPose(fix: GeoFix | null): NonNullable<Project['geoPose']> {
 
 /** Home after a walk: a fresh page, as it was opened. A helper's goes to this phone's own Home, not back to the question. */
 function reopenHome(): void {
-  if (helperProjectId === null) window.location.reload()
+  if (helperProjectId === null) leavePage(() => window.location.reload())
   else leaveHelper()
 }
 
 /** To this phone's own Home. With no place kept there, "no place" is: Home never opens the one it helped with by itself. */
 function leaveHelper(): void {
-  if (storedPlaceSelection() === null) rememberPlaceSelection(null)
-  window.location.replace('/')
+  leavePage(() => {
+    if (storedPlaceSelection() === null) rememberPlaceSelection(null)
+    window.location.replace('/')
+  })
 }
 
 /**
@@ -5820,7 +5833,7 @@ function openEditorOn(projectId: string | null, scanId: string | null = null, ed
   if (scanId) query.set('scan', scanId)
   if (edit) query.set('edit', '1')
   for (const [key, value] of Object.entries(view)) query.set(key, value)
-  location.assign(editorPath(`?${query.toString()}`))
+  leavePage(() => location.assign(editorPath(`?${query.toString()}`)))
 }
 
 /**
@@ -6333,7 +6346,7 @@ async function reopenAt(request: OpenFirstRequest): Promise<void> {
   // Video and Photos in place of the walk (showCantStart) keep its room.
   const walk = request.open === 'walk' ? { kind: walkKind, ...room } : request.open === 'video' || request.open === 'photos' ? room : {}
   await backStack().clear()
-  location.replace(openFirstHref(location.href, { ...request, ...walk }))
+  leavePage(() => location.replace(openFirstHref(location.href, { ...request, ...walk })))
 }
 
 /** `?open=` as the page loads: read once and off the address before anything else reads it. */

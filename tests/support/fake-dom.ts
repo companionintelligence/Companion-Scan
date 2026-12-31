@@ -686,7 +686,16 @@ export class FakeWindow {
     this.listeners.set(type, list)
   }
 
-  removeEventListener(): void {}
+  removeEventListener(type: string, listener: Listener): void {
+    this.listeners.set(type, (this.listeners.get(type) ?? []).filter((one) => one !== listener))
+  }
+
+  /** An event the window itself hears, such as the tab about to close. */
+  fire(type: string): FakeEvent {
+    const event = new FakeEvent(type)
+    for (const listener of [...(this.listeners.get(type) ?? [])]) listener(event)
+    return event
+  }
 }
 
 export class FakeDocument {

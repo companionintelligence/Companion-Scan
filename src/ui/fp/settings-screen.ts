@@ -14,7 +14,7 @@ import { browserConsentStorage } from '../../geo/consent.ts'
 import { addressLookupHost, saveGeocodeAnswer, savedGeocodeAnswer } from '../../geo/geocode-consent.ts'
 import { apiBase, apiUrl, appHasNoServer, isNativeShell } from '../../shared/api-base.ts'
 import { MEMORY_KEEPS_COPY } from '../../shared/memory-keep.ts'
-import { loadPortalSession, portalSession } from '../../shared/portal-session.ts'
+import { leavePage, loadPortalSession, portalSession } from '../../shared/portal-session.ts'
 import { portalAddress } from '../../shared/portal-device-sign-in.ts'
 import { serverAddressLookup, serverStages, type AddressLookup } from '../../shared/server-capabilities.ts'
 import { beginShellSignIn, systemBrowser } from '../../shared/shell-sign-in.ts'
@@ -425,7 +425,7 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     openTool: (tool) => {
       if (tool === 'gimbal') {
         if (offersGimbalLink(doc)) doc.defaultView?.open(GIMBAL_URL, '_blank', 'noopener,noreferrer')
-      } else doc.defaultView?.location.assign(TOOL_PATHS[tool])
+      } else leavePage(() => doc.defaultView?.location.assign(TOOL_PATHS[tool]))
     },
     setAutoPhotos: (on) => {
       options.autoPhotos.set(on)

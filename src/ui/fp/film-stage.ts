@@ -4,17 +4,19 @@
  * Use this video and Film again. Nothing here knows how a video is recorded: the camera is `FilmCamera`, which
  * src/capture/film-camera.ts makes from the clip recorder.
  *
- * Back while it records stops it and shows what was filmed, so a Back by mistake loses nothing. Back again leaves
- * without a video. Every id it sets starts with `film-`.
+ * Back while it records stops it and shows what was filmed, so a Back by mistake loses nothing. Back again asks first:
+ * the film is nowhere else. A recording that ends by itself shows what was filmed too, and says so: the phone takes the
+ * camera from an app that has been away for a while. Every id it sets starts with `film-`.
  */
 import { backStack, type BackStack } from './back-stack.ts'
 import { fpButton } from './button.ts'
 import { timerLabel, timerText } from './camera-copy.ts'
+import { confirmSheet } from './confirm.ts'
 import { h } from './dom.ts'
 import { openPage, type PageHandle } from './page.ts'
 import { fpPill } from './pill.ts'
 import { showToast } from './toast.ts'
-import { FILM_COPY } from './upload-copy.ts'
+import { FILM_COPY, UPLOAD_COPY } from './upload-copy.ts'
 
 /** What was filmed. */
 export interface FilmedVideo {
@@ -27,8 +29,8 @@ export interface FilmedVideo {
 export interface FilmCamera {
   /** Shows the camera on `preview` and records nothing. Null, or why it would not open. */
   open(preview: HTMLVideoElement): Promise<string | null>
-  /** Starts recording. Null, or why not. */
-  record(): Promise<string | null>
+  /** Starts recording. Null, or why not. `ended` runs if it ends before `stop`, which still gives what was filmed. */
+  record(ended: () => void): Promise<string | null>
   /** Ends the recording and lets the camera go. Null when nothing was recorded. */
   stop(): Promise<FilmedVideo | null>
   /** Lets the camera go, whatever it is doing. */
@@ -45,6 +47,8 @@ export interface FilmStageOptions {
 export interface FilmStage {
   readonly element: HTMLElement
   readonly open: boolean
+  /** It films, or shows a film that is nowhere else. */
+  readonly holdsFilm: boolean
   close(): void
 }
 
@@ -54,6 +58,8 @@ export function openFilmStage(doc: Document, options: FilmStageOptions, stack: B
   const { camera } = options
   let state: FilmState = 'opening'
   let filmed: FilmedVideo | null = null
+  /** It ended by itself, before Stop. */
+  let cut = false
   let filmedUrl: string | null = null
   let startedAt = 0
   let ticker: ReturnType<typeof setInterval> | null = null
@@ -64,6 +70,7 @@ export function openFilmStage(doc: Document, options: FilmStageOptions, stack: B
   const played = h(doc, 'video', 'fp-film-video is-filmed', { id: 'film-filmed', playsinline: '', muted: '', loop: '', controls: '', 'aria-label': FILM_COPY.filmed }) as HTMLVideoElement
   played.muted = true
   const hint = h(doc, 'p', 'fp-coach is-glass fp-film-hint', { id: 'film-hint' }, [FILM_COPY.hint])
+  const cutLine = h(doc, 'p', 'fp-film-cut', { id: 'film-cut', role: 'status' }, [FILM_COPY.cut])
   const timer = fpPill(doc, { label: timerText(0), kind: 'neutral', glass: true, recording: true })
   timer.id = 'film-timer'
   timer.classList.add('fp-film-timer')
@@ -93,8 +100,16 @@ export function openFilmStage(doc: Document, options: FilmStageOptions, stack: B
     back: { label: FILM_COPY.back },
     surface: 'stage',
     className: 'fp-film',
-    // Back while it records is Stop: what was filmed shows and the next Back leaves.
+    // Back while it records is Stop: what was filmed shows and the next Back asks before it goes.
     ask: () => {
+      if (state === 'review') {
+        return confirmSheet(doc, {
+          title: UPLOAD_COPY.discardTitle,
+          body: UPLOAD_COPY.discardBody,
+          action: UPLOAD_COPY.discard,
+          keep: UPLOAD_COPY.keep,
+        }, stack)
+      }
       if (state !== 'recording' && state !== 'stopping') return true
       if (state === 'recording') void stop()
       return false
@@ -125,7 +140,7 @@ export function openFilmStage(doc: Document, options: FilmStageOptions, stack: B
     const recording = state === 'recording' || state === 'stopping'
     page.element.setAttribute('data-state', state)
     if (state === 'review') {
-      body.replaceChildren(played)
+      body.replaceChildren(...(cut ? [cutLine] : []), played)
       foot.replaceChildren(use, again)
       return
     }
@@ -155,14 +170,17 @@ export function openFilmStage(doc: Document, options: FilmStageOptions, stack: B
   const start = async (): Promise<void> => {
     state = 'opening'
     draw()
-    const refusal = await camera.record()
+    const refusal = await camera.record(() => {
+      if (state === 'recording') void stop(true)
+    })
     if (!page.open) {
       camera.release()
       return
     }
-    if (refusal) {
+    // Empty when the camera was let go while it opened: it doesn't film either.
+    if (refusal !== null) {
       state = 'refused'
-      showToast(doc, { message: refusal, kind: 'warn' })
+      if (refusal) showToast(doc, { message: refusal, kind: 'warn' })
       draw()
       return
     }
@@ -180,8 +198,9 @@ export function openFilmStage(doc: Document, options: FilmStageOptions, stack: B
     timer.setAttribute('aria-label', timerLabel(ms))
   }
 
-  const stop = async (): Promise<void> => {
+  const stop = async (byItself = false): Promise<void> => {
     state = 'stopping'
+    cut = byItself
     if (ticker) clearInterval(ticker)
     ticker = null
     options.wakeLock?.stop()
@@ -190,6 +209,7 @@ export function openFilmStage(doc: Document, options: FilmStageOptions, stack: B
     if (!page.open) return
     if (!video) {
       // Nothing came out of the recorder: the camera opens for another try.
+      showToast(doc, { message: FILM_COPY.nothing, kind: 'warn' })
       await openCamera()
       return
     }
@@ -209,6 +229,9 @@ export function openFilmStage(doc: Document, options: FilmStageOptions, stack: B
     element: page.element,
     get open() {
       return page.open
+    },
+    get holdsFilm() {
+      return page.open && (state === 'recording' || state === 'stopping' || state === 'review')
     },
     close: () => page.close(),
   }

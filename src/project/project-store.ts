@@ -394,10 +394,17 @@ export class ProjectStore {
     await this.forgetProjectMirror(projectId)
   }
 
-  /** Drop only cached server data. A scan or calibration may have arrived while the server was deleting a Place. */
+  /**
+   * Drop the cached server data, and this account's reference photos of the Place with those a build from before photos had an
+   * account left, which nothing reads, a calibration that build never sent included. A scan or calibration may have arrived
+   * while the server was deleting a Place: both stay, and so do that calibration's photos.
+   */
   async forgetProjectMirror(projectId: string): Promise<void> {
     await this._delete(THINGS_STORE, projectId)
     await this._delete(PROJECTS_STORE, projectId)
+    const own = this.framePrefix()
+    if (own !== null) await this._deletePlacePhotos(own + projectId)
+    if (own !== '') await this._deletePlacePhotos(projectId, { waitingToo: true })
   }
 
   /** Add a floor to an existing project */
@@ -618,6 +625,29 @@ export class ProjectStore {
         else objects.delete(key)
       }
       tx.oncomplete = () => resolve(changed)
+      tx.onabort = () => reject(tx.error ?? new DOMException('Local save interrupted', 'AbortError'))
+    })
+  }
+
+  /**
+   * Deletes the reference photos kept under `key` (a Place's id with its owner's prefix), unless a calibration kept under it
+   * waits. `waitingToo` deletes that calibration as well: one kept with no account is never read or sent.
+   */
+  private async _deletePlacePhotos(key: string, { waitingToo = false } = {}): Promise<void> {
+    if (this.interrupted) await this.reconnect()
+    return new Promise((resolve, reject) => {
+      if (!this.db) { reject(new Error('DB not open')); return }
+      const tx = this.db.transaction([PENDING_FRAME_STORE, REFERENCE_PHOTOS_STORE], 'readwrite')
+      const photos = tx.objectStore(REFERENCE_PHOTOS_STORE)
+      const frames = tx.objectStore(PENDING_FRAME_STORE)
+      const waiting = frames.get(key)
+      waiting.onsuccess = () => {
+        if (waiting.result && !waitingToo) return
+        if (waiting.result) frames.delete(key)
+        const found = photos.index('byProject').getAll(key)
+        found.onsuccess = () => { for (const photo of found.result as ReferencePhotoRecord[]) photos.delete(photo.localKey) }
+      }
+      tx.oncomplete = () => resolve()
       tx.onabort = () => reject(tx.error ?? new DOMException('Local save interrupted', 'AbortError'))
     })
   }

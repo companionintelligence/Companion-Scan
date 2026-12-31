@@ -6,6 +6,7 @@
  */
 import { probeNativeAR, scanARPlugin, type ScanARPlugin } from './native-bridge.ts'
 import { isAndroidShell, isCapacitorShell } from '../shared/api-base.ts'
+import { leavePage } from '../shared/portal-session.ts'
 import { solvedSplatPage } from '../viewer/solved-splat.ts'
 
 export const SPLAT_CARD_ID = 'start-splat-card'
@@ -32,7 +33,7 @@ export async function mountSplatSolveCard(options: SplatCardOptions = {}): Promi
   const capabilities = await probeNativeAR(plugin)
   if (capabilities?.splatSolve !== true) return false
 
-  const navigate = options.navigate ?? ((url: string) => location.assign(url))
+  const navigate = options.navigate ?? ((url: string) => leavePage(() => location.assign(url)))
   const note = (text: string): void => {
     const line = doc.getElementById(SPLAT_NOTE_ID)
     if (!line) return
