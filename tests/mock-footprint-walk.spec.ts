@@ -257,7 +257,7 @@ test.describe('Things and More during a walk', () => {
     await moreSheet(page).locator('#discard-scan-btn').click()
     const confirm = page.locator('dialog.fp-confirm[open]')
     await expect(confirm.locator('.fp-sheet-title')).toHaveText(WALK_COPY.discardTitle)
-    await expect(confirm).toContainText('The walk and its 0 things are deleted from this phone.')
+    await expect(confirm.locator('.fp-confirm-body')).toHaveText('The walk is deleted from this phone.')
     await expect(confirm.getByRole('button', { name: WALK_COPY.keepScanning })).toBeFocused()
     await shot(page, 'A14c2-discard-this-scan')
     await confirm.getByRole('button', { name: WALK_COPY.keepScanning }).click()

@@ -115,10 +115,13 @@ export function sendingStopped(server: string): string {
   return `Stopped. Photos already sent stay on ${server} until you delete them.`
 }
 
-/** A14c2's body. With no server (''), no photo was sent anywhere, so it says nothing of them. */
-export function discardBody(count: number, server: string, device: 'phone' | 'headset' = 'phone'): string {
-  const here = `The walk and its ${things(count)} are deleted from this ${device}.`
-  return server ? `${here} Photos already sent for 3D stay on ${server} until you delete them in Settings.` : here
+/**
+ * A14c2's body. `photosSent` is the walk's count of photos for 3D, the one the Finish sheet reads: the photo sentence
+ * shows only when this walk sent some, to a server it can name. A walk that found nothing doesn't count its 0 things.
+ */
+export function discardBody(count: number, server: string, photosSent: number, device: 'phone' | 'headset' = 'phone'): string {
+  const here = count > 0 ? `The walk and its ${things(count)} are deleted from this ${device}.` : `The walk is deleted from this ${device}.`
+  return server && photosSent > 0 ? `${here} Photos already sent for 3D stay on ${server} until you delete them in Settings.` : here
 }
 
 /** A name as a row or a card shows it: its first letter a capital. */
