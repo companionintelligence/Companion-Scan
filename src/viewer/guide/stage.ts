@@ -42,8 +42,27 @@ export function stage(canvas: HTMLCanvasElement, root: THREE.Group) {
     })
     geometry.clear()
   }
+  // A single shadow pass per proposal change. Never project staging light
+  // into the headset or onto a reconstruction.
+  let planFloor: THREE.MeshStandardMaterial | undefined
+  renderer.shadowMap.type = THREE.PCFShadowMap
+  key.shadow.mapSize.set(1024, 1024)
+  key.shadow.normalBias = 0.012
+  key.shadow.bias = -0.0002
+  key.shadow.radius = 2.5
+  key.shadow.autoUpdate = false
   const proposals = proposalLayer(scene, 'editor')
   function propose(snapshot?: Proposal) {
+    const staged = !!snapshot?.furnished && !!planFloor
+    planFloor?.color.setHex(staged ? 0xb89c80 : 0x255560)
+    key.castShadow = renderer.shadowMap.enabled = staged
+    if (staged) {
+      const half = Math.min(60, span * 0.65 + 1)
+      Object.assign(key.shadow.camera, { left: -half, right: half, bottom: -half, top: half, far: half * 5 })
+      key.shadow.camera.updateProjectionMatrix()
+      key.position.set(-0.86, 1.55, 1).multiplyScalar(half)
+      key.shadow.needsUpdate = true
+    } else key.position.set(2, 4, 4)
     proposals.replace(snapshot)
     if (snapshot) proposals.place(new THREE.Matrix4().makeTranslation(-centre.x, 0, -centre.z).elements)
   }
@@ -122,6 +141,7 @@ export function stage(canvas: HTMLCanvasElement, root: THREE.Group) {
   function show(visit: Visit, plan: Plan | undefined, focus: string | null, mesh?: Mesh) {
     clearPins()
     clear()
+    planFloor = undefined
     const points = visit.objects.filter((o) => o.confirmed && o.positionM)
     const coords = plan
       ? plan.outlines.flat().map(([x, z]) => new THREE.Vector3(x, 0, z))
@@ -152,13 +172,17 @@ export function stage(canvas: HTMLCanvasElement, root: THREE.Group) {
       surface.position.set(-centre.x, 0, -centre.z)
       geometry.add(surface)
     } else if (plan) {
+      if (plan.outlines.length)
+        planFloor = new THREE.MeshStandardMaterial({
+          color: 0x255560,
+          side: THREE.DoubleSide,
+          roughness: 0.94,
+        })
       for (const path of plan.outlines) {
         const outline = path.map(([x, z]) => relative(x, z))
         const shape = new THREE.Shape(outline.map((p) => new THREE.Vector2(p.x, -p.z)))
-        const floor = new THREE.Mesh(
-          new THREE.ShapeGeometry(shape),
-          new THREE.MeshStandardMaterial({ color: 0x255560, side: THREE.DoubleSide, roughness: 0.94 }),
-        )
+        const floor = new THREE.Mesh(new THREE.ShapeGeometry(shape), planFloor)
+        floor.receiveShadow = true
         floor.rotation.x = -Math.PI / 2
         geometry.add(floor)
         line([...outline, outline[0]], 0x75f9d4)
@@ -234,6 +258,7 @@ export function stage(canvas: HTMLCanvasElement, root: THREE.Group) {
       resize.disconnect()
       orbit.dispose()
       clear()
+      key.shadow.dispose()
       renderer.clear()
       renderer.dispose()
       canvas.remove()

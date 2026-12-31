@@ -33,6 +33,7 @@ const expected = [
   'points',
   'top',
   'consent',
+  'furnished',
   'voice',
   ...['oscar', 'june', 'iris'].flatMap((name) => ['meet-' + name, 'answer-' + name]),
 ]

@@ -18,6 +18,7 @@ import { urgentReply } from './urgentReply.ts'
 import { honestReply } from './honestReply.ts'
 
 interface Host {
+  webgl: boolean
   placement?: PlacementHost
   api: DesignAPI
   current(): boolean
@@ -39,6 +40,7 @@ export function designPanel(host: Host) {
     placing = false,
     active = false
   let pending = false
+  let furnished = false
   let adding: DesignItem['kind'] = 'dishwasher'
   const anchor =
     host.placement &&
@@ -76,6 +78,7 @@ export function designPanel(host: Host) {
     box.inert = false
     pending = false
     active = false
+    furnished = false
     box.hidden = true
     placing = false
     store.reset()
@@ -86,7 +89,7 @@ export function designPanel(host: Host) {
       plan = host.plan()
     if (!active || !d || !plan) return
     const layout = selected(d)
-    return { items: layout.items, focus: layout.items[index]?.id, report: auditLayout(d, plan) }
+    return { furnished, items: layout.items, focus: layout.items[index]?.id, report: auditLayout(d, plan) }
   }
   function apply(change: (design: Design) => void, preserve = false) {
     const prev = store.value()
@@ -212,6 +215,57 @@ export function designPanel(host: Host) {
     const report = auditLayout(d, plan)
     const body = el('fieldset')
     body.disabled = store.busy() || !!anchor?.picking()
+    if (layout.items.length && !anchor?.picking()) {
+      const presentation = row()
+      const hint = el('span', 'sg-helper')
+      hint.setAttribute('role', 'status')
+      const preview = button('Furnished view', () => {
+        furnished = !furnished
+        preview.setAttribute('aria-pressed', String(furnished))
+        host.update()
+      })
+      preview.setAttribute('aria-pressed', String(furnished))
+      // A delayed GLB export must not outlive its visit, permissions or draft.
+      const download = button('Export furniture', async () => {
+        const current = () =>
+          host.current() && active && !pending && !box.inert && download.isConnected && store.value() === d
+        if (!current() || download.disabled) return
+        if (
+          !window.confirm(
+            'Download this proposed furniture as a private, editable GLB? It includes item sizes and relative positions. It excludes the scan, photos, names, notes and anchors.',
+          )
+        )
+          return
+        download.disabled = true
+        hint.textContent = 'Preparing furniture…'
+        try {
+          const { furnitureFile } = await import('./furniture-file.ts')
+          if (!current()) return
+          const data = await furnitureFile(layout.items)
+          if (!current()) return
+          const url = URL.createObjectURL(new Blob([data], { type: 'model/gltf-binary' }))
+          const link = el('a')
+          link.download = 'proposed-furniture.glb'
+          link.href = url
+          try {
+            link.click()
+          } finally {
+            setTimeout(() => URL.revokeObjectURL(url), 30000)
+          }
+          hint.textContent = 'Private GLB prepared. Open it in Blender to edit the pieces.'
+        } catch {
+          if (current()) hint.textContent = 'Could not prepare furniture. Try again.'
+        } finally {
+          if (current()) download.disabled = false
+        }
+      })
+      if (host.webgl) presentation.append(preview)
+      presentation.append(download)
+      const section = el('div', 'sg-design-preview')
+      section.append(presentation, hint)
+      if (store.busy() || placing) preview.disabled = download.disabled = true
+      box.append(section)
+    }
     if (anchor) {
       const placement = anchor.view(d, plan)
       placement.inert = store.busy()
@@ -433,7 +487,8 @@ export function designPanel(host: Host) {
     refreshPlacement() {
       if (active && !pending && !box.inert && !store.busy() && !anchor?.picking()) render()
     },
-    enter: () => anchor?.binding(snapshot()?.focus),
+    furnished: () => furnished,
+    enter: () => anchor?.binding(snapshot()?.focus, furnished),
     setActive(on: boolean) {
       box.inert = on
       if (!on) anchor?.end()

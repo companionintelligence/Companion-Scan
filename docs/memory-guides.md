@@ -45,6 +45,8 @@ Simulated headset and speech tests exercise lifecycle and motion. Use a physical
 
 ## What if — comparing private kitchen layouts
 
+[Preview the finishes and export editable furniture](product/EDITABLE_DESIGN.md) to try the design in Blender.
+
 1. In Memory, open two visits with attached scan plans. Enable **Save conversations with my guides in Memory** and **Save What if kitchen designs in Memory**. Choose a guide, open the Scan editor and verify your Memory origin. Saving room models is independent.
 2. Pick Record A or B and **What if**. Add an item, then use **Move item** and tap the plan. You can also enter exact center coordinates. Dimensions and the shared aisle are in centimetres. Replace example sizes with measured ones, enter the combined uncertainty and apply changes. The white line shows the front. Open the appliance panel or rotate it to test the projected footprint.
 3. Duplicate a layout to compare up to three options. Choosing or editing an option returns the selection to draft. Record a note, mark a preference and **Save design** before leaving. A matching version confirms the write. Reload to retrieve another device's edits. A conflict preserves your copy in this tab until you intentionally reload or end access.

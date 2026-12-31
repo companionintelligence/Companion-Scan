@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { furniture, releaseFurniture } from './furniture.ts'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Proposal } from './design.ts'
 
 /** A disposable, display-only layer in plan metres. The editor and immersive
@@ -11,15 +13,10 @@ export function proposalLayer(scene: THREE.Scene, view: 'editor' | 'passthrough'
   scene.add(proposals)
   function replace(snapshot?: Proposal) {
     proposals.visible = false
-    proposals.traverse((node) => {
-      if (node instanceof THREE.Mesh || node instanceof THREE.LineSegments) {
-        node.geometry.dispose()
-        node.material.dispose()
-      }
-    })
+    releaseFurniture(proposals)
     proposals.clear()
     if (!snapshot) return
-    for (const item of snapshot.items) {
+    for (const [i, item] of snapshot.items.entries()) {
       const group = new THREE.Group()
       group.position.set(item.x, 0, item.z)
       group.rotation.y = (item.rotation * Math.PI) / 180
@@ -28,6 +25,49 @@ export function proposalLayer(scene: THREE.Scene, view: 'editor' | 'passthrough'
         : item.id === snapshot.focus
           ? 0x70fbd5
           : 0x69b4ff
+      if (snapshot.furnished) {
+        const model = furniture(item, i, 'preview')
+        // One draw per finish per object. Keep pivots local, and keep real
+        // surfaces visible even with the detailed view enabled in passthrough.
+        const batches = new Map<THREE.MeshStandardMaterial, THREE.BufferGeometry[]>()
+        for (const child of model.children) {
+          if (!(child instanceof THREE.Mesh)) continue
+          const geometry = child.geometry.index ? child.geometry.toNonIndexed() : child.geometry
+          if (geometry !== child.geometry) child.geometry.dispose()
+          child.updateMatrix()
+          geometry.applyMatrix4(child.matrix)
+          const list = batches.get(child.material) ?? []
+          list.push(geometry)
+          batches.set(child.material, list)
+        }
+        for (const [material, parts] of batches) {
+          if (view === 'passthrough') {
+            material.transparent = true
+            material.opacity = 0.3
+            material.depthWrite = false
+            material.side = THREE.FrontSide
+          }
+          const geometry = mergeGeometries(parts)
+          parts.forEach((g) => g.dispose())
+          if (geometry) {
+            const mesh = new THREE.Mesh(geometry, material)
+            mesh.castShadow = mesh.receiveShadow = view === 'editor' && material.name !== 'Clearance'
+            group.add(mesh)
+          } else material.dispose()
+        }
+        if (snapshot.report.conflicts.includes(item.id) || item.id === snapshot.focus) {
+          const volume = new THREE.BoxGeometry(item.width, item.height, item.depth)
+          const outline = new THREE.LineSegments(
+            new THREE.EdgesGeometry(volume),
+            new THREE.LineBasicMaterial({ color }),
+          )
+          volume.dispose()
+          outline.position.y = item.height / 2
+          group.add(outline)
+        }
+        proposals.add(group)
+        continue
+      }
       function block(w: number, h: number, d: number, y: number, z: number, tint: number) {
         const shape = new THREE.BoxGeometry(w, h, d)
         const surface = new THREE.Mesh(
