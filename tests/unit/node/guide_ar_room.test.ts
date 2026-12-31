@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createPersistentAnchorStore, type AnchorCapability, type AnchorHandle } from '../../../src/ar/anchors.ts'
+import {
+  createPersistentAnchorStore,
+  type AnchorCapability,
+  type AnchorHandle,
+} from '../../../src/ar/anchors.ts'
 import type { PoseLike } from '../../../src/capture/pose-delta.ts'
 import {
   fitGuideRoom,
@@ -385,5 +389,181 @@ test('a refused deletion retains the local handle and revocation cancels further
   room.current = () => false
   await session.forget()
   assert.equal(calls, 1)
+  session.dispose()
+})
+
+function furnishing(): NonNullable<GuideARRoom['proposal']> {
+  return {
+    items: [
+      {
+        id: 'dishwasher',
+        kind: 'dishwasher',
+        x: 4,
+        z: 4.5,
+        width: 0.6,
+        height: 0.85,
+        depth: 0.6,
+        projection: 0.6,
+        rotation: 0,
+        open: true,
+      },
+    ],
+    report: { conflicts: [], warnings: [], gap: null, front: null },
+  }
+}
+
+test('What if waits for the saved snapshot and three marks, even without a saved guide position', () => {
+  const room = controls()
+  let ready = false
+  room.ready = () => ready
+  room.position = null
+  room.proposal = furnishing()
+  const session = guideRoomSession(room, null)
+  assert.equal(session.track(-1.6), false)
+  assert.match(session.hint(), /Checking saved design/)
+  assert.equal(session.prompt(), undefined)
+  samples().forEach(session.select)
+  ready = true
+  assert.equal(session.track(-1.6), true)
+  assert.equal(session.prompt()?.index, 0)
+  const [a, b, c] = samples()
+  session.select(a)
+  session.select(b)
+  assert.equal(session.proposalTransform(), null)
+  session.select(c)
+  assert.equal(session.feet(), null)
+  const transform = session.proposalTransform()
+  assert.ok(transform)
+  const door = transformPoint([...transform], { x: 4, y: 0, z: 5.4 })
+  assert.ok(Math.abs(door.x + 0.6) < 1e-6 && Math.abs(door.z + 3) < 1e-6)
+  assert.equal(session.track(undefined), false)
+  assert.equal(session.proposalTransform(), null)
+  session.track(-1.6)
+  samples().forEach(session.select)
+  assert.ok(session.proposalTransform())
+  session.lost()
+  assert.equal(session.proposalTransform(), null)
+  session.track(-1.6)
+  samples().forEach(session.select)
+  room.current = () => false
+  assert.equal(session.proposalTransform(), null)
+  session.dispose()
+})
+
+test('a proposal ends when its snapshot is replaced, and a guide-only session never exposes a layout transform', () => {
+  for (const proposal of [undefined, furnishing()]) {
+    const room = { ...controls(), proposal }
+    const session = guideRoomSession(room, null)
+    session.track(-1.6)
+    samples().forEach(session.select)
+    assert.ok(session.feet())
+    assert.equal(!!session.proposalTransform(), !!proposal)
+    room.proposal = furnishing()
+    assert.equal(session.current(), false)
+    assert.equal(session.proposalTransform(), null)
+    session.dispose()
+  }
+})
+
+test('reject conflicted, non-finite and outside footprints, including an opened panel alone outside', () => {
+  for (const reason of ['conflict', 'nonfinite', 'panel', 'empty']) {
+    const room = controls()
+    const proposal = furnishing()
+    if (reason === 'conflict') proposal.report.conflicts.push('dishwasher')
+    if (reason === 'nonfinite') proposal.items[0].width = NaN
+    if (reason === 'panel') proposal.items[0].z += 0.2
+    if (reason === 'empty') proposal.items = []
+    room.proposal = proposal
+    assert.throws(() => guideRoomSession(room, null), /Invalid/)
+  }
+})
+
+test('a restored anchor checks far open-panel corners before showing a proposal and throughout tracking', async () => {
+  const env = await paired()
+  for (const mode of ['closed', 'open', 'shift']) {
+    const room = controls()
+    room.contains = () => true
+    const proposal = furnishing()
+    proposal.items[0].z = 7.5
+    proposal.items[0].open = mode !== 'closed'
+    room.proposal = proposal
+    const session = guideRoomSession(room, env.anchors, env.store)
+    await until(() => {
+      session.track(-1.6)
+      return session.needsPoint()
+    })
+    const [a, b] = samples()
+    const shift = mode === 'shift' ? 0 : 0.03
+    session.select({ ...a, x: a.x - shift })
+    assert.equal(session.proposalTransform(), null)
+    session.select({ ...b, x: b.x + shift })
+    assert.equal(!!session.proposalTransform(), mode !== 'open')
+    if (mode === 'shift') {
+      // A small rotation near the controls, and enough drift at the open door.
+      const half = Math.PI / 4 + 0.015
+      env.get()!.rotation = { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }
+      assert.equal(session.track(-1.6), false)
+      assert.equal(session.proposalTransform(), null)
+    }
+    if (mode !== 'closed') {
+      session.track(-1.6)
+      assert.equal(session.prompt()!.index, 0)
+    }
+    session.dispose()
+  }
+  assert.equal(env.store.list().length, 1)
+  assert.doesNotMatch(JSON.stringify(env.store.list()), /dishwasher/)
+})
+
+test('an occupied guide spot is withheld, and only a new clear floor point is saved', async () => {
+  const room = controls()
+  room.proposal = furnishing()
+  room.canStand = ([x]) => x < 3.5
+  const writes: number[][] = []
+  room.save = async (p) => {
+    writes.push(p)
+    return true
+  }
+  const session = guideRoomSession(room, null)
+  session.track(-1.6)
+  samples().forEach(session.select)
+  assert.equal(session.feet(), null)
+  assert.ok(session.proposalTransform())
+  session.select(tap([4.1, 4.7]))
+  assert.match(session.detail(), /clear of the proposed items/)
+  assert.equal(writes.length, 0)
+  const free = tap([3.2, 4.7])
+  session.select(free)
+  await Promise.resolve()
+  assert.equal(writes.length, 1)
+  assert.ok(Math.abs(session.feet()!.x - free.x) < 1e-6)
+  assert.deepEqual(room.position, [4, 4.55])
+  session.dispose()
+})
+
+test('the headset waits for Memory before looking up even a previously saved room anchor', async () => {
+  const env = await paired()
+  const room = controls()
+  room.proposal = furnishing()
+  let ready = false
+  room.ready = () => ready
+  const session = guideRoomSession(room, env.anchors, env.store)
+  assert.equal(session.track(-1.6), false)
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(env.restores(), 0)
+  assert.equal(session.needsPoint(), false)
+  ready = true
+  await until(() => {
+    session.track(-1.6)
+    return session.needsPoint()
+  })
+  assert.equal(env.restores(), 1)
+  assert.match(session.hint(), /Check 1\/2/)
+  samples().slice(0, 2).forEach(session.select)
+  assert.ok(session.proposalTransform())
+  ready = false
+  assert.equal(session.track(-1.6), false)
+  assert.equal(session.proposalTransform(), null)
+  assert.equal(session.feet(), null)
   session.dispose()
 })
