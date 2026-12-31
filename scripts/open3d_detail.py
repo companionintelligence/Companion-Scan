@@ -48,12 +48,15 @@ def measured_rays(folder, frames):
         yield o3d.core.Tensor(rays), depth[y, x] * 0.001
 
 
-def first_hits(folder, frames, points, faces):
+def first_hits(folder, frames, points, faces, *, visible=None):
     mesh = scene(points, faces)
     hits = close = wrong = 0
     for rays, z in measured_rays(folder, frames):
-        t = mesh.cast_rays(rays, nthreads=2)["t_hit"].numpy()
+        cast = mesh.cast_rays(rays, nthreads=2)
+        t = cast["t_hit"].numpy()
         measured = np.isfinite(t)
+        if visible is not None:
+            visible[cast["primitive_ids"].numpy()[measured]] = True
         error = np.abs(t[measured] - z[measured])
         hits += len(error)
         close += np.count_nonzero(error <= 0.05)
@@ -184,6 +187,14 @@ def clipped_overhead(folder, frames):
     return False
 
 
+def boundary_vertices(faces, size):
+    paired = np.roll(faces, 1, axis=1)
+    edges = np.minimum(faces, paired).astype(np.int64) * size + np.maximum(faces, paired)
+    edge, count = np.unique(edges, return_counts=True)
+    open_edges = edge[count != 2]
+    return np.union1d(open_edges % size, open_edges // size)
+
+
 def refine_silhouettes(frames, support, v, faces, original, *, interior=False):
     """Correct grazing rays near steep sweeps.
 
@@ -220,11 +231,7 @@ def refine_silhouettes(frames, support, v, faces, original, *, interior=False):
     if interior and mask.any():
         # Keep every open edge fixed on a partially occluded surface.
         # Only adjust interior sides of nearly vertical features.
-        paired = np.roll(faces, 1, axis=1)
-        edges = np.minimum(faces, paired).astype(np.int64) * len(v) + np.maximum(faces, paired)
-        edge, count = np.unique(edges, return_counts=True)
-        open_edges = edge[count != 2]
-        boundary = np.union1d(open_edges % len(v), open_edges // len(v))
+        boundary = boundary_vertices(faces, len(v))
         mask &= (np.abs(normal[:, 1]) < .30) & ~np.isin(ids, boundary)
     ids = ids[mask]
     if not len(ids):
@@ -354,7 +361,101 @@ def patch_views(frames):
     return selected
 
 
-def foreground_patches(folder, frames, support, v, faces, max_faces):
+def retract_edges(folder, frames, support, v, faces, original):
+    """Find interior edge overhangs contradicted from two independent viewpoints."""
+    origins = np.array([np.asarray(frame[-1])[:3, 3] for frame in frames])
+    first = np.full(len(v), -1, int)
+    best = np.full(len(v), np.inf)
+    target = v.copy()
+    agree = np.zeros(len(v), bool)
+    independent = np.zeros(len(v), bool)
+    samples = {}
+    for i, (w, h, fx, fy, cx, cy, transform) in enumerate(frames):
+        pose = np.asarray(transform)
+        local = (v - origins[i]) @ pose[:3, :3]
+        z = -local[:, 2]
+        idx = np.flatnonzero((z > .1) & (z < 6))
+        x = np.floor(cx + local[idx, 0] * fx / z[idx]).astype(int)
+        y = np.floor(cy - local[idx, 1] * fy / z[idx]).astype(int)
+        visible = (x >= 0) & (y >= 0) & (x < w) & (y < h)
+        idx, x, y = idx[visible], x[visible], y[visible]
+        if not len(idx):
+            continue
+        depth = np.fromfile(folder / f"{i}.u16", dtype="<u2").reshape(h, w)
+        delta = depth[y, x] * .001 - z[idx]
+        agree[idx] |= np.abs(delta) < .02
+        # Limit the 7 x 7 search to 4096 disputed vertices per frame.
+        free = np.flatnonzero((delta > .055) & (z[idx] < 2.4))[:4096]
+        if not len(free):
+            continue
+        idx, x, y = idx[free], x[free], y[free]
+        if abs(pose[1, 2]) >= np.sqrt(.5):
+            continue
+        samples[i] = idx, x, y
+        # Require a measured edge within three pixels and a centimetre in 3D.
+        u, t = np.mgrid[-3:4, -3:4]
+        u = np.clip(x[:, None] + u.ravel(), 0, w - 1)
+        t = np.clip(y[:, None] + t.ravel(), 0, h - 1)
+        d = depth[t, u] * .001
+        p = np.stack([(u + .5 - cx) * d / fx, (cy - t - .5) * d / fy, -d], axis=-1)
+        distance = np.linalg.norm(p - local[idx, None], axis=-1)
+        distance[d <= .10] = np.inf
+        nn = np.argmin(distance, axis=1)
+        dist = distance[np.arange(len(idx)), nn]
+        good = dist < .01
+        seen = first[idx] >= 0
+        baseline = np.linalg.norm(origins[first[idx]] - origins[i], axis=1)
+        independent[idx] |= good & seen & (baseline >= .12)
+        first[idx[good & ~seen]] = i
+        better = good & (dist < best[idx])
+        best[idx[better]] = dist[better]
+        target[idx[better]] = p[better, nn[better]] @ pose[:3, :3].T + origins[i]
+    ids = np.flatnonzero(independent & ~agree)
+    if len(ids) < 3:
+        return v, {}
+    boundary = boundary_vertices(faces, len(v))
+    ids = np.setdiff1d(ids, boundary)
+    # Reject isolated evidence. Only displace supported clusters.
+    distance = cKDTree(v[ids]).query(v[ids], k=3, distance_upper_bound=.055)[0]
+    ids = ids[np.isfinite(distance[:, -1])]
+    if not len(ids):
+        return v, {}
+    moved = guarded_shift(v, faces, support, ids, target[ids] - v[ids], original, 22)
+    if moved is v:
+        return v, {}
+    # Reserve at most 4096 source cells around the newly exposed edges.
+    windows = {}
+    remaining = 4096
+    for i, (idx, x, y) in samples.items():
+        mask = np.isin(idx, ids)
+        if not remaining or not mask.any():
+            continue
+        w, h = frames[i][:2]
+        cells = np.zeros(((h + 7) // 8, (w + 7) // 8), bool)
+        cells[y[mask] // 8, x[mask] // 8] = True
+        # Include a three-cell margin to recover background across parallax.
+        y, x = np.nonzero(maximum_filter(cells, size=7))
+        ok = (y * 8 < h - 1) & (x * 8 < w - 1)
+        windows[i] = y[ok][:remaining] * 8, x[ok][:remaining] * 8
+        remaining -= len(windows[i][0])
+    return moved, windows
+
+
+def window_extrema(depth, y, x, step):
+    """Filter just the selected cells, reflecting at the edge like scipy.ndimage."""
+    # The full image pass uses a forward (step + 1) square. Preserve its
+    # boundary values for deciding whether a partial cell needs subdivision.
+    def indices(start, size):
+        i = (start[:, None] + np.arange(step + 1)) % (2 * size)
+        return np.minimum(i, 2 * size - 1 - i)
+
+    rows = indices(y, depth.shape[0])
+    cols = indices(x, depth.shape[1])
+    patch = depth[rows[:, :, None], cols[:, None, :]]
+    return patch.min(axis=(1, 2)), patch.max(axis=(1, 2))
+
+
+def foreground_patches(folder, frames, support, v, faces, max_faces, *, windows=None):
     """Restore near-field detail from overhead and floor sweeps on the review mesh.
 
     Only append measured, locally continuous quads. Never synthesize a patch
@@ -368,7 +469,8 @@ def foreground_patches(folder, frames, support, v, faces, max_faces):
     patches = o3d.t.geometry.RaycastingScene(nthreads=2)
     used_views = set()
     trees = edge_samples(folder, frames) if budget >= 2 else {}
-    for i in patch_views(frames):
+    views = patch_views(frames) if windows is None else windows
+    for i in views:
         w, h, fx, fy, cx, cy, transform = frames[i]
         pose = np.asarray(transform, dtype=float)
         if budget < 2:
@@ -383,15 +485,21 @@ def foreground_patches(folder, frames, support, v, faces, max_faces):
             continue
         # Split cells at silhouettes and holes. Examine every enclosed pixel,
         # not just the corners. Keep the projected footprint below 40 mm.
-        y, x = np.mgrid[: h - 1 : 8, : w - 1 : 8]
+        if windows is None:
+            y, x = np.mgrid[: h - 1 : 8, : w - 1 : 8]
+        else:
+            y, x = windows[i]
         y, x = y.ravel(), x.ravel()
         cells = []
         for step in (8, 4, 2, 1):
             if not len(x):
                 break
-            opts = {"size": step + 1, "origin": -((step + 1) // 2)}
-            lo = minimum_filter(depth, **opts)[y, x]
-            hi = maximum_filter(depth, **opts)[y, x]
+            if windows is None:
+                opts = {"size": step + 1, "origin": -((step + 1) // 2)}
+                lo = minimum_filter(depth, **opts)[y, x]
+                hi = maximum_filter(depth, **opts)[y, x]
+            else:
+                lo, hi = window_extrema(depth, y, x, step)
             near = (lo < PATCH_MAX_MM) & (hi > 100)
             ok = (
                 (lo > 100)
@@ -428,7 +536,10 @@ def foreground_patches(folder, frames, support, v, faces, max_faces):
         hit = mesh.cast_rays(tensor, nthreads=2)["t_hit"].numpy()
         if offset > len(v):
             hit = np.minimum(hit, patches.cast_rays(tensor, nthreads=2)["t_hit"].numpy())
-        q = q[(hit - z > 0.010)[q].any(axis=1)]
+        # An overhang may still hide part of a measured background cell.
+        # Only revisit such cells in the bounded edge neighbourhood.
+        gap = hit - z > 0.010 if windows is None else np.abs(hit - z) > 0.055
+        q = q[gap[q].any(axis=1)]
         if not len(q):
             continue
         near = z[q].max(axis=1) < 1.4
@@ -449,6 +560,22 @@ def foreground_patches(folder, frames, support, v, faces, max_faces):
     return np.vstack(extra_v), np.vstack(extra_f)
 
 
+def exchange_patch_pairs(points, triangles, base_count, visible, limit):
+    """Retire only complete old patch pairs unseen on every sampled training ray."""
+    needed = (len(triangles) - limit + 1) // 2
+    if needed <= 0:
+        return points, triangles
+    seen = visible[base_count:].reshape(-1, 2).any(axis=1)
+    spare = np.flatnonzero(~seen)
+    if len(spare) < needed:
+        return None
+    # Preserve the TSDF and prefer earlier (steep) sweeps.
+    keep = np.ones(len(triangles), dtype=bool)
+    keep[base_count + 2 * spare[-needed:, None] + np.arange(2)] = False
+    used, remap = np.unique(triangles[keep].ravel(), return_inverse=True)
+    return points[used], remap.reshape(-1, 3)
+
+
 def recover_detail(folder, frames, support, v, faces, voxel_m, ids, max_faces):
     """A proposed surface has to beat the original on measured camera rays."""
     if not steep_views(frames) or len(v) > 400000:
@@ -464,7 +591,8 @@ def recover_detail(folder, frames, support, v, faces, voxel_m, ids, max_faces):
     candidate_limit = max(max_faces, len(faces) + 65536)
     points, tris = foreground_patches(folder, frames, support, moved, faces, candidate_limit)
     pressure = len(tris) > max_faces
-    if pressure or (len(tris) > len(faces) and clipped_overhead(folder, frames)):
+    clipped = not pressure and len(tris) > len(faces) and clipped_overhead(folder, frames)
+    if pressure or clipped:
         # Score the exact patch pairs that the old budget would admit.
         # The fallback is the refined surface if that pass was rejected.
         capped = tris[:len(faces) + (max_faces - len(faces)) // 2 * 2]
@@ -489,9 +617,32 @@ def recover_detail(folder, frames, support, v, faces, voxel_m, ids, max_faces):
     else:
         baseline = original
         fallback = refined, faces, ids
-    if not improves(baseline, first_hits(folder, frames, points, tris)):
+    visible = np.zeros(len(tris), dtype=bool) if clipped else None
+    accepted = first_hits(folder, frames, points, tris, visible=visible)
+    if not improves(baseline, accepted):
         return fallback
     distance, nearest = support.query(points.astype("f4"))
     if distance.max() > 0.055:
         return fallback
+    # At the patch limit, compete for unused pairs. Keep the accepted mesh if
+    # opening an edge reveals unsupported holes or hurts measured precision.
+    limit = min(max_faces, len(faces) + 65536)
+    trial_limit = min(max_faces, limit + 512)
+    if clipped and len(tris) + 2 <= trial_limit:
+        edges, windows = retract_edges(folder, frames, support, points[:len(v)].astype("f4"), faces, v)
+        if windows:
+            trial = points.copy()
+            trial[:len(v)] = edges
+            trial, triangles = foreground_patches(folder, frames, support, trial, tris, trial_limit, windows=windows)
+            if len(triangles) <= len(tris):
+                return points, tris, nearest
+            if len(triangles) > limit:
+                exchanged = exchange_patch_pairs(trial, triangles, len(faces), visible, limit)
+                if exchanged is None:
+                    return points, tris, nearest
+                trial, triangles = exchanged
+            if improves(accepted, first_hits(folder, frames, trial, triangles)):
+                distance, colors = support.query(trial.astype("f4"))
+                if distance.max() <= 0.055:
+                    return trial, triangles, colors
     return points, tris, nearest
