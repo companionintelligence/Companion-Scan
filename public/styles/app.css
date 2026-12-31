@@ -3465,7 +3465,7 @@ html:has(:where(.page-agents)), .page-agents { background: var(--background); co
 .page-agents a { color: var(--mint); }
 .page-agents header h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
 .page-agents header p { color: var(--muted); margin-top: 4px; max-width: 64ch; }
-.page-agents header .back { display: inline-block; margin-bottom: 10px; font-size: 13px; }
+.page-agents header .back { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: 4px; font-size: 15px; }
 .page-agents section { background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .page-agents section[hidden], .page-agents section [hidden] { display: none; }
 .page-agents section h2 { font-size: 15px; font-weight: 700; display: flex; gap: 10px; align-items: baseline; }
@@ -4449,7 +4449,7 @@ body.room-view-body #viewport canvas { width: 100% !important; height: 100% !imp
 /* The foot: compass and scale over the hint or a plate, over the tool bar. */
 .room-view-foot { position: absolute; left: 12px; right: 12px; bottom: calc(var(--rv-bottom) + 64px + 12px); display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
 .room-view-foot > * { pointer-events: auto; }
-.room-view-orient { display: flex; align-items: flex-start; gap: 8px; align-self: flex-start; }
+.room-view-orient { display: flex; align-items: flex-start; gap: 8px; align-self: flex-start; max-width: 100%; }
 .room-view:not(.is-ready) .room-view-orient, .room-view.is-planning .room-view-orient { display: none; }
 .room-view-compass { position: relative; width: 48px; height: 48px; border: 0; border-radius: 50%; padding: 0; box-shadow: inset 0 0 0 1px var(--scan-control-line); color: var(--foreground); }
 .room-view-needle { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform: rotate(var(--needle, 0rad)); }
@@ -4460,9 +4460,9 @@ body.room-view-body #viewport canvas { width: 100% !important; height: 100% !imp
 .room-view-compass-word { position: absolute; left: 50%; top: 50%; font: 700 9px/1 var(--font-sans); color: var(--foreground); transform: translate(-50%, -50%) rotate(var(--needle, 0rad)) translateY(-16.5px) rotate(calc(-1 * var(--needle, 0rad))); }
 .room-view-compass.is-start { margin-bottom: 16px; }
 .room-view-compass.is-start .room-view-compass-word { top: auto; bottom: -15px; font: 600 11px/12px var(--font-sans); color: var(--muted-foreground); transform: translateX(-50%); }
-.room-view-scale { height: 48px; padding: 0 16px; border-radius: var(--radius-full); display: flex; align-items: center; gap: 8px; box-shadow: inset 0 0 0 1px var(--scan-control-line); }
-.room-view-scale-bar { width: var(--scale-px, 72px); height: 8px; border: 2px solid var(--foreground); border-top: 0; }
-.room-view-scale-word { font: 600 13px/16px var(--font-sans); white-space: nowrap; }
+.room-view-scale { min-width: 0; height: 48px; padding: 0 16px; border-radius: var(--radius-full); display: flex; align-items: center; gap: 8px; box-shadow: inset 0 0 0 1px var(--scan-control-line); }
+.room-view-scale-bar { flex: none; width: var(--scale-px, 72px); height: 8px; border: 2px solid var(--foreground); border-top: 0; }
+.room-view-scale-word { font: 600 13px/16px var(--font-sans); text-wrap: balance; }
 .room-view-hint { border-radius: var(--radius-xl); padding: 12px 16px; font: var(--scan-type-body); }
 .room-view-plate { border-radius: var(--radius-xl); padding: 12px 16px; background: var(--scan-hud-glass); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
 .room-view-plate-title { font: var(--scan-type-sheet); font-variant-numeric: tabular-nums; }
@@ -6315,7 +6315,7 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   border-radius: 7px;
   font: 680 15px/1.35 'Manrope', system-ui, sans-serif;
 }
-:is(.page-webxr, .page-quest) .btn.primary, .page-xr-world .btn:enabled, .page-xr-world .xr-session-actions:has(.btn:disabled) .flat-link {
+:is(.page-webxr, .page-quest) .btn.primary, .page-xr-world .btn:enabled, .page-xr-world .xr-session-actions:has(.btn:disabled) #flat-editor {
   background: var(--accent); color: var(--studio-bg); border-color: transparent;
 }
 :is(.page-webxr, .page-quest) .btn:focus-visible, .page-xr-world summary:focus-visible, .cs-help-dialog :focus-visible {
@@ -6373,7 +6373,7 @@ body:is(.page-webxr, .page-quest) {
   box-shadow: 0 10px 26px rgba(0, 0, 0, .18);
 }
 .page-xr-world .xr-session-actions {
-  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 9px;
+  display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 8px;
   padding: 2px 0 16px;
 }
 .page-xr-world .xr-session-actions svg {
@@ -6545,6 +6545,10 @@ html:has(> body.page-explore) {
   text-decoration: none;
   color: var(--mint);
   cursor: pointer;
+}
+@media (pointer: coarse) {
+  :where(.page-explore) :is(button, select, header a) { min-height: 44px; }
+  :where(.page-explore) header a { display: inline-flex; align-items: center; }
 }
 :where(.page-explore) button,
 :where(.page-explore) select {
@@ -6882,6 +6886,7 @@ html:has(> body.page-explore) {
   gap: 12px;
   overflow: auto;
   align-items: stretch;
+  align-content: start;
 }
 :where(.page-explore) .grid button {
   background: #162529;

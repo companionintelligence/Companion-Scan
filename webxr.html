@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Companion Scan — WebXR</title>
+    <title>Scan in your browser · Companion Scan</title>
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" href="/icon-192.png" type="image/png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
@@ -39,16 +39,16 @@
     <link rel="stylesheet" href="/styles/app.css">
   </head>
   <body class="page-webxr">
-    <main class="panel" aria-label="Companion Scan WebXR mode">
+    <main class="panel" aria-label="Scan in your browser">
       <div class="eyebrow"><img src="/brand-mark.svg" width="30" height="30" alt="" />Companion Scan</div>
-      <h1 class="title">WebXR scanner</h1>
-      <p class="status" id="xr-status" role="status">Checking WebXR support…</p>
+      <h1 class="title">Scan in your browser</h1>
+      <p class="status" id="xr-status" role="status">Checking this browser…</p>
       <div id="xr-account" hidden></div>
       <nav class="actions" aria-label="Scanner options">
-        <a class="btn primary" id="btn-start" href="/?ar=webxr">Start WebXR scan</a>
+        <a class="btn primary" id="btn-start" href="/?ar=webxr">Start a scan</a>
         <a class="btn is-hidden" id="btn-helloxr" href="https://apps.apple.com/us/app/helloxr/id6757726359">Get HelloXR for iOS</a>
-        <a class="btn subtle" id="btn-browser-scan" href="/?ar=8thwall">Use the 8th Wall scanner</a>
-        <a class="btn subtle" href="/viewer.html">Open the editor</a>
+        <a class="btn subtle" id="btn-browser-scan" href="/?ar=8thwall">Scan with the camera</a>
+        <a class="btn subtle" data-carry href="/viewer.html">Open the editor</a>
       </nav>
     </main>
 
@@ -78,6 +78,13 @@
       }
       startBtn.href = scannerUrl()
 
+      // The place, and what lets this page read it, go along to the other pages too.
+      for (const link of document.querySelectorAll('[data-carry]')) {
+        const query = new URLSearchParams(location.search)
+        for (const key of [...query.keys()]) if (!['world', 'project', 'token'].includes(key)) query.delete(key)
+        if (query.size) link.href = link.getAttribute('href') + '?' + query
+      }
+
       async function detect() {
         if (navigator.xr) {
           try {
@@ -86,11 +93,11 @@
               if (await offersSignIn) {
                 statusEl.textContent = pico
                   ? 'Start a scan to check live tracking. Sign in here to save scans.'
-                  : 'WebXR AR is available. Sign in to save your scans or start without signing in.'
+                  : 'Ready to scan. Sign in to save your scans, or start without signing in.'
                 statusEl.textContent += ' With photos on, include the floor, walls and ceiling. Show furniture from both sides.'
                 return
               }
-              statusEl.innerHTML = pico ? 'Opening scanner…' : '<strong>WebXR AR is available.</strong> Opening scanner…'
+              statusEl.innerHTML = pico ? 'Opening scanner…' : '<strong>Ready to scan.</strong> Opening scanner…'
               location.replace(scannerUrl())
               return
             }
@@ -98,11 +105,11 @@
         }
         // A puck and glasses can supply different motion and camera sources.
         // Keep WebXR retry available without steering glasses to phone tracking.
-        startBtn.textContent = 'Try WebXR anyway'
+        startBtn.textContent = 'Try anyway'
         const browserScan = document.getElementById('btn-browser-scan')
         if (isAndroidXrBrowser(navigator.userAgent)) {
           browserScan.remove()
-          statusEl.textContent = 'This browser did not report WebXR AR. Open this page in Chrome on Android XR or scan with a phone. You can still review saved rooms in the editor.'
+          statusEl.textContent = 'This browser can’t scan. Open this page in Chrome on Android XR, or scan with a phone. You can still review saved rooms in the editor.'
           return
         }
         startBtn.classList.remove('primary')
@@ -110,14 +117,13 @@
         browserScan.parentNode.prepend(browserScan)
         if (isIOS) {
           statusEl.innerHTML =
-            '<strong>WebXR is unavailable in this browser.</strong> On iOS, open this page inside the '
-            + '<a href="https://apps.apple.com/us/app/helloxr/id6757726359">HelloXR</a> app — '
-            + 'it provides a WebXR-enabled browser. Or use the 8th Wall scanner, which works in Safari.'
+            '<strong>This browser scans with the camera only.</strong> For room tracking, open this page in the '
+            + '<a href="https://apps.apple.com/us/app/helloxr/id6757726359">HelloXR</a> app.'
           helloxrBtn.classList.remove('is-hidden')
         } else {
           statusEl.innerHTML =
-            '<strong>WebXR is unavailable in this browser.</strong> '
-            + 'To scan with WebXR, open this page in Chrome on Android or a compatible headset browser. You can also try the 8th Wall scanner here.'
+            '<strong>This browser scans with the camera only.</strong> '
+            + 'For room tracking, open this page in Chrome on Android or in a headset’s browser.'
         }
       }
       detect()

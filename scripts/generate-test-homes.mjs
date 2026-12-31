@@ -257,7 +257,7 @@ function buildHomeGlb(home) {
   roomNode.addChild(detectionsNode)
   const cube = unitCube(doc, buffer)
   home.furniture.forEach((item, i) => {
-    const name = `${item.label}_${String(i + 1).padStart(3, '0')}`
+    const name = objectIdFor(item, i)
     const mat = doc.createMaterial(`${name}-mat`)
       .setBaseColorFactor([item.rgb[0] / 255, item.rgb[1] / 255, item.rgb[2] / 255, 0.3])
       .setAlphaMode('BLEND').setDoubleSided(true)
@@ -305,6 +305,11 @@ function unitCube(doc, buffer) {
   }
 }
 
+/** The GLB node's name, which the server knows the object by. */
+function objectIdFor(item, i) {
+  return `${item.label}_${String(i + 1).padStart(3, '0')}`
+}
+
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
 const index = []
@@ -324,6 +329,14 @@ for (const home of homes) {
     scanName: home.name,
     detectionCount: home.furniture.length,
     labels,
+    // As the scanner writes them (src/export/gltf.ts): the server reads a Place's things from here.
+    detections: home.furniture.map((item, i) => ({
+      objectId: objectIdFor(item, i),
+      label: item.label,
+      confidence: item.confidence,
+      worldPos: { x: item.position[0], y: item.position[1], z: item.position[2] },
+      description: `test fixture ${item.label} (${home.name})`,
+    })),
     pointCount: Math.floor(home.pointTarget),
     exportedAt: capturedAtFor(home.index),
     capturedAt: capturedAtFor(home.index),
