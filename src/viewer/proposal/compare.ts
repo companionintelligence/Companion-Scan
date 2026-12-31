@@ -58,6 +58,8 @@ function title(pair: Pair, i: number) {
   return anchor ? 'Section ' + (i + 1) + ' · ' + anchor : 'Section ' + (i + 1)
 }
 function section() {
+  divider.value = '50'
+  el('edge').style.left = '50%'
   const pair = pairs[area.selectedIndex]
   view?.section(area.selectedIndex)
   el('title').textContent = 'Visit A and visit B'
@@ -98,8 +100,6 @@ async function open(input: Blob[]) {
     pairs = data
     area.replaceChildren(...data.map((_, i) => new Option(title(data[i], i), String(i))))
     el('area-label').hidden = area.hidden = data.length === 1
-    divider.value = '50'
-    el('edge').style.left = '50%'
     section()
     show('split')
     el('clear').hidden = standalone

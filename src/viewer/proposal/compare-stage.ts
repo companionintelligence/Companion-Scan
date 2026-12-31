@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { splitScore } from './compare-framing.ts'
 import type { Pair, Visit } from './compare-model.ts'
 
 export type Mode = 'one' | 'two' | 'split' | 'combined'
@@ -89,7 +90,8 @@ export async function compareStage(
     fraction = 0.5,
     closed = false,
     vr: XRSession | null = null
-  let preset: 'fit' | 'camera' | 'reference' | 'free' = 'camera'
+  type Preset = 'fit' | 'camera' | 'reference' | 'auto'
+  let preset: Preset | 'free' = 'auto'
   const show = (index: number) => {
     layers.forEach((l, i) => {
       l.group.visible = i === index
@@ -125,22 +127,44 @@ export async function compareStage(
     }
     renderer.setScissorTest(false)
   }
-  function reset(kind: 'fit' | 'camera' | 'reference') {
+  function poseFrom(index: number) {
+    const view = visits[index].proposal.view!
+    const group = layers[index].group
+    camera.position.fromArray(view.eye).applyMatrix4(group.matrixWorld)
+    controls.target.fromArray(view.target).applyMatrix4(group.matrixWorld)
+    camera.up.fromArray(view.up).transformDirection(group.matrixWorld)
+    const ratio = Math.max(1, view.aspect / camera.aspect)
+    camera.fov = Math.min(
+      165,
+      T.MathUtils.radToDeg(2 * Math.atan(Math.tan(T.MathUtils.degToRad(view.fov / 2)) * ratio)),
+    )
+  }
+  function score(index: number) {
+    poseFrom(index)
+    camera.lookAt(controls.target)
+    camera.updateProjectionMatrix()
+    camera.updateMatrixWorld()
+    const vp = new T.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    return splitScore(
+      visits[active].proposal.parts,
+      reference.proposal.parts,
+      vp.clone().multiply(layers[active].group.matrixWorld),
+      vp.multiply(layers[0].group.matrixWorld),
+    )
+  }
+  function reset(kind: Preset) {
     if (vr) return
     preset = kind
-    const index = kind === 'reference' ? 0 : active
-    const view = visits[index].proposal.view
-    if (view && kind !== 'fit') {
-      const group = layers[index].group
-      group.updateWorldMatrix(true, false)
-      camera.position.fromArray(view.eye).applyMatrix4(group.matrixWorld)
-      controls.target.fromArray(view.target).applyMatrix4(group.matrixWorld)
-      camera.up.fromArray(view.up).transformDirection(group.matrixWorld)
-      const ratio = Math.max(1, view.aspect / camera.aspect)
-      camera.fov = Math.min(
-        165,
-        T.MathUtils.radToDeg(2 * Math.atan(Math.tan(T.MathUtils.degToRad(view.fov / 2)) * ratio)),
-      )
+    stage.updateWorldMatrix(true, true)
+    let index = kind === 'reference' ? 0 : active
+    if (
+      kind === 'auto' &&
+      reference.proposal.view &&
+      (!visits[active].proposal.view || score(0) > score(active))
+    )
+      index = 0
+    if (visits[index].proposal.view && kind !== 'fit') {
+      poseFrom(index)
     } else {
       const pose = reference.proposal.view
       camera.up.fromArray(pose?.up ?? [0, 1, 0])
@@ -268,7 +292,8 @@ export async function compareStage(
     section(index: number) {
       if (!vr) {
         active = index + 1
-        reset('camera')
+        fraction = 0.5
+        reset('auto')
       }
     },
     highlight(label: string) {
