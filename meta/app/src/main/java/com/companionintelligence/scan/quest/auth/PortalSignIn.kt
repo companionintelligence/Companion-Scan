@@ -542,6 +542,14 @@ class PortalSignIn(
     }
 
     /**
+     * True while the sign-in is kept and waits for a renewal that a later try can still bring: its token is due, or a server
+     * refused it and the last renewal failed. While the Portal is away, a Scan server cannot check a token that is still good.
+     */
+    override fun awaitsRenewal(): Boolean = kept()?.let {
+        it.refreshToken != null && (dueForRenewal(it) || (renewalProblem != null && lastRenewalFor == it.refreshToken))
+    } == true
+
+    /**
      * A request sent with [refused] came back 401: true when the kept token is another one by now (renewed, or signed in
      * again), or after a renewal that gave a new one; false when the Portal could not be reached (the tokens are kept) or
      * refused the refresh token (the sign-in ended). Blocking.

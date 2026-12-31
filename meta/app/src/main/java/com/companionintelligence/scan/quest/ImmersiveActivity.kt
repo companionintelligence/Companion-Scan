@@ -1172,7 +1172,12 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             return
         }
         if (!starts.reviewHidden && uploader.status().canRetrySave) {
-            message = if (starts.retrySave(captureOwner())) "Retrying the interrupted scan." else "Check the original sign-in and server."
+            val asNew = panel.offersNewScan
+            message = when {
+                !starts.retrySave(captureOwner(), asNew) -> "Check the original sign-in and server."
+                asNew -> "Sending the photos as a new scan."
+                else -> "Retrying the interrupted scan."
+            }
             panel.render(snapshot())
             return
         }
@@ -1814,7 +1819,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 if (physical) trackedPosition(rightHand, rightController) else null)
         } else overlay?.controllerLabels(null)
         val xDown = leftActive && leftController != null && (leftController.buttonState and ButtonBits.ButtonX) != 0
-        if (startShortcut.update(leftActive, xDown, panel.startAvailable && headTracked && !touching)) {
+        if (startShortcut.update(leftActive, xDown, panel.shortcutStartAvailable && headTracked && !touching)) {
             Log.i(TAG, "capture: controller start")
             panel.startFromController()
         }
@@ -1906,7 +1911,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             val changed = (micro?.changedMicrogestures ?: 0) or pulse
             micro?.recycle()
             val action = handShortcuts.update(now, hand, state, changed,
-                panel.startAvailable, ::capture.isInitialized && capture.isCapturing, panel.askAvailable, practice)
+                panel.shortcutStartAvailable, ::capture.isInitialized && capture.isCapturing, panel.askAvailable, practice)
             val outcome = handShortcuts.result
             if (outcome != null && (outcome == HandShortcuts.Result.FIRST ||
                     outcome == HandShortcuts.Result.RECOGNIZED || now - lastGestureLogMs >= 120L)) {

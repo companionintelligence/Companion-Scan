@@ -88,6 +88,8 @@ class ControlPanelScreensTest {
             finalized = true, queued = 0, sent = 44,
         )) }
         shows("03c-main-saved", completed, "44 frames saved")
+        shows("03d-main-save-as-new", PanelFixtures.lostWalk(queued = 3), "Save as new")
+        shows("03e-main-lost-walk-without-photos", PanelFixtures.lostWalk(queued = 0), "No longer on the server")
         shows("03a-main-finishing-sign-in", PanelFixtures.finishingSignIn(), ControlPanel.FINISHING_SIGN_IN)
         shows("03b-main-finding-server", PanelFixtures.findingServer(), ControlPanel.FINDING_SERVER)
         shows("04-details", PanelFixtures.recording(), "session ${PanelFixtures.SESSION_ID}", ControlPanel.Page.DETAILS)
@@ -282,6 +284,27 @@ class ControlPanelScreensTest {
         assertEquals(square, bounds(button(root, "Saving…")))
         panel.startFromController()
         assertEquals(listOf("enable camera", "start"), calls)
+    }
+
+    @Test
+    fun aLostWalkIsSentAsANewScanByItsButtonOnly() {
+        val context = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(context, settings(context))
+        panel.render(PanelStatus.snapshot(PanelFixtures.lostWalk(queued = 3)))
+        lay(root)
+        // It may have been deleted on the server on purpose, so X and a thumb swipe, which show no words, do nothing here.
+        panel.startFromController()
+        assertFalse(panel.shortcutStartAvailable)
+        assertNull(button(root, "Save as new").stateDescription)
+        assertTrue(calls.isEmpty())
+        press(root, "Save as new")
+        assertTrue(panel.offersNewScan)
+        assertEquals(listOf("start"), calls)
+        panel.render(PanelStatus.snapshot(PanelFixtures.lostWalk(queued = 0)))
+        assertTrue(!panel.offersNewScan && panel.shortcutStartAvailable)
+        assertTrue(button(root, "Retry save").isEnabled)
     }
 
     @Test

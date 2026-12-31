@@ -7,7 +7,11 @@ import com.companionintelligence.scan.quest.ScanStarts
 import com.companionintelligence.scan.quest.auth.SentAs
 import com.companionintelligence.scan.quest.auth.GuestKey
 import com.companionintelligence.scan.quest.auth.SessionBearer
+import com.companionintelligence.scan.quest.auth.MemoryPortalStore
 import com.companionintelligence.scan.quest.auth.MemoryStore
+import com.companionintelligence.scan.quest.auth.PortalAccount
+import com.companionintelligence.scan.quest.auth.PortalSignIn
+import com.companionintelligence.scan.quest.auth.jwt
 import com.companionintelligence.scan.quest.auth.ShellSession
 import com.companionintelligence.scan.quest.auth.ScanSignInRequired
 import javax.crypto.spec.SecretKeySpec
@@ -31,6 +35,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class PendingWalkTest {
     @get:Rule val temp = TemporaryFolder()
@@ -406,6 +411,103 @@ class PendingWalkTest {
         }
     }
 
+    /** Signed in as Alice, with an access token that ran out while the Portal gives no answer. */
+    private class SilentPortal(private val found: String) : SessionBearer.PortalBearer {
+        @Volatile var token: String? = null
+        override fun foundScanServer() = found
+        override fun refuses(server: String) = false
+        override fun markRefused(server: String) = Unit
+        override fun accessToken() = token
+        override fun awaitsRenewal() = token == null
+        override fun renewAfterUnauthorized(refused: String) = false
+        override fun account() = "alice@example.org"
+        override fun unnamed(): String? = null
+    }
+
+    @Test fun aWalkGoesOnWhileThePortalCannotRenewItsSignIn() {
+        val portal = SilentPortal(owner.server).apply { token = "portal-1" }
+        val http = https.client.newBuilder().addInterceptor(SessionBearer(MemoryStore(), portal)).build()
+        respond(201, """{"sessionId":"sess-1"}""")
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            assertTrue(starts.start(ScanServerClient(server.baseUrl, http), owner.account) is ScanStarts.Start.Started)
+            waitFor(u) { it.sessionId == "sess-1" }
+            portal.token = null
+            assertTrue(u.offer(jpeg) { meta })
+            val held = waitFor(u) { it.failed == 1 }
+            assertFalse(held.signInRequired)
+            assertEquals(KeyframeUploader.State.ACTIVE, held.state)
+            assertFalse("the walk is not hidden", starts.hideReviewIfNeeded { owner })
+            assertTrue(u.offer(jpeg) { """{"index":1,"epoch":7}""" })
+            u.finish()
+            assertTrue(waitFor(u) { it.state == KeyframeUploader.State.FAILED }.canRetrySave)
+            assertEquals("nothing was sent without the sign-in", 1, https.server.requestCount)
+            portal.token = "portal-2"
+            repeat(2) { respond(200, """{"ok":true,"index":$it}""") }
+            https.server.enqueue(https.finalized("sess-1", 2))
+            assertTrue(starts.retrySave(owner))
+            assertEquals(2, waitFor(u) { it.finalized }.sent)
+            assertEquals("Bearer portal-1", request().getHeader("Authorization"))
+            repeat(3) { assertEquals("Bearer portal-2", request().getHeader("Authorization")) }
+        }
+    }
+
+    /**
+     * The Portal goes away while the token is still good for half an hour. The Scan server keeps the Portal's keys for ten
+     * minutes (server/portal_auth.ts) and then refuses every token, until the Portal is back.
+     */
+    @Test fun aWalkGoesOnWhenItsServerCannotCheckAGoodTokenWhileThePortalIsAway() {
+        val url = https.server.url("/")
+        val away = AtomicBoolean(false)
+        fun json(code: Int, body: String) = MockResponse().setResponseCode(code).setHeader("Content-Type", "application/json").setBody(body)
+        https.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path ?: ""
+                return when {
+                    path.startsWith("/api/users/me/apps?slug=ci-web-xr-scan") ->
+                        json(200, """{"apps":[{"slug":"ci-web-xr-scan","url":"$url","deviceName":"Hub","deviceSlug":"hub","reach":"public"}]}""")
+                    path.startsWith("/api/users/me/apps") -> json(200, """{"apps":[]}""")
+                    path.startsWith("/api/") -> json(503, """{"error":"server_error"}""")
+                    path == "/health" -> json(200, """{"status":"ok"}""")
+                    away.get() -> json(401, """{"error":"Sign in with your Companion Account to use this Scan.","code":"needs-session"}""")
+                    path == "/sessions" -> json(201, """{"sessionId":"sess-1"}""")
+                    path.endsWith("/finalize") -> https.finalized("sess-1", 2)
+                    else -> json(200, """{"ok":true,"index":${if (request.body.readUtf8().contains("\"index\":1")) 1 else 0}}""")
+                }
+            }
+        }
+        val wall = 1_800_000_000_000L
+        val kept = MemoryPortalStore().apply {
+            portalAccount = PortalAccount(
+                PortalSignIn.originOf(url), jwt("""{"email":"alice@example.org"}"""), "refresh-1", wall + 1_800_000, "alice@example.org", null, null,
+            )
+        }
+        val portal = PortalSignIn(kept, https.client, url, "Meta Quest 3", "Android 14", { it.run() }, { 0L }, { wall }, {}, probes = { it.run() }, scanBusy = { false })
+        portal.discover()
+        assertEquals(owner.server, portal.foundScanServer())
+        val http = https.client.newBuilder().addInterceptor(SessionBearer(MemoryStore(), portal)).build()
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            assertTrue(starts.start(ScanServerClient(server.baseUrl, http), owner.account) is ScanStarts.Start.Started)
+            waitFor(u) { it.sessionId == "sess-1" }
+            away.set(true)
+            assertTrue(u.offer(jpeg) { """{"index":0,"epoch":7}""" })
+            val held = waitFor(u) { it.failed == 1 || it.state == KeyframeUploader.State.FAILED }
+            assertEquals(held.lastError, KeyframeUploader.State.ACTIVE, held.state)
+            assertFalse(held.signInRequired)
+            assertTrue("the walk still takes photos", u.offer(jpeg) { """{"index":1,"epoch":7}""" })
+            u.finish()
+            val stopped = waitFor(u) { it.state == KeyframeUploader.State.FAILED }
+            assertTrue(stopped.canRetrySave)
+            assertEquals("both photos are still here", 2, stopped.queued)
+            away.set(false)
+            assertTrue(starts.retrySave(owner))
+            val saved = waitFor(u) { it.finalized || it.state == KeyframeUploader.State.FAILED }
+            assertTrue(saved.lastError, saved.finalized)
+            assertEquals(2, saved.sent)
+        }
+    }
+
     @Test fun aLostAcknowledgementHoldsTheWalkAndRestoresRoomAndPlaceUnderTheOriginalOwnerOnly() {
         val planes = listOf(RoomPlane(-1, "Floor", listOf(Vec3.ZERO, Vec3.X, Vec3.X + Vec3.Z, Vec3.Z)))
         val room = RoomCapture.begin(7, planes)!!.snapshot(7, planes)!!.approve(true, 7, true)!!
@@ -458,6 +560,169 @@ class PendingWalkTest {
             assertEquals("a1", record.getValue("areaId").jsonPrimitive.content)
             assertTrue("room" in record)
             assertTrue(temp.root.listFiles()!!.isEmpty())
+        }
+    }
+
+    private val gone = """{"error":"Session not found"}"""
+
+    @Test fun aWalkTheServerNoLongerHasBecomesANewScanOnlyWhenItsWearerSaysSo() {
+        journal().apply {
+            opened("sess-gone")
+            put(0, jpeg, meta)
+            confirm(0, 7)
+            put(1, jpeg, """{"index":1,"epoch":7}""")
+            put(3, jpeg, """{"index":3,"epoch":7}""")
+            release()
+        }
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            restore(starts)
+            // Something in front of the server says nothing about the walk. The same save can still work later.
+            respond(404, "<html>Not here</html>")
+            assertTrue(starts.retrySave(owner))
+            val proxy = waitFor(u) { it.state == KeyframeUploader.State.FAILED }
+            assertTrue(proxy.canRetrySave && !proxy.sessionGone && !proxy.canSaveAsNew)
+            assertFalse(starts.retrySave(owner, asNew = true))
+            respond(404, gone)
+            assertTrue(starts.retrySave(owner))
+            val lost = waitFor(u) { it.state == KeyframeUploader.State.FAILED }
+            assertTrue(lost.canRetrySave && lost.canSaveAsNew)
+            assertEquals(2, lost.queued)
+            repeat(2) { assertEquals("/sessions/sess-gone/keyframes", request().path) }
+            val panel = PanelStatus.snapshot(PanelFixtures.ready().copy(upload = lost, cameraNeedsAction = true))
+            assertTrue(panel.saveAsNew && panel.canStart && panel.canWithdraw)
+            assertTrue(panel.message, panel.message!!.contains("the 2 photos still on this headset"))
+            // It may have been deleted there on purpose. A press meant for a retry sends nothing.
+            assertFalse(starts.retrySave(owner))
+            assertEquals(2, https.server.requestCount)
+            respond(201, """{"sessionId":"sess-new"}""")
+            respond(200, """{"ok":true,"index":1}""")
+            respond(200, """{"ok":true,"index":3}""")
+            https.server.enqueue(https.finalized("sess-new", 2))
+            assertTrue(starts.retrySave(owner, asNew = true))
+            assertEquals(2, waitFor(u) { it.finalized }.sent)
+            assertEquals("/sessions", request().path)
+            for (index in listOf(1, 3)) {
+                val sent = request()
+                assertEquals("/sessions/sess-new/keyframes", sent.path)
+                assertTrue(sent.body.readUtf8().contains("""{"index":$index,"""))
+            }
+            assertEquals("/sessions/sess-new/finalize", request().path)
+            assertTrue(temp.root.listFiles()!!.isEmpty())
+        }
+    }
+
+    @Test fun theChoiceOfANewScanOutlivesAnOutageAndARestart() {
+        journal().apply {
+            opened("sess-gone")
+            put(0, jpeg, meta)
+            confirm(0, 7)
+            put(1, jpeg, """{"index":1,"epoch":7}""")
+            release()
+        }
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            restore(starts)
+            respond(404, gone)
+            assertTrue(starts.retrySave(owner))
+            waitFor(u) { it.canSaveAsNew }
+            respond(503, "{}")
+            assertTrue(starts.retrySave(owner, asNew = true))
+            val offline = waitFor(u) { it.state == KeyframeUploader.State.FAILED }
+            assertTrue(offline.canRetrySave && !offline.sessionGone)
+            assertEquals(1, offline.queued)
+        }
+        repeat(2) { request() }
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            restore(starts)
+            respond(201, """{"sessionId":"sess-new"}""")
+            respond(200, """{"ok":true,"index":1}""")
+            https.server.enqueue(https.finalized("sess-new", 1))
+            assertTrue(starts.retrySave(owner))
+            assertEquals(1, waitFor(u) { it.finalized }.sent)
+            assertEquals("/sessions", request().path)
+            assertEquals("/sessions/sess-new/keyframes", request().path)
+            assertTrue(temp.root.listFiles()!!.isEmpty())
+        }
+    }
+
+    @Test fun aLostWalkWithNoPhotosLeftHereIsKeptUntilItIsWithdrawn() {
+        journal().apply {
+            opened("sess-gone")
+            put(0, jpeg, meta)
+            confirm(0, 7)
+            release()
+        }
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            val withdrawn = java.util.concurrent.atomic.AtomicReference<String?>()
+            u.onWithdrawn = { _, id -> withdrawn.set(id) }
+            restore(starts)
+            respond(404, gone)
+            assertTrue(starts.retrySave(owner))
+            val lost = waitFor(u) { it.state == KeyframeUploader.State.FAILED }
+            assertEquals("/sessions/sess-gone/finalize", request().path)
+            assertTrue(lost.canRetrySave && lost.sessionGone && !lost.canSaveAsNew)
+            assertFalse(starts.retrySave(owner, asNew = true))
+            assertEquals(1, temp.root.listFiles()!!.size)
+            val panel = PanelStatus.snapshot(PanelFixtures.ready().copy(upload = lost))
+            assertTrue(panel.canWithdraw && !panel.saveAsNew)
+            assertTrue(panel.message, panel.message!!.contains("none of its photos are left on this headset"))
+            starts.withdraw()
+            assertEquals("sess-gone", withdrawn.get())
+            assertTrue(temp.root.listFiles()!!.isEmpty())
+        }
+    }
+
+    @Test fun photosTakenAfterTheServerLostTheWalkStayOnTheHeadset() {
+        respond(201, """{"sessionId":"sess-1"}""")
+        respond(200, """{"ok":true,"index":0}""")
+        respond(404, gone)
+        uploader().use { u ->
+            val starts = ScanStarts(consent, u)
+            assertTrue(starts.start(server, owner.account) is ScanStarts.Start.Started)
+            assertTrue(u.offer(jpeg) { meta })
+            waitFor(u) { it.sent == 1 }
+            assertTrue(u.offer(jpeg) { """{"index":1,"epoch":7}""" })
+            waitFor(u) { it.failed == 1 }
+            assertTrue("the walk goes on", u.offer(jpeg) { """{"index":2,"epoch":7}""" })
+            u.finish()
+            val lost = waitFor(u) { it.state == KeyframeUploader.State.FAILED }
+            assertTrue(lost.canSaveAsNew)
+            assertEquals(2, lost.queued)
+            assertEquals(3, https.server.requestCount)
+        }
+    }
+
+    @Test fun aWalkWhosePlaceOrAreaIsGoneIsSavedWithoutItWhereTheServerRefusesIt() {
+        val target = JoinedRoom.parse(
+            """{"projectId":"p1","projectName":"Studio","areaId":"a1","areaName":"Booth","sessionLabel":"Walk"}""", owner,
+        )!!
+        for ((refused, kept) in listOf("Selected Place was not found" to null, "Selected Area was not found in this Place" to "p1")) {
+            PendingWalk.acquire(temp.root, owner, grant, alice.plan(null, target))!!.apply {
+                opened("sess-1")
+                put(0, jpeg, meta)
+                confirm(0, 7)
+                release()
+            }
+            uploader().use { u ->
+                val starts = ScanStarts(consent, u)
+                restore(starts)
+                val place = if (kept == null) "" else ""","projectId":"$kept""""
+                respond(404, """{"error":"$refused"}""")
+                respond(200, """{"sessionId":"sess-1","keyframeCount":1,"finalizedAt":"today"$place}""")
+                assertTrue(starts.retrySave(owner))
+                val saved = waitFor(u) { it.finalized || it.state == KeyframeUploader.State.FAILED }
+                assertTrue("${saved.lastError}", saved.finalized)
+                assertEquals("Check Place in editor", saved.room!!.message)
+                assertFalse(saved.room!!.complete)
+                fun named(key: String, body: kotlinx.serialization.json.JsonObject) = body[key]?.jsonPrimitive?.content
+                val (first, second) = List(2) { Json.parseToJsonElement(request().body.readUtf8()).jsonObject }
+                assertEquals("p1" to "a1", named("projectId", first) to named("areaId", first))
+                assertEquals(kept to null, named("projectId", second) to named("areaId", second))
+                assertTrue(temp.root.listFiles()!!.isEmpty())
+            }
         }
     }
 

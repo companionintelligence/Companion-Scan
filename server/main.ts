@@ -3645,23 +3645,29 @@ app.post('/sessions/:id/finalize', async (c) => {
     const scanName = typeof body.scanName === 'string' && body.scanName.trim().length > 0 ? body.scanName.trim().slice(0, 120) : undefined
     let projectId = typeof body.projectId === 'string' && body.projectId.trim().length > 0 ? body.projectId.trim() : null
     let areaId = typeof body.areaId === 'string' && body.areaId.trim().length > 0 ? body.areaId.trim() : null
+    const placeOf = async (named: string | null) => named ? (await loadProjects()).find(project => project.projectId === named) : undefined
+    // A headset sends the Place its walk started in, and keeps its photos and sends the same request until the answer is 200.
+    // That Place can have been deleted or merged away since: the walk is then saved without one. Refused, it could never be saved.
+    if (wantsSessionScan && quest && !await placeOf(projectId)) projectId = null
     // A device can retry its original unassigned finalize after the wearer filed this walk in a Place.
     // Reuse the exact registration under the same session lock. Never recreate a copy in the default world.
     if (wantsSessionScan && quest && record['registeredScanId'] === scanIdFor(`${id}.glb`) &&
         typeof record['projectId'] === 'string' && record['projectId'] !== DEFAULT_PROJECT.projectId) {
       const meta = await readScanSidecar(`${id}.glb`)
-      if (meta?.['sessionId'] !== id || meta['projectId'] !== record['projectId'] ||
-          (projectId && projectId !== DEFAULT_PROJECT.projectId && projectId !== record['projectId'])) {
+      // The sidecar says where the scan is filed now. A merge or a move changes it and leaves this record as it was.
+      if (meta?.['sessionId'] !== id || (projectId && projectId !== DEFAULT_PROJECT.projectId &&
+          projectId !== record['projectId'] && projectId !== meta['projectId'])) {
         return c.json({ error: 'This walk already belongs to another Place.' }, 409)
       }
-      projectId = record['projectId']
+      projectId = asString(meta['projectId'])
       areaId = asString(meta['areaId'])
     }
     if (wantsSessionScan) {
-      const selectedProject = projectId ? (await loadProjects()).find(project => project.projectId === projectId) : null
+      const selectedProject = await placeOf(projectId)
       if (projectId && !selectedProject) return c.json({ error: 'Selected Place was not found' }, 404)
       if (areaId && !selectedProject?.areas?.some(area => area.areaId === areaId)) {
-        return c.json({ error: 'Selected Area was not found in this Place' }, 404)
+        if (!quest) return c.json({ error: 'Selected Area was not found in this Place' }, 404)
+        areaId = null // removed since the walk started, as above
       }
     }
     const sessionId = String(record['sessionId'])

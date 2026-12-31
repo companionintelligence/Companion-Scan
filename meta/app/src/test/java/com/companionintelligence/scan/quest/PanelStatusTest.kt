@@ -230,6 +230,27 @@ class PanelStatusTest {
     }
 
     @Test
+    fun aWalkTheServerNoLongerHasSaysWhatCanStillBeDone() {
+        val kept = PanelFixtures.lostWalk(queued = 0).let { it.copy(upload = it.upload.copy(sessionGone = false, queued = 3)) }
+        val retry = PanelStatus.snapshot(kept)
+        assertTrue(retry.canRetrySave && !retry.saveAsNew)
+        assertNull(retry.message)
+        val some = PanelStatus.snapshot(PanelFixtures.lostWalk(queued = 3))
+        assertTrue(some.saveAsNew && some.canStart && some.canWithdraw)
+        assertTrue(some.message!!, some.message.startsWith(
+            "The server no longer has this walk. Save as new sends the 3 photos still on this headset as a new scan."))
+        assertTrue(PanelStatus.snapshot(PanelFixtures.lostWalk(queued = 1)).message!!.contains("the 1 photo still"))
+        val none = PanelStatus.snapshot(PanelFixtures.lostWalk(queued = 0))
+        assertTrue(!none.saveAsNew && none.canWithdraw)
+        assertTrue(none.message!!, none.message.contains("Withdraw in Details clears it"))
+        assertEquals(
+            listOf("Retry save or withdraw this scan", "Save as new or withdraw this scan", "No longer on the server")
+                .map { Status(it, Tone.BUSY) },
+            listOf(retry, some, none).map { it.upload },
+        )
+    }
+
+    @Test
     fun aPinchedObjectIsItsOwnQuestionOnTheConsentPageAndNamesItsServer() {
         val walk = PanelStatus.snapshot(PanelFixtures.ready()).consent
         assertEquals(ScanConsent.WORDS.title, walk.title)

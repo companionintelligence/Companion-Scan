@@ -91,6 +91,11 @@ internal class PendingWalk private constructor(private val dir: File, private va
         checkpoint(buildJsonObject { data.forEach { (k, v) -> put(k, v) }; put("session", id) })
     }
 
+    /** The server no longer has this walk's session, nor the photos it confirmed. Those still here can go in a new one. */
+    @Synchronized fun startOver() {
+        checkpoint(JsonObject(data - listOf("session", "sent", "epoch", "refused")))
+    }
+
     @Synchronized fun put(index: Int, jpeg: ByteArray, meta: String) {
         val bytes = meta.toByteArray()
         require(bytes.size in 1..MAX_META && jpeg.size in 1..MAX_IMAGE && index in 0..KeyframeMeta.MAX_INDEX)

@@ -1,5 +1,6 @@
 package com.companionintelligence.scan.quest.upload
 
+import com.companionintelligence.scan.quest.auth.ScanSignInNotRenewed
 import com.companionintelligence.scan.quest.auth.SentAs
 import okhttp3.mockwebserver.MockResponse
 import org.junit.After
@@ -278,6 +279,18 @@ class WithdrawalsTest {
         assertEquals(500L, runNext())
         assertTrue(store.pendingDeletes.isEmpty())
         assertTrue(w.view().message!!, w.view().message!!.contains("confirms now"))
+    }
+
+    @Test
+    fun aDeleteThatWaitsForTheSignInsRenewalSaysSoInOneSentence() {
+        val waits = https.client.newBuilder().addInterceptor { throw ScanSignInNotRenewed(received = false) }.build()
+        val w = withdrawals(client = { ScanServerClient(https.server.url("/"), waits) })
+        w.begin()
+        w.withdraw(server, "s1")
+        runNext()
+        val message = w.view().message!!
+        assertTrue(message, message.endsWith("Last answer: Your sign-in could not be renewed yet."))
+        assertEquals("asked again by itself", 1, scheduled.size)
     }
 
     @Test

@@ -303,6 +303,8 @@ class ControlPanel(
         val roomReceipt: String? = null,
         val savedWalk: Boolean = false,
         val canRetrySave: Boolean = false,
+        /** The server no longer has the walk. Its photos on this headset can only be sent as a new scan. */
+        val saveAsNew: Boolean = false,
         val startIssue: StartIssue? = null,
         val models: ModelOptions = ModelOptions(),
     )
@@ -839,7 +841,7 @@ class ControlPanel(
         startStop?.let { button ->
             button.shortcut = when {
                 s.scanning -> Shortcut.STOP
-                s.canStart && !s.saving && !s.withdrawing -> Shortcut.START
+                s.canStart && !s.saving && !s.withdrawing && !s.saveAsNew -> Shortcut.START
                 else -> null
             }
             when {
@@ -849,6 +851,7 @@ class ControlPanel(
                 s.saving -> button.set("Saving…", PanelIcon.RECORD, ButtonFill.PRIMARY)
                 s.finishingSignIn -> button.set(FINISHING_SIGN_IN, PanelIcon.RECORD, ButtonFill.PRIMARY)
                 s.findingServer -> button.set(FINDING_SERVER, PanelIcon.RECORD, ButtonFill.PRIMARY)
+                s.saveAsNew -> button.set("Save as new", PanelIcon.UPLOAD, ButtonFill.PRIMARY)
                 s.canRetrySave -> button.set("Retry save", PanelIcon.UPLOAD, ButtonFill.PRIMARY)
                 s.startIssue == StartIssue.SERVER && s.canOpenPairing && !s.canClearAddress ->
                     button.set("Sign in", PanelIcon.ACCOUNT, ButtonFill.PRIMARY)
@@ -968,9 +971,14 @@ class ControlPanel(
         it.canStart && !it.scanning && !it.saving && !it.withdrawing
     } == true
 
+    /** The button offers a new scan of a walk that the server no longer has, which may have been deleted on purpose. */
+    internal val offersNewScan get() = last?.saveAsNew == true
+    /** X and the thumb do not take that offer. It needs a press on the button that says so. */
+    internal val shortcutStartAvailable get() = startAvailable && !offersNewScan
+
     /** X and a panel press use the same consent, room review and capture gates. */
     internal fun startFromController() {
-        if (startAvailable) actions.onStartCapture()
+        if (shortcutStartAvailable) actions.onStartCapture()
     }
 
     // Button, Y and hand shortcuts share one gate. Opening Ask never records or sends a question.
