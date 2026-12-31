@@ -25,3 +25,12 @@
 
 # Packed depth grids contain arbitrary bytes and must keep exact fixture hashes.
 public/simulation/*.bin binary
+
+# A Linux shell reads the carriage return of a CRLF line as part of the command, so the scripts of a checkout that converts
+# line endings (Git for Windows does by default) fail in WSL and in a container built from it, the image's entrypoint among
+# them. The scripts with no extension are named one by one. A Dockerfile is kept with them, since a heredoc in it is a script
+# too. tests/unit/node/shell_line_endings.test.ts finds a script that no line here covers.
+*.sh text eol=lf
+/.githooks/* text eol=lf
+gradlew text eol=lf
+Dockerfile text eol=lf
