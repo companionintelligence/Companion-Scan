@@ -51,6 +51,7 @@ plants or animals, see [local species suggestions](inat-species.md).
 | First pass for room objects | RF-DETR-Seg Small, 384 px | `rf-detr-seg-small` |
 | Compare more detail at a higher compute budget | RF-DETR-Seg Medium, 432 px, or Large, 504 px | `rf-detr-seg-medium`, `rf-detr-seg-large` |
 | Separate objects and surfaces in one image | EoMT Small, 640 px, with a panoptic label map | `eomt-small-coco` |
+| Common objects on a CPU | [LibreYOLO26 Seg](#libreyolo26), 640 px | `libreyolo26-seg` |
 | Use a trusted instance segmentation export | Local ONNX exports | `yolo26-seg`, `yolo11-seg`, `yolov8-seg` |
 | Check for animals | [MegaDetector + SAM 2](scan-tags.md#animal-sightings) | `megadetector-sam2` |
 
@@ -122,6 +123,40 @@ image decode and mask encoding but excludes model loading and the 3D solve. Mask
 a workload measure. For labelled data, use the [seven-photo desk scorer](../../scripts/score_mask_instances.py)
 to check boxes separately. Map COCO `tv` to the desk reference's `monitor` on a copy before scoring.
 
+### LibreYOLO26
+
+[LibreYOLO26](https://github.com/LibreYOLO/libreyolo26) is an Apache-2.0 model family with
+the 80 COCO classes. It is separate from Ultralytics' YOLO26, which uses the `yolo26-seg` slot
+below. Scan uses it for masks and, with `INFERENCE_MODE=libreyolo26`, to recognize objects
+during a scan.
+
+```sh
+npm run setup:mask-engine -- libreyolo26-seg   # object masks
+npm run setup:libreyolo26                      # recognition during a scan
+```
+
+LibreYOLO publishes PyTorch weights only. Setup downloads one checkpoint from a pinned commit,
+checks its SHA-256, exports it to ONNX and keeps the weights' LICENSE and NOTICE beside the graph.
+The export needs [uv](https://docs.astral.sh/uv/) and about 1 GB for PyTorch in
+`.runtime/libreyolo26-export`, which you can delete afterwards. The
+[installer tests](../../tests/unit/python/test_libreyolo26_export.py) cover the pins, a changed
+download and a failed export. Setup installs the medium model. For a smaller one, run
+`npm run setup:libreyolo26 -- s` (or `n`), with `--masks` for the mask model. To replace a model,
+move its folder aside first.
+
+- The score of a mask combines the class score with the model's own estimate of how well the
+  mask fits, as LibreYOLO does it. The [decoder tests](../../tests/unit/python/test_yolo_masks.py)
+  cover the score, repeated boxes and refused graphs.
+- Recognition leaves people out and gives no description, so describing an object still needs
+  `INFERENCE_MODE=ollama`. See the [detector tests](../../tests/unit/server/libreyolo26.test.ts).
+- It knows the COCO classes only. On the [sample photos](../../tests/fixtures/simulation) it
+  called a garden wall a train and a wall lantern a clock. Use Grounded SAM 2 for anything else.
+- The weights are Apache-2.0. Their training data includes
+  [Objects365](https://www.objects365.org/), which its authors offer for academic use. Check that
+  this suits your use before you deploy it commercially.
+- To use a model you trained yourself, export it with LibreYOLO and stage it with
+  `scripts/yolo_masks.py libreyolo26-seg <model.onnx> <sha256>`.
+
 ### Local YOLO segmentation
 
 Use a self-contained, trusted [ONNX export](https://docs.ultralytics.com/integrations/onnx/)
@@ -162,7 +197,7 @@ graph and ordered vocabulary hashes. A file probe alone cannot verify either.
   [requirements](../../scripts/requirements-yolo-onnx.txt). Skip the CPU setup
   step. Optional BioCLIP runs on CPU for these exports.
 - To repeat the [authenticated queue tests](../../tests/unit/server/grounded_sam2.test.ts),
-  stage three COCO segmentation exports and set `SCAN_YOLO_TEST_FRAMES` to
+  stage the COCO segmentation exports and set `SCAN_YOLO_TEST_FRAMES` to
   the seven desk JPEGs before running `node --test tests/unit/server/grounded_sam2.test.ts`.
 
 ### Accelerator selection

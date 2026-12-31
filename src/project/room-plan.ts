@@ -13,7 +13,7 @@ import { composeMat4 } from '../shared/object-move.ts'
 import { pointsLayerOf } from '../viewer/layer-rows.ts'
 import { readArtifact } from '../viewer/artifact-read.ts'
 import { floorPlanJsonUrl, readFloorPlanManifest } from '../viewer/floor-plan-layer.ts'
-import { squareOfPoints, squareOfWalls, squareTurn, type Squareness } from '../viewer/room-outline.ts'
+import { squareOfPoints, squareOfWalls, squareTurn, standsAsWall, type Squareness } from '../viewer/room-outline.ts'
 import { mapOf, onTiles, squareTiles, type PlanSpot, type RoomShape, type RoomTiles } from '../viewer/room-view-model.ts'
 import { polygonArea, readFloorPlanFile, type PlanFileData, type PlanPoint } from '../viewer/schematic-map.ts'
 import { fetchOptimizationManifest, type OptimizationManifest } from '../viewer/world-rules.ts'
@@ -120,7 +120,8 @@ export function roomShapeOf(file: PlanFileData, placement: readonly number[] | n
     return [at.x, at.z]
   }
   return {
-    walls: file.walls.map(([a, b]) => [...spot(a), ...spot(b)] as const),
+    walls: file.walls.filter((_, i) => standsAsWall(file.wallHeights?.[i], file.floorY, file.ceilingY))
+      .map(([a, b]) => [...spot(a), ...spot(b)] as const),
     openings: file.openings.map(({ a, b, kind }) => ({ kind, line: [...spot(a), ...spot(b)] as const })),
     floor: file.closed.length > 0 ? file.closed.map((loop) => loop.map(spot)) : null,
     furniture: file.footprints.filter((loop) => polygonArea(loop) >= FURNITURE_MIN_M2).map((loop) => loop.map(spot)),

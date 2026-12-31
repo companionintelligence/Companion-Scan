@@ -82,8 +82,10 @@ import { describeWorkerHealth, VPS_WORKER_REMEDIATION, VPS_WORKER_UNSET, vpsWork
 import { onnxModelPaths } from './lfm-driver-onnx.ts'
 import { inferenceModeFrom } from './inference_mode.ts'
 import { groundingDinoConfigFromEnv } from './grounding_dino.ts'
+import { libreYolo26Dir, LIBREYOLO26_SETUP } from './libreyolo26.ts'
 import { normalizeOllamaHost } from '../src/shared/ollama-host.ts'
 import * as fs from 'node:fs/promises'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { REPO_ROOT } from './repo-root.ts'
 import { MASK_ENGINES, type MaskEngineId } from '../src/shared/mask-engines.ts'
@@ -492,6 +494,8 @@ interface ServiceProbe {
   foundOnlyIfReachable?: boolean
   /** A local directory that must exist for the row to be found (the ONNX model). */
   requiresDir?: string
+  /** Local files that must all exist for the row to be found (the LibreYOLO26 model), and what to do when they do not. */
+  requiresFiles?: { paths: string[]; remediation: string }
 }
 
 /**
@@ -655,6 +659,25 @@ export function serviceProbes(env: EnvReader): ServiceProbe[] {
           },
         }
         : {}),
+    })
+  } else if (mode === 'libreyolo26') {
+    const dir = libreYolo26Dir(env)
+    probes.push({
+      row: {
+        id: 'inference-engine',
+        label: 'Inference engine (LibreYOLO26)',
+        kind: 'service',
+        usedBy: 'capture inference — /infer, the object detection during a scan, on this CPU (INFERENCE_MODE=libreyolo26)',
+        envVar: 'MODEL_DIR',
+        found: true,
+        path: dir,
+        via: env('MODEL_DIR')?.trim() ? 'env' : 'fallback',
+        searched: ['env:MODEL_DIR', dir],
+      },
+      requiresFiles: {
+        paths: [join(dir, 'model.onnx'), join(dir, 'manifest.json')],
+        remediation: `No LibreYOLO26 model at ${dir}. ${LIBREYOLO26_SETUP}`,
+      },
     })
   } else {
     // onnx reads its model from disk and mock needs nothing: both are local, so `found` is the whole answer.
@@ -1159,6 +1182,10 @@ export async function probeCapabilities(opts: CapabilityProbeOptions = {}): Prom
     if (probe.requiresDir && !(await deps.isDir(probe.requiresDir))) {
       tool.found = false
       tool.remediation = `No ONNX model at ${probe.requiresDir}. Run \`npm run setup:models\`, or set MODEL_DIR.`
+    }
+    if (probe.requiresFiles && !(await Promise.all(probe.requiresFiles.paths.map((path) => deps.isFile(path)))).every(Boolean)) {
+      tool.found = false
+      tool.remediation = probe.requiresFiles.remediation
     }
     const notProbed = 'versions off'
     if (tool.found && wantVersions && probe.health) {

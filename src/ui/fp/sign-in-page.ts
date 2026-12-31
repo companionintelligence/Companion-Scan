@@ -66,7 +66,7 @@ export const SIGN_IN_COPY = {
   typeAddress: 'Type the address',
   approved: 'Approved. Finding your server and Companion Memory.',
   foundTitle: (name: string) => `Connect to ${name}?`,
-  foundWithMemory: 'Found on your account, with Companion Memory. This phone sends its scans here.',
+  foundWithMemory: 'Found on your account, with Companion Memory. This phone sends its scans to your server. You choose if Memory gets them.',
   foundWithoutMemory: 'Found on your account.',
   connect: 'Connect',
   cancel: 'Cancel',
@@ -135,7 +135,7 @@ export function signInErrorView(error: SignInError, portal: string, headset = fa
 
 /** The found sheet's line: with a Memory on the account, or without one. */
 export function foundLine(memory: string | null, headset = false): string {
-  if (headset && memory) return 'Found on your account, with Companion Memory. This headset sends its scans here.'
+  if (headset && memory) return 'Found on your account, with Companion Memory. This headset sends its scans to your server. You choose if Memory gets them.'
   return memory ? SIGN_IN_COPY.foundWithMemory : SIGN_IN_COPY.foundWithoutMemory
 }
 

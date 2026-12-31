@@ -283,6 +283,27 @@ export function turned(x: number, z: number, turn: number): { x: number, z: numb
   return { x: x * c + z * s, z: z * c - x * s }
 }
 
+/** Lower than this, or higher, a room's height was misread, and says nothing about its walls. */
+const ROOM_HEIGHT_M = [1.8, 6] as const
+/** A wall goes up to this share of the room's height or higher, starts under WALL_FROM of it, and is WALL_TALL of it tall. */
+const WALL_TO = 0.72
+const WALL_FROM = 0.6
+const WALL_TALL = 0.35
+
+/**
+ * Whether an upright surface is a wall of this room, by the heights it runs between. A phone calls the side of a sofa, a
+ * cupboard door and the wall of the floor above walls too: the first two stop short of the ceiling, and the last starts
+ * over it. True when the heights aren't known, since then nothing says it isn't.
+ */
+export function standsAsWall(heights: readonly [number, number] | null | undefined, floor: number | null | undefined, ceiling: number | null | undefined): boolean {
+  if (!heights || floor == null || ceiling == null) return true
+  const room = ceiling - floor
+  if (!(room >= ROOM_HEIGHT_M[0] && room <= ROOM_HEIGHT_M[1])) return true
+  const from = (heights[0] - floor) / room
+  const to = (heights[1] - floor) / room
+  return to >= WALL_TO && from <= WALL_FROM && to - from >= WALL_TALL
+}
+
 /** Two pieces of a wall this near each other's line, in tiles, with a gap no longer than WALL_GAP, are one wall. */
 const WALL_LINE = 0.4
 const WALL_GAP = 1.2
@@ -290,8 +311,9 @@ const WALL_GAP = 1.2
 const CORNER_REACH = 0.8
 /** A wall within this of square is drawn square. */
 const SQUARE_WITHIN = 12 * Math.PI / 180
-/** A piece shorter than this that joins nothing isn't drawn. */
+/** A piece shorter than this that joins nothing isn't drawn, and nor is a slanted one shorter than SLANT_MIN. */
 const WALL_MIN = 0.8
+const SLANT_MIN = 2
 
 /**
  * The walls as a map draws them. A phone finds a wall in pieces, a few centimetres and degrees apart, so pieces of one wall
@@ -306,7 +328,7 @@ export function tidyWalls(walls: readonly PlanWall[]): PlanWall[] {
     const angle = Math.atan2(Math.abs(y2 - y1), Math.abs(x2 - x1))
     if (angle <= SQUARE_WITHIN) runs.push({ across: true, at: (y1 + y2) / 2, from: Math.min(x1, x2), to: Math.max(x1, x2) })
     else if (QUARTER - angle <= SQUARE_WITHIN) runs.push({ across: false, at: (x1 + x2) / 2, from: Math.min(y1, y2), to: Math.max(y1, y2) })
-    else slanted.push(wall)
+    else if (Math.hypot(x2 - x1, y2 - y1) >= SLANT_MIN) slanted.push(wall)
   }
   const whole: Run[] = []
   for (const run of runs.sort((a, b) => (b.to - b.from) - (a.to - a.from))) {
@@ -326,4 +348,61 @@ export function tidyWalls(walls: readonly PlanWall[]): PlanWall[] {
     }
   }
   return [...kept.map(({ across, at, from, to }): PlanWall => (across ? [from, at, to, at] : [at, from, at, to])), ...slanted]
+}
+
+/** A wall is drawn as far as there is floor within this of it, in tiles. What runs on past that was seen through a window. */
+const FLOOR_REACH = 0.5
+const FLOOR_STEP = 0.25
+
+function inside(loops: readonly (readonly PlanXY[])[], x: number, y: number): boolean {
+  let within = false
+  for (const loop of loops) {
+    loop.forEach(([x1, y1], i) => {
+      const [x2, y2] = loop[(i + 1) % loop.length]!
+      if (y1 > y !== y2 > y && x < (x2 - x1) * (y - y1) / (y2 - y1) + x1) within = !within
+    })
+  }
+  return within
+}
+
+/** The walls cut to the floor they stand round. One with no floor beside it is left out. */
+export function wallsByFloor(walls: readonly PlanWall[], outline: readonly (readonly PlanXY[])[]): PlanWall[] {
+  if (outline.length === 0) return walls.slice()
+  const near = (x: number, y: number): boolean => [[0, 0], [FLOOR_REACH, 0], [-FLOOR_REACH, 0], [0, FLOOR_REACH], [0, -FLOOR_REACH]]
+    .some(([dx, dy]) => inside(outline, x + dx!, y + dy!))
+  return walls.flatMap((wall): PlanWall[] => {
+    const [x1, y1, x2, y2] = wall
+    const steps = Math.max(1, Math.ceil(Math.hypot(x2 - x1, y2 - y1) / FLOOR_STEP))
+    const at = (i: number): PlanXY => [x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps]
+    let first = 0
+    let last = steps
+    while (first <= steps && !near(...at(first))) first++
+    while (last > first && !near(...at(last))) last--
+    if (first === 0 && last === steps) return [wall]
+    return (last - first) * FLOOR_STEP < WALL_MIN ? [] : [[...at(first), ...at(last)]]
+  })
+}
+
+/** A door or window this near a wall's line, in tiles, and turned within OPENING_TURN of it, is in that wall. */
+const OPENING_REACH = 0.8
+const OPENING_TURN = Math.sin(15 * Math.PI / 180)
+
+/** A door or window moved onto the wall it is in, or null when no wall drawn has it: on its own it is a stray line. */
+export function openingInWall(opening: PlanWall, walls: readonly PlanWall[]): PlanWall | null {
+  const [x1, y1, x2, y2] = opening
+  const width = Math.hypot(x2 - x1, y2 - y1)
+  let best: { off: number, line: PlanWall } | null = null
+  for (const [wx1, wy1, wx2, wy2] of walls) {
+    const length = Math.hypot(wx2 - wx1, wy2 - wy1)
+    if (length < 1e-6 || width < 1e-6) continue
+    const [ux, uy] = [(wx2 - wx1) / length, (wy2 - wy1) / length]
+    if (Math.abs(ux * (y2 - y1) - uy * (x2 - x1)) / width > OPENING_TURN) continue
+    const off = Math.abs(ux * ((y1 + y2) / 2 - wy1) - uy * ((x1 + x2) / 2 - wx1))
+    const along = [(x1 - wx1) * ux + (y1 - wy1) * uy, (x2 - wx1) * ux + (y2 - wy1) * uy].sort((a, b) => a - b)
+    const from = Math.max(0, along[0]!)
+    const to = Math.min(length, along[1]!)
+    if (off > OPENING_REACH || to - from < width / 2 || (best && best.off <= off)) continue
+    best = { off, line: [wx1 + ux * from, wy1 + uy * from, wx1 + ux * to, wy1 + uy * to] }
+  }
+  return best?.line ?? null
 }

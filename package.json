@@ -139,6 +139,7 @@
     "setup:scan-tags": "npm run setup:grounded-sam2 && node scripts/setup-grounded-sam2.mjs --scan-tags",
     "bench:masks": "node scripts/bench-mask-engines.mjs",
     "setup:slimsam": "node scripts/setup-slimsam.mjs",
+    "setup:libreyolo26": "node scripts/setup-libreyolo26.mjs",
     "setup:mask-engine": "node scripts/setup-grounded-sam2.mjs --mask-engine",
     "setup:grounded-sam2": "node scripts/setup-grounded-sam2.mjs",
     "setup:megadetector": "node scripts/setup-grounded-sam2.mjs --megadetector",

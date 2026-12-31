@@ -205,7 +205,10 @@ export async function listScans() {
         key: scan.scanId,
         slug,
         scanId: scan.scanId,
-        name: world.name + (entry.scans.length > 1 ? ' · ' + shownScanName(scan, aboutScanName(scan, entry.editPatches, areas)) : ''),
+        // The scans in no place go by their own names: the world that holds them has only the server's name for it.
+        name: [slug === 'default' ? '' : world.name,
+          slug === 'default' || entry.scans.length > 1 ? shownScanName(scan, aboutScanName(scan, entry.editPatches, areas)) : '',
+        ].filter(Boolean).join(' · '),
         objects: plan?.objects?.length ?? 0,
         surfaces: anchors.filter(a => a.role === 'surface').length,
         height: plan?.ceilingHeightM ?? 0,

@@ -132,7 +132,7 @@ for (const mode of ['missing', 'room', 'wildlife', 'room-crosscheck', ...MASK_EN
     : wildlife ? 'MegaDetector on four camera trap frames through the HTTP job queue'
     : real ? 'Grounded SAM 2 on seven TUM Freiburg 1 Desk frames through the HTTP job queue'
     : 'Grounded SAM 2 reports missing tools and leaves previous results and panoptic data alone', {
-    skip: real && !sample && (cross ? 'Set both SCAN_MASK_TEST_FRAMES and GROUNDED_SAM2_TEST_FRAMES' : onnx ? 'Set SCAN_YOLO_TEST_FRAMES with three staged COCO exports' : fixed ? 'Set SCAN_MASK_TEST_FRAMES with all five models staged' : wildlife ? 'Set MEGADETECTOR_TEST_FRAMES to the prepared squirrel validation frames'
+    skip: real && !sample && (cross ? 'Set both SCAN_MASK_TEST_FRAMES and GROUNDED_SAM2_TEST_FRAMES' : onnx ? 'Set SCAN_YOLO_TEST_FRAMES with the COCO exports staged' : fixed ? 'Set SCAN_MASK_TEST_FRAMES with all five models staged' : wildlife ? 'Set MEGADETECTOR_TEST_FRAMES to the prepared squirrel validation frames'
       : 'Set GROUNDED_SAM2_TEST_FRAMES to the prepared TUM sample directory'),
   }, async () => {
     const server = await startServer({

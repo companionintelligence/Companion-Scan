@@ -86,7 +86,10 @@ test.describe('the Connect an AI agent page in the Android app', () => {
     await expect(page.locator('#places')).toContainText('2 scans')
     await expect(page.locator('#places input[type=radio]')).toBeChecked()
     await expect(page.locator('#copy-snippet')).toBeDisabled()
-    await page.click('#grant-create')
+    // The setup holds the key, so there is none before Connect. Connect also tests the key.
+    await expect(page.locator('#setup-part')).toBeHidden()
+    await page.getByRole('button', { name: 'Connect' }).click()
+    await expect(page.locator('#setup-part')).toBeVisible()
     await page.click('#reveal-snippet')
     await expect(page.locator('#client-snippet')).toContainText(`${SERVER}/api/mcp`)
     await expect(page.locator('#client-snippet')).toContainText(VIEW_KEY)
@@ -99,7 +102,11 @@ test.describe('the Connect an AI agent page in the Android app', () => {
     // Back opens the editor's own file: the app's bundle has no /editor rewrite.
     expect(await page.locator('#back-to-editor').getAttribute('href')).toBe('/viewer.html?world=kitchen&token=edit-kitchen-1')
 
-    await page.click('#test-connection')
+    if (process.env['SHOTS']) {
+      await page.click('#reveal-snippet')
+      await page.screenshot({ fullPage: true, path: `${process.env['SHOTS']}/agents-connected.png` })
+    }
+    await expect(page.getByRole('button', { name: 'Test again' })).toBeVisible()
     await expect(page.locator('#test-result')).toContainText('Connected: 1 tools (describe_place).')
     await expect(page.locator('#test-result')).toContainText('Kitchen · no floor area yet · 3 positioned objects · seats 4')
 
@@ -113,6 +120,38 @@ test.describe('the Connect an AI agent page in the Android app', () => {
     expect(calls.slice(1).map((s) => s.protocol)).toEqual(['2025-06-18', '2025-06-18'])
 
     expect(askedOwnOrigin).toEqual([])
+  })
+
+  test('offers the Place to Companion Memory first, and hides the key steps where the server takes no key', async ({ page }) => {
+    let on = false
+    const asked: string[] = []
+    await page.route(`${SERVER}/**`, (route) => answer(route, []))
+    await page.route((url) => url.origin === SERVER && /^\/(memory\/status|worlds\/kitchen\/memory-keep|api\/mcp)$/.test(url.pathname), (route) => {
+      const request = route.request()
+      const headers = {
+        'Access-Control-Allow-Origin': request.headers()['origin'] ?? '*', 'Access-Control-Allow-Credentials': 'true',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, MCP-Protocol-Version, X-No-Queue',
+      }
+      const url = new URL(request.url())
+      if (request.method() === 'OPTIONS') return route.fallback()
+      if (url.pathname === '/api/mcp') return route.fulfill({ status: 404, headers, json: { error: 'Not found' } })
+      if (url.pathname === '/memory/status') return route.fulfill({ headers, json: { enabled: true } })
+      if (request.method() === 'POST') {
+        asked.push(`${url.search} ${request.postData()}`)
+        on = true
+      }
+      return route.fulfill({ headers, json: { on, sent: on ? 2 : 0, scans: 2 } })
+    })
+    await page.goto('/agents.html?world=kitchen&token=edit-kitchen-1')
+    await expect(page.locator('#memory-heading')).toHaveText('Let your AI know Kitchen?')
+    await expect(page.locator('#server-status')).toContainText('Other assistants are off on this server')
+    await expect(page.locator('#client-tabs')).toBeHidden()
+    if (process.env['SHOTS']) await page.screenshot({ fullPage: true, path: `${process.env['SHOTS']}/agents-memory.png` })
+    await page.getByRole('button', { name: 'Turn on' }).click()
+    await expect(page.locator('#memory-heading')).toHaveText('Your AI knows Kitchen')
+    await expect(page.locator('#memory-line')).toContainText('Your Memory has all 2 scans.')
+    await expect(page.locator('#memory-turn-on')).toBeHidden()
+    expect(asked).toEqual(['?token=edit-kitchen-1 {"on":true}'])
   })
 
   test('ChatGPT keeps the one-day facts key separate from the bridge command and chat URL', async ({ page }) => {
@@ -148,7 +187,8 @@ test.describe('the Connect an AI agent page in the Android app', () => {
     await expect(page.locator('#grant-scope')).toBeEnabled()
     await expect(page.locator('#grant-scope')).toHaveValue('spatial')
     await expect(page.locator('#copy-snippet')).toBeDisabled()
-    await expect(page.locator('#test-connection')).toBeVisible()
+    // Another assistant needs a key of its own, so there is none to test yet.
+    await expect(page.locator('#test-connection')).toBeHidden()
   })
 
   test('a reply about another Place cannot verify a connection', async ({ page }) => {

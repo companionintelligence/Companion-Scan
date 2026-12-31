@@ -281,7 +281,7 @@ graph LR
     end
 
     subgraph engine ["Inference Engine — INFERENCE_MODE"]
-        Infer[ollama qwen3-vl:4b / onnx LFM2.5-VL / mock CV / grounding-dino service]
+        Infer[ollama qwen3-vl:4b / onnx LFM2.5-VL / mock CV / LibreYOLO26 / grounding-dino service]
     end
 
     UI -- HTTPS POST/GET --> Vite
@@ -294,7 +294,7 @@ graph LR
 
 ### Inference Engine (engine-agnostic)
 
-`INFERENCE_MODE` selects the engine for `/infer`. This choice is independent of the chat model and splat trainer. Check [mode selection](../server/inference_mode.ts), [model resolution](../tests/unit/server/ollama_model.test.ts), [mock inference](../tests/unit/server/inference_mock.test.ts) and [Grounding DINO](../tests/unit/server/inference_grounding_dino.test.ts).
+`INFERENCE_MODE` selects the engine for `/infer`. This choice is independent of the chat model and splat trainer. Check [mode selection](../server/inference_mode.ts), [model resolution](../tests/unit/server/ollama_model.test.ts), [mock inference](../tests/unit/server/inference_mock.test.ts), [LibreYOLO26](../tests/unit/server/libreyolo26.test.ts) and [Grounding DINO](../tests/unit/server/inference_grounding_dino.test.ts).
 
 | Mode | Backend | Model | Purpose |
 |---|---|---|---|
@@ -302,6 +302,7 @@ graph LR
 | `onnx` | `onnxruntime-node`, in-process | Bundled **`LiquidAI/LFM2.5-VL-1.6B-ONNX`** (~1.5 GB via `download_models.py`) | Self-contained inference with no external daemon. |
 | `mock` | Deterministic colour-blob CV | none | CI, unit tests, and offline development. |
 | `grounding-dino` | The detection service over HTTPS (`POST /detect` at `GDINO_URL`, bearer `GDINO_TOKEN` if set; `server/grounding_dino.ts`) | Whatever the service runs, `IDEA-Research/grounding-dino-base` by default | Open-vocabulary boxes for the scanner's own labels (`CORE_LABELS`) on a GPU box, about 0.25 s a frame (docs/operations/GPU_BACKENDS.md). |
+| `libreyolo26` | `onnxruntime-node`, in-process, CPU (`server/libreyolo26.ts`) | [LibreYOLO26](https://github.com/LibreYOLO/libreyolo26), exported by `npm run setup:libreyolo26` | Boxes for the 80 COCO classes with no model server and no GPU. |
 
 In a capable web browser the user can select on-device WebGPU. The app builds use server recognition. A saved preference does not guarantee an available adapter. The [inference router tests](../tests/unit/node/inference_router.test.ts) check startup selection and failure during a request separately.
 
@@ -581,7 +582,7 @@ The default Advanced queue offers twelve jobs. Four legacy names, `ingest`, `ext
 - `grounded-sam2` can run once on eligible saves when strict auth, enrollment, pool configuration and `SCAN_MASK_AUTO=1` permit it. `maskJobId` identifies the queued job. [Save retries](../tests/unit/server/masks_on_save.test.ts)
 - Automatic Quest training requires opt-in, eligible recognition and a successful solve. A repeated finalization cannot schedule a second fit. [Quest job tests](../tests/unit/server/quest_auto_train.test.ts)
 
-- `memory-push` is queued by the editor's Publish step together with `export-world` (`GUIDED_WORKFLOWS.publish` in `src/viewer/viewer.ts`).
+- `memory-push` is queued by the editor's Publish step together with `export-world` (`GUIDED_WORKFLOWS.publish` in `src/viewer/viewer.ts`). In a Place where a person turned on **Keep your Memory up to date**, the server also queues it for each scan with no other job waiting (`server/memory_keep.ts`). [Memory checks](../tests/unit/server/memory_keep.test.ts)
 - `colmap-poses` is queued when a tripod station capture is finalized, and when a walk is finalized as a scan (`registerScan`, at least eight keyframes); `splat-train` also runs COLMAP in-process when a session has no poses (`SPLAT_TRAIN_AUTO_POSES`).
 - `splat-align` is chained after a `colmap-poses` job whose capture carries measured distances.
 - `panoptic-lift` is chained after a `panoptic-scan` that succeeds with at least one object segment (`panopticLiftFollowsScan` in `server/world/job_request.ts`, F-28). It is chained again after a `splat-align` that succeeds while the session has a panoptic segments sidecar, and then it lifts against the aligned frame.
@@ -742,7 +743,7 @@ work from one), so keep secrets out of any `VITE_` name. Values below come from 
 - `ALLOWED_ORIGIN_PREFIX`: base origin for CORS filtering. Defaults to `https://$TAILSCALE_HOSTNAME` (auto-detected by `server/origin.ts`, and in parallel by `vite.config.ts`: the setting, then `tailscale status`, then a certificate file); when nothing names a host it falls back to `localhost`, with a warning at boot, and admits no tailnet origin. Its host is also a name the API answers to (`server/host_check.ts`; `tests/unit/server/host_check_server.test.ts`), and it is the default 4D callback base, on `VITE_PORT` unless it names a port (`tests/unit/server/ingest_stream_server.test.ts`).
 - `API_TARGET`: upstream the Vite proxy forwards to (defaults to `http://localhost:8000`, which reaches the API on `127.0.0.1`; the name, because the proxy sends it as the Host header, which the API builds its sign-in addresses from when `APP_BASE_URL` is unset and no forwarded host counts, `tests/unit/server/listen_host.test.ts`). The proxy also forwards the page's host, its scheme and the client's address as `X-Forwarded-Host`, `-Proto` and `-For` (`xfwd`), after dropping any the client sent itself.
 - `HUB_TRUSTED_PROXY_CIDRS`: the proxies besides this machine whose `X-Forwarded-*` headers the API believes (comma-separated addresses or ranges; a Companion Hub writes Traefik's address and its edge hops). Loopback is always believed and every other peer's headers are ignored, so with `APP_BASE_URL` unset a sign-in through Vite comes back to the HTTPS page the phone opened, each client has its own rate-limit bucket and its own address on the device approval page, and the session cookie is `Secure` when the phone's connection is HTTPS (`server/forwarded.ts`; `tests/unit/server/forwarded.test.ts`, `sign_in_vite_server.test.ts`).
-- `INFERENCE_MODE`: `ollama` (default), `onnx`, `mock` or `grounding-dino` (see section 4). `grounding-dino` also needs `GDINO_URL`, and `GDINO_TOKEN` when the service has one.
+- `INFERENCE_MODE`: `ollama` (default), `onnx`, `mock`, `libreyolo26` or `grounding-dino` (see section 4). `libreyolo26` reads its model from `.runtime/libreyolo26`, or from `MODEL_DIR`. `grounding-dino` also needs `GDINO_URL`, and `GDINO_TOKEN` when the service has one.
 - `OLLAMA_HOST`: address of the local Ollama daemon (defaults to `http://localhost:11434`).
 - `OLLAMA_MODEL`: vision model Ollama serves in `ollama` mode. **Defaults to `qwen3-vl:4b`.**
 - `INFER_MAX_IMAGE_BYTES`: reject inbound inference images larger than this (defaults to `12000000`).
@@ -794,7 +795,7 @@ router does **not** probe `navigator.gpu` or ping `/health` at startup to choose
 selection is explicit. This keeps the fast path predictable and makes the
 on-device path a deliberate, testable choice rather than a device-fingerprint
 guess. The server engine itself is chosen by `INFERENCE_MODE` (`ollama` /
-`onnx` / `mock` / `grounding-dino`; see section 4).
+`onnx` / `mock` / `libreyolo26` / `grounding-dino`; see section 4).
 
 ### HTTPS via the Vite proxy
 
