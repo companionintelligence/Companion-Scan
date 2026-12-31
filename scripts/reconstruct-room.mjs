@@ -15,6 +15,7 @@ import { fuseRegisteredDepth } from '../server/layers/lidar_layer.ts'
 import { questRoomMesh } from '../server/quest_room.ts'
 import { scenePlanSource } from '../server/floor_plan.ts'
 import { atlas, projectViews, finish, colourFromPoints, depthBuffer, side } from './lib/simulator-surface.mjs'
+import { phoneAtlas } from './lib/room-photo-atlas.mjs'
 import { photoGaps } from './lib/room-return.mjs'
 import { planePatches } from './lib/room-patches.mjs'
 import { solvedRows } from './lib/room-solved.mjs'
@@ -309,7 +310,7 @@ const patches =
 const faces = native.length ? native.concat(patches) : asFaces(planes)
 const s = faces.length && selected.length ? atlas(faces) : null
 if (s && tracking.rows.length) s.checkPairs = true
-const cameras = await projectViews(faces, s, selected, async (c) => {
+async function readPhoto(c) {
   const bytes = await boundedFile(join(session, c.file), 20 * 1024 ** 2)
   if (hash(bytes) !== c.digest) return null
   const pixels = await rgb(bytes)
@@ -317,11 +318,12 @@ const cameras = await projectViews(faces, s, selected, async (c) => {
     .toBuffer()
     .catch(() => null)
   if (!pixels || pixels.length !== 3 * c.w * c.h) return null
-  return {
-    pixels,
-    depth: s && (depth || foreground.length) ? guides(faces, c, depth?.cloud ?? [], true) : null,
-    mask: temporal.masks.get(c.file),
-  }
+  return { pixels, mask: temporal.masks.get(c.file) }
+}
+const cameras = await projectViews(faces, s, selected, async (c) => {
+  const photo = await readPhoto(c)
+  if (photo && s && (depth || foreground.length)) photo.depth = guides(faces, c, depth?.cloud ?? [], true)
+  return photo
 })
 const field = await fit(cameras, faces, depth?.cloud ?? [], temporal.masks).catch(() => ({
   note: 'NeRF fitting failed. Try again with more overlapping photos.',
@@ -417,6 +419,11 @@ const summary = {
     maskedFrames: temporal.summary.maskedFrames,
   },
 }
+// Keep the original indexed geometry, colours and evidence untouched. The
+// photo layer reuses the exact triangles, with independent UVs at the seams.
+let appearance = process.env.SCAN_TSDF_PHOTOS === '1' && fused && !solved.length
+  ? await phoneAtlas(fused, session, tracking.rows, cameras, readPhoto).catch(() => undefined)
+  : null
 async function encodeRoom() {
   const doc = new Document(),
     buffer = doc.createBuffer()
@@ -437,6 +444,17 @@ async function encodeRoom() {
     const node = doc.createNode('Fused depth').setMesh(doc.createMesh().addPrimitive(primitive))
     doc.createScene('Fused depth').setExtras({ derived: 'open3d-tsdf-v1' }).addChild(node)
   }
+  if (appearance) {
+    const material = doc.createMaterial().setDoubleSided(true)
+      .setExtension('KHR_materials_unlit', doc.createExtension(KHRMaterialsUnlit).createUnlit())
+      .setBaseColorTexture(doc.createTexture().setImage(appearance.image).setMimeType('image/png'))
+    material.getBaseColorTextureInfo().setMinFilter(9729)
+    const primitive = doc.createPrimitive().setMaterial(material)
+      .setAttribute('POSITION', attr('VEC3', appearance.positions))
+      .setAttribute('TEXCOORD_0', attr('VEC2', appearance.uv))
+    const node = doc.createNode('Depth photos').setMesh(doc.createMesh().addPrimitive(primitive))
+    doc.createScene('Depth photos').setExtras({ derived: 'phone-projected-v1', ...appearance.stats }).addChild(node)
+  }
   if (planes.anchors.length) {
     const anchors = doc.createScene('Measurements')
     for (const a of planes.anchors)
@@ -449,6 +467,10 @@ async function encodeRoom() {
 // An optional review layer must never displace the measured geometry or
 // make an otherwise publishable room exceed the server and viewer limit.
 let bytes = await encodeRoom()
+if (appearance && bytes.byteLength > 96 * 1024 * 1024) {
+  appearance = null
+  bytes = await encodeRoom()
+}
 if (fused && bytes.byteLength > 96 * 1024 * 1024) {
   fused = null
   delete summary.fusedDepth

@@ -486,3 +486,13 @@ exposures. `fusedDepth.uncolored` counts neutral gray vertices that lack
 a nearby RGB sample. The [scorer](../../tests/unit/python/test_score_fused_depth.py)
 checks these against registered return depth at the same 5.5 cm support
 limit. Never include held-out or second-pass frames in the inputs.
+
+## Check photo detail on a phone depth mesh
+
+For a test server already running the depth worker, set `SCAN_TSDF_PHOTOS=1` and restart. Choose **Build room** on a metric phone walk with registered depth and approved camera photos. In **Explore → Fused depth → Surface style**, compare **Photo detail** with **Original**. Turn off **Show samples** to inspect the texture alone. Use **Depth evidence** for the original surface and samples. See the [Explore tests](../../tests/mock-explore-room-model.spec.ts).
+
+The [phone atlas tests](../../tests/unit/server/room_photo_atlas.test.ts) cover changed calibration, masked samples, depth edges, exposure, stationary cameras and the optional Open3D build. The [atlas worker](../../scripts/lib/room-photo-atlas.mjs) tries up to 24 registered views. Two camera positions separated by at least 3 cm must agree on the same side of the surface. It rejects a sample when any of four nearby depth readings differs from the projected surface by more than 5.5 cm. These filters do not establish physical accuracy. Colour comes from the original vertices when photo support is missing. The percentage in Explore describes texture samples rather than floor area.
+
+This pass preserves the original depth scene and adds a separately textured copy of its triangles. The lighting is baked in. A missing or oversized texture leaves the original depth layer available within the existing file budget. Keep the GLB private because photographs may reveal identifiable details. Unset the switch and restart to disable the pass for future builds.
+
+To exercise the optional build test with Open3D installed, run `SCAN_TSDF_PYTHON="$WORK/o3d/bin/python" node tests/unit/server/room_photo_atlas.test.ts`.

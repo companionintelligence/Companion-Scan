@@ -49,3 +49,22 @@ python -m unittest discover -s scripts/video_room -t scripts -v
 ```
 
 The [pipeline tests](../../scripts/video_room/test_pipeline.py) run a generated video through decoding, reconstruction and GLB readback, check held-out projections and exercise invalid input and write protection. The [pose](../../scripts/video_room/test_solve.py), [flow](../../scripts/video_room/test_refine.py), [stereo](../../scripts/video_room/test_stereo.py) and [scene tests](../../scripts/video_room/test_scene.py) cover motion, triangulation, occlusion and surface boundaries. [Continuous integration](../../.github/workflows/video-room.yml) uses synthetic data only.
+
+## Compare a second texture pass
+
+Run a baseline and an optional photo pass with identical input, focal length settings and frame limit. Keep the two output folders separate.
+
+```sh
+python scripts/video-room.py --dense --max-frames 13 "$HOME/room.mp4" "$HOME/room-original"
+python scripts/video-room.py --dense --photo-detail --max-frames 13 "$HOME/room.mp4" "$HOME/room-photos"
+```
+
+The [lighting and occlusion tests](../../scripts/video_room/test_photo_detail.py) check how overlapping patches set a bounded exposure correction. The [projection code](../../scripts/video_room/scene.py) prefers local detail, checks the image samples against the visible depth and tries up to six views. It blends agreeing colours in linear light. The texture retains the lighting and shadows of the capture. Moving a lamp in the editor cannot change those baked shadows.
+
+Read `geometry.appearance` in the new review. The [end-to-end test](../../scripts/video_room/test_pipeline.py) checks that the proposal stays unscaled and independent views stay out of the texture pass.
+
+- `inferred_triangles` counts gap proposals, including `additional_proposal_triangles` from checks at the two ends of the walk. These are estimates. Do not use them to infer clearance or changes between visits.
+- `corroborated_texels` and `unconfirmed_texels` count samples inside the packed charts before edge padding. They do not measure the fraction of the room scanned.
+- Compare coverage and RGB error **for every matching held-out view**. A lower average can hide worse colour in an individual view. More visible area can also increase the error score. Check doorways, reflections and furniture boundaries in both exports. Keep the original if it looks better or if too few independent views register.
+
+Treat both models as private. The same [Build room option for measured depth](open3d.md#check-photo-detail-on-a-phone-depth-mesh) requires registered phone depth and cannot recover measurements from video alone.
