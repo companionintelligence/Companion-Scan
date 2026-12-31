@@ -6,7 +6,7 @@
  * Scans belong to a room, so their list is there once a room is open. `room` names it. With none, the first room in the
  * list that has a scan is opened, which in a place with no rooms is the last row, No room set.
  */
-import { expect, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 export type LeftList = 'rooms' | 'things' | 'scans' | 'photos' | 'notes'
 
@@ -28,7 +28,18 @@ export async function openLeftPanel(page: Page): Promise<void> {
 
 /** A panel opened from the rail closes as you go to a room or back. This opens it again the same way. */
 async function openRailAgain(page: Page): Promise<void> {
-  if (await collapsed(page, '#sidebar')) await page.locator('#home-rail button:visible, #sidebar-reopen-tab:visible').first().click()
+  if (await collapsed(page, '#sidebar')) await page.locator('#home-rail [data-rail="rooms"]:visible, #sidebar-reopen-tab:visible').first().click()
+}
+
+/** Ask Companion's page of the left panel. */
+export const askPage = (page: Page): Locator => page.getByRole('tabpanel', { name: 'Ask Companion' })
+
+/** Opens it as a person would: its tab, or with the panel closed the rail's first button, or the bar's on a phone. */
+export async function openAsk(page: Page): Promise<Locator> {
+  await page.locator('#tab-btn-ask:visible, #home-rail [data-rail="ask"]:visible, #editor-companion button:visible').first().click()
+  const chat = askPage(page)
+  await expect(chat.getByRole('textbox', { name: 'Question' })).toBeEnabled()
+  return chat
 }
 
 export async function openRightPanel(page: Page): Promise<void> {

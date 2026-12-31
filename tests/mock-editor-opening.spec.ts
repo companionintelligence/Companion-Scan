@@ -71,7 +71,7 @@ test.describe('a place opening', () => {
           await expect(page.locator('#toolbar-project-name .ed-wait')).toBeVisible()
           await expect(page.locator('#rooms-list .ed-wait')).toHaveCount(8)
           await expect(page.locator('#rooms-list')).toHaveAttribute('aria-busy', 'true')
-          await expect(page.locator('#home-rail [data-rail]')).toHaveCount(4)
+          await expect(page.locator('#home-rail [data-rail]')).toHaveCount(5)
         }
         const painted = await Promise.all(layout(phone).map((selector) => box(page, selector)))
 

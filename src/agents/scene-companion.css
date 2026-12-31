@@ -316,7 +316,7 @@ button.scene-companion-trigger {
 
 /* Leave the question in view above a short answer and its expanded evidence. */
 @media (min-width: 681px) and (min-height: 640px) {
-  .scene-companion[data-surface=editor]:has(.sc-log article) {
+  .scene-companion[data-surface=editor]:not(.is-page):has(.sc-log article) {
     height: min(632px, calc(var(--vv-h, 100dvh) - 76px - var(--sc-gap)));
   }
 }
@@ -428,24 +428,18 @@ button.scene-companion-trigger {
 .scene-companion .sc-figure-setup > button { background: var(--primary); color: var(--primary-foreground); border-radius: 12px; }
 .scene-companion .sc-figure-setup button:disabled { opacity: .5; cursor: default; }
 .scene-companion .sc-figure-setup label { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--foreground); }
-.scene-companion.has-figure { height: min(640px, calc(var(--vv-h, 100dvh) - 76px - var(--sc-gap))); }
-/* The figure and the panel are both in view: beside it where there is room, over it on a phone. */
-@media (min-width: 1150px) {
-  .page-viewer:has(> .scene-companion.has-figure:not([hidden])) #main-area { margin-right: 416px; }
+
+/* A page of the editor's left panel (src/viewer/viewer.ts): the panel is its frame. */
+.scene-companion.is-page {
+  position: static;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  animation: none;
 }
-/* Where nothing else makes room for it, the compass, the scale and the map's question stand beside it, not behind it. */
-@media (min-width: 1150px) and (min-height: 531px) {
-  .page-viewer:has(> .scene-companion:not([hidden], .has-figure)) #view-top { right: max(12px, calc(424px - var(--ed-cover-right, 0px))); }
-}
-@media (min-width: 721px) and (max-width: 1149px) and (min-height: 531px) {
-  .page-viewer:has(> .scene-companion:not([hidden])) #view-top { right: max(12px, calc(424px - var(--ed-cover-right, 0px))); }
-}
-@media (max-width: 600px) and (min-height: 560px) {
-  .page-viewer > .scene-companion.has-figure { top: auto; bottom: 8px; height: 54dvh; }
-  .page-viewer:has(> .scene-companion.has-figure:not([hidden])):not(:has(#main-area > :is(#sidebar, #details-drawer):not(.collapsed))) #main-area { margin-bottom: calc(54dvh + 12px); }
-  /* The list's button stays: nothing else on a phone opens it. */
-  .page-viewer:has(> .scene-companion.has-figure:not([hidden])):not(:has(#main-area > :is(#sidebar, #details-drawer):not(.collapsed))) :is(#tool-dock > :not(#sidebar-reopen-tab), #strip-hint) { display: none; }
-  .page-viewer:has(> .scene-companion.has-figure:not([hidden])):not(:has(#main-area > :is(#sidebar, #details-drawer):not(.collapsed))) #view-dock #tool-dock { width: 96px; }
-  /* There is no room for a sheet as well: it has the screen until it is put down. */
-  .page-viewer:has(#main-area > :is(#sidebar, #details-drawer):not(.collapsed)) > .scene-companion.has-figure { visibility: hidden; }
-}
+.scene-companion.is-page header { padding: 8px 8px 8px 12px; }
+.scene-companion.is-page header .sc-orb { width: 44px; height: 44px; }

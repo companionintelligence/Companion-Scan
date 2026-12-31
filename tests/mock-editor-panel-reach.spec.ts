@@ -320,7 +320,7 @@ test.describe('editor side panels', () => {
       }
       await each('open')
       await page.locator('#btn-panel').click()
-      await page.locator('#home-rail button').first().click()
+      await page.locator('#home-rail [data-rail="rooms"]').click()
       await expect(page.locator('#sidebar')).toHaveClass(/is-over/)
       await each('over the view')
     })

@@ -43,12 +43,13 @@ test('the panel icons keep their names and keyboard navigation skips hidden tabs
   await openSampleHome(page)
   const tabs = page.locator('#sidebar-tabs')
   await expect(tabs.locator('.ed-tab:visible svg[aria-hidden="true"]')).toHaveCount(4)
+  await expect(tabs.locator('.ed-tab:visible .sc-orb')).toHaveCount(1)
   await tabs.getByRole('tab', { name: 'Rooms' }).focus()
-  for (const [key, name] of [['ArrowLeft', 'Notes'], ['Home', 'Rooms'], ['ArrowRight', 'Things'], ['ArrowRight', 'Photos'], ['End', 'Notes']] as const) {
+  for (const [key, name] of [['ArrowLeft', 'Ask Companion'], ['ArrowLeft', 'Notes'], ['Home', 'Ask Companion'], ['ArrowRight', 'Rooms'], ['ArrowRight', 'Things'], ['ArrowRight', 'Photos'], ['End', 'Notes']] as const) {
     await page.keyboard.press(key)
     const selected = tabs.getByRole('tab', { selected: true, name })
     await expect(selected).toBeFocused()
-    await expect(page.locator('#tab-' + name.toLowerCase())).toBeVisible()
+    await expect(page.locator('#tab-' + name.toLowerCase().split(' ')[0])).toBeVisible()
     await expect(tabs.locator('.ed-tab:visible[tabindex="0"]')).toHaveCount(1)
   }
 })

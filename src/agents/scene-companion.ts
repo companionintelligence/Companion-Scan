@@ -57,7 +57,19 @@ export interface SceneFigure {
   dispose(): void
 }
 
+/** A drawer of the page that has the assistant as one of its pages. The drawer opens and closes it. */
+export interface CompanionDrawer {
+  /** The page it fills. */
+  page: HTMLElement
+  /** The button in `host` was pressed. */
+  toggle(): void
+  /** Something it offered is about to be shown in the scene, or Escape was pressed: a drawer over the scene goes. */
+  letGo(): void
+}
+
 export type SceneCompanionOptions = {
+  /** Where it lives in a page with a drawer. Without one it is a window of its own over the scene. */
+  drawer?: CompanionDrawer
   /** The page can stand the assistant in its scene. `open` gives nothing when the scene changed before it was ready. */
   figure?: { available(): boolean; open(host: SceneFigureHost): Promise<SceneFigure | undefined> }
   host: HTMLElement
@@ -115,14 +127,17 @@ function control(name: string, icon: LucideName): HTMLButtonElement {
 let nextId = 0
 
 /** A HUD on the live and saved scenes. All text from scans, models and tools stays plain text. */
-export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onAction, onSighting, walkLabels, saveShot, immersiveHost, focus, stack, guiding, figure }: SceneCompanionOptions) {
+export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onAction, onSighting, walkLabels, saveShot, immersiveHost, focus, stack, guiding, figure, drawer }: SceneCompanionOptions) {
   const panel = document.createElement('section')
   panel.id = 'scene-companion-' + ++nextId
   panel.className = 'scene-companion'
   panel.dataset.surface = surface
   panel.hidden = true
-  panel.setAttribute('role', 'dialog')
-  panel.setAttribute('aria-label', 'Ask Companion')
+  if (drawer) panel.classList.add('is-page')
+  else {
+    panel.setAttribute('role', 'dialog')
+    panel.setAttribute('aria-label', 'Ask Companion')
+  }
   panel.tabIndex = -1
   panel.innerHTML = `
     <header>
@@ -169,7 +184,8 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   const dismiss = control('Close companion', 'x')
   const orb = makeOrb()
   header.prepend(orb)
-  header.append(clear, dismiss)
+  header.append(clear)
+  if (!drawer) header.append(dismiss)
   const reader = localReader(orb)
   const trigger = document.createElement('button')
   trigger.type = 'button'
@@ -178,10 +194,10 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   trigger.setAttribute('aria-label', trigger.title)
   trigger.setAttribute('aria-controls', panel.id)
   trigger.setAttribute('aria-expanded', 'false')
-  trigger.setAttribute('aria-haspopup', 'dialog')
+  if (!drawer) trigger.setAttribute('aria-haspopup', 'dialog')
   trigger.append(makeOrb())
   host.append(trigger)
-  document.body.append(panel)
+  ;(drawer?.page ?? document.body).append(panel)
   publishVisibleViewport()
   const back = companionBack(stack, hide)
 
@@ -379,7 +395,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
       showPicker(true)
       return
     }
-    close()
+    leave()
     onAction?.(id)
   }
 
@@ -561,7 +577,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     if (controller.signal.aborted || !log.contains(entry)) return
     checking = undefined
     status.textContent = ok ? '' : 'Sighting unavailable. Check your access and visible scans, then ask again.'
-    if (ok) close()
+    if (ok) leave()
     else status.scrollIntoView({ block: 'nearest' })
   }
   function showReply(reply: SceneReply, canCompare: boolean) {
@@ -771,6 +787,11 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
       }
     }
   }
+  /** What it offered goes on in the scene: its window closes. A drawer beside the scene stays, with the conversation. */
+  function leave() {
+    if (drawer) drawer.letGo()
+    else close()
+  }
   /** The panel's own controls close it here, and so does the walk. Back closes it through `back`, which calls `hide`. */
   function close() {
     back.close()
@@ -787,9 +808,10 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     shown?.stop()
     cancel()
     if (panel.hasAttribute('popover')) panel.hidePopover()
+    const held = !drawer || panel.contains(document.activeElement)
     panel.hidden = true
     trigger.setAttribute('aria-expanded', 'false')
-    trigger.focus({ preventScroll: true })
+    if (held) trigger.focus({ preventScroll: true })
   }
   function open(initialQuestion?: string) {
     if (lifetime.signal.aborted) return
@@ -803,12 +825,12 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
       panel.hidden = false
       back.opened()
       showHold()
-      if (!overArSession(document) && typeof panel.showPopover === 'function') {
+      if (!drawer && !overArSession(document) && typeof panel.showPopover === 'function') {
         panel.popover = 'manual'
         panel.showPopover()
       }
       trigger.setAttribute('aria-expanded', 'true')
-      panel.focus({ preventScroll: true })
+      if (!drawer) panel.focus({ preventScroll: true })
       dictation = null
       mic.hidden = true
       void installedDictation().then(local => {
@@ -828,7 +850,12 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     if (initialQuestion) prefill(initialQuestion)
   }
 
-  trigger.onclick = () => panel.hidden ? open() : close()
+  /** Puts the keyboard in the question, or on the panel where that would bring a phone's keyboard up unasked. */
+  function focusPanel(typing: boolean) {
+    ;(typing && !input.disabled ? input : panel).focus({ preventScroll: true })
+  }
+
+  trigger.onclick = () => drawer ? drawer.toggle() : panel.hidden ? open() : close()
   clear.onclick = reset
   dismiss.onclick = close
   stop.onclick = () => { shown?.stop(); cancel() }
@@ -860,7 +887,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
       event.preventDefault()
       hidePicker()
       find.focus({ preventScroll: true })
-    } else if (event.key === 'Escape') close()
+    } else if (event.key === 'Escape') leave()
     else if (event.target === input && event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       form.requestSubmit()
@@ -877,7 +904,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     if (document.hidden) { checking?.abort(); xr?.close(); forgetComparison(); cancel(); cancelDictation(); reader.stop(); shown?.stop() }
   }, { signal: lifetime.signal })
   return {
-    open, close, reset, refresh, hideFigure, trackingLost: forgetComparison,
+    open, close, reset, refresh, hideFigure, focus: focusPanel, trackingLost: forgetComparison,
     destroy() {
       hideFigure()
       window.clearInterval(watch)

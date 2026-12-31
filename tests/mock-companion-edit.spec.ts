@@ -2,6 +2,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import type { EditPatch, WorldProject } from '../src/world/types'
 import { planObjectRevert } from '../src/world/object-revert'
+import { askPage, openAsk } from './support/editor-page'
 import { homeWorld, openSampleHome, sampleHome } from './support/sample-home'
 
 test.use({ serviceWorkers: 'block', viewport: { width: 1440, height: 960 } })
@@ -29,9 +30,9 @@ async function editor(page: Page, overrides: Record<string, unknown> = {}) {
     actions: [{ id: 'find:desk' }, { id: 'editor:1', label: 'Save rename' }],
   } }))
   await openSampleHome(page)
-  const chat = page.getByRole('dialog', { name: 'Ask Companion' })
+  const chat = askPage(page)
   const ask = async (text: string) => {
-    if (!await chat.isVisible()) await page.locator('#editor-companion').getByRole('button', { name: 'Ask Companion' }).click()
+    if (!await chat.isVisible()) await openAsk(page)
     const question = chat.getByRole('textbox', { name: 'Question' })
     await question.fill(text)
     await question.press('Enter')

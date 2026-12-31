@@ -2,7 +2,7 @@
 
 [Find a tag during a walk](../images/screens/current/README.md) · [Review a proposed layout with Oscar, June or Iris](../images/screens/editor/README.md) · [Check browser connections](../images/screens/browser/README.md)
 
-Tap the green orb beside **More** during a walk or in the editor toolbar. A suggestion fills an editable draft. **Send** starts a turn. **Stop** brings the question back. Expand **Scene evidence** to compare an answer with the observations behind it. Use **Find** to inspect matches in the current walk or to search the editor’s Place. [Walk and editor tests](../../tests/mock-scene-companion.spec.ts)
+Tap the green orb beside **More** during a walk. In the editor it is the first button of the left rail, **Ask**, and opens as a page of the left panel. On a phone the editor has it in the top bar. A suggestion fills an editable draft. **Send** starts a turn. **Stop** brings the question back. Expand **Scene evidence** to compare an answer with the observations behind it. Use **Find** to inspect matches in the current walk or to search the editor’s Place. [Walk and editor tests](../../tests/mock-scene-companion.spec.ts)
 
 Check the name under **Ask Companion** before asking. Open a room to narrow the question. In the desktop editor, returning to the Place can leave a scan filter active. Choose **Show → Scans → All scans** after leaving the room and check for **Whole Place**. [Scan filters](../../tests/mock-editor-tools.spec.ts) · [Selection checks](../../tests/mock-scene-companion.spec.ts)
 

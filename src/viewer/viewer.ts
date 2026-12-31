@@ -283,7 +283,7 @@ import { dropPicture, fetchPicture, freePicture, pictureUrl, showPicture } from 
 import { signedHref, signedWsUrl } from '../shared/url-token.ts'
 import { leavePage } from '../shared/portal-session.ts'
 import { changeServer, mountShellMenu, NO_SERVER_COPY, signInToServer } from './shell-menu'
-import { arrangeEditorLayout, keptSidebarTab, nameSidebarTab, SHEET_LAYOUT_QUERY, SIMPLE_VIEW_QUERY } from './editor-layout'
+import { arrangeEditorLayout, keptSidebarTab, nameSidebarTab, NARROW_LAYOUT_QUERY, SHEET_LAYOUT_QUERY, SIMPLE_VIEW_QUERY } from './editor-layout'
 import { createHomePanel, panelTabs, TAB_WORDS, type HomePanel, type HomePanelHost, type PanelNote, type PanelTab } from './home-panel.ts'
 import { createPlaceOpening, type OpeningRoom } from './place-opening.ts'
 import { NO_FLOOR, PANEL_COPY, panelRooms, placeFloors, roomNamesByFloor, type PanelFloor, type PanelRoom, type PanelThing } from './home-panel-model.ts'
@@ -962,6 +962,9 @@ function refreshCompanion() {
   if (host) host.hidden = !canEdit() || companionLoaded !== worldGen
   if (assistantFigure && !figureAvailable()) hideAssistantFigure()
   editorCompanion?.refresh()
+  if (DESK_ON && panelTab === 'ask' && askState() === 'none') switchSidebarTab('rooms', false)
+  showAsk()
+  homePanel?.refresh()
   visitMemory?.refresh()
 }
 let selectedTransformTarget: THREE.Object3D | null = null
@@ -2899,6 +2902,7 @@ const homePanelHost: HomePanelHost = {
   // then would be saved to it (addReviewComment).
   notes: () => (placeIsRead() ? panelNotes() : []),
   canEdit,
+  ask: askState,
   canComment: () => placeIsRead() && may !== 'look',
   lineUp: (room) => startRoomLineUp(room.id),
   addRoom,
@@ -8894,8 +8898,30 @@ function pickFromView(object: THREE.Object3D): void {
   if (roomView) roomView.openThing(viewThingOf(object))
 }
 
-/** The left panel's list, kept while the panel is closed. */
+/** The left panel's page, kept while the panel is closed. */
 let panelTab: PanelTab = 'rooms'
+/** The list Ask Companion was opened from. */
+let listBeforeAsk: PanelTab = 'rooms'
+
+/** Ask Companion's page: for who may change the place, once it is read and has a room to ask about. */
+function askState(): 'ready' | 'waiting' | 'none' {
+  if (!canEdit() || worldLoadFailed) return 'none'
+  if (!placeIsRead() || companionLoaded !== worldGen) return 'waiting'
+  return panelState().rooms.length === 0 ? 'none' : 'ready'
+}
+
+/** The assistant is awake only while its page is in view: closed, it stops listening, speaking and asking. The conversation stays. */
+function showAsk(): void {
+  if (panelTab === 'ask' && panels.left !== 'rail' && askState() === 'ready') editorCompanion?.open()
+  else editorCompanion?.close()
+}
+panels.whenLeft(() => {
+  // A phone has a button for the assistant and one for the lists, and each opens its own.
+  if (panelTab === 'ask' && panels.left === 'rail' && sheetLayout()) switchSidebarTab(listBeforeAsk, false)
+  showAsk()
+})
+// A page brought back whole by the browser put the assistant away as it left.
+window.addEventListener('pageshow', (event) => { if (event.persisted) showAsk() })
 
 /**
  * Opens one of the left panel's lists. `reveal` opens the panel too, over the view when it is closed to its rail. The tab a
@@ -8904,10 +8930,14 @@ let panelTab: PanelTab = 'rooms'
 function switchSidebarTab(name: string, reveal = true): void {
   const places = name === 'places' && PLACE_COMPOSER_ENABLED
   if (!places) {
+    if (panelTab !== 'ask') listBeforeAsk = panelTab
     // A room has no list of rooms and the whole place none of scans.
     const tabs = panelTabs(homePicked)
     panelTab = tabs.find((tab) => tab === name) ?? tabs[0]!
+    if (name === 'ask' && askState() !== 'none') panelTab = 'ask'
   }
+  const asking = !places && panelTab === 'ask'
+  document.getElementById('sidebar')!.classList.toggle('is-ask', asking)
   const shown = places ? name : panelTab
   for (const tab of document.querySelectorAll<HTMLElement>('#sidebar-tabs .ed-tab')) {
     const selected = tab.dataset['tab'] === shown
@@ -8915,8 +8945,18 @@ function switchSidebarTab(name: string, reveal = true): void {
     tab.tabIndex = selected ? 0 : -1
   }
   for (const panel of document.querySelectorAll('.sidebar-panel')) panel.classList.toggle('active', panel.id === `tab-${shown}`)
-  if (!places) nameSidebarTab(panelTab, TAB_WORDS[panelTab])
-  if (reveal && panels.left === 'rail') panels.setLeft(sheetLayout() ? 'open' : 'over')
+  // A reload starts a new conversation, so it goes back to the last list, not to Ask.
+  if (!places && !asking) nameSidebarTab(panelTab, TAB_WORDS[panelTab])
+  if (reveal && panels.left === 'rail') {
+    // A conversation is about what is in view: where there is room it stands beside the view, not over it.
+    const beside = sheetLayout() || (asking && !window.matchMedia(NARROW_LAYOUT_QUERY).matches)
+    panels.setLeft(beside ? 'open' : 'over', !asking)
+    if (asking) {
+      showAsk()
+      editorCompanion?.focus(window.matchMedia('(pointer: fine)').matches)
+    }
+  }
+  showAsk()
   if (shown === 'photos') photoInventory.render()
   else photoInventory.clearFocus()
   refreshPanel()
@@ -8933,7 +8973,7 @@ for (const tab of document.querySelectorAll<HTMLButtonElement>('#sidebar-tabs .e
   tab.addEventListener('click', () => switchSidebarTab(tab.dataset['tab']!))
   tab.addEventListener('keydown', event => {
     if (event.altKey || event.metaKey || event.ctrlKey || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-    const tabs = [...document.querySelectorAll<HTMLButtonElement>('#sidebar-tabs .ed-tab:not([hidden])')]
+    const tabs = [...document.querySelectorAll<HTMLButtonElement>('#sidebar-tabs .ed-tab:not([hidden], :disabled)')]
     const step = event.key === 'ArrowLeft' ? -1 : 1
     const next = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs.at(-1)
       : tabs[(tabs.indexOf(tab) + step + tabs.length) % tabs.length]
@@ -12171,7 +12211,8 @@ function goToRoom(id: string | null, remember = true, keepPage = false): void {
   if (room) selectScan(room.scanIds[0]!, false)
   if (moved) {
     if (remember) panels.letGo()
-    switchSidebarTab(id === null ? 'rooms' : 'things', false)
+    // A conversation on show goes on, about the room now in view.
+    switchSidebarTab(panelTab === 'ask' ? 'ask' : id === null ? 'rooms' : 'things', false)
   }
   const box = room ? scansBox(roomStandsOn(room.scanIds)) : id === null ? placeBox() : null
   if (box) lookAt(box)
@@ -14388,6 +14429,19 @@ if (solvedSplatId) {
   })
   if (host) editorCompanion = mountSceneCompanion({
     host, surface: 'editor',
+    drawer: {
+      page: document.getElementById('tab-ask')!,
+      // On a phone, which has no rail, the button in the bar opens the page and puts it away.
+      toggle: () => {
+        if (panelTab === 'ask' && panels.left !== 'rail') panels.setLeft('rail')
+        else switchSidebarTab('ask')
+      },
+      letGo() {
+        const held = document.getElementById('tab-ask')!.contains(document.activeElement)
+        closeSheets()
+        if (panels.letGo() && held) document.querySelector<HTMLElement>('#home-rail [data-rail="ask"]')?.focus()
+      },
+    },
     scope: target,
     figure: {
       available: figureAvailable,

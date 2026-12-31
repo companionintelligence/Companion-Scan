@@ -24,7 +24,7 @@ for (const size of WINDOWS) {
     test('opens on the plan and the rooms, and goes to a room and back', async ({ page }) => {
       await sampleHome(page)
       await openSampleHome(page)
-      await expect(tabs(page)).toHaveText(['Rooms', 'Things', 'Photos', 'Notes'])
+      await expect(tabs(page)).toHaveText(['Ask', 'Rooms', 'Things', 'Photos', 'Notes'])
       await expect(rows(page)).toHaveCount(5)
       await expect(rows(page).filter({ hasText: 'Living room' })).toContainText('7 things')
       await expect(rows(page).filter({ hasText: 'Bedroom' })).toContainText('Not lined up')
@@ -33,7 +33,7 @@ for (const size of WINDOWS) {
 
       await row(page, 'Living room').click()
       await expect(head(page)).toHaveText('Living room')
-      await expect(tabs(page)).toHaveText(['Things', 'Scans', 'Photos', 'Notes'])
+      await expect(tabs(page)).toHaveText(['Ask', 'Things', 'Scans', 'Photos', 'Notes'])
       await expect(row(page, 'Sofa', 'things')).toBeVisible()
       await expect(row(page, 'Fridge', 'things')).toHaveCount(0)
       // The plan, the head and the tabs stay where they are while the list scrolls.

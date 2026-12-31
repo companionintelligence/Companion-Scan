@@ -5,7 +5,7 @@
  *   VITE_URL=https://localhost:5199 npx playwright test --project=chromium-mock mock-editor-street-map
  */
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { closeShow, openLeftPanel, openShow, showSwitch } from './support/editor-page'
+import { askPage, closeShow, openAsk, openLeftPanel, openShow, showSwitch } from './support/editor-page'
 import { homeWorld, openSampleHome, sampleHome } from './support/sample-home'
 
 test.use({ serviceWorkers: 'block' })
@@ -104,8 +104,8 @@ for (const width of [768, 1024, 1440]) {
     await tileServer(page)
     await openSampleHome(page)
     await expect(page.locator('#map-plane-panel')).toContainText('Show map tiles from')
-    await page.locator('#editor-companion').getByRole('button', { name: 'Ask Companion' }).click()
-    await expect(page.locator('.scene-companion')).toBeVisible()
+    await openAsk(page)
+    await expect(askPage(page)).toBeVisible()
     await whole(page.locator('#compass-widget')).toBe(true)
     await whole(page.locator('#scale-widget')).toBe(true)
     await whole(page.locator('#map-plane-panel').getByRole('button', { name: 'Show map' })).toBe(true)

@@ -118,8 +118,10 @@ const PANEL_BUTTON: Readonly<Record<LeftPanel, { word: string; icon: LucideName;
 
 export interface EditorPanels {
   readonly left: LeftPanel
-  /** Opens, closes or lays the left panel over the view. A person's own choice is remembered. */
-  setLeft(state: LeftPanel): void
+  /** Opens, closes or lays the left panel over the view. A person's own choice is remembered, unless `keep` is false. */
+  setLeft(state: LeftPanel, keep?: boolean): void
+  /** `run` hears each time the left panel opens or closes, by whatever closed it. */
+  whenLeft(run: () => void): void
   /** Closes the left panel when it lies over the view. True when it did. */
   letGo(): boolean
   readonly rightOpen: boolean
@@ -177,17 +179,23 @@ export function createEditorPanels(
       grip.setAttribute('aria-valuenow', String(Math.round(value)))
     }
   }
+  let onLeft: () => void = () => {}
+  let was: LeftPanel = state
   const change = (): void => {
     draw()
+    if (was !== state) {
+      was = state
+      onLeft()
+    }
     // A sheet takes height from the view once it is up. A panel beside it takes nothing from the canvas.
     if (sheets()) win.setTimeout(() => win.dispatchEvent(new Event('resize')), DRAWER_TRANSITION_MS)
     else moved()
   }
-  const setLeft = (next: LeftPanel): void => {
+  const setLeft = (next: LeftPanel, keep = true): void => {
     if (state === next) return
     state = next
     if (sheets() && state !== 'rail') rightOpen = false
-    if (keeps() && next !== 'over') keepPanels(win, { drawers: { [left.id]: next === 'rail' ? 'closed' : 'open' } })
+    if (keep && keeps() && next !== 'over') keepPanels(win, { drawers: { [left.id]: next === 'rail' ? 'closed' : 'open' } })
     change()
   }
   const setRight = (open: boolean): void => {
@@ -268,7 +276,7 @@ export function createEditorPanels(
   })
 
   // How they start.
-  if (!startsOpen(win, left.id)) state = 'rail'
+  if (!startsOpen(win, left.id)) was = state = 'rail'
   draw()
   // public/editor-start.js drew the page by the same rule before this ran. From here the panels are drawn here.
   const root = doc.documentElement as HTMLElement | null
@@ -293,6 +301,7 @@ export function createEditorPanels(
   return {
     get left() { return state },
     setLeft,
+    whenLeft(run) { onLeft = run },
     letGo() {
       if (state !== 'over') return false
       setLeft('rail')

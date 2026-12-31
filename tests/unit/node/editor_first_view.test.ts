@@ -469,7 +469,7 @@ function opens(address: string | null) {
   return new Function('requestedRoomId', `
     const DESK_ON = true, scanChoice = 'all', world = null, loadedScans = new Map(), activeProjectId = 'p1'
     const rooms = ['living', 'bedroom'].map((id) => ({ id, floor: null }))
-    let homePicked = null, picked = null, openedRow = null, firstViewOf, drawn = [], scan = null, view = null
+    let homePicked = null, panelTab = 'rooms', picked = null, openedRow = null, firstViewOf, drawn = [], scan = null, view = null
     const panelState = () => ({ rooms, floors: [] }), deskRooms = () => drawn, pickHomeRoom = (id) => { homePicked = id }
     const selectScan = (id) => { scan = id }, lookAt = (box) => { view = box }
     const placeBox = () => 'the whole place', roomStandsOn = (ids) => ids, scansBox = (ids) => ids.join()
