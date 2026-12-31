@@ -1,3 +1,25 @@
+# Every checkout has the bytes the repository has. Git for Windows writes text files with CRLF by default (core.autocrlf=true),
+# and then tests and the release check (scripts/release/rehearse.mjs) fail on files nobody changed. This rule comes first, so
+# that the ones below can make exceptions. A file stored with CRLF keeps it, as text=auto leaves those alone.
+# tests/unit/node/line_endings.test.ts checks that no file is left without a rule.
+# A clone made before this rule keeps its CRLF copies until its files are written again. With nothing uncommitted:
+# git rm -rq --cached . && git reset --hard
+* text=auto eol=lf
+# Gradle's launchers for Windows, stored with the CRLF cmd.exe expects.
+*.bat -text
+# Binary files, named so that git never has to guess from their bytes.
+*.bin binary
+*.gif binary
+*.glb binary
+*.jar binary
+*.jpg binary
+*.mp3 binary
+*.onnx binary
+*.png binary
+*.tflite binary
+*.webp binary
+*.woff2 binary
+
 # The Niantic Spatial XR Engine (8th Wall) may be redistributed only in the form Niantic
 # publishes it (XR Engine License Agreement, section 1.1). A checkout that converts line
 # endings, such as Git for Windows with core.autocrlf=true, rewrites xr.js, xr-slam.js and
