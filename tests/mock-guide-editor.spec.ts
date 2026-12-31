@@ -25,7 +25,7 @@ for (const width of [1440, 390]) {
     await panel.getByRole('button', { name: 'Move here' }).click()
     await panel.getByRole('button', { name: 'Face guide' }).click()
     await expect(panel.getByRole('button', { name: 'Back to scan' })).toBeVisible()
-    await page.screenshot({ path: test.info().outputPath('assistant-in-scene.png') })
+    await page.screenshot({ path: test.info().outputPath('assistant-in-scene-' + width + '.png') })
     await panel.getByRole('button', { name: 'Back to scan' }).click()
 
     // The microphone opens only after what it does has been said.
