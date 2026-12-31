@@ -455,7 +455,7 @@ test.describe('Home', () => {
     server.places = [place('cabin', 'Cabin', [])]
     await open.click()
     // With the current place gone, Home can show the list directly under the Places page.
-    const visibleList = page.getByRole('list', { name: 'Places', exact: true })
+    const visibleList = sheet.getByRole('list', { name: 'Places', exact: true })
     await expect(visibleList.locator('.fp-place-name')).toHaveText(['Cabin'], { timeout: 15_000 })
     await visibleList.getByRole('button', { name: /^Cabin/ }).click()
     await expect(sheet).toBeHidden()
