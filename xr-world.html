@@ -9,12 +9,17 @@
     <link rel="stylesheet" href="/styles/app.css">
   </head>
   <body class="page-xr-world" data-mode="preview" data-selected="" data-drag="">
-    <div id="stage" aria-hidden="true"></div>
-
     <header class="hud">
       <div class="eyebrow"><img src="/brand-mark.svg" width="28" height="28" alt="" />Headset editor</div>
       <h1 id="world-name">Loading Place…</h1>
     </header>
+
+    <div id="stage" aria-hidden="true"></div>
+    <div id="xr-views" role="group" aria-label="Preview controls" hidden>
+      <button id="xr-fit" type="button"><span data-icon="target" aria-hidden="true"></span>Fit room</button>
+      <button id="xr-top" type="button"><span data-icon="floorplan" aria-hidden="true"></span>Top view</button>
+      <button id="xr-marks" type="button" hidden>Hide marks</button>
+    </div>
 
     <section class="panel" aria-label="Headset session">
       <p id="xr-status" role="status" aria-live="polite">Loading scans…</p>
@@ -39,6 +44,7 @@
           <li><span class="help-icon" data-icon="list"></span><span>Use the <strong>headset card</strong> to rename or move a marker, undo changes or finish.</span></li>
           <li><span class="help-icon" data-icon="move"></span><span><strong>Hold a pinch</strong> and move your hand to move the selected marker.</span></li>
           <li><span class="help-icon" data-icon="bolt"></span><span><strong>Thumbstick up or down</strong> changes the label. Hold the grip to move a marker.</span></li>
+          <li>On the main card, <strong>Hide marks</strong> hides the grid and markers when a model is visible. <strong>Show marks</strong> brings them back.</li>
           <li><strong>A or X</strong> Toggle LiDAR layers</li>
           <li><strong>B or Y</strong> Toggle splats</li>
         </ul>

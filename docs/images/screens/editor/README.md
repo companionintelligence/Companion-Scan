@@ -4,6 +4,14 @@ This is a **synthetic kitchen** in the real editor. The two visits, walls, shelf
 
 [Ordinary Place editor](../../../ui-flow/README.md#desktop-editor) · [Review instructions](../../../memory-guides.md) · [Device coverage](../../../product/DEVICE_PARITY.md) · [Headset checks](../xr/README.md)
 
+## Inspect a scene
+
+Choose **Show → Scene preview** to orbit, zoom and fit the visible scans. The [controls and PNG guide](../../../product/SCENE_PREVIEW.md) explains what you can save. These Chromium screens show the [four synthetic rooms](../../../../tests/support/sample-home.ts) used to check framing. The detached room has no verified alignment.
+
+| Desktop | Phone in landscape |
+| --- | --- |
+| [![Inspecting the synthetic Place in Scene preview](scene-preview-1440.png)](scene-preview-1440.png) | [![Touch controls for a short landscape viewport in Scene preview](scene-preview-568.png)](scene-preview-568.png) |
+
 ## Start in the Place editor
 
 If you are already in Scan, the green orb opens **Ask Companion**. Follow the evidence back to its object. In a paired walk, start side by side. Check the reference marks before trusting an overlay. [Object details](../../../../tests/mock-editor-map.spec.ts) · [Sources](../../../../tests/mock-editor-ask-sightings.spec.ts) · [Paired walks](../../../../tests/mock-editor-paired-walks.spec.ts)

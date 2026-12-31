@@ -410,8 +410,9 @@ const drawn = (root: THREE.Object3D) => root.children.filter((child): child is T
 test('a scan\'s layers are rows that start off; a switched-on file is drawn under the scan\'s root, and hidden again', async () => {
   const page = fakePage()
   const { host, fetched } = fakeServer(FILES)
-  const layers = createXrScanLayers(host)
+  const visibility: number[] = []
   const root = scanRoot()
+  const layers = createXrScanLayers({ ...host, drawnChanged: () => visibility.push(drawn(root).filter(child => child.visible).length) })
   await layers.addScan(SCAN, root)
   assertEquals(fetched, ['/scans/room.glb/layers'])
   assertEquals(page.get('xr-layers')!.hidden, false, 'the section shows once a scan lists a layer')
@@ -446,6 +447,7 @@ test('a scan\'s layers are rows that start off; a switched-on file is drawn unde
   await layers.idle()
   await settle()
   assertEquals(drawn(root).length, 2)
+  assertEquals(visibility, [1, 0, 1, 2], 'only a visible layer change needs a preview update')
   assertEquals(rows(page)[1]!.meta, '2 splats · companion-scan depth-reconstruct · room.splat.glb · drawn as points at the splat centres')
 })
 
