@@ -139,6 +139,11 @@ def trim_foreground(folder, frames, support, v, faces, original=None):
     idx = np.flatnonzero(~agree & np.isfinite(bestdist))
     if not len(idx):
         return v
+    return guarded_shift(v, faces, support, idx, bestxyz[idx] - v[idx], original, 6)
+
+
+def guarded_shift(v, faces, support, idx, shift, original, attempts):
+    """Shorten unsafe displacements until both reference windings are safe."""
     result = v.copy()
     affected = faces[np.isin(faces, idx).any(axis=1)]
 
@@ -150,8 +155,7 @@ def trim_foreground(folder, frames, support, v, faces, original=None):
     if original is not None and original is not v:
         bases.append(normals(original))
     # Avoid folding or collapsing thin triangles.
-    shift = bestxyz[idx] - v[idx]
-    for _ in range(6):
+    for _ in range(attempts):
         result[idx] = (v[idx] + shift).astype(np.float32)
         updated = normals(result)
         # Compare both to the incoming surface and to the original TSDF.
@@ -164,6 +168,80 @@ def trim_foreground(folder, frames, support, v, faces, original=None):
             return result
         shift[reject] *= 0.5
     return v
+
+
+def clipped_overhead(folder, frames):
+    """A close obstruction dominates a measured upward view."""
+    for i, (w, h, *_, pose) in enumerate(frames):
+        if pose[1][2] > -np.sqrt(.5):
+            continue
+        depth = np.fromfile(folder / f"{i}.u16", dtype="<u2")
+        valid = depth > 100
+        # Require at least an eighth of the frame to have valid depth.
+        count = np.count_nonzero(valid)
+        if count * 8 >= w * h and np.count_nonzero(valid & (depth < 250)) * 2 > count:
+            return True
+    return False
+
+
+def refine_silhouettes(frames, support, v, faces, original, *, interior=False):
+    """Correct grazing rays near steep sweeps.
+
+    Fit a tangent plane only to a compact, non-collinear neighbourhood of
+    depth samples. Pull the existing surface along that normal. Keep its
+    topology and protect the winding of both this and the original mesh.
+    """
+    steep = steep_views(frames)
+    if not steep or support.n < 8:
+        return v
+    origins = np.array([np.asarray(frames[i][-1])[:3, 3] for i in steep])
+    distance = cKDTree(origins).query(v, distance_upper_bound=1.5)[0]
+    ids = np.flatnonzero(np.isfinite(distance))
+    if len(ids) > 32768:
+        ids = ids[np.argsort(distance[ids], kind='stable')[:32768]]
+    if not len(ids):
+        return v
+    d, nn = support.query(v[ids], k=8, distance_upper_bound=0.10)
+    valid = np.isfinite(d[:, -1])
+    if not valid.any():
+        return v
+    ids = ids[valid]
+    pts = support.data[nn[valid]]
+    centre = pts.mean(axis=1)
+    residual = pts - centre[:, None]
+    eig, basis = np.linalg.eigh((residual.transpose(0, 2, 1) @ residual) / 8)
+    normal = basis[:, :, 0]
+    delta = np.sum(normal * (centre - v[ids]), axis=1)
+    # Nearly horizontal normals at furniture sides. Flat floors and
+    # ceilings are already constrained by the predominantly vertical rays.
+    mask = ((eig[:, 0] < 0.003 ** 2) & (eig[:, 1] > 0.008 ** 2)
+            & (np.abs(normal[:, 1]) < 0.7)
+            & (np.abs(delta) >= 0.002) & (np.abs(delta) < 0.03))
+    if interior and mask.any():
+        # Keep every open edge fixed on a partially occluded surface.
+        # Only adjust interior sides of nearly vertical features.
+        paired = np.roll(faces, 1, axis=1)
+        edges = np.minimum(faces, paired).astype(np.int64) * len(v) + np.maximum(faces, paired)
+        edge, count = np.unique(edges, return_counts=True)
+        open_edges = edge[count != 2]
+        boundary = np.union1d(open_edges % len(v), open_edges // len(v))
+        mask &= (np.abs(normal[:, 1]) < .30) & ~np.isin(ids, boundary)
+    ids = ids[mask]
+    if not len(ids):
+        return v
+    shift = normal[mask] * delta[mask, None]
+    return guarded_shift(v, faces, support, ids, shift, original, 22 if interior else 10)
+
+
+def fit_patch_budget(points, triangles, base_count, max_faces):
+    """Recover room for complete, independently measured pairs of triangles."""
+    from open3d_budget import compact_flats
+
+    base = compact_flats(points, triangles[:base_count], len(triangles) - max_faces)
+    keep = (max_faces - len(base)) // 2 * 2
+    combined = np.vstack((base, triangles[base_count:base_count + keep]))
+    used, inverse = np.unique(combined.ravel(), return_inverse=True)
+    return points[used], inverse.reshape(-1, 3)
 
 
 def edge_samples(folder, frames):
@@ -377,13 +455,43 @@ def recover_detail(folder, frames, support, v, faces, voxel_m, ids, max_faces):
         return v, faces, ids
     original = first_hits(folder, frames, v, faces)
     refined = refine_surface(v, faces, support, voxel_m, ids)
-    if not improves(original, first_hits(folder, frames, refined, faces)):
-        refined = v
+    refined_hits = first_hits(folder, frames, refined, faces)
+    if not improves(original, refined_hits):
+        refined, refined_hits = v, original
     moved = trim_foreground(folder, frames, support, refined, faces, v)
-    points, tris = foreground_patches(folder, frames, support, moved, faces, max_faces)
-    if not improves(original, first_hits(folder, frames, points, tris)):
-        return refined, faces, ids
+    # Inspect at most the normal 65,536 patch triangles even when a dense
+    # TSDF leaves fewer slots. Trade only flat interiors for extra detail.
+    candidate_limit = max(max_faces, len(faces) + 65536)
+    points, tris = foreground_patches(folder, frames, support, moved, faces, candidate_limit)
+    pressure = len(tris) > max_faces
+    if pressure or (len(tris) > len(faces) and clipped_overhead(folder, frames)):
+        # Score the exact patch pairs that the old budget would admit.
+        # The fallback is the refined surface if that pass was rejected.
+        capped = tris[:len(faces) + (max_faces - len(faces)) // 2 * 2]
+        used, inv = np.unique(capped.ravel(), return_inverse=True)
+        limited, capped = points[used], inv.reshape(-1, 3)
+        baseline = first_hits(folder, frames, limited, capped)
+        fallback = refined, faces, ids
+        if improves(original, baseline):
+            distance, nearest = support.query(limited.astype("f4"))
+            if distance.max() <= 0.055:
+                fallback = limited, capped, nearest
+            else:
+                baseline = refined_hits
+        else:
+            baseline = refined_hits
+        corrected = refine_silhouettes(frames, support, moved, faces, v, interior=not pressure)
+        if not pressure and corrected is moved:
+            return fallback
+        points[:len(v)] = corrected
+        if pressure:
+            points, tris = fit_patch_budget(points, tris, len(faces), max_faces)
+    else:
+        baseline = original
+        fallback = refined, faces, ids
+    if not improves(baseline, first_hits(folder, frames, points, tris)):
+        return fallback
     distance, nearest = support.query(points.astype("f4"))
     if distance.max() > 0.055:
-        return refined, faces, ids
+        return fallback
     return points, tris, nearest

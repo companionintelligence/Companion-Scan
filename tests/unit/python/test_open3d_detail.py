@@ -349,3 +349,103 @@ class ExtendedPatchTests(unittest.TestCase):
             self.assertEqual(count(2250, 2375), 0)
             self.assertEqual(count(2200, 0), 0)
             self.assertEqual(count(2200, 2500), 0)
+
+
+@unittest.skipIf(geometry is None, "Run with scripts/requirements-open3d.txt")
+class DenseDetailTests(unittest.TestCase):
+    def setUp(self):
+        self.vertices = np.array([[.01, -.008, -.808], [.01, .008, -.808], [.01, 0, -.792]])
+        self.faces = np.array([[0, 1, 2]])
+        self.samples = np.array([[0, x*.02, -.8 + y*.02] for x in (-1, 0, 1)
+                                 for y in (-1, 0, 1) if x or y])
+        self.pose = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1.]])
+        self.frames = [[16, 16, 16, 16, 8., 8., self.pose]]
+
+    def correct(self, samples):
+        return geometry.refine_silhouettes(
+            self.frames, geometry.cKDTree(samples), self.vertices, self.faces, self.vertices)
+
+    def test_moves_only_along_a_measured_side_plane(self):
+        result = self.correct(self.samples)
+        np.testing.assert_allclose(result[:, 0], 0, atol=1e-7)
+        np.testing.assert_allclose(result[:, 1:], self.vertices[:, 1:])
+        self.assertTrue(np.all(self.vertices[:, 0] == .01))
+
+    def test_rejects_weak_or_inappropriate_support(self):
+        collinear = self.samples.copy()
+        collinear[:, 1] = 0
+        scattered = self.samples.copy()
+        scattered[::2, 0] = .02
+        horizontal = self.samples[:, [1, 0, 2]] + [0., .012, 0.]
+        for samples in (collinear, scattered, horizontal, self.samples[:7],
+                        self.samples + [.05, 0., 0.], self.samples + [.009, 0., 0.]):
+            np.testing.assert_array_equal(self.correct(samples), self.vertices)
+        self.pose[:3, 3] = [0., 0., 3.]
+        np.testing.assert_array_equal(self.correct(self.samples), self.vertices)
+        self.pose[:] = np.eye(4)
+        np.testing.assert_array_equal(self.correct(self.samples), self.vertices)
+
+    def test_keep_complete_patch_pairs_when_no_fan_can_be_removed(self):
+        points = np.arange(33).reshape(11, 3).astype(float)
+        triangles = np.array([[0, 1, 2], [3, 4, 5], [4, 6, 5], [7, 8, 9], [8, 10, 9]])
+        for limit, count in [(1, 1), (2, 1), (3, 3), (4, 3), (5, 5)]:
+            v, f = geometry.fit_patch_budget(points, triangles, 1, limit)
+            np.testing.assert_array_equal(v[f], points[triangles[:count]])
+            self.assertEqual(len(v), len(np.unique(f)))
+
+    def check_fallback(self, capped_score, compact_score, unsupported=False):
+        from unittest.mock import patch
+
+        refined = self.vertices.copy()
+        refined[:, 0] = .009
+        points = np.vstack((refined, self.samples))
+        faces = np.array([[0, 1, 2], [3, 4, 5], [4, 6, 5], [7, 8, 9], [8, 10, 9]])
+        compact = points[:7].copy()
+        if unsupported:
+            compact[0, 0] = 1.
+        scores = [(100, 80, 10), (102, 92, 4), capped_score, compact_score]
+        with patch.object(geometry, 'first_hits', side_effect=scores), \
+             patch.object(geometry, 'refine_surface', return_value=refined), \
+             patch.object(geometry, 'trim_foreground', return_value=refined), \
+             patch.object(geometry, 'foreground_patches', return_value=(points, faces)), \
+             patch.object(geometry, 'fit_patch_budget', return_value=(compact, faces[:3])):
+            actual = geometry.recover_detail(
+                None, self.frames, geometry.cKDTree(self.samples), self.vertices,
+                self.faces, .032, np.arange(3), 3)
+        np.testing.assert_array_equal(actual[0][:3], refined)
+        return len(actual[1])
+
+    def test_rejected_capped_pass_cannot_lower_the_threshold(self):
+        self.assertEqual(self.check_fallback((98, 79, 11), (100, 81, 10)), 1)
+
+    def test_compact_pass_must_keep_support_and_beat_the_capped_pass(self):
+        self.assertEqual(self.check_fallback((102, 93, 4), (102, 92, 4)), 3)
+        self.assertEqual(self.check_fallback((102, 93, 4), (103, 94, 3), unsupported=True), 3)
+
+    def test_clipped_overhead_requires_a_reliable_upward_observation(self):
+        with TemporaryDirectory() as tmp:
+            pose = self.pose
+            def detected(n, value):
+                pixels = np.zeros(256, dtype='<u2')
+                pixels[:n] = value
+                pixels.tofile(Path(tmp) / '0.u16')
+                return geometry.clipped_overhead(Path(tmp), self.frames)
+            self.assertFalse(detected(256, 200))  # Downward.
+            pose[1:3] *= -1
+            self.assertFalse(detected(31, 200))
+            self.assertFalse(detected(256, 100))
+            self.assertFalse(detected(256, 250))
+            self.assertTrue(detected(32, 249))
+
+    def test_interior_pass_leaves_open_edges_in_place(self):
+        v = self.vertices
+        refined = geometry.refine_silhouettes(
+            self.frames, geometry.cKDTree(self.samples), v, self.faces, v, interior=True)
+        np.testing.assert_array_equal(refined, v)
+        ring = np.array([[.01, .02, -.8], [.01, 0, -.78], [.01, -.02, -.8], [.01, 0, -.82]])
+        points = np.vstack((ring, [.01, 0, -.8]))
+        faces = np.array([[i, (i+1) % 4, 4] for i in range(4)])
+        refined = geometry.refine_silhouettes(
+            self.frames, geometry.cKDTree(self.samples), points, faces, points, interior=True)
+        np.testing.assert_array_equal(refined[:4], ring)
+        self.assertAlmostEqual(refined[4, 0], 0.)
