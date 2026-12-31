@@ -14,13 +14,14 @@ import {
   accessOff, askIntro, ASK_COPY, askTitle, chatGptReach, endsWhen, helperTitle, keyMade, keysFull, keysNeedSignIn, keyWorks, letAnotherPhone, linkReach, memoryLine,
   memoryNotConnected, memorySentWithoutModels, noAnswer, openInstallLine, ownerOnly, roleLine, scanInto, scanIntoBody, SHARE_COPY, shareTitle, turnedOff, turnOffLinkTitle,
 } from '../src/ui/fp/share-copy'
+import { WALK_PERMISSIONS } from './support/walk-permissions.ts'
 
 test.use({
   viewport: { width: 411, height: 960 },
   deviceScaleFactor: 2,
   isMobile: true,
   hasTouch: true,
-  permissions: ['clipboard-read', 'clipboard-write'],
+  permissions: [...WALK_PERMISSIONS, 'clipboard-read', 'clipboard-write'],
 })
 
 function hostLabel(page: Page): string {

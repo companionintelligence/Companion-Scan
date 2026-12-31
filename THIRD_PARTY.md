@@ -42,7 +42,7 @@ package manager's own `licenses` command.
 ## Apache-2.0
 
 1. [`@huggingface/transformers`](https://github.com/huggingface/transformers.js#readme) `4.3.0` — runtime
-2. [`@playwright/test`](https://playwright.dev) `1.63.0` — dev
+2. [`@playwright/test`](https://playwright.dev) `1.66.1` — dev
 3. [`draco3dgltf`](https://github.com/google/draco#readme) `1.5.7` — dev
 4. [`playwright`](https://playwright.dev) `1.63.0` — dev
 5. [`typescript`](https://www.typescriptlang.org/) `7.0.2` — dev

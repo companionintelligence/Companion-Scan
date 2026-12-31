@@ -363,5 +363,9 @@ inference → resolve pipeline in a browser), `mock-webxr-emulated` (WebXR
 route + emulated immersive-ar session), `mock-editor-homes` (editor scan
 list, progressive load status, layers, measurement tool).
 
-Note: `@playwright/test` is pinned to **1.58.x** — 1.60.0 has a spec-loading
-regression in this repo ("did not expect test.describe()").
+Note: `@playwright/test` is pinned to one exact version in `package.json`.
+Two versions did not work here: 1.59.0 never finishes `npx playwright install`
+under Node 26 (`tests/unit/node/playwright_install.test.ts`), and 1.60.0 cannot
+load these specs ("did not expect test.describe()"). With the Chromium of
+1.65.2 or 1.66.1 a walk starts only in a test that grants motion access as well
+as the camera (`tests/support/walk-permissions.ts`).

@@ -104,6 +104,8 @@ test.describe('locar.js viewer', () => {
     await page.route('**/project-locations', (route) => route.fulfill({ json: LOCATIONS }))
 
     await page.goto('/locar-viewer.html')
+    // Newer Chromium asks for motion access, and locar asks for a tap first. The first fix is taken once it is given.
+    await page.getByRole('button', { name: 'OK', exact: true }).click()
     await page.waitForFunction(() => ((window as unknown as ViewerWindow).__locarViewer?.markers.length ?? 0) >= 2, undefined, { timeout: 30_000 })
 
     const state = await page.evaluate(() => (window as unknown as ViewerWindow).__locarViewer as ViewerState)
@@ -191,6 +193,8 @@ test.describe('locar.js viewer', () => {
     page.on('pageerror', (error) => problems.push(error.message))
     page.on('request', (request) => requested.push(request.url()))
     await emulateShell(page, 'android')
+    // A WebView that does not ask for motion access, as before Chromium 159: a fix can come while the dialog is open.
+    await page.addInitScript(() => { delete (DeviceOrientationEvent as { requestPermission?: unknown }).requestPermission })
     await serveScanServer(page)
 
     await page.goto('/locar-viewer.html')

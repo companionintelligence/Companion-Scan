@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 import type { FieldObservation } from '../src/shared/field-observation.ts'
+import { WALK_PERMISSIONS } from './support/walk-permissions.ts'
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -186,8 +187,8 @@ test('Quick capture is available on a static site and the local inbox sends noth
 })
 
 test.describe('Voice', () => {
-  // The project grants the camera alone. Chromium's fake microphone beeps.
-  test.use({ viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false, permissions: ['camera', 'microphone'] })
+  // The project does not grant the microphone. Chromium's fake microphone beeps.
+  test.use({ viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false, permissions: [...WALK_PERMISSIONS, 'microphone'] })
 
   /** Quick capture on a server without sign-in. The answer says how often the page has asked for the microphone. */
   async function openCapture(page: Page, macApp: boolean) {
