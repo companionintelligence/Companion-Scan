@@ -30,6 +30,8 @@ export class SessionHistory {
   private readOnly = false
   /** The drawer's layer on the page's back stack while it is open, so Back (Android's included) closes it first. */
   private layer: LayerHandle | null = null
+  /** The stack's depth when that layer was pushed: while it is still the depth, nothing has opened over the drawer. */
+  private layerDepth = 0
 
   /**
    * `onScanReset` empties the live scan (main.ts). It runs after deleting the
@@ -87,16 +89,24 @@ export class SessionHistory {
     this.isOpen = true
     this.drawer.classList.add('open')
     // One layer however often it opens: a second open only draws the list again.
-    if (this.stack && !this.layer?.open) this.layer = this.stack.push({ close: () => this._hide() })
+    if (this.stack && !this.layer?.open) {
+      this.layer = this.stack.push({ close: () => this._hide() })
+      this.layerDepth = this.stack.depth
+    }
     await this._render()
   }
 
-  /** Closes the drawer from its own controls or code. Its Back entry comes off the history too. */
+  /**
+   * Closes the drawer from its own controls or code. Its Back entry comes off the history too. While a layer opened
+   * over the drawer holds the top (the walk's Back guard, a sheet), the drawer only hides: taking its entry off would
+   * close that layer with it. companionBack (src/agents/scene-companion-back.ts) follows the same rule.
+   */
   close(): void {
     this._hide()
     const layer = this.layer
+    if (!layer?.open || this.stack?.depth !== this.layerDepth) return
     this.layer = null
-    layer?.dismiss()
+    layer.dismiss()
   }
 
   private _hide(): void {

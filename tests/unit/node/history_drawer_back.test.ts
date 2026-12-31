@@ -96,6 +96,27 @@ test('Back with Past scans open closes it and nothing under it', async () => {
   assert.equal(underClosed, true, 'the next Back reaches the layer under it')
 })
 
+test('closing Past scans under a layer opened over it leaves that layer open', async () => {
+  const page = home()
+  await page.drawerHistory.open()
+  // The walk's Back guard or a sheet that opened by itself while the drawer was up.
+  let overClosed = false
+  const over = page.stack!.push({ close: () => { overClosed = true } })
+  page.close.click()
+  page.history.flush()
+  assert.equal(page.shown, false, 'the drawer hides')
+  assert.equal(overClosed, false, 'the layer over it stays open')
+  assert.equal(over.open, true)
+  assert.equal(page.history.depth, 2, 'and keeps its history entry')
+
+  await page.back()
+  assert.equal(overClosed, true, 'Back closes the layer over it first')
+  await page.back()
+  assert.equal(page.stack!.depth, 0)
+  await page.drawerHistory.open()
+  assert.equal(page.stack!.depth, 1, 'the drawer opens again on a layer of its own')
+})
+
 test('closing Past scans from its own controls takes its entry off the history, so no Back is spent on it', async () => {
   for (const how of ['close button', 'scrim', 'Escape'] as const) {
     const page = home()
