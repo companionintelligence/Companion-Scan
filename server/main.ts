@@ -430,6 +430,7 @@ import { ROOM_PLAN_SUFFIX, uploadedRoomPlan } from './room_plan.ts'
 import { ROOM_PLAN_PART } from '../src/world/room-plan.ts'
 import { CROPS_DIR_SUFFIX, glbWithCropsAt, isCropFileName } from './scan_crops.ts'
 import { readScanUploadForm } from './scan_upload_form.ts'
+import { isBinaryGltf2 } from './glb_header.ts'
 import { patchesAfterScanRemoval } from './world/scan_removal_patches.ts'
 import { calibrationEvidenceFromMeta } from './calibration_fields.ts'
 import { scanSourceChanged, scanSourceFromMeta } from './scan_source_fields.ts'
@@ -1719,6 +1720,13 @@ app.post('/upload-scan', async (c) => {
   if (!file || typeof file === 'string') {
     console.warn('[server] /upload-scan: Missing file field')
     return c.json({ error: 'Missing file field (expected .glb)' }, 400)
+  }
+  // A scan is a binary glTF 2.0 file (src/export/gltf.ts writes one). Anything else is refused here, before it is kept
+  // and its optimize job queued, so the sender hears why. A phone keeps a scan the server refuses
+  // (src/capture/scan-outbox.ts).
+  if (!isBinaryGltf2(new Uint8Array(await file.arrayBuffer()))) {
+    console.warn('[server] /upload-scan: the file is not a glTF 2.0 binary')
+    return c.json({ error: 'The file is not a glTF 2.0 binary (.glb).' }, 400)
   }
   // The walk a scan names (`sessionId`) becomes the scan's. Deleting the scan takes its frames. A Place the scan is filed
   // in opens its photos to the Place's links. So only the walk's owner names it, as only they add frames to it.

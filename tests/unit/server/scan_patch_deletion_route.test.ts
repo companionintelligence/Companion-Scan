@@ -11,10 +11,11 @@ import type { EditPatch, Thing, ThingObservation, WorldJob, WorldProject } from 
 import { type RunningServer, startServer } from './server_core_harness.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
+import { glbOfLength } from './glb_header_bytes.ts'
 
 async function upload(server: RunningServer, name: string): Promise<string> {
   const form = new FormData()
-  form.append('file', new Blob([new Uint8Array(600).fill(7)], { type: 'model/gltf-binary' }), name)
+  form.append('file', new Blob([glbOfLength(600, 7)], { type: 'model/gltf-binary' }), name)
   form.append('metadata', JSON.stringify({ sessionId: `sess-${name}`, detections: [] }))
   const reply = await server.request('POST', '/upload-scan', { body: form })
   assertEquals(reply.status, 200, reply.text)

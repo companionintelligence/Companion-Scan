@@ -27,6 +27,7 @@ import { type RunningServer, startServer } from './server_core_harness.ts'
 import { makeTempDir } from '../../../server/fs_util.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
+import { glbOfLength } from './glb_header_bytes.ts'
 
 const MOVED = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.5, 1.2, -2, 1]
 const WALL_ID = '5F0C1E52-8A43-4F7B-9A1E-0C7D2B4E6A11'
@@ -224,7 +225,7 @@ test('deleting a scan deletes its room, whatever the served list says, and leave
 
 async function upload(server: RunningServer, name: string, room?: string | Blob): Promise<Record<string, unknown>> {
   const form = new FormData()
-  form.append('file', new Blob([new Uint8Array(600).fill(7)], { type: 'model/gltf-binary' }), name)
+  form.append('file', new Blob([glbOfLength(600, 7)], { type: 'model/gltf-binary' }), name)
   form.append('metadata', JSON.stringify({ sessionId: null, detections: [] }))
   if (room !== undefined) form.append(ROOM_PLAN_PART, room)
   const reply = await server.request('POST', '/upload-scan', { body: form })
