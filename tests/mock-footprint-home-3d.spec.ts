@@ -80,7 +80,9 @@ async function scanServer(page: Page, { linedUp = true } = {}): Promise<void> {
   await page.route(/\/projects\/home\/world$/, (route: Route) => route.fulfill({ json: world }))
   await page.route('**/worlds/default', (route: Route) => route.fulfill({ status: 404, json: {} }))
   await page.route('**/worlds/project-home/jobs', (route: Route) => route.fulfill({ json: [] }))
-  await page.route('**/worlds/project-home/inventory', (route: Route) => route.fulfill({ json: [] }))
+  // The view counts a room's things from the inventory, as Home does.
+  const rows = things.map((thing) => ({ id: thing.thingId, label: thing.canonicalLabel, scanId: thing.lastSeenScanId, scanIds: [thing.lastSeenScanId], position: thing.position }))
+  await page.route('**/worlds/project-home/inventory', (route: Route) => route.fulfill({ json: rows }))
   await page.route(/\/scans\/(s-[a-z]+)\.glb(\?.*)?$/, (route: Route) => {
     const id = /\/scans\/(s-[a-z]+)\.glb/.exec(route.request().url())?.[1] ?? ''
     const glb = GLBS.get(id)
