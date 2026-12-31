@@ -31,6 +31,8 @@ test('source shape: Your places marks its pick, main keeps the mark and the firs
   assert.match(main, /rememberPlaceSelection\(project\?\.projectId \?\? null, chosen === true\)/)
   assert.match(main, /JSON\.stringify\(chosen && projectId \? \{ projectId, chosen: true \} : \{ projectId \}\)/)
   const first = main.slice(main.indexOf('const chooseFirstDestination = (): void => {'), main.indexOf('/** The phone\'s fix for a new place'))
-  assert.match(first, /const chosen = placeChosenByHand\(storedPlaceSelection\(\)\)\n\s+if \(chosen !== null && \(selectedProject \? selectedProject\.projectId === chosen : !placesRead\)\) return\n\s+sessionStorage\.setItem\(PLACE_SELECTION_SESSION_KEY, JSON\.stringify\(\{ projectId: null \}\)\)/, 'kept before the Start clears the choice, and left for later when no place is read yet')
+  assert.match(first, /const chosen = placeChosenByHand\(storedPlaceSelection\(\)\)\n\s+if \(chosen !== null && \(selectedProject \? selectedProject\.projectId === chosen && canEditPlace\(selectedProject\) : !placesRead\)\) return\n\s+sessionStorage\.setItem\(PLACE_SELECTION_SESSION_KEY, JSON\.stringify\(\{ projectId: null \}\)\)/, 'kept before the Start clears the choice, and left for later when no place is read yet')
+  // Another server may not have the place, so changing server takes the mark off (the same address again doesn't).
+  assert.match(main, /globalThis\.addEventListener\(SCAN_SERVER_CHANGE_EVENT, \(\) => \{\n\s+const server = savedServerAddress\(\)\n\s+if \(server === pickServer\) return\n\s+pickServer = server\n\s+const picked = placeChosenByHand\(storedPlaceSelection\(\)\)\n\s+if \(picked !== null\) rememberPlaceSelection\(picked\)\n/, 'a new server drops the mark')
   assert.match(main, /selectedProject = await resolveInitialProject\(projectStore\)\n\s+placesRead = true\n\s+if \(firstWalkRequested\) chooseFirstDestination\(\)/, 'a Start before the stores open is decided again once the kept place is restored')
 })

@@ -410,7 +410,8 @@ test.describe('Home', () => {
     await expect(sheet).toBeHidden()
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Workshop')
     await expect(page.locator('#home-place-meta')).toHaveText('1 room. 40 things.', { timeout: 15_000 })
-    expect(await page.evaluate((key) => localStorage.getItem(key), PLACE_SELECTION_SESSION_KEY)).toBe(JSON.stringify({ projectId: 'workshop' }))
+    // A pick in Your places carries its mark, so the first walk keeps it (K-766).
+    expect(await page.evaluate((key) => localStorage.getItem(key), PLACE_SELECTION_SESSION_KEY)).toBe(JSON.stringify({ projectId: 'workshop', chosen: true }))
   })
 
   test('A08: a place this account doesn\'t own is listed under Shared with you, with its role and its rooms', async ({ page }) => {
@@ -525,7 +526,7 @@ test.describe('Home', () => {
     await expect(page.locator('#start-screen')).toHaveCount(0, { timeout: 15_000 })
     // A walk in a place lines it up with the place first.
     await expect(page.locator('#project-calibration')).toBeVisible({ timeout: 25_000 })
-    expect(await page.evaluate((key) => sessionStorage.getItem(key), PLACE_SELECTION_SESSION_KEY)).toBe(JSON.stringify({ projectId: 'workshop' }))
+    expect(await page.evaluate((key) => sessionStorage.getItem(key), PLACE_SELECTION_SESSION_KEY)).toBe(JSON.stringify({ projectId: 'workshop', chosen: true }))
   })
 })
 

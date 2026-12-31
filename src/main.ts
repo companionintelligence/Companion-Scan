@@ -187,7 +187,7 @@ import { roomForSave, type NewRoom } from './project/new-room.ts'
 import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
 import { HEADSET_STEPS, openHelp } from './ui/help-page.ts'
 import { detectHere, nativeDetection, modeCopy } from './inference/android.ts'
-import { androidMode, apiBase, apiUrl, appHasNoServer, staticScanSite, capturePlaceRequest, captureSession, editorPath, isAndroidShell, isCapacitorShell, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionReady } from './shared/api-base.ts'
+import { androidMode, apiBase, apiUrl, appHasNoServer, staticScanSite, capturePlaceRequest, captureSession, editorPath, isAndroidShell, isCapacitorShell, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, savedServerAddress, shellSessionReady } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
 import { announceScanUploaded, exportToGLB, onScanUploaded, type UploadOutcome } from './export/gltf'
 import { fetchPicture } from './shared/server-picture.ts'
@@ -597,13 +597,24 @@ async function main() {
     }
     // A place the person picked in Your places, or made there, before this walk is where they meant it to go (K-766). One
     // Home opened by itself is not: the first run's Start goes on without a place and the first save makes Home. A Start
-    // before the stores open has no place yet, so the pick is left for the call after them.
+    // before the stores open has no place yet, so the pick is left for the call after them. A place shared with this
+    // account to look at only is not one it can scan into (canEditPlace), so that walk goes on without it too.
     const chosen = placeChosenByHand(storedPlaceSelection())
-    if (chosen !== null && (selectedProject ? selectedProject.projectId === chosen : !placesRead)) return
+    if (chosen !== null && (selectedProject ? selectedProject.projectId === chosen && canEditPlace(selectedProject) : !placesRead)) return
     sessionStorage.setItem(PLACE_SELECTION_SESSION_KEY, JSON.stringify({ projectId: null }))
     selectedProject = null
     selectedAreaId = null
   }
+  // A pick names a place on the server it was made on. Another server may not have it, so the first walk there goes on
+  // without it until the person picks again (K-766). Saving the same address again changes nothing.
+  let pickServer = savedServerAddress()
+  globalThis.addEventListener(SCAN_SERVER_CHANGE_EVENT, () => {
+    const server = savedServerAddress()
+    if (server === pickServer) return
+    pickServer = server
+    const picked = placeChosenByHand(storedPlaceSelection())
+    if (picked !== null) rememberPlaceSelection(picked)
+  })
   /** The phone's fix for a new place; none until section 1 builds the location tracker. */
   let newPlaceFix: () => GeoFix | null = () => null
   let resolveStartAr: () => void = () => {}
