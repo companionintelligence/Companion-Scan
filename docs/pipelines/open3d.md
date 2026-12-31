@@ -288,16 +288,33 @@ For a close obstruction, add `--rebalance --near-overhead` to the
 [recovery pass](../../tests/support/recover-floor-returns.mjs). If an
 upward tilt mostly measures surfaces closer than 25 cm and a ceiling
 return also sees a nearby obstruction, the [simulator](../../tests/support/near-overhead.mjs)
-can try three positions farther back. It keeps every existing upward view.
-It can trade one downward tilt only when other cameras at least 12 cm
-away already see 98% of its sampled cells. The swap must increase distinct
-coverage, keep at least 99% of the original overhead cells and preserve
-at least 99% of the count of cells seen from multiple views. The sparsest
-remaining downward tilt gets one wider source-photo search at its original
-pose. Any change to an existing valid depth rejects that retry.
-[Selection tests](../../tests/unit/node/near_overhead.test.ts) check
-the fixed budget, image and depth pairing and rejection cases. A new
-capture choice still requires a separate evaluation for lost coverage.
+can try three positions farther back if it kept the initial floor returns.
+A downward tilt can be repurposed
+only if other cameras at least 12 cm away already see 98% of its sampled
+cells. The provisional exchange must increase distinct coverage, retain
+at least 99% of the original overhead cells and keep at least 99% of
+the count of cells seen from multiple views.
+
+Before committing the exchange, the simulator retries sparse and
+neighbouring floor views from the same poses. It rejects retries that
+alter valid depths. For up to eight remaining cells it can
+[aim one floor camera](../../tests/support/aim-floor-return.mjs) at the
+gaps and capture a replacement photo and depth pair. The final set must
+retain every original floor cell on both the stride-four grid and the
+full pixel grid. Both grids count distinct 4 cm cells observed from
+downward views. They do not identify a continuous walkable surface.
+The [selection tests](../../tests/unit/node/near_overhead.test.ts)
+cover rejected exchanges and full-resolution checks. Use
+`nearOverhead.postRepair` for the counts after floor recovery.
+
+After that check the [wide camera](../../tests/support/wide-ceiling.mjs)
+can retake one ceiling return from the side and retry up to two upper
+tilts at their original poses. Its photo and registered depth use the
+same updated focal lengths. Both distinct and multi-view cell counts
+must increase. The floor checks and 99% overhead retention still apply.
+See [camera and rollback tests](../../tests/unit/node/wide_ceiling.test.ts).
+All selection uses first-pass observations. Only 48 pairs enter fusion,
+including any accepted replacements.
 
 Starting with the selected views above, compare a baseline and candidate
 in separate directories. Run the original build on the original inputs
@@ -307,7 +324,7 @@ the two evaluation paths fixed. Use the same scorer for both builds.
 ~~~sh
 work="$WORK/recovery"
 mkdir "$work"
-node tests/support/recover-floor-returns.mjs "$ROOMS" "$WORK/selected/views" "$work/views" > "$work/selection.json"
+node tests/support/recover-floor-returns.mjs "$ROOMS" "$WORK/selected/views" "$work/views" --rebalance --near-overhead > "$work/selection.json"
 node tests/support/score-geometry-pairs.mjs "$work/views" "$work/alignment" --selected-returns
 python3 tests/support/replay-fused-depth.py "$work/views" "$work/models"
 "$SCAN_TSDF_PYTHON" tests/support/score-fused-depth.py "$work/models" "$work/alignment" "$work/scores.json" "$work/views" --also-second
@@ -317,7 +334,7 @@ node tests/support/score-vertical-depth.mjs "$ROOMS" "$WORK/selected/views" "$WO
 node tests/support/score-vertical-depth.mjs "$ROOMS" "$work/views" "$work/models" "$work/extra" --extra
 node tests/support/score-vertical-depth.mjs "$ROOMS" "$WORK/selected/views" "$WORK/selected/models" "$WORK/selected/extra" --extra
 for group in vertical offsets extra; do
-  node tests/support/compare-depth-coverage.mjs "$WORK/selected/$group/$group.json" "$work/$group/$group.json"
+  node tests/support/compare-depth-coverage.mjs "$WORK/selected/$group/$group.json" "$work/$group/$group.json" --require-view-coverage
 done
 ~~~
 
