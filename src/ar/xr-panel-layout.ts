@@ -9,15 +9,16 @@
  * With a scene (the room the headset knows, ./xr-scene.ts) or an Export button on the page, a second, lower row of
  * buttons goes above the scan controls: Set up room, Export and Add a thing, as far as each applies, and the card counts the
  * room's planes, meshes and objects and says whether the camera is recording. Add a thing puts the card in `tag` mode,
- * on the one tag menu (TAG_MENU, src/shared/thing-categories.ts; wave 27 ticket 0004): first it names a group, which
- * Previous and Next (or the thumbstick) step through and Open (or a trigger aimed off the card) opens; then it names the
- * label a press will place, which Previous and Next step through that group's labels, and a trigger or a pinch aimed at
- * the room (not at the card) places it, filed under the group. Groups goes back to the groups.
+ * on the one tag menu (TAG_MENU, src/shared/thing-categories.ts; wave 27 ticket 0004): first a grid of the things that
+ * have a name, as the headset editor's Rename shows them, with More for the menu's groups, a page at a time. A press
+ * picks one. Then a trigger or a pinch aimed at the room (not at the card) places it, filed under its group, as often as
+ * it is pressed. Change goes back to the grid.
  */
 import type { Pose } from './provider.ts'
 import type { ChatAction, ConversationPage } from './xr-conversation-types.ts'
 import { rotateVector } from './xr-camera-model.ts'
 import { MIN_SYNC_DISTANCE_M } from '../shared/room-sync.ts'
+import { LABEL_CHOICES, OTHER_LABEL, TAG_MENU } from '../shared/thing-categories.ts'
 import { thingTitle, WALK_COPY } from '../ui/fp/walk-copy.ts'
 
 /** The card's size in metres: readable at arm's length without filling the view. */
@@ -50,7 +51,8 @@ export type PanelAction =
   | 'tag-sync'
   | 'tag-prev'
   | 'tag-next'
-  | 'tag-open'
+  | 'tag-more'
+  | `pick-${number}`
   | 'tag-back'
   | 'tag-done'
 
@@ -82,17 +84,18 @@ export interface PanelScene {
 }
 
 /**
- * Tag mode: the menu group named (and where it is in the menu), the label a press places (null while a group is being
- * chosen), and what the pointer ray is on now (its tag, or null when it is on nothing).
+ * Tag mode: which grid is up while a thing is being chosen, the label a press places (null until one is) and its menu
+ * group, and what the pointer ray is on now (its tag, or null when it is on nothing).
  */
 export interface PanelTag {
   /** Set while a sync point is being placed: its first spot, then its direction. */
   sync?: 'origin' | 'heading'
   floorAim?: { ready: boolean; distanceCm: number }
+  /** The things that have a name, or the menu's groups for one that has none. */
+  grid: 'things' | 'groups'
+  /** The page of the groups, from 0. */
+  page: number
   group: string
-  /** 1-based, of `groups`. */
-  groupNumber: number
-  groups: number
   label: string | null
   aim: string | null
 }
@@ -163,6 +166,25 @@ const BUTTON_H = 120
 const ROW_BUTTON_H = 100
 const ROW_GAP = 16
 
+/** The things the first grid offers, in the order the headset editor's Rename has them. */
+export const NAMED_THINGS: readonly string[] = LABEL_CHOICES.filter((label) => label !== OTHER_LABEL)
+export const GROUPS_PER_PAGE = 8
+export const GROUP_PAGES = Math.ceil(TAG_MENU.length / GROUPS_PER_PAGE)
+
+/** What is being placed, in words: the thing's name, or its group's when it has none. */
+export function pickName(label: string, group: number): string {
+  return label === OTHER_LABEL ? TAG_MENU[group]!.category ?? 'Something else' : thingTitle(label)
+}
+
+/** Keys in `columns` equal columns from `y` down, a partly filled row keeping their width. */
+function grid(y: number, h: number, gap: number, columns: number, keys: Array<Pick<PanelButton, 'action' | 'label'>>): PanelButton[] {
+  const across = 16
+  const w = (PANEL_PX.width - 2 * MARGIN - (columns - 1) * across) / columns
+  return keys.map((key, i) => ({
+    ...key, x: MARGIN + (i % columns) * (w + across), y: y + Math.floor(i / columns) * (h + gap), w, h,
+  }))
+}
+
 /** A row of buttons across the card at `y`, each as wide as the row allows. */
 function row(y: number, h: number, buttons: Array<Pick<PanelButton, 'action' | 'label' | 'enabled' | 'find'>>): PanelButton[] {
   if (!buttons.length) return []
@@ -206,18 +228,31 @@ export function panelButtons(state: PanelState): PanelButton[] {
   const bottom = PANEL_PX.height - MARGIN - ROW_BUTTON_H
   const top = bottom - ROW_GAP - ROW_BUTTON_H
   if (state.mode === 'tag') {
-    const choosing = state.tag?.label == null
     if (state.tag?.sync === 'origin' || state.tag?.sync === 'heading') {
       return row(bottom, ROW_BUTTON_H, [{ action: 'tag-back', label: 'Cancel sync' }, finish])
     }
+    if (state.tag && state.tag.label !== null) {
+      return row(bottom, ROW_BUTTON_H, [{ action: 'tag-back', label: 'Change' }, { action: 'tag-done', label: 'Done' }, finish])
+    }
+    if (state.tag?.grid === 'groups') {
+      const from = state.tag.page * GROUPS_PER_PAGE
+      return [
+        { action: 'tag-back', label: 'Back', x: 664, y: 24, w: 176, h: 76 },
+        ...grid(116, 74, 10, 2, TAG_MENU.slice(from, from + GROUPS_PER_PAGE)
+          .map((_, i) => ({ action: `pick-${from + i}` as const, label: pickName(OTHER_LABEL, from + i) }))),
+        ...row(bottom, ROW_BUTTON_H, [
+          { action: 'tag-prev', label: 'Previous', enabled: state.tag.page > 0 },
+          { action: 'tag-next', label: 'Next', enabled: state.tag.page + 1 < GROUP_PAGES },
+          finish,
+        ]),
+      ]
+    }
     return [
-      ...row(top, ROW_BUTTON_H, [
-        { action: 'tag-prev', label: 'Previous' },
-        { action: 'tag-next', label: 'Next' },
-        choosing ? { action: 'tag-open', label: 'Open' } : { action: 'tag-back', label: 'Groups' },
+      ...grid(116, 96, 14, 4, [
+        ...NAMED_THINGS.map((label, i) => ({ action: `pick-${i}` as const, label: thingTitle(label) })),
+        { action: 'tag-more', label: 'More' },
       ]),
-      ...row(bottom, ROW_BUTTON_H, [
-        { action: 'tag-done', label: 'Done' }, finish]),
+      ...row(bottom, ROW_BUTTON_H, [{ action: 'tag-done', label: 'Done' }, finish]),
     ]
   }
   // When the scanner has mounted the camera HUD, give the wearer the same control
@@ -326,12 +361,12 @@ export function roomLine(state: Pick<PanelState, 'roomPlanes' | 'scene'>): strin
   return state.scene?.roomSetup === 'started' ? 'Room setup started' : ''
 }
 
-/** The lines of text above the buttons. In tag mode the first is the title and the second the name being chosen. */
+/** The lines of text above the buttons. In tag mode the first is the title and the second the thing being placed. */
 export function panelLines(state: PanelState): string[] {
   if (state.mode === 'consent') return state.consent
   const note = state.note ? [state.note] : []
   if (state.mode === 'tag') {
-    const tag = state.tag ?? { group: '', groupNumber: 0, groups: 0, label: null, aim: null }
+    const tag: PanelTag = state.tag ?? { grid: 'things', page: 0, group: '', label: null, aim: null }
     if (tag.sync === 'origin' || tag.sync === 'heading') {
       const min = Math.round(MIN_SYNC_DISTANCE_M * 100)
       const origin = tag.sync === 'origin'
@@ -348,16 +383,11 @@ export function panelLines(state: PanelState): string[] {
       ]
     }
     if (tag.label === null) {
-      return [
-        WALK_COPY.addThing,
-        tag.group,
-        `${tag.groupNumber} of ${tag.groups}`,
-        ...note,
-      ]
+      return [WALK_COPY.addThing, ...(note.length ? note : tag.grid === 'groups' ? [`${tag.page + 1} of ${GROUP_PAGES}`] : [])]
     }
     return [
       WALK_COPY.addThing,
-      thingTitle(tag.label),
+      tag.label === OTHER_LABEL ? tag.group : thingTitle(tag.label),
       tag.aim ? `Aiming at: ${tag.aim}` : 'Aim at the floor, a wall or a piece of furniture',
       'Pinch or pull the trigger to place it there',
       ...note,

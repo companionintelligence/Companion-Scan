@@ -18,13 +18,11 @@
  *  - counts its planes, meshes and objects, and says whether the camera is recording;
  *  - offers Set up room while the runtime can run its room setup, and calls `startRoomSetup()` on the press (the only
  *    way it is ever started: never on its own);
- *  - offers Add a thing, on the one tag menu (TAG_MENU, src/shared/thing-categories.ts; wave 27 ticket 0004): the card names
- *    a group, which Previous, Next and a thumbstick flick step through, and Open or a trigger aimed off the card opens
- *    it; then it names a label of that group, which the same controls step through. A dot shows where the pointer ray
- *    meets the room, and a trigger or a pinch aimed at the room places that label there, filed under the group's
- *    category. The panel only says so (`dispatchAddManualTag`, src/shared/scan-events.ts); src/main.ts adds the tag to
- *    the scan, as it adds one the page's own Add a thing places. (Stepping groups with the stick and opening one with the
- *    trigger is the ticket's proposal, open until a headset run confirms it.)
+ *  - offers Add a thing, on the one tag menu (TAG_MENU, src/shared/thing-categories.ts; wave 27 ticket 0004): a grid
+ *    of the things that have a name, and More for the menu's groups. One press picks what to place. A dot shows where the
+ *    pointer ray meets the room, and a trigger or a pinch aimed at the room places it there, filed under its group's
+ *    category. A thumbstick flick turns the groups' pages, or swaps what is being placed for the next one. The panel only says so (`dispatchAddManualTag`, src/shared/scan-events.ts); src/main.ts adds the tag to
+ *    the scan, as it adds one the page's own Add a thing places.
  *
  * It shows when the session was granted no `dom-overlay`; `?xrpanel=on` or `?xrpanel=off` overrides that. Under `?mock=`
  * its state is on `window.__xrSessionPanel` for the Playwright spec (tests/mock-webxr-session-panel.spec.ts).
@@ -37,6 +35,9 @@ import { LUCIDE_STROKE, type LucideName } from '../ui/icons.ts'
 import {
   buttonAt,
   cameraLine,
+  GROUP_PAGES,
+  GROUPS_PER_PAGE,
+  NAMED_THINGS,
   PANEL_PX,
   PANEL_SIZE_M,
   panelButtons,
@@ -44,9 +45,10 @@ import {
   panelPlacement,
   panelPointToWorld,
   panelTextArea,
+  pickName,
   rayPanelHit,
 } from './xr-panel-layout.ts'
-import type { PanelAction, PanelButton, PanelCameraState, PanelPlacement, PanelScene, PanelState, PanelWalk } from './xr-panel-layout.ts'
+import type { PanelAction, PanelButton, PanelCameraState, PanelPlacement, PanelScene, PanelState, PanelTag, PanelWalk } from './xr-panel-layout.ts'
 import type { SceneCapability, SceneMeshGeometry } from './provider.ts'
 import type { SceneGraphSummary } from '../world/types.ts'
 import { rotateVector } from './xr-camera-model.ts'
@@ -56,11 +58,11 @@ import { conversation, type ChatAction } from './xr-conversation.ts'
 import { pinches } from './walk-focus.ts'
 import { castSceneRay, type SceneRayHit } from '../spatial/scene-raycast.ts'
 import { dispatchAddManualTag, type AddManualTagDetail } from '../shared/scan-events.ts'
-import { TAG_MENU } from '../shared/thing-categories.ts'
+import { OTHER_LABEL, TAG_MENU } from '../shared/thing-categories.ts'
 import { parseDebugFlags } from '../shared/debug-flags.ts'
 import { XR_CARD_KEY } from '../shared/xr-card.ts'
 import { thingTitle } from '../ui/fp/walk-copy.ts'
-import { cycleLabel, stepTagGroup, thumbstickStep, type StickLatch } from '../viewer/xr-world-model.ts'
+import { cycleLabel, stepTagGroup, tagGroupIndexOf, thumbstickStep, type StickLatch } from '../viewer/xr-world-model.ts'
 
 /** Whether a session gets the panel: no `dom-overlay`, unless the address says otherwise. */
 export function shouldShowSessionPanel(session: Pick<XRSession, 'domOverlayState'>, search: string): boolean {
@@ -178,8 +180,8 @@ export class XrSessionPanel {
   private readonly removeListeners: Array<() => void> = []
   private readonly testHook: boolean
   /**
-   * Add a thing: on, the TAG_MENU group it is on, the label it places (null while a group is being chosen), the input that
-   * last aimed, and where its ray meets the room. The group and label are kept between one Add a thing and the next.
+   * Add a thing: on, the grid it is on, the label it places (null until one is picked) and that label's TAG_MENU group,
+   * the input that last aimed, and where its ray meets the room.
    */
   private walkPage: PanelWalk['page'] = 'walk'
   private chat: ReturnType<typeof conversation>
@@ -202,6 +204,8 @@ export class XrSessionPanel {
   get finishing(): boolean { return this.leaving }
   private tagGroup = 0
   private tagLabel: string | null = null
+  private tagGrid: PanelTag['grid'] = 'things'
+  private groupPage = 0
   private aimSource: XRInputSource | null = null
   private aim: SceneRayHit | null = null
   private lastAimMs = -Infinity
@@ -479,9 +483,9 @@ export class XrSessionPanel {
         ? {
           tag: {
             ...(this.syncing ? { sync: this.origin ? 'heading' as const : 'origin' as const } : {}),
-            group: TAG_MENU[this.tagGroup]!.name,
-            groupNumber: this.tagGroup + 1,
-            groups: TAG_MENU.length,
+            grid: this.tagGrid,
+            page: this.groupPage,
+            group: pickName(OTHER_LABEL, this.tagGroup),
             label: this.tagLabel,
             aim: this.aim ? this.aimWords(this.aim) : null,
           },
@@ -644,7 +648,7 @@ export class XrSessionPanel {
     return pointers.find((s) => s.handedness === 'right') ?? pointers[0] ?? null
   }
 
-  /** A thumbstick flick up or down steps the group, or the open group's label, once per push (the headset editor's rule). */
+  /** A thumbstick flick up or down is one step, once per push (the headset editor's rule). */
   private readSticks(): void {
     for (const source of this.session.inputSources) {
       const axes = source.gamepad?.axes
@@ -655,15 +659,17 @@ export class XrSessionPanel {
     }
   }
 
-  /** One step along the menu: to the next group while a group is being chosen, else to the open group's next label. */
+  /** One step: a page of the groups while choosing there, else what is being placed becomes the next of its grid. */
   private stepTag(step: number): void {
-    if (this.tagLabel === null) this.tagGroup = stepTagGroup(this.tagGroup, step)
-    else this.tagLabel = cycleLabel(this.tagLabel, step, TAG_MENU[this.tagGroup]!.labels)
+    if (this.tagLabel === null) {
+      if (this.tagGrid === 'groups') this.groupPage = Math.min(GROUP_PAGES - 1, Math.max(0, this.groupPage + step))
+    } else if (this.tagLabel === OTHER_LABEL) this.tagGroup = stepTagGroup(this.tagGroup, step)
+    else this.pickThing(cycleLabel(this.tagLabel, step, NAMED_THINGS))
   }
 
-  /** Opens the group named: the card names its first label, which a trigger at the room places. */
-  private openTagGroup(): void {
-    this.tagLabel = TAG_MENU[this.tagGroup]!.labels[0]!
+  private pickThing(label: string): void {
+    this.tagLabel = label
+    this.tagGroup = tagGroupIndexOf(label)
   }
 
   /** A trigger or a pinch: press the page control under the ray, or in tag mode place the tag where the ray meets the room. */
@@ -688,7 +694,7 @@ export class XrSessionPanel {
       const shown = buttonAt(onCard.x, onCard.y, this.drawnButtons)
       if (shown?.action !== action || shown.enabled === false || shown.find !== onCard.button.find ||
         shown.revision !== onCard.button.revision ||
-        (action === 'guide' && shown.label !== label)) return
+        ((action === 'guide' || action.startsWith('pick-')) && shown.label !== label)) return
       this.press(action, event.inputSource)
       return
     }
@@ -736,12 +742,7 @@ export class XrSessionPanel {
       this.say('Sync point placed')
       return
     }
-    // While a group is being chosen, a trigger off the card opens it; once one is open, it places the label.
-    if (this.tagLabel === null) {
-      this.openTagGroup()
-      this.state = this.readState()
-      return
-    }
+    if (this.tagLabel === null) return this.say('Choose a thing first')
     this.placeTag(ray.origin, ray.direction, event.inputSource)
   }
 
@@ -841,6 +842,9 @@ export class XrSessionPanel {
     } else if (action === 'room-setup') this.startRoomSetup()
     else if (action === 'add-tag') {
       this.tagging = true
+      this.tagLabel = null
+      this.note = null
+      this.tagGrid = 'things'
       this.aimSource = source
     } else if (action === 'tag-sync') {
       this.note = null
@@ -850,9 +854,26 @@ export class XrSessionPanel {
       this.lastAimMs = -Infinity
     } else if (action === 'tag-prev') this.stepTag(-1)
     else if (action === 'tag-next') this.stepTag(1)
-    else if (action === 'tag-open') this.openTagGroup()
-    else if (action === 'tag-back') {
+    else if (action === 'tag-more') {
+      this.tagGrid = 'groups'
+      this.groupPage = 0
+      this.note = null
+    } else if (action.startsWith('pick-')) {
+      const i = Number(action.slice(5))
+      this.note = null
+      if (this.tagGrid === 'things') this.pickThing(NAMED_THINGS[i]!)
+      else {
+        this.tagLabel = OTHER_LABEL
+        this.tagGroup = i
+      }
+    } else if (action === 'tag-back') {
       if (this.syncing) this.tagging = false
+      // From the groups to the named things; from placing, to the grid it was picked on.
+      else if (this.tagLabel === null) this.tagGrid = 'things'
+      else {
+        this.tagGrid = this.tagLabel === OTHER_LABEL ? 'groups' : 'things'
+        this.groupPage = Math.floor(this.tagGroup / GROUPS_PER_PAGE)
+      }
       this.syncing = false
       this.note = null
       this.origin = this.floorAim = null
@@ -899,7 +920,7 @@ export class XrSessionPanel {
     this.tagsPlaced.push(detail)
     dispatchAddManualTag(detail)
     console.log(`[webxr] panel: tag "${detail.label}" placed on ${hit.kind} ${hit.targetId}`)
-    this.say(`Placed: ${detail.label}`)
+    this.say(`Placed: ${pickName(label, this.tagGroup)}`)
   }
 
   private say(text: string): void {
@@ -952,12 +973,22 @@ export class XrSessionPanel {
       ctx.fillText(lines[3]!, 64, 322, W - 128)
     } else if (this.state.mode === 'tag') {
       ctx.fillText(lines[0]!, 40, 40)
-      ctx.font = '700 52px Manrope, system-ui, sans-serif'
-      ctx.fillStyle = '#ffffff'
-      ctx.fillText(lines[1]!, 40, 112, W - 80)
-      ctx.font = '500 30px Manrope, system-ui, sans-serif'
-      ctx.fillStyle = '#c5d7dc'
-      lines.slice(2).forEach((line, i) => ctx.fillText(line, 40, 196 + i * 42, W - 80))
+      if (this.state.tag?.label == null) {
+        // Over a grid: which page, or what the panel has to say, beside the title.
+        ctx.font = '500 28px Manrope, system-ui, sans-serif'
+        ctx.fillStyle = this.state.note ? '#ffcb79' : '#c5d7dc'
+        if (lines[1]) ctx.fillText(lines[1], 320, 50, 320)
+      } else {
+        ctx.font = '700 52px Manrope, system-ui, sans-serif'
+        ctx.fillStyle = '#ffffff'
+        ctx.fillText(lines[1]!, 40, 112, W - 80)
+        ctx.font = '500 30px Manrope, system-ui, sans-serif'
+        ctx.fillStyle = '#c5d7dc'
+        lines.slice(2).forEach((line, i) => {
+          if (line === this.state.note) ctx.fillStyle = line.startsWith('Placed: ') ? '#65f2c5' : '#ffcb79'
+          ctx.fillText(line, 40, 196 + i * 42 + (line === this.state.note ? 16 : 0), W - 80)
+        })
+      }
     } else {
       const titled = this.state.mode === 'consent'
       ctx.fillText(titled ? lines[0] ?? '' : 'Companion Scan', 40, 32)
@@ -995,7 +1026,12 @@ export class XrSessionPanel {
         while (chars.length && ctx.measureText(chars.join('') + suffix).width > button.w - 20) chars.pop()
         label = chars.join('') + suffix
       }
-      paintKeyLabel(ctx, button, label)
+      if (button.action.startsWith('pick-') && this.state.tag?.grid === 'groups') {
+        // One size for every group, and a second line for a long one ("Kitchenware and Cooking Equipment").
+        ctx.font = '600 28px Manrope, system-ui, sans-serif'
+        const rows = wrap(ctx, label, button.w - 24).slice(0, 2)
+        rows.forEach((words, i) => ctx.fillText(words, button.x + button.w / 2, button.y + button.h / 2 + (i - (rows.length - 1) / 2) * 30, button.w - 24))
+      } else paintKeyLabel(ctx, button, label)
       ctx.textAlign = 'start'
       ctx.textBaseline = 'top'
     }
@@ -1024,7 +1060,7 @@ export class XrSessionPanel {
 // Reuse the phone's Lucide shapes. Convert only these static path/circle
 // glyphs once, never process user labels or load image data into the panel.
 const KEY_ICONS: Partial<Record<PanelAction, LucideName>> = {
-  more: 'ellipsis', back: 'chevron-left', things: 'box', ask: 'message-circle-question',
+  more: 'ellipsis', 'tag-more': 'ellipsis', back: 'chevron-left', things: 'box', ask: 'message-circle-question',
   'tag-sync': 'map-pin', 'finish-scan': 'check', capture: 'camera', 'chat-send': 'send',
 }
 const glyphs = new Map<LucideName, Path2D>()
@@ -1047,7 +1083,7 @@ function keyGlyph(doc: Document, name: LucideName): Path2D {
 
 function paintKeyLabel(ctx: CanvasRenderingContext2D, button: PanelButton, label: string): void {
   const x = button.x + button.w / 2, y = button.y + button.h / 2
-  const name = KEY_ICONS[button.action]
+  const name = KEY_ICONS[button.label === 'Back' ? 'back' : button.action]
   const size = 36, space = size + 10
   // Keep labels at their existing size. In tighter rows, drop just the icon.
   const width = name && ctx.measureText(label).width

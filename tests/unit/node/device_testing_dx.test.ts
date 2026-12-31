@@ -762,17 +762,15 @@ test('Checklist F quotes the entry page and the panel as they are', () => {
   const labels = panelButtons(room).map((b) => b.label)
   for (const label of ['Set up room', 'Export', 'Add a thing', 'Capture']) assert.ok(labels.includes(label) && body.includes(`**${label}**`), label)
   const furniture = TAG_MENU[0]!
-  const choosing: PanelState = { ...room, mode: 'tag', tag: { group: furniture.name, groupNumber: 1, groups: TAG_MENU.length, label: null, aim: null } }
-  assert.ok(panelLines(choosing).includes('Furniture') && body.includes('the card reads `Furniture`'), 'step 8 starts on the menu\'s first group')
-  assert.deepEqual(panelButtons(choosing).map((b) => b.label), ['Previous', 'Next', 'Open', 'Done', 'Finish & exit'])
-  const tagging: PanelState = { ...room, mode: 'tag', tag: { group: furniture.name, groupNumber: 1, groups: TAG_MENU.length, label: furniture.labels[1]!, aim: 'floor' }, note: 'Placed: table' }
-  assert.deepEqual(panelButtons(tagging).map((b) => b.label), ['Previous', 'Next', 'Groups', 'Done', 'Finish & exit'])
-  for (const button of ['Next', 'Previous', 'Open', 'Groups', 'Done', 'Finish & exit']) assert.ok(body.includes(`**${button}**`), button)
-  assert.equal(furniture.labels[1], 'table', 'one Next from the first label of Furniture is the label step 8 places')
+  const choosing: PanelState = { ...room, mode: 'tag', tag: { grid: 'things', page: 0, group: furniture.name, label: null, aim: null } }
+  for (const label of ['Table', 'More', 'Done', 'Finish & exit']) assert.ok(panelButtons(choosing).some((b) => b.label === label) && body.includes(`**${label}**`), label)
+  const tagging: PanelState = { ...room, mode: 'tag', tag: { grid: 'things', page: 0, group: furniture.name, label: 'table', aim: 'floor' }, note: 'Placed: Table' }
+  assert.deepEqual(panelButtons(tagging).map((b) => b.label), ['Change', 'Done', 'Finish & exit'])
+  assert.ok(body.includes('**Change**'))
   assert.ok(panelLines(tagging).includes('Table') && body.includes('the card reads `Table`'))
   assert.ok(panelLines(tagging).includes('Aiming at: floor') && body.includes('`Aiming at: floor`'))
-  assert.ok(panelLines(tagging).includes('Placed: table') && body.includes('`Placed: table`'))
-  assert.ok(read('src/ar/xr-session-panel.ts').includes('this.say(`Placed: ${detail.label}`)'))
+  assert.ok(panelLines(tagging).includes('Placed: Table') && body.includes('`Placed: Table`'))
+  assert.ok(read('src/ar/xr-session-panel.ts').includes('this.say(`Placed: ${pickName(label, this.tagGroup)}`)'))
   assert.ok(body.includes(`\`${cameraLine('live')}\` in red`) && body.includes(`\`${cameraLine('off')}\``))
   assert.ok(sceneLine(room.scene!).startsWith('Room: ') && body.includes('**More** on the panel counts planes, meshes and objects on its Room line (shown under `?debug=`)'))
 })
