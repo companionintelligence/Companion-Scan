@@ -112,6 +112,7 @@ COPY scripts/_torch_device.py ./scripts/_torch_device.py
 COPY scripts/pascal/package.json scripts/pascal/package-lock.json scripts/pascal/convert.mjs ./scripts/pascal/
 COPY scripts/requirements-yolo-onnx.txt scripts/yolo_masks.py scripts/scan_tag_models.py scripts/mask_geometry.py scripts/room_crosscheck.py scripts/room_furniture.py scripts/room_art.py scripts/indoor_sampling.py scripts/fuse_masks.py scripts/floor_plan_ifc.py scripts/requirements-scan-tags.txt ./scripts/
 COPY scripts/requirements-mask-engines.txt ./scripts/
+COPY scripts/setup-libreyolo26.mjs scripts/libreyolo26_export.py scripts/requirements-libreyolo26.txt ./scripts/
 COPY scripts/grounded_sam2_worker.py scripts/grounding_dino_server.py scripts/mask_recovery.py ./scripts/
 COPY scripts/inat_species.py scripts/inat-field-v1.json ./scripts/
 COPY scripts/megadetector.py scripts/object_mesh.py scripts/generate_object_mesh.py ./scripts/

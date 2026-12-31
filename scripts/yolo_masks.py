@@ -4,13 +4,23 @@ import ast
 import hashlib
 import io
 import json
+from functools import partial
 from pathlib import Path
 import re
 import sys
 import tempfile
 
-ENGINES = ("yolo26-seg", "yolo11-seg", "yolov8-seg")
+LIBREYOLO26 = "libreyolo26-seg"
+ENGINES = (LIBREYOLO26, "yolo26-seg", "yolo11-seg", "yolov8-seg")
+# LibreYOLO26 also predicts how good each mask is. The weights are its own, per model size: postprocess/libreyolo26.py
+# in LibreYOLO 1.10.0. The final score is class_score ** (1 - w) * quality ** w.
+LIBREYOLO26_QUALITY = {"n": .65, "s": .65, "m": .75, "l": .65, "xl": .65}
+LIBREYOLO26_OUTPUTS = ("boxes", "scores", "mask_coefficients", "prototypes", "quality")
 ROOT = Path(__file__).resolve().parents[1] / ".runtime/scan-tags/weights"
+
+
+class LabelError(ValueError):
+    """The graph and the class list do not go together. The operator can fix it."""
 
 
 def vocabulary(names):
@@ -32,7 +42,11 @@ def embedded_labels(model):
     if len(raw) > 131072:
         raise ValueError("Oversized class metadata")
     data = ast.literal_eval(raw)
-    return vocabulary([data[i] for i in range(len(data))] if isinstance(data, dict) else data)
+    if isinstance(data, dict):
+        # LibreYOLO writes the class ids as text.
+        data = {int(i): name for i, name in data.items()}
+        data = [data[i] for i in range(len(data))]
+    return vocabulary(data)
 
 
 def labels_hash(names):
@@ -48,7 +62,7 @@ def checkpoint(path, digest):
     return raw
 
 
-def session_for(raw, device):
+def session_for(raw, device, engine=None):
     import onnxruntime as ort
 
     providers = ["CPUExecutionProvider"]
@@ -67,13 +81,21 @@ def session_for(raw, device):
     session.disable_fallback()
     inputs = session.get_inputs()
     outputs = session.get_outputs()
-    if len(inputs) != 1 or len(outputs) != 2 or any(o.type != "tensor(float)" for o in inputs + outputs):
-        raise ValueError("Expected a single FP32 image input and two FP32 segmentation outputs")
+    meta = session.get_modelmeta().custom_metadata_map
+    if engine == LIBREYOLO26:
+        if meta.get("model_family") != "libreyolo26" or meta.get("size") not in LIBREYOLO26_QUALITY:
+            raise ValueError("Expected a graph LibreYOLO exported from LibreYOLO26")
+        if tuple(o.name for o in outputs) != LIBREYOLO26_OUTPUTS:
+            raise ValueError("Expected the five LibreYOLO26 segmentation outputs")
+    elif len(outputs) != 2:
+        raise ValueError("Expected two FP32 segmentation outputs")
+    if len(inputs) != 1 or any(o.type != "tensor(float)" for o in inputs + outputs):
+        raise ValueError("Expected a single FP32 image input and FP32 segmentation outputs")
     shape = inputs[0].shape
     if (len(shape) != 4 or (isinstance(shape[0], int) and shape[0] != 1) or shape[1] != 3 or
             not all(isinstance(v, int) and 32 <= v <= 1536 for v in shape[2:])):
         raise ValueError("Expected a single image with fixed NCHW spatial dimensions")
-    if session.get_modelmeta().custom_metadata_map.get("task", "segment") != "segment":
+    if meta.get("task", "segment") != "segment":
         raise ValueError("Expected an instance segmentation graph")
     return session
 
@@ -134,6 +156,50 @@ def decode(outputs, categories, accepted, threshold, limit):
             break
 
 
+def decode_libreyolo26(outputs, categories, accepted, threshold, limit, weight):
+    """Same rows as decode(). Repeats go by class score first, then the mask quality counts too, as LibreYOLO does it."""
+    import numpy as np
+
+    boxes, scores, coefficients, prototypes, quality = outputs
+    n, nc = len(boxes[0]) if boxes.ndim == 3 else 0, len(categories)
+    if (n == 0 or boxes.shape != (1, n, 4) or scores.shape != (1, n, nc) or quality.shape != (1, n, 1) or
+            prototypes.ndim != 4 or prototypes.shape[0] != 1 or not 1 <= prototypes.shape[1] <= 256 or
+            not all(0 < v <= 1024 for v in prototypes.shape[2:]) or
+            coefficients.shape != (1, n, prototypes.shape[1]) or
+            not all(np.isfinite(x).all() for x in outputs)):
+        raise ValueError("Invalid LibreYOLO26 segmentation tensors or class count")
+    if any(np.any((x < 0) | (x > 1)) for x in (scores, quality)):
+        raise ValueError("Expected probabilities")
+    boxes, scores, quality, proto = boxes[0], scores[0], quality[0, :, 0], prototypes[0]
+    cells, classes = np.nonzero(scores > threshold)
+    wanted = np.isin(classes, list(accepted)) & (boxes[cells, 2:] > boxes[cells, :2]).all(axis=1)
+    cells, classes = cells[wanted], classes[wanted]
+    left = np.argsort(-scores[cells, classes], kind="stable")
+    kept = []
+    area = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
+    while len(left):
+        i, left = left[0], left[1:]
+        kept.append(i)
+        a, b = boxes[cells[i]], boxes[cells[left]]
+        sides = np.minimum(a[2:], b[:, 2:]) - np.maximum(a[:2], b[:, :2])
+        common = sides.clip(min=0).prod(axis=1)
+        repeat = common > .45 * (area[cells[i]] + area[cells[left]] - common)
+        left = left[~(repeat & (classes[left] == classes[i]))]
+    cells, classes = cells[kept], classes[kept]
+    final = scores[cells, classes].clip(min=1e-7) ** (1 - weight) * quality[cells].clip(min=1e-7) ** weight
+    for i in np.argsort(-final, kind="stable")[:limit]:
+        if final[i] <= threshold:
+            break
+        yield (categories[int(classes[i])], float(final[i]), tuple(boxes[cells[i]].tolist()),
+               coefficients[0, cells[i]] @ proto.reshape(len(proto), -1), proto.shape[1:])
+
+
+def decoder(session, engine):
+    if engine != LIBREYOLO26:
+        return decode
+    return partial(decode_libreyolo26, weight=LIBREYOLO26_QUALITY[session.get_modelmeta().custom_metadata_map["size"]])
+
+
 def check_conflicts(instances, packed):
     """Hold both names on nearly identical silhouettes. Keep smaller nested parts."""
     import numpy as np
@@ -151,7 +217,7 @@ def check_conflicts(instances, packed):
                         item["review"].append("conflicting-label")
 
 
-def segmenter(session, names, labels, threshold, encode, limit):
+def segmenter(session, names, labels, threshold, encode, limit, engine=None):
     import numpy as np
     from PIL import Image
 
@@ -160,6 +226,7 @@ def segmenter(session, names, labels, threshold, encode, limit):
     accepted = {i for i, name in enumerate(names) if not labels or name in labels}
     inp = session.get_inputs()[0]
     h, w = inp.shape[2:]
+    rows = decoder(session, engine)
 
     def run(raw):
         with Image.open(io.BytesIO(raw)) as src:
@@ -174,7 +241,7 @@ def segmenter(session, names, labels, threshold, encode, limit):
         pixels = np.asarray(rgb, dtype=np.float32).transpose(2, 0, 1)[None] / 255
         outputs = session.run(None, {inp.name: pixels})
         instances, packed = [], []
-        for name, score, box, logits, shape in decode(outputs, names, accepted, threshold, limit):
+        for name, score, box, logits, shape in rows(outputs, names, accepted, threshold, limit):
             left, top, right, bottom = box
             image = Image.fromarray(logits.reshape(shape)).resize((w, h), Image.Resampling.BILINEAR)
             values = np.asarray(image)[dy:dy+sh, dx:dx+sw]
@@ -205,20 +272,37 @@ def load(engine, device, labels, threshold, encode, limit):
         if labels_hash(names) != info.get("labelsSha256"):
             raise ValueError("Class vocabulary SHA-256 mismatch")
         graph = checkpoint(folder / "model.onnx", info["sha256"])
-        session = session_for(graph, device)
+        session = session_for(graph, device, engine)
         embedded = embedded_labels(session)
         if embedded and names != embedded:
             raise ValueError("Class vocabulary disagrees with graph metadata")
     except (ModuleNotFoundError, FileNotFoundError):
         print("Stage the ONNX export and install ONNX Runtime", file=sys.stderr)
         raise SystemExit(78)
-    return (segmenter(session, names, labels, threshold, encode, limit),
+    return (segmenter(session, names, labels, threshold, encode, limit, engine),
             session.get_providers()[0], {engine: info["sha256"], engine + "/labels": info["labelsSha256"]})
+
+
+def manifest_for(engine, raw, supplied=None):
+    """Checks a graph with one dry run and describes it. `supplied` names the classes of a graph that does not."""
+    import numpy as np
+
+    model = session_for(raw, "cpu", engine)
+    names = embedded_labels(model)
+    if names and supplied is not None and vocabulary(supplied) != names:
+        raise LabelError("Supplied labels disagree with model metadata")
+    if not names:
+        if supplied is None:
+            raise LabelError("Graph has no class names. Supply --labels with a verified class list.")
+        names = vocabulary(supplied)
+    inp = model.get_inputs()[0]
+    outputs = model.run(None, {inp.name: np.zeros((1, *inp.shape[1:]), np.float32)})
+    list(decoder(model, engine)(outputs, names, set(), .3, 1))
+    return dict(engine=engine, labels=names, sha256=hashlib.sha256(raw).hexdigest(), labelsSha256=labels_hash(names))
 
 
 def stage():
     """Offline installer. Never load a pickle or take a model path from an HTTP job."""
-    import numpy as np
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=ENGINES)
     parser.add_argument("file", type=Path)
@@ -226,18 +310,10 @@ def stage():
     parser.add_argument("--labels", type=Path, help="Ordered JSON string array for graphs without names")
     args = parser.parse_args()
     raw = checkpoint(args.file, args.sha256)
-    model = session_for(raw, "cpu")
-    names = embedded_labels(model)
-    if names:
-        if args.labels and vocabulary(json.loads(args.labels.read_text())) != names:
-            parser.error("Supplied labels disagree with model metadata")
-    elif args.labels:
-        names = vocabulary(json.loads(args.labels.read_text()))
-    else:
-        parser.error("Graph has no class names. Supply --labels with a verified class list.")
-    inp = model.get_inputs()[0]
-    outputs = model.run(None, {inp.name: np.zeros((1, *inp.shape[1:]), np.float32)})
-    list(decode(outputs, names, set(), .3, 1))
+    try:
+        manifest = manifest_for(args.engine, raw, args.labels and json.loads(args.labels.read_text()))
+    except LabelError as error:
+        parser.error(str(error))
     ROOT.mkdir(parents=True, exist_ok=True)
     dest = ROOT / args.engine
     if dest.exists() or dest.is_symlink():
@@ -246,12 +322,12 @@ def stage():
         slot = Path(temp) / "staged"
         slot.mkdir()
         (slot / "model.onnx").write_bytes(raw)
-        info = json.dumps(dict(engine=args.engine, labels=names, sha256=args.sha256, labelsSha256=labels_hash(names)))
+        info = json.dumps(manifest)
         if len(info) > 131072:
             parser.error("Class manifest exceeds 128 KiB")
         (slot / "manifest.json").write_text(info)
         slot.rename(dest)
-    print(f"Staged {args.engine} with {len(names)} classes")
+    print(f"Staged {args.engine} with {len(manifest['labels'])} classes")
 
 
 if __name__ == "__main__":

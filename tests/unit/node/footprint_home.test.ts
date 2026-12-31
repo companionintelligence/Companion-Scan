@@ -796,7 +796,7 @@ function floors(onPlan: string[], alone: string[] = [], reading = false): HomeFl
   }
 }
 
-test('A07: the plan draws the lined-up rooms with their names and dots and each row has its footprint', () => {
+test('A07: the plan draws the lined-up rooms with their names and each row has its footprint', () => {
   const opened: string[] = []
   const { home, byId, shown } = drawHome({ openRoom: (r) => opened.push(r.id) })
   const plan = byId('home-plan')
@@ -824,7 +824,7 @@ test('A07: the plan draws the lined-up rooms with their names and dots and each 
   const svg = drawing().querySelector('svg')!
   assert.equal(svg.getAttribute('aria-label'), 'Plan of Home: living, kitchen and hall.')
   assert.equal(svg.querySelectorAll('.fp-seen').length, 36)
-  assert.equal(svg.querySelectorAll('.fp-dot').length, 3)
+  assert.equal(svg.querySelectorAll('.fp-dot').length, 0, 'the things are on the room\'s own page')
   assert.deepEqual(svg.querySelectorAll('.fp-room').map((name) => name.textContent), ['living', 'kitchen', 'hall'], 'rooms are named and things are not')
   // The bedroom isn't lined up: its footprint has the dashed edge, on its row and in the tray.
   assert.equal(thumbOf(rowOf('hall')).querySelectorAll('.fp-dash').length, 0)

@@ -378,6 +378,11 @@ export function srgbToLinear(c: number): number {
   return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
 }
 
+/** Its inverse, for a file that holds sRGB bytes. */
+export function linearToSrgb(c: number): number {
+  return c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055
+}
+
 function setLinearFallbackColour(doc: Document, prim: Primitive): void {
   const dc = prim.getAttribute(`${SPLAT_ATTRIBUTE_PREFIX}SH_DEGREE_0_COEF_0`)
   if (!dc) throw new Error(`the splat has no ${SPLAT_ATTRIBUTE_PREFIX}SH_DEGREE_0_COEF_0`)

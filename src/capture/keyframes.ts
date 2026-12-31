@@ -19,7 +19,7 @@
  * MOTION_BLUR_TRIES (or MOTION_BLUR_WAIT_MS) are used up, when the least
  * blurred of them goes, so a dim room or an unsteady hand never stops the
  * stream. If the user holds still, one more exposure can supply a sharper
- * view at the usual cadence. Keyframes are also closer together there (DENSE_KEYFRAME_CADENCE).
+ * view at the usual cadence.
  *
  * Mobile-budget guardrails:
  *   - bounded queue: capture is SKIPPED (not buffered) when uploads lag,
@@ -51,14 +51,15 @@ import { coverageDepth, type CoverageDepth } from './coverage-depth.ts'
 import { projectToFrame } from '../shared/frame-projection.ts'
 import type { RescanPatch } from './rescan-patches.ts'
 import { encodeKeyframeDepth, type EncodedKeyframeDepth } from './keyframe-depth.ts'
+import { newServerSessionId } from '../shared/session-id.ts'
 import { SIGN_IN_STATUSES } from '../page-upload-queue.ts'
 import { KEYFRAME_DEPTH_ENABLED } from './keyframe-depth-feature.ts'
 
 export interface KeyframeStreamerOptions {
   /** Use the same bounded dense cadence on the web during a close-up object walk. */
   objectWalk?: () => boolean
-  // These three and pollIntervalMs default to DENSE_KEYFRAME_CADENCE, not to the values below, where the runtime
-  // encodes its own keyframes (the native iOS app). One given here wins over both.
+  // These three and pollIntervalMs default to DENSE_KEYFRAME_CADENCE, not to the values below, until a session has
+  // DENSE_KEYFRAMES_PER_SESSION frames. One given here wins over both.
   /** Min time between keyframes (default 1200 ms) */
   minIntervalMs?: number
   /** Translation that triggers a keyframe (default 0.30 m) */
@@ -114,20 +115,33 @@ export interface StreamerStatus {
 
 /** Keeps what could not be sent, to send it later. ./held-frames.ts is the one there is. */
 export interface HeldFramePort {
-  holdFrame(frame: { sessionId: string, index: number, image: Blob, meta: Record<string, unknown>, depth?: EncodedKeyframeDepth, why?: 'sign-in' | 'offline', server?: string }): Promise<'held' | 'full' | 'failed'>
+  holdFrame(frame: { sessionId: string, index: number, image: Blob, meta: Record<string, unknown>, depth?: EncodedKeyframeDepth, why?: 'sign-in' | 'offline', server?: string, unopened?: boolean }): Promise<'held' | 'full' | 'failed'>
   holdFinalize(sessionId: string, body: object, server?: string): Promise<boolean>
   /**
    * Starts keeping a frame in this turn, for a page that is being left, and says whether it could. The frame is dealt with
    * as if kept in the ordinary way afterwards: released if the server has it.
    */
-  holdFrameNow?(frame: { sessionId: string, index: number, image: Blob, imageBytes?: ArrayBuffer, meta: Record<string, unknown>, depth?: EncodedKeyframeDepth & { bytes?: ArrayBuffer }, server?: string, at?: number }): boolean
+  holdFrameNow?(frame: { sessionId: string, index: number, image: Blob, imageBytes?: ArrayBuffer, meta: Record<string, unknown>, depth?: EncodedKeyframeDepth & { bytes?: ArrayBuffer }, server?: string, at?: number, unopened?: boolean }): boolean
   /** The finalize of a session, started in this turn as `holdFrameNow` starts a frame. */
   holdFinalizeNow?(sessionId: string, body: object, server?: string, at?: number): boolean
   /** Lets go of a kept frame the server has after all. */
   release(sessionId: string, index: number): Promise<void>
   /** The Scan server in use, for a session that is being opened on it. */
   serverNow?(): string
+  /**
+   * The id the server files a session under that began with no server (`unopened`), or undefined until `send` has opened it
+   * there. The same id, but for a server too old to be told one.
+   */
+  openedAs?(sessionId: string): string | undefined
   send(): Promise<void>
+}
+
+/** No Scan server answered: the phone is offline, or something else on the way did. */
+class NoServerError extends Error {
+  constructor(cause: unknown) {
+    super('No answer from the Scan server', { cause })
+    this.name = 'NoServerError'
+  }
 }
 
 /** The server would not open a capture session without a sign-in. */
@@ -146,23 +160,37 @@ export class SignInRequiredError extends Error {
 type StreamerState = 'idle' | 'starting' | 'active' | 'stopping'
 
 /**
- * The spacing and rate where the runtime encodes its own keyframes (the native iOS app), against 0.30 m, 20° and one
- * per 1.2 s elsewhere. A portrait ARKit frame is roughly 53° wide (computed, not measured here), so neighbours 10°
- * apart keep about 80% overlap (20°: about 60%), and 0.15 m of sideways motion keeps 85% at 1 m. Nothing on the server
- * runs per uploaded keyframe: the route writes the JPEG and its line. The detectors that take seconds a photo run on
- * captures (`/infer`), and the panoptic job reads at most 64 frames of a session.
+ * The spacing and rate of a walk, on every runtime, until a session has DENSE_KEYFRAMES_PER_SESSION frames: against 0.30 m,
+ * 20 degrees and one per 1.2 s after that. A portrait ARKit frame is roughly 53 degrees wide (computed, not measured here), so
+ * neighbours 10 degrees apart keep about 80% overlap (20: about 60%), and 0.15 m of sideways motion keeps 85% at 1 m. Nothing on
+ * the server runs per uploaded keyframe: the route writes the JPEG and its line. The detectors that take seconds a photo
+ * run on captures (`/infer`), and the panoptic job reads at most 64 frames of a session.
  */
 export const DENSE_KEYFRAME_CADENCE = { minDistanceM: 0.15, minRotationDeg: 10, minIntervalMs: 450, pollIntervalMs: 250 } as const
 
 /**
- * How many keyframes of a session are taken at the dense cadence; after them the standard spacing and rate apply again,
- * so a long walk does not run into the server's 2000 frames a session. The iOS app's 1440 x 1920 JPEG at quality 0.9
- * is about three times a 960 x 1280 one at 0.8 (160 to 360 kB for clean photos through ImageIO), so 300 are of the
- * order of 300 MB of the session's 2 GiB, and a link too slow for two a second skips frames (the 3-frame queue).
- * pose-refine matches about 4,000 pairs of 300 (server/register/pair_list.ts, at most 20,000). 300 is also the frame
- * cap of Splatelier's capture.
+ * How many keyframes of a session are taken at the dense cadence: the whole of an ordinary walk, which is 9 minutes of
+ * never standing still at the fastest rate. After them the standard spacing and rate apply, so that a long walk is thinned
+ * and not cut off at the server's 2000 frames a session: the 800 left last at least 16 more minutes. The iOS app's
+ * 1440 x 1920 JPEG at quality 0.9 is 160 to 360 kB for clean photos through ImageIO, so 2000 fit the session's 2 GiB. A
+ * link too slow for two a second skips frames (the 3-frame queue). A trainer thins what it cannot take for itself (SplatKit
+ * reads at most 600 of a session, evenly), and pose-refine's pairs grow with the frames, not with their square
+ * (server/register/pair_list.ts).
  */
-export const DENSE_KEYFRAMES_PER_SESSION = 300
+export const DENSE_KEYFRAMES_PER_SESSION = 1200
+
+/**
+ * The most a frame may take to read and encode, on average, for the dense cadence to go on where the page encodes it
+ * itself (a browser, or the Android app). A phone or headset slower than this would spend the walk encoding, so it keeps the
+ * standard cadence until it is faster again.
+ */
+export const DENSE_CAPTURE_MAX_MS = 200
+
+/**
+ * How many frames may wait on this device before those that are kept, not sent, go back to the standard spacing: half of
+ * what it keeps (MAX_HELD_FRAMES, ./held-frames.ts), so that a walk with no server is thinned before it is cut off.
+ */
+export const DENSE_KEYFRAMES_HELD = 300
 
 /**
  * The motion blur, pixels of a 1280 px JPEG, above which a keyframe waits for a sharper one (Splatelier drops over about
@@ -266,6 +294,8 @@ const DEFAULTS: Required<KeyframeStreamerOptions> = {
 }
 
 const OFFLINE_RETRY_MS = 10_000
+/** What a proxy in front of the server answers when the server does not. */
+const NOT_REACHED_STATUSES = [408, 429, 502, 503, 504]
 const UPLOAD_RETRIES = 3
 /** While the server wants a sign-in, how long frames are kept unsent before one is sent to ask again. */
 export const REFUSED_RETRY_MS = 30_000
@@ -289,7 +319,7 @@ export function keyframeUploadRetryable(status: number): boolean {
  * the same way (held-frames.ts, answerOf).
  */
 async function notTheServersAnswer(resp: Response): Promise<boolean> {
-  if ([408, 429, 502, 503, 504].includes(resp.status)) return true
+  if (NOT_REACHED_STATUSES.includes(resp.status)) return true
   if (resp.status !== 404) return false
   const body = await resp.clone().json().catch(() => null) as { error?: unknown } | null
   return body?.error !== 'Session not found'
@@ -365,6 +395,12 @@ export class KeyframeStreamer {
   private _waiting: Readonly<Record<string, number>> = {}
   /** The sessions this page has opened: what is kept of an earlier page's is not this scan's. */
   private _opened = new Set<string>()
+  /** Sessions that began with no server, named here: the store opens them there before it sends their frames. */
+  private _unopened = new Set<string>()
+  /** The store is to be asked to open the session, once the frame in hand is kept. */
+  private _openOwed = false
+  /** What reading and encoding a frame takes, in milliseconds, as a running average. */
+  private _captureMs = 0
   /** The Scan server the open session is on. */
   private _sessionServer: string | undefined
   /** Sessions with a frame kept for later, whose finalize is sent again after it. */
@@ -466,6 +502,7 @@ export class KeyframeStreamer {
         meta: kf.meta,
         server: kf.server,
         at: kf.keptAt,
+        ...(this._unopened.has(kf.sessionId) ? { unopened: true } : {}),
         ...(kf.depth ? { depth: { ...kf.depth, ...(kf.bytes?.depth ? { bytes: kf.bytes.depth } : {}) } } : {}),
       })) continue
       kf.keeping ??= Promise.resolve(true)
@@ -604,31 +641,45 @@ export class KeyframeStreamer {
     return next
   }
 
+  /** Asks the server for a session, under `id` where one is given, and answers the id it is under. */
+  private async _requestSession(id: string | null): Promise<string> {
+    let resp: Response
+    try {
+      // Known to be offline: the wait for an answer would be the start of the walk, with no photo of it.
+      if (id && globalThis.navigator?.onLine === false) throw new Error('offline')
+      resp = await fetch(apiUrl('/sessions'), {
+        method: 'POST',
+        // Not for the offline queue: a session opened later, by the queue, would be one nothing ever streamed into.
+        headers: { ...noQueueHeaders(), ...(id ? { 'Content-Type': 'application/json' } : {}) },
+        ...(id ? { body: JSON.stringify({ sessionId: id }) } : {}),
+        signal: AbortSignal.timeout(id ? 5_000 : 10_000),
+      })
+    } catch (error) {
+      throw new NoServerError(error)
+    }
+    if (SIGN_IN_STATUSES.includes(resp.status)) throw new SignInRequiredError(resp.status)
+    // Offline, a service worker may answer 202 for the server, which is ok and names no session.
+    if (isQueuedOffline(resp) || NOT_REACHED_STATUSES.includes(resp.status)) throw new NoServerError(resp.status)
+    if (!resp.ok) throw new Error(`POST /sessions → ${resp.status}`)
+    return (await resp.json() as { sessionId: string }).sessionId
+  }
+
   private async _openSession(): Promise<void> {
     if (this._state !== 'idle') return
     this._state = 'starting'
     let sessionId: string
     // The server the request below goes to: what is kept of this session is for it, whatever is set later.
     const server = this.held?.serverNow?.()
+    // Named here, where frames can be kept, so that a walk can begin with no server and be opened on it later under the same
+    // id. A server that did open it, and whose answer was lost, answers for the same session then.
+    const wanted = this.held?.openedAs && typeof globalThis.crypto?.randomUUID === 'function' ? newServerSessionId() : null
+    let unopened = false
     try {
-      const resp = await fetch(apiUrl('/sessions'), {
-        method: 'POST',
-        // Not for the offline queue: a session opened later, by the queue, would be one nothing ever streamed into.
-        headers: noQueueHeaders(),
-        signal: AbortSignal.timeout(10_000),
+      sessionId = await this._requestSession(wanted).catch((e: unknown) => {
+        if (!wanted || !(e instanceof NoServerError)) throw e
+        unopened = true
+        return wanted
       })
-      if (SIGN_IN_STATUSES.includes(resp.status)) throw new SignInRequiredError(resp.status)
-      if (!resp.ok) throw new Error(`POST /sessions → ${resp.status}`)
-      // Offline, the service worker queues this and answers 202 — which is ok,
-      // but carries no sessionId. Accepting it started a "session" whose every
-      // frame was encoded and then dropped by _pump's `if (!this._sessionId)`
-      // guard: battery burned, counter stuck at 0, no error anywhere. There is
-      // nothing to stream to until the server actually answers.
-      if (isQueuedOffline(resp)) {
-        throw new Error('Offline — keyframe streaming needs a live connection to the server')
-      }
-      const body = await resp.json() as { sessionId: string }
-      sessionId = body.sessionId
     } catch (e) {
       // Still before activation, so nothing has been opened and idle is the true state.
       this._state = 'idle'
@@ -645,6 +696,7 @@ export class KeyframeStreamer {
     this._sessionId = sessionId
     this._sessionServer = server
     this._opened.add(sessionId)
+    if (unopened) this._unopened.add(sessionId)
     this._index = 0
     this._sent = 0
     this._skipped = 0
@@ -660,11 +712,15 @@ export class KeyframeStreamer {
     // Clear the old handle before it is overwritten. Overwriting it alone left
     // its interval polling after stop().
     if (this._pollHandle !== null) clearInterval(this._pollHandle)
-    const pollMs = this._given.pollIntervalMs ??
-      (this.provider.captureKeyframe || this._opts.objectWalk() ? DENSE_KEYFRAME_CADENCE.pollIntervalMs : this._opts.pollIntervalMs)
+    const pollMs = this._given.pollIntervalMs ?? DENSE_KEYFRAME_CADENCE.pollIntervalMs
     this._pollHandle = setInterval(() => void this._tick(), pollMs)
     this._emit()
     this._callListener('onSessionId', () => this.onSessionId?.(sessionId))
+    if (unopened) {
+      this._unreachableUntil = Date.now() + OFFLINE_RETRY_MS
+      console.log(`[keyframes] no server: keeping the frames of ${sessionId} on this device`)
+      return
+    }
     console.log(`[keyframes] streaming to ${sessionId}`)
     // The server took a request, so it may take what was kept when it would not.
     void this.held?.send()
@@ -752,8 +808,10 @@ export class KeyframeStreamer {
 
   /** Sends a session's finalize, and says whether the server refused the sign-in, or answered at all. */
   private async _finalize(sessionId: string, body: FinalizeSessionPayload): Promise<{ refused: boolean, answered: boolean }> {
+    // Not on the server: kept with its frames, where there are any, and otherwise there is nothing to end.
+    if (this._unopened.has(sessionId) && this.held?.openedAs?.(sessionId) === undefined) return { refused: false, answered: false }
     try {
-      const resp = await fetch(apiUrl(`/sessions/${sessionId}/finalize`), {
+      const resp = await fetch(apiUrl(`${this._pathOf(sessionId)}/finalize`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -818,6 +876,7 @@ export class KeyframeStreamer {
     try {
       const requestedRun = this._opts.runId()
       const taken = await this._captureKeyframe(sessionId)
+      this._captureMs += (performance.now() - startedAt - this._captureMs) * 0.3
       // The session may have closed, or been replaced, while the frame was encoding. Or consent may have been withdrawn.
       if (this._capturing !== capture || this._sessionId !== sessionId || this._halted) return
       if (this._state !== 'active') {
@@ -864,11 +923,14 @@ export class KeyframeStreamer {
   }
 
   /**
-   * The spacing and rate in force: the dense cadence for a session's first DENSE_KEYFRAMES_PER_SESSION frames where
-   * the runtime encodes its own keyframes or the user chose an object walk, otherwise the standard one. An option the caller gave wins.
+   * The spacing and rate in force: the dense cadence for a session's first DENSE_KEYFRAMES_PER_SESSION frames, and the
+   * standard one after them, where this device cannot encode that fast, and once DENSE_KEYFRAMES_HELD wait on it. An
+   * option the caller gave wins.
    */
   private _cadence(): { minDistanceM: number; minRotationDeg: number; minIntervalMs: number } {
-    const dense = (this.provider.captureKeyframe !== undefined || this._opts.objectWalk()) && this._index < DENSE_KEYFRAMES_PER_SESSION
+    const dense = this._index < DENSE_KEYFRAMES_PER_SESSION &&
+      (this.provider.captureKeyframe !== undefined || this._opts.objectWalk() || this._captureMs <= DENSE_CAPTURE_MAX_MS) &&
+      (this._waitingFor() === undefined || this.waiting < DENSE_KEYFRAMES_HELD)
     const base = dense ? DENSE_KEYFRAME_CADENCE : this._opts
     return {
       minDistanceM: this._given.minDistanceM ?? base.minDistanceM,
@@ -1053,6 +1115,7 @@ export class KeyframeStreamer {
         // While the server wants a sign-in, or gives no answer, a frame is kept without being sent. One goes all the
         // same after a while, which is how the stream learns that it can send again.
         const wait = this.held === null ? undefined : this._waitingFor()
+        if (wait && this._unopened.has(kf.sessionId)) this._askToOpen()
         kf.keep = wait
         const ok = wait ? false : await this._uploadWithRetry(kf)
         // Kept meanwhile, by a stop that did not wait for this upload, and the server has it after all.
@@ -1061,6 +1124,10 @@ export class KeyframeStreamer {
         // Removed by identity: stop() may have replaced the queue while this upload was in flight.
         const at = this._queue.indexOf(kf)
         if (at !== -1) this._queue.splice(at, 1)
+        if (kept && this._openOwed) {
+          this._openOwed = false
+          void this.held?.send()
+        }
         // Counted only against the session the frame belongs to, and not when abandon() cancelled it.
         if (!kept && kf.sessionId === this._sessionId && !this._halted) {
           if (ok) {
@@ -1086,6 +1153,8 @@ export class KeyframeStreamer {
   /** Why a frame is kept without being tried: the server just refused the sign-in, or just gave no answer. */
   private _waitingFor(): 'sign-in' | 'offline' | undefined {
     const now = Date.now()
+    // The session is not on the server yet: the store opens it there with what it has kept, and is asked to now and then.
+    if (this._sessionId && this._unopened.has(this._sessionId) && this.held?.openedAs?.(this._sessionId) === undefined) return 'offline'
     if (now < this._refusedUntil) return 'sign-in'
     return now < this._unreachableUntil ? 'offline' : undefined
   }
@@ -1107,6 +1176,7 @@ export class KeyframeStreamer {
       meta: kf.meta,
       why: kf.keep,
       server: kf.server,
+      ...(this._unopened.has(kf.sessionId) ? { unopened: true } : {}),
       ...(kf.depth ? { depth: kf.depth } : {}),
     })
     if (result === 'held') {
@@ -1121,6 +1191,19 @@ export class KeyframeStreamer {
       else if (result === 'failed') this._failed++
     }
     return true
+  }
+
+  /** Has the store try to open a session that began with no server, at most as often as a frame would be tried. */
+  private _askToOpen(): void {
+    if (Date.now() < this._unreachableUntil) return
+    this._unreachableUntil = Date.now() + OFFLINE_RETRY_MS
+    // After this frame is kept: a store with nothing to send opens nothing.
+    this._openOwed = true
+  }
+
+  /** Where a session is on the server: the id it was opened under, for one that began with no server. */
+  private _pathOf(sessionId: string): string {
+    return `/sessions/${this.held?.openedAs?.(sessionId) ?? sessionId}`
   }
 
   /** The server took a frame after a refusal or a wait: what was kept is sent now. */
@@ -1148,7 +1231,7 @@ export class KeyframeStreamer {
           form.append('depth', kf.depth.blob, `kf-${kf.meta['index']}.depth`)
           form.append('depthMeta', JSON.stringify(kf.depth.meta))
         }
-        const resp = await fetch(apiUrl(`/sessions/${kf.sessionId}/keyframes`), {
+        const resp = await fetch(apiUrl(`${this._pathOf(kf.sessionId)}/keyframes`), {
           method: 'POST',
           // Not for the offline queue, which would send it from a worker after the app was closed.
           headers: noQueueHeaders(),

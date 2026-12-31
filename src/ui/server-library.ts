@@ -21,7 +21,7 @@ import { aboutScanName, shownScanName } from '../world/scan-name.ts'
 import { scanFileNeverMade } from '../project/home-model.ts'
 import { canEditPlace, UNASSIGNED_PLACE_ID } from '../project/place-list.ts'
 import { readInventory, type InventoryThing } from '../project/room-model.ts'
-import { readRoomTiles, type RoomTiles } from '../project/room-plan.ts'
+import { readRoomTiles, type RoomFloor } from '../project/room-plan.ts'
 import { loginAsks } from './server-setting.ts'
 
 /** The Place the server files scans under when none was chosen (`DEFAULT_PROJECT` in server/main.ts). */
@@ -386,7 +386,7 @@ export async function readFirstFrame(projectId: string, scanId: string, fetchFn:
  * The floor a scan saw, from its model on the server, for the Room page's rough plan (src/project/room-plan.ts). With
  * `placement` it is where the scan stands in the place, for Home's plan (src/project/home-plan.ts).
  */
-export function readScanTiles(filename: string, placement: readonly number[] | null = null, fetchFn: typeof fetch = fetch): Promise<RoomTiles | null> {
+export function readScanTiles(filename: string, placement: readonly number[] | null = null, fetchFn: typeof fetch = fetch): Promise<RoomFloor | null> {
   return readRoomTiles(filename, (path) => fetchFn(apiUrl(path), { credentials: apiCredentials() }), placement)
 }
 

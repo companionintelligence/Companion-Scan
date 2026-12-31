@@ -20,7 +20,7 @@
  * GET  /capabilities       → CapabilityReport (external tools, GPU/Vulkan, pipeline readiness) + `basemap` (the map tile source, MAP_TILE_SOURCE)
  * GET  /jobs               → Job[]   (processing queue state)
  * GET  /jobs/:id           → Job
- * POST /sessions                       → { sessionId } — begin keyframe capture session
+ * POST /sessions                       JSON { sessionId? } → { sessionId } — begin keyframe capture session; one begun offline names itself
  * POST /sessions/:id/keyframes         multipart { image, meta } → { ok, index }
  * POST /sessions/:id/finalize          JSON { glbFilename?, … } → session record
  * GET  /sessions/:id                   → session record, with keyframeIndices: the frames it holds
@@ -100,6 +100,7 @@
  * Run:
  *   node server/main.ts      (npm run server: the same, with .env and --watch)
  */
+import { AutoBuild, autoBuildAfterMs } from './auto_build.ts'
 import { serve } from '@hono/node-server'
 import { createNodeWebSocket } from '@hono/node-ws'
 import { createServer as createHttpsServer } from 'node:https'
@@ -132,13 +133,14 @@ import {
   worldJobTarget,
   WorldJobPump,
 } from './world/world_job_pump.ts'
+import { KEEP_VERSION, MADE_LATER, noteSent, scansDue } from './memory_keep.ts'
 import { stampJobOutcome } from './world/job_outcome.ts'
 import { publishSpace, spaceSnapshot } from './space_publish.ts'
 import { attachmentDisposition, scanDownloadName } from './download_name.ts'
 import { retainedFrameTags } from '../src/shared/quest-frame-tags.ts'
 import { tryWithWorldLock, withWorldLock } from './world/world_lock.ts'
 import { legacyScanId, safeSlug, scanIdFor } from './scan_id.ts'
-import { isServerSessionId, newServerSessionId, openScansDir, openSessionsDir, resolveSessionDir, sessionDirPath } from './session_id.ts'
+import { CLIENT_SESSION_ID_RE, isServerSessionId, newServerSessionId, openScansDir, openSessionsDir, resolveSessionDir, sessionDirPath } from './session_id.ts'
 import { readSolvedFrames } from './solved_frames.ts'
 import {
   parseReferencePhotoMeta,
@@ -900,9 +902,41 @@ const worldJobPump = new WorldJobPump(
     // A job still running one grace period past its deadline is failed here. This only records the outcome.
     onDeadline: (slug, jobId) => failOverdueWorldJob(slug, jobId),
     // A runner whose last write to the world file threw leaves its job `processing` with nothing running it: said so here.
-    afterDispatch: (slug, jobId) => failLostWorldJobs(slug, jobId),
+    // Then a scan nothing else is waiting to work on goes to Memory, in a Place where a person said yes to that.
+    afterDispatch: async (slug, jobId) => {
+      await failLostWorldJobs(slug, jobId)
+      await keepMemoryAfter(slug, jobId)
+    },
   },
 )
+
+// What a phone's saved walk is made into without being asked for (server/auto_build.ts). SCAN_BUILD_AFTER_MIN=0: nothing.
+const AUTO_BUILD_AFTER_MS = autoBuildAfterMs(process.env.SCAN_BUILD_AFTER_MIN)
+const autoBuild = AUTO_BUILD_AFTER_MS === null ? null : new AutoBuild({
+  afterMs: AUTO_BUILD_AFTER_MS,
+  busy: () => !worldJobPump.idle,
+  makes: async () => {
+    const report = await probeCapabilities({ versions: false, env: HUB_LINK.env })
+    const ready = new Set(report.pipelines.filter((stage) => stage.status === 'ready').map((stage) => stage.id))
+    const trainer = SPLAT_BACKEND === 'brush' ? 'splat-train' : `splat-train-${SPLAT_BACKEND}`
+    return [
+      ...(ready.has('lingbot-map-reconstruct') ? ['lingbot-map-reconstruct' as const] : []),
+      ...(ready.has(trainer) ? ['splat-train' as const] : []),
+    ]
+  },
+  queue: async (filename, type) => {
+    if (scanIsBeingDeleted(filename)) return false
+    const place = await worldOfStoredScan(filename)
+    const { value: job } = await updateWorld(place.slug, (world) => {
+      const scan = world.scans.find((candidate) => candidate.filename === filename)
+      if (!scan || world.jobs.some((other) => other.type === type && other.scanId === scan.scanId)) return null
+      const queued = findOrCreateWorldJob(world, type, scan.scanId, { source: 'auto-build' })
+      return queued.created ? queued.job : null
+    })
+    if (job) await completeJobSoon(place.slug, job.jobId)
+    return job !== null
+  },
+})
 
 // Boot-time crash recovery (ADR 0003 "Crash recovery") runs at the bottom of
 // this file, right before `serve(...)` — NOT here. Recovery seeds the
@@ -943,7 +977,7 @@ if (engine.mode === 'ollama' && HUB_LINK.env('OLLAMA_MODEL') === undefined) {
   console.log(formatSetupBanner())
 }
 // A load that failed (the model server was not there yet) is tried again when a frame comes, this long after it failed.
-// Not the ONNX engine's: it waits for no server, and each attempt reads its models into memory again.
+// Not the engines that read a model from this disk: they wait for no server, and each attempt reads it into memory again.
 const ENGINE_RETRY_MS = 10_000
 let engineLoading: Promise<void> | null = null
 let engineFailedAt = -Infinity
@@ -951,7 +985,7 @@ let engineFailedAt = -Infinity
 /** Loads the engine, one attempt at a time. Resolves when the attempt ends, or at once when there is none to make. */
 function loadEngine(): Promise<void> {
   if (engineLoading) return engineLoading
-  const waits = engine.mode === 'onnx' ? Infinity : ENGINE_RETRY_MS
+  const waits = engine.mode === 'onnx' || engine.mode === 'libreyolo26' ? Infinity : ENGINE_RETRY_MS
   if (modelLoaded || Date.now() - engineFailedAt < waits) return Promise.resolve()
   engineLoading = engine.load().then(() => {
     console.log('[server] Model sessions ready')
@@ -1418,7 +1452,7 @@ app.get('/capabilities', async (c) => {
   // and a shell on the box read identically.
   if (c.req.query('format') === 'text') return c.text(formatCapabilityReport(report))
   // addressLookup: where a scan's address lookup goes, or null. The phone words its question from it (server/gis/scan_address.ts).
-  return c.json({ ...report, basemap: BASEMAP, ...recognition.capabilities(), mapAnything: mapEnabled(), addressLookup: addressLookupCapability(ADDRESS_LOOKUP) })
+  return c.json({ ...report, basemap: BASEMAP, ...recognition.capabilities(), mapAnything: mapEnabled(), addressLookup: addressLookupCapability(ADDRESS_LOOKUP), buildsAfterMin: AUTO_BUILD_AFTER_MS === null ? null : AUTO_BUILD_AFTER_MS / 60_000 })
 })
 
 app.post('/infer', (c) => answerInfer(c, false))
@@ -1712,7 +1746,7 @@ app.post('/upload-scan', async (c) => {
 
     // Optional metadata JSON alongside the .glb
     const metaRaw = form.get('metadata')
-    // The RoomPlan room the iOS app may send with the scan (R-18, a prototype, off by default; server/room_plan.ts).
+    // The RoomPlan room the iOS app may send with the scan (server/room_plan.ts).
     const roomRaw = form.get(ROOM_PLAN_PART)
     // A repeat of an upload this server stored, whose reply was lost on the way back, gets that upload's reply, and
     // nothing is stored or queued again (server/scan_upload_replay.ts).
@@ -2428,7 +2462,7 @@ app.get('/jobs/:id', async (c) => {
 //   <base>.floor-plan.svg               the plan drawn (walls, room fill, dimension labels)
 //   <base>.floor-plan.dxf               the same plan as an ASCII R12 DXF, for CAD tools, where the worker wrote one
 //   <base>.floor-plan.manifest.json     floor-plan run index (status, area, wall count)
-//   <base>.roomplan.json                the RoomPlan room the iOS app sent with the scan, a prototype (server/room_plan.ts)
+//   <base>.roomplan.json                the RoomPlan room the iOS app sent with the scan (server/room_plan.ts)
 // Gated by an allowlisted suffix + the same traversal guard as /scans/:filename. The list is also what a scan's
 // deletion takes beside it (deleteScan's splatSuffixes), so a file served here goes with its scan (F-22). A JSON file
 // is served with the server paths a runner wrote into it cut to file names (jsonWithoutServerPaths).
@@ -2854,11 +2888,17 @@ const questEnrichment = process.env.SCAN_QUEST_ENRICH === '1' && engine.mode ===
   : null
 
 app.post('/sessions', async (c) => {
-  // Where a streamed capture's session id is minted and its directory made. The server always names a session, which
-  // is what makes the id trustworthy downstream, but this is not the only place it does: /ingest-video and
+  // Where a streamed capture's session id is minted and its directory made. The server names a session, except one that
+  // began on a phone with no server to ask: that phone names it (a random UUID and nothing else, CLIENT_SESSION_ID_RE) and
+  // has it opened here before it sends the frames it kept. This is not the only place that mints: /ingest-video and
   // /ingest-photos mint ids for the sessions their scripts write (`sess-video-…`, `sess-photo-…`), and person-mode
   // /ingest-video makes its own folder when extraction failed (newServerSessionId).
-  const sessionId = newServerSessionId()
+  const body = await jsonBody(c) as { sessionId?: unknown; takeId?: unknown; clientId?: unknown }
+  if (body.sessionId !== undefined && !(typeof body.sessionId === 'string' && CLIENT_SESSION_ID_RE.test(body.sessionId))) {
+    return c.json({ error: 'Invalid session id' }, 400)
+  }
+  const sessionId = body.sessionId ?? newServerSessionId()
+  if (sessionIsBeingDeleted(sessionId)) return c.json({ error: 'Session not found' }, 404)
 
   // Optional take membership. A take is N simultaneous captures of one subject,
   // and it is the *derived* set of sessions sharing a takeId rather than a
@@ -2866,7 +2906,6 @@ app.post('/sessions', async (c) => {
   // key. Absent takeId keeps meaning exactly what it always has: an ordinary
   // solo capture. Both fields are validated rather than trusted; takeId is
   // echoed into a signalling room name, so a malformed one must not survive.
-  const body = await jsonBody(c) as { takeId?: unknown; clientId?: unknown }
   const takeId = isTakeId(body.takeId) ? body.takeId : null
   const clientId = takeId && isClientId(body.clientId) ? body.clientId : null
 
@@ -2885,7 +2924,15 @@ app.post('/sessions', async (c) => {
     ...(owner && !takeId && automaticMasksEnabled() ? { maskAutoEligible: true } : {}),
     ...(questEnrichment && (owner || !SESSION_GUARD_ON) ? { questEnrichmentEligible: true } : {}),
   }
-  await fs.writeFile(`${SESSIONS_DIR}/${sessionId}/session.json`, JSON.stringify(record, null, 2))
+  try {
+    await fs.writeFile(`${SESSIONS_DIR}/${sessionId}/session.json`, JSON.stringify(record, null, 2), { flag: 'wx' })
+  } catch (error) {
+    // Opened already, by the same phone: its first request's answer was lost, or two of its senders asked. Nothing of the
+    // record is said, and nothing is written over.
+    if ((error as { code?: unknown }).code !== 'EEXIST') throw error
+    if (await madeByAnotherAccount(c, () => sessionRecordOf(sessionId))) return c.json({ error: 'Only the owner of this walk can add to it.' }, 403)
+    return c.json({ sessionId }, 200)
+  }
   await SESSIONS.made(sessionId)
   console.log(`[session] opened ${sessionId}${takeId ? ` (take ${takeId})` : ''}`)
   broadcast({ type: EVENT.SESSION_STARTED, sessionId })
@@ -2893,6 +2940,7 @@ app.post('/sessions', async (c) => {
 })
 
 app.post('/sessions/:id/keyframes', async (c) => {
+  autoBuild?.scanning()
   const dir = sessionDir(c.req.param('id'))
   if (!dir) return c.json({ error: 'Invalid session id' }, 400)
   try {
@@ -3650,6 +3698,7 @@ app.post('/sessions/:id/finalize', async (c) => {
         }
         // The session's depth maps become the scan's lidar layer. Not awaited: a layer must never slow a finalize.
         void queueLidarLayerOnFinalize(glbFilename, dir)
+        if (keyframeCount >= MIN_WALK_KEYFRAMES) autoBuild?.saved(glbFilename)
       } catch { /* glb not uploaded yet — upload-scan enqueues on arrival */ }
     }
     // `record` is `Record<string, unknown>` (read back from session.json), but
@@ -8816,7 +8865,7 @@ async function _runSplatDetectJob(slug: string, jobId: string, signal?: AbortSig
 /**
  * memory-push — ship a finished scan to the user's Companion Memory appliance.
  *
- * Every delivery is explicit. Full exports and summaries have separate revision chains and job deduplication keys.
+ * A person asks for each delivery, or said yes once to all of a Place's (server/memory_keep.ts). Full exports and summaries have separate revision chains and job deduplication keys.
  */
 async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
   try {
@@ -10910,6 +10959,142 @@ app.post('/worlds/:slug/jobs', async (c) => {
   // queued with. Another prompt, model or keyframe is another job (dedupeKeyFor), so it does what was asked, not other
   // work: the same, or for a wall-only alignment check a photo check, which compares the walls first (waitingKeyFor).
   return c.json(queued.created ? queued.job : { ...queued.job, deduped: true }, 202)
+})
+
+/**
+ * Queues a push of each scan that is due in a Place where a person said yes to it (server/memory_keep.ts). Returns how many.
+ * The files are read before the world's lock is taken (ADR 0004), and what is due is decided under it.
+ */
+async function keepMemory(slug: string): Promise<number> {
+  if (!memoryPushCfg.enabled) return 0
+  const before = await findWorld(slug)
+  if (!before?.memoryKeep) return 0
+  const sidecars = new Map<string, Record<string, unknown> | null>()
+  const owners = new Map<string, Record<string, unknown> | null | 'unknown'>()
+  const made = new Map<string, string[]>()
+  for (const { filename } of before.scans) {
+    sidecars.set(filename, await readScanSidecar(filename))
+    const files = await Promise.all(MADE_LATER.map(async (suffix) => {
+      const stat = await fs.stat(`${SCANS_DIR}/${filename.replace(/\.glb$/i, '')}${suffix}`).catch(() => null)
+      return stat ? [`${suffix} ${stat.size} ${Math.floor(stat.mtimeMs)}`] : []
+    }))
+    made.set(filename, files.flat())
+    if (SESSION_GUARD_ON) owners.set(filename, await scanOwnershipRecord(filename).catch(() => 'unknown' as const))
+  }
+  // An upload's own job is filed under `default`, whichever Place the scan is in (enqueueOptimizeScanJob).
+  const uploads = safeSlug(slug) === 'default' ? [] : (await loadWorld('default')).jobs.filter((job) => job.type === 'optimize-scan')
+  const { value: queued } = await updateWorld(slug, (world) =>
+    scansDue(world, {
+      elsewhere: uploads,
+      // A scan that came in since is not known here. The job that brought it asks again when it ends.
+      going: (scan) => !sidecars.has(scan.filename) || scanIsBeingDeleted(scan.filename) ||
+        (!!scan.sessionId && sessionIsBeingDeleted(scan.sessionId)),
+      sidecar: (scan) => sidecars.get(scan.filename) ?? null,
+      made: (scan) => made.get(scan.filename) ?? [],
+      owner: (scan) => owners.get(scan.filename) ?? null,
+      lost: (job) => isLostWorldJob(job, worldJobPump),
+      accounts: SESSION_GUARD_ON,
+      allowed: (createdBy) => !creatorLeft({ createdBy }),
+    }).flatMap(({ scan, version }) => {
+      if (jobQueueIsFull(world.jobs, (job) => isLostWorldJob(job, worldJobPump))) return []
+      const { job, created } = findOrCreateWorldJob(world, 'memory-push', scan.scanId, { [KEEP_VERSION]: version })
+      return created ? [job.jobId] : []
+    }), { create: false })
+  for (const jobId of queued) await completeJobSoon(slug, jobId)
+  return queued.length
+}
+
+/** The wait before the next try, by world: 10 minutes after a push that failed, then twice as long each time, up to a day. */
+const keepRetries = new Map<string, number>()
+function retryKeepLater(slug: string): void {
+  const minutes = Math.min((keepRetries.get(slug) ?? 5) * 2, 24 * 60)
+  keepRetries.set(slug, minutes)
+  setTimeout(() => {
+    keepMemory(slug).catch((error) => console.error(`[memory-keep] could not send the scans of ${slug}: ${errorMessage(error)}`))
+  }, minutes * 60_000).unref()
+}
+
+/** At boot: what a stopped server or a Memory that was away left unsent. */
+async function keepMemoryOnBoot(): Promise<void> {
+  if (!memoryPushCfg.enabled) return
+  for (const name of await fs.readdir(WORLDS_DIR).catch(() => [] as string[])) {
+    if (!name.endsWith('.json')) continue
+    try {
+      const world = JSON.parse(await fs.readFile(`${WORLDS_DIR}/${name}`, 'utf8')) as WorldProject | null
+      if (world?.memoryKeep) await keepMemory(name.replace(/\.json$/, ''))
+    } catch (error) {
+      console.error(`[memory-keep] could not read ${name}: ${errorMessage(error)}`)
+    }
+  }
+}
+
+/** After a job: notes a push that arrived, or sends what the job left ready. A push starts none, so a failed one can't loop. */
+async function keepMemoryAfter(slug: string, jobId: string): Promise<void> {
+  try {
+    const world = await findWorld(slug)
+    const job = world?.jobs.find((row) => row.jobId === jobId)
+    if (job?.type === 'optimize-scan') {
+      // Filed under `default`: the scan it readied may be in a Place, which is asked by its own world.
+      const place = scanProjectId(await readScanSidecar(asString(job.payload?.['filename']) ?? '') ?? {})
+      if (place && projectWorldSlug(place) !== slug) await keepMemory(projectWorldSlug(place))
+    }
+    if (!world?.memoryKeep) return
+    if (job?.type !== 'memory-push') await keepMemory(slug)
+    else if (job.status === 'failed' && job.payload?.[KEEP_VERSION] !== undefined) retryKeepLater(slug)
+    else if (noteSent(world, job)) {
+      keepRetries.delete(slug)
+      await updateWorld(slug, (current) => {
+        const ended = current.jobs.find((row) => row.jobId === jobId)
+        if (ended) noteSent(current, ended)
+      }, { create: false })
+    }
+  } catch (error) {
+    // The scan is kept here either way, and the next job of the Place asks again.
+    console.error(`[memory-keep] could not send the scans of ${slug}: ${errorMessage(error)}`)
+  }
+}
+
+/** Whether this Place's scans go to Memory by themselves, and how many Memory has. */
+app.get('/worlds/:slug/memory-keep', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
+  const world = await findWorld(c.req.param('slug'))
+  if (!world) return c.json(WORLD_NOT_FOUND, 404)
+  const { denied } = await worldAccess(c, world, 'editor')
+  if (denied) return denied
+  const keep = world.memoryKeep
+  return c.json({ on: !!keep, sent: keep ? world.scans.filter((scan) => keep.sent[scan.scanId]).length : 0, scans: world.scans.length })
+})
+
+/** Turns that on or off. On sends the scans the Place has now too. It needs what a push asked for by hand needs (F-04). */
+app.post('/worlds/:slug/memory-keep', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
+  const slug = c.req.param('slug')
+  const world = await findWorld(slug)
+  if (!world) return c.json(WORLD_NOT_FOUND, 404)
+  const { caller, denied } = await worldAccess(c, world, 'editor')
+  if (denied) return denied
+  const editorOrBetter = caller.member !== null && ROLE_RANK[caller.member.role] >= ROLE_RANK.editor
+  if (!WORLD_STRICT_AUTH && !editorOrBetter && !caller.session) {
+    return c.json({ error: credentialRequiredMessage('memory-push') }, 401)
+  }
+  const on = (await jsonBody(c) as Record<string, unknown> | null)?.['on']
+  if (typeof on !== 'boolean') return c.json({ error: 'on must be true or false.' }, 400)
+  if (on && !memoryPushCfg.enabled) return c.json({ error: MEMORY_PUSH_REMEDIATION }, 503)
+  const by = await requestOwner(c)
+  await updateWorld(slug, (current) => {
+    if (!on) {
+      delete current.memoryKeep
+      // What is still waiting stays here. A push that has begun ends by itself.
+      for (const job of current.jobs) {
+        if (job.status === 'queued' && job.payload?.[KEEP_VERSION] !== undefined) markJobFailed(job, 'Sending to Memory was turned off.')
+      }
+    }
+    // Said again by the same account, it keeps what was sent.
+    else if (!current.memoryKeep || current.memoryKeep.by?.sub !== by?.sub) {
+      current.memoryKeep = { by, at: new Date().toISOString(), sent: current.memoryKeep?.sent ?? {} }
+    }
+  }, { create: false })
+  return c.json({ on, queued: on ? await keepMemory(slug) : 0 })
 })
 
 app.get('/worlds/:slug/frames/:scanId', async (c) => {
@@ -13028,6 +13213,7 @@ const server = serve({
   if (signInWarning) console.warn(`[server] ${signInWarning}`)
 })
 injectWebSocket(server)
+void keepMemoryOnBoot()
 void questEnrichment?.resume() // After recoverWorldJobsOnBoot has restored deletion holds.
 if (HTTPS.settings) {
   // A certificate that cannot be read or made leaves the plain port serving, with the reason in the log.

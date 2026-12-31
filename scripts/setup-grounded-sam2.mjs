@@ -34,8 +34,11 @@ if (isOnnxEngine(engine)) {
     '    sys.exit("Keep your existing ONNX provider. Install the other requirements separately and stage the graph directly.")',
   ].join('\n')])
   run('uv', ['pip', 'install', '--python', python, '-r', 'scripts/requirements-yolo-onnx.txt'])
-  console.log('Runtime ready. To stage a trusted, licensed export, run:')
-  console.log(python, 'scripts/yolo_masks.py', engine, '<model.onnx> <sha256>')
+  if (engine === 'libreyolo26-seg') run(process.execPath, ['scripts/setup-libreyolo26.mjs', '--masks'])
+  else {
+    console.log('Runtime ready. To stage a trusted, licensed export, run:')
+    console.log(python, 'scripts/yolo_masks.py', engine, '<model.onnx> <sha256>')
+  }
 } else if (action === '--megadetector' || engine === 'megadetector-sam2') {
   run('uv', ['pip', 'install', '--python', python, '-r', 'scripts/requirements-grounded-sam2.txt', 'onnxruntime==1.24.3'])
   run(python, ['scripts/grounded_sam2_worker.py', '--install-sam2'])

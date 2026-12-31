@@ -14,7 +14,8 @@
  *     export, the calibration, the editor and every other feature work the same with consent `unset` or
  *     `withdrawn`. Nothing in the app reads this to unlock or lock anything else (docs/operations/PRIVACY.md).
  *   - Default-on is conditional. A scan streams on its own only when consent is `granted`.
- *     Otherwise nothing starts. A person can still tap Stream, and that tap asks first.
+ *     Otherwise nothing starts. A walk on a device with no answer for the server in use asks, once for that server
+ *     and those words; after Not now it is the person's tap that asks.
  *   - Stopping never needs consent. The tap that stops a stream, and withdrawal, always work.
  *   - Consent is per device and per browser profile (localStorage, `KEYFRAME_CONSENT_KEY`), and is for the words
  *     it was given for and the Scan server it was given for: the dialog names the server, so a yes to one is not a yes to
@@ -40,7 +41,8 @@
  * Pure of the DOM, so the state machine and the copy are tested without a browser. The words are here, in one
  * place, so the dialog, the panel row and docs/operations/PRIVACY.md cannot drift apart.
  */
-import { KEYFRAME_CONSENT_KEY, KEYFRAME_SESSIONS_KEY } from '../shared/storage-keys.ts'
+import { KEYFRAME_DEPTH_ENABLED } from './keyframe-depth-feature.ts'
+import { KEYFRAME_ASKED_KEY, KEYFRAME_CONSENT_KEY, KEYFRAME_SESSIONS_KEY } from '../shared/storage-keys.ts'
 import { SESSION_ID_RE } from '../shared/session-id.ts'
 import { apiBase, apiUrl } from '../shared/api-base.ts'
 import { DROP_QUEUED_KEYFRAMES_MESSAGE, dropQueuedKeyframeUploads } from '../shared/offline-queue.ts'
@@ -49,10 +51,16 @@ import { loginAsks } from '../ui/server-setting.ts'
 /**
  * The version of the consent words. Raise it when the words change in a way that changes what is sent, where it
  * goes or what it is used for, so that a device that agreed to the old words is asked again. Version 1 covers:
- * camera photos with the phone's pose, to the Scan server, to build 3D models. When server registration (WP-15b
- * slice 2) starts to use the frames to line scans up, that is a new use and this becomes 2.
+ * camera photos with the phone's pose, to the Scan server, to build 3D models. Version 2 adds the depth a phone measured
+ * with each photo, and is of the builds that send it (./keyframe-depth-feature.ts): the others send what they did, and
+ * ask nobody again. When server registration (WP-15b slice 2) starts to use the frames to line scans up, that is a new
+ * use and both go up.
  */
-export const KEYFRAME_CONSENT_COPY_VERSION = 1
+export const KEYFRAME_CONSENT_COPY_VERSION = consentCopyVersion(KEYFRAME_DEPTH_ENABLED)
+
+export function consentCopyVersion(depth: boolean): number {
+  return depth ? 2 : 1
+}
 
 export type KeyframeConsentState = 'unset' | 'granted' | 'withdrawn'
 
@@ -65,38 +73,47 @@ export interface KeyframeConsentRecord {
   server?: string
 }
 
-/** The words. Short and plain, and only what the code does. */
-export const KEYFRAME_CONSENT_COPY = {
-  title: 'Send camera frames?',
-  /** The line under the switch, always on screen: what is sent, where it goes, what for, and that it can stop. */
-  line: 'While you scan, sends camera photos and where the phone was to your Scan server, to build 3D models. Turn it off any time.',
-  /** The rest of what the dialog says. */
-  details: [
-    'Photos can show people, screens and papers in the room.',
-    'They go only to your Scan server. Turning this off stops sending at once.',
-    'Frames already sent stay on your server until deleted.',
-  ],
-  allow: 'Allow',
-  decline: 'Not now',
-  /** Said once sending has stopped because of a withdrawal. */
-  stopped: 'Stopped. Frames already sent stay on your server until deleted.',
-  /** The switch's own label. */
-  switchLabel: 'Send camera frames',
-  /**
-   * The first run's question (Your first room, src/ui/fp/first-run.ts): the same claims as the words above, with the
-   * host the photos go to (firstRunWhere) and how to stop. Two Start buttons answer it, the same size and style, so no
-   * is as easy as yes. With a yes already given to this server, one line replaces the block.
-   */
-  firstRun: {
-    title: 'Send photos for 3D?',
-    body: 'While you walk, your phone sends camera photos and where it stood to your server, which builds the room in 3D from them. Photos can show people, screens and papers.',
-    allow: 'Start with photos for 3D',
-    decline: 'Start without them',
-    /** The same question asked during a walk, by More's Photos for 3D (A14): its yes, beside `decline` (Not now). */
-    ask: 'Send photos for 3D',
-    given: 'Photos for 3D are on. Change it in Settings.',
-  },
-} as const
+/** The words of this build. */
+export const KEYFRAME_CONSENT_COPY = consentCopy(KEYFRAME_DEPTH_ENABLED)
+
+/** The words. Short and plain, and only what the code does. `depth`: the build sends what the phone measured with each photo. */
+export function consentCopy(depth: boolean) {
+  return {
+    title: 'Send camera frames?',
+    /** The line under the switch, always on screen: what is sent, where it goes, what for, and that it can stop. */
+    line: depth
+      ? 'While you scan, sends camera photos, where the phone was and how far away things are to your Scan server, to build 3D models. Turn it off any time.'
+      : 'While you scan, sends camera photos and where the phone was to your Scan server, to build 3D models. Turn it off any time.',
+    /** The rest of what the dialog says. */
+    details: [
+      'Photos can show people, screens and papers in the room.',
+      'They go only to your Scan server. Turning this off stops sending at once.',
+      'Frames already sent stay on your server until deleted.',
+    ],
+    allow: 'Allow',
+    decline: 'Not now',
+    /** Said once sending has stopped because of a withdrawal. */
+    stopped: 'Stopped. Frames already sent stay on your server until deleted.',
+    /** The switch's own label. */
+    switchLabel: 'Send camera frames',
+    /**
+     * The first run's question (Your first room, src/ui/fp/first-run.ts): the same claims as the words above, with the
+     * host the photos go to (firstRunWhere) and how to stop. Two Start buttons answer it, the same size and style, so no
+     * is as easy as yes. With a yes already given to this server, one line replaces the block.
+     */
+    firstRun: {
+      title: 'Send photos for 3D?',
+      body: depth
+        ? 'While you walk, your phone sends camera photos, where it stood and how far away things are to your server, which builds the room in 3D from them. Photos can show people, screens and papers.'
+        : 'While you walk, your phone sends camera photos and where it stood to your server, which builds the room in 3D from them. Photos can show people, screens and papers.',
+      allow: 'Start with photos for 3D',
+      decline: 'Start without them',
+      /** The same question asked during a walk, by More's Photos for 3D (A14): its yes, beside `decline` (Not now). */
+      ask: 'Send photos for 3D',
+      given: 'Photos for 3D are on. Change it in Settings.',
+    },
+  } as const
+}
 
 /** Same consent as firstRun.body when the headset supplies images. Tracking alone has no photos to send. */
 export const HEADSET_PHOTO_CONSENT = 'If your headset provides camera images, it sends photos and its position to your server to build a 3D model. Photos can show people, screens and papers.'
@@ -214,6 +231,8 @@ export class KeyframeConsent {
   private record: KeyframeConsentRecord | null
   /** The state listeners were last told, so that a change of server, which changes no record, is still announced once. */
   private told: KeyframeConsentState
+  /** The same as KEYFRAME_ASKED_KEY, for a device whose storage is blocked. */
+  private askedHere: string | null = null
   private readonly listeners = new Set<Listener>()
 
   constructor(opts: KeyframeConsentOptions = {}) {
@@ -276,6 +295,35 @@ export class KeyframeConsent {
   /** Records a no. A device that cannot store it still stops: the answer holds for this page. */
   withdraw(): void {
     this.set('withdrawn')
+  }
+
+  /** What a walk that asked is remembered by: the words it asked with and the server it asked for. */
+  private askedMark(): string {
+    return `${this.copyVersion}|${this.server()}`
+  }
+
+  /**
+   * Whether a walk may ask by itself: no answer for the server in use, and no walk was told Not now for it. A withdrawal
+   * is an answer.
+   */
+  get mayAskAtStart(): boolean {
+    if (this.state !== 'unset') return false
+    if (this.askedHere === this.askedMark()) return false
+    try {
+      return this.storage?.getItem(KEYFRAME_ASKED_KEY) !== this.askedMark()
+    } catch {
+      return true
+    }
+  }
+
+  /** A walk asked and was not told yes. Not an answer: nothing else reads it. */
+  noteNotNow(): void {
+    this.askedHere = this.askedMark()
+    try {
+      this.storage?.setItem(KEYFRAME_ASKED_KEY, this.askedHere)
+    } catch {
+      // Held for this page only: the next one asks again.
+    }
   }
 
   /**

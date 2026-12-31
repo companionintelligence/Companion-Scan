@@ -63,6 +63,7 @@ import { roomOrigin } from './project/shared-room.ts'
 import { isGuestLink } from './ui/pair-entry.ts'
 import type { OtherSignIns } from './ui/scan-pair.ts'
 import { PHONE_PAIRED_EVENT } from './ui/scan-pair-dialog.ts'
+import type { ShareHost } from './ui/fp/share.ts'
 import { openSharedRoom, takeCaptureReturn } from './ui/fp/shared-room.ts'
 import { mountKeyframeFrames, roomPhotos } from './ui/keyframe-consent-ui'
 import { createScreenWakeLock } from './capture/wake-lock'
@@ -120,7 +121,7 @@ import {
   whenFramesSettled,
   type FrameSyncOutcome,
 } from './project/frame-sync.ts'
-import { placeOfThisPhone } from './project/place-list.ts'
+import { canEditPlace, placeOfThisPhone } from './project/place-list.ts'
 import { serverAnsweredAt } from './project/server-problem.ts'
 import type { CalibrationReferencePhoto, PlaceArea, RoomPlanRoom, ScanReviewStatus, ScenePlane, Vec3 } from './world/types'
 import { AROverlay } from './ui/overlay'
@@ -935,6 +936,15 @@ async function main() {
       startingWalk: () => startPressed || startSpent,
       roomFirst: takeRoomFirst() ?? (saved?.projectId && saved.areaId ? { projectId: saved.projectId, roomId: saved.areaId } : null),
       savedNews: saved ? savedNews(saved) : null,
+      // The room and its toast are seen first. A walk begun by then, or anything opened, puts the question off to the next save.
+      savedSaid: (place) => {
+        if (saved?.where !== 'uploaded' || saved.projectId !== place.projectId || helperProjectId !== null || isGuestLink(document) || !canEditPlace(place)) return
+        setTimeout(() => {
+          void import('./ui/fp/memory-keep.ts').then(({ askMemoryOnce }) => askMemoryOnce(document, shareHost(place, null, true),
+            () => !startPressed && !startSpent && selectedProject?.projectId === place.projectId && !document.querySelector('dialog[open]')))
+            .catch((error: unknown) => console.warn('[memory] could not ask', error))
+        }, 2500)
+      },
       photosFor3d: roomPhotos,
       placedFirst: takePlacedFirst(),
       // After the takes that read `project=`: this one takes it off.
@@ -947,6 +957,7 @@ async function main() {
       // A 404 is a file the server hasn't made yet, which the app says in place of a file it couldn't make.
       download: (filename) => { void downloadFile(document, `/scans/${encodeURIComponent(filename)}`, { name: filename, missing: ROOM_COPY.fileNotReady }) },
       share: (place, scanId, canEdit) => openShareSheet(place, scanId, canEdit),
+      askAi: (place) => openAskAi(place),
       loadPhoto: (url) => fetchPicture(apiUrl(url)),
       firstFrame: (projectId, scanId) => readFirstFrame(projectId, scanId),
       roomTiles: (filename, placement) => readScanTiles(filename, placement),
@@ -2756,7 +2767,7 @@ async function main() {
     }
   }
 
-  // ── Room (RoomPlan), a prototype ──────────────────────────────────────────
+  // ── Room (RoomPlan) ───────────────────────────────────────────────────────
   // The choice persists between room walks. Read the walk kind when opening More and saving, since it can change after
   // the native probe. Object walks must never start RoomPlan or overwrite the person's choice for their next room.
   const roomOffered = roomModelOffered(nativeProbe, nativeActive)
@@ -2764,7 +2775,7 @@ async function main() {
   function toggleRoomModel(): void {
     if (!canOutlineRoom()) return
     rememberRoomModel(!roomModelWanted())
-    walkToast(roomModelWanted() ? 'Room outline on. Scan the walls with RoomPlan when you save.' : 'Room outline off.', 'square-dashed')
+    walkToast(roomModelWanted() ? 'Room outline on. You measure the walls when you save.' : 'Room outline off.', 'square-dashed')
   }
 
   // ── Person capture — record a clip of a person for 4D reconstruction ──────
@@ -2997,6 +3008,11 @@ async function main() {
   const settleStreamToggle = () => {
     streamToggleBusy = false
   }
+  /** Whether this walk has somewhere to send photos for 3D and a camera to take them with. */
+  function photosCouldGo(): boolean {
+    return !appHasNoServer() && !readOnlyScanner && androidMode() !== 'local' && !captureOffReason && !kfStreamer.isTransitioning &&
+      !cameraTimedOut() && !headsetPreview(provider) && activeXR8(provider)?.hasCameraStream !== false
+  }
   /** Photos for 3D (More's switch, `#stream-btn`, which the headset panel presses too): starts or stops sending. */
   function toggleStream(): void {
     if (streamToggleBusy || kfStreamer.isTransitioning || (appHasNoServer() && !kfStreamer.active)) return
@@ -3086,7 +3102,9 @@ async function main() {
     if (!canOutlineRoom() || !roomModelWanted() || !(provider instanceof NativeARProvider) || !provider.canCaptureRoom()) return
     const until = Date.now() + END_SCAN_CAPTURE_WAIT_MS
     while ((captureInFlight || unread > 0) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 100))
-    overlay.setStatus('Capturing the room with RoomPlan…', 'sticky')
+    // The walk is not sent yet. If the app is closed on Apple's screen, its photos and things are still on this device.
+    await keepSnapshot(store)
+    overlay.setStatus('Measuring the room…', 'sticky')
     const room = await provider.captureRoom()
     if (room.outcome !== 'unavailable') {
       arStopped = true
@@ -3097,11 +3115,16 @@ async function main() {
     }
     if (room.outcome === 'kept') {
       roomForUpload = room.room
+      // Its furniture is in the scan's things before the save reads them. The second call writes what the first, if one was
+      // already writing, did not have.
+      followRoomScene()
+      await sceneObjects?.syncNow()
+      await sceneObjects?.syncNow()
       console.info(`[room] RoomPlan took the room: ${roomPlanSurfaceCount(room.room)} surfaces, frame ${room.room.frame}, ${room.dropped} left out`)
     } else {
       console.warn(`[room] no room goes with this scan: ${room.outcome}${'reason' in room ? ` (${room.reason})` : ''}`)
     }
-    const told = room.outcome === 'kept' || room.outcome === 'cancelled' ? 'Saving the scan…' : 'RoomPlan did not keep the room. Saving the scan…'
+    const told = room.outcome === 'kept' || room.outcome === 'cancelled' ? 'Saving the scan…' : 'The room was not measured. Saving the scan…'
     overlay.setStatus(told, 'sticky')
   }
 
@@ -3917,6 +3940,10 @@ async function main() {
   })
   walkActions.more = () => { walkMore?.open() }
   walkActions.sending = () => {
+    if (!kfStreamer.active) {
+      toggleStream()
+      return
+    }
     openSendingSheet(document, {
       server: walkServerName,
       sent: () => latestKeyframeCount,
@@ -4745,9 +4772,12 @@ async function main() {
   overlay.setStatus('Move the camera to start tracking…')
 
   // A scan streams camera frames by default (D15), in a Place or not, but only on a device that has agreed to it.
+  // Where this server was never answered for, the walk asks, once. Not on a headset, whose view shows no sheet, and not under
+  // a mock runtime unless a test asks for it (?askphotos=1), as the first run does not (above).
+  const asksForPhotos = !headset && (!searchParams.has('mock') || searchParams.has('askphotos'))
   const startPhotos = () => {
     if (endingScan || arStopped || finishSheet?.open) return
-    if (!appHasNoServer()) cameraFrames.autoStart()
+    if (!appHasNoServer() && !cameraFrames.autoStart() && asksForPhotos) void cameraFrames.askAtStart()
     // Photos are taken as the person walks unless they have turned that off.
     if (!readOnlyScanner && photosByThemselves) autoCapture.enable()
   }
@@ -4872,7 +4902,9 @@ async function main() {
     const verdict = cameraHeld?.verdict ?? displayedStatus(base.status, heldHint !== null)
     const now = performance.now()
     const walkMs = walkStartedAt === null ? 0 : now - walkStartedAt
-    const sending = sendingWatch.state(now, navigator.onLine)
+    const stream = sendingWatch.state(now, navigator.onLine)
+    // A walk that could send photos for 3D and is not: the camera says so, and a tap turns them on.
+    const sending = stream === 'none' && photosCouldGo() ? 'off' : stream
     const trackingOnly = headsetPreview(provider)
     if (!xrEnded) {
       previewAtLastFrame = trackingOnly
@@ -5831,26 +5863,38 @@ function takePlacedFirst(): PlacedFirst | null {
   return projectId ? { projectId, scanId, patchId, matchedScanId } : null
 }
 
+/** What Share, Ask an AI and the question about Memory work on: the place, its server and how to ask it. */
+function shareHost(place: Project, scanId: string | null, canEdit: boolean): ShareHost {
+  const serverUrl = new URL(apiUrl('/'), location.href).href
+  return {
+    projectId: place.projectId,
+    placeName: place.name,
+    serverName: serverName(serverUrl),
+    serverUrl,
+    scanId,
+    canEdit,
+    token: '',
+    request: (method, path, body) => fetch(apiUrl(path), {
+      method,
+      headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...noQueueHeaders() },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }).catch(() => null),
+    signIn: () => signInFromHome(true),
+  }
+}
+
 /** Share (A29, src/ui/fp/share.ts), from Home or a room's page. Loaded when it is first asked for: a walk never needs it. */
 function openShareSheet(place: Project, scanId: string | null, canEdit: boolean): void {
-  const serverUrl = new URL(apiUrl('/'), location.href).href
-  void import('./ui/fp/share.ts').then(({ openShare }) => {
-    openShare(document, {
-      projectId: place.projectId,
-      placeName: place.name,
-      serverName: serverName(serverUrl),
-      serverUrl,
-      scanId,
-      canEdit,
-      token: '',
-      request: (method, path, body) => fetch(apiUrl(path), {
-        method,
-        headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...noQueueHeaders() },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }).catch(() => null),
-      signIn: () => signInFromHome(true),
-    })
-  }).catch(() => showToast(document, { message: cantReach(serverName(serverUrl)), kind: 'err' }))
+  const host = shareHost(place, scanId, canEdit)
+  void import('./ui/fp/share.ts').then(({ openShare }) => openShare(document, host))
+    .catch(() => showToast(document, { message: cantReach(host.serverName), kind: 'err' }))
+}
+
+/** Ask an AI (A30, src/ui/fp/ask-ai.ts) from Home itself, whose Back is Home. */
+function openAskAi(place: Project): void {
+  const host = shareHost(place, null, true)
+  void import('./ui/fp/ask-ai.ts').then(({ openAskPage }) => openAskPage(document, host, { back: 'Home' }))
+    .catch(() => showToast(document, { message: cantReach(host.serverName), kind: 'err' }))
 }
 
 /** Signs in again at the server in use (signInAgain), from Home or a page over it. `done` runs once Home reads it again. */
@@ -5979,6 +6023,7 @@ function mountHomePage(): void {
     way: runWay,
     // More (A07, 0005).
     share: () => homeScreen?.share(),
+    askAi: () => homeScreen?.askAi(),
     placeSettings: () => homeScreen?.openPlaceSettings(),
     deletePlace: () => { void homeScreen?.deletePlace() },
     // Things in Home (A23, 0013).

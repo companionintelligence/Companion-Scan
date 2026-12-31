@@ -62,7 +62,7 @@ export interface CameraState {
 }
 
 export interface CameraHandlers {
-  /** The Sending pill: the Sending sheet. */
+  /** The Sending pill: the Sending sheet, or, where it says No 3D photos, turning them on. */
   sending(): void
   /** Things: the Things sheet. */
   things(): void
@@ -263,11 +263,12 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     if (key === shownSending) return
     shownSending = key
     sending.hidden = key === 'none'
-    sending.classList.toggle('is-warning', key === 'not-sending')
-    sending.classList.toggle('is-neutral', key !== 'not-sending')
-    const icon = key === 'offline' ? 'cloud-off' : key === 'not-sending' ? 'triangle-alert' : 'cloud-upload'
+    const warns = key === 'not-sending' || key === 'off'
+    sending.classList.toggle('is-warning', warns)
+    sending.classList.toggle('is-neutral', !warns)
+    const icon = key === 'offline' || key === 'off' ? 'cloud-off' : key === 'not-sending' ? 'triangle-alert' : 'cloud-upload'
     sendingIcon.replaceChildren(iconEl(doc, icon, 16))
-    const description = key === 'offline' ? CAMERA_COPY.offline : key === 'not-sending' ? CAMERA_COPY.notSending : CAMERA_COPY.sending
+    const description = key === 'off' ? CAMERA_COPY.photosOff : key === 'offline' ? CAMERA_COPY.offline : key === 'not-sending' ? CAMERA_COPY.notSending : CAMERA_COPY.sending
     sending.title = description
     sendingWord.textContent = description
   }

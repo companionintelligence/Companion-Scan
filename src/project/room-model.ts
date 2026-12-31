@@ -127,6 +127,8 @@ export interface MakeRow {
   job: WorldJobType
   /** Why it didn't build, with `failed` (A33c, 0016). */
   problem?: JobProblem
+  /** With `make`: the server starts it by itself once nobody has scanned for a while. */
+  soon?: true
 }
 
 export interface RoomNote {
@@ -167,6 +169,9 @@ export const MAKE_JOBS: Readonly<Record<MakeKind, readonly WorldJobType[]>> = {
   floorPlan: ['floor-plan'],
   deeper: ['panoptic-scan', 'splat-detect'],
 }
+
+/** How long after a walk the server may still be about to make it by itself: other rooms are walked first. */
+const SOON_MS = 2 * 60 * 60_000
 
 /** What is made from the photos for 3D. Without them the server refuses the job (KEYFRAME_JOB_TYPES, server/main.ts). */
 const FROM_PHOTOS: readonly MakeKind[] = ['model', 'photoReal']
@@ -328,7 +333,9 @@ function makeRow(kind: MakeKind, stages: ServerStages, jobs: readonly WorldJob[]
   if (kind === 'floorPlan' && !modelReady) return { kind, state: 'needs-model', job }
   if (now?.state === 'failed') return { kind, state: 'failed', job, problem: jobProblem(now.job.error) }
   if (noPhotos && FROM_PHOTOS.includes(kind)) return { kind, state: 'needs-photos', job }
-  return { kind, state: 'make', job }
+  const age = lead.capturedAt === null ? Infinity : Date.now() - lead.capturedAt
+  const soon = typeof stages.buildsAfterMin === 'number' && FROM_PHOTOS.includes(kind) && lead.upload === null && age < SOON_MS
+  return { kind, state: 'make', job, ...(soon ? { soon } : {}) }
 }
 
 /** The four Make more rows for one scan: the room's newest on the phone, the picked one in the editor. */

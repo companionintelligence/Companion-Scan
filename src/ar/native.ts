@@ -71,7 +71,7 @@
  */
 import * as THREE from 'three'
 import type { ARProvider, CaptureRequest, EncodedKeyframe, HitResult, KeyframeRequest, Pose, RawDepth, RawFrame, SceneCapability } from './provider'
-import { KEYFRAME_DEPTH_ENABLED } from '../capture/keyframe-depth-feature.ts'
+import { keyframeDepthWanted } from '../capture/keyframe-depth-feature.ts'
 import { intrinsicsFromProjection, intrinsicsProblem } from './fiducial/tag-pose.ts'
 import { depthDimensionsOk, type DepthSource } from '../shared/keyframe-depth.ts'
 import type { AnchorCapability } from './anchors'
@@ -193,7 +193,7 @@ export interface NativeARProviderOptions {
   /**
    * Start the session with depth (LiDAR, or ARCore's depth API) where the device reports it, so that
    * captureFrame() can return a frame's depth map when asked. A device without depth starts as usual. Defaults to
-   * KEYFRAME_DEPTH_ENABLED (../capture/keyframe-depth-feature.ts), which is false unless a build turns it on.
+   * what the build says (keyframeDepthWanted, ../capture/keyframe-depth-feature.ts): no, unless it was made to send it.
    */
   depth?: boolean
   /**
@@ -399,7 +399,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   private readonly scheduleFrame: (callback: () => void) => unknown
   private readonly cancelFrame: (handle: unknown) => void
   private readonly now: () => number
-  private readonly depth: boolean
+  private readonly depth: boolean | undefined
   /** Read at each start(): the Place the scan is being made in may be chosen after this provider is. */
   private readonly worldMapSource: () => string | null
   /** The map name this session was started with, or null. Set by start(). */
@@ -518,7 +518,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     this.scheduleFrame = options.schedule ?? ((callback) => requestAnimationFrame(() => callback()))
     this.cancelFrame = options.cancel ?? ((handle) => cancelAnimationFrame(handle as number))
     this.now = options.now ?? (() => performance.now())
-    this.depth = options.depth ?? KEYFRAME_DEPTH_ENABLED
+    this.depth = options.depth
     const lidar = options.lidar
     this.lidarWanted = typeof lidar === 'function' ? lidar : () => lidar === true
     const wanted = options.worldMap
@@ -602,8 +602,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   }
 
   /**
-   * Takes the room with Apple's RoomPlan on this scan's own session, as the scan ends (R-18 of the 2026-12-02 iOS review, a
-   * prototype; src/ar/room-model.ts). The plugin shows RoomPlan's screen over the app on the running ARKit session
+   * Takes the room with Apple's RoomPlan on this scan's own session, as the scan ends (src/ar/room-model.ts), and puts it in
+   * `sceneGraph`, so the save, the floor plan and the things have it (./room-plan-scene.ts). The plugin shows RoomPlan's screen over the app on the running ARKit session
    * (ScanARPlugin+RoomPlan.swift), so the room is in the frame of the scan's poses as long as ARKit keeps tracking, and the
    * room's `frame` says whether it did. The walk is over from the call on: nothing more of the session is read or captured
    * here, and once the plugin answers this provider stops, whatever the person did on RoomPlan's screen.
@@ -614,6 +614,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   async captureRoom(): Promise<RoomCapture> {
     const plugin = this.plugin
     if (!this.canCaptureRoom() || !plugin?.captureRoom) return { outcome: 'unavailable' }
+    // The room is in the frame the scan ended in.
+    const epoch = this.epochs.epoch
     this.sessionEvents = false
     this.roomCaptureOpen = true
     this.endedForRoom = true
@@ -622,6 +624,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
       if (answer?.room === undefined || answer.room === null) return { outcome: 'cancelled' }
       const read = readRoomPlanRoom(answer.room)
       if ('rejected' in read) return { outcome: 'unreadable', reason: read.rejected }
+      this.nativeScene ??= new NativeScene('arkit')
+      this.nativeScene.setRoomPlan(read.room, epoch)
       return { outcome: 'kept', room: read.room, dropped: read.dropped }
     } catch (err) {
       return { outcome: 'failed', reason: err instanceof Error ? err.message : String(err) }
@@ -704,7 +708,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     // `depth` reads false on a phone that has depth. Where depth is wanted, the camera is asked for first and the probe
     // run again. Only with ARCore installed (`supported`): start() installs it before it asks for the camera. A probe
     // without it says no whatever the camera.
-    if (this.depth && capabilities?.engine === 'arcore' && capabilities.supported && capabilities.depth !== true) {
+    const depthWanted = keyframeDepthWanted(this.depth, capabilities?.engine)
+    if (depthWanted && capabilities?.engine === 'arcore' && capabilities.supported && capabilities.depth !== true) {
       capabilities = await capabilitiesOnceCameraAnswered(plugin, capabilities)
     }
     this.worldMapSupported = capabilities?.worldMap === true
@@ -731,7 +736,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     const sendMap = this.worldMapName !== null && this.worldMapSupported
     // Both plugins refuse a session with depth the device cannot give, which would cost the person the native runtime
     // altogether, so depth is asked for only where the device says it has it.
-    const depth = this.depth && capabilities?.depth === true
+    const depth = depthWanted && capabilities?.depth === true
     this.depthSource = capabilities?.engine === 'arkit' || capabilities?.engine === 'arcore' ? capabilities.engine : null
     if (this.stops !== stops) return this.abandonStart()
     const hitGrid = capabilities?.engine === 'arcore' ? ARCORE_HIT_GRID : HIT_GRID

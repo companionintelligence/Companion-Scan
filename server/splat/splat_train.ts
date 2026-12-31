@@ -300,6 +300,7 @@ export async function runSplatTrain(opts: SplatTrainRunOptions): Promise<SplatTr
   if (dataset.blurFilter) baseManifest.blurFilter = dataset.blurFilter
   if (dataset.poseCoverage) baseManifest.poseCoverage = dataset.poseCoverage
   if (dataset.otherEpochFrames > 0) baseManifest.otherEpochFrames = dataset.otherEpochFrames
+  if (dataset.depthSeed) baseManifest.depthSeed = dataset.depthSeed
   if (refined) baseManifest.refinedPoses = refinedPoseUse(refined, dataset.refinedFrames)
 
   // 3. Spawn Brush headless with the GPU pin.
@@ -497,7 +498,7 @@ export async function runSplatTrain(opts: SplatTrainRunOptions): Promise<SplatTr
   // healthy runs whose raw extents are 2.9x and 6.9x their own seed cloud.
   const quality = await measureSplatQuality({
     plyPath: opts.outputPlyPath,
-    seedPlyPath: dataset.seedPlyPath,
+    seedPlyPath: dataset.depthSeed ? undefined : dataset.seedPlyPath,
     sessionDir,
     scaleFrame: scaleFrameOf(dataset.posedFrames),
     poseSource: dataset.poseCoverage?.source,

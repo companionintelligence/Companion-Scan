@@ -24,6 +24,9 @@ import { h } from './dom.ts'
 import { downloadFile } from './download-file.ts'
 import { signInCard } from './failure-text.ts'
 import { fpCaution, fpErrorCard } from './notices.ts'
+import {
+  MEMORY_KEEP_COPY, memoryKeepLine, memoryNotChanged, memoryOn, memoryQuestion, readMemoryKeep, setMemoryKeep, type MemoryKeepState,
+} from './memory-keep.ts'
 import type { PageHandle } from './page.ts'
 import { fpList, fpRow } from './row.ts'
 import { fpSegmented } from './segmented.ts'
@@ -49,6 +52,7 @@ import {
   type LinkRole,
 } from './share-copy.ts'
 import { openSheet, type SheetHandle } from './sheet.ts'
+import { fpSwitch, setSwitchBusy } from './switch.ts'
 import { showToast } from './toast.ts'
 
 export interface ShareHost {
@@ -83,6 +87,8 @@ interface Reads {
   world: WorldProject | null
   /** `hub` is where Memory gets connected when it isn't: in the Hub, or null from a server too old to say. */
   memory: { enabled: boolean, hub: boolean | null } | null
+  /** Whether scans go to Memory by themselves. Null from a server too old to do it. */
+  keep: MemoryKeepState | null
 }
 
 type LinksState = 'reading' | 'ready' | 'refused' | 'unreachable' | 'sign-in'
@@ -100,7 +106,7 @@ async function readJson<T>(response: Response | null): Promise<T | null> {
 export function openShare(doc: Document, host: ShareHost, stack: BackStack = backStack()): SheetHandle {
   const { placeName, serverName } = host
   const world = encodeURIComponent(worldOf(host))
-  const reads: Reads = { share: null, world: null, memory: null }
+  const reads: Reads = { share: null, world: null, memory: null, keep: null }
   let links: LinksState = host.canEdit ? 'reading' : 'refused'
   let role: LinkRole = 'viewer'
   let sending = false
@@ -137,9 +143,17 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
       reads.memory = { enabled: answer.enabled, hub: typeof answer.hub === 'boolean' ? answer.hub : null }
     }
   }
+  const readKeep = async (): Promise<void> => {
+    if (links !== 'ready' || !reads.memory?.enabled) return
+    reads.keep = await readMemoryKeep(host, linkToken(reads.share, 'editor'))
+    draw()
+  }
   let reading: Promise<void> = Promise.resolve()
   const read = (): void => {
-    reading = Promise.all([host.canEdit ? readLinks() : null, readWorld(), host.canEdit ? readMemory() : null]).then(() => draw())
+    reading = Promise.all([host.canEdit ? readLinks() : null, readWorld(), host.canEdit ? readMemory() : null]).then(async () => {
+      draw()
+      await readKeep()
+    })
   }
 
   // ── Send a link ────────────────────────────────────────────────────────────
@@ -270,6 +284,16 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     draw()
   }
 
+  /** On asks the question first, which says what goes. Off stops at once. */
+  const changeKeep = async (on: boolean): Promise<void> => {
+    const yes = !on || await memoryQuestion(doc, host, stack)
+    const done = yes && await setMemoryKeep(host, linkToken(reads.share, 'editor'), on)
+    if (done) showToast(doc, { message: on ? memoryOn(placeName) : MEMORY_KEEP_COPY.off, kind: 'ok' })
+    else if (yes) showToast(doc, { message: memoryNotChanged(serverName), kind: 'err' })
+    // The switch goes back to what the server says.
+    await readKeep()
+  }
+
   // ── The rows ───────────────────────────────────────────────────────────────
   const rows = (): HTMLElement[] => {
     const list: HTMLElement[] = []
@@ -304,7 +328,12 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
       } })
       ask.id = 'share-ask'
       list.push(helper, ask)
-      if (hasScans) list.push(memoryRow())
+      if (hasScans) {
+        const keep = reads.memory?.enabled ? reads.keep : null
+        if (keep) list.push(keepRow(keep))
+        // With every scan there already, there is nothing left to send by hand.
+        if (!keep?.on || keep.sent < keep.scans) list.push(memoryRow())
+      }
     }
     if (hasScans) {
       const download = fpRow(doc, { title: SHARE_COPY.download, icon: 'download', trailing: { kind: 'chevron' }, onClick: () => {
@@ -321,6 +350,16 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
       list.push(download)
     }
     return list
+  }
+
+  const keepRow = (keep: MemoryKeepState): HTMLElement => {
+    const toggle = fpSwitch(doc, { label: MEMORY_KEEP_COPY.row, on: keep.on, onChange: (on) => {
+      setSwitchBusy(toggle, true)
+      void changeKeep(on)
+    } })
+    const row = fpRow(doc, { title: MEMORY_KEEP_COPY.row, secondary: memoryKeepLine(placeName, keep), icon: 'layers', trailing: { kind: 'control', element: toggle } })
+    row.id = 'share-memory-keep'
+    return row
   }
 
   const memoryRow = (): HTMLElement => {

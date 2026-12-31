@@ -4,7 +4,8 @@
  * The streamer (./keyframes.ts) hands a frame here when the server wants a sign-in or gives no answer, and the finalize
  * of its session with it. They are sent once the server takes them: the frames first, then the finalize, so that the
  * server counts them. A frame sent twice is written once, because the server files it under its index
- * (server/wp-a-keyframes.ts). The offline queue (public/sw.js, ../page-upload-queue.ts) carries no frame.
+ * (server/wp-a-keyframes.ts). A walk that began with no server has a session only this device knows, so it is opened
+ * there, under the id its frames already carry, before the first of them is sent. The offline queue (public/sw.js, ../page-upload-queue.ts) carries no frame.
  *
  * They are photographs of the inside of a home, so the rules are stricter than that queue's:
  *  - kept for the run of the app that captured them (../shared/app-launch.ts): once the app has been opened again they
@@ -26,8 +27,11 @@ import { appLaunch } from '../shared/app-launch.ts'
 import { isQueuedOffline } from '../shared/offline-queue.ts'
 import { HELD_FRAMES_DB_NAME } from '../shared/storage-keys.ts'
 
-/** The most frames kept: as many as a session takes at the dense cadence, some tens of megabytes. */
-export const MAX_HELD_FRAMES = 300
+/**
+ * The most frames kept: as many as SplatKit trains on, which is a whole walk begun with no server, at some 100 to 200 MB of
+ * clean photos. The streamer thins what it takes once half of them wait (DENSE_KEYFRAMES_HELD, ./keyframes.ts).
+ */
+export const MAX_HELD_FRAMES = 600
 /** How often the page tries what it holds. */
 export const HELD_FRAMES_RETRY_MS = 60_000
 const SEND_TIMEOUT_MS = 20_000
@@ -51,6 +55,8 @@ export interface FrameToHold {
   server?: string
   /** When it was kept, where the caller writes it more than once (`holdFrameNow`): the same record each time. */
   at?: number
+  /** Its session began with no server, so the server may not have it yet: it is opened before this is sent. */
+  unopened?: boolean
 }
 
 /**
@@ -58,7 +64,7 @@ export interface FrameToHold {
  * Blob is read when it is stored, which a page that is closing may not outlive): the next page sends either.
  */
 export type HeldRecord = { id: string, sessionId: string } & (
-  | { index: number, image: ArrayBuffer | Blob, meta: string, depth?: { bytes: ArrayBuffer | Blob, meta: string } }
+  | { index: number, image: ArrayBuffer | Blob, meta: string, depth?: { bytes: ArrayBuffer | Blob, meta: string }, unopened?: true }
   | { finalize: string }
 )
 
@@ -176,6 +182,9 @@ export class HeldFrames {
   /** Finalizes sent while frames of their session still waited here, and so kept: not sent again until those have gone. */
   private readonly finalizedBeforeFrames = new Set<string>()
 
+  /** The sessions that began with no server and that this page has opened there: the id each was opened under. */
+  private readonly opened = new Map<string, string>()
+
   constructor(options: HeldFramesOptions) {
     this.options = options
     // A write made as the page is left needs a connection that is open already.
@@ -185,6 +194,11 @@ export class HeldFrames {
   /** The Scan server in use, for a session that is being opened on it. */
   serverNow(): string {
     return this.options.server()
+  }
+
+  /** Where the server has a session that began without it, or undefined while it does not (see `HeldFramePort`). */
+  openedAs(sessionId: string): string | undefined {
+    return this.opened.get(sessionId)
   }
 
   /** Keeps a frame. 'full' when no more are taken, 'failed' when the device would not store it. */
@@ -204,6 +218,7 @@ export class HeldFrames {
         index: frame.index,
         image: await frame.image.arrayBuffer(),
         meta: JSON.stringify(frame.meta),
+        ...(frame.unopened ? { unopened: true } : {}),
         ...(frame.depth ? { depth: { bytes: await frame.depth.blob.arrayBuffer(), meta: JSON.stringify(frame.depth.meta) } } : {}),
       }
       if (!await this.keep(record, generation)) return 'failed'
@@ -237,6 +252,7 @@ export class HeldFrames {
       index: frame.index,
       image: frame.imageBytes ?? frame.image,
       meta: JSON.stringify(frame.meta),
+      ...(frame.unopened ? { unopened: true } : {}),
       ...(frame.depth ? { depth: { bytes: frame.depth.bytes ?? frame.depth.blob, meta: JSON.stringify(frame.depth.meta) } } : {}),
     }
     return put.call(this.options.store, record)
@@ -437,7 +453,13 @@ export class HeldFrames {
         if (!record) continue
         // A finalize goes without the yes, but it is what the server counts a session's frames at: one sent ahead of frames
         // that are still here is sent, once, and kept, to go again after them.
-        const behindFrames = 'finalize' in record && staying.some((key) => key.server === partsOf(id).server && sessionOfFrame(key) === record.sessionId)
+        const ahead = 'finalize' in record ? staying.find((key) => key.server === partsOf(id).server && sessionOfFrame(key) === record.sessionId) : undefined
+        const behindFrames = ahead !== undefined
+        // The server has not been asked for this session yet, so it would answer that it is gone.
+        if (ahead && !this.opened.has(record.sessionId)) {
+          const waiting = await store.get(ahead.id)
+          if (waiting && 'unopened' in waiting && waiting.unopened) continue
+        }
         if (behindFrames && this.finalizedBeforeFrames.has(id)) continue
         const { answer, why } = await this.sendRecord(record, partsOf(id).server, generation)
         if (answer === 'wait') {
@@ -470,7 +492,11 @@ export class HeldFrames {
   }
 
   private async sendRecord(record: HeldRecord, server: string, generation: number): Promise<Answered> {
-    const path = `/sessions/${record.sessionId}`
+    if ('unopened' in record && record.unopened && !this.opened.has(record.sessionId)) {
+      const { answer, why } = await this.open(record.sessionId, server, generation)
+      if (answer !== 'sent') return { answer, why }
+    }
+    const path = `/sessions/${this.opened.get(record.sessionId) ?? record.sessionId}`
     if ('finalize' in record) {
       return this.post(server, `${path}/finalize`, record.finalize, { 'Content-Type': 'application/json' }, generation)
     }
@@ -489,7 +515,20 @@ export class HeldFrames {
     return first.answer === 'rejected' && record.depth ? this.post(server, `${path}/keyframes`, form(false), {}, generation) : first
   }
 
-  private async post(server: string, path: string, body: BodyInit, headers: Record<string, string>, generation: number): Promise<Answered> {
+  /**
+   * Opens a session that began with no server, under the id its frames carry. Asked for one it has, the server answers for
+   * that one, so asking twice is harmless. A server too old to take an id opens one of its own, and the frames go there.
+   */
+  private async open(sessionId: string, server: string, generation: number): Promise<Answered> {
+    return this.post(server, '/sessions', JSON.stringify({ sessionId }), { 'Content-Type': 'application/json' }, generation, async (response) => {
+      const body = await response.json().catch(() => null) as { sessionId?: unknown } | null
+      if (typeof body?.sessionId !== 'string') return false
+      this.opened.set(sessionId, body.sessionId)
+      return true
+    })
+  }
+
+  private async post(server: string, path: string, body: BodyInit, headers: Record<string, string>, generation: number, read?: (response: Response) => Promise<boolean>): Promise<Answered> {
     // Asked again before every request: while a pass runs, the answer can change, another server can be set, and the
     // rows can be cleared. A finalize needs no yes to send camera frames.
     const picture = !path.endsWith('/finalize')
@@ -510,6 +549,7 @@ export class HeldFrames {
       // would be queued at every pass until the queue had no room for anything else. A frame stays: the queue sends none.
       if (isQueuedOffline(response)) return path.endsWith('/finalize') ? { answer: 'sent' } : { answer: 'wait', why: 'offline' }
       const answer = await answerOf(response)
+      if (answer === 'sent' && read && !await read(response)) return { answer: 'wait', why: 'server' }
       if (answer !== 'wait') return { answer }
       return { answer, why: SIGN_IN_STATUSES.includes(response.status) ? 'sign-in' : 'server' }
     } catch {

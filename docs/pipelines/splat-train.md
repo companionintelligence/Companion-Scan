@@ -61,6 +61,7 @@ Mobile app   ──upload .glb──►  API server   ──fork──►  brush
 | `BRUSH_TRAIN_ITERS` | `15000` | Total training iterations. |
 | `BRUSH_SH_DEGREE` | `2` | Spherical-harmonic degree of the splats. |
 | `BRUSH_MAX_RES` | `1280` | Max image resolution loaded into training. |
+| `SPLAT_TRAIN_DEPTH_SEED` | *(unset: on)* | Server, Brush and Spirula. `0` stops a splat from starting from the depth the phone measured (Seeded from the phone's depth, below). |
 | `SPLAT_TRAIN_MIN_SHARPNESS` | *(unset: off)* | Server, both backends. Leaves keyframes under this sharpness out of the training dataset ([Blurred keyframes](#blurred-keyframes-opt-in)). |
 | `SPLAT_TRAIN_RELATIVE_SHARPNESS` | *(unset, off)* | Optional fraction of the sharpness of a retained near-duplicate. Valid above zero through 0.5. |
 | `SPLAT_TRAIN_MIN_FRAMES` | `30` | Server, both backends. The sharpness filter's frame floor; it also never leaves less than half. Read only when the filter is on. |
@@ -178,9 +179,9 @@ pictures had a capture pose and others a solved one
 (`tests/unit/server/splat_train.test.ts`, `tests/unit/server/spirula_train.test.ts`,
 `tests/unit/server/splatkit_train.test.ts`).
 
-A session that has capture poses trains on them. It has no seed cloud, because a
-solver's cloud is in the solver's own frame and scale, and its splat does not
-inherit COLMAP's verdict. It does use the lens of a COLMAP solve, unless that
+A session that has capture poses trains on them. It takes no solver's cloud as its seed, because
+that is in the solver's own frame and scale; it can start from the phone's own depth
+(Seeded init, below). Its splat does not inherit COLMAP's verdict. It does use the lens of a COLMAP solve, unless that
 solve judged itself unusable. To train on poses a `pose-refine`
 job accepted instead, queue `splat-train` with `payload.useRefinedPoses: true`.
 It is off by default. See [`pose-refine.md`](pose-refine.md).
@@ -237,6 +238,13 @@ Convention notes baked in from the spike:
   xyz(+rgb) cloud as SfM init; otherwise Brush random-inits inside the camera
   frustums. Brush also starts from a lone `.ply` it finds anywhere in the dataset,
   named there or not, so the last run's seed and `exports/` are removed first.
+- **Seeded from the phone's depth.** When every frame trains on the capture's own pose and the
+  frames carry depth registered to their pictures ([`keyframe-depth.md`](keyframe-depth.md)), that depth is fused into the seed: a
+  3 cm cell, up to 5 m from the camera, from at most 150 frames of the stretch that is trained on, 200,000 points at most
+  (`server/layers/depth_seed.ts`, `tests/unit/server/depth_seed.test.ts`). The manifest's `depthSeed` says how many points
+  and frames. The splat is not measured against it, as it is against a solver's cloud. Brush and Spirula read it; SplatKit
+  reads the session itself and gets none. ARCore's depth is `unverified` and is not used. No comparison on a real room has
+  been made yet: train one capture twice, the second time with `SPLAT_TRAIN_DEPTH_SEED=0`.
 
 ## Blurred keyframes (opt-in)
 

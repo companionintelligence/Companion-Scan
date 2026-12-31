@@ -7,7 +7,9 @@
  *
  *   - A tap on Stream asks first when this device has not agreed (`requestStart`), and starts when it has.
  *   - The switch in the panel is the same answer, kept: on asks and starts; off withdraws and stops (`setSwitch`).
- *   - A scan starts streaming by itself only when this device has agreed (`autoStart`, decision D15).
+ *   - A scan starts streaming by itself only when this device has agreed (`autoStart`, decision D15). One on a device
+ *     with no answer for the server in use asks, once (`askAtStart`): a yes to one server is not a yes to the next, and a
+ *     walk that said nothing sent no photos and nobody knew.
  *   - Withdrawal stops at once, from wherever it comes, including another tab (the consent's own subscription) and a
  *     different Scan server saved on the device: the stream is abandoned without a drain, and the service worker's queued
  *     frames are dropped (`halt`). It stops whatever else goes wrong while it does: a payload that cannot be read, a close
@@ -138,7 +140,7 @@ export class KeyframeConsentController {
 
   /**
    * A scan has begun: stream by default (D15), but only on a device that has agreed. Resolves whether it started. A
-   * device that has not agreed, or said no, starts nothing and is not asked: asking is the person's tap.
+   * device that has not agreed, or said no, starts nothing here (`askAtStart` is what asks).
    */
   autoStart(): boolean {
     const { consent, streamer, readOnly } = this.deps
@@ -150,6 +152,26 @@ export class KeyframeConsentController {
     })) return false
     void streamer.start().catch((error) => console.warn('[keyframes] automatic start failed:', error))
     return true
+  }
+
+  /**
+   * A scan has begun on a device with no answer for the server in use: asks, and starts on a yes. Not now is remembered
+   * for that server, so the next walk does not ask. Never on a read-only page, and never where a no was given. Resolves
+   * whether it started.
+   */
+  async askAtStart(): Promise<boolean> {
+    const { consent, streamer, readOnly, canStreamNow } = this.deps
+    const free = () => !readOnly && canStreamNow() && !streamer.active && !streamer.isTransitioning
+    if (!consent.mayAskAtStart || !free()) return false
+    if (!(await this.deps.ask())) {
+      consent.noteNotNow()
+      return false
+    }
+    consent.grant()
+    // The walk may have ended while the question was up.
+    if (!free()) return false
+    await streamer.start().catch((error) => console.warn('[keyframes] start after consent failed:', error))
+    return streamer.active
   }
 
   /** Notes a session this device has opened, so its frames can be named for deletion later. */

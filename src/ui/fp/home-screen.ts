@@ -118,6 +118,8 @@ export interface HomeScreenOptions {
   photosFor3d?: { on(): boolean, turnOn(): Promise<void> }
   /** What that save has to say, over the page it opens (A17c). Said once, when the place has been read. */
   savedNews?: Pick<ToastOptions, 'message' | 'kind'> | null
+  /** Called once after that, with the place Home then shows. */
+  savedSaid?(place: Project): void
   /**
    * A move Line up by hand saved (A26, 0013), from `&placed=<scanId>&patch=<patchId>&match=<scanId>` on the address: Home
    * says it once it has read the place, with Undo while the patch is known.
@@ -125,6 +127,8 @@ export interface HomeScreenOptions {
   placedFirst?: PlacedFirst | null
   /** Share (A29, 0015) for a place: from its page, or on the lead scan of the room it was opened from. */
   share?(place: Project, scanId: string | null, canEdit: boolean): void
+  /** Ask an AI about the place, from Home (A30). */
+  askAi?(place: Project): void
   /** A walk in the place whose Finish names the room `name`. */
   scanAgain?(name: string | null): void
   download?(filename: string): void
@@ -168,6 +172,7 @@ export interface HomeScreen {
   rooms(): HomeRoom[]
   /** Share for the place Home shows. */
   share(): void
+  askAi(): void
   /** Place settings for the place Home shows (More > Place settings). */
   openPlaceSettings(): void
   /** Asks, then deletes the empty place Home shows (More > Delete place, or Place settings'). */
@@ -322,6 +327,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       serverName: options.serverName(),
       placeActions: place !== null && !options.noServer(),
       canShare: place !== null && options.share !== undefined && (canEditPlace(place) || (model?.rooms.length ?? 0) > 0),
+      canAsk: place !== null && options.askAi !== undefined && canEditPlace(place),
       canDelete: place !== null && canDeletePlace(place),
       vrEditor: placeVrEditor(place, headset),
       things: place ? things.get(place.projectId) ?? null : null,
@@ -509,7 +515,13 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
 
   // The room a walk was saved into has opened by now, so its toast is over the room's page (A17c).
   let savedNews = options.savedNews ?? null
+  let savedSaid = options.savedSaid ?? null
   const saySaved = (): void => {
+    const place = options.selected()
+    if (savedSaid && place) {
+      savedSaid(place)
+      savedSaid = null
+    }
     if (!savedNews) return
     showToast(doc, savedNews)
     savedNews = null
@@ -1067,6 +1079,10 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     refresh,
     openSwitcher,
     rooms: () => state().model?.rooms ?? [],
+    askAi: () => {
+      const place = options.selected()
+      if (place) options.askAi?.(place)
+    },
     share: () => {
       const place = options.selected()
       if (place) options.share?.(place, null, canEditPlace(place))

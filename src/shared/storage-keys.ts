@@ -316,6 +316,13 @@ export const RUNTIME_ANCHOR_STORE_KEY = 'companion-scan-runtime-anchors'
 export const KEYFRAME_CONSENT_KEY = 'companion-scan-keyframe-consent'
 
 /**
+ * localStorage key: the Scan server, and the version of the consent words, a walk last asked about photos for 3D and was
+ * not told yes, so that the walks after it do not ask again. It is no answer: nothing is sent, and More and the camera's
+ * No 3D photos still ask. Read/written by src/capture/keyframe-consent.ts. Removing it only asks once more.
+ */
+export const KEYFRAME_ASKED_KEY = 'companion-scan-keyframe-asked'
+
+/**
  * localStorage key: the ids of the capture sessions this device streamed camera frames to, newest last, so that
  * "Delete frames this phone sent" can name them to the server. Read/written by src/capture/keyframe-consent.ts.
  * Brand new, frozen from here on for the same reason as KEYFRAME_CONSENT_KEY: renaming it leaves the frames
@@ -369,10 +376,10 @@ export const UPLOADED_TAGS_KEY = 'companion-scan-uploaded-tags'
 
 /**
  * localStorage key: whether the scanner takes the room with Apple's RoomPlan as a scan ends, `'on'` or `'off'`, on an
- * iPhone with LiDAR (src/ar/room-model.ts). A prototype, R-18 of the 2026-12-02 iOS review: absent means off. Written
- * when the person toggles Room in More. The name is the one wave 23's plan gives its room-model setting
+ * iPhone or iPad with LiDAR (src/ar/room-model.ts). Absent means on. Written
+ * when the person toggles Room outline in More. The name is the one wave 23's plan gives its room-model setting
  * (docs/factory/23-roomplan-capture/0003-room-scene.md), which writes the same two values. Frozen from here on: renaming it
- * turns Room off again for everyone who turned it on.
+ * turns it on again for everyone who turned it off.
  */
 export const ROOM_MODEL_KEY = 'companion-scan-room-model'
 
@@ -423,3 +430,7 @@ export const WALK_ACCOUNT_BOUNDARY_KEY = 'companion-scan-walk-account-boundary'
 
 /** Quick capture. Private drafts and their upload state are partitioned by owner and server. */
 export const FIELD_OBSERVATIONS_DB_NAME = 'companion-scan-field-observations'
+
+/** localStorage: the places this phone has been asked about sending to Companion Memory (src/ui/fp/memory-keep.ts), as a JSON
+ * list of their ids. Renaming it asks once more. */
+export const MEMORY_ASKED_KEY = 'companion-scan-memory-asked'

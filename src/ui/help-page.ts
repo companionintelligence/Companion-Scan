@@ -106,7 +106,7 @@ const SCANNER_CONTROLS: ControlLine[] = [
     { name: 'Record a person here', text: 'records a person, as a 4D clip.', needsServer: true },
   ] : []),
   // Shown only where the iOS plugin says RoomPlan runs (roomModelOffered in src/main.ts).
-  { name: 'Room outline', text: '(iPhone with LiDAR) is optional for room and whole-home scans. Turn it on to scan the walls with RoomPlan when you save.', places: ['phone'] },
+  { name: 'Room outline', text: '(iPhone or iPad with LiDAR) measures the walls, doors and furniture when you save. Turn it off to skip that step.', places: ['phone'] },
   { name: 'Check it lines up', text: 'checks a lined-up scan still sits where the place is.' },
   { name: 'Scanning tips', text: 'opens this page.' },
   { name: 'Discard scan', text: 'deletes the walk from this phone, once you say so.' },

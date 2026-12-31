@@ -321,7 +321,7 @@ export function makeParts(view: MakeRowsView): PanelPart[] {
         case 'needs-model': return { ...base, sub: `${ROOM_COPY.needsModel}.` }
         case 'needs-photos': return { ...base, sub: ROOM_COPY.noPhotosButOn }
         case 'not-here': return { ...base, sub: notOnServer(view.server) }
-        default: return { ...base, action: make(ROOM_COPY.makeIt) }
+        default: return row.soon ? { ...base, sub: ROOM_COPY.makesItself, action: make(ROOM_COPY.makeNow) } : { ...base, action: make(ROOM_COPY.makeIt) }
       }
     }),
   ]

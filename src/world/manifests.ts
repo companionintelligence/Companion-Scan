@@ -35,7 +35,7 @@ export type ObjectOrigin = 'vision' | 'user' | 'scene'
 export type ObjectBoxBasis = 'scene-volume' | 'scene-mesh' | 'bbox-at-distance' | 'manual'
 
 /** The AR runtime that reported a scene's planes, meshes and volumes. */
-export type SceneSource = 'webxr' | 'arcore' | 'arkit' | 'meta-openxr'
+export type SceneSource = 'webxr' | 'arcore' | 'arkit' | 'meta-openxr' | 'roomplan'
 
 export interface PipelineManifestBase {
   schemaVersion: number
@@ -413,6 +413,8 @@ export interface FloorPlanOpening {
   planeId: string
   /** Index into `walls` of the wall it is in, when one is within a few centimetres and turned the same way. */
   wallIndex?: number
+  /** A `'door'` that is an open doorway: RoomPlan found the way through and no door in it. Drawn as a gap. */
+  doorless?: true
 }
 
 /** One object on the plan: its plan point, what it is called, and its footprint when it has a box. */
@@ -672,6 +674,8 @@ export interface SplatTrainManifest extends PipelineManifestBase {
   poseCoverage?: SplatPoseCoverage
   /** Present when frames were left out: how many carry a pose from another stretch of tracking than the set's. */
   otherEpochFrames?: number
+  /** Set when the splat started from the phone's own depth (server/layers/depth_seed.ts): the points, and the keyframes they are from. */
+  depthSeed?: { points: number; keyframes: number }
   /** Present when the run was asked for the pose-refine job's poses (server/colmap/pose_refine.ts). */
   refinedPoses?: RefinedPoseUse
   /** Present when the run was asked to hold frames out (`evalHoldout`) and its trainer scored them. */

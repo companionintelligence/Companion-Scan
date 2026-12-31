@@ -11,6 +11,7 @@
  *
  * Run: npx playwright test --project=chromium-mock mock-footprint-home
  */
+import { join } from 'node:path'
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { PLACE_SELECTION_SESSION_KEY, PROJECTS_DB_NAME } from '../src/shared/storage-keys'
 import { scannedWhen } from '../src/ui/fp/home-copy'
@@ -95,6 +96,20 @@ interface ServerState {
   models: Record<string, [number, number]>
   /** Each place's inventory. */
   inventories: Record<string, unknown[]>
+  /** The floor plans the server has drawn from the walls a phone measured, by scan. */
+  plans: Record<string, unknown>
+}
+
+/** A floor plan as server/floor_plan.ts writes it, for a room of this size round its scan's middle: a door and a window. */
+function wallPlan(across: number, deep: number, furniture: [number, number, number, number][] = []) {
+  const [w, d] = [across / 2, deep / 2]
+  return {
+    version: 1, frame: 'scan', units: 'm', floorY: 0, areaM2: across * deep,
+    walls: [{ x1: -w, y1: d, x2: w, y2: d }, { x1: w, y1: d, x2: w, y2: -d }, { x1: w, y1: -d, x2: -w, y2: -d }, { x1: -w, y1: -d, x2: -w, y2: d }],
+    openings: [{ kind: 'door', x1: w, y1: 0.1, x2: w, y2: -0.8 }, { kind: 'window', x1: -0.7, y1: d, x2: 0.7, y2: d }],
+    rooms: [{ method: 'wall-loop', polygon: [[-w, d], [w, d], [w, -d], [-w, -d]] }],
+    objects: furniture.map(([x, z, wide, long]) => ({ footprint: [[x, -z], [x + wide, -z], [x + wide, -z - long], [x, -z - long]] })),
+  }
 }
 
 /** The Scan server, on the page's own origin. Each place's world, the scans with no place, New place and Move. */
@@ -108,8 +123,15 @@ async function scanServer(page: Page, options: Partial<ServerState> = {}): Promi
     builds: true,
     models: {},
     inventories: {},
+    plans: {},
     ...options,
   }
+  await page.route(/\/scans\/[^/]+\.floor-plan\.(manifest\.)?json/, (route: Route) => {
+    const [, id, manifest] = /\/scans\/([^/]+)\.floor-plan\.(manifest\.)?json/.exec(route.request().url())!
+    const plan = state.plans[id!]
+    if (!plan) return route.fulfill({ status: 204 })
+    return route.fulfill({ json: manifest ? { status: 'ok', createdAt: at(0) } : plan })
+  })
   await page.route(/\/scans\/[^/]+\.glb$/, (route: Route) => {
     const size = state.models[new URL(route.request().url()).pathname.split('/').at(-1)!.replace(/\.glb$/, '')]
     if (route.request().method() !== 'GET') return route.fallback()
@@ -286,8 +308,9 @@ test.describe('Home', () => {
     const drawing = plan.getByRole('img', { name: 'Plan of Home: Living room, Kitchen and Hall.' })
     await expect(drawing).toBeVisible({ timeout: 15_000 })
     await expect(drawing.locator('.fp-room')).toHaveText(['Living room', 'Kitchen', 'Hall'])
-    await expect(drawing.locator('.fp-dot')).toHaveCount(18 + 13 + 4)
-    await expect(drawing.locator('.fp-seen')).toHaveCount(80 + 42 + 18)
+    // A map of the rooms and no more: not the tiles they were walked in, nor a dot for each thing.
+    await expect(drawing.locator('.fp-floor')).toHaveCount(3)
+    await expect(drawing.locator(':is(.fp-seen, .fp-dot)')).toHaveCount(0)
     // As A07 draws it: the page's width and as tall as the rooms need, about 20 px a tile.
     const box = (await plan.boundingBox())!
     expect(Math.round(box.width)).toBe(379)
@@ -300,7 +323,7 @@ test.describe('Home', () => {
     await expect(page.locator('#home-rooms .fp-dash')).toHaveCount(1)
     await expect(page.locator('.fp-home-tray .fp-dash')).toHaveCount(1)
 
-    const tile = drawing.locator('.fp-seen').first()
+    const tile = drawing.locator('.fp-floor').first()
     const whole = (await tile.boundingBox())!.width
     const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
     await pinch(page, middle, 80, 150)
@@ -315,6 +338,29 @@ test.describe('Home', () => {
     await expect(page.locator('#room-page-title')).toHaveText('Hall')
   })
 
+  test('A07: rooms the phone measured are drawn with their walls, doors, windows and furniture', async ({ page }) => {
+    await scanServer(page, {
+      models: HOME_MODELS, inventories: { home: HOME_INVENTORY },
+      plans: {
+        's-living': wallPlan(5, 4, [[-2.3, 1, 2.2, 0.9], [-1.8, -0.2, 1.1, 0.6]]),
+        's-kitchen': wallPlan(3.5, 3, [[-1.7, -1.45, 2.6, 0.6], [-0.4, 0.2, 1.4, 0.8]]),
+      },
+    })
+    await openHome(page, { projectId: 'home' })
+    const drawing = page.locator('#home-plan').getByRole('img', { name: 'Plan of Home: Living room, Kitchen and Hall.' })
+    await expect(drawing).toBeVisible({ timeout: 15_000 })
+    await expect(drawing.locator('.fp-edge.is-measured')).toHaveCount(2)
+    await expect(drawing.locator('.fp-edge')).toHaveCount(3)
+    await expect(drawing.locator('.fp-map-wall')).toHaveCount(8)
+    await expect(drawing.locator('.fp-window')).toHaveCount(2)
+    await expect(drawing.locator('.fp-gap')).toHaveCount(4)
+    const shots = process.env['SHOTS']
+    if (shots) for (const colorScheme of ['dark', 'light'] as const) {
+      await page.emulateMedia({ colorScheme })
+      await page.screenshot({ path: join(shots, `A07-map-${colorScheme}.png`) })
+    }
+  })
+
   test('A07: a place whose one room isn\'t lined up draws that room', async ({ page }) => {
     await scanServer(page, {
       worlds: { home: HOME_WORLD, workshop: { ...WORKSHOP_WORLD, scans: [scan('s-bench', 'bench', at(4), 'uncalibrated', 80, 90)] } },
@@ -323,10 +369,10 @@ test.describe('Home', () => {
     await openHome(page, { projectId: 'workshop' })
     const drawing = page.locator('#home-plan').getByRole('img', { name: 'Plan of Workshop: Workbench.' })
     await expect(drawing).toBeVisible({ timeout: 15_000 })
-    await expect(drawing.locator('.fp-seen')).toHaveCount(48)
+    await expect(drawing.locator('.fp-floor')).toHaveCount(1)
     await expect(page.locator('.fp-home-tray')).toBeHidden()
-    // 28 px a tile and no more: one small room isn't blown up to the page's width.
-    expect((await drawing.locator('.fp-seen').first().boundingBox())!.width).toBeLessThanOrEqual(28)
+    // 28 px for half a metre and no more: one small room isn't blown up to the page's width.
+    expect((await drawing.locator('.fp-floor').boundingBox())!.width).toBeLessThanOrEqual(28 * 8 + 1)
   })
 
   test('A08: Your places, with the open place marked and the older scans to move', async ({ page }) => {
@@ -342,7 +388,7 @@ test.describe('Home', () => {
     const cards = sheet.locator('.fp-place')
     // Each card has its place's plan at 64 px: Home's three lined-up rooms and the Workshop's one.
     await expect(cards.nth(0).locator('.fp-place-plan .fp-place-room')).toHaveCount(3)
-    await expect(cards.nth(1).locator('.fp-place-plan .fp-seen')).toHaveCount(48, { timeout: 15_000 })
+    await expect(cards.nth(1).locator('.fp-place-plan .fp-floor')).toHaveCount(1, { timeout: 15_000 })
     await expect(cards.locator('.fp-place-plan :is(.fp-dot, .fp-room)')).toHaveCount(0)
     expect(asked).toEqual(['GET'])
     await expect(cards.locator('.fp-place-name')).toHaveText(['Home', 'Workshop'])

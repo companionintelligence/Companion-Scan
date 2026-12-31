@@ -124,6 +124,8 @@ test('a plan file is read defensively: worker-schema walls and rooms, openings b
   assert.equal(plan.rooms.length, 1)
   assert.deepEqual(plan.openings.map((o) => o.kind), ['door', 'window'])
   assert.equal(plan.frame, 'scan')
+  const tall = readFloorPlanFile({ ceilingZ: 2.5, walls: [{ x1: 'x' }, { x1: 0, y1: 0, x2: 1, y2: 0, bottomZ: 0, topZ: 2.4 }, { x1: 0, y1: 0, x2: 0, y2: 1 }] })!
+  assert.deepEqual([tall.wallHeights, tall.ceilingY], [[[0, 2.4], null], 2.5], 'heights stay with their walls')
   assert.equal(readFloorPlanFile({ error: 'Artifact not found' }), null)
   assert.equal(readFloorPlanFile(null), null)
 })
