@@ -5,12 +5,16 @@ on:
     paths:
       - '.github/workflows/video-room.yml'
       - 'scripts/video-room.py'
+      - 'scripts/segment-room.py'
+      - 'scripts/room-masks.html'
       - 'scripts/video_room/**'
   push:
     branches: [main]
     paths:
       - '.github/workflows/video-room.yml'
       - 'scripts/video-room.py'
+      - 'scripts/segment-room.py'
+      - 'scripts/room-masks.html'
       - 'scripts/video_room/**'
 
 permissions:
