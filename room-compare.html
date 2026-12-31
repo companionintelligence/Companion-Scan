@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="theme-color" content="#08191c" />
+  <title>Compare visits · Companion Scan</title>
+  <link rel="stylesheet" href="/styles/room-compare.css" />
+</head>
+<body>
+<header><a id="home" href="/room-proposal.html">‹ Room editor</a><strong>Compare visits</strong><span id="private">Local only</span><button hidden id="clear">Close</button></header>
+<main id="start">
+  <section>
+    <svg width="106" height="80" viewBox="0 0 106 80" fill="none" aria-hidden="true" stroke-width="1.8" stroke-linejoin="round">
+      <path stroke="#ffca86" fill="#523a26" d="M5 21 34 5l29 16v35L34 72 5 56ZM5 21l29 16 29-16M34 37v35"/>
+      <path stroke="#97e8d7" fill="#1c4748" fill-opacity=".83" d="M43 21 72 5l29 16v35L72 72 43 56ZM43 21l29 16 29-16M72 37v35"/>
+    </svg>
+    <h1>Two visits, one viewpoint</h1>
+    <p>Select both original room GLBs and their <b>alignment.json</b> together. Include matching <b>segments.json</b> files to highlight furniture.</p>
+    <input type="file" id="files" hidden multiple />
+    <button class="primary" id="open">Choose local files</button>
+    <p id="error" role="alert"></p>
+    <p class="small">An accepted alignment from Scan is required. Files stay in this window. No changes are sent to your account.</p>
+  </section>
+</main>
+<main id="review" hidden>
+  <section id="scene" aria-label="Aligned visits">
+    <div id="viewport"></div>
+    <nav aria-label="Show visit">
+      <button id="one">Visit A</button><button id="split" aria-pressed="true">Split</button><button id="two">Visit B</button><button id="combined">Together</button>
+    </nav>
+    <div id="swipe"><div id="edge"></div><input type="range" id="divider" value="50" min="0" max="100" aria-label="Comparison boundary" /></div>
+    <div id="actions">
+      <button id="reset">Camera A</button><button id="ref">Camera B</button><button id="fit">Fit both</button><button id="vr" aria-label="View in VR" hidden>VR</button>
+    </div>
+  </section>
+  <aside>
+    <div class="eyebrow">Alignment preview</div>
+    <h1 id="title">Room visits</h1><p id="mix" class="warning" hidden>The selected section overlaps visit B here. Doubled edges may be alignment errors. Use Split to check the source.</p>
+    <label id="area-label" for="area">Section of visit A</label>
+    <select id="area"></select>
+    <p class="hint">Drag to orbit. Slide the divider to compare the same angle. Gaps show missing observations.</p>
+    <label for="furniture">Highlight furniture</label>
+    <select id="furniture"></select>
+    <p class="hint" id="selection" role="status"></p>
+    <div id="stats"><div><strong id="support"></strong>inlier matches</div><div><strong id="regions"></strong>regions</div></div>
+    <p id="weak" class="warning" hidden>Limited agreement on held-out matches. Check this section closely.</p><p id="details"></p>
+    <p class="warning">Check the fit against fixed features. Scale is unknown. A difference can come from missing geometry or registration error.</p>
+  </aside>
+</main>
+<script type="module" src="/src/viewer/proposal/compare.ts"></script>
+</body>
+</html>

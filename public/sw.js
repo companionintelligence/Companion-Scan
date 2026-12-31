@@ -17,6 +17,8 @@ const APP_SHELL = [
   '/viewer.html',
   '/room-proposal.html',
   '/styles/room-proposal.css',
+  '/room-compare.html',
+  '/styles/room-compare.css',
   STYLESHEET_PATH,
   // The typeface the stylesheet's @font-face loads, so a page opened offline before any visit has fetched it is still
   // set in Manrope.
@@ -312,6 +314,7 @@ self.addEventListener('message', (event) => {
 function pageFallback(pathname) {
   if (pathname.endsWith('/viewer.html') || pathname === '/editor' || pathname === '/editor/') return '/viewer.html'
   if (pathname === '/room-proposal.html' || pathname === '/room-proposal') return '/room-proposal.html'
+  if (pathname === '/room-compare.html' || pathname === '/room-compare') return '/room-compare.html'
   if (pathname.endsWith('/webxr.html')) return '/webxr.html'
   return '/index.html'
 }
