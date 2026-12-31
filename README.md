@@ -610,6 +610,7 @@ People capture and unfinished processing actions are hidden in ordinary builds. 
 | **Place-first capture** | Group scans into Places and Areas while retaining each scan's provenance. |
 | **Replaceable vision** | Choose a configured vision engine or deterministic fixtures. See [inference](docs/architecture.md#inference-engine-engine-agnostic). |
 | **Offline recovery** | Queue writes when disconnected and export scene geometry as GLB. |
+| **Local video reconstruction** | [Turn a continuous clip into an editable room proposal](docs/pipelines/video-room.md) and [check it from held-out views](scripts/video_room/test_pipeline.py). Scale and object boundaries are estimates. |
 
 
 - **AR scanning** — the 8th Wall XR Engine's SLAM tracks the environment, and the scanner accumulates a point cloud in real time. Each live point is a position (x, y, z) with no camera colour (`tests/unit/node/frame_epoch_eighthwall.test.ts`); the colour in an exported GLB comes from each point's height, blue at the lowest to red at the highest (`tests/unit/node/glb_provenance.test.ts`). The engine is Niantic Spatial's proprietary binary (`public/xr.js`), free to use but not open source; see [NOTICE.md](NOTICE.md). WebXR (`/webxr.html`) and, in the phone apps, the native ARKit or ARCore session (`ScanAR`) are the other runtimes; see [Device targets](#device-targets).
