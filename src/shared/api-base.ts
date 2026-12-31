@@ -229,8 +229,8 @@ export function saveServerAddress(origin: string): boolean {
   if (!writeStored(SCAN_SERVER_KEY, origin)) return false
   if (previous !== origin) {
     forgetPlaceAccess()
-    // Gone from web storage at once, and on iOS from the Keychain (src/shared/shell-session-store.ts). A Keychain
-    // session is kept with the server that issued it, so it never reaches the new one in the meantime either.
+    // Gone from web storage at once, and on a phone from its own store (src/shared/shell-session-store.ts). A session
+    // is kept there with the server that issued it, so it never reaches the new one in the meantime either.
     void dropShellSession()
     writeStored(SHELL_SIGN_IN_PENDING_KEY, null)
   }
@@ -285,17 +285,17 @@ export function editorPath(search = ''): string {
 }
 
 /**
- * The keys a shell keeps its Companion sign-in under: the session token (src/shared/shell-sign-in.ts keeps it, in the
- * Keychain item of that name on iOS and in localStorage elsewhere: src/shared/shell-session-store.ts), the PKCE verifier
- * of a sign-in it started, and the one-time codes of the latest sign-in returns it was handed. They are declared once,
- * in the key registry (src/shared/storage-keys.ts), and re-exported here for the modules that have always imported them
- * from api-base.
+ * The keys a shell keeps its Companion sign-in under: the session token (src/shared/shell-sign-in.ts keeps it, under
+ * that name in the iOS Keychain or the Android app's Keystore store, and in localStorage in the desktop app:
+ * src/shared/shell-session-store.ts), the PKCE verifier of a sign-in it started, and the one-time codes of the latest
+ * sign-in returns it was handed. They are declared once, in the key registry (src/shared/storage-keys.ts), and
+ * re-exported here for the modules that have always imported them from api-base.
  */
 export { SHELL_SESSION_KEY, SHELL_SIGN_IN_CODES_KEY, SHELL_SIGN_IN_PENDING_KEY } from './storage-keys.ts'
 
 /**
- * The shell's session token, or null outside a shell, before its sign-in, or, on iOS, before the page has read the
- * Keychain ({@link shellSessionReady}). It goes in the Authorization header and nowhere else: never in a URL (A-03).
+ * The shell's session token, or null outside a shell, before its sign-in, or, on a phone, before the page has read the
+ * phone's store ({@link shellSessionReady}). It goes in the Authorization header and nowhere else: never in a URL (A-03).
  * Blocked storage reads as no token.
  *
  * It is the session the Scan server issued, when the person signed in there (src/shared/shell-sign-in.ts), else the
@@ -374,7 +374,7 @@ export function bindPhotoUpload(base: string, fetchFn: typeof fetch) {
 }
 
 /**
- * Settles once the page has read the shell's sessions (the iOS Keychain answers asynchronously) and renewed a Portal
+ * Settles once the page has read the shell's sessions (a phone's store answers asynchronously) and renewed a Portal
  * access token for this server that runs out within the minute. Never rejects.
  */
 export function shellSessionReady(): Promise<void> {

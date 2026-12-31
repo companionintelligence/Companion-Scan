@@ -86,12 +86,18 @@ function androidApp() {
 }
 type AndroidApp = ReturnType<typeof androidApp>
 
-/** The ScanKeystore plugin of one page over `app`, as ScanKeystorePlugin.java answers, and the calls the page made. */
+/**
+ * The ScanKeystore plugin of one page over `app`, as ScanKeystorePlugin.java answers, and the calls the page made for the
+ * Portal sign-in. The Scan server's own session is sealed by it too (tests/unit/node/shell_session_keychain.test.ts).
+ */
 function fakeKeystore(app: AndroidApp) {
   const calls: string[] = []
+  const note = (call: string, key: string) => {
+    if (key === PORTAL_SESSION_KEY) calls.push(call)
+  }
   const plugin: KeystorePlugin = {
     async get({ key }) {
-      calls.push('get')
+      note('get', key)
       if (app.getFails) throw new Error('The sealed value could not be read.')
       if (app.unopenable.has(key)) {
         // The plugin deletes what it cannot open, and what is held for it.
@@ -104,24 +110,24 @@ function fakeKeystore(app: AndroidApp) {
       return value === undefined ? {} : { value }
     },
     async set({ key, value }) {
-      calls.push('set')
+      note('set', key)
       app.held.delete(key)
       if (app.refuse) throw new Error('The value could not be sealed.')
       app.sealed.set(key, value)
     },
     async remove({ key }) {
-      calls.push('remove')
+      note('remove', key)
       if (app.removeFails) throw new Error('The plugin did not answer.')
       app.sealed.delete(key)
       app.held.delete(key)
     },
     async hold({ key, value }) {
-      calls.push('hold')
+      note('hold', key)
       app.holds.push(value)
       app.held.set(key, value)
     },
     async held({ key }) {
-      calls.push('held')
+      note('held', key)
       const value = app.held.get(key)
       return value === undefined ? {} : { value }
     },
@@ -807,8 +813,8 @@ test('nothing in the plugin logs, and every rejection is in fixed words, with no
 })
 
 test('its sources name nothing on a short denylist of calls a minSdk 24 app gets wrong, and keep the comment that API 23 is the newest they use: a denylist, not a check of API levels', () => {
-  // Android lint's NewApi check is what checks API levels, and mobile-build.yml does not run lint yet (W4 repair notes,
-  // follow-ups). This only stops the usual slips: java.util.Base64 and java.nio.file are API 26, StrongBox and
+  // Android lint's NewApi check is what checks API levels, and mobile-build.yml runs it (:app:lintRelease). This only stops
+  // the usual slips, without a build: java.util.Base64 and java.nio.file are API 26, StrongBox and
   // unlocked-device keys API 28, setMaxUsageCount API 31. android.util.Base64 is listed too: KeystoreSeal also runs on
   // the plain JVM of KeystoreSealTest, where android.jar's classes are stubs.
   assert.match(read('mobile/android/variables.gradle'), /minSdkVersion = 24/)

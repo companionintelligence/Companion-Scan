@@ -45,8 +45,8 @@ const config: CapacitorConfig = {
     // WebView was never updated is told to update it.
     minWebViewVersion: 111,
     // Capacitor logs no plugin call, in any build. Its default, `debug`, logs every call's data in a debuggable build,
-    // and ScanKeystore's carry the Portal sign-in's tokens. mobile/README.md says how to turn the log on for a build
-    // that stays on one developer's own phone.
+    // and ScanKeystore's carry the Scan server's session and the Portal sign-in's tokens. mobile/README.md says how to
+    // turn the log on for a build that stays on one developer's own phone.
     loggingBehavior: 'none',
   },
   plugins: {

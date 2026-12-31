@@ -118,8 +118,11 @@ storage. The first launch of this one moves it into the Keychain and removes the
 a backup made before that can still hold a token of that time. Everything else the iOS app keeps in its web view
 (captures, Places, settings, the saved server and the offline queue) stays in its backups: it is the person's own work,
 a restored phone would lose it otherwise, and none of it holds a token (the queue never stores the Authorization header:
-`tests/unit/node/wp-14-scanner-ui-page-queue.test.ts`). The Android app keeps the token in its web storage, as before,
-and keeps all of its data out of backups and device-to-device transfer (`tests/unit/node/mobile_shell_config.test.ts`).
+`tests/unit/node/wp-14-scanner-ui-page-queue.test.ts`). The Android app seals the token with a key in the Android
+Keystore, in a file in the app's no-backup folder, and moves one that an older build kept in web storage there the
+first time it uses the server. On a phone whose Keystore refuses the token it stays in web storage, unencrypted
+(`tests/unit/node/shell_session_keychain.test.ts`; not run on a phone yet). The app keeps all of its data out of backups
+and device-to-device transfer (`tests/unit/node/mobile_shell_config.test.ts`).
 The desktop app keeps it in its web view's storage. No app puts the session in a URL: a live socket, which cannot send a
 header, and a download too large for the app, which goes to the person's browser, carry a URL token instead, made by the
 server for that path (or that scan's files) and that kind of request alone, and good for five minutes (`POST /authenticate/url-token`;
