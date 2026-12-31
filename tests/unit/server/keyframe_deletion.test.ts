@@ -774,6 +774,26 @@ test('a scan is kept while another scan\'s sidecar cannot be read: it may be of 
   })
 })
 
+test('a sidecar that cannot be read keeps no scan whose walks are all gone: no photos are left for it to keep', async () => {
+  await withTree(async ({ scans, sessions }) => {
+    await makeSession(sessions, S1, { glbFilename: 'A.glb' })
+    await makeScan(scans, 'A.glb', { sessionId: S1 })
+    await makeScan(scans, 'B.glb', { sessionId: S2 })
+    // A folder in its place: a read of it fails on every system, as a read of a locked file does.
+    await fs.rm(`${scans}/B.json`)
+    await fs.mkdir(`${scans}/B.json`)
+    const kept = await deleteScan('A.glb', scanDeletion(scans, sessions))
+    assertEquals(kept.status, 500, 'B may be of the same walk while its photos are here')
+    assert(await exists(`${scans}/A.glb`))
+
+    await fs.rm(`${sessions}/${S1}`, { recursive: true })
+    const gone = await deleteScan('A.glb', scanDeletion(scans, sessions))
+    assertEquals(gone.status, 200, JSON.stringify(gone.body))
+    assertFalse(await exists(`${scans}/A.glb`))
+    assert(await exists(`${scans}/B.glb`), 'the other scan stays')
+  })
+})
+
 test('a damaged sidecar keeps no other scan from being deleted: it never mends by itself', async () => {
   await withTree(async ({ scans, sessions }) => {
     await makeSession(sessions, S1, { glbFilename: 'A.glb' })
