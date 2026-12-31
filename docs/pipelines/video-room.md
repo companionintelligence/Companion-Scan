@@ -11,7 +11,15 @@ python scripts/video-room.py "$HOME/room.mp4" "$HOME/room-review"
 
 For ordered JPEG or PNG keyframes, use `python scripts/video-room.py --frames "$HOME/frames" "$HOME/second-review"`. Keep visits separate.
 
-Open **Place → Review a room proposal** in a Scan build that includes the room editor. Choose **Open room.glb**. Use **Camera** to return to the reference view, then orbit or use **Top view** to inspect holes. Select a movable piece and check its **Outline** before editing any offsets. Save an independent GLB with **Export copy**. See the [editor implementation and checks](https://github.com/companionintelligence/Companion-Scan/pull/1013).
+For a single command that also packages the editor, use the Node version in `.node-version` and install the checkout dependencies with `npm ci`. Then run the following in the Python environment.
+
+```sh
+python scripts/video-room.py --editor "$HOME/room.mp4" "$HOME/room-offline"
+```
+
+Open the new **room.html** in a desktop browser with WebGL. Keep it private. It includes the room texture and the editor. The [offline test](../../tests/mock-room-offline.spec.ts) checks loading, editing and exporting without a network. If packaging fails, the command leaves no result folder. You can retry without `--editor` to generate just the GLB and report.
+
+You can also open **Place → Review a room proposal** in Scan and choose **Open room.glb**. Use **Camera** to return to the reference view, then orbit or use **Top view** to inspect holes. Select a movable piece and check its **Outline** before editing any offsets. Save an independent GLB with **Export copy**. See [room review](../product/ROOM_PROPOSALS.md) and the [editor tests](../../tests/mock-room-proposal.spec.ts).
 
 ## Capture a useful walk
 

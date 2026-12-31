@@ -1,5 +1,6 @@
 """Offline checks. All image data comes from the procedural test fixture."""
 import json
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -68,6 +69,20 @@ class PipelineTest(unittest.TestCase):
             cv2.imwrite(str(self.source / f'{i}.png'), np.zeros((170, 240, 3), np.uint8))
         self.assertNotEqual(self.invoke('--frames', self.source, out).returncode, 0)
         self.assertFalse(out.exists())
+        self.assertFalse(list(self.home.glob('.scan-work-*')))
+
+    def test_missing_editor_runtime_leaves_no_partial_output(self):
+        _sequence(self.source, 'walk')
+        target = self.home/'separate'
+        empty = self.home/'no-node'
+        empty.mkdir()
+        result = subprocess.run(
+            [sys.executable, str(CLI), '--frames', '--editor', '--fast', '--focal-px', '250',
+             str(self.source), str(target)],
+            env=dict(os.environ, PATH=str(empty)), cwd=self.home, capture_output=True, timeout=150)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'Could not build the private editor', result.stderr)
+        self.assertFalse(target.exists())
         self.assertFalse(list(self.home.glob('.scan-work-*')))
 
     def test_order_and_holdout_separation(self):

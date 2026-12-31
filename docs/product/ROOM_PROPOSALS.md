@@ -1,6 +1,6 @@
 # Review a local room proposal
 
-From the Scan editor, open **Place → Review a room proposal** or go to `/room-proposal.html` directly. This tool works with a local Companion video-room v1 file. It is separate from shared scan links, account libraries and measured evidence.
+From the Scan editor, open **Place → Review a room proposal** or go to `/room-proposal.html` directly. This tool works with a local Companion video-room v1 file. It is separate from shared scan links, account libraries and measured evidence. The [reconstruction guide](../pipelines/video-room.md) covers installation and the `--editor` option for building an offline editor directly from a video.
 
 With the local reconstruction tools installed, run one of these commands on your own computer in the Scan checkout. Replace the placeholders with your own paths. The page can copy a sample command, but never runs it.
 
