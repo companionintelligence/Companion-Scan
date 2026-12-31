@@ -77,6 +77,17 @@ test('one background colour: manifest, HTML, Capacitor, launch screens and the g
   assert.match(read('scripts/generate-icons.mjs'), new RegExp(`const BG = '${BACKGROUND}'`))
 })
 
+test('the Android launch screen shows its picture in its own size, never stretched to the screen', () => {
+  const res = 'mobile/android/app/src/main/res'
+  const launch = read(`${res}/values/styles.xml`).match(/<style name="AppTheme\.NoActionBarLaunch"[\s\S]*?<\/style>/)?.[0] ?? ''
+  assert.match(launch, /<item name="android:background">@drawable\/launch_background<\/item>/)
+  const drawable = read(`${res}/drawable/launch_background.xml`)
+  assert.match(drawable, /<bitmap android:gravity="center" android:src="@drawable\/splash" \/>/)
+  // Around it, the picture's own colour, so its edge doesn't show.
+  assert.match(drawable, /<item android:drawable="@color\/colorPrimaryDark" \/>/)
+  assert.match(read(`${res}/values/colors.xml`), new RegExp(`<color name="colorPrimaryDark">${BACKGROUND}<`))
+})
+
 test('the apple touch icon is 180 px, linked from the HTML, and opaque', () => {
   const link = read('index.html').match(/<link rel="apple-touch-icon" sizes="180x180" href="([^"]+)"/)
   assert.ok(link, 'index.html links an apple touch icon at 180x180')
