@@ -4279,7 +4279,7 @@ async function main() {
     }, keys => { arOverlay.focused = new Set(keys) }, keys => walkActions.bubble(keys), (patch, tile) => {
       arOverlay.patch = patch
       guideTile = tile
-    })
+    }, text => cameraHud?.say(text, 'info'))
     // The headset renders a separate panel while the browser HUD is hidden.
     // Validate again at the moment of selection. A stale list must not focus a new tag.
     cameraHud!.element.addEventListener('scan:xr-find', event => {

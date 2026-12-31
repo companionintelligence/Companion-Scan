@@ -15,6 +15,8 @@ export function mountRescanGuide(
   focus: (keys: string[]) => void,
   list: (keys: string[]) => void,
   mark?: (patch?: RescanPatch, tile?: GuideTile) => void,
+  /** A line for the camera's toast when the guide closes itself, so the card never just vanishes (#969). */
+  ended?: (text: string) => void,
 ) {
   const doc = hud.ownerDocument
   const title = h(doc, 'strong', 'fp-guide-title')
@@ -52,7 +54,12 @@ export function mountRescanGuide(
   function update(sample = guide && read()) {
     if (!guide) return
     const view = sample && guide.update(sample)
-    if (!view) return close()
+    if (!view) {
+      const said = sample ? guide.endedBy(sample) : undefined
+      close()
+      if (said) ended?.(said)
+      return
+    }
     mark?.(view.patch, view.tile)
     if (view.target) targets.set(card, view.target)
     else targets.delete(card)

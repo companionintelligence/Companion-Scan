@@ -28,6 +28,24 @@ test('only a general guide resumes in the same walk after a tracking reset, with
   assert.equal(find.update(next), null)
 })
 
+test('a rescan of one target that a tracking reset ends says so; other ends say nothing (#969)', () => {
+  const first = { ...sample, walkKey: 'home' }
+  const reset = { ...first, scope: 'epoch-2', tags: [], seen: 1 }
+  const pinned = RescanGuide.pin(first, chair)
+  assert.equal(pinned.endedBy(first), undefined, 'still in the view it began in')
+  assert.equal(pinned.update(reset), null)
+  assert.equal(pinned.endedBy(reset), 'Tracking started over, so the rescan of the chair stopped. Start it again when you’re ready.')
+  const find = new RescanGuide(first.scope, 'chair', first.walkKey)
+  assert.equal(find.update(reset), null)
+  assert.match(find.endedBy(reset)!, /^Tracking started over, so the search for the chair stopped\./)
+  // Another walk, a guide with no walk to belong to, and a general guide that carries on are not this case.
+  assert.equal(pinned.endedBy({ ...reset, walkKey: 'office' }), undefined)
+  assert.equal(new RescanGuide(sample.scope, 'chair').endedBy(reset), undefined)
+  const general = new RescanGuide(first.scope, undefined, first.walkKey)
+  assert.match(general.update(reset)!.title, /Tracking changed/)
+  assert.equal(general.endedBy(reset), undefined)
+})
+
 test('a photo with a confident label and fallback depth gets a side view, then a measured update', () => {
   const guide = new RescanGuide(sample.scope)
   const photo = { ...chair, unsure: false, unplaced: true }

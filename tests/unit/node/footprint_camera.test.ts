@@ -844,6 +844,31 @@ test('immersive Find uses the current card and never asks a camera-less wearer f
   assert.doesNotMatch(panel().context, /desk/)
 })
 
+test('a rescan card that a tracking reset closes leaves a line for the toast, once (#969)', () => {
+  const { hud, q } = mounted()
+  hud.show()
+  hud.update(state())
+  const tag = { key: 'desk-1', kind: 'desk', unplaced: false, unsure: true, observedIndex: 1 }
+  let sample = { scope: 'room', walkKey: 'flat', tracking: true, tags: [tag], gap: null, captureIndex: 1, seen: 1 }
+  const said: string[] = []
+  const guide = mountRescanGuide(hud.element, () => sample, () => {}, () => {}, undefined, text => said.push(text))
+  guide.start('desk')
+  assert.equal(shown(q('.fp-guide')), true)
+  sample = { ...sample, scope: 'room after a reset' }
+  guide.update()
+  assert.equal(shown(q('.fp-guide')), false)
+  assert.deepEqual(said, ['Tracking started over, so the search for the desk stopped. Start it again when you’re ready.'])
+  guide.update()
+  assert.equal(said.length, 1)
+  // Closed by the person, or by a new walk, it says nothing.
+  guide.start('desk')
+  q('.fp-guide-stop').click()
+  guide.start('desk')
+  sample = { ...sample, scope: 'another walk', walkKey: 'office' }
+  guide.update()
+  assert.equal(said.length, 1)
+})
+
 test('the immersive panel reads upload status from the grouped controls and ignores hidden and live badges', () => {
   const { hud, q } = mounted()
   const status = () => readWalk(hud.element, 'walk', [], 0).sending
