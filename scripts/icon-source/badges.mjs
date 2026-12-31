@@ -1,5 +1,5 @@
 /**
- * The badge that tells Companion Scan's builds apart on a home screen: the mark, over a
+ * The badge that tells Companion Scan's builds apart on a home screen: the room, a little smaller, over a
  * coloured pill with a short word. scripts/generate-icons.mjs draws the icons from this.
  *
  * The letters are paths of our own, not a font, so an icon is the same on every machine that draws it.
@@ -47,17 +47,18 @@ const GLYPHS = {
 const STROKE = 2
 const SPACE = 1.2
 
-// The design, as shares of the icon's side: the mark's width, and the pill over the mark's foot. Together they
-// are centred top to bottom as they show: the mark's top is as far from the top edge as the pill's foot is from the
+// The design, as shares of the icon's side: the room's width, and the pill over the room's foot. Together they
+// are centred top to bottom as they show: the room's top is as far from the top edge as the pill's foot is from the
 // bottom. The pill's outline is drawn in the colour behind it, so the foot that shows is the fill's, half an outline
 // inside the pill's edge. The pill stays inside the middle of the icon, so a round launcher mask does not cut it.
-const MARK_WIDTH = 0.6
+const MARK_WIDTH = 0.7
 const PILL_HEIGHT = 0.17
 const PILL_OUTLINE = 0.012
-// How far the pill comes up over the mark's foot.
+// How far the pill comes up over the room's foot.
 const PILL_OVER_MARK = 0.135
-// The ink of scan-mark.svg: a square, 161.68 of its units a side, centred on (100, 100).
-export const SOURCE_MARK = { width: 161.68, height: 161.68, centre: 100 }
+// The ink of scan-room.svg: 161.68 of its units wide and 156.76 tall, centred on (100, 100). The room is a little wider than
+// it is tall, so its height share follows from its width share.
+const SOURCE_MARK = { width: 161.68, height: 156.76, centre: 100 }
 const MARK_HEIGHT = (MARK_WIDTH * SOURCE_MARK.height) / SOURCE_MARK.width
 const DESIGN_HEIGHT = MARK_HEIGHT - PILL_OVER_MARK + PILL_HEIGHT - PILL_OUTLINE / 2
 const MARGIN = (1 - DESIGN_HEIGHT) / 2
@@ -82,7 +83,7 @@ function word(text, x, y, pillWidth, pillHeight, ink) {
 }
 
 /**
- * The badged icon as an SVG of `size` px, with no background. `mark` is scan-mark.svg without its <svg>
+ * The badged icon as an SVG of `size` px, with no background. `mark` is scan-room.svg without its <svg>
  * wrapper. `inset` shrinks the whole design towards the centre, for the icons a launcher crops.
  */
 export function badgedSvg(mark, name, size, background, inset = 1) {

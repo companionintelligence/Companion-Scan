@@ -5411,7 +5411,8 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
   background-image: var(--wrist-glass);
   border-color: var(--wrist-rule);
 }
-.page-viewer #bar-place > .editor-symbol { flex: none; color: var(--wrist-accent); }
+/* The app icon's room. The file draws it inside a margin, which is let out here (as .fp-mark does). */
+.page-viewer #bar-place > .editor-symbol { flex: none; margin: -4px; }
 .page-viewer #place-menu { position: relative; min-width: 0; margin-right: auto; }
 .page-viewer #top-toolbar summary, .page-viewer #show-menu > summary { list-style: none; cursor: pointer; }
 .page-viewer #top-toolbar summary::-webkit-details-marker, .page-viewer #show-menu > summary::-webkit-details-marker { display: none; }

@@ -9,7 +9,6 @@
   border-color: var(--scan-fx-edge);
   box-shadow: inset 0 1px 0 var(--scan-fx-edge);
 }
-.page-viewer #bar-place > .editor-symbol { color: var(--ed-mint); }
 .page-viewer :is(#toolbar-project-name, #home-here h1) {
   color: var(--primary);
   font-weight: 700;

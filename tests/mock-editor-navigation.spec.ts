@@ -195,3 +195,14 @@ test.describe('compact editor', () => {
     await expect(page.locator('#show-panel')).toBeInViewport({ ratio: 1 })
   })
 })
+
+test('the editor wears the app icon\'s own logo', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await sampleHome(page)
+  await openSampleHome(page)
+  const logo = page.getByRole('img', { name: 'Companion Scan', exact: true })
+  await expect(logo).toBeVisible()
+  await expect(logo).toHaveAttribute('src', '/brand-mark.svg')
+  expect(await logo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+  await page.locator('#top-toolbar').screenshot({ path: test.info().outputPath('bar.png') })
+})
