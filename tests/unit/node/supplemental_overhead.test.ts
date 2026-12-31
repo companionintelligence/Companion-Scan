@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { link, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -32,6 +32,7 @@ test('both near signals and a steep heading are required', () => {
   frames[30]!.depth = empty
   assert.equal(supplementalPlan(frames, room), null)
   assert.equal(sweepPlan(frames, room), null)
+  assert.equal(sweepPlan(frames, room, { parallax: true }), null)
   frames[30]!.depth = clipped
   frames[45]!.depth = empty
   assert.equal(supplementalPlan(frames, room), null)
@@ -117,6 +118,7 @@ test('depth-only output links the unmodified first pass, source mesh, cameras an
   }
   await writeFile(join(rooms, room, 'room.json'), Buffer.concat([geometry, Buffer.from(' ')]))
   await assert.rejects(captureSweep(rooms, input, output, room), /different mesh/)
+  await assert.rejects(captureSweep(rooms, input, output, room, { parallax: true }), /different mesh/)
   await writeFile(join(rooms, room, 'room.json'), geometry)
   const sweep = await captureSweep(rooms, input, output, room)
   assert(sweep)
@@ -130,6 +132,36 @@ test('depth-only output links the unmodified first pass, source mesh, cameras an
     assert.equal(record.depthSha256, sha(await readFile(join(dest, 'sweep', i + '.u16'))))
   }
   await assert.rejects(captureSweep(rooms, input, output, room), /EEXIST/)
+  const captureParallax = () => captureSweep(rooms, input, output, room, { parallax: true })
+  const path = join(dest, 'parallax')
+  if (process.platform !== 'win32') {
+    const other = join(root, 'untouched')
+    await mkdir(other)
+    await symlink(other, path, 'dir')
+    await assert.rejects(captureParallax(), /EEXIST/)
+    assert.deepEqual(await readdir(other), [])
+    await rm(path)
+  }
+  const parallax = await captureParallax()
+  assert(parallax)
+  assert.equal(parallax.kind, 'simulator-parallax-depth-v1')
+  assert.equal(parallax.firstPassSha256, sha(manifest))
+  assert.equal(parallax.sourceMeshSha256, sha(geometry))
+  assert.equal(parallax.framesSha256, sha(await readFile(join(path, 'frames.json'))))
+  assert.equal(parallax.captures.length, 18)
+  for (const [i, frame] of parallax.captures.entries()) {
+    assert.equal(frame.sourceIndex, i)
+    const depth = await readFile(join(path, i + '.u16'))
+    assert.equal(depth.length, 800 * 600 * 2)
+    assert.equal(frame.depthSha256, sha(depth))
+    // At the centre of the frame the synthetic ceiling is 92 cm above
+    // the camera. The stored value is axial Z, rounded to millimetres.
+    const pitch = 55 * Math.PI / 180
+    const expected = .92 / (Math.sin(pitch) - .5 / 480 * Math.cos(pitch))
+    assert.equal(depth.readUInt16LE(2 * (300 * 800 + 400)), Math.round(expected * 1000))
+  }
+  await assert.rejects(captureParallax(), /EEXIST/)
+  assert.equal(sha(await readFile(join(dest, 'sweep', 'frames.json'))), sweep.framesSha256)
   assert.deepEqual(await readFile(join(first, 'keyframes.jsonl')), manifest)
   await writeFile(join(first, 'kf-00030.depth'), Buffer.alloc(width * height * 2))
   await assert.rejects(captureSupplement(rooms, input, output, room), /strictly equal/)
@@ -156,5 +188,34 @@ test('sweep cameras bisect each ring segment, alternate radius and tilt inward a
     assert(Math.abs(camera.transform[0][2] - Math.sin(theta) * Math.cos(pitch)) < 1e-10)
     assert(Math.abs(camera.transform[1][2] + Math.sin(pitch)) < 1e-10)
     assert(Math.abs(camera.transform[2][2] - Math.cos(theta) * Math.cos(pitch)) < 1e-10)
+  }
+})
+
+test('parallax cameras follow the first ring with their own wider lens and 55° pitch', () => {
+  const frames = walk()
+  const ring = frames.slice(0, 18).map(({ row }, i) => {
+    const angle = i * Math.PI / 9
+    const position = { x: 1 + Math.sin(angle), y: 1.6, z: 2 + Math.cos(angle) }
+    row.pose.position = position
+    return position
+  })
+  const plan = sweepPlan(frames, room, { parallax: true })
+  assert(plan)
+  assert.equal(plan.cameras.length, ring.length)
+  for (const [i, { camera, sourceIndex }] of plan.cameras.entries()) {
+    assert.equal(sourceIndex, i)
+    const { w, h, fx, fy, cx, cy, transform, position } = camera
+    assert.deepEqual([w, h, fx, fy, cx, cy], [800, 600, 480, 480, 400, 300])
+    const a = ring[i]!, b = ring[(i + 1) % ring.length]!
+    const dx = .86 * (.30 * a.x + .70 * b.x - 1)
+    const dz = .86 * (.30 * a.z + .70 * b.z - 2)
+    const pitch = 55 * Math.PI / 180, yaw = Math.atan2(dx, dz)
+    assert(Math.abs(position[0] - (1 + dx)) < 1e-10)
+    assert(Math.abs(position[1] - 1.58) < 1e-10)
+    assert(Math.abs(position[2] - (2 + dz)) < 1e-10)
+    assert(Math.abs(transform[0][2] - Math.sin(yaw) * Math.cos(pitch)) < 1e-10)
+    assert(Math.abs(transform[1][2] + Math.sin(pitch)) < 1e-10)
+    assert(Math.abs(transform[2][2] - Math.cos(yaw) * Math.cos(pitch)) < 1e-10)
+    assert.equal(frames[i]!.row.intrinsics.fx, 350)
   }
 })
