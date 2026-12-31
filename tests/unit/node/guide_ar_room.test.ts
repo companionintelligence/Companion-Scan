@@ -540,3 +540,30 @@ test('an occupied guide spot is withheld, and only a new clear floor point is sa
   assert.deepEqual(room.position, [4, 4.55])
   session.dispose()
 })
+
+test('the headset waits for Memory before looking up even a previously saved room anchor', async () => {
+  const env = await paired()
+  const room = controls()
+  room.proposal = furnishing()
+  let ready = false
+  room.ready = () => ready
+  const session = guideRoomSession(room, env.anchors, env.store)
+  assert.equal(session.track(-1.6), false)
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(env.restores(), 0)
+  assert.equal(session.needsPoint(), false)
+  ready = true
+  await until(() => {
+    session.track(-1.6)
+    return session.needsPoint()
+  })
+  assert.equal(env.restores(), 1)
+  assert.match(session.hint(), /Check 1\/2/)
+  samples().slice(0, 2).forEach(session.select)
+  assert.ok(session.proposalTransform())
+  ready = false
+  assert.equal(session.track(-1.6), false)
+  assert.equal(session.proposalTransform(), null)
+  assert.equal(session.feet(), null)
+  session.dispose()
+})

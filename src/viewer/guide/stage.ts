@@ -60,7 +60,10 @@ export function stage(canvas: HTMLCanvasElement, root: THREE.Group) {
     }
     pins.clear()
   }
-  function mark(marks: Point[], position: Point | null) {
+  function resetGuidePosition() {
+    root.position.set(-Math.min(1.1, span * 0.19), 0, Math.min(0.7, span * 0.1))
+  }
+  function mark(marks: Point[], position: Point | null, resetPosition = false) {
     clearPins()
     for (const [index, [x, z]] of marks.entries()) {
       const card = document.createElement('canvas')
@@ -93,6 +96,9 @@ export function stage(canvas: HTMLCanvasElement, root: THREE.Group) {
       pins.add(pin)
     }
     if (position) root.position.set(position[0] - centre.x, 0, position[1] - centre.z)
+    // Clearing a design placement must also clear the previous saved spot in
+    // the editor. Ordinary room reviews can still retain a temporary move.
+    else if (resetPosition) resetGuidePosition()
   }
   function overhead() {
     orbit.target.set(0, 0, 0)
@@ -189,7 +195,7 @@ export function stage(canvas: HTMLCanvasElement, root: THREE.Group) {
         line([new THREE.Vector3(p.x, 0, p.z), p], selected ? 0xffbc71 : 0x568eab)
       }
     }
-    root.position.set(-Math.min(1.1, span * 0.19), 0, Math.min(0.7, span * 0.1))
+    resetGuidePosition()
     home()
   }
   const ray = new THREE.Raycaster()
