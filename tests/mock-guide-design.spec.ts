@@ -158,6 +158,10 @@ for (const profile of ['desktop', 'phone', 'xr']) {
         await expect(editor.locator('.sg-design-reply')).toContainText(name + ' · What if')
         await expect(editor.locator('.sg-design-reply')).toContainText('40 cm')
       }
+      await btn('Reload').click()
+      await expect(editor.locator('.sg-design-reply')).not.toContainText('40 cm')
+      await expect(btn('Read design reply')).toHaveCount(0)
+      await expect(gap).toContainText('40 cm')
       const actions = await memory.evaluate(() => window.designTest.actions)
       expect(actions.filter((a) => a === 'design-save')).toHaveLength(1)
       expect(actions).not.toContain('append')

@@ -296,6 +296,10 @@ export function auditLayout(design: Design, plan: Plan, index = design.selected)
   }
 }
 
+export function tally(count: number, noun: 'item' | 'warning') {
+  return count + ' ' + noun + (count === 1 ? '' : 's')
+}
+
 export function designReply(d: Design, plan: Plan, guide: Guide, question: string) {
   let layout = d.layouts[d.selected]
   const requested = layout.items.filter(
@@ -349,10 +353,9 @@ export function designReply(d: Design, plan: Plan, guide: Guide, question: strin
       return (
         l.name +
         ' has ' +
-        l.items.length +
-        ' items, ' +
-        a.warnings.length +
-        ' warnings' +
+        tally(l.items.length, 'item') +
+        ', ' +
+        tally(a.warnings.length, 'warning') +
         (a.gap ? ', gap ' + a.gap : '')
       )
     })

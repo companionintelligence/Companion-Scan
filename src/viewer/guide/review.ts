@@ -404,7 +404,11 @@ export function openReview() {
         current: selection.current,
         plan: selectedPlan,
         record: () => record,
-        update: drawProposal,
+        update: () => {
+          // A reply may quote a private decision note or a now-obsolete measurement.
+          guide.clearDesignAnswer()
+          drawProposal()
+        },
       })
       panel.querySelector('[role=group]')?.after(design.box)
       if (!design.box.parentNode) panel.prepend(design.box)

@@ -1,5 +1,6 @@
 import { button, el } from './dom.ts'
 import {
+  tally,
   auditLayout,
   defaults,
   designStore,
@@ -219,12 +220,11 @@ export function designPanel(host: Host) {
           '',
           l.name +
             ' · ' +
-            l.items.length +
-            ' items · ' +
+            tally(l.items.length, 'item') +
+            ' · ' +
             (a.gap ? 'gap ' + a.gap : 'gap unknown') +
             ' · ' +
-            a.warnings.length +
-            ' warnings',
+            tally(a.warnings.length, 'warning'),
         ),
       )
     })

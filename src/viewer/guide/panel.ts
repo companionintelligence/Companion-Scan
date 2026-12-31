@@ -507,15 +507,20 @@ export function mountGuide(host: Host) {
           : 'Aim at the floor to place your guide. This does not align the scan.'
         : 'Real-world placement needs an AR-capable browser.'
     })
+  function clearDesignAnswer() {
+    if (proposal.querySelector('button')) stop()
+    proposal.replaceChildren(
+      el('p', 'sg-helper', 'Ask about a gap or compare options. Design replies stay in this tab.'),
+    )
+  }
   return {
+    clearDesignAnswer,
     designing(on: boolean) {
       stop()
       input.value = ''
       log.hidden = sync.hidden = on
       proposal.hidden = !on
-      proposal.replaceChildren(
-        el('p', 'sg-helper', 'Ask about a gap or compare options. Design replies stay in this tab.'),
-      )
+      clearDesignAnswer()
       input.placeholder = on ? 'Ask about your layout' : 'Ask about this room'
       update()
     },
