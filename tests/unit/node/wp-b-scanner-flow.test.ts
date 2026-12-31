@@ -132,7 +132,7 @@ test('Clear, deleting the active session and loading another session each reset 
   assert.match(main, /latestKeyframeCount = 0/)
   assert.match(main, /qualityMonitor\.reset\(\)/)
   assert.match(main, /resetScanner,\n\s*\)\n\s*panel\.mount\(\)/, 'the side panel gets the reset')
-  assert.match(main, /new SessionHistory\(store, resetScanner\)/, 'the history drawer gets the reset')
+  assert.match(main, /new SessionHistory\(store, resetScanner, backStack\(\)\)/, 'the history drawer gets the reset')
   // Each caller counts the scan it is leaving before it changes the store.
   assert.match(panel, /const erased = this\.store\.currentRunDetections\(\)\.size[\s\S]*?const erasing = this\.store\.clear\(\)[\s\S]*?this\.onScanReset\?\.\(erased\)/, 'the reset runs before the erase is awaited, so it still happens if the erase fails or hangs')
   assert.ok(panel.indexOf('this.onScanReset?.(erased)') < panel.indexOf('await erasing'), 'the reset is called before the erase is awaited')

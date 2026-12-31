@@ -7,6 +7,7 @@
  * edited, and be deleted.
  */
 import type { DetectionStore, StoredDetection } from '../scene/store'
+import type { BackStack, LayerHandle } from './fp/back-stack.ts'
 import { icon, iconLabel } from './icons'
 import { PREVIOUS_RUN_LABEL } from './previous-run'
 import { categoryColor } from './category-color.ts'
@@ -27,6 +28,8 @@ export class SessionHistory {
   private expandedSessions = new Set<string>()
   /** Set on a read-only page by setReadOnly(). Delete is then disabled and does nothing (MAIN10-5). */
   private readOnly = false
+  /** The drawer's layer on the page's back stack while it is open, so Back (Android's included) closes it first. */
+  private layer: LayerHandle | null = null
 
   /**
    * `onScanReset` empties the live scan (main.ts). It runs after deleting the
@@ -34,10 +37,14 @@ export class SessionHistory {
    * cannot carry geometry from a session that is no longer the one shown. It
    * gets the number of detections the scan being left had, read before the
    * store changed.
+   *
+   * Given the page's back stack (src/ui/fp/back-stack.ts), the open drawer is a
+   * layer on it, as a sheet is: Back closes the drawer before anything under it.
    */
   constructor(
     private readonly store: DetectionStore,
     private readonly onScanReset: (detectionCount: number) => void = () => {},
+    private readonly stack: BackStack | null = null,
   ) {
     this.drawer = document.getElementById('history-drawer')!
     this.trigger = document.getElementById('history-btn') as HTMLButtonElement | null
@@ -79,10 +86,20 @@ export class SessionHistory {
   async open(): Promise<void> {
     this.isOpen = true
     this.drawer.classList.add('open')
+    // One layer however often it opens: a second open only draws the list again.
+    if (this.stack && !this.layer?.open) this.layer = this.stack.push({ close: () => this._hide() })
     await this._render()
   }
 
+  /** Closes the drawer from its own controls or code. Its Back entry comes off the history too. */
   close(): void {
+    this._hide()
+    const layer = this.layer
+    this.layer = null
+    layer?.dismiss()
+  }
+
+  private _hide(): void {
     this.isOpen = false
     this.drawer.classList.remove('open')
   }
