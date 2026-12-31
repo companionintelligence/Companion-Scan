@@ -114,8 +114,8 @@ interface Rig {
   store: ReturnType<typeof memoryStore>
   notices: QueueNotice[]
   sent: Array<{ url: string, method: string, headers: Headers, body: string }>
-  /** What the network does with the next request: answer a status, or fail to connect. */
-  network: { mode: 'down' | number }
+  /** What the network does with the next request: answer a status, with `body` when the test sets one, or fail to connect. */
+  network: { mode: 'down' | number, body?: string | null }
   clock: { now: number }
   queue: ReturnType<typeof createPageUploadQueue>
 }
@@ -136,7 +136,7 @@ function rig(): Rig {
       const request = new Request(input, init)
       sent.push({ url: request.url, method: request.method, headers: request.headers, body: await request.text() })
       if (network.mode === 'down') throw new TypeError('Failed to fetch')
-      return new Response(JSON.stringify({ filename: 'scan.glb' }), { status: network.mode })
+      return new Response(network.body === undefined ? JSON.stringify({ filename: 'scan.glb' }) : network.body, { status: network.mode })
     },
   })
   return { store, notices, sent, network, clock, queue }
@@ -296,6 +296,37 @@ test('a permanent refusal drops the body under its own notice, not as a delivery
   assert.equal(r.store.rows.size, 0)
   assert.equal(r.notices[0]?.type, 'offline-rejected')
   assert.match((r.notices[0] as { message: string }).message, /too large/)
+})
+
+test('a proxy\'s 404 or 405 while the Scan app restarts keeps every write, and the server gets them once it is up', async () => {
+  for (const [status, body] of [[404, '404 page not found\n'], [404, null], [404, '<h1>Not Found</h1>'], [405, 'Method Not Allowed']] as const) {
+    const r = rig()
+    await r.queue.fetch(`${SERVER}/sessions/s-1/finalize`, { method: 'POST', body: '{"glbFilename":"a.glb"}' })
+    r.clock.now += 1
+    await upload(r, 'scan')
+    r.notices.length = 0
+    r.network.mode = status
+    r.network.body = body
+    await r.queue.flush()
+    assert.deepEqual([...r.store.rows.values()].map((row) => [new TextDecoder().decode(row.body), row.attempts, row.lastError]),
+      [['{"glbFilename":"a.glb"}', 1, `${status}`], ['scan', 1, `${status}`]], `${status} ${body}: counted as a 502 is, and kept`)
+    assert.deepEqual(r.notices.filter((n) => n.type === 'offline-rejected'), [], 'nobody is told that the server refused them')
+    r.network.mode = 200
+    r.network.body = undefined
+    await r.queue.flush()
+    assert.equal(r.store.rows.size, 0, `${status} ${body}: sent once the app is up`)
+  }
+})
+
+test('the server\'s own 404 is still final: the write goes, and the person is told', async () => {
+  const r = rig()
+  await r.queue.fetch(`${SERVER}/sessions/s-1/finalize`, { method: 'POST', body: '{}' })
+  r.notices.length = 0
+  r.network.mode = 404
+  r.network.body = JSON.stringify({ error: 'Session not found' })
+  await r.queue.flush()
+  assert.equal(r.store.rows.size, 0)
+  assert.deepEqual(r.notices.map((n) => n.type), ['offline-rejected'])
 })
 
 test('one flush at a time: a flush asked for during a pass waits for it', async () => {

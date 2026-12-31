@@ -2,10 +2,11 @@
  * Camera frames that could not be sent, kept on this device until they can be.
  *
  * The streamer (./keyframes.ts) hands a frame here when the server wants a sign-in or gives no answer, and the finalize
- * of its session with it. They are sent once the server takes them: the frames first, then the finalize, so that the
- * server counts them. A frame sent twice is written once, because the server files it under its index
- * (server/wp-a-keyframes.ts). A walk that began with no server has a session only this device knows, so it is opened
- * there, under the id its frames already carry, before the first of them is sent. The offline queue (public/sw.js, ../page-upload-queue.ts) carries no frame.
+ * of its session with it, or by itself when only that was not taken. They are sent once the server takes them: the frames
+ * first, then the finalize, so that the server counts them. A frame sent twice is written once, because the server files
+ * it under its index (server/wp-a-keyframes.ts). A walk that began with no server has a session only this device knows, so
+ * it is opened there, under the id its frames already carry, before the first of them is sent. The offline queue
+ * (public/sw.js, ../page-upload-queue.ts) carries no frame.
  *
  * They are photographs of the inside of a home, so the rules are stricter than that queue's:
  *  - kept for the run of the app that captured them (../shared/app-launch.ts): once the app has been opened again they
@@ -128,8 +129,10 @@ export interface HeldFramesOptions {
 
 /** 'sent' and 'gone' are finished with; 'rejected' is given up; 'wait' keeps everything for a later pass. */
 type Answer = 'sent' | 'gone' | 'rejected' | 'wait'
-/** ...and why a wait, where a request was made and says. */
-interface Answered { answer: Answer, why?: WaitReason }
+/** ...and why a wait, where a request was made and says, and whether it is that walk's alone. */
+interface Answered { answer: Answer, why?: WaitReason, walkOnly?: boolean }
+/** The answers that are about one walk: it is another account's, or its record on the server is damaged. The others are still sent. */
+const WALK_ONLY_STATUSES = [403, 500, 503]
 
 /**
  * What a record's id says: `<when>|<frame or end>|<tag>|<run>|<server>`. The tag of a frame is `<session>.<index>`, and
@@ -155,7 +158,8 @@ function bySession(frames: readonly KeyParts[]): Record<string, number> {
   return sessions
 }
 
-async function answerOf(response: Response): Promise<Answer> {
+/** What the server made of a frame or of a session's finalize. The streamer (./keyframes.ts) judges its own finalize by it too. */
+export async function answerOf(response: Response): Promise<Answer> {
   if (response.ok) return 'sent'
   // Only the route's own reply means the session is gone: a proxy or an older server answers 404 for anything.
   if (response.status === 404) {
@@ -447,10 +451,12 @@ export class HeldFrames {
     if (frames.length > 0) await this.progress(accepted)
     // Frames that stay behind this pass, for want of a yes to send them under.
     const staying = kept.map(partsOf).filter((key) => key.kind === 'frame' && !frames.includes(key.id))
+    /** The walks the server takes nothing of for now (`WALK_ONLY_STATUSES`). */
+    const stuck = new Set<string>()
     try {
       for (const id of [...frames, ...mine.filter((id) => partsOf(id).kind === 'end')]) {
         const record = await store.get(id)
-        if (!record) continue
+        if (!record || stuck.has(record.sessionId)) continue
         // A finalize goes without the yes, but it is what the server counts a session's frames at: one sent ahead of frames
         // that are still here is sent, once, and kept, to go again after them.
         const ahead = 'finalize' in record ? staying.find((key) => key.server === partsOf(id).server && sessionOfFrame(key) === record.sessionId) : undefined
@@ -461,10 +467,12 @@ export class HeldFrames {
           if (waiting && 'unopened' in waiting && waiting.unopened) continue
         }
         if (behindFrames && this.finalizedBeforeFrames.has(id)) continue
-        const { answer, why } = await this.sendRecord(record, partsOf(id).server, generation)
+        const { answer, why, walkOnly } = await this.sendRecord(record, partsOf(id).server, generation)
         if (answer === 'wait') {
           if (why) this.why = why
-          break
+          if (!walkOnly) break
+          stuck.add(record.sessionId)
+          continue
         }
         if (behindFrames && answer === 'sent') {
           this.finalizedBeforeFrames.add(id)
@@ -551,7 +559,7 @@ export class HeldFrames {
       const answer = await answerOf(response)
       if (answer === 'sent' && read && !await read(response)) return { answer: 'wait', why: 'server' }
       if (answer !== 'wait') return { answer }
-      return { answer, why: SIGN_IN_STATUSES.includes(response.status) ? 'sign-in' : 'server' }
+      return { answer, why: SIGN_IN_STATUSES.includes(response.status) ? 'sign-in' : 'server', walkOnly: WALK_ONLY_STATUSES.includes(response.status) }
     } catch {
       return { answer: 'wait', why: 'offline' }
     } finally {

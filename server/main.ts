@@ -534,7 +534,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runCommand, stopLeftoverProcessGroups, stopProcessGroupsOnExit } from './subprocess.ts'
 import { missingArtifact } from './optional_manifest.ts'
-import { errorKind, isNotFound, readBytes } from './fs_util.ts'
+import { errorKind, isNotFound, readBytes, replaceFile } from './fs_util.ts'
 import { readFileSync, type Stats, statSync } from 'node:fs'
 import { scopedToken, issueGrant, findGrant } from './world/agent_grants.ts'
 import { agentKeyFor, agentMcpTokens, agentMcpUnauthorized, handleAgentMcpRequest, type PlaceSource } from './agent_mcp/mcp_server.ts'
@@ -4888,6 +4888,11 @@ interface StoredScanInfo {
   size: number
   uploadedAt: string
   meta: Record<string, unknown>
+  /**
+   * Set when the sidecar gave `meta` nothing: there is none, or it could not be read this time (locked, cut short), or it is
+   * JSON but not an object, which is read as one with nothing in it.
+   */
+  noSidecar?: 'missing' | 'unreadable' | 'not-an-object'
 }
 
 function worldPath(slug: string): string {
@@ -4903,14 +4908,23 @@ function scanMetaPath(filename: string): string {
   return `${SCANS_DIR}/${filename.replace(/\.glb$/, '.json')}`
 }
 
-/** A scan's sidecar by itself, or null when it is missing or is not a JSON object. */
-async function readScanSidecar(filename: string): Promise<Record<string, unknown> | null> {
+/** A scan's sidecar by itself, or why there is none to go by. */
+async function openScanSidecar(filename: string): Promise<Pick<StoredScanInfo, 'meta' | 'noSidecar'>> {
   try {
     const parsed: unknown = JSON.parse(await fs.readFile(scanMetaPath(filename), 'utf8'))
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null
-  } catch {
-    return null
+    // A sidecar that is JSON but not an object (a `null`, say) holds no facts about the scan; read as one it would
+    // throw in sessionForScan and fail every read of every world.
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return { meta: parsed as Record<string, unknown> }
+    return { meta: {}, noSidecar: 'not-an-object' }
+  } catch (error) {
+    return { meta: {}, noSidecar: isNotFound(error) ? 'missing' : 'unreadable' }
   }
+}
+
+/** A scan's sidecar by itself, or null when it is missing or is not a JSON object. */
+async function readScanSidecar(filename: string): Promise<Record<string, unknown> | null> {
+  const { meta, noSidecar } = await openScanSidecar(filename)
+  return noSidecar ? null : meta
 }
 
 function asNumber(value: unknown): number | null {
@@ -4952,15 +4966,15 @@ async function readScanMeta(
   filename: string,
   index: SessionIndex,
 ): Promise<Record<string, unknown>> {
-  let meta: Record<string, unknown> = {}
-  try {
-    const parsed: unknown = JSON.parse(await fs.readFile(scanMetaPath(filename), 'utf8'))
-    // A sidecar that is JSON but not an object (a `null`, say) holds no facts about the scan; read as one it would
-    // throw in sessionForScan and fail every read of every world.
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) meta = parsed as Record<string, unknown>
-  } catch {
-    meta = {}
-  }
+  return withSessionRecord(filename, (await openScanSidecar(filename)).meta, index)
+}
+
+/** `meta`, a scan's sidecar, with the record of the walk the scan came from under it. */
+async function withSessionRecord(
+  filename: string,
+  meta: Record<string, unknown>,
+  index: SessionIndex,
+): Promise<Record<string, unknown>> {
   let session = await sessionForScan(index, SESSIONS_DIR, filename, meta)
   if (!session) return meta
   // The first walk finalized naming the scan (byGlb) may be another account's, from before finalize was checked, while a
@@ -5084,11 +5098,13 @@ async function listStoredScans(): Promise<StoredScanInfo[]> {
           if (isNotFound(err)) return null
           throw err
         }
+        const sidecar = await openScanSidecar(filename)
         return {
           filename,
           size: stat.size,
           uploadedAt: (stat.mtime ?? new Date()).toISOString(),
-          meta: await readScanMeta(filename, index),
+          ...sidecar,
+          meta: await withSessionRecord(filename, sidecar.meta, index),
         }
       }),
     )
@@ -5319,17 +5335,16 @@ function createWorldMembers(account?: ScanOwner): WorldMember[] {
 /**
  * Writes `value` as JSON to `path` so that a reader never sees a half-written file: the text goes to a temporary file in
  * the same directory and is renamed over `path`, which is atomic on one filesystem. `fs.writeFile` on the path
- * itself truncates it first, and a read that lands in that gap sees an empty file. For a scan's sidecar that is not a
- * slow read but a lost scan: `readScanMeta` reads an unparseable sidecar as `{}`, the scan then reads as filed under no
- * Place, a world refresh evicts it, and the eviction takes its patches, comments and jobs with it (ADR 0011 hands those
- * over to the Place the scan went to, which needs the sidecar to be whole while it is read).
+ * itself truncates it first, and a read that lands in that gap sees an empty file. A scan whose sidecar is read so has
+ * no name, no Place and no account for that read; a world keeps the row it has of it (`recordSaysNothing`), but ADR 0011
+ * hands what was made of a scan over to the Place the scan went to, which needs the sidecar to be whole while it is read.
  */
 async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
   const tmp = `${path}.${crypto.randomUUID()}.tmp`
   try {
     // No indent: a sidecar holds what a phone sent, and an indent grows with its nesting (sanitiseUploadMetadata's `printed`).
     await fs.writeFile(tmp, JSON.stringify(value))
-    await fs.rename(tmp, path)
+    await replaceFile(tmp, path)
   } catch (err) {
     await fs.rm(tmp).catch(() => {})
     throw err
@@ -5349,7 +5364,7 @@ async function writeWorldUnlocked(world: WorldProject): Promise<void> {
   const tmp = `${worldPath(world.shareSlug)}.${crypto.randomUUID()}.tmp`
   try {
     await fs.writeFile(tmp, JSON.stringify(world, null, 2))
-    await fs.rename(tmp, worldPath(world.shareSlug))
+    await replaceFile(tmp, worldPath(world.shareSlug))
   } catch (err) {
     // A write that failed leaves no copy of the whole world behind: no deletion path would look for it.
     await fs.rm(tmp).catch(() => {})
@@ -5367,7 +5382,7 @@ const worldPlacing = worldOrigin.createWorldPlacing({
 })
 
 async function synthesizeWorld(slug: string, projectId: string | null = null): Promise<WorldProject> {
-  const stored = await listStoredScans()
+  const stored = (await listStoredScans()).filter(scan => scan.noSidecar !== 'unreadable')
   const included = stored
     .filter(scan => shouldIncludeStoredScanInWorld(projectId, scan, shouldIncludeInWorld))
     .slice(0, 24)
@@ -5788,6 +5803,15 @@ async function updateWorld<T>(
 /** Per-slug memo of the last logged stale-entry count, so the warn does not repeat. */
 const lastPruneSkipLogged = new Map<string, number>()
 
+/**
+ * Whether a stored scan says nothing now about the Place it is filed in: its sidecar could not be read this time, or a Place's
+ * scan has none (filing it there wrote one, so it is on its way back, as in a restore). That is not a scan filed under no Place:
+ * its row stays in the world as it is, with what was made of it, until its record says where it belongs.
+ */
+function recordSaysNothing(world: WorldProject, scan: StoredScanInfo): boolean {
+  return scan.noSidecar === 'unreadable' || (scan.noSidecar === 'missing' && !!world.projectId && scanProjectId(scan.meta) === null)
+}
+
 async function refreshWorldScans(world: WorldProject): Promise<void> {
   ensureWorldProjectCollections(world)
   // A derived file is never a scan (isDerivedScanFile). Until wave 14 LingBot-Map's `.lingbot.glb` was listed as one, so
@@ -5797,12 +5821,17 @@ async function refreshWorldScans(world: WorldProject): Promise<void> {
   let changed = dropDerivedFileRows(world)
   const stored = await listStoredScans()
   const storedByFilename = new Map(stored.map(scan => [scan.filename, scan]))
+  // No world counts or takes a scan whose sidecar could not be read: nothing says whose it is.
+  const readable = stored.filter(scan => scan.noSidecar !== 'unreadable')
   const existingScanFilenames = new Set(world.scans.map(scan => scan.filename))
   // The Place's georeference and what a world does with it (server/world/world_origin.ts). When the registry cannot be read this
   // moment the world's own copy stands and nothing is placed again.
   const loadedPlace = await worldPlacing.factsOfWorld(world)
   const place = loadedPlace ?? worldOrigin.placeFactsFromWorld(world)
-  const placement = worldPlacing.host((filename) => storedByFilename.get(filename)?.meta)
+  const placement = worldPlacing.host((filename) => {
+    const scan = storedByFilename.get(filename)
+    return scan && !recordSaysNothing(world, scan) ? scan.meta : undefined
+  })
 
   // Reconcile against disk: a scan whose .glb has gone (deleted out of band, or a
   // storage reset that never reached this manifest) must not survive here — the
@@ -5819,7 +5848,7 @@ async function refreshWorldScans(world: WorldProject): Promise<void> {
   const prune = pruneScansMissingFromDisk(
     world.scans,
     new Set(storedByFilename.keys()),
-    eligibleOnDiskForWorld(world.projectId ?? null, stored, shouldIncludeInWorld, existingScanFilenames),
+    eligibleOnDiskForWorld(world.projectId ?? null, readable, shouldIncludeInWorld, existingScanFilenames),
   )
   if (prune.pruned > 0) {
     world.scans = prune.scans
@@ -5882,6 +5911,7 @@ async function refreshWorldScans(world: WorldProject): Promise<void> {
       }
       return scan
     }
+    if (recordSaysNothing(world, storedScan)) return scan
     if (!belongsToCurrentWorld(world, storedScan, existingScanFilenames)) {
       changed = true
       evicted.push({ scan, toProjectId: scanProjectId(storedScan.meta), placedByRecord: matrixFromMeta(storedScan.meta['projectTransform']) !== null })
@@ -5939,7 +5969,7 @@ async function refreshWorldScans(world: WorldProject): Promise<void> {
   if (healPlaceholderJobs(world.jobs ?? [])) changed = true
 
   const existing = new Set(world.scans.map(scan => scan.filename))
-  const additions = stored
+  const additions = readable
     .filter(scan => shouldIncludeStoredScanInWorld(world.projectId, scan, shouldIncludeInWorld, existingScanFilenames))
     .filter(scan => !existing.has(scan.filename))
     .slice(0, 12)
@@ -7366,7 +7396,7 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
     const tmp = `${path}.${crypto.randomUUID()}.tmp`
     try {
       await fs.writeFile(tmp, exported.bytes)
-      await fs.rename(tmp, path)
+      await replaceFile(tmp, path)
     } catch (err) {
       // A failed write leaves no copy of the scans' geometry behind: no deletion path would look for it.
       await fs.rm(tmp).catch(() => {})
@@ -7547,7 +7577,10 @@ async function _runSplatAlignJob(slug: string, jobId: string): Promise<void> {
         let meta: Record<string, unknown> = {}
         try {
           meta = JSON.parse(await fs.readFile(metaPath, 'utf8')) as Record<string, unknown>
-        } catch { /* no sidecar yet — this run mints one */ }
+        } catch (err) {
+          // No sidecar yet: this run mints one. One that is there and could not be read is not written over with the calibration alone.
+          if (!isNotFound(err)) throw err
+        }
         // The record is replaced and the floor height it held is kept beside it (withReplacedCalibration): the scan is still
         // placed by the flat transform, and the manifest's calibrationGroundY would read null once the record went.
         await writeJsonAtomic(metaPath, withReplacedCalibration(meta, result.calibration))
@@ -12062,11 +12095,15 @@ app.patch('/projects/:id/scans/:scanId', async (c) => {
     broadcastScanFiled(scanId, [scanId], projectId, from)
     return c.json({ ok: true })
   }
-  const handOver = await rewriteScanProject(new Set(plan.filenames), projectId, destination.floorId, destination.roomId, destination.areaId)
-  if (!handOver) return c.json({ error: 'Scan not found' }, 404)
-  await plan.commit()
-  // The request can name the scans by a file name or their capture session: each one moved is named by its own id.
-  broadcastScanFiled(scanId, plan.filenames.map(scanIdFor), projectId, from)
+  const { filed, failed, handOver } = await rewriteScanProject(new Set(plan.filenames), projectId, destination.floorId, destination.roomId, destination.areaId)
+  if (filed.size > 0) {
+    await plan.commit()
+    // The request can name the scans by a file name or their capture session: each one moved is named by its own id.
+    broadcastScanFiled(scanId, [...filed].map(scanIdFor), projectId, from)
+  }
+  // The scans it did file stay filed: the same request again files the rest.
+  if (failed > 0) return c.json({ error: filed.size > 0 ? 'Could not move every scan of this walk. Try again.' : 'Could not move the scan. Try again.' }, 500)
+  if (filed.size === 0) return c.json({ error: 'Scan not found' }, 404)
   return c.json({ ok: true, ...handOverAnswer(handOver) })
 })
 
@@ -12357,6 +12394,8 @@ app.delete('/projects/:id', async (c) => {
   const scanCount = await countScansForProject(id) + (await uploadScansOfPlace(SCANS_DIR, id)).length
   if (scanCount > 0) return c.json({ error: 'project has scans', scanCount }, 409)
   try {
+    const unread = await countScansWithoutWord(id)
+    if (unread > 0) return c.json({ error: 'project has scans', scanCount: unread }, 409)
     const deleted = await mutateProjects<{ deleted: boolean; childCount: number; referencePhotosRemoved: boolean; worldsRemoved: number; handOverWaiting?: boolean; mapJobs?: Array<{ jobId: string; type: string }> }>(async (projects) => {
       const idx = projects.findIndex(p => p.projectId === id)
       if (idx === -1) {
@@ -12436,11 +12475,13 @@ app.post('/projects/:id/merge', async (c) => {
     return c.json({ error: 'Only the owner of these places can merge them.' }, 403)
   }
 
-  const merged = await mutateProjects<{ target: ProjectRecord | null; alreadyMerged?: boolean; photosFailed?: boolean; mapsFailed?: boolean; mapJobs?: Array<{ jobId: string; type: string }>; mismatch?: FrameMismatchBody }>(async (projects) => {
+  const merged = await mutateProjects<{ target: ProjectRecord | null; alreadyMerged?: boolean; unread?: boolean; photosFailed?: boolean; mapsFailed?: boolean; mapJobs?: Array<{ jobId: string; type: string }>; mismatch?: FrameMismatchBody }>(async (projects) => {
     const target = projects.find(p => p.projectId === targetProjectId) ?? null
     const source = projects.find(p => p.projectId === sourceProjectId) ?? null
     if (!target) return { result: { target: null }, save: false }
     if (!source) return { result: { target, alreadyMerged: true }, save: false }
+    // A scan whose record cannot be read now cannot be filed under the target, and once its Place is gone no list shows it.
+    if (await countScansWithoutWord(sourceProjectId) > 0) return { result: { target, unread: true }, save: false }
     // ADR 0011: the source's scans come with the frame they were measured in. Another frame than the target's is
     // refused before anything moves, unless the request says it knows; a target with no frame takes the source's.
     const mismatch = await placeMoves.mergeFrames(target, source, body.acceptFrameMismatch === true)
@@ -12527,6 +12568,7 @@ app.post('/projects/:id/merge', async (c) => {
   })
 
   if (!merged.target) return c.json({ error: 'Target project not found' }, 404)
+  if (merged.unread) return c.json({ error: 'The server cannot read every scan of the Place to merge at the moment, so nothing was merged. Try again later.' }, 503)
   if (merged.photosFailed) return c.json({ error: 'Could not remove the merged Place\'s reference photos, so nothing was merged. Try again.' }, 500)
   if (merged.mapJobs) {
     return c.json({
@@ -12539,27 +12581,32 @@ app.post('/projects/:id/merge', async (c) => {
   if (merged.mismatch) return c.json(merged.mismatch, 409)
   // The registry entry is saved before the sidecars are rewritten, so a repeat of the merge is how a rewrite that failed (a full disk, a
   // kill between the two) is finished: it refiles whatever still names the merged-away Place, which only the sidecars that still do.
-  // For an id that no scan names there is nothing to do.
+  // For an id that no scan names, while every record can be read, there is nothing to do.
   let handOver: HandOverReport = {}
   let removal: MergedAwayWorld
+  let failed = 0
   try {
     // The rest of the merge runs under one lock per merged-away Place, with the clean-up DELETE of that id, so that a double submit or
     // a DELETE sent while the merge runs cannot each see half of it: the answer says what this request did and the other finds nothing.
     const done = await withWorldLock(mergeLockKey(sourceProjectId), async () => {
-      const handed = !merged.alreadyMerged || await countScansForProject(sourceProjectId) > 0
+      const handed = !merged.alreadyMerged || (await listStoredScans()).some(scan => scan.noSidecar === 'unreadable' || scanProjectId(scan.meta) === sourceProjectId)
         ? await rewriteProjectReferences(sourceProjectId, targetProjectId)
-        : {}
+        : { failed: 0, handOver: {} }
+      // A scan whose record says nothing now is still in the world it left, which nothing opens: the merge is not done.
+      const unread = await countScansWithoutWord(sourceProjectId)
       // The merged-away Place is gone from the registry and its scans are filed under the target: its world, which holds its name,
       // location, Things and share tokens, goes too (PRIVACY.md, section 5), once nothing is waiting in it. A repeat of the merge
       // comes here as well, and finishes what stayed.
-      return { handed, removed: await removeMergedAwayWorld(sourceProjectId) }
+      return { handed, unread, removed: await removeMergedAwayWorld(sourceProjectId) }
     })
-    handOver = done.handed
+    handOver = done.handed.handOver
+    failed = done.handed.failed + done.unread
     removal = done.removed
   } catch (err) {
     console.error(`[project merge] could not remove the merged Place's world (${errorKind(err)})`)
     return c.json({ error: 'The Places were merged, but the merged Place\'s world could not be removed, so it was kept. Ask for the merge again to finish.' }, 500)
   }
+  if (failed > 0) return c.json({ error: 'The Places were merged, but not every scan could be checked and moved. Ask for the merge again to finish.' }, 500)
   // ADR 0011 keeps a placement a person set by hand in the world a scan left, because it is a position in that world. A world that
   // is gone keeps nothing: `handOver.placementsKept` is not said of it, and what went with it is counted from the world's own file
   // as `placementsRemoved` (a repeat of the merge, which has nothing to hand over, counts it too), so the person can be told.
@@ -12649,6 +12696,24 @@ async function removeMergedAwayWorld(sourceProjectId: string): Promise<MergedAwa
   return { gone: kept === 0, worldsRemoved: removed, placementsRemoved }
 }
 
+/**
+ * How many scans the worlds of the Place `projectId` list whose record says nothing now (`recordSaysNothing`). No record counts
+ * them for the Place, and no other list shows them, so the Place is not deleted or merged away over them.
+ */
+async function countScansWithoutWord(projectId: string): Promise<number> {
+  const silent = new Map((await listStoredScans()).filter(scan => scan.noSidecar && scanProjectId(scan.meta) !== projectId).map(scan => [scan.filename, scan]))
+  if (silent.size === 0) return 0
+  const names = new Set<string>()
+  for (const slug of await placeWorldSlugs(WORLDS_DIR, projectId)) {
+    const world = JSON.parse(await fs.readFile(worldPath(slug), 'utf8')) as WorldProject
+    for (const row of world.scans ?? []) {
+      const scan = silent.get(row.filename)
+      if (scan && recordSaysNothing(world, scan)) names.add(row.filename)
+    }
+  }
+  return names.size
+}
+
 async function countScansForProject(projectId: string): Promise<number> {
   return (await countScansByFrame(projectId)).scanCount
 }
@@ -12671,7 +12736,7 @@ const placeMoves = createPlaceMoves({
 /**
  * Files the stored scans `filenames` under another Place (their sidecars, and the rows of every world that holds them),
  * and has what was made of them handed over to the world of that Place: the routes answer once that is done, or say
- * what is waiting. Answers null when no sidecar could be changed.
+ * what is waiting. `filed` are the scans it filed, and `failed` is how many it could not (sidecarIsLeftOut names the rest).
  */
 async function rewriteScanProject(
   filenames: ReadonlySet<string>,
@@ -12679,8 +12744,9 @@ async function rewriteScanProject(
   floorId: string | null,
   roomId: string | null,
   areaId: string | null,
-): Promise<HandOverReport | null> {
+): Promise<{ filed: ReadonlySet<string>; failed: number; handOver: HandOverReport }> {
   const filed = new Set<string>()
+  let failed = 0
   for (const filename of filenames) {
     const path = scanMetaPath(filename)
     try {
@@ -12700,9 +12766,13 @@ async function rewriteScanProject(
       meta['areaId'] = areaId
       await writeJsonAtomic(path, meta)
       filed.add(filename)
-    } catch { /* ignore one malformed sidecar */ }
+    } catch (error) {
+      if (sidecarIsLeftOut(error)) continue
+      failed += 1
+      console.error(`[scan] could not file ${filename} under another Place (${errorKind(error)})`)
+    }
   }
-  if (filed.size === 0) return null
+  if (filed.size === 0) return { filed, failed, handOver: {} }
   // The worlds of other Places that held the scans, and which: reading them hands the scans over, with what was made of them.
   const held = new Map<string, Set<string>>()
   await mutateWorldFiles((world) => {
@@ -12716,11 +12786,18 @@ async function rewriteScanProject(
     }
     return changed
   })
-  return await worldHandOver.settle(held)
+  return { filed, failed, handOver: await worldHandOver.settle(held) }
 }
 
-async function rewriteProjectReferences(sourceProjectId: string, targetProjectId: string): Promise<HandOverReport> {
+/** Whether a scan is left as it is by a move or a merge that could not rewrite its sidecar: it is gone, or the sidecar is not JSON of one. */
+function sidecarIsLeftOut(error: unknown): boolean {
+  return error instanceof SyntaxError || error instanceof TypeError || isNotFound(error)
+}
+
+/** What a merge does with the scans of the Place it takes out. `failed` is how many still name that Place, for a repeat of the merge to file. */
+async function rewriteProjectReferences(sourceProjectId: string, targetProjectId: string): Promise<{ failed: number; handOver: HandOverReport }> {
   const filed = new Set<string>()
+  let failed = 0
   for (const entry of await fs.readdir(SCANS_DIR, { withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith('.json')) continue
     const path = `${SCANS_DIR}/${entry.name}`
@@ -12730,7 +12807,11 @@ async function rewriteProjectReferences(sourceProjectId: string, targetProjectId
       meta['projectId'] = targetProjectId
       await writeJsonAtomic(path, meta)
       filed.add(entry.name.replace(/\.json$/, '.glb'))
-    } catch { /* ignore */ }
+    } catch (error) {
+      if (sidecarIsLeftOut(error)) continue
+      failed += 1
+      console.error(`[project merge] could not file ${entry.name} under the target (${errorKind(error)})`)
+    }
   }
   // The source's world is not relabelled as the target's any more: it stays the source's, and reading it hands every
   // scan it held over to the target's world (ADR 0011), with their patches, comments and finished jobs. Relabelled,
@@ -12749,7 +12830,7 @@ async function rewriteProjectReferences(sourceProjectId: string, targetProjectId
     }
     return changed
   })
-  return await worldHandOver.settle(held)
+  return { failed, handOver: await worldHandOver.settle(held) }
 }
 
 console.log(`[server] CORS origin prefix: ${ALLOWED_ORIGIN_PREFIX}`)

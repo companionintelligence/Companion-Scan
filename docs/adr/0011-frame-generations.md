@@ -157,7 +157,9 @@ the same way, with the placements it kept for scans that were moved out of the P
 
 Queued and running jobs are dropped, not carried: the pump finds a job by the slug of the world it was queued in, so a job
 moved to another world could never run. A scan filed under no Place, or under one the registry does not have, has nowhere to go
-and its records are dropped, as they always were. The merge no longer relabels the source's world as the target's: it removes
+and its records are dropped, as they always were. A scan whose record cannot be read, or a Place's scan whose record is not
+there, is not one of them: its row stays in the world it is in, with what was made of it, until the record says where it
+belongs (`recordSaysNothing`, `server/main.ts`). The merge no longer relabels the source's world as the target's: it removes
 it, once nothing in it is waiting for the hand-over below.
 
 The hand-over never waits for the other world's lock (the caller holds one, and two callers that each want the other's would
@@ -244,8 +246,10 @@ beside it; there is no world role on them.
   gone and no world of it is left. It is `false` when a world of it was kept: a scan is still listed in it (its hand-over is
   `pending`, or it is an upload with no GLB, which a merge does not move), or a job is queued or running in it; or when the
   Place is not shown to be gone: a scan's record still names it, or the registry cannot be read. Asking for the same merge
-  again, or `DELETE /projects/:id`, removes a world that was kept once nothing is in the way. `placementsRemoved` is present
-  only when it is above zero: how many hand-set placements went with the world that was removed (the ones `placementsKept`
+  again, or `DELETE /projects/:id`, removes a world that was kept once nothing is in the way. A scan whose record cannot be
+  read or written is not moved, and both routes then answer `500 { error }`: what was done stays done, and the same request
+  finishes it once the record can be, and answers the same 500 until then. A merge of a Place with a scan whose record cannot be read when it is asked for is refused before anything is
+  merged (`503 { error }`), and so is its deletion (`409`, with the scan counted in `scanCount`). `placementsRemoved` is present only when it is above zero: how many hand-set placements went with the world that was removed (the ones `placementsKept`
   counts while their world stays), counted from the world's own file, so that a repeat of the merge counts them too. When a
   world was removed, the answer carries no `placementsKept`. A client that does not know these fields reads the answers it
   always did; one that does can tell the person.
@@ -284,9 +288,9 @@ registry, and it holds that Place's name, location, Things and comments, which `
 carries no token (docs/operations/PRIVACY.md, section 5), and its share tokens, which that route holds back from such a
 request. Once the scans are filed under the target and their notes are handed over, the merge removes the world with its
 export (`removeMergedAwayWorld`, `server/main.ts`), unless something in it is waiting: a scan row, a job queued or running, a
-scan record that still names the Place, or a registry that cannot be read. A world that cannot be removed is a 500 with a
-fixed message, the Places stay merged, and the same request finishes it. What was the world's own goes with it: its name,
-location, Things, share tokens, the notes on the whole Place, and the hand-set placements it kept (decision 7), which the
+scan record that still names the Place, or a registry that cannot be read. A world that cannot be removed, or a scan whose
+record could not be read or written, is a 500 with a fixed message, the Places stay merged, and the same request finishes it.
+What was the world's own goes with it: its name, location, Things, share tokens, the notes on the whole Place, and the hand-set placements it kept (decision 7), which the
 answer counts as `placementsRemoved`. A share link, or an editor tab, still open on the source's world is answered as any
 address with no world is. Since wave 14 (ticket 0001, #284) that is a 404, "World not found. POST /worlds creates one."
 (`findWorld`, `server/main.ts`): only `default` and the `project-<id>` world of a Place in the registry are built on first

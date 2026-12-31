@@ -46,8 +46,9 @@
  * the person what to do with them (Send now, Keep waiting, Delete: src/ui/queue-notice.ts, answerOverdueUploads), and
  * only Delete removes one. They are not dropped to make room either, if they are scan uploads. What still deletes
  * without a question: the item cap (MAX_QUEUE_ITEMS), announced by an 'offline-dropped' notice, and an answer
- * from the server that the same bytes will never be taken (a 4xx that is not retriable), announced by
- * 'offline-rejected'. At capacity a shell reads candidates one at a time to preserve other accounts' records.
+ * from the server that the same bytes will never be taken (a 4xx that is not retriable, and not a proxy's 404 or
+ * 405: isProxyRefusal), announced by 'offline-rejected'. At capacity a shell reads candidates one at a time to
+ * preserve other accounts' records.
  * An export refused while the page is online is held the same way (holdScanUpload),
  * in an app and in a browser with a worker alike. The worker's flush holds by the same rules.
  *
@@ -58,7 +59,7 @@
  *
  * Takes its server and its token from the caller, so plain node tests the queue against fakes.
  */
-import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER, dropQueuedKeyframeUploads, isQueuedOffline } from './shared/offline-queue.ts'
+import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER, dropQueuedKeyframeUploads, isProxyRefusal, isQueuedOffline } from './shared/offline-queue.ts'
 import { OFFLINE_QUEUE_DB_NAME } from './shared/storage-keys.ts'
 import { withoutObjectPhotos } from './shared/queued-pictures.ts'
 import { SCAN_SERVER_CHANGE_EVENT, apiBase, capturePlaceRequest, captureSession, isNativeShell, sendNativeQueueRequest, shellSessionToken } from './shared/api-base.ts'
@@ -786,7 +787,7 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
             holding = true
             added ||= !waiting
           }
-        } else if (response.status >= 500 || RETRIABLE_FLUSH_STATUSES.includes(response.status)) {
+        } else if (response.status >= 500 || RETRIABLE_FLUSH_STATUSES.includes(response.status) || await isProxyRefusal(response)) {
           // A held upload is not counted: it is kept until it is sent, refused for good, or MAX_HELD_AGE_MS old.
           if (!waiting) await recordFailedAttempt(item, `${response.status}`)
         } else {

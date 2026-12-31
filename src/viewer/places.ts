@@ -1,16 +1,30 @@
 import type { PlaceArea, Project, ScanManifest } from '../world/types'
 import { noQueueHeaders } from '../project/frame-sync.ts'
 import { escapeHtml as esc } from './html.ts'
-import { ASSIGN_NEEDS_CONNECTION, MERGE_NEEDS_CONNECTION, assignQuestion, mergeQuestion, sendUnlessReferencesDiffer } from './frame-mismatch.ts'
+import {
+  ASSIGN_NEEDS_CONNECTION, MERGE_NEEDS_CONNECTION, assignQuestion, frameMismatchMessage, mergeQuestion, sendUnlessReferencesDiffer,
+} from './frame-mismatch.ts'
+
+/** Says why the server did not merge or move, in its own words. A refusal the person was asked about and said no to is no news. */
+async function sayRefusal(answer: Response): Promise<void> {
+  if (answer.ok || await frameMismatchMessage(answer) !== null) return
+  const body = await answer.json().catch(() => null) as { error?: unknown } | null
+  alert(typeof body?.error === 'string' ? body.error : `The server answered ${answer.status}.`)
+}
 
 export class PlacesPanel {
-  constructor(
-    private readonly root: HTMLElement,
-    /** A server path as the URL to fetch: the editor's, which adds the server's origin and the access token. */
-    private readonly url: (path: string) => string,
-    private readonly selectedScan: () => ScanManifest | null,
-    private readonly onChanged: () => void,
-  ) {}
+  private readonly root: HTMLElement
+  private readonly url: (path: string) => string
+  private readonly selectedScan: () => ScanManifest | null
+  private readonly onChanged: () => void
+
+  /** `url` makes a server path the URL to fetch: the editor's, which adds the server's origin and the access token. */
+  constructor(root: HTMLElement, url: (path: string) => string, selectedScan: () => ScanManifest | null, onChanged: () => void) {
+    this.root = root
+    this.url = url
+    this.selectedScan = selectedScan
+    this.onChanged = onChanged
+  }
 
   async render(): Promise<void> {
     const projects = await this.fetchProjects()
@@ -88,6 +102,7 @@ export class PlacesPanel {
           alert(MERGE_NEEDS_CONNECTION)
           return
         }
+        await sayRefusal(answer)
         await this.refresh()
       })
 
@@ -159,6 +174,7 @@ export class PlacesPanel {
       alert(ASSIGN_NEEDS_CONNECTION)
       return
     }
+    await sayRefusal(answer)
     await this.refresh()
   }
 }

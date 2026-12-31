@@ -745,6 +745,47 @@ test('an upload that was cut short long ago names no one\'s sessions, so it cann
   })
 })
 
+test('a scan is kept while another scan\'s sidecar cannot be read: it may be of the same walk, whose photos would go for good', async () => {
+  await withTree(async ({ scans, sessions }) => {
+    // Two scans of one walk. The walk's record names the later one, so only its own sidecar says that the earlier one uses the photos.
+    await makeSession(sessions, S1, { glbFilename: '200_later.glb' })
+    await makeScan(scans, '100_earlier.glb', { sessionId: S1 })
+    await makeScan(scans, '200_later.glb', { sessionId: S1 })
+    const json = `${scans}/100_earlier.json`
+    const whole = await fs.readFile(json, 'utf8')
+    // A folder in its place: a read of it fails on every system, as a read of a locked file does.
+    await fs.rm(json)
+    await fs.mkdir(json)
+    const refused = await deleteScan('200_later.glb', scanDeletion(scans, sessions))
+    assertEquals([refused.status, refused.body['error']], [500, 'Could not delete the scan. Nothing was reported as removed that was not.'])
+    assert(await exists(`${sessions}/${S1}/kf-00000.jpg`), 'the photos are kept')
+    assert(await exists(`${scans}/200_later.glb`), 'and so is the scan')
+    await fs.rm(json, { recursive: true })
+    await fs.writeFile(json, whole)
+    assertEquals((await deleteScan('200_later.glb', scanDeletion(scans, sessions))).status, 200)
+    assert(await exists(`${sessions}/${S1}/kf-00000.jpg`), 'read again, it is a scan of this walk')
+
+    // Its own sidecar is no reason to keep a scan that is to go.
+    await fs.rm(json)
+    await fs.mkdir(json)
+    await makeSession(sessions, S1, { glbFilename: '100_earlier.glb' })
+    const index = await loadSessionIndex(sessions)
+    assertEquals((await collectScanSessionLinks(scans, index, Date.now(), '100_earlier.glb')).get('100_earlier.glb'), [S1])
+  })
+})
+
+test('a damaged sidecar keeps no other scan from being deleted: it never mends by itself', async () => {
+  await withTree(async ({ scans, sessions }) => {
+    await makeSession(sessions, S1, { glbFilename: 'A.glb' })
+    await makeScan(scans, 'A.glb', { sessionId: S1 })
+    await makeScan(scans, 'B.glb')
+    await fs.writeFile(`${scans}/B.json`, '{"sessionId":"se')
+    assertEquals((await collectScanSessionLinks(scans, await loadSessionIndex(sessions))).get('B.glb'), [])
+    assertEquals((await deleteScan('A.glb', scanDeletion(scans, sessions))).status, 200)
+    assertFalse(await exists(`${sessions}/${S1}`))
+  })
+})
+
 // ── The frames a walk streamed after its last export ────────────────────────────
 
 test('a session that follows a scan is the scan\'s too: it goes with it, and another scan\'s followers do not', async () => {

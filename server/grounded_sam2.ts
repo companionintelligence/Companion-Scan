@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { locateTool, runnerToolLookup } from './exec_probe.ts'
+import { replaceFile } from './fs_util.ts'
 import { sessionKeyframes } from './panoptic/panoptic_scan.ts'
 import { sampleEvenly } from './sample_even.ts'
 import { REPO_ROOT } from './repo-root.ts'
@@ -255,7 +256,7 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
       await fs.writeFile(temp, encoded)
     }
     signal?.throwIfAborted()
-    await fs.rename(temp, sessionDir + '/' + (wildlife ? WILDLIFE_MASKS : GROUNDED_MASKS))
+    await replaceFile(temp, sessionDir + '/' + (wildlife ? WILDLIFE_MASKS : GROUNDED_MASKS))
     return { status: 'ok', frames: frames.length, instances, nearFullFrame, objects: data.objects.length, suggestions, engine: data.engine, device: data.device, bytes,
       ...(focus.length ? { focused } : {}), ...(payload.species ? { speciesShortlists: ranked } : {}),
       medianFrameMs: medianMaskFrameMs(data.frames), ...(payload.preferForward || cross || attention ? { sampling } : {}), ...(pool ? { remoteFrames } : {}), ...(attention ? { attention } : {}) }

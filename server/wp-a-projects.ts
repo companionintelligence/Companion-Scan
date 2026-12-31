@@ -61,7 +61,7 @@ import {
 import { decideReplacement } from './place_frames.ts'
 import { markStaleVpsMaps } from './vps/vps_map_write.ts'
 import * as fs from 'node:fs/promises'
-import { isNotFound } from './fs_util.ts'
+import { isNotFound, replaceFile } from './fs_util.ts'
 
 export function isPlaceType(value: unknown): value is PlaceType {
   return value === 'building' || value === 'floor' || value === 'room' || value === 'other'
@@ -258,7 +258,7 @@ export async function saveRegistry(
       if (options.keepPrevious === false) {
         // Written beside the backup and renamed over it, so that the backup is never a half-written file.
         await fs.writeFile(backupTmpFile, text)
-        await fs.rename(backupTmpFile, `${path}.bak`)
+        await replaceFile(backupTmpFile, `${path}.bak`)
       } else {
         try {
           await fs.copyFile(path, `${path}.bak`)
@@ -268,7 +268,7 @@ export async function saveRegistry(
         }
       }
     }
-    await fs.rename(tmpFile, path)
+    await replaceFile(tmpFile, path)
     return corruptCopy
   } catch (err) {
     await fs.rm(tmpFile).catch(() => undefined)

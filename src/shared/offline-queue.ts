@@ -44,9 +44,11 @@ export const QUEUED_OFFLINE_HEADER = 'X-Companion-Queued-Offline'
  *
  * For a write whose person is told "needs a connection" and is then free to try again: creating a
  * Place or an Area. A queued one would make the Place after they were told it was not made, and
- * the second try would make another. And for a Place's frame, which the page keeps in its own
- * database until the server holds it: the worker's queue replays in the order things were queued and
- * cannot replace a write, so a second calibration would be replayed after the first and lose to it.
+ * the second try would make another. And for a write the page keeps and sends again itself: a Place's
+ * frame, which waits in the page's own database, and the editor's edits and Place settings, which wait
+ * in the editor. The worker's queue replays in the order things were queued and cannot replace a write,
+ * so a second calibration or edit would be replayed after the first and lose to it, and each try would
+ * queue one more copy.
  * A page sends it only where a worker can queue the request at all: same origin, with a controlling
  * worker (see `noQueueHeaders` in src/project/frame-sync.ts).
  */

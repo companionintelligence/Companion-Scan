@@ -5,12 +5,13 @@
  * - `readBytes` returns a plain `Uint8Array`, as Deno's `readFile` did. `fs.readFile` returns a
  *   `Buffer`, whose `slice()` is a view rather than a copy, and which compares unequal to a
  *   `Uint8Array` of the same bytes. It also reads a file over 2 GiB, which `fs.readFile` refuses.
+ * - `replaceFile` renames a finished file over the one it replaces, and on Windows waits for whoever is reading that one.
  * - `makeTempDir` makes a fresh directory under the system temp folder, or under `dir`, named
  *   `prefix` plus random characters.
  * - `isNotFound` and its siblings read an error's `code`. They stand for
  *   Deno's `errors.NotFound`, `AlreadyExists`, `PermissionDenied` and `IsADirectory` classes.
  */
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, promises, readFileSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
@@ -23,12 +24,36 @@ function plainBytes(buffer: Buffer): Uint8Array<ArrayBuffer> {
     : new Uint8Array(buffer)
 }
 
+/** What Windows answers for a file another handle has open. */
+const FILE_IN_USE = ['EPERM', 'EACCES', 'EBUSY']
+
+/**
+ * Renames the finished file `from` over `to`. On Windows a file cannot be replaced while anything has it open, a request
+ * that is reading it included, so there the rename is tried again for about two seconds, and fails with the system's refusal
+ * only then. `from` is left to the caller, as it is by `fs.rename`. `rename` and `windows` are for the tests, one of which
+ * watches the renames of `fs.promises` instead (portal_pairing.test.ts).
+ */
+export async function replaceFile(
+  from: string,
+  to: string,
+  { rename = promises.rename, windows = process.platform === 'win32' }: { rename?: (from: string, to: string) => Promise<void>; windows?: boolean } = {},
+): Promise<void> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await rename(from, to)
+    } catch (error) {
+      if (!windows || tries === 25 || !FILE_IN_USE.includes(errorCode(error) ?? '')) throw error
+    }
+    await new Promise((resolve) => setTimeout(resolve, Math.min(tries * 10, 100)))
+  }
+}
+
 /** Replace one artifact only after its complete contents have been written beside it. */
 export async function writeWhole(path: string, data: string | Uint8Array): Promise<void> {
   const tmp = `${path}.${crypto.randomUUID()}.tmp`
   try {
     await fs.writeFile(tmp, data, { flag: 'wx', mode: 0o600 })
-    await fs.rename(tmp, path)
+    await replaceFile(tmp, path)
   } finally {
     await fs.rm(tmp, { force: true })
   }

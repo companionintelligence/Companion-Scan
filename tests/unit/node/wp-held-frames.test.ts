@@ -73,6 +73,8 @@ const server = {
   /** What a refused frame's answer says: the route's own, or a proxy's. */
   frameBody: {} as object,
   finalize: 200,
+  /** What a refused finalize's answer says: the route's own, or a proxy's. */
+  finalizeBody: {} as object,
   sessions: 0,
   /** While set, a frame and a finalize get no answer, or the offline queue's. */
   down: false as false | 'no answer' | 'queued',
@@ -84,6 +86,7 @@ const server = {
     this.frame = 200
     this.frameBody = {}
     this.finalize = 200
+    this.finalizeBody = {}
     this.sessions = 0
     this.down = false
     this.gate = null
@@ -102,7 +105,7 @@ const answer = (status: number, body: unknown = {}): Response => new Response(JS
   if (server.gate && !finalize) await server.gate
   if (server.down === 'no answer') throw new TypeError('Failed to fetch')
   if (server.down === 'queued') return QUEUED()
-  return answer(finalize ? server.finalize : server.frame, finalize ? {} : server.frameBody)
+  return answer(finalize ? server.finalize : server.frame, finalize ? server.finalizeBody : server.frameBody)
 }
 
 const settle = (ms = 15): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -660,6 +663,45 @@ test('a finalize refused for sign-in is kept; one accepted, with nothing kept, i
   assert.deepEqual(accepted.held.finalizes, [])
 })
 
+for (const [what, fail] of [
+  ['answered 500', () => { server.finalize = 500 }],
+  ['answered 502', () => { server.finalize = 502 }],
+  ['answered 503', () => { server.finalize = 503 }],
+  ['answered with a proxy\'s 404', () => { server.finalize = 404 }],
+  ['not answered', () => { server.down = 'no answer' }],
+] as Array<[string, () => void]>) {
+  test(`a walk's last finalize that is ${what} is kept, so that deleting the scan still takes the frames after its last export`, async (t) => {
+    const rig = await streaming(t)
+    await rig.walk()
+    await rig.stream.rotate({ glbFilename: 'walk.glb' })
+    await rig.walk()
+    assert.deepEqual(rig.held.finalizes, [], 'the first session was closed with its scan')
+    fail()
+    await rig.stream.stop()
+    assert.deepEqual(rig.held.finalizes, [{ sessionId: 'sess-2', body: { followsGlbFilename: 'walk.glb' } }])
+    assert.deepEqual(rig.held.frames, [], 'the server has every frame')
+  })
+}
+
+test('a finalize the server refused itself is not kept: the session is gone, or its body would be refused again', async (t) => {
+  for (const [status, body] of [[404, { error: 'Session not found' }], [400, { error: 'Invalid sessionId' }]] as Array<[number, object]>) {
+    const rig = await streaming(t)
+    await rig.walk()
+    server.finalize = status
+    server.finalizeBody = body
+    await rig.stream.stop({ glbFilename: 'walk.glb' })
+    assert.deepEqual(rig.held.finalizes, [], String(status))
+  }
+})
+
+test('a finalize the offline queue took is that queue\'s to send, and is not kept here as well', async (t) => {
+  const rig = await streaming(t)
+  await rig.walk()
+  server.down = 'queued'
+  await rig.stream.stop({ glbFilename: 'walk.glb' })
+  assert.deepEqual(rig.held.finalizes, [])
+})
+
 test('a stop for a withdrawn yes keeps no picture, and keeps the close the server refused', async (t) => {
   const rig = await streaming(t)
   const answered = gate()
@@ -830,6 +872,32 @@ const frame = (index: number, sessionId = 'sess-a', depth = false): FrameToHold 
   image: new Blob([`jpeg ${index}`]),
   meta: { index, timestamp: 9 },
   ...(depth ? { depth: { blob: new Blob(['depth']), meta: { width: 2 } } } : {}),
+})
+
+test('a walk the server takes nothing of now holds no other walk up: its record there is damaged, or it is another account\'s', async () => {
+  for (const status of [500, 503, 403]) {
+    const { held, store, state, sent } = holder()
+    for (const [sessionId, frames] of [['sess-a', 2], ['sess-b', 1], ['sess-c', 0]] as const) {
+      for (let index = 0; index < frames; index++) await held.holdFrame(frame(index, sessionId))
+      await held.holdFinalize(sessionId, {})
+      state.now += 1000
+    }
+    // For as long as that is so.
+    state.reply = ({ url }) => url.includes('/sess-a/') ? Response.json({ error: 'Not now.' }, { status }) : answer(200)
+    await held.send()
+    assert.deepEqual([...store.rows.values()].map((record) => record.sessionId), ['sess-a', 'sess-a', 'sess-a'], `${status}: the other walks are sent and closed`)
+    assert.equal(sent.filter(({ url }) => url.includes('/sess-a/')).length, 1, `${status}: it is asked once`)
+  }
+})
+
+test('a server that takes nothing of any walk now is asked once, not for each of them', async () => {
+  for (const reply of [() => answer(401), () => answer(502), () => new Response('404 page not found', { status: 404 }), () => { throw new TypeError('Failed to fetch') }]) {
+    const { held, store, state, sent } = holder()
+    for (const sessionId of ['sess-a', 'sess-b']) await held.holdFinalize(sessionId, {})
+    state.reply = reply
+    await held.send()
+    assert.deepEqual([sent.length, store.rows.size], [1, 2])
+  }
 })
 
 // ─── Kept in the turn a page is left in ────────────────────────────────────

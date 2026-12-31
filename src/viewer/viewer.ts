@@ -3139,7 +3139,7 @@ async function saveThingName({ node, row }: PickedThing, label: string | null, p
   const thing = row?.first.originTargetId ? row.first : null
   try {
     if (thing) {
-      await postEditPatch({ scope: 'thing', targetId: thing.id, scanId: thing.scanId, originTargetId: thing.originTargetId!, label }, previewBase, previewBase !== undefined)
+      await postEditPatch({ scope: 'thing', targetId: thing.id, scanId: thing.scanId, originTargetId: thing.originTargetId!, label }, previewBase)
     } else if (node) {
       const saved = await (label === null ? saveObjectFields(node, { label: null }) : renameSelectedObject(node, label))
       if (!saved) {
@@ -3151,7 +3151,7 @@ async function saveThingName({ node, row }: PickedThing, label: string | null, p
         if (!editSaves.has(key) || objectFields.get(key)?.label === undefined) return ROOM_COPY.notSaved
       }
     } else if (row) {
-      await postEditPatch({ scope: 'object', targetId: row.item.id, scanId: row.item.scanId, label }, previewBase, previewBase !== undefined)
+      await postEditPatch({ scope: 'object', targetId: row.item.id, scanId: row.item.scanId, label }, previewBase)
     }
   } catch (error) {
     // A Thing saved by itself is not in editSaves, so refusalCopy can't say it: a sign-in that has ended is named here too.
@@ -6588,12 +6588,12 @@ async function saveSelectedTransform(target: THREE.Object3D | null = selectedTra
  * headset, and the Thing's objects in the other scans follow. Saved as a place in the Place frame and as the spot in the
  * scan's own, which carries it when that scan is placed again.
  */
-async function moveThingWith(scanId: string, targetId: string, put: Vec3, gen: number, base: number, immediate = false): Promise<void> {
+async function moveThingWith(scanId: string, targetId: string, put: Vec3, gen: number, base: number): Promise<void> {
   const thing = thingForTarget(targetId, scanId)
   if (!thing || gen !== worldGen) return
   const placement = world?.scans.find((scan) => scan.scanId === scanId)?.localToWorld
   const position = toMm(placement?.length === 16 ? transformPoint(placement, put) : put)
-  await postEditPatch({ scope: 'thing', scanId, targetId: thing.thingId, originTargetId: targetId, transform: { position, scanPosition: put } }, base, immediate)
+  await postEditPatch({ scope: 'thing', scanId, targetId: thing.thingId, originTargetId: targetId, transform: { position, scanPosition: put } }, base)
   if (gen !== worldGen) return
   const edits = resolvedEdits()
   for (const loaded of loadedScans.values()) if (loaded.loaded) standMovedThings(loaded.root, loaded.manifest, edits, thing.thingId)
@@ -7188,14 +7188,16 @@ function takeEditRefusal(body: PatchBody, reply: RefusalReply, fields: string[] 
  * a staged edit's save hands in (editBases.baseOf). Without it, a move is made against the revision its node's move was
  * kept under a redraw at (redrawPatchedScans), and anything else, or a move no redraw went over, against the revision
  * drawn now: a save made at once (Save Transform, a catalogue relabel, a register proposal).
+ * The service worker is asked to keep no copy of it. This page keeps what isn't saved and sends it again (editSaves), and a
+ * copy kept there as well would be stored first and have the person's own later edit refused for it.
  */
-async function postEditPatch(body: PatchBody, base?: number, immediate = false): Promise<void> {
+async function postEditPatch(body: PatchBody, base?: number): Promise<void> {
   if (!world) throw new Error('Place not loaded yet')
   const gen = worldGen
   const deletionRevision = scanDeletionRevision
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/patches`), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(immediate ? noQueueHeaders() : {}) },
+    headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     // The revision of the log this editor had drawn when the edit was made (TAM-7, ./edit-bases.ts): a patch stored
     // after it that changed the same field of the same object was not on screen when the person chose this value, so the
     // server refuses the save rather than write over it. This editor's own answered patches move it on only while no
@@ -7223,7 +7225,7 @@ async function postEditPatch(body: PatchBody, base?: number, immediate = false):
   const payload = await response.json() as PatchResponse
   // The patch is saved either way. Only a Place still on screen takes the returned world.
   if (gen !== worldGen) return
-  // An object edit the server stored can be undone (TAM-14). A save the service worker queued offline has no patch yet.
+  // An object edit the server stored can be undone (TAM-14).
   objectUndo.record(payload.patch)
   // The patch response carries every scan in the world. Scope it the way the
   // loaders do, or a save would pull other places' scans into this view.
@@ -7502,8 +7504,7 @@ const registerProposalHost = {
     const gen = worldGen
     const scan = body.scanId && loadedScans.get(body.scanId)
     if (scan && stitch?.isUnsaved(scan.root)) throw new Error('Save or discard your move before applying this alignment.')
-    // The suggested placement needs a live acknowledgement. A queued row cannot confirm it.
-    await postEditPatch(body, undefined, true)
+    await postEditPatch(body)
     if (gen !== worldGen) throw new Error('The Place changed. Reopen the original Place to check its alignment.')
   },
   worldGroup: () => worldGroup,
@@ -12040,7 +12041,9 @@ async function sendPlace(change: (base: Project) => Project, again: boolean): Pr
   // An explicit share link can work without a Scan account. Otherwise an
   // unknown identity must never authorize a write as a signed-in user.
   const expected: Record<string, string> = owner ? placeOwnerHeaders(owner) : accessToken ? {} : { 'X-Scan-Owner': 'none' }
-  const headers = { 'Content-Type': 'application/json', ...expected }
+  // The worker keeps no copy: this page sends the setting again (settingRetry), and a copy kept there at each try would push
+  // out the notes and scans that wait there.
+  const headers = { 'Content-Type': 'application/json', ...expected, ...noQueueHeaders() }
   const send = async (update: PlaceUpdate): Promise<Response | null> => {
     if (!current()) return null
     return fetch(withAccessToken(`/projects/${encodeURIComponent(place.projectId)}`), {
@@ -14044,7 +14047,7 @@ if (solvedSplatId) {
       }
       try {
         await savingSetting(async () => {
-          await postEditPatch(body, base, true)
+          await postEditPatch(body, base)
           if (key !== target()?.key) return
           if (body.visible === false) clearSelection()
           redrawPatchedScans(item.scanId)
@@ -14052,7 +14055,7 @@ if (solvedSplatId) {
           refreshPanel()
           renderWorldPanel()
           if (body.transform?.scanPosition && item.linked)
-            await moveThingWith(item.scanId, body.targetId, body.transform.scanPosition, gen, base, true)
+            await moveThingWith(item.scanId, body.targetId, body.transform.scanPosition, gen, base)
         })
       } catch {
         if (key === target()?.key) say({ message: before === objectUndo.newest()

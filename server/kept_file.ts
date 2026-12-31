@@ -10,6 +10,7 @@
 import { randomBytes } from 'node:crypto'
 import { constants, promises as fs } from 'node:fs'
 import { dirname } from 'node:path'
+import { replaceFile } from './fs_util.ts'
 
 /** The system error code an error carries (`EACCES`, `ENOENT`, …), else the error as text. */
 export const errorCodeOf = (error: unknown): string => (error as NodeJS.ErrnoException | null)?.code ?? String(error)
@@ -29,7 +30,7 @@ export async function writeKeptFile(file: string, text: string): Promise<void> {
     } finally {
       await handle.close()
     }
-    await fs.rename(temporary, file)
+    await replaceFile(temporary, file)
   } finally {
     // Nothing is left there after the rename; a write or a sync that failed would leave the file behind.
     await fs.rm(temporary, { force: true })

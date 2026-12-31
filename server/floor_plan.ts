@@ -76,7 +76,7 @@ import { asScaleMode, type ScaleKind, scaleKindOfMode, scaleKindOfScan } from '.
 export { scaleKindOfScan }
 import { displayPathOf, locateTool, runnerToolLookup, toolSkip } from './exec_probe.ts'
 import { ESTIMATES_NOTE, type PlanEstimates, planTextWithEstimates, readPlanEstimates } from './floor_plan_openings.ts'
-import { makeTempDir } from './fs_util.ts'
+import { makeTempDir, replaceFile } from './fs_util.ts'
 import { REPO_ROOT } from './repo-root.ts'
 import {
   budgetFromEnv,
@@ -1460,7 +1460,7 @@ async function writeWhole(path: string, text: string): Promise<void> {
   const tmp = `${path}.${crypto.randomUUID()}.tmp`
   try {
     await fs.writeFile(tmp, text)
-    await fs.rename(tmp, path)
+    await replaceFile(tmp, path)
   } catch (err) {
     await fs.rm(tmp, { force: true }).catch(() => {})
     throw err

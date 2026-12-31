@@ -31,7 +31,7 @@
 import { createHash } from 'node:crypto'
 import { withWorldLock } from './world/world_lock.ts'
 import * as fs from 'node:fs/promises'
-import { isNotFound } from './fs_util.ts'
+import { isNotFound, replaceFile } from './fs_util.ts'
 import {
   KEYFRAME_DEPTH_FILE_RE,
   checkKeyframeDepth,
@@ -214,7 +214,7 @@ async function rewriteFrameRecord(jsonlPath: string, name: string, fields: Recor
   if (!changed) return
   const temporary = `${jsonlPath}.tmp`
   await fs.writeFile(temporary, lines.join('\n'))
-  await fs.rename(temporary, jsonlPath)
+  await replaceFile(temporary, jsonlPath)
 }
 
 /**

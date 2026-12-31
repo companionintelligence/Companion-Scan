@@ -204,9 +204,12 @@ test('the scans a world lists are .glb files, which is what makes a scan that is
 })
 
 test('a sidecar that is JSON but not an object is read as an empty one', () => {
-  const meta = fn(server, 'readScanMeta')
-  assert.match(meta, /typeof parsed === 'object' && !Array\.isArray\(parsed\)/)
-  inOrder(meta, 'JSON.parse(', 'sessionForScan(', 'the sidecar is checked before anything reads a field off it')
+  assert.match(fn(server, 'openScanSidecar'), /typeof parsed === 'object' && !Array\.isArray\(parsed\)/)
+  // What reads a field off it first is sessionForScan, in withSessionRecord: both callers give it only what was checked.
+  assert.match(fn(server, 'readScanMeta'), /withSessionRecord\(filename, \(await openScanSidecar\(filename\)\)\.meta, index\)/)
+  const list = fn(server, 'listStoredScans')
+  inOrder(list, 'const sidecar = await openScanSidecar(filename)', 'withSessionRecord(filename, sidecar.meta, index)', 'the sidecar is checked first')
+  assert.equal(server.split('withSessionRecord(').length - 1, 3, 'withSessionRecord and these two')
 })
 
 test('the first placement is stamped when a world is built and on every read, ahead of any patch', () => {
