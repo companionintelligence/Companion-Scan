@@ -115,6 +115,8 @@ Move for older scans that have no place. Scan a room starts the walk in the plac
   page. The card after a Stop (`#saved-scan-card`) was there too until a save opened the Room page (0009, 0011).
 - A tap on the place's name before the phone's stores open is kept, and the switcher opens once Home can read its
   places, as a walk started early waits for location (`locationOwed`).
+- The switcher opens on the list Home has and reads the server's again each time, and so does Finish's Change, so a
+  place made or deleted on another device is right without leaving the page (`footprint_places_list.test.ts`).
 
 ## Before implementation
 

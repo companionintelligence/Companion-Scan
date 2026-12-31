@@ -50,7 +50,8 @@ const config: CapacitorConfig = {
     loggingBehavior: 'none',
   },
   plugins: {
-    // Android draws the system bars over the app's dark window even in light mode.
+    // Light icons as the app starts: Android draws the system bars over its dark window even in light mode. A pale page
+    // takes dark ones once it is open (src/ui/system-bars.ts).
     SystemBars: { style: 'DARK' },
     // No HTTP bridge: fetch and XHR go straight to the WebView, so the HTTPS-only rule holds.
     CapacitorHttp: { enabled: false },

@@ -437,11 +437,12 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     const listing = await listPlaces(store, undefined, readRooms && (async () => (owed = await readRooms())))
     if (run !== reading) return
     const previous = options.selected()
-    if (previous && !listing.places.some(place => place.projectId === previous.projectId)) clearAccountView()
+    if (previous && !listing.places.some(place => place.projectId === previous.projectId)) clearAccountView(listing.offline ? null : listing.places)
     places = listing.places
     owedRooms = owed
     offline = listing.offline
     failure = listing.failure
+    switcher?.update(view())
     // The card says when the server last answered.
     const server = options.server()
     if (serverAnswered(failure)) noteServerAnswered(server.address, Date.now())
@@ -609,6 +610,8 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
             chosen = true
             open(made.place)
             switcher?.sheet.close()
+            // In place of a list asked for before the place was made, which doesn't have it.
+            void refresh()
             return null
           },
         })
@@ -637,10 +640,14 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     })
     readFloors()
     // What each place holds, read for the ones not read yet, so their cards fill in.
-    if (!offline) {
+    const fillCards = async (): Promise<void> => {
+      if (offline) return
       const unread = places.filter((place) => !worlds.has(place.projectId)).slice(0, 12)
-      void Promise.all(unread.map((place) => readWorld(place.projectId))).then(render)
+      await Promise.all(unread.map((place) => readWorld(place.projectId)))
+      render()
     }
+    // The places as the server has them now: some may have been deleted or made elsewhere since Home read them.
+    void Promise.all([fillCards(), refresh()]).then(fillCards)
   }
 
   /** Writes a change to the place Home shows. Resolves with the words for the sheet, or null once it is saved. */
@@ -731,19 +738,19 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
 
   const pickPlace = (current: Project | null): Promise<Project | null> => new Promise((resolve) => {
     let picked: Project | null = null
-    const listed = current && !places.some((place) => place.projectId === current.projectId) ? [current, ...places] : places
-    const pickView: PlacesView = {
-      cards: listed.map(card),
+    const listed = (): Project[] => (current && !places.some((place) => place.projectId === current.projectId) ? [current, ...places] : places)
+    const pickView = (): PlacesView => ({
+      cards: listed().map(card),
       current: current?.projectId ?? null,
       ...(current ? {} : { firstPlace: FIRST_PLACE_NAME }),
       // Moving older scans is Home's, not a save's.
       older: 0,
-    }
+    })
     const picker = openPlaceSwitcher({
       doc,
-      view: pickView,
+      view: pickView(),
       onOpen: (projectId) => {
-        picked = listed.find((place) => place.projectId === projectId) ?? null
+        picked = listed().find((place) => place.projectId === projectId) ?? null
         picker.sheet.close()
       },
       onNewPlace: () => {
@@ -755,6 +762,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
             listNew(made.place)
             picked = made.place
             picker.sheet.close()
+            void refresh()
             return null
           },
         })
@@ -762,6 +770,8 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       onMove: () => {},
       onClose: () => resolve(picked),
     })
+    // As openSwitcher reads them again.
+    void refresh().then(() => picker.update(pickView()))
   })
 
   const createHome = async (signal?: AbortSignal): Promise<Project | null> => {
@@ -1053,9 +1063,13 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     draw()
   }
 
-  const clearAccountView = (): void => {
+  /**
+   * Forgets what Home read. `left` is the server's new list, when the place Home shows is gone from it: Your places, which
+   * asked for that list, stays open on what is left.
+   */
+  const clearAccountView = (left: Project[] | null = null): void => {
     tripodSpots = 0
-    places = []
+    places = left ?? []
     waiting = []
     owedRooms = []
     olderIds = []
@@ -1067,7 +1081,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     roomPage?.close()
     settings?.close()
     checkSheet?.sheet.close()
-    switcher?.sheet.close()
+    if (!left) switcher?.sheet.close()
     options.select(null)
     render()
   }

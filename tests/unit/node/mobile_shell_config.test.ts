@@ -78,9 +78,18 @@ test('an old Android WebView gets a page that says to update it, not a blank scr
   assert.match(page, /@supports \(color: color-mix\(/)
   assert.equal(config.android?.minWebViewVersion, 111, 'color-mix() came with Chrome 111: a later minimum needs a later feature in the page')
   const [update, again] = ['update', 'again'].map((kind) => page.match(new RegExp(`<div class="${kind}">([\\s\\S]*?)</div>`))?.[1] ?? '')
-  assert.match(update!, /Companion Scan can't run on this phone yet[\s\S]*It needs a newer Android System WebView\. Update it from Google Play, then open the app again\./)
+  assert.match(update!, /Companion Scan can't run on this phone yet[\s\S]*<p class="webview">It needs a newer Android System WebView\. Update it from Google Play, then open the app again\.<\/p>/)
   assert.match(again!, /Companion Scan didn't open[\s\S]*Close it, then open it again\./)
-  assert.match(page, /<div class="foot update">\s*<a href="https:\/\/play\.google\.com\/store\/apps\/details\?id=com\.google\.android\.webview">Open Google Play<\/a>/)
+  assert.match(page, /<div class="foot update">\s*<a class="webview" href="https:\/\/play\.google\.com\/store\/apps\/details\?id=com\.google\.android\.webview">Open Google Play<\/a>/)
+
+  // On most phones with Android 7 to 9 the WebView is Chrome's, and a newer Android System WebView changes nothing there (#966).
+  // The app opens the page at #chrome then, which names Chrome (WebViewUpdatePageTest.java, mock-webview-update.spec.ts).
+  assert.match(update!, /<p class="chrome">It needs a newer version of Chrome\. Update it from Google Play, then open the app again\.<\/p>/)
+  assert.match(page, /<a class="chrome" href="https:\/\/play\.google\.com\/store\/apps\/details\?id=com\.android\.chrome">Open Google Play<\/a>/)
+  assert.match(page, /<div class="page" id="chrome">/)
+  const activity = read('mobile/android/app/src/main/java/com/companionintelligence/scan/MainActivity.java')
+  assert.match(activity, /WebViewUpdatePage\.addressFor\(bridge\.getErrorUrl\(\), bridge\.isMinimumWebViewInstalled\(\), webViewPackage\(\)\)/)
+  assert.ok(activity.indexOf('WebViewUpdatePage.addressFor') > activity.indexOf('super.onCreate'), 'after Capacitor opened its own page')
 
   // Asking for the camera implies a required autofocus, which would hide the app from fixed-focus phones.
   assert.match(read('mobile/android/app/src/main/AndroidManifest.xml'), /<uses-feature android:name="android\.hardware\.camera\.autofocus" android:required="false" \/>/)

@@ -1,6 +1,10 @@
 package com.companionintelligence.scan;
 
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
+import android.webkit.WebView;
 
 import com.getcapacitor.BridgeActivity;
 
@@ -18,6 +22,24 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         // The WebView's permission questions one at a time (ScanWebChromeClient): Capacitor's own client crashes the app
         // when a page asks for location and the camera together. No bridge means the phone has no WebView to ask.
-        if (bridge != null) bridge.getWebView().setWebChromeClient(new ScanWebChromeClient(bridge));
+        if (bridge == null) return;
+        bridge.getWebView().setWebChromeClient(new ScanWebChromeClient(bridge));
+        String update = WebViewUpdatePage.addressFor(bridge.getErrorUrl(), bridge.isMinimumWebViewInstalled(), webViewPackage());
+        if (update != null) bridge.getWebView().loadUrl(update);
+    }
+
+    /** The app this phone's WebView comes from, as far as Capacitor's version check goes by it. Null when that isn't known. */
+    private String webViewPackage() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PackageInfo provider = WebView.getCurrentWebViewPackage();
+            return provider == null ? null : provider.packageName;
+        }
+        // Android 7 has no such question. Capacitor goes by Chrome's version there wherever Chrome is installed, so only a
+        // newer Chrome opens the app.
+        try {
+            return getPackageManager().getPackageInfo(WebViewUpdatePage.CHROME, 0).packageName;
+        } catch (PackageManager.NameNotFoundException e) {
+            return null;
+        }
     }
 }

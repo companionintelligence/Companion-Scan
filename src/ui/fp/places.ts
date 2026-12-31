@@ -102,7 +102,12 @@ export function openPlaceSwitcher(options: PlaceSwitcherOptions): PlaceSwitcher 
   const newPlace = fpButton(doc, { label: PLACES_COPY.newPlace, kind: 'secondary', icon: 'plus', block: true, onClick: () => options.onNewPlace() })
   newPlace.id = 'places-new'
 
+  let drawn = ''
   const draw = (view: PlacesView): void => {
+    // The same cards stay as they are: one made again under a finger or with the focus on it would lose the tap or the focus.
+    const next = JSON.stringify(view)
+    if (next === drawn) return
+    drawn = next
     const item = (card: PlaceCard): HTMLElement =>
       h(doc, 'li', 'fp-list-item', {}, [placeCard(doc, card, card.projectId === view.current, () => options.onOpen(card.projectId))])
     const cards = view.cards.filter((card) => !card.role).map(item)

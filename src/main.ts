@@ -223,6 +223,7 @@ import { installRemoteLog } from './debug/remote-log'
 import { iconLabel, type LucideName } from './ui/icons'
 import { thingIsUnsure, detectionPositionText, detectionDistanceText } from './ui/detection-facts.ts'
 import { followTheme } from './ui/theme.ts'
+import { followSystemBars } from './ui/system-bars.ts'
 import { askSheet } from './ui/ask-sheet.ts'
 import { rememberSavedScan, savedNews, syncNews, takeSavedScan, tallyLine, type SavedScan, type ScanTally } from './ui/scan-summary.ts'
 import { addUploadedScan, problemCopy, readFirstFrame, readPlaceInventory, readPlaces, readScanTiles } from './ui/server-library.ts'
@@ -397,6 +398,7 @@ async function main() {
   // The redesigned screens follow the phone's light or dark setting, or the choice saved in Settings, while the page
   // is open. The inline script in index.html set the first value before the first paint (src/ui/theme.ts).
   followTheme()
+  followSystemBars()
 
   // Which page may write the scan store is settled first, before anything is wired (MAIN10-1; see
   // src/shared/scanner-lock.ts). The lock decision needs no store, so it runs here. Each write path
@@ -1367,6 +1369,8 @@ async function main() {
   // late status (uploads still draining) must not write the count back; an open
   // stream clears it again.
   let keyframeCountClosed = false
+  // A photo for 3D went out on this walk. The count above is the open session's, and an autosave opens a new one.
+  let walkSentPhotos = false
 
   // The geo indicator and the walk record follow fixes from this walk only.
   geoTracker.onUpdate = (fix) => updateGeoIndicator(fix)
@@ -2975,6 +2979,7 @@ async function main() {
     if (refused) overlay.setStatus(refused, 'sticky')
     if (s.active) keyframeCountClosed = false
     if (!keyframeCountClosed) latestKeyframeCount = s.sent
+    if (s.sent > 0) walkSentPhotos = true
     // More's Photos for 3D switch (#stream-btn) and the count beside it, which the headset panel reads, and the Sending sheet.
     walkMore?.refresh()
     const countEl = document.getElementById('stream-count')
@@ -3978,7 +3983,7 @@ async function main() {
     if (endingScan) return
     const discard = await confirmSheet(document, {
       title: WALK_COPY.discardTitle,
-      body: discardBody(walkDetections().size, walkServerName(), headsetGuidance() ? 'headset' : 'phone'),
+      body: discardBody(walkDetections().size, walkSentPhotos ? walkServerName() : '', headsetGuidance() ? 'headset' : 'phone'),
       action: WALK_COPY.discard,
       keep: xrEnded ? 'Back to review' : WALK_COPY.keepScanning,
     })

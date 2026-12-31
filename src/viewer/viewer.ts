@@ -311,6 +311,7 @@ import { liveScanPlacementPatches } from '../world/scan-placement.ts'
 import { aboutScanName, ownScanName, shownScanName, type ScanNameAbout } from '../world/scan-name.ts'
 import type { NeighbourMatchAnswer } from '../world/neighbour-match.ts'
 import { followTheme } from '../ui/theme.ts'
+import { followSystemBars } from '../ui/system-bars.ts'
 import { matrixOf } from './stitch-session'
 import { matricesClose, plainServerError } from './transform-tools'
 import { scanARPlugin, type NativeSplat } from '../ar/native-bridge.ts'
@@ -342,6 +343,8 @@ const PREVIEW_JOBS = import.meta.env?.VITE_ENABLE_PLACEHOLDER_JOBS === 'true'
 // The panels first: how wide they are and which are open is how much of the view is free (./editor-layout.ts).
 const panels = arrangeEditorLayout(() => panelsMoved())
 registerPWA()
+// Opened from a pale page, the status bar still has its dark icons.
+followSystemBars()
 // The camera frames the scanner kept: those from before the app was last opened are deleted, and the rest are sent
 // from here too, so that a sign-in made in the editor sends them (src/capture/held-frames.ts).
 void forgetFramesFromBeforeLaunch().then(sayFramesFromBeforeLaunch)

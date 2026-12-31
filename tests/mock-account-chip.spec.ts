@@ -267,6 +267,7 @@ test('Past scans keeps an interrupted walk private until its owner returns', asy
   })
   await page.route('**/projects', route => route.fulfill(user ? { json: [] } : { status: 401, json: {} }))
   await startArScan(page, { waitForPoints: false })
+  await page.waitForFunction(() => typeof (window as unknown as { __playwright_hooks?: { placeThings?: unknown } }).__playwright_hooks?.placeThings === 'function')
   await page.evaluate(() => {
     const hooks = (window as unknown as {
       __playwright_hooks: { placeThings(things: Array<{ label: string; x: number; y: number; z: number }>): Promise<boolean> }

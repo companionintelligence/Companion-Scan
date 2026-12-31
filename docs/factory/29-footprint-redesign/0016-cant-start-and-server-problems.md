@@ -60,7 +60,9 @@ if it was never asked for.
 - The old-WebView page (A32b2) is `mobile/webview-update.html`, which Capacitor shows by itself with no script and none
   of the app's code: the design's words and Open Google Play. Capacitor shows the same page when a new enough engine
   failed to load the app, so the engine picks the words by `color-mix()`, which came with Chrome 111, the oldest the app
-  runs on. That engine and every iPhone, reads "Companion Scan didn't open. Close it, then open it again."
+  runs on. That engine and every iPhone, reads "Companion Scan didn't open. Close it, then open it again." Where the
+  WebView is Chrome's own, as on most phones with Android 7 to 9, the page names Chrome and links to it: the app opens it
+  at `#chrome` there (`WebViewUpdatePage.java`, `tests/mock-webview-update.spec.ts`).
 
 ### A33 Server and job problems
 

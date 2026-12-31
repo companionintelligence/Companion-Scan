@@ -115,10 +115,10 @@ export function sendingStopped(server: string): string {
   return `Stopped. Photos already sent stay on ${server} until you delete them.`
 }
 
-/** A14c2's body. With no server (''), no photo was sent anywhere, so it says nothing of them. */
-export function discardBody(count: number, server: string, device: 'phone' | 'headset' = 'phone'): string {
-  const here = `The walk and its ${things(count)} are deleted from this ${device}.`
-  return server ? `${here} Photos already sent for 3D stay on ${server} until you delete them in Settings.` : here
+/** A14c2's body. `sentTo`: the server this walk's photos for 3D went to. '' when it sent none, so it says nothing of them. */
+export function discardBody(count: number, sentTo: string, device: 'phone' | 'headset' = 'phone'): string {
+  const here = count ? `The walk and its ${things(count)} are deleted from this ${device}.` : `The walk is deleted from this ${device}.`
+  return sentTo ? `${here} Photos already sent for 3D stay on ${sentTo} until you delete them in Settings.` : here
 }
 
 /** A name as a row or a card shows it: its first letter a capital. */

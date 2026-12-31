@@ -13,6 +13,7 @@ import { categoryColor } from './category-color.ts'
 import { buildDetectionEditForm } from './detection-edit-form.ts'
 import { DELETE_TAG_CONFIRM, detectionFactsLine, detectionSourceNote } from './detection-facts.ts'
 import { dragSheetToClose } from './sheet-drag.ts'
+import { backStack, type LayerHandle } from './fp/back-stack.ts'
 
 /** Delete's title on a read-only page (MAIN10-5). The delete is refused there, so the control says where to do it. */
 const READ_ONLY_DELETE_TITLE = 'The scan is open in another tab, so sessions can be deleted only from there.'
@@ -22,7 +23,8 @@ export class SessionHistory {
   /** A page's own button for the drawer, if it has one. The phone's camera has none: Home's saved-scan card opens it. */
   private trigger: HTMLButtonElement | null
   private body: HTMLElement
-  private isOpen = false
+  /** The open drawer on the page's back stack, so Back closes it as it closes the sheets. Null while it is shut. */
+  private layer: LayerHandle | null = null
   /** Tracks which session cards are expanded to show their detections */
   private expandedSessions = new Set<string>()
   /** Set on a read-only page by setReadOnly(). Delete is then disabled and does nothing (MAIN10-5). */
@@ -63,7 +65,7 @@ export class SessionHistory {
 
     // Close on Escape key
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this.isOpen) this.close()
+      if (e.key === 'Escape') this.close()
     })
   }
 
@@ -77,18 +79,22 @@ export class SessionHistory {
   }
 
   async open(): Promise<void> {
-    this.isOpen = true
+    this.layer ??= backStack().push({
+      close: () => {
+        this.layer = null
+        this.drawer.classList.remove('open')
+      },
+    })
     this.drawer.classList.add('open')
     await this._render()
   }
 
   close(): void {
-    this.isOpen = false
-    this.drawer.classList.remove('open')
+    this.layer?.dismiss()
   }
 
   toggle(): void {
-    this.isOpen ? this.close() : this.open()
+    this.layer ? this.close() : this.open()
   }
 
   private async _render(): Promise<void> {

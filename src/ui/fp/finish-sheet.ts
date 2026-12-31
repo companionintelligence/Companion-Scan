@@ -28,6 +28,7 @@ import {
   troubleLines,
   verdictLine,
 } from './finish-copy.ts'
+import { planLabel } from './footprint.ts'
 import { fpRoomField } from './room-field.ts'
 import { startingName, type WalkKind } from './room-name.ts'
 
@@ -225,11 +226,19 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
   const start = facts.roomName && facts.kind !== 'object' ? { name: facts.roomName, suggested: false } : startingName(facts.kind, facts.labels)
   const hint = h(doc, 'p', 'fp-field-help fp-finish-hint', {}, [FINISH_COPY.suggested])
   hint.hidden = !start.suggested
+  // The plan was drawn with no name: its screen-reader name follows the field.
+  const namePlan = (name: string): void => {
+    hero.querySelector('.fp-footprint-svg')?.setAttribute('aria-label', planLabel(name, object ? 'this object' : 'this room'))
+  }
+  namePlan(start.name)
   const field = fpRoomField(doc, {
     label: object ? FINISH_COPY.objectName : FINISH_COPY.roomName,
     value: start.name,
     chips: !object,
-    onEdit: () => { hint.hidden = true },
+    onEdit: (name) => {
+      hint.hidden = true
+      namePlan(name)
+    },
   })
   field.element.classList.add('fp-finish-name')
   const chips = field.chips

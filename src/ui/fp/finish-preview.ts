@@ -166,7 +166,11 @@ export function finishMap(doc: Document, room: FootprintRoom, options: Footprint
   let degrees = 0
   const by = (more: number): void => {
     degrees = (degrees + more) % 360
-    element.replaceChildren(drawFootprint(doc, room, { ...options, turn: degrees }).svg)
+    const { svg } = drawFootprint(doc, room, { ...options, turn: degrees })
+    // The sheet names the plan as its room is named (./finish-sheet.ts).
+    const name = element.firstElementChild?.getAttribute('aria-label')
+    if (name) svg.setAttribute('aria-label', name)
+    element.replaceChildren(svg)
   }
   dragToTurn(element, (dx) => by(dx * TURN_PER_PX * 180 / Math.PI))
   return { element, turn: () => by(45) }
