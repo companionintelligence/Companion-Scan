@@ -15,6 +15,8 @@
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { AUTO_CAPTURE_KEY, KEYFRAME_CONSENT_KEY, KEYFRAME_SESSIONS_KEY, SUGGEST_NEAREST_KEY, THEME_KEY } from '../src/shared/storage-keys'
+import { basemapFromEnv } from '../src/geo/tile-source.ts'
+import { streetTile } from './support/vector-tile.ts'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -445,7 +447,7 @@ for (const theme of ['dark', 'light'] as const) {
   })
 }
 
-// ── Place settings (A31) from Home's More (A07) ──────────────────────────────────────────────────────────────────
+// ── A place's Details (A31's Place settings), a tab of Home ──────────────────────────────────────────────────────────────────
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 const ROOMS = [['living', 'Living room'], ['kitchen', 'Kitchen'], ['hall', 'Hall'], ['bedroom', 'Bedroom']] as const
@@ -553,7 +555,7 @@ async function placeServer(page: Page): Promise<PlaceServer> {
   return state
 }
 
-const placeSettings = (page: Page) => page.locator('.fp-page.fp-place-settings')
+const placeSettings = (page: Page) => page.locator('#home-details')
 const placeRow = (page: Page, title: string) => placeSettings(page).locator('.fp-row').filter({ has: page.locator('.fp-row-title', { hasText: new RegExp(`^${title}$`) }) })
 
 /** Home on the Home place: the app never picks a place itself, so the address names it. */
@@ -562,26 +564,34 @@ async function openPlace(page: Page): Promise<void> {
   await expect(page.locator('#home-place-meta')).toHaveText('4 rooms. 44 things.', { timeout: 30_000 })
 }
 
-async function openMore(page: Page): Promise<void> {
-  await page.locator('#home-more').click()
-  await expect(page.getByRole('menu', { name: 'More' })).toBeVisible()
-}
+const tab = (page: Page, name: string) => page.locator('#home-switch').getByRole('radio', { name })
 
 async function openPlaceSettings(page: Page): Promise<void> {
-  await openMore(page)
-  await page.getByRole('menuitem', { name: 'Place settings' }).click()
-  await expect(page.getByRole('heading', { level: 1, name: 'Place settings' })).toBeVisible()
+  await tab(page, 'Details').click()
+  await expect(placeSettings(page)).toBeVisible()
 }
 
-test.describe('Place settings', () => {
+async function showRooms(page: Page): Promise<void> {
+  await tab(page, 'Rooms').click()
+  await expect(page.locator('#home-tab-rooms')).toBeVisible()
+}
+
+/** Places, from the app's icon, and the menu beside a place. */
+async function openPlaceMenu(page: Page, name: string): Promise<void> {
+  await page.locator('#home-topbar .fp-brand').click()
+  await page.getByRole('dialog', { name: 'Places' }).getByRole('button', { name: `More, ${name}` }).click()
+  await expect(page.getByRole('menu')).toBeVisible()
+}
+
+test.describe('A place\'s Details', () => {
   test.setTimeout(90_000)
 
-  test('A07: More beside the place holds Place settings and Delete place. Escape closes it, back on More', async ({ page }) => {
+  test('Places: More beside a place holds Rename, Details and Delete. Escape closes it, back on More', async ({ page }) => {
     await placeServer(page)
     await openPlace(page)
-    await openMore(page)
-    await expect(page.getByRole('menuitem')).toHaveText(['Place settings', 'Delete place'])
-    await expect(page.getByRole('menuitem', { name: 'Place settings' })).toBeFocused()
+    await openPlaceMenu(page, 'Home')
+    await expect(page.getByRole('menuitem')).toHaveText(['Rename', 'Details', 'Delete'])
+    await expect(page.getByRole('menuitem', { name: 'Rename' })).toBeFocused()
     for (const [width, height] of [[320, 568], [568, 200], [393, 852]] as const) {
       await page.setViewportSize({ width, height })
       await expect.poll(() => page.getByRole('menu').evaluate(menu => {
@@ -589,15 +599,116 @@ test.describe('Place settings', () => {
         return Math.min(box.left, box.top, innerWidth - box.right, innerHeight - box.bottom)
       })).toBeGreaterThanOrEqual(11)
     }
-    await page.keyboard.press('ArrowDown')
-    await expect(page.getByRole('menuitem', { name: 'Delete place' })).toBeFocused()
+    await page.keyboard.press('ArrowUp')
+    await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(page.getByRole('menu')).toHaveCount(0)
-    await expect(page.locator('#home-more')).toBeFocused()
-    await expect(page.locator('#home-more')).toHaveAttribute('aria-expanded', 'false')
+    const more = page.getByRole('button', { name: 'More, Home' })
+    await expect(more).toBeFocused()
+    await expect(more).toHaveAttribute('aria-expanded', 'false')
   })
 
-  test('A31: every row with its value, Lining up with the marks and one fix, then Back to Home', async ({ page }) => {
+  test('Places renames and deletes a place that is not the open one, and opens one on its Details', async ({ page }) => {
+    const state = await placeServer(page)
+    await openPlace(page)
+    const places = page.getByRole('dialog', { name: 'Places' })
+    await openPlaceMenu(page, 'Workshop')
+    await page.getByRole('menuitem', { name: 'Rename' }).click()
+    const sheet = page.getByRole('dialog', { name: 'Name', exact: true })
+    await expect(sheet.getByLabel('Name')).toHaveValue('Workshop')
+    await sheet.getByLabel('Name').fill('Shed')
+    await sheet.getByRole('button', { name: 'Save' }).click()
+    await expect(sheet).toHaveCount(0)
+    expect(state.puts).toHaveLength(1)
+    expect(state.puts[0]).toMatchObject({ projectId: 'workshop', name: 'Shed' })
+    await expect(places.locator('.fp-place-name')).toHaveText(['Home', 'Shed'])
+    // The icon that opened the page puts it away.
+    await places.locator('.fp-brand').click()
+    await expect(places).toHaveCount(0)
+    await expect(page.locator('#home-place-name')).toHaveText('Home')
+
+    await openPlaceMenu(page, 'Shed')
+    await page.getByRole('menuitem', { name: 'Details' }).click()
+    await expect(places).toHaveCount(0)
+    await expect(page.locator('#home-place-name')).toHaveText('Shed')
+    await expect(placeRow(page, 'Name').locator('.fp-row-value')).toHaveText('Shed')
+
+    await openPlaceMenu(page, 'Home')
+    state.hasScans = false
+    await page.getByRole('menuitem', { name: 'Delete' }).click()
+    await page.getByRole('alertdialog', { name: 'Delete Home?' }).getByRole('button', { name: 'Delete place' }).click()
+    await expect(page.locator('.fp-toast').filter({ hasText: 'Home deleted.' })).toBeVisible()
+    expect(state.deletes).toEqual(['/projects/home'])
+    await expect(places.locator('.fp-place-name')).toHaveText(['Shed'])
+    await expect(page.locator('#home-place-name')).toHaveText('Shed')
+  })
+
+  test('Places as a map: a pin for each place that has a position, the pressed one under it, the rest listed', async ({ page }) => {
+    await placeServer(page)
+    await page.route(/\/project-locations$/, (route: Route) => route.fulfill({ json: [
+      { projectId: 'home', name: 'Home', lat: null, lng: null, address: null, capturedAt: null, scanCount: 4 },
+      { projectId: 'workshop', name: 'Workshop', lat: 10.001, lng: 20.001, address: null, capturedAt: null, scanCount: 0 },
+    ] }))
+    await openPlace(page)
+    await page.locator('#home-topbar .fp-brand').click()
+    const places = page.getByRole('dialog', { name: 'Places' })
+    await places.getByRole('radio', { name: 'Map' }).click()
+    const pin = places.getByRole('button', { name: 'Workshop', exact: true })
+    await expect(pin).toBeVisible({ timeout: 30_000 })
+    const box = (await pin.boundingBox())!
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
+    await expect(places.getByRole('heading', { name: 'Not on the map' })).toBeVisible()
+    await expect(places.locator('.fp-places-under .fp-place-name')).toHaveText(['Home'])
+    await pin.click()
+    await expect(places.locator('.fp-places-under .fp-place-name')).toHaveText(['Workshop', 'Home'])
+    await places.locator('.fp-places-under .fp-place').first().click()
+    await expect(places).toHaveCount(0)
+    await expect(page.locator('#home-place-name')).toHaveText('Workshop')
+  })
+
+  for (const theme of ['light', 'dark'] as const) {
+    test(`the map of places has streets, in ${theme} colours, with their credit and nothing over them`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: theme })
+      await placeServer(page)
+      await page.route(/\/project-locations$/, (route: Route) => route.fulfill({ json: [
+        { projectId: 'home', name: 'Home', lat: 10.001, lng: 20.001, address: null, capturedAt: null, scanCount: 4 },
+      ] }))
+      await page.route(/\/capabilities(\?|$)/, (route: Route) => route.fulfill({ json: { basemap: basemapFromEnv(() => 'portal') } }))
+      const asked: string[] = []
+      await page.route(/\/map-tiles\//, (route: Route) => {
+        asked.push(new URL(route.request().url()).pathname)
+        return route.fulfill({ contentType: 'application/vnd.mapbox-vector-tile', body: Buffer.from(streetTile()) })
+      })
+      await openPlace(page)
+      await page.locator('#home-topbar .fp-brand').click()
+      const places = page.getByRole('dialog', { name: 'Places' })
+      await places.getByRole('radio', { name: 'Map' }).click()
+      const map = places.locator('.fp-places-map')
+      await expect(map.locator('canvas.leaflet-tile-loaded').first()).toBeVisible({ timeout: 30_000 })
+      // The most common colour on the map is its land: light on a light page, dark on a dark one.
+      const land = await map.locator('canvas.leaflet-tile-loaded').first().evaluate((el) => {
+        const canvas = el as HTMLCanvasElement
+        const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)
+        const seen = new Map<string, number>()
+        for (let i = 0; i < data.length; i += 4) {
+          const colour = `${data[i]},${data[i + 1]},${data[i + 2]}`
+          seen.set(colour, (seen.get(colour) ?? 0) + 1)
+        }
+        return { top: [...seen].sort((a, b) => b[1] - a[1])[0]![0].split(',').map(Number), colours: seen.size }
+      })
+      expect(land.colours, 'land, water and a road').toBeGreaterThan(3)
+      if (theme === 'light') expect(Math.min(...land.top)).toBeGreaterThan(200)
+      else expect(Math.max(...land.top)).toBeLessThan(80)
+      await expect(map.getByRole('link', { name: 'Data from OpenStreetMap' })).toBeVisible()
+      // The open place is under its map before anything is pressed.
+      await expect(places.locator('.fp-places-under .fp-place-name')).toHaveText(['Home', 'Workshop'])
+      await expect(map.locator('.geo-basemap-status')).toBeHidden()
+      expect(asked.length).toBeGreaterThan(0)
+      for (const path of asked) expect(Number(path.split('/')[2]), path).toBeLessThanOrEqual(14)
+    })
+  }
+
+  test('Details holds every row with its value, and Rooms and Things open their tab', async ({ page }) => {
     await placeServer(page)
     await openPlace(page)
     await openPlaceSettings(page)
@@ -605,51 +716,59 @@ test.describe('Place settings', () => {
       row.querySelector('.fp-row-title')?.textContent ?? '',
       row.querySelector('.fp-row-value')?.textContent ?? '',
     ]))
-    expect(values).toEqual([
+    expect(values.filter(([title]) => title !== 'Last scanned' && title !== 'Added')).toEqual([
       ['Name', 'Home'],
       ['Type', 'Home'],
       ['Address', 'Not set'],
+      ['Notes', 'Add'],
+      ['Rooms and floors', '4 rooms'],
+      ['Things', '44'],
+      ['Scans', '4'],
       ['On the map', 'Not on the map'],
       ['Part of a bigger place', 'None'],
-      ['Rooms and floors', '4 rooms'],
       ['Marks', '2, left in Kitchen'],
       ['Suggested fixes', '1'],
+      ['Use your own AI', ''],
       ['Delete place', ''],
     ])
-    await expect(placeSettings(page).getByRole('heading', { level: 2 })).toHaveText('Lining up')
+    await expect(placeSettings(page).getByRole('heading', { level: 2 })).toHaveText(['What\'s here', 'Location', 'Lining up'])
     // Marks' value sits where the others' do, with no chevron after it.
     const right = (title: string) => placeRow(page, title).locator('.fp-row-value').evaluate((value) => Math.round(value.getBoundingClientRect().right))
     expect(await right('Marks')).toBe(await right('Suggested fixes'))
-    await placeSettings(page).locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
-    await expect(placeSettings(page)).toHaveCount(0)
-    await expect(page.locator('#home-place-name')).toHaveText('Home')
+    await placeRow(page, 'Things').click()
+    await expect(page.locator('#home-search')).toBeVisible()
+    await expect(placeSettings(page)).toBeHidden()
+    await openPlaceSettings(page)
+    await placeRow(page, 'Rooms and floors').click()
+    await expect(page.locator('#home-rooms')).toBeVisible()
+    await expect(page.locator('#home-search')).toBeHidden()
   })
 
-  test('Back from the editor opens Place settings again. A reload after a switch opens the place switched to', async ({ page }) => {
+  test('Back from the editor opens Details again. A reload after a switch opens the place switched to', async ({ page }) => {
     await placeServer(page)
     // The editor isn't under test here: a page in its place, for Back to leave.
     await page.route(/\/editor\?/, (route: Route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Editor</title>' }))
     await openPlace(page)
     await openPlaceSettings(page)
-    await placeRow(page, 'Address').click()
+    await placeRow(page, 'On the map').click()
     await page.waitForURL(/\/editor\?/)
     await page.goBack()
-    await expect(page.getByRole('heading', { level: 1, name: 'Place settings' })).toBeVisible({ timeout: 30_000 })
+    await expect(placeRow(page, 'Rooms and floors')).toBeVisible({ timeout: 30_000 })
     // Both are taken off as Home reads them: `project=` left on would open Home on every later reload.
     const query = new URL(page.url()).searchParams
     expect.soft(query.has('placeSettings')).toBe(false)
     expect.soft(query.has('project')).toBe(false)
-    await placeSettings(page).locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
-    await expect(placeSettings(page)).toHaveCount(0)
+    await showRooms(page)
+    await expect(placeSettings(page)).toBeHidden()
     await page.locator('#home-place-name').click()
-    await page.getByRole('dialog', { name: 'Your places' }).locator('.fp-place', { hasText: 'Workshop' }).click()
+    await page.getByRole('dialog', { name: 'Places' }).locator('.fp-place', { hasText: 'Workshop' }).click()
     await expect(page.locator('#home-place-name')).toHaveText('Workshop')
     await page.reload()
     await expect(page.locator('#home-place-name')).toHaveText('Workshop', { timeout: 30_000 })
-    await expect(placeSettings(page)).toHaveCount(0)
+    await expect(placeSettings(page)).toBeHidden()
   })
 
-  test('A tap while Home still reads its place keeps Place settings from opening over what the tap opened', async ({ page }) => {
+  test('A tap while Home still reads its place keeps Details from opening over what the tap opened', async ({ page }) => {
     await placeServer(page)
     // The place's world comes 3 s late, so Home is drawn and still reading when the tap lands.
     await page.route(/\/projects\/home\/world$/, async (route: Route) => {
@@ -661,23 +780,23 @@ test.describe('Place settings', () => {
     await expect(page.locator('#home-place-name')).toHaveText('Home', { timeout: 30_000 })
     expect(await page.locator('#home-place-meta').textContent()).not.toBe('4 rooms. 44 things.')
     await page.locator('#home-place-name').tap()
-    const places = page.getByRole('dialog', { name: 'Your places' })
+    const places = page.getByRole('dialog', { name: 'Places' })
     await expect(places).toBeVisible()
-    // The read lands. Place settings would have opened by now, over Your places.
+    // The read lands. Details would have opened by now, under Places.
     await expect(page.locator('#home-place-meta')).toHaveText('4 rooms. 44 things.', { timeout: 30_000 })
     await page.waitForTimeout(1000)
-    await expect(placeSettings(page)).toHaveCount(0)
+    await expect(placeSettings(page)).toBeHidden()
     await expect(places).toBeVisible()
   })
 
-  test('Back from the editor to Place settings skips Your first room on a phone that has not scanned yet', async ({ page }) => {
+  test('Back from the editor to Details skips Your first room on a phone that has not scanned yet', async ({ page }) => {
     await placeServer(page)
     // No mock and no walk yet: Home loaded any other way opens the first run over it.
     await page.goto('/?project=home')
     await expect(page.locator('.fp-page.fp-first-room')).toBeVisible({ timeout: 30_000 })
     // The address Back from the editor loads (markPlaceSettingsBack).
     await page.goto('/?project=home&placeSettings=1')
-    await expect(page.getByRole('heading', { level: 1, name: 'Place settings' })).toBeVisible({ timeout: 30_000 })
+    await expect(placeRow(page, 'Rooms and floors')).toBeVisible({ timeout: 30_000 })
     await expect(page.locator('.fp-page.fp-first-room')).toHaveCount(0)
   })
 
@@ -699,8 +818,29 @@ test.describe('Place settings', () => {
     expect(state.puts[0]).toMatchObject({ projectId: 'home', name: 'Cottage', placeKind: 'home', expectedUpdatedAt: 5 })
     expect(state.puts[0]).not.toHaveProperty('access')
     await expect(placeRow(page, 'Name').locator('.fp-row-value')).toHaveText('Cottage')
-    await placeSettings(page).locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
+    await showRooms(page)
     await expect(page.locator('#home-place-name')).toHaveText('Cottage')
+  })
+
+  test('Address and Notes are typed on the phone and saved, and an emptied one is taken away', async ({ page }) => {
+    const state = await placeServer(page)
+    await openPlace(page)
+    await openPlaceSettings(page)
+    for (const [title, words] of [['Address', '1 Example Street'], ['Notes', 'Key under the mat']] as const) {
+      await placeRow(page, title).click()
+      const sheet = page.getByRole('dialog', { name: title })
+      await sheet.getByLabel(title).fill(words)
+      await sheet.getByRole('button', { name: 'Save' }).click()
+      await expect(sheet).toHaveCount(0)
+      await expect(placeRow(page, title).locator('.fp-row-meta')).toHaveText(words)
+    }
+    expect(state.puts[0]).toMatchObject({ projectId: 'home', address: '1 Example Street' })
+    expect(state.puts[1]).toMatchObject({ address: '1 Example Street', notes: 'Key under the mat' })
+    await placeRow(page, 'Notes').click()
+    await page.getByRole('dialog', { name: 'Notes' }).getByLabel('Notes').fill('')
+    await page.getByRole('dialog', { name: 'Notes' }).getByRole('button', { name: 'Save' }).click()
+    await expect(placeRow(page, 'Notes').locator('.fp-row-value')).toHaveText('Add')
+    expect(state.puts[2]).not.toHaveProperty('notes')
   })
 
   test('Type saves the chosen type', async ({ page }) => {
@@ -741,7 +881,7 @@ test.describe('Place settings', () => {
     await page.getByRole('alertdialog', { name: 'Delete Home?' }).getByRole('button', { name: 'Delete place' }).click()
     await expect(page.locator('.fp-toast').filter({ hasText: 'Home deleted.' })).toBeVisible()
     expect(state.deletes).toEqual(['/projects/home', '/projects/home'])
-    await expect(placeSettings(page)).toHaveCount(0)
+    await expect(placeSettings(page)).toBeHidden()
     await expect(page.locator('#home-place-name')).toHaveText('Workshop')
   })
 })
@@ -812,16 +952,16 @@ test.describe('Where things get named, in a browser that can name things itself'
 })
 
 for (const theme of ['dark', 'light'] as const) {
-  test.describe(`Place settings in the ${theme} theme`, () => {
+  test.describe(`Details in the ${theme} theme`, () => {
     test.use({ colorScheme: theme })
     test.setTimeout(90_000)
 
-    test(`More and Place settings are drawn (${theme})`, async ({ page }, testInfo) => {
+    test(`A place's menu and its Details are drawn (${theme})`, async ({ page }, testInfo) => {
       await placeServer(page)
       await openPlace(page)
-      await openMore(page)
-      await page.screenshot({ path: testInfo.outputPath(`a07-more-${theme}.png`), animations: 'disabled' })
-      await page.getByRole('menuitem', { name: 'Place settings' }).click()
+      await openPlaceMenu(page, 'Home')
+      await page.screenshot({ path: testInfo.outputPath(`a08-more-${theme}.png`), animations: 'disabled' })
+      await page.getByRole('menuitem', { name: 'Details' }).click()
       await expect(placeRow(page, 'Suggested fixes')).toContainText('1')
       await page.screenshot({ path: testInfo.outputPath(`a31-place-${theme}.png`) })
     })

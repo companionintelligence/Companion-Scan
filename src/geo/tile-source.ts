@@ -15,19 +15,19 @@
  * place of a map. An <img> draws that tile as it draws any other, so the map looked fine to the
  * code and was useless to the person. OpenStreetMap's servers answer a client they block with a
  * tile image that reads "Access blocked" (the OSM wiki's "Blocked tiles" page). A dead basemap
- * fails silently, so the source is now a setting, the default is no source at all, and a tile
- * is looked at before a map is drawn from it.
+ * fails silently, so the source is a setting, and a tile is looked at before a map is drawn
+ * from it.
  *
  * ## The setting (ADR 0001: one existing route, one new variable)
  *
  * `GET /capabilities` carries it, as `basemap`, next to the machine report it already serves.
  * The server reads one optional variable, MAP_TILE_SOURCE: a JSON object, on one line,
  * `{ "urlTemplate": "https://host/{z}/{x}/{y}.png", "attribution": [{ "text", "href" }],
- * "maxZoom": 19 }`. Unset, which is the default, means no basemap: the maps draw their pins on
- * a blank canvas and make no request to any tile host. No provider is named in this repo, as a
- * default or otherwise; the owner picks one (an open decision: provider, licence and privacy).
- * `kind` may be `raster` (the default) or `vector`; a vector source is reported as not
- * supported in this build, because drawing one needs a vector renderer this app does not carry.
+ * "maxZoom": 19 }`. `MAP_TILE_SOURCE=portal` selects STREET_MAP: Companion Portal's street map, which the Scan
+ * server fetches for the pages. `MAP_TILE_SOURCE=none` turns the basemap off: the maps draw
+ * their pins on a blank canvas and no tile is asked for by anyone. `kind` may be `raster` (the
+ * default for a setting) or `vector`, tiles in the OpenMapTiles schema that src/geo/vector-tiles.ts
+ * draws in the app's own colours.
  *
  * Attribution is required, not defaulted: a credit the code invented could be wrong, and a
  * missing one breaks every provider's terms. A setting without a credit link is refused, so no
@@ -134,8 +134,10 @@
 /** The one environment variable the server reads for the basemap. Documented in .env.example. */
 export const BASEMAP_ENV_VAR = 'MAP_TILE_SOURCE'
 
-/** `none` is the default: no tiles and no request. `vector` is reported, not drawn. */
+/** `none`: no tiles and no request. `raster`: pictures. `vector`: shapes and names, which the page draws. */
 export type BasemapKind = 'none' | 'raster' | 'vector'
+/** What a basemap that has tiles sends. */
+export type TileKind = Exclude<BasemapKind, 'none'>
 
 /** One credit, shown as a link. Both fields are required, and the link must be https. */
 export interface AttributionLink {
@@ -169,9 +171,9 @@ export type BasemapConfigProblem = (typeof BASEMAP_CONFIG_PROBLEMS)[number]
  */
 export interface BasemapConfig {
   kind: BasemapKind
-  /** An https address with {z}, {x} and {y}, and {r} for a retina suffix. Empty unless `kind` is `raster`. */
+  /** An https address with {z}, {x} and {y}, and {r} for a retina suffix. Empty when `kind` is `none`. */
   urlTemplate: string
-  /** At least one link when `kind` is `raster`. */
+  /** At least one link, unless `kind` is `none`. */
   attribution: AttributionLink[]
   /** The deepest zoom the provider serves; the map draws deeper zooms from it, enlarged. */
   maxZoom: number
@@ -285,8 +287,7 @@ export function normalizeBasemap(raw: unknown): BasemapConfig {
   const source = raw as Record<string, unknown>
   const kind = source.kind === undefined ? 'raster' : source.kind
   if (kind === 'none') return noBasemap(BASEMAP_CONFIG_PROBLEMS.find((code) => code === source.problem))
-  if (kind === 'vector') return { ...noBasemap(), kind: 'vector' }
-  if (kind !== 'raster') return noBasemap('unknown-kind')
+  if (kind !== 'raster' && kind !== 'vector') return noBasemap('unknown-kind')
 
   // A server that fetches the tiles itself names the provider's host and its own path, and nothing else.
   const proxiedFrom = source.proxiedFrom
@@ -302,7 +303,7 @@ export function normalizeBasemap(raw: unknown): BasemapConfig {
   if (source.requiresKey !== undefined && typeof source.requiresKey !== 'boolean') return noBasemap('invalid')
 
   const config: BasemapConfig = {
-    kind: 'raster',
+    kind,
     urlTemplate: template,
     attribution: credits,
     maxZoom: zoom,
@@ -344,10 +345,32 @@ export function isCommunityOsmTileHost(host: string | null): boolean {
   return /(^|\.)tile\.(openstreetmap|osm)\.org$/.test(name)
 }
 
+/**
+ * The street map every Scan server has unless it is told otherwise: OpenFreeMap's vector tiles of OpenStreetMap, through
+ * Companion Portal (`GET /api/maps/tiles`). Portal names the provider, so it can be changed there without a new release here,
+ * and the provider sees neither this server nor a device. The credit is the one OpenFreeMap's terms ask for
+ * (https://openfreemap.org/tos/). It needs no account and no key.
+ */
+export const STREET_MAP: BasemapConfig = {
+  kind: 'vector',
+  urlTemplate: 'https://hub.ci.computer/api/maps/tiles/{z}/{x}/{y}',
+  attribution: [
+    { text: 'OpenFreeMap', href: 'https://openfreemap.org/' },
+    { text: '© OpenMapTiles', href: 'https://www.openmaptiles.org/' },
+    { text: 'Data from OpenStreetMap', href: 'https://www.openstreetmap.org/copyright' },
+  ],
+  maxZoom: 14,
+  requiresKey: false,
+}
+
+/** The setting that turns the basemap off. */
+const BASEMAP_OFF = 'none'
+
 /** The setting as the environment holds it: the basemap, and whether the Scan server is to fetch its tiles. */
 function settingFromEnv(env: (name: string) => string | undefined): { config: BasemapConfig; proxy: boolean } {
   const raw = (env(BASEMAP_ENV_VAR) ?? '').trim()
-  if (raw === '') return { config: noBasemap(), proxy: false }
+  if (unwrapQuotes(raw).toLowerCase() === 'portal') return { config: STREET_MAP, proxy: true }
+  if (raw === '' || unwrapQuotes(raw).toLowerCase() === BASEMAP_OFF) return { config: noBasemap(), proxy: false }
   let parsed: unknown
   try {
     parsed = JSON.parse(unwrapQuotes(raw))
@@ -361,14 +384,14 @@ function settingFromEnv(env: (name: string) => string | undefined): { config: Ba
   if (fields.proxiedFrom !== undefined) return { config: noBasemap('invalid'), proxy: false }
   if (fields.proxy !== undefined && typeof fields.proxy !== 'boolean') return { config: noBasemap('invalid'), proxy: false }
   const config = normalizeBasemap(parsed)
-  if (fields.proxy !== true || config.kind !== 'raster') return { config, proxy: false }
+  if (fields.proxy !== true || config.kind === 'none') return { config, proxy: false }
   if (isCommunityOsmTileHost(tileHost(config.urlTemplate))) return { config: noBasemap('proxy-not-allowed'), proxy: false }
   return { config, proxy: true }
 }
 
 /**
  * The provider setting the Scan server's tile proxy fetches from (server/gis/tile_proxy.ts): the setting as written, its
- * https address included, when MAP_TILE_SOURCE asks for `"proxy": true` and can be used. Null otherwise. It never goes to
+ * https address included, when MAP_TILE_SOURCE asks for `"proxy": true` and can be used, or names `portal`. Null otherwise. It never goes to
  * a page: `basemapFromEnv` is what the pages are told.
  */
 export function tileProxyFromEnv(env: (name: string) => string | undefined): BasemapConfig | null {
@@ -385,14 +408,14 @@ function unwrapQuotes(value: string): string {
 /**
  * The basemap the environment asks for, as the server reports it. `env` is a getter over the
  * server's environment, the shape memory_push.ts's `configFromEnv` already takes, so this file
- * stays free of the server runtime. Unset or blank is no basemap. With `"proxy": true` it is the
+ * stays free of the server runtime. Unset or blank turns maps off. With `"proxy": true`, as there, it is the
  * Scan server's own tile path, with the provider's host as `proxiedFrom` and its address left out.
  */
 export function basemapFromEnv(env: (name: string) => string | undefined): BasemapConfig {
   const { config, proxy } = settingFromEnv(env)
   if (!proxy) return config
   return {
-    kind: 'raster',
+    kind: config.kind,
     urlTemplate: config.urlTemplate.includes('{r}') ? TILE_PROXY_TEMPLATES[1]! : TILE_PROXY_TEMPLATES[0]!,
     attribution: config.attribution,
     maxZoom: config.maxZoom,
@@ -490,6 +513,9 @@ export type ProviderProblem =
  */
 export const TILE_ERROR_RUN = 3
 
+/** A picture a tile can be. */
+export type ImageFormat = 'png' | 'jpeg' | 'webp'
+
 /** What the check learned from one tile request. `null` stands in for a request that got no answer. */
 export interface TileSample {
   status: number
@@ -497,7 +523,7 @@ export interface TileSample {
   byteLength: number
   /** Lower-case hex SHA-256 of the body, or null when it could not be computed or the body was too large. */
   sha256: string | null
-  format: 'png' | 'jpeg' | 'webp' | null
+  format: ImageFormat | 'vector' | null
   /**
    * Whether every pixel is the same colour: true for one flat fill, false when anything differs,
    * null when the picture could not be read (not a PNG, or one `isFlatPng` cannot read).
@@ -552,12 +578,20 @@ export const KNOWN_FAILURE_TILES: readonly KnownFailureTile[] = [
 export const NOTICE_MIN_BYTES = 1024
 
 /** What kind of image the bytes are, from their first bytes. Null for anything else. */
-export function imageFormat(bytes: Uint8Array): TileSample['format'] {
+export function imageFormat(bytes: Uint8Array): ImageFormat | null {
   const startsWith = (...magic: number[]) => magic.every((byte, index) => bytes[index] === byte)
   if (startsWith(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'png'
   if (startsWith(0xff, 0xd8, 0xff)) return 'jpeg'
   if (startsWith(0x52, 0x49, 0x46, 0x46) && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return 'webp'
   return null
+}
+
+/**
+ * Whether the bytes can be a vector tile: a protocol buffer whose first field is a layer (field 3, written 0x1a), or no bytes
+ * at all, which is a tile with nothing in it. A web page, a JSON error and every picture above start with something else.
+ */
+export function isVectorTile(bytes: Uint8Array): boolean {
+  return bytes.byteLength === 0 || bytes[0] === 0x1a
 }
 
 /** Lower-case hex SHA-256, or null where Web Crypto is not there (a page that is not a secure context). */
@@ -743,7 +777,7 @@ export async function isFlatPng(bytes: Uint8Array): Promise<boolean | null> {
  * `classifyTile` takes the result.
  */
 export async function tileSampleFromBytes(bytes: Uint8Array, response: { status: number; contentType: string | null }): Promise<TileSample> {
-  const format = imageFormat(bytes)
+  const format = imageFormat(bytes) ?? (isVectorTile(bytes) ? 'vector' : null)
   return {
     status: response.status,
     contentType: response.contentType,
@@ -754,8 +788,9 @@ export async function tileSampleFromBytes(bytes: Uint8Array, response: { status:
   }
 }
 
-function isImage(sample: TileSample): boolean {
-  return sample.format !== null || (sample.contentType?.toLowerCase().startsWith('image/') ?? false)
+function isMapTile(sample: TileSample, kind: TileKind): boolean {
+  if (kind === 'vector') return sample.format === 'vector'
+  return (sample.format !== null && sample.format !== 'vector') || (sample.contentType?.toLowerCase().startsWith('image/') ?? false)
 }
 
 function isSuccess(status: number): boolean {
@@ -765,9 +800,10 @@ function isSuccess(status: number): boolean {
 /**
  * Judges one tile. Its bytes are compared with KNOWN_FAILURE_TILES first, whatever the status,
  * because a named failure says more than the status that carried it. `ok: true` means no known
- * failure was found; `checked: false` means the body could not be compared at all.
+ * failure was found; `checked: false` means the body could not be compared at all. `kind` is what
+ * the setting says its tiles are.
  */
-export function classifyTile(sample: TileSample | null): TileVerdict {
+export function classifyTile(sample: TileSample | null, kind: TileKind = 'raster'): TileVerdict {
   if (sample === null) return { ok: false, problem: 'unavailable' }
   const known = sample.sha256 === null
     ? undefined
@@ -777,7 +813,7 @@ export function classifyTile(sample: TileSample | null): TileVerdict {
   if (status === 401 || status === 403 || status === 451) return { ok: false, problem: 'refused', httpStatus: status }
   if (status === 429) return { ok: false, problem: 'rate-limited', httpStatus: status }
   if (!isSuccess(status)) return { ok: false, problem: 'unavailable', httpStatus: status }
-  if (!isImage(sample)) return { ok: false, problem: 'not-an-image' }
+  if (!isMapTile(sample, kind)) return { ok: false, problem: 'not-an-image' }
   return { ok: true, checked: sample.sha256 !== null }
 }
 
@@ -792,9 +828,11 @@ function pictureCanBeNotice(sample: TileSample): boolean {
  * is reported as it would be under the centre; a neighbour that is merely missing is not held
  * against the map. When both came back as the same bytes, and that picture can be a notice
  * (it is not one flat colour), the provider sent one picture for two places: a notice, not a map.
+ * A vector tile is judged alone: a notice is a picture, and two tiles of open sea are the same bytes.
  */
-export function judgeTiles(first: TileSample | null, second: TileSample | null): TileVerdict {
-  const verdict = classifyTile(first)
+export function judgeTiles(first: TileSample | null, second: TileSample | null, kind: TileKind = 'raster'): TileVerdict {
+  const verdict = classifyTile(first, kind)
+  if (kind === 'vector') return verdict
   if (!verdict.ok || first === null || second === null) return verdict
   const beside = classifyTile(second)
   if (!beside.ok && beside.problem !== 'unavailable') return beside
@@ -811,7 +849,6 @@ export type BasemapStatus =
   | { state: 'none' }
   | { state: 'unavailable' }
   | { state: 'misconfigured'; problem: BasemapConfigProblem }
-  | { state: 'unsupported' }
   | { state: 'needs-consent'; host: string }
   | { state: 'declined'; host: string }
   | { state: 'ready'; host: string; checked: boolean }
@@ -855,8 +892,6 @@ export function basemapStatusText(status: BasemapStatus): { headline: string; de
       return { headline: 'Basemap settings unavailable', detail: `The Scan server did not send them. ${BLANK_MAP}` }
     case 'misconfigured':
       return { headline: 'Basemap setting is not valid', detail: `${basemapProblemText(status.problem)} ${BLANK_MAP}` }
-    case 'unsupported':
-      return { headline: 'Vector tiles are not supported in this build', detail: BLANK_MAP }
     case 'needs-consent':
       return { headline: `Show map tiles from ${status.host}?`, detail: "That host sees where the map is looking, your IP address and this app's address. Say no and pins show on a blank map." }
     case 'declined':

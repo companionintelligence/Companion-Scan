@@ -22,7 +22,7 @@ export const PLACES_UNREAD = 'Other places couldn\'t be listed.'
 export interface PlaceMenuRow {
   projectId: string
   name: string
-  /** 5 rooms. / No rooms yet / 2 rooms. Same address. / No rooms yet. 11 m away. */
+  /** 5 rooms / No rooms yet / 2 rooms. Same address. / No rooms yet. 11 m away. */
   meta: string
   current: boolean
 }

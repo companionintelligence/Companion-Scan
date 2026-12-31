@@ -5,12 +5,13 @@ Every direct dependency declared in this repository's manifests — both
 each group. Transitive dependencies are not listed; resolve them with your
 package manager's own `licenses` command.
 
-**29 direct dependencies** across 5 licence groups.
+**32 direct dependencies** across 6 licence groups.
 
 | Licence | Count |
 | --- | ---: |
 | MIT | 21 |
 | Apache-2.0 | 5 |
+| BSD-3-Clause | 3 |
 | BSD-2-Clause | 1 |
 | not declared in package metadata | 1 |
 | first-party (internal) | 1 |
@@ -47,6 +48,12 @@ package manager's own `licenses` command.
 4. [`playwright`](https://playwright.dev) `1.63.0` — dev
 5. [`typescript`](https://www.typescriptlang.org/) `7.0.2` — dev
 
+## BSD-3-Clause
+
+1. [`@mapbox/vector-tile`](https://github.com/mapbox/vector-tile-js) `2.0.4` — runtime
+2. [`pbf`](https://github.com/mapbox/pbf) `4.0.1` — runtime
+3. [`protomaps-leaflet`](https://github.com/protomaps/protomaps-leaflet) `5.1.0` — runtime
+
 ## BSD-2-Clause
 
 1. [`leaflet`](https://leafletjs.com/) `1.9.4` — runtime
@@ -80,7 +87,7 @@ These ship with the web app or the native apps, but no manifest above declares t
 | Microsoft Rocketbox guide models and motion clips | Oscar, June and Iris in `public/guides/`. [Source and licence](public/guides/LICENSE.txt) and [build script](scripts/guide-actor.mjs). | MIT |
 | Manrope typeface (The Manrope Project Authors) | Vendored font: `public/fonts/manrope-latin-var.woff2`, the file `@companionintelligence/fonts` 1.0.0 ships (its SHA-256 is pinned in `tests/unit/node/footprint_tokens.test.ts`), with its licence beside it as `public/fonts/LICENSE-Manrope.txt`. Every page sets its text in it; no page loads it from Google Fonts. | OFL-1.1 |
 | JetBrains Mono typeface (The JetBrains Mono Project Authors) | Vendored font: `public/fonts/jetbrains-mono-latin-var.woff2` (its SHA-256 is pinned in `tests/unit/node/footprint_tokens.test.ts`), with its licence beside it as `public/fonts/LICENSE-JetBrains-Mono.txt`. Ask an AI draws an assistant's setup in it; no page loads it from Google Fonts. | OFL-1.1 |
-| Lucide icons (Lucide Icons and Contributors), 1.52.0 | Vendored geometry: the `LUCIDE` map in `src/ui/icons.ts`, which the redesigned screens draw. The licence text the notices carry is `scripts/native/licence-texts/lucide-LICENSE.txt`. | ISC, and MIT (Cole Bemis, Feather) for the icons Lucide derives from Feather |
+| Lucide icons (Lucide Icons and Contributors), 1.52.0, and 1.23.0 for the icons of things on Home's map | Vendored geometry: the `LUCIDE` map in `src/ui/icons.ts`, which the redesigned screens draw. The licence text the notices carry is `scripts/native/licence-texts/lucide-LICENSE.txt`. | ISC, and MIT (Cole Bemis, Feather) for the icons Lucide derives from Feather |
 | Tauri and its Rust crates (`rfd`, the save panel, in the macOS app only) | The desktop app, pinned in `desktop/src-tauri/Cargo.lock` | Mostly MIT or Apache-2.0; five crates are MPL-2.0. See [NOTICE.md](NOTICE.md). |
 | Capacitor's Android runtime and AndroidX | The Android app: `mobile/package-lock.json` and the Gradle build in `mobile/android` | MIT (Capacitor), Apache-2.0 (AndroidX) |
 | OpenStreetMap data (© OpenStreetMap contributors) | The street addresses scans are named with, from OpenStreetMap's geocoder or from OpenCage. Data, not code: nothing is vendored. Credited in the app by `src/geo/osm-credit.ts` | Open Database License (ODbL 1.0) |

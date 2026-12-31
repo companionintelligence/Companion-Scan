@@ -93,6 +93,7 @@ async function load(search: string, supported: boolean | 'throws' | 'no-xr', cam
   runInNewContext(SCRIPT, {
     document: {
       getElementById: (id: string) => elements[id] ?? null,
+      querySelectorAll: () => [],
       createElement: () => element('strong'),
       createTextNode: (text: string) => ({ textContent: text }),
     },
@@ -113,7 +114,7 @@ async function tap(page: Page): Promise<void> {
 test('a headset with immersive-ar: the tap asks for the camera, stops it at once, and opens the scanner in scene mode with the query kept', async () => {
   const page = await load('?debug=remote&world=w-1&ar=8thwall', true)
   assert.equal(page.elements['btn-start']!.disabled, false)
-  assert.match(page.elements['xr-status']!.textContent, /WebXR AR is available/)
+  assert.match(page.elements['xr-status']!.textContent, /Ready to scan\./)
   assert.match(page.elements['xr-status']!.textContent, /floor and ceiling edges.*both sides/)
   assert.equal(page.cameraAsks.length, 0, 'nothing is asked for before the tap')
   await tap(page)

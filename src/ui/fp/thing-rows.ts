@@ -6,6 +6,7 @@
 import type { RoomPhoto, RoomThing } from '../../project/room-model.ts'
 import { PHOTO_CROP_SHARE, photoCrop } from '../../project/room-model.ts'
 import { fpButton, setButtonBusy } from './button.ts'
+import { thingIcon } from './thing-icon.ts'
 import { h, iconEl } from './dom.ts'
 import { fpField, setFieldError } from './field.ts'
 import { fpPill } from './pill.ts'
@@ -39,7 +40,7 @@ export interface ThingRowsDeps {
 }
 
 export interface ThingRows {
-  thumb(thing: Pick<RoomThing, 'photo'>): HTMLElement
+  thumb(thing: Pick<RoomThing, 'photo' | 'label'>): HTMLElement
   unsureRow(thing: RoomThing): HTMLElement
   notFoundRow(thing: RoomThing): HTMLElement
   /** Lets go of the photos' object URLs. */
@@ -52,9 +53,9 @@ const smallButton = (doc: Document, label: string, run: () => void): HTMLButtonE
   return button
 }
 
-/** Things' photo crops, 48 px on the phone, each photo loaded once; the box mark for a thing with none or one that won't load. */
+/** Things' photo crops, 48 px on the phone, each photo loaded once; the icon of its kind for a thing with none or one that won't load. */
 export interface ThingThumbs {
-  thumb(thing: Pick<RoomThing, 'photo'>): HTMLElement
+  thumb(thing: Pick<RoomThing, 'photo' | 'label'>): HTMLElement
   /** Lets go of the photos' object URLs. */
   dispose(): void
 }
@@ -62,12 +63,12 @@ export interface ThingThumbs {
 export function thingThumbs(doc: Document, loadPhoto: (photo: RoomPhoto) => Promise<string | null>, px = THING_THUMB_PX): ThingThumbs {
   const photos = new Map<string, Promise<string | null>>()
   const urls: string[] = []
-  const thumb = (thing: Pick<RoomThing, 'photo'>): HTMLElement => {
+  const thumb = (thing: Pick<RoomThing, 'photo' | 'label'>): HTMLElement => {
     const box = h(doc, 'span', 'fp-room-thumb')
     const photo = thing.photo
     if (!photo) {
       box.classList.add('is-none')
-      box.append(iconEl(doc, 'box'))
+      box.append(iconEl(doc, thingIcon(thing.label)))
       return box
     }
     let loading = photos.get(photo.url)
@@ -82,7 +83,7 @@ export function thingThumbs(doc: Document, loadPhoto: (photo: RoomPhoto) => Prom
     void loading.then((url) => {
       if (!url) {
         box.classList.add('is-none')
-        box.replaceChildren(iconEl(doc, 'box'))
+        box.replaceChildren(iconEl(doc, thingIcon(thing.label)))
         return
       }
       const img = h(doc, 'img', 'fp-room-crop', { alt: '', src: url })

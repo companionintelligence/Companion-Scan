@@ -823,7 +823,7 @@ test('the phone and in-headset prompts distinguish missing image angles from mea
   assert.equal(said({ ...room, trackingUsable: false }), COACH_COPY.nearly)
   const coach = coachLine(walk({ ...room, headset: true }))
   assert.match(coach.text, /Look straight/)
-  const coverage = { summary: 'Room planes unavailable', next: '', photos: '4 photos sent for 3D.' }
+  const coverage = { summary: 'Your path so far', next: '', photos: '4 photos sent for 3D.' }
   hud.update(state({ ...room, coach, coverage }))
   assert.equal(q('#room-sweep-hint').textContent, coach.text)
   assert.ok(!q('#stop-scan-btn').classList.contains('is-ready'))

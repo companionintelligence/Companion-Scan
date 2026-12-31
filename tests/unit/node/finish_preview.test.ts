@@ -99,7 +99,7 @@ test('the original coverage map remains usable without canvas and after switchin
   fake.createElement = tag => tag === 'canvas' ? Object.assign(make(tag), { getContext: () => ctx }) : make(tag)
   assert.equal(drawFinishPreview(doc, into, turnable, surface), true)
   assert.equal(map.hidden, true)
-  assert.match(into.querySelector('canvas')!.getAttribute('aria-label')!, /Latest segment.*1 plane.*camera path/)
+  assert.match(into.querySelector('canvas')!.getAttribute('aria-label')!, /Latest part.*1 surface.*camera path/)
   const [turn, toggle] = into.querySelectorAll('button')
   const original = lines.slice()
   assert.ok(original.length)

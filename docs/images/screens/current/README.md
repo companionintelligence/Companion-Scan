@@ -6,11 +6,11 @@ Start with a room, check the floor and follow one object into the editor. These 
 
 ## Choose a Place
 
-| Home | Your places | More | Place settings |
+| Home | Places | A place's menu | Details |
 | --- | --- | --- | --- |
-| [![Plan and a bedroom waiting to be lined up](home.png)](home.png) | [![Switch between Home and Workshop](places.png)](places.png) | [![Place settings and Delete place in More](place-menu.png)](place-menu.png) | [![Place details, marks and suggested fixes](place-settings.png)](place-settings.png) |
+| [![Plan and a bedroom waiting to be lined up](home.png)](home.png) | [![Switch between Home and Workshop](places.png)](places.png) | [![Rename, Details and Delete beside a place](place-menu.png)](place-menu.png) | [![Place details, marks and suggested fixes](place-settings.png)](place-settings.png) |
 
-Select the Place name to switch spaces. **More → Place settings** changes the current Place. The separate **Settings** button controls the app. [Home and Places](../../../../tests/mock-footprint-home.spec.ts) · [Place menu checks](../../../../tests/mock-footprint-settings.spec.ts)
+Press the app icon, or the Place name, for **Places**: every Place as a list or on a map, with **New place**, and **Rename**, **Details** and **Delete** beside each. An open Place has three tabs, **Details**, **Rooms** and **Things**. The separate **Settings** button controls the app. [Home and Places](../../../../tests/mock-footprint-home.spec.ts) · [Place menu checks](../../../../tests/mock-footprint-settings.spec.ts)
 
 ## Sign in or change accounts
 

@@ -38,11 +38,12 @@ import {
   WAYS,
   type WayId,
 } from '../../../src/ui/fp/home-copy.ts'
+import type { HomeThing } from '../../../src/project/home-things.ts'
 import type { HomeFloors } from '../../../src/project/home-plan.ts'
-import { openMoveOlder, openNewPlace, openPlaceSwitcher, type PlacesView } from '../../../src/ui/fp/places.ts'
+import { openMoveOlder, openNewPlace, openPlaceSwitcher, placesPane, type PlaceCard, type PlacesHandlers, type PlacesView } from '../../../src/ui/fp/places.ts'
 import { QUEUED_OFFLINE_HEADER } from '../../../src/shared/offline-queue.ts'
 import { PLACE_KINDS, type Project, type ScanManifest, type WorldJob, type WorldProject } from '../../../src/world/types.ts'
-import { asDocument, fake, FakeDocument, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
+import { asDocument, fake, FakeDocument, FakeEvent, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
 import { sayWhereSeen, storageNotice } from '../../../src/ui/seen-notice.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -60,17 +61,25 @@ test('Home says what A06 and A07 say', () => {
     connect: 'Connect',
     noRooms: 'No rooms yet',
     choosePlace: 'Choose a place',
+    also: 'More',
+    quick: 'Quick capture',
+    quickLine: 'Photo, voice or text',
     sharedRoom: 'Start or join a room',
     sharedRoomLine: 'Scan with a second device',
     emptyPlan: 'Each room you scan joins this plan.',
-    lookAround: 'Look around in 3D',
+    thisPlace: 'This place',
+    see3d: 'See in 3D',
+    viewAndEdit: 'View and edit',
+    askAi: 'Ask AI',
+    edit: 'Edit',
+    ownAi: 'Use your own AI',
+    moreWays: 'More ways to scan',
     trayHeading: 'Not lined up yet',
-    trayLine: 'Sits apart from the plan until you line it up.',
+    trayLine: 'Line them up to add them to your plan.',
     lineUp: 'Line up',
     rooms: 'Rooms',
     ways: 'Ways to scan',
     scanRoom: 'Scan a room',
-    useTripod: 'Use a tripod',
     noLiveScanning: 'This phone can\'t scan as you walk',
     noLiveHere: 'Live scanning isn’t available here',
     needsHttps: 'Camera and AR need HTTPS. Ask for the https:// link.',
@@ -83,17 +92,17 @@ test('Home says what A06 and A07 say', () => {
   assert.equal(emptyPlanLabel('Home'), 'Home\'s plan, empty. Each room you scan joins this plan.')
 })
 
-test('the ways to scan are the design\'s, in its order, and only Whole home and Object need live scanning', () => {
+test('the ways to scan are in the design\'s order, and only Whole home and Object need live scanning', () => {
   assert.deepEqual(WAYS.map((way) => [way.title, way.line]), [
-    ['Whole home', 'One walk through every room, saved as one plan.'],
-    ['Object', 'One thing in 3D, scanned as you circle it.'],
-    ['Tripod', 'The room\'s shape from 3 to 5 spots. No walking needed.'],
-    ['Video', 'The room\'s shape from a video.'],
-    ['Photos', 'The room\'s shape from 20 or more photos.'],
+    ['Whole home', ''],
+    ['Object', 'Circle one thing'],
+    ['Tripod control', '3 to 5 spots, no walking'],
+    ['Photos', ''],
+    ['Video', ''],
     ['Photo-real on this iPhone', 'Made on this iPhone. Nothing is sent.'],
   ])
   assert.deepEqual(WAYS.filter((way) => way.live).map((way) => way.id), ['whole-home', 'object'])
-  assert.deepEqual(WAYS.filter((way) => way.rebuilds).map((way) => way.id), ['tripod', 'video', 'photos'])
+  assert.deepEqual(WAYS.filter((way) => way.rebuilds).map((way) => way.id), ['tripod', 'photos', 'video'])
 })
 
 test('a place\'s line and a room\'s line are short sentences', () => {
@@ -102,7 +111,7 @@ test('a place\'s line and a room\'s line are short sentences', () => {
   assert.equal(placeMeta(4, 44), '4 rooms. 44 things.')
   assert.equal(placeMeta(1, 40), '1 room. 40 things.')
   assert.equal(placeMeta(1, 1), '1 room. 1 thing.')
-  assert.equal(placeMeta(2, null), '2 rooms.', 'things not known leave the count out')
+  assert.equal(placeMeta(2, null), '2 rooms', 'things not known leave the count out')
 
   const now = new Date(2026, 11, 14, 21, 20).getTime()
   assert.equal(scannedWhen(new Date(2026, 11, 14, 8, 0).getTime(), now), 'Scanned today.')
@@ -117,12 +126,22 @@ test('a place\'s line and a room\'s line are short sentences', () => {
 
 test('the switcher, New place and Move say what A08 says', () => {
   assert.deepEqual({ ...PLACES_COPY }, {
-    title: 'Your places',
+    title: 'Places',
     open: 'Open',
     notInPlace: 'Not in a place',
     moveToPlace: 'Move to a place',
     newPlace: 'New place',
     shared: 'Shared with you',
+    list: 'List',
+    map: 'Map',
+    noneOnMap: PLACES_COPY.noneOnMap,
+    notOnMap: 'Not on the map',
+    more: 'More',
+    rename: 'Rename',
+    details: 'Details',
+    remove: 'Delete',
+    allPlaces: 'places',
+    backToPlace: 'back to your place',
   })
   assert.equal(scansWaiting(1), '1 scan waiting to send')
   assert.equal(scansWaiting(2), '2 scans waiting to send')
@@ -520,7 +539,7 @@ function drawHome(handlers: Partial<HomeHandlers> = {}) {
   const home = mountHome(asDocument(doc), container as unknown as HTMLElement, start as unknown as HTMLButtonElement, {
     settings: ignore, connect: ignore, setUpServer: ignore, signIn: ignore, tryServer: () => Promise.resolve(), sendNow: () => Promise.resolve(), switchPlace: ignore, lookAround: ignore, openRoom: ignore, lineUp: ignore, way: ignore,
     share: () => {},
-    placeSettings: ignore, deletePlace: ignore, openThing: ignore, checkThese: ignore, thingPhoto: () => Promise.resolve(null),
+    openThing: ignore, checkThese: ignore, thingPhoto: () => Promise.resolve(null),
     ...handlers,
   })
   const byId = (id: string) => doc.getElementById(id)!
@@ -564,11 +583,14 @@ test('A06: an empty place shows its dots and the ways to scan, and the banner on
   assert.equal(shown(byId('home-look-around')), false, 'nothing to look around in')
   assert.equal(shown(byId('home-rooms')), false)
   assert.equal(text(byId('home-ways-heading')), 'Ways to scan')
-  assert.deepEqual(wayIds(byId('home-ways')), ['whole-home', 'object', 'tripod', 'video', 'photos', 'iphone'])
+  assert.deepEqual(wayIds(byId('home-ways')), ['whole-home', 'object', 'tripod', 'photos', 'video'])
+  assert.deepEqual(wayIds(byId('home-more-ways')), ['iphone'], 'the iPhone\'s own way is a row of the page')
+  assert.equal(shown(byId('home-ways-panel')), false, 'closed until More ways to scan is pressed')
+  assert.equal(shown(byId('home-look-around').parentElement), false, 'nothing to see, ask about or edit yet')
   assert.equal(shown(byId('home-ways-off')), false)
   assert.equal(shown(byId('start-ar-btn')), true)
-  assert.equal(shown(byId('home-use-tripod')), false)
-  assert.equal(text(byId('home-topbar').querySelector('button.fp-bar-btn')), 'Settings')
+  assert.equal(byId('home-way-tripod').classList.contains('is-lead'), false)
+  assert.equal(byId('home-topbar').querySelector('button.fp-bar-btn[aria-label="Settings"]') !== null, true, 'the gear alone, named for a screen reader')
 
   home.update(state())
   assert.equal(shown(banner.closest('.fp-home-banner')), false, 'a server is set: no banner')
@@ -597,11 +619,12 @@ function doc(element: FakeElement | null) {
   return element?.isConnected ? element : null
 }
 
-test('A06b1: a phone that can\'t scan as you walk puts Tripod first and sets Whole home and Object apart', () => {
+test('A06b1: a phone that can\'t scan as you walk puts Tripod control first and sets Whole home and Object apart', () => {
   const ways: WayId[] = []
   const { home, byId, shown, text } = drawHome({ way: (id) => ways.push(id) })
   home.update(state({ live: false }))
-  assert.deepEqual(wayIds(byId('home-ways')), ['tripod', 'video', 'photos', 'iphone'])
+  assert.deepEqual(wayIds(byId('home-ways')), ['photos', 'video'])
+  assert.equal(byId('home-way-tripod').parentElement, byId('start-ar-btn').parentElement, 'Tripod control has Scan a room\'s place in the bar')
   const off = byId('home-ways-off')
   assert.ok(shown(off))
   assert.equal(off.getAttribute('role'), 'group')
@@ -613,14 +636,14 @@ test('A06b1: a phone that can\'t scan as you walk puts Tripod first and sets Who
   }
   assert.deepEqual(ways, [], 'a way that can\'t run here does nothing')
   assert.equal(shown(byId('start-ar-btn')), false)
-  assert.equal(shown(byId('home-use-tripod')), true)
-  assert.equal(text(byId('home-use-tripod')), 'Use a tripod')
-  byId('home-use-tripod').click()
+  assert.ok(byId('home-way-tripod').classList.contains('is-lead'), 'Tripod control is the one to press first')
+  byId('home-way-tripod').click()
   byId('home-way-video').click()
   assert.deepEqual(ways, ['tripod', 'video'])
 
   home.update(state({ live: true }))
   assert.equal(byId('home-way-object').getAttribute('aria-disabled'), null)
+  assert.deepEqual(wayIds(byId('home-ways')), ['whole-home', 'object', 'tripod', 'photos', 'video'])
   assert.equal(shown(byId('home-ways-off')), false)
   assert.equal(shown(byId('start-ar-btn')), true)
 })
@@ -646,7 +669,6 @@ test('on any headset Scan knows, Home says headset where it would say phone, and
     home.update(state({ live: false }))
     assert.equal(text(byId('home-ways-off-why')), headset ? 'Live tracking unavailable' : HOME_COPY.noLiveScanning, name)
     assert.equal(!!doc.getElementById('home-pico-options'), pico, name)
-    assert.equal(!!doc.getElementById('home-use-tripod'), !pico, name)
   }
 })
 
@@ -657,7 +679,6 @@ test('over a plain http link Home says the link is why, in the start screen\'s w
   home.update(state({ live: false }))
   assert.ok(shown(byId('home-ways-off')))
   assert.equal(text(byId('home-ways-off-why')), 'Camera and AR need HTTPS. Ask for the https:// link.')
-  assert.equal(text(byId('home-use-tripod')), 'Use a tripod')
   const insecure = probeVerdict({ secureContext: false, xr8Loaded: true, webxrApi: true, immersiveArAdvertised: true })
   assert.equal(HOME_COPY.needsHttps, insecure.detail, 'the words the start screen has for that page')
 
@@ -699,13 +720,13 @@ test('on a computer, Home with no live scanning says so in the words of the page
     Object.assign(doc.defaultView!, { navigator: { userAgent, maxTouchPoints } })
     home.update(state({ live: false }))
     assert.equal(text(byId('home-ways-off-why')), computer ? HOME_COPY.noLiveHere : HOME_COPY.noLiveScanning, name)
-    // What a phone whose walk failed gets: Tripod, Video and Photos first, Whole home and Object set apart and Use a tripod pinned.
-    assert.deepEqual(wayIds(byId('home-ways')), ['tripod', 'video', 'photos', 'iphone'], name)
+    // What a phone whose walk failed gets: Tripod control in the bar, then Photos and Video, Whole home and Object set apart.
+    assert.deepEqual(wayIds(byId('home-ways')), ['photos', 'video'], name)
     assert.deepEqual(wayIds(byId('home-ways-off')), ['whole-home', 'object'], name)
     for (const id of ['home-way-whole-home', 'home-way-object']) byId(id).click()
     assert.deepEqual(ways, [], name)
     assert.equal(shown(byId('start-ar-btn')), false, name)
-    assert.equal(shown(byId('home-use-tripod')), true, name)
+    assert.ok(byId('home-way-tripod').classList.contains('is-lead'), name)
     // While live scanning is on the table, the heading is not drawn.
     home.update(state({ live: true }))
     assert.equal(shown(byId('home-ways-off')), false, name)
@@ -713,15 +734,17 @@ test('on a computer, Home with no live scanning says so in the words of the page
   }
 })
 
-test('a server that can\'t build rooms from Tripod, Video and Photos says so under Photos', () => {
-  const { home, byId, text } = drawHome()
+test('a server that can\'t build rooms from Tripod, Video and Photos says so with the ways that need it', () => {
+  const { home, byId, shown, text } = drawHome()
   home.update(state({ rebuilds: 'no' }))
-  const line = byId('home-way-photos').querySelector('.fp-way-rebuild')
-  assert.equal(text(line), 'beta-red can\'t build rooms from these yet.')
-  home.update(state({ rebuilds: 'no' }))
-  assert.equal(byId('home-way-photos').querySelectorAll('.fp-way-rebuild').length, 1, 'drawn once')
+  assert.equal(shown(byId('home-ways-rebuild')), true)
+  assert.equal(text(byId('home-ways-rebuild')), 'beta-red can\'t build rooms from these yet.')
+  assert.ok(byId('home-ways-rebuild').closest('.fp-ways-panel'), 'under More ways to scan')
+  home.update(state({ live: false, rebuilds: 'no' }))
+  assert.equal(byId('home-ways-rebuild').closest('.fp-ways-panel'), null, 'and in the open where Tripod control leads')
   home.update(state({ rebuilds: 'yes' }))
-  assert.equal(byId('home-way-photos').querySelector('.fp-way-rebuild'), null)
+  assert.equal(shown(byId('home-ways-rebuild')), false)
+  assert.equal(text(byId('home-ways-rebuild')), '')
 })
 
 function room(overrides: Partial<HomeRoom> & Pick<HomeRoom, 'id'>): HomeRoom {
@@ -752,7 +775,8 @@ test('A07: a place with rooms lists them with their lines and pills, and the tra
   assert.equal(text(byId('home-place-meta')), '5 rooms. 44 things.')
   assert.equal(shown(byId('home-plan')), false, 'no empty dots once there are rooms and no plan with no floor read')
   assert.ok(shown(byId('home-look-around')))
-  assert.equal(text(byId('home-look-around')), 'Look around in 3D')
+  // One of the two shows: See in 3D on a phone or a tablet, View and edit on a computer (app.css).
+  assert.deepEqual(byId('home-look-around').querySelectorAll('.fp-go-label span').map((label) => [label.className, text(label)]), [['is-narrow', 'See in 3D'], ['is-wide', 'View and edit']])
   byId('home-look-around').click()
   assert.equal(looked, 1)
 
@@ -761,11 +785,13 @@ test('A07: a place with rooms lists them with their lines and pills, and the tra
   assert.equal(text(byId('home-tray-heading')), 'Not lined up yet')
   const trayRow = tray.querySelector('.fp-row')!
   assert.equal(text(trayRow.querySelector('.fp-row-title')), 'Bedroom')
-  assert.equal(text(trayRow.querySelector('.fp-row-meta')), 'Sits apart from the plan until you line it up.')
-  const lineUp = trayRow.querySelector('button.fp-btn')!
+  assert.equal(text(byId('home-tray-line')), 'Line them up to add them to your plan.')
+  assert.equal(tray.querySelectorAll('.fp-row').length, 1)
+  const lineUp = tray.querySelector('button.fp-btn')!
   assert.equal(text(lineUp), 'Line up')
   lineUp.click()
   assert.deepEqual(lined, ['bedroom'])
+  assert.deepEqual(opened, [], 'Line up is beside the row, not in it')
 
   const rows = byId('home-rooms').querySelectorAll('.fp-row')
   assert.deepEqual(rows.map((row) => [
@@ -776,13 +802,14 @@ test('A07: a place with rooms lists them with their lines and pills, and the tra
     ['Living room', '18 things. Scanned today.', []],
     ['Kitchen', '13 things.', ['Building 3D model']],
     ['Hall', '4 things. Scanned 9 Dec.', []],
-    ['Bedroom', '9 things. Not lined up.', ['Waiting to send']],
-    ['No room set', '0 things. Scanned today.', []],
+    ['No room set', 'Scanned today.', []],
+    ['Bedroom', '9 things.', ['Waiting to send']],
   ])
   assert.ok(rows[1]!.querySelector('.fp-pill.is-info'))
-  assert.ok(rows[3]!.querySelector('.fp-pill.is-warning'))
+  assert.ok(rows[4]!.querySelector('.fp-pill.is-warning'))
   rows[2]!.click()
-  assert.deepEqual(opened, ['hall'])
+  rows[4]!.click()
+  assert.deepEqual(opened, ['hall', 'bedroom'], 'each room is listed once and opens from there')
 })
 
 /** Floors as src/project/home-plan.ts gives them, with these rooms side by side on the plan. */
@@ -821,10 +848,11 @@ test('A07: the plan draws the lined-up rooms with their names and each row has i
   assert.equal(shown(plan.querySelector('.fp-plan-dots')), false)
   assert.equal(plan.classList.contains('is-empty'), false)
   const svg = drawing().querySelector('svg')!
-  assert.equal(svg.getAttribute('aria-label'), 'Plan of Home: living, kitchen and hall.')
+  assert.equal(svg.getAttribute('aria-label'), 'Plan of Home: living, kitchen and hall. 3 things marked.')
   assert.equal(svg.querySelectorAll('.fp-seen').length, 36)
-  assert.equal(svg.querySelectorAll('.fp-dot').length, 0, 'the things are on the room\'s own page')
-  assert.deepEqual(svg.querySelectorAll('.fp-room').map((name) => name.textContent), ['living', 'kitchen', 'hall'], 'rooms are named and things are not')
+  assert.equal(svg.querySelectorAll('.fp-dot').length, 0, 'pins in place of a room plan\'s dots')
+  assert.deepEqual(svg.querySelectorAll('.fp-pin').map((pin) => pin.dataset['thing']).sort(), ['hall-tv', 'kitchen-tv', 'living-tv'])
+  assert.deepEqual(svg.querySelectorAll('.fp-room').map((name) => name.textContent), ['living', 'kitchen', 'hall'], 'rooms are named and things are not, until one is picked')
   // The bedroom isn't lined up: its footprint has the dashed edge, on its row and in the tray.
   assert.equal(thumbOf(rowOf('hall')).querySelectorAll('.fp-dash').length, 0)
   assert.equal(thumbOf(rowOf('bedroom')).querySelectorAll('.fp-dash').length, 1)
@@ -859,6 +887,42 @@ test('a room whose scan is being sent shows Sending (info), and Waiting to send 
   ])
 })
 
+test('with no place chosen the page lists the places, and the simulated room is offered to an empty home alone', () => {
+  const opened: string[] = []
+  const shownPlaces: boolean[] = []
+  const { home, byId, shown, text, container } = drawHome({ places: () => placesDo((what) => opened.push(what)), placesShown: (on) => shownPlaces.push(on) })
+  const card = (projectId: string, name: string) => ({ projectId, name, meta: '1 room. 2 things.', waiting: 0, empty: false })
+  const places = { cards: [card('home', 'Home'), card('workshop', 'Workshop')], current: null, older: 0 }
+  home.update(state({ placeName: HOME_COPY.choosePlace, model: null, places }))
+  assert.equal(text(byId('home-place-name')), 'Choose a place')
+  assert.ok(shown(byId('home-places')))
+  assert.deepEqual(byId('home-places').querySelectorAll('[data-place]').map((row) => row.dataset['place']), ['home', 'workshop'])
+  assert.equal(shown(byId('start-simulation')), false)
+  byId('home-places').querySelectorAll('[data-place]')[1]!.click()
+  assert.deepEqual(opened, ['open:workshop'])
+
+  // One chosen and still being read is not a place to choose again.
+  home.update(state({ model: null, places: { ...places, current: 'home' } }))
+  assert.equal(shown(byId('home-places')), false)
+  assert.deepEqual(shownPlaces, [true, false])
+  home.update(state())
+  assert.ok(shown(byId('start-simulation')))
+  assert.equal(container.classList.contains('has-rooms'), false)
+  home.update(state({ model: A07 }))
+  assert.equal(shown(byId('start-simulation')), false)
+  assert.ok(container.classList.contains('has-rooms'))
+})
+
+test('Quick capture and Start or join a room are under More ways to scan', () => {
+  let joined = 0
+  const { home, byId, shown, text } = drawHome({ sharedRoom: () => { joined += 1 } })
+  home.update(state({ model: A07 }))
+  assert.equal(shown(byId('home-ways-panel')), false, 'the menu is closed')
+  assert.deepEqual(byId('home-ways-also').querySelectorAll('.fp-way-title').map((title) => text(title)), ['Quick capture', 'Start or join a room'])
+  byId('home-shared-room').click()
+  assert.equal(joined, 1)
+})
+
 test('one room has no tray, and Look around in 3D stays hidden offline or with no server', () => {
   const { home, byId, shown } = drawHome()
   const one = { projectId: 'home', rooms: [room({ id: 'bedroom', linedUp: false })], things: 0, tray: [] }
@@ -872,7 +936,7 @@ test('one room has no tray, and Look around in 3D stays hidden offline or with n
   assert.equal(shown(byId('home-look-around')), false)
 })
 
-test('on a headset\'s browser, Edit this place in VR opens the place\'s headset editor, under Look around in 3D', () => {
+test('on a headset\'s browser, Edit this place in VR opens the place\'s headset editor, under the plan', () => {
   const { home, byId, shown, text } = drawHome()
   const one = { projectId: 'home', rooms: [room({ id: 'bedroom', linedUp: false })], things: 0, tray: [] }
   home.update(state({ model: one }))
@@ -885,9 +949,9 @@ test('on a headset\'s browser, Edit this place in VR opens the place\'s headset 
   assert.equal(EDIT_IN_VR, 'Edit this place in VR')
   assert.equal(text(vr), EDIT_IN_VR)
   const siblings = vr.parentElement!.children
-  assert.equal(siblings[siblings.indexOf(vr) - 1], byId('home-look-around'), 'it sits under Look around in 3D')
+  assert.equal(siblings[siblings.indexOf(vr) - 1]?.id, 'home-plan-thing', 'it sits under the plan and its picked thing')
   home.update(state({ model: one, vrEditor: '/xr-world.html?world=project-home', offline: true }))
-  assert.equal(shown(byId('home-vr-editor')), false, 'offline, as Look around in 3D')
+  assert.equal(shown(byId('home-vr-editor')), false, 'offline, as the 3D view')
   home.update(state({ model: { ...one, rooms: [] }, vrEditor: '/xr-world.html?world=project-home' }))
   assert.equal(shown(byId('home-vr-editor')), false, 'with no rooms there is nothing to edit')
   home.update(state({ model: one, vrEditor: null }))
@@ -943,7 +1007,7 @@ const VIEW: PlacesView = {
   older: 3,
 }
 
-test('A08: Your places lists each place, marks the open one, and offers the older scans and New place', () => {
+test('A08: Places lists each place, marks the open one, and offers the older scans and New place', () => {
   const doc = pageWithHistory()
   const chosen: string[] = []
   let made = 0
@@ -957,7 +1021,7 @@ test('A08: Your places lists each place, marks the open one, and offers the olde
   })
   const sheet = fake(switcher.sheet.element)
   const text = (element: FakeElement | null) => element?.textContent.replace(/\s+/g, ' ').trim() ?? ''
-  assert.equal(text(sheet.querySelector('.fp-sheet-title')), 'Your places')
+  assert.equal(text(sheet.querySelector('.fp-sheet-title')), 'Places')
   const cards = sheet.querySelectorAll('.fp-place')
   assert.deepEqual(cards.map((card) => [
     text(card.querySelector('.fp-place-name')),
@@ -990,7 +1054,7 @@ test('A08: a place shared with this account is listed under Shared with you, wit
   const chosen: string[] = []
   const switcher = openPlaceSwitcher({
     doc: asDocument(doc),
-    view: { ...VIEW, cards: [...VIEW.cards, { projectId: 'corner', name: 'Corner shop', meta: '2 rooms.', waiting: 0, empty: false, role: 'Can look' }] },
+    view: { ...VIEW, cards: [...VIEW.cards, { projectId: 'corner', name: 'Corner shop', meta: '2 rooms', waiting: 0, empty: false, role: 'Can look' }] },
     onOpen: (id) => chosen.push(id),
     onNewPlace: () => {},
     onMove: () => {},
@@ -998,11 +1062,11 @@ test('A08: a place shared with this account is listed under Shared with you, wit
   const sheet = fake(switcher.sheet.element)
   const text = (element: FakeElement | null) => element?.textContent.replace(/\s+/g, ' ').trim() ?? ''
   const lists = sheet.querySelectorAll('.fp-place-list')
-  assert.deepEqual(lists.map((list) => list.getAttribute('aria-label')), ['Your places', 'Shared with you'])
+  assert.deepEqual(lists.map((list) => list.getAttribute('aria-label')), ['Places', 'Shared with you'])
   assert.deepEqual(lists[0]!.querySelectorAll('.fp-place-name').map(text), ['Home', 'Workshop', 'Shop'])
   const shared = lists[1]!.querySelectorAll('.fp-place')
   assert.deepEqual(shared.map((card) => [text(card.querySelector('.fp-place-name')), text(card.querySelector('.fp-place-name .fp-pill')), text(card.querySelector('.fp-place-meta'))]),
-    [['Corner shop Can look', 'Can look', '2 rooms.']])
+    [['Corner shop Can look', 'Can look', '2 rooms']])
   assert.ok(text(sheet).indexOf('Shared with you') < text(sheet).indexOf('Not in a place'), 'Shared with you sits above Not in a place')
   shared[0]!.click()
   assert.deepEqual(chosen, ['corner'])
@@ -1017,7 +1081,7 @@ test('the roles a shared place can be listed with use the share control\'s words
 })
 
 test('A08 with no place yet lists the Home a first save makes, open, and a tap on it closes the sheet', () => {
-  // A new phone: Home's page says Home / No rooms yet, so Your places does too, and isn't an empty sheet.
+  // A new phone: Home's page says Home / No rooms yet, so Places does too, and isn't an empty sheet.
   const doc = pageWithHistory()
   const chosen: string[] = []
   const switcher = openPlaceSwitcher({
@@ -1194,4 +1258,121 @@ test('a warning said while no walk shows the camera is a card on Home; over a sh
   assert.equal(sayWhereSeen(storageNotice(false, () => {}), { camera, home }), 'camera')
   assert.deepEqual(said, [['Storage nearly full. Old sessions may not save', 'warn']])
   assert.equal(shown(byId('home-notices')), false, 'the walk is under way: Home has no card for it')
+})
+
+// ── Home at a glance: the bar, the markers and the lists ──────────────────────────────────────────────────────────
+
+const placed = (id: string, label: string, roomId: string): HomeThing =>
+  ({ id, label, roomId, description: null, confidence: 0.9, seenAt: null, scanIds: [], photo: null, position: { x: 0, y: 0, z: 0 } } as unknown as HomeThing)
+
+const ONE_ROOM: HomeModel = { projectId: 'home', rooms: [room({ id: NO_ROOM_ID, name: null, things: 2 })], things: 2, tray: [] }
+
+test('the bar asks and edits only for someone who may, and shows, asks and edits only what has been scanned', () => {
+  const went: string[] = []
+  const { home, byId, shown } = drawHome({ lookAround: () => went.push('3d'), askAi: () => went.push('ask'), edit: () => went.push('edit') })
+  home.update(state({ model: ONE_ROOM, canAsk: true, canEdit: true, placeActions: true }))
+  for (const id of ['home-look-around', 'home-ask-ai', 'home-edit']) {
+    assert.equal(shown(byId(id)), true, id)
+    byId(id).click()
+  }
+  assert.deepEqual(went, ['3d', 'ask', 'edit'])
+  home.update(state({ model: ONE_ROOM, canAsk: false, canEdit: false, placeActions: true }))
+  assert.deepEqual(['home-look-around', 'home-ask-ai', 'home-edit'].map((id) => shown(byId(id))), [true, false, false], 'a place somebody shares to look at')
+  home.update(state({ canAsk: true, canEdit: true, placeActions: true }))
+  assert.equal(shown(byId('home-look-around').parentElement), false, 'an empty place')
+})
+
+test('a tap on a marker names the thing under the plan, its row opens it, and a tap beside it puts it down', () => {
+  const opened: string[] = []
+  const rooms: string[] = []
+  const { home, byId, shown, text } = drawHome({ openThing: (thing) => opened.push(thing.id), openRoom: (r) => rooms.push(r.id) })
+  const plan = byId('home-plan')
+  ;(plan as unknown as { clientWidth: number }).clientWidth = 377
+  const three = floors(['living', 'kitchen', 'hall'])
+  const things = [placed('living-tv', 'tv', 'living'), placed('kitchen-tv', 'tv', 'kitchen'), placed('hall-tv', 'tv', 'hall'), placed('mug', 'mug', 'hall')]
+  home.update(state({ model: A07, floors: three, things: { things, fromPhone: false } }))
+  const card = byId('home-plan-thing')
+  assert.equal(text(card), 'Tap a marker to see what it is. 1 more under Things.')
+
+  const tap = (x: number, y: number) => plan.querySelector('.fp-footprint')!.dispatchEvent(new FakeEvent('click', { clientX: x, clientY: y, bubbles: true }))
+  const at = (id: string) => {
+    const back = plan.querySelectorAll('.fp-pin').find((pin) => pin.dataset['thing'] === id)!.querySelector('.fp-pin-back')!
+    return [Number(back.getAttribute('cx')), Number(back.getAttribute('cy'))] as const
+  }
+  tap(...at('kitchen-tv'))
+  assert.equal(plan.querySelectorAll('.fp-pin.is-picked').length, 1)
+  assert.deepEqual(plan.querySelectorAll('.fp-name').map((name) => name.textContent), ['TV'], 'the picked one has its name')
+  card.querySelector('.fp-row')!.click()
+  assert.deepEqual(opened, ['kitchen-tv'])
+
+  const [x, y] = at('kitchen-tv')
+  tap(x + 40, y + 20)
+  assert.equal(plan.querySelectorAll('.fp-pin.is-picked').length, 0)
+  assert.deepEqual(rooms, [], 'the tap that puts a thing down opens no room')
+  tap(x + 40, y + 20)
+  assert.deepEqual(rooms, ['kitchen'], 'the next one does')
+  assert.ok(shown(card))
+})
+
+test('one room nobody named has the place\'s name, and its things no heading over them', () => {
+  const { home, byId, text } = drawHome()
+  home.update(state({ placeName: 'Workshop', model: ONE_ROOM, things: { things: [placed('b', 'vise', NO_ROOM_ID), placed('a', 'drill', NO_ROOM_ID)], fromPhone: false } }))
+  assert.deepEqual(byId('home-rooms').querySelectorAll('.fp-row-title').map((title) => text(title)), ['Workshop'])
+  byId('home-switch').querySelectorAll('[role="radio"]')[2]!.click()
+  assert.equal(byId('home-things').querySelector('.fp-things-head'), null)
+  assert.deepEqual(byId('home-things').querySelectorAll('.fp-row-title').map((title) => text(title)), ['Drill', 'Vise'], 'by name')
+})
+
+/** What Places does with a place, as words. */
+function placesDo(did: (what: string) => void, locations: PlacesHandlers['locations'] = async () => []): PlacesHandlers {
+  return {
+    open: (id) => did(`open:${id}`),
+    details: (id) => did(`details:${id}`),
+    rename: (id) => did(`rename:${id}`),
+    remove: (id) => did(`remove:${id}`),
+    move: () => did('move'),
+    locations,
+  }
+}
+
+const placeCardOf = (projectId: string, name: string, extra: Partial<PlaceCard> = {}): PlaceCard =>
+  ({ projectId, name, meta: '1 room', waiting: 0, empty: false, canEdit: true, canDelete: true, ...extra })
+
+test('Home\'s mark and the place\'s name open Places; a place that is open lists no others', () => {
+  let opened = 0
+  const { home, byId, shown, container } = drawHome({ switchPlace: () => { opened += 1 } })
+  const cards = [placeCardOf('home', 'Home'), placeCardOf('shop', 'Shop')]
+  home.update(state({ places: { cards, current: 'home', older: 0 } }))
+  assert.equal(shown(byId('home-places')), false, 'nor does an empty one')
+  const mark = container.querySelector('.fp-brand')!
+  assert.equal(mark.getAttribute('aria-label'), 'Companion Scan, places')
+  mark.click()
+  container.querySelector('.fp-place-switch')!.click()
+  assert.equal(opened, 2)
+})
+
+test('Places: a press opens a place; More beside it renames it, opens its Details or deletes it, as the account may', () => {
+  const doc = new FakeDocument()
+  const history = new FakeHistory()
+  Object.assign(globalThis, { window: { history, addEventListener: history.addEventListener.bind(history), removeEventListener: () => {} } })
+  const did: string[] = []
+  const pane = placesPane(asDocument(doc), placesDo((what) => did.push(what)))
+  const element = pane.element as unknown as FakeElement
+  doc.body.append(element)
+  pane.update({ cards: [placeCardOf('home', 'Home'), placeCardOf('flat', 'Flat', { role: 'Can look', canEdit: false, canDelete: false })], current: 'home', older: 2 })
+  const words = (at: FakeElement) => at.textContent.replace(/\s+/g, ' ').trim()
+  element.querySelectorAll('[data-place]')[1]!.click()
+  const more = element.querySelectorAll('.fp-place-more')
+  assert.deepEqual(more.map((button) => button.getAttribute('aria-label')), ['More, Home', 'More, Flat'])
+  const menu = () => doc.body.querySelectorAll('[role="menuitem"]')
+  for (const [index, name] of ['Rename', 'Details', 'Delete'].entries()) {
+    more[0]!.click()
+    assert.equal(words(menu()[index]!), name)
+    menu()[index]!.click()
+  }
+  more[1]!.click()
+  assert.deepEqual(menu().map(words), ['Details'], 'a place shared to look at is not this account\'s to change')
+  menu()[0]!.click()
+  doc.getElementById('places-move')!.click()
+  assert.deepEqual(did, ['open:flat', 'rename:home', 'details:home', 'remove:home', 'details:flat', 'move'])
 })

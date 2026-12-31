@@ -40,6 +40,7 @@ import { CHECK_TEXT, checkServer } from '../server-setting.ts'
 import { approvalAddress, CODE_PROBLEM_TEXT, countdownText, ENDED_TEXT, SCAN_CHECK_TEXT, SCAN_PROBLEM_TEXT } from '../portal-sign-in-dialog.ts'
 import { serverHost } from '../../capture/keyframe-consent.ts'
 import { fpButton, setButtonBusy } from './button.ts'
+import { namingDevice } from './device-word.ts'
 import { h } from './dom.ts'
 import { fpErrorCard } from './notices.ts'
 import { openPage, type PageHandle } from './page.ts'
@@ -104,7 +105,7 @@ export type SignInError =
 
 /** The error card's words and its fixes, primary first. */
 export function signInErrorView(error: SignInError, portal: string, headset = false): { message: string; fixes: SignInFix[] } {
-  const notAnswering = headset ? 'Your server did not answer. Check that your headset can reach your Hub.' : SIGN_IN_ERRORS.notAnswering
+  const notAnswering = headset ? 'Your server did not answer. Check that your headset can reach your Hub.' : namingDevice(SIGN_IN_ERRORS.notAnswering)
   switch (error.kind) {
     case 'code':
       return error.problem === 'unreachable'
@@ -136,7 +137,7 @@ export function signInErrorView(error: SignInError, portal: string, headset = fa
 /** The found sheet's line: with a Memory on the account, or without one. */
 export function foundLine(memory: string | null, headset = false): string {
   if (headset && memory) return 'Found on your account, with Companion Memory. This headset sends its scans to your server. You choose if Memory gets them.'
-  return memory ? SIGN_IN_COPY.foundWithMemory : SIGN_IN_COPY.foundWithoutMemory
+  return memory ? namingDevice(SIGN_IN_COPY.foundWithMemory) : SIGN_IN_COPY.foundWithoutMemory
 }
 
 /** The name a server goes by: the first label of its host (beta-red), or the whole host for an IP address. */
@@ -262,7 +263,7 @@ export function openSignInPage(options: SignInPageOptions): PageHandle {
   }
 
   const setLede = (address: string): void => {
-    const body = headset ? 'To approve this headset, open the sign-in page or enter the code on another device at' : SIGN_IN_COPY.body
+    const body = headset ? 'To approve this headset, open the sign-in page or enter the code on another device at' : namingDevice(SIGN_IN_COPY.body)
     lede.replaceChildren(`${body} `, h(doc, 'span', 'fp-nowrap', {}, [`${address}.`]))
   }
 

@@ -28,8 +28,8 @@ export function roomCoverage(input: CoverageInput): RoomCoverage {
     photos, summary: 'Waiting for tracking', next: 'Hold still until the room is back in view.',
   }
   if (!input.planes) return {
-    photos, summary: 'Room planes unavailable',
-    next: input.trackingOnly ? 'Leave AR to import photos or video.' : 'Use the map to check your path. This session has no surface labels.',
+    photos, summary: 'Your path so far',
+    next: input.trackingOnly ? 'Leave AR to import photos or video.' : 'Use the map to check your path. Walls can\'t be counted here.',
   }
 
   let floors = 0, walls = 0, ceilings = 0, openings = 0

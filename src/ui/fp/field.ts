@@ -15,6 +15,8 @@ export interface FieldOptions {
   type?: 'text' | 'url' | 'search' | 'email'
   inputMode?: 'text' | 'url' | 'search' | 'email'
   autocomplete?: string
+  /** A field this many lines tall, which takes a line break. */
+  lines?: number
 }
 
 export interface Field {
@@ -24,17 +26,15 @@ export interface Field {
 
 export function fpField(doc: Document, options: FieldOptions): Field {
   const inputId = uid('fp-field')
-  const input = h(doc, 'input', 'fp-input-el', {
-    id: inputId,
-    type: options.type ?? 'text',
-    autocapitalize: 'off',
-    spellcheck: 'false',
-  })
+  // A textarea has all of an input that a field uses: its value, its placeholder and its events.
+  const input = (options.lines
+    ? h(doc, 'textarea', 'fp-input-el', { id: inputId, rows: String(options.lines), autocapitalize: 'off', spellcheck: 'false' })
+    : h(doc, 'input', 'fp-input-el', { id: inputId, type: options.type ?? 'text', autocapitalize: 'off', spellcheck: 'false' })) as HTMLInputElement
   if (options.value) input.value = options.value
   if (options.placeholder) input.placeholder = options.placeholder
   if (options.inputMode) input.setAttribute('inputmode', options.inputMode)
   if (options.autocomplete) input.setAttribute('autocomplete', options.autocomplete)
-  const box = h(doc, 'div', 'fp-input', {}, [
+  const box = h(doc, 'div', options.lines ? 'fp-input is-lines' : 'fp-input', {}, [
     options.prefix ? h(doc, 'span', 'fp-input-prefix', { 'aria-hidden': 'true' }, [options.prefix]) : null,
     input,
   ])

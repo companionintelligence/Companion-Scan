@@ -80,6 +80,9 @@ import {
   type BasemapConfigProblem,
   type BasemapStatus,
   type TileSample,
+  STREET_MAP,
+  isVectorTile,
+  tileProxyFromEnv,
 } from '../../../src/geo/tile-source.ts'
 import { attachBasemap, fetchTileSample, readAnswer, writeAnswer, type ConsentStorage } from '../../../src/geo/basemap-layer.ts'
 import { BASEMAP_CONSENT_KEY } from '../../../src/shared/storage-keys.ts'
@@ -282,14 +285,21 @@ const CREDIT = { text: '© OpenStreetMap contributors', href: 'https://www.opens
 const GOOD = { urlTemplate: 'https://tiles.example.com/{z}/{x}/{y}.png', attribution: [CREDIT], maxZoom: 19 }
 const env = (value: string | undefined) => (name: string) => (name === BASEMAP_ENV_VAR ? value : undefined)
 
-test('no setting means no basemap, whatever else the environment holds', () => {
-  for (const value of [undefined, '', '   ']) {
-    assert.deepEqual(basemapFromEnv(env(value)), noBasemap(), `value ${JSON.stringify(value)}`)
+test('the street map requires an explicit choice of Companion Portal', () => {
+  for (const value of ['portal', 'Portal', '"portal"']) {
+    const view = basemapFromEnv(env(value))
+    assert.deepEqual(view, { ...STREET_MAP, urlTemplate: '/map-tiles/{z}/{x}/{y}', proxiedFrom: 'hub.ci.computer' }, `value ${JSON.stringify(value)}`)
+    assert.deepEqual(normalizeBasemap(JSON.parse(JSON.stringify(view))), view, 'a page reads back the same')
+    assert.equal(tileProxyFromEnv(env(value))?.urlTemplate, 'https://hub.ci.computer/api/maps/tiles/{z}/{x}/{y}', 'the server asks Portal, not the pages')
   }
-  assert.deepEqual(basemapFromEnv((name) => (name === 'MAP_TILE_URL' ? 'something else' : undefined)), noBasemap(), 'another variable is not this one')
+  assert.deepEqual(STREET_MAP.attribution.map(({ href }) => new URL(href).host), ['openfreemap.org', 'www.openmaptiles.org', 'www.openstreetmap.org'], 'the credit OpenFreeMap asks for')
+  for (const value of [undefined, '', '   ', 'none', ' None ', '"none"', "'none'"]) {
+    assert.deepEqual(basemapFromEnv(env(value)), noBasemap(), value)
+    assert.equal(tileProxyFromEnv(env(value)), null, value)
+  }
   const none = noBasemap()
   assert.equal(none.kind, 'none')
-  assert.equal(none.urlTemplate, '', 'no address is built in: not as a default, not as a fallback')
+  assert.equal(none.urlTemplate, '', 'no address for a page to ask')
   assert.deepEqual(none.attribution, [])
   assert.equal(none.problem, undefined)
 })
@@ -401,11 +411,22 @@ test('a server\'s "no basemap, and here is why" validates to itself, so the map 
   assert.deepEqual(normalizeBasemap({ kind: 'none', problem: { text: '<script>' } }), noBasemap(), 'and so is anything that is not one of the codes')
 })
 
-test('a vector source is kept as vector, and is not drawn', () => {
-  const config = basemapFromEnv(env(JSON.stringify({ kind: 'vector', urlTemplate: 'https://tiles.example.com/style.json' })))
-  assert.equal(config.kind, 'vector')
-  assert.equal(config.urlTemplate, '', 'the address is not carried: nothing here can draw it')
-  assert.equal(basemapStatusText({ state: 'unsupported' }).headline, 'Vector tiles are not supported in this build')
+test('a vector source is held to the same rules as a picture source', () => {
+  const vector = { ...GOOD, kind: 'vector', urlTemplate: 'https://tiles.example.com/{z}/{x}/{y}.pbf', maxZoom: 14 }
+  assert.deepEqual(basemapFromEnv(env(JSON.stringify(vector))), { ...vector, requiresKey: false })
+  assert.equal(basemapFromEnv(env(JSON.stringify({ ...vector, urlTemplate: 'https://tiles.example.com/style.json' }))).problem, 'bad-template')
+  assert.equal(basemapFromEnv(env(JSON.stringify({ ...vector, attribution: undefined }))).kind, 'none', 'no credit, no map')
+})
+
+test('a vector tile is known by its first byte, and a picture or a web page is not one', async () => {
+  const text = (words: string) => new TextEncoder().encode(words)
+  assert.equal(isVectorTile(new Uint8Array([0x1a, 0x05])), true)
+  assert.equal(isVectorTile(new Uint8Array()), true, 'open sea can be an empty tile')
+  for (const words of ['<!doctype html>', '{"error":"no"}', '\u0089PNG']) assert.equal(isVectorTile(text(words)), false, words)
+  const tile = { ...(await sample(mapTile(1, 1, 1))), format: 'vector' as const, contentType: 'application/vnd.mapbox-vector-tile' }
+  assert.deepEqual(judgeTiles(tile, tile, 'vector'), { ok: true, checked: true }, 'two tiles of open sea are the same bytes, and that is no notice')
+  assert.equal(classifyTile(tile).ok, false, 'a picture source that sends a vector tile sent no picture')
+  assert.equal(classifyTile(await sample(mapTile(1, 1, 1)), 'vector').ok, false, 'and the other way round')
 })
 
 test('an older server, with no basemap block, is no basemap and no problem', () => {
@@ -817,7 +838,7 @@ test('a tile that could not be hashed is let through as unchecked, and says so',
 test('every state has words, they claim nothing was verified, and none names a provider', () => {
   const states: BasemapStatus[] = [
     { state: 'checking' }, { state: 'checking', host: 'tiles.example.com' }, { state: 'none' }, { state: 'unavailable' },
-    { state: 'misconfigured', problem: 'bad-url' }, { state: 'unsupported' }, { state: 'needs-consent', host: 'tiles.example.com' },
+    { state: 'misconfigured', problem: 'bad-url' }, { state: 'needs-consent', host: 'tiles.example.com' },
     { state: 'declined', host: 'tiles.example.com' }, { state: 'ready', host: 'tiles.example.com', checked: true },
     ...(['key-required', 'refused', 'rate-limited', 'notice', 'not-an-image', 'unavailable', 'stalled'] as const).flatMap((problem) => [
       { state: 'provider-problem', host: 'tiles.example.com', problem, requiresKey: false } as BasemapStatus,
@@ -961,6 +982,7 @@ async function attach(basemap: unknown, over: {
   attribution?: boolean
   settings?: () => Promise<unknown>
   retina?: boolean
+  vectorTiles?: (config: unknown, access: unknown, theme: string, after: (loaded: boolean) => void) => Promise<unknown>
 } = {}) {
   const leaflet = fakeLeaflet()
   const map = fakeMap({ zoom: over.zoom, maxZoom: over.maxZoom, attribution: over.attribution })
@@ -971,7 +993,9 @@ async function attach(basemap: unknown, over: {
     fetchTile: async (url) => { requested.push(url); return over.tile ? over.tile(url) : sample(mapTile(1, requested.length, 1)) },
     storage: over.storage === undefined ? fakeStorage() : over.storage,
     ownOrigins: () => over.own ?? ['https://scan.example.test'],
+    serverUrl: (path) => `https://scan.example.test${path}`,
     retina: () => over.retina ?? false,
+    vectorTiles: (over.vectorTiles ?? (async () => { throw new Error('no vector map in this test') })) as never,
     document: { createElement: (tag: string) => new FakeElement(tag) } as never,
   })
   const status = await handle.settled()
@@ -982,17 +1006,16 @@ const box = (map: { container: FakeElement }) => map.container.children[0]!
 const wordsIn = (el: FakeElement) => el.all().map((node) => node.textContent).filter(Boolean).join(' | ')
 const buttonsIn = (el: FakeElement) => el.all().filter((node) => node.tag === 'button')
 
-test('provider none, the default: pins on a blank canvas, a line that says so, and no tile request at all', async () => {
+test('a basemap that is turned off: pins on a blank canvas, no box over them, and no tile request at all', async () => {
   const { status, requested, leaflet, map, settingsCalls } = await attach(noBasemap())
   assert.deepEqual(status, { state: 'none' })
   assert.deepEqual(requested, [], 'not one tile request, not even the check')
   assert.deepEqual(leaflet.layers, [], 'no tile layer is made')
   assert.equal(settingsCalls.length, 1, 'only the Scan server was asked, for its settings')
-  assert.match(wordsIn(box(map)), /No basemap configured/)
+  assert.equal((box(map) as unknown as { hidden: boolean }).hidden, true, 'whoever set the server up turned it off: there is nothing to tell the person looking')
   assert.deepEqual(buttonsIn(box(map)), [], 'nothing to press: there is nothing to turn on')
   assert.equal(box(map).attributes.get('role'), 'status', 'a screen reader hears the state')
   assert.equal(box(map).attributes.get('aria-live'), 'polite', 'and hears it when it changes')
-  assert.equal(box(map).classList.contains('is-hidden'), false, 'the box is on screen, not hidden')
   assert.deepEqual(leaflet.shielded, [box(map)], 'a press on the box does not pan the map')
 })
 
@@ -1009,7 +1032,7 @@ test('a server that sends no basemap block, a bad one, or nothing at all, also m
   const outcomes: Array<[unknown, BasemapStatus]> = [
     [undefined, { state: 'none' }],
     [{ kind: 'tms' }, { state: 'misconfigured', problem: 'unknown-kind' }],
-    [{ kind: 'vector', urlTemplate: 'https://tiles.example.com/style.json' }, { state: 'unsupported' }],
+    [{ kind: 'vector', urlTemplate: 'https://tiles.example.com/style.json' }, { state: 'misconfigured', problem: 'bad-template' }],
   ]
   for (const [basemap, expected] of outcomes) {
     const { status, requested, leaflet, map } = await attach(basemap)
@@ -1027,6 +1050,32 @@ test('a server that sends no basemap block, a bad one, or nothing at all, also m
   const bad = await attach({ urlTemplate: 'http://tiles.example.com/{z}/{x}/{y}.png', attribution: [CREDIT] })
   assert.deepEqual(bad.status, { state: 'misconfigured', problem: 'bad-url' })
   assert.match(wordsIn(box(bad.map)), /Basemap setting is not valid/)
+})
+
+test('the street map: no question, no box, its credit on the map, and plain words when it stops', async (t) => {
+  t.mock.method(console, 'warn', () => undefined)
+  let after: (loaded: boolean) => void = () => undefined
+  const { status, requested, leaflet, map } = await attach(basemapFromEnv(env(undefined)), {
+    tile: async () => ({ ...(await sample(mapTile(1, 1, 1))), format: 'vector' }),
+    vectorTiles: async (_config, _access, _theme, heard) => {
+      after = heard
+      return { layer: (L: { tileLayer: (url: string, options: object) => unknown }, options: object) => L.tileLayer('vector', options) }
+    },
+  })
+  const hidden = () => (box(map) as unknown as { hidden: boolean }).hidden
+  assert.equal(status.state, 'ready')
+  assert.ok(requested.every((url) => url.startsWith('https://scan.example.test/map-tiles/')), requested.join(' '))
+  assert.equal(leaflet.layers[0]!.added, true)
+  assert.match(String(leaflet.layers[0]!.options.attribution), /openfreemap\.org.*openmaptiles\.org.*openstreetmap\.org\/copyright/)
+  assert.equal(hidden(), true)
+
+  for (let i = 0; i < 20; i++) after(false)
+  assert.equal(hidden(), false)
+  assert.match(wordsIn(box(map)), /^Streets aren\u2019t loading/)
+  assert.doesNotMatch(wordsIn(box(map)), /HTTP|provider|hub\.ci\.computer/)
+  assert.equal(buttonsIn(box(map)).length > 0, true, 'and a way to try again')
+  after(true)
+  assert.equal(hidden(), true, 'gone once they load')
 })
 
 test('a tile host that is not the app\'s own is asked about first, and nothing is requested until the answer is yes', async () => {
@@ -1621,8 +1670,8 @@ test('the setting the docs show is one the code accepts, in .env.example and in 
     assert.ok(config.attribution.length > 0)
   }
   const example = read('.env.example')
-  assert.match(example, /Unset, which is the default: no basemap/)
-  assert.match(example, /ask no tile host for anything/)
+  assert.match(example, /Unset or none keeps the basemap off.*MAP_TILE_SOURCE=portal/)
+  assert.match(example, /none: no basemap\. .*blank canvas and nobody is asked for a tile/)
 })
 
 test('source shape: the shells name themselves to a tile host, and the privacy notes name the tile host', () => {

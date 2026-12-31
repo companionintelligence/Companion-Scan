@@ -118,7 +118,7 @@ test("the README's table of names says what each file of this repository sets, a
     'Desktop app, app name and window title': { shows: [tauri.productName, tauri.app.windows[0].title], setIn: [tauriConf] },
     'Web app, browser tab': { shows: [html('index.html')], setIn: ['index.html'] },
     'Web app, installed from the browser': { shows: [manifest.name, manifest.short_name, ...webPages.map(appleTitle)], setIn: [webManifest, ...webPages] },
-    'Home, in the browser and the phone apps': { shows: [captured(read('src/ui/fp/topbar.ts'), /h\(doc, 'div', 'fp-brand', \{\}, \[fpMark\(doc, 24\), '([^']*)'\]\)/, 'the top bar\'s brand')], setIn: ['src/ui/fp/topbar.ts'] },
+    'Home, in the browser and the phone apps': { shows: [captured(read('src/ui/fp/topbar.ts'), /fpAppIcon\(doc, 36, '([^']*)'\)/, 'the name of the top bar\'s icon')], setIn: ['src/ui/fp/topbar.ts'] },
     'Editor, browser tab': { shows: [html('viewer.html')], setIn: ['viewer.html', 'src/viewer/viewer.ts'] },
     'Product video': { shows: [storyboard.app.name], setIn: [storyboardFile] },
     'This repository': { shows: [REPO_NAME], setIn: [] },

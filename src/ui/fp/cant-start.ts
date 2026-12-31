@@ -9,6 +9,7 @@ import type { StartProblem } from '../../ar/preflight.ts'
 import type { AppShell } from '../platform-advice.ts'
 import { backStack, type BackStack } from './back-stack.ts'
 import { fpButton } from './button.ts'
+import { namingDevice } from './device-word.ts'
 import { h, iconEl, uid, type Child } from './dom.ts'
 import { openPage, type PageHandle } from './page.ts'
 import { simulationLink } from './simulation-link.ts'
@@ -49,7 +50,7 @@ export function openCantStart(doc: Document, options: CantStartOptions, stack: B
         ? `Try this server in ${browser}, import a saved recording or explore a simulated room without the camera.`
         : `Connect a Scan server to try ${browser}, or explore a simulated room without the camera.`
   }
-  const heading = h(doc, 'h1', 'fp-t-title', {}, [words.title])
+  const heading = h(doc, 'h1', 'fp-t-title', {}, [namingDevice(words.title)])
   const button = (id: string, label: string, onClick: () => void, primary = false, icon?: 'rotate-3d' | 'video' | 'images'): HTMLButtonElement => {
     const made = fpButton(doc, { label, kind: primary ? 'primary' : 'secondary', block: true, onClick, ...(icon ? { icon } : {}) })
     made.id = `cant-start-${id}`
@@ -97,7 +98,7 @@ export function openCantStart(doc: Document, options: CantStartOptions, stack: B
       )
     }
     if (options.tried.length > 0) {
-      const tried = h(doc, 'p', 'fp-cant-start-tried', { id: uid('fp-tried') }, options.tried.map((line) => h(doc, 'span', '', {}, [line])))
+      const tried = h(doc, 'p', 'fp-cant-start-tried', { id: uid('fp-tried') }, options.tried.map((line) => h(doc, 'span', '', {}, [namingDevice(line)])))
       tried.hidden = true
       const details = fpButton(doc, { label: CANT_START_COPY.details, kind: 'text' })
       details.id = 'cant-start-details'
@@ -116,7 +117,7 @@ export function openCantStart(doc: Document, options: CantStartOptions, stack: B
   const page = openPage(doc, {
     heading,
     body: [
-      h(doc, 'div', 'fp-cant-start-say', {}, [iconEl(doc, words.icon, 32), heading, h(doc, 'p', 'fp-t-body', {}, [words.body])]),
+      h(doc, 'div', 'fp-cant-start-say', {}, [iconEl(doc, words.icon, 32), heading, h(doc, 'p', 'fp-t-body', {}, [namingDevice(words.body)])]),
       h(doc, 'div', 'fp-cant-start-acts', {}, foot),
     ],
     back: { label: 'Home' },

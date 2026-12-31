@@ -731,7 +731,9 @@ test('source shape: the page runs the calibration through the Place-reference ru
   // However the switcher closes, the waiting flow hears of it: a place opened or made is a choice, anything else a dismissal.
   const switcher = readFileSync(join(ROOT, 'src/ui/fp/home-screen.ts'), 'utf8')
   assert.match(switcher, /onClose: \(\) => \{\n\s+switcher = null\n\s+if \(chosen\) opened\.onChosen\?\.\(\)\n\s+else opened\.onDismiss\?\.\(\)\n(?:\s*\/\/[^\n]*\n)*\s+readFloors\(\)\n\s+\},/)
-  assert.equal(switcher.match(/chosen = true\n\s+open\((?:place|made\.place)\)/g)?.length, 2, 'a place opened, and the place that is made')
+  assert.equal(switcher.match(/chosen = true\n\s+open\(place\)/g)?.length, 1, 'a place opened')
+  assert.match(switcher, /onNewPlace: \(\) => \{\n\s+newPlace\(\(\) => \{\n\s+chosen = true\n/, 'and the place that is made')
+  assert.match(switcher, /open\(saved\.place\)\n\s+made\?\.\(\)/)
   const shell = readFileSync(join(ROOT, 'src/ar/project-calibration.ts'), 'utf8')
   assert.match(shell, /id="project-calibration-override" type="button" class="fp-btn is-text" hidden>\$\{REPLACE_REFERENCE_LABEL\}<\/button>/)
   assert.match(shell, /id="project-calibration-improve" type="button" class="fp-btn is-text" hidden>\$\{IMPROVE_REFERENCE_LABEL\}<\/button>/)

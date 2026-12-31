@@ -509,7 +509,7 @@ test('a link that can only look: a thing\'s sheet says what is known and has not
 test('Home in 3D: Line up is an editor\'s and follows the role, which the share route can change after the view is drawn', () => {
   const kitchen = { id: 'kitchen', name: 'Kitchen', things: null }
   const home: HomeViewHost = {
-    rooms: () => [], things: () => null, notLinedUp: () => kitchen, openRoom: () => undefined, lineUp: () => undefined,
+    rooms: () => [], things: () => null, notLinedUp: () => kitchen, apart: () => false, openRoom: () => undefined, lineUp: () => undefined,
     roomShown: () => true, showRoom: () => undefined, plan: () => null,
   }
   const p = viewPage({ look: true, home })

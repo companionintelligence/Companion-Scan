@@ -157,8 +157,9 @@ The Hub's login still stops these:
   (`/rtc-signal`, off by default) can't connect either. No change to the page gets a WebSocket through. The
   Hub would have to read the same token from the one header a page can choose, `Sec-WebSocket-Protocol`, and
   check it as it does now (`admitDeviceAppBearer`), for Companion Scan alone.
-- **Map tiles that Scan fetches, in an app.** The maps load each tile by its address. Scan fetches tiles only
-  with `"proxy": true` in `MAP_TILE_SOURCE`, which is not the default.
+- **Picture map tiles that Scan fetches, in an app.** The maps load each picture by its address, with no header.
+  Scan fetches pictures only for a `raster` source with `"proxy": true` in `MAP_TILE_SOURCE`. The optional street map (`MAP_TILE_SOURCE=portal`) uses vector tiles. its tiles are read with `fetch`, like the app's other requests
+  (`tests/unit/node/vector_tiles.test.ts`).
 
 On **Private VPN**, an app's own port on the Hub's tailnet name goes straight to the container, with no Hub
 login in front, so the last two rows of the table apply. With Tailscale Services set up, each app has a name

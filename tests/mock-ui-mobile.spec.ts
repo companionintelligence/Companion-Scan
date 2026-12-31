@@ -21,7 +21,7 @@ import { uiFlowPath } from './support/pipeline-screenshot'
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { PLACE_SELECTION_SESSION_KEY } from '../src/shared/storage-keys'
 import { openFinish, saveFrom } from './support/finish'
-import { openYourPlaces } from './support/home'
+import { openYourPlaces, pressWay } from './support/home'
 import { openScanMore } from './support/scan-more'
 import { startArScan } from './support/start-scan'
 
@@ -209,7 +209,7 @@ test.describe('the phone\'s screens in order', () => {
     await shot(page, '03-home-empty')
   })
 
-  test('Home with rooms, Your places and New place', async ({ page }) => {
+  test('Home with rooms, Places and New place', async ({ page }) => {
     await homeServer(page)
     await openHome(page)
     await expect(page.locator('#home-place-meta')).toHaveText('2 rooms. 10 things.')
@@ -288,7 +288,7 @@ test.describe('the phone\'s screens in order', () => {
   test('Video with a video chosen', async ({ page }) => {
     await homeServer(page)
     await openHome(page)
-    await page.locator('#home-way-video').click()
+    await pressWay(page, 'video')
     const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 20_000 }), page.locator('#upload-choose').click()])
     await chooser.setFiles({ name: 'walkthrough.mp4', mimeType: 'video/mp4', buffer: Buffer.from('FAKE-VIDEO-BYTES') })
     await page.locator('#upload-change-saves').click()

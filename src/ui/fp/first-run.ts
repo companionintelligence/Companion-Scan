@@ -38,6 +38,7 @@ import { SIGN_IN_FAILED, siteHasNoServer } from '../ftue-status.ts'
 import { checkServer, PROBLEM_TEXT, STORAGE_BLOCKED } from '../server-setting.ts'
 import type { LucideName } from '../icons.ts'
 import { fpButton, setButtonBusy } from './button.ts'
+import { namingDevice } from './device-word.ts'
 import { h, iconEl, uid } from './dom.ts'
 import { fpField, setFieldError, type Field } from './field.ts'
 import { fpMark } from './mark.ts'
@@ -470,7 +471,7 @@ export function openAddressSheet(options: AddressSheetOptions): SheetHandle {
     cancel.hidden = true
     if (need === 'unknown' && answered !== 'redirected') {
       lock(false)
-      showError(answered === 'not-scan' ? ADDRESS_COPY.wrongServer : headsetGuidance(doc) ? HEADSET_WELCOME.noAnswer : ADDRESS_COPY.noAnswer)
+      showError(answered === 'not-scan' ? ADDRESS_COPY.wrongServer : headsetGuidance(doc) ? HEADSET_WELCOME.noAnswer : namingDevice(ADDRESS_COPY.noAnswer))
       return
     }
     const server: FoundServer = { origin: address.origin, name: serverName(address.origin) }
@@ -559,7 +560,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
       body: [
         fpMark(doc, 32),
         heading,
-        h(doc, 'p', 'fp-t-body fp-welcome-lede', {}, [androidMode() === 'local' ? 'Detect objects and save a map on this phone. Connect your server for reconstruction and Companion Memory.' : welcome.body]),
+        h(doc, 'p', 'fp-t-body fp-welcome-lede', {}, [namingDevice(androidMode() === 'local' ? 'Detect objects and save a map on this phone. Connect your server for reconstruction and Companion Memory.' : welcome.body)]),
         fpRoomArt(doc),
         h(doc, 'section', 'fp-welcome-connect', {}, [
           h(doc, 'h2', 'fp-t-heading', {}, [WELCOME_COPY.heading]),
@@ -589,17 +590,17 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     const setUp = fpButton(doc, { label: NO_SERVER_COPY.setUp, kind: 'primary', block: true })
     const without = fpButton(doc, { label: NO_SERVER_COPY.without, kind: 'secondary', block: true })
     const local = !headset && canKeepModels()
-    const body = h(doc, 'p', 'fp-t-body fp-sheet-text', {}, [local && androidMode() === 'local'
+    const body = h(doc, 'p', 'fp-t-body fp-sheet-text', {}, [namingDevice(local && androidMode() === 'local'
       ? 'Object detection and 3D maps work on this phone. Choose Hybrid or Server in Settings to share future walks.'
       : local
       ? 'You can save a walk on this phone. Connect a Scan server for object names and 3D reconstruction.'
-      : NO_SERVER_COPY.body])
+      : NO_SERVER_COPY.body)])
     const sheet = openSheet(doc, {
       title: local ? 'Scan without a server' : NO_SERVER_COPY.title,
       body: [body],
-      actions: [setUp, without, fpSheetNote(doc, local
+      actions: [setUp, without, fpSheetNote(doc, namingDevice(local
         ? 'Your saved models stay on this phone until you share or delete them.'
-        : headset ? HEADSET_WELCOME.note : NO_SERVER_COPY.note)],
+        : headset ? HEADSET_WELCOME.note : NO_SERVER_COPY.note))],
       className: 'fp-no-server',
       describedBy: body,
     })
@@ -647,9 +648,9 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     const status = fpPill(doc, { label: view.status, ...(view.noServer ? { kind: 'neutral', icon: 'info' } : { kind: 'success', icon: 'circle-check' }) })
     status.setAttribute('role', 'status')
     const icons = headset ? HEADSET_TIPS : FIRST_ROOM_COPY.tips
-    const tips = h(doc, 'ul', 'fp-tips', {}, view.tips.map((text, i) => h(doc, 'li', '', {}, [iconEl(doc, icons[i]!.icon), text])))
+    const tips = h(doc, 'ul', 'fp-tips', {}, view.tips.map((text, i) => h(doc, 'li', '', {}, [iconEl(doc, icons[i]!.icon), namingDevice(text)])))
     const getHeading = h(doc, 'h2', 'fp-t-heading', {}, [view.getHeading])
-    const get = h(doc, 'section', 'fp-get', {}, [getHeading, h(doc, 'p', 'fp-t-body', {}, [view.get])])
+    const get = h(doc, 'section', 'fp-get', {}, [getHeading, h(doc, 'p', 'fp-t-body', {}, [namingDevice(view.get)])])
     const parts: Array<Node | null> = [status, heading, tips, get]
     // A saved server can now require sign-in. Don't wait on the network to show
     // the start choices, and never insert an old server's action after a change.
@@ -665,7 +666,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
       askHeading = h(doc, 'h2', 'fp-t-heading', {}, [view.ask.title])
       parts.push(h(doc, 'section', 'fp-ask', {}, [
         askHeading,
-        h(doc, 'p', '', {}, [view.ask.body]),
+        h(doc, 'p', '', {}, [namingDevice(view.ask.body)]),
         h(doc, 'p', `fp-ask-server is-${builds}`, {}, [h(doc, 'span', 'fp-ask-dot', { 'aria-hidden': 'true' }), view.ask.server]),
         h(doc, 'p', 'fp-ask-where', {}, hostKeptWhole(doc, view.ask.where, view.ask.host)),
       ]))
@@ -683,7 +684,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
       starts.setAttribute('aria-labelledby', askHeading.id)
     }
     parts.push(starts)
-    if (view.primer) parts.push(fpPrimer(doc, { text: view.primer }))
+    if (view.primer) parts.push(fpPrimer(doc, { text: namingDevice(view.primer) }))
     const otherWays = fpButton(doc, { label: view.otherWays, kind: 'text' })
     otherWays.classList.add('is-flush')
     parts.push(otherWays, simulationLink(doc, 'first-room-simulation'))

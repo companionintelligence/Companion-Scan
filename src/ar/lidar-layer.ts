@@ -5,8 +5,9 @@
  *
  * It is the person's choice, made on the start screen, because the native plugin is told at the session's start whether to run the
  * scanner's depth at all (`start({ lidar })`, src/ar/native.ts): a switch inside the scan could not change a session already running.
- * Off by default. Off, the plugin is not asked for depth, no listener is added, nothing is collected and the GLB has the nodes it
- * has always had; what the shipped app collects does not change.
+ * On by default since 2026-12-30, by the owner's decision: a scan made without it has no measured depth, and nobody found the switch.
+ * Off, the plugin is not asked for depth, no listener is added, nothing is collected and the GLB has the nodes it had before the
+ * layer.
  *
  * The points are a denser picture of the room than anything else Scan keeps (the feature cloud is a few hundred thousand points
  * at most and has no colour), and they go wherever the 3D model goes: into the file saved on the phone, and with it to the Scan
@@ -14,7 +15,8 @@
  * said again when the scan is saved (`lidarStopLine`). The words are a proposal: docs/operations/PRIVACY.md, section 10, has the
  * decision open.
  *
- * Kept under LIDAR_LAYER_KEY, `'on'` or `'off'`; on only when it says `'on'`.
+ * Kept under LIDAR_LAYER_KEY, `'on'` or `'off'`; on unless it says otherwise. Storage that can't be read may hold an Off, so it
+ * reads as off.
  */
 import { LIDAR_LAYER_KEY } from '../shared/storage-keys.ts'
 import type { NativeARCapabilities } from './native-bridge.ts'
@@ -37,16 +39,18 @@ export function lidarLayerOffered(capabilities: Pick<NativeARCapabilities, 'supp
   return nativeActive && capabilities?.supported === true && capabilities.lidar === true
 }
 
-/** Whether the person turned the layer on. Off when they have not chosen, and when storage cannot be read. */
+/** Whether to keep the layer: on until the person turns it off. Off when storage cannot be read, as their Off may be in it. */
 export function lidarLayerWanted(storage: Pick<Storage, 'getItem'> | null = pageStorage()): boolean {
+  if (!storage) return false
   try {
-    return storage?.getItem(LIDAR_LAYER_KEY) === 'on'
+    const kept = storage.getItem(LIDAR_LAYER_KEY)
+    return kept === null || kept === 'on'
   } catch {
     return false
   }
 }
 
-/** Keeps the person's choice. Storage that refuses it keeps nothing, and the layer then reads as off. */
+/** Keeps the person's choice. Storage that refuses it keeps nothing. */
 export function rememberLidarLayer(on: boolean, storage: Pick<Storage, 'setItem'> | null = pageStorage()): void {
   try {
     storage?.setItem(LIDAR_LAYER_KEY, on ? 'on' : 'off')

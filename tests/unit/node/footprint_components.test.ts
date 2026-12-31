@@ -158,16 +158,17 @@ test('a busy button stays not pressable when it is made available, and the other
 
 // ── top bar ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-test('Home\'s bar has the mark and the name; a page\'s has Back naming its parent, and words on its actions', () => {
+test('Home\'s bar has the app icon, and the gear alone; a page\'s has Back naming its parent, and words on its actions', () => {
   const { doc } = page()
   let settings = 0
-  const home = fake(fpTopBar(doc, { kind: 'home', actions: [{ icon: 'settings', label: 'Settings', onClick: () => { settings += 1 } }] }))
+  const home = fake(fpTopBar(doc, { kind: 'home', actions: [{ icon: 'settings', label: 'Settings', iconOnly: true, onClick: () => { settings += 1 } }] }))
   assert.equal(home.localName, 'header')
   assert.equal(home.className, 'fp-topbar')
-  assert.equal(home.querySelector('.fp-brand')?.textContent, 'Companion Scan')
-  assert.ok(home.querySelector('.fp-brand > .fp-mark'))
+  assert.equal(home.querySelector('.fp-brand')?.textContent, '', 'the icon says whose app it is')
+  assert.ok(home.querySelector('.fp-brand > .fp-app-icon'))
   const settingsButton = home.querySelector('.fp-bar-btn')!
-  assert.equal(settingsButton.textContent, 'Settings')
+  assert.equal(settingsButton.textContent, '')
+  assert.equal(attr(settingsButton, 'aria-label'), 'Settings')
   click(settingsButton)
   assert.equal(settings, 1)
 

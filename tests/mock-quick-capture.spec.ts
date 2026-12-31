@@ -5,6 +5,11 @@ import { WALK_PERMISSIONS } from './support/walk-permissions.ts'
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+/** Quick capture is under More ways to scan. */
+async function openQuick(page: Page) {
+  await page.locator('#home-ways-more').click()
+  await page.locator('#home-quick-capture').click()
+}
 
 test('Quick capture keeps an offline mark and review private until a matching owner sends', async ({ page, context }, info) => {
   test.setTimeout(95_000)
@@ -48,8 +53,8 @@ test('Quick capture keeps an offline mark and review private until a matching ow
   })
   async function home() {
     await page.goto('/?mock=xr8')
-    await expect(page.locator('#home-quick-capture')).toBeVisible({ timeout: 30_000 })
-    await page.locator('#home-quick-capture').click()
+    await expect(page.locator('#home-ways-more')).toBeVisible({ timeout: 30_000 })
+    await openQuick(page)
     await expect(button(page, 'Inbox')).toBeVisible({ timeout: 15_000 })
   }
   await home()
@@ -83,7 +88,7 @@ test('Quick capture keeps an offline mark and review private until a matching ow
   owner = 'observer-b'
   await context.setOffline(false)
   await expect(page.locator('.fp-observation')).toHaveCount(0)
-  await page.locator('#home-quick-capture').click()
+  await openQuick(page)
   await button(page, 'Inbox').click()
   await expect(page.getByText('No captures yet.')).toBeVisible()
   // The page of observer-b is gone before the answer changes, so it sends nothing more.
@@ -119,6 +124,7 @@ test('Quick capture keeps an offline mark and review private until a matching ow
   await expect.poll(() => deleted).toBe(true)
   await expect(page.locator('.fp-observation')).toHaveCount(0)
   await page.locator('#home-quick-capture').click()
+  await openQuick(page)
   await button(page, 'Inbox').click()
   await expect(page.getByText('No captures yet.')).toBeVisible()
 })
@@ -149,7 +155,7 @@ test('a second device editing a saved capture keeps both sides of a receipt conf
     return route.fulfill({ json: body })
   })
   await page.goto('/?mock=xr8')
-  await page.locator('#home-quick-capture').click()
+  await openQuick(page)
   const title = page.getByLabel('Title', { exact: true })
   await title.fill('First visit')
   await button(page, 'Send').click()
@@ -177,12 +183,12 @@ test('Quick capture is available on a static site and the local inbox sends noth
   })
   await page.goto('/?ar=webxr&onboarding=0')
   await page.locator('#home-place-meta').waitFor()
-  await page.locator('#home-quick-capture').click()
+  await openQuick(page)
   await page.getByLabel('Title', { exact: true }).fill('Local sink')
   await expect(page.locator('.obs-state')).toHaveText('Saved on this device')
   await expect(button(page, 'Send')).toBeHidden()
   await button(page, 'Done').click()
-  await page.locator('#home-quick-capture').click()
+  await openQuick(page)
   await button(page, 'Inbox').click()
   await expect(page.getByText('Local sink', { exact: true })).toBeVisible()
   expect(requests.some(path => path.includes('/observations'))).toBe(false)

@@ -49,7 +49,8 @@ export function floorScans(model: HomeModel, world: Pick<WorldProject, 'scans' |
     const placement = linedUp ? replayedScanPlacement(world.editPatches ?? [], scan) : null
     return [{
       roomId: room.id,
-      name: room.name ?? HOME_COPY.noRoom,
+      // The place's only room needs no telling apart, so one nobody named has no name on the plan.
+      name: room.name ?? (model.rooms.length === 1 ? '' : HOME_COPY.noRoom),
       scan,
       placement: placement?.length === 16 ? placement : null,
       onPlan: linedUp || model.rooms.length === 1,
@@ -57,7 +58,7 @@ export function floorScans(model: HomeModel, world: Pick<WorldProject, 'scans' |
   })
 }
 
-/** Home's floors from the ones read so far. `things` are the place's, dots on the plan with no names at this size. */
+/** Home's floors from the ones read so far. `things` are the place's, marked on the plan. */
 export function homeFloors(
   scans: readonly FloorScan[], tilesOf: (scan: FloorScan) => RoomFloor | null | undefined, things: readonly InventoryThing[], reading: boolean,
 ): HomeFloors {
@@ -139,19 +140,23 @@ export class FloorReader {
 /** The plan's space round the rooms and how tall it gets, in px: A07 draws four rooms 218 px tall at 20 px a tile. */
 export const HOME_PLAN_PAD = 14
 const HOME_PLAN_TILE_MAX = 28
+/** The same on a tablet, which has the room for a bigger one. */
+const HOME_PLAN_TILE_MAX_WIDE = 44
 const HOME_PLAN_HEIGHT_MIN = 136
 const HOME_PLAN_HEIGHT_SHARE = 0.8
+const HOME_PLAN_SCREEN_SHARE = 0.46
 
 /**
  * How tall the plan is drawn at this width: as tall as the rooms need at the width's scale. One small room isn't blown up
- * to the page's width and a long place is held to four fifths of it, where a pinch looks closer.
+ * to the page's width and a long place is held to four fifths of it, where a pinch looks closer. On a tablet it is held
+ * to under half of the screen as well, so the lists start on the first screen.
  */
-export function homePlanHeight(rooms: readonly PlacedRoom[], width: number): number {
+export function homePlanHeight(rooms: readonly PlacedRoom[], width: number, screenHeight = Infinity): number {
   const across = Math.max(...rooms.map((placed) => placed.x + placed.room.cols)) - Math.min(...rooms.map((placed) => placed.x))
   const down = Math.max(...rooms.map((placed) => placed.y + placed.room.rows)) - Math.min(...rooms.map((placed) => placed.y))
-  const tile = Math.min(HOME_PLAN_TILE_MAX, (width - 2 * HOME_PLAN_PAD) / across)
+  const tile = Math.min(width > 720 ? HOME_PLAN_TILE_MAX_WIDE : HOME_PLAN_TILE_MAX, (width - 2 * HOME_PLAN_PAD) / across)
   const tall = Math.round(down * tile + 2 * HOME_PLAN_PAD)
-  return Math.max(HOME_PLAN_HEIGHT_MIN, Math.min(tall, Math.round(width * HOME_PLAN_HEIGHT_SHARE)))
+  return Math.max(HOME_PLAN_HEIGHT_MIN, Math.min(tall, Math.round(width * HOME_PLAN_HEIGHT_SHARE), Math.round(screenHeight * HOME_PLAN_SCREEN_SHARE)))
 }
 
 /**

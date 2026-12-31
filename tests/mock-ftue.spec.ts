@@ -24,6 +24,7 @@
  */
 import { test, expect } from '@playwright/test'
 import { ONBOARDING_KEY } from '../src/shared/storage-keys'
+import { pressWay } from './support/home'
 
 // iPhone-15-ish viewport on the chromium-mock browser (a webkit device
 // descriptor can't be used under the chromium project, so set the metrics
@@ -46,21 +47,23 @@ test.describe('FTUE: Home\'s ways in', () => {
     const photos = page.locator('#home-way-photos')
 
     await expect(scan).toBeVisible({ timeout: 15_000 })
+    await expect(scan).toBeEnabled({ timeout: 30_000 })
+    await page.getByRole('button', { name: 'More ways to scan' }).click()
     await expect(video).toBeVisible()
     await expect(photos).toBeVisible()
 
-    // Scan a room is pinned in Home's foot, and Video and Photos are among the ways to scan above it.
-    await expect(scan).toHaveText(/^Scan a room/)
+    // All at Home's foot: Scan a room is the bar's, and Photos and Video are under More ways to scan.
+    await expect(scan).toHaveAccessibleName('Scan a room')
     await expect(page.locator('#start-screen .fp-pinned #start-ar-btn')).toHaveCount(1)
     await expect(page.locator('#home-ways #home-way-video')).toHaveCount(1)
     await expect(page.locator('#home-ways #home-way-photos')).toHaveCount(1)
-    await expect(video.locator('.fp-row-title')).toHaveText('Video')
-    await expect(photos.locator('.fp-row-title')).toHaveText('Photos')
+    await expect(video.locator('.fp-way-title')).toHaveText('Video')
+    await expect(photos.locator('.fp-way-title')).toHaveText('Photos')
 
-    // The design's tap targets: a 52 px button, and rows of at least 56 px.
+    // The tap targets: at least 52 px for the main one and 48 px for the others.
     expect((await scan.boundingBox())!.height).toBeGreaterThanOrEqual(52)
-    expect((await video.boundingBox())!.height).toBeGreaterThanOrEqual(56)
-    expect((await photos.boundingBox())!.height).toBeGreaterThanOrEqual(56)
+    expect((await video.boundingBox())!.height).toBeGreaterThanOrEqual(48)
+    expect((await photos.boundingBox())!.height).toBeGreaterThanOrEqual(48)
 
     expect(await video.evaluate((el) => el.tagName)).toBe('BUTTON')
     expect(await photos.evaluate((el) => el.tagName)).toBe('BUTTON')
@@ -88,7 +91,7 @@ test.describe('FTUE: Home\'s ways in', () => {
     await expect(scan).toBeEnabled({ timeout: 30_000 })
     await expect(scan).not.toHaveAttribute('aria-busy', 'true')
     // The "Preparing…" line is words for a screen reader while the button can't be pressed. Once it can, the button
-    // is named Scan a room and nothing else.
+    // is named by what it does, and nothing else.
     await expect(scan).toHaveAccessibleName('Scan a room')
   })
 
@@ -129,10 +132,7 @@ test.describe('FTUE: Home\'s ways in', () => {
     // The mock server builds nothing, so its report is stubbed: without a stage to build with, the page takes no video.
     await page.route('**/capabilities?versions=0', (route) => route.fulfill({ json: { pipelines: [{ id: 'capture-inference', status: 'ready' }, { id: 'lingbot-map-reconstruct', status: 'ready' }] } }))
     await page.goto('/?mock=xr8')
-    const video = page.locator('#home-way-video')
-    await expect(video).toBeVisible({ timeout: 15_000 })
-
-    await video.click()
+    await pressWay(page, 'video')
     const [chooser] = await Promise.all([
       page.waitForEvent('filechooser', { timeout: 20_000 }),
       page.locator('#upload-choose').click(),

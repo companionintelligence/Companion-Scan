@@ -201,7 +201,7 @@ test.describe('the editor on a place with one scan', () => {
     await openEditor(page)
     await expect(page).toHaveTitle('Test Place - Companion Scan Editor')
     await expect(page.locator('#toolbar-project-name')).toHaveText('Test Place')
-    await expect(page.locator('#top-toolbar [aria-label="Companion Scan"]')).toBeVisible()
+    await expect(page.locator('#top-toolbar').getByRole('img', { name: 'Companion Scan' })).toBeVisible()
     // The scan is in no room, so what is being made from it goes by the scan's own name.
     await expect(page.locator('#toolbar-jobs')).toHaveText('Building Chair scan\'s photo-real 3D')
   })

@@ -4,7 +4,7 @@
  * The page opens the world the desktop editor opens: the one its link names, else where the newest scan is (startWorld,
  * ./xr-world-model.ts). It loads each scan's GLB under its localToWorld matrix, and draws each Thing as a marker at its
  * position. Headset browsers draw no page inside a session, so a card in the room says what is selected, what happened to
- * the last change and what to do next, and holds Rename, Move, Undo, Done and Exit VR.
+ * the last change and what to do next, and holds the list of Things, Rename, Move, Undo, Done and Exit VR.
  *
  * Everything can be done with WebXR's `select` alone, whether that is a controller's trigger, a hand's pinch or a look and
  * a pinch. On a marker it selects it. Held on the selected marker (or anywhere, after Move) and moved, it carries it. On a
@@ -42,17 +42,17 @@ import { accessTokenFrom, addAccessToken } from '../shared/access-token'
 import { forgetFramesFromBeforeLaunch } from '../capture/held-frames'
 import { sayFramesFromBeforeLaunch } from '../ui/queue-notice'
 import { NO_QUEUE_HEADER } from '../shared/offline-queue'
-import { latestSighting, objectKey, resolveEdits, type ResolvedEdits, type ResolvedThing } from '../shared/thing_tags'
+import { latestSighting, objectKey, resolveEdits, type ResolvedEdits, type ResolvedObject, type ResolvedThing } from '../shared/thing_tags'
 import { createXrMapPlane } from './map-plane-panel'
 import type {
   PlaceArea,
   Project,
   ScanManifest,
-  ThingObservation,
   TransformPatch,
   Vec3,
   WorldProject,
 } from '../world/types.ts'
+import { readInventory } from '../project/room-model.ts'
 import { aboutScanName, shownScanName } from '../world/scan-name.ts'
 import type { Pose } from '../ar/provider.ts'
 import { paintGlass, paintKey, ALERT_INK } from '../ar/xr-panel-glass.ts'
@@ -73,8 +73,12 @@ import {
   startWorld,
   stepTagGroup,
   tagGroupIndexOf,
+  thingsByName,
+  thingsPage,
+  thingsRange,
   thumbstickStep,
   undoFields,
+  whereFrom,
   type EditorAction,
   type EditorButton,
   type EditorCardState,
@@ -82,6 +86,7 @@ import {
   type StickLatch,
   type UndoFields,
 } from './xr-world-model'
+import { agentsPageHref } from './agents-link'
 import { hideDepthLayer } from './layer-rows'
 import { applyLocalToWorld, isMissingFile, readScanSource, requestScanFile, standAt, type ScanAccess } from './world-rules'
 import { objectNodesOf } from './object-edits'
@@ -112,6 +117,13 @@ interface Marker {
   scanId: string
   /** The object id the Thing has in that scan, the same originTargetId the desktop editor sends. */
   originTargetId: string | undefined
+  /**
+   * Whether it is a Thing. Before the scans are matched, a thing is one object of one scan, `thingId` its id there: it can
+   * be renamed, but a move of it is local to its GLB node (src/shared/object-move.ts), which the editor has and this page not.
+   */
+  matched: boolean
+  /** Its name when no person has given it one. */
+  ownLabel: string
   label: string
   position: Vec3
   group: THREE.Group
@@ -147,7 +159,7 @@ interface UndoEntry {
 
 /** The body POSTed to /worlds/:slug/patches. Field names and nesting match the desktop editor's patches. */
 interface ThingPatchBody {
-  scope: 'thing'
+  scope: 'thing' | 'object'
   scanId: string
   targetId: string
   originTargetId?: string
@@ -195,6 +207,9 @@ function centreOf(node: THREE.Object3D): THREE.Vector3 {
 // ─── The card ───────────────────────────────────────────────────────────────
 
 const BUTTON_FILL: Readonly<Record<string, string>> = {
+  things: '#0a6358',
+  prev: '#1e4f8f',
+  next: '#1e4f8f',
   rename: '#0a6358',
   move: '#1e4f8f',
   undo: '#6b4a00',
@@ -354,7 +369,7 @@ class EditorCard {
 
   private button(ctx: CanvasRenderingContext2D, button: EditorButton, hot: boolean): void {
     const { x, y, w, h } = button
-    const named = button.action.startsWith('label:')
+    const named = button.action.startsWith('label:') || button.action.startsWith('thing:')
     paintKey(ctx, button, hot, {
       fill: BUTTON_FILL[named ? 'label' : button.action],
       outline: button.current ? '#ffd166' : undefined,
@@ -468,6 +483,10 @@ class HeadsetWorldEditor {
   private hoveredId: string | null = null
   /** What the card shows for the selected marker; `home` while nothing is selected. */
   private view: EditorView = 'home'
+  /** The page of the card's list of things. */
+  private listPage = 0
+  /** Where the viewer is, in a session. */
+  private viewer: Pose | null = null
   /** The selected marker's place in TAG_MENU: the group, and whether the thumbstick steps its labels or the groups. */
   private menuGroup = 0
   private menuOpen = true
@@ -573,6 +592,10 @@ class HeadsetWorldEditor {
     const world = this.world
     void this.refreshOverlays(world)
     this.worldNameEl.textContent = world.name
+    // Its assistant is set up on a page of its own: no headset browser draws one inside a session.
+    const ask = element('ask-ai') as HTMLAnchorElement
+    ask.href = agentsPageHref({ editor: `/viewer.html?world=${encodeURIComponent(world.shareSlug)}` })
+    ask.hidden = false
     this.mapPlane.setWorld(world)
     this.edits = resolveEdits(world, world.scans ?? [])
     for (const thing of world.things ?? []) {
@@ -580,6 +603,7 @@ class HeadsetWorldEditor {
       // A Thing whose every box a person hid or deleted has no marker.
       if (!edit.gone) this.addThingMarker(edit, world)
     }
+    await this.addUnmatched(world)
 
     const scans = world.scans ?? []
     this.setStatus(`Loading ${scans.length} scan${scans.length === 1 ? '' : 's'}…`)
@@ -592,7 +616,7 @@ class HeadsetWorldEditor {
     const failed = results.filter(result => result.status === 'rejected').length
     this.fitPreview()
 
-    const things = `${this.markers.size} thing${this.markers.size === 1 ? '' : 's'} in "${world.name}"`
+    const things = `${this.markers.size} thing${this.markers.size === 1 ? '' : 's'} here`
     // "No geometry" only where the server has none: a refused or broken load must not read as never built.
     const onlyMissing = results.every(result => result.status === 'fulfilled' || isMissingFile(errorMessage(result.reason)))
     const noGeometry = failed ? `; ${failed} scan${failed === 1 ? '' : 's'} ${onlyMissing ? 'without geometry' : 'not loaded'}` : ''
@@ -602,7 +626,7 @@ class HeadsetWorldEditor {
         : `${failed} scan${failed === 1 ? '' : 's'} could not be loaded.`
     }
     if (blocked) {
-      this.setStatus(`${things}${noGeometry}. ${blocked} This 2D view is read-only.`, 'error')
+      this.setStatus(`${things}${noGeometry}. ${blocked}`, 'error')
     } else {
       this.enterButton.disabled = false
       this.setStatus(`${things}${noGeometry}. Enter VR to edit.`)
@@ -613,13 +637,13 @@ class HeadsetWorldEditor {
   /** Why a headset session cannot start here, or null when it can. */
   private async vrBlocker(): Promise<string | null> {
     const xr = navigator.xr
-    if (!xr) return 'WebXR is not available in this browser. Open this page in a VR headset browser to edit.'
+    if (!xr) return 'To edit here, open this page in a headset’s browser.'
     try {
       if (await xr.isSessionSupported('immersive-vr')) return null
     } catch (error) {
       return `Checking for immersive VR failed (${errorMessage(error)}).`
     }
-    return 'This browser cannot start an immersive VR session. Open this page in a VR headset browser to edit.'
+    return 'To edit here, open this page in a headset’s browser.'
   }
 
   private async enterVr(): Promise<void> {
@@ -669,7 +693,7 @@ class HeadsetWorldEditor {
     this.view = this.selectedId ? 'item' : 'home'
     document.body.dataset['mode'] = 'preview'
     this.enterButton.disabled = false
-    this.setStatus('Left VR. Back to the read-only 2D view.')
+    this.setStatus('You left VR. Enter VR to edit.')
   }
 
   private frame(frame?: XRFrame): void {
@@ -691,7 +715,8 @@ class HeadsetWorldEditor {
     const pose = space ? frame.getViewerPose(space) : null
     if (!pose) return
     const { position: p, orientation: q } = pose.transform
-    this.card.follow({ position: { x: p.x, y: p.y, z: p.z }, rotation: { x: q.x, y: q.y, z: q.z, w: q.w } })
+    this.viewer = { position: { x: p.x, y: p.y, z: p.z }, rotation: { x: q.x, y: q.y, z: q.z, w: q.w } }
+    this.card.follow(this.viewer)
   }
 
   /** Each frame in VR: how far each ray reaches, what a select would press or pick, and the card. */
@@ -751,7 +776,7 @@ class HeadsetWorldEditor {
     if (this.view === 'move') {
       if (marker && marker.thingId !== this.selectedId) {
         this.select(marker.thingId)
-        this.view = 'move'
+        if (marker.matched) this.view = 'move'
       }
       this.holdSelected(hand, false)
       return
@@ -786,8 +811,23 @@ class HeadsetWorldEditor {
       this.undo()
       return
     }
+    if (action === 'things' || action === 'prev' || action === 'next') {
+      this.view = 'things'
+      this.listPage = action === 'things' ? 0 : thingsPage(this.listPage + (action === 'next' ? 1 : -1), this.markers.size)
+      this.setStatus(thingsRange(this.listPage, this.markers.size))
+      return
+    }
+    if (action.startsWith('thing:')) {
+      this.pickThing(action.slice('thing:'.length))
+      return
+    }
     const marker = this.selectedMarker()
-    if (!marker) return
+    if (!marker) {
+      // Back from the list, with nothing selected.
+      this.view = 'home'
+      this.setStatus(this.thingsHere())
+      return
+    }
     if (action === 'done') {
       this.select(null)
     } else if (action === 'back') {
@@ -806,6 +846,14 @@ class HeadsetWorldEditor {
       if (label === marker.label) this.setStatus(`${label} is already its name.`)
       else this.relabel(marker, label)
     }
+  }
+
+  /** One thing of the card's list: selected, and where it is said, since it may be out of sight. */
+  private pickThing(thingId: string): void {
+    const marker = this.markers.get(thingId)
+    if (!marker) return
+    this.select(thingId)
+    if (this.viewer) this.setStatus(`${marker.label}: ${whereFrom(this.viewer, marker.position)}.`)
   }
 
   /** The list of names for the selected marker. */
@@ -885,6 +933,10 @@ class HeadsetWorldEditor {
       return
     }
     if (this.grab?.moving) return
+    if (!marker.matched) {
+      this.setStatus(`Move ${marker.label} in the editor.`)
+      return
+    }
     const anchor = this.handPosition(hand, 'ray')
     this.grab = { hand, marker, via: 'grip', point: 'ray', start: { ...marker.position }, anchor, moving: true, tap: false, base: this.patches.revision() }
     document.body.dataset['drag'] = 'active'
@@ -901,6 +953,7 @@ class HeadsetWorldEditor {
       document.body.dataset['drag'] = 'held'
       return
     }
+    if (!grab.marker.matched) return
     if (!grab.moving) {
       if (!dragStarted(grab.anchor, now)) return
       grab.moving = true
@@ -960,7 +1013,7 @@ class HeadsetWorldEditor {
     if (!entry || this.pendingSaves > 0) return
     const { marker, change, fields } = entry
     // A cleared name (`label: null`) shows the Thing's own.
-    const name = 'label' in fields ? fields.label ?? this.edits.things.get(marker.thingId)?.thing.canonicalLabel ?? marker.label : marker.label
+    const name = 'label' in fields ? fields.label ?? marker.ownLabel : marker.label
     this.setStatus('Undoing…')
     this.send(
       { marker, change, undoing: entry },
@@ -1018,6 +1071,7 @@ class HeadsetWorldEditor {
       if (!unsaved.has('label') && label !== marker.label) this.paintLabel(marker, label)
       if (!unsaved.has('transform') && this.grab?.marker !== marker) this.placeMarker(marker, edit.position ?? thing.position)
     }
+    this.redrawUnmatched(world)
   }
 
   /**
@@ -1027,8 +1081,7 @@ class HeadsetWorldEditor {
    */
   private async post(slug: string, body: string): Promise<Response> {
     const sent = this.takeOutgoing(body)
-    const edit = sent && this.edits.things.get(sent.marker.thingId)
-    const before = sent && { label: edit?.tag.label, position: edit?.position ?? edit?.thing.position ?? sent.marker.position }
+    const before = sent && { label: this.editOf(sent.marker)?.tag.label, position: this.asSaved(sent.marker)?.position ?? sent.marker.position }
     const response = await fetch(addAccessToken(`/worlds/${encodeURIComponent(slug)}/patches`, this.token), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', [NO_QUEUE_HEADER]: '1' },
@@ -1061,6 +1114,7 @@ class HeadsetWorldEditor {
   }
 
   private patchBase(marker: Marker): Pick<ThingPatchBody, 'scope' | 'scanId' | 'targetId' | 'originTargetId'> {
+    if (!marker.matched) return { scope: 'object', scanId: marker.scanId, targetId: marker.thingId }
     return {
       scope: 'thing',
       scanId: marker.scanId,
@@ -1153,8 +1207,14 @@ class HeadsetWorldEditor {
     }
   }
 
+  /** What a person did to a marker's thing. */
+  private editOf(marker: Marker): ResolvedThing | ResolvedObject | undefined {
+    return marker.matched ? this.edits.things.get(marker.thingId) : this.edits.objects.get(objectKey(marker.scanId, marker.thingId))
+  }
+
   /** A marker's Thing as the world the server last answered with has it. */
   private asSaved(marker: Marker): { label: string; position: Vec3 } | null {
+    if (!marker.matched) return { label: this.editOf(marker)?.tag.label ?? marker.ownLabel, position: marker.position }
     const edit = this.edits.things.get(marker.thingId)
     return edit ? { label: edit.tag.label ?? edit.thing.canonicalLabel, position: edit.position ?? edit.thing.position } : null
   }
@@ -1180,11 +1240,14 @@ class HeadsetWorldEditor {
   private cardState(): EditorCardState {
     const marker = this.selectedMarker()
     return {
-      view: marker ? this.view : 'home',
+      view: marker || this.view === 'things' ? this.view : 'home',
       place: this.world?.name ?? 'Headset editor',
       things: this.markers.size,
+      list: this.view === 'things' ? thingsByName([...this.markers.values()].map(({ thingId, label }) => ({ id: thingId, label }))) : [],
+      page: this.listPage,
       loadNote: this.loadNote,
       label: marker?.label ?? null,
+      canMove: marker?.matched ?? false,
       group: marker ? TAG_MENU[this.menuGroup]!.name : null,
       choosingGroup: marker !== null && !this.menuOpen,
       status: this.status.text,
@@ -1222,10 +1285,41 @@ class HeadsetWorldEditor {
     }
   }
 
+  /**
+   * The things no Thing stands for, as Home and the Room page list them: matching has not run in most Places, and without
+   * these the page would say there is nothing in them.
+   */
+  private async addUnmatched(world: WorldProject): Promise<void> {
+    const rows = readInventory(await this.readJson(`/worlds/${encodeURIComponent(world.shareSlug)}/inventory`)) ?? []
+    const things = new Set((world.things ?? []).map((thing) => thing.thingId))
+    for (const { id, label, position, scanId } of rows) {
+      if (position && !things.has(id)) this.addMarker({ thingId: id, scanId, originTargetId: undefined, matched: false, ownLabel: label, position }, label)
+    }
+  }
+
+  /** After another editor's change: an unmatched thing hidden, or a Thing by now, loses its marker; a renamed one shows its name. */
+  private redrawUnmatched(world: WorldProject): void {
+    const claimed = new Set((world.thingObservations ?? []).map((seen) => objectKey(seen.scanId, seen.targetId)))
+    for (const marker of [...this.markers.values()].filter((each) => !each.matched)) {
+      const key = objectKey(marker.scanId, marker.thingId)
+      if (this.edits.objects.get(key)?.hidden || claimed.has(key)) this.removeMarker(marker)
+      else if (!this.patches.unsaved(marker.thingId).has('label')) this.syncMarker(marker)
+    }
+  }
+
   /** A Thing's marker, written against its latest sighting's scan. */
   private addThingMarker(edit: ResolvedThing, world: WorldProject): void {
     const observations = world.thingObservations ?? []
-    this.addMarker(edit, latestSighting(edit.sightings) ?? observations.find((observation) => observation.thingId === edit.thing.thingId))
+    const { thing } = edit
+    const seen = latestSighting(edit.sightings) ?? observations.find((observation) => observation.thingId === thing.thingId)
+    this.addMarker({
+      thingId: thing.thingId,
+      scanId: seen?.scanId ?? thing.lastSeenScanId,
+      originTargetId: seen?.targetId,
+      matched: true,
+      ownLabel: thing.canonicalLabel,
+      position: edit.position ?? thing.position,
+    }, edit.tag.label ?? thing.canonicalLabel)
   }
 
   private removeMarker(marker: Marker): void {
@@ -1241,14 +1335,13 @@ class HeadsetWorldEditor {
     if (this.selectedId === marker.thingId) this.select(null)
   }
 
-  private addMarker(edit: ResolvedThing, observation: ThingObservation | undefined): void {
-    const { thing } = edit
+  private addMarker(of: Pick<Marker, 'thingId' | 'scanId' | 'originTargetId' | 'matched' | 'ownLabel' | 'position'>, label: string): void {
     const group = new THREE.Group()
     const sphere = new THREE.Mesh(
       new THREE.SphereGeometry(MARKER_RADIUS_M, 20, 14),
       new THREE.MeshStandardMaterial({ color: IDLE_COLOR, emissive: IDLE_GLOW, roughness: 0.5 }),
     )
-    sphere.userData['thingId'] = thing.thingId
+    sphere.userData['thingId'] = of.thingId
     group.add(sphere)
 
     // Drawn at twice the on-screen size, so the text stays sharp when the sprite is seen up close in VR.
@@ -1260,26 +1353,22 @@ class HeadsetWorldEditor {
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTexture, transparent: true, depthWrite: false }))
     sprite.scale.set(0.5, 0.1875, 1)
     sprite.position.set(0, 0.17, 0)
-    sprite.userData['thingId'] = thing.thingId
+    sprite.userData['thingId'] = of.thingId
     group.add(sprite)
     this.markerRoot.add(group)
 
     const marker: Marker = {
-      thingId: thing.thingId,
-      scanId: observation?.scanId ?? thing.lastSeenScanId,
-      originTargetId: observation?.targetId,
-      label: '',
-      position: { x: 0, y: 0, z: 0 },
+      ...of,
+      label,
       group,
       sphere,
       sprite,
       canvas,
       labelTexture,
     }
-    this.markers.set(thing.thingId, marker)
+    this.markers.set(of.thingId, marker)
     this.pickables.push(sphere, sprite)
-    this.placeMarker(marker, edit.position ?? thing.position)
-    marker.label = edit.tag.label ?? thing.canonicalLabel
+    this.placeMarker(marker, of.position)
     this.paint(marker)
   }
 

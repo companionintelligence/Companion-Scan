@@ -33,6 +33,8 @@ test.beforeEach(async ({ page }) => {
 })
 
 const SLUG = 'panel-reach-fixture'
+/** An opaque colour as the browser writes it: rgb(r, g, b), or color(srgb r g b) for a color-mix(). One with an alpha has a slash or a fourth number. */
+const OPAQUE = /^(rgb\(\d+, \d+, \d+\)|color\(srgb [\d.]+ [\d.]+ [\d.]+\))$/
 const NOW = '2026-11-20T10:00:00.000Z'
 const NO_GEO = { lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null }
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
@@ -387,8 +389,6 @@ test.describe('editor side panels', () => {
   })
 })
 
-/** How browsers write a colour that lets nothing through. Newer ones keep color-mix() as color(srgb …). See-through ones have a fourth number. */
-const OPAQUE = /^(rgb\(\d+, \d+, \d+\)|color\(srgb [\d.]+ [\d.]+ [\d.]+\))$/
 /** The top bar's menus. Show is beside the tools, where nothing clips it. */
 const MENUS = ['place-menu', 'help-menu', 'account-menu']
 /** These two are behind More where the bar has no room for them. */

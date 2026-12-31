@@ -2,9 +2,8 @@
  * GeoMap — Leaflet-based map drawer for the 3D viewer.
  *
  * Shows a map panel (top-level overlay) with:
- *   - A basemap, only when the Scan server names a tile source (src/geo/tile-source.ts, drawn by
- *     src/geo/basemap-layer.ts). With none, which is the default, the pins sit on a blank canvas
- *     and the map says "No basemap configured"
+ *   - The Scan server's basemap (src/geo/tile-source.ts, drawn by src/geo/basemap-layer.ts): a street
+ *     map unless the server names another or turns it off. With none the pins sit on a blank canvas
  *   - A pin for every saved project with a known location
  *   - Clicking a pin switches the active project in the viewer
  *
@@ -64,6 +63,8 @@ export class GeoMap {
   private _onSelect: ProjectSelectCallback | null = null
   private _open = false
   private _basemap: BasemapHandle | null = null
+  /** In a page of its own (`embed`), with no drawer around it. */
+  private _embedded = false
 
   get isOpen(): boolean { return this._open }
 
@@ -74,6 +75,40 @@ export class GeoMap {
     if (this._container) return
     this._container = this._buildDrawer()
     parentEl.appendChild(this._container)
+  }
+
+  /**
+   * The map in a page that is already on screen, as Places has it (src/ui/fp/places.ts): open from the start, with no
+   * drawer, a named pin for each place and no popup, since the page says what a pressed pin is.
+   */
+  embed(parentEl: HTMLElement): void {
+    if (this._container) return
+    this._embedded = true
+    this._open = true
+    this._mapEl = document.createElement('div')
+    this._mapEl.className = 'viewer-geomap-map'
+    this._emptyEl = document.createElement('div')
+    this._emptyEl.className = 'viewer-geomap-empty is-hidden'
+    this._emptyEl.innerHTML = '<strong data-empty-message></strong>'
+    this._container = parentEl
+    parentEl.append(this._mapEl, this._emptyEl)
+  }
+
+  /** Marks one pin as the picked one, leaving the map where the reader moved it. */
+  markActive(projectId: string | null): void {
+    this._locations.forEach((loc, at) => {
+      (this._markers[at] as import('leaflet').Marker | undefined)?.getElement()
+        ?.querySelector('.geomap-pin')?.classList.toggle('geomap-pin-active', loc.projectId === projectId)
+    })
+  }
+
+  /** Takes an embedded map off its page. */
+  dispose(): void {
+    this._basemap?.dispose()
+    this._basemap = null
+    ;(this._map as import('leaflet').Map | null)?.remove()
+    this._map = null
+    this._open = false
   }
 
   toggle(): void {
@@ -134,6 +169,8 @@ export class GeoMap {
         this._setEmptyState(true, 'Map unavailable')
         return
       }
+      // The page the map is in can close while Leaflet loads.
+      if (!this._open && this._embedded) return
     }
 
     // `this._L` is only non-null when the import above resolved, so everything below
@@ -155,6 +192,7 @@ export class GeoMap {
         maxZoom: 19,
         zoomControl: true,
       })
+      if (this._embedded) (this._map as import('leaflet').Map).attributionControl.setPrefix(false)
       void this._startBasemap()
     }
 
@@ -167,21 +205,17 @@ export class GeoMap {
     const bounds: [number, number][] = []
 
     for (const loc of validLocs) {
-      const html = buildPinHtml(loc, loc.projectId === activeProjectId)
-
+      const active = loc.projectId === activeProjectId
       const icon = L.divIcon({
-        html,
+        html: this._embedded ? buildNamedPinHtml(loc, active) : buildPinHtml(loc, active),
         className: 'geomap-pin-wrapper',
-        iconSize: [36, 36],
-        iconAnchor: [18, 36],
-        popupAnchor: [0, -40],
+        ...(this._embedded ? { iconSize: [44, 44], iconAnchor: [22, 38] } : { iconSize: [36, 36], iconAnchor: [18, 36], popupAnchor: [0, -40] }),
       })
 
-      const popupContent = buildPopupHtml(loc)
-
-      const marker = L.marker([loc.lat!, loc.lng!], { icon })
-        .bindPopup(popupContent, { maxWidth: 240, className: 'geomap-popup' })
-        .addTo(this._map as import('leaflet').Map)
+      const marker = L.marker([loc.lat!, loc.lng!], { icon, ...(this._embedded ? { alt: loc.name } : {}) })
+      if (!this._embedded) marker.bindPopup(buildPopupHtml(loc), { maxWidth: 240, className: 'geomap-popup' })
+      marker.addTo(this._map as import('leaflet').Map)
+      if (this._embedded) marker.getElement()?.setAttribute('aria-label', loc.name)
 
       marker.on('click', () => {
         this._onSelect?.(loc.projectId)
@@ -293,6 +327,16 @@ export function buildPinHtml(loc: ProjectLocationEntry, active: boolean): string
   return `
     <div class="geomap-pin ${active ? 'geomap-pin-active' : ''} ${swatchClass(color)}">
       <span class="viewer-geomap-pin-label">${label}</span>
+    </div>
+  `
+}
+
+/** A Place's pin in Places: a dot with the whole name under it. */
+export function buildNamedPinHtml(loc: ProjectLocationEntry, active: boolean): string {
+  return `
+    <div class="geomap-pin is-named ${active ? 'geomap-pin-active' : ''}">
+      <span class="geomap-pin-dot"></span>
+      <span class="geomap-pin-name">${escHtml(loc.name)}</span>
     </div>
   `
 }

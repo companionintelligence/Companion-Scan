@@ -1,12 +1,13 @@
 /**
- * The top bar (the design's section 5). Home: the app's mark and Companion Scan on the left, Settings on the right.
+ * The top bar (the design's section 5). Home: the app's icon on the left, a button that opens Places, the view above every
+ * place (./places.ts), and Settings as a gear on the right. Places has the same bar, with its title beside the icon.
  * Every other page: a Back button that names the parent (< Home) and actions with words (Share, More). The page's
- * title is its heading under the bar, never in it. States: at rest, scrolled (a hairline under it), offline (an
+ * title is its heading under the bar. States: at rest, scrolled (a hairline under it), offline (an
  * Offline pill on the right).
  */
 import type { LucideName } from '../icons.ts'
 import { h, iconEl } from './dom.ts'
-import { fpMark } from './mark.ts'
+import { fpAppIcon } from './mark.ts'
 import { fpPill } from './pill.ts'
 
 export interface BarAction {
@@ -15,18 +16,25 @@ export interface BarAction {
   onClick: () => void
   /** A menu opens from it (More). */
   menu?: boolean
+  /** The icon alone. The label is its name for a screen reader, for voice and under a mouse. */
+  iconOnly?: boolean
 }
 
 export type TopBarOptions =
-  | { kind: 'home', actions?: readonly BarAction[] }
+  | { kind: 'home', brand?: { label: string, onClick: () => void }, title?: HTMLElement, actions?: readonly BarAction[] }
   | { kind: 'page', back: { label: string, onBack: () => void }, actions?: readonly BarAction[] }
 
-/** An icon and a word in Text colour, 48 px tall. */
+/** An icon and a word in Text colour, 48 px tall; or the icon alone, 48 px square. */
 export function fpBarButton(doc: Document, action: BarAction, back = false): HTMLButtonElement {
   const button = h(doc, 'button', back ? 'fp-bar-btn is-back' : 'fp-bar-btn', { type: 'button' }, [
     iconEl(doc, action.icon),
-    action.label,
+    ...(action.iconOnly ? [] : [action.label]),
   ])
+  if (action.iconOnly) {
+    button.classList.add('is-icon')
+    button.setAttribute('aria-label', action.label)
+    button.title = action.label
+  }
   if (action.menu) button.setAttribute('aria-haspopup', 'menu')
   button.addEventListener('click', () => action.onClick())
   return button
@@ -35,7 +43,15 @@ export function fpBarButton(doc: Document, action: BarAction, back = false): HTM
 export function fpTopBar(doc: Document, options: TopBarOptions): HTMLElement {
   const bar = h(doc, 'header', options.kind === 'home' ? 'fp-topbar' : 'fp-topbar is-page')
   if (options.kind === 'home') {
-    bar.append(h(doc, 'div', 'fp-brand', {}, [fpMark(doc, 24), 'Companion Scan']))
+    const { brand, title } = options
+    if (brand) {
+      const button = h(doc, 'button', 'fp-brand', { type: 'button', 'aria-label': `Companion Scan, ${brand.label}` }, [fpAppIcon(doc, 36)])
+      button.addEventListener('click', () => brand.onClick())
+      bar.append(button)
+    } else {
+      bar.append(h(doc, 'div', 'fp-brand', {}, [fpAppIcon(doc, 36, 'Companion Scan')]))
+    }
+    if (title) bar.append(title)
   } else {
     const { label, onBack } = options.back
     bar.append(fpBarButton(doc, { icon: 'chevron-left', label, onClick: onBack }, true))

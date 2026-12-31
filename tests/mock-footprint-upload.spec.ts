@@ -11,6 +11,7 @@ import { test, expect, type FileChooser, type Page, type Route } from '@playwrig
 import { ROOM_COPY } from '../src/ui/fp/room-copy'
 import { PLACE_ACCESS_ENDED } from '../src/shared/place-access'
 import { FILM_COPY, UPLOAD_COPY, UPLOAD_KIND_COPY } from '../src/ui/fp/upload-copy'
+import { pressWay } from './support/home'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -119,7 +120,7 @@ async function openWay(page: Page, way: 'video' | 'photos'): Promise<void> {
   await page.goto('/?mock=xr8&project=home')
   await expect(page.locator('#home-place-meta')).toBeVisible({ timeout: 30_000 })
   await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
-  await page.locator(`#home-way-${way}`).click()
+  await pressWay(page, way)
   await expect(page.locator('#upload')).toBeVisible()
 }
 
@@ -360,7 +361,7 @@ test.describe('Video and Photos', () => {
     await page.addInitScript(() => Object.defineProperty(window, 'isSecureContext', { value: false }))
     const state = await scanServer(page)
     await page.goto('/?mock=xr8')
-    await page.locator('#home-way-video').click({ timeout: 30_000 })
+    await pressWay(page, 'video')
     await expect(page.locator('#upload')).toBeVisible()
     await choose(page, VIDEO)
     await nameRoom(page, 'Living room')
@@ -368,7 +369,7 @@ test.describe('Video and Photos', () => {
     await expect(page.locator('#upload')).toHaveCount(0)
     await expect(page.getByText(/^Building the room's shape on \S+\.$/)).toBeVisible()
     expect([field(state.bodies[0]!.text, 'name'), field(state.bodies[0]!.text, 'projectId'), field(state.bodies[0]!.text, 'areaId')]).toEqual(['Living room', null, null])
-    await page.locator('#home-way-tripod').click()
+    await pressWay(page, 'tripod')
     await expect(page.locator('#tripod')).toBeVisible()
     await expect(page.locator('#tripod-start')).toBeVisible()
     expect(errors).toEqual([])
