@@ -14,7 +14,7 @@
  * identity rotation and the translation that puts its centre where the truth says.
  */
 import { assertEquals } from './assert.ts'
-import { relative } from 'node:path'
+import { relative, sep } from 'node:path'
 
 import { parseImagesBin, rotationToQuat } from '../../../server/colmap/colmap_model.ts'
 import type { ColmapSpawn } from '../../../server/colmap/colmap_reference.ts'
@@ -277,7 +277,7 @@ export function fakeColmap(options: FakeColmapOptions): FakeColmap {
       const stored: string[] = []
       for (const name of listed) {
         try {
-          stored.push(relative(root, await fs.realpath(`${root}/${name}`)))
+          stored.push(relative(root, await fs.realpath(`${root}/${name}`)).split(sep).join('/'))
         } catch { /* a file that is not there is not read, as COLMAP skips it */ }
       }
       // The database is a file COLMAP writes into: made if absent, kept and added to if it is a copy of the reference's.

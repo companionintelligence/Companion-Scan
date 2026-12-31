@@ -89,7 +89,7 @@ test('runPanopticScan: the worker is given the sampled frames by name, first to 
     let seenArgs: string[] = []
     await runPanopticScan({
       sessionDir: dir,
-      python: '/bin/sh',
+      python: process.execPath, // exists and is executable; the seam runs instead
       panopticDir,
       maxFrames: 8,
       _spawn: (_bin, args) => {
@@ -122,7 +122,7 @@ test('runPanopticScan: a session within the cap is passed to the worker whole, i
     let seenArgs: string[] = []
     await runPanopticScan({
       sessionDir: dir,
-      python: '/bin/sh',
+      python: process.execPath, // exists and is executable; the seam runs instead
       panopticDir,
       maxFrames: 64,
       _spawn: (_bin, args) => {

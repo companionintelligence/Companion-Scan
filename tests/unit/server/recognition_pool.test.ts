@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { InferenceBusyError, InvalidDetectionReply, type RawDetection, type InferRequest } from '../../../server/inference.ts'
 import { RecognitionPool, burstEngine, burstImage, recognitionSlots } from '../../../server/recognition_pool.ts'
+import { noFileLinks } from '../../support/links.ts'
 import { letOthersRead, makePrivate } from './private_files.ts'
 import { startServer } from './server_core_harness.ts'
 import { readFile } from 'node:fs/promises'
@@ -158,7 +159,7 @@ test('extra Hub accepts only its own private credentials, exact model and HTTPS 
   assert.equal(custom.numPredict, 4096)
 })
 
-test('extra Hub key is not read through a link, however private the file it leads to', async (t) => {
+test('extra Hub key is not read through a link, however private the file it leads to', { skip: noFileLinks }, async (t) => {
   const file = await keyFile(t)
   await symlink(file, file + '-link')
   const settings = { SCAN_BURST_KEY_FILE: file + '-link', SCAN_BURST_HUB_URL: 'https://node.invalid/api/inference/pool', SCAN_BURST_MODEL: 'gemma4:e4b' }

@@ -13,6 +13,7 @@
  * whole suite means the same thing on a Windows laptop as in Linux CI — the
  * same reason exec_probe.ts takes an ExecPlatform at all.
  */
+import { findPython } from '../../../scripts/lib/programs.mjs'
 import { assert } from './assert.ts'
 import { assertEquals } from './assert.ts'
 import { assertStringIncludes } from './assert.ts'
@@ -445,15 +446,16 @@ test('parseTorchProbe: warnings printed before the payload do not break it', () 
   assertEquals(t.version, '2.13.0')
 })
 
-test('torch: the probe source is what actually runs, and it runs', async () => {
+test('torch: the probe source is what actually runs, and it runs', async (t) => {
   // Guards the one-liner against a syntax error, using the host's own python
-  // if there is one. Skips rather than fails where python3 is absent — a box
+  // if there is one. Skips rather than fails where Python 3 is absent — a box
   // without python is a legitimate host for the rest of this report.
-  const out = await runCapture('python3', ['-c', TORCH_PROBE_SOURCE], 30_000)
-  if (out === null) return
+  const python = findPython()
+  if (!python) return t.skip('this machine has no Python 3')
+  const out = await runCapture(python[0]!, [...python.slice(1), '-c', TORCH_PROBE_SOURCE], 30_000)
+  assert(out, 'the probe started')
   assertEquals(out.code, 0, `probe source failed: ${out.stderr}`)
-  const t = parseTorchProbe(out.stdout)
-  assert(t.python, 'the probe must always report an interpreter version')
+  assert(parseTorchProbe(out.stdout).python, 'the probe must always report an interpreter version')
 })
 
 // ── Pipeline rollup ──────────────────────────────────────────────────────────

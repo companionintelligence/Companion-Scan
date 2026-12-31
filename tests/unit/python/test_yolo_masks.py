@@ -18,6 +18,7 @@ except ModuleNotFoundError:
     np = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from file_links import link_or_skip
 from grounded_sam2_worker import encode_instance
 import yolo_masks as yolo
 
@@ -321,7 +322,7 @@ class Staging(unittest.TestCase):
         self.stage()
         graph = self.slot / "model.onnx"
         graph.unlink()
-        graph.symlink_to(self.graph)
+        link_or_skip(self, graph, self.graph)
         with self.assertRaisesRegex(ValueError, "regular"):
             self.load()
 

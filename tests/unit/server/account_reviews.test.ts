@@ -7,6 +7,7 @@ import { test, type TestContext } from 'node:test'
 import { loadAccountReviews, parseAccountReviews } from '../../../server/agent_mcp/account_reviews.ts'
 import { createAccountSource } from '../../../server/agent_mcp/account_source.ts'
 import { accountTools } from '../../../server/agent_mcp/account_tools.ts'
+import { noFileLinks } from '../../support/links.ts'
 import { letOthersRead, makePrivate } from './private_files.ts'
 
 const owner = { sub: 'private-test-owner', email: 'private@example.org' }
@@ -146,7 +147,7 @@ test('the review registry must be an owner-only regular file outside both data r
   reject(join(root, 'missing.json'))
 })
 
-test('the review registry is not read through a link to it', async (t) => {
+test('the review registry is not read through a link to it', { skip: noFileLinks }, async (t) => {
   const { root, reject, file } = await registryFolders(t)
   await symlink(file, join(root, 'linked.json'))
   reject(join(root, 'linked.json'))

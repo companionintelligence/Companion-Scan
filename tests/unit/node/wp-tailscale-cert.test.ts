@@ -472,6 +472,7 @@ async function preflight({ place: setUp, clockAt, thisMachine, vitePort }: {
     env: {
       PATH: bin,
       HOME: home,
+      USERPROFILE: home, // where Windows keeps it
       TAILSCALE_HOSTNAME: '127.0.0.1',
       VITE_PORT: String(vitePort ?? await closedPort()),
       PORT: String(await closedPort()),
@@ -587,12 +588,13 @@ function checkCert({ place: setUp, env = { TAILSCALE_HOSTNAME: '127.0.0.1' } }: 
   env?: Record<string, string>
 } = {}) {
   const cwd = folder('check-cwd')
+  const home = folder('check-home')
   setUp?.(cwd)
   const run = spawnSync(process.execPath, [join(ROOT, 'scripts/check-cert.mjs')], {
     cwd,
     encoding: 'utf8',
     timeout: 30_000,
-    env: { PATH: folder('check-path'), HOME: folder('check-home'), ...env },
+    env: { PATH: folder('check-path'), HOME: home, USERPROFILE: home, ...env },
   })
   return { status: run.status, out: `${run.stdout}${run.stderr}`, cwd }
 }
@@ -674,11 +676,12 @@ async function repoConfigFor({ home, cwd, host = '127.0.0.1', clockAt, said }: {
   clockAt?: number
   said?: string[]
 }): Promise<InlineConfig> {
-  const saved = { HOME: process.env.HOME, TAILSCALE_HOSTNAME: process.env.TAILSCALE_HOSTNAME }
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, TAILSCALE_HOSTNAME: process.env.TAILSCALE_HOSTNAME }
   const before = process.cwd()
   const { now } = Date
   const { log, warn } = console
   process.env.HOME = home
+  process.env.USERPROFILE = home // Windows
   process.env.TAILSCALE_HOSTNAME = host
   process.chdir(cwd)
   if (clockAt !== undefined) {
@@ -711,7 +714,7 @@ async function repoConfigFor({ home, cwd, host = '127.0.0.1', clockAt, said }: {
  */
 function homeWith(pair: Pair): { home: string; cwd: string; base: string } {
   const home = folder('home')
-  return { home, cwd: folder('cwd'), base: place(join(home, 'Library/Containers/io.tailscale.ipn.macos/Data/127.0.0.1'), pair) }
+  return { home, cwd: folder('cwd'), base: place(`${home}/Library/Containers/io.tailscale.ipn.macos/Data/127.0.0.1`, pair) }
 }
 
 /**

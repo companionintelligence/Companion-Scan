@@ -166,7 +166,7 @@ test('a session.json that cannot be written: known-distances answers 503', SKIP_
 test('a session folder that is a link to nothing, as to a disk that is away: 503, not gone', async (t) => {
   const server = await startServer()
   try {
-    await fs.symlink(`${server.root}/a-disk-that-is-away`, `${server.sessionsDir}/${NEVER_MADE}`)
+    await fs.symlink(`${server.root}/a-disk-that-is-away`, `${server.sessionsDir}/${NEVER_MADE}`, 'junction')
     await onEach(t, ROUTES, async (route) => assertKept(await route.call(server, NEVER_MADE), route.name))
   } finally {
     await server.stop()

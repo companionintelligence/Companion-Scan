@@ -61,7 +61,9 @@ async function seededScanId(server: RunningServer): Promise<string> {
   return scanId
 }
 
-test('panoptic-scan: a model named in the request is not the one the worker is given', async () => {
+test('panoptic-scan: a model named in the request is not the one the worker is given', {
+  skip: process.platform === 'win32' && 'the stand-in Python is a sh script',
+}, async () => {
   // The venv and the worker checkout, outside the server's data folders as an install has them.
   const tools = await makeTempDir({ prefix: 'panoptic-tools-' })
   const argvFile = `${tools}/worker-argv.txt`

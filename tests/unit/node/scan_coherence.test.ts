@@ -23,6 +23,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { normalize } from 'node:path'
 import { Accessor, Document, Primitive } from '@gltf-transform/core'
 
 import {
@@ -323,6 +324,11 @@ function sidecar(key: string, json: Record<string, unknown>, baseDir = '/scans')
   return { [key]: { path: `${baseDir}/${key}.json`, json, baseDir } }
 }
 
+/** What the auditor found on disk, under the paths as it joins them: with this system's separators. */
+function filesAt(files: Record<string, { exists: boolean; bytes: number }>) {
+  return Object.fromEntries(Object.entries(files).map(([path, state]) => [normalize(path), state]))
+}
+
 test('a healthy set of manifests reports nothing', () => {
   const found = coherenceFindings(ctx({
     sidecars: {
@@ -335,11 +341,11 @@ test('a healthy set of manifests reports nothing', () => {
       ...sidecar('splat-align', { status: 'ok', sessionId: 'sess-a', scale: 1.4, residualM: 0.02 }),
       ...sidecar('splat-finish', { status: 'ok', sessionId: 'sess-a', gaussianCount: 253021, sogPath: 'scan-a.sog' }),
     },
-    files: {
+    files: filesAt({
       '/scans/sessions/sess-a/colmap.poses.json': { exists: true, bytes: 24486 },
       '/scans/scan-a.splat.ply': { exists: true, bytes: 38460283 },
       '/scans/scan-a.sog': { exists: true, bytes: 4856555 },
-    },
+    }),
   }))
   assert.deepEqual(found, [], messages(found))
 })
@@ -356,7 +362,7 @@ test('a stage that reports ok and did not write its output is an error', () => {
 test('a zero-byte output is as false as a missing one', () => {
   const found = coherenceFindings(ctx({
     sidecars: sidecar('splat-finish', { status: 'ok', gaussianCount: 10, sogPath: 'scan-a.sog' }),
-    files: { '/scans/scan-a.sog': { exists: true, bytes: 0 } },
+    files: filesAt({ '/scans/scan-a.sog': { exists: true, bytes: 0 } }),
   }))
   assert.equal(errors(found).length, 1)
   assert.match(messages(found), /zero bytes/)

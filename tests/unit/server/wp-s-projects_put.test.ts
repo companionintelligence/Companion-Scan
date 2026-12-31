@@ -16,6 +16,7 @@ import { assert, assertEquals, assertRejects } from './assert.ts'
 import { adoptedFrameError, placeFromBody, readRegistry, saveRegistry } from '../../../server/wp-a-projects.ts'
 import type { Project, ProjectSpatialFrame } from '../../../src/world/types.ts'
 import * as fs from 'node:fs/promises'
+import { normalize } from 'node:path'
 import { isADirectory, isNotFound, makeTempDir } from '../../../server/fs_util.ts'
 import { test } from 'node:test'
 
@@ -75,9 +76,13 @@ async function exists(path: string): Promise<boolean> {
 /**
  * A registry name long enough that the temp file's name (the registry name, a UUID and `.tmp`) is past
  * the 255-byte limit on one file name. The registry and its `.bak` still fit. Creating the temp file
- * then fails with "File name too long", for root too, so the write itself is what fails.
+ * then fails with "File name too long", for root too, so the write itself is what fails. Windows says ENOENT.
  */
 const LONG_NAME = `${'p'.repeat(230)}.json`
+const NO_TEMP_FILE = process.platform === 'win32' ? /^ENOENT: .* open '.*\.tmp'$/ : /too long/i
+
+/** Whether a copy failed because its target is a folder: EISDIR, for which Windows says EPERM. */
+const folderInTheWay = (error: unknown) => isADirectory(error) || (process.platform === 'win32' && (error as { code?: string }).code === 'EPERM')
 
 test('a save whose temp file cannot be written leaves the registry and its .bak as they were', async () => {
   const { dir } = await tempRegistry()
@@ -89,7 +94,7 @@ test('a save whose temp file cannot be written leaves the registry and its .bak 
     const before = await fs.readFile(file, 'utf8')
     const bakBefore = await fs.readFile(`${file}.bak`, 'utf8')
     const err = await saveRegistry(file, [place('proj-2')]).then(() => null, (e: unknown) => e)
-    assert(err instanceof Error && /too long/i.test(err.message), 'the save fails while writing its temp file')
+    assert(err instanceof Error && NO_TEMP_FILE.test(err.message), 'the save fails while writing its temp file')
     assertEquals(await fs.readFile(file, 'utf8'), before, 'the registry is unchanged')
     assertEquals(await fs.readFile(`${file}.bak`, 'utf8'), bakBefore, 'the .bak is unchanged')
     assertEquals(await namesIn(dir), [LONG_NAME, `${LONG_NAME}.bak`].sort(), 'no temp file is left behind')
@@ -106,8 +111,8 @@ test('a save that fails after its temp file is written removes that file and lea
     await fs.mkdir(`${file}.bak`)
     const before = await fs.readFile(file, 'utf8')
     // The failure is the .bak copy: it is an EISDIR error, and its message names the .bak path.
-    const failure = await assertRejects(() => saveRegistry(file, [place('proj-2')]), Error, file + '.bak')
-    assert(isADirectory(failure), `an EISDIR error, not ${(failure as { code?: string }).code}`)
+    const failure = await assertRejects(() => saveRegistry(file, [place('proj-2')]), Error, normalize(file + '.bak'))
+    assert(folderInTheWay(failure), `an EISDIR error, not ${(failure as { code?: string }).code}`)
     assertEquals(await fs.readFile(file, 'utf8'), before, 'the registry is unchanged')
     assertEquals(await namesIn(dir), ['projects.json', 'projects.json.bak'], 'the temp file is removed')
   } finally {
@@ -135,8 +140,8 @@ test('a corrupt registry is not replaced when its copy cannot be made, and the n
     // A directory where the copy goes makes the copy fail after the temp file is written and before the rename.
     await fs.mkdir(`${file}.corrupt-1`)
     // The failure is the corrupt copy-aside: it is an EISDIR error, and its message names the .corrupt-1 path.
-    const failure = await assertRejects(() => saveRegistry(file, [place('proj-1')], 1), Error, file + '.corrupt-1')
-    assert(isADirectory(failure), `an EISDIR error, not ${(failure as { code?: string }).code}`)
+    const failure = await assertRejects(() => saveRegistry(file, [place('proj-1')], 1), Error, normalize(file + '.corrupt-1'))
+    assert(folderInTheWay(failure), `an EISDIR error, not ${(failure as { code?: string }).code}`)
     assertEquals(await fs.readFile(file, 'utf8'), 'garbage{ not json', 'the registry is unchanged')
     assertEquals(await saveRegistry(file, [place('proj-2')], 2), `${file}.corrupt-2`)
     assertEquals(await fs.readFile(`${file}.corrupt-2`, 'utf8'), 'garbage{ not json')

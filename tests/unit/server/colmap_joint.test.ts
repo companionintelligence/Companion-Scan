@@ -48,6 +48,7 @@ import {
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 import { makeTempDir, readBytes } from '../../../server/fs_util.ts'
+import { noFileLinks } from '../../support/links.ts'
 import { colmap411Help, helpListing, helpReader } from './colmap_help_fixtures.ts'
 
 type Spawn = NonNullable<Parameters<typeof runColmapJointPoses>[0]['_spawn']>
@@ -1230,7 +1231,7 @@ test('a re-run does not inherit the poses or the models of the run before it', a
 
 // ─── Where the work goes ─────────────────────────────────────────────────────
 
-test('locationOf says where a path really is: absolute, normalised, links resolved, the part not yet made kept as written', async () => {
+test('locationOf says where a path really is: absolute, normalised, links resolved, the part not yet made kept as written', { skip: noFileLinks }, async () => {
   const dir = await makeTempDir()
   try {
     const real = await fs.realpath(dir)

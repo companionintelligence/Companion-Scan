@@ -163,7 +163,7 @@ test('an invalidation that cannot allocate a temporary file removes the stale sn
   const original = { filename: '1_room.glb', size: glb.length, job: 'job-one' }
   await (await index.claim(keep, async () => true)).stored(original)
   await (await index.claim(withdraw, async () => true)).stored({ ...original, replaced: true, replacementId: 'edit' }, 1)
-  const file = join(dir, '.upload-replays')
+  const file = dir + '/.upload-replays' // as the server puts it together, so that the stand-in below knows its writes
   assert.equal(JSON.parse(await readFile(file, 'utf8')).length, 2)
   const write = fs.writeFile
   t.mock.method(fs, 'writeFile', async (...args: Parameters<typeof write>) => {

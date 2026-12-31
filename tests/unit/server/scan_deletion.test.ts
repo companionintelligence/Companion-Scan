@@ -474,7 +474,7 @@ test('a session that cannot be removed is a 500, and no file of the scan has gon
     // A session folder that is a link is refused, not followed.
     await fs.rm(`${tree.sessions}/${S1}`, { recursive: true })
     await fs.mkdir(`${tree.root}/elsewhere`)
-    await fs.symlink(`${tree.root}/elsewhere`, `${tree.sessions}/${S1}`)
+    await fs.symlink(`${tree.root}/elsewhere`, `${tree.sessions}/${S1}`, 'junction')
     await fs.writeFile(`${tree.scans}/${MINE.replace(/\.glb$/, '.json')}`, JSON.stringify({ sessionId: S1 }))
     const calls: Calls = { order: [], worldsSawGlb: null, worldsHeld: 1 }
     const reply = await deleteScan(MINE, fakeDeps(tree, calls))

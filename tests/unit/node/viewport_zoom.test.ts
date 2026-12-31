@@ -36,6 +36,7 @@ import {
   viewportProblems,
   zoomProblemsIn,
 } from '../../../scripts/check-viewport-zoom.mjs'
+import { noFileLinks } from '../../support/links.ts'
 
 const ROOT = resolve(import.meta.dirname, '../../..')
 const SCRIPT = join(ROOT, 'scripts/check-viewport-zoom.mjs')
@@ -593,9 +594,9 @@ test('the command does not walk through a symlink into a directory, so a worktre
     },
     (dir) => {
       const app = join(dir, 'app')
-      symlinkSync(join(dir, 'deps'), join(app, 'node_modules'))
-      symlinkSync(join(dir, 'deps'), join(app, 'linked-docs'))
-      symlinkSync(join(dir, 'does-not-exist'), join(app, 'dangling'))
+      symlinkSync(join(dir, 'deps'), join(app, 'node_modules'), 'junction')
+      symlinkSync(join(dir, 'deps'), join(app, 'linked-docs'), 'junction')
+      symlinkSync(join(dir, 'does-not-exist'), join(app, 'dangling'), 'junction')
       assert.deepEqual(zoomProblemsIn(app), [])
       const result = cli(app)
       assert.equal(result.status, 0, result.stderr)
@@ -605,7 +606,7 @@ test('the command does not walk through a symlink into a directory, so a worktre
   )
 })
 
-test('the command still reads a symlink to a file', () => {
+test('the command still reads a symlink to a file', { skip: noFileLinks }, () => {
   inTempDir({ 'real/locked.html': `<!doctype html><head>${meta('user-scalable=no')}</head>`, 'app/.keep': '' }, (dir) => {
     symlinkSync(join(dir, 'real/locked.html'), join(dir, 'app/page.html'))
     const result = cli(join(dir, 'app'))

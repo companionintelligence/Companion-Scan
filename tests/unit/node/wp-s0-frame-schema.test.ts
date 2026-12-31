@@ -14,7 +14,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   FRAME_PHOTO_ROLES,
@@ -32,6 +32,7 @@ import {
   validateSpatialFrame,
 } from '../../../src/world/spatial-frame.ts'
 import type { ProjectSpatialFrame } from '../../../src/world/types.ts'
+import { repoPath } from '../../support/repo-path.ts'
 
 const PLACE = 'proj-1700000000000'
 /** A UUID, what `crypto.randomUUID()` gives. */
@@ -508,14 +509,14 @@ for (const entry of ['src/world/types.ts', 'src/world/spatial-frame.ts', 'src/wo
     const { files, cyclic } = closure(join(ROOT, entry))
     assert.equal(cyclic, false, `a cycle runs through ${entry}'s imports, type-only edges included`)
     for (const file of files) {
-      assert.ok(HOMES.some((home) => file.startsWith(`${home}/`)), `${file} is not in src/world or src/shared (ADR 0002)`)
+      assert.ok(HOMES.some((home) => file.startsWith(home + sep)), `${file} is not in src/world or src/shared (ADR 0002)`)
       assert.equal(RUNTIME_SPECIFIC.test(code(file)), false, `${file} refers to Node or the DOM`)
     }
   })
 }
 
 test('the hub imports the expected shared modules, and the calibration and guidance leaves import nothing', () => {
-  const hub = importsOf(join(ROOT, 'src/world/types.ts')).map((file) => file.slice(ROOT.length + 1)).sort()
+  const hub = importsOf(join(ROOT, 'src/world/types.ts')).map(repoPath).sort()
   assert.deepEqual(hub, ['src/shared/capture-guidance.ts', 'src/world/calibration-evidence.ts', 'src/world/manifests.ts', 'src/world/scale-mode.ts'])
   assert.deepEqual(importsOf(join(ROOT, 'src/world/calibration-evidence.ts')), [])
   assert.deepEqual(importsOf(join(ROOT, 'src/shared/capture-guidance.ts')), [])

@@ -184,6 +184,9 @@ test('a help that lists nothing, or cannot be read, is no answer, and the stage 
 
 // ─── Once per binary ─────────────────────────────────────────────────────────
 
+/** For the tests that run a stand-in COLMAP. */
+const needsSh = { skip: process.platform === 'win32' && 'the stand-in COLMAP is a sh script' }
+
 /** An executable that prints `help` for every `<command> -h` and counts its runs in `count`. */
 async function helpScript(dir: string, name: string, helpDir: string): Promise<string> {
   const path = `${dir}/${name}`
@@ -195,7 +198,7 @@ async function helpScript(dir: string, name: string, helpDir: string): Promise<s
   return path
 }
 
-test('a binary\'s help is read once, and again when the binary changes', async () => {
+test('a binary\'s help is read once, and again when the binary changes', needsSh, async () => {
   forgetColmapOptions()
   const dir = await makeTempDir({ prefix: 'colmap-options-' })
   try {
@@ -222,7 +225,7 @@ test('a binary\'s help is read once, and again when the binary changes', async (
   }
 })
 
-test('GET /capabilities with versions off judges the COLMAP stages on the help already read for the binary, until it changes', async () => {
+test('GET /capabilities with versions off judges the COLMAP stages on the help already read for the binary, until it changes', needsSh, async () => {
   // The cheap mode (`?versions=0`) runs nothing, so it reads no help: docs/operations/PLATFORM_SUPPORT.md says what that
   // costs. Here with a real file, because the kept answer is keyed on the file's size and time.
   forgetColmapOptions()
@@ -262,7 +265,7 @@ test('GET /capabilities with versions off judges the COLMAP stages on the help a
   }
 })
 
-test('an answer whose help could not be read is not kept: the next run asks again', async () => {
+test('an answer whose help could not be read is not kept: the next run asks again', needsSh, async () => {
   forgetColmapOptions()
   const dir = await makeTempDir({ prefix: 'colmap-options-' })
   try {

@@ -14,8 +14,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { repoPath } from '../../support/repo-path.ts'
 import {
   type ConsentStorage,
   KeyframeConsent,
@@ -614,7 +615,7 @@ test('source shape: no part of the app but the consent modules and the panel row
   ])
   const importers = tsFiles('src')
     .filter((file) => /from '[^']*keyframe-consent(-controller|-ui)?(\.ts)?'/.test(readFileSync(join(ROOT, file), 'utf8')))
-    .map((file) => relative(ROOT, join(ROOT, file)))
+    .map(repoPath)
     .sort()
   // The first run asks the question on Your first room (docs/factory/29-footprint-redesign/0003). It reads whether this
   // server has a yes only to leave the question out, records the answer through the scanner's consent and starts the

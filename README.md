@@ -1075,7 +1075,7 @@ The repo defines over 140 npm scripts (`package.json`). The most common:
 |--------|-------------|
 | `npm start` | Start both the API server and Vite together |
 | `npm run dev` | Vite only |
-| `npm run server` | The API server only (`node --watch server/main.ts`, reading `.env` when there is one) |
+| `npm run server` | The API server only, reading `.env` when there is one. It starts again when one of its files changes (`scripts/node-watch.mjs`: `node --watch`, and on Windows a watch that ignores files that were only read) |
 | `npm run build` | TypeScript check + Vite production build |
 | `npm test` | Playwright tests (webkit-desktop) |
 | `npm run test:mobile` | Playwright tests (webkit iPhone 15 emulation) |

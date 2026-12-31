@@ -185,7 +185,10 @@ test('stop posts /api/grid-stop and prints the backend\'s answer', async () => {
   }
 })
 
-test('Ctrl-C during a run stops it on the backend and waits for it to end, so the manifest is complete', { timeout: 20000 }, async () => {
+test('Ctrl-C during a run stops it on the backend and waits for it to end, so the manifest is complete', {
+  timeout: 20000,
+  skip: process.platform === 'win32' && 'Windows cannot send another program SIGINT: kill() ends it at once',
+}, async () => {
   const backend = await fakeBackend({ holdUntilStop: true })
   const out = path.join(tmp, 'interrupted')
   try {

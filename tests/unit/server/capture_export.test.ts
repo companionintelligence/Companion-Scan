@@ -86,12 +86,15 @@ test('missing calibration, inconsistent JPEGs, duplicate times, bad poses and es
   await assert.rejects(captureArchive(dir), /Duplicate timestamp/)
 })
 
-test('symlinked images and oversized files fail before image processing', async t => {
+test('symlinked images fail before image processing', { skip: process.platform === 'win32' && 'not supported on Windows' }, async t => {
+  const dir = await session(t, [frame(0)], 0)
+  await symlink(join(dir, 'keyframes.jsonl'), join(dir, 'kf-00000.jpg'))
+  await assert.rejects(captureArchive(dir), /inaccessible/)
+})
+
+test('oversized files fail before image processing', async t => {
   const dir = await session(t, [frame(0)], 0)
   const target = join(dir, 'kf-00000.jpg')
-  await symlink(join(dir, 'keyframes.jsonl'), target)
-  await assert.rejects(captureArchive(dir), /inaccessible/)
-  await rm(target)
   await writeFile(target, '')
   await truncate(target, 17 * 1024 ** 2)
   await assert.rejects(captureArchive(dir), { status: 413 })

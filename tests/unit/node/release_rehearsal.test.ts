@@ -69,7 +69,7 @@ test('the actual Play module must match the release, permission boundary and pac
     '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/><uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>' +
     '<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>' +
     '<uses-permission android:name="com.companionintelligence.scan.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"/><application/></manifest>'
-  const run = (input: string) => spawnSync('python3', ['scripts/release/play-manifest.py', '-', '0.2.5', '35'], { input, encoding: 'utf8' })
+  const run = (input: string) => spawnSync(process.execPath, ['scripts/python.mjs', 'scripts/release/play-manifest.py', '-', '0.2.5', '35'], { input, encoding: 'utf8' })
   const valid = run(base)
   assert.equal(valid.status, 0, valid.stderr)
   for (const invalid of [

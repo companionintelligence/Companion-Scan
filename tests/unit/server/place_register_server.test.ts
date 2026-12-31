@@ -667,7 +667,9 @@ test('place-register on the real server: with the switch on and no COLMAP, the p
   }
 })
 
-test('place-register on the real server: when the wall match is inconclusive the photo method runs, proposes, applies once with its own provenance, and what it made goes with the frames', async () => {
+test('place-register on the real server: when the wall match is inconclusive the photo method runs, proposes, applies once with its own provenance, and what it made goes with the frames', {
+  skip: process.platform === 'win32' && 'the stand-in COLMAP is a sh script',
+}, async () => {
   const server = await startServer((dirs) => seedPhotoScans(dirs, 'stand-in'))
   try {
     const projectId = (await server.post('/projects', { name: 'Photo flat' })).json<{ projectId: string }>().projectId

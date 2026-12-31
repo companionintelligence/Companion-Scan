@@ -306,7 +306,7 @@ test('a session id that is a link is refused, and what it points at is left alon
   await withTree(async ({ root, sessions }) => {
     await fs.mkdir(`${root}/outside`, { recursive: true })
     await fs.writeFile(`${root}/outside/precious.txt`, 'precious')
-    await fs.symlink(`${root}/outside`, `${sessions}/${S1}`)
+    await fs.symlink(`${root}/outside`, `${sessions}/${S1}`, 'junction')
     const report = await deleteSessionDirectories(sessions, [S1])
     assertEquals(report.deleted, [])
     assertEquals(report.failed, [{ sessionId: S1, reason: 'NotADirectory' }])
@@ -320,7 +320,7 @@ test('a link inside a session is removed as a link, and what it points at is lef
     await fs.mkdir(`${root}/outside`, { recursive: true })
     await fs.writeFile(`${root}/outside/precious.txt`, 'precious')
     const dir = await makeSession(sessions, S1)
-    await fs.symlink(`${root}/outside`, `${dir}/shortcut`)
+    await fs.symlink(`${root}/outside`, `${dir}/shortcut`, 'junction')
     const report = await deleteSessionDirectories(sessions, [S1])
     assertEquals(report.deleted, [S1])
     assert(await exists(`${root}/outside/precious.txt`), 'removal did not follow the link')

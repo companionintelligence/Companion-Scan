@@ -339,7 +339,7 @@ test('sfm: COLMAP reads each photograph where its session keeps it: no frame is 
           seen.pairs.push((await fs.readFile(args[args.indexOf('--match_list_path') + 1]!, 'utf8')).trim().split('\n'))
         }
         // While COLMAP is "running": whatever the run has put in its work directory.
-        const database = args[args.indexOf('--database_path') + 1]
+        const database = args[args.indexOf('--database_path') + 1]?.replaceAll('\\', '/')
         if (database) {
           // The run's directory is `run-<job>-<unique>`: the part of the database's path up to the end of that folder.
           const at = database.indexOf('/run-job-sfm-1-')

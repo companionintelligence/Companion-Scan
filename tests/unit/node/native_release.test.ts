@@ -735,7 +735,7 @@ test('Server CI enables the IFC export and dense magnetic grid comparisons with 
 
 test('one mandatory simulation precedes every release build, including every matrix leg', () => {
   const scripts = JSON.parse(read('package.json')).scripts
-  assert.equal(scripts['test:simulation'], 'node scripts/check-simulation.mjs && python3 -B scripts/check-simulation-poses.py && node scripts/test-simulation.mjs --server')
+  assert.equal(scripts['test:simulation'], 'node scripts/check-simulation.mjs && node scripts/python.mjs -B scripts/check-simulation-poses.py && node scripts/test-simulation.mjs --server')
   assert.equal(scripts['prebuild:public-site'], 'npm run test:simulation', 'manual Pages deployment')
   // Explicit edges keep the simulation out of signing jobs and the package writer.
   const releases = [

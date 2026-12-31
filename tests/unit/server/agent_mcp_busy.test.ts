@@ -19,8 +19,12 @@ import type { ScanManifest, WorldProject } from '../../../src/world/types.ts'
 import { scanGlb } from './agent_mcp_glb_fixture.ts'
 import { type RunningServer, startServer, worldTokens } from './server_core_harness.ts'
 
-/** Whether this machine makes a FIFO, which the scene-graph test holds a load on. Linux and macOS have mkfifo; Windows has not. */
+/**
+ * Whether this machine makes a FIFO, which the scene-graph test holds a load on. Linux and macOS have mkfifo; Windows has
+ * not. The mkfifo of Git for Windows makes a file that only its own programs read as one.
+ */
 async function canMakeAFifo(): Promise<boolean> {
+  if (process.platform === 'win32') return false
   const root = await makeTempDir({ prefix: 'fifo-probe-' })
   try {
     execFileSync('mkfifo', [`${root}/probe`], { stdio: 'ignore' })

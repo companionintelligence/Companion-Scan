@@ -16,7 +16,7 @@ and easy to break.
 | `tests/unit/server/` | `node --test` | `npm run test:server` | Unit tests for server-side modules, and for the `src/` modules the server shares. Directory glob — adding a file needs no config change. `npm run typecheck:server` type-checks it, against Node's types. Until wave 18 this was `tests/unit/deno/`, on Deno. |
 | `tests/unit/node/` | `node --test` | the `npm run test:*` scripts | Unit tests for browser-side modules that need DOM lib types (IndexedDB, canvas, `document`), and for scripts. `npm run verify` runs `npm run test:node`, which discovers every `tests/unit/node/*.test.ts` file. The other npm scripts select smaller sets for local runs. |
 
-Two things to know before moving a test between them:
+Four things to know before adding a test or moving one between them:
 
 - **Playwright's default `testMatch` includes `*.test.ts`**, so it would try to
   run both unit directories. `playwright.config.ts` ignores `/unit\//` — at the
@@ -27,6 +27,21 @@ Two things to know before moving a test between them:
   `new URL('../../../', import.meta.url)`. Using `import.meta.url` directly
   silently breaks on any move, and the failure reads as a missing fixture
   rather than a wrong base path.
+- **An npm script that finds its tests by pattern goes through
+  `scripts/run-tests.mjs`**, with the pattern in double quotes. It fails when no
+  file matches. `node --test` alone reports `tests 0` and passes, as
+  `npm run test:server` did on Windows. In the two suites it also fails a file
+  that has not ended after 15 minutes, because one of its tests left a server or
+  a child process running. It cannot stop a test in an endless loop, and it waits
+  for a child process that still holds the test's output. A Python script goes
+  through `scripts/python.mjs`, which finds Python 3 as `python3`, `python` or
+  `py -3`.
+  `tests/unit/node/npm_scripts.test.ts` holds the scripts to both.
+- **A test that only macOS and Linux can run is skipped on Windows, with the
+  reason in its `skip`.** That is one that runs a shell script or needs a file's
+  mode. Windows makes a link to a file only for an administrator or with
+  Developer Mode on (`noFileLinks` in `tests/support/links.ts`). It lets every
+  account make a link to a folder, as a `junction`.
 
 ## 1. Commands
 
@@ -121,7 +136,7 @@ This spawns:
 2. **Vite Dev Server:** serves the client pages (HTML/TS) on port `5173`.
 
 Alternatively, you can run them individually:
-*   **API server:** `npm run server` (`node --watch server/main.ts`)
+*   **API server:** `npm run server` (`server/main.ts` under `scripts/node-watch.mjs`, which starts it again when one of its files changes)
 *   **Vite Dev Server:** `npm run dev`
 
 ### Run E2E Test Suite

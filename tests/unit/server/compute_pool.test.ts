@@ -11,6 +11,7 @@ import { rootCertificates } from 'node:tls'
 import { poolMasks } from '../../../server/compute/masks.ts'
 import { dispatch, localTrainer, readRoster } from '../../../server/compute/pool.ts'
 import { preparePacket, receivePacket } from '../../../server/compute/transfer.ts'
+import { noFileLinks } from '../../support/links.ts'
 
 async function scratch(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'scan-compute-test-'))
@@ -99,14 +100,18 @@ test('receiver rejects short prefix, header and payload, bad lengths and surplus
   await assert.rejects(receive(raw, extra), /Unexpected trailing data/)
 })
 
-test('sender rejects links and changed inputs, receiver never overwrites an existing destination', async (t) => {
+test('sender rejects links', { skip: noFileLinks }, async (t) => {
+  const path = join(await scratch(t), frame.name)
+  await writeFile(path, 'original')
+  await symlink(path, path + '.link')
+  await assert.rejects(preparePacket('colmap', 'inputs', {}, [{ name: frame.name, path: path + '.link' }]), /Expected a file/)
+})
+
+test('sender rejects changed inputs, receiver never overwrites an existing destination', async (t) => {
   const root = await scratch(t)
   const path = join(root, frame.name)
   await writeFile(path, 'original')
-  await symlink(path, path + '.link')
-  const prepare = (file: string) => preparePacket('colmap', 'inputs', {}, [{ name: frame.name, path: file }])
-  await assert.rejects(prepare(path + '.link'), /Expected a file/)
-  const packet = await prepare(path)
+  const packet = await preparePacket('colmap', 'inputs', {}, [{ name: frame.name, path }])
   await writeFile(path, 'changed')
   await assert.rejects(packet.send(new PassThrough(), live), /Input changed/)
   await assert.rejects(receivePacket(Readable.from([wire(input, 'abc')]), root, 'colmap', 'inputs', live), { code: 'EEXIST' })
