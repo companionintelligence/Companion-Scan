@@ -6152,7 +6152,7 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   .page-viewer #view-dock { inset: auto 8px calc(12px + env(safe-area-inset-bottom)); }
   /* What is picked has a button of its own at the foot of the view, and the tools stand over it. */
   .page-viewer #main-area:where(:has(> #details-reopen-tab:not([hidden]))) #view-dock { bottom: calc(72px + env(safe-area-inset-bottom)); }
-  .page-viewer .ed-tool { flex-direction: column; gap: 2px; width: 66px; padding: 0; font: 600 12px/16px var(--font-sans); }
+  .page-viewer .ed-tool { flex-direction: column; gap: 2px; width: 66px; padding: 0; font: var(--ed-label); }
   .page-viewer .ed-tool .is-wide { display: none; }
   .page-viewer #show-menu { position: static; }
   .page-viewer #show-menu .ed-menu { left: 0; right: 0; bottom: 68px; width: auto; max-height: min(60dvh, 520px); }

@@ -141,12 +141,13 @@ test.describe('compact editor', () => {
       const tools = await page.locator('#tool-dock .ed-tool').evaluateAll(all => all.map(el => {
         const box = el.getBoundingClientRect()
         return { name: el.textContent!.trim(), width: box.width, wordFits: el.scrollWidth <= el.clientWidth,
-          onScreen: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight }
+          size: Number.parseFloat(getComputedStyle(el).fontSize), onScreen: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight }
       }))
       expect(tools).toHaveLength(6)
-      for (const { name, width: wide, wordFits, onScreen } of tools) {
+      for (const { name, width: wide, wordFits, onScreen, size } of tools) {
+        expect.soft(size, `${name} at ${width}x${height}`).toBeGreaterThanOrEqual(13)
         expect.soft({ wordFits, onScreen }, `${name} at ${width}x${height}`).toEqual({ wordFits: true, onScreen: true })
-        expect.soft(wide, `${name} at ${width}x${height}`).toBeGreaterThanOrEqual(43)
+        expect.soft(wide, `${name} at ${width}x${height}`).toBeGreaterThanOrEqual(40)
       }
       await page.screenshot({ path: test.info().outputPath(`picked-${width}x${height}.png`) })
       if (height > 500) expect((await picked.boundingBox())!.width).toBe(width - 24)

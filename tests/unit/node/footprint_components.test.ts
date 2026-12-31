@@ -66,7 +66,7 @@ test('the mark is the app icon\'s, with no name unless it is given one', () => {
   assert.equal(picture(fpMark(doc, 24)).getAttribute('alt'), '')
   assert.equal(picture(fpMark(doc, 40, 'Companion Scan')).getAttribute('alt'), 'Companion Scan')
   const art = (file: string) => readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8').replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim()
-  assert.equal(art('public/brand-mark.svg'), art('scripts/icon-source/scan-mark.svg'), 'the file the icons are made from')
+  assert.equal(art('public/brand-mark.svg'), art('scripts/icon-source/scan-room.svg'), 'the file the icons are made from')
 })
 
 // ── buttons ───────────────────────────────────────────────────────────────────────────────────────────────────────
