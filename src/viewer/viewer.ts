@@ -11588,6 +11588,35 @@ function homeRoomsApart(): boolean {
   return current !== null && current.scans.length > 0 && !current.scans.some((scan) => scanLinedUp(scan, current))
 }
 
+const ROOMS_APART_GAP_M = 1
+
+/**
+ * Draws rooms that aren't lined up clear of each other, in rows. The server stands them 3 m apart whatever their size
+ * (gridMatrix), so a wide room runs into the next. Only the picture moves: a thing's saved place is worked out from the
+ * scan's own placement in the world record.
+ */
+function standRoomsApart(): void {
+  const rooms = homeViewRooms().flatMap(({ scanIds }) => {
+    const box = percentileBox(pointsOf(scanIds))
+    const roots = scanIds.flatMap((id) => loadedScans.get(id)?.root ?? [])
+    return box && roots.length > 0 ? [{ roots, size: [box.max[0] - box.min[0], box.max[2] - box.min[2]] as const, box }] : []
+  })
+  const columns = Math.ceil(Math.sqrt(rooms.length))
+  for (let first = 0, z = 0; first < rooms.length; first += columns) {
+    const row = rooms.slice(first, first + columns)
+    let x = 0
+    for (const { roots, size, box } of row) {
+      for (const root of roots) {
+        root.position.x += x - box.min[0]
+        root.position.z += z - box.min[2]
+        root.updateMatrixWorld(true)
+      }
+      x += size[0] + ROOMS_APART_GAP_M
+    }
+    z += Math.max(...row.map(({ size }) => size[1])) + ROOMS_APART_GAP_M
+  }
+}
+
 /** The rooms Home in 3D can draw, in Home's order: each with its lined-up scans or, with no room lined up, its newest. */
 function homeViewRooms(): Array<{ room: HomeViewRoom, scanIds: string[] }> {
   const current = world
@@ -13501,6 +13530,7 @@ function roomReady(): void {
   if (!roomView) return
   roomArea = findRoomArea()
   scopeToRoom()
+  if (HOME_VIEW_ON && homeRoomsApart()) standRoomsApart()
   if (groundGrid) groundGrid.visible = roomLayers.floorGrid
   setScanSplatVisible(false)
   for (const type of ['cameraPath', 'cameraFrustums', 'rgbFrames', 'floor', 'depth'] as const) {

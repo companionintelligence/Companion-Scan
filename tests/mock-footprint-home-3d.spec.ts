@@ -67,9 +67,10 @@ const things = ROOMS.flatMap((room) => Array.from({ length: COUNTS[room.areaId]!
 async function scanServer(page: Page, { linedUp = true } = {}): Promise<void> {
   const world = {
     worldId: 'w', projectId: 'home', name: 'Home', shareSlug: 'project-home',
-    scans: ROOMS.map((room) => ({
+    // Not lined up, the rooms stand on the server's 3 m grid, closer than they are wide.
+    scans: ROOMS.map((room, index) => ({
       scanId: room.scanId, projectId: 'home', areaId: room.areaId, filename: `${room.scanId}.glb`, name: room.name, glbUrl: `/scans/${room.scanId}.glb`,
-      capturedAt: at(room.hours), calibrationStatus: linedUp ? room.status : 'uncalibrated', localToWorld: room.matrix, calibratedLocalToWorld: room.matrix,
+      capturedAt: at(room.hours), calibrationStatus: linedUp ? room.status : 'uncalibrated', localToWorld: linedUp ? room.matrix : moved(index * 3, 0), calibratedLocalToWorld: linedUp ? room.matrix : moved(index * 3, 0),
       pointCount: 9000, detectionCount: room.things.length, status: 'ready', layerIndex: [],
     })),
     things, thingObservations: [], members: [], comments: [], jobs: [], editPatches: [], createdAt: at(200), updatedAt: at(1), patchRevision: 0,
@@ -148,6 +149,18 @@ test.describe('Home in 3D', () => {
     await expect.poll(async () => (await labels(page).allTextContents()).sort(), { timeout: 15_000 }).toEqual(['Bedroom', 'Hall', 'Kitchen', 'Living room'])
     await expect(page.locator('#room-view-not-shown')).toContainText(HOME_VIEW_COPY.apart)
     await expect(page.locator('#room-view-line-up')).toBeVisible()
+    // Two rows of two, each clear of the next: on the 3 m grid the four names stand in one line.
+    const at = new Map<string, { x: number, y: number }>()
+    for (const label of await labels(page).all()) {
+      const box = (await label.boundingBox())!
+      at.set((await label.textContent())!, { x: box.x + box.width / 2, y: box.y + box.height / 2 })
+    }
+    const apart = (a: string, b: string): number => Math.hypot(at.get(a)!.x - at.get(b)!.x, at.get(a)!.y - at.get(b)!.y)
+    const names = [...at.keys()]
+    const nearest = Math.min(...names.flatMap((a, i) => names.slice(i + 1).map((b) => apart(a, b))))
+    const furthest = Math.max(...names.flatMap((a, i) => names.slice(i + 1).map((b) => apart(a, b))))
+    expect(nearest).toBeGreaterThan(80)
+    expect(furthest / nearest).toBeLessThan(2.5)
   })
 
   for (const [device, size] of [['phone', { width: 411, height: 960 }], ['tablet', { width: 1376, height: 1032 }]] as const) {
