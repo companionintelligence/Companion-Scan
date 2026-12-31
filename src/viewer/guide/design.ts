@@ -11,7 +11,9 @@ export type DesignItem = {
   open: boolean
 }
 export type Layout = { name: string; items: DesignItem[] }
+export type Registration = { marks: [Point, Point, Point]; position: Point | null }
 export type Design = {
+  registration?: Registration | null
   layouts: Layout[]
   selected: number
   decision: 'draft' | 'preferred'
@@ -31,7 +33,10 @@ export type DesignState = {
 
 import type { Plan, Point } from './guideChannel.ts'
 import type { Guide } from './guideDialogue.ts'
-import { insideFloor } from './roomStorage.ts'
+import { insideFloor, validPoint } from './roomStorage.ts'
+import { validGuideMarks } from '../guide-ar-room.ts'
+import { footprint } from './designFootprint.ts'
+export { footprint } from './designFootprint.ts'
 
 export type DesignAPI = (request: DesignRequest) => Promise<DesignState>
 export const defaults = {
@@ -79,7 +84,20 @@ function list(x: unknown, max: number): asserts x is unknown[] {
   requireValid(Array.isArray(x) && x.length <= max && Object.keys(x).length === x.length)
 }
 export function validateDraft(d: unknown): asserts d is Design {
-  exact(d, 'aisle decision layouts note selected tolerance')
+  const registered = d && typeof d === 'object' && Object.hasOwn(d, 'registration')
+  exact(
+    d,
+    registered
+      ? 'aisle decision layouts note registration selected tolerance'
+      : 'aisle decision layouts note selected tolerance',
+  )
+  if (registered && d.registration !== null) {
+    exact(d.registration, 'marks position')
+    const { marks, position } = d.registration
+    list(marks, 3)
+    requireValid(marks.length === 3 && marks.every(validPoint) && validGuideMarks(marks))
+    requireValid(position === null || validPoint(position))
+  }
   list(d.layouts, 3)
   requireValid(
     version(d.selected) && Number(d.selected) < d.layouts.length && decision(d.decision) && text(d.note, 300),
@@ -147,21 +165,6 @@ export function readDesign(state: unknown): DesignState {
   return parsed
 }
 
-// The proposal lives in the original plan's X/Z frame only. A panel occupies
-// its entire horizontal envelope, including the portion below knee height.
-export function footprint(item: DesignItem) {
-  const { x, z, width, depth, rotation, projection, open } = item
-  const across = rotation === 90 || rotation === 270
-  const dx = (across ? depth : width) / 2,
-    dz = (across ? width : depth) / 2
-  const reach = open ? projection : 0
-  return {
-    left: x - dx - (rotation === 270 ? reach : 0),
-    right: x + dx + (rotation === 90 ? reach : 0),
-    top: z - dz - (rotation === 180 ? reach : 0),
-    bottom: z + dz + (rotation === 0 ? reach : 0),
-  }
-}
 type Rect = ReturnType<typeof footprint>
 const eps = 1e-7
 // Clip a segment to the rectangle's strict interior, including a wall wholly inside.
@@ -347,6 +350,53 @@ export function designReply(d: Design, plan: Plan, guide: Guide, question: strin
       (d.decision === 'preferred' ? 'You marked this option preferred.' : 'This option is a draft.') +
       (d.note ? ' Your note says “' + d.note + '”.' : ' No decision note yet.')
     )
+  if (
+    /\b(anchors?|anchoring|anchored|align|alignment|recenter|floor (marks?|points?)|place (?:this|it|my layout))\b/i.test(
+      question,
+    )
+  ) {
+    if (!d.registration)
+      return (
+        first +
+        'Open this visit with both design and room access. Select Set floor points, pick three fixed features on the plan, then save your design.'
+      )
+    return (
+      first +
+      (guide === 'june'
+        ? 'Check the same floor features in the numbered order. If anything shifts, restart the points before comparing layouts.'
+        : guide === 'iris'
+          ? 'The floor points belong to this visit. All its options share them. Check the layout against the actual room each time you open it.'
+          : 'Check the three numbered points in your kitchen. A returning headset can use two checks if its local anchor agrees. This is a proposed layout.')
+    )
+  }
+  if (/\b(where|how far)\b/i.test(question) && !simulated) {
+    const mentioned = layout.items.filter((item) => question.toLowerCase().includes(item.kind))
+    if (mentioned.length > 1)
+      return first + 'There is more than one of those items. Select one in the plan to see its position.'
+    if (mentioned.length === 1) {
+      const item = mentioned[0]
+      if (!d.registration)
+        return (
+          first +
+          'The ' +
+          item.kind +
+          ' is positioned on this plan. Set floor points before comparing it with the real room.'
+        )
+      const distances = d.registration.marks.map(([x, z]) =>
+        Math.round(100 * Math.hypot(x - item.x, z - item.z)),
+      )
+      return (
+        first +
+        'The proposed ' +
+        item.kind +
+        ' center is ' +
+        distances[0] +
+        ' cm from point 1 and ' +
+        distances[1] +
+        ' cm from point 2 on the plan. Verify the position in the room.'
+      )
+    }
+  }
   const alternatives = d.layouts
     .map((l, i) => {
       const a = auditLayout(d, plan, i)
@@ -437,6 +487,8 @@ export function designStore(api: DesignAPI, current: () => boolean, changed: () 
     if (!conflict) message = 'Unsaved changes · save before leaving'
     changed()
   }
+  // A room-granted editor clears its points with explicit null. Memory
+  // omits the field on a cleared design, including on recovery reads.
   async function save(remove = false) {
     if (!state || !draft || busy || conflict || !current()) return
     const { scope, version } = state,
@@ -458,7 +510,8 @@ export function designStore(api: DesignAPI, current: () => boolean, changed: () 
       if (
         result.scope !== scope ||
         result.version !== version + 1 ||
-        canonical(result.design) !== canonical(design)
+        canonical(result.design) !==
+          canonical(design?.registration === null ? { ...design, registration: undefined } : design)
       )
         throw Error('Unconfirmed')
       state = result
@@ -481,6 +534,17 @@ export function designStore(api: DesignAPI, current: () => boolean, changed: () 
     load,
     edit,
     save,
+    async recheck(expected: DesignState) {
+      const ticket = epoch
+      try {
+        const result = await api({ action: 'design-read', record })
+        return (
+          ticket === epoch && current() && expected === state && canonical(result) === canonical(expected)
+        )
+      } catch {
+        return false
+      }
+    },
     value: () => draft,
     dirty: () => dirty,
     busy: () => busy,

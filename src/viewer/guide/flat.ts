@@ -2,7 +2,7 @@ import { footprint, type Proposal } from './design.ts'
 // Fallback for a browser with no WebGL2. Same data separation and same guide poses.
 import { GuideMouth, type GuideName, type GuideActor } from '../guide-actor.ts'
 import { el } from './dom.ts'
-import type { Plan } from './guideChannel.ts'
+import type { Plan, Point } from './guideChannel.ts'
 import type { Visit } from './spatialVisits.ts'
 
 export function flatView(viewport: HTMLElement) {
@@ -36,7 +36,14 @@ export function flatView(viewport: HTMLElement) {
     }
   }
   let pick: ((p: [number, number]) => void) | undefined
-  function show(visit: Visit, plan: Plan | undefined, focus: string | null, proposal?: Proposal) {
+  function show(
+    visit: Visit,
+    plan: Plan | undefined,
+    focus: string | null,
+    proposal?: Proposal,
+    points?: Point[],
+    spot?: Point | null,
+  ) {
     if (!c) return
     c.clearRect(0, 0, 700, 700)
     const marks = visit.objects.filter((o) => o.confirmed && o.positionM)
@@ -91,6 +98,18 @@ export function flatView(viewport: HTMLElement) {
             ? '#70fbd5'
             : '#69b4ff'
         c.fillRect(left(r.left), top(r.top), (r.right - r.left) * scale, (r.bottom - r.top) * scale)
+      }
+      for (const [i, [a, b]] of [...(points ?? []), ...(spot ? [spot] : [])].entries()) {
+        const x = left(a),
+          y = top(b)
+        c.fillStyle = ['#ffe4a1', '#b1f4fc', '#eac4ff', '#75f9d4'][i]
+        c.beginPath()
+        c.arc(x, y, 21, 0, Math.PI * 2)
+        c.fill()
+        c.fillStyle = '#062333'
+        c.font = 'bold 28px system-ui'
+        c.textAlign = 'center'
+        c.fillText(i === 3 ? 'G' : String(i + 1), x, y + 10)
       }
     } else
       for (const m of marks) {
