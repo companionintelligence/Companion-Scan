@@ -103,6 +103,19 @@ class MeasuredSurfaces(unittest.TestCase):
         self.assertLess(np.max(np.abs(vertices[:, 2] + 1)), .001)
         self.assertEqual(json.loads((self.folder/'fusion.json').read_text())['voxelM'], .032)
 
+    def test_invalid_optional_calibration_keeps_valid_primary_surface(self):
+        data = json.loads((self.folder/'frames.json').read_text())
+        for group in ('floor', 'followup'):
+            folder = self.folder / group
+            folder.mkdir()
+            data[0][2] = 1.
+            (folder / 'frames.json').write_text(json.dumps(data))
+        geometry.fuse(self.folder)
+        meta = json.loads((self.folder/'fusion.json').read_text())
+        self.assertNotIn('floorFrames', meta)
+        self.assertNotIn('followupFrames', meta)
+        self.assertGreater((self.folder / 'faces.u32').stat().st_size, 0)
+
     def test_fallback_stays_in_budget_and_reports_actual_resolution(self):
         with patch.object(geometry, 'MAX_FACES', 700):
             geometry.fuse(self.folder)
@@ -125,3 +138,29 @@ class MeasuredSurfaces(unittest.TestCase):
             with self.assertRaises(ValueError):
                 geometry.fuse(self.folder)
             self.assertEqual(runner.call_count, 1)
+
+
+@unittest.skipIf(geometry is None, 'Run with scripts/requirements-open3d.txt')
+class FollowupTests(unittest.TestCase):
+    def test_only_bounded_calibrated_upward_observations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(geometry.followup_depth(root), [])
+            d = root / 'followup'
+            d.mkdir()
+            frame = [4, 4, 4, 4, 2, 2, [[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1]]]
+            for i in range(2):
+                np.full((4, 4), 1300, dtype='<u2').tofile(d / f'{i}.u16')
+            def put(frames):
+                (d / 'frames.json').write_text(json.dumps(frames))
+            put([frame, frame])
+            self.assertEqual(geometry.followup_depth(root), [frame, frame])
+            for bad in [[frame], [frame] * 13, [frame, frame[:6] + [np.eye(4).tolist()]]]:
+                put(bad)
+                with self.assertRaises(ValueError):
+                    geometry.followup_depth(root)
+            put([frame, frame])
+            for bad_depth in [np.zeros(17), np.full(16, 6001)]:
+                bad_depth.astype('<u2').tofile(d / '1.u16')
+                with self.assertRaises(ValueError):
+                    geometry.followup_depth(root)

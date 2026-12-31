@@ -5,8 +5,10 @@ import open3d as o3d
 
 import open3d_detail as detail
 from open3d_budget import compact_flats
-from open3d_ceiling import corroborated_tiles, repair_ceiling
+from open3d_ceiling import clear_sightlines, corroborated_tiles, repair_ceiling
 from open3d_floor import repair_floor
+from open3d_rescan import rescan_depth_patch
+from open3d_silhouette import split_cells
 
 
 def footprints(depth, x, y, frame, support):
@@ -86,9 +88,9 @@ def missing_pixels(folder, frames, support, v, faces):
     return points.reshape(-1, 3), pairs.reshape(-1, 3)
 
 
-def fit_completion(points, faces, base_count, max_faces):
+def fit_completion(points, faces, base_count, max_faces, *, already_bounded=False):
     """Exchange flat interiors for detail. Fall back if a safe exchange cannot fit."""
-    limit = min(max_faces, base_count + 65536)
+    limit = max_faces if already_bounded else min(max_faces, base_count + 65536)
     base = compact_flats(points, faces[:base_count], len(faces) - limit)
     if len(base) + len(faces) - base_count > limit:
         return None
@@ -99,14 +101,60 @@ def fit_completion(points, faces, base_count, max_faces):
     return points[used].astype("f4"), indices.reshape(-1, 3)
 
 
-def complete_detail(folder, frames, support, v, faces, colors, base_count, max_faces):
+def valid_gain(folder, frames, source, faces, points, triangles, *, allow_equal=False):
+    baseline, proposed = [], []
+    before = detail.first_hits(folder, frames, source, faces, coverage=baseline)
+    after = detail.first_hits(folder, frames, points, triangles, coverage=proposed)
+    return (len(baseline) == len(proposed)
+            and all(new >= old for old, new in zip(baseline, proposed))
+            and (detail.improves(before, after) or (allow_equal and before == after)))
+
+
+def add_followup(folder, frames, support, base, followup, fixed, accepted, exchange=None):
+    """Keep the first fusion intact unless independent depth improves both sets."""
+    source, faces, _ = fixed
+    path = folder / "followup"
+
+    def verified(root, views, i, tiles, trees):
+        ok = corroborated_tiles(root, views, i, tiles, trees)
+        if ok.any():
+            ok[ok] = clear_sightlines(folder, frames, tiles[ok].mean(axis=1))
+        return ok
+
+    points, triangles = detail.foreground_patches(
+        path, followup, support, source, faces, len(faces) + 8192, seam_test=verified)
+    if len(triangles) == len(faces):
+        return fixed
+    requested = len(triangles)
+    # Trade only planar interior triangles. Keep the same total face cap.
+    fit = fit_completion(points, triangles, base, len(faces), already_bounded=True)
+    if fit is None:
+        return fixed
+    points, triangles = fit
+    distance, ids = support.query(points)
+    if distance.max() > .055:
+        return fixed
+    for root, views in ((folder, frames), (path, followup)):
+        if not valid_gain(root, views, source, faces, points, triangles):
+            return fixed
+    if exchange is not None:
+        exchange.append(base - (requested - len(triangles)))
+    if accepted is not None:
+        accepted.append(len(followup))
+    return points, triangles, ids
+
+
+def complete_detail(folder, frames, support, v, faces, colors, base_count, max_faces,
+                    *, followup=(), accepted=None, floor=(), guide=None, metadata=None):
     """Test the assembled, quantized mesh against the currently accepted result."""
     fallback = v, faces, colors
     # A prior budget contraction may have reordered the base. Leave it alone.
     if not base_count < len(faces) < max_faces - 1 or not detail.clipped_overhead(folder, frames):
         return fallback
+    if guide is None:
+        guide = {}
     source = v.astype("f4", copy=False)
-    points, triangles, preserved = repair_floor(folder, frames, support, source, faces, base_count, max_faces)
+    points, triangles, preserved = repair_floor(folder, frames, support, source, faces, base_count, max_faces, guide)
     if preserved is not None:
         base_count = preserved
     points, triangles = repair_ceiling(folder, frames, support, points, triangles)
@@ -120,16 +168,70 @@ def complete_detail(folder, frames, support, v, faces, colors, base_count, max_f
     points, triangles = detail.foreground_patches(
         folder, frames, support, points, triangles, len(triangles) + 2048, seam_test=corroborated_tiles
     )
-    fit = fit_completion(points, triangles, base_count, max_faces)
+    # Inspect the same unmodified surface from both passes. A coarse seam
+    # must not obscure missing pixels before they can be tested.
+    fine, cells = split_cells(folder, frames, support, points, triangles)
+    seams, stitched = repair_ceiling(folder, frames, support, points, triangles, detail_pass=True)
+    if len(stitched) <= len(triangles):
+        seams, stitched = points, triangles
+    if len(cells) > len(triangles):
+        stitched = np.vstack((stitched, cells[len(triangles):] + (len(seams) - len(points))))
+        seams = np.vstack((seams, fine[len(points):]))
+    # The lower-detail proposal is still usable if fitting, colour support
+    # or measured coverage rejects the additional edge cells.
+    proposals = [(points, triangles)]
+    if stitched is not triangles:
+        proposals.insert(0, (seams, stitched))
+    for proposed_points, proposed_faces in proposals:
+        fit = fit_completion(proposed_points, proposed_faces, base_count, max_faces)
+        if fit is None:
+            continue
+        points, triangles = fit
+        distance, ids = support.query(points)
+        if distance.max() > .055 or not valid_gain(folder, frames, source, faces, points, triangles):
+            continue
+        fixed = points, triangles, ids
+        # fit_completion compacts only the original TSDF prefix.
+        retained = base_count - (len(proposed_faces) - len(triangles))
+        break
+    else:
+        return fallback
+    overhead = ()
+    if followup:
+        exchange = []
+        fixed = add_followup(folder, frames, support, retained, followup, fixed, accepted, exchange)
+        if exchange:
+            retained = exchange[0]
+            overhead = followup
+    if not floor or 'target' not in guide:
+        return fixed
+    return add_floor(folder, frames, support, retained, floor, guide['target'], fixed, metadata, overhead)
+
+
+def add_floor(folder, frames, support, base, floor, target, fixed, metadata, overhead=()):
+    """Fit a separately measured floor return without moving the accepted surface."""
+    source, faces, _ = fixed
+    path = folder / 'floor'
+    p, t = rescan_depth_patch(path, floor, target, support, source, faces,
+                              len(faces) + 8192, folder, frames)
+    if len(t) == len(faces):
+        return fixed
+    fit = fit_completion(p, t, base, len(faces), already_bounded=True)
     if fit is None:
-        return fallback
-    points, triangles = fit
-    distance, ids = support.query(points)
-    if distance.max() > .055:
-        return fallback
-    baseline, proposed = [], []
-    before = detail.first_hits(folder, frames, source, faces, coverage=baseline)
-    after = detail.first_hits(folder, frames, points, triangles, coverage=proposed)
-    if any(new < old for old, new in zip(baseline, proposed)):
-        return fallback
-    return (points, triangles, ids) if detail.improves(before, after) else fallback
+        return fixed
+    p, t = fit
+    if not valid_gain(folder, frames, source, faces, p, t):
+        return fixed
+    if not valid_gain(path, floor, source, faces, p, t):
+        return fixed
+    # A second budget exchange may have touched the earlier overhead surface.
+    if overhead and not valid_gain(folder / 'followup', overhead, source, faces, p, t, allow_equal=True):
+        return fixed
+    distance, ids = support.query(p)
+    # All added vertices were checked against registered depth in the new
+    # views. Do not borrow a distant colour for a depth-only observation.
+    missing = distance > .055
+    ids[missing] = support.n
+    if metadata is not None:
+        metadata.update(floorFrames=len(floor), uncolored=int(missing.sum()))
+    return p, t, ids

@@ -63,3 +63,56 @@ class CompletionTests(unittest.TestCase):
         points, faces, ids = self.proposal([10, 13])
         self.assertEqual(len(faces), 5)
         np.testing.assert_allclose(self.support.data[ids], points)
+
+    def test_reject_a_rescan_when_it_hurts_either_input_set(self):
+        added = np.vstack((self.faces, self.faces[0]))
+        patch_points = self.points, added
+        fixed = self.points, self.faces, self.colors
+        for decisions in ([False], [True, False], [True, True]):
+            accepted = []
+            with patch.object(completion.detail, 'foreground_patches', return_value=patch_points), \
+                 patch.object(completion, 'fit_completion', return_value=(self.points, self.faces)), \
+                 patch.object(completion, 'valid_gain', side_effect=decisions) as gain:
+                result = completion.add_followup(Path('.'), [], self.support, 1, [{}, {}], fixed, accepted)
+            self.assertEqual(gain.call_count, len(decisions))
+            self.assertEqual(accepted, [2] if all(decisions) else [])
+            if not all(decisions):
+                self.assertIs(result, fixed)
+
+    def test_no_compaction_means_no_followup_exchange(self):
+        fixed = self.points, self.faces, self.colors
+        patch_points = self.points, np.vstack((self.faces, self.faces[0]))
+        accepted = []
+        with patch.object(completion.detail, 'foreground_patches', return_value=patch_points):
+            result = completion.add_followup(Path('.'), [], self.support, 1, [{}, {}], fixed, accepted)
+        self.assertIs(result, fixed)
+        self.assertFalse(accepted)
+
+    def test_overhead_must_survive_floor_exchange_even_if_other_views_improve(self):
+        fixed = self.points, self.faces, self.colors
+        metadata = {}
+        proposal = self.points, np.vstack([self.faces, self.faces[0]])
+        with patch.object(completion, 'rescan_depth_patch', return_value=proposal), \
+             patch.object(completion, 'fit_completion', return_value=fixed[:2]), \
+             patch.object(completion, 'valid_gain', side_effect=[True, True, False]) as quality:
+            result = completion.add_floor(Path('.'), [], self.support, 1, [1, 2], [0, 0, 0],
+                                          fixed, metadata, [3, 4])
+        self.assertIs(result, fixed)
+        self.assertEqual(quality.call_args.args[:2], (Path('followup'), [3, 4]))
+        self.assertTrue(quality.call_args.kwargs['allow_equal'])
+        self.assertEqual(metadata, {})
+
+    def test_neutral_coverage_allowed_only_for_previously_accepted_view_set(self):
+        def tied(*args, coverage):
+            coverage.extend([10, 10])
+            return 20, 16, 1
+        with patch.object(completion.detail, 'first_hits', side_effect=tied):
+            args = (None, [], self.points, self.faces, self.points, self.faces)
+            self.assertFalse(completion.valid_gain(*args))
+            self.assertTrue(completion.valid_gain(*args, allow_equal=True))
+
+    def test_secondary_silhouette_veto_keeps_valid_original_repairs(self):
+        def unsupported(folder, frames, support, points, triangles):
+            return np.vstack([points, self.points + 1]), np.vstack([triangles, self.faces + len(points)])
+        with patch.object(completion, 'split_cells', side_effect=unsupported):
+            self.assertEqual(len(self.proposal([10, 13])[1]), 5)
