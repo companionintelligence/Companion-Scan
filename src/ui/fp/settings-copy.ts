@@ -67,7 +67,7 @@ export function namingNotWorkingText(name: string): string {
 /** Under Companion Memory when the server can't reach it. A send made then fails and is not tried again
  * (server/memory_push.ts), so the words send people back to Share. */
 export function memoryNotReachableText(name: string): string {
-  return `${name} can't reach your Memory right now. Sending won't work until it can. Send again from Share once Memory is back.`
+  return `${name} can't reach Companion Memory right now. Sending won't work until it can. Send again from Share once Memory is back.`
 }
 
 /** Under Photos for 3D. The switch carries A04's words when it asks. */
@@ -289,7 +289,7 @@ export function deletePlaceTitle(name: string): string {
 }
 
 export function deletePlaceBody(server: string): string {
-  return `This deletes the place, its rooms and reference photos from ${server}. Move or delete its scans and linked places first. This can't be undone.`
+  return `This deletes the place, its rooms and reference photos from ${server}. Move or delete its scans and linked places first. This can't be undone. If it was published to Companion Memory, that copy and its shares stay until you remove it there, under Scanned Places.`
 }
 
 /** The toast once a place is gone, in the design's form for a change (Cabinet moved.). */

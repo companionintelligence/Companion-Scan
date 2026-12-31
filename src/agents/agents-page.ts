@@ -17,7 +17,8 @@ import { forgetFramesFromBeforeLaunch } from '../capture/held-frames.ts'
 import { sayFramesFromBeforeLaunch } from '../ui/queue-notice.ts'
 import { serverSignInOn } from '../shared/sign-in-status.ts'
 import '../shared/shell-sign-in.ts'
-import { MEMORY_KEEP_COPY, memoryAskTitle, memoryAskWhy, memoryKeepLine, readMemoryKeep, setMemoryKeep } from '../ui/fp/memory-keep.ts'
+import { MEMORY_GOES } from '../shared/memory-keep.ts'
+import { memoryAddress, memoryAskFoot, memoryAskTitle, memoryAskWhere, memoryKeepLine, readMemoryKeep, setMemoryKeep } from '../ui/fp/memory-keep.ts'
 import { memoryNotConnected } from '../ui/fp/share-copy.ts'
 import { clearCopyFallback, copyText } from '../ui/copy-text.ts'
 import { mcpCall, probeAgentAccess, readsPlace } from './agent-check.ts'
@@ -249,26 +250,28 @@ const memoryHost = (place: PlaceRow) => ({
   }).catch(() => null),
 })
 
-/** The easy way, first on the page: the chosen Place's scans go to the person's own Memory (../ui/fp/memory-keep.ts). */
+/** The easy way, first on the page: the chosen Place's scans go to the server's Memory. It asks as the phone does (../ui/fp/memory-keep.ts). */
 async function renderMemory(): Promise<void> {
   const place = selectedPlace()
-  const memory = await getJson<{ enabled: boolean; hub?: boolean }>('/memory/status').catch(() => null)
+  const memory = await getJson<{ enabled: boolean; hub?: boolean; baseUrl?: string }>('/memory/status').catch(() => null)
   const keep = memory?.enabled && place ? await readMemoryKeep(memoryHost(place), pageToken ?? '') : null
   if (place !== selectedPlace()) return
   // Hidden from someone who can't change the Place, and with a server too old to do it.
   memoryWay.hidden = !memory || (memory.enabled && !keep)
   if (memoryWay.hidden) return
   memoryTurnOn.hidden = !keep || keep.on
-  memoryText('memory-goes', keep && !keep.on ? MEMORY_KEEP_COPY.goes : '')
+  const asks = keep && !keep.on
+  document.getElementById('memory-goes')!.replaceChildren(...(asks ? MEMORY_GOES : []).map((part) => Object.assign(document.createElement('li'), { textContent: part })))
+  memoryText('memory-stop', asks ? memoryAskFoot({ keep }) : '')
   if (!keep || !place) {
     memoryText('memory-heading', 'Companion Memory is not connected')
     memoryText('memory-line', memoryNotConnected('this server', memory!.hub ?? null))
   } else if (keep.on) {
-    memoryText('memory-heading', `Your AI knows ${place.name}`)
+    memoryText('memory-heading', `${place.name} goes to Companion Memory`)
     memoryText('memory-line', `${memoryKeepLine(place.name, keep)} Open Companion Memory and ask where something is.`)
   } else {
     memoryText('memory-heading', memoryAskTitle(place.name))
-    memoryText('memory-line', memoryAskWhy(place.name))
+    memoryText('memory-line', memoryAskWhere(place.name, 'this server', { at: memoryAddress(memory!.baseUrl), keep }))
   }
 }
 

@@ -9,6 +9,7 @@
  * Run: npx playwright test --project=chromium-mock mock-agents-page-app-server
  */
 import { test, expect, type Route } from '@playwright/test'
+import { MEMORY_GOES, MEMORY_KEEP_TERMS } from '../src/shared/memory-keep'
 
 const SERVER = 'https://scan.example.test'
 const SESSION = 'app-session-1'
@@ -135,23 +136,29 @@ test.describe('the Connect an AI agent page in the Android app', () => {
       const url = new URL(request.url())
       if (request.method() === 'OPTIONS') return route.fallback()
       if (url.pathname === '/api/mcp') return route.fulfill({ status: 404, headers, json: { error: 'Not found' } })
-      if (url.pathname === '/memory/status') return route.fulfill({ headers, json: { enabled: true } })
+      if (url.pathname === '/memory/status') return route.fulfill({ headers, json: { enabled: true, baseUrl: 'https://memory.example.test' } })
       if (request.method() === 'POST') {
         asked.push(`${url.search} ${request.postData()}`)
         on = true
       }
-      return route.fulfill({ headers, json: { on, sent: on ? 2 : 0, scans: 2 } })
+      return route.fulfill({ headers, json: { on, again: on ? null : '2026-12-30T10:00:00.000Z', sent: on ? 2 : 0, incomplete: 0, others: 0, scans: 2 } })
     })
     await page.goto('/agents.html?world=kitchen&token=edit-kitchen-1')
-    await expect(page.locator('#memory-heading')).toHaveText('Let your AI know Kitchen?')
+    // The page asks as the phone does, and says that a yes to the older words is asked for again.
+    await expect(page.locator('#memory-heading')).toHaveText('Send Kitchen to Companion Memory?')
+    await expect(page.locator('#memory-line')).toContainText('Nothing goes until you turn it on again.')
+    await expect(page.locator('#memory-line')).toContainText('to the Memory connected to this server (memory.example.test). Its owner gets:')
+    await expect(page.locator('#memory-goes li')).toHaveText([...MEMORY_GOES])
+    await expect(page.locator('#memory-stop')).toHaveText('Turn it off in Share at any time. Memory keeps what it has.')
     await expect(page.locator('#server-status')).toContainText('Other assistants are off on this server')
     await expect(page.locator('#client-tabs')).toBeHidden()
     if (process.env['SHOTS']) await page.screenshot({ fullPage: true, path: `${process.env['SHOTS']}/agents-memory.png` })
     await page.getByRole('button', { name: 'Turn on' }).click()
-    await expect(page.locator('#memory-heading')).toHaveText('Your AI knows Kitchen')
-    await expect(page.locator('#memory-line')).toContainText('Your Memory has all 2 scans.')
+    await expect(page.locator('#memory-heading')).toHaveText('Kitchen goes to Companion Memory')
+    await expect(page.locator('#memory-line')).toContainText('All 2 scans are sent.')
+    await expect(page.locator('#memory-goes li')).toHaveCount(0)
     await expect(page.locator('#memory-turn-on')).toBeHidden()
-    expect(asked).toEqual(['?token=edit-kitchen-1 {"on":true}'])
+    expect(asked).toEqual([`?token=edit-kitchen-1 {"on":true,"terms":${MEMORY_KEEP_TERMS}}`])
   })
 
   test('ChatGPT keeps the one-day facts key separate from the bridge command and chat URL', async ({ page }) => {

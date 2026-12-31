@@ -133,7 +133,8 @@ import {
   worldJobTarget,
   WorldJobPump,
 } from './world/world_job_pump.ts'
-import { KEEP_VERSION, MADE_LATER, noteSent, scansDue } from './memory_keep.ts'
+import { KEEP_VERSION, type KeepRule, keepCounts, keepHolds, keepVersion, type KeptScans, MADE_LATER, memoryId, noteSent, scansDue } from './memory_keep.ts'
+import { MEMORY_KEEP_TERMS } from '../src/shared/memory-keep.ts'
 import { stampJobOutcome } from './world/job_outcome.ts'
 import { publishSpace, spaceSnapshot } from './space_publish.ts'
 import { attachmentDisposition, scanDownloadName } from './download_name.ts'
@@ -8989,6 +8990,14 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
       return
     }
 
+    const world = await loadWorld(slug)
+    if (claimed.payload?.[KEEP_VERSION] !== undefined && !keepHolds(world.memoryKeep, MEMORY_KEEP_RULE)) {
+      await failWorldJob(slug, jobId, 'Not sent. Turn on Keep Companion Memory up to date again in Share, which says what goes.')
+      return
+    }
+    // Read before the push reads the scan: what changes meanwhile is a later version, still to be sent.
+    const kept = mode === undefined && world.memoryKeep?.to === MEMORY_KEEP_RULE.to ? await readKeptScans(world, [claimed.scan]) : null
+    const version = kept && keepVersion(world, claimed.scan, kept.sidecar(claimed.scan), kept.made(claimed.scan), kept.room(claimed.scan))
     const snapshot = await memorySnapshot({
       scan: claimed.scan,
       jobId,
@@ -9047,6 +9056,8 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
           glbFileId: pushed.glbFileId,
           // Read by anyone who may list the world's jobs (the Share sheet's modelLeftOut): a read error can name a server path.
           glbSkippedReason: pushed.glbSkippedReason ? withoutServerPaths(pushed.glbSkippedReason) : null,
+          ...(pushed.leftOut.length > 0 ? { leftOut: pushed.leftOut } : {}),
+          ...(version ? { [KEEP_VERSION]: version } : {}),
           detectionCount: pushed.detectionCount,
           extentCount: pushed.extentCount,
           ingested: pushed.eventIngested,
@@ -11039,7 +11050,7 @@ app.post('/worlds/:slug/jobs', async (c) => {
   // link or the account holds on the Place. A link with no session names no account, so it starts none on a scan that
   // records one. Asked before anything is stored.
   if (target && await madeByAnotherAccount(c, () => scanOwnershipRecord(target.filename))) {
-    return c.json({ error: 'Only the owner of this scan can start a job on it.' }, 403)
+    return c.json({ error: 'Only the owner of this scan can start a job on it.', code: 'other-account' }, 403)
   }
   const { value: queued } = await updateWorld(slug, (world) => {
     // Counted under the world's lock, so requests sent together cannot all pass. A request that a waiting job already
@@ -11058,39 +11069,68 @@ app.post('/worlds/:slug/jobs', async (c) => {
 })
 
 /**
+ * Whether a yes to sending a Place's scans to Memory by themselves covers what a push does now (server/memory_keep.ts). The
+ * server has one Memory for all its accounts, which files everything under the person whose key the server holds. So with
+ * sign-in on only the server's owner may say yes, for the scans the owner made. The others send their own by hand. With
+ * sign-in off nobody can tell whose a scan is, so a yes that was for one account's scans no longer covers what goes.
+ */
+const MEMORY_KEEP_RULE: KeepRule = {
+  to: memoryId(memoryPushCfg),
+  allowed: (account) => scanAuthCfg.enabled ? isOwnerEmail(scanAuthCfg, account?.email) : !account,
+}
+
+/** The account that asks for it. None while sign-in is off, also not one whose session is left from when it was on. */
+const keepCaller = async (c: Context): Promise<ScanOwner | null> => scanAuthCfg.enabled ? await requestOwner(c) : null
+
+/** What of a Place's scans is not in its world, for the version Memory would get of each now. */
+async function readKeptScans(world: WorldProject, scans: readonly ScanManifest[] = world.scans): Promise<KeptScans & { read(scan: ScanManifest): boolean }> {
+  const sidecars = new Map<string, Record<string, unknown> | null>()
+  const owners = new Map<string, Record<string, unknown> | null | 'unknown'>()
+  const made = new Map<string, string[]>()
+  const place = world.projectId ? (await loadProjects().catch(() => [])).find((project) => project.projectId === world.projectId) : null
+  let sessions: Promise<SessionIndex> | undefined
+  const index = () => sessions ??= loadSessionIndex(SESSIONS_DIR, { forOwnership: true })
+  for (const scan of scans) {
+    const { filename } = scan
+    sidecars.set(filename, await readScanSidecar(filename))
+    // A walk's own 3D file is made later too, by its solve (_runColmapPosesJob).
+    const files = await Promise.all([...(isFileBackedScan(scan) ? [] : ['.glb']), ...MADE_LATER].map(async (suffix) => {
+      const stat = await fs.stat(`${SCANS_DIR}/${filename.replace(/\.glb$/i, '')}${suffix}`).catch(() => null)
+      return stat ? [`${suffix} ${stat.size} ${Math.floor(stat.mtimeMs)}`] : []
+    }))
+    made.set(filename, files.flat())
+    if (SESSION_GUARD_ON) owners.set(filename, await scanOwnershipRecord(filename, index).catch(() => 'unknown' as const))
+  }
+  return {
+    read: (scan) => sidecars.has(scan.filename),
+    sidecar: (scan) => sidecars.get(scan.filename) ?? null,
+    made: (scan) => made.get(scan.filename) ?? [],
+    room: (scan) => place?.areas?.find((area) => area.areaId === scan.areaId)?.name ?? null,
+    owner: (scan) => owners.get(scan.filename) ?? null,
+  }
+}
+
+/**
  * Queues a push of each scan that is due in a Place where a person said yes to it (server/memory_keep.ts). Returns how many.
  * The files are read before the world's lock is taken (ADR 0004), and what is due is decided under it.
  */
 async function keepMemory(slug: string): Promise<number> {
   if (!memoryPushCfg.enabled) return 0
   const before = await findWorld(slug)
-  if (!before?.memoryKeep) return 0
-  const sidecars = new Map<string, Record<string, unknown> | null>()
-  const owners = new Map<string, Record<string, unknown> | null | 'unknown'>()
-  const made = new Map<string, string[]>()
-  for (const { filename } of before.scans) {
-    sidecars.set(filename, await readScanSidecar(filename))
-    const files = await Promise.all(MADE_LATER.map(async (suffix) => {
-      const stat = await fs.stat(`${SCANS_DIR}/${filename.replace(/\.glb$/i, '')}${suffix}`).catch(() => null)
-      return stat ? [`${suffix} ${stat.size} ${Math.floor(stat.mtimeMs)}`] : []
-    }))
-    made.set(filename, files.flat())
-    if (SESSION_GUARD_ON) owners.set(filename, await scanOwnershipRecord(filename).catch(() => 'unknown' as const))
-  }
+  if (!before || !keepHolds(before.memoryKeep, MEMORY_KEEP_RULE)) return 0
+  const kept = await readKeptScans(before)
   // An upload's own job is filed under `default`, whichever Place the scan is in (enqueueOptimizeScanJob).
   const uploads = safeSlug(slug) === 'default' ? [] : (await loadWorld('default')).jobs.filter((job) => job.type === 'optimize-scan')
   const { value: queued } = await updateWorld(slug, (world) =>
     scansDue(world, {
+      ...MEMORY_KEEP_RULE,
+      ...kept,
       elsewhere: uploads,
       // A scan that came in since is not known here. The job that brought it asks again when it ends.
-      going: (scan) => !sidecars.has(scan.filename) || scanIsBeingDeleted(scan.filename) ||
+      going: (scan) => !kept.read(scan) || scanIsBeingDeleted(scan.filename) ||
         (!!scan.sessionId && sessionIsBeingDeleted(scan.sessionId)),
-      sidecar: (scan) => sidecars.get(scan.filename) ?? null,
-      made: (scan) => made.get(scan.filename) ?? [],
-      owner: (scan) => owners.get(scan.filename) ?? null,
       lost: (job) => isLostWorldJob(job, worldJobPump),
       accounts: SESSION_GUARD_ON,
-      allowed: (createdBy) => !creatorLeft({ createdBy }),
     }).flatMap(({ scan, version }) => {
       if (jobQueueIsFull(world.jobs, (job) => isLostWorldJob(job, worldJobPump))) return []
       const { job, created } = findOrCreateWorldJob(world, 'memory-push', scan.scanId, { [KEEP_VERSION]: version })
@@ -11150,15 +11190,24 @@ async function keepMemoryAfter(slug: string, jobId: string): Promise<void> {
   }
 }
 
-/** Whether this Place's scans go to Memory by themselves, and how many Memory has. */
+const MEMORY_KEEP_OWNER_ONLY = 'Only the owner of this server can have scans sent to its Companion Memory by themselves.'
+
+/**
+ * Whether this Place's scans go to Memory by themselves, and how many went as they are now (`keepCounts`). `again` is when a
+ * yes was said that no longer covers what goes: nothing goes until a person says it again.
+ */
 app.get('/worlds/:slug/memory-keep', async (c) => {
   c.header('Cache-Control', 'private, no-store')
   const world = await findWorld(c.req.param('slug'))
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { denied } = await worldAccess(c, world, 'editor')
   if (denied) return denied
+  const by = await keepCaller(c)
+  if (!MEMORY_KEEP_RULE.allowed(by)) return c.json({ error: MEMORY_KEEP_OWNER_ONLY }, 403)
   const keep = world.memoryKeep
-  return c.json({ on: !!keep, sent: keep ? world.scans.filter((scan) => keep.sent[scan.scanId]).length : 0, scans: world.scans.length })
+  // With no Memory connected nothing goes, and a yes is still there to take back.
+  const on = keepHolds(keep, memoryPushCfg.enabled ? MEMORY_KEEP_RULE : { ...MEMORY_KEEP_RULE, to: keep?.to ?? '' })
+  return c.json({ on, again: on ? null : keep?.at ?? null, ...keepCounts(world, await readKeptScans(world), by) })
 })
 
 /** Turns that on or off. On sends the scans the Place has now too. It needs what a push asked for by hand needs (F-04). */
@@ -11173,10 +11222,15 @@ app.post('/worlds/:slug/memory-keep', async (c) => {
   if (!WORLD_STRICT_AUTH && !editorOrBetter && !caller.session) {
     return c.json({ error: credentialRequiredMessage('memory-push') }, 401)
   }
-  const on = (await jsonBody(c) as Record<string, unknown> | null)?.['on']
+  const by = await keepCaller(c)
+  if (!MEMORY_KEEP_RULE.allowed(by)) return c.json({ error: MEMORY_KEEP_OWNER_ONLY }, 403)
+  const asked = await jsonBody(c) as Record<string, unknown> | null
+  const on = asked?.['on']
   if (typeof on !== 'boolean') return c.json({ error: 'on must be true or false.' }, 400)
   if (on && !memoryPushCfg.enabled) return c.json({ error: MEMORY_PUSH_REMEDIATION }, 503)
-  const by = await requestOwner(c)
+  if (on && asked?.['terms'] !== MEMORY_KEEP_TERMS) {
+    return c.json({ error: 'Update Companion Scan first. This version does not say everything that goes to Companion Memory.' }, 409)
+  }
   await updateWorld(slug, (current) => {
     if (!on) {
       delete current.memoryKeep
@@ -11185,9 +11239,11 @@ app.post('/worlds/:slug/memory-keep', async (c) => {
         if (job.status === 'queued' && job.payload?.[KEEP_VERSION] !== undefined) markJobFailed(job, 'Sending to Memory was turned off.')
       }
     }
-    // Said again by the same account, it keeps what was sent.
-    else if (!current.memoryKeep || current.memoryKeep.by?.sub !== by?.sub) {
-      current.memoryKeep = { by, at: new Date().toISOString(), sent: current.memoryKeep?.sent ?? {} }
+    // Said again for the same Memory, it keeps what was sent. Another Memory has none of it.
+    else if (!keepHolds(current.memoryKeep, MEMORY_KEEP_RULE) || current.memoryKeep?.by?.sub !== by?.sub) {
+      const { to } = MEMORY_KEEP_RULE
+      const { sent, incomplete } = current.memoryKeep?.to === to ? current.memoryKeep : { sent: {}, incomplete: {} }
+      current.memoryKeep = { by, at: new Date().toISOString(), terms: MEMORY_KEEP_TERMS, to, sent, incomplete }
     }
   }, { create: false })
   return c.json({ on, queued: on ? await keepMemory(slug) : 0 })

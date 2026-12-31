@@ -229,7 +229,7 @@ async function agentsPage(t: TestContext, copy: string, signIn?: boolean, option
   }
   for (const id of ['places', 'client-tabs', 'client-where', 'client-steps', 'client-notes', 'test-result', 'server-status', 'endpoint', 'questions']) add(id)
   for (const name of ['grant-result','grant-list','place-preview','scan-preview','grant-hint','test-hint']) add(name)
-  for (const name of ['agent-part','setup-part','ask-part','memory-way','memory-heading','memory-line','memory-goes','memory-result']) add(name)
+  for (const name of ['agent-part','setup-part','ask-part','memory-way','memory-heading','memory-line','memory-goes','memory-stop','memory-result']) add(name)
   add('memory-turn-on','button')
   add('grant-days','select').value = '7'
   add('grant-scope','select').value = 'facts'

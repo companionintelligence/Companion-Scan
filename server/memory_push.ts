@@ -103,6 +103,7 @@ import { applyTagFieldsPatch } from '../src/shared/tag-fields.ts'
 import { multiplyQuat, tagMotion } from '../src/shared/object-move.ts'
 import { hasGeoPose, transformPoint } from '../src/world/geo.ts'
 import { readScanTagFrames, type ScanTagFrames } from './world/scan_tag_frames.ts'
+import { isFileBackedScan } from './world/world_prune.ts'
 import { memoryLabelSummary } from './memory_summary.ts'
 import { HUB_ALLOWED_HOSTS_VARIABLE, HUB_APP_HOST_VARIABLES } from './host_check.ts'
 import type { QuestFrameTags } from '../src/shared/quest-frame-tags.ts'
@@ -168,6 +169,8 @@ export interface MemoryPushResult {
   splatArtifactCount: number
   /** CI-Server file ids for the splat artifacts that were uploaded — at most one per push. */
   splatFileIds: string[]
+  /** The 3D files Memory's event of this version is without: `glb`, `splat`, or none of them. */
+  leftOut: string[]
   /** True only when a splat→project fit shipped that is trustworthy enough to convert lengths. */
   spatialFrameMetric: boolean
   /** Capture-time VLM detections shipped with a real world position. */
@@ -823,6 +826,8 @@ interface MemoryPushRecord {
   hadTags: boolean
   /** Also distinguish changes to the scan's georeference, trained assets or resolved detector results. */
   contextRevision?: string
+  /** The 3D files that event is without (`glb`, `splat`). Absent when it has them all, and on an older record. */
+  leftOut?: string[]
 }
 
 /** The record as this scan wrote it, or null when the file is absent, malformed, or another scan's. */
@@ -844,6 +849,7 @@ function recordOf(value: unknown, scanId: string): MemoryPushRecord | null {
     meshRevision: record.meshRevision,
     hadTags: record.hadTags,
     ...(typeof record.contextRevision === 'string' ? { contextRevision: record.contextRevision } : {}),
+    ...(Array.isArray(record.leftOut) ? { leftOut: record.leftOut } : {}),
   }
 }
 
@@ -854,7 +860,8 @@ function recordOf(value: unknown, scanId: string): MemoryPushRecord | null {
  *
  * With no record of an earlier push, the id is the version, with the Tags' revision added when the scan has Tags: for a
  * scan nobody changed, the id every scan has always had. With a record, the same version and Tags as the last push keep
- * its id, so a re-push dedupes. Anything else gets an id that hashes the last push's id with the Tags' revision.
+ * its id, so a re-push dedupes, unless it brings a 3D file that push went without. Anything else gets an id that hashes the
+ * last push's id with the Tags' revision.
  */
 function nextSourceId(
   scanId: string,
@@ -862,11 +869,13 @@ function nextSourceId(
   previous: MemoryPushRecord | null,
   meshObjects: readonly unknown[],
   contextRevision?: string,
+  without: readonly string[] = [],
 ): string {
   const revision = meshRevision(meshObjects)
   if (previous == null) return meshObjects.length ? `${version}:${revision}` : version
   if (previous.meshRevision === revision && (previous.version ?? scanId) === version &&
-    (!previous.contextRevision || previous.contextRevision === contextRevision)) return previous.sourceId
+    (!previous.contextRevision || previous.contextRevision === contextRevision) &&
+    (previous.leftOut ?? []).every((file) => without.includes(file))) return previous.sourceId
   const chained = createHash('sha256').update(`${previous.sourceId}|${revision}`).digest('hex').slice(0, 12)
   return `${version}:${chained}`
 }
@@ -1342,7 +1351,14 @@ export async function pushScanToMemory(
     ...(floorPlan ? [floorPlan] : []),
     ...(replay ? [replay] : []),
   ])
-  const sourceId = nextSourceId(scan.scanId, version, previous, meshObjects, contextRevision)
+  // The 3D files this push goes without.
+  const without = [...(glbFileId ? [] : ['glb']), ...(splatArtifacts.length > 0 && splatFileIds.length === 0 ? ['splat'] : [])]
+  const sourceId = nextSourceId(scan.scanId, version, previous, meshObjects, contextRevision, without)
+  // Under the id it had, Memory keeps the event of the push before.
+  const lacks = sourceId === previous?.sourceId ? previous.leftOut ?? [] : without
+  // A walk no solve has made a file of has none to leave out. Its receipt still says so: the push that brings the file is a new event.
+  const noModel = glbSkippedReason === 'glb not found on disk' && !isFileBackedScan(scan)
+  const leftOut = lacks.filter((file) => file !== 'glb' || !noModel)
   const sendMesh = meshObjects.length > 0 || previous?.hadTags === true
 
   // 6. The event. CaptureEvent has no top-level geo column on this endpoint —
@@ -1455,6 +1471,7 @@ export async function pushScanToMemory(
     meshRevision: meshRevision(meshObjects),
     hadTags: meshObjects.length > 0,
     contextRevision,
+    ...(lacks.length > 0 ? { leftOut: lacks } : {}),
   })
 
   // 7. Only now, with the event recorded (new or duplicate), ask for the sightings to be promoted.
@@ -1470,6 +1487,7 @@ export async function pushScanToMemory(
     extentCount,
     splatArtifactCount: splatArtifacts.length,
     splatFileIds,
+    leftOut,
     spatialFrameMetric: fit !== null,
     meshObjectCount: meshObjects.length,
     sourceId,

@@ -42,6 +42,7 @@
  * place, so the dialog, the panel row and docs/operations/PRIVACY.md cannot drift apart.
  */
 import { KEYFRAME_DEPTH_ENABLED } from './keyframe-depth-feature.ts'
+import { MEMORY_KEEPS_COPY } from '../shared/memory-keep.ts'
 import { KEYFRAME_ASKED_KEY, KEYFRAME_CONSENT_KEY, KEYFRAME_SESSIONS_KEY } from '../shared/storage-keys.ts'
 import { SESSION_ID_RE } from '../shared/session-id.ts'
 import { apiBase, apiUrl } from '../shared/api-base.ts'
@@ -155,7 +156,7 @@ export function waitingScansDeletedText(count: number): string {
  * Withdrawing a photo upload means the saved scan and its object crops go as well, which only the person can choose.
  */
 export const CONFIRM_DELETE_SCANS_TEXT =
-  'Also delete the scans made from these frames, with their object photos? Those still waiting on this phone go too. This cannot be undone. Choose Cancel to keep the scans.'
+  `Also delete the scans made from these frames, with their object photos? Those still waiting on this phone go too. This cannot be undone. Choose Cancel to keep the scans. ${MEMORY_KEEPS_COPY}`
 
 /** "Server: scan.example.ts.net": where the frames go, in the dialog, so the person can check it. */
 export function serverLine(host: string): string {

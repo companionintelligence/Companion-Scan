@@ -3274,7 +3274,7 @@ async function removeScanFromServer(
 ): Promise<void> {
   const moved = stitch?.unsavedCount() ?? 0
   const alsoLost = moved > 0 ? ` ${moved} unsaved ${moved === 1 ? 'move' : 'moves'} in this Place will be lost too.` : ''
-  if (!confirm(`Delete "${displayName}" from your Companion Server? Its GLB, uploaded frames, and derived splats will be permanently deleted.${alsoLost}`)) {
+  if (!confirm(`Delete "${displayName}" from your Companion Server? Its GLB, uploaded frames, and derived splats will be permanently deleted.${alsoLost} Companion Memory keeps any copy sent to it. Delete that there too, on its Memory page.`)) {
     return
   }
   try {

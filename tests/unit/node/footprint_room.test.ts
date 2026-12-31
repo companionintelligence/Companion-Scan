@@ -117,7 +117,7 @@ test('A18\'s words, as the design writes them', () => {
   assert.equal(notesNudge('Home'), 'Notes are for you and the people you share Home with.')
   assert.equal(removeRoomTitle('Living room'), 'Remove Living room?')
   assert.equal(removeRoomBody('Home'), 'This removes the room from Home. Its scans and photos stay in Home under “No room set”.')
-  assert.equal(deleteScanBody('walk.glb', 18, 'beta-red'), "This permanently deletes walk.glb, its photos and its 18 things from beta-red, even if the scan moves to another room or place.")
+  assert.equal(deleteScanBody('walk.glb', 18, 'beta-red'), "This permanently deletes walk.glb, its photos and its 18 things from beta-red, even if the scan moves to another room or place. Companion Memory keeps any copy sent to it. Delete that there too, on its Memory page.")
   assert.equal(ROOM_COPY.notFound, 'Named from a photo. Its place in the room wasn\'t found.')
   assert.equal(ROOM_COPY.noNotes, 'No notes yet.')
   assert.equal(ROOM_COPY.planCaption, 'Rough plan from your walk')

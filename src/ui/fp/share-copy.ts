@@ -27,7 +27,7 @@ export const SHARE_COPY = {
   cancel: 'Cancel',
   memory: 'Send to Companion Memory',
   memorySending: 'Sending',
-  memorySent: 'Sent to your Memory.',
+  memorySent: 'Sent to Companion Memory.',
   download: 'Download',
   roomFile: '3D file of this room',
   placeFile: '3D file of the whole place',
@@ -75,17 +75,18 @@ export function scanIntoBody(place: string, server: string): string {
   return `This link opens the scanner for ${place} on ${server}. Your access depends on the server settings.`
 }
 
+/** The question it opens says what goes (memoryQuestion in ./memory-keep.ts). */
 export function memoryLine(place: string): string {
-  return `Sends ${place}'s rooms and things to your Memory.`
+  return `Sends every scan of ${place} once. You see what goes first.`
 }
 
 export function memoryFailed(place: string, server: string): string {
-  return `${server} couldn't send ${place} to your Memory. Try again.`
+  return `${server} couldn't send ${place} to Companion Memory. Try again.`
 }
 
 /**
  * Sent, but `left` of the `of` scans went without their 3D model, for `why` (modelLeftOut in share-model.ts). Memory has
- * their rooms and things, not the model to look at, so "Sent to your Memory." alone would say more than happened.
+ * their rooms and things, not the model to look at, so "Sent to Companion Memory." alone would say more than happened.
  */
 export function memorySentWithoutModels(left: number, of: number, why: ModelLeftOut, server: string): string {
   const which = of === 1 ? 'the scan\'s 3D model' : left === of ? 'the scans\' 3D models' : `${left} of the ${of} scans' 3D models`
@@ -96,7 +97,7 @@ export function memorySentWithoutModels(left: number, of: number, why: ModelLeft
     refused: one ? 'Memory didn\'t take it.' : 'Memory didn\'t take them.',
     failed: one ? `${server} couldn't send it.` : `${server} couldn't send them.`,
   }[why]
-  return `Sent to your Memory without ${which}. ${reason}`
+  return `Sent to Companion Memory without ${which}. ${reason}`
 }
 
 /**

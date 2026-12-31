@@ -39,7 +39,7 @@ test('the Memory note promises no second try the server does not make', () => {
 test('the design\'s words, with the server\'s name in them', () => {
   assert.equal(notAnsweringText('beta-red'), 'beta-red isn\'t answering.')
   assert.equal(namingNotWorkingText('beta-red'), 'beta-red can\'t name things right now. Scans still save. Things get named once it works again.')
-  assert.equal(memoryNotReachableText('beta-red'), 'beta-red can\'t reach your Memory right now. Sending won\'t work until it can. Send again from Share once Memory is back.')
+  assert.equal(memoryNotReachableText('beta-red'), 'beta-red can\'t reach Companion Memory right now. Sending won\'t work until it can. Send again from Share once Memory is back.')
   assert.equal(photosLine('beta-red'), 'Sends photos to beta-red while you walk, to build rooms in 3D.')
   assert.equal(scansOnPhone(1), 'Scans on this phone (1)')
   assert.equal(waitingToSend('beta-red'), 'Waiting to send to beta-red')
@@ -307,7 +307,7 @@ test('Memory not reachable takes a warning pill and says what waits; a waiting s
   const page = top(doc)
   const memory = page.querySelector('.fp-set-memory')!
   assert.ok(memory.querySelector('.fp-pill')?.classList.contains('is-warning'))
-  assert.equal(text(memory.querySelector('.fp-row-note')), 'beta-red can\'t reach your Memory right now. Sending won\'t work until it can. Send again from Share once Memory is back.')
+  assert.equal(text(memory.querySelector('.fp-row-note')), 'beta-red can\'t reach Companion Memory right now. Sending won\'t work until it can. Send again from Share once Memory is back.')
   assert.equal(rowTitled(page, 'Account'), undefined, 'no account on a server with sign-in off')
   assert.ok(rowTitled(page, 'Manage or delete account'), 'management is still available without server sign-in')
   const waiting = rowTitled(page, 'Scans on this phone (2)')!

@@ -25,7 +25,7 @@ import { downloadFile } from './download-file.ts'
 import { signInCard } from './failure-text.ts'
 import { fpCaution, fpErrorCard } from './notices.ts'
 import {
-  MEMORY_KEEP_COPY, memoryKeepLine, memoryNotChanged, memoryOn, memoryQuestion, readMemoryKeep, setMemoryKeep, type MemoryKeepState,
+  memoryAddress, MEMORY_KEEP_COPY, memoryKeepLine, memoryNotChanged, memoryOn, memoryQuestion, readMemoryKeep, setMemoryKeep, type MemoryKeepState,
 } from './memory-keep.ts'
 import type { PageHandle } from './page.ts'
 import { fpList, fpRow } from './row.ts'
@@ -85,9 +85,9 @@ export interface ShareHost {
 interface Reads {
   share: PlaceShare | null
   world: WorldProject | null
-  /** `hub` is where Memory gets connected when it isn't: in the Hub, or null from a server too old to say. */
-  memory: { enabled: boolean, hub: boolean | null } | null
-  /** Whether scans go to Memory by themselves. Null from a server too old to do it. */
+  /** `hub` is where Memory gets connected when it isn't: in the Hub, or null from a server too old to say. `at` is its address. */
+  memory: { enabled: boolean, hub: boolean | null, at: string | null } | null
+  /** Whether scans go to Memory by themselves. Null from a server too old to do it, and for an account that may not turn it on. */
   keep: MemoryKeepState | null
 }
 
@@ -138,13 +138,13 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     reads.world = await readJson<WorldProject>(await host.request('GET', `/worlds/${world}`))
   }
   const readMemory = async (): Promise<void> => {
-    const answer = await readJson<{ enabled?: boolean, hub?: boolean }>(await host.request('GET', '/memory/status'))
+    const answer = await readJson<{ enabled?: boolean, hub?: boolean, baseUrl?: string }>(await host.request('GET', '/memory/status'))
     if (answer && typeof answer.enabled === 'boolean') {
-      reads.memory = { enabled: answer.enabled, hub: typeof answer.hub === 'boolean' ? answer.hub : null }
+      reads.memory = { enabled: answer.enabled, hub: typeof answer.hub === 'boolean' ? answer.hub : null, at: memoryAddress(answer.baseUrl) }
     }
   }
   const readKeep = async (): Promise<void> => {
-    if (links !== 'ready' || !reads.memory?.enabled) return
+    if (links !== 'ready' || !reads.memory) return
     reads.keep = await readMemoryKeep(host, linkToken(reads.share, 'editor'))
     draw()
   }
@@ -264,16 +264,22 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     // Every scan's push is queued at once, so the server holds them all as soon as the tap is answered and sends them
     // even if this page is then closed or the phone locked. One read of the job list at a time follows them all.
     const watcher = watchJobs(host)
-    const ended = await Promise.all(scans.map(async (scan) => {
-      const jobId = await queueJob(host, 'memory-push', scan.scanId, token, { renew })
-      return jobId === null ? null : await watcher.ended(jobId)
+    const answers = await Promise.all(scans.map(async (scan) => {
+      let theirs = false
+      const jobId = await queueJob(host, 'memory-push', scan.scanId, token, { renew, theirs: () => { theirs = true } })
+      return { scan, theirs, job: jobId === null ? null : await watcher.ended(jobId) }
     }))
+    // Another account's scans don't go, as the question said. They are no failure, unless there is nothing else.
+    const mine = answers.filter((answer) => !answer.theirs)
+    const ended = mine.map((answer) => answer.job)
     sending = false
     // No button to open Memory: the server knows only Memory's API address (CI_SERVER_URL), not a page to show the scan on.
     const sent = ended.filter((job) => job !== null)
     // A push records the scan in Memory even when its 3D model stays behind (server/memory_push.ts). The toast says so.
-    const leftOut = ended.map((job, at) => job === null ? null : modelLeftOut(job, scans[at])).filter((why) => why !== null)
-    if (sent.length < ended.length) {
+    const leftOut = mine.map(({ job, scan }) => job === null ? null : modelLeftOut(job, scan)).filter((why) => why !== null)
+    if (mine.length === 0) {
+      showToast(doc, { message: MEMORY_KEEP_COPY.others, kind: 'warn' })
+    } else if (sent.length < ended.length) {
       showToast(doc, { message: memoryFailed(placeName, serverName), kind: 'err' })
     } else if (leftOut.length > 0) {
       const why = leftOut.every((each) => each === leftOut[0]) ? leftOut[0]! : 'failed'
@@ -282,11 +288,13 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
       showToast(doc, { message: SHARE_COPY.memorySent, kind: 'ok' })
     }
     draw()
+    await readKeep()
   }
 
+  const askMemory = (once: boolean): Promise<boolean> => memoryQuestion(doc, host, stack, { at: reads.memory?.at, keep: reads.keep, once })
   /** On asks the question first, which says what goes. Off stops at once. */
   const changeKeep = async (on: boolean): Promise<void> => {
-    const yes = !on || await memoryQuestion(doc, host, stack)
+    const yes = !on || await askMemory(false)
     const done = yes && await setMemoryKeep(host, linkToken(reads.share, 'editor'), on)
     if (done) showToast(doc, { message: on ? memoryOn(placeName) : MEMORY_KEEP_COPY.off, kind: 'ok' })
     else if (yes) showToast(doc, { message: memoryNotChanged(serverName), kind: 'err' })
@@ -329,10 +337,10 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
       ask.id = 'share-ask'
       list.push(helper, ask)
       if (hasScans) {
-        const keep = reads.memory?.enabled ? reads.keep : null
-        if (keep) list.push(keepRow(keep))
-        // With every scan there already, there is nothing left to send by hand.
-        if (!keep?.on || keep.sent < keep.scans) list.push(memoryRow())
+        const { keep, memory } = reads
+        // Also with no Memory connected, so that a yes can be taken back before there is one again.
+        if (keep && (memory?.enabled || keep.on)) list.push(keepRow(keep, memory?.enabled === true))
+        list.push(memoryRow())
       }
     }
     if (hasScans) {
@@ -352,12 +360,12 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     return list
   }
 
-  const keepRow = (keep: MemoryKeepState): HTMLElement => {
+  const keepRow = (keep: MemoryKeepState, connected: boolean): HTMLElement => {
     const toggle = fpSwitch(doc, { label: MEMORY_KEEP_COPY.row, on: keep.on, onChange: (on) => {
       setSwitchBusy(toggle, true)
       void changeKeep(on)
     } })
-    const row = fpRow(doc, { title: MEMORY_KEEP_COPY.row, secondary: memoryKeepLine(placeName, keep), icon: 'layers', trailing: { kind: 'control', element: toggle } })
+    const row = fpRow(doc, { title: MEMORY_KEEP_COPY.row, secondary: memoryKeepLine(placeName, keep, connected), icon: 'layers', trailing: { kind: 'control', element: toggle } })
     row.id = 'share-memory-keep'
     return row
   }
@@ -374,7 +382,7 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
       secondary: memoryLine(placeName),
       icon: 'send',
       trailing: sending ? { kind: 'control', element: busyWord(doc, SHARE_COPY.memorySending) } : { kind: 'chevron' },
-      onClick: () => { void sendToMemory() },
+      onClick: () => { if (!sending) void askMemory(true).then((yes) => { if (yes) void sendToMemory() }) },
     })
     row.id = 'share-memory'
     row.classList.add('is-top')
@@ -437,10 +445,12 @@ interface JobAsk {
   stopped?: () => boolean
   /** Reads the place again and gives the editor link's key in force now. */
   renew?: () => Promise<string>
+  /** Told that the server refused the job because another account made the scan. */
+  theirs?: () => void
 }
 
 /** Queues a job. Its id, or null when it wasn't taken or `stopped` said to leave it. */
-async function queueJob(host: ShareHost, type: WorldJobType, scanId: string | null, token: string, { stopped = () => false, renew }: JobAsk = {}): Promise<string | null> {
+async function queueJob(host: ShareHost, type: WorldJobType, scanId: string | null, token: string, { stopped = () => false, renew, theirs }: JobAsk = {}): Promise<string | null> {
   const path = `/worlds/${encodeURIComponent(worldOf(host))}/jobs`
   // The editor link's key: an install with no sign-in asks for one before it sends a scan anywhere.
   let key = token
@@ -468,6 +478,7 @@ async function queueJob(host: ShareHost, type: WorldJobType, scanId: string | nu
     response = await ask()
     wait = await roomWait(response)
   }
+  if (response?.status === 403 && (await response.clone().json().catch(() => null) as { code?: string } | null)?.code === 'other-account') theirs?.()
   return (await readJson<WorldJob>(response))?.jobId ?? null
 }
 

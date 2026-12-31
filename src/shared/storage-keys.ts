@@ -432,5 +432,6 @@ export const WALK_ACCOUNT_BOUNDARY_KEY = 'companion-scan-walk-account-boundary'
 export const FIELD_OBSERVATIONS_DB_NAME = 'companion-scan-field-observations'
 
 /** localStorage: the places this phone has been asked about sending to Companion Memory (src/ui/fp/memory-keep.ts), as a JSON
- * list of their ids. Renaming it asks once more. */
+ * list of their ids. One asked once more has the time of the yes that no longer held after its id. Renaming the key asks
+ * again. */
 export const MEMORY_ASKED_KEY = 'companion-scan-memory-asked'

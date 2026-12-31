@@ -13,6 +13,7 @@ import { serverHost } from '../../capture/keyframe-consent.ts'
 import { browserConsentStorage } from '../../geo/consent.ts'
 import { addressLookupHost, saveGeocodeAnswer, savedGeocodeAnswer } from '../../geo/geocode-consent.ts'
 import { apiBase, apiUrl, appHasNoServer, isNativeShell } from '../../shared/api-base.ts'
+import { MEMORY_KEEPS_COPY } from '../../shared/memory-keep.ts'
 import { loadPortalSession, portalSession } from '../../shared/portal-session.ts'
 import { portalAddress } from '../../shared/portal-device-sign-in.ts'
 import { serverAddressLookup, serverStages, type AddressLookup } from '../../shared/server-capabilities.ts'
@@ -377,7 +378,7 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
         if (walks > 0) {
           const yes = await confirmSheet(doc, {
             title: DELETE_PHOTOS_COPY.title,
-            body: deletePhotosBody(walks, view.server?.name ?? ''),
+            body: `${deletePhotosBody(walks, view.server?.name ?? '')} ${MEMORY_KEEPS_COPY}`,
             action: DELETE_PHOTOS_COPY.action,
             keep: DELETE_PHOTOS_COPY.keep,
           })

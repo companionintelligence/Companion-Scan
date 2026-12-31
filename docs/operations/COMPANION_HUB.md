@@ -251,11 +251,13 @@ Connecting Companion Memory makes sharing available. An editor chooses what to s
 
 ### Scans that go by themselves
 
-The phone asks once for each Place, after the first scan the server has of it: **Let your AI know Home?** **Turn on** sends the full event above for every scan the Place has, and for each later one once no other job is waiting to work on it. **Not now** sends nothing. **Keep your Memory up to date** in Share turns it on or off at any time, and `/agents.html` offers it too (`tests/mock-footprint-share.spec.ts`).
+The phone asks once for each Place, after the first scan the server has of it: **Send Home to Companion Memory?** It lists what goes, says that it goes to the owner of the Memory connected to this server, and how to stop it (`tests/unit/node/memory_question.test.ts` holds the list to the full event above). **Turn on** sends that event for every scan the Place has, and for each later one once no other job is waiting to work on it. **Not now** sends nothing. **Keep Companion Memory up to date** in Share turns it on or off at any time, and `/agents.html` offers it too (`tests/mock-footprint-share.spec.ts`).
 
-- `GET` and `POST /worlds/:slug/memory-keep` (`{"on": true}`) read and set it, with the credential a push by hand needs.
-- With sign-in on, only the scans of the account that said yes go, with those that name no account. They stop when that account leaves the server's allowlist.
-- A version of a scan is sent once. A resave, an edit, a move to another room, or a floor plan or splat made later makes a new version, which goes after the Place's next job or when the server restarts, not at once.
+- `GET` and `POST /worlds/:slug/memory-keep` (`{"on": true, "terms": 2}`) read and set it, with the credential a push by hand needs. `terms` is the number of the words the person read (`MEMORY_KEEP_TERMS`, `src/shared/memory-keep.ts`). A yes to other words is refused.
+- A yes covers the words it was given to and the Memory the server had then, known by `CI_SERVER_URL` and `CI_SERVER_TOKEN`. When one of them changes nothing goes, and the phone asks once more. The Hub makes a new key with each **Connect Memory**, so connecting the same Memory again asks too. Turning sign-in on or off ends a yes as well: with it off nobody can tell whose a scan is.
+- The server has one Memory for all its accounts. With sign-in on, only the server's owner (the first on the allowlist) can turn it on, and only the owner's scans go, with those that name no account. Another account sends its own scans by hand.
+- A version of a scan is sent once. A resave, an edit, a move to another room, the room's new name, the Place's new position on the map, an address found later, or a 3D file, floor plan or splat made later makes a new version, which goes after the Place's next job or when the server restarts, not at once.
+- Share counts the scans that went as they are now, with their 3D files. A file over the limit or refused by Memory is not tried again by itself. **Send to Companion Memory** stays there to send a change at once, or a scan again: a repeat that brings a missing file is a new event.
 - A push that fails is tried again after 10 minutes, then after twice as long each time up to a day, and when the server restarts.
 - Turning it off stops the pushes still waiting. Memory keeps what it has.
 
@@ -267,7 +269,7 @@ The editor posts `{"type":"memory-summary","scanId":"…"}` or `{"type":"memory-
 
 Check the job list for delivery status. Each mode records the revision only after Memory reports one ingested or duplicate event. Full pushes request `promote_observation` via `/v1/ingest/finish` after acknowledgement. Promotion is best effort. Summaries contain no positioned objects to promote. A retry can re-upload attachments even if the full event already exists.
 
-Review the destination before sharing. Corrected counts and tags can be sent again as a new revision. Deleting a local scan clears its receipts on Scan. It cannot recall events or uploads already delivered to Memory.
+Review the destination before sharing. Corrected counts and tags can be sent again as a new revision. Deleting a local scan clears its receipts on Scan. It cannot recall events or uploads already delivered to Memory, and the questions that delete a scan or a Place say so.
 
 ## Checking a server
 

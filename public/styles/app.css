@@ -2373,6 +2373,8 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-btn.is-text.is-flush { margin-left: -12px; }
 .page-scan .fp-nowrap { white-space: nowrap; }
 .page-scan .fp-sheet-text { margin: 0; font: var(--scan-type-body); letter-spacing: 0.2pt; text-wrap: pretty; }
+/* What goes to Companion Memory, a line for each part, in the question that turns it on (src/ui/fp/memory-keep.ts). */
+.page-scan .fp-memory-goes { display: grid; gap: 4px; margin: 8px 0 12px; padding-left: 20px; font: var(--scan-type-body); letter-spacing: 0.2pt; }
 /* The error card's buttons are the small size (40 px, with a 48 px target). */
 .page-scan .fp-error-actions .fp-btn.is-secondary { min-height: 40px; padding: 0 14px; font: 600 15px/20px var(--font-sans); }
 .page-scan .fp-error-actions .fp-btn.is-secondary::after { content: ""; position: absolute; inset: -4px 0; }
@@ -2720,8 +2722,8 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-cant-start-tried { margin-top: -4px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
 .page-scan .fp-cant-start-tried > span { display: block; }
 
-/* Share is long: it grows past the other sheets' 60%. So does a code, on a short phone. */
-.page-scan :is(.fp-share, .fp-share-code) { max-height: calc(var(--vv-h, 100dvh) * 0.92); }
+/* Share is long: it grows past the other sheets' 60%. So do a code and the question about Memory, on a short phone. */
+.page-scan :is(.fp-share, .fp-share-code, .fp-memory-ask) { max-height: calc(var(--vv-h, 100dvh) * 0.92); }
 .page-scan .fp-share-heading { margin: 0; }
 .page-scan .fp-share .fp-seg { margin-top: 8px; }
 .page-scan .fp-share-role { margin-top: 12px; }

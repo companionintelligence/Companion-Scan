@@ -33,7 +33,7 @@ test('Place settings\' values: 4 rooms, Marks 2, left in Kitchen', () => {
 
 test('Delete place explains what must be moved or removed separately', () => {
   assert.equal(deletePlaceTitle('Home'), 'Delete Home?')
-  assert.equal(deletePlaceBody('beta-red'), "This deletes the place, its rooms and reference photos from beta-red. Move or delete its scans and linked places first. This can't be undone.")
+  assert.equal(deletePlaceBody('beta-red'), "This deletes the place, its rooms and reference photos from beta-red. Move or delete its scans and linked places first. This can't be undone. If it was published to Companion Memory, that copy and its shares stay until you remove it there, under Scanned Places.")
   assert.equal(placeDeletedText('Home'), 'Home deleted.')
   assert.equal(placeNotDeletedText('Home', 'has-places'), 'Home has places inside it. Take them out of it in the editor first.')
   assert.equal(placeNotDeletedText('Home', 'has-scans'), 'Home still has scans. Move or delete them individually first.')

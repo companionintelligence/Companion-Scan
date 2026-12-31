@@ -676,7 +676,9 @@ once what is in it has been handed over.
 - **What a PhysAg3D run sent off the server** (section 7): the frame and the prompt the owner's agent service received, and what the
   GPU host received and made. No deletion here reaches them. Nor does one stop a PhysAg3D worker that outlived the server's time
   limit for its run (it runs in a session of its own): until it is stopped by hand it can write into its case folder again.
-- Copies a person made are theirs: a downloaded GLB (its LiDAR depth points too, when the scan kept them), a shared export, and anything pushed to Companion Memory.
+- Copies a person made are theirs: a downloaded GLB (its LiDAR depth points too, when the scan kept them), and a shared export.
+- What went to Companion Memory stays there, sent by hand or by itself (section 7). The questions that delete a scan or a Place say so,
+  and where to delete it in Memory (`tests/unit/node/scan_own_name.test.ts`, `tests/unit/node/footprint_place_settings.test.ts`).
 - Backups of the server's disk are the owner's.
 
 ## 6. Minimisation (5.1.1(iii))
@@ -723,10 +725,15 @@ Optional, and only if the owner turns them on:
   their positions, the scan name and ids, the capture time, the GPS position with its accuracy and compass heading, the street
   address and display address, and the Place's georeference, with each object's description and facts. It also sends the
   scan's notes, each object's notes and typed fields, and where the scan stands on the map now (its position, its height when
-  known, and its heading from true north), which a person may have set there. It sends no camera frame.
-  A person sends a scan by hand, or turns on **Keep your Memory up to date** for a Place. The app asks about that once, after
-  the first scan of the Place is saved, and says what goes. Then each scan of the Place goes by itself until it is turned off
-  (`server/memory_keep.ts`, `tests/unit/server/memory_keep.test.ts`). The server keeps who turned it on and when.
+  known, and its heading from true north), which a person may have set there. It sends no camera frame. The GLB goes as it was
+  scanned: with the path walked, with things hidden or removed since, and, from an app older than 9 December 2026, with a small
+  picture of each thing cut out of a frame.
+  A person sends a scan by hand, or turns on **Keep Companion Memory up to date** for a Place. The app asks about that once, after
+  the first scan of the Place is saved, and says what goes and to whom (`tests/unit/node/memory_question.test.ts`). Then each scan
+  of the Place goes by itself until it is turned off (`server/memory_keep.ts`, `tests/unit/server/memory_keep.test.ts`). When
+  those words change, the server gets another Memory or its sign-in is turned on or off, nothing goes until a person has said
+  yes again. With sign-in on, only the server's owner can turn it on, and only the owner's scans go. The server keeps who turned
+  it on, when, for which words and for which Memory.
 - Off-box person reconstruction on the host named by `FDANYONE_HOST`. It receives every clip of the take, each clip's pose
   track and timing, and where its camera stood in the Place.
 - Object detection on another machine: each capture photo goes to `GDINO_URL` when `INFERENCE_MODE=grounding-dino`, and to
