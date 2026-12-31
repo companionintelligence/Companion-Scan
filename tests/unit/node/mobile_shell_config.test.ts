@@ -90,6 +90,9 @@ test('an old Android WebView gets a page that says to update it, not a blank scr
   const activity = read('mobile/android/app/src/main/java/com/companionintelligence/scan/MainActivity.java')
   assert.match(activity, /WebViewUpdatePage\.addressFor\(bridge\.getErrorUrl\(\), bridge\.isMinimumWebViewInstalled\(\), webViewPackage\(\)\)/)
   assert.ok(activity.indexOf('WebViewUpdatePage.addressFor') > activity.indexOf('super.onCreate'), 'after Capacitor opened its own page')
+  // Back closes the app from that page. Everywhere else the callback steps aside for the web app's own Back.
+  assert.match(activity, /WebViewUpdatePage\.isShown\(bridge\.getWebView\(\)\.getUrl\(\), bridge\.getErrorUrl\(\)\)\) \{\s*finish\(\);\s*return;/)
+  assert.match(activity, /setEnabled\(false\);\s*getOnBackPressedDispatcher\(\)\.onBackPressed\(\);\s*setEnabled\(true\);/)
 
   // Asking for the camera implies a required autofocus, which would hide the app from fixed-focus phones.
   assert.match(read('mobile/android/app/src/main/AndroidManifest.xml'), /<uses-feature android:name="android\.hardware\.camera\.autofocus" android:required="false" \/>/)

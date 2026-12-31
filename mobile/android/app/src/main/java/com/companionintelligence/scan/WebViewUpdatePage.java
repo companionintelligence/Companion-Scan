@@ -17,4 +17,9 @@ final class WebViewUpdatePage {
     static String addressFor(String errorUrl, boolean newEnough, String webViewPackage) {
         return errorUrl != null && !newEnough && CHROME.equals(webViewPackage) ? errorUrl + "#chrome" : null;
     }
+
+    /** Whether {@code url}, what the WebView shows, is this page in either of its two ways. */
+    static boolean isShown(String url, String errorUrl) {
+        return url != null && errorUrl != null && url.split("#", 2)[0].equals(errorUrl);
+    }
 }

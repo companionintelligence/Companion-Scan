@@ -1,7 +1,9 @@
 package com.companionintelligence.scan;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -26,5 +28,15 @@ public class WebViewUpdatePageTest {
     public void aNewEnoughWebViewIsLeftOnTheApp() {
         assertNull(WebViewUpdatePage.addressFor(PAGE, true, "com.android.chrome"));
         assertNull("a build with no such page", WebViewUpdatePage.addressFor(null, false, "com.android.chrome"));
+    }
+
+    @Test
+    public void backClosesTheAppOnThisPageOnly() {
+        assertTrue(WebViewUpdatePage.isShown(PAGE, PAGE));
+        assertTrue(WebViewUpdatePage.isShown(PAGE + "#chrome", PAGE));
+        assertFalse(WebViewUpdatePage.isShown("https://localhost/", PAGE));
+        assertFalse(WebViewUpdatePage.isShown("https://localhost/viewer.html#room", PAGE));
+        assertFalse("nothing loaded yet", WebViewUpdatePage.isShown(null, PAGE));
+        assertFalse("a build with no such page", WebViewUpdatePage.isShown("https://localhost/", null));
     }
 }

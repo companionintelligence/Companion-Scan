@@ -6,6 +6,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.webkit.WebView;
 
+import androidx.activity.OnBackPressedCallback;
+
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -26,6 +28,20 @@ public class MainActivity extends BridgeActivity {
         bridge.getWebView().setWebChromeClient(new ScanWebChromeClient(bridge));
         String update = WebViewUpdatePage.addressFor(bridge.getErrorUrl(), bridge.isMinimumWebViewInstalled(), webViewPackage());
         if (update != null) bridge.getWebView().loadUrl(update);
+        // Back is the web app's (Capacitor's App plugin, src/ui/fp/back-stack.ts). The page for an old WebView is not the web
+        // app and has nothing to go back to, so there Back closes the app. Opened again, it looks at the WebView anew.
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (WebViewUpdatePage.isShown(bridge.getWebView().getUrl(), bridge.getErrorUrl())) {
+                    finish();
+                    return;
+                }
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+                setEnabled(true);
+            }
+        });
     }
 
     /** The app this phone's WebView comes from, as far as Capacitor's version check goes by it. Null when that isn't known. */
