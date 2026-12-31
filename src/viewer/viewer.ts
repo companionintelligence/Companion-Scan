@@ -7807,6 +7807,9 @@ async function loadShareLinks(): Promise<void> {
   if (!world) return
   const gen = worldGen
   const slug = world.shareSlug
+  // A fresh role check supersedes any earlier reply, even on a reload of the same Place.
+  const pending = { slug, role: null }
+  shareRole = pending
   // The place on screen: one opened by itself (the newest scan's) is not in the address.
   const onScreen = new URLSearchParams({ world: slug })
   if (activeProjectId) onScreen.set('project', activeProjectId)
@@ -7819,7 +7822,7 @@ async function loadShareLinks(): Promise<void> {
     const response = await withTransientRetry(() => fetch(sharePath))
     const payload = await response.json().catch(() => ({})) as Partial<ShareLinksResponse>
     // Links for a Place that has since been switched away from do not fill this menu.
-    if (gen !== worldGen) return
+    if (gen !== worldGen || shareRole !== pending) return
     setMay(mayFromShare(response.status, payload.role, may))
     shareRole = { slug, role: response.ok ? payload.role : null }
     sceneAuthoring.drawPublish()
@@ -9450,6 +9453,7 @@ document.getElementById('preview-open')!.addEventListener('click', () => {
   const revision = scanDeletionRevision
   const project = world
   const source = scene
+  const permission = shareRole
   const map = document.getElementById('view-toggle-map-plane') as HTMLInputElement
   const mapPanel = document.getElementById('map-plane-panel')!
   const current = () => world === project && scene === source && placeIsRead() && !worldLoadFailed &&
@@ -9473,8 +9477,10 @@ document.getElementById('preview-open')!.addEventListener('click', () => {
   scenePreview = openScenePreview({
     scene: source, renderer, camera, controls, framed, plan: planOn, current,
     bounds: () => scansBox(scansOnScreen().map(scan => scan.manifest.scanId)),
-    canSave: () => exportWhole && canEdit() && !accessToken && !assistantFigure && !globalLayerVisible.rgbFrames &&
-      !unsavedChangeCount() && !undoWaits(),
+    // canEdit() is optimistic on pages without a token. Only a confirmed role can authorize local export.
+    canSave: () => permission === shareRole && permission?.slug === project.shareSlug &&
+      (permission.role === 'owner' || permission.role === 'editor') && exportWhole && canEdit() &&
+      !accessToken && !assistantFigure && !globalLayerVisible.rgbFrames && !unsavedChangeCount() && !undoWaits(),
     closed() {
       scenePreview = null
       onResize()

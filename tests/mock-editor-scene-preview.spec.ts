@@ -97,6 +97,33 @@ test('an editor link cannot save a local image or bypass the layer guard', async
   await expect(dialog).toBeHidden()
 })
 
+test('a Place opened without a token waits for its server role before offering a PNG', async ({ page }) => {
+  await sampleHome(page)
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  await page.route('**/worlds/project-home/share', async (route) => {
+    await pending
+    await route.fulfill({ status: 403, json: { role: 'viewer' } })
+  })
+  try {
+    await openSampleHome(page)
+    const dialog = await preview(page)
+    await expect(dialog.locator('#preview-save')).toBeHidden({ timeout: 1500 })
+    release()
+    await expect(page.locator('body')).toHaveAttribute('data-may', 'look')
+    await expect(dialog.locator('#preview-save')).toBeHidden()
+  } finally {
+    release()
+  }
+})
+
+test('an unavailable role never authorizes a PNG, even if tools remain editable', async ({ page }) => {
+  await sampleHome(page, { share: { status: 500, json: { role: 'editor' } } })
+  await openSampleHome(page)
+  const dialog = await preview(page)
+  await expect(dialog.locator('#preview-save')).toBeHidden({ timeout: 1500 })
+})
+
 test('leaving while an image is encoded invalidates the pending download', async ({ page }) => {
   await sampleHome(page)
   await openSampleHome(page)
