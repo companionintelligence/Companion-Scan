@@ -111,6 +111,20 @@ function request(question: string, kinds: ReadonlySet<string>, focus?: string) {
     back, bare: !!(count || which) && !asked.length }
 }
 
+/** "Which ones are red?" is about what was asked before it. */
+const ones = /^\W*(?:and )?which (?:ones?|of (?:them|these|those))\b/i
+
+/** What a question is about, where it names more than one kind: the chair in "Which chair has a scarf?", and what "they" are
+ * (`back`) in "Where are they with a scarf?". Undefined where that can't be told, as with "the chair and the table". */
+export function describedSubject(memory: SavedSightings) {
+  const kinds = new Set(memory.inventory.things.map(({ object }) => briefKind(kindOf(object))))
+  return (question: string): { kind?: string; back: boolean } | undefined => {
+    if (ones.test(question)) return { back: true }
+    const turn = request(question, kinds, 'object')
+    return turn && (turn.back ? { back: true } : { kind: turn.kind, back: false })
+  }
+}
+
 /** The words that say which ones "it" or "they" are, from the questions since the kind was named: none for all of them, and
  * undefined where it can't be told. */
 function narrowed(questions: readonly string[], kinds: ReadonlySet<string>, kind: string) {

@@ -255,7 +255,7 @@ const after = (ask: (question: string, history: unknown[]) => Promise<Reply>, qu
 
 test('"it" and "they" are the ones that were asked for, not every one of that kind', async t => {
   const { ask, requests } = await place(t)
-  const [red, attic, all] = [[false, false, true, false], [false, false, false, true], [true, true, true, true]]
+  const [scarf, red, attic, all] = [[true, false, false, false], [false, false, true, false], [false, false, false, true], [true, true, true, true]]
   for (const [expected, ...questions] of [
     [red, 'Where is the red chair?', 'What does it look like?'],
     [red, 'Which chair is red?', 'Where is it?'],
@@ -265,7 +265,16 @@ test('"it" and "they" are the ones that were asked for, not every one of that ki
     [attic, 'Which chairs are in the attic?', 'Where are they?'],
     // A word in the follow-up is added.
     [attic, 'How many chairs are there?', 'Where are they in the attic?', 'What do they look like?'],
-    [[true, false, false, false], 'How many chairs are on the patio?', 'Where are they in green?'],
+    [scarf, 'How many chairs are on the patio?', 'Where are they in green?'],
+    // A scarf is a kind of thing too, and here only says which chair.
+    [scarf, 'Which chair has a scarf?', 'Where is it?'],
+    [scarf, 'Which chair has a scarf?', 'What does it look like?', 'And where is it?'],
+    [scarf, 'Where is the chair with the green scarf?', 'What does it look like?'],
+    [scarf, 'How many chairs are on the patio?', 'Where are they with a scarf?'],
+    [scarf, 'Where are the chairs?', 'Where are they with a scarf?', 'What do they look like?'],
+    [[true, true, false, false], 'Which chairs are at the patio table?', 'Where are they?'],
+    // The same ones, and the same warning, as the first question gets by itself.
+    [[true, true, false, false], 'Which chair has a table on it?', 'What does it look like?'],
     // Nothing told them apart.
     [all, 'Where are the chairs?', 'What do they look like?'],
     [all, 'How many chairs did I scan?', 'Where are they?'],
@@ -285,6 +294,8 @@ test('where the ones meant can\'t be told, "it" and "they" go on as before', asy
     ['Where are the chair and the table?', 'What do they look like?'],
     ['Where are the chairs?', 'Which ones are red?', 'What do they look like?'],
     ['Where are the chairs?', 'And the other one?', 'What does it look like?'],
+    ['Where are the chairs?', 'Which ones have a scarf?', 'What do they look like?'],
+    ['Which chair has a lamp on it?', 'What does it look like?'],
     ['Where is the red chair?', 'Where are they in the kitchen?'],
   ]) {
     replies.push(async () => ({ data: completion('From the Hub.') }))

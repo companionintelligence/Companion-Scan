@@ -11,7 +11,7 @@ import { roomIdeaLabels, wantsRoomIdea } from './room_idea.ts'
 import { askSceneHub, sceneHubModels, SceneHubError } from './hub.ts'
 import { asksForChanges, boundsFor, checkLiveAnswer, compareScans, evidenceAnswer, followUp, mentionedKinds } from './evidence.ts'
 import { savedMemoryAnswer } from './saved_memory.ts'
-import { describedAnswer, describedNote, personDescriptions, withoutDescriptions } from './described.ts'
+import { describedAnswer, describedNote, describedSubject, personDescriptions, withoutDescriptions } from './described.ts'
 import { captureAnswer } from './capture.ts'
 import { savedSightings, sightingQuery, supportingExamples, type SavedSightings } from './saved_sightings.ts'
 import { liveFacts, liveQuestion, savedFacts, savedQuestion, sceneTurn, taskFor } from './scene.ts'
@@ -108,7 +108,7 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
         if (!await check()) return c.json(stale, 409)
         return c.json(reply)
       }
-      const earlier = followUp(task, safe.question, safe.history)
+      const earlier = followUp(task, safe.question, safe.history, memory ? describedSubject(memory) : undefined)
       const focus = earlier?.kind
       const current = async () => {
         if (!await check()) changed = true

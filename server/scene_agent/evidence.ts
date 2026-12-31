@@ -377,17 +377,27 @@ const aboutThePlace = /\b(?:rooms|floors|scans)\b|^\W*what(?:'s|’s| is| are| d
 
 /** History may identify a subject, never supply its count or assert it exists.
  * Stop at a topic switch or ambiguous reference. Ignore assistant claims.
- * `questions` runs from the one that named the kind to the latest: "it" can be the red one that was asked for. */
-export function followUp(task: SceneTask, question: string, history: Message[]): { kind: string; questions: string[] } | undefined {
+ * `questions` runs from the one that named the kind to the latest: "it" can be the red one that was asked for.
+ * `subjectOf` (described.ts `describedSubject`) says which kind a question is about where it names two. */
+export function followUp(task: SceneTask, question: string, history: Message[],
+  subjectOf: (question: string) => { kind?: string; back: boolean } | undefined = () => undefined): { kind: string; questions: string[] } | undefined {
+  /** The kind a question is about: undefined for none of its own, and null where it can't be told. */
+  const about = (text: string) => {
+    const kinds = mentionedKinds(withoutWhereabouts(text))
+    if (!kinds.size) return
+    const subject = subjectOf(text)
+    if (subject?.back) return
+    return kinds.size === 1 ? [...kinds][0]! : subject?.kind ?? null
+  }
   const questions: string[] = []
-  if (!refersToPriorKind(question) || mentionedKinds(withoutWhereabouts(question)).size) return
+  if (!refersToPriorKind(question) || about(question) !== undefined) return
   for (const message of history.slice().reverse()) {
     if (message.role !== 'user') continue
     const topic = taskFor({ question: message.content, history: [] })
     if (topic !== 'overview' && topic !== task) return
-    const kinds = mentionedKinds(withoutWhereabouts(message.content))
+    const kind = about(message.content)
     questions.unshift(message.content)
-    if (kinds.size) return kinds.size === 1 ? { kind: [...kinds][0]!, questions } : undefined
+    if (kind !== undefined) return kind === null ? undefined : { kind, questions }
     // An older kind is not what "they" means after a question about the house. "And in my house?" is still about it.
     if (!refersToPriorKind(message.content) && aboutThePlace.test(message.content)) return
   }
