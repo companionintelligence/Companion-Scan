@@ -289,7 +289,7 @@ export function registerSpatialTools(server: McpServer, source: PlaceSource, hel
       title: 'Check an upright item',
       annotations: annotations('Check an upright item'),
       description:
-        'Estimate upright floor placement and straight doorway clearance separately. Dimensions are metres. Default clearance is 0.1 m per side. Use footprintWithClearance for the full reserved space, never add clearance a second time. Unknown means more evidence is needed.',
+        'Estimate upright floor placement and room-side straight entry separately. Check each door verdict before using its margins. Dimensions are metres. Default clearance is 0.1 m per side. Use footprintWithClearance for the full reserved space, never add clearance a second time. Unknown means more evidence is needed.',
       inputSchema: {
         ...common,
         room,
@@ -328,7 +328,7 @@ export function registerSpatialTools(server: McpServer, source: PlaceSource, hel
       title: 'Estimate a route in a room',
       annotations: annotations('Estimate a route in a room'),
       description:
-        'Estimate a path between two object or door approaches in one measured room. Model planning only. Never infer accessibility or give emergency guidance.',
+        'Estimate a path between object or door approaches in one measured room. Doors require room-side threshold clearance. Verify swing and headroom separately. Never infer accessibility or give emergency guidance.',
       inputSchema: { ...common, room, from: selector, to: selector },
       outputSchema: {
         ...result,

@@ -33,6 +33,8 @@ export interface Boundary {
   id: string
   kind: 'wall' | 'door' | 'window'
   edge: Segment
+  /** Signed distance from floor to the boundary bottom in frame units. */
+  floorOffset?: number | null
   height: number | null
   basis: Basis
   scan: string
@@ -99,11 +101,17 @@ function addRooms(frame: SpatialFrame, input: ScanInput, areas: readonly PlaceAr
     frame.issues.add('This scan needs a level, rigid placement before querying its floor plan.')
     return
   }
-  if (plan.units === 'session') frame.units = 'session'
+  if (plan.poseSupport || plan.possibleMultipleLevels || input.registrationStale)
+    frame.issues.add('Confirm the tracking alignment and a single floor level before planning.')
+  const missing = Array.isArray(plan.missingCoverage) ? plan.missingCoverage : []
+  if (missing.includes('walls') || missing.includes('floor'))
+    frame.issues.add('Rescan the missing room boundaries and floor before planning.')
+  if (plan.units !== 'm' && plan.units !== 'm-estimated') frame.units = 'session'
   if (plan.units === 'm-estimated' && frame.units === 'm') frame.units = 'm-estimated'
   const toFrame = (u: number, v: number): Point => xz(transformPoint(matrix, { x: u, y: 0, z: -v }))
   const floorY = finite(plan.floorZ) ? plan.floorZ * scale + matrix[13]! : null
-  const ceilingHeight = finite(plan.floorZ) && finite(plan.ceilingZ) ? plan.ceilingZ - plan.floorZ : null
+  const ceilingHeight =
+    finite(plan.floorZ) && finite(plan.ceilingZ) && !missing.includes('ceiling') ? plan.ceilingZ - plan.floorZ : null
   const area = scanArea(input, areas)
   const measured = plan.tool === 'scene-planes'
   const rooms = Array.isArray(plan.rooms) ? plan.rooms : []
@@ -129,6 +137,7 @@ function addRooms(frame: SpatialFrame, input: ScanInput, areas: readonly PlaceAr
       frame.issues.add('Recheck the open or invalid room outline.')
       continue
     }
+    if (r.meshFit?.rescanEdge !== undefined) frame.issues.add('Rescan the unverified edge of the room before planning.')
     frame.rooms.push({
       id: `${scan.scanId}:room:${i + 1}`,
       scan: scan.scanId,
@@ -161,6 +170,7 @@ function addRooms(frame: SpatialFrame, input: ScanInput, areas: readonly PlaceAr
         scan: scan.scanId,
         kind: name,
         edge,
+        floorOffset: finite(line.bottomZ) && finite(plan.floorZ) ? (line.bottomZ - plan.floorZ) * scale : null,
         height: positive(h) ? h * scale : null,
         basis: measured && line.planeId ? 'measured' : 'estimated',
       })

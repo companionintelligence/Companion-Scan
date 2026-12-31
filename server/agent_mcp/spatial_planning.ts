@@ -13,14 +13,14 @@ import {
   lengthValue,
   pointSegmentDistance,
   segmentGap,
+  validOutline,
   xz,
   type Point,
   type Segment,
 } from './spatial_geometry.ts'
 import { findThing, type Room, type SpatialFrame } from './spatial_map.ts'
+import { APPROACH_RADIUS, CELL, HALF_DIAGONAL, coveredPerimeter, straightEntry } from './spatial_threshold.ts'
 
-const CELL = 0.05
-const HALF_DIAGONAL = CELL / Math.SQRT2
 const MAX_CELLS = 250_000
 const MAX_TESTS = 8_000_000
 const PLANNING_NOTE = 'Model estimate only. Unseen obstacles and changes since capture can invalidate it. Verify in person.'
@@ -32,33 +32,52 @@ interface Grid {
   cells: Uint8Array
   center(i: number): Point
   evidence: string[]
+  walls: Segment[]
+  obstacles: Point[][]
 }
 
 /** Never rasterize unregistered, partial, self-crossing or guessed floor geometry. */
 function raster(frame: SpatialFrame, room: Room, clearance: number): Grid | ReturnType<typeof unknown> {
-  if (frame.units !== 'm' || room.floorY === null || room.basis !== 'measured') {
+  if (
+    frame.units !== 'm' ||
+    room.floorY === null ||
+    !Number.isFinite(room.floorY) ||
+    room.basis !== 'measured' ||
+    !validOutline(room.polygon)
+  ) {
     return unknown('This needs a metric room boundary and a measured floor. Load the room map or rescan its edges.')
   }
   if (room.cameraTooLow) return unknown('Recorded camera below expected height. Check the floor plane before planning.')
   if (frame.issues.size) return unknown([...frame.issues].join(' '))
-  const walls = frame.boundaries.filter((b) => b.scan === room.scan && b.kind === 'wall')
-  if (walls.filter((w) => w.basis === 'measured').length < 3)
-    return unknown('Capture the surrounding walls before estimating clear space.')
+  const boundary = edges(room.polygon)
+  const records = frame.boundaries.filter((b) => b.scan === room.scan)
+  const walls = records.filter((b) => b.kind === 'wall')
+  const measured = records.filter((b) => b.basis === 'measured' && b.kind !== 'window')
+  if (
+    walls.filter((w) => w.basis === 'measured').length < 3 ||
+    !coveredPerimeter(
+      boundary,
+      measured.map((b) => b.edge),
+    )
+  )
+    return unknown('Capture the surrounding walls and openings of this room before estimating clear space.')
   const evidence = [room.scan]
   const obstacles: Point[][] = []
+  let hasRoomEvidence = false
   for (const o of frame.objects) {
-    if (o.room !== room && !inside(xz(o.object.position.value), room.polygon) && o.box === null) continue
-    if (o.box && o.box.top < room.floorY) continue
+    if (!o.box && o.room !== room && !inside(xz(o.object.position.value), room.polygon)) continue
     if (!o.box?.measured || o.object.needsReview) {
       return unknown('At least one potential obstacle lacks a reliable measured box. Confirm or rescan the object.')
     }
+    if (o.box.top < room.floorY) continue
+    if (o.room === room) hasRoomEvidence = true
     obstacles.push(o.box.polygon)
     evidence.push(...o.object.observations.slice(-1))
   }
-  if (obstacles.length === 0)
+  if (!hasRoomEvidence)
     return unknown('No measured objects establish obstacle coverage. An empty inventory does not prove a clear floor.')
-  const boundary = edges(room.polygon)
-  const segments: Segment[] = [...boundary, ...walls.map((w) => w.edge), ...obstacles.flatMap(edges)]
+  const wallEdges = walls.map((w) => w.edge)
+  const segments: Segment[] = [...boundary, ...wallEdges, ...obstacles.flatMap(edges)]
   const xs = room.polygon.map((p) => p[0]),
     zs = room.polygon.map((p) => p[1])
   const x0 = Math.min(...xs),
@@ -74,7 +93,7 @@ function raster(frame: SpatialFrame, room: Room, clearance: number): Grid | Retu
     if (segments.some((s) => pointSegmentDistance(pt, s) < clearance + HALF_DIAGONAL)) continue
     cells[i] = 1
   }
-  return { w, h, cells, center, evidence }
+  return { w, h, cells, center, evidence, walls: wallEdges, obstacles }
 }
 
 /** Largest rectangle in a binary mask, or the first rectangle that holds the requested footprint. */
@@ -116,6 +135,13 @@ export function planSpace(
   item?: { lengthM: number; widthM: number; heightM: number; clearanceM?: number },
 ) {
   const allowance = item ? (item.clearanceM ?? 0.1) : 0
+  if (
+    item &&
+    (![item.lengthM, item.widthM, item.heightM].every((v) => Number.isFinite(v) && v > 0) ||
+      !Number.isFinite(allowance) ||
+      allowance < 0)
+  )
+    return unknown('Provide positive dimensions and a non-negative clearance in metres.')
   const grid = raster(frame, room, allowance)
   if ('status' in grid) return grid
   const len = (v: number) => lengthValue(frame.units, v, 'estimated', 'clear-floor', grid.evidence, 'low')
@@ -149,20 +175,24 @@ export function planSpace(
     .map((b) => {
       const widthMargin = distance(...b.edge) - Math.min(item.widthM, item.lengthM) - 2 * allowance
       const heightMargin = b.height === null ? null : b.height - item.heightM - allowance
-      const passes =
-        heightMargin === null || b.basis !== 'measured'
-          ? null
-          : Math.min(widthMargin, heightMargin) < -CELL
-            ? false
-            : Math.min(widthMargin, heightMargin) > CELL
-              ? true
-              : null
+      let passes: boolean | null = null
+      if (heightMargin !== null && b.basis === 'measured') {
+        const gap = Math.min(widthMargin, heightMargin)
+        if (gap < -CELL) passes = false
+        else if (gap > CELL) {
+          const halfWidth = Math.min(item.widthM, item.lengthM) / 2 + allowance
+          const depth = Math.max(item.widthM, item.lengthM) + allowance
+          if (straightEntry(room, b, grid, halfWidth, depth)) passes = true
+        }
+      }
       return { id: b.id, passes, widthMargin: margin(widthMargin), heightMargin: heightMargin === null ? null : margin(heightMargin) }
     })
   notes.push(
     'Report footprintWithClearance directly. It includes clearance on both sides of each dimension. The free rectangle already excludes clearance, so compare only the bare item to that rectangle.',
-    'Upright placement and straight doorway clearances are separate checks. No allowance for trim, hinges, carrying turns or tilt.',
+    'Upright placement and straight entry are separate checks. A positive door margin alone cannot establish a clear approach. Verify trim, door swing, turns and tilt.',
   )
+  if (doors.some((d) => d.passes === null))
+    notes.push('For an inconclusive opening, measure the jambs, sill and clear floor just inside the doorway.')
   if (fits === null)
     notes.push(
       'Insufficient headroom evidence or no conclusive axis-aligned placement. Measure the ceiling and check rotated placements.',
@@ -187,42 +217,43 @@ export function planSpace(
 
 /** Shortest four-connected model path. Only remove collinear points, never clip across obstacles. */
 export function roomRoute(frame: SpatialFrame, room: Room, from: string, to: string) {
-  const grid = raster(frame, room, 0.3)
+  const grid = raster(frame, room, APPROACH_RADIUS)
   if ('status' in grid) return grid
-  function endpoint(ref: string): Point | null {
-    const target = findThing(frame, ref)
-    if (target?.room === room) return xz(target.box?.center ?? target.object.position.value)
+  const snap = (ref: string) => {
     const door = frame.boundaries.find((b) => b.id === ref && b.kind === 'door' && b.scan === room.scan)
-    if (!door || !edges(room.polygon).some((e) => door.edge.every((p) => pointSegmentDistance(p, e) <= 0.1))) return null
-    return [(door.edge[0][0] + door.edge[1][0]) / 2, (door.edge[0][1] + door.edge[1][1]) / 2]
-  }
-  const snap = (p: Point | null) => {
+    const target = door ? null : findThing(frame, ref)
+    // Reserve the grid rounding error along the whole link. A door approach
+    // may snap by half a cell diagonal only, never across a sealed threshold.
+    const p = door
+      ? straightEntry(room, door, grid, APPROACH_RADIUS + HALF_DIAGONAL, APPROACH_RADIUS + 2 * HALF_DIAGONAL)
+      : target?.room === room && target.box
+        ? xz(target.box.center)
+        : null
     if (!p) return -1
-    let best = 1.5,
+    let best = door ? HALF_DIAGONAL + 1e-9 : 1.5,
       index = -1
     for (let i = 0; i < grid.cells.length; i++) {
       if (!grid.cells[i]) continue
       const d = distance(grid.center(i), p)
       if (d >= best) continue
-      // The nearest free patch can be across a divider. Do not jump through
-      // an interior wall to reach the first or last approach point. A door
-      // itself can lie on a wall, so ignore incidental contact at that end.
-      const line: Segment = [p, grid.center(i)]
-      if (
-        frame.boundaries.some(
-          (w) => w.kind === 'wall' && w.scan === room.scan && pointSegmentDistance(p, w.edge) > 0.01 && segmentGap(line, w.edge) < 1e-6,
-        )
-      )
-        continue
+      // An object may be nested in another box. Check for intervening
+      // obstructions outside those boxes and never snap through a divider.
+      if (!door) {
+        const line: Segment = [p, grid.center(i)]
+        if (grid.walls.some((wall) => segmentGap(line, wall) < 1e-6)) continue
+        if (grid.obstacles.some((box) => !inside(p, box) && edges(box).some((e) => segmentGap(line, e) < 1e-6))) continue
+      }
       best = d
       index = i
     }
     return index
   }
-  const start = snap(endpoint(from)),
-    goal = snap(endpoint(to))
+  const start = snap(from),
+    goal = snap(to)
   if (start < 0 || goal < 0 || start === goal)
-    return unknown('Choose two distinct accessible object or door IDs in one room. No cross-room route is inferred.')
+    return unknown(
+      'Check that each endpoint is distinct and measured in one room. Verify doorway width, floor level and obstructions at the threshold.',
+    )
   const queue = new Int32Array(grid.cells.length)
   const prev = new Int32Array(grid.cells.length).fill(-1)
   prev[start] = start
@@ -247,11 +278,14 @@ export function roomRoute(frame: SpatialFrame, room: Room, from: string, to: str
   if (corners.length > 64) return unknown('The path is too complex for a reliable summary.')
   return {
     status: 'estimated' as const,
-    notes: [PLANNING_NOTE, 'Between approach points within 1.5 m of the selected objects or doors. Single room only.'],
+    notes: [
+      PLANNING_NOTE,
+      'Between approach points in one room. Doorway links are checked on the room side only. Verify door swing and headroom separately.',
+    ],
     route: {
       room: room.id,
       length: lengthValue(frame.units, steps * CELL, 'estimated', 'route-length', grid.evidence, 'low'),
-      clearance: lengthValue(frame.units, 0.3, 'estimated', 'route-length', grid.evidence, 'low'),
+      clearance: lengthValue(frame.units, APPROACH_RADIUS, 'estimated', 'route-length', grid.evidence, 'low'),
       waypoints: corners.reverse().map((i) => waypoint(grid.center(i))),
     },
   }
