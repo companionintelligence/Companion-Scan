@@ -586,6 +586,8 @@ async function main() {
   let selectedProject: Project | null = null
   let selectedAreaId: string | null = null
   let firstWalkRequested = false
+  /** Set once section 1 has read the places and restored the kept one. */
+  let placesRead = false
   const chooseFirstDestination = (): void => {
     if (selectedProject && searchParams.get('project') === selectedProject.projectId) {
       const area = selectedProject.areas?.find(a => a.areaId === searchParams.get('room') && a.kind !== 'site')
@@ -594,8 +596,10 @@ async function main() {
       return
     }
     // A place the person picked in Your places, or made there, before this walk is where they meant it to go (K-766). One
-    // Home opened by itself is not: the first run's Start goes on without a place and the first save makes Home.
-    if (selectedProject && placeChosenByHand(storedPlaceSelection(), selectedProject.projectId)) return
+    // Home opened by itself is not: the first run's Start goes on without a place and the first save makes Home. A Start
+    // before the stores open has no place yet, so the pick is left for the call after them.
+    const chosen = placeChosenByHand(storedPlaceSelection())
+    if (chosen !== null && (selectedProject ? selectedProject.projectId === chosen : !placesRead)) return
     sessionStorage.setItem(PLACE_SELECTION_SESSION_KEY, JSON.stringify({ projectId: null }))
     selectedProject = null
     selectedAreaId = null
@@ -851,6 +855,7 @@ async function main() {
   }
   await projectStore.open()
   selectedProject = await resolveInitialProject(projectStore)
+  placesRead = true
   if (firstWalkRequested) chooseFirstDestination()
   let sessionScanEntry: ScanEntry | null = null
   let sessionCalibration: ScanCalibration | undefined
