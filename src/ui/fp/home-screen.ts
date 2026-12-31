@@ -608,6 +608,8 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
           save: async (name, word) => {
             const made = await createPlace(name, PLACE_KIND_BY_WORD[word] ?? 'other', options.sendNewPlace, store, options.newPlacePose?.() ?? null)
             if (!made.ok) return made.reason === 'needs-connection' ? PLACE_NEEDS_CONNECTION : PLACE_NOT_SAVED
+            // A list read sent before the place was made doesn't have it and would let go of it, so that read is dropped.
+            reading++
             places = [made.place, ...places.filter((place) => place.projectId !== made.place.projectId)]
             worlds.set(made.place.projectId, null)
             chosen = true
@@ -666,6 +668,8 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     if (!current() || !saved?.ok || saved.place.projectId !== place.projectId) return PLACE_SETTINGS_COPY.notSaved
     // The server's record, with what this account may do with it as the list said.
     const next: Project = { ...saved.place, ...(place.access ? { access: place.access } : {}) }
+    // A list read sent before this write holds the place as it was and would put it back, so that read is dropped.
+    reading++
     places = places.map((candidate) => (candidate.projectId === next.projectId ? next : candidate))
     await store?.updateProject({ ...next }).catch(() => undefined)
     if (!current()) return PLACE_SETTINGS_COPY.notSaved
