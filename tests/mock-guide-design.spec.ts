@@ -3,6 +3,8 @@ import type { DesignState } from '../src/viewer/guide/design.ts'
 
 declare global {
   interface Window {
+    designSpeech: string[]
+    designXR: XRSession
     designTest: { actions: string[]; revoke(): void }
   }
 }
@@ -118,14 +120,55 @@ for (const profile of ['desktop', 'phone', 'xr']) {
       const editor = await popup,
         errors: string[] = []
       editor.on('pageerror', (e) => errors.push(e.message))
+      editor.setDefaultTimeout(11500)
       if (profile === 'phone') await editor.setViewportSize({ width: 390, height: 844 })
       const btn = (name: string) => editor.getByRole('button', { name, exact: true })
       await expect(btn('Open in Scan')).toBeVisible()
       if (profile === 'xr') {
         await editor.evaluate(async () => {
+          // Exercise the actual editor voice loop with deterministic device callbacks.
+          // No audio recording, downloaded voices or external dictation.
+          const phrases = [
+            'Oscar, what is the gap?',
+            'June, what if I close the dishwasher?',
+            'Iris, what did I decide?',
+            'stop listening',
+          ]
+          window.designSpeech = []
+          Object.assign(window, {
+            Capacitor: {
+              Plugins: {
+                ScanDictation: {
+                  available: async () => ({ available: true }),
+                  listen: async () => ({ text: phrases.shift() ?? 'stop listening' }),
+                  cancel: async () => {},
+                },
+              },
+            },
+          })
+          class LocalLine {
+            constructor(public text: string) {}
+          }
+          Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: LocalLine })
+          Object.defineProperty(window, 'speechSynthesis', {
+            value: {
+              addEventListener() {},
+              cancel() {},
+              getVoices: () => [{ name: 'Device', lang: 'en-US', localService: true, voiceURI: 'local' }],
+              speak(line: SpeechSynthesisUtterance) {
+                if (!line.text) return
+                window.designSpeech.push(line.text)
+                line.onstart?.(new Event('start') as SpeechSynthesisEvent)
+                setTimeout(() => line.onend?.(new Event('end') as SpeechSynthesisEvent), 100)
+              },
+            },
+          })
           const load = (path: string) => import(/* @vite-ignore */ path)
           await (await load('/src/test/webxr-emulation.ts')).installWebXREmulation()
           window.__iwerDevice!.position.set(0, 1.6, 0)
+          const xr = navigator.xr!
+          const request = xr.requestSession.bind(xr)
+          xr.requestSession = async (mode, opts) => (window.designXR = await request(mode, opts))
         })
       }
       await btn('Open in Scan').click()
@@ -167,6 +210,13 @@ for (const profile of ['desktop', 'phone', 'xr']) {
       expect(actions).not.toContain('append')
       expect(await editor.locator('.sg-panel').evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
       if (profile === 'xr') {
+        await btn('Voice chat').click()
+        const permission = editor.getByRole('checkbox', {
+          name: 'Keep design questions and replies in this tab',
+        })
+        await expect(permission).not.toBeChecked()
+        await permission.check()
+        await expect(btn('Start voice chat')).toBeEnabled()
         await expect(btn('Place in my room')).toBeEnabled()
         await editor.waitForFunction(() =>
           document.querySelector('.sg-head h2')?.textContent?.includes('Iris'),
@@ -174,6 +224,42 @@ for (const profile of ['desktop', 'phone', 'xr']) {
         await btn('Place in my room').click()
         await expect(editor.locator('#app')).toBeHidden()
         await expect(editor.locator('.sg-overlay')).toBeVisible()
+        // Trigger the real in-scene control. The immersive canvas covers DOM buttons in IWER.
+        await editor.evaluate(async () => {
+          const load = (path: string) => import(/* @vite-ignore */ path)
+          const { arKeys, guidePanelPlacement } = (await load(
+            '/src/viewer/guide-ar-panel.ts',
+          )) as typeof import('../src/viewer/guide-ar-panel.ts')
+          const { panelPointToWorld } = (await load(
+            '/src/ar/xr-panel-layout.ts',
+          )) as typeof import('../src/ar/xr-panel-layout.ts')
+          const control = window.__iwerDevice!.controllers.right!
+          const placement = guidePanelPlacement(new XRRigidTransform({ x: 0, y: 1.6, z: 0 }))
+          const key = arKeys.find((k) => k.action === 'talk')!
+          const point = panelPointToWorld(key.x + key.w / 2, key.y + key.h / 2, placement)
+          const tick = () =>
+            new Promise<void>((resolve) => window.designXR.requestAnimationFrame(() => resolve()))
+          control.position.set(point.x, point.y, -0.1)
+          control.quaternion.set(0, 0, 0, 1)
+          for (const level of [0, 1, 0]) {
+            control.updateButtonValue('trigger', level)
+            await tick()
+            await tick()
+            await tick()
+          }
+        })
+        await expect
+          .poll(() => editor.evaluate(() => window.designSpeech.join(' ')), { timeout: 15000 })
+          .toMatch(/40 centimeters.*100 centimeters.*preferred/)
+        expect(await memory.evaluate(() => window.designTest.actions)).not.toContain('append')
+      }
+      if (profile !== 'xr') {
+        await btn('Voice chat').click()
+        await editor.getByRole('checkbox', { name: 'Keep design questions and replies in this tab' }).check()
+        await btn('Scan plan').click()
+        await expect(
+          editor.getByRole('checkbox', { name: 'Save each final transcript and reply in Memory' }),
+        ).not.toBeChecked()
       }
       await memory.evaluate(() => window.designTest.revoke())
       await expect(editor.getByText('This review has ended.')).toBeVisible()

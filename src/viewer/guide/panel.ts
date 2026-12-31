@@ -154,13 +154,14 @@ export function mountGuide(host: Host) {
   const notice = selection?.dialogue
     ? 'Save each final transcript and reply in Memory'
     : 'Add each final transcript and reply to this tab'
+  const consentLabel = labelled(notice, permit)
   setup.append(
     el(
       'p',
       '',
       'The mic reopens after each reply. Audio stays here. Use Dictate to check words before sending. Say “stop listening” or use Stop.',
     ),
-    labelled(notice, permit),
+    consentLabel,
     hint,
     models,
     start,
@@ -338,7 +339,7 @@ export function mountGuide(host: Host) {
     }
     if (mode !== 'chat' && start.disabled) {
       setup.hidden = false
-      say('Set up voice chat and confirm transcript sharing in the editor first.')
+      say('Set up voice chat and confirm your choice in the editor first.')
       return
     }
     void run('chat', undefined, mode === 'chat')
@@ -519,6 +520,9 @@ export function mountGuide(host: Host) {
       stop()
       input.value = ''
       log.hidden = sync.hidden = on
+      // Permission for a local design question must never arm the saved conversation.
+      permit.checked = false
+      consentLabel.replaceChildren(permit, on ? 'Keep design questions and replies in this tab' : notice)
       proposal.hidden = !on
       clearDesignAnswer()
       input.placeholder = on ? 'Ask about your layout' : 'Ask about this room'
