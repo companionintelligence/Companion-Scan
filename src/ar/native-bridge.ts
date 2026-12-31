@@ -51,8 +51,8 @@ export interface NativeARCapabilities {
    */
   splatSolve?: boolean
   /**
-   * True when this iPhone can capture the room with Apple's RoomPlan (captureRoom): the iOS app on a phone with LiDAR
-   * (RoomCaptureSession.isSupported) while a scan can start. A prototype (R-18 of the 2026-12-02 iOS review). Absent on
+   * True when this device can capture the room with Apple's RoomPlan (captureRoom): the iOS app on a device with LiDAR
+   * (RoomCaptureSession.isSupported) while a scan can start. Absent on
    * Android.
    */
   roomPlan?: boolean
@@ -447,7 +447,7 @@ export interface ScanARPlugin {
    * Shows RoomPlan's screen on the running scan's ARKit session, and resolves with the room once the person keeps it
    * (RoomPlanRoom, src/world/types.ts, read with readRoomPlanRoom), or `cancelled: true`. The scan session stops sending
    * events from the call on, and the provider stops it afterwards: the walk is over. iOS only, where
-   * capabilities().roomPlan is true (ScanARPlugin+RoomPlan.swift). A prototype (R-18 of the 2026-12-02 iOS review).
+   * capabilities().roomPlan is true (ScanARPlugin+RoomPlan.swift).
    */
   captureRoom?(): Promise<{ room?: unknown; cancelled?: boolean }>
   /**

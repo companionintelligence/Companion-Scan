@@ -1746,7 +1746,7 @@ app.post('/upload-scan', async (c) => {
 
     // Optional metadata JSON alongside the .glb
     const metaRaw = form.get('metadata')
-    // The RoomPlan room the iOS app may send with the scan (R-18, a prototype, off by default; server/room_plan.ts).
+    // The RoomPlan room the iOS app may send with the scan (server/room_plan.ts).
     const roomRaw = form.get(ROOM_PLAN_PART)
     // A repeat of an upload this server stored, whose reply was lost on the way back, gets that upload's reply, and
     // nothing is stored or queued again (server/scan_upload_replay.ts).
@@ -2462,7 +2462,7 @@ app.get('/jobs/:id', async (c) => {
 //   <base>.floor-plan.svg               the plan drawn (walls, room fill, dimension labels)
 //   <base>.floor-plan.dxf               the same plan as an ASCII R12 DXF, for CAD tools, where the worker wrote one
 //   <base>.floor-plan.manifest.json     floor-plan run index (status, area, wall count)
-//   <base>.roomplan.json                the RoomPlan room the iOS app sent with the scan, a prototype (server/room_plan.ts)
+//   <base>.roomplan.json                the RoomPlan room the iOS app sent with the scan (server/room_plan.ts)
 // Gated by an allowlisted suffix + the same traversal guard as /scans/:filename. The list is also what a scan's
 // deletion takes beside it (deleteScan's splatSuffixes), so a file served here goes with its scan (F-22). A JSON file
 // is served with the server paths a runner wrote into it cut to file names (jsonWithoutServerPaths).

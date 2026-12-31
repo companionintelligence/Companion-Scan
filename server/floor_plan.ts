@@ -855,7 +855,7 @@ const OPENING_WALL_COS = Math.cos(15 * Math.PI / 180)
 /** A plane whose normal is more upright than this is horizontal, whatever its label says. */
 const VERTICAL_PLANE_MIN_HORIZONTAL = 0.5
 
-const SCENE_SOURCES: ReadonlySet<string> = new Set<SceneSource>(['webxr', 'arcore', 'arkit', 'meta-openxr'])
+const SCENE_SOURCES: ReadonlySet<string> = new Set<SceneSource>(['webxr', 'arcore', 'arkit', 'meta-openxr', 'roomplan'])
 
 /** One plane of the sidecar's sceneGraph, checked, with its outline in the scan frame. */
 export interface ScenePlaneInput {
@@ -868,6 +868,8 @@ export interface ScenePlaneInput {
   outline: Vec3[]
   questExtent?: true
   questWallExtent?: true
+  /** An open doorway RoomPlan found: a door plane with no door in it. */
+  doorless?: true
 }
 
 export interface SceneVolumeInput {
@@ -1002,7 +1004,8 @@ export function scenePlanSource(original: Record<string, unknown>): ScenePlanSou
     const extent = g['source'] === 'meta-openxr' && label === 'floor' && record['boundary'] === 'extent'
     const wallExtent = g['source'] === 'meta-openxr' && label === 'wall' && record['boundary'] === 'extent'
     planes.push({ id, label, position, rotation, outline, ...(extent ? { questExtent: true as const } : {}),
-      ...(wallExtent ? { questWallExtent: true as const } : {}) })
+      ...(wallExtent ? { questWallExtent: true as const } : {}),
+      ...(label === 'door' && record['source'] === 'roomplan' && record['rawSemanticLabel'] === 'opening' ? { doorless: true as const } : {}) })
   }
   if (!planes.some((plane) => plane.label === 'floor' || plane.label === 'wall')) return null
   const floors = planes.filter(p => p.label === 'floor')
@@ -1349,6 +1352,7 @@ export function buildScenePlan(scene: ScenePlanSource): FloorPlanFile {
       kind, x1: segment.a[0], y1: segment.a[1], x2: segment.b[0], y2: segment.b[1], widthM: round3(segment.length),
       bottomZ: round3(segment.bottom), topZ: round3(segment.top), planeId: plane.id,
       ...(wallIndex !== undefined ? { wallIndex } : {}),
+      ...(plane.doorless ? { doorless: true as const } : {}),
     })
   }
 

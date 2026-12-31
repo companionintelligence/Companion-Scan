@@ -141,10 +141,12 @@ export function renderFloorPlanSvg(plan: FloorPlanFile): string {
         'stroke="#23262b" stroke-width="6" stroke-linecap="round"/>',
     )
   }
-  // Doors and windows: a gap in the wall, then the opening's own line (a door brown, a window a thin blue pair).
+  // Doors and windows: a gap in the wall, then the opening's own line (a door brown, a window a thin blue pair). An open
+  // doorway is the gap alone.
   for (const opening of plan.openings ?? []) {
     const seg = `x1="${fixed(X(opening.x1))}" y1="${fixed(Y(opening.y1))}" x2="${fixed(X(opening.x2))}" y2="${fixed(Y(opening.y2))}"`
     parts.push(`<line class="opening-gap" ${seg} stroke="#fbfbf8" stroke-width="8"/>`)
+    if (opening.doorless) continue
     parts.push(opening.kind === 'door'
       ? `<line class="door" ${seg} stroke="#a0522d" stroke-width="3"/>`
       : `<line class="window" ${seg} stroke="#3b82c4" stroke-width="5"/><line ${seg} stroke="#fbfbf8" stroke-width="2"/>`)

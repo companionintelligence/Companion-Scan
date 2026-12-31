@@ -196,9 +196,11 @@ function labelTags(label: string): string[] {
  */
 export function sceneTagMatchesLabel(tag: string | null | undefined, label: string | null | undefined): boolean {
   if (!tag || !label) return false
+  // RoomPlan's appliances keep their own word as the tag (refrigerator), and a photo's folds to 'appliance'.
+  const kind = normalizeSceneLabel(tag).tag ?? tag
   for (const candidate of labelTags(label)) {
-    if (candidate === tag) return true
-    if (MATCH_GROUPS.some((group) => group.includes(candidate) && group.includes(tag))) return true
+    if (candidate === kind) return true
+    if (MATCH_GROUPS.some((group) => group.includes(candidate) && group.includes(kind))) return true
   }
   return false
 }
