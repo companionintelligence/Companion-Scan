@@ -193,6 +193,28 @@ test('the synchronous hitTest answers from the latest grid, looking one cell out
   assert.deepEqual(provider.hitTest(0.2, 0.2)?.position, { x: 0, y: 1, z: -2 })
 })
 
+test('when the camera view moved, a tap waits for hits read over the new one, and a move after the scan moves nothing', async () => {
+  const plugin = fakePlugin()
+  const renderer = fakeRenderer()
+  const provider = new NativeARProvider(options(plugin, { createRenderer: () => renderer }))
+  await provider.start(fakeCanvas())
+  const hits = { timestamp: 1, cols: 1, rows: 1, samples: [{ hit: true, position: [0, 1, -2], rotation: [0, 0, 0, 1], distance: 2.24 }] }
+  plugin.emit('hits', hits)
+  assert.ok(provider.hitTest(0.5, 0.5))
+  plugin.emit('viewport', { rect: { x: 40, y: 0, width: 800, height: 600 }, cameraAspect: 4 / 3 })
+  assert.equal(provider.hitTest(0.5, 0.5), null)
+  plugin.emit('hits', { ...hits, timestamp: 2 })
+  assert.ok(provider.hitTest(0.5, 0.5))
+  // Half a turn can leave the view where it was, and the hits it has are for the display the other way up.
+  plugin.emit('viewport', { rect: { x: 40, y: 0, width: 800, height: 600 }, cameraAspect: 4 / 3 })
+  assert.equal(provider.hitTest(0.5, 0.5), null)
+
+  // One that is still on its way when the scan ends.
+  provider.stop()
+  plugin.emit('viewport', { rect: { x: 0, y: 0, width: 1, height: 1 }, cameraAspect: 1 })
+  assert.deepEqual(renderer.sizes.at(-1), [800, 600])
+})
+
 test('hitTestAsync asks the native session for an exact hit', async () => {
   const plugin = fakePlugin()
   const provider = new NativeARProvider(options(plugin))

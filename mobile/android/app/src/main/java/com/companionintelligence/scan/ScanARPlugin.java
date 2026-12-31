@@ -18,6 +18,8 @@ import android.provider.Settings;
 import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.util.Size;
+import android.view.Display;
+import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebView;
@@ -64,8 +66,9 @@ import java.util.TimeZone;
  *
  * It runs an ARCore session on a GLSurfaceView placed beneath the WebView (which is made
  * transparent while the session runs). The camera image is fitted whole into the WebView
- * ("contain"), the same rect the web overlay covers. Frames, hits and depth are answered from the
- * GL thread, which is the only thread that may call session.update().
+ * ("contain"), the same rect the web overlay covers. When the WebView gets another size or the display
+ * turns, it is fitted again, and a `viewport` event tells the page the new rect. Frames, hits and depth are
+ * answered from the GL thread, which is the only thread that may call session.update().
  *
  * start() keeps the iOS plugin's contract (ScanARRules.startPlan): the same options answer with the
  * running session, a new hit grid is applied to it, and a different depth setting starts the session
@@ -90,9 +93,10 @@ import java.util.TimeZone;
  * `planes: true`. The web side turns them into the scan's room structure (src/ar/native-scene.ts).
  *
  * Poses are display-oriented: pose events and captureFrame() send camera.getDisplayOrientedPose(),
- * whose +X and +Y are the right and the top of the portrait display, the same orientation as the
- * projection (getProjectionMatrix follows setDisplayGeometry) and the portrait JPEG. getPose() is the
- * sensor's pose, "relative to the image readout", and differs from it by a multiple of 90° about Z.
+ * whose +X and +Y are the right and the top of the display as it is turned, the same orientation as the
+ * projection (getProjectionMatrix follows setDisplayGeometry) and the JPEG (ScanARRules.imageTurn). getPose()
+ * is the sensor's pose, "relative to the image readout", and differs from it by a multiple of 90° about Z.
+ * Pose events send its rotation too (`sensorRotation`), which stays as it is when the display turns.
  *
  * Capacitor calls handleOnPause(), handleOnResume() and handleOnDestroy() with the activity, and the
  * AR session follows them. It calls removeAllListeners() when the WebView loads another page, and the
@@ -112,6 +116,14 @@ public class ScanARPlugin extends Plugin {
     private GLSurfaceView glView;
     private int[] cameraRect;
     private float cameraAspect;
+    /** How far the camera's image was turned for the display when it was last fitted, in degrees. */
+    private int cameraTurn;
+    /** The running session's camera, and the size of its image: what fitCamera() works from. */
+    private String cameraId;
+    private Size cameraImage;
+    private final View.OnLayoutChangeListener webLayout = (v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+        if (r - l != oldR - oldL || b - t != oldB - oldT) refitLater();
+    };
     private volatile ScanARRenderer renderer;
     private Session session;
     /** The depth setting the running session was started with. Refused depth is never started, so it is also what runs. */
@@ -534,33 +546,29 @@ public class ScanARPlugin extends Plugin {
                 depthRequested = wantDepth;
 
                 CameraConfig cameraConfig = created.getCameraConfig();
-                Size image = cameraConfig.getImageSize();
-                int sensorOrientation = sensorOrientation(cameraConfig.getCameraId());
+                cameraImage = cameraConfig.getImageSize();
+                cameraId = cameraConfig.getCameraId();
 
                 WebView web = getBridge().getWebView();
-                DisplayMetrics metrics = getContext().getResources().getDisplayMetrics();
-                int webWidth = web.getWidth() > 0 ? web.getWidth() : metrics.widthPixels;
-                int webHeight = web.getHeight() > 0 ? web.getHeight() : metrics.heightPixels;
-                float aspect = portraitAspect(image);
-                Insets safe = webInsets(web, webWidth, webHeight);
-                int[] fitted = ScanARRules.cameraRect(webWidth, webHeight, aspect, metrics.density,
-                    safe.left, safe.top, safe.right, safe.bottom);
+                fitCamera(web);
 
                 GLSurfaceView view = new GLSurfaceView(getContext());
                 view.setEGLContextClientVersion(2);
                 view.setPreserveEGLContextOnPause(true);
-                renderer = new ScanARRenderer(this, view, created, wantDepth, hitGrid, sensorOrientation, fitted[2], fitted[3]);
+                renderer = new ScanARRenderer(this, view, created, wantDepth, hitGrid);
                 view.setRenderer(renderer);
                 // Only after setRenderer, which makes the GL thread. Called before it, setRenderMode throws, the start fails
                 // and the app falls back to the web runtime.
                 view.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
                 // Layout can offset either sibling (padding or RTL). The reported rect is web-local.
                 view.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+                    int[] fitted = cameraRect;
+                    if (fitted == null) return;
                     v.setX(web.getX() + fitted[0]);
                     v.setY(web.getY() + fitted[1]);
                 });
                 ViewGroup parent = (ViewGroup) web.getParent();
-                parent.addView(view, 0, new ViewGroup.LayoutParams(fitted[2], fitted[3]));
+                parent.addView(view, 0, new ViewGroup.LayoutParams(cameraRect[2], cameraRect[3]));
                 // The GL loop runs only while the activity is in front. resumeAR() and pauseAR() keep it so.
                 if (activityResumed) {
                     view.onResume();
@@ -572,10 +580,9 @@ public class ScanARPlugin extends Plugin {
                 savedWebView = web;
                 savedWebBackground = web.getBackground();
                 web.setBackgroundColor(Color.TRANSPARENT);
+                web.addOnLayoutChangeListener(webLayout);
 
                 glView = view;
-                cameraRect = fitted;
-                cameraAspect = aspect;
                 session = created;
                 call.resolve(startResult());
             } catch (UnavailableException e) {
@@ -584,6 +591,51 @@ public class ScanARPlugin extends Plugin {
                 call.reject("AR could not start: " + e.getMessage());
             }
         });
+    }
+
+    /** Works out where the whole camera image goes in the WebView, with the display turned as it is now. */
+    private void fitCamera(WebView web) {
+        DisplayMetrics metrics = getContext().getResources().getDisplayMetrics();
+        int webWidth = web.getWidth() > 0 ? web.getWidth() : metrics.widthPixels;
+        int webHeight = web.getHeight() > 0 ? web.getHeight() : metrics.heightPixels;
+        Display display = web.getDisplay();
+        cameraTurn = ScanARRules.imageTurn(sensorOrientation(), display != null ? display.getRotation() : Surface.ROTATION_0);
+        cameraAspect = ScanARRules.displayAspect(cameraImage.getWidth(), cameraImage.getHeight(), cameraTurn);
+        Insets safe = webInsets(web, webWidth, webHeight);
+        cameraRect = ScanARRules.cameraRect(webWidth, webHeight, cameraAspect, metrics.density,
+            safe.left, safe.top, safe.right, safe.bottom);
+    }
+
+    /**
+     * The display was turned (the GL thread sees that), or the WebView has another size, as after a turn, a fold or in split
+     * screen. Posted, because the WebView is still in its layout when it says so.
+     */
+    void refitLater() {
+        mainHandler.post(this::refitCamera);
+    }
+
+    /**
+     * Fits the camera view again and tells the page where it is now. After half a turn that is often the same place. The page
+     * is told all the same: the last pose and hits it has are for the display as it was. The on-screen keyboard shortens the
+     * WebView too, but only for a while: the picture stays where it is then. A keyboard that floats, or that is over another
+     * app, takes no room here.
+     * Runs on the UI thread.
+     */
+    private void refitCamera() {
+        GLSurfaceView view = glView;
+        WebView web = savedWebView;
+        if (view == null || web == null) return;
+        WindowInsetsCompat window = ViewCompat.getRootWindowInsets(web);
+        if (window != null && window.getInsets(WindowInsetsCompat.Type.ime()).bottom > 0) return;
+        int[] before = cameraRect;
+        int turnBefore = cameraTurn;
+        fitCamera(web);
+        if (Arrays.equals(before, cameraRect) && turnBefore == cameraTurn) return;
+        ViewGroup.LayoutParams size = view.getLayoutParams();
+        size.width = cameraRect[2];
+        size.height = cameraRect[3];
+        view.setLayoutParams(size);
+        emit("viewport", startResult());
     }
 
     /** The rect is sent in CSS pixels. The WebView maps one CSS pixel to one density-independent pixel. */
@@ -636,6 +688,7 @@ public class ScanARPlugin extends Plugin {
             currentSession.close();
         }
         if (savedWebView != null) {
+            savedWebView.removeOnLayoutChangeListener(webLayout);
             savedWebView.setBackground(savedWebBackground);
             savedWebView = null;
             savedWebBackground = null;
@@ -817,16 +870,6 @@ public class ScanARPlugin extends Plugin {
 
     // ── Geometry helpers ─────────────────────────────────────────────────────
 
-    /** Width over height of the camera image in portrait: the sensor is landscape, so short over long. */
-    static float portraitAspect(Size image) {
-        int width = image.getWidth();
-        int height = image.getHeight();
-        if (width <= 0 || height <= 0) {
-            return 0.75f;
-        }
-        return (float) Math.min(width, height) / Math.max(width, height);
-    }
-
     /** Capacitor may already have padded the window. Reserve only bars overlapping the WebView. */
     private static Insets webInsets(WebView web, int width, int height) {
         WindowInsetsCompat window = ViewCompat.getRootWindowInsets(web);
@@ -867,7 +910,8 @@ public class ScanARPlugin extends Plugin {
         }
     }
 
-    private int sensorOrientation(String cameraId) {
+    /** Asked again whenever the display changes: a foldable may give its camera another orientation once it is folded or opened. */
+    int sensorOrientation() {
         try {
             CameraManager manager = (CameraManager) getContext().getSystemService(Context.CAMERA_SERVICE);
             CameraCharacteristics characteristics = manager.getCameraCharacteristics(cameraId);

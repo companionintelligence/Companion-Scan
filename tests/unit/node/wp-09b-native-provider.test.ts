@@ -41,6 +41,7 @@ import {
   fakeCanvas,
   fakeJpegFrame,
   fakePlugin,
+  perspective,
   providerOptions,
   type FakePlugin,
 } from './support/fake-scan-ar.ts'
@@ -275,6 +276,44 @@ test('start-up from a saved world map is not a loss either: ARKit reports limite
   phone.walk(60, 0.3, 'normal')
   assert.equal(provider.getFrameEpoch!(), 0)
   assert.deepEqual(events, [])
+})
+
+test('a display that turns with the tablet turns the pose and not the map: no epoch, and a real jump afterwards still is one', async () => {
+  // A tablet held 30 degrees down. Android turns the app's axes by a quarter turn from one frame to the next, some time after the
+  // hands have turned the tablet. ARCore's display-oriented pose turns with them, and the sensor's own does not.
+  const { provider, plugin, events } = await native()
+  const cos = Math.cos(Math.PI / 6)
+  const sin = Math.sin(Math.PI / 6)
+  const axes = {
+    0: [1, 0, 0, 0, 0, cos, -sin, 0],
+    90: [0, -cos, sin, 0, 1, 0, 0, 0],
+  }
+  let t = 100
+  let x = 0
+  const sensorRotation = [-Math.sin(Math.PI / 12), 0, 0, Math.cos(Math.PI / 12)]
+  const frames = (count: number, display: 0 | 90) => {
+    for (let i = 0; i < count; i++) {
+      t += FRAME_S
+      x += 0.5 * FRAME_S
+      plugin.emit('pose', {
+        timestamp: t,
+        transform: [...axes[display], 0, sin, cos, 0, x, 1.4, 0, 1],
+        projection: perspective(60, display === 0 ? 4 / 3 : 0.75),
+        sensorRotation,
+        tracking: 'normal',
+      })
+    }
+  }
+  frames(60, 0)
+  frames(60, 90)
+  frames(60, 0)
+  assert.equal(provider.getFrameEpoch!(), 0)
+  assert.deepEqual(events, [])
+  assert.equal(provider.getTrackingDiagnostics().poseJumps, 0)
+  x += 1
+  frames(1, 0)
+  assert.equal(provider.getFrameEpoch!(), 1)
+  assert.equal(events[0]?.cause, 'jump')
 })
 
 test('a pose that steps 1 m sideways between two frames 33 ms apart is the map moving: one epoch, a jump, the size of it', async () => {

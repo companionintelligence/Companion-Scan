@@ -10,7 +10,7 @@ import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
 import android.os.SystemClock;
 import android.util.Base64;
-import android.view.Surface;
+import android.view.Display;
 
 import com.getcapacitor.JSObject;
 import com.google.ar.core.Anchor;
@@ -107,9 +107,13 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
     private final boolean depthEnabled;
     /** Samples per side of the hits grid. start() may change it on a running session, from the UI thread. */
     private volatile int hitGrid;
-    private final int sensorOrientation;
-    private final int viewWidth;
-    private final int viewHeight;
+    // The view's size in pixels, the display's rotation (Surface.ROTATION_0 to 270, which are 0 to 3) and the sensor's orientation
+    // that the last frame was taken with. Touched on the GL thread only.
+    private int viewWidth;
+    private int viewHeight;
+    private int displayRotation;
+    private int sensorOrientation;
+    private boolean viewResized;
 
     private int textureId = -1;
     private int program;
@@ -149,16 +153,12 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
     private boolean planesDirty;
     private long lastPlanesMs;
 
-    ScanARRenderer(ScanARPlugin plugin, GLSurfaceView view, Session session, boolean depthEnabled, int hitGrid,
-                   int sensorOrientation, int viewWidth, int viewHeight) {
+    ScanARRenderer(ScanARPlugin plugin, GLSurfaceView view, Session session, boolean depthEnabled, int hitGrid) {
         this.plugin = plugin;
         this.view = view;
         this.session = session;
         this.depthEnabled = depthEnabled;
         this.hitGrid = ScanARRules.clampHitGrid(hitGrid);
-        this.sensorOrientation = sensorOrientation;
-        this.viewWidth = viewWidth;
-        this.viewHeight = viewHeight;
         this.quadVertices = ByteBuffer.allocateDirect(QUAD_COORDS.length * 4)
             .order(ByteOrder.nativeOrder()).asFloatBuffer();
         this.quadVertices.put(QUAD_COORDS).position(0);
@@ -186,8 +186,29 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
     @Override
     public void onSurfaceChanged(GL10 unused, int width, int height) {
         GLES20.glViewport(0, 0, width, height);
-        // The app is portrait-only, so the display is in its natural rotation.
-        session.setDisplayGeometry(Surface.ROTATION_0, width, height);
+        viewWidth = width;
+        viewHeight = height;
+        viewResized = true;
+    }
+
+    /**
+     * Tells ARCore the view's size and how the display is turned, before the frame that is drawn with them. The picture, the
+     * display-oriented pose, the projection and the hit tests all follow that. Read for every frame: half a turn of the device
+     * changes the rotation alone, and no surface change reports it.
+     */
+    private void followDisplay() {
+        Display display = view.getDisplay();
+        int rotation = display != null ? display.getRotation() : displayRotation;
+        if (!viewResized && rotation == displayRotation) {
+            return;
+        }
+        if (rotation != displayRotation) {
+            plugin.refitLater();
+        }
+        viewResized = false;
+        displayRotation = rotation;
+        sensorOrientation = plugin.sensorOrientation();
+        session.setDisplayGeometry(rotation, viewWidth, viewHeight);
     }
 
     @Override
@@ -203,6 +224,7 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
                 return;
             }
         }
+        followDisplay();
         Frame frame;
         try {
             frame = session.update();
@@ -411,7 +433,8 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
             u = copy(planes[1]);
             v = copy(planes[2]);
         }
-        boolean quarterTurn = ScanARRules.isQuarterTurn(sensorOrientation);
+        int turn = ScanARRules.imageTurn(sensorOrientation, displayRotation);
+        boolean quarterTurn = ScanARRules.isQuarterTurn(turn);
         int width = quarterTurn ? imageH : imageW;
         int height = quarterTurn ? imageW : imageH;
         Camera camera = frame.getCamera();
@@ -421,10 +444,10 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
         result.put("height", height);
         result.put("sourceWidth", width);
         result.put("sourceHeight", height);
-        // The display-oriented pose, the orientation of the projection and of this portrait JPEG (see ScanARPlugin).
+        // The display-oriented pose, the orientation of the projection and of this JPEG (see ScanARPlugin).
         result.put("transform", transformOf(camera.getDisplayOrientedPose()));
         result.put("projection", projectionOf(camera));
-        float[] uprightIntrinsics = rotatedImageIntrinsics(camera, imageW, imageH);
+        float[] uprightIntrinsics = rotatedImageIntrinsics(camera, imageW, imageH, turn);
         if (uprightIntrinsics != null) {
             JSObject lens = new JSObject();
             lens.put("fx", uprightIntrinsics[0]);
@@ -441,7 +464,7 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
             }
             try {
                 byte[] nv21 = ScanARRules.toNv21(imageW, imageH, y, u, v);
-                byte[] upright = ScanARRules.rotateNv21(nv21, imageW, imageH, sensorOrientation);
+                byte[] upright = ScanARRules.rotateNv21(nv21, imageW, imageH, turn);
                 YuvImage yuv = new YuvImage(upright, ImageFormat.NV21, width, height, null);
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 if (!yuv.compressToJpeg(new Rect(0, 0, width, height), JPEG_QUALITY, out)) {
@@ -449,7 +472,7 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
                 }
                 result.put("jpegBase64", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
                 if (depth != null) {
-                    result.put("depth", depth.encode(sensorOrientation));
+                    result.put("depth", depth.encode(turn));
                 }
             } catch (Exception e) {
                 callback.done(null, "Could not encode the frame: " + e.getMessage());
@@ -471,7 +494,7 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
         }
     }
 
-    /** Millimetres become portrait, little-endian Float32 metres on the encoder thread. */
+    /** Millimetres become little-endian Float32 metres, turned as the JPEG is, on the encoder thread. */
     private static final class DepthCopy {
         final int width, height;
         final ScanARRules.PlaneCopy data;
@@ -501,6 +524,8 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
         event.put("transform", transformOf(camera.getDisplayOrientedPose()));
         event.put("projection", projectionOf(camera));
         event.put("tracking", tracking);
+        // The same however the display turns, so the page can tell a turned display from tracking that slipped.
+        event.put("sensorRotation", toJson(camera.getPose().getRotationQuaternion()));
         return event;
     }
 
@@ -738,7 +763,7 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
         return toJson(matrix);
     }
 
-    private float[] rotatedImageIntrinsics(Camera camera, int imageW, int imageH) {
+    private static float[] rotatedImageIntrinsics(Camera camera, int imageW, int imageH, int turn) {
         CameraIntrinsics intrinsics = camera.getImageIntrinsics();
         if (intrinsics == null || imageW <= 0 || imageH <= 0) {
             return null;
@@ -754,7 +779,7 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
         float sx = (float) imageW / dims[0];
         float sy = (float) imageH / dims[1];
         return ScanARRules.rotateIntrinsics(
-            focal[0] * sx, focal[1] * sy, principal[0] * sx, principal[1] * sy, imageW, imageH, sensorOrientation);
+            focal[0] * sx, focal[1] * sy, principal[0] * sx, principal[1] * sy, imageW, imageH, turn);
     }
 
     private static JSONArray toJson(float[] values) {

@@ -108,7 +108,7 @@ export interface NativePermissions {
   camera?: NativePermissionState
 }
 
-/** The camera moved in the WebView: an iPad turned, or its window changed size. iOS only. */
+/** The camera moved in the WebView: an iPad or a large Android screen turned, or the app's window changed size. */
 export type NativeViewportEvent = Pick<NativeStartResult, 'rect' | 'cameraAspect'>
 
 export interface NativeStartResult {
@@ -196,7 +196,7 @@ export interface NativePoseEvent {
   ageMs?: number
   /**
    * Camera-to-world, 16 numbers, column-major, in display orientation: the camera looks down its -Z, and its +X and +Y are
-   * the right and the top of the portrait display, which are the right and the top of the captured JPEG and the axes the
+   * the right and the top of the display, which are the right and the top of the captured JPEG and the axes the
    * projection maps. That is the orientation WebXR and 8th Wall poses have. The SDKs' own camera poses are the sensor's
    * (ARCore `getPose()`, "relative to the image readout"; ARKit `camera.transform`, along the phone's long axis), a quarter
    * turn about the view axis from it, so the plugins send ARCore's `getDisplayOrientedPose()` and the inverse of ARKit's
@@ -208,8 +208,8 @@ export interface NativePoseEvent {
   /** A native tracking state, read by trackingStatusFromNative(). */
   tracking: string
   /**
-   * iOS only: the camera's rotation in the sensor's own axes, x, y, z, w. `transform` turns by a quarter or a half when an iPad's
-   * screen does, though the camera did not move; this does not. Used only to tell whether tracking jumped.
+   * The camera's rotation in the sensor's own axes, x, y, z, w. `transform` turns by a quarter or a half when the screen does,
+   * though the camera did not move; this does not. Used only to tell whether tracking jumped.
    */
   sensorRotation?: number[]
 }
@@ -487,7 +487,7 @@ export interface ScanARPlugin {
   addListener(event: 'failed', listener: (e: NativeFailedEvent) => void): Promise<NativeListenerHandle>
   /** The session started again in a new coordinate frame (NativeResetEvent). iOS only. */
   addListener(event: 'reset', listener: (e: NativeResetEvent) => void): Promise<NativeListenerHandle>
-  /** Where the camera is now (NativeViewportEvent). iOS only. */
+  /** Where the camera is now (NativeViewportEvent). */
   addListener(event: 'viewport', listener: (e: NativeViewportEvent) => void): Promise<NativeListenerHandle>
   /** ARCore's or ARKit's planes, listened to when `capabilities().planes` says the plugin sends them. */
   addListener(event: 'planes', listener: (e: NativePlanesEvent) => void): Promise<NativeListenerHandle>

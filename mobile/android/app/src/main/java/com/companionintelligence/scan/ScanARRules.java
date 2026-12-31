@@ -235,11 +235,29 @@ public final class ScanARRules {
     }
 
     /**
+     * The clockwise turn, in degrees, that makes the camera's image upright on the display as it is turned now.
+     * {@code sensorOrientation} is that turn for the device's natural orientation, and {@code displayRotation} is
+     * Display.getRotation(): Surface.ROTATION_0, 90, 180 or 270, which are 0 to 3. The app asks for portrait, but a large screen
+     * need not follow (Android 16 does not), and the natural orientation of many tablets is landscape.
+     */
+    public static int imageTurn(int sensorOrientation, int displayRotation) {
+        return ((sensorOrientation - displayRotation * 90) % 360 + 360) % 360;
+    }
+
+    /** Width over height, on the display, of a {@code width} × {@code height} camera image turned by {@code degrees}. */
+    public static float displayAspect(int width, int height, int degrees) {
+        if (width <= 0 || height <= 0) {
+            return isQuarterTurn(degrees) ? 3f / 4 : 4f / 3;
+        }
+        return isQuarterTurn(degrees) ? (float) height / width : (float) width / height;
+    }
+
+    /**
      * An NV21 image ({@code width} × {@code height}: the Y plane, then interleaved V and U at half resolution) turned
      * clockwise by {@code degrees}, a multiple of 90, as NV21 again. A quarter turn gives a {@code height} × {@code width}
-     * image. The camera's sensor orientation is the turn that makes its image upright in the phone's natural orientation,
-     * so the frame is turned here, in the YUV data, and compressed to JPEG once. Width and height must be even, as NV21's
-     * are. The turn matches ScanARRenderer.rotateFloats(), which turns the depth map the same way.
+     * image. imageTurn() is the turn that makes the camera's image upright, so the frame is turned here, in the YUV data,
+     * and compressed to JPEG once. Width and height must be even, as NV21's are. The turn matches
+     * ScanARRenderer.rotateFloats(), which turns the depth map the same way.
      */
     public static byte[] rotateNv21(byte[] nv21, int width, int height, int degrees) {
         if (width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0) {

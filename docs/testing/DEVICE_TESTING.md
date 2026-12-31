@@ -461,7 +461,9 @@ console as above. None has run on a device.
 | S3 | After row S1, make an encrypted backup of the phone in Finder, or an iCloud backup, and restore it to a second iPhone. Open the app there | The app's Places and its saved Scan server came back with the backup, and the Sign-in row offers sign-in again: the session did not come with them. If the app or its Places did not come back (a restore does not download a development build again), the row shows nothing: record it as blocked |
 | S4 | Open a scan in the editor that has a LAS, floor-plan or splat download. Wait more than 5 minutes, then tap one of its download links | "Preparing file…" shows, then the share sheet opens with the file, and Save to Files keeps it whole. For a file over 32 MiB the app says that your browser downloads it, and it does, without a `401`: the app signed its address at the tap. The Web Inspector's network list shows a `POST /authenticate/url-token` for that one alone |
 
-Row S4 applies to the Android app too: run it there after row 11 of Checklist E.
+Row S4 applies to the Android app too: run it there after row 11 of Checklist E. So do rows S1 and S2, with
+`ScanKeystore` in place of `ScanKeychain`: that app seals the session with an Android Keystore key, and moves there a
+token an older build kept in `localStorage`.
 
 ## Checklist E — native ARCore (Scan Android app)
 
@@ -514,6 +516,15 @@ scan's upload as its `sceneGraph`. Nothing about them has run on a device.
 Row 16 checks on the device what `tests/unit/node/person_clip_camera.test.ts` reads in the code: while ARCore has the
 scan, from the moment the native runtime is chosen, the Person button is off and a tap never asks for the camera; on a
 web runtime it is on. Not run on a device.
+
+**A turned display.** Android 16 does not hold an app to portrait on a display of 600 dp or more, so the app can turn.
+
+| # | Step | Expected result |
+|---|------|-----------------|
+| 17 | A tablet, or an unfolded foldable, with Android 16, held upright. Start AR as in row 4 and walk until tracking reads NORMAL. Choose a spot on the floor you can tell again, such as the leg of a table, and aim at it so that the overlay marks it. Turn the device a quarter, half a turn from that, and back. In each position look at the overlay on that spot, capture with readable text in view, and open the uploaded keyframe picture. Repeat with AR started while the device lies on its side | In every position the camera picture is upright and whole, and the overlay stays on the spot. Each keyframe picture is upright, wide or tall as the device was held. No `[native-ar] frame discontinuity` line comes with a turn |
+
+Row 17 checks on the device what `ScanARDisplayTurnTest.java`, `tests/unit/node/native_ar_codec.test.ts` and
+`tests/unit/node/native_ar_provider.test.ts` check without one. Not run on a device.
 
 **Coming back to a walk, and location.** Rows 18 and 19 are for the Android app. Run row 18 in Chrome at `/?ar=8thwall` too.
 
