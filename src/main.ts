@@ -1957,6 +1957,7 @@ async function main() {
     }
     depthBtn.addEventListener('click', () => set(!pending))
     window.addEventListener('pagehide', () => set(false))
+    depthRuntime.depthHeld = () => reanchor.recordingHeld || endingScan || arStopped || finishSheet !== null || discardAsks !== null
     depthRuntime.takeDepthChoice = () => {
       depthScope = pending?.() && !readOnlyScanner ? pending : null
       set(false)

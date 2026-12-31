@@ -167,13 +167,15 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
   private depth: WebXRDepth | null = null
   /** The start screen supplies and consumes a fresh choice for this start only. */
   takeDepthChoice?: () => boolean
+  /** A review can start and end between two scanner polls. Check on every XR frame. */
+  depthHeld?: () => boolean
 
   get depthState() { return this.depth?.state }
   stopDepth() { this.depth = null }
   /** Kept separate from hit tests, so this geometry never enters the live RTC feed. */
   takeDepthPoints(epoch: number) {
     const points = this.depth?.drain() ?? []
-    if (!points.length || this._xrStatus !== 'NORMAL' || this._epochs.epoch !== epoch ||
+    if (!points.length || this.depthHeld?.() || this._xrStatus !== 'NORMAL' || this._epochs.epoch !== epoch ||
         (this.getPoseAgeMs() ?? Infinity) > 500) return []
     return points
   }
@@ -476,7 +478,10 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
       self.anchorTracker?.onFrame(frame, refSpace, time)
       // The planes and meshes can only be read inside the frame too, and are stamped with the epoch as it now stands.
       self.sceneTracker?.onFrame(frame, refSpace, time, self._epochs.epoch)
-      if (self.depth && self.session === session) self.depth.onFrame(frame, viewerPose, time)
+      if (self.depth && self.session === session) {
+        if (self.depthHeld?.()) self.depth.reset()
+        else self.depth.onFrame(frame, viewerPose, time)
+      }
       if (viewerPose) {
         const { position: p, orientation: q } = viewerPose.transform
         self.latestPose = {

@@ -9,10 +9,9 @@
  * Scene mode (`?xrscene=on`, which /quest.html sets) is the headset's: the room structure the runtime already knows
  * (Quest Space Setup through `plane-detection` and `mesh-detection`) is the geometry detections land on, so nothing is
  * required and everything is optional: a Quest Browser that refuses `hit-test` still starts, and a session without
- * planes still scans. `depth-sensing` is asked for only under `?xrdepth=on`, with the `depthSensing` dictionary the
- * Depth Sensing Module needs beside it, and `camera-access` only under `?xrcam=on` (the survey DEVICE_TESTING.md asks
- * for: whether the browser grants it). The survey by itself never reads a depth frame. The separate depth switch on Home
- * requests CPU samples for a single walk on either phone or headset.
+ * planes still scans. The survey flags `?xrdepth=on` and `?xrcam=on` request depth and camera access respectively.
+ * Three.js can use GPU depth while rendering the survey. Only the separate depth switch on Home requests CPU
+ * samples for the saved model, for a single walk on either phone or headset.
  *
  * The address can override the headset hint from the pre-tap capability probe. No user-agent sniffing and no
  * second request after a refusal, which would come after the tap's user activation is spent (src/ar/webxr.ts start()).

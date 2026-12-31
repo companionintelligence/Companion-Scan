@@ -136,7 +136,7 @@ test('registered native depth follows resized JPEG intrinsics and rejects croppe
 
 installBrowserGlobals()
 for (const allowed of [false, true])
-  test('WebXR survey reads only after a distinct per-walk choice ' + allowed, async () => {
+  test('WebXR survey samples only during an opted-in, unpaused walk ' + allowed, async () => {
     const world = new ChromeWorld({ features: ['local-floor', 'depth-sensing'] })
     world.syncClockToPage()
     let reads = 0
@@ -155,6 +155,8 @@ for (const allowed of [false, true])
     installNavigator({ ...world.session(), depthUsage: 'cpu-optimized' })
     const provider = new WebXRProvider()
     provider.takeDepthChoice = () => allowed
+    let held = false
+    provider.depthHeld = () => held
     await provider.start(canvasWithGl())
     ;(provider as unknown as { renderer: { render: () => void } }).renderer.render = () => {}
     try {
@@ -162,6 +164,21 @@ for (const allowed of [false, true])
       assert.equal(reads, Number(allowed))
       const epoch = provider.getFrameEpoch()
       assert.equal(provider.takeDepthPoints(epoch).length, allowed ? 108 : 0)
+      // A short review opens and closes between scanner polls. Clear the old
+      // batch, avoid reading the held frame and sample afresh after resuming.
+      world.tick({ dtMs: 150 })
+      held = true
+      world.tick({ dtMs: 150 })
+      held = false
+      assert.equal(reads, allowed ? 2 : 0)
+      assert.deepEqual(provider.takeDepthPoints(epoch), [])
+      world.tick({ dtMs: 150 })
+      assert.equal(provider.takeDepthPoints(epoch).length, allowed ? 108 : 0)
+      // A review can also open just before a poll, ahead of the next XR frame.
+      world.tick({ dtMs: 150 })
+      held = true
+      assert.deepEqual(provider.takeDepthPoints(epoch), [])
+      held = false
       world.tick({ dtMs: 150 })
       world.reset({ position: { x: 2, y: 0, z: 0 }, orientation: IDENTITY })
       assert.deepEqual(provider.takeDepthPoints(provider.getFrameEpoch()), [])
