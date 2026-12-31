@@ -637,10 +637,15 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     })
     readFloors()
     // What each place holds, read for the ones not read yet, so their cards fill in.
-    if (!offline) {
+    const fillCards = (): void => {
+      if (offline) return
       const unread = places.filter((place) => !worlds.has(place.projectId)).slice(0, 12)
       void Promise.all(unread.map((place) => readWorld(place.projectId))).then(render)
     }
+    fillCards()
+    // The places as the server lists them now, so one deleted or made elsewhere since Home last read them drops off or
+    // shows (K-750). Not over a walk's camera: the place the walk scans into doesn't change under it.
+    if (!options.startingWalk?.()) void refresh().then(() => { if (switcher?.sheet.open) fillCards() })
   }
 
   /** Writes a change to the place Home shows. Resolves with the words for the sheet, or null once it is saved. */
