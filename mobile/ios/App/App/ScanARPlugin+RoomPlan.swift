@@ -4,12 +4,12 @@ import RoomPlan
 import UIKit
 import simd
 
-/// RoomPlan's room of a scan: R-18 of the 2026-12-02 iOS review, a prototype, off unless the person turns Room on in the
-/// scanner's More sheet (src/main.ts). On an iPhone with LiDAR, when the person stops the scan, the page calls captureRoom()
-/// before it saves the scan. Apple's RoomPlan screen (RoomCaptureView) opens full screen on the scan's own ARKit session,
-/// the person walks the room's walls with it and taps Done, then Keep room, and the room goes back to the page, which sends
-/// it up with the scan as the upload's `roomPlan` part (src/export/gltf.ts). Nothing here runs unless the page asks, so a
-/// scan made without it is what it always was.
+/// RoomPlan's room of a scan, taken unless the person turned Room outline off in the scanner's More sheet (src/main.ts). On
+/// an iPhone or iPad with LiDAR, when the person saves the scan, the page calls captureRoom() first. Apple's RoomPlan screen
+/// (RoomCaptureView) opens full screen on the scan's own ARKit session, the person walks the room's walls with it and taps
+/// Done, then Save room, or Skip at any point. The room goes back to the page, which puts it in the scan's room scene
+/// (src/ar/room-plan-scene.ts) and sends it up with the scan as the upload's `roomPlan` part (src/export/gltf.ts). Nothing
+/// here runs unless the page asks, so a scan made without it is what it always was.
 ///
 /// The scan is over by then. Before RoomPlan has the session (handOverSessionForRoom, in ScanARPlugin.swift), the session's
 /// events stop, exposure goes back to automatic, and a named Place's map is saved and not saved again from this session, so
@@ -24,12 +24,12 @@ import simd
 /// scan is known. Checklist D row 23 in docs/testing/DEVICE_TESTING.md checks it on a phone.
 ///
 /// What is kept of RoomPlan's room: the walls, doors, windows, openings and floors, each with its identifier, dimensions,
-/// transform, confidence, parent wall and polygon corners as RoomPlan gives them, and the version of RoomPlan's data. The
-/// shape is RoomPlanRoom (src/world/types.ts), read by src/world/room-plan.ts. Objects (furniture) are left out: a thing in
-/// a scan is a detection (ADR 0001), and RoomPlan's objects would be a second model of them. The room stays in memory until
-/// the page has it; nothing is written on the phone.
+/// transform, confidence, parent wall and polygon corners as RoomPlan gives them, the furniture as boxes with RoomPlan's
+/// category, and the version of RoomPlan's data. The shape is RoomPlanRoom (src/world/types.ts), read by
+/// src/world/room-plan.ts. The page makes the furniture into the scan's own things (ADR 0001), so there is one list of them.
+/// The room stays in memory until the page has it; nothing is written on the phone.
 extension ScanARPlugin {
-    /// Whether RoomPlan runs on this phone: an iPhone with LiDAR. False on the Simulator.
+    /// Whether RoomPlan runs on this device: an iPhone or iPad with LiDAR. False on the Simulator.
     static var canCaptureRooms: Bool { RoomCaptureSession.isSupported }
 
     /// Opens RoomPlan's screen on the running scan's session. Resolves `{ room }` once the person keeps the room, and
@@ -38,7 +38,7 @@ extension ScanARPlugin {
     @objc func captureRoom(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard ScanARPlugin.canCaptureRooms else {
-                call.reject("RoomPlan needs an iPhone with LiDAR.")
+                call.reject("RoomPlan needs an iPhone or iPad with LiDAR.")
                 return
             }
             guard self.roomCapture == nil else {
@@ -117,19 +117,58 @@ extension ScanARPlugin {
             "windows": room.windows.map(surfaceObject),
             "openings": room.openings.map(surfaceObject),
             "floors": room.floors.map(surfaceObject),
+            "objects": room.objects.map(furnitureObject),
         ]
     }
 
-    /// One surface, as RoomPlan gives it. The transform is column-major, as the pose events' are.
+    /// One piece of furniture: its box, and what RoomPlan takes it for.
+    private static func furnitureObject(_ object: CapturedRoom.Object) -> [String: Any] {
+        let size = object.dimensions
+        return [
+            "id": object.identifier.uuidString.lowercased(),
+            "category": categoryName(object.category),
+            "dimensions": [Double(size.x), Double(size.y), Double(size.z)],
+            "transform": numbers(object.transform),
+            "confidence": confidenceName(object.confidence),
+        ]
+    }
+
+    /// Column-major, as the pose events' are.
+    private static func numbers(_ m: simd_float4x4) -> [Double] {
+        [m.columns.0, m.columns.1, m.columns.2, m.columns.3].flatMap {
+            [Double($0.x), Double($0.y), Double($0.z), Double($0.w)]
+        }
+    }
+
+    private static func categoryName(_ category: CapturedRoom.Object.Category) -> String {
+        switch category {
+        case .storage: return "storage"
+        case .refrigerator: return "refrigerator"
+        case .stove: return "stove"
+        case .bed: return "bed"
+        case .sink: return "sink"
+        case .washerDryer: return "washerDryer"
+        case .toilet: return "toilet"
+        case .bathtub: return "bathtub"
+        case .oven: return "oven"
+        case .dishwasher: return "dishwasher"
+        case .table: return "table"
+        case .sofa: return "sofa"
+        case .chair: return "chair"
+        case .fireplace: return "fireplace"
+        case .television: return "television"
+        case .stairs: return "stairs"
+        @unknown default: return "object"
+        }
+    }
+
+    /// One surface, as RoomPlan gives it.
     private static func surfaceObject(_ surface: CapturedRoom.Surface) -> [String: Any] {
         let size = surface.dimensions
-        let m = surface.transform
         var object: [String: Any] = [
             "id": surface.identifier.uuidString.lowercased(),
             "dimensions": [Double(size.x), Double(size.y), Double(size.z)],
-            "transform": [m.columns.0, m.columns.1, m.columns.2, m.columns.3].flatMap {
-                [Double($0.x), Double($0.y), Double($0.z), Double($0.w)]
-            },
+            "transform": numbers(surface.transform),
             "confidence": confidenceName(surface.confidence),
         ]
         if case .door(let isOpen) = surface.category {
@@ -158,8 +197,8 @@ extension ScanARPlugin {
 }
 
 /// RoomPlan's screen: Apple's RoomCaptureView, with its coaching and its model of the room as it grows, on the scan's own
-/// session, and two buttons. Done stops RoomPlan, which builds the room and shows it; Keep room then sends it, and Cancel
-/// closes the screen without a room at any point. It ends once, however it ends, and answers its caller then.
+/// session, a line saying what this is for, and two buttons. Done stops RoomPlan, which builds the room and shows it; Save
+/// room then sends it, and Skip closes the screen without a room at any point. It ends once, however it ends, and answers its caller then.
 final class RoomCaptureController: UIViewController, RoomCaptureViewDelegate {
     enum Outcome {
         case kept(CapturedRoom)
@@ -178,6 +217,7 @@ final class RoomCaptureController: UIViewController, RoomCaptureViewDelegate {
     private var captureView: RoomCaptureView?
     private let cancelButton = UIButton(type: .system)
     private let doneButton = UIButton(type: .system)
+    private let hint = UILabel()
     private var isRunning = false
     private var isStopped = false
     private var built: CapturedRoom?
@@ -202,7 +242,7 @@ final class RoomCaptureController: UIViewController, RoomCaptureViewDelegate {
         view.addSubview(captureView)
         self.captureView = captureView
 
-        style(cancelButton, title: "Cancel", action: #selector(cancelTapped))
+        style(cancelButton, title: "Skip", action: #selector(cancelTapped))
         style(doneButton, title: "Done", action: #selector(doneTapped))
         let buttons = UIStackView(arrangedSubviews: [cancelButton, doneButton])
         buttons.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
@@ -213,7 +253,21 @@ final class RoomCaptureController: UIViewController, RoomCaptureViewDelegate {
         buttons.spacing = 16
         buttons.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(buttons)
+
+        hint.text = "Last step: point at each wall as you walk around. Your scan still saves if you skip."
+        hint.font = .preferredFont(forTextStyle: .subheadline)
+        hint.adjustsFontForContentSizeCategory = true
+        hint.textColor = .white
+        hint.textAlignment = .center
+        hint.numberOfLines = 0
+        hint.shadowColor = UIColor.black.withAlphaComponent(0.8)
+        hint.shadowOffset = CGSize(width: 0, height: 1)
+        hint.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(hint)
         NSLayoutConstraint.activate([
+            hint.leadingAnchor.constraint(equalTo: buttons.leadingAnchor),
+            hint.trailingAnchor.constraint(equalTo: buttons.trailingAnchor),
+            hint.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -12),
             buttons.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20),
             buttons.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
             buttons.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
@@ -243,6 +297,7 @@ final class RoomCaptureController: UIViewController, RoomCaptureViewDelegate {
         }
         guard isRunning, !isStopped else { return }
         stopRoomPlan()
+        hint.isHidden = true
         doneButton.isEnabled = false
         doneButton.setTitle("Building…", for: .normal)
         DispatchQueue.main.asyncAfter(deadline: .now() + RoomCaptureController.buildTimeout) { [weak self] in
@@ -286,7 +341,7 @@ final class RoomCaptureController: UIViewController, RoomCaptureViewDelegate {
         return !hasEnded
     }
 
-    /// RoomPlan has built the room and shows it. Keep room sends it.
+    /// RoomPlan has built the room and shows it. Save room sends it.
     func captureView(didPresent processedResult: CapturedRoom, error: (any Error)?) {
         if let error = error {
             end(.failed("RoomPlan could not build the room: \(error.localizedDescription)"))
@@ -295,7 +350,7 @@ final class RoomCaptureController: UIViewController, RoomCaptureViewDelegate {
         guard !hasEnded else { return }
         built = processedResult
         doneButton.isEnabled = true
-        doneButton.setTitle("Keep room", for: .normal)
+        doneButton.setTitle("Save room", for: .normal)
     }
 
     private func style(_ button: UIButton, title: String, action: Selector) {

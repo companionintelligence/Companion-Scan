@@ -10,7 +10,7 @@ import { needsNewWalk } from '../../project/job-problem.ts'
 import { NO_ROOM_ID } from '../../project/home-model.ts'
 import type { MakeKind, MakeRow, RoomModel, RoomPhoto, RoomScan, RoomThing } from '../../project/room-model.ts'
 import { ROOM_THINGS_SHOWN } from '../../project/room-model.ts'
-import { planRoom, type RoomTiles } from '../../project/room-plan.ts'
+import { planRoom, stoodSquare, type RoomFloor, type RoomTiles } from '../../project/room-plan.ts'
 import type { LucideName } from '../icons.ts'
 import type { BackStack } from './back-stack.ts'
 import { fpButton, setButtonBusy } from './button.ts'
@@ -42,6 +42,7 @@ import {
   signInToRead,
   uploadLines,
   waitingNews,
+  planCaptionOf,
 } from './room-copy.ts'
 import { fpList, fpRow } from './row.ts'
 import { keyed, redrawKeepingFocus } from './settings.ts'
@@ -101,7 +102,7 @@ export interface RoomPageHandlers {
   /** An object URL for a thing's photo, or null when it can't be loaded. */
   loadPhoto(photo: RoomPhoto): Promise<string | null>
   /** The floor a scan saw, for the rough plan, or null when there is none to draw. */
-  roomTiles?(filename: string): Promise<RoomTiles | null>
+  roomTiles?(filename: string): Promise<RoomFloor | null>
   /** An object URL for the room's photo, its newest scan's first picture, or null when there is none to show (0014). */
   roomPhoto?(scanId: string): Promise<string | null>
   /** Says a refusal where the page has no place for it. */
@@ -160,7 +161,10 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
       if (!width || !height) return
       drawnWidth = width
       drawnHeight = height
-      const { svg, info } = drawFootprint(doc, planRoom(view.model.room.name ?? '', tiles, view.model.onPlan), { preset: 'plan', width, height, view: zoom.view })
+      const room = planRoom(view.model.room.name ?? '', tiles, view.model.onPlan)
+      const caption = planCaptionOf(room.measured === true, tiles.shape?.areaM2 ?? null)
+      if (planCaption.textContent !== caption) planCaption.textContent = caption
+      const { svg, info } = drawFootprint(doc, room, { preset: 'plan', width, height, view: zoom.view })
       zoom.drawn(info.tile)
       const drawing = plan.querySelector<HTMLElement>(':scope > .fp-footprint')
       if (drawing) {
@@ -172,7 +176,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
       zoom.attach(made, drawPlan)
       return
     }
-    const message = readingPlan ? 'Loading floor plan…' : 'No floor plan available'
+    const message = readingPlan ? ROOM_COPY.planReading : tilesOf === null ? ROOM_COPY.planWaiting : ROOM_COPY.planNone
     if (planStatus.textContent !== message) planStatus.textContent = message
     if (placeholder.parentElement !== plan) plan.replaceChildren(placeholder)
   }
@@ -198,7 +202,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     void (handlers.roomTiles?.(filename) ?? Promise.resolve(null)).catch(() => null).then((read) => {
       if (tilesOf !== filename || !page.open) return
       readingPlan = false
-      tiles = read
+      tiles = read && stoodSquare([read])[0]!
       drawPlan()
     })
   }
@@ -526,13 +530,13 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
           smallButton(doc, ROOM_COPY.open, () => handlers.openMade(row)),
         ])
       } else if (row.state === 'make' && view.canEdit) {
-        trailing = smallButton(doc, ROOM_COPY.makeIt, () => { void run(key, () => handlers.make(row)) })
+        trailing = smallButton(doc, row.soon ? ROOM_COPY.makeNow : ROOM_COPY.makeIt, () => { void run(key, () => handlers.make(row)) })
       } else if (row.state === 'needs-model') reason = { icon: 'clock', text: ROOM_COPY.needsModel }
       else if (row.state === 'not-here') reason = { icon: 'circle-slash', text: notOnServer(view.serverName) }
       const element = h(doc, 'div', `fp-row no-lead fp-room-make${reason || row.state === 'needs-photos' ? ' is-unavailable' : ''}`, { 'data-make': row.kind, id: `room-page-make-${row.kind}` }, [
         h(doc, 'span', 'fp-row-main', {}, [
           h(doc, 'span', 'fp-row-title', {}, [words.title]),
-          h(doc, 'span', 'fp-row-meta', {}, [words.meta]),
+          h(doc, 'span', 'fp-row-meta', {}, [row.soon ? ROOM_COPY.makesItself : words.meta]),
           reason ? h(doc, 'span', 'fp-row-reason fp-room-reason', {}, [iconEl(doc, reason.icon, 16), reason.text]) : null,
         ]),
         trailing,

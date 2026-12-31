@@ -38,6 +38,7 @@
  * traversal that does not guard the way hasLabelledAncestor() does.
  */
 import { roomWithMark, stillReviewed, SyncReviewChanged, withFloorMark, type ReviewedSync } from '../ar/floor-mark.ts'
+import { sceneWithRoomPlan } from '../ar/room-plan-scene.ts'
 import * as THREE from 'three'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
 import type { DetectionStore, StoredDetection } from '../scene/store'
@@ -263,10 +264,10 @@ export interface ExportData {
   /** An explicit solo save must stay solo even if AR refines the floor while waiting. */
   omitPhoneSync?: boolean
   /**
-   * The room Apple's RoomPlan took as the scan ended, on an iPhone with LiDAR with Room on (src/ar/room-model.ts, a
-   * prototype). Sent as the upload's `roomPlan` part, JSON text beside `file` and `metadata`, which the server keeps as
-   * `<base>.roomplan.json` (server/room_plan.ts). Neither the GLB nor the metadata changes. Absent or null: no part is sent,
-   * and the upload is what it always was.
+   * The room Apple's RoomPlan took as the scan ended, on an iPhone or iPad with LiDAR (src/ar/room-model.ts). Sent as the
+   * upload's `roomPlan` part, JSON text beside `file` and `metadata`, which the server keeps as `<base>.roomplan.json`
+   * (server/room_plan.ts). The GLB and the metadata have it through `sceneGraph`, which it is part of by then. Absent or
+   * null: no part is sent, and the upload is what it always was.
    */
   roomPlan?: RoomPlanRoom | null
   /**
@@ -409,7 +410,10 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
 
   // The runtime's room structure as it stands, read once, before anything is built, as the detections are below: the
   // file and its sidecar describe one moment of it.
-  const roomScene = review?.room ?? sceneSnapshotOf(sceneGraph)
+  // A reviewed sync point's room was read before RoomPlan ran, and is tied to the floor it was reviewed on.
+  const roomScene = review
+    ? data.roomPlan ? sceneWithRoomPlan(review.room, data.roomPlan, review.frameEpochs.currentEpoch, { keepFloor: true }) : review.room
+    : sceneSnapshotOf(sceneGraph)
 
   // The LiDAR layer's points as they stand, read once, for the same reason: the group below and the sidecar are made from this one
   // reading. Null for a scan with none, which writes nothing of the layer.

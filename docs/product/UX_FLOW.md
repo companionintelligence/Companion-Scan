@@ -286,7 +286,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
     - **With a headset** (`#webxr-link`), which the native shells drop.
     - **Live** (`#btn-livefeed`), only in a build with `VITE_ENABLE_WEBRTC_LIVE=true`.
 - **The left panel** (`#sidebar`, `src/viewer/home-panel.ts` over the rules in `src/viewer/home-panel-model.ts`). From the top:
-  - the Place's plan, the phone's own drawing (`drawPlacePlan`): the rooms that are lined up as they stand, the others beside them in a dashed outline. A press on a room goes there. A Place with two floors or more has a switch under it;
+  - the Place's plan, the phone's own drawing (`drawPlacePlan`), each room as one floor with its walls, doors, windows and furniture where its floor plan has them, and squared to the page. Only what reaches up near the ceiling is a wall there: the sides of furniture and the walls of the floor above are left out, and so is a door in no wall (`tests/unit/node/room_outline.test.ts`, `tests/mock-footprint-room.spec.ts`): the rooms that are lined up as they stand, the others beside them in a dashed outline. A press on a room goes there. A Place with two floors or more has a switch under it;
   - in a room, the way back, the room's name, when it was scanned and **More**: Rename, Scan again, Download the 3D file once the server has made it, Remove the room. A room that isn't lined up says so, with **Line up**;
   - the lists, as tabs: **Rooms, Things, Photos, Notes** for the whole Place and **Things, Scans, Photos, Notes** in a room. Only the list scrolls (`tests/mock-editor-panel-reach.spec.ts`);
   - **Add a room**, at its foot: the phone's code, files from this computer, a headset.
@@ -497,7 +497,7 @@ The [WorldJobType union](../../src/world/types.ts) defines 30 job types. The [ar
 - **Share** (top bar, `#btn-share`, `openShareSheet` in `src/viewer/viewer.ts` with `src/ui/fp/share.ts`): the phone's own sheet, under its button.
   - **Send a link**: **Can look**, **Can comment** or **Can edit**, with a line that says what it lets people do, **Copy link** and **Show code**. A role the caller has no link for isn't offered. The links are the Place's, from `/worlds/<slug>/share` and the owner link is not among them.
   - **Send to Companion Memory** and **Download**: the 3D file of the room and of the whole Place and the floor plan.
-  - **Ask an AI about** the Place opens `/agents.html` with the best token the caller has (`src/viewer/agents-link.ts`): the setup for the [agent MCP server](../operations/AGENT_MCP.md), with each agent's snippet and a connection test (`tests/unit/node/agent_setup.test.ts`).
+  - **Ask an AI about** the Place, on the phone's Home and in the apps: choose the assistant and **Connect**, which makes its key and tests it, then send the setup to the computer (`tests/mock-footprint-share.spec.ts`). From the editor in a browser it opens `/agents.html` with the best token the caller has (`src/viewer/agents-link.ts`): the setup for the [agent MCP server](../operations/AGENT_MCP.md), with each agent's snippet and a connection test (`tests/unit/node/agent_setup.test.ts`).
   - The link to the scanner for this Place is under **Add a room** in the left panel, with a QR that shows only on a click. It names the Place and, where a sign-in does the job, holds no key. Recipients open only the granted Place.
 - **Publish** (Advanced on a scan's page, `GUIDED_WORKFLOWS.publish` in `src/viewer/viewer.ts`) queues:
   - `memory-push`, which pushes the scan to Companion Memory;

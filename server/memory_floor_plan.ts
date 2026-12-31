@@ -19,6 +19,8 @@ export interface MemoryFloorPlan {
   wall_count: number
   /** Doors and windows a headset's or phone's own room model reported. Absent when the plan has none. */
   doors?: number
+  /** Ways through a wall with no door in them. */
+  open_doorways?: number
   windows?: number
   rooms: Array<{ area_m2: number; outline_xz?: Array<[number, number]> }>
   /** Which of the floor, the ceiling and the walls the scan did not see enough of. */
@@ -44,13 +46,15 @@ export function memoryFloorPlan(text: string | null): MemoryFloorPlan | null {
     return { area_m2: cm(room.areaM2), ...(drawn ? { outline_xz: outline.map(([u, v]): [number, number] => [cm(u), cm(-v)]) } : {}) }
   })
   const openings = Array.isArray(plan.openings) ? plan.openings : []
-  const count = (kind: string): number => openings.filter((opening) => opening?.kind === kind).length
+  const count = (kind: string, doorless = false): number =>
+    openings.filter((opening) => opening?.kind === kind && (opening.doorless === true) === doorless).length
   return {
     unit: plan.units === 'm' ? 'metric' : 'estimated-metric',
     ...(summary.areaM2 ? { area_m2: cm(summary.areaM2) } : {}),
     ...(summary.ceilingHeightM ? { ceiling_height_m: cm(summary.ceilingHeightM) } : {}),
     wall_count: summary.wallCount,
     ...(count('door') ? { doors: count('door') } : {}),
+    ...(count('door', true) ? { open_doorways: count('door', true) } : {}),
     ...(count('window') ? { windows: count('window') } : {}),
     rooms,
     ...(summary.missingCoverage ? { missing_coverage: summary.missingCoverage } : {}),
@@ -66,6 +70,7 @@ export function floorPlanLine(plan: MemoryFloorPlan | null): string | null {
     plan.area_m2 ? `${plan.area_m2.toFixed(1)} m² of floor` : null,
     plan.ceiling_height_m ? `ceiling ${plan.ceiling_height_m.toFixed(2)} m high` : null,
     some(plan.doors, 'door'),
+    some(plan.open_doorways, 'open doorway'),
     some(plan.windows, 'window'),
   ].filter(Boolean)
   return parts.length ? `Floor plan${plan.unit === 'metric' ? '' : ' (estimated sizes)'}: ${parts.join(', ')}.` : null

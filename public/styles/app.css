@@ -117,6 +117,9 @@ html:has(> body:is(.page-scan, .page-viewer)) {
         --scan-scrim: rgb(4 22 32 / 0.6);
         --scan-tile-seen: #c5e8dc;
         --scan-tile-unseen: #a3babf;
+        --scan-map-floor: #17444f;
+        --scan-map-furniture: #24606c;
+        --scan-map-wall: #c5e8dc;
         --scan-trail: #3ae7ba;
         --scan-height-low: #1fa89e;
         --scan-height-high: #c5e8dc;
@@ -1883,6 +1886,9 @@ html[data-theme="light"]:has(> body.page-scan) :is(.fp-page, .fp-sheet, .fp-menu
         --scan-sheet-edge: #dfece6;
         --scan-tile-seen: #0a6358;
         --scan-tile-unseen: #3a524b;
+        --scan-map-floor: #dcefe6;
+        --scan-map-furniture: #bcdccf;
+        --scan-map-wall: #0a3b38;
         --scan-trail: #066c80;
         --scan-fp-dot: #f3faf7;
         --scan-fp-ink: #f3faf7;
@@ -1916,6 +1922,9 @@ html:has(> body.page-scan) .fp-stage {
         --scan-sheet: #0c323c;
         --scan-tile-seen: #c5e8dc;
         --scan-tile-unseen: #a3babf;
+        --scan-map-floor: #17444f;
+        --scan-map-furniture: #24606c;
+        --scan-map-wall: #c5e8dc;
         --scan-trail: #3ae7ba;
         --scan-pill-danger: #ef7070;
       }
@@ -2298,6 +2307,12 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-footprint.is-zoomable.is-zoomed { touch-action: none; overflow: hidden; border-radius: var(--radius-xl); cursor: grab; }
 :is(.page-scan, .page-viewer) .fp-footprint-svg .fp-zoom-plate { fill: var(--card); }
 :is(.page-scan, .page-viewer) .fp-footprint-svg :is(.fp-seen, .fp-little) { fill: var(--scan-tile-seen); }
+/* A saved room as a map: its floor, the furniture on it and its walls. The edge is thin where the walls weren't measured. */
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-floor { fill: var(--scan-map-floor); }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-furniture { fill: var(--scan-map-furniture); stroke: var(--scan-map-wall); stroke-width: 1; stroke-opacity: 0.35; stroke-linejoin: round; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg :is(.fp-edge, .fp-map-wall) { fill: none; stroke: var(--scan-map-wall); stroke-linejoin: miter; stroke-linecap: square; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-gap { fill: none; stroke: var(--scan-map-floor); stroke-linecap: butt; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-window { fill: none; stroke: var(--scan-map-wall); stroke-linecap: butt; }
 :is(.page-scan, .page-viewer) .fp-footprint-svg .fp-unseen { fill: none; stroke: var(--scan-tile-unseen); stroke-width: 1; }
 :is(.page-scan, .page-viewer) .fp-footprint-svg .fp-casing { fill: none; stroke: var(--scan-fp-ink); stroke-linecap: round; stroke-linejoin: round; }
 :is(.page-scan, .page-viewer) .fp-footprint-svg .fp-trail { fill: none; stroke: var(--scan-trail); stroke-linecap: round; stroke-linejoin: round; }
@@ -2305,6 +2320,8 @@ html:has(> body.page-scan) .fp-stage {
 :is(.page-scan, .page-viewer) .fp-footprint-svg .fp-you { fill: var(--scan-tile-seen); stroke: var(--scan-fp-ink); stroke-width: 2; stroke-linejoin: round; }
 :is(.page-scan, .page-viewer) .fp-footprint-svg .fp-dot { fill: var(--scan-fp-dot); }
 :is(.page-scan, .page-viewer) .fp-footprint-svg .fp-dot-ring { fill: var(--scan-tile-seen); }
+:is(.page-scan, .page-viewer) .fp-footprint-svg.is-map .fp-dot { fill: var(--scan-map-wall); }
+:is(.page-scan, .page-viewer) .fp-footprint-svg.is-map .fp-dot-ring { fill: var(--scan-map-floor); }
 :is(.page-scan, .page-viewer) .fp-footprint-svg .fp-plate { fill: var(--scan-fp-ink); }
 :is(.page-scan, .page-viewer) .fp-footprint-svg .fp-name { fill: var(--scan-fp-ink-text); font: 600 13px var(--font-sans); letter-spacing: 0; }
 :is(.page-scan, .page-viewer) .fp-footprint-svg .fp-room { fill: var(--scan-fp-ink-text); font: 600 14px var(--font-sans); letter-spacing: 0; }
@@ -2745,7 +2762,10 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-ask-step-body { grid-column: 2; padding-top: 8px; }
 .page-scan .fp-ask-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
 .page-scan .fp-ask-form > .fp-btn { margin-top: 12px; }
-.page-scan .fp-ask-made:not([hidden]) + .fp-ask-form { margin-top: 16px; }
+.page-scan .fp-ask-form > .fp-details { margin-top: 4px; margin-left: -12px; }
+.page-scan .fp-ask-form > .fp-ask-fields { margin-top: 4px; }
+.page-scan .fp-ask-fields[hidden] { display: none; }
+.page-scan .fp-ask-made:not([hidden]), .page-scan .fp-ask-made[hidden] + .fp-ask-result:not(:empty) { margin-top: 12px; }
 /* A date needs no tabular figures, which space "11" as "1 1". A long name wraps. */
 .page-scan .fp-ask-made .fp-pill { height: auto; min-height: 28px; padding-top: 4px; padding-bottom: 4px; white-space: normal; font-variant-numeric: proportional-nums; overflow-wrap: anywhere; }
 .page-scan .fp-ask-step-body > .fp-caution { margin-top: 12px; }

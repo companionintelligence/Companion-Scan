@@ -74,7 +74,7 @@ import { fpSegmented } from './segmented.ts'
 import { PLACE_SETTINGS_COPY } from './settings-copy.ts'
 import { thingThumbs } from './thing-rows.ts'
 import { fpBarButton, fpTopBar, setTopBarOffline, setTopBarScrolled } from './topbar.ts'
-import { SHARE_COPY } from './share-copy.ts'
+import { askTitle, SHARE_COPY } from './share-copy.ts'
 import { thingTitle } from './walk-copy.ts'
 
 export interface HomeHandlers {
@@ -96,6 +96,8 @@ export interface HomeHandlers {
   /** The place's name: the place switcher. */
   switchPlace(): void
   lookAround(): void
+  /** Ask an AI about the place (A30). */
+  askAi?(): void
   openRoom(room: HomeRoom): void
   lineUp(room: HomeRoom): void
   /** A way to scan, or the pinned Use a tripod (`'tripod'`). Scan a room is `#start-ar-btn`'s own handler. */
@@ -142,6 +144,8 @@ export interface HomeState {
   placeActions?: boolean
   /** Share is offered: the place can be changed, or has something to download. */
   canShare?: boolean
+  /** Ask an AI about the place can be opened: someone who can make its keys. */
+  canAsk?: boolean
   /** On a headset's browser, the address of the place's headset editor (Edit this place in VR); null or absent elsewhere. */
   vrEditor?: string | null
   /** Delete place is in More: the place isn't shared with this account by someone else. */
@@ -373,7 +377,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     const of = [state.model?.projectId, width, height, ...rooms.map((placed) => `${placed.room.id} ${placed.x} ${placed.y}`)].join('|')
     if (of !== drawnFor) zoom.reset()
     drawnFor = of
-    const { svg, ...at } = drawPlacePlan(doc, rooms, { place: state.placeName, width, height, pad: HOME_PLAN_PAD, view: zoom.view })
+    const { svg, ...at } = drawPlacePlan(doc, rooms, { place: state.placeName, width, height, pad: HOME_PLAN_PAD, dots: false, view: zoom.view })
     drawn = at
     planDrawing.replaceChildren(svg)
     zoom.drawn(at.tile)
@@ -430,6 +434,11 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   const look = fpButton(doc, { label: HOME_COPY.lookAround, icon: 'orbit', kind: 'secondary', block: true, onClick: () => handlers.lookAround() })
   look.id = 'home-look-around'
   look.classList.add('fp-home-look')
+  // Ask an AI about the place, where someone looks once their home is on the page. In Share too.
+  const ask = fpButton(doc, { label: '', icon: 'message-circle-question', kind: 'secondary', block: true, onClick: () => handlers.askAi?.() })
+  ask.id = 'home-ask-ai'
+  ask.classList.add('fp-home-look')
+  ask.hidden = true
   // On a headset's browser, the place's headset editor under it. A link: the editor is a page of its own.
   const vr = h(doc, 'a', 'fp-btn is-secondary is-block fp-home-look', { id: 'home-vr-editor', hidden: '' }, [
     iconEl(doc, 'rectangle-goggles'),
@@ -513,13 +522,10 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     notices,
     placeHead,
     meta,
-    handlers.sharedRoom ? fpRow(doc, {
-      title: HOME_COPY.sharedRoom, secondary: HOME_COPY.sharedRoomLine,
-      icon: 'map-pin', trailing: { kind: 'chevron' }, onClick: handlers.sharedRoom,
-    }) : null,
     plan,
     look,
     vr,
+    ask,
     paused,
     tray,
     search,
@@ -527,6 +533,11 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     switcher,
     roomsList,
     thingsList,
+    // Under the home itself: someone who scans alone never needs it.
+    handlers.sharedRoom ? fpRow(doc, {
+      title: HOME_COPY.sharedRoom, secondary: HOME_COPY.sharedRoomLine,
+      icon: 'map-pin', trailing: { kind: 'chevron' }, onClick: handlers.sharedRoom,
+    }) : null,
     waysHeading,
     waysOn,
     waysOff,
@@ -801,6 +812,8 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     lastState = state
     drawPlan(state)
     look.hidden = rooms === 0 || state.offline || state.noServer
+    ask.hidden = look.hidden || !state.canAsk || !state.placeActions
+    ask.querySelector('.fp-btn-label')!.textContent = askTitle(state.placeName)
     vr.hidden = look.hidden || !state.vrEditor
     if (state.vrEditor) vr.setAttribute('href', state.vrEditor)
     else vr.removeAttribute('href')

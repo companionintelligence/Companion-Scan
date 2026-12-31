@@ -52,6 +52,17 @@ export interface FootprintRoom extends FootprintGrid {
   name: string
   things?: ReadonlyArray<FootprintThing>
   walls?: ReadonlyArray<readonly [number, number, number, number]>
+  /**
+   * The floor as a map draws it, in tiles: drawn in place of the tiles, with the walls, doors, windows and furniture there
+   * are (src/viewer/room-outline.ts). A live walk has none, since its tiles say what is left to see.
+   */
+  outline?: ReadonlyArray<ReadonlyArray<PlanXY>>
+  /** The outline is the walls the phone measured, not one worked out from the tiles. */
+  measured?: boolean
+  /** Where the points end within the last column and row, in tiles. */
+  trim?: PlanXY
+  openings?: ReadonlyArray<{ kind: 'door' | 'window', line: readonly [number, number, number, number] }>
+  furniture?: ReadonlyArray<ReadonlyArray<PlanXY>>
   /** Where the room's name sits on a place plan, in tiles. */
   label?: PlanXY
 }
@@ -232,6 +243,30 @@ function drawTiles(doc: Document, g: Element, grid: FootprintGrid, ox: number, o
         svgEl(doc, 'rect', { x: r2(x + 0.5), y: r2(y + 0.5), width: r2(w - 1), height: r2(w - 1), rx: rad, class: 'fp-unseen' }, g)
       }
     }
+  }
+}
+
+/** Walls are about this thick, in tiles, between these many px. */
+const MAP_WALL_TILES = 0.24
+const MAP_WALL_PX = [1.5, 6] as const
+
+/** A room as a map has it: its floor in one piece, the furniture on it, and its walls with the doors and windows in them. */
+function drawMap(doc: Document, g: Element, room: FootprintRoom, ox: number, oy: number, t: number): void {
+  const at = ([x, y]: PlanXY): string => `${r2(ox + x * t)} ${r2(oy + y * t)}`
+  const loops = (from: ReadonlyArray<ReadonlyArray<PlanXY>>): string => from.map((loop) => `M${loop.map(at).join(' L')} Z`).join(' ')
+  const thick = r2(Math.max(MAP_WALL_PX[0], Math.min(MAP_WALL_PX[1], t * MAP_WALL_TILES)))
+  const floor = loops(room.outline ?? [])
+  svgEl(doc, 'path', { d: floor, class: 'fp-floor', 'fill-rule': 'evenodd' }, g)
+  if (t >= 6 && room.furniture?.length) svgEl(doc, 'path', { d: loops(room.furniture), class: 'fp-furniture' }, g)
+  // The edge of the floor is where the walls are thought to be. One the phone measured is drawn over it, solid.
+  svgEl(doc, 'path', { d: floor, class: `fp-edge${room.measured ? ' is-measured' : ''}`, 'stroke-width': room.measured ? thick : Math.min(thick, 2) }, g)
+  const line = ([x1, y1, x2, y2]: readonly [number, number, number, number], kind: string, width: number): void => {
+    svgEl(doc, 'path', { d: `M${at([x1, y1])} L${at([x2, y2])}`, class: kind, 'stroke-width': r2(width) }, g)
+  }
+  for (const wall of room.walls ?? []) line(wall, 'fp-map-wall', thick)
+  for (const opening of room.openings ?? []) {
+    line(opening.line, 'fp-gap', thick + 1)
+    if (opening.kind === 'window') line(opening.line, 'fp-window', Math.max(1, thick / 3))
   }
 }
 
@@ -505,7 +540,7 @@ export function drawFootprint(doc: Document, input: FootprintRoom, options: Foot
   }
 
   const svg = svgEl(doc, 'svg', {
-    class: 'fp-footprint-svg',
+    class: room.outline && !o.walls ? 'fp-footprint-svg is-map' : 'fp-footprint-svg',
     width: W,
     height: H,
     viewBox: `0 0 ${W} ${H}`,
@@ -570,7 +605,8 @@ function drawRoom(
   const live = o.state === 'live' || o.state === 'paused'
 
   const tiles = svgEl(doc, 'g', { class: 'fp-tiles', opacity: o.tileOpacity < 1 ? o.tileOpacity : null }, floor)
-  drawTiles(doc, tiles, room, ox, oy, t)
+  if (room.outline && !o.walls) drawMap(doc, tiles, room, ox, oy, t)
+  else drawTiles(doc, tiles, room, ox, oy, t)
   if (room.guidePoint && o.state !== 'paused' && tileAt(...room.guidePoint)) {
     const [x, y] = room.guidePoint
     svgEl(doc, 'circle', {
@@ -899,7 +935,7 @@ export function drawPlacePlan(doc: Document, rooms: readonly PlacedRoom[], optio
     offY = offY * view.scale + view.y
   }
 
-  const svg = svgEl(doc, 'svg', { class: 'fp-footprint-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img' }) as SVGSVGElement
+  const svg = svgEl(doc, 'svg', { class: rooms.some((p) => p.room.outline) ? 'fp-footprint-svg is-map' : 'fp-footprint-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img' }) as SVGSVGElement
   const obstacles: Obstacle[] = []
   const labels: Array<LabelItem & { roomId: string }> = []
   const dt = Math.min(t, options.dotTile ?? 14)
@@ -919,7 +955,8 @@ export function drawPlacePlan(doc: Document, rooms: readonly PlacedRoom[], optio
       svgEl(doc, 'rect', { x: r2(ox - 3), y: r2(oy - 3), width: r2(rm.cols * t + 6), height: r2(rm.rows * t + 6), rx: 4, class: 'fp-dash' }, g)
       return
     }
-    drawTiles(doc, g, rm, ox, oy, t)
+    if (rm.outline) drawMap(doc, g, rm, ox, oy, t)
+    else drawTiles(doc, g, rm, ox, oy, t)
     if (dots) {
       for (const th of rm.things ?? []) {
         const cx = ox + th.x * t

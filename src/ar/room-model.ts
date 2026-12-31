@@ -1,17 +1,14 @@
 /**
- * The Room setting: R-18 of the 2026-12-02 iOS review, a prototype. With Room on, on an iPhone with LiDAR, Stop opens Apple's
- * RoomPlan on the scan's own ARKit session before the scan is saved, and the room it takes (walls, doors, windows, openings
- * and floors) goes up with the scan (NativeARProvider.captureRoom, src/ar/native.ts; the upload's `roomPlan` part,
- * src/export/gltf.ts).
+ * The Room outline setting. With it on, on an iPhone or iPad with LiDAR, saving a room or whole-home walk first opens Apple's
+ * RoomPlan on the scan's own ARKit session. What it measures (walls, doors, windows, open doorways, floors and furniture)
+ * becomes part of the scan's room scene (./room-plan-scene.ts), and goes up as RoomPlan gave it too (the upload's `roomPlan`
+ * part, src/export/gltf.ts).
  *
- * Off by default, and offered only where the plugin says RoomPlan runs (`capabilities().roomPlan`, which is
- * RoomCaptureSession.isSupported): the button stays hidden on the web, on Android and on an iPhone without LiDAR. A scan
- * made with Room off, or where it is not offered, is the scan it always was.
+ * On by default, so one scan gives a measured plan, and offered only where the plugin says RoomPlan runs
+ * (`capabilities().roomPlan`, which is RoomCaptureSession.isSupported): never on the web, on Android or on a device without
+ * LiDAR. Skip on RoomPlan's screen saves the scan without it, and turning the setting off means it is not asked again.
  *
- * Kept under ROOM_MODEL_KEY, the name wave 23's plan gives the room-model setting
- * (docs/factory/23-roomplan-capture/0003-room-scene.md). That plan has it on unless it says `'off'`; this prototype has it
- * on only when it says `'on'`. Both write the same two values, so a choice made now reads the same then. Which default
- * ships is the owners' decision.
+ * Kept under ROOM_MODEL_KEY as `'on'` or `'off'` (docs/factory/23-roomplan-capture/0003-room-scene.md).
  */
 import { ROOM_MODEL_KEY } from '../shared/storage-keys.ts'
 import type { NativeARCapabilities } from './native-bridge.ts'
@@ -33,16 +30,16 @@ export function roomModelOffered(capabilities: Pick<NativeARCapabilities, 'suppo
   return nativeActive && capabilities?.supported === true && capabilities.roomPlan === true
 }
 
-/** Whether the person turned Room on. Off when they have not chosen, and when storage cannot be read. */
+/** Whether to take the room: yes unless the person turned it off. RoomPlan's own screen has Skip. */
 export function roomModelWanted(storage: Pick<Storage, 'getItem'> | null = pageStorage()): boolean {
   try {
-    return storage?.getItem(ROOM_MODEL_KEY) === 'on'
+    return storage?.getItem(ROOM_MODEL_KEY) !== 'off'
   } catch {
-    return false
+    return true
   }
 }
 
-/** Keeps the person's choice. Storage that refuses it keeps nothing, and Room then reads as off. */
+/** Keeps the person's choice. Storage that refuses it keeps nothing, and Room then reads as on. */
 export function rememberRoomModel(on: boolean, storage: Pick<Storage, 'setItem'> | null = pageStorage()): void {
   try {
     storage?.setItem(ROOM_MODEL_KEY, on ? 'on' : 'off')

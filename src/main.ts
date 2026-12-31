@@ -63,6 +63,7 @@ import { roomOrigin } from './project/shared-room.ts'
 import { isGuestLink } from './ui/pair-entry.ts'
 import type { OtherSignIns } from './ui/scan-pair.ts'
 import { PHONE_PAIRED_EVENT } from './ui/scan-pair-dialog.ts'
+import type { ShareHost } from './ui/fp/share.ts'
 import { openSharedRoom, takeCaptureReturn } from './ui/fp/shared-room.ts'
 import { mountKeyframeFrames, roomPhotos } from './ui/keyframe-consent-ui'
 import { createScreenWakeLock } from './capture/wake-lock'
@@ -223,7 +224,6 @@ import { iconLabel, type LucideName } from './ui/icons'
 import { thingIsUnsure, detectionPositionText, detectionDistanceText } from './ui/detection-facts.ts'
 import { followTheme } from './ui/theme.ts'
 import { askSheet } from './ui/ask-sheet.ts'
-import type { ShareHost } from './ui/fp/share.ts'
 import { rememberSavedScan, savedNews, syncNews, takeSavedScan, tallyLine, type SavedScan, type ScanTally } from './ui/scan-summary.ts'
 import { addUploadedScan, problemCopy, readFirstFrame, readPlaceInventory, readPlaces, readScanTiles } from './ui/server-library.ts'
 import { helperPlace } from './shared/place-link.ts'
@@ -957,6 +957,7 @@ async function main() {
       // A 404 is a file the server hasn't made yet, which the app says in place of a file it couldn't make.
       download: (filename) => { void downloadFile(document, `/scans/${encodeURIComponent(filename)}`, { name: filename, missing: ROOM_COPY.fileNotReady }) },
       share: (place, scanId, canEdit) => openShareSheet(place, scanId, canEdit),
+      askAi: (place) => openAskAi(place),
       loadPhoto: (url) => fetchPicture(apiUrl(url)),
       firstFrame: (projectId, scanId) => readFirstFrame(projectId, scanId),
       roomTiles: (filename, placement) => readScanTiles(filename, placement),
@@ -2766,7 +2767,7 @@ async function main() {
     }
   }
 
-  // ── Room (RoomPlan), a prototype ──────────────────────────────────────────
+  // ── Room (RoomPlan) ───────────────────────────────────────────────────────
   // The choice persists between room walks. Read the walk kind when opening More and saving, since it can change after
   // the native probe. Object walks must never start RoomPlan or overwrite the person's choice for their next room.
   const roomOffered = roomModelOffered(nativeProbe, nativeActive)
@@ -2774,7 +2775,7 @@ async function main() {
   function toggleRoomModel(): void {
     if (!canOutlineRoom()) return
     rememberRoomModel(!roomModelWanted())
-    walkToast(roomModelWanted() ? 'Room outline on. Scan the walls with RoomPlan when you save.' : 'Room outline off.', 'square-dashed')
+    walkToast(roomModelWanted() ? 'Room outline on. You measure the walls when you save.' : 'Room outline off.', 'square-dashed')
   }
 
   // ── Person capture — record a clip of a person for 4D reconstruction ──────
@@ -3101,7 +3102,9 @@ async function main() {
     if (!canOutlineRoom() || !roomModelWanted() || !(provider instanceof NativeARProvider) || !provider.canCaptureRoom()) return
     const until = Date.now() + END_SCAN_CAPTURE_WAIT_MS
     while ((captureInFlight || unread > 0) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 100))
-    overlay.setStatus('Capturing the room with RoomPlan…', 'sticky')
+    // The walk is not sent yet. If the app is closed on Apple's screen, its photos and things are still on this device.
+    await keepSnapshot(store)
+    overlay.setStatus('Measuring the room…', 'sticky')
     const room = await provider.captureRoom()
     if (room.outcome !== 'unavailable') {
       arStopped = true
@@ -3112,11 +3115,16 @@ async function main() {
     }
     if (room.outcome === 'kept') {
       roomForUpload = room.room
+      // Its furniture is in the scan's things before the save reads them. The second call writes what the first, if one was
+      // already writing, did not have.
+      followRoomScene()
+      await sceneObjects?.syncNow()
+      await sceneObjects?.syncNow()
       console.info(`[room] RoomPlan took the room: ${roomPlanSurfaceCount(room.room)} surfaces, frame ${room.room.frame}, ${room.dropped} left out`)
     } else {
       console.warn(`[room] no room goes with this scan: ${room.outcome}${'reason' in room ? ` (${room.reason})` : ''}`)
     }
-    const told = room.outcome === 'kept' || room.outcome === 'cancelled' ? 'Saving the scan…' : 'RoomPlan did not keep the room. Saving the scan…'
+    const told = room.outcome === 'kept' || room.outcome === 'cancelled' ? 'Saving the scan…' : 'The room was not measured. Saving the scan…'
     overlay.setStatus(told, 'sticky')
   }
 
@@ -5853,7 +5861,7 @@ function takePlacedFirst(): PlacedFirst | null {
   return projectId ? { projectId, scanId, patchId, matchedScanId } : null
 }
 
-/** What Share and the question about Memory are given of a place. */
+/** What Share, Ask an AI and the question about Memory work on: the place, its server and how to ask it. */
 function shareHost(place: Project, scanId: string | null, canEdit: boolean): ShareHost {
   const serverUrl = new URL(apiUrl('/'), location.href).href
   return {
@@ -5876,7 +5884,14 @@ function shareHost(place: Project, scanId: string | null, canEdit: boolean): Sha
 /** Share (A29, src/ui/fp/share.ts), from Home or a room's page. Loaded when it is first asked for: a walk never needs it. */
 function openShareSheet(place: Project, scanId: string | null, canEdit: boolean): void {
   const host = shareHost(place, scanId, canEdit)
-  void import('./ui/fp/share.ts').then(({ openShare }) => { openShare(document, host) })
+  void import('./ui/fp/share.ts').then(({ openShare }) => openShare(document, host))
+    .catch(() => showToast(document, { message: cantReach(host.serverName), kind: 'err' }))
+}
+
+/** Ask an AI (A30, src/ui/fp/ask-ai.ts) from Home itself, whose Back is Home. */
+function openAskAi(place: Project): void {
+  const host = shareHost(place, null, true)
+  void import('./ui/fp/ask-ai.ts').then(({ openAskPage }) => openAskPage(document, host, { back: 'Home' }))
     .catch(() => showToast(document, { message: cantReach(host.serverName), kind: 'err' }))
 }
 
@@ -6006,6 +6021,7 @@ function mountHomePage(): void {
     way: runWay,
     // More (A07, 0005).
     share: () => homeScreen?.share(),
+    askAi: () => homeScreen?.askAi(),
     placeSettings: () => homeScreen?.openPlaceSettings(),
     deletePlace: () => { void homeScreen?.deletePlace() },
     // Things in Home (A23, 0013).

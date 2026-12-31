@@ -296,7 +296,7 @@ test.describe('The 3D view of a room', () => {
     // Two fingers zoom the plan, not the page. Its bar and arrow stay in the corners.
     const frame = page.locator('#room-view-plan-rough > .fp-footprint')
     const box = (await frame.boundingBox())!
-    const tile = async () => (await frame.locator('.fp-tiles rect').first().boundingBox())!.width
+    const tile = async () => (await frame.locator('.fp-floor').boundingBox())!.width
     const whole = await tile()
     await pinch(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, 80, 160)
     await expect(frame).toHaveClass(/is-zoomed/)

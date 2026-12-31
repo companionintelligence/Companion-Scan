@@ -100,6 +100,7 @@
  * Run:
  *   node server/main.ts      (npm run server: the same, with .env and --watch)
  */
+import { AutoBuild, autoBuildAfterMs } from './auto_build.ts'
 import { serve } from '@hono/node-server'
 import { createNodeWebSocket } from '@hono/node-ws'
 import { createServer as createHttpsServer } from 'node:https'
@@ -909,6 +910,34 @@ const worldJobPump = new WorldJobPump(
   },
 )
 
+// What a phone's saved walk is made into without being asked for (server/auto_build.ts). SCAN_BUILD_AFTER_MIN=0: nothing.
+const AUTO_BUILD_AFTER_MS = autoBuildAfterMs(process.env.SCAN_BUILD_AFTER_MIN)
+const autoBuild = AUTO_BUILD_AFTER_MS === null ? null : new AutoBuild({
+  afterMs: AUTO_BUILD_AFTER_MS,
+  busy: () => !worldJobPump.idle,
+  makes: async () => {
+    const report = await probeCapabilities({ versions: false, env: HUB_LINK.env })
+    const ready = new Set(report.pipelines.filter((stage) => stage.status === 'ready').map((stage) => stage.id))
+    const trainer = SPLAT_BACKEND === 'brush' ? 'splat-train' : `splat-train-${SPLAT_BACKEND}`
+    return [
+      ...(ready.has('lingbot-map-reconstruct') ? ['lingbot-map-reconstruct' as const] : []),
+      ...(ready.has(trainer) ? ['splat-train' as const] : []),
+    ]
+  },
+  queue: async (filename, type) => {
+    if (scanIsBeingDeleted(filename)) return false
+    const place = await worldOfStoredScan(filename)
+    const { value: job } = await updateWorld(place.slug, (world) => {
+      const scan = world.scans.find((candidate) => candidate.filename === filename)
+      if (!scan || world.jobs.some((other) => other.type === type && other.scanId === scan.scanId)) return null
+      const queued = findOrCreateWorldJob(world, type, scan.scanId, { source: 'auto-build' })
+      return queued.created ? queued.job : null
+    })
+    if (job) await completeJobSoon(place.slug, job.jobId)
+    return job !== null
+  },
+})
+
 // Boot-time crash recovery (ADR 0003 "Crash recovery") runs at the bottom of
 // this file, right before `serve(...)` — NOT here. Recovery seeds the
 // pump synchronously (`worldJobPump.enqueue`), and dispatch for a recovered
@@ -1423,7 +1452,7 @@ app.get('/capabilities', async (c) => {
   // and a shell on the box read identically.
   if (c.req.query('format') === 'text') return c.text(formatCapabilityReport(report))
   // addressLookup: where a scan's address lookup goes, or null. The phone words its question from it (server/gis/scan_address.ts).
-  return c.json({ ...report, basemap: BASEMAP, ...recognition.capabilities(), mapAnything: mapEnabled(), addressLookup: addressLookupCapability(ADDRESS_LOOKUP) })
+  return c.json({ ...report, basemap: BASEMAP, ...recognition.capabilities(), mapAnything: mapEnabled(), addressLookup: addressLookupCapability(ADDRESS_LOOKUP), buildsAfterMin: AUTO_BUILD_AFTER_MS === null ? null : AUTO_BUILD_AFTER_MS / 60_000 })
 })
 
 app.post('/infer', (c) => answerInfer(c, false))
@@ -1717,7 +1746,7 @@ app.post('/upload-scan', async (c) => {
 
     // Optional metadata JSON alongside the .glb
     const metaRaw = form.get('metadata')
-    // The RoomPlan room the iOS app may send with the scan (R-18, a prototype, off by default; server/room_plan.ts).
+    // The RoomPlan room the iOS app may send with the scan (server/room_plan.ts).
     const roomRaw = form.get(ROOM_PLAN_PART)
     // A repeat of an upload this server stored, whose reply was lost on the way back, gets that upload's reply, and
     // nothing is stored or queued again (server/scan_upload_replay.ts).
@@ -2433,7 +2462,7 @@ app.get('/jobs/:id', async (c) => {
 //   <base>.floor-plan.svg               the plan drawn (walls, room fill, dimension labels)
 //   <base>.floor-plan.dxf               the same plan as an ASCII R12 DXF, for CAD tools, where the worker wrote one
 //   <base>.floor-plan.manifest.json     floor-plan run index (status, area, wall count)
-//   <base>.roomplan.json                the RoomPlan room the iOS app sent with the scan, a prototype (server/room_plan.ts)
+//   <base>.roomplan.json                the RoomPlan room the iOS app sent with the scan (server/room_plan.ts)
 // Gated by an allowlisted suffix + the same traversal guard as /scans/:filename. The list is also what a scan's
 // deletion takes beside it (deleteScan's splatSuffixes), so a file served here goes with its scan (F-22). A JSON file
 // is served with the server paths a runner wrote into it cut to file names (jsonWithoutServerPaths).
@@ -2911,6 +2940,7 @@ app.post('/sessions', async (c) => {
 })
 
 app.post('/sessions/:id/keyframes', async (c) => {
+  autoBuild?.scanning()
   const dir = sessionDir(c.req.param('id'))
   if (!dir) return c.json({ error: 'Invalid session id' }, 400)
   try {
@@ -3668,6 +3698,7 @@ app.post('/sessions/:id/finalize', async (c) => {
         }
         // The session's depth maps become the scan's lidar layer. Not awaited: a layer must never slow a finalize.
         void queueLidarLayerOnFinalize(glbFilename, dir)
+        if (keyframeCount >= MIN_WALK_KEYFRAMES) autoBuild?.saved(glbFilename)
       } catch { /* glb not uploaded yet — upload-scan enqueues on arrival */ }
     }
     // `record` is `Record<string, unknown>` (read back from session.json), but

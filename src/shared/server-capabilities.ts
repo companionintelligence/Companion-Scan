@@ -51,6 +51,8 @@ export interface ServerStages {
   deeper: boolean
   /** The job deeper analysis is queued as: panoptic-scan where the server runs it, else splat-detect; null with neither. */
   deeperJob: 'panoptic-scan' | 'splat-detect' | null
+  /** Minutes after the last scanning before a walk's 3D model and photo-real 3D are made unasked (server/auto_build.ts). Null: never. */
+  buildsAfterMin?: number | null
   /** Rooms from a tripod's spots: a tripod capture is queued as colmap-poses (0014). */
   tripods: boolean
 }
@@ -64,7 +66,9 @@ export function readServerStages(report: unknown): ServerStages | null {
     const stage = entry as { id?: unknown, status?: unknown } | null
     if (typeof stage?.id === 'string' && stage.status === 'ready') ready.add(stage.id)
   }
+  const after = (report as { buildsAfterMin?: unknown }).buildsAfterMin
   return {
+    ...(typeof after === 'number' ? { buildsAfterMin: after } : {}),
     things: ready.has('capture-inference'),
     models: ready.has('lingbot-map-reconstruct'),
     floorPlans: ready.has('floor-plan'),
