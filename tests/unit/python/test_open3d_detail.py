@@ -116,6 +116,99 @@ class TrimTests(unittest.TestCase):
 
 
 @unittest.skipIf(geometry is None, "Run with scripts/requirements-open3d.txt")
+class MeasuredOverhangTests(unittest.TestCase):
+    def test_sparse_cell_filters_match_full_frame_including_partial_edges(self):
+        for shape in ((31, 45), (3, 5)):
+            depth = np.random.default_rng(7).integers(0, 2400, shape, dtype=np.uint16)
+            y, x = np.indices(shape).reshape(2, -1)
+            for step in (8, 4, 2, 1):
+                opts = {"size": step + 1, "origin": -((step + 1) // 2)}
+                lo, hi = geometry.window_extrema(depth, y, x, step)
+                np.testing.assert_array_equal(lo, geometry.minimum_filter(depth, **opts)[y, x])
+                np.testing.assert_array_equal(hi, geometry.maximum_filter(depth, **opts)[y, x])
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        # The edge at x=0 should be one pixel farther right. Two cameras
+        # measure both the exposed background and the same nearby edge.
+        self.frames = []
+        self.depth = np.full((129, 129), 1500, dtype="<u2")
+        self.depth[:, 65:] = 1000
+        for i, shift in enumerate((0, .125)):
+            pose = np.eye(4)
+            pose[1, 3] = shift
+            self.frames.append([129, 129, 200, 200, 64.5, 64.5, pose])
+            self.depth.tofile(self.folder / f"{i}.u16")
+        self.v = np.array([[.02 * x, .02 * y, -1.] for y in range(-2, 3) for x in range(-2, 3)])
+        self.faces = np.array([[i, i+1, i+6, i, i+6, i+5] for i in range(20) if i % 5 != 4]).reshape(-1, 3)
+        self.tree = geometry.cKDTree(self.v)
+
+    def retract(self):
+        return geometry.retract_edges(self.folder, self.frames, self.tree, self.v, self.faces, self.v)
+
+    def test_only_clustered_interior_edge_moves_to_measured_pixel(self):
+        result, windows = self.retract()
+        expected = self.v.copy()
+        expected[[7, 12, 17], 0] = .005
+        np.testing.assert_allclose(result, expected, atol=1e-7)
+        self.assertEqual(set(windows), {0, 1})
+        self.assertLessEqual(sum(len(y) for y, _ in windows.values()), 4096)
+        for y, x in windows.values():
+            self.assertTrue((x % 8 == 0).all() and (y % 8 == 0).all())
+            self.assertTrue((x >= 40).all() and (x <= 88).all())
+        self.assertEqual(self.v[12, 0], 0.)
+
+    def test_requires_separate_origins_and_a_close_edge_in_both_views(self):
+        pose = self.frames[1][-1]
+        for shift in (0., .1):
+            pose[1, 3] = shift
+            self.assertIs(self.retract()[0], self.v)
+        pose[1, 3] = .125
+        # Three pixels away is in the search window but beyond a centimetre.
+        far = self.depth.copy()
+        far[:, :67] = 1500
+        far.tofile(self.folder / "1.u16")
+        self.assertIs(self.retract()[0], self.v)
+
+    def test_agreement_vetoes_movement_and_isolated_evidence(self):
+        # A third camera confirms the centre vertex, leaving just two
+        # disputed vertices inside the open perimeter.
+        third = np.zeros_like(self.depth)
+        third[64, 64] = 1000
+        third.tofile(self.folder / "2.u16")
+        self.frames.append(self.frames[0])
+        result, windows = self.retract()
+        self.assertIs(result, self.v)
+        self.assertFalse(windows)
+
+    def test_background_patches_still_require_support_and_complete_pairs(self):
+        # No standard sweep patches come from horizontal frames. The
+        # clipped pass can supply specific windows after a retraction.
+        y, x = np.indices(self.depth.shape)
+        z = self.depth * .001
+        xyz = np.stack([(x - 64) * z / 200, (64 - y) * z / 200, -z], axis=-1)
+        samples = geometry.cKDTree(xyz.reshape(-1, 3))
+        windows = {0: (np.array([64]), np.array([56]))}
+
+        def count():
+            _, faces = geometry.foreground_patches(
+                self.folder, self.frames, samples, self.v, self.faces, len(self.faces) + 3,
+                windows=windows,
+            )
+            return len(faces) - len(self.faces)
+
+        self.assertEqual(count(), 2)
+        np.zeros_like(self.depth).tofile(self.folder / "1.u16")
+        self.assertEqual(count(), 0)
+        self.depth.tofile(self.folder / "1.u16")
+        np.full_like(self.depth, 1700).tofile(self.folder / "2.u16")
+        self.frames.append(self.frames[0])
+        self.assertEqual(count(), 0)
+
+
+@unittest.skipIf(geometry is None, "Run with scripts/requirements-open3d.txt")
 class ForegroundTests(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
@@ -421,6 +514,70 @@ class DenseDetailTests(unittest.TestCase):
     def test_compact_pass_must_keep_support_and_beat_the_capped_pass(self):
         self.assertEqual(self.check_fallback((102, 93, 4), (102, 92, 4)), 3)
         self.assertEqual(self.check_fallback((102, 93, 4), (103, 94, 3), unsupported=True), 3)
+
+    def test_exchange_only_complete_unused_pairs_after_odd_base(self):
+        points = np.arange(81).reshape(-1, 3)
+        faces = np.arange(27).reshape(-1, 3)
+        # One TSDF face and three old pairs, followed by a new pair.
+        visible = np.array([False, False, False, False, False, False, True])
+        compact, remap = geometry.exchange_patch_pairs(points, faces, 1, visible, 7)
+        np.testing.assert_array_equal(compact[remap], points[faces[[0, 1, 2, 5, 6, 7, 8]]])
+        np.testing.assert_array_equal(np.unique(remap), np.arange(len(compact)))
+        # One hit on either half vetoes the entire pair. Do not trim a
+        # base face or the new measurement when out of spare pairs.
+        visible[1] = True
+        self.assertIsNone(geometry.exchange_patch_pairs(points, faces, 1, visible, 6))
+        same = geometry.exchange_patch_pairs(points, faces, 1, visible, 9)
+        self.assertIs(same[0], points)
+        self.assertIs(same[1], faces)
+
+    def test_visibility_marks_the_first_surface_only_and_ignores_misses(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            frames = [[16, 16, 16, 16, 8, 8, np.eye(4)]]
+            np.full((16, 16), 1000, dtype="<u2").tofile(folder / "0.u16")
+            triangle = np.array([[-1., -1., -1.], [1., -1., -1.], [0., .25, -1.]])
+            vertices = np.vstack((triangle * 2, triangle))
+            visible = np.zeros(2, dtype=bool)
+            first = geometry.first_hits(folder, frames, vertices, np.arange(6).reshape(-1, 3), visible=visible)
+            self.assertGreater(first[0], 0)
+            self.assertEqual(first, (first[0], first[0], 0))
+            self.assertEqual(visible.tolist(), [False, True])
+
+    def test_clipped_pass_requires_spare_pairs_and_improvement_over_accepted_mesh(self):
+        from unittest.mock import patch
+
+        mesh = np.vstack((self.vertices, self.samples[:4]))
+        faces = np.array([[0, 1, 2], [3, 4, 5], [3, 5, 6]])
+        extra = np.array([[7, 8, 9], [7, 9, 10]])
+
+        def count(score=None, *, clipped=True, budget=5, unsupported=False):
+            trial = np.vstack((mesh, self.samples[4:]))
+            if unsupported:
+                trial[-1, 0] += 1.
+            scores = [(100, 60, 30), (100, 70, 25), (100, 80, 20), (100, 90, 10), score]
+            patches = [(mesh.copy(), faces), (trial, np.vstack((faces, extra)))]
+            with patch.object(geometry, "first_hits", side_effect=scores), \
+                 patch.object(geometry, "clipped_overhead", return_value=clipped), \
+                 patch.object(geometry, "refine_surface", return_value=self.vertices), \
+                 patch.object(geometry, "trim_foreground", return_value=self.vertices), \
+                 patch.object(geometry, "refine_silhouettes", return_value=self.vertices.copy()), \
+                 patch.object(geometry, "foreground_patches", side_effect=patches), \
+                 patch.object(geometry, "retract_edges", return_value=(self.vertices, {0: ()})) as edges:
+                result = geometry.recover_detail(
+                    None, self.frames, geometry.cKDTree(self.samples), self.vertices,
+                    self.faces, .032, np.arange(3), budget,
+                )
+                self.assertEqual(edges.called, clipped and budget >= 5)
+            return len(result[1])
+
+        self.assertEqual(count(clipped=False), 3)
+        self.assertEqual(count(budget=4), 3)
+        self.assertEqual(count((99, 95, 5)), 3)
+        self.assertEqual(count((101, 90, 5)), 3)
+        self.assertEqual(count((101, 95, 11)), 3)
+        self.assertEqual(count((101, 95, 5), unsupported=True), 3)
+        self.assertEqual(count((101, 95, 5)), 5)
 
     def test_clipped_overhead_requires_a_reliable_upward_observation(self):
         with TemporaryDirectory() as tmp:

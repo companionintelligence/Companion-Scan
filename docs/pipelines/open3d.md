@@ -246,6 +246,16 @@ away from open edges. Both paths check winding, distance to measured
 samples, and whether the correction improves on the accepted fallback.
 See the [support and fallback checks](../../tests/unit/python/test_open3d_detail.py).
 
+When a close obstruction clips an upward sweep, a second pass can pull
+back interior edges that project into empty space. Two cameras at least
+12 cm apart must see the edge within 1 cm. A depth measurement agreeing
+with its existing position vetoes the move. The worker checks at most
+4,096 source cells around the exposed edges for continuous measured
+surfaces. At the 65,536 patch triangle limit, new faces can replace
+only whole pairs that no sampled input ray hit. The exchange preserves
+all base faces. The [visibility and edge tests](../../tests/unit/python/test_open3d_detail.py)
+cover missing support, visible half-pairs and the fallback.
+
 The worker checks proposed changes against at most 524,288 sampled rays
 from the input. It requires at least as many hits, more hits within 5 cm
 and no increase in errors over 10 cm compared with the original mesh.
